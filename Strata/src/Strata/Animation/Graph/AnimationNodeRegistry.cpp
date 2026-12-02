@@ -396,6 +396,10 @@ namespace Strata
 			return fail("only pose nodes register pose tasks");
 		if (descriptor.MaxProbesPerUpdate > c_MaxProbesPerNode)
 			return fail(fmt::format("a node requests at most {} probes per update", c_MaxProbesPerNode));
+		if (descriptor.MaxCachedPoses > c_MaxCachedPosesPerNode)
+			return fail(fmt::format("a node holds at most {} cached poses", c_MaxCachedPosesPerNode));
+		if (descriptor.Output != GraphValueType::Pose && descriptor.MaxCachedPoses > 0)
+			return fail("only pose nodes hold cached poses");
 
 		std::unordered_set<std::string> pinNames;
 		if (!CheckPins(descriptor.Inputs, "input", pinNames, error))

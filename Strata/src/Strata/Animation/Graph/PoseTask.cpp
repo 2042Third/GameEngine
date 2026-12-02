@@ -3,6 +3,7 @@
 #include "Strata/Animation/Graph/PoseTask.h"
 
 #include "Strata/Animation/AnimationBlender.h"
+#include "Strata/Animation/Graph/CachedPose.h"
 #include "Strata/Animation/Skeleton.h"
 
 #include <algorithm>
@@ -84,6 +85,11 @@ namespace Strata
 	GraphNodeIndex PoseTaskExecution::GetNode() const
 	{
 		return m_Task.Node;
+	}
+
+	PoseBuffer* PoseTaskExecution::GetCachedPose(CachedPoseID id) const
+	{
+		return m_Context.CachedPoses ? m_Context.CachedPoses->Get(id) : nullptr;
 	}
 
 	uint32_t PoseTaskExecution::GetDependencyCount() const

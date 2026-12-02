@@ -3,6 +3,7 @@
 
 #include "Strata/Animation/Graph/AnimationGraphBinding.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
+#include "Strata/Animation/Graph/CachedPose.h"
 #include "Strata/Animation/Graph/GraphContext.h"
 #include "Strata/Animation/Graph/GraphNode.h"
 #include "Strata/Animation/Graph/PoseTask.h"
@@ -86,6 +87,8 @@ namespace Strata
 		std::span<const GraphProbeRequest> GetProbeRequests() const { return m_Probes.GetRequests(); }
 		std::span<GraphProbeResult> GetProbeResults() { return m_Probes.GetResults(); }
 		const GraphProbeBuffer& GetProbes() const { return m_Probes; }
+		// The poses nodes keep across updates (sized by the definition's GetCachedPoseCapacity when the instance is made).
+		const CachedPoseStore& GetCachedPoses() const { return m_CachedPoses; }
 
 		uint32_t GetUpdateID() const { return m_Context.UpdateID; }
 		const PoseTaskList& GetTaskList() const { return m_Tasks; }
@@ -96,7 +99,7 @@ namespace Strata
 		GraphNode* GetNode(GraphNodeIndex index) const;
 	private:
 		void DestroyNodes();
-		PoseTaskStageContext MakeStageContext(const AnimationTransform& worldTransform) const;
+		PoseTaskStageContext MakeStageContext(const AnimationTransform& worldTransform);
 	private:
 		Ref<const AnimationGraphDefinition> m_Definition;
 		Ref<const Skeleton> m_Skeleton;
@@ -109,6 +112,7 @@ namespace Strata
 		SampledEventBuffer m_Events;
 		GraphProbeBuffer m_Probes;
 		PoseBufferPool m_PostPhysicsPool;
+		CachedPoseStore m_CachedPoses;
 		std::vector<GraphNodeIndex> m_ActiveNodes;
 		GraphContext m_Context;
 		PoseNodeResult m_LastResult;

@@ -1,0 +1,95 @@
+// Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/TaskSystem/Tasks/Animation_Task_CachedPose.cpp,
+// Code/Engine/Animation/TaskSystem/Animation_TaskPosePool.cpp
+#include "stpch.h"
+#include "Strata/Animation/Graph/CachedPose.h"
+
+#include <algorithm>
+
+namespace Strata
+{
+
+	void CachedPoseStore::Prepare(uint32_t jointCount, uint32_t capacity)
+	{
+		capacity = std::min(capacity, c_MaxCachedPoses);
+		m_Storage.assign(static_cast<size_t>(jointCount) * capacity, JointPose());
+		m_Buffers.resize(capacity);
+		m_InUse.assign(capacity, 0);
+		for (uint32_t index = 0; index < capacity; index++)
+			m_Buffers[index] = PoseBuffer { std::span<JointPose>(m_Storage.data() + static_cast<size_t>(index) * jointCount, jointCount), PoseState::Unset };
+		m_JointCount = jointCount;
+		m_InUseCount = 0;
+		m_Refused = 0;
+	}
+
+	CachedPoseID CachedPoseStore::Create()
+	{
+		for (size_t index = 0; index < m_InUse.size(); index++)
+		{
+			if (!m_InUse[index])
+			{
+				m_InUse[index] = 1;
+				m_Buffers[index].State = PoseState::Unset;
+				m_InUseCount++;
+				return static_cast<CachedPoseID>(index);
+			}
+		}
+		m_Refused++;
+		return c_NoCachedPose;
+	}
+
+	void CachedPoseStore::Destroy(CachedPoseID id)
+	{
+		if (id < 0 || static_cast<size_t>(id) >= m_InUse.size() || !m_InUse[static_cast<size_t>(id)])
+			return;
+		m_InUse[static_cast<size_t>(id)] = 0;
+		m_Buffers[static_cast<size_t>(id)].State = PoseState::Unset;
+		m_InUseCount--;
+	}
+
+	PoseBuffer* CachedPoseStore::Get(CachedPoseID id)
+	{
+		if (id < 0 || static_cast<size_t>(id) >= m_InUse.size() || !m_InUse[static_cast<size_t>(id)])
+			return nullptr;
+		return &m_Buffers[static_cast<size_t>(id)];
+	}
+
+	const PoseBuffer* CachedPoseStore::Get(CachedPoseID id) const
+	{
+		if (id < 0 || static_cast<size_t>(id) >= m_InUse.size() || !m_InUse[static_cast<size_t>(id)])
+			return nullptr;
+		return &m_Buffers[static_cast<size_t>(id)];
+	}
+
+	bool CachedPoseWriteTask::Execute(const CachedPoseWriteTask& task, PoseTaskExecution& execution)
+	{
+		const PoseBuffer* pose = execution.TransferDependencyPoseBuffer(0);
+		if (!pose)
+			return false;
+		PoseBuffer* cached = execution.GetCachedPose(task.Cache);
+		if (cached && cached->Joints.size() == pose->Joints.size())
+		{
+			std::copy(pose->Joints.begin(), pose->Joints.end(), cached->Joints.begin());
+			cached->State = pose->State;
+		}
+		return true;
+	}
+
+	bool CachedPoseReadTask::Execute(const CachedPoseReadTask& task, PoseTaskExecution& execution)
+	{
+		PoseBuffer* buffer = execution.GetNewPoseBuffer();
+		if (!buffer)
+			return false;
+		const PoseBuffer* cached = execution.GetCachedPose(task.Cache);
+		if (cached && IsPoseSet(cached->State) && cached->Joints.size() == buffer->Joints.size())
+		{
+			std::copy(cached->Joints.begin(), cached->Joints.end(), buffer->Joints.begin());
+			buffer->State = cached->State;
+		}
+		else
+		{
+			buffer->State = PoseState::Unset;
+		}
+		return true;
+	}
+
+}

@@ -101,6 +101,8 @@ namespace Strata
 		AnimationTransform WorldTransform;
 		AnimationTransform WorldTransformInverse;
 		std::span<const GraphProbeResult> ProbeResults;
+		// The instance's cached poses (CachedPoseWriteTask and CachedPoseReadTask), or null.
+		CachedPoseStore* CachedPoses = nullptr;
 	};
 
 	// What a task sees while it executes: its dependencies' results, new buffers from the pool, the stage's context. The
@@ -121,6 +123,8 @@ namespace Strata
 				return nullptr;
 			return &m_Context.ProbeResults[static_cast<size_t>(probe)];
 		}
+		// A cached pose of the instance (Graph/CachedPose.h), or null for one not in use.
+		PoseBuffer* GetCachedPose(CachedPoseID id) const;
 		PoseTaskStage GetStage() const { return m_Stage; }
 		GraphNodeIndex GetNode() const;
 		uint32_t GetDependencyCount() const;

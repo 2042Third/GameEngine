@@ -16,6 +16,7 @@ namespace Strata
 
 	class AnimationGraphBinding;
 	class AnimationGraphDefinition;
+	class CachedPoseStore;
 	class GraphNode;
 	class PoseTaskList;
 	class Skeleton;
@@ -57,6 +58,10 @@ namespace Strata
 
 		bool operator==(const GraphParameterValue&) const = default;
 	};
+
+	// A pose an instance keeps across updates (CachedPoseStore, Graph/CachedPose.h).
+	using CachedPoseID = int16_t;
+	constexpr CachedPoseID c_NoCachedPose = -1;
 
 	using GraphProbeIndex = int16_t;
 	constexpr GraphProbeIndex c_NoGraphProbe = -1;
@@ -152,6 +157,8 @@ namespace Strata
 		SampledEventBuffer* Events = nullptr;
 		GraphProbeBuffer* Probes = nullptr;
 		GraphLayerContext* Layer = nullptr;
+		// The instance's cached poses (nodes create and destroy theirs: Graph/CachedPose.h).
+		CachedPoseStore* CachedPoses = nullptr;
 		// The nodes updated in this update, in order (debug views); its capacity is the node count, so it never allocates.
 		std::vector<GraphNodeIndex>* ActiveNodes = nullptr;
 

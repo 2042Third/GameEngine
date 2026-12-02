@@ -35,6 +35,8 @@ namespace Strata
 		m_Context.Events = &m_Events;
 		m_Context.Probes = &m_Probes;
 		m_Context.ActiveNodes = &m_ActiveNodes;
+		m_CachedPoses.Prepare(m_Skeleton->GetJointCount(), m_Definition->GetCachedPoseCapacity());
+		m_Context.CachedPoses = &m_CachedPoses;
 
 		m_Memory = static_cast<std::byte*>(::operator new(std::max<size_t>(m_Definition->GetInstanceSize(), 1), std::align_val_t(m_Definition->GetInstanceAlignment())));
 		m_Nodes.reserve(m_Definition->GetNodes().size());
@@ -168,7 +170,7 @@ namespace Strata
 		return m_LastResult;
 	}
 
-	PoseTaskStageContext AnimationGraphInstance::MakeStageContext(const AnimationTransform& worldTransform) const
+	PoseTaskStageContext AnimationGraphInstance::MakeStageContext(const AnimationTransform& worldTransform)
 	{
 		PoseTaskStageContext context;
 		context.AnimatedSkeleton = m_Skeleton.get();
@@ -177,6 +179,7 @@ namespace Strata
 		context.WorldTransform = worldTransform;
 		context.WorldTransformInverse = worldTransform.GetInverse();
 		context.ProbeResults = m_Probes.GetResults();
+		context.CachedPoses = &m_CachedPoses;
 		return context;
 	}
 
