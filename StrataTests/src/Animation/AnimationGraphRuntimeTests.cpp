@@ -3,7 +3,9 @@
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/GraphTestHarness.h"
 #include "Animation/TestGraphNodes.h"
+#include "Strata/Animation/Graph/AnimationGraphBinding.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/BoneMaskTask.h"
 #include "Strata/Animation/Graph/ReferencePoseNode.h"
 
 #include <nlohmann/json.hpp>
@@ -72,6 +74,13 @@ namespace
 			return execution.GetTemporaryPoseBuffer(temporary) != nullptr && execution.GetNewPoseBuffer() != nullptr;
 		}
 	};
+
+	PoseTaskStageContext StageContext(const Skeleton& skeleton)
+	{
+		PoseTaskStageContext context;
+		context.AnimatedSkeleton = &skeleton;
+		return context;
+	}
 
 }
 
@@ -241,6 +250,16 @@ TEST_SUITE("Animation.Graph.Runtime")
 		CHECK(compiled.Transitions[0].Results == std::vector<GraphNodeIndex> { definition.FindNode("Go") });
 		CHECK(definition.GetNode(definition.FindNode("Go")).Path == "Machine/Start/Go");
 		CHECK(definition.GetNode(definition.FindNode("WalkPose")).Shared);
+		// Nodes know where they sit: a transition's condition finds its transition (and through it the state it leaves).
+		const AnimationNodeOwner go = definition.GetNode(definition.FindNode("Go")).Owner;
+		CHECK(go.StateMachine == 0);
+		CHECK(go.State == -1);
+		CHECK(go.Transition == 0);
+		const AnimationNodeOwner walkPose = definition.GetNode(definition.FindNode("WalkPose")).Owner;
+		CHECK(walkPose.StateMachine == 0);
+		CHECK(walkPose.State == 1);
+		CHECK(walkPose.Transition == -1);
+		CHECK(definition.GetNode(definition.GetRootNode()).Owner.StateMachine == -1);
 		harness.Update(0.1f);
 		CHECK(harness.GetPose()[0].Translation.x == doctest::Approx(2.0f));
 	}
@@ -254,12 +273,15 @@ TEST_SUITE("Animation.Graph.Runtime")
 		CHECK(harness.GetInstance().GetTaskList().HasPostPhysicsTasks());
 		CHECK(harness.ExecuteStage(PoseTaskStage::PrePhysics) == PoseTaskStatus::PostPhysicsPending);
 		CHECK(harness.GetPose()[0].Translation.x == 0.0f);
-		// The pre-physics result waits in the pool for the post-physics task.
-		CHECK(harness.GetPool().GetInUseCount() == 1);
+		// The pre-physics result waits for the post-physics task in the instance's pool; the worker's is free again.
+		CHECK(harness.GetPool().GetInUseCount() == 0);
+		CHECK(harness.GetInstance().GetPostPhysicsPool().GetInUseCount() == 1);
+		CHECK(harness.GetInstance().IsPostPhysicsPending());
 		CHECK(harness.GetInstance().GetTaskList().GetTask(1).ActualStage == PoseTaskStage::PrePhysics);
 		CHECK(harness.ExecuteStage(PoseTaskStage::PostPhysics) == PoseTaskStatus::Complete);
 		CHECK(harness.GetPose()[0].Translation.x == doctest::Approx(1.0f));
-		CHECK(harness.GetPool().GetInUseCount() == 0);
+		CHECK(harness.GetInstance().GetPostPhysicsPool().GetInUseCount() == 0);
+		CHECK_FALSE(harness.GetInstance().IsPostPhysicsPending());
 		// A finished list does nothing more.
 		CHECK(harness.ExecuteStage(PoseTaskStage::PostPhysics) == PoseTaskStatus::Complete);
 	}
@@ -289,7 +311,7 @@ TEST_SUITE("Animation.Graph.Runtime")
 		PoseBufferPool pool;
 		pool.Prepare(skeleton->GetJointCount(), 2);
 		std::vector<JointPose> pose(skeleton->GetJointCount());
-		CHECK(tasks.Execute(PoseTaskStage::PrePhysics, pool, *skeleton, 0.0f, pose) == PoseTaskStatus::Complete);
+		CHECK(tasks.Execute(PoseTaskStage::PrePhysics, pool, StageContext(*skeleton), pose) == PoseTaskStatus::Complete);
 		CHECK(pose == skeleton->GetRestPose());
 
 		// An exhausted pool fails the run with the rest pose, releasing what it held.
@@ -297,7 +319,7 @@ TEST_SUITE("Animation.Graph.Runtime")
 		const PoseTaskIndex base = greedy.Register(0, PlainTask {});
 		greedy.Register(0, GreedyTask {}, { base });
 		pose[0].Translation = glm::vec3(5.0f);
-		CHECK(greedy.Execute(PoseTaskStage::PrePhysics, pool, *skeleton, 0.0f, pose) == PoseTaskStatus::Failed);
+		CHECK(greedy.Execute(PoseTaskStage::PrePhysics, pool, StageContext(*skeleton), pose) == PoseTaskStatus::Failed);
 		CHECK(pose == skeleton->GetRestPose());
 		CHECK(pool.GetInUseCount() == 0);
 		// A pose of the wrong size fails too.
@@ -305,7 +327,7 @@ TEST_SUITE("Animation.Graph.Runtime")
 		one.Register(0, PlainTask {});
 		std::vector<JointPose> wrong(1);
 		pool.Prepare(skeleton->GetJointCount(), 2);
-		CHECK(one.Execute(PoseTaskStage::PrePhysics, pool, *skeleton, 0.0f, wrong) == PoseTaskStatus::Failed);
+		CHECK(one.Execute(PoseTaskStage::PrePhysics, pool, StageContext(*skeleton), wrong) == PoseTaskStatus::Failed);
 	}
 
 	TEST_CASE("Pose buffer pools hand out and take back buffers")
@@ -358,5 +380,243 @@ TEST_SUITE("Animation.Graph.Runtime")
 		CHECK(events.GetCount() == 0);
 		CHECK(events.GetDroppedCount() == 0);
 		CHECK(events.GetCapacity() == 2);
+	}
+}
+
+TEST_SUITE("Animation.Graph.Runtime")
+{
+	TEST_CASE("Instances waiting for physics give the worker's pool back")
+	{
+		// Two animators on one worker: A and B run before physics with the worker's pool, then B and A after it. Their
+		// waiting results must not share the worker's buffers.
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		auto offsetThenLate = [](double distance)
+		{
+			return GraphContentJson(Array({ NodeJson("Rest", "ReferencePose"), NodeJson("Move", "Test.Offset", { { "Distance", distance } }), NodeJson("Late", "Test.PostPhysics") }),
+				Array({ LinkJson("Rest", "Move", "Input"), LinkJson("Move", "Late", "Input"), LinkJson("Late", "$Result", "Pose") }));
+		};
+		AnimationGraphInstance first(GraphTestHarness::Compile(offsetThenLate(1.0), GetTestNodeRegistry()), skeleton);
+		AnimationGraphInstance second(GraphTestHarness::Compile(offsetThenLate(2.0), GetTestNodeRegistry()), skeleton);
+		REQUIRE(first.IsValid());
+		REQUIRE(second.IsValid());
+		PoseBufferPool worker;
+		std::vector<JointPose> firstPose(skeleton->GetJointCount());
+		std::vector<JointPose> secondPose(skeleton->GetJointCount());
+		first.Update(0.1f);
+		second.Update(0.1f);
+		CHECK(first.ExecutePrePhysicsTasks(worker, firstPose) == PoseTaskStatus::PostPhysicsPending);
+		CHECK(worker.GetInUseCount() == 0);
+		CHECK(second.ExecutePrePhysicsTasks(worker, secondPose) == PoseTaskStatus::PostPhysicsPending);
+		CHECK(worker.GetInUseCount() == 0);
+		CHECK(second.ExecutePostPhysicsTasks(AnimationTransform(), secondPose) == PoseTaskStatus::Complete);
+		CHECK(first.ExecutePostPhysicsTasks(AnimationTransform(), firstPose) == PoseTaskStatus::Complete);
+		CHECK(firstPose[0].Translation.x == doctest::Approx(1.0f));
+		CHECK(secondPose[0].Translation.x == doctest::Approx(2.0f));
+
+		// A pre-physics stage asked again while the instance waits leaves the pool alone.
+		first.Update(0.1f);
+		CHECK(first.ExecutePrePhysicsTasks(worker, firstPose) == PoseTaskStatus::PostPhysicsPending);
+		second.Update(0.1f);
+		CHECK(second.ExecutePrePhysicsTasks(worker, secondPose) == PoseTaskStatus::PostPhysicsPending);
+		CHECK(first.ExecutePrePhysicsTasks(worker, firstPose) == PoseTaskStatus::PostPhysicsPending);
+		CHECK(first.ExecutePostPhysicsTasks(AnimationTransform(), firstPose) == PoseTaskStatus::Complete);
+		CHECK(firstPose[0].Translation.x == doctest::Approx(1.0f));
+
+		// Without a pre-physics stage, the post-physics stage runs everything with the instance's pool.
+		first.Update(0.1f);
+		CHECK(first.ExecutePostPhysicsTasks(AnimationTransform(), firstPose) == PoseTaskStatus::Complete);
+		CHECK(firstPose[0].Translation.x == doctest::Approx(1.0f));
+	}
+
+	TEST_CASE("Post-physics tasks read the world transform after physics and the probes' results")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const Json content = GraphContentJson(Array({ NodeJson("Rest", "ReferencePose"), NodeJson("Feet", "Test.Probe", { { "MaxDistance", 3.0 } }) }),
+			Array({ LinkJson("Rest", "Feet", "Input"), LinkJson("Feet", "$Result", "Pose") }));
+		GraphTestHarness harness(content, skeleton, GetTestNodeRegistry());
+		CHECK(harness.GetDefinition().GetProbeCapacity() == 1);
+		harness.SetWorldTransform(AnimationTransform { glm::vec3(10.0f, 5.0f, 0.0f) });
+		harness.UpdateGraph(0.1f);
+		REQUIRE(harness.GetInstance().GetProbeRequests().size() == 1);
+		const GraphProbeRequest& request = harness.GetInstance().GetProbeRequests()[0];
+		CHECK(request.Origin == glm::vec3(10.0f, 5.0f, 0.0f));
+		CHECK(request.Direction == glm::vec3(0.0f, -1.0f, 0.0f));
+		CHECK(request.MaxDistance == 3.0f);
+		CHECK(request.Node == harness.GetDefinition().FindNode("Feet"));
+		CHECK(harness.ExecuteStage(PoseTaskStage::PrePhysics) == PoseTaskStatus::PostPhysicsPending);
+
+		// Physics moved the animator down by one, and the probe hit the ground at a height of 2.
+		harness.SetPostPhysicsWorldTransform(AnimationTransform { glm::vec3(10.0f, 4.0f, 0.0f) });
+		GraphProbeResult hit;
+		hit.Hit = true;
+		hit.Position = glm::vec3(10.0f, 2.0f, 0.0f);
+		hit.Distance = 3.0f;
+		harness.SetProbeResult(0, hit);
+		CHECK(harness.ExecuteStage(PoseTaskStage::PostPhysics) == PoseTaskStatus::Complete);
+		CHECK(harness.GetPose()[0].Translation.x == doctest::Approx(0.0f));
+		CHECK(harness.GetPose()[0].Translation.y == doctest::Approx(-2.0f));
+
+		// A miss leaves the pose as it was.
+		GraphTestHarness miss(content, skeleton, GetTestNodeRegistry());
+		miss.Update(0.1f);
+		CHECK(miss.GetPose()[0] == skeleton->GetRestPose()[0]);
+		CHECK(miss.GetInstance().GetProbes().GetRefusedCount() == 0);
+	}
+
+	TEST_CASE("Nodes bind to the skeleton and get the clips they name")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		Json content = GraphContentJson(
+			Array({ NodeJson("Clock", "Test.Clock", { { "Clip", "00000000000000AB" } }), NodeJson("Move", "Test.Offset", { { "Distance", 1.0 }, { "Joint", "Wrist" } }) }),
+			Array({ LinkJson("Clock", "Move", "Input"), LinkJson("Move", "$Result", "Pose") }));
+		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(content, GetTestNodeRegistry());
+		REQUIRE(definition->GetResources().size() == 1);
+		CHECK(definition->GetResources()[0].Handle == UUID(0xAB));
+		CHECK(definition->GetResources()[0].Type == AssetType::AnimationClip);
+		CHECK(definition->GetNode(definition->FindNode("Clock")).GetReference(2) == 0);
+
+		const Ref<AnimationClip> clip = CreateWaveClip();
+		const std::vector<Ref<Asset>> resources { clip };
+		GraphTestHarness harness(definition, skeleton, resources);
+		const auto* clock = static_cast<const TestClockNode*>(harness.GetInstance().GetNode(definition->FindNode("Clock")));
+		CHECK(clock->GetClip() == clip.get());
+		CHECK(harness.GetInstance().GetBinding().GetProblems().empty());
+		harness.Update(0.1f);
+		CHECK(harness.GetPose()[0].Translation.x == 0.0f);
+		CHECK(harness.GetPose()[2].Translation.x == doctest::Approx(1.0f));
+
+		// A missing asset, or one of another type, is null to the node.
+		const std::vector<Ref<Asset>> wrongType { skeleton };
+		GraphTestHarness wrong(definition, skeleton, wrongType);
+		CHECK(static_cast<const TestClockNode*>(wrong.GetInstance().GetNode(definition->FindNode("Clock")))->GetClip() == nullptr);
+		GraphTestHarness missing(definition, skeleton);
+		CHECK(static_cast<const TestClockNode*>(missing.GetInstance().GetNode(definition->FindNode("Clock")))->GetClip() == nullptr);
+
+		// A joint the skeleton does not have is a problem of the binding; the node gets c_NoJoint (and moves joint 0).
+		content["Graph"]["Nodes"][1]["Properties"]["Joint"] = "Tail";
+		GraphTestHarness lacking(content, skeleton, GetTestNodeRegistry());
+		REQUIRE(lacking.GetInstance().GetBinding().GetProblems().size() == 1);
+		CHECK(lacking.GetInstance().GetBinding().GetProblems()[0] == "Move: property 'Joint' names the joint 'Tail', which the skeleton does not have");
+		lacking.Update(0.1f);
+		CHECK(lacking.GetPose()[0].Translation.x == doctest::Approx(1.0f));
+
+		// A binding made for another skeleton makes an invalid instance.
+		const Ref<const AnimationGraphBinding> binding = AnimationGraphBinding::Create(*definition, CreateArmSkeleton());
+		AnimationGraphInstance mismatched(definition, skeleton, resources, binding);
+		CHECK_FALSE(mismatched.IsValid());
+		CHECK_FALSE(mismatched.Update(0.1f).HasRegisteredTasks());
+	}
+
+	TEST_CASE("Per-input properties, lists, optional layer inputs and bone masks reach the nodes")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const Json masks = Array({ { { "Name", "Upper" },
+			{ "Weights", Array({ { { "Joint", "Shoulder" }, { "Weight", 0.0 } }, { { "Joint", "Elbow" }, { "Weight", -1.0 } }, { { "Joint", "Wrist" }, { "Weight", 1.0 } } }) } } });
+		Json layers = NodeJson("Layers", "Test.Layers", { { "Mask", "Upper" }, { "Events", Array({ { { "ID", "Step" }, { "Time", 0.5 } } }) } });
+		layers["DynamicInputs"] = Array({ { { "Weight", 0.25 }, { "Joint", "Elbow" } }, { { "Weight", 0.75 } } });
+		const Json content = GraphContentJson(Array({ NodeJson("Base", "ReferencePose"), NodeJson("Over", "ReferencePose"), NodeJson("Layer", "Test.Layer"), layers }),
+			Array({ LinkJson("Over", "Layer", "Input"), LinkJson("Base", "Layers", "Base"), LinkJson("Layer", "Layers", "Layer0"), LinkJson("Layers", "$Result", "Pose") }),
+			Json::array(), masks);
+		GraphTestHarness harness(content, skeleton, GetTestNodeRegistry());
+		const auto* node = static_cast<const TestLayersNode*>(harness.GetInstance().GetNode(harness.GetDefinition().FindNode("Layers")));
+		REQUIRE(node);
+		REQUIRE(node->GetLayers().size() == 2);
+		CHECK(node->GetLayers()[0].Connected);
+		CHECK(node->GetLayers()[0].Weight == 0.25f);
+		CHECK(node->GetLayers()[0].Joint == 1);
+		// The second layer input is optional and left unconnected; its Joint is empty.
+		CHECK_FALSE(node->GetLayers()[1].Connected);
+		CHECK(node->GetLayers()[1].Weight == 0.75f);
+		CHECK(node->GetLayers()[1].Joint == c_NoJoint);
+		REQUIRE(node->GetEvents().size() == 1);
+		CHECK(node->GetEvents()[0].ID == MakeAnimationID("Step"));
+		CHECK(node->GetEvents()[0].Time == 0.5f);
+		// The Elbow feathers between the Shoulder (0) and the Wrist (1).
+		REQUIRE(node->GetMaskWeights().size() == 3);
+		CHECK(node->GetMaskWeights()[0] == 0.0f);
+		CHECK(node->GetMaskWeights()[1] == doctest::Approx(0.5f));
+		CHECK(node->GetMaskWeights()[2] == 1.0f);
+		harness.Update(0.1f);
+		CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == skeleton->GetRestPose());
+	}
+
+	TEST_CASE("Bone masks feather along chains")
+	{
+		constexpr float c_F = AnimationGraphBoneMaskWeight::c_Feather;
+		const std::vector<JointIndex> parents { c_NoJoint, 0, 1, 2, 3 };
+		std::vector<float> weights { 0.0f, c_F, c_F, 1.0f, c_F };
+		AnimationGraphBinding::FeatherWeights(parents, weights);
+		CHECK(weights[0] == 0.0f);
+		CHECK(weights[1] == doctest::Approx(1.0f / 3.0f));
+		CHECK(weights[2] == doctest::Approx(2.0f / 3.0f));
+		CHECK(weights[3] == 1.0f);
+		// Below the last weighted joint: its weight; above every weighted joint: 0.
+		CHECK(weights[4] == 1.0f);
+		std::vector<float> orphan { c_F, 0.5f };
+		const std::vector<JointIndex> pair { c_NoJoint, 0 };
+		AnimationGraphBinding::FeatherWeights(pair, orphan);
+		CHECK(orphan == std::vector<float> { 0.0f, 0.5f });
+	}
+
+	TEST_CASE("Bone mask task lists have a fixed capacity and refuse what does not fit")
+	{
+		BoneMaskTaskList list;
+		CHECK_FALSE(list.HasTasks());
+		CHECK(list.GetLastTaskIndex() == BoneMaskTask::c_NoTask);
+		CHECK(list.IsValid());
+		// The empty list weighs every joint fully: blending from it starts with a generated mask of weight 1.
+		CHECK(list.BlendTo(BoneMaskTaskList(BoneMaskTask::MakeMask(0)), 0.5f));
+		REQUIRE(list.GetCount() == 3);
+		CHECK(list.GetTask(0) == BoneMaskTask::MakeGenerated(1.0f));
+		CHECK(list.GetTask(1) == BoneMaskTask::MakeMask(0));
+		CHECK(list.GetTask(2) == BoneMaskTask::MakeBlend(0, 1, 0.5f));
+		CHECK(list.IsValid());
+		const BoneMaskTaskList blended = list;
+		CHECK_FALSE(list.BlendTo(BoneMaskTaskList(), 1.5f));
+		CHECK(list == blended);
+
+		BoneMaskTaskList full;
+		for (uint32_t index = 0; index < BoneMaskTaskList::c_MaxTasks; index++)
+			CHECK(full.Add(BoneMaskTask::MakeMask(0)));
+		const BoneMaskTaskList before = full;
+		CHECK_FALSE(full.Add(BoneMaskTask::MakeMask(0)));
+		CHECK_FALSE(full.CombineWith(blended));
+		CHECK_FALSE(full.BlendToGeneratedMask(0.5f, 0.5f));
+		CHECK(full == before);
+
+		CHECK(list.BlendToGeneratedMask(0.25f, 1.0f));
+		CHECK(list == BoneMaskTaskList(BoneMaskTask::MakeGenerated(0.25f)));
+	}
+
+	TEST_CASE("Animation transforms invert and compose")
+	{
+		const AnimationTransform world { glm::vec3(1.0f, 2.0f, 3.0f), glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)) };
+		const glm::vec3 point(0.5f, -1.0f, 2.0f);
+		const glm::vec3 there = world.TransformPoint(point);
+		CHECK(there.x == doctest::Approx(3.0f));
+		CHECK(there.y == doctest::Approx(1.0f));
+		CHECK(there.z == doctest::Approx(2.5f));
+		const glm::vec3 back = world.GetInverse().TransformPoint(there);
+		CHECK(back.x == doctest::Approx(point.x));
+		CHECK(back.y == doctest::Approx(point.y));
+		CHECK(back.z == doctest::Approx(point.z));
+		const AnimationTransform identity = world.Compose(world.GetInverse());
+		CHECK(glm::length(identity.Translation) == doctest::Approx(0.0f));
+		CHECK(std::abs(identity.Rotation.w) == doctest::Approx(1.0f));
+		const glm::vec3 direction = world.TransformDirection(glm::vec3(1.0f, 0.0f, 0.0f));
+		CHECK(direction.z == doctest::Approx(-1.0f));
+	}
+
+	TEST_CASE("Sampled events carry their type")
+	{
+		SampledEventBuffer events(1);
+		SampledEvent foot;
+		foot.EventType = AnimationEventType::Foot;
+		foot.Foot = FootPhase::LeftFootDown;
+		REQUIRE(events.Add(foot));
+		CHECK(events.GetEvents()[0].EventType == AnimationEventType::Foot);
+		CHECK(events.GetEvents()[0].Foot == FootPhase::LeftFootDown);
+		CHECK(events.GetEvents()[0].Rule == TransitionRule::AllowTransition);
+		CHECK(SampledEvent().EventType == AnimationEventType::ID);
 	}
 }

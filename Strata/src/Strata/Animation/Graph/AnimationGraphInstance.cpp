@@ -1,18 +1,26 @@
+// Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/Graph/Animation_RuntimeGraph_Instance.cpp
 #include "stpch.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 
 #include "Strata/Animation/Skeleton.h"
 
+#include <algorithm>
 #include <cmath>
 #include <new>
 
 namespace Strata
 {
 
-	AnimationGraphInstance::AnimationGraphInstance(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton)
-		: m_Definition(std::move(definition)), m_Skeleton(std::move(skeleton))
+	AnimationGraphInstance::AnimationGraphInstance(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton, std::span<const Ref<Asset>> resources,
+		Ref<const AnimationGraphBinding> binding)
+		: m_Definition(std::move(definition)), m_Skeleton(std::move(skeleton)), m_Binding(std::move(binding)), m_Probes(m_Definition ? m_Definition->GetProbeCapacity() : 0)
 	{
 		ST_CORE_ASSERT(m_Definition && m_Skeleton, "An animation graph instance needs a definition and a skeleton");
+		if (!m_Binding)
+			m_Binding = AnimationGraphBinding::Create(*m_Definition, m_Skeleton);
+		// Resources beyond the definition's are ignored; missing ones stay null (nodes get null for them).
+		m_Resources.resize(m_Definition->GetResources().size());
+		std::copy_n(resources.begin(), std::min(resources.size(), m_Resources.size()), m_Resources.begin());
 		for (const AnimationParameterDefinition& parameter : m_Definition->GetParameters())
 			m_Parameters.push_back(parameter.Default);
 		m_Tasks.SetCapacity(m_Definition->GetTaskCapacity());
@@ -21,16 +29,23 @@ namespace Strata
 		m_Context.Definition = m_Definition.get();
 		m_Context.AnimatedSkeleton = m_Skeleton.get();
 		m_Context.Parameters = m_Parameters;
+		m_Context.Binding = m_Binding.get();
 		m_Context.Tasks = &m_Tasks;
 		m_Context.Events = &m_Events;
+		m_Context.Probes = &m_Probes;
 		m_Context.ActiveNodes = &m_ActiveNodes;
 
 		m_Memory = static_cast<std::byte*>(::operator new(std::max<size_t>(m_Definition->GetInstanceSize(), 1), std::align_val_t(m_Definition->GetInstanceAlignment())));
 		m_Nodes.reserve(m_Definition->GetNodes().size());
+		if (!m_Binding->IsFor(*m_Definition, *m_Skeleton))
+		{
+			DestroyNodes();
+			return;
+		}
 		for (const AnimationNodeDefinition& node : m_Definition->GetNodes())
 		{
 			// Every input of the node is constructed already: nodes come in dependency order.
-			const AnimationNodeInstantiation instantiation { *m_Definition, node, m_Nodes };
+			const AnimationNodeInstantiation instantiation { *m_Definition, node, m_Nodes, *m_Skeleton, *m_Binding, m_Resources };
 			GraphNode* created = node.Descriptor->Instantiate(m_Memory + node.InstanceOffset, instantiation);
 			ST_CORE_ASSERT(!created || created->GetValueType() == node.Descriptor->Output, "Animation node type '{}' makes nodes of another output type",
 				node.Descriptor->Name);
@@ -43,6 +58,7 @@ namespace Strata
 			}
 			m_Nodes.push_back(created);
 		}
+		m_Context.Nodes = m_Nodes;
 		m_Valid = m_Definition->GetRootNode() != c_NoGraphNode;
 		for (GraphNodeIndex persistent : m_Definition->GetPersistentNodes())
 			m_Nodes[static_cast<size_t>(persistent)]->Initialize(m_Context);
@@ -129,7 +145,10 @@ namespace Strata
 	{
 		m_Tasks.Reset();
 		m_Events.Reset();
+		m_Probes.Reset();
 		m_ActiveNodes.clear();
+		m_PrePhysicsRan = false;
+		m_PostPhysicsPending = false;
 		m_LastResult = PoseNodeResult();
 		if (!m_Valid)
 			return m_LastResult;
@@ -137,6 +156,7 @@ namespace Strata
 		m_Context.UpdateID++;
 		m_Context.DeltaTime = std::isfinite(deltaTime) ? deltaTime : 0.0f;
 		m_Context.WorldTransform = worldTransform;
+		m_Context.WorldTransformInverse = worldTransform.GetInverse();
 		m_Context.Branch = BranchState::Active;
 		m_Context.Layer = nullptr;
 
@@ -147,11 +167,42 @@ namespace Strata
 		return m_LastResult;
 	}
 
-	PoseTaskStatus AnimationGraphInstance::ExecuteTasks(PoseTaskStage stage, PoseBufferPool& pool, std::span<JointPose> outPose)
+	PoseTaskStageContext AnimationGraphInstance::MakeStageContext(const AnimationTransform& worldTransform) const
 	{
-		if (stage != PoseTaskStage::PostPhysics)
-			pool.Prepare(m_Skeleton->GetJointCount(), m_Definition->GetPoseBufferCount());
-		return m_Tasks.Execute(stage, pool, *m_Skeleton, m_Context.DeltaTime, outPose);
+		PoseTaskStageContext context;
+		context.AnimatedSkeleton = m_Skeleton.get();
+		context.DeltaTime = m_Context.DeltaTime;
+		context.WorldTransform = worldTransform;
+		context.WorldTransformInverse = worldTransform.GetInverse();
+		context.ProbeResults = m_Probes.GetResults();
+		return context;
+	}
+
+	PoseTaskStatus AnimationGraphInstance::ExecutePrePhysicsTasks(PoseBufferPool& pool, std::span<JointPose> outPose)
+	{
+		// Already ran: the waiting tasks' inputs are in the instance's pool, not in this one.
+		if (m_PostPhysicsPending)
+			return PoseTaskStatus::PostPhysicsPending;
+		pool.Prepare(m_Skeleton->GetJointCount(), m_Definition->GetPoseBufferCount());
+		const PoseTaskStageContext context = MakeStageContext(m_Context.WorldTransform);
+		const PoseTaskStatus status = m_Tasks.Execute(PoseTaskStage::PrePhysics, pool, context, outPose);
+		m_PrePhysicsRan = true;
+		m_PostPhysicsPending = status == PoseTaskStatus::PostPhysicsPending;
+		// The worker's pool serves the next animator now: what the waiting tasks read moves into this instance's pool.
+		if (m_PostPhysicsPending)
+			m_Tasks.MovePendingResults(pool, m_PostPhysicsPool);
+		return status;
+	}
+
+	PoseTaskStatus AnimationGraphInstance::ExecutePostPhysicsTasks(const AnimationTransform& worldTransform, std::span<JointPose> outPose)
+	{
+		if (!m_PrePhysicsRan)
+			m_PostPhysicsPool.Prepare(m_Skeleton->GetJointCount(), m_Definition->GetPoseBufferCount());
+		const PoseTaskStageContext context = MakeStageContext(worldTransform);
+		const PoseTaskStatus status = m_Tasks.Execute(PoseTaskStage::PostPhysics, m_PostPhysicsPool, context, outPose);
+		m_PrePhysicsRan = true;
+		m_PostPhysicsPending = false;
+		return status;
 	}
 
 	GraphNode* AnimationGraphInstance::GetNode(GraphNodeIndex index) const

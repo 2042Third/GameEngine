@@ -416,7 +416,12 @@ namespace Strata
 		if (controller->IsGraph())
 		{
 			// Graphs (version 2) have no tables of states and transitions to edit here.
-			const AnimationGraphData& graph = controller->GetGraph()->GetData();
+			const AnimationGraphData& graph = *controller->GetGraphData();
+			if (!controller->GetGraphProblem().empty())
+			{
+				UI::Banner("AssetInspector.Controller.GraphProblem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", controller->GetGraphProblem()),
+					colors.Warning);
+			}
 			ImGui::TextColored(colors.TextSecondary, "Animation graph \xC2\xB7 %u nodes \xC2\xB7 %zu parameters \xC2\xB7 %zu bone masks", graph.GetNodeCount(),
 				graph.Parameters.size(), graph.BoneMasks.size());
 			return;

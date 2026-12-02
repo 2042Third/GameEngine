@@ -159,7 +159,9 @@ TEST_SUITE("FeatureTest")
 			if (!controller->IsGraph())
 				continue;
 			graphs++;
-			for (const AnimationFlowGraph& graph : controller->GetGraph()->GetData().Graphs)
+			CHECK(controller->GetGraphProblem().empty());
+			REQUIRE(controller->GetGraph());
+			for (const AnimationFlowGraph& graph : controller->GetGraphData()->Graphs)
 			{
 				for (const AnimationGraphNode& node : graph.Nodes)
 					used.insert(node.Type);

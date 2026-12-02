@@ -155,6 +155,32 @@ TEST_SUITE("Animation.Graph.Sync")
 		CHECK(backwards.PercentageThrough == doctest::Approx(0.5f));
 	}
 
+	TEST_CASE("Updates and the end of the track keep the start offset")
+	{
+		// Esoterica's UpdateEventTime read the start time with the offset and returned the new time without it (and the other
+		// way round), and its end of the track named the last event without the offset: both move offset tracks to the wrong
+		// event.
+		const SyncTrack track = MakeTrack({ 0.0f, 0.3f, 0.45f, 0.8f }, 1);
+		for (const SyncTrackTime& start : { SyncTrackTime { 0, 0.0f }, SyncTrackTime { 1, 0.5f }, SyncTrackTime { 3, 0.25f } })
+		{
+			CAPTURE(start.EventIndex);
+			// No time: the same instant (an event's start may come back as the end of the event before it).
+			const SyncTrackTime same = track.UpdateEventTime(start, 0.0f);
+			CHECK(track.GetPercentageThrough(same) == doctest::Approx(track.GetPercentageThrough(start)).epsilon(1.0e-4));
+			const SyncTrackTime moved = track.UpdateEventTime(start, 0.1f);
+			CHECK(track.GetPercentageThrough(moved) == doctest::Approx(track.GetPercentageThrough(start) + 0.1f).epsilon(1.0e-4));
+			const SyncTrackTime movedWithoutOffset = track.UpdateEventTimeWithoutOffset(start, 0.1f);
+			CHECK(track.GetPercentageThroughWithoutOffset(movedWithoutOffset)
+				== doctest::Approx(track.GetPercentageThroughWithoutOffset(start) + 0.1f).epsilon(1.0e-4));
+		}
+		// Within an event, no time names the same event.
+		CHECK(track.UpdateEventTime(SyncTrackTime { 1, 0.5f }, 0.0f).EventIndex == 1);
+		CHECK(track.UpdateEventTimeWithoutOffset(SyncTrackTime { 1, 0.5f }, 0.0f).EventIndex == 1);
+		CHECK(track.GetTime(1.0f) == SyncTrackTime { 2, 1.0f });
+		CHECK(track.GetTimeWithoutOffset(1.0f) == SyncTrackTime { 3, 1.0f });
+		CHECK(track.GetPercentageThrough(track.GetTime(1.0f)) == doctest::Approx(1.0f));
+	}
+
 	TEST_CASE("The share a range covers counts events, across the loop")
 	{
 		const SyncTrack track = MakeTrack({ 0.0f, 0.1f, 0.6f, 0.9f });

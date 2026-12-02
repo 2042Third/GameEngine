@@ -32,19 +32,6 @@ namespace Strata
 		std::string Description;
 	};
 
-	// A family of inputs whose count each node sets ("DynamicInputs" in the document): pins named Prefix0, Prefix1, ...,
-	// all of one type and all required (Blend1D's sources, a selector's options). They follow the fixed inputs.
-	struct AnimationDynamicPins
-	{
-		std::string Prefix;
-		GraphValueType Type = GraphValueType::Unknown;
-		uint32_t Min = 0;
-		uint32_t Max = 0;
-		std::string Description;
-
-		std::string GetPinName(uint32_t index) const { return Prefix + std::to_string(index); }
-	};
-
 	// What a string property names.
 	enum class AnimationPropertyRole : uint8_t
 	{
@@ -87,6 +74,37 @@ namespace Strata
 		bool AllowEmpty = false; // References (Parameter, BoneMask, Joint): whether "" (none) is valid
 		// Why the property has no effect with the node's other values ("" when it has); null when it always has.
 		std::function<std::string(const AnimationNodePropertyView& node)> InactiveReason;
+	};
+
+	// A family of inputs whose count each node sets ("DynamicInputs" in the document): pins named Prefix0, Prefix1, ...,
+	// all of one type (Blend1D's sources, a selector's options, a layer blend's layers). They follow the fixed inputs.
+	// Required pins need a link when the node is compiled; Properties are values every pin has of its own (a Blend1D
+	// source's parameter value, a Blend2D source's point), stored per pin in the node.
+	struct AnimationDynamicPins
+	{
+		std::string Prefix;
+		GraphValueType Type = GraphValueType::Unknown;
+		uint32_t Min = 0;
+		uint32_t Max = 0;
+		std::string Description;
+		bool Required = true;
+		std::vector<AnimationNodePropertyDescriptor> Properties;
+
+		std::string GetPinName(uint32_t index) const { return Prefix + std::to_string(index); }
+	};
+
+	// A list property: any number (up to MaxItems) of items with the same fields (a state's entry events, its timed events
+	// with an id and a time each). Lists sit in "Properties" beside the plain properties, as arrays of field objects, and
+	// start empty.
+	struct AnimationNodeListDescriptor
+	{
+		static constexpr uint32_t c_MaxItemsLimit = 256;
+
+		std::string Name;
+		std::string DisplayName; // Empty: the name split into words
+		std::string Description;
+		std::vector<AnimationNodePropertyDescriptor> Fields;
+		uint32_t MaxItems = 32;
 	};
 
 	// Builders for the common property kinds (the tooltip is the description agents and editors show).
@@ -134,19 +152,24 @@ namespace Strata
 		std::vector<AnimationPinDescriptor> Inputs;
 		std::optional<AnimationDynamicPins> DynamicInputs;
 		std::vector<AnimationNodePropertyDescriptor> Properties;
+		std::vector<AnimationNodeListDescriptor> Lists;
 
 		// State machine nodes carry states (each with a graph whose results are StateResults) and transitions (each with a
 		// graph whose results are TransitionResults), with the properties given here.
 		bool IsStateMachine = false;
 		std::vector<AnimationNodePropertyDescriptor> StateProperties;
 		std::vector<AnimationNodePropertyDescriptor> TransitionProperties;
+		std::vector<AnimationNodeListDescriptor> StateLists;
+		std::vector<AnimationNodeListDescriptor> TransitionLists;
 		std::vector<AnimationPinDescriptor> StateResults;
 		std::vector<AnimationPinDescriptor> TransitionResults;
 
 		// Initialized when the instance is made and shut down with it, whether the graph reaches it or not (parameters).
 		bool Persistent = false;
-		// The pose tasks a node of the type registers per update at most (sizes the instance's task list).
+		// The pose tasks a node of the type registers per update at most (sizes the instance's task list), and the probes
+		// it requests (GraphContext::RequestProbe; sizes the instance's probe buffer).
 		uint32_t MaxTasksPerUpdate = 0;
+		uint32_t MaxProbesPerUpdate = 0;
 
 		uint32_t InstanceSize = 0;
 		uint32_t InstanceAlignment = 0;
@@ -158,8 +181,10 @@ namespace Strata
 		nlohmann::json Schema;
 		nlohmann::json PropertiesSchema;
 
-		// The index of a property by name, or -1.
+		// The index of a property (or list, or dynamic pin property) by name, or -1.
 		int32_t FindProperty(std::string_view name) const;
+		int32_t FindList(std::string_view name) const;
+		int32_t FindDynamicInputProperty(std::string_view name) const;
 		// The input pin with this name for a node with `dynamicInputs` dynamic pins: its index among the node's inputs
 		// (fixed first) and its descriptor, or none.
 		struct ResolvedPin
@@ -201,6 +226,7 @@ namespace Strata
 		static constexpr uint32_t c_MaxDynamicInputs = 64;
 		static constexpr uint32_t c_MaxInstanceAlignment = 64;
 		static constexpr uint32_t c_MaxTasksPerNode = 16;
+		static constexpr uint32_t c_MaxProbesPerNode = 8;
 
 		static AnimationNodeRegistry& GetProcessRegistry();
 
@@ -228,8 +254,12 @@ namespace Strata
 		bool m_Frozen = false;
 	};
 
-	// The JSON Schema of one property's value in documents and commands.
+	// The JSON Schema of one property's value in documents and commands, and of a list's array.
 	nlohmann::json GetAnimationPropertySchema(const AnimationNodePropertyDescriptor& property);
+	nlohmann::json GetAnimationListSchema(const AnimationNodeListDescriptor& list);
+	// The JSON Schema of a "Properties" object holding these properties and lists.
+	nlohmann::json GetAnimationPropertiesObjectSchema(std::span<const AnimationNodePropertyDescriptor> properties, std::span<const AnimationNodeListDescriptor> lists,
+		std::string description);
 	// Checks a value for a property: its type, a finite number within the range, a known enum option, a string within
 	// c_MaxNameLength-sized limits. References are checked against a document by AnimationGraphData::Validate.
 	bool CheckAnimationPropertyValue(const AnimationNodePropertyDescriptor& property, const PropertyValue& value, std::string& outError);

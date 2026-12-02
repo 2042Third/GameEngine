@@ -111,10 +111,13 @@ namespace Strata
 		{
 			if (controller.IsGraph())
 			{
-				const AnimationGraphDefinition& graph = *controller.GetGraph();
+				// A graph that does not compile (being edited) is described with its problem; compiledNodeCount is then 0.
+				const AnimationGraphData& data = *controller.GetGraphData();
+				const Ref<const AnimationGraphDefinition>& graph = controller.GetGraph();
 				return { { "asset", UUIDToJson(handle) }, { "type", "AnimationController" }, { "version", AnimationController::c_GraphFormatVersion },
-					{ "graph", graph.GetData().ToJson(AnimationNodeRegistry::GetProcessRegistry()) }, { "nodeCount", graph.GetData().GetNodeCount() },
-					{ "compiledNodeCount", graph.GetNodes().size() } };
+					{ "graph", data.ToJson(AnimationNodeRegistry::GetProcessRegistry()) }, { "nodeCount", data.GetNodeCount() },
+					{ "compiledNodeCount", graph ? graph->GetNodes().size() : 0 }, { "compiles", graph != nullptr },
+					{ "problem", controller.GetGraphProblem() } };
 			}
 			nlohmann::json clips = nlohmann::json::array();
 			for (const AnimationState& state : controller.GetStates())

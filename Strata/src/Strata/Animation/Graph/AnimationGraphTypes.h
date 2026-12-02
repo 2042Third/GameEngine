@@ -27,6 +27,7 @@ namespace Strata
 		Vector,   // glm::vec3
 		Target,   // AnimationTarget
 		BoneMask, // const BoneMaskTaskList* (the bone mask nodes' command list)
+		Layer,    // A layer of a layer blend node (LayerNode: a pose and how it is laid over the base)
 		Pose
 	};
 
@@ -59,7 +60,26 @@ namespace Strata
 		glm::vec3 Translation = glm::vec3(0.0f);
 		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
+		glm::vec3 TransformPoint(const glm::vec3& point) const { return Translation + Rotation * point; }
+		glm::vec3 TransformDirection(const glm::vec3& direction) const { return Rotation * direction; }
+		// The transform that undoes this one (world to character space for a world transform).
+		AnimationTransform GetInverse() const
+		{
+			const glm::quat inverse = glm::conjugate(Rotation);
+			return AnimationTransform { inverse * -Translation, inverse };
+		}
+		// This transform applied after `inner` (a child's transform relative to this one, made absolute).
+		AnimationTransform Compose(const AnimationTransform& inner) const { return AnimationTransform { TransformPoint(inner.Translation), Rotation * inner.Rotation }; }
+
 		bool operator==(const AnimationTransform&) const = default;
+	};
+
+	// How a layer is laid over the pose below it (Esoterica's PoseBlendMode for layers).
+	enum class LayerBlendMode : uint8_t
+	{
+		Overlay = 0, // Blends towards the layer by its weight and mask, in parent space
+		Additive,    // Adds the layer (an additive pose) scaled by its weight and mask
+		ModelSpace   // Blends towards the layer in model space (keeps world orientations of masked chains)
 	};
 
 	// Where IK and warps aim: a transform (in world or character space, as the node reading it says) or a joint of the

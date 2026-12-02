@@ -2,6 +2,8 @@
 #pragma once
 
 #include "Strata/Animation/AnimationTypes.h"
+#include "Strata/Animation/Graph/AnimationGraphTypes.h"
+#include "Strata/Animation/Graph/GraphContext.h"
 #include "Strata/Animation/Graph/SampledEvents.h"
 
 #include <array>
@@ -47,8 +49,9 @@ namespace Strata
 		PoseState State = PoseState::Unset;
 	};
 
-	// Scratch poses for executing an instance's tasks. A pool serves one instance's task list at a time (each worker its
-	// own); Prepare sizes it before an instance's first stage and allocates only when it grows.
+	// Scratch poses for executing an instance's tasks. A worker's pool serves one instance's pre-physics stage at a time
+	// and is free again when the stage returns (results that wait for physics move into the instance's own pool);
+	// Prepare sizes it before a stage and allocates only when it grows.
 	class PoseBufferPool
 	{
 	public:
@@ -81,13 +84,34 @@ namespace Strata
 	class PoseTaskList;
 	struct PoseTask;
 
-	// What a task sees while it executes: its dependencies' results, new buffers from the pool, the skeleton. The helpers
-	// are Esoterica's PoseTask protected functions.
+	// What tasks of a stage see of the world: the skeleton, the update's time step, the animator's world transform (before
+	// physics the one the update ran with; after physics where physics moved it) and its inverse, and after physics the
+	// results of the update's probe requests (GraphProbeBuffer), by the index the request returned.
+	struct PoseTaskStageContext
+	{
+		const Skeleton* AnimatedSkeleton = nullptr;
+		float DeltaTime = 0.0f;
+		AnimationTransform WorldTransform;
+		AnimationTransform WorldTransformInverse;
+		std::span<const GraphProbeResult> ProbeResults;
+	};
+
+	// What a task sees while it executes: its dependencies' results, new buffers from the pool, the stage's context. The
+	// helpers are Esoterica's PoseTask protected functions.
 	class PoseTaskExecution
 	{
 	public:
-		const Skeleton& GetSkeleton() const { return m_Skeleton; }
-		float GetDeltaTime() const { return m_DeltaTime; }
+		const Skeleton& GetSkeleton() const { return *m_Context.AnimatedSkeleton; }
+		float GetDeltaTime() const { return m_Context.DeltaTime; }
+		const AnimationTransform& GetWorldTransform() const { return m_Context.WorldTransform; }
+		const AnimationTransform& GetWorldTransformInverse() const { return m_Context.WorldTransformInverse; }
+		// A probe's result (after physics), or null for an index the update did not request (c_NoGraphProbe).
+		const GraphProbeResult* GetProbeResult(GraphProbeIndex probe) const
+		{
+			if (probe < 0 || static_cast<size_t>(probe) >= m_Context.ProbeResults.size())
+				return nullptr;
+			return &m_Context.ProbeResults[static_cast<size_t>(probe)];
+		}
 		PoseTaskStage GetStage() const { return m_Stage; }
 		GraphNodeIndex GetNode() const;
 		uint32_t GetDependencyCount() const;
@@ -105,8 +129,8 @@ namespace Strata
 		void ReleaseTemporaryPoseBuffer(int16_t index);
 	private:
 		friend class PoseTaskList;
-		PoseTaskExecution(PoseTaskList& list, PoseTask& task, PoseBufferPool& pool, const Skeleton& skeleton, float deltaTime, PoseTaskStage stage)
-			: m_List(list), m_Task(task), m_Pool(pool), m_Skeleton(skeleton), m_DeltaTime(deltaTime), m_Stage(stage)
+		PoseTaskExecution(PoseTaskList& list, PoseTask& task, PoseBufferPool& pool, const PoseTaskStageContext& context, PoseTaskStage stage)
+			: m_List(list), m_Task(task), m_Pool(pool), m_Context(context), m_Stage(stage)
 		{
 		}
 		PoseTask* GetDependency(uint32_t dependency) const;
@@ -114,8 +138,7 @@ namespace Strata
 		PoseTaskList& m_List;
 		PoseTask& m_Task;
 		PoseBufferPool& m_Pool;
-		const Skeleton& m_Skeleton;
-		float m_DeltaTime = 0.0f;
+		const PoseTaskStageContext& m_Context;
 		PoseTaskStage m_Stage = PoseTaskStage::Any;
 	};
 
@@ -148,7 +171,7 @@ namespace Strata
 	enum class PoseTaskStatus : uint8_t
 	{
 		Complete = 0,       // The final pose is written
-		PostPhysicsPending, // Tasks wait for the post-physics stage (the pool still holds their inputs)
+		PostPhysicsPending, // Tasks wait for the post-physics stage (the results they read wait in a pool: MovePendingResults)
 		Failed              // A task could not run (exhausted pool, failed task): the rest pose is written
 	};
 
@@ -190,7 +213,11 @@ namespace Strata
 		// Runs the tasks the stage may run, in order, with buffers from `pool` (prepared for the skeleton). PrePhysics runs
 		// every task of stage Any or PrePhysics whose dependencies are complete; PostPhysics runs the rest. When the last
 		// task completes, its pose is written to outPose and the pool released. No tasks: the rest pose.
-		PoseTaskStatus Execute(PoseTaskStage stage, PoseBufferPool& pool, const Skeleton& skeleton, float deltaTime, std::span<JointPose> outPose);
+		PoseTaskStatus Execute(PoseTaskStage stage, PoseBufferPool& pool, const PoseTaskStageContext& context, std::span<JointPose> outPose);
+		// Moves the results completed tasks still hold from `from` into `to` (prepared here with as many buffers), and
+		// releases `from`: after a pre-physics stage that left tasks pending, so that the worker's pool serves other
+		// instances while this one waits for physics. The post-physics stage then executes with `to`.
+		void MovePendingResults(PoseBufferPool& from, PoseBufferPool& to);
 	private:
 		PoseTask* Add(GraphNodeIndex node, const char* name, PoseTaskStage stage, std::initializer_list<PoseTaskIndex> dependencies);
 		PoseTaskStatus Fail(PoseBufferPool& pool, const Skeleton& skeleton, std::span<JointPose> outPose);

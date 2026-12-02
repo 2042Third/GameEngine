@@ -1,5 +1,6 @@
 #include "Animation/TestGraphNodes.h"
 
+#include "Strata/Animation/Graph/AnimationGraphBinding.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphNodes.h"
 #include "Strata/Animation/Graph/ReferencePoseNode.h"
@@ -72,19 +73,20 @@ namespace Strata::Tests
 			bool m_Value = false;
 		};
 
-		// Moves joint 0 of its dependency's pose along +X.
+		// Moves a joint (0 by default) of its dependency's pose along +X.
 		struct TestOffsetTask
 		{
 			static constexpr const char* c_Name = "Test.Offset";
 			static constexpr PoseTaskStage c_Stage = PoseTaskStage::Any;
 			float Distance = 0.0f;
+			JointIndex Joint = 0;
 
 			static bool Execute(const TestOffsetTask& task, PoseTaskExecution& execution)
 			{
 				PoseBuffer* buffer = execution.TransferDependencyPoseBuffer(0);
-				if (!buffer || buffer->Joints.empty())
+				if (!buffer || task.Joint >= buffer->Joints.size())
 					return false;
-				buffer->Joints[0].Translation.x += task.Distance;
+				buffer->Joints[task.Joint].Translation.x += task.Distance;
 				buffer->State = PoseState::Pose;
 				return true;
 			}
@@ -95,7 +97,7 @@ namespace Strata::Tests
 		public:
 			explicit TestOffsetNode(const AnimationNodeInstantiation& instantiation)
 				: PoseNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(0)), m_Amount(instantiation.GetInput<FloatValueNode>(1)),
-				m_Enabled(instantiation.Node.GetBool(0)), m_Distance(instantiation.Node.GetFloat(1))
+				m_Enabled(instantiation.Node.GetBool(0)), m_Distance(instantiation.Node.GetFloat(1)), m_Joint(instantiation.GetJoint(2))
 			{
 			}
 			const SyncTrack& GetSyncTrack() const override { return m_Input->GetSyncTrack(); }
@@ -109,7 +111,7 @@ namespace Strata::Tests
 				if (!m_Enabled || !result.HasRegisteredTasks())
 					return result;
 				const float distance = m_Amount ? m_Amount->GetValue<float>(context) : m_Distance;
-				result.Task = context.Tasks->Register(GetNodeIndex(), TestOffsetTask { distance }, { result.Task });
+				result.Task = context.Tasks->Register(GetNodeIndex(), TestOffsetTask { distance, m_Joint == c_NoJoint ? JointIndex(0) : m_Joint }, { result.Task });
 				return result;
 			}
 		protected:
@@ -132,6 +134,7 @@ namespace Strata::Tests
 			FloatValueNode* m_Amount = nullptr;
 			bool m_Enabled = true;
 			float m_Distance = 0.0f;
+			JointIndex m_Joint = c_NoJoint;
 		};
 
 		// Averages the translations of its dependencies' poses (the first one's buffer becomes the result).
@@ -253,6 +256,77 @@ namespace Strata::Tests
 			PoseNode* m_Input = nullptr;
 		};
 
+		// Places joint 0 at the probe's hit, in the character's space (the world transform after physics).
+		struct TestProbeTask
+		{
+			static constexpr const char* c_Name = "Test.Probe";
+			static constexpr PoseTaskStage c_Stage = PoseTaskStage::PostPhysics;
+			GraphProbeIndex Probe = c_NoGraphProbe;
+
+			static bool Execute(const TestProbeTask& task, PoseTaskExecution& execution)
+			{
+				PoseBuffer* buffer = execution.TransferDependencyPoseBuffer(0);
+				if (!buffer || buffer->Joints.empty())
+					return false;
+				const GraphProbeResult* result = execution.GetProbeResult(task.Probe);
+				if (result && result->Hit)
+					buffer->Joints[0].Translation = execution.GetWorldTransformInverse().TransformPoint(result->Position);
+				buffer->State = PoseState::Pose;
+				return true;
+			}
+		};
+
+		class TestProbeNode : public PoseNode
+		{
+		public:
+			explicit TestProbeNode(const AnimationNodeInstantiation& instantiation)
+				: PoseNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(0)), m_Distance(instantiation.Node.GetFloat(0))
+			{
+			}
+			const SyncTrack& GetSyncTrack() const override { return m_Input->GetSyncTrack(); }
+			PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override
+			{
+				MarkNodeActive(context);
+				PoseNodeResult result = m_Input->Update(context, updateRange);
+				if (!result.HasRegisteredTasks())
+					return result;
+				GraphProbeRequest request;
+				request.Origin = context.WorldTransform.Translation;
+				request.Direction = context.WorldTransform.TransformDirection(glm::vec3(0.0f, -1.0f, 0.0f));
+				request.MaxDistance = m_Distance;
+				request.Node = GetNodeIndex();
+				const GraphProbeIndex probe = context.RequestProbe(request);
+				result.Task = context.Tasks->Register(GetNodeIndex(), TestProbeTask { probe }, { result.Task });
+				return result;
+			}
+		protected:
+			void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override
+			{
+				PoseNode::InitializePoseInternal(context, initialTime);
+				m_Input->Initialize(context, initialTime);
+			}
+			void ShutdownInternal(GraphContext& context) override
+			{
+				m_Input->Shutdown(context);
+				PoseNode::ShutdownInternal(context);
+			}
+		private:
+			PoseNode* m_Input = nullptr;
+			float m_Distance = 1.0f;
+		};
+
+		class TestLayerNode : public LayerNode
+		{
+		public:
+			explicit TestLayerNode(const AnimationNodeInstantiation& instantiation)
+				: LayerNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(0))
+			{
+			}
+			PoseNode* GetInput() const { return m_Input; }
+		private:
+			PoseNode* m_Input = nullptr;
+		};
+
 		class TestSharedValue : public AnimationNodeSharedData
 		{
 		public:
@@ -275,7 +349,7 @@ namespace Strata::Tests
 			{
 				MarkNodeActive(context);
 				PoseNodeResult result;
-				result.Task = context.Tasks->Register(GetNodeIndex(), TestOffsetTask { m_Shared ? m_Shared->Value : 0.0f },
+				result.Task = context.Tasks->Register(GetNodeIndex(), TestOffsetTask { m_Shared ? m_Shared->Value : 0.0f, 0 },
 					{ context.Tasks->Register(GetNodeIndex(), ReferencePoseTask {}) });
 				return result;
 			}
@@ -363,7 +437,7 @@ namespace Strata::Tests
 	}
 
 	TestClockNode::TestClockNode(const AnimationNodeInstantiation& instantiation)
-		: PoseNode(instantiation), m_DurationSetting(instantiation.Node.GetFloat(0))
+		: PoseNode(instantiation), m_DurationSetting(instantiation.Node.GetFloat(0)), m_Clip(instantiation.GetResource<AnimationClip>(instantiation.Node.GetReference(2)))
 	{
 		std::vector<SyncTrack::EventMarker> markers;
 		const int32_t count = instantiation.Node.GetInt(1);
@@ -391,6 +465,49 @@ namespace Strata::Tests
 		PoseNodeResult result;
 		result.Task = context.Tasks->Register(GetNodeIndex(), ReferencePoseTask {});
 		result.Events = context.GetEmptySampledEventRange();
+		return result;
+	}
+
+	TestLayersNode::TestLayersNode(const AnimationNodeInstantiation& instantiation)
+		: PoseNode(instantiation), m_Base(instantiation.GetInput<PoseNode>(0))
+	{
+		const AnimationNodeDefinition& node = instantiation.Node;
+		for (uint32_t input = 0; input < node.DynamicInputCount; input++)
+		{
+			const AnimationPropertyValues& values = node.GetDynamicInputProperties(input);
+			const std::string& joint = values.GetString(1);
+			m_Layers.push_back(LayerInfo { instantiation.GetInput<LayerNode>(1 + input) != nullptr, values.GetFloat(0),
+				joint.empty() ? c_NoJoint : instantiation.Binding.FindJoint(joint) });
+		}
+		if (!node.Lists.empty())
+		{
+			for (const AnimationPropertyValues& item : node.Lists[0])
+				m_Events.push_back(EventInfo { MakeAnimationID(item.GetString(0)), item.GetFloat(1) });
+		}
+		const int32_t mask = node.GetReference(0);
+		if (mask >= 0)
+			m_MaskWeights = instantiation.Binding.GetBoneMaskWeights(static_cast<uint32_t>(mask));
+	}
+
+	void TestLayersNode::InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime)
+	{
+		PoseNode::InitializePoseInternal(context, initialTime);
+		m_Base->Initialize(context, initialTime);
+	}
+
+	void TestLayersNode::ShutdownInternal(GraphContext& context)
+	{
+		m_Base->Shutdown(context);
+		PoseNode::ShutdownInternal(context);
+	}
+
+	PoseNodeResult TestLayersNode::Update(GraphContext& context, const SyncTrackTimeRange* updateRange)
+	{
+		MarkNodeActive(context);
+		PoseNodeResult result = m_Base->Update(context, updateRange);
+		m_Duration = m_Base->GetDuration();
+		m_PreviousTime = m_Base->GetPreviousTime();
+		m_CurrentTime = m_Base->GetCurrentTime();
 		return result;
 	}
 
@@ -442,6 +559,26 @@ namespace Strata::Tests
 		post.Inputs = { { "Input", GraphValueType::Pose, true, "" } };
 		post.MaxTasksPerUpdate = 1;
 		RegisterOrFail(registry, std::move(post));
+
+		AnimationNodeDescriptor probe = MakeAnimationNodeDescriptor<TestProbeNode>("Test.Probe", "Test/Pose", GraphValueType::Pose, "Places joint 0 at a probe's hit");
+		probe.Inputs = { { "Input", GraphValueType::Pose, true, "" } };
+		probe.Properties.push_back(AnimationNodeProperty::Float("MaxDistance", 1.0f, 0.0f, 100.0f, "How far the probe reaches"));
+		probe.MaxTasksPerUpdate = 1;
+		probe.MaxProbesPerUpdate = 1;
+		RegisterOrFail(registry, std::move(probe));
+
+		AnimationNodeDescriptor layer = MakeAnimationNodeDescriptor<TestLayerNode>("Test.Layer", "Test/Layers", GraphValueType::Layer, "A layer");
+		layer.Inputs = { { "Input", GraphValueType::Pose, true, "" } };
+		RegisterOrFail(registry, std::move(layer));
+
+		AnimationNodeDescriptor layers = MakeAnimationNodeDescriptor<TestLayersNode>("Test.Layers", "Test/Layers", GraphValueType::Pose, "Its base, with layers");
+		layers.Inputs = { { "Base", GraphValueType::Pose, true, "" } };
+		layers.DynamicInputs = AnimationDynamicPins { "Layer", GraphValueType::Layer, 0, 3, "A layer", false,
+			{ AnimationNodeProperty::Float("Weight", 1.0f, 0.0f, 1.0f, "The layer's weight"), AnimationNodeProperty::Joint("Joint", true, "A joint") } };
+		layers.Properties.push_back(AnimationNodeProperty::BoneMask("Mask", true, "A bone mask"));
+		layers.Lists.push_back(AnimationNodeListDescriptor { "Events", "", "Timed events",
+			{ AnimationNodeProperty::EventID("ID", "The event"), AnimationNodeProperty::Float("Time", 0.0f, 0.0f, 1.0f, "When") }, 4 });
+		RegisterOrFail(registry, std::move(layers));
 
 		AnimationNodeDescriptor prepared = MakeAnimationNodeDescriptor<TestPreparedNode>("Test.Prepared", "Test/Pose", GraphValueType::Pose, "Prepared at load");
 		prepared.Properties.push_back(AnimationNodeProperty::Bool("Fail", false, "Whether Prepare fails"));

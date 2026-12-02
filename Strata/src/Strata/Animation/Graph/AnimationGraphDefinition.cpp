@@ -4,6 +4,7 @@
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 
 #include "Strata/Animation/Graph/PoseTask.h"
+#include "Strata/Animation/Skeleton.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -32,22 +33,6 @@ namespace Strata
 			return key;
 		}
 
-		std::vector<int32_t> ResolveReferences(const AnimationGraphData& data, std::span<const AnimationNodePropertyDescriptor> descriptors, const std::vector<PropertyValue>& values)
-		{
-			std::vector<int32_t> references(values.size(), -1);
-			for (size_t index = 0; index < descriptors.size() && index < values.size(); index++)
-			{
-				const std::string* name = std::get_if<std::string>(&values[index]);
-				if (!name || name->empty())
-					continue;
-				if (descriptors[index].Role == AnimationPropertyRole::Parameter)
-					references[index] = data.FindParameter(*name);
-				else if (descriptors[index].Role == AnimationPropertyRole::BoneMask)
-					references[index] = data.FindBoneMask(*name);
-			}
-			return references;
-		}
-
 	}
 
 	// Lays the nodes the root graph's result reaches out in dependency order (inputs and the results of a state machine's
@@ -64,6 +49,7 @@ namespace Strata
 		bool Compile()
 		{
 			IndexGraphs();
+			m_MachineIndices.assign(m_Data.StateMachines.size(), -1);
 			for (const AnimationGraphParameter& parameter : m_Data.Parameters)
 			{
 				AnimationParameterDefinition compiled;
@@ -83,10 +69,18 @@ namespace Strata
 			if (!CompileFrom(0, root->second))
 				return false;
 			m_Definition.m_RootNode = m_Graphs[0].Compiled[root->second];
+			// Nodes of state and transition graphs are compiled before their machine: their owners name the document's machine
+			// until now.
+			for (AnimationNodeDefinition& node : m_Definition.m_Nodes)
+			{
+				if (node.Owner.StateMachine >= 0)
+					node.Owner.StateMachine = m_MachineIndices[static_cast<size_t>(node.Owner.StateMachine)];
+			}
 
 			uint64_t offset = 0;
 			uint32_t alignment = 1;
 			uint32_t tasks = 0;
+			uint32_t probes = 0;
 			uint32_t poses = 0;
 			for (AnimationNodeDefinition& node : m_Definition.m_Nodes)
 			{
@@ -98,6 +92,7 @@ namespace Strata
 					return Fail(node.Path, "the graph's nodes need too much memory");
 				alignment = std::max(alignment, nodeAlignment);
 				tasks += node.Descriptor->MaxTasksPerUpdate;
+				probes += node.Descriptor->MaxProbesPerUpdate;
 				if (node.Descriptor->Output == GraphValueType::Pose)
 					poses++;
 				if (node.Descriptor->Persistent)
@@ -106,6 +101,8 @@ namespace Strata
 			m_Definition.m_InstanceAlignment = alignment;
 			m_Definition.m_InstanceSize = static_cast<uint32_t>((offset + alignment - 1) / alignment * alignment);
 			m_Definition.m_TaskCapacity = std::clamp(tasks, 1u, PoseTaskList::c_MaxTasks);
+			// Probe indices are 16 bits wide.
+			m_Definition.m_ProbeCapacity = std::min<uint32_t>(probes, INT16_MAX);
 			// Every pose node's result may be held at once (a pose tree executes depth first), plus a task's temporaries.
 			m_Definition.m_PoseBufferCount = std::clamp(poses + 2, 2u, PoseBufferPool::c_MaxBuffers);
 
@@ -133,6 +130,7 @@ namespace Strata
 			std::unordered_map<std::string, uint32_t> Sources; // LinkKey(to, pin) -> the linked node's index in the graph
 			std::vector<GraphNodeIndex> Compiled;
 			std::vector<uint8_t> Visiting;
+			AnimationNodeOwner Owner; // The document's machine index until the compile ends
 		};
 
 		// A node of a graph the compile reaches.
@@ -185,14 +183,18 @@ namespace Strata
 						continue;
 					const std::string nodePath = Join(m_Graphs[graphIndex].Path, node.Id);
 					const AnimationStateMachine& machine = m_Data.StateMachines[static_cast<size_t>(node.StateMachine)];
-					for (const AnimationGraphState& state : machine.States)
+					for (uint32_t stateIndex = 0; stateIndex < machine.States.size(); stateIndex++)
 					{
+						const AnimationGraphState& state = machine.States[stateIndex];
 						m_Graphs[state.Graph].Path = Join(nodePath, state.Id);
+						m_Graphs[state.Graph].Owner = AnimationNodeOwner { node.StateMachine, static_cast<int32_t>(stateIndex), -1 };
 						pending.push_back(state.Graph);
 					}
-					for (const AnimationGraphTransition& transition : machine.Transitions)
+					for (uint32_t transitionIndex = 0; transitionIndex < machine.Transitions.size(); transitionIndex++)
 					{
+						const AnimationGraphTransition& transition = machine.Transitions[transitionIndex];
 						m_Graphs[transition.Graph].Path = Join(nodePath, transition.Id);
+						m_Graphs[transition.Graph].Owner = AnimationNodeOwner { node.StateMachine, -1, static_cast<int32_t>(transitionIndex) };
 						pending.push_back(transition.Graph);
 					}
 				}
@@ -227,7 +229,7 @@ namespace Strata
 					outDependencies.push_back(Dependency { item.Graph, source->second });
 					continue;
 				}
-				const bool required = pin >= descriptor.Inputs.size() || descriptor.Inputs[pin].Required;
+				const bool required = pin < descriptor.Inputs.size() ? descriptor.Inputs[pin].Required : descriptor.DynamicInputs && descriptor.DynamicInputs->Required;
 				if (required)
 					return Fail(Join(info.Path, node.Id), fmt::format("the input '{}' is not connected", name));
 			}
@@ -246,6 +248,54 @@ namespace Strata
 				}
 			}
 			return true;
+		}
+
+		// Property values with what they name: the parameter, bone mask or resource (an asset, added to the definition's
+		// resources once per handle).
+		AnimationPropertyValues Resolve(std::span<const AnimationNodePropertyDescriptor> descriptors, const std::vector<PropertyValue>& values)
+		{
+			AnimationPropertyValues resolved;
+			resolved.Values = values;
+			resolved.References.assign(values.size(), -1);
+			for (size_t index = 0; index < descriptors.size() && index < values.size(); index++)
+			{
+				const AnimationNodePropertyDescriptor& descriptor = descriptors[index];
+				if (const UUID* handle = std::get_if<UUID>(&values[index]); handle && handle->IsValid())
+				{
+					resolved.References[index] = AddResource(*handle, descriptor.Info.AssetFilter);
+					continue;
+				}
+				const std::string* name = std::get_if<std::string>(&values[index]);
+				if (!name || name->empty())
+					continue;
+				if (descriptor.Role == AnimationPropertyRole::Parameter)
+					resolved.References[index] = m_Data.FindParameter(*name);
+				else if (descriptor.Role == AnimationPropertyRole::BoneMask)
+					resolved.References[index] = m_Data.FindBoneMask(*name);
+			}
+			return resolved;
+		}
+
+		std::vector<std::vector<AnimationPropertyValues>> ResolveLists(std::span<const AnimationNodeListDescriptor> descriptors, const std::vector<AnimationGraphList>& lists)
+		{
+			std::vector<std::vector<AnimationPropertyValues>> resolved(descriptors.size());
+			for (size_t index = 0; index < descriptors.size() && index < lists.size(); index++)
+			{
+				for (const std::vector<PropertyValue>& item : lists[index].Items)
+					resolved[index].push_back(Resolve(descriptors[index].Fields, item));
+			}
+			return resolved;
+		}
+
+		int32_t AddResource(AssetHandle handle, AssetType type)
+		{
+			for (size_t index = 0; index < m_Definition.m_Resources.size(); index++)
+			{
+				if (m_Definition.m_Resources[index].Handle == handle)
+					return static_cast<int32_t>(index);
+			}
+			m_Definition.m_Resources.push_back(AnimationGraphResource { handle, type });
+			return static_cast<int32_t>(m_Definition.m_Resources.size() - 1);
 		}
 
 		GraphNodeIndex FindCompiled(uint32_t graph, std::string_view to, std::string_view pin) const
@@ -268,8 +318,14 @@ namespace Strata
 			compiled.DynamicInputCount = node.DynamicInputs;
 			for (uint32_t pin = 0; pin < descriptor->GetInputCount(node.DynamicInputs); pin++)
 				compiled.Inputs.push_back(FindCompiled(item.Graph, node.Id, descriptor->GetInputName(pin)));
-			compiled.Properties = node.Properties;
-			compiled.References = ResolveReferences(m_Data, descriptor->Properties, node.Properties);
+			compiled.Properties = Resolve(descriptor->Properties, node.Properties);
+			compiled.Lists = ResolveLists(descriptor->Lists, node.Lists);
+			if (descriptor->DynamicInputs)
+			{
+				for (const std::vector<PropertyValue>& values : node.DynamicInputProperties)
+					compiled.DynamicInputProperties.push_back(Resolve(descriptor->DynamicInputs->Properties, values));
+			}
+			compiled.Owner = m_Graphs[item.Graph].Owner;
 
 			if (node.StateMachine >= 0)
 			{
@@ -288,8 +344,8 @@ namespace Strata
 					const AnimationGraphState& state = machine.States[stateIndex];
 					if (state.Id == machine.EntryState)
 						definition.EntryState = stateIndex;
-					definition.States.push_back(AnimationStateDefinition { state.Id, state.Name, state.Properties,
-						ResolveReferences(m_Data, descriptor->StateProperties, state.Properties), results(state.Graph, descriptor->StateResults) });
+					definition.States.push_back(AnimationStateDefinition { state.Id, state.Name, Resolve(descriptor->StateProperties, state.Properties),
+						ResolveLists(descriptor->StateLists, state.Lists), results(state.Graph, descriptor->StateResults) });
 				}
 				auto stateIndex = [&machine](const std::string& id)
 				{
@@ -303,10 +359,11 @@ namespace Strata
 				for (const AnimationGraphTransition& transition : machine.Transitions)
 				{
 					definition.Transitions.push_back(AnimationTransitionDefinition { transition.Id, transition.From.empty() ? -1 : stateIndex(transition.From),
-						stateIndex(transition.To), transition.Properties, ResolveReferences(m_Data, descriptor->TransitionProperties, transition.Properties),
+						stateIndex(transition.To), Resolve(descriptor->TransitionProperties, transition.Properties), ResolveLists(descriptor->TransitionLists, transition.Lists),
 						results(transition.Graph, descriptor->TransitionResults) });
 				}
 				compiled.StateMachine = static_cast<int32_t>(m_Definition.m_StateMachines.size());
+				m_MachineIndices[static_cast<size_t>(node.StateMachine)] = compiled.StateMachine;
 				m_Definition.m_StateMachines.push_back(std::move(definition));
 			}
 
@@ -352,58 +409,77 @@ namespace Strata
 		const AnimationNodeRegistry& m_Registry;
 		AnimationGraphDefinition& m_Definition;
 		std::vector<GraphInfo> m_Graphs;
+		std::vector<int32_t> m_MachineIndices; // Per document state machine: its index in the definition
 		AnimationGraphProblem m_Problem;
 	};
 
-	bool AnimationNodeDefinition::GetBool(uint32_t property) const
+	bool AnimationPropertyValues::GetBool(uint32_t property) const
 	{
-		const bool* value = property < Properties.size() ? std::get_if<bool>(&Properties[property]) : nullptr;
+		const bool* value = property < Values.size() ? std::get_if<bool>(&Values[property]) : nullptr;
 		return value ? *value : false;
 	}
 
-	int32_t AnimationNodeDefinition::GetInt(uint32_t property) const
+	int32_t AnimationPropertyValues::GetInt(uint32_t property) const
 	{
-		const int32_t* value = property < Properties.size() ? std::get_if<int32_t>(&Properties[property]) : nullptr;
+		const int32_t* value = property < Values.size() ? std::get_if<int32_t>(&Values[property]) : nullptr;
 		return value ? *value : 0;
 	}
 
-	float AnimationNodeDefinition::GetFloat(uint32_t property) const
+	float AnimationPropertyValues::GetFloat(uint32_t property) const
 	{
-		const float* value = property < Properties.size() ? std::get_if<float>(&Properties[property]) : nullptr;
+		const float* value = property < Values.size() ? std::get_if<float>(&Values[property]) : nullptr;
 		return value ? *value : 0.0f;
 	}
 
-	glm::vec3 AnimationNodeDefinition::GetVector(uint32_t property) const
+	glm::vec3 AnimationPropertyValues::GetVector(uint32_t property) const
 	{
-		const glm::vec3* value = property < Properties.size() ? std::get_if<glm::vec3>(&Properties[property]) : nullptr;
+		const glm::vec3* value = property < Values.size() ? std::get_if<glm::vec3>(&Values[property]) : nullptr;
 		return value ? *value : glm::vec3(0.0f);
 	}
 
-	const std::string& AnimationNodeDefinition::GetString(uint32_t property) const
+	const std::string& AnimationPropertyValues::GetString(uint32_t property) const
 	{
 		static const std::string s_Empty;
-		const std::string* value = property < Properties.size() ? std::get_if<std::string>(&Properties[property]) : nullptr;
+		const std::string* value = property < Values.size() ? std::get_if<std::string>(&Values[property]) : nullptr;
 		return value ? *value : s_Empty;
 	}
 
-	AssetHandle AnimationNodeDefinition::GetAsset(uint32_t property) const
+	AssetHandle AnimationPropertyValues::GetAsset(uint32_t property) const
 	{
-		const UUID* value = property < Properties.size() ? std::get_if<UUID>(&Properties[property]) : nullptr;
+		const UUID* value = property < Values.size() ? std::get_if<UUID>(&Values[property]) : nullptr;
 		return value ? *value : UUID::Null();
 	}
 
-	int32_t AnimationNodeDefinition::GetReference(uint32_t property) const
+	const AnimationPropertyValues& AnimationNodeDefinition::GetDynamicInputProperties(uint32_t input) const
 	{
-		return property < References.size() ? References[property] : -1;
+		static const AnimationPropertyValues s_None;
+		return input < DynamicInputProperties.size() ? DynamicInputProperties[input] : s_None;
+	}
+
+	JointIndex AnimationNodeInstantiation::GetJoint(uint32_t property) const
+	{
+		const std::string& name = Node.GetString(property);
+		return name.empty() ? c_NoJoint : AnimatedSkeleton.FindJoint(name);
 	}
 
 	Ref<const AnimationGraphDefinition> AnimationGraphDefinition::Compile(const AnimationGraphData& data, const AnimationNodeRegistry& registry, AnimationGraphProblem* outProblem)
 	{
-		if (!data.Validate(registry, outProblem))
+		return Compile(CreateRef<const AnimationGraphData>(data), registry, outProblem);
+	}
+
+	Ref<const AnimationGraphDefinition> AnimationGraphDefinition::Compile(Ref<const AnimationGraphData> data, const AnimationNodeRegistry& registry, AnimationGraphProblem* outProblem)
+	{
+		if (!data)
+		{
+			if (outProblem)
+				*outProblem = AnimationGraphProblem { {}, "there is no graph to compile" };
+			return nullptr;
+		}
+		if (!data->Validate(registry, outProblem))
 			return nullptr;
 		Ref<AnimationGraphDefinition> definition(new AnimationGraphDefinition());
-		definition->m_Data = data;
-		AnimationGraphCompiler compiler(definition->m_Data, registry, *definition);
+		definition->m_Data = std::move(data);
+		AnimationGraphCompiler compiler(*definition->m_Data, registry, *definition);
 		if (!compiler.Compile())
 		{
 			if (outProblem)
@@ -437,9 +513,9 @@ namespace Strata
 	{
 		uint64_t bytes = sizeof(AnimationGraphDefinition) + m_Nodes.size() * sizeof(AnimationNodeDefinition) + m_Parameters.size() * sizeof(AnimationParameterDefinition);
 		for (const AnimationNodeDefinition& node : m_Nodes)
-			bytes += node.Path.capacity() + node.Inputs.size() * sizeof(GraphNodeIndex) + node.Properties.size() * sizeof(PropertyValue);
-		for (const AnimationFlowGraph& graph : m_Data.Graphs)
-			bytes += sizeof(AnimationFlowGraph) + graph.Nodes.size() * sizeof(AnimationGraphNode) + graph.Links.size() * sizeof(AnimationGraphLink);
+			bytes += node.Path.capacity() + node.Inputs.size() * sizeof(GraphNodeIndex) + node.Properties.Values.size() * sizeof(PropertyValue)
+				+ node.DynamicInputProperties.size() * sizeof(AnimationPropertyValues);
+		bytes += m_Resources.size() * sizeof(AnimationGraphResource);
 		for (const AnimationStateMachineDefinition& machine : m_StateMachines)
 			bytes += machine.States.size() * sizeof(AnimationStateDefinition) + machine.Transitions.size() * sizeof(AnimationTransitionDefinition);
 		return bytes;

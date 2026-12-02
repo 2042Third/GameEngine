@@ -408,8 +408,13 @@ namespace Strata
 		// Graph controllers (version 2) are not played by AnimatorInstance: until the graph runtime plays them, the animator
 		// plays its clip, as with a controller that failed to load.
 		const bool controllerIsGraph = requestedController && requestedController->IsGraph();
+		// A graph that does not compile (being edited) is reported with its problem, as a controller that failed to load.
+		std::string graphProblem;
 		if (controllerIsGraph)
+		{
+			graphProblem = requestedController->GetGraphProblem();
 			requestedController.reset();
+		}
 		if (Ref<AnimationController> controller = std::move(requestedController))
 		{
 			if (controller != set.Controller)
@@ -429,7 +434,9 @@ namespace Strata
 				set.ControllerId = 0;
 				controllerChanged = true;
 			}
-			if (set.ControllerFailed && controllerIsGraph)
+			if (set.ControllerFailed && controllerIsGraph && !graphProblem.empty())
+				failures.push_back(fmt::format("the animation graph {} does not compile ({}); the animator plays its clip", DescribeAsset(set.ControllerHandle), graphProblem));
+			else if (set.ControllerFailed && controllerIsGraph)
 				failures.push_back(fmt::format("the animation controller {} is an animation graph (version 2), which animators do not play yet; the animator plays its clip",
 					DescribeAsset(set.ControllerHandle)));
 			else if (set.ControllerFailed)

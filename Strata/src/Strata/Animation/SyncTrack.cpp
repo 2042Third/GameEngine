@@ -266,10 +266,12 @@ namespace Strata
 	SyncTrackTime SyncTrack::GetTime(float percentage, bool withOffset) const
 	{
 		const int32_t eventCount = GetEventCount();
+		const int32_t offset = withOffset ? m_StartEventOffset : 0;
 		// The end of the animation is the end of the last event, not the start of the first. (Esoterica assumes that the last
-		// event ends at 1; one that wraps past it ends at the first event's start, and 1 is then a time within it.)
+		// event ends at 1; one that wraps past it ends at the first event's start, and 1 is then a time within it. It also
+		// returns the last event's index without the start offset, which names another event on tracks that have one.)
 		if (percentage == 1.0f && m_Events[0].StartTime == 0.0f)
-			return SyncTrackTime { eventCount - 1, 1.0f };
+			return SyncTrackTime { ClampIndexToTrack(eventCount - 1 - offset), 1.0f };
 
 		int32_t loopCount = 0;
 		float through = 0.0f;
@@ -302,7 +304,6 @@ namespace Strata
 		time.PercentageThrough = std::clamp(time.PercentageThrough, 0.0f, 1.0f);
 
 		// Esoterica adds the loop count's events before wrapping, which the wrap takes away again: only the offset counts.
-		const int32_t offset = withOffset ? m_StartEventOffset : 0;
 		time.EventIndex = ClampIndexToTrack(time.EventIndex - offset);
 		return time;
 	}

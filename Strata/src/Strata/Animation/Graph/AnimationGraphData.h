@@ -17,6 +17,7 @@ namespace Strata
 {
 
 	class AnimationNodeRegistry;
+	struct AnimationNodeDescriptor;
 
 	// The first problem found in a graph document: where (the path of ids from the root graph to the node, state,
 	// transition or link: "Locomotion/Walk/Clip") and what.
@@ -85,6 +86,14 @@ namespace Strata
 		bool operator==(const AnimationGraphLink&) const = default;
 	};
 
+	// The items of a list property (AnimationNodeListDescriptor): per item one value per field, in the fields' order.
+	struct AnimationGraphList
+	{
+		std::vector<std::vector<PropertyValue>> Items;
+
+		bool operator==(const AnimationGraphList&) const = default;
+	};
+
 	struct AnimationGraphNode
 	{
 		std::string Id;
@@ -93,6 +102,9 @@ namespace Strata
 		glm::vec2 Position = glm::vec2(0.0f);
 		std::vector<PropertyValue> Properties; // One per property of the type, in the descriptor's order
 		uint32_t DynamicInputs = 0;            // Types with dynamic inputs: how many
+		// Types whose dynamic inputs have properties: per input its values (DynamicInputs rows); otherwise empty.
+		std::vector<std::vector<PropertyValue>> DynamicInputProperties;
+		std::vector<AnimationGraphList> Lists; // One per list of the type, in the descriptor's order
 		int32_t StateMachine = -1;             // State machine types: index into AnimationGraphData::StateMachines
 
 		bool operator==(const AnimationGraphNode&) const = default;
@@ -125,6 +137,7 @@ namespace Strata
 		std::string Name; // Unique in its machine: what IAnimatorControl::Play names
 		glm::vec2 Position = glm::vec2(0.0f);
 		std::vector<PropertyValue> Properties; // The machine type's StateProperties
+		std::vector<AnimationGraphList> Lists; // The machine type's StateLists
 		uint32_t Graph = 0;                    // Index into AnimationGraphData::Graphs
 
 		bool operator==(const AnimationGraphState&) const = default;
@@ -136,6 +149,7 @@ namespace Strata
 		std::string From; // A state's id; "": from any state
 		std::string To;
 		std::vector<PropertyValue> Properties; // The machine type's TransitionProperties
+		std::vector<AnimationGraphList> Lists; // The machine type's TransitionLists
 		uint32_t Graph = 0;                    // Index into AnimationGraphData::Graphs
 
 		bool operator==(const AnimationGraphTransition&) const = default;
@@ -189,9 +203,16 @@ namespace Strata
 		// Checks data built in code (commands) by the rules FromJson applies.
 		bool Validate(const AnimationNodeRegistry& registry, AnimationGraphProblem* outProblem = nullptr) const;
 
-		// A node with the default values of its type's properties (and its minimum of dynamic inputs); none for an
-		// unknown type.
+		// A node with the default values of its type's properties (and its minimum of dynamic inputs, empty lists); none for
+		// an unknown type.
 		static std::optional<AnimationGraphNode> MakeNode(const AnimationNodeRegistry& registry, std::string id, std::string_view type);
+		// Sets how many dynamic inputs a node has, keeping the properties of those that stay and giving new ones the
+		// defaults. False (the node unchanged) for a type without dynamic inputs or a count outside its range.
+		static bool SetDynamicInputCount(const AnimationNodeRegistry& registry, AnimationGraphNode& node, uint32_t count);
+		// Gives a state or transition the default properties and empty lists of a machine type; false for a type that is no
+		// state machine.
+		static bool MakeStateDefaults(const AnimationNodeDescriptor& machine, AnimationGraphState& state);
+		static bool MakeTransitionDefaults(const AnimationNodeDescriptor& machine, AnimationGraphTransition& transition);
 
 		// The node with an id anywhere in the document (and the graph holding it), or null.
 		const AnimationGraphNode* FindNode(std::string_view id, uint32_t* outGraph = nullptr) const;
@@ -202,6 +223,8 @@ namespace Strata
 		std::vector<AssetHandle> CollectReferences(const AnimationNodeRegistry& registry) const;
 		// The number of nodes in every graph.
 		uint32_t GetNodeCount() const;
+		// An estimate of the bytes the document holds.
+		uint64_t GetMemoryUsage() const;
 
 		bool operator==(const AnimationGraphData&) const = default;
 	};

@@ -536,16 +536,19 @@ namespace Strata
 	Ref<AnimationController> AnimationController::CreateGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError)
 	{
 		AnimationGraphProblem problem;
-		Ref<const AnimationGraphDefinition> graph = AnimationGraphDefinition::Compile(data, registry, &problem);
-		if (!graph)
+		if (!data.Validate(registry, &problem))
 		{
 			if (outError)
 				*outError = problem.ToString();
 			return nullptr;
 		}
 		Ref<AnimationController> controller(new AnimationController());
-		controller->m_Graph = std::move(graph);
+		controller->m_GraphData = CreateRef<const AnimationGraphData>(data);
 		controller->m_Registry = &registry;
+		// A graph being edited may not compile yet: the controller keeps its data and says why it plays nothing.
+		controller->m_Graph = AnimationGraphDefinition::Compile(controller->m_GraphData, registry, &problem);
+		if (!controller->m_Graph)
+			controller->m_GraphProblem = problem.ToString();
 		return controller;
 	}
 
@@ -619,8 +622,8 @@ namespace Strata
 	{
 		nlohmann::json json;
 		json["Strata"] = { { "Format", c_DocumentKey }, { "Version", GetFormatVersion() } };
-		if (m_Graph && m_Registry)
-			json[std::string(c_DocumentKey)] = m_Graph->GetData().ToJson(*m_Registry);
+		if (m_GraphData && m_Registry)
+			json[std::string(c_DocumentKey)] = m_GraphData->ToJson(*m_Registry);
 		else
 			json[std::string(c_DocumentKey)] = DataToJson(m_Data);
 		return json;
@@ -634,6 +637,8 @@ namespace Strata
 			bytes += state.Name.capacity() + state.Events.size() * sizeof(AnimationEvent);
 		for (const AnimationTransition& transition : m_Data.Transitions)
 			bytes += transition.Conditions.size() * sizeof(AnimationCondition);
+		if (m_GraphData)
+			bytes += m_GraphData->GetMemoryUsage() + m_GraphProblem.capacity();
 		if (m_Graph)
 			bytes += m_Graph->GetMemoryUsage();
 		return AssetMemoryUsage { bytes };

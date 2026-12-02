@@ -2260,9 +2260,10 @@ in `AnimationSystem`, an animator with a graph controller plays its clip and say
   that last until the next marker, the last wrapping to the first), times as an event index plus the fraction through
   it, start-event offsets, update ranges and blends of two tracks with the least common multiple of their event counts
   (at most `SyncTrack::c_MaxEvents`; past it the dominant track stays as it is). Tracks never allocate. Ported from
-  `AnimationSyncTrack.*` closely, with four fixes, each tested: times before the start count backwards (floor, not the
-  integer part), the closest-event search includes event 0, the not-found index is the start event's (0), and the time 1
-  is the end of the last event only on tracks whose first event starts at 0.
+  `AnimationSyncTrack.*` closely, with six fixes, each tested: times before the start count backwards (floor, not the
+  integer part), the closest-event search includes event 0, the not-found index is the start event's (0), the time 1
+  is the end of the last event only on tracks whose first event starts at 0 and names that event with the track's start
+  offset, and `UpdateEventTime` reads and returns times with the same offset (Esoterica read the start with the offset and returned the end without it, and the other way round).
 - **The document** (`AnimationGraphData`, plain data as `AnimationControllerData` is): the "AnimationController" object of a
   version 2 document. `FromJson` reads it, `Validate` checks data built in code by the same rules, `ToJson` writes the
   canonical form (every property, so `FromJson(ToJson(data)) == data`); `AnimationGraphDefinition::Compile` adds what a graph
@@ -2278,15 +2279,33 @@ in `AnimationSystem`, an animator with a graph controller plays its clip and say
 - **The runtime contract** (Esoterica's shapes): `GraphNode`, `PoseNode` (duration, current and previous time as fractions,
   a sync track, `Update(context, syncRange)` returning a `PoseNodeResult`: its task, root motion and sampled event range)
   and `ValueNode` (`GetValue<T>`, cached by update id); initialization is reference counted, and nodes initialize and shut
-  down their inputs. `GraphContext` carries the update id, time step, skeleton, parameters, branch state, layer, the task
-  list and the sampled event buffer. Pose tasks are trivially copyable structs (`c_Name`, `c_Stage`, a static `Execute`)
-  recorded into the instance's `PoseTaskList` (capacity fixed by the definition, no heap per task) with up to four
-  dependencies; they run in registration order with buffers of a `PoseBufferPool` (each worker its own), pre-physics then
-  post-physics. `AnimationGraphDefinition` lays the nodes the root reaches out in dependency order in one aligned block
-  (inputs before readers, the root last) and bounds the tasks and pose buffers; `AnimationGraphInstance` makes the nodes,
-  holds the parameters, updates and executes. Nothing allocates while it runs.
+  down their inputs. `GraphContext` carries the update id, time step, skeleton, its binding, the world transform and its
+  inverse, parameters, the instance's nodes, branch state, the layer (`GraphLayerContext`: weight, root motion weight,
+  additive flag and a `BoneMaskTaskList`, the fixed list of bone mask operations a mask pin carries), the task list, the
+  sampled event buffer (events typed: id, foot phase or transition rule, `AnimationEventTypes.h`) and the probe buffer.
+  Pose tasks are trivially copyable structs (`c_Name`, `c_Stage`, a static `Execute`) recorded into the instance's
+  `PoseTaskList` (capacity fixed by the definition, no heap per task) with up to four dependencies; they run in
+  registration order, pre-physics then post-physics, and see the stage's `PoseTaskStageContext` (skeleton, time step,
+  world transform and inverse, probe results). The pre-physics stage borrows a worker's `PoseBufferPool`, free again when
+  it returns: results the waiting tasks read move into the instance's own pool (`MovePendingResults`), so one worker serves
+  any number of animators that wait for physics. Nodes that need the world after physics (foot IK) request **probes**
+  (`GraphContext::RequestProbe`, at most `MaxProbesPerUpdate` per node type) in their update; the animation system casts
+  them after physics and writes the results (`AnimationGraphInstance::GetProbeResults`) before the post-physics stage,
+  which `ExecutePostPhysicsTasks` runs at the world transform physics left. `AnimationGraphDefinition` lays the nodes the
+  root reaches out in dependency order in one aligned block (inputs before readers, the root last), bounds the tasks,
+  probes and pose buffers, records where each node sits (`AnimationNodeOwner`: its state machine and the state or
+  transition whose graph holds it, so a condition finds the state it leaves) and lists the assets the nodes name once each
+  (`GetResources`; an asset property's reference is its index). `AnimationGraphBinding` is a definition on one skeleton:
+  bone masks as feathered weights per joint and the joints Joint properties name, with the names the skeleton lacks as
+  problems; it is made once per pair. `AnimationGraphInstance` takes the definition, skeleton, loaded resources and
+  binding, makes the nodes (their instantiation sees the skeleton, binding and `GetResource<T>`), holds the parameters,
+  updates and executes. Nothing allocates while it runs.
+- **Controllers** keep a version 2 document's data whether it compiles or not (`GetGraphData`); `GetGraph` is the compiled
+  definition, null with `GetGraphProblem` saying why while a graph being edited does not compile. Only data that does not
+  validate is refused at load.
 - **Tests:** `Tests::GraphTestHarness` (`StrataTests/src/Animation/GraphTestHarness.h`) runs a definition on a skeleton
-  without a scene: each update is the graph's update and both task stages. Node families test themselves with it, with
+  without a scene: each update is the graph's update and both task stages, with the world transforms and probe results
+  a test sets (`SetWorldTransform`, `SetPostPhysicsWorldTransform`, `SetProbeResult`) and the resources it passes. Node families test themselves with it, with
   test-only node types in a registry of their own (`Tests::GetTestNodeRegistry`, `TestGraphNodes.h`). Their suites are
   `Animation.Graph.*` (shard `AnimationGraph`). The feature test runs every version 2 controller of the feature project in
   the harness and fails when a registered node type is in none of them.
@@ -2303,8 +2322,9 @@ keep their defaults):
     "Graph": <graph> } }
 <graph> = { "Nodes": [ <node> ], "Links": [ { "From": node id, "To": node id or "$Result", "Pin": input or result name } ],
   "Comments": [ { "Id", "Text", "Position": [x, y], "Size": [w, h] } ], "ResultPosition": [x, y] }
-<node> = { "Id", "Type", "Name" (optional), "Position": [x, y] (optional), "Properties": { name: value } (optional),
-  "DynamicInputs": count (types with dynamic inputs; default their minimum),
+<node> = { "Id", "Type", "Name" (optional), "Position": [x, y] (optional),
+  "Properties": { name: value, list name: [ { field: value } ] } (optional),
+  "DynamicInputs": count, or [ { name: value } ] per input (types with dynamic inputs; default their minimum),
   "StateMachine": { "EntryState": state id,                             (state machine types only, and required there)
     "States": [ { "Id", "Name", "Position", "Properties", "Graph": <graph> } ],
     "Transitions": [ { "Id", "From": state id or "AnyState": true, "To": state id, "Properties", "Graph": <graph> } ] } }
@@ -2321,6 +2341,14 @@ keep their defaults):
   null). Properties of role Parameter name a parameter of an accepted type, BoneMask a bone mask of the document; Joint
   names a joint (checked when an instance binds a skeleton); empty references are valid only where the property allows
   them.
+- **Per-input properties:** a type whose dynamic pins have properties (`AnimationDynamicPins::Properties`, a layer's
+  weight) writes `DynamicInputs` as an array, an object of those properties per input (left out: defaults); a count gives
+  every input the defaults, and types without them always write a count. Dynamic pins are required unless the type says
+  otherwise (`AnimationDynamicPins::Required`).
+- **Lists:** a list property (`AnimationNodeDescriptor::Lists`, `StateLists`, `TransitionLists`: a state's timed events)
+  sits in `Properties` as an array of objects of its fields, at most its `MaxItems`; fields follow the property rules.
+- **Layers:** `Layer` is a value type of its own (`LayerNode`): a layer output feeds one input, as a pose output does, and
+  only inputs of type Layer.
 - Limits: 256 parameters, 64 bone masks of 4,096 weights, 4,096 nodes and 1,024 graphs per document, 256 states and 1,024
   transitions per machine, 8,192 links and 1,024 comments per graph, state machines 16 deep.
 - Compiling adds: the root's `Pose` result, every required input of the nodes the root reaches and every required

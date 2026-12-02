@@ -1,6 +1,7 @@
 // Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/Graph/Animation_RuntimeGraph_SampledEvents.h
 #pragma once
 
+#include "Strata/Animation/AnimationEventTypes.h"
 #include "Strata/Animation/Graph/AnimationGraphTypes.h"
 
 #include <algorithm>
@@ -22,8 +23,8 @@ namespace Strata
 		Generic       // A node other than a state
 	};
 
-	// An event sampled during an update: an animation event (from a clip, in its range of the update) or a graph event
-	// (from a node). Weights follow the blends and transitions the event passed through; events from a branch being left
+	// An event sampled during an update: an animation event (from a clip, in its range of the update; its EventType says
+	// what it means, with its foot phase or transition rule) or a graph event (from a node; GraphType says which). Weights follow the blends and transitions the event passed through; events from a branch being left
 	// are inactive, and nodes may mark events ignored (a layer that ignores its events). Name views text of the asset that
 	// holds the event, which outlives the update.
 	struct SampledEvent
@@ -32,7 +33,10 @@ namespace Strata
 		std::string_view Name;
 		GraphNodeIndex SourceNode = c_NoGraphNode;
 		bool IsGraphEvent = false;
-		GraphEventType GraphType = GraphEventType::Generic; // Graph events
+		GraphEventType GraphType = GraphEventType::Generic;       // Graph events
+		AnimationEventType EventType = AnimationEventType::ID;    // Animation events
+		FootPhase Foot = FootPhase::None;                         // Animation events of type Foot
+		TransitionRule Rule = TransitionRule::AllowTransition;    // Animation events of type Transition
 		bool IsFromActiveBranch = true;
 		bool IsIgnored = false;
 		float Weight = 1.0f;

@@ -448,3 +448,105 @@ TEST_SUITE("Animation.Graph.Schema")
 		}
 	}
 }
+
+TEST_SUITE("Animation.Graph.Schema")
+{
+	TEST_CASE("Per-input properties, lists and layer inputs round-trip and are checked")
+	{
+		const AnimationNodeRegistry& registry = GetTestNodeRegistry();
+		Json layers = NodeJson("Layers", "Test.Layers", { { "Events", Array({ { { "ID", "Step" }, { "Time", 0.5 } } }) } });
+		layers["DynamicInputs"] = Array({ { { "Weight", 0.25 }, { "Joint", "Elbow" } }, { { "Weight", 0.75 } } });
+		const Json content = GraphContentJson(Array({ NodeJson("Base", "ReferencePose"), NodeJson("Over", "ReferencePose"), NodeJson("Layer", "Test.Layer"), layers }),
+			Array({ LinkJson("Over", "Layer", "Input"), LinkJson("Base", "Layers", "Base"), LinkJson("Layer", "Layers", "Layer0"), LinkJson("Layers", "$Result", "Pose") }));
+		AnimationGraphProblem problem;
+		const std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(content, registry, &problem);
+		REQUIRE_MESSAGE(data, problem.ToString());
+		const AnimationGraphNode& node = data->Graphs[0].Nodes[3];
+		CHECK(node.DynamicInputs == 2);
+		REQUIRE(node.DynamicInputProperties.size() == 2);
+		CHECK(node.DynamicInputProperties[0] == std::vector<PropertyValue> { 0.25f, std::string("Elbow") });
+		// What an input leaves out takes the default.
+		CHECK(node.DynamicInputProperties[1] == std::vector<PropertyValue> { 0.75f, std::string() });
+		REQUIRE(node.Lists.size() == 1);
+		REQUIRE(node.Lists[0].Items.size() == 1);
+		CHECK(node.Lists[0].Items[0] == std::vector<PropertyValue> { std::string("Step"), 0.5f });
+
+		const Json written = data->ToJson(registry);
+		CHECK(written["Graph"]["Nodes"][3]["DynamicInputs"].size() == 2);
+		CHECK(written["Graph"]["Nodes"][3]["Properties"]["Events"][0]["ID"] == "Step");
+		const std::optional<AnimationGraphData> again = AnimationGraphData::FromJson(written, registry, &problem);
+		REQUIRE_MESSAGE(again, problem.ToString());
+		CHECK(*again == *data);
+		CHECK(again->ToJson(registry) == written);
+
+		// A count gives every input the defaults; dynamic inputs of a type without properties stay a count.
+		Json counted = content;
+		counted["Graph"]["Nodes"][3]["DynamicInputs"] = 1;
+		counted["Graph"]["Links"] = Array({ LinkJson("Base", "Layers", "Base"), LinkJson("Layers", "$Result", "Pose") });
+		const std::optional<AnimationGraphData> defaults = AnimationGraphData::FromJson(counted, registry, &problem);
+		REQUIRE_MESSAGE(defaults, problem.ToString());
+		CHECK(defaults->Graphs[0].Nodes[3].DynamicInputProperties == std::vector<std::vector<PropertyValue>> { { 1.0f, std::string() } });
+		CHECK(GraphTestHarness::GetProblem(counted, registry).empty());
+
+		// Wrong per-input values, unknown members, too many list items and a layer read twice are refused.
+		Json wrongValue = content;
+		wrongValue["Graph"]["Nodes"][3]["DynamicInputs"][1]["Weight"] = 2.0;
+		CheckProblem(wrongValue, "Layers/Layer1", "property 'Weight' must be between 0 and 1, not 2");
+		Json unknownInputMember = content;
+		unknownInputMember["Graph"]["Nodes"][3]["DynamicInputs"][0]["Speed"] = 1.0;
+		CheckProblem(unknownInputMember, "Layers", "Speed");
+		Json unknownField = content;
+		unknownField["Graph"]["Nodes"][3]["Properties"]["Events"][0]["Bogus"] = 1;
+		CheckProblem(unknownField, "Layers", "Bogus");
+		Json longList = content;
+		for (int item = 0; item < 4; item++)
+			longList["Graph"]["Nodes"][3]["Properties"]["Events"].push_back({ { "ID", "Step" }, { "Time", 0.5 } });
+		CheckProblem(longList, "Layers", "list 'Events' has at most 4 items");
+		Json notAList = content;
+		notAList["Graph"]["Nodes"][3]["Properties"]["Events"] = 3;
+		CheckProblem(notAList, "Layers", "list 'Events' must be an array");
+		Json twice = content;
+		twice["Graph"]["Nodes"][3]["DynamicInputs"] = 2;
+		twice["Graph"]["Links"].push_back(LinkJson("Layer", "Layers", "Layer1"));
+		CheckProblem(twice, "Layer", "a layer feeds one input only");
+		// A layer is no pose: it does not link to pose inputs.
+		Json mismatch = content;
+		mismatch["Graph"]["Links"] = Array({ LinkJson("Over", "Layer", "Input"), LinkJson("Layer", "Layers", "Base"), LinkJson("Layers", "$Result", "Pose") });
+		CHECK_FALSE(GraphTestHarness::GetProblem(mismatch, registry).empty());
+
+		// The registry describes per-input properties and lists to agents.
+		const AnimationNodeDescriptor* descriptor = registry.Find("Test.Layers");
+		REQUIRE(descriptor);
+		CHECK(descriptor->FindList("Events") == 0);
+		CHECK(descriptor->FindDynamicInputProperty("Weight") == 0);
+		CHECK(descriptor->FindDynamicInputProperty("Speed") == -1);
+	}
+
+	TEST_CASE("Graphs that do not compile still load, keeping their data and the problem")
+	{
+		std::string error;
+		// The result is left unconnected while the graph is edited.
+		const Json open = GraphContentJson(Array({ NodeJson("Rest", "ReferencePose") }), Json::array());
+		const Ref<AnimationController> controller = AnimationController::FromJson(GraphControllerJson(open), &error);
+		REQUIRE_MESSAGE(controller, error);
+		CHECK(controller->IsGraph());
+		CHECK(controller->GetFormatVersion() == 2);
+		REQUIRE(controller->GetGraphData());
+		CHECK(controller->GetGraphData()->GetNodeCount() == 1);
+		CHECK_FALSE(controller->GetGraph());
+		CHECK(controller->GetGraphProblem() == "$Result: the graph's Pose result is not connected");
+		CHECK(controller->Serialize()["AnimationController"] == controller->GetGraphData()->ToJson(AnimationNodeRegistry::GetProcessRegistry()));
+		CHECK(controller->GetMemoryUsage().Cpu > 0);
+
+		// A node type's Prepare refusing the graph is kept the same way.
+		const Json refused = Single(NodeJson("p", "Test.Prepared", { { "Fail", true } }));
+		const Ref<AnimationController> prepared = AnimationController::FromJson(GraphControllerJson(refused), GetTestNodeRegistry(), &error);
+		REQUIRE_MESSAGE(prepared, error);
+		CHECK_FALSE(prepared->GetGraph());
+		CHECK(prepared->GetGraphProblem().find("the node was asked to fail") != std::string::npos);
+
+		// Data that does not validate is still refused.
+		CHECK_FALSE(AnimationController::FromJson(GraphControllerJson(Single(NodeJson("a", "Nope"))), &error));
+		CHECK(error == "a: unknown node type 'Nope'");
+	}
+}

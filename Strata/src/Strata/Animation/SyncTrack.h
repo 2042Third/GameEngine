@@ -133,14 +133,16 @@ namespace Strata
 		float GetEventDuration(int32_t eventIndex) const { return GetEventDuration(eventIndex, true); }
 		float GetEventDurationWithoutOffset(int32_t eventIndex) const { return GetEventDuration(eventIndex, false); }
 
-		// The sync time a fraction `delta` of the track after `startTime` (with offset), and without offset.
+		// The sync time a fraction `delta` of the track after `startTime` (with offset), and without offset. (Esoterica reads
+		// the start with the offset and returns the end without it, and the other way round: tracks with a start offset would
+		// jump by the offset on every update.)
 		SyncTrackTime UpdateEventTime(const SyncTrackTime& startTime, float delta) const
 		{
-			return GetTime(GetPercentageThrough(startTime, true) + delta, false);
+			return GetTime(GetPercentageThrough(startTime, true) + delta, true);
 		}
 		SyncTrackTime UpdateEventTimeWithoutOffset(const SyncTrackTime& startTime, float delta) const
 		{
-			return GetTime(GetPercentageThrough(startTime, false) + delta, true);
+			return GetTime(GetPercentageThrough(startTime, false) + delta, false);
 		}
 
 		SyncTrackTime GetStartTime() const { return SyncTrackTime { 0, 0.0f }; }

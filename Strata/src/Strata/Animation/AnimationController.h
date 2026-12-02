@@ -111,7 +111,9 @@ namespace Strata
 	// Version 2 documents hold an animation graph instead (the same asset type: AnimatorComponent, commands and the asset
 	// browser treat both alike): their "AnimationController" object is AnimationGraphData's JSON form (Developer Guide,
 	// "Animation graphs"), validated and compiled at load (AnimationGraphDefinition) against the process node registry.
-	// IsGraph tells them apart; a graph controller has no states of version 1 (GetData is empty).
+	// IsGraph tells them apart; a graph controller has no states of version 1 (GetData is empty). It keeps its document's
+	// data whether it compiles or not (GetGraphData), so editors can open and fix incomplete graphs; GetGraph is null and
+	// GetGraphProblem says why while it does not compile.
 	class AnimationController : public Asset
 	{
 	public:
@@ -131,7 +133,9 @@ namespace Strata
 
 		// Validates; null with the reason (the first problem found).
 		static Ref<AnimationController> Create(AnimationControllerData data, std::string* outError = nullptr);
-		// A graph controller of valid, complete data (AnimationGraphDefinition::Compile); null with the first problem.
+		// A graph controller of valid data (AnimationGraphData::Validate; null with the first problem otherwise). Data that
+		// validates but does not compile (a result or required input left open while it is edited, a node's Prepare
+		// refusing it) still makes a controller: it keeps the data and the compile problem, and plays nothing.
 		static Ref<AnimationController> CreateGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError = nullptr);
 		// Either version; graphs against the process node registry, or the one given.
 		static Ref<AnimationController> FromJson(const nlohmann::json& json, std::string* outError = nullptr);
@@ -146,10 +150,13 @@ namespace Strata
 
 		AssetMemoryUsage GetMemoryUsage() const override;
 
-		uint32_t GetFormatVersion() const { return m_Graph ? c_GraphFormatVersion : c_FormatVersion; }
-		bool IsGraph() const { return m_Graph != nullptr; }
-		// Graph controllers: the compiled graph (its GetData() is the document's data); null for version 1.
+		uint32_t GetFormatVersion() const { return m_GraphData ? c_GraphFormatVersion : c_FormatVersion; }
+		bool IsGraph() const { return m_GraphData != nullptr; }
+		// Graph controllers: the document's data (null for version 1), the compiled graph (null for version 1 and for data
+		// that does not compile) and, when it does not compile, the first problem with its path ("" otherwise).
+		const Ref<const AnimationGraphData>& GetGraphData() const { return m_GraphData; }
 		const Ref<const AnimationGraphDefinition>& GetGraph() const { return m_Graph; }
+		const std::string& GetGraphProblem() const { return m_GraphProblem; }
 		const AnimationControllerData& GetData() const { return m_Data; }
 		const std::vector<AnimationParameter>& GetParameters() const { return m_Data.Parameters; }
 		const std::vector<AnimationState>& GetStates() const { return m_Data.States; }
@@ -170,7 +177,9 @@ namespace Strata
 		std::vector<uint32_t> m_TransitionOrder;   // Transition indices grouped by source state
 		std::vector<uint32_t> m_StateTransitionStart; // Per state (and one past the end): its range in m_TransitionOrder
 		std::vector<uint32_t> m_AnyStateTransitions;
+		Ref<const AnimationGraphData> m_GraphData;
 		Ref<const AnimationGraphDefinition> m_Graph;
+		std::string m_GraphProblem;
 		const AnimationNodeRegistry* m_Registry = nullptr; // Graphs: the registry they were compiled against (Serialize)
 	};
 

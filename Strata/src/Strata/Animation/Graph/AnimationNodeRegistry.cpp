@@ -69,12 +69,6 @@ namespace Strata
 				outProperties[property.Info.Name] = GetAnimationPropertySchema(property);
 		}
 
-		nlohmann::json PropertiesObjectSchema(std::span<const AnimationNodePropertyDescriptor> properties, std::string description)
-		{
-			nlohmann::json schemaProperties = nlohmann::json::object();
-			AddProperties(schemaProperties, properties);
-			return { { "type", "object" }, { "description", std::move(description) }, { "properties", std::move(schemaProperties) }, { "additionalProperties", false } };
-		}
 
 		bool CheckPins(std::span<const AnimationPinDescriptor> pins, std::string_view what, std::unordered_set<std::string>& names, std::string& outError)
 		{
@@ -155,6 +149,43 @@ namespace Strata
 						return reason(*static_cast<const AnimationNodePropertyView*>(node));
 					};
 				}
+			}
+			return true;
+		}
+
+		// Lists: valid names that no property or other list of the same owner has, 1 to c_MaxItemsLimit items, valid fields.
+		bool CheckLists(std::vector<AnimationNodeListDescriptor>& lists, const std::vector<AnimationNodePropertyDescriptor>& properties, std::string_view what,
+			std::string& outError)
+		{
+			std::unordered_set<std::string> names;
+			for (const AnimationNodePropertyDescriptor& property : properties)
+				names.insert(property.Info.Name);
+			for (AnimationNodeListDescriptor& list : lists)
+			{
+				if (!IsValidPinName(list.Name))
+				{
+					outError = fmt::format("{} list '{}' needs a name of letters, digits and '_'", what, list.Name);
+					return false;
+				}
+				if (!names.insert(list.Name).second)
+				{
+					outError = fmt::format("{} list '{}' has the name of another property or list", what, list.Name);
+					return false;
+				}
+				if (list.MaxItems == 0 || list.MaxItems > AnimationNodeListDescriptor::c_MaxItemsLimit)
+				{
+					outError = fmt::format("{} list '{}' holds 1 to {} items at most", what, list.Name, AnimationNodeListDescriptor::c_MaxItemsLimit);
+					return false;
+				}
+				if (list.Fields.empty())
+				{
+					outError = fmt::format("{} list '{}' needs fields", what, list.Name);
+					return false;
+				}
+				if (!CheckProperties(list.Fields, fmt::format("{} list '{}' field", what, list.Name), outError))
+					return false;
+				if (list.DisplayName.empty())
+					list.DisplayName = Utils::PascalCaseToDisplayName(list.Name);
 			}
 			return true;
 		}
@@ -265,6 +296,28 @@ namespace Strata
 		return nullptr;
 	}
 
+	int32_t AnimationNodeDescriptor::FindList(std::string_view name) const
+	{
+		for (size_t index = 0; index < Lists.size(); index++)
+		{
+			if (Lists[index].Name == name)
+				return static_cast<int32_t>(index);
+		}
+		return -1;
+	}
+
+	int32_t AnimationNodeDescriptor::FindDynamicInputProperty(std::string_view name) const
+	{
+		if (!DynamicInputs)
+			return -1;
+		for (size_t index = 0; index < DynamicInputs->Properties.size(); index++)
+		{
+			if (DynamicInputs->Properties[index].Info.Name == name)
+				return static_cast<int32_t>(index);
+		}
+		return -1;
+	}
+
 	int32_t AnimationNodeDescriptor::FindProperty(std::string_view name) const
 	{
 		for (size_t index = 0; index < Properties.size(); index++)
@@ -297,7 +350,7 @@ namespace Strata
 		}
 		if (number >= dynamicInputs)
 			return std::nullopt;
-		return ResolvedPin { static_cast<uint32_t>(Inputs.size()) + number, DynamicInputs->Type, true };
+		return ResolvedPin { static_cast<uint32_t>(Inputs.size()) + number, DynamicInputs->Type, DynamicInputs->Required };
 	}
 
 	std::string AnimationNodeDescriptor::GetInputName(uint32_t index) const
@@ -341,6 +394,8 @@ namespace Strata
 			return fail(fmt::format("a node registers at most {} tasks per update", c_MaxTasksPerNode));
 		if (descriptor.Output != GraphValueType::Pose && descriptor.MaxTasksPerUpdate > 0)
 			return fail("only pose nodes register pose tasks");
+		if (descriptor.MaxProbesPerUpdate > c_MaxProbesPerNode)
+			return fail(fmt::format("a node requests at most {} probes per update", c_MaxProbesPerNode));
 
 		std::unordered_set<std::string> pinNames;
 		if (!CheckPins(descriptor.Inputs, "input", pinNames, error))
@@ -357,8 +412,10 @@ namespace Strata
 				if (pin.Name.starts_with(dynamic.Prefix))
 					return fail(fmt::format("input '{}' starts with the dynamic inputs' prefix '{}'", pin.Name, dynamic.Prefix));
 			}
+			if (!CheckProperties(descriptor.DynamicInputs->Properties, "dynamic input", error))
+				return fail(error);
 		}
-		if (!CheckProperties(descriptor.Properties, "node", error))
+		if (!CheckProperties(descriptor.Properties, "node", error) || !CheckLists(descriptor.Lists, descriptor.Properties, "node", error))
 			return fail(error);
 
 		if (descriptor.IsStateMachine)
@@ -373,19 +430,22 @@ namespace Strata
 				[](const AnimationPinDescriptor& pin) { return pin.Type == GraphValueType::Pose && pin.Required; });
 			if (!statePose)
 				return fail("a state's graph needs a required Pose result");
-			if (!CheckProperties(descriptor.StateProperties, "state", error) || !CheckProperties(descriptor.TransitionProperties, "transition", error))
+			if (!CheckProperties(descriptor.StateProperties, "state", error) || !CheckProperties(descriptor.TransitionProperties, "transition", error)
+				|| !CheckLists(descriptor.StateLists, descriptor.StateProperties, "state", error)
+				|| !CheckLists(descriptor.TransitionLists, descriptor.TransitionProperties, "transition", error))
 				return fail(error);
 		}
-		else if (!descriptor.StateProperties.empty() || !descriptor.TransitionProperties.empty() || !descriptor.StateResults.empty() || !descriptor.TransitionResults.empty())
+		else if (!descriptor.StateProperties.empty() || !descriptor.TransitionProperties.empty() || !descriptor.StateResults.empty() || !descriptor.TransitionResults.empty()
+			|| !descriptor.StateLists.empty() || !descriptor.TransitionLists.empty())
 		{
-			return fail("only state machines have state and transition properties or results");
+			return fail("only state machines have state and transition properties, lists or results");
 		}
 
 		if (descriptor.DisplayName.empty())
 			descriptor.DisplayName = Utils::PascalCaseToDisplayName(descriptor.Name);
 
 		// The node object as documents and commands write it (AnimationGraphData's schema in the Developer Guide).
-		descriptor.PropertiesSchema = PropertiesObjectSchema(descriptor.Properties, "The node's properties by name; those left out keep their defaults");
+		descriptor.PropertiesSchema = GetAnimationPropertiesObjectSchema(descriptor.Properties, descriptor.Lists, "The node's properties and lists by name; those left out keep their defaults (lists: empty)");
 		nlohmann::json properties = {
 			{ "Id", { { "type", "string" }, { "minLength", 1 }, { "maxLength", c_MaxNameLength }, { "description", "Unique in the document: letters, digits, '_' and '-'" } } },
 			{ "Type", { { "type", "string" }, { "enum", nlohmann::json::array({ descriptor.Name }) }, { "description", "The node type" } } },
@@ -394,13 +454,19 @@ namespace Strata
 			{ "Properties", descriptor.PropertiesSchema } };
 		if (descriptor.DynamicInputs)
 		{
-			properties["DynamicInputs"] = { { "type", "integer" }, { "minimum", descriptor.DynamicInputs->Min }, { "maximum", descriptor.DynamicInputs->Max },
-				{ "description", fmt::format("The number of '{}<n>' inputs", descriptor.DynamicInputs->Prefix) } };
+			const AnimationDynamicPins& dynamic = *descriptor.DynamicInputs;
+			nlohmann::json count = { { "type", "integer" }, { "minimum", dynamic.Min }, { "maximum", dynamic.Max },
+				{ "description", fmt::format("The number of '{}<n>' inputs, each with the default properties", dynamic.Prefix) } };
+			nlohmann::json perPin = { { "type", "array" }, { "minItems", dynamic.Min }, { "maxItems", dynamic.Max },
+				{ "items", GetAnimationPropertiesObjectSchema(dynamic.Properties, {}, "One input's properties; those left out keep their defaults") },
+				{ "description", fmt::format("The '{}<n>' inputs in order, each with its properties", dynamic.Prefix) } };
+			properties["DynamicInputs"] = { { "description", dynamic.Description }, { "oneOf", nlohmann::json::array({ std::move(count), std::move(perPin) }) } };
 		}
 		if (descriptor.IsStateMachine)
 		{
-			nlohmann::json stateProperties = PropertiesObjectSchema(descriptor.StateProperties, "The state's properties by name");
-			nlohmann::json transitionProperties = PropertiesObjectSchema(descriptor.TransitionProperties, "The transition's properties by name");
+			nlohmann::json stateProperties = GetAnimationPropertiesObjectSchema(descriptor.StateProperties, descriptor.StateLists, "The state's properties and lists by name");
+			nlohmann::json transitionProperties = GetAnimationPropertiesObjectSchema(descriptor.TransitionProperties, descriptor.TransitionLists,
+				"The transition's properties and lists by name");
 			nlohmann::json graph = { { "type", "object" }, { "description", "A graph: Nodes, Links, Comments, ResultPosition (Developer Guide, \"Animation graphs\")" } };
 			nlohmann::json state = { { "type", "object" },
 				{ "properties", { { "Id", { { "type", "string" } } }, { "Name", { { "type", "string" } } }, { "Position", NumberArraySchema(2, "Where the graph editor draws the state") },
@@ -500,6 +566,25 @@ namespace Strata
 		schema["description"] = std::move(description);
 		schema["default"] = PropertyValueToJson(info, property.Default);
 		return schema;
+	}
+
+	nlohmann::json GetAnimationListSchema(const AnimationNodeListDescriptor& list)
+	{
+		nlohmann::json fields = nlohmann::json::object();
+		AddProperties(fields, list.Fields);
+		nlohmann::json item = { { "type", "object" }, { "properties", std::move(fields) }, { "additionalProperties", false },
+			{ "description", "One item; fields left out keep their defaults" } };
+		return { { "type", "array" }, { "items", std::move(item) }, { "maxItems", list.MaxItems }, { "description", list.Description }, { "default", nlohmann::json::array() } };
+	}
+
+	nlohmann::json GetAnimationPropertiesObjectSchema(std::span<const AnimationNodePropertyDescriptor> properties, std::span<const AnimationNodeListDescriptor> lists,
+		std::string description)
+	{
+		nlohmann::json schemaProperties = nlohmann::json::object();
+		AddProperties(schemaProperties, properties);
+		for (const AnimationNodeListDescriptor& list : lists)
+			schemaProperties[list.Name] = GetAnimationListSchema(list);
+		return { { "type", "object" }, { "description", std::move(description) }, { "properties", std::move(schemaProperties) }, { "additionalProperties", false } };
 	}
 
 	bool CheckAnimationPropertyValue(const AnimationNodePropertyDescriptor& property, const PropertyValue& value, std::string& outError)

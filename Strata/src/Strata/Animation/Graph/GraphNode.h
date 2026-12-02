@@ -99,6 +99,18 @@ namespace Strata
 		float m_PreviousTime = 0.0f; // Fraction of the duration
 	};
 
+	// A node whose output is a layer (GraphValueType::Layer), which only layer blend nodes read: it describes one layer
+	// (its pose input, weight, root motion weight, bone mask, blend mode, whether it is synchronized and whether its events
+	// count) for the blend node, which updates the layer's pose with a GraphLayerContext set up from it. A layer output
+	// links to one input, as a pose output does. The layer node types derive from it.
+	class LayerNode : public GraphNode
+	{
+	public:
+		using GraphNode::GraphNode;
+
+		GraphValueType GetValueType() const final { return GraphValueType::Layer; }
+	};
+
 	template<typename T>
 	struct GraphValueTypeOf
 	{

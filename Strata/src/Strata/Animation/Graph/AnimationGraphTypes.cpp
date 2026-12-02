@@ -16,6 +16,7 @@ namespace Strata
 			case GraphValueType::Vector:   return "Vector";
 			case GraphValueType::Target:   return "Target";
 			case GraphValueType::BoneMask: return "BoneMask";
+			case GraphValueType::Layer:    return "Layer";
 			case GraphValueType::Pose:     return "Pose";
 		}
 		return "Unknown";
@@ -24,7 +25,7 @@ namespace Strata
 	std::optional<GraphValueType> GraphValueTypeFromString(std::string_view text)
 	{
 		for (GraphValueType type : { GraphValueType::Bool, GraphValueType::ID, GraphValueType::Float, GraphValueType::Vector, GraphValueType::Target, GraphValueType::BoneMask,
-			GraphValueType::Pose })
+			GraphValueType::Layer, GraphValueType::Pose })
 		{
 			if (text == GraphValueTypeToString(type))
 				return type;

@@ -1,10 +1,13 @@
+// Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/Graph/Animation_RuntimeGraph_Instance.h
 #pragma once
 
+#include "Strata/Animation/Graph/AnimationGraphBinding.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/GraphContext.h"
 #include "Strata/Animation/Graph/GraphNode.h"
 #include "Strata/Animation/Graph/PoseTask.h"
 #include "Strata/Animation/Graph/SampledEvents.h"
+#include "Strata/Asset/Asset.h"
 #include "Strata/Core/Base.h"
 
 #include <cstddef>
@@ -19,23 +22,32 @@ namespace Strata
 	class Skeleton;
 
 	// One animator's running graph: every compiled node in one block (laid out by the definition), the parameter values,
-	// the task list and the event buffer of the current update, all allocated when it is made and never while it runs.
-	// An update walks the nodes from the root (they register pose tasks and emit events); executing the tasks then makes
-	// the pose with buffers of a pool the caller provides (each worker its own). It knows nothing about scenes: the
-	// animation system and tests (GraphTestHarness) drive it.
+	// the task list, the event and probe buffers of the current update, and a pose pool of its own for tasks that wait for
+	// physics, all allocated when it is made (the own pool when it first waits) and never while it runs.
+	//
+	// An update walks the nodes from the root (they register pose tasks, emit events and request probes). The pre-physics
+	// stage then runs the tasks with a pool the caller provides (each worker its own), which is free again when it returns:
+	// results that tasks after physics still need move into the instance's own pool. The post-physics stage (after the
+	// probes are cast, on any worker) runs the rest with them. It knows nothing about scenes: the animation system and
+	// tests (GraphTestHarness) drive it.
 	class AnimationGraphInstance
 	{
 	public:
-		AnimationGraphInstance(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton);
+		// `resources` are the definition's resources, loaded, in its order (missing ones null; shorter: the rest missing).
+		// `binding` is the definition's on the skeleton; null makes one.
+		AnimationGraphInstance(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton, std::span<const Ref<Asset>> resources = {},
+			Ref<const AnimationGraphBinding> binding = nullptr);
 		~AnimationGraphInstance();
 
 		AnimationGraphInstance(const AnimationGraphInstance&) = delete;
 		AnimationGraphInstance& operator=(const AnimationGraphInstance&) = delete;
 
-		// False when a node type failed to instantiate (the instance then does nothing: updates register no tasks).
+		// False when a node type failed to instantiate or the binding is for another pair (the instance then does nothing:
+		// updates register no tasks).
 		bool IsValid() const { return m_Valid; }
 		const AnimationGraphDefinition& GetDefinition() const { return *m_Definition; }
 		const Skeleton& GetSkeleton() const { return *m_Skeleton; }
+		const AnimationGraphBinding& GetBinding() const { return *m_Binding; }
 
 		// Parameters by index (the definition's order). Setters refuse (false) an index out of range or a parameter of
 		// another type; SetBool sets bools and triggers.
@@ -49,12 +61,25 @@ namespace Strata
 		// Every parameter back to its default.
 		void ResetParameters();
 
-		// Updates the graph by deltaTime seconds: the task list and the event buffer start empty, the root node (initialized
-		// at the first update) updates its inputs. Returns the root's result (its task, root motion and events).
+		// Updates the graph by deltaTime seconds at the animator's world transform: the task list and the event and probe
+		// buffers start empty, the root node (initialized at the first update) updates its inputs. Returns the root's
+		// result (its task, root motion and events).
 		PoseNodeResult Update(float deltaTime, const AnimationTransform& worldTransform = AnimationTransform());
-		// Runs the update's pose tasks of a stage (PoseTaskList::Execute). The PrePhysics stage prepares the pool for the
-		// skeleton and the definition's buffer count; the PostPhysics stage runs with the same pool.
-		PoseTaskStatus ExecuteTasks(PoseTaskStage stage, PoseBufferPool& pool, std::span<JointPose> outPose);
+		// Runs the update's tasks that may run before physics, with `pool` (prepared here for the skeleton and the
+		// definition's buffer count), which is free again when this returns. PostPhysicsPending: call
+		// ExecutePostPhysicsTasks once physics has run and the probe results are in.
+		PoseTaskStatus ExecutePrePhysicsTasks(PoseBufferPool& pool, std::span<JointPose> outPose);
+		// Runs the tasks that wait for physics, with the instance's own pool, at the world transform physics left the
+		// animator at. Runs every task when the pre-physics stage did not run; after a complete run, returns its status.
+		PoseTaskStatus ExecutePostPhysicsTasks(const AnimationTransform& worldTransform, std::span<JointPose> outPose);
+		bool IsPostPhysicsPending() const { return m_PostPhysicsPending; }
+		// The pool the post-physics stage runs with (holding the results the waiting tasks read while it is pending).
+		const PoseBufferPool& GetPostPhysicsPool() const { return m_PostPhysicsPool; }
+
+		// The probes the update requested, and their results (misses until whoever casts them writes them).
+		std::span<const GraphProbeRequest> GetProbeRequests() const { return m_Probes.GetRequests(); }
+		std::span<GraphProbeResult> GetProbeResults() { return m_Probes.GetResults(); }
+		const GraphProbeBuffer& GetProbes() const { return m_Probes; }
 
 		uint32_t GetUpdateID() const { return m_Context.UpdateID; }
 		const PoseTaskList& GetTaskList() const { return m_Tasks; }
@@ -65,17 +90,24 @@ namespace Strata
 		GraphNode* GetNode(GraphNodeIndex index) const;
 	private:
 		void DestroyNodes();
+		PoseTaskStageContext MakeStageContext(const AnimationTransform& worldTransform) const;
 	private:
 		Ref<const AnimationGraphDefinition> m_Definition;
 		Ref<const Skeleton> m_Skeleton;
+		Ref<const AnimationGraphBinding> m_Binding;
+		std::vector<Ref<Asset>> m_Resources;
 		std::byte* m_Memory = nullptr;
 		std::vector<GraphNode*> m_Nodes;
 		std::vector<GraphParameterValue> m_Parameters;
 		PoseTaskList m_Tasks;
 		SampledEventBuffer m_Events;
+		GraphProbeBuffer m_Probes;
+		PoseBufferPool m_PostPhysicsPool;
 		std::vector<GraphNodeIndex> m_ActiveNodes;
 		GraphContext m_Context;
 		PoseNodeResult m_LastResult;
+		bool m_PrePhysicsRan = false;
+		bool m_PostPhysicsPending = false;
 		bool m_Valid = false;
 	};
 

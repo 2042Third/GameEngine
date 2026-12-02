@@ -15,12 +15,12 @@ namespace Strata::Tests
 	{
 	}
 
-	GraphTestHarness::GraphTestHarness(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton)
+	GraphTestHarness::GraphTestHarness(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton, std::span<const Ref<Asset>> resources)
 		: m_Definition(std::move(definition)), m_Skeleton(std::move(skeleton))
 	{
 		REQUIRE(m_Definition);
 		REQUIRE(m_Skeleton);
-		m_Instance = CreateScope<AnimationGraphInstance>(m_Definition, m_Skeleton);
+		m_Instance = CreateScope<AnimationGraphInstance>(m_Definition, m_Skeleton, resources);
 		REQUIRE(m_Instance->IsValid());
 		m_Pose = m_Skeleton->GetRestPose();
 	}
@@ -37,12 +37,27 @@ namespace Strata::Tests
 
 	PoseNodeResult GraphTestHarness::UpdateGraph(float deltaTime)
 	{
-		return m_Instance->Update(deltaTime);
+		return m_Instance->Update(deltaTime, m_WorldTransform);
 	}
 
 	PoseTaskStatus GraphTestHarness::ExecuteStage(PoseTaskStage stage)
 	{
-		return m_Instance->ExecuteTasks(stage, m_Pool, m_Pose);
+		if (stage != PoseTaskStage::PostPhysics)
+			return m_Instance->ExecutePrePhysicsTasks(m_Pool, m_Pose);
+		const std::span<GraphProbeResult> results = m_Instance->GetProbeResults();
+		for (size_t probe = 0; probe < results.size() && probe < m_ProbeResults.size(); probe++)
+		{
+			if (m_ProbeResults[probe])
+				results[probe] = *m_ProbeResults[probe];
+		}
+		return m_Instance->ExecutePostPhysicsTasks(m_PostPhysicsWorldTransform.value_or(m_WorldTransform), m_Pose);
+	}
+
+	void GraphTestHarness::SetProbeResult(uint32_t probe, const GraphProbeResult& result)
+	{
+		if (m_ProbeResults.size() <= probe)
+			m_ProbeResults.resize(probe + 1);
+		m_ProbeResults[probe] = result;
 	}
 
 	int32_t GraphTestHarness::FindParameter(std::string_view name) const

@@ -199,8 +199,35 @@ namespace Strata
 		return PoseTaskStatus::Failed;
 	}
 
-	PoseTaskStatus PoseTaskList::Execute(PoseTaskStage stage, PoseBufferPool& pool, const Skeleton& skeleton, float deltaTime, std::span<JointPose> outPose)
+	void PoseTaskList::MovePendingResults(PoseBufferPool& from, PoseBufferPool& to)
 	{
+		to.Prepare(from.GetJointCount(), from.GetCapacity());
+		for (uint32_t index = 0; index < m_Count; index++)
+		{
+			PoseTask& task = m_Tasks[index];
+			const PoseBuffer* source = task.Buffer >= 0 ? from.Get(task.Buffer) : nullptr;
+			if (!source)
+				continue;
+			// `to` has as many buffers as `from`, so every held result finds one.
+			const int16_t moved = to.Acquire();
+			PoseBuffer* target = to.Get(moved);
+			if (!target)
+			{
+				task.Buffer = -1;
+				continue;
+			}
+			std::copy(source->Joints.begin(), source->Joints.end(), target->Joints.begin());
+			target->State = source->State;
+			task.Buffer = moved;
+		}
+		from.ReleaseAll();
+	}
+
+	PoseTaskStatus PoseTaskList::Execute(PoseTaskStage stage, PoseBufferPool& pool, const PoseTaskStageContext& context, std::span<JointPose> outPose)
+	{
+		if (!context.AnimatedSkeleton)
+			return PoseTaskStatus::Failed;
+		const Skeleton& skeleton = *context.AnimatedSkeleton;
 		// Once the last task ran (or the run failed) the pose is written: later stages have nothing to do.
 		if (m_Finished)
 			return m_FinishedStatus;
@@ -232,7 +259,7 @@ namespace Strata
 				continue;
 			}
 
-			PoseTaskExecution execution(*this, task, pool, skeleton, deltaTime, stage);
+			PoseTaskExecution execution(*this, task, pool, context, stage);
 			if (!task.Execute || !task.Execute(task.Payload.data(), execution) || task.Buffer < 0)
 				return Fail(pool, skeleton, outPose);
 			task.Complete = true;

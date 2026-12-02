@@ -278,34 +278,107 @@ namespace Strata
 				return true;
 			}
 
-			bool ReadProperties(const nlohmann::json& object, std::span<const AnimationNodePropertyDescriptor> descriptors, std::vector<PropertyValue>& out,
-				const std::string& path, std::string_view what)
+			// Reads an object of property values by name (those left out keep their defaults); keys that name a list read its
+			// items (lists may be empty spans: field objects have none).
+			bool ReadPropertyObject(const nlohmann::json& properties, std::span<const AnimationNodePropertyDescriptor> descriptors,
+				std::span<const AnimationNodeListDescriptor> lists, std::vector<PropertyValue>& out, std::vector<AnimationGraphList>& outLists, const std::string& path,
+				std::string_view what)
 			{
 				out.clear();
 				for (const AnimationNodePropertyDescriptor& descriptor : descriptors)
 					out.push_back(descriptor.Default);
-				const nlohmann::json* properties = JsonUtils::Find(object, "Properties");
-				if (!properties)
-					return true;
-				if (!properties->is_object())
-					return Fail(path, "\"Properties\" must be an object");
-				for (const auto& [key, value] : properties->items())
+				outLists.assign(lists.size(), AnimationGraphList());
+				if (!properties.is_object())
+					return Fail(path, fmt::format("the properties of {} must be an object", what));
+				for (const auto& [key, value] : properties.items())
 				{
 					size_t index = 0;
 					while (index < descriptors.size() && descriptors[index].Info.Name != key)
 						index++;
-					if (index == descriptors.size())
+					if (index < descriptors.size())
 					{
-						std::string known;
-						for (const AnimationNodePropertyDescriptor& descriptor : descriptors)
-							known += (known.empty() ? "" : ", ") + descriptor.Info.Name;
-						return Fail(path, fmt::format("{} has no property \"{}\" ({})", what, key, known.empty() ? std::string("it has none") : "its properties: " + known));
+						std::string error;
+						std::optional<PropertyValue> parsed = PropertyValueFromJson(descriptors[index].Info, value, &error);
+						if (!parsed)
+							return Fail(path, fmt::format("property '{}': {}", key, error));
+						out[index] = std::move(*parsed);
+						continue;
 					}
-					std::string error;
-					std::optional<PropertyValue> parsed = PropertyValueFromJson(descriptors[index].Info, value, &error);
-					if (!parsed)
-						return Fail(path, error);
-					out[index] = std::move(*parsed);
+					size_t list = 0;
+					while (list < lists.size() && lists[list].Name != key)
+						list++;
+					if (list < lists.size())
+					{
+						if (!ReadList(value, lists[list], outLists[list], path))
+							return false;
+						continue;
+					}
+					std::string known;
+					for (const AnimationNodePropertyDescriptor& descriptor : descriptors)
+						known += (known.empty() ? "" : ", ") + descriptor.Info.Name;
+					for (const AnimationNodeListDescriptor& descriptor : lists)
+						known += (known.empty() ? "" : ", ") + descriptor.Name;
+					return Fail(path, fmt::format("{} has no property \"{}\" ({})", what, key, known.empty() ? std::string("it has none") : "its properties: " + known));
+				}
+				return true;
+			}
+
+			bool ReadList(const nlohmann::json& value, const AnimationNodeListDescriptor& list, AnimationGraphList& out, const std::string& path)
+			{
+				if (!value.is_array())
+					return Fail(path, fmt::format("list '{}' must be an array", list.Name));
+				if (value.size() > list.MaxItems)
+					return Fail(path, fmt::format("list '{}' has at most {} items", list.Name, list.MaxItems));
+				for (size_t item = 0; item < value.size(); item++)
+				{
+					std::vector<PropertyValue> fields;
+					std::vector<AnimationGraphList> nested;
+					if (!ReadPropertyObject(value[item], list.Fields, {}, fields, nested, path, fmt::format("item {} of list '{}'", item, list.Name)))
+						return false;
+					out.Items.push_back(std::move(fields));
+				}
+				return true;
+			}
+
+			bool ReadProperties(const nlohmann::json& object, std::span<const AnimationNodePropertyDescriptor> descriptors, std::span<const AnimationNodeListDescriptor> lists,
+				std::vector<PropertyValue>& out, std::vector<AnimationGraphList>& outLists, const std::string& path, std::string_view what)
+			{
+				static const nlohmann::json s_NoProperties = nlohmann::json::object();
+				const nlohmann::json* properties = JsonUtils::Find(object, "Properties");
+				return ReadPropertyObject(properties ? *properties : s_NoProperties, descriptors, lists, out, outLists, path, what);
+			}
+
+			// "DynamicInputs": a count (every input with the default properties) or an array of each input's properties.
+			bool ReadDynamicInputs(const nlohmann::json& value, const AnimationDynamicPins& dynamic, AnimationGraphNode& node, const std::string& path)
+			{
+				const uint32_t maxInputs = AnimationNodeRegistry::c_MaxDynamicInputs;
+				if (value.is_array())
+				{
+					if (value.size() > maxInputs)
+						return Fail(path, fmt::format("\"DynamicInputs\" has at most {} inputs", maxInputs));
+					node.DynamicInputs = static_cast<uint32_t>(value.size());
+					node.DynamicInputProperties.clear();
+					for (size_t index = 0; index < value.size(); index++)
+					{
+						std::vector<PropertyValue> values;
+						std::vector<AnimationGraphList> lists;
+						if (!ReadPropertyObject(value[index], dynamic.Properties, {}, values, lists, path, fmt::format("input '{}'", dynamic.GetPinName(static_cast<uint32_t>(index)))))
+							return false;
+						if (!dynamic.Properties.empty())
+							node.DynamicInputProperties.push_back(std::move(values));
+					}
+					return true;
+				}
+				if (!value.is_number_integer() || value.get<int64_t>() < 0 || value.get<int64_t>() > static_cast<int64_t>(maxInputs))
+					return Fail(path, fmt::format("\"DynamicInputs\" must be a whole number from 0 to {}, or an array of the inputs' properties", maxInputs));
+				node.DynamicInputs = static_cast<uint32_t>(value.get<int64_t>());
+				node.DynamicInputProperties.clear();
+				if (!dynamic.Properties.empty())
+				{
+					std::vector<PropertyValue> defaults;
+					for (const AnimationNodePropertyDescriptor& property : dynamic.Properties)
+						defaults.push_back(property.Default);
+					node.DynamicInputProperties.assign(node.DynamicInputs, defaults);
 				}
 				return true;
 			}
@@ -392,16 +465,16 @@ namespace Strata
 				const AnimationNodeDescriptor* descriptor = m_Registry.Find(node.Type);
 				if (!descriptor)
 					return Fail(path, fmt::format("unknown node type '{}'", node.Type));
-				if (!ReadProperties(object, descriptor->Properties, node.Properties, path, fmt::format("A {} node", node.Type)))
+				if (!ReadProperties(object, descriptor->Properties, descriptor->Lists, node.Properties, node.Lists, path, fmt::format("A {} node", node.Type)))
 					return false;
-				node.DynamicInputs = descriptor->DynamicInputs ? descriptor->DynamicInputs->Min : 0;
-				if (const nlohmann::json* dynamic = JsonUtils::Find(object, "DynamicInputs"))
+				const nlohmann::json* dynamic = JsonUtils::Find(object, "DynamicInputs");
+				if (dynamic && !descriptor->DynamicInputs)
+					return Fail(path, fmt::format("a {} node has no dynamic inputs", node.Type));
+				if (descriptor->DynamicInputs)
 				{
-					if (!descriptor->DynamicInputs)
-						return Fail(path, fmt::format("a {} node has no dynamic inputs", node.Type));
-					if (!dynamic->is_number_integer() || dynamic->get<int64_t>() < 0 || dynamic->get<int64_t>() > AnimationNodeRegistry::c_MaxDynamicInputs)
-						return Fail(path, fmt::format("\"DynamicInputs\" must be a whole number from 0 to {}", AnimationNodeRegistry::c_MaxDynamicInputs));
-					node.DynamicInputs = static_cast<uint32_t>(dynamic->get<int64_t>());
+					const nlohmann::json minimum = descriptor->DynamicInputs->Min;
+					if (!ReadDynamicInputs(dynamic ? *dynamic : minimum, *descriptor->DynamicInputs, node, path))
+						return false;
 				}
 				const nlohmann::json* machine = JsonUtils::Find(object, "StateMachine");
 				if (descriptor->IsStateMachine && !machine)
@@ -441,7 +514,7 @@ namespace Strata
 						return false;
 					const std::string statePath = Join(path, state.Id);
 					if (!ReadString(item, "Name", true, state.Name, statePath) || !ReadVec2(item, "Position", state.Position, statePath)
-						|| !ReadProperties(item, descriptor.StateProperties, state.Properties, statePath, "A state"))
+						|| !ReadProperties(item, descriptor.StateProperties, descriptor.StateLists, state.Properties, state.Lists, statePath, "A state"))
 						return false;
 					const nlohmann::json* graph = JsonUtils::Find(item, "Graph");
 					if (!graph)
@@ -472,7 +545,7 @@ namespace Strata
 						if (fromAny && JsonUtils::Find(item, "From"))
 							return Fail(transitionPath, "a transition from any state has no \"From\"");
 						if (!ReadString(item, "From", !fromAny, transition.From, transitionPath) || !ReadString(item, "To", true, transition.To, transitionPath)
-							|| !ReadProperties(item, descriptor.TransitionProperties, transition.Properties, transitionPath, "A transition"))
+							|| !ReadProperties(item, descriptor.TransitionProperties, descriptor.TransitionLists, transition.Properties, transition.Lists, transitionPath, "A transition"))
 							return false;
 						if (!fromAny && transition.From.empty())
 							return Fail(transitionPath, "\"From\" names no state (a transition from any state sets \"AnyState\": true)");
@@ -640,6 +713,24 @@ namespace Strata
 				return true;
 			}
 
+			bool ValidateLists(std::span<const AnimationNodeListDescriptor> descriptors, const std::vector<AnimationGraphList>& lists, const std::string& path)
+			{
+				if (lists.size() != descriptors.size())
+					return Fail(path, fmt::format("has {} lists for {} list properties", lists.size(), descriptors.size()));
+				for (size_t index = 0; index < descriptors.size(); index++)
+				{
+					const AnimationNodeListDescriptor& descriptor = descriptors[index];
+					if (lists[index].Items.size() > descriptor.MaxItems)
+						return Fail(path, fmt::format("list '{}' has at most {} items", descriptor.Name, descriptor.MaxItems));
+					for (size_t item = 0; item < lists[index].Items.size(); item++)
+					{
+						if (!ValidateProperties(descriptor.Fields, lists[index].Items[item], Join(path, fmt::format("{}/{}", descriptor.Name, item))))
+							return false;
+					}
+				}
+				return true;
+			}
+
 			bool ValidateGraph(uint32_t graphIndex, const std::string& prefix, std::span<const AnimationPinDescriptor> results, uint32_t depth)
 			{
 				if (depth > AnimationGraphData::c_MaxDepth)
@@ -672,15 +763,23 @@ namespace Strata
 					if (!descriptor)
 						return Fail(path, fmt::format("unknown node type '{}'", node.Type));
 					descriptors[index] = descriptor;
-					if (!ValidateProperties(descriptor->Properties, node.Properties, path))
+					if (!ValidateProperties(descriptor->Properties, node.Properties, path) || !ValidateLists(descriptor->Lists, node.Lists, path))
 						return false;
 					if (descriptor->DynamicInputs)
 					{
-						if (node.DynamicInputs < descriptor->DynamicInputs->Min || node.DynamicInputs > descriptor->DynamicInputs->Max)
-							return Fail(path, fmt::format("a {} node has {} to {} '{}' inputs, not {}", node.Type, descriptor->DynamicInputs->Min, descriptor->DynamicInputs->Max,
-								descriptor->DynamicInputs->Prefix, node.DynamicInputs));
+						const AnimationDynamicPins& dynamic = *descriptor->DynamicInputs;
+						if (node.DynamicInputs < dynamic.Min || node.DynamicInputs > dynamic.Max)
+							return Fail(path, fmt::format("a {} node has {} to {} '{}' inputs, not {}", node.Type, dynamic.Min, dynamic.Max, dynamic.Prefix, node.DynamicInputs));
+						const size_t rows = dynamic.Properties.empty() ? 0 : node.DynamicInputs;
+						if (node.DynamicInputProperties.size() != rows)
+							return Fail(path, fmt::format("has properties for {} '{}' inputs, not {}", node.DynamicInputProperties.size(), dynamic.Prefix, rows));
+						for (uint32_t pin = 0; pin < node.DynamicInputProperties.size(); pin++)
+						{
+							if (!ValidateProperties(dynamic.Properties, node.DynamicInputProperties[pin], Join(path, dynamic.GetPinName(pin))))
+								return false;
+						}
 					}
-					else if (node.DynamicInputs != 0)
+					else if (node.DynamicInputs != 0 || !node.DynamicInputProperties.empty())
 					{
 						return Fail(path, fmt::format("a {} node has no dynamic inputs", node.Type));
 					}
@@ -709,7 +808,7 @@ namespace Strata
 				}
 
 				// Links: from a node of this graph, to a pin of a node of this graph or to a result, of the pin's type; one per
-				// input; a pose feeds one input only (pose nodes keep time: two parents would update them twice).
+				// input; a pose or layer feeds one input only (pose nodes keep time: two parents would update them twice).
 				std::unordered_set<std::string> linkedInputs;
 				std::unordered_set<std::string_view> linkedPoses;
 				std::vector<std::vector<uint32_t>> consumers(graph.Nodes.size());
@@ -746,8 +845,8 @@ namespace Strata
 						return Fail(path, fmt::format("'{}' takes a {}, but '{}' gives a {}", link.Pin, GraphValueTypeToString(pinType), link.From, GraphValueTypeToString(outputType)));
 					if (!linkedInputs.insert(link.To + '\n' + link.Pin).second)
 						return Fail(path, fmt::format("'{}' has two links", link.Pin));
-					if (outputType == GraphValueType::Pose && !linkedPoses.insert(link.From).second)
-						return Fail(Join(prefix, link.From), "a pose feeds one input only");
+					if ((outputType == GraphValueType::Pose || outputType == GraphValueType::Layer) && !linkedPoses.insert(link.From).second)
+						return Fail(Join(prefix, link.From), fmt::format("a {} feeds one input only", outputType == GraphValueType::Pose ? "pose" : "layer"));
 					if (!toResult)
 					{
 						consumers[from->second].push_back(toIndex);
@@ -812,7 +911,7 @@ namespace Strata
 						return Fail(statePath, fmt::format("the state name '{}' is used twice in the machine", state.Name));
 					if (!IsFinitePosition(state.Position))
 						return Fail(statePath, "the position must be finite");
-					if (!ValidateProperties(descriptor.StateProperties, state.Properties, statePath))
+					if (!ValidateProperties(descriptor.StateProperties, state.Properties, statePath) || !ValidateLists(descriptor.StateLists, state.Lists, statePath))
 						return false;
 					if (!ValidateChildGraph(state.Graph, AnimationGraphRole::State, machineIndex, statePath))
 						return false;
@@ -831,7 +930,7 @@ namespace Strata
 						return Fail(transitionPath, fmt::format("the transition leaves '{}', which is no state of the machine", transition.From));
 					if (!stateIds.contains(transition.To))
 						return Fail(transitionPath, fmt::format("the transition goes to '{}', which is no state of the machine", transition.To));
-					if (!ValidateProperties(descriptor.TransitionProperties, transition.Properties, transitionPath))
+					if (!ValidateProperties(descriptor.TransitionProperties, transition.Properties, transitionPath) || !ValidateLists(descriptor.TransitionLists, transition.Lists, transitionPath))
 						return false;
 					if (!ValidateChildGraph(transition.Graph, AnimationGraphRole::Transition, machineIndex, transitionPath))
 						return false;
@@ -859,11 +958,22 @@ namespace Strata
 			std::vector<uint8_t> m_MachineSeen;
 		};
 
-		nlohmann::json PropertiesToJson(std::span<const AnimationNodePropertyDescriptor> descriptors, const std::vector<PropertyValue>& values)
+		nlohmann::json PropertiesToJson(std::span<const AnimationNodePropertyDescriptor> descriptors, const std::vector<PropertyValue>& values,
+			std::span<const AnimationNodeListDescriptor> lists = {}, std::span<const AnimationGraphList> listValues = {})
 		{
 			nlohmann::json properties = nlohmann::json::object();
 			for (size_t index = 0; index < descriptors.size() && index < values.size(); index++)
 				properties[descriptors[index].Info.Name] = PropertyValueToJson(descriptors[index].Info, values[index]);
+			for (size_t index = 0; index < lists.size(); index++)
+			{
+				nlohmann::json items = nlohmann::json::array();
+				if (index < listValues.size())
+				{
+					for (const std::vector<PropertyValue>& item : listValues[index].Items)
+						items.push_back(PropertiesToJson(lists[index].Fields, item));
+				}
+				properties[lists[index].Name] = std::move(items);
+			}
 			return properties;
 		}
 
@@ -898,9 +1008,19 @@ namespace Strata
 				const AnimationNodeDescriptor* descriptor = m_Registry.Find(node.Type);
 				if (!descriptor)
 					return json;
-				json["Properties"] = PropertiesToJson(descriptor->Properties, node.Properties);
-				if (descriptor->DynamicInputs)
+				json["Properties"] = PropertiesToJson(descriptor->Properties, node.Properties, descriptor->Lists, node.Lists);
+				if (descriptor->DynamicInputs && descriptor->DynamicInputs->Properties.empty())
+				{
 					json["DynamicInputs"] = node.DynamicInputs;
+				}
+				else if (descriptor->DynamicInputs)
+				{
+					// Inputs with properties of their own are written one object each.
+					nlohmann::json inputs = nlohmann::json::array();
+					for (const std::vector<PropertyValue>& values : node.DynamicInputProperties)
+						inputs.push_back(PropertiesToJson(descriptor->DynamicInputs->Properties, values));
+					json["DynamicInputs"] = std::move(inputs);
+				}
 				if (descriptor->IsStateMachine && node.StateMachine >= 0 && static_cast<size_t>(node.StateMachine) < m_Data.StateMachines.size())
 				{
 					const AnimationStateMachine& machine = m_Data.StateMachines[static_cast<size_t>(node.StateMachine)];
@@ -908,13 +1028,13 @@ namespace Strata
 					for (const AnimationGraphState& state : machine.States)
 					{
 						states.push_back({ { "Id", state.Id }, { "Name", state.Name }, { "Position", Vec2ToJson(state.Position) },
-							{ "Properties", PropertiesToJson(descriptor->StateProperties, state.Properties) }, { "Graph", WriteGraph(state.Graph, depth + 1) } });
+							{ "Properties", PropertiesToJson(descriptor->StateProperties, state.Properties, descriptor->StateLists, state.Lists) }, { "Graph", WriteGraph(state.Graph, depth + 1) } });
 					}
 					nlohmann::json transitions = nlohmann::json::array();
 					for (const AnimationGraphTransition& transition : machine.Transitions)
 					{
 						nlohmann::json item = { { "Id", transition.Id }, { "To", transition.To },
-							{ "Properties", PropertiesToJson(descriptor->TransitionProperties, transition.Properties) }, { "Graph", WriteGraph(transition.Graph, depth + 1) } };
+							{ "Properties", PropertiesToJson(descriptor->TransitionProperties, transition.Properties, descriptor->TransitionLists, transition.Lists) }, { "Graph", WriteGraph(transition.Graph, depth + 1) } };
 						if (transition.From.empty())
 							item["AnyState"] = true;
 						else
@@ -998,8 +1118,51 @@ namespace Strata
 		node.Type = descriptor->Name;
 		for (const AnimationNodePropertyDescriptor& property : descriptor->Properties)
 			node.Properties.push_back(property.Default);
-		node.DynamicInputs = descriptor->DynamicInputs ? descriptor->DynamicInputs->Min : 0;
+		node.Lists.assign(descriptor->Lists.size(), AnimationGraphList());
+		if (descriptor->DynamicInputs)
+			SetDynamicInputCount(registry, node, descriptor->DynamicInputs->Min);
 		return node;
+	}
+
+	bool AnimationGraphData::SetDynamicInputCount(const AnimationNodeRegistry& registry, AnimationGraphNode& node, uint32_t count)
+	{
+		const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+		if (!descriptor || !descriptor->DynamicInputs || count < descriptor->DynamicInputs->Min || count > descriptor->DynamicInputs->Max)
+			return false;
+		const AnimationDynamicPins& dynamic = *descriptor->DynamicInputs;
+		node.DynamicInputs = count;
+		if (dynamic.Properties.empty())
+		{
+			node.DynamicInputProperties.clear();
+			return true;
+		}
+		std::vector<PropertyValue> defaults;
+		for (const AnimationNodePropertyDescriptor& property : dynamic.Properties)
+			defaults.push_back(property.Default);
+		node.DynamicInputProperties.resize(count, defaults);
+		return true;
+	}
+
+	bool AnimationGraphData::MakeStateDefaults(const AnimationNodeDescriptor& machine, AnimationGraphState& state)
+	{
+		if (!machine.IsStateMachine)
+			return false;
+		state.Properties.clear();
+		for (const AnimationNodePropertyDescriptor& property : machine.StateProperties)
+			state.Properties.push_back(property.Default);
+		state.Lists.assign(machine.StateLists.size(), AnimationGraphList());
+		return true;
+	}
+
+	bool AnimationGraphData::MakeTransitionDefaults(const AnimationNodeDescriptor& machine, AnimationGraphTransition& transition)
+	{
+		if (!machine.IsStateMachine)
+			return false;
+		transition.Properties.clear();
+		for (const AnimationNodePropertyDescriptor& property : machine.TransitionProperties)
+			transition.Properties.push_back(property.Default);
+		transition.Lists.assign(machine.TransitionLists.size(), AnimationGraphList());
+		return true;
 	}
 
 	const AnimationGraphNode* AnimationGraphData::FindNode(std::string_view id, uint32_t* outGraph) const
@@ -1053,12 +1216,28 @@ namespace Strata
 					references.push_back(*handle);
 			}
 		};
+		auto addLists = [&add](std::span<const AnimationNodeListDescriptor> descriptors, const std::vector<AnimationGraphList>& lists)
+		{
+			for (size_t index = 0; index < descriptors.size() && index < lists.size(); index++)
+			{
+				for (const std::vector<PropertyValue>& item : lists[index].Items)
+					add(descriptors[index].Fields, item);
+			}
+		};
 		for (const AnimationFlowGraph& graph : Graphs)
 		{
 			for (const AnimationGraphNode& node : graph.Nodes)
 			{
-				if (const AnimationNodeDescriptor* descriptor = registry.Find(node.Type))
-					add(descriptor->Properties, node.Properties);
+				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+				if (!descriptor)
+					continue;
+				add(descriptor->Properties, node.Properties);
+				addLists(descriptor->Lists, node.Lists);
+				if (descriptor->DynamicInputs)
+				{
+					for (const std::vector<PropertyValue>& values : node.DynamicInputProperties)
+						add(descriptor->DynamicInputs->Properties, values);
+				}
 			}
 		}
 		for (uint32_t machine = 0; machine < StateMachines.size(); machine++)
@@ -1067,11 +1246,33 @@ namespace Strata
 			if (!descriptor)
 				continue;
 			for (const AnimationGraphState& state : StateMachines[machine].States)
+			{
 				add(descriptor->StateProperties, state.Properties);
+				addLists(descriptor->StateLists, state.Lists);
+			}
 			for (const AnimationGraphTransition& transition : StateMachines[machine].Transitions)
+			{
 				add(descriptor->TransitionProperties, transition.Properties);
+				addLists(descriptor->TransitionLists, transition.Lists);
+			}
 		}
 		return references;
+	}
+
+	uint64_t AnimationGraphData::GetMemoryUsage() const
+	{
+		uint64_t bytes = sizeof(AnimationGraphData) + Parameters.size() * sizeof(AnimationGraphParameter) + BoneMasks.size() * sizeof(AnimationGraphBoneMask);
+		for (const AnimationGraphBoneMask& mask : BoneMasks)
+			bytes += mask.Weights.size() * sizeof(AnimationGraphBoneMaskWeight);
+		for (const AnimationFlowGraph& graph : Graphs)
+		{
+			bytes += sizeof(AnimationFlowGraph) + graph.Links.size() * sizeof(AnimationGraphLink) + graph.Comments.size() * sizeof(AnimationGraphComment);
+			for (const AnimationGraphNode& node : graph.Nodes)
+				bytes += sizeof(AnimationGraphNode) + node.Properties.size() * sizeof(PropertyValue);
+		}
+		for (const AnimationStateMachine& machine : StateMachines)
+			bytes += sizeof(AnimationStateMachine) + machine.States.size() * sizeof(AnimationGraphState) + machine.Transitions.size() * sizeof(AnimationGraphTransition);
+		return bytes;
 	}
 
 	uint32_t AnimationGraphData::GetNodeCount() const

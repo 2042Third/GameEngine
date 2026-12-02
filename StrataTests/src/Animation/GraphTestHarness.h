@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,10 +32,13 @@ namespace Strata::Tests
 		// Compiles `content` (the "AnimationController" object of a version 2 document) against `registry` (REQUIREs that it
 		// compiles) and makes an instance for the skeleton.
 		GraphTestHarness(const nlohmann::json& content, Ref<const Skeleton> skeleton, const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry());
-		GraphTestHarness(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton);
+		// `resources` are the definition's resources, loaded (AnimationGraphInstance).
+		GraphTestHarness(Ref<const AnimationGraphDefinition> definition, Ref<const Skeleton> skeleton, std::span<const Ref<Asset>> resources = {});
 
 		// One update of `deltaTime` seconds; REQUIREs that the tasks complete (use UpdateGraph and ExecuteStage to look at
-		// the stages one by one).
+		// the stages one by one). Between the stages, the probe results set with SetProbeResult are given to the instance,
+		// as the animation system gives it what it cast; the post-physics stage runs at the world transform set with
+		// SetPostPhysicsWorldTransform (the update's, SetWorldTransform, unless set).
 		PoseNodeResult Update(float deltaTime);
 		PoseNodeResult UpdateGraph(float deltaTime);
 		PoseTaskStatus ExecuteStage(PoseTaskStage stage);
@@ -43,7 +47,13 @@ namespace Strata::Tests
 		AnimationGraphInstance& GetInstance() { return *m_Instance; }
 		const AnimationGraphDefinition& GetDefinition() const { return *m_Definition; }
 		const Skeleton& GetSkeleton() const { return *m_Skeleton; }
+		// The pool the pre-physics stage borrows, as a worker's (free again once the stage returns).
 		PoseBufferPool& GetPool() { return m_Pool; }
+
+		void SetWorldTransform(const AnimationTransform& transform) { m_WorldTransform = transform; m_PostPhysicsWorldTransform.reset(); }
+		void SetPostPhysicsWorldTransform(const AnimationTransform& transform) { m_PostPhysicsWorldTransform = transform; }
+		// What the probe the update requests with this index hits (kept for later updates; misses for the others).
+		void SetProbeResult(uint32_t probe, const GraphProbeResult& result);
 
 		// Parameters by name; REQUIRE that the parameter exists and takes the value.
 		void SetFloat(std::string_view name, float value);
@@ -63,6 +73,9 @@ namespace Strata::Tests
 		Scope<AnimationGraphInstance> m_Instance;
 		PoseBufferPool m_Pool;
 		std::vector<JointPose> m_Pose;
+		AnimationTransform m_WorldTransform;
+		std::optional<AnimationTransform> m_PostPhysicsWorldTransform;
+		std::vector<std::optional<GraphProbeResult>> m_ProbeResults;
 	};
 
 	// JSON builders for graph documents in tests (the version 2 "AnimationController" object and its parts).

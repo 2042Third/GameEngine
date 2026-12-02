@@ -2,9 +2,11 @@
 // Code/EngineTools/Animation/ToolsGraph/Animation_ToolsGraph_Compilation.h
 #pragma once
 
+#include "Strata/Animation/AnimationTypes.h"
 #include "Strata/Animation/Graph/AnimationGraphData.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/GraphContext.h"
+#include "Strata/Asset/Asset.h"
 #include "Strata/Core/Base.h"
 
 #include <cstdint>
@@ -16,11 +18,41 @@
 namespace Strata
 {
 
+	class AnimationGraphBinding;
 	class GraphNode;
+	class Skeleton;
+
+	// Property values as compiled (a node's, a dynamic input's, a list item's, a state's or a transition's), with what the
+	// compile resolved for them: per property the index of the parameter, bone mask or resource (an asset property's
+	// handle in the definition's resources) it names, or -1. Typed getters return the fallback for an index out of range or
+	// a value of another type (the descriptor fixes each type).
+	struct AnimationPropertyValues
+	{
+		std::vector<PropertyValue> Values;
+		std::vector<int32_t> References;
+
+		bool GetBool(uint32_t property) const;
+		int32_t GetInt(uint32_t property) const; // Int and Enum
+		float GetFloat(uint32_t property) const;
+		glm::vec3 GetVector(uint32_t property) const;
+		const std::string& GetString(uint32_t property) const;
+		AssetHandle GetAsset(uint32_t property) const;
+		int32_t GetReference(uint32_t property) const { return property < References.size() ? References[property] : -1; }
+	};
+
+	// Where a node sits: the state machine (the definition's index), and the state or transition whose graph holds it (-1
+	// for nodes of the root graph). A transition's condition nodes find the state they leave through it
+	// (AnimationTransitionDefinition::From; -1 for transitions from any state: the machine's current state).
+	struct AnimationNodeOwner
+	{
+		int32_t StateMachine = -1;
+		int32_t State = -1;
+		int32_t Transition = -1;
+	};
 
 	// A node as compiled: its type, its inputs as node indices (fixed pins, then dynamic ones; c_NoGraphNode where an
-	// optional input is unconnected), its property values and what the compile resolved for them. Every input's index is
-	// below the node's own: nodes are in dependency order, the root last.
+	// optional input is unconnected), its property values, lists and per-input values with what the compile resolved for
+	// them, and where it sits. Every input's index is below the node's own: nodes are in dependency order, the root last.
 	struct AnimationNodeDefinition
 	{
 		const AnimationNodeDescriptor* Descriptor = nullptr;
@@ -30,29 +62,32 @@ namespace Strata
 		uint32_t InstanceOffset = 0;
 		std::vector<GraphNodeIndex> Inputs;
 		uint32_t DynamicInputCount = 0;
-		std::vector<PropertyValue> Properties;
-		// Per property: the index of the parameter or bone mask it names, or -1.
-		std::vector<int32_t> References;
-		int32_t StateMachine = -1; // Index into the definition's state machines
+		AnimationPropertyValues Properties;
+		std::vector<AnimationPropertyValues> DynamicInputProperties; // Per dynamic input, when its type gives them properties
+		std::vector<std::vector<AnimationPropertyValues>> Lists;     // Per list of the type, its items
+		AnimationNodeOwner Owner;
+		int32_t StateMachine = -1; // State machine types: index into the definition's state machines
 		Ref<const AnimationNodeSharedData> Shared;
 
-		// Typed property values (the descriptor fixes each type; a wrong type gives the fallback).
-		bool GetBool(uint32_t property) const;
-		int32_t GetInt(uint32_t property) const; // Int and Enum
-		float GetFloat(uint32_t property) const;
-		glm::vec3 GetVector(uint32_t property) const;
-		const std::string& GetString(uint32_t property) const;
-		AssetHandle GetAsset(uint32_t property) const;
-		int32_t GetReference(uint32_t property) const;
+		// The node's typed property values (AnimationPropertyValues).
+		bool GetBool(uint32_t property) const { return Properties.GetBool(property); }
+		int32_t GetInt(uint32_t property) const { return Properties.GetInt(property); }
+		float GetFloat(uint32_t property) const { return Properties.GetFloat(property); }
+		glm::vec3 GetVector(uint32_t property) const { return Properties.GetVector(property); }
+		const std::string& GetString(uint32_t property) const { return Properties.GetString(property); }
+		AssetHandle GetAsset(uint32_t property) const { return Properties.GetAsset(property); }
+		int32_t GetReference(uint32_t property) const { return Properties.GetReference(property); }
 		GraphNodeIndex GetInput(uint32_t pin) const { return pin < Inputs.size() ? Inputs[pin] : c_NoGraphNode; }
+		// A dynamic input's values (empty values for an index out of range or a type without them).
+		const AnimationPropertyValues& GetDynamicInputProperties(uint32_t input) const;
 	};
 
 	struct AnimationStateDefinition
 	{
 		std::string Id;
 		std::string Name;
-		std::vector<PropertyValue> Properties;
-		std::vector<int32_t> References;
+		AnimationPropertyValues Properties;
+		std::vector<std::vector<AnimationPropertyValues>> Lists;
 		std::vector<GraphNodeIndex> Results; // Per state result pin of the machine's type (c_NoGraphNode: optional, unconnected)
 	};
 
@@ -61,8 +96,8 @@ namespace Strata
 		std::string Id;
 		int32_t From = -1; // State index; -1: any state
 		int32_t To = 0;
-		std::vector<PropertyValue> Properties;
-		std::vector<int32_t> References;
+		AnimationPropertyValues Properties;
+		std::vector<std::vector<AnimationPropertyValues>> Lists;
 		std::vector<GraphNodeIndex> Results; // Per transition result pin of the machine's type
 	};
 
@@ -72,6 +107,13 @@ namespace Strata
 		uint32_t EntryState = 0;
 		std::vector<AnimationStateDefinition> States;
 		std::vector<AnimationTransitionDefinition> Transitions;
+	};
+
+	// An asset the graph's nodes name (a clip), once per handle: instances get the loaded assets in this order.
+	struct AnimationGraphResource
+	{
+		AssetHandle Handle;
+		AssetType Type = AssetType::None;
 	};
 
 	struct AnimationParameterDefinition
@@ -84,17 +126,20 @@ namespace Strata
 
 	// A graph as it runs, compiled from its document: the nodes the root reaches in dependency order with the layout of an
 	// instance's node block (offsets and alignment, as Esoterica's compiler lays it out), the parameters and their
-	// defaults, the state machines with their states' and transitions' result nodes, and the bounds an instance sizes its
-	// task list and the pose pool by. Immutable and shared by all instances; it points at the registry's descriptors, so
-	// the registry outlives it.
+	// defaults, the state machines with their states' and transitions' result nodes, the assets the nodes name, and the
+	// bounds an instance sizes its task list, probe buffer and pose pool by. Immutable and shared by all instances; it
+	// points at the registry's descriptors, so the registry outlives it.
 	class AnimationGraphDefinition
 	{
 	public:
 		// Compiles valid data (it validates again). Refused, with the first problem and its path: a result or required
 		// input left unconnected in what the root reaches, a node type's Prepare failing.
 		static Ref<const AnimationGraphDefinition> Compile(const AnimationGraphData& data, const AnimationNodeRegistry& registry, AnimationGraphProblem* outProblem = nullptr);
+		// The same, sharing the data (a controller keeps it whether it compiles or not).
+		static Ref<const AnimationGraphDefinition> Compile(Ref<const AnimationGraphData> data, const AnimationNodeRegistry& registry, AnimationGraphProblem* outProblem = nullptr);
 
-		const AnimationGraphData& GetData() const { return m_Data; }
+		const AnimationGraphData& GetData() const { return *m_Data; }
+		const Ref<const AnimationGraphData>& GetSharedData() const { return m_Data; }
 		std::span<const AnimationNodeDefinition> GetNodes() const { return m_Nodes; }
 		const AnimationNodeDefinition& GetNode(GraphNodeIndex index) const { return m_Nodes[static_cast<size_t>(index)]; }
 		GraphNodeIndex GetRootNode() const { return m_RootNode; }
@@ -104,38 +149,49 @@ namespace Strata
 
 		std::span<const AnimationParameterDefinition> GetParameters() const { return m_Parameters; }
 		int32_t FindParameter(std::string_view name) const;
-		std::span<const AnimationGraphBoneMask> GetBoneMasks() const { return m_Data.BoneMasks; }
+		std::span<const AnimationGraphBoneMask> GetBoneMasks() const { return m_Data->BoneMasks; }
 		std::span<const AnimationStateMachineDefinition> GetStateMachines() const { return m_StateMachines; }
+		// The assets the compiled nodes, states and transitions name, each handle once (asset properties' references index
+		// it). Instances are made with them loaded, in this order.
+		std::span<const AnimationGraphResource> GetResources() const { return m_Resources; }
 
 		uint32_t GetInstanceSize() const { return m_InstanceSize; }
 		uint32_t GetInstanceAlignment() const { return m_InstanceAlignment; }
-		// The pose tasks an update registers at most, and the pool buffers its execution needs at most.
+		// The pose tasks an update registers at most, the probes it requests at most, and the pool buffers its execution
+		// needs at most.
 		uint32_t GetTaskCapacity() const { return m_TaskCapacity; }
+		uint32_t GetProbeCapacity() const { return m_ProbeCapacity; }
 		uint32_t GetPoseBufferCount() const { return m_PoseBufferCount; }
 		uint64_t GetMemoryUsage() const;
 	private:
 		AnimationGraphDefinition() = default;
 		friend class AnimationGraphCompiler;
 	private:
-		AnimationGraphData m_Data;
+		Ref<const AnimationGraphData> m_Data;
 		std::vector<AnimationNodeDefinition> m_Nodes;
 		GraphNodeIndex m_RootNode = c_NoGraphNode;
 		std::vector<GraphNodeIndex> m_PersistentNodes;
 		std::vector<AnimationParameterDefinition> m_Parameters;
 		std::vector<AnimationStateMachineDefinition> m_StateMachines;
+		std::vector<AnimationGraphResource> m_Resources;
 		uint32_t m_InstanceSize = 0;
 		uint32_t m_InstanceAlignment = 1;
 		uint32_t m_TaskCapacity = 1;
+		uint32_t m_ProbeCapacity = 0;
 		uint32_t m_PoseBufferCount = 2;
 	};
 
-	// What a node type's instantiate function gets: the definition, the node's compiled form and the nodes made so far
-	// (every input of the node is among them).
+	// What a node type's instantiate function gets: the definition, the node's compiled form, the nodes made so far (every
+	// input of the node is among them), the skeleton with its binding (joints and bone masks by name) and the loaded
+	// resources.
 	struct AnimationNodeInstantiation
 	{
 		const AnimationGraphDefinition& Graph;
 		const AnimationNodeDefinition& Node;
 		std::span<GraphNode* const> Nodes;
+		const Skeleton& AnimatedSkeleton;
+		const AnimationGraphBinding& Binding;
+		std::span<const Ref<Asset>> Resources; // Parallel to Graph.GetResources(); null where an asset is missing
 
 		// The node an input pin reads (null when unconnected), as the class its output type implies (PoseNode,
 		// FloatValueNode...).
@@ -148,6 +204,19 @@ namespace Strata
 				return nullptr;
 			return static_cast<T*>(Nodes[static_cast<size_t>(index)]);
 		}
+
+		// A resource by the reference of the property that names it (AnimationPropertyValues::GetReference): null for no
+		// reference, a missing asset or one of another type.
+		template<typename T>
+		const T* GetResource(int32_t reference) const
+		{
+			if (reference < 0 || static_cast<size_t>(reference) >= Resources.size() || !Resources[static_cast<size_t>(reference)])
+				return nullptr;
+			const Ref<Asset>& asset = Resources[static_cast<size_t>(reference)];
+			return asset->GetType() == T::GetStaticType() ? static_cast<const T*>(asset.get()) : nullptr;
+		}
+		// The joint a node property of role Joint names, or c_NoJoint (empty, or a joint the skeleton does not have).
+		JointIndex GetJoint(uint32_t property) const;
 	};
 
 	// What a node type's Prepare function gets: the node, its state machine when it is one, and the definition being
