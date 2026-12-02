@@ -165,6 +165,7 @@ namespace Strata
 		AssetImporterRegistry::Register(CreateScope<NativeAssetImporter>(AssetType::Material, GetNativeAssetExtension(AssetType::Material)));
 #if ST_WITH_ANIMATION
 		AssetImporterRegistry::Register(CreateScope<NativeAssetImporter>(AssetType::AnimationController, GetNativeAssetExtension(AssetType::AnimationController)));
+		AssetImporterRegistry::Register(CreateScope<NativeAssetImporter>(AssetType::AnimationClipSetup, GetNativeAssetExtension(AssetType::AnimationClipSetup)));
 #endif
 		AssetImporterRegistry::Register(CreateScope<NativeAssetImporter>(AssetType::World, GetNativeAssetExtension(AssetType::World)));
 		AssetImporterRegistry::Register(CreateScope<TextureImporter>());

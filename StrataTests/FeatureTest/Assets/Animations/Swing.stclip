@@ -1,0 +1,80 @@
+{
+	"AnimationClipSetup": {
+		"Clip": "B24808E5B27B99CD",
+		"Loop": true,
+		"RootMotion": false,
+		"Tracks": [
+			{
+				"Events": [
+					{
+						"Duration": 0.5,
+						"Foot": "LeftFootDown",
+						"Start": 0.0
+					},
+					{
+						"Duration": 0.5,
+						"Foot": "RightFootDown",
+						"Start": 0.5
+					}
+				],
+				"Kind": "Duration",
+				"Name": "Feet",
+				"Sync": true,
+				"Type": "Foot"
+			},
+			{
+				"Events": [
+					{
+						"ID": "Step",
+						"Start": 0.25
+					},
+					{
+						"ID": "Step",
+						"Start": 0.75
+					}
+				],
+				"Kind": "Immediate",
+				"Name": "Steps",
+				"Sync": false,
+				"Type": "ID"
+			},
+			{
+				"Events": [
+					{
+						"Duration": 0.3,
+						"ID": "Swoosh",
+						"Start": 0.3
+					}
+				],
+				"Kind": "Duration",
+				"Name": "Swoosh",
+				"Sync": false,
+				"Type": "ID"
+			},
+			{
+				"Events": [
+					{
+						"Duration": 0.2,
+						"ID": "",
+						"Rule": "BlockTransition",
+						"Start": 0.0
+					},
+					{
+						"Duration": 0.7,
+						"ID": "Exit",
+						"Rule": "AllowTransition",
+						"Start": 0.2
+					}
+				],
+				"Kind": "Duration",
+				"Name": "Windows",
+				"Sync": false,
+				"Type": "Transition"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationClipSetup",
+		"Version": 1
+	}
+}

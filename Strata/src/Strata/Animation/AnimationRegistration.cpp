@@ -2,6 +2,7 @@
 #include "Strata/Animation/AnimationRegistration.h"
 
 #include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/AnimationClipSetup.h"
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Animation/Graph/AnimationGraphNodes.h"
@@ -20,7 +21,7 @@ namespace Strata
 		// The graph node types version 2 controllers use (the process registry is frozen once every module registered).
 		RegisterAnimationGraphNodes(AnimationNodeRegistry::GetProcessRegistry());
 
-		// Skeletons and clips are stored in their cooked binary forms, controllers as their JSON source.
+		// Skeletons and clips are stored in their cooked binary forms, controllers and clip setups as their JSON source.
 		AssetLoaderRegistry::Register(AssetType::Skeleton, [](const AssetMetadata&, std::span<const uint8_t> data, std::string* outError) -> Ref<Asset>
 		{
 			return Skeleton::Deserialize(data, outError);
@@ -32,6 +33,11 @@ namespace Strata
 		AssetLoaderRegistry::Register(AssetType::AnimationController, [](const AssetMetadata&, std::span<const uint8_t> data, std::string* outError) -> Ref<Asset>
 		{
 			return AnimationController::Deserialize(data, outError);
+		});
+		// Clip setups (".stclip") as their JSON source; the clip they name loads on its own (a reference).
+		AssetLoaderRegistry::Register(AssetType::AnimationClipSetup, [](const AssetMetadata&, std::span<const uint8_t> data, std::string* outError) -> Ref<Asset>
+		{
+			return AnimationClipSetup::Deserialize(data, outError);
 		});
 
 		// After the scripts, which set parameters and play states in their OnUpdate; before physics, so that root motion moves

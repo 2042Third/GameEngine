@@ -56,6 +56,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
 - [Audio](#audio)
 - [Animation](#animation)
   - [Animation graphs](#animation-graphs)
+  - [Animation clip setups](#animation-clip-setups)
 - [Physics](#physics)
   - [Contact recycling](#contact-recycling)
   - [Physics instruments](#physics-instruments)
@@ -2355,6 +2356,43 @@ keep their defaults):
   result of their states' and transitions' graphs is connected, and every node type's `Prepare` accepts its node. Nodes
   the root does not reach are not compiled (a graph being edited may hold incomplete ones).
 
+### Animation clip setups
+
+Imported clips (glTF sub-assets) carry no events. A **clip setup** (`.stclip`, `AssetType::AnimationClipSetup`,
+`Animation/AnimationClipSetup.h`) is Esoterica's clip descriptor without its resource compiler: it names an imported
+`AnimationClip` (its one reference, recorded by `AssetDependencies`), holds typed **event tracks** and says whether
+graphs loop the clip and sample its root motion. A Clip node plays a setup instead of the bare clip.
+
+- **Tracks** have a unique name, a type (`ID`: a named moment or span, such as a footstep sound; `Foot`: a foot phase,
+  `FootPhase`; `Transition`: a window with a `TransitionRule` and an optional marker id) and a kind (`Immediate` events
+  have no length, `Duration` events last longer than 0 seconds; Foot and Transition tracks hold durations, as
+  Esoterica's do). Times are seconds of the source clip; events are kept sorted by start. At most one track is the **sync
+  track**: one sync event per event, from its start to the next one's (the last wraps to the first), named by the
+  event's id (foot events by their phase's name, `LeftFootDown`...). Its events may not start within
+  `c_SyncStartTolerance` of each other; without a sync track the clip has the default track of one event.
+- **The document** (`AnimationClipSetup.h` has the form): `DataFromJson` refuses unknown members and members a track's
+  type or kind does not use, every limit (64 tracks, 1,024 events per track, 64 sync events, times up to an hour) and
+  every rule above, with the track and event in the message; `DataToJson` writes the canonical form. Its loader never
+  asserts (`Animation.ClipSetup.Sweep` loads truncated and flipped documents).
+- **The runtime form** (`AnimationClipSetupSource`, made once per setup and loaded clip, immutable and shared): events as
+  fractions of the loaded clip (those starting past its end are left out and counted, those ending past it end at it;
+  the clip may have been re-imported shorter), the sync track (`SyncTrack::FromMarkers`) and `SampleEvents`, Esoterica's
+  `GetEventsForRange` with the clip node's loop handling: an update moves the playhead from a time by a signed delta
+  (fractions; a looping clip wraps any number of times, one that does not stops at its ends). Immediate events fire when
+  the playhead passes them, from where it was (included) to where it is (excluded), plus those at the end in the update
+  that reaches it; duration events are sampled in every update that overlaps them, `PercentageThrough` saying how far
+  (1 in the update that leaves them). An update that wraps samples the end and then the start, a duration event in both
+  once; an update of a whole loop or more samples every event once, in the order the playhead meets them; backwards play
+  mirrors it all. Two of Esoterica's edges are fixed and tested: a clip held at its end no longer repeats its last
+  frame's events every update, and an update starting exactly at a duration event's end no longer samples it again.
+  `SampledEvent` gets the type, foot phase, rule and length in seconds. Sampling never allocates.
+- **Graphs** read a setup through the Clip node's clip source seam: `AnimationClipSetupSource` gives the clip, duration,
+  sync track, looping, root motion and event sampling. The animation system loads a setup's clip with it (its
+  reference) and makes the source when both are in.
+- **Tests**: `Animation.ClipSetup` (document, source, sampling: every update of 100,000 random sizes and directions
+  samples each passed event once, in order) and the feature project's `Animations/Swing.stclip`, which must use every
+  event type and kind, a sync track and a non-default option (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the
@@ -3556,8 +3594,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   than wanted in the warning color). Where the table is narrow it drops Pins, CPU MB, Last used and then Mip before the
   asset's name gets less than 14 text heights, and the overview stacks above the table where beside it the table would be
   too narrow even then. Its Type column is as wide as the longest type it names (`StreamingPanel::GetTypeLabel`: the
-  animation clip and controller go by "Animation" and "Controller"; the row's tooltip names the type in full), so keep new
-  types' labels about as short, or the laptop layouts change.
+  animation clip, controller and clip setup go by "Animation", "Controller" and "Clip"; the row's tooltip names the type
+  in full), so keep new types' labels about as short, or the laptop layouts change.
 - **`world.cook`** (`Editor/EditorWorldCommands.cpp`, deferred: it reads cells off the frame) measures a world's cells into
   its index (entities, bodies, bounds, closure bytes, `MaxBodiesInRadius`), re-reading only cells whose files changed; it
   waits for saves in flight (`AfterSaves`, and again before it writes) and starts again when the World document was

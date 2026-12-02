@@ -199,8 +199,8 @@ TEST_SUITE("Engine.Modules")
 		INFO("Output: ", result.Output);
 		REQUIRE(result.Started);
 		CHECK_FALSE(result.TimedOut);
-		// The loaders and systems of the modules the build has: 13 and six in a full build.
-		const int loaders = 9 + (ST_WITH_AUDIO ? 1 : 0) + (ST_WITH_ANIMATION ? 3 : 0);
+		// The loaders and systems of the modules the build has: 14 and six in a full build.
+		const int loaders = 9 + (ST_WITH_AUDIO ? 1 : 0) + (ST_WITH_ANIMATION ? 4 : 0);
 		std::string systems = " UI Scripting";
 		systems += ST_WITH_ANIMATION ? " Animation" : "";
 		systems += " World";

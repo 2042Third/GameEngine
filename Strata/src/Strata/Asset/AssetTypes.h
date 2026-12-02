@@ -27,14 +27,15 @@ namespace Strata
 		AnimationClip,      // Joint channels of an imported animation (Animation/AnimationClip.h)
 		AnimationController, // States, transitions and parameters (".stanimator", Animation/AnimationController.h)
 		World,               // Layers and cells of a streamed world (".stworld", World/WorldAsset.h)
-		ColorLookup          // 3D color lookup table of a grade, applied after the tone curve (".cube", Renderer/ColorLookup.h)
+		ColorLookup,         // 3D color lookup table of a grade, applied after the tone curve (".cube", Renderer/ColorLookup.h)
+		AnimationClipSetup   // Events, sync track, looping and root motion of an imported clip (".stclip", Animation/AnimationClipSetup.h)
 	};
 
 	const char* AssetTypeToString(AssetType type);
 	std::optional<AssetType> AssetTypeFromString(std::string_view text);
 
-	// File extension of the asset types the engine writes itself (".stscene", ".stprefab", ".stmat", ".stanimator", ".stworld"); empty for types
-	// that are always imported from other formats.
+	// File extension of the asset types the engine writes itself (".stscene", ".stprefab", ".stmat", ".stanimator", ".stworld",
+	// ".stclip"); empty for types that are always imported from other formats.
 	std::string_view GetNativeAssetExtension(AssetType type);
 
 }

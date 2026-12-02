@@ -1156,6 +1156,7 @@ namespace Strata
 				case AssetType::AnimationController: return Icons::Network;
 				case AssetType::World:     return Icons::Earth;
 				case AssetType::ColorLookup: return Icons::Blend;
+				case AssetType::AnimationClipSetup: return Icons::Film;
 				case AssetType::None:      break;
 			}
 			return Icons::File;
@@ -1178,6 +1179,7 @@ namespace Strata
 				case AssetType::AnimationController: return "Animation Controller";
 				case AssetType::World:     return "World";
 				case AssetType::ColorLookup: return "Color Lookup";
+				case AssetType::AnimationClipSetup: return "Clip Setup";
 				case AssetType::None:      break;
 			}
 			return "Asset";

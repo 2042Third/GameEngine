@@ -96,13 +96,14 @@ TEST_SUITE("Asset")
 	TEST_CASE("Asset types convert to names and back")
 	{
 		for (AssetType type : { AssetType::None, AssetType::Scene, AssetType::Prefab, AssetType::Model, AssetType::Mesh, AssetType::Material,
-			AssetType::Texture, AssetType::AudioClip, AssetType::Font, AssetType::World, AssetType::ColorLookup })
+			AssetType::Texture, AssetType::AudioClip, AssetType::Font, AssetType::World, AssetType::ColorLookup, AssetType::AnimationClipSetup })
 			CHECK(AssetTypeFromString(AssetTypeToString(type)) == type);
 		CHECK_FALSE(AssetTypeFromString("Shader").has_value());
 
 		CHECK(GetNativeAssetExtension(AssetType::Scene) == ".stscene");
 		CHECK(GetNativeAssetExtension(AssetType::Prefab) == ".stprefab");
 		CHECK(GetNativeAssetExtension(AssetType::Material) == ".stmat");
+		CHECK(GetNativeAssetExtension(AssetType::AnimationClipSetup) == ".stclip");
 		CHECK(GetNativeAssetExtension(AssetType::Texture).empty());
 		CHECK(AssetStateToString(AssetState::Ready) == std::string("Ready"));
 	}
@@ -160,7 +161,7 @@ TEST_SUITE("Asset")
 			CHECK(AssetLoaderRegistry::Find(type) != nullptr);
 		}
 		CHECK((AssetLoaderRegistry::Find(AssetType::AudioClip) != nullptr) == ST_WITH_AUDIO);
-		for (AssetType type : { AssetType::Skeleton, AssetType::AnimationClip, AssetType::AnimationController })
+		for (AssetType type : { AssetType::Skeleton, AssetType::AnimationClip, AssetType::AnimationController, AssetType::AnimationClipSetup })
 		{
 			CAPTURE(AssetTypeToString(type));
 			CHECK((AssetLoaderRegistry::Find(type) != nullptr) == ST_WITH_ANIMATION);
