@@ -6,12 +6,15 @@
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/AnimationControllerUpgrade.h>
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Core/JsonUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 
@@ -227,6 +230,53 @@ namespace Strata
 				if (!controller)
 					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", context.GetAssetManager()->GetAssetError(handle)));
 				return EditorCommandResult::Ok(DescribeController(handle, *controller));
+			} });
+
+		registry.Register({ "animation.upgradeController",
+			"Turns a version 1 animation controller of the project (a state machine of clips) into a version 2 animation graph: one StateMachine "
+			"node whose states play their clips (Clip nodes) and whose transitions keep their cross-fades, conditions, exit times and trigger "
+			"consumption (ParameterConditions nodes); transitions from any state are tested first, as before. One undo step. Returns the "
+			"controller as animation.info describes it, and notes: what the graph plays differently (state events by time are dropped, a "
+			"state's cross-fade into itself restarts it at once, cross-fades are at most 10 s). Refuses controllers that are graphs already.",
+			{ { "type", "object" }, { "properties", { { "controller", AssetSchema("The animation controller: handle or path") } } }, { "additionalProperties", false },
+				{ "required", { "controller" } } },
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				EditorAssetManager* assets = context.GetAssetManager();
+				if (!assets)
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = ResolveAsset(context, arguments, "controller", AssetType::AnimationController);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				Ref<AnimationController> current = AssetManager::LoadAssetSync<AnimationController>(handle);
+				if (!current)
+					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", assets->GetAssetError(handle)));
+				if (current->IsGraph())
+					return EditorCommandResult::InvalidParameters("The controller is an animation graph (version 2) already");
+
+				const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(current->GetData());
+				std::string error;
+				Ref<AnimationController> upgraded = AnimationController::FromJson(AnimationControllerUpgrade::MakeDocument(upgrade.Content),
+					AnimationNodeRegistry::GetProcessRegistry(), &error);
+				if (!upgraded || !upgraded->GetGraph())
+					return EditorCommandResult::Fail(fmt::format("The controller does not convert to a graph: {}", upgraded ? upgraded->GetGraphProblem() : error));
+				const std::string document = JsonUtils::Dump(upgraded->Serialize(), 1, '\t') + "\n";
+				std::vector<uint8_t> before;
+				if (!AssetEdit::ReadDocument(*assets, handle, before, &error))
+					return EditorCommandResult::Fail(error);
+				std::vector<uint8_t> after(document.begin(), document.end());
+				if (!AssetEdit::ApplyDocument(*assets, handle, after, &error))
+					return EditorCommandResult::Fail(error);
+				const std::string name = fmt::format("Upgrade {}", assets->GetMetadata(handle)->Name);
+				context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(*assets, handle, name, std::move(before), std::move(after)));
+
+				Ref<AnimationController> controller = AssetManager::LoadAssetSync<AnimationController>(handle);
+				if (!controller)
+					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", assets->GetAssetError(handle)));
+				nlohmann::json result = DescribeController(handle, *controller);
+				result["notes"] = upgrade.Notes;
+				return EditorCommandResult::Ok(std::move(result));
 			} });
 
 		registry.Register({ "animation.info",

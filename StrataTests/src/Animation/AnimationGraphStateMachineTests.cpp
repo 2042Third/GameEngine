@@ -4,6 +4,8 @@
 #include "Animation/CoreGraphTestNodes.h"
 #include "Animation/GraphTestHarness.h"
 #include "Strata/Animation/AnimationClipSource.h"
+#include "Strata/Animation/AnimationController.h"
+#include "Strata/Animation/AnimationControllerUpgrade.h"
 #include "Strata/Animation/AnimationEasing.h"
 #include "Strata/Animation/Graph/AnimationGraphNodes.h"
 #include "Strata/Animation/Graph/ClipNode.h"
@@ -889,5 +891,88 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		REQUIRE(current);
 		CHECK(current->State == "Idle");
 		CHECK(current->NormalizedTime == doctest::Approx(0.0));
+	}
+
+	TEST_CASE("Upgraded version 1 controllers are graphs of one state machine that play their states and transitions")
+	{
+		AnimationControllerData data = CreateLocomotionControllerData(UUID(c_IdleHandle), UUID(c_WalkHandle), UUID(c_JumpHandle));
+		data.States.push_back(AnimationState { "Rest", UUID::Null(), 1.0f, true, {} });
+		AnimationTransition again;
+		again.From = AnimationTransition::c_AnyState;
+		again.To = 2;
+		again.CanTransitionToSelf = true;
+		again.Duration = 30.0f;
+		again.Conditions = { AnimationCondition { 0, AnimationConditionMode::Greater, 100.0f } };
+		data.Transitions.push_back(again);
+		REQUIRE(AnimationController::Create(data));
+
+		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data);
+		// Walk's events (by time) are dropped, the long cross-fade shortened, and the cross-fade into itself cut.
+		REQUIRE(upgrade.Notes.size() == 3);
+		CHECK(upgrade.Notes[0].find("Walk") != std::string::npos);
+		CHECK(upgrade.Notes[1].find("at most") != std::string::npos);
+		CHECK(upgrade.Notes[2].find("restarts") != std::string::npos);
+
+		const Json document = AnimationControllerUpgrade::MakeDocument(upgrade.Content);
+		std::string error;
+		const Ref<AnimationController> controller = AnimationController::FromJson(document, GetCoreTestNodeRegistry(), &error);
+		REQUIRE_MESSAGE(controller, error);
+		REQUIRE(controller->IsGraph());
+		REQUIRE_MESSAGE(controller->GetGraph(), controller->GetGraphProblem());
+		const AnimationGraphDefinition& definition = *controller->GetGraph();
+		REQUIRE(definition.GetStateMachines().size() == 1);
+		const AnimationStateMachineDefinition& machine = definition.GetStateMachines()[0];
+		REQUIRE(machine.States.size() == 4);
+		CHECK(machine.States[0].Name == "Idle");
+		CHECK(machine.States[3].Name == "Rest");
+		CHECK(definition.GetNode(machine.States[3].Results[0]).Descriptor->Name == "ReferencePose");
+		CHECK(machine.EntryState == 0);
+		REQUIRE(machine.Transitions.size() == 5);
+		CHECK(machine.Transitions[2].From == -1);
+		CHECK(machine.Transitions[2].Properties.GetFloat(StateMachineNode::c_DurationProperty) == doctest::Approx(0.1f));
+		CHECK(machine.Transitions[4].Properties.GetFloat(StateMachineNode::c_DurationProperty) == doctest::Approx(StateMachineNode::c_MaxTransitionDuration));
+		CHECK(definition.GetParameters().size() == 3);
+		CHECK(definition.GetParameters()[1].Type == GraphParameterType::Bool);
+		CHECK(definition.GetParameters()[1].Default.Bool);
+		CHECK(definition.GetParameters()[2].Type == GraphParameterType::Trigger);
+		// The document round-trips through the controller's serialized form.
+		CHECK(AnimationController::FromJson(controller->Serialize(), GetCoreTestNodeRegistry(), &error));
+
+		// It plays: Idle; Walk once Speed passes 0.5; Jump on the trigger while Grounded (consumed); Idle when Jump ends.
+		std::vector<Ref<Asset>> resources;
+		const Ref<AnimationClip> idle = CreateWaveClip(2.0f, 0.0f, "Idle");
+		const Ref<AnimationClip> walk = CreateWaveClip(1.0f, 2.0f, "Walk");
+		const Ref<AnimationClip> jump = CreateWaveClip(0.5f, 0.0f, "Jump");
+		idle->Handle = UUID(c_IdleHandle);
+		walk->Handle = UUID(c_WalkHandle);
+		jump->Handle = UUID(c_JumpHandle);
+		for (const AnimationGraphResource& resource : definition.GetResources())
+		{
+			Ref<Asset> found;
+			for (const Ref<AnimationClip>& clip : { idle, walk, jump })
+			{
+				if (clip->Handle == resource.Handle)
+					found = clip;
+			}
+			resources.push_back(found);
+		}
+		GraphTestHarness harness(controller->GetGraph(), CreateArmSkeleton(), resources);
+		auto current = [&harness]() { return std::string(AnimationGraphStates::GetCurrent(harness.GetInstance()).value_or(AnimationGraphStates::Info {}).State); };
+		harness.Update(0.1f);
+		CHECK(current() == "Idle");
+		harness.SetFloat("Speed", 1.0f);
+		harness.Update(0.1f);
+		CHECK(current() == "Walk");
+		for (int frame = 0; frame < 10; frame++)
+			harness.Update(0.05f);
+		harness.SetBool("Jump", true);
+		harness.Update(0.05f);
+		CHECK(current() == "Jump");
+		CHECK_FALSE(harness.GetInstance().GetParameters()[2].Bool);
+		for (int frame = 0; frame < 8; frame++)
+			harness.Update(0.05f);
+		CHECK(current() == "Jump");
+		harness.Update(0.1f);
+		CHECK(current() == "Idle");
 	}
 }

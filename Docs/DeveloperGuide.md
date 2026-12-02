@@ -2470,8 +2470,13 @@ condition nodes and the tools compiler's transition order (files named in `Third
   the branch being left with `IgnoreInactiveEvents`): `IDEventCondition`, `StateEventCondition` (graph events by id and
   kind), `TransitionEventCondition` (transition markers in clips: the most restrictive marker against `Rule`, so markers
   allow, conditionally allow or block transitions) and `FootEventCondition` (foot phases).
+- **Version 1 controllers upgrade** (`AnimationControllerUpgrade.h`, command `animation.upgradeController`): one
+  `StateMachine` (`GlobalTransitionsFirst`), a `Clip` (or `ReferencePose`) per state, a `ParameterConditions` per
+  transition; the notes name what plays differently (state events by time, which clip documents carry; cross-fades of a
+  state into itself, which restart it; cross-fades longer than 10 s).
 - **Tests:** `Animation.Graph.StateMachine` (synchronized feet, every time match, interruptions and chain bounds, global
-  transitions, markers, state events, conditions, root motion and bone mask starts, forced states); the feature project's `ArmStates.stanimator` uses every node type.
+  transitions, markers, state events, conditions, root motion and bone mask starts, forced states, the converter) and
+  `Editor.Animation`; the feature project's `ArmStates.stanimator` uses every node type.
 
 ## Physics
 
@@ -4014,7 +4019,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   transitions, defaultState}` and `animation.setController {controller, ...}` (the sections given replace the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
   | entity}` (a model's skeleton and clips, a skeleton's joints, a clip's channels, a controller's graph; an animator's
-  assets and, while playing, its state and parameters) and `animation.preview {entity, state?, clip?, time?, stop?}`:
+  assets and, while playing, its state and parameters), `animation.upgradeController {controller}` (a version 1
+  controller becomes a version 2 graph, `AnimationControllerUpgrade`: one undo step, the answer's `notes` saying what plays
+  differently; graphs are refused) and `animation.preview {entity, state?, clip?, time?, stop?}`:
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
   `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show their skeleton's
   rest pose, so skinned characters stand as in play before their first animation, or with `viewport.setSettings
