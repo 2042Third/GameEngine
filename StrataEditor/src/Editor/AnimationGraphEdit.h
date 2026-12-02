@@ -75,6 +75,12 @@ namespace Strata
 		// already may be made again (it changes nothing).
 		std::optional<std::string> CheckLink(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::string_view from,
 			std::string_view to, std::string_view pin);
+		// The state machine (index into AnimationGraphData::StateMachines) the node with this id holds, or none.
+		std::optional<uint32_t> FindStateMachine(const AnimationGraphData& data, std::string_view node);
+		// Whether a transition from state `from` ("": from any state) to state `to` of a machine may be made: nothing when it
+		// may, else the reason (Esoterica's StateMachineGraph::CanCreateTransitionConduit: none to the state it leaves, one per
+		// pair of states or per target from any state).
+		std::optional<std::string> CheckTransition(const AnimationGraphData& data, uint32_t machine, std::string_view from, std::string_view to);
 		// The nodes and comments of a graph with these ids, and the links among those nodes, in the form animgraph.paste takes
 		// ({"Nodes", "Links", "Comments"}; state machines with their states and transitions). Unknown ids are left out.
 		nlohmann::json Copy(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::span<const std::string> ids);

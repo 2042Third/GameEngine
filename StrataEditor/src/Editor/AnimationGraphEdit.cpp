@@ -1497,6 +1497,42 @@ namespace Strata
 			return fragment;
 		}
 
+		std::optional<uint32_t> FindStateMachine(const AnimationGraphData& data, std::string_view node)
+		{
+			for (uint32_t index = 0; index < data.StateMachines.size(); index++)
+			{
+				if (data.StateMachines[index].Node == node)
+					return index;
+			}
+			return std::nullopt;
+		}
+
+		std::optional<std::string> CheckTransition(const AnimationGraphData& data, uint32_t machine, std::string_view from, std::string_view to)
+		{
+			if (machine >= data.StateMachines.size())
+				return std::string("The state machine does not exist");
+			const AnimationStateMachine& states = data.StateMachines[machine];
+			auto has = [&states](std::string_view id)
+			{
+				return std::any_of(states.States.begin(), states.States.end(), [id](const AnimationGraphState& state) { return state.Id == id; });
+			};
+			if (!has(to))
+				return fmt::format("'{}' is no state of the machine", to);
+			if (!from.empty() && !has(from))
+				return fmt::format("'{}' is no state of the machine", from);
+			if (from == to)
+				return std::string("A state does not transition to itself");
+			for (const AnimationGraphTransition& transition : states.Transitions)
+			{
+				if (transition.From == from && transition.To == to)
+				{
+					return from.empty() ? fmt::format("A transition from any state to '{}' exists already ('{}')", to, transition.Id)
+										: fmt::format("A transition from '{}' to '{}' exists already ('{}')", from, to, transition.Id);
+				}
+			}
+			return std::nullopt;
+		}
+
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base)
 		{
 			IdSet ids;
