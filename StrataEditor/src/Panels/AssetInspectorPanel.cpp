@@ -1,9 +1,11 @@
 #include "Panels/AssetInspectorPanel.h"
 
+#include "Editor/CommandUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ThumbnailCache.h"
+#include "Panels/ClipTimelinePanel.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -316,6 +318,37 @@ namespace Strata
 			next();
 			if (UI::ToolbarButton("AssetInspector.AddToScene", Icons::Plus, "Add to Scene", "Instantiate it at the top level of the scene, where the view looks"))
 				EditorActions::InstantiatePrefab(context, commands, metadata.Handle);
+		}
+		if (metadata.Type == AssetType::AnimationClipSetup)
+		{
+			// The Clip Timeline shows the clip setup inspected last: this one.
+			next();
+			UI::ButtonStyle style;
+			style.Enabled = panelContext.Shell != nullptr;
+			if (UI::ToolbarButton("AssetInspector.EditEvents", Icons::Clapperboard, "Edit Events", "Place the clip's events and sync track on a timeline "
+				"(the Clip Timeline)", style))
+			{
+				panelContext.Shell->ShowPanel(ClipTimelinePanel::c_PanelId);
+			}
+		}
+		if (metadata.Type == AssetType::AnimationClip && context.GetAssetManager())
+		{
+			next();
+			if (UI::ToolbarButton("AssetInspector.SetUpEvents", Icons::Clapperboard, "Set Up Events", "Make a clip setup (.stclip) of this clip beside its "
+				"file: its events, sync track and how animation graphs play it, edited in the Clip Timeline (clip.create)"))
+			{
+				const size_t slash = metadata.Path.rfind('/');
+				const std::string folder = slash == std::string::npos ? std::string() : metadata.Path.substr(0, slash);
+				const std::string path = CommandUtils::MakeUniqueAssetPath(*context.GetAssetManager(), folder, metadata.Name, ".stclip", "Clip");
+				const nlohmann::json created = RunEditorCommand(context, commands, "clip.create", { { "path", path }, { "source", asset } });
+				const std::optional<UUID> setup = created.is_object() ? UUIDFromJson(created.value("asset", nlohmann::json())) : std::nullopt;
+				if (setup)
+				{
+					context.SetInspectedAsset(*setup);
+					if (panelContext.Shell)
+						panelContext.Shell->ShowPanel(ClipTimelinePanel::c_PanelId);
+				}
+			}
 		}
 		if (importer && !metadata.IsSubAsset())
 		{

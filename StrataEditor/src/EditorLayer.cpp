@@ -10,6 +10,7 @@
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
 #include "Panels/ActivityPanel.h"
+#include "Panels/ClipTimelinePanel.h"
 #include "Panels/AssetInspectorPanel.h"
 #include "Panels/ConsolePanel.h"
 #include "Panels/ContentBrowserPanel.h"
@@ -58,6 +59,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <string_view>
 
 namespace Strata
 {
@@ -492,6 +494,7 @@ namespace Strata
 
 	void EditorLayer::RegisterBuiltinPanels()
 	{
+		static_assert(std::string_view(EditorPanels::c_ClipTimeline) == ClipTimelinePanel::c_PanelId, "Panels open the Clip Timeline by this id");
 		auto add = [this](const char* id, const char* title, const char* icon, std::function<Scope<EditorPanel>()> create,
 			EditorPanelPlacement placement = EditorPanelPlacement::Docked, bool openByDefault = true)
 		{
@@ -521,6 +524,9 @@ namespace Strata
 		add(EditorPanels::c_Performance, "Performance", Icons::ChartColumnStacked, []() { return CreateScope<PerformancePanel>(); }, EditorPanelPlacement::Docked,
 			false);
 		add(EditorPanels::c_Activity, "Activity", Icons::History, []() { return CreateScope<ActivityPanel>(); }, EditorPanelPlacement::Docked, false);
+		// The clip setup editor, opened from the Content Browser and the Asset tab.
+		add(EditorPanels::c_ClipTimeline, "Clip Timeline", Icons::Clapperboard, []() { return CreateScope<ClipTimelinePanel>(); }, EditorPanelPlacement::Docked,
+			false);
 		add(EditorPanels::c_ProjectSettings, "Project Settings", Icons::Settings2, [this]() { return CreateScope<ProjectSettingsPanel>(m_SettingsPages); },
 			EditorPanelPlacement::Docked, false);
 
@@ -1631,6 +1637,7 @@ namespace Strata
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Streaming).c_str(), bottom);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Performance).c_str(), bottom);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Activity).c_str(), bottom);
+		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_ClipTimeline).c_str(), bottom);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str(), center);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Game).c_str(), center);
 		// Pages of fields need room: the Project Settings join the views when they open.
@@ -2409,7 +2416,8 @@ namespace Strata
 			}
 		};
 		const ImGuiWindow* console = ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Console).c_str());
-		for (const char* id : { EditorPanels::c_Problems, EditorPanels::c_Streaming, EditorPanels::c_Performance, EditorPanels::c_Activity })
+		for (const char* id : { EditorPanels::c_Problems, EditorPanels::c_Streaming, EditorPanels::c_Performance, EditorPanels::c_Activity,
+			EditorPanels::c_ClipTimeline })
 			dockNew(id, console);
 		// The Project Settings' pages need room: beside the Scene view.
 		dockNew(EditorPanels::c_ProjectSettings, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str()));

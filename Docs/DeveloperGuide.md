@@ -2394,6 +2394,19 @@ graphs loop the clip and sample its root motion. A Clip node plays a setup inste
   (document, source, sampling: every update of 100,000 random sizes and directions samples each passed event once, in
   order), `Editor.Clip` (commands) and the feature project's `Animations/Swing.stclip`, which must use every event type
   and kind, a sync track and a non-default option (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
+- **The Clip Timeline** (`Panels/ClipTimelinePanel`, closed by default, docked with the Console) edits the clip setup
+  the Asset tab inspected last: a double click on a `.stclip` in the Content Browser, the Asset tab's Edit Events, or a
+  clip's Set Up Events (`clip.create` beside the clip's file) opens it. It draws `UI::Timeline` (`UI/Timeline.h`, a
+  port of Esoterica's `TimelineEditor`: playback controls, a ruler that scrubs, a lane per track with a sync flag button,
+  Ctrl and the wheel to zoom, Shift and the wheel to pan, Space, the arrows and Delete while focused, times snapped to
+  30 frames a second). The widget changes no data: it reports drags, adds, deletes and flag clicks, and the panel runs a
+  `clip.*` command for each, one undo step. A drag (on the timeline or in the Start and Duration fields) shows the
+  dragged event through `ClipSetupEdit::PreviewData` and keeps its index while it lasts (the shown copy is not sorted
+  again); on release the panel restores the saved setup first and then runs `clip.moveEvent` with the index the event
+  had, so the command moves the right event even when the drag passed another; Escape restores the setup. While the
+  scene is edited the playhead poses the selected animator with the setup's clip (`AnimationPreview`, the panel's own
+  request: it ends only that one). Tests: `Editor.UI.ClipTimeline` (real input on the panel, checking the loaded setup,
+  the file and the undo history).
 
 ## Physics
 
