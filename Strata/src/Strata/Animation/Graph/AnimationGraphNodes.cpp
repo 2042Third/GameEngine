@@ -3,8 +3,11 @@
 
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/ClipNode.h"
+#include "Strata/Animation/Graph/EventConditionNodes.h"
 #include "Strata/Animation/Graph/ParameterNodes.h"
 #include "Strata/Animation/Graph/ReferencePoseNode.h"
+#include "Strata/Animation/Graph/StateConditionNodes.h"
+#include "Strata/Animation/Graph/StateMachineNode.h"
 #include "Strata/Animation/Graph/ZeroPoseNode.h"
 
 namespace Strata
@@ -16,6 +19,9 @@ namespace Strata
 		RegisterZeroPoseNode(registry);
 		RegisterClipNode(registry);
 		RegisterParameterNodes(registry);
+		RegisterStateMachineNode(registry);
+		RegisterStateConditionNodes(registry);
+		RegisterEventConditionNodes(registry);
 	}
 
 }

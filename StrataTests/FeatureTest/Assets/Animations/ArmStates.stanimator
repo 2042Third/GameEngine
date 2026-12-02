@@ -1,0 +1,492 @@
+{
+	"AnimationController": {
+		"BoneMasks": [],
+		"Graph": {
+			"Comments": [
+				{
+					"Id": "Note",
+					"Position": [
+						0.0,
+						-80.0
+					],
+					"Size": [
+						260.0,
+						60.0
+					],
+					"Text": "Waves until Swing swings once, rests when the swing completes, and waves again; the other transitions wait for events and markers"
+				}
+			],
+			"Links": [
+				{
+					"From": "Machine",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Machine",
+					"Name": "Machine",
+					"Position": [
+						0.0,
+						0.0
+					],
+					"Properties": {
+						"GlobalTransitionsFirst": false
+					},
+					"StateMachine": {
+						"EntryState": "Wave",
+						"States": [
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "WaveClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										},
+										{
+											"From": "WaveFirst",
+											"Pin": "EntryCondition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "WaveClip",
+											"Name": "WaveClip",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Clip": "149C5DE55254DA1F"
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "WaveFirst",
+											"Name": "WaveFirst",
+											"Position": [
+												0.0,
+												160.0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Greater",
+														"Parameter": "Speed",
+														"Threshold": 10.0
+													}
+												]
+											},
+											"Type": "ParameterConditions"
+										}
+									]
+								},
+								"Id": "Wave",
+								"Name": "Wave",
+								"Position": [
+									0.0,
+									0.0
+								],
+								"Properties": {
+									"EntryEvents": [
+										{
+											"EventID": "WaveIn"
+										}
+									],
+									"ExecuteEvents": [
+										{
+											"EventID": "Waving"
+										}
+									],
+									"ExitEvents": [
+										{
+											"EventID": "WaveOut"
+										}
+									],
+									"TimedElapsedEvents": [
+										{
+											"Comparison": "GreaterThanEqual",
+											"EventID": "WaveSettled",
+											"Time": 0.2
+										}
+									],
+									"TimedRemainingEvents": [
+										{
+											"Comparison": "LessThanEqual",
+											"EventID": "WaveEnding",
+											"Time": 0.1
+										}
+									],
+									"UseElapsedTimeForTimedEvents": true
+								}
+							},
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "SwingClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "SwingClip",
+											"Name": "SwingClip",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Clip": "B24808E5B27B99CD",
+												"Loop": false
+											},
+											"Type": "Clip"
+										}
+									]
+								},
+								"Id": "Swing",
+								"Name": "Swing",
+								"Position": [
+									240.0,
+									0.0
+								]
+							},
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "RestPose",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "RestPose",
+											"Name": "RestPose",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {},
+											"Type": "ReferencePose"
+										}
+									]
+								},
+								"Id": "Rest",
+								"Name": "Rest",
+								"Position": [
+									120.0,
+									160.0
+								],
+								"Properties": {
+									"IsOffState": false
+								}
+							}
+						],
+						"Transitions": [
+							{
+								"From": "Wave",
+								"Graph": {
+									"Links": [
+										{
+											"From": "SwingPressed",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "SwingPressed",
+											"Name": "SwingPressed",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Parameter": "Swing"
+											},
+											"Type": "TriggerParameter"
+										}
+									]
+								},
+								"Id": "WaveToSwing",
+								"Properties": {
+									"Duration": 0.2,
+									"Easing": "InOutQuad",
+									"TimeMatch": "Synchronized"
+								},
+								"To": "Swing"
+							},
+							{
+								"From": "Swing",
+								"Graph": {
+									"Links": [
+										{
+											"From": "SwingCompleted",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "SwingCompleted",
+											"Name": "SwingCompleted",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {},
+											"Type": "StateCompletedCondition"
+										}
+									]
+								},
+								"Id": "SwingDone",
+								"Properties": {
+									"Duration": 0.1,
+									"RootMotionBlend": "IgnoreTarget"
+								},
+								"To": "Rest"
+							},
+							{
+								"From": "Rest",
+								"Graph": {
+									"Links": [
+										{
+											"From": "RestOver",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "RestOver",
+											"Name": "RestOver",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Comparand": 0.0,
+												"Operator": "GreaterThanEqual",
+												"Type": "PercentageThroughState"
+											},
+											"Type": "TimeCondition"
+										}
+									]
+								},
+								"Id": "RestToWave",
+								"Properties": {
+									"Duration": 0.3,
+									"TimeMatch": "MatchTimeInSeconds",
+									"TimeOffset": 0.1
+								},
+								"To": "Wave"
+							},
+							{
+								"From": "Wave",
+								"Graph": {
+									"Links": [
+										{
+											"From": "WaveFast",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "WaveFast",
+											"Name": "WaveFast",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Greater",
+														"Parameter": "Speed",
+														"Threshold": 10.0
+													}
+												],
+												"ExitTime": 0.5,
+												"UseExitTime": true
+											},
+											"Type": "ParameterConditions"
+										}
+									]
+								},
+								"Id": "WaveToRest",
+								"Properties": {
+									"ClampDuration": true,
+									"Duration": 0.25
+								},
+								"To": "Rest"
+							},
+							{
+								"From": "Swing",
+								"Graph": {
+									"Links": [
+										{
+											"From": "SwingCue",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "SwingCue",
+											"Name": "SwingCue",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Events": [
+													{
+														"EventID": "Cue"
+													}
+												],
+												"Operator": "Or",
+												"Search": "GraphEvents"
+											},
+											"Type": "IDEventCondition"
+										}
+									]
+								},
+								"Id": "SwingToWave",
+								"Properties": {
+									"Duration": 0.2
+								},
+								"To": "Wave"
+							},
+							{
+								"AnyState": true,
+								"Graph": {
+									"Links": [
+										{
+											"From": "Blocked",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "Blocked",
+											"Name": "Blocked",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"LimitSearchToSourceState": true,
+												"Rule": "Blocked"
+											},
+											"Type": "TransitionEventCondition"
+										}
+									]
+								},
+								"Id": "AnyToRest",
+								"Properties": {
+									"Duration": 0.2
+								},
+								"To": "Rest"
+							},
+							{
+								"From": "Rest",
+								"Graph": {
+									"Links": [
+										{
+											"From": "LeftStep",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "LeftStep",
+											"Name": "LeftStep",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"IgnoreInactiveEvents": true,
+												"Phase": "LeftFootDown"
+											},
+											"Type": "FootEventCondition"
+										}
+									]
+								},
+								"Id": "RestToSwing",
+								"Properties": {
+									"Duration": 0.2
+								},
+								"To": "Swing"
+							},
+							{
+								"AnyState": true,
+								"Graph": {
+									"Links": [
+										{
+											"From": "WaveExited",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "WaveExited",
+											"Name": "WaveExited",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"EventID": "Never",
+														"Type": "Exit"
+													}
+												]
+											},
+											"Type": "StateEventCondition"
+										}
+									]
+								},
+								"Id": "AnyToWave",
+								"Properties": {
+									"CanTransitionToSelf": true,
+									"Duration": 0.2
+								},
+								"To": "Wave"
+							}
+						]
+					},
+					"Type": "StateMachine"
+				}
+			]
+		},
+		"Parameters": [
+			{
+				"Default": 0.5,
+				"Group": "",
+				"Name": "Speed",
+				"Type": "Float"
+			},
+			{
+				"Group": "",
+				"Name": "Swing",
+				"Type": "Trigger"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}

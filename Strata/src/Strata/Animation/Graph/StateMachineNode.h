@@ -1,0 +1,388 @@
+// Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/Graph/Nodes/Animation_RuntimeGraphNode_StateMachine.h,
+// Code/Engine/Animation/Graph/Nodes/Animation_RuntimeGraphNode_State.h,
+// Code/Engine/Animation/Graph/Nodes/Animation_RuntimeGraphNode_Transition.h,
+// Code/EngineTools/Animation/ToolsGraph/Nodes/Animation_ToolsGraphNode_StateMachine.cpp,
+// Code/EngineTools/Animation/ToolsGraph/Nodes/Animation_ToolsGraphNode_Transition.h
+#pragma once
+
+#include "Strata/Animation/AnimationBlender.h"
+#include "Strata/Animation/AnimationEasing.h"
+#include "Strata/Animation/Graph/BoneMaskTask.h"
+#include "Strata/Animation/Graph/GraphNode.h"
+#include "Strata/Core/Base.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Strata
+{
+
+	class AnimationGraphInstance;
+	class AnimationNodeRegistry;
+	class ClipReferenceNode;
+	class ParameterConditionsNode;
+	class StateMachineNode;
+	class TriggerParameterNode;
+	struct AnimationStateDefinition;
+	struct AnimationTransitionDefinition;
+
+	// How a transition starts its target and keeps it in step with its source (Esoterica's TransitionToolsNode::TimeMatchMode,
+	// which sets the runtime's TransitionOptions).
+	enum class TransitionTimeMatch : uint8_t
+	{
+		None = 0,                               // The target starts at its start (or at TimeOffset sync events)
+		Synchronized,                           // Source and target move through blended sync time: feet keep their phase
+		MatchSourceSyncEventIndex,              // The target starts at the source's current sync event (its start)
+		MatchSourceSyncEventPercentage,         // ... at its first sync event, as far through it as the source is through its
+		MatchSourceSyncEventIndexAndPercentage, // ... at the source's sync time
+		MatchSyncEventID,                       // ... at the first sync event with the source's event's id (or TargetSyncID's)
+		MatchClosestSyncEventID,                // ... at the closest such event
+		MatchSyncEventIDAndPercentage,
+		MatchClosestSyncEventIDAndPercentage,
+		MatchTimeInSeconds,                     // ... at the source's time in seconds (plus TimeOffset seconds)
+		OffsetTimeInSeconds                     // ... TimeOffset seconds in
+	};
+
+	// A state of a StateMachineNode (Esoterica's StateNode): it plays its graph's Pose result, emits the state's events (entry,
+	// execute, exit and timed ones, as graph events), counts its time and, in a layer, sets the layer's weights and mask. States
+	// are not nodes of the instance's block: the machine owns them (they report the machine's node index).
+	class StateMachineState final : public PoseNode
+	{
+	public:
+		enum class TransitionState : uint8_t
+		{
+			None = 0,
+			TransitioningIn,
+			TransitioningOut
+		};
+
+		// How a timed event's time compares with the state's.
+		enum class TimedComparison : uint8_t
+		{
+			LessThanEqual = 0,
+			GreaterThanEqual
+		};
+
+		StateMachineState(const AnimationNodeInstantiation& machine, uint32_t index, const AnimationStateDefinition& state);
+
+		const SyncTrack& GetSyncTrack() const override;
+		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override;
+
+		uint32_t GetIndex() const { return m_Index; }
+		const std::string& GetName() const { return *m_Name; }
+		bool IsOffState() const { return m_IsOffState; }
+		PoseNode* GetChild() const { return m_Child; }
+		BoolValueNode* GetEntryCondition() const { return m_EntryCondition; }
+		// The events the state and its graph emitted in the last update (event conditions limited to the source state search it).
+		SampledEventRange GetSampledEventRange() const { return m_EventRange; }
+		// Seconds since the state started.
+		float GetElapsedTime() const { return m_ElapsedTime; }
+		// Loops of the state's pose plus the fraction through it (at least 0), after the last update and before it: version 1's
+		// normalized time, which exit times compare with.
+		double GetNormalizedTime() const { return m_NormalizedTime; }
+		double GetPreviousNormalizedTime() const { return m_PreviousNormalizedTime; }
+		// Whether the state's pose loops (its graph's Pose result plays one clip that loops).
+		bool IsLooping() const;
+
+		TransitionState GetTransitionState() const { return m_TransitionState; }
+		bool IsTransitioning() const { return m_TransitionState != TransitionState::None; }
+		void SetTransitionState(TransitionState state) { m_TransitionState = state; }
+		void StartTransitionIn() { m_TransitionState = TransitionState::TransitioningIn; }
+		// Starts leaving the state: the events it emitted this update become inactive, and an instant transition (which gives
+		// it no further update) emits its exit events now. Returns its event range, which may have grown.
+		SampledEventRange StartTransitionOut(GraphContext& context, bool instant);
+	protected:
+		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override;
+		void ShutdownInternal(GraphContext& context) override;
+	private:
+		struct TimedEvent
+		{
+			AnimationID ID = c_NoAnimationID;
+			std::string_view Name;
+			float Time = 0.0f;
+			TimedComparison Comparison = TimedComparison::GreaterThanEqual;
+		};
+		struct NamedEvent
+		{
+			AnimationID ID = c_NoAnimationID;
+			std::string_view Name;
+		};
+
+		void SampleStateEvents(GraphContext& context);
+		void AddGraphEvent(GraphContext& context, GraphEventType type, const NamedEvent& event);
+		void UpdateLayerContext(GraphContext& context);
+	private:
+		uint32_t m_Index = 0;
+		const std::string* m_Name = nullptr;
+		PoseNode* m_Child = nullptr;
+		const ClipReferenceNode* m_ChildClip = nullptr; // The child when it plays one clip (loop tracking)
+		bool m_ChildPlaysBackwards = false;              // A Clip child of negative speed
+		BoolValueNode* m_EntryCondition = nullptr;
+		FloatValueNode* m_LayerWeight = nullptr;
+		FloatValueNode* m_LayerRootMotionWeight = nullptr;
+		BoneMaskValueNode* m_LayerBoneMask = nullptr;
+		std::vector<NamedEvent> m_EntryEvents;
+		std::vector<NamedEvent> m_ExecuteEvents;
+		std::vector<NamedEvent> m_ExitEvents;
+		std::vector<TimedEvent> m_TimedElapsedEvents;
+		std::vector<TimedEvent> m_TimedRemainingEvents;
+		bool m_IsOffState = false;
+		bool m_UseElapsedTimeForTimedEvents = false;
+
+		TransitionState m_TransitionState = TransitionState::None;
+		SampledEventRange m_EventRange;
+		float m_ElapsedTime = 0.0f;
+		int64_t m_Loops = 0;
+		double m_NormalizedTime = 0.0;
+		double m_PreviousNormalizedTime = 0.0;
+		bool m_IsFirstUpdate = false;
+	};
+
+	// A transition of a StateMachineNode (Esoterica's TransitionNode): blends from its source (the state being left, or a
+	// transition it interrupts) to its target state over its duration, shaping the weight with an easing curve, starting and
+	// moving the target as its time match says, blending root motion as its mode says and, with a start bone mask, blending
+	// the masked joints in first. Its duration is the target's (so that StateCompleted conditions read the target).
+	class StateMachineTransition final : public PoseNode
+	{
+	public:
+		enum class SourceType : uint8_t
+		{
+			State = 0,
+			Transition
+		};
+
+		// What a transition starts from: the source's result of this update (its task, root motion and events), the machine's
+		// sync range when it is updated synchronized, and the source.
+		struct StartOptions
+		{
+			const PoseNodeResult* SourceResult = nullptr;
+			const SyncTrackTimeRange* UpdateRange = nullptr;
+			PoseNode* Source = nullptr;
+			bool IsSourceATransition = false;
+		};
+
+		// A transition of the document (index into the machine's transitions), or, with a null definition, one the machine
+		// makes to force a state (ConfigureForced sets its duration).
+		StateMachineTransition(const AnimationNodeInstantiation& machine, int32_t index, const AnimationTransitionDefinition* transition, StateMachineState* target);
+
+		const SyncTrack& GetSyncTrack() const override { return m_SyncTrack; }
+		// Moves the blend one update (the target and the source; the source transition ends when it completes).
+		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override;
+		// Starts the transition (it is initialized): leaves the source, starts the target as the time match says and updates
+		// it, and blends (Esoterica's InitializeTargetStateAndUpdateTransition).
+		PoseNodeResult Start(GraphContext& context, const StartOptions& options);
+
+		// Whether the next update would finish it (an instant transition is complete at once).
+		bool IsComplete(const GraphContext& context) const;
+		// Ends a source transition early: it shuts down and its target becomes the source (the machine bounds chains of
+		// interrupted transitions so).
+		void EndSourceTransition(GraphContext& context);
+		// A forced transition (null definition): blends over `seconds`, without matching times.
+		void ConfigureForced(StateMachineState* target, float seconds);
+
+		int32_t GetIndex() const { return m_Index; }
+		StateMachineState* GetTarget() const { return m_Target; }
+		PoseNode* GetSource() const { return m_Source; }
+		bool IsSourceATransition() const { return m_Source && m_SourceType == SourceType::Transition; }
+		StateMachineTransition* GetSourceTransition() const { return IsSourceATransition() ? static_cast<StateMachineTransition*>(m_Source) : nullptr; }
+		// How far through it is (0 to 1), its blend weight (the target's share) and its length in seconds.
+		float GetProgress() const { return m_Progress; }
+		float GetBlendWeight() const { return m_BlendWeight; }
+		float GetTransitionDuration() const { return m_TransitionDuration; }
+		// The setting a StateCompleted condition in its graph subtracts: the duration property (overrides are read when it
+		// starts, so conditions read the override node themselves).
+		float GetDurationSetting() const { return m_DurationSetting; }
+		bool CanTransitionToSelf() const { return m_CanTransitionToSelf; }
+		BoolValueNode* GetCondition() const { return m_Condition; }
+		FloatValueNode* GetDurationOverride() const { return m_DurationOverride; }
+		TransitionTimeMatch GetTimeMatch() const { return m_TimeMatch; }
+	protected:
+		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override;
+		void ShutdownInternal(GraphContext& context) override;
+	private:
+		bool IsSynchronized() const { return m_TimeMatch == TransitionTimeMatch::Synchronized; }
+		bool ShouldMatchSourceTime() const;
+		bool ShouldMatchSyncEventIndex() const;
+		bool ShouldMatchSyncEventID() const;
+		bool ShouldMatchSyncEventPercentage() const;
+		bool ShouldPreferClosestSyncEventID() const;
+		void CalculateBlendWeight();
+		void RegisterPoseTasksAndUpdateRootMotion(GraphContext& context, const PoseNodeResult& sourceResult, const PoseNodeResult& targetResult, PoseNodeResult& outResult);
+		void UpdateLayerContext(GraphLayerContext& sourceAndResult, const GraphLayerContext& target) const;
+		// The source's event range with events the target must follow; the target's range after it (they are contiguous).
+		static SampledEventRange BlendEventRanges(GraphContext& context, SampledEventRange source, SampledEventRange target, float weight);
+		float ReadFloat(GraphContext& context, FloatValueNode* node, float fallback) const;
+	private:
+		int32_t m_Index = -1;
+		StateMachineState* m_Target = nullptr;
+		BoolValueNode* m_Condition = nullptr;
+		FloatValueNode* m_DurationOverride = nullptr;
+		FloatValueNode* m_TimeOffsetOverride = nullptr;
+		BoneMaskValueNode* m_StartBoneMask = nullptr;
+		IDValueNode* m_TargetSyncID = nullptr;
+		float m_DurationSetting = 0.2f;
+		bool m_ClampDuration = false;
+		TransitionTimeMatch m_TimeMatch = TransitionTimeMatch::None;
+		float m_TimeOffset = 0.0f;
+		EasingOperation m_Easing = EasingOperation::Linear;
+		RootMotionBlendMode m_RootMotionBlend = RootMotionBlendMode::Blend;
+		float m_BoneMaskBlendInTime = 0.33f;
+		bool m_CanTransitionToSelf = false;
+
+		PoseNode* m_Source = nullptr;
+		SourceType m_SourceType = SourceType::State;
+		SyncTrack m_SyncTrack;
+		float m_Progress = 0.0f;
+		float m_TransitionDuration = 0.0f; // Seconds
+		float m_SyncEventOffset = 0.0f;
+		float m_BlendWeight = 0.0f;
+		float m_BlendedDuration = 0.0f;
+		BoneMaskTaskList m_BoneMaskTaskList; // The start bone mask's blend; blend tasks point at it
+	};
+
+	// "StateMachine": Esoterica's state machine. Its states (each a graph whose Pose result it plays) and transitions (each a
+	// graph whose Condition result fires it) are the node's document parts. It starts in its entry state, or the first state
+	// whose EntryCondition holds (Esoterica's entry state overrides). After every update of the active branch it tests the
+	// active state's transitions in order, its own then those from any state; transitions from any state skip states with a
+	// transition of their own to the same target, and the active state itself unless CanTransitionToSelf.
+	// GlobalTransitionsFirst tests them as version 1 controllers do: every transition from any state first, then the state's. A transition never starts towards a state that is transitioning
+	// (it would play twice). The first transition whose condition holds starts: the triggers its graph reads are consumed and
+	// the blend starts from the state, or from the transition under way, which it interrupts (the blends chain: the pose stays
+	// continuous). Chains are bounded (c_MaxTransitionChain): starting one more ends the oldest source transition early.
+	//
+	// Transitions to the state they leave (from the state itself, or from any state with CanTransitionToSelf) and forced states
+	// (RequestState) of states that are playing cut: the state restarts at once (each state has one playhead; Esoterica blends
+	// them from a cached pose, which graphs do not keep).
+	class StateMachineNode final : public PoseNode
+	{
+	public:
+		static constexpr const char* c_TypeName = "StateMachine";
+		static constexpr uint32_t c_MaxTransitionChain = 8;
+		// The longest transition in seconds (Esoterica bounds duration overrides so).
+		static constexpr float c_MaxTransitionDuration = 10.0f;
+
+		// The node's property.
+		static constexpr uint32_t c_GlobalTransitionsFirstProperty = 0;
+		// State properties, lists and results.
+		static constexpr uint32_t c_IsOffStateProperty = 0;
+		static constexpr uint32_t c_UseElapsedTimeProperty = 1;
+		static constexpr uint32_t c_EntryEventsList = 0;
+		static constexpr uint32_t c_ExecuteEventsList = 1;
+		static constexpr uint32_t c_ExitEventsList = 2;
+		static constexpr uint32_t c_TimedElapsedEventsList = 3;
+		static constexpr uint32_t c_TimedRemainingEventsList = 4;
+		static constexpr uint32_t c_PoseResult = 0;
+		static constexpr uint32_t c_EntryConditionResult = 1;
+		static constexpr uint32_t c_LayerWeightResult = 2;
+		static constexpr uint32_t c_LayerRootMotionWeightResult = 3;
+		static constexpr uint32_t c_LayerBoneMaskResult = 4;
+		// Transition properties and results.
+		static constexpr uint32_t c_DurationProperty = 0;
+		static constexpr uint32_t c_ClampDurationProperty = 1;
+		static constexpr uint32_t c_TimeMatchProperty = 2;
+		static constexpr uint32_t c_TimeOffsetProperty = 3;
+		static constexpr uint32_t c_EasingProperty = 4;
+		static constexpr uint32_t c_RootMotionBlendProperty = 5;
+		static constexpr uint32_t c_BoneMaskBlendInTimeProperty = 6;
+		static constexpr uint32_t c_CanTransitionToSelfProperty = 7;
+		static constexpr uint32_t c_ConditionResult = 0;
+		static constexpr uint32_t c_DurationOverrideResult = 1;
+		static constexpr uint32_t c_TimeOffsetOverrideResult = 2;
+		static constexpr uint32_t c_StartBoneMaskResult = 3;
+		static constexpr uint32_t c_TargetSyncIDResult = 4;
+
+		explicit StateMachineNode(const AnimationNodeInstantiation& instantiation);
+		~StateMachineNode() override;
+
+		const SyncTrack& GetSyncTrack() const override;
+		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override;
+
+		// The definition's index of this machine.
+		int32_t GetMachineIndex() const { return m_MachineIndex; }
+		uint32_t GetStateCount() const { return static_cast<uint32_t>(m_States.size()); }
+		const StateMachineState& GetState(uint32_t index) const { return *m_States[index]; }
+		uint32_t GetTransitionCount() const { return static_cast<uint32_t>(m_Transitions.size()); }
+		// A transition of the document by index (the definition's order).
+		const StateMachineTransition& GetTransition(uint32_t index) const { return *m_Transitions[index]; }
+		// A state by name, or -1.
+		int32_t FindState(std::string_view name) const;
+		// The state the machine is in (the target of the transition under way), or -1 before it starts.
+		int32_t GetActiveState() const { return m_ActiveState; }
+		const StateMachineState* GetActiveStateNode() const { return m_ActiveState >= 0 ? m_States[static_cast<size_t>(m_ActiveState)].get() : nullptr; }
+		bool IsInTransition() const { return m_ActiveTransition != nullptr; }
+		const StateMachineTransition* GetActiveTransition() const { return m_ActiveTransition; }
+		// The transitions under way, newest first (the active one, the one it interrupted...).
+		uint32_t GetTransitionChainLength() const;
+
+		// Forces a state (IAnimatorControl's Play and CrossFade on graphs): after the next update of the active branch (or
+		// when the machine starts) the machine blends to it over `fadeSeconds` (0: at once), whatever its transitions say. A
+		// state that is playing (the active state, or one a transition under way blends) restarts at once. False for an index
+		// out of range or a fade that is not finite or below 0; a later request replaces an earlier one.
+		bool RequestState(int32_t state, float fadeSeconds);
+		bool HasPendingRequest() const { return m_RequestedState >= 0; }
+	protected:
+		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override;
+		void ShutdownInternal(GraphContext& context) override;
+	private:
+		struct TransitionTriggers
+		{
+			std::vector<const TriggerParameterNode*> Triggers;
+			std::vector<const ParameterConditionsNode*> Conditions;
+		};
+
+		int32_t SelectEntryState(GraphContext& context);
+		void InitializeTransitionConditions(GraphContext& context, int32_t state);
+		void ShutdownTransitionConditions(GraphContext& context, int32_t state);
+		void ShutdownDeferredConditions(GraphContext& context);
+		void EvaluateTransitions(GraphContext& context, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
+		void ConsumeTriggers(GraphContext& context, int32_t transition);
+		void StartTransition(GraphContext& context, StateMachineTransition& transition, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
+		// Ends everything playing and starts `state` at once (self transitions and forced states that are playing).
+		void RestartInState(GraphContext& context, int32_t state, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
+		void CopyTimes();
+		StateMachineTransition* FindFreeForcedTransition() const;
+	private:
+		int32_t m_MachineIndex = -1;
+		uint32_t m_EntryState = 0;
+		bool m_GlobalTransitionsFirst = false;
+		std::vector<Scope<StateMachineState>> m_States;
+		std::vector<Scope<StateMachineTransition>> m_Transitions;       // The document's
+		std::vector<Scope<StateMachineTransition>> m_ForcedTransitions; // c_MaxTransitionChain, for RequestState
+		std::vector<std::vector<uint16_t>> m_StateTransitions;          // Per state the transitions it tests, in order
+		std::vector<TransitionTriggers> m_TransitionTriggers;           // Per document transition
+
+		StateMachineTransition* m_ActiveTransition = nullptr;
+		int32_t m_ActiveState = -1;
+		int32_t m_DeferredConditionShutdown = -1; // The state whose conditions shut down at the next update (as Esoterica)
+		int32_t m_RequestedState = -1;
+		float m_RequestedFade = 0.0f;
+	};
+
+	// The state machines of a running graph as IAnimatorControl addresses them: by state name, in the root graph's machines
+	// first (then those nested in states), in the definition's order.
+	namespace AnimationGraphStates
+	{
+
+		// The machine with a state of this name (and the state's index), or null.
+		StateMachineNode* FindMachine(const AnimationGraphInstance& instance, std::string_view state, int32_t* outState = nullptr);
+		// RequestState on the machine with the state; false when no machine has it or the fade is invalid.
+		bool Request(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds);
+
+		struct Info
+		{
+			std::string_view State;       // The state the machine is in
+			double NormalizedTime = 0.0;  // Its loops plus the fraction through it
+			bool IsInTransition = false;
+		};
+		// The first root-graph machine that has started (else any that has), or none.
+		std::optional<Info> GetCurrent(const AnimationGraphInstance& instance);
+
+	}
+
+	// Registers the StateMachine node type.
+	void RegisterStateMachineNode(AnimationNodeRegistry& registry);
+
+}
