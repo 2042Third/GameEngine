@@ -14,6 +14,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -29,7 +30,9 @@ namespace Strata
 	// color of their type. Left clicks select (Ctrl or Shift toggles), a left drag on empty canvas selects by a box, a drag on
 	// a node moves the selection, a drag from a pin draws a link that turns green over a pin it may join and red otherwise
 	// (AnimationGraphEdit::CheckLink), Alt and a click removes the link under the mouse or into the pin, Delete removes the
-	// selection, and a right click opens a menu of node types by category (with a search field) or of the node clicked.
+	// selection, Ctrl+C copies it to the clipboard (a JSON fragment: AnimationGraphEdit::Copy) and Ctrl+V pastes a fragment at
+	// the mouse (the paste action), a double click on a state machine node asks to open it (TakeOpenRequest), and a right click
+	// opens a menu of node types by category (with a search field, and Paste) or of the node clicked (Open states, Copy).
 	//
 	// The canvas never changes the document: it asks for edits, AnimationGraphEdit actions with their parameters (the
 	// controller left out), through the function it is given, which runs the animgraph.* commands in the editor. A drag
@@ -78,6 +81,18 @@ namespace Strata
 		// Nodes and links drawn in the latest frame (the others are out of view).
 		uint32_t GetDrawnNodeCount() const { return m_DrawnNodes; }
 		uint32_t GetDrawnLinkCount() const { return m_DrawnLinks; }
+		// How often the geometry was built (once per document version, graph and font size; never per frame otherwise).
+		uint64_t GetLayoutBuildCount() const { return m_LayoutBuilds; }
+
+		// The state machine node whose states a double-click (or its menu's Open) asked to show since the last call ("" for
+		// none).
+		std::string TakeOpenRequest() { return std::exchange(m_OpenRequest, std::string()); }
+		// Centers the view on a node (or the results) when the graph is drawn next.
+		void CenterOn(std::string id) { m_CenterOn = std::move(id); }
+
+		// The canvas background with Esoterica's grid for a view at `offset` (canvas units
+		// at the top-left corner) and `scale` (screen pixels per canvas unit); the state machine canvas shares it.
+		static void DrawCanvasGrid(ImDrawList& drawList, const ImVec2& min, const ImVec2& max, const glm::vec2& offset, float scale);
 	private:
 		struct PinLayout
 		{
@@ -100,6 +115,7 @@ namespace Strata
 			bool IsResult = false;
 			uint32_t DynamicInputs = 0;
 			bool HasDynamicInputs = false;
+			bool IsStateMachine = false;
 			std::vector<PinLayout> Inputs;
 		};
 
@@ -139,7 +155,7 @@ namespace Strata
 		{
 			std::string Action;
 			nlohmann::json Parameters;
-			bool SelectResult = false; // Select the node the edit made (its "id")
+			bool SelectResult = false; // Select the node the edit made (its "id"), or the nodes a paste made
 		};
 
 		void RebuildLayout(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph);
@@ -158,6 +174,10 @@ namespace Strata
 		// The link a drag from `start` to `end` would make: from, to and pin; none for two pins of one direction.
 		bool ResolveLink(const PinHit& start, const PinHit& end, std::string& outFrom, std::string& outTo, std::string& outPin) const;
 		void DeleteSelection();
+		// Puts the selected nodes (AnimationGraphEdit::Copy's fragment) on the clipboard, and pastes such a fragment at a canvas
+		// position through animgraph.paste (Esoterica's CopySelectedNodes and PasteNodes).
+		void CopySelection(const AnimationGraphData& data, const AnimationNodeRegistry& registry);
+		void PasteClipboard(const glm::vec2& position);
 		View& CurrentView();
 		const View* FindCurrentView() const;
 		float GetScale() const; // Screen pixels per canvas unit
@@ -207,6 +227,9 @@ namespace Strata
 		std::string m_MenuFilter;
 
 		std::optional<PendingEdit> m_Pending;
+		std::string m_OpenRequest;
+		std::string m_CenterOn;
+		uint64_t m_LayoutBuilds = 0;
 	};
 
 }

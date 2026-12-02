@@ -280,7 +280,10 @@ namespace Strata
 			"stage), Problems (the last script build's errors and warnings, the scripts' crash with where it happened), Activity (every "
 			"command the person, agents and scripts ran: editor.activity), ProjectSettings (the project's settings, page by page: what "
 			"project.settings lists; needs a project), AnimationGraph (the node graph of the animation graph controller the Asset tab "
-			"shows: animgraph.info describes it), Console, ContentBrowser, Hierarchy, Inspector, AssetInspector (the "
+			"shows: animgraph.info describes it; its windows: AnimationGraphParameters (the parameters with "
+			"the editor's preview values), AnimationGraphProperties (the selected node's, state's or transition's properties), AnimationGraphValidation "
+			"(what keeps the graph from compiling, each linked to its node) and AnimationBoneMasks (the bone masks' weights on a skeleton, colored "
+			"on the selected animator in the Scene view)), Console, ContentBrowser, Hierarchy, Inspector, AssetInspector (the "
 			"Asset tab: the inspected asset, its settings and preview), Viewport (the Scene view; \"Scene\" works too) or Game (the Game view: the "
 			"game through its camera); for the ContentBrowser, scripts: true shows its Scripts root "
 			"(the project's script files with their classes, as script.list lists them) and false its asset folders; for the Hierarchy, search "
@@ -525,8 +528,19 @@ namespace Strata
 		add(EditorPanels::c_Activity, "Activity", Icons::History, []() { return CreateScope<ActivityPanel>(); }, EditorPanelPlacement::Docked, false);
 		add(EditorPanels::c_ProjectSettings, "Project Settings", Icons::Settings2, [this]() { return CreateScope<ProjectSettingsPanel>(m_SettingsPages); },
 			EditorPanelPlacement::Docked, false);
-		add(EditorPanels::c_AnimationGraph, "Animation Graph", Icons::Workflow, []() { return CreateScope<AnimationGraphPanel>(); }, EditorPanelPlacement::Docked,
-			false);
+		add(EditorPanels::c_AnimationGraph, "Animation Graph", Icons::Workflow, [this]() { return CreateScope<AnimationGraphPanel>(m_AnimationGraph); },
+			EditorPanelPlacement::Docked, false);
+		// The graph editor's other windows, around the graph as in Esoterica's graph editor (its buttons open them).
+		add(AnimationGraphPanels::c_Parameters, "Graph Parameters", Icons::SlidersHorizontal,
+			[this]() { return CreateScope<AnimationGraphParametersPanel>(m_AnimationGraph); }, EditorPanelPlacement::Docked, false);
+		add(AnimationGraphPanels::c_Properties, "Graph Properties", Icons::SquarePen,
+			[this]() { return CreateScope<AnimationGraphPropertiesPanel>(m_AnimationGraph); }, EditorPanelPlacement::Docked, false);
+		add(AnimationGraphPanels::c_Validation, "Graph Validation", Icons::CircleAlert,
+			[this]() { return CreateScope<AnimationGraphValidationPanel>(m_AnimationGraph); }, EditorPanelPlacement::Docked, false);
+		add(AnimationGraphPanels::c_BoneMasks, "Bone Masks", Icons::Bone, [this]() { return CreateScope<AnimationBoneMasksPanel>(m_AnimationGraph); },
+			EditorPanelPlacement::Docked, false);
+		if (ViewportPanel* viewport = m_Panels.Get<ViewportPanel>(EditorPanels::c_Viewport))
+			viewport->SetAnimationGraphState(m_AnimationGraph);
 
 		if (ContentBrowserPanel* contentBrowser = m_Panels.Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser))
 		{
@@ -1641,6 +1655,13 @@ namespace Strata
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_ProjectSettings).c_str(), center);
 		// So does the animation graph's canvas.
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_AnimationGraph).c_str(), center);
+		// Its other windows around it as in Esoterica's graph editor: the parameters (and the bone masks) left with the Hierarchy,
+		// the properties right with the Inspector, the validation log below with the Console. Spread so, no node holds more tabs
+		// than it shows.
+		for (const char* id : { AnimationGraphPanels::c_Parameters, AnimationGraphPanels::c_BoneMasks })
+			ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(id).c_str(), left);
+		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(AnimationGraphPanels::c_Properties).c_str(), right);
+		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(AnimationGraphPanels::c_Validation).c_str(), bottom);
 		ImGui::DockBuilderFinish(dockspaceId);
 		// On first run the Content Browser is the bottom area's visible tab, and the Inspector the right one's (the Asset tab
 		// comes forward when an asset is inspected).
@@ -2415,11 +2436,17 @@ namespace Strata
 			}
 		};
 		const ImGuiWindow* console = ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Console).c_str());
-		for (const char* id : { EditorPanels::c_Problems, EditorPanels::c_Streaming, EditorPanels::c_Performance, EditorPanels::c_Activity })
+		for (const char* id : { EditorPanels::c_Problems, EditorPanels::c_Streaming, EditorPanels::c_Performance, EditorPanels::c_Activity,
+			AnimationGraphPanels::c_Validation })
 			dockNew(id, console);
 		// The Project Settings' pages need room: beside the Scene view.
 		dockNew(EditorPanels::c_ProjectSettings, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str()));
 		dockNew(EditorPanels::c_AnimationGraph, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str()));
+		// The graph editor's side windows as the default layout docks them.
+		const ImGuiWindow* hierarchy = ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Hierarchy).c_str());
+		for (const char* id : { AnimationGraphPanels::c_Parameters, AnimationGraphPanels::c_BoneMasks })
+			dockNew(id, hierarchy);
+		dockNew(AnimationGraphPanels::c_Properties, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Inspector).c_str()));
 	}
 
 	bool EditorLayer::DrawAutomationPill()

@@ -7,6 +7,7 @@
 #include "Editor/EditorFrameRate.h"
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
+#include "UI/AnimationGraphEditor.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/ExportDialog.h"
@@ -305,6 +306,8 @@ namespace Strata
 		EditorCommandRunner m_CommandRunner;
 		// Declared after what it serves, so it stops before they go away.
 		EditorAutomation m_Automation;
+		// The animation graph editor's state, shared by its panels and the Scene view (bone mask colors).
+		Ref<AnimationGraphEditorState> m_AnimationGraph = CreateRef<AnimationGraphEditorState>();
 		// Declared before the panels that draw its pages.
 		EditorSettingsPageRegistry m_SettingsPages;
 		EditorPanelRegistry m_Panels;

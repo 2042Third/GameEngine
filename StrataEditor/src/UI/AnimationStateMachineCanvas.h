@@ -1,0 +1,172 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp (state machine graphs)
+#pragma once
+
+#include "UI/AnimationGraphCanvas.h"
+
+#include <glm/glm.hpp>
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace Strata
+{
+
+	struct AnimationGraphData;
+
+	// The state machine view of the animation graph editor: the states of one state machine node as boxes and its
+	// transitions as arrows between them, drawn with ImDrawList as Esoterica's NodeGraph_View draws state machine graphs.
+	// Arrows run between the boxes' borders, offset to their left so that the transitions of a pair of states both show;
+	// the entry state's title is marked; transitions from any state leave the "Any state" box above the states (Esoterica's
+	// global transitions). It pans and zooms as the flow canvas does (AnimationGraphCanvas). Left clicks select states and
+	// transitions (Ctrl or Shift toggles), a box selects states, a drag moves the selected states (one moveNodes when it
+	// ends), Alt and a drag from a state (or any drag from the "Any state" box) draws a transition that turns green over a
+	// state it may go to and red otherwise (AnimationGraphEdit::CheckTransition), a double-click on a state or transition asks
+	// to open its graph, Delete removes the selection and a right click opens a menu (add a state; on a state: open, make it
+	// the entry state, add a transition from any state, delete; on a transition: open, delete).
+	//
+	// As the flow canvas, it never changes the document: it asks for edits (AnimationGraphEdit actions) through the function
+	// it is given, at most one per frame, and caches its geometry per document version, machine and font size. Main thread
+	// only.
+	class AnimationStateMachineCanvas
+	{
+	public:
+		using EditFunction = AnimationGraphCanvas::EditFunction;
+		// The id the "Any state" box answers to in hit tests and FindState.
+		static constexpr std::string_view c_AnyState = "$AnyState";
+
+		// Draws the states of the machine held by node `machine` (an index into AnimationGraphData::StateMachines) in a child
+		// region of `size` (0: the rest of the window's space) and handles its input.
+		void Draw(const AnimationGraphData& data, uint32_t machine, uint64_t version, const EditFunction& edit,
+			const ImVec2& size = ImVec2(0.0f, 0.0f));
+
+		// The selected state and transition ids.
+		const std::vector<std::string>& GetSelection() const { return m_Selection; }
+		void SetSelection(std::vector<std::string> ids) { m_Selection = std::move(ids); }
+		bool IsInteracting() const { return m_Drag != DragMode::None; }
+		float GetZoom() const;
+		glm::vec2 GetViewOffset() const;
+		// The state or transition whose graph a double-click (or the menu's Open) asked to show since the last call ("" for
+		// none).
+		std::string TakeOpenRequest() { return std::exchange(m_OpenRequest, std::string()); }
+		// Centers the view on a state or transition when the machine is drawn next.
+		void CenterOn(std::string id) { m_CenterOn = std::move(id); }
+
+		// Where the latest frame drew things, in screen coordinates (tests drive the canvas through these).
+		ImVec2 CanvasToScreen(const glm::vec2& position) const;
+		glm::vec2 ScreenToCanvas(const ImVec2& position) const;
+		std::optional<ImVec2> FindState(std::string_view id) const; // The middle of a state's box (c_AnyState: the "Any state" box)
+		std::optional<ImVec2> FindTransition(std::string_view id) const; // The middle of a transition's arrow
+		ImVec2 GetCanvasMin() const { return m_CanvasMin; }
+		ImVec2 GetCanvasMax() const { return m_CanvasMax; }
+		uint32_t GetDrawnStateCount() const { return m_DrawnStates; }
+		uint32_t GetDrawnTransitionCount() const { return m_DrawnTransitions; }
+	private:
+		struct StateLayout
+		{
+			std::string Id;
+			std::string Name;
+			glm::vec2 Position = glm::vec2(0.0f);
+			glm::vec2 Size = glm::vec2(0.0f);
+			bool Entry = false;
+			bool IsAnyState = false;
+		};
+
+		struct TransitionLayout
+		{
+			std::string Id;
+			uint32_t From = 0; // Indices into m_States (the "Any state" box for global transitions)
+			uint32_t To = 0;
+		};
+
+		struct View
+		{
+			glm::vec2 Offset = glm::vec2(0.0f);
+			float Zoom = 1.0f;
+			bool Placed = false;
+		};
+
+		enum class DragMode : uint8_t
+		{
+			None = 0,
+			View,
+			States,
+			Transition,
+			Box
+		};
+
+		struct PendingEdit
+		{
+			std::string Action;
+			nlohmann::json Parameters;
+			bool SelectResult = false;
+		};
+
+		void RebuildLayout(const AnimationGraphData& data, uint32_t machine);
+		void FitView(View& view, const glm::vec2& canvasSize) const;
+		glm::vec2 GetStatePosition(size_t state) const;
+		// The arrow of a transition between the borders of its states, in canvas units.
+		void GetArrow(const TransitionLayout& transition, glm::vec2& outStart, glm::vec2& outEnd) const;
+		void UpdateHover(const ImVec2& mouse);
+		void HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse);
+		void DrawTransitions(ImDrawList& drawList);
+		void DrawStates(ImDrawList& drawList);
+		void DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const ImVec2& mouse);
+		void DrawContextMenu(const AnimationGraphData& data);
+		void Request(std::string action, nlohmann::json parameters, bool selectResult = false);
+		void DeleteSelection();
+		bool IsSelected(std::string_view id) const;
+		View& CurrentView();
+		const View* FindCurrentView() const;
+		float GetScale() const;
+	private:
+		std::vector<StateLayout> m_States; // The last one is the "Any state" box
+		std::unordered_map<std::string, size_t> m_StateIndex;
+		std::vector<TransitionLayout> m_Transitions;
+		uint64_t m_LayoutVersion = 0;
+		uint32_t m_LayoutMachine = ~0u;
+		float m_LayoutFontSize = 0.0f;
+		const AnimationGraphData* m_LayoutData = nullptr;
+		std::string m_MachineNode; // The id of the node holding the machine
+
+		std::unordered_map<std::string, View> m_Views; // By the machine node's id
+		std::vector<std::string> m_Selection;
+
+		ImVec2 m_CanvasMin = ImVec2(0.0f, 0.0f);
+		ImVec2 m_CanvasMax = ImVec2(0.0f, 0.0f);
+		float m_Unit = 1.0f;
+		uint32_t m_DrawnStates = 0;
+		uint32_t m_DrawnTransitions = 0;
+		bool m_Focused = false;
+
+		int32_t m_HoveredState = -1;
+		int32_t m_HoveredTransition = -1;
+
+		DragMode m_Drag = DragMode::None;
+		bool m_LeftPressed = false;
+		bool m_OtherPressed = false;
+		bool m_PressedWithAlt = false;
+		int32_t m_PressedState = -1;
+		int32_t m_PressedTransition = -1;
+		ImVec2 m_PressPosition = ImVec2(0.0f, 0.0f);
+		glm::vec2 m_DragStartOffset = glm::vec2(0.0f);
+		glm::vec2 m_DragOffset = glm::vec2(0.0f);
+		std::vector<bool> m_Dragged; // Per state: moved by the drag
+
+		bool m_OpenMenu = false;
+		int32_t m_MenuState = -1;
+		int32_t m_MenuTransition = -1;
+		glm::vec2 m_MenuPosition = glm::vec2(0.0f);
+
+		std::optional<PendingEdit> m_Pending;
+		std::string m_OpenRequest;
+		std::string m_CenterOn;
+	};
+
+}

@@ -43,6 +43,8 @@ namespace Strata
 		// Screen pixels the mouse moves before a press becomes a drag (Esoterica's 3).
 		constexpr float c_DragThreshold = 3.0f;
 		constexpr std::string_view c_Result = AnimationGraphData::c_ResultNode;
+		// The member the canvas wraps copied fragments in on the clipboard, so that a paste knows them from other text.
+		constexpr const char* c_ClipboardKey = "StrataAnimationGraphFragment";
 
 		ImVec4 GetTypeColor(GraphValueType type)
 		{
@@ -230,6 +232,7 @@ namespace Strata
 		m_NodeIndex.clear();
 		m_Links.clear();
 		m_DraggedNodes.clear();
+		m_LayoutBuilds++;
 		if (graph >= data.Graphs.size())
 			return;
 		const AnimationFlowGraph& flow = data.Graphs[graph];
@@ -262,6 +265,7 @@ namespace Strata
 			{
 				node.Output = descriptor->Output;
 				node.HasDynamicInputs = descriptor->DynamicInputs.has_value();
+				node.IsStateMachine = descriptor->IsStateMachine;
 				for (uint32_t index = 0; index < descriptor->GetInputCount(graphNode.DynamicInputs); index++)
 				{
 					PinLayout pin;
@@ -599,26 +603,71 @@ namespace Strata
 			}
 		}
 
-		if (m_Focused && m_Drag == DragMode::None && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+		// A double-click on a state machine node shows its states (Esoterica opens child graphs so).
+		if (hovered && m_Drag == DragMode::None && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_HoveredNode >= 0 && m_HoveredPin.Node < 0
+			&& m_Nodes[static_cast<size_t>(m_HoveredNode)].IsStateMachine)
+			m_OpenRequest = m_Nodes[static_cast<size_t>(m_HoveredNode)].Id;
+
+		if (!m_Focused || m_Drag != DragMode::None || io.WantTextInput)
+			return;
+		if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
 			DeleteSelection();
+		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false))
+			CopySelection(data, registry);
+		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false))
+		{
+			// At the mouse when it is over the canvas, else in the middle of the view.
+			const ImVec2 at = hovered ? mouse : ImVec2((m_CanvasMin.x + m_CanvasMax.x) * 0.5f, (m_CanvasMin.y + m_CanvasMax.y) * 0.5f);
+			PasteClipboard(ScreenToCanvas(at));
+		}
 	}
 
-	void AnimationGraphCanvas::DrawGrid(ImDrawList& drawList) const
+	void AnimationGraphCanvas::CopySelection(const AnimationGraphData& data, const AnimationNodeRegistry& registry)
+	{
+		std::vector<std::string> ids;
+		for (const std::string& id : m_Selection)
+		{
+			if (id != c_Result)
+				ids.push_back(id);
+		}
+		if (ids.empty())
+			return;
+		const nlohmann::json clipboard = { { c_ClipboardKey, AnimationGraphEdit::Copy(data, registry, m_LayoutGraph, ids) } };
+		ImGui::SetClipboardText(clipboard.dump().c_str());
+	}
+
+	void AnimationGraphCanvas::PasteClipboard(const glm::vec2& position)
+	{
+		const char* text = ImGui::GetClipboardText();
+		if (!text)
+			return;
+		// The clipboard is anyone's: what is no graph fragment of ours is left alone.
+		const nlohmann::json clipboard = nlohmann::json::parse(text, nullptr, false);
+		if (clipboard.is_discarded() || !clipboard.is_object() || !clipboard.contains(c_ClipboardKey) || !clipboard[c_ClipboardKey].is_object())
+			return;
+		Request("paste", { { "graph", m_Owner }, { "data", clipboard[c_ClipboardKey] }, { "position", { std::round(position.x), std::round(position.y) } } }, true);
+	}
+
+	void AnimationGraphCanvas::DrawCanvasGrid(ImDrawList& drawList, const ImVec2& min, const ImVec2& max, const glm::vec2& offset, float scale)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
-		drawList.AddRectFilled(m_CanvasMin, m_CanvasMax, UI::ToColorU32(colors.Chrome));
-		const float spacing = c_GridSpacing * GetScale();
+		drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Chrome));
+		const float spacing = c_GridSpacing * scale;
 		// Lines closer than a few pixels would fill the canvas: the grid fades out first.
 		if (spacing < 4.0f)
 			return;
 		const ImU32 color = UI::ToColorU32(colors.Border, 0.5f);
-		const glm::vec2 offset = GetViewOffset();
-		const float startX = -std::fmod(offset.x * GetScale(), spacing);
-		const float startY = -std::fmod(offset.y * GetScale(), spacing);
-		for (float x = m_CanvasMin.x + (startX < 0.0f ? startX + spacing : startX); x < m_CanvasMax.x; x += spacing)
-			drawList.AddLine(ImVec2(x, m_CanvasMin.y), ImVec2(x, m_CanvasMax.y), color);
-		for (float y = m_CanvasMin.y + (startY < 0.0f ? startY + spacing : startY); y < m_CanvasMax.y; y += spacing)
-			drawList.AddLine(ImVec2(m_CanvasMin.x, y), ImVec2(m_CanvasMax.x, y), color);
+		const float startX = -std::fmod(offset.x * scale, spacing);
+		const float startY = -std::fmod(offset.y * scale, spacing);
+		for (float x = min.x + (startX < 0.0f ? startX + spacing : startX); x < max.x; x += spacing)
+			drawList.AddLine(ImVec2(x, min.y), ImVec2(x, max.y), color);
+		for (float y = min.y + (startY < 0.0f ? startY + spacing : startY); y < max.y; y += spacing)
+			drawList.AddLine(ImVec2(min.x, y), ImVec2(max.x, y), color);
+	}
+
+	void AnimationGraphCanvas::DrawGrid(ImDrawList& drawList) const
+	{
+		DrawCanvasGrid(drawList, m_CanvasMin, m_CanvasMax, GetViewOffset(), GetScale());
 	}
 
 	void AnimationGraphCanvas::DrawLinks(ImDrawList& drawList)
@@ -771,7 +820,17 @@ namespace Strata
 					Request("setNodeProperties", { { "node", node.Id }, { "dynamicInputs", node.DynamicInputs - 1 } });
 				UI::ItemProbe::Record("AnimationGraph.Menu.RemoveInput", canRemove);
 			}
-			const bool canDelete = std::any_of(m_Selection.begin(), m_Selection.end(), [](const std::string& id) { return id != c_Result; });
+			if (node.IsStateMachine)
+			{
+				if (ImGui::MenuItem("Open states"))
+					m_OpenRequest = node.Id;
+				UI::ItemProbe::Record("AnimationGraph.Menu.Open");
+			}
+			const bool canCopy = std::any_of(m_Selection.begin(), m_Selection.end(), [](const std::string& id) { return id != c_Result; });
+			if (ImGui::MenuItem("Copy", "Ctrl+C", false, canCopy) && m_LayoutData && m_LayoutRegistry)
+				CopySelection(*m_LayoutData, *m_LayoutRegistry);
+			UI::ItemProbe::Record("AnimationGraph.Menu.Copy", canCopy);
+			const bool canDelete = canCopy;
 			if (ImGui::MenuItem("Delete", "Del", false, canDelete))
 				DeleteSelection();
 			UI::ItemProbe::Record("AnimationGraph.Menu.Delete", canDelete);
@@ -779,6 +838,10 @@ namespace Strata
 			return;
 		}
 
+		if (ImGui::MenuItem("Paste", "Ctrl+V"))
+			PasteClipboard(m_MenuPosition);
+		UI::ItemProbe::Record("AnimationGraph.Menu.Paste");
+		ImGui::Separator();
 		// Node types by category, or those whose names hold the search text.
 		if (ImGui::IsWindowAppearing())
 			ImGui::SetKeyboardFocusHere();
@@ -854,13 +917,15 @@ namespace Strata
 		m_Unit = fontSize / c_UnitsPerText;
 		if (version != m_LayoutVersion || otherGraph || fontSize != m_LayoutFontSize || &registry != m_LayoutRegistry || &data != m_LayoutData)
 		{
-			// Another graph starts without a selection or an interaction (an edited one keeps its selection).
+			// Another graph starts without an interaction; the selection keeps only its nodes (ids are unique in a document, so a
+			// selection made for the graph shown next, as navigation makes it, stays).
 			if (otherGraph)
 			{
 				m_Drag = DragMode::None;
 				m_LeftPressed = false;
 				m_OtherPressed = false;
-				m_Selection.clear();
+				// Every graph has results of that id.
+				std::erase(m_Selection, std::string(c_Result));
 			}
 			RebuildLayout(data, registry, graph);
 			m_LayoutVersion = version;
@@ -892,6 +957,16 @@ namespace Strata
 		View& view = CurrentView();
 		if (!view.Placed)
 			FitView(view, glm::vec2(canvasSize.x, canvasSize.y));
+		if (!m_CenterOn.empty())
+		{
+			if (const auto node = m_NodeIndex.find(m_CenterOn); node != m_NodeIndex.end())
+			{
+				const glm::vec2 center = m_Nodes[node->second].Position + m_Nodes[node->second].Size * 0.5f;
+				view.Offset = center - glm::vec2(canvasSize.x, canvasSize.y) * 0.5f / GetScale();
+				view.Placed = true;
+			}
+			m_CenterOn.clear();
+		}
 
 		ImGui::InvisibleButton("##Canvas", canvasSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
 		const bool hovered = ImGui::IsItemHovered();
@@ -929,6 +1004,16 @@ namespace Strata
 			const std::optional<nlohmann::json> result = edit ? edit(pending.Action, pending.Parameters) : std::nullopt;
 			if (result && pending.SelectResult && result->contains("id") && (*result)["id"].is_string())
 				m_Selection = { (*result)["id"].get<std::string>() };
+			else if (result && pending.SelectResult && result->contains("ids") && (*result)["ids"].is_object())
+			{
+				// A paste selects what it made.
+				m_Selection.clear();
+				for (const auto& entry : (*result)["ids"].items())
+				{
+					if (entry.value().is_string())
+						m_Selection.push_back(entry.value().get<std::string>());
+				}
+			}
 			else if (result && pending.Action == "removeNodes")
 				m_Selection.clear();
 			// The next frame draws the edited document (or, refused, the one the edit was asked of).

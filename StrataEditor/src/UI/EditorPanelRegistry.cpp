@@ -218,6 +218,13 @@ namespace Strata
 				const ImGuiWindow* window = ImGui::GetCurrentWindow();
 				const bool docked = window->DockId != 0 || window->DockIsActive;
 				const bool shown = !docked || window->DockTabIsVisible;
+				// Only one window takes the keyboard focus in a frame, and a dock node brings forward the tab of the focused
+				// window: panels asked for together (an agent's editor.showPanel commands) in other nodes select their own tabs.
+				if (!shown && window->DockNode && window->DockNode->TabBar)
+				{
+					if (ImGuiTabItem* tab = ImGui::TabBarFindTabByID(window->DockNode->TabBar, window->TabId))
+						ImGui::TabBarQueueFocus(window->DockNode->TabBar, tab);
+				}
 				if (shown || ++entry.FocusAttempts >= c_MaxFocusAttempts)
 				{
 					entry.FocusRequested = false;

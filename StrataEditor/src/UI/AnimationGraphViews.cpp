@@ -1,0 +1,763 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/Animation/ResourceEditors/ResourceEditor_AnimationGraph.cpp
+// (control parameter editor with preview values, property grid, compilation log)
+#include "UI/AnimationGraphViews.h"
+
+#include "UI/Icons.h"
+#include "UI/ItemProbe.h"
+#include "UI/PropertyWidgets.h"
+#include "UI/Theme.h"
+#include "UI/Widgets.h"
+
+#include <Strata/Core/Profiling.h>
+#include <Strata/Reflection/PropertyJson.h>
+
+#include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		constexpr std::array<GraphParameterType, 6> c_ParameterTypes = { GraphParameterType::Float, GraphParameterType::Bool, GraphParameterType::Trigger,
+			GraphParameterType::ID, GraphParameterType::Vector, GraphParameterType::Target };
+
+		// How a parameter's default (and preview value) is edited: through the inspector's widgets for a property of this type.
+		const PropertyInfo* GetParameterValueInfo(GraphParameterType type)
+		{
+			static const PropertyInfo s_Float = { .Name = "Value", .Type = PropertyType::Float };
+			static const PropertyInfo s_Bool = { .Name = "Value", .Type = PropertyType::Bool };
+			static const PropertyInfo s_ID = { .Name = "Value", .Type = PropertyType::String };
+			static const PropertyInfo s_Vector = { .Name = "Value", .Type = PropertyType::Vec3 };
+			switch (type)
+			{
+				case GraphParameterType::Float: return &s_Float;
+				case GraphParameterType::Bool: return &s_Bool;
+				case GraphParameterType::ID: return &s_ID;
+				case GraphParameterType::Vector: return &s_Vector;
+				case GraphParameterType::Trigger:
+				case GraphParameterType::Target: return nullptr;
+			}
+			return nullptr;
+		}
+
+		PropertyValue GetParameterDefault(const AnimationGraphParameter& parameter)
+		{
+			switch (parameter.Type)
+			{
+				case GraphParameterType::Float: return parameter.DefaultFloat;
+				case GraphParameterType::Bool: return parameter.DefaultBool;
+				case GraphParameterType::ID: return parameter.DefaultID;
+				case GraphParameterType::Vector: return parameter.DefaultVector;
+				case GraphParameterType::Trigger:
+				case GraphParameterType::Target: break;
+			}
+			return false;
+		}
+
+		void SetParameterDefault(AnimationGraphParameter& parameter, const PropertyValue& value)
+		{
+			if (const float* number = std::get_if<float>(&value))
+				parameter.DefaultFloat = *number;
+			else if (const bool* flag = std::get_if<bool>(&value))
+				parameter.DefaultBool = *flag;
+			else if (const std::string* text = std::get_if<std::string>(&value))
+				parameter.DefaultID = *text;
+			else if (const glm::vec3* vector = std::get_if<glm::vec3>(&value))
+				parameter.DefaultVector = *vector;
+		}
+
+		// A parameter as documents (and animgraph.setParameters) write it.
+		nlohmann::json ParameterToJson(const AnimationGraphParameter& parameter)
+		{
+			nlohmann::json item = { { "Name", parameter.Name }, { "Type", GraphParameterTypeToString(parameter.Type) }, { "Group", parameter.Group } };
+			switch (parameter.Type)
+			{
+				case GraphParameterType::Float: item["Default"] = FloatToJson(parameter.DefaultFloat); break;
+				case GraphParameterType::Bool: item["Default"] = parameter.DefaultBool; break;
+				case GraphParameterType::ID: item["Default"] = parameter.DefaultID; break;
+				case GraphParameterType::Vector:
+					item["Default"] = nlohmann::json::array({ FloatToJson(parameter.DefaultVector.x), FloatToJson(parameter.DefaultVector.y), FloatToJson(parameter.DefaultVector.z) });
+					break;
+				case GraphParameterType::Trigger:
+				case GraphParameterType::Target: break;
+			}
+			return item;
+		}
+
+		PropertyValue PreviewToValue(const AnimationGraphPreviewValue& preview)
+		{
+			switch (preview.Type)
+			{
+				case GraphParameterType::Float: return preview.Float;
+				case GraphParameterType::Bool: return preview.Bool;
+				case GraphParameterType::ID: return preview.ID;
+				case GraphParameterType::Vector:
+				case GraphParameterType::Target: return preview.Vector;
+				case GraphParameterType::Trigger: break;
+			}
+			return preview.Bool;
+		}
+
+		void ValueToPreview(const PropertyValue& value, AnimationGraphPreviewValue& preview)
+		{
+			if (const float* number = std::get_if<float>(&value))
+				preview.Float = *number;
+			else if (const bool* flag = std::get_if<bool>(&value))
+				preview.Bool = *flag;
+			else if (const std::string* text = std::get_if<std::string>(&value))
+				preview.ID = *text;
+			else if (const glm::vec3* vector = std::get_if<glm::vec3>(&value))
+				preview.Vector = *vector;
+		}
+
+		const char* GetLabel(const PropertyInfo& info)
+		{
+			return info.DisplayName.empty() ? info.Name.c_str() : info.DisplayName.c_str();
+		}
+
+		// A list's items as documents write them: per item an object of its fields.
+		nlohmann::json ListToJson(const AnimationNodeListDescriptor& list, const AnimationGraphList& values)
+		{
+			nlohmann::json items = nlohmann::json::array();
+			for (const std::vector<PropertyValue>& item : values.Items)
+			{
+				nlohmann::json object = nlohmann::json::object();
+				for (size_t field = 0; field < list.Fields.size() && field < item.size(); field++)
+					object[list.Fields[field].Info.Name] = PropertyValueToJson(list.Fields[field].Info, item[field]);
+				items.push_back(std::move(object));
+			}
+			return items;
+		}
+
+	}
+
+	bool AnimationGraphTextEdit::Draw(const char* id, const std::string& key, const std::string& value, std::string& outText)
+	{
+		const bool editing = m_Key == key;
+		std::string* buffer = &m_Buffer;
+		if (!editing)
+		{
+			m_Scratch = value;
+			buffer = &m_Scratch;
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		ImGui::InputText(id, buffer);
+		if (ImGui::IsItemActivated())
+		{
+			// ImGui writes what is typed into the buffer: from now on the one kept here, until the edit ends.
+			m_Buffer = *buffer;
+			m_Key = key;
+		}
+		if (ImGui::IsItemDeactivated() && m_Key == key)
+		{
+			m_Key.clear();
+			if (ImGui::IsItemDeactivatedAfterEdit() && m_Buffer != value)
+			{
+				outText = m_Buffer;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	//////////////////////////////////////////////////////////////////////////
+	// Parameters
+	//////////////////////////////////////////////////////////////////////////
+
+	void AnimationGraphParametersView::Request(std::vector<AnimationGraphParameter> parameters)
+	{
+		nlohmann::json list = nlohmann::json::array();
+		for (const AnimationGraphParameter& parameter : parameters)
+			list.push_back(ParameterToJson(parameter));
+		if (!m_Pending)
+			m_Pending = nlohmann::json { { "parameters", std::move(list) } };
+	}
+
+	void AnimationGraphParametersView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
+	{
+		ST_PROFILE_FUNCTION();
+		if (!document.Data)
+			return;
+		const AnimationGraphData& data = *document.Data;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		if (document.Version != m_SyncedVersion)
+		{
+			state.SyncPreviewValues(data);
+			m_SyncedVersion = document.Version;
+		}
+
+		if (UI::ActionButton("AnimationGraph.Parameters.Add", Icons::Plus, "Add", "Adds a parameter, the values games set (IAnimatorControl and scripts)"))
+			ImGui::OpenPopup("##AddParameter");
+		if (ImGui::BeginPopup("##AddParameter"))
+		{
+			for (const GraphParameterType type : c_ParameterTypes)
+			{
+				const char* name = GraphParameterTypeToString(type);
+				if (ImGui::MenuItem(name))
+				{
+					// Names are unique: "Parameter", "Parameter2"...
+					std::string unique = "Parameter";
+					for (uint32_t number = 2; data.FindParameter(unique) >= 0; number++)
+						unique = fmt::format("Parameter{}", number);
+					std::vector<AnimationGraphParameter> parameters = data.Parameters;
+					AnimationGraphParameter parameter;
+					parameter.Name = unique;
+					parameter.Type = type;
+					parameters.push_back(std::move(parameter));
+					Request(std::move(parameters));
+				}
+				UI::ItemProbe::Record(fmt::format("AnimationGraph.Parameters.Add.{}", name));
+			}
+			ImGui::EndPopup();
+		}
+		ImGui::SameLine();
+		ImGui::TextColored(colors.TextSecondary, "%zu parameters; the preview values are the editor's, not the document's", data.Parameters.size());
+
+		if (data.Parameters.empty())
+		{
+			UI::CenteredText("AnimationGraph.Parameters.Empty", "No parameters: Add makes one", colors.TextSecondary);
+		}
+		else if (ImGui::BeginTable("##Parameters", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV))
+		{
+			ImGui::TableSetupScrollFreeze(0, 1);
+			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+			ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+			ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+			ImGui::TableSetupColumn("##Delete", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+			ImGui::TableHeadersRow();
+			ImGuiListClipper clipper;
+			clipper.Begin(static_cast<int>(data.Parameters.size()));
+			while (clipper.Step())
+			{
+				for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+				{
+					const AnimationGraphParameter& parameter = data.Parameters[static_cast<size_t>(row)];
+					const std::string key = fmt::format("AnimationGraph.Parameters.{}", parameter.Name);
+					ImGui::PushID(row);
+					ImGui::TableNextRow();
+
+					ImGui::TableNextColumn();
+					std::string text;
+					if (m_Text.Draw("##Name", key + ".Name", parameter.Name, text))
+					{
+						std::vector<AnimationGraphParameter> parameters = data.Parameters;
+						parameters[static_cast<size_t>(row)].Name = text;
+						Request(std::move(parameters));
+					}
+					UI::ItemProbe::Record(key + ".Name");
+
+					ImGui::TableNextColumn();
+					ImGui::SetNextItemWidth(-FLT_MIN);
+					if (ImGui::BeginCombo("##Type", GraphParameterTypeToString(parameter.Type)))
+					{
+						for (const GraphParameterType type : c_ParameterTypes)
+						{
+							if (ImGui::Selectable(GraphParameterTypeToString(type), type == parameter.Type) && type != parameter.Type)
+							{
+								std::vector<AnimationGraphParameter> parameters = data.Parameters;
+								AnimationGraphParameter& changed = parameters[static_cast<size_t>(row)];
+								changed = AnimationGraphParameter { changed.Name, type, 0.0f, false, {}, glm::vec3(0.0f), changed.Group };
+								Request(std::move(parameters));
+							}
+						}
+						ImGui::EndCombo();
+					}
+					UI::ItemProbe::Record(key + ".Type");
+
+					ImGui::TableNextColumn();
+					if (const PropertyInfo* info = GetParameterValueInfo(parameter.Type))
+					{
+						const std::string valueKey = key + ".Default";
+						PropertyValue value = m_ValueKey == valueKey ? m_Value : GetParameterDefault(parameter);
+						ImGui::PushID("Default");
+						const PropertyEditResult result = DrawPropertyWidget(*info, value, scene, { .ProbeKey = valueKey });
+						ImGui::PopID();
+						if (result.Changed && !result.Finished)
+						{
+							m_ValueKey = valueKey;
+							m_Value = value;
+						}
+						if (result.Finished)
+						{
+							m_ValueKey.clear();
+							if (value != GetParameterDefault(parameter))
+							{
+								std::vector<AnimationGraphParameter> parameters = data.Parameters;
+								SetParameterDefault(parameters[static_cast<size_t>(row)], value);
+								Request(std::move(parameters));
+							}
+						}
+					}
+					else
+					{
+						ImGui::TextDisabled("%s", parameter.Type == GraphParameterType::Trigger ? "cleared" : "none");
+					}
+
+					ImGui::TableNextColumn();
+					if (m_Text.Draw("##Group", key + ".Group", parameter.Group, text))
+					{
+						std::vector<AnimationGraphParameter> parameters = data.Parameters;
+						parameters[static_cast<size_t>(row)].Group = text;
+						Request(std::move(parameters));
+					}
+
+					ImGui::TableNextColumn();
+					if (AnimationGraphPreviewValue* preview = state.FindPreviewValue(parameter.Name))
+					{
+						if (preview->Type == GraphParameterType::Trigger)
+						{
+							// Set until the preview consumes it, as a game's trigger.
+							if (UI::ActionButton((key + ".Preview").c_str(), Icons::Zap, preview->Bool ? "Set" : "Fire", "Sets the trigger for the preview"))
+							{
+								preview->Bool = true;
+								state.MarkPreviewChanged();
+							}
+						}
+						else if (const PropertyInfo* info = GetParameterValueInfo(preview->Type == GraphParameterType::Target ? GraphParameterType::Vector : preview->Type))
+						{
+							PropertyValue value = PreviewToValue(*preview);
+							// Its own id: the default above is drawn by the same widget, for a property of the same name.
+							ImGui::PushID("Preview");
+							const bool changed = DrawPropertyWidget(*info, value, scene, { .ProbeKey = key + ".Preview" }).Changed;
+							ImGui::PopID();
+							if (changed)
+							{
+								ValueToPreview(value, *preview);
+								state.MarkPreviewChanged();
+							}
+						}
+					}
+
+					ImGui::TableNextColumn();
+					if (UI::IconButton((key + ".Delete").c_str(), Icons::Trash2, "Deletes the parameter"))
+					{
+						std::vector<AnimationGraphParameter> parameters = data.Parameters;
+						parameters.erase(parameters.begin() + row);
+						Request(std::move(parameters));
+					}
+					ImGui::PopID();
+				}
+			}
+			ImGui::EndTable();
+		}
+
+		if (m_Pending)
+		{
+			const nlohmann::json parameters = std::move(*m_Pending);
+			m_Pending.reset();
+			if (document.Edit)
+				document.Edit("setParameters", parameters);
+		}
+	}
+
+	//////////////////////////////////////////////////////////////////////////
+	// Properties
+	//////////////////////////////////////////////////////////////////////////
+
+	void AnimationGraphPropertiesView::Request(std::string action, nlohmann::json parameters)
+	{
+		if (!m_Pending)
+			m_Pending = PendingEdit { std::move(action), std::move(parameters) };
+	}
+
+	void AnimationGraphPropertiesView::DrawPropertyRows(std::string_view key, std::span<const AnimationNodePropertyDescriptor> properties,
+		std::span<const PropertyValue> values, const AnimationGraphData& data, Scene& scene, const std::function<void(nlohmann::json)>& commit)
+	{
+		if (properties.empty() || !UI::BeginPropertyTable(fmt::format("##{}", key).c_str()))
+			return;
+		const AnimationNodePropertyView view { properties, values };
+		for (size_t index = 0; index < properties.size() && index < values.size(); index++)
+		{
+			const AnimationNodePropertyDescriptor& property = properties[index];
+			const PropertyInfo& info = property.Info;
+			const std::string probe = fmt::format("{}.{}", key, info.Name);
+			const std::string reason = property.InactiveReason ? property.InactiveReason(view) : std::string();
+			UI::PropertyLabel(GetLabel(info), info.Tooltip, probe, { .InactiveReason = reason });
+			ImGui::PushID(static_cast<int>(index));
+			const std::string* text = std::get_if<std::string>(&values[index]);
+			if ((property.Role == AnimationPropertyRole::Parameter || property.Role == AnimationPropertyRole::BoneMask) && text)
+			{
+				// What the document names: a parameter of the types the property takes, or a bone mask.
+				ImGui::SetNextItemWidth(-FLT_MIN);
+				if (ImGui::BeginCombo("##Value", text->empty() ? "None" : text->c_str()))
+				{
+					if (property.AllowEmpty && ImGui::Selectable("None", text->empty()) && !text->empty())
+						commit({ { info.Name, "" } });
+					if (property.Role == AnimationPropertyRole::Parameter)
+					{
+						for (const AnimationGraphParameter& parameter : data.Parameters)
+						{
+							if ((property.ParameterTypes & GraphParameterTypeBit(parameter.Type)) == 0)
+								continue;
+							if (ImGui::Selectable(parameter.Name.c_str(), parameter.Name == *text) && parameter.Name != *text)
+								commit({ { info.Name, parameter.Name } });
+						}
+					}
+					else
+					{
+						for (const AnimationGraphBoneMask& mask : data.BoneMasks)
+						{
+							if (ImGui::Selectable(mask.Name.c_str(), mask.Name == *text) && mask.Name != *text)
+								commit({ { info.Name, mask.Name } });
+						}
+					}
+					ImGui::EndCombo();
+				}
+				UI::ItemProbe::Record(probe);
+			}
+			else if (text && info.Type == PropertyType::String && !HasFlag(info.Flags, PropertyFlags::MultiLine))
+			{
+				// Joints, event ids and names: committed when the field is left.
+				std::string changed;
+				if (m_Text.Draw("##Value", probe, *text, changed))
+					commit({ { info.Name, changed } });
+				UI::ItemProbe::Record(probe);
+			}
+			else
+			{
+				PropertyValue value = m_ValueKey == probe ? m_Value : values[index];
+				const PropertyEditResult result = DrawPropertyWidget(info, value, scene, { .DefaultValue = &property.Default, .ProbeKey = probe });
+				if (result.Changed && !result.Finished)
+				{
+					m_ValueKey = probe;
+					m_Value = value;
+				}
+				if (result.Finished)
+				{
+					m_ValueKey.clear();
+					if (value != values[index])
+						commit({ { info.Name, PropertyValueToJson(info, value) } });
+				}
+			}
+			ImGui::PopID();
+		}
+		UI::EndPropertyTable();
+	}
+
+	void AnimationGraphPropertiesView::DrawLists(std::string_view key, std::span<const AnimationNodeListDescriptor> lists, std::span<const AnimationGraphList> values,
+		const AnimationGraphData& data, Scene& scene, const std::function<void(nlohmann::json)>& commit)
+	{
+		for (size_t list = 0; list < lists.size() && list < values.size(); list++)
+		{
+			const AnimationNodeListDescriptor& descriptor = lists[list];
+			const AnimationGraphList& items = values[list];
+			const std::string listKey = fmt::format("{}.{}", key, descriptor.Name);
+			const std::string title = descriptor.DisplayName.empty() ? Utils::PascalCaseToDisplayName(descriptor.Name) : descriptor.DisplayName;
+			UI::PropertyGroupHeading(fmt::format("{} ({})", title, items.Items.size()), listKey);
+			ImGui::PushID(listKey.c_str());
+			for (size_t item = 0; item < items.Items.size(); item++)
+			{
+				ImGui::PushID(static_cast<int>(item));
+				const std::string itemKey = fmt::format("{}.{}", listKey, item);
+				if (UI::IconButton((itemKey + ".Remove").c_str(), Icons::Trash2, "Removes the item"))
+				{
+					nlohmann::json array = ListToJson(descriptor, items);
+					array.erase(item);
+					commit({ { descriptor.Name, std::move(array) } });
+				}
+				DrawPropertyRows(itemKey, descriptor.Fields, items.Items[item], data, scene, [&](nlohmann::json changed)
+				{
+					nlohmann::json array = ListToJson(descriptor, items);
+					for (const auto& field : changed.items())
+						array[item][field.key()] = field.value();
+					commit({ { descriptor.Name, std::move(array) } });
+				});
+				ImGui::PopID();
+			}
+			const bool canAdd = items.Items.size() < descriptor.MaxItems;
+			if (UI::ActionButton((listKey + ".Add").c_str(), Icons::Plus, "Add item", descriptor.Description.c_str(), { .Enabled = canAdd }) && canAdd)
+			{
+				nlohmann::json array = ListToJson(descriptor, items);
+				nlohmann::json object = nlohmann::json::object();
+				for (const AnimationNodePropertyDescriptor& field : descriptor.Fields)
+					object[field.Info.Name] = PropertyValueToJson(field.Info, field.Default);
+				array.push_back(std::move(object));
+				commit({ { descriptor.Name, std::move(array) } });
+			}
+			ImGui::PopID();
+		}
+	}
+
+	void AnimationGraphPropertiesView::DrawNode(const AnimationGraphDocument& document, const AnimationGraphNode& node, Scene& scene)
+	{
+		const AnimationGraphData& data = *document.Data;
+		const AnimationNodeDescriptor* descriptor = document.Registry->Find(node.Type);
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		UI::Heading(descriptor ? descriptor->DisplayName : node.Type, UI::TextSize::Body);
+		if (descriptor && !descriptor->Description.empty())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+			ImGui::TextWrapped("%s", descriptor->Description.c_str());
+			ImGui::PopStyleColor();
+		}
+		const std::string key = fmt::format("AnimationGraph.Properties.{}", node.Id);
+		ImGui::TextColored(colors.TextSecondary, "Name");
+		std::string name;
+		if (m_Text.Draw("##NodeName", key + ".Name", node.Name, name))
+			Request("setNodeProperties", { { "node", node.Id }, { "name", name } });
+		UI::ItemProbe::Record(key + ".Name");
+		if (!descriptor)
+			return;
+
+		auto commit = [this, &node](nlohmann::json properties) { Request("setNodeProperties", { { "node", node.Id }, { "properties", std::move(properties) } }); };
+		DrawPropertyRows(key, descriptor->Properties, node.Properties, data, scene, commit);
+		DrawLists(key, descriptor->Lists, node.Lists, data, scene, commit);
+
+		if (descriptor->DynamicInputs)
+		{
+			const AnimationDynamicPins& pins = *descriptor->DynamicInputs;
+			UI::PropertyGroupHeading(fmt::format("Inputs ({} to {})", pins.Min, pins.Max), key + ".Inputs");
+			ImGui::AlignTextToFramePadding();
+			ImGui::Text("%u %s inputs", node.DynamicInputs, pins.Prefix.c_str());
+			ImGui::SameLine();
+			if (UI::IconButton((key + ".Inputs.Remove").c_str(), Icons::Minus, "Removes the last input", node.DynamicInputs > pins.Min))
+				Request("setNodeProperties", { { "node", node.Id }, { "dynamicInputs", node.DynamicInputs - 1 } });
+			ImGui::SameLine();
+			if (UI::IconButton((key + ".Inputs.Add").c_str(), Icons::Plus, "Adds an input", node.DynamicInputs < pins.Max))
+				Request("setNodeProperties", { { "node", node.Id }, { "dynamicInputs", node.DynamicInputs + 1 } });
+			if (!pins.Properties.empty())
+			{
+				for (size_t input = 0; input < node.DynamicInputProperties.size(); input++)
+				{
+					ImGui::PushID(static_cast<int>(input));
+					ImGui::TextColored(colors.TextSecondary, "%s", pins.GetPinName(static_cast<uint32_t>(input)).c_str());
+					DrawPropertyRows(fmt::format("{}.{}", key, pins.GetPinName(static_cast<uint32_t>(input))), pins.Properties, node.DynamicInputProperties[input], data, scene,
+						[&](nlohmann::json changed)
+					{
+						// The inputs' properties are written whole: an array of one object per input.
+						nlohmann::json inputs = nlohmann::json::array();
+						for (size_t other = 0; other < node.DynamicInputProperties.size(); other++)
+						{
+							nlohmann::json object = nlohmann::json::object();
+							for (size_t field = 0; field < pins.Properties.size() && field < node.DynamicInputProperties[other].size(); field++)
+								object[pins.Properties[field].Info.Name] = PropertyValueToJson(pins.Properties[field].Info, node.DynamicInputProperties[other][field]);
+							if (other == input)
+							{
+								for (const auto& field : changed.items())
+									object[field.key()] = field.value();
+							}
+							inputs.push_back(std::move(object));
+						}
+						Request("setNodeProperties", { { "node", node.Id }, { "dynamicInputs", std::move(inputs) } });
+					});
+					ImGui::PopID();
+				}
+			}
+		}
+	}
+
+	void AnimationGraphPropertiesView::DrawState(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphState& state, Scene& scene)
+	{
+		const AnimationGraphNode* node = document.Data->FindNode(machine.Node);
+		const AnimationNodeDescriptor* descriptor = node ? document.Registry->Find(node->Type) : nullptr;
+		const std::string key = fmt::format("AnimationGraph.Properties.{}", state.Id);
+		UI::Heading("State", UI::TextSize::Body);
+		ImGui::TextColored(UI::GetThemeColors().TextSecondary, "Name");
+		std::string name;
+		if (m_Text.Draw("##StateName", key + ".Name", state.Name, name))
+			Request("setNodeProperties", { { "node", state.Id }, { "name", name } });
+		UI::ItemProbe::Record(key + ".Name");
+		const bool entry = machine.EntryState == state.Id;
+		if (entry)
+			ImGui::TextColored(UI::GetThemeColors().Accent, "%s The machine enters this state first", Icons::Star);
+		else if (UI::ActionButton((key + ".Entry").c_str(), Icons::Star, "Make entry state", "The machine enters this state first"))
+			Request("setEntryState", { { "state", state.Id } });
+		if (!descriptor)
+			return;
+		auto commit = [this, &state](nlohmann::json properties) { Request("setNodeProperties", { { "node", state.Id }, { "properties", std::move(properties) } }); };
+		DrawPropertyRows(key, descriptor->StateProperties, state.Properties, *document.Data, scene, commit);
+		DrawLists(key, descriptor->StateLists, state.Lists, *document.Data, scene, commit);
+	}
+
+	void AnimationGraphPropertiesView::DrawTransition(const AnimationGraphDocument& document, const AnimationStateMachine& machine,
+		const AnimationGraphTransition& transition, Scene& scene)
+	{
+		const AnimationGraphNode* node = document.Data->FindNode(machine.Node);
+		const AnimationNodeDescriptor* descriptor = node ? document.Registry->Find(node->Type) : nullptr;
+		const std::string key = fmt::format("AnimationGraph.Properties.{}", transition.Id);
+		UI::Heading("Transition", UI::TextSize::Body);
+		auto stateName = [&machine](std::string_view id) -> std::string
+		{
+			if (id.empty())
+				return "Any state";
+			const auto state = std::find_if(machine.States.begin(), machine.States.end(), [id](const AnimationGraphState& item) { return item.Id == id; });
+			return state != machine.States.end() ? state->Name : std::string(id);
+		};
+		if (UI::BeginPropertyTable("##TransitionEnds"))
+		{
+			UI::PropertyLabel("From", "The state the transition leaves, or any state", key + ".From");
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			if (ImGui::BeginCombo("##From", stateName(transition.From).c_str()))
+			{
+				if (ImGui::Selectable("Any state", transition.From.empty()) && !transition.From.empty())
+					Request("setTransition", { { "transition", transition.Id }, { "anyState", true } });
+				for (const AnimationGraphState& state : machine.States)
+				{
+					if (ImGui::Selectable(state.Name.c_str(), state.Id == transition.From) && state.Id != transition.From)
+						Request("setTransition", { { "transition", transition.Id }, { "from", state.Id } });
+				}
+				ImGui::EndCombo();
+			}
+			UI::PropertyLabel("To", "The state the transition goes to", key + ".To");
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			if (ImGui::BeginCombo("##To", stateName(transition.To).c_str()))
+			{
+				for (const AnimationGraphState& state : machine.States)
+				{
+					if (ImGui::Selectable(state.Name.c_str(), state.Id == transition.To) && state.Id != transition.To)
+						Request("setTransition", { { "transition", transition.Id }, { "to", state.Id } });
+				}
+				ImGui::EndCombo();
+			}
+			UI::EndPropertyTable();
+		}
+		if (!descriptor)
+			return;
+		auto commit = [this, &transition](nlohmann::json properties) { Request("setTransition", { { "transition", transition.Id }, { "properties", std::move(properties) } }); };
+		DrawPropertyRows(key, descriptor->TransitionProperties, transition.Properties, *document.Data, scene, commit);
+		DrawLists(key, descriptor->TransitionLists, transition.Lists, *document.Data, scene, commit);
+	}
+
+	void AnimationGraphPropertiesView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
+	{
+		ST_PROFILE_FUNCTION();
+		if (!document.Data || !document.Registry)
+			return;
+		const AnimationGraphData& data = *document.Data;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const std::vector<std::string>& selection = state.GetSelection();
+		if (selection.empty())
+		{
+			UI::CenteredText("AnimationGraph.Properties.Empty", "Select a node, state or transition to edit its properties", colors.TextSecondary);
+			return;
+		}
+		if (selection.size() > 1)
+		{
+			UI::CenteredText("AnimationGraph.Properties.Many", fmt::format("{} items are selected: select one to edit it", selection.size()), colors.TextSecondary);
+			return;
+		}
+		const std::string& id = selection[0];
+		if (id == AnimationGraphData::c_ResultNode)
+		{
+			UI::CenteredText("AnimationGraph.Properties.Result", "The graph's results have no properties: link what they take", colors.TextSecondary);
+			return;
+		}
+
+		bool drawn = false;
+		if (const AnimationGraphNode* node = data.FindNode(id))
+		{
+			DrawNode(document, *node, scene);
+			drawn = true;
+		}
+		for (size_t machine = 0; machine < data.StateMachines.size() && !drawn; machine++)
+		{
+			const AnimationStateMachine& states = data.StateMachines[machine];
+			for (const AnimationGraphState& item : states.States)
+			{
+				if (item.Id == id)
+				{
+					DrawState(document, states, item, scene);
+					drawn = true;
+				}
+			}
+			for (const AnimationGraphTransition& item : states.Transitions)
+			{
+				if (!drawn && item.Id == id)
+				{
+					DrawTransition(document, states, item, scene);
+					drawn = true;
+				}
+			}
+		}
+		if (!drawn)
+		{
+			// A comment: its text (comments are made with their text and moved on the canvas).
+			for (const AnimationFlowGraph& graph : data.Graphs)
+			{
+				for (const AnimationGraphComment& comment : graph.Comments)
+				{
+					if (comment.Id == id)
+					{
+						UI::Heading("Comment", UI::TextSize::Body);
+						ImGui::TextWrapped("%s", comment.Text.c_str());
+						drawn = true;
+					}
+				}
+			}
+		}
+		if (!drawn)
+			UI::CenteredText("AnimationGraph.Properties.Gone", "The selected item is not in the document", colors.TextSecondary);
+
+		if (m_Pending)
+		{
+			PendingEdit pending = std::move(*m_Pending);
+			m_Pending.reset();
+			if (document.Edit)
+				document.Edit(pending.Action, pending.Parameters);
+		}
+	}
+
+	//////////////////////////////////////////////////////////////////////////
+	// Validation
+	//////////////////////////////////////////////////////////////////////////
+
+	void AnimationGraphValidationView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document)
+	{
+		ST_PROFILE_FUNCTION();
+		if (!document.Data || !document.Registry)
+			return;
+		if (document.Version != m_Version || document.Data != m_Data)
+		{
+			m_Issues = AnimationGraphValidation::Check(*document.Data, *document.Registry);
+			m_Errors = static_cast<uint32_t>(std::count_if(m_Issues.begin(), m_Issues.end(), [](const AnimationGraphIssue& issue) { return issue.Severity == AnimationGraphIssueSeverity::Error; }));
+			m_Version = document.Version;
+			m_Data = document.Data;
+		}
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const size_t warnings = m_Issues.size() - m_Errors;
+		if (m_Errors == 0)
+			ImGui::TextColored(colors.Success, "%s The graph compiles%s", Icons::CheckCircle, warnings > 0 ? fmt::format(" ({} warnings)", warnings).c_str() : "");
+		else
+			ImGui::TextColored(colors.Error, "%s %u errors, %zu warnings: the animator plays nothing until they are fixed", Icons::CircleX, m_Errors, warnings);
+		UI::ItemProbe::Record("AnimationGraph.Validation.Summary", true, 0, fmt::format("{} {}", m_Errors, warnings));
+		ImGui::Separator();
+
+		if (!ImGui::BeginChild("##Issues"))
+		{
+			ImGui::EndChild();
+			return;
+		}
+		ImGuiListClipper clipper;
+		clipper.Begin(static_cast<int>(m_Issues.size()));
+		while (clipper.Step())
+		{
+			for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+			{
+				const AnimationGraphIssue& issue = m_Issues[static_cast<size_t>(row)];
+				const bool error = issue.Severity == AnimationGraphIssueSeverity::Error;
+				ImGui::PushID(row);
+				const std::string text = fmt::format("{} {}{}{}", error ? Icons::CircleX : Icons::TriangleAlert, issue.Path, issue.Path.empty() ? "" : ": ", issue.Message);
+				ImGui::PushStyleColor(ImGuiCol_Text, error ? colors.Error : colors.Warning);
+				const bool clicked = ImGui::Selectable(text.c_str(), false, issue.Target ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled);
+				ImGui::PopStyleColor();
+				UI::ItemProbe::Record(fmt::format("AnimationGraph.Issue.{}", row), issue.Target.has_value(), 0, text);
+				if (clicked && issue.Target)
+					state.Navigate(*issue.Target);
+				if (issue.Target && UI::IsTooltipDue())
+					ImGui::SetTooltip("Shows it in the graph");
+				ImGui::PopID();
+			}
+		}
+		ImGui::EndChild();
+	}
+
+}

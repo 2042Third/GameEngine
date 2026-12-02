@@ -2959,7 +2959,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     root or its asset folders; `search`: the Hierarchy's search text, as if typed, e.g. a world's `l:Props`;
     `UI::SearchField`'s `reload` makes a field being typed in show it); it fails while the launcher shows. A panel asked for (`EditorPanelRegistry::Focus`)
     stays open through a layout reset and the saved open states read at the first frame, and is asked for again until its
-    tab shows; while a modal dialog waits for the person it opens behind it (focusing it would close the dialog).
+    tab shows; panels asked for together in other dock nodes each select their own tab (one window takes the keyboard
+    focus, and a node brings forward the focused window's tab). While a modal dialog waits for the person it opens behind
+    it (focusing it would close the dialog).
     `editor.screenshot {path?, overwrite?, panel?}`, the window's third command, takes a picture of the window as the person
     sees it, UI and all, or of one docked panel's window (named as `editor.showPanel` names them), as a PNG (`{Image, width,
     height, panel, region: {x, y, width, height}, settled, path?}`; `path` through `CommandUtils::ResolveOutputPath`). It is
@@ -3942,6 +3944,37 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   transition's graph; `AnimationGraphCanvas::GetSelection`, the screen positions of nodes and pins and the drawn counts are
   the seams for the views around it and for tests (`Editor.UI.AnimationGraph` drives it with real input; the edits'
   rules are tested in `Editor.AnimationGraphEdit` with the test node registry, the commands in `Editor.AnimationGraph`).
+  Ctrl+C copies the selection to the clipboard as a fragment (`AnimationGraphEdit::Copy`), Ctrl+V and the canvas menu's
+  Paste paste one at the mouse with `paste`, selecting what it made.
+- **Where the graph editor looks** is `UI/AnimationGraphEditor`'s `AnimationGraphEditorState`, one per editor
+  (`EditorLayer` makes it and gives it to every graph panel and the Scene view): the controller, the location (a flow
+  graph by its owner's id, or a state machine by its node's id: `Editor/AnimationGraphNavigation`), the selection of the
+  shown graph, the preview values and the bone mask shown. `AnimationGraphView` draws the breadcrumbs (Esoterica's
+  navigation bar: the root graph, then machines, states and transitions by name, each a link back) over the flow canvas
+  or, for a machine, `UI/AnimationStateMachineCanvas` (the state machine half of `NodeGraph_View`): states as boxes (the
+  entry state with a strip of the accent), an "Any state" box above them, transitions as arrows between box borders,
+  offset so that both directions show. A drag moves states (one `moveNodes`), Alt and a drag from a state or a drag from
+  the "Any state" box adds a transition `AnimationGraphEdit::CheckTransition` allows (green while it would, red
+  otherwise), a double click opens a state's or transition's graph (and on the flow canvas a state machine node's
+  states), and the menus add states, set the entry state, add a transition from any state and delete. A location that
+  goes away (undo, another client) shows the root graph.
+- **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
+  Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation with the Console,
+  so that no node holds more tabs than it shows) share that state and edit only through the animgraph commands, a drag
+  of a value being one edit when it ends: `AnimationGraphParameters` (`setParameters`: add by type, rename, retype,
+  default, group, delete; the preview values are the editor's, kept by name and type across edits, never written: the
+  preview the integration hooks up reads them with `GetPreviewValues` and `GetPreviewVersion`),
+  `AnimationGraphProperties` (the selected node's, state's or transition's properties from the registry's descriptors,
+  greyed with their `InactiveReason`; parameters and bone masks as choices of the document's; lists; dynamic inputs; a
+  transition's ends; the entry state), `AnimationGraphValidation` (`Editor/AnimationGraphValidation`: unlinked required
+  results and inputs and the compile problem as errors, nodes that feed nothing, states no transition enters and
+  parameters no node reads as warnings, at most `c_MaxIssues`; a click shows the item in its graph) and
+  `AnimationBoneMasks` (Esoterica's bone mask editor from `ResourceEditor_Skeleton`: the joints of the chosen skeleton,
+  or the selected animator's, as a tree with a weight or Feather per joint, colored by the weight they end with after
+  `AnimationGraphBinding::FeatherWeights`; the Scene view colors the selected animator's posed joints the same while the
+  panel shows a mask). Views cache what they build per document version (breadcrumbs, issues, joint rows, weights) and
+  draw long lists through `ImGuiListClipper`; `Perf.EditorPanels.AnimationGraph500NodesP95` measures a 500-node graph
+  drawn from the cached layout.
 
 ### Stepping a paused game
 

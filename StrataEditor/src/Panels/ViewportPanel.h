@@ -3,13 +3,16 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/TransformEdit.h"
 #include "Panels/CanvasModeView.h"
+#include "UI/AnimationGraphEditor.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Math/AABB.h>
 #include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <glm/glm.hpp>
+#include <imgui.h>
 
 #include <chrono>
 #include <cstdint>
@@ -74,6 +77,9 @@ namespace Strata
 		const ViewportImageArea& GetImageArea() const { return m_Image; }
 		// Whether the last frame looked through the scene's primary camera ("Game camera").
 		bool IsPiloting() const { return m_Piloting; }
+		// The animation graph editor whose bone mask the view shows on the selected animator's joints, colored by weight
+		// (AnimationBoneMaskView::GetWeightColor) while its Bone Masks panel shows a mask.
+		void SetAnimationGraphState(Ref<AnimationGraphEditorState> state) { m_AnimationGraph = std::move(state); }
 	private:
 		enum class CameraDrag : uint8_t
 		{
@@ -113,6 +119,7 @@ namespace Strata
 		void DrawPreviewChip(EditorPanelContext& context);
 		// The projected bounds of the entities the latest automation command changed, outlined in the accent while they fade.
 		void DrawAgentFlash(EditorContext& context, const ViewportView& view);
+		void DrawBoneMask(EditorContext& context, const ViewportView& view);
 		std::chrono::steady_clock::time_point Now() const { return m_Clock ? m_Clock() : std::chrono::steady_clock::now(); }
 		// The asset dragged over the image this frame (m_Drag), read right after the image item.
 		void AcceptAssetDrops();
@@ -168,6 +175,15 @@ namespace Strata
 		std::vector<AABB> m_FlashBounds;
 		std::chrono::steady_clock::time_point m_FlashStart;
 		Clock m_Clock;
+		// The graph editor whose bone mask colors the selected animator's joints (none: no colors), and the mask's weights per
+		// joint of the skeleton they were looked up for.
+		Ref<AnimationGraphEditorState> m_AnimationGraph;
+		uint64_t m_MaskWeightsVersion = ~0ull;
+		AssetHandle m_MaskWeightsSkeleton;
+		std::vector<float> m_MaskWeights;
+		SkeletonPose m_MaskPose;            // The selected animator's pose this frame
+		std::vector<ImVec2> m_MaskScreen;   // Where each joint is drawn this frame
+		std::vector<uint8_t> m_MaskVisible; // Whether it is in front of the camera
 	};
 
 }
