@@ -1,9 +1,9 @@
 #include "stpch.h"
 #include "Strata/Animation/AnimatorInstance.h"
 
+#include "Strata/Animation/AnimationPlayhead.h"
 #include "Strata/Animation/RestPose.h"
-
-#include <glm/gtc/matrix_transform.hpp>
+#include "Strata/Animation/RootMotion.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,112 +14,12 @@ namespace Strata
 	namespace
 	{
 
-		// The heading of a rotation: the angle about +Y of where it turns +Z (0 for rotations that keep +Z pointing up or down).
-		float GetYaw(const glm::quat& rotation)
-		{
-			const glm::vec3 forward = rotation * glm::vec3(0.0f, 0.0f, 1.0f);
-			if (std::abs(forward.x) < 1.0e-6f && std::abs(forward.z) < 1.0e-6f)
-				return 0.0f;
-			return std::atan2(forward.x, forward.z);
-		}
-
-		// The shortest signed angle from a to b.
-		float AngleDifference(float a, float b)
-		{
-			float difference = std::fmod(b - a, glm::two_pi<float>());
-			if (difference > glm::pi<float>())
-				difference -= glm::two_pi<float>();
-			else if (difference < -glm::pi<float>())
-				difference += glm::two_pi<float>();
-			return difference;
-		}
-
-		glm::vec3 RotateY(const glm::vec3& vector, float angle)
-		{
-			const float cosine = std::cos(angle);
-			const float sine = std::sin(angle);
-			return glm::vec3(cosine * vector.x + sine * vector.z, vector.y, -sine * vector.x + cosine * vector.z);
-		}
-
-		// Where the root motion joint is in the animator's space at a time of a clip, and its heading relative to the clip's
-		// start.
-		struct RootSample
-		{
-			glm::vec3 Position = glm::vec3(0.0f);
-			glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-		};
-
-		RootSample SampleRoot(const AnimatorClip& clip, const Skeleton& skeleton, const RootMotionSetup& setup, float time)
-		{
-			const JointIndex root = skeleton.GetRootMotionJoint();
-			const JointPose pose = clip.Clip->SampleRootMotionJoint(*clip.Binding, time, skeleton.GetRestPose()[root]);
-			RootSample sample;
-			sample.Position = glm::vec3(setup.AncestorModel * glm::vec4(pose.Translation, 1.0f));
-			sample.Rotation = setup.AncestorRotation * pose.Rotation;
-			return sample;
-		}
-
-		// Root motion moves the entity, so the pose holds the root's subtree back: moved by -offset in the plane and turned by
-		// -yaw about the root's position.
-		void HoldRoot(std::vector<glm::mat4>& model, const RootMotionSetup& setup, JointIndex root, const glm::vec3& offset, float yaw)
-		{
-			const glm::vec3 pivot(model[root][3].x, 0.0f, model[root][3].z);
-			const glm::mat4 correction = glm::translate(glm::mat4(1.0f), pivot - offset) * glm::rotate(glm::mat4(1.0f), -yaw, glm::vec3(0.0f, 1.0f, 0.0f))
-				* glm::translate(glm::mat4(1.0f), -pivot);
-			for (size_t joint = 0; joint < model.size(); joint++)
-			{
-				if (setup.InSubtree[joint])
-					model[joint] = AnimationMath::MultiplyAffine(correction, model[joint]);
-			}
-		}
-
 		// The largest scale a transform applies along any axis.
 		float GetMaxScale(const glm::mat4& transform)
 		{
 			return std::max({ glm::length(glm::vec3(transform[0])), glm::length(glm::vec3(transform[1])), glm::length(glm::vec3(transform[2])) });
 		}
 
-		// The motion of the root from time a to time b of one pass through a clip, in the frame the root faced at a.
-		struct RootTravel
-		{
-			glm::vec3 Translation = glm::vec3(0.0f);
-			float Yaw = 0.0f;
-
-			// Appends a stretch that starts where this one ends.
-			void Append(const RootSample& from, const RootSample& to, const glm::quat& clipStart)
-			{
-				const float fromYaw = GetYaw(from.Rotation * glm::inverse(clipStart));
-				const float toYaw = GetYaw(to.Rotation * glm::inverse(clipStart));
-				const glm::vec3 local = RotateY(to.Position - from.Position, -fromYaw);
-				Translation += RotateY(local, Yaw);
-				Yaw += AngleDifference(fromYaw, toYaw);
-			}
-		};
-
-	}
-
-	RootMotionSetup RootMotionSetup::Create(const Skeleton& skeleton)
-	{
-		RootMotionSetup setup;
-		const JointIndex root = skeleton.GetRootMotionJoint();
-		// The ancestors' rest pose: they usually only orient the skeleton (an "Armature" node).
-		std::vector<JointIndex> chain;
-		for (JointIndex joint = skeleton.GetParent(root); joint != c_NoJoint; joint = skeleton.GetParent(joint))
-			chain.push_back(joint);
-		for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-		{
-			const JointPose& pose = skeleton.GetRestPose()[*it];
-			setup.AncestorModel = AnimationMath::MultiplyAffine(setup.AncestorModel, AnimationMath::ToMatrix(pose));
-			setup.AncestorRotation = setup.AncestorRotation * pose.Rotation;
-		}
-		setup.InSubtree.assign(skeleton.GetJointCount(), 0);
-		setup.InSubtree[root] = 1;
-		for (uint32_t joint = root + 1u; joint < skeleton.GetJointCount(); joint++)
-		{
-			const JointIndex parent = skeleton.GetParent(static_cast<JointIndex>(joint));
-			setup.InSubtree[joint] = parent != c_NoJoint && setup.InSubtree[parent] ? 1 : 0;
-		}
-		return setup;
 	}
 
 	AnimationReach AnimationReach::Compute(const AnimationClip& clip, const AnimationClipBinding& binding, const Skeleton& skeleton, const RootMotionSetup& setup)
@@ -130,8 +30,7 @@ namespace Strata
 			return reach;
 		const float duration = clip.GetDuration();
 		const uint32_t samples = duration > 0.0f ? std::clamp(static_cast<uint32_t>(std::ceil(duration * c_SamplesPerSecond)) + 1u, 2u, c_MaxSamples) : 1u;
-		const AnimatorClip bound { &clip, &binding };
-		const RootSample start = SampleRoot(bound, skeleton, setup, 0.0f);
+		const RootMotionSample start = RootMotionMath::Sample(clip, binding, skeleton, setup, 0.0f);
 		const JointIndex root = skeleton.GetRootMotionJoint();
 		std::vector<JointPose> local;
 		std::vector<glm::mat4> model(joints);
@@ -147,10 +46,10 @@ namespace Strata
 				reach.MaxScale = std::max(reach.MaxScale, GetMaxScale(transform));
 			}
 			// As the pose holds the root with root motion (Evaluate).
-			const RootSample now = SampleRoot(bound, skeleton, setup, time);
+			const RootMotionSample now = RootMotionMath::Sample(clip, binding, skeleton, setup, time);
 			glm::vec3 offset = now.Position - start.Position;
 			offset.y = 0.0f;
-			HoldRoot(model, setup, root, offset, GetYaw(now.Rotation * glm::inverse(start.Rotation)));
+			RootMotionMath::HoldModel(model, setup, root, offset, RootMotionMath::GetYaw(now.Rotation * glm::inverse(start.Rotation)));
 			for (const glm::mat4& transform : model)
 				reach.RootMotionBounds.Expand(glm::vec3(transform[3]));
 		}
@@ -513,71 +412,9 @@ namespace Strata
 
 		// The passes through the clip this update makes, the earliest skipped beyond c_MaxEventLoops loops. Every crossing of
 		// the loop boundary is counted where the playhead makes it.
-		int64_t crossings = 0;
-		float remaining = seconds;
-		float position = start;
-		bool includeFrom = fresh;
-		const float maxSpan = duration * static_cast<float>(c_MaxEventLoops);
-		if (std::abs(remaining) > maxSpan)
-		{
-			const float skipped = std::abs(remaining) - maxSpan;
-			const float skippedInClip = std::fmod(skipped, duration);
-			// The whole loops in what is skipped (what fmod leaves out is a whole number of durations, up to rounding), then the
-			// part of a loop.
-			const int64_t wholeLoops = static_cast<int64_t>(std::round((skipped - skippedInClip) / duration));
-			if (remaining > 0.0f)
-			{
-				crossings += wholeLoops + (position + skippedInClip >= duration ? 1 : 0);
-				position = std::fmod(position + skippedInClip, duration);
-			}
-			else
-			{
-				crossings -= wholeLoops + (position - skippedInClip < 0.0f ? 1 : 0);
-				position = std::fmod(position - skippedInClip + duration, duration);
-			}
-			remaining = remaining > 0.0f ? maxSpan : -maxSpan;
-			includeFrom = false;
-		}
-		while (remaining != 0.0f)
-		{
-			if (remaining > 0.0f)
-			{
-				const float step = std::min(remaining, duration - position);
-				fire(position, position + step, includeFrom);
-				position += step;
-				remaining -= step;
-				if (remaining > 0.0f || position >= duration)
-				{
-					// Back to the start: an event at time 0 fires again.
-					position = 0.0f;
-					includeFrom = true;
-					crossings++;
-					if (remaining <= 0.0f)
-						break;
-					continue;
-				}
-			}
-			else
-			{
-				const float step = std::max(remaining, -position);
-				fire(position, position + step, includeFrom);
-				position += step;
-				remaining -= step;
-				if (remaining < 0.0f || position <= 0.0f)
-				{
-					position = duration;
-					includeFrom = true;
-					// Ending exactly at the start is no crossing (the playhead stays there); going on past it is.
-					if (remaining >= 0.0f)
-						break;
-					crossings--;
-					continue;
-				}
-			}
-			includeFrom = false;
-		}
-		// Ending exactly on a loop boundary leaves the playhead at the start.
-		entry.Time = position >= duration ? 0.0f : position;
+		const PlayheadAdvance advance = AnimationPlayhead::AdvanceLooping(start, seconds, duration, fresh, c_MaxEventLoops, fire);
+		const int64_t crossings = advance.Crossings;
+		entry.Time = advance.Time;
 		entry.Loops += crossings;
 		// Normalized time counts loops forward; playing backwards before the first loop keeps it at the start.
 		entry.Normalized = std::max(0.0, static_cast<double>(entry.Loops) + static_cast<double>(entry.Time) / static_cast<double>(duration));
@@ -651,7 +488,7 @@ namespace Strata
 
 		const float scaled = deltaTime * settings.Speed;
 		const bool rootMotion = settings.ApplyRootMotion && assets.RootMotion && assets.SkeletonAsset->GetJointCount() == assets.RootMotion->InSubtree.size();
-		std::array<RootTravel, c_MaxPlaying> travel = {};
+		std::array<RootMotionTravel, c_MaxPlaying> travel = {};
 		const uint32_t current = m_Count - 1;
 		const double previousNormalized = m_Entries[current].Normalized;
 		for (uint32_t index = 0; index < m_Count; index++)
@@ -667,36 +504,8 @@ namespace Strata
 				continue;
 			// The root's travel through each pass of the clip this update made, split where the playhead crossed the loop
 			// boundary (whole loops included).
-			const Skeleton& skeleton = *assets.SkeletonAsset;
-			const RootMotionSetup& setup = *assets.RootMotion;
-			const float duration = clip.Clip->GetDuration();
-			const glm::quat clipStart = SampleRoot(clip, skeleton, setup, 0.0f).Rotation;
-			const RootSample from = SampleRoot(clip, skeleton, setup, before);
-			const RootSample to = SampleRoot(clip, skeleton, setup, entry.Time);
-			if (crossings == 0)
-			{
-				travel[index].Append(from, to, clipStart);
-				continue;
-			}
-			const RootSample first = SampleRoot(clip, skeleton, setup, 0.0f);
-			const RootSample last = SampleRoot(clip, skeleton, setup, duration);
-			const uint32_t whole = static_cast<uint32_t>(std::min<int64_t>((crossings > 0 ? crossings : -crossings) - 1, c_MaxRootMotionLoops));
-			if (crossings > 0)
-			{
-				// On to the end, whole loops, then from the start.
-				travel[index].Append(from, last, clipStart);
-				for (uint32_t loopIndex = 0; loopIndex < whole; loopIndex++)
-					travel[index].Append(first, last, clipStart);
-				travel[index].Append(first, to, clipStart);
-			}
-			else
-			{
-				// Backwards: down to the start, whole loops back, then on from the end.
-				travel[index].Append(from, first, clipStart);
-				for (uint32_t loopIndex = 0; loopIndex < whole; loopIndex++)
-					travel[index].Append(last, first, clipStart);
-				travel[index].Append(last, to, clipStart);
-			}
+			travel[index] = RootMotionMath::ComputeTravel(*clip.Clip, *clip.Binding, *assets.SkeletonAsset, *assets.RootMotion, before, entry.Time, crossings,
+				c_MaxRootMotionLoops);
 		}
 
 		m_FadeElapsed += std::abs(scaled);
@@ -836,14 +645,14 @@ namespace Strata
 			const AnimatorClip clip = GetClip(assets, entry.State);
 			if (!clip.Clip || !clip.Binding)
 				continue;
-			const RootSample start = SampleRoot(clip, skeleton, *assets.RootMotion, 0.0f);
-			const RootSample now = SampleRoot(clip, skeleton, *assets.RootMotion, entry.Time);
+			const RootMotionSample start = RootMotionMath::Sample(*clip.Clip, *clip.Binding, skeleton, *assets.RootMotion, 0.0f);
+			const RootMotionSample now = RootMotionMath::Sample(*clip.Clip, *clip.Binding, skeleton, *assets.RootMotion, entry.Time);
 			const float weight = m_Count == 1 ? 1.0f : entry.Weight;
 			offset += (now.Position - start.Position) * weight;
-			yaw += GetYaw(now.Rotation * glm::inverse(start.Rotation)) * weight;
+			yaw += RootMotionMath::GetYaw(now.Rotation * glm::inverse(start.Rotation)) * weight;
 		}
 		offset.y = 0.0f;
-		HoldRoot(outModel, *assets.RootMotion, skeleton.GetRootMotionJoint(), offset, yaw);
+		RootMotionMath::HoldModel(outModel, *assets.RootMotion, skeleton.GetRootMotionJoint(), offset, yaw);
 		return true;
 	}
 

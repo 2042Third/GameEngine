@@ -2,7 +2,9 @@
 
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationController.h"
+#include "Strata/Animation/AnimationPlayhead.h"
 #include "Strata/Animation/AnimationTypes.h"
+#include "Strata/Animation/RootMotion.h"
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Math/AABB.h"
 
@@ -17,17 +19,6 @@
 
 namespace Strata
 {
-
-	// What the root motion joint's motion is measured in: the model-space transform of its ancestors (from the rest pose)
-	// and which joints lie in its subtree (the joints root motion moves). One per skeleton.
-	struct RootMotionSetup
-	{
-		glm::mat4 AncestorModel = glm::mat4(1.0f);
-		glm::quat AncestorRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-		std::vector<uint8_t> InSubtree; // Per joint
-
-		static RootMotionSetup Create(const Skeleton& skeleton);
-	};
 
 	// Where a clip takes the skeleton's joints: the box of every joint's model-space origin over the clip (sampled at
 	// c_SamplesPerSecond, at most c_MaxSamples, the start and end included), without and with root motion (which holds the
@@ -120,7 +111,7 @@ namespace Strata
 		static constexpr uint32_t c_ClipState = ~0u; // The simple mode's clip, or a clip played directly
 		static constexpr uint32_t c_MaxPlaying = 4;
 		// Loops of one clip an update fires events for at most (a very short clip at a very large time step).
-		static constexpr uint32_t c_MaxEventLoops = 4;
+		static constexpr uint32_t c_MaxEventLoops = AnimationPlayhead::c_MaxEventLoops;
 
 		struct Playing
 		{
@@ -187,7 +178,7 @@ namespace Strata
 		// bound.
 		std::span<const float> GetParameterValues() const { return m_Parameters; }
 		// Loops of a clip an update measures root motion for at most (a very large time step).
-		static constexpr uint32_t c_MaxRootMotionLoops = 64;
+		static constexpr uint32_t c_MaxRootMotionLoops = RootMotionMath::c_MaxLoops;
 	private:
 		struct PendingParameter
 		{
