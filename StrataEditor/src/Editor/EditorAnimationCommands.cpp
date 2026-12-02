@@ -8,6 +8,8 @@
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Animation/AnimationSystem.h>
+#include <Strata/Animation/Graph/AnimationGraphDefinition.h>
+#include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -107,6 +109,13 @@ namespace Strata
 
 		nlohmann::json DescribeController(AssetHandle handle, const AnimationController& controller)
 		{
+			if (controller.IsGraph())
+			{
+				const AnimationGraphDefinition& graph = *controller.GetGraph();
+				return { { "asset", UUIDToJson(handle) }, { "type", "AnimationController" }, { "version", AnimationController::c_GraphFormatVersion },
+					{ "graph", graph.GetData().ToJson(AnimationNodeRegistry::GetProcessRegistry()) }, { "nodeCount", graph.GetData().GetNodeCount() },
+					{ "compiledNodeCount", graph.GetNodes().size() } };
+			}
 			nlohmann::json clips = nlohmann::json::array();
 			for (const AnimationState& state : controller.GetStates())
 			{
@@ -199,6 +208,8 @@ namespace Strata
 				Ref<AnimationController> current = AssetManager::LoadAssetSync<AnimationController>(handle);
 				if (!current)
 					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", context.GetAssetManager()->GetAssetError(handle)));
+				if (current->IsGraph())
+					return EditorCommandResult::InvalidParameters("The controller is an animation graph (version 2): it has no states, transitions or parameters of version 1 to set");
 				std::string error;
 				const std::optional<AnimationControllerData> data = ReadControllerParameters(parameters, AnimationController::DataToJson(current->GetData()), error);
 				if (!data)

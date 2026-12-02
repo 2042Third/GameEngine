@@ -92,6 +92,10 @@ namespace Strata
 		std::vector<AnimationTransition> Transitions;
 	};
 
+	class AnimationGraphDefinition;
+	class AnimationNodeRegistry;
+	struct AnimationGraphData;
+
 	// An animator's state machine: parameters (float, bool, trigger), states (a clip, a speed, looping, events) and
 	// transitions between them (from a state or from any state; conditions on parameters; an exit time; a cross-fade). An
 	// engine-native document (".stanimator"):
@@ -103,13 +107,19 @@ namespace Strata
 	//         "Mode": "Greater" | "Less" | "True" | "False" | "Set", "Threshold" } ], "ExitTime": number | null, "Duration",
 	//         "CanTransitionToSelf" } ] } }
 	// FromJson validates everything and refers to states and parameters by name; Serialize writes the same form.
+	//
+	// Version 2 documents hold an animation graph instead (the same asset type: AnimatorComponent, commands and the asset
+	// browser treat both alike): their "AnimationController" object is AnimationGraphData's JSON form (Developer Guide,
+	// "Animation graphs"), validated and compiled at load (AnimationGraphDefinition) against the process node registry.
+	// IsGraph tells them apart; a graph controller has no states of version 1 (GetData is empty).
 	class AnimationController : public Asset
 	{
 	public:
 		static AssetType GetStaticType() { return AssetType::AnimationController; }
 		AssetType GetType() const override { return GetStaticType(); }
 
-		static constexpr uint32_t c_FormatVersion = 1;
+		static constexpr uint32_t c_FormatVersion = 1;      // A state machine of clips (AnimatorInstance)
+		static constexpr uint32_t c_GraphFormatVersion = 2; // An animation graph
 		static constexpr uint32_t c_MaxParameters = 256;
 		static constexpr uint32_t c_MaxStates = 1024;
 		static constexpr uint32_t c_MaxTransitions = 4096;
@@ -121,8 +131,14 @@ namespace Strata
 
 		// Validates; null with the reason (the first problem found).
 		static Ref<AnimationController> Create(AnimationControllerData data, std::string* outError = nullptr);
+		// A graph controller of valid, complete data (AnimationGraphDefinition::Compile); null with the first problem.
+		static Ref<AnimationController> CreateGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError = nullptr);
+		// Either version; graphs against the process node registry, or the one given.
 		static Ref<AnimationController> FromJson(const nlohmann::json& json, std::string* outError = nullptr);
 		static Ref<AnimationController> Deserialize(std::span<const uint8_t> data, std::string* outError = nullptr);
+		static Ref<AnimationController> FromJson(const nlohmann::json& json, const AnimationNodeRegistry& registry, std::string* outError = nullptr);
+		// The assets a stored document (either version) references: the clips of its states, or its graph's asset properties.
+		static bool CollectReferences(const nlohmann::json& document, std::vector<AssetHandle>& outReferences, std::string* outError = nullptr);
 		nlohmann::json Serialize() const;
 		// Reads a controller description in the document's content form (the "AnimationController" object), as commands take it.
 		static std::optional<AnimationControllerData> DataFromJson(const nlohmann::json& content, std::string* outError = nullptr);
@@ -130,6 +146,10 @@ namespace Strata
 
 		AssetMemoryUsage GetMemoryUsage() const override;
 
+		uint32_t GetFormatVersion() const { return m_Graph ? c_GraphFormatVersion : c_FormatVersion; }
+		bool IsGraph() const { return m_Graph != nullptr; }
+		// Graph controllers: the compiled graph (its GetData() is the document's data); null for version 1.
+		const Ref<const AnimationGraphDefinition>& GetGraph() const { return m_Graph; }
 		const AnimationControllerData& GetData() const { return m_Data; }
 		const std::vector<AnimationParameter>& GetParameters() const { return m_Data.Parameters; }
 		const std::vector<AnimationState>& GetStates() const { return m_Data.States; }
@@ -141,7 +161,7 @@ namespace Strata
 		// The transitions that leave a state (in document order) and those from any state.
 		std::span<const uint32_t> GetStateTransitions(uint32_t state) const;
 		std::span<const uint32_t> GetAnyStateTransitions() const { return m_AnyStateTransitions; }
-		// The clips its states play, each once.
+		// The clips its states play, each once (version 1; a graph's assets: AnimationGraphData::CollectReferences).
 		std::vector<AssetHandle> GetClips() const;
 	private:
 		AnimationController() = default;
@@ -150,6 +170,8 @@ namespace Strata
 		std::vector<uint32_t> m_TransitionOrder;   // Transition indices grouped by source state
 		std::vector<uint32_t> m_StateTransitionStart; // Per state (and one past the end): its range in m_TransitionOrder
 		std::vector<uint32_t> m_AnyStateTransitions;
+		Ref<const AnimationGraphDefinition> m_Graph;
+		const AnimationNodeRegistry* m_Registry = nullptr; // Graphs: the registry they were compiled against (Serialize)
 	};
 
 }

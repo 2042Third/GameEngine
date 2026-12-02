@@ -24,6 +24,7 @@
 #endif
 #if ST_WITH_ANIMATION
 	#include "Strata/Animation/AnimationRegistration.h"
+	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #endif
 
 #include <algorithm>
@@ -158,6 +159,10 @@ namespace Strata::Engine
 
 		ComponentRegistry::Freeze();
 		SettingsRegistry::GetProcessRegistry().Freeze();
+#if ST_WITH_ANIMATION
+		// Graph node types register with the modules (games' through Extra); loaders read the registry on any thread after this.
+		AnimationNodeRegistry::GetProcessRegistry().Freeze();
+#endif
 		s_State.store(RegistrationState::Registered, std::memory_order_release);
 
 		std::string order;

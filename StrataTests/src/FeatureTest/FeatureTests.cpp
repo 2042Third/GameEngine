@@ -20,8 +20,17 @@
 #include "Strata/Scripting/ScriptValue.h"
 #include "Strata/Scripting/ScriptingComponents.h"
 
+#if ST_WITH_ANIMATION
+	#include "Animation/GraphTestHarness.h"
+	#include "Strata/Animation/AnimationController.h"
+	#include "Strata/Animation/Graph/AnimationGraphData.h"
+	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
+	#include "Strata/Animation/Skeleton.h"
+#endif
+
 #include <entt/entt.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -128,6 +137,54 @@ TEST_SUITE("FeatureTest")
 			CHECK(texture->GetSpecification().Grayscale == (format == TextureFormat::BC4));
 		}
 	}
+
+#if ST_WITH_ANIMATION
+	TEST_CASE("Every registered animation graph node type runs in a graph of the feature project")
+	{
+		LogCapture log;
+		FeatureProject project;
+		const Ref<EditorAssetManager>& manager = project.GetAssetManager();
+		const std::vector<AssetMetadata> skeletons = manager->GetAllMetadata(AssetType::Skeleton);
+		REQUIRE_FALSE(skeletons.empty());
+		const Ref<const Skeleton> skeleton = std::dynamic_pointer_cast<Skeleton>(manager->LoadAssetSync(skeletons[0].Handle));
+		REQUIRE(skeleton);
+
+		std::set<std::string> used;
+		uint32_t graphs = 0;
+		for (const AssetMetadata& metadata : manager->GetAllMetadata(AssetType::AnimationController))
+		{
+			INFO("Controller ", metadata.Path);
+			const Ref<AnimationController> controller = std::dynamic_pointer_cast<AnimationController>(manager->LoadAssetSync(metadata.Handle));
+			REQUIRE(controller);
+			if (!controller->IsGraph())
+				continue;
+			graphs++;
+			for (const AnimationFlowGraph& graph : controller->GetGraph()->GetData().Graphs)
+			{
+				for (const AnimationGraphNode& node : graph.Nodes)
+					used.insert(node.Type);
+			}
+			// It runs on the project's skeleton without a scene, as an animator will run it.
+			GraphTestHarness harness(controller->GetGraph(), skeleton);
+			for (int update = 0; update < 30; update++)
+				harness.Update(1.0f / 30.0f);
+			for (const JointPose& joint : harness.GetPose())
+				CHECK((std::isfinite(joint.Translation.x) && std::isfinite(joint.Rotation.w) && std::isfinite(joint.Scale.y)));
+		}
+		CHECK(graphs > 0);
+		for (const AnimationNodeDescriptor* descriptor : AnimationNodeRegistry::GetProcessRegistry().GetAll())
+		{
+			INFO("Animation graph node type ", descriptor->Name, ": use it in a version 2 controller (.stanimator) of StrataTests/FeatureTest/Assets");
+			CHECK(used.contains(descriptor->Name));
+		}
+		for (const LogEntry& entry : log.GetEntries())
+		{
+			if (entry.Level >= LogLevel::Warn)
+				FAIL_CHECK("Unexpected ", std::string(LogLevelToString(entry.Level)), " from ", entry.Logger, ": ", entry.Message);
+		}
+	}
+
+#endif
 
 	TEST_CASE("Every registered project section is set in FeatureTest.stproj with a non-default value")
 	{

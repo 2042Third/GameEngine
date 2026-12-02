@@ -1,7 +1,12 @@
 #include "stpch.h"
 #include "Strata/Animation/AnimationController.h"
 
+#include "Strata/Animation/Graph/AnimationGraphData.h"
+#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
+#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Core/JsonUtils.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -502,27 +507,104 @@ namespace Strata
 			{ "Transitions", std::move(transitions) } };
 	}
 
-	Ref<AnimationController> AnimationController::FromJson(const nlohmann::json& json, std::string* outError)
+	namespace
 	{
-		auto fail = [outError](const std::string& message) -> Ref<AnimationController>
+
+		// The header's version, and the content object; null (with the reason) for a document that is not a controller.
+		const nlohmann::json* ReadControllerDocument(const nlohmann::json& json, uint64_t& outVersion, std::string* outError)
+		{
+			auto fail = [outError](const std::string& message) -> const nlohmann::json*
+			{
+				if (outError)
+					*outError = message;
+				return nullptr;
+			};
+			const nlohmann::json* header = JsonUtils::Find(json, "Strata");
+			if (!header || !header->is_object() || JsonUtils::GetString(*header, "Format") != c_DocumentKey)
+				return fail("Not a Strata animation controller document");
+			outVersion = JsonUtils::GetUInt(*header, "Version", 0);
+			if (outVersion == 0 || outVersion > AnimationController::c_GraphFormatVersion)
+				return fail(fmt::format("Unsupported animation controller version {}", outVersion));
+			const nlohmann::json* content = JsonUtils::Find(json, c_DocumentKey);
+			if (!content || !content->is_object())
+				return fail("The document has no \"AnimationController\" object");
+			return content;
+		}
+
+	}
+
+	Ref<AnimationController> AnimationController::CreateGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError)
+	{
+		AnimationGraphProblem problem;
+		Ref<const AnimationGraphDefinition> graph = AnimationGraphDefinition::Compile(data, registry, &problem);
+		if (!graph)
 		{
 			if (outError)
-				*outError = message;
+				*outError = problem.ToString();
 			return nullptr;
-		};
-		const nlohmann::json* header = JsonUtils::Find(json, "Strata");
-		if (!header || !header->is_object() || JsonUtils::GetString(*header, "Format") != c_DocumentKey)
-			return fail("Not a Strata animation controller document");
-		const uint64_t version = JsonUtils::GetUInt(*header, "Version", 0);
-		if (version == 0 || version > c_FormatVersion)
-			return fail(fmt::format("Unsupported animation controller version {}", version));
-		const nlohmann::json* content = JsonUtils::Find(json, c_DocumentKey);
-		if (!content || !content->is_object())
-			return fail("The document has no \"AnimationController\" object");
+		}
+		Ref<AnimationController> controller(new AnimationController());
+		controller->m_Graph = std::move(graph);
+		controller->m_Registry = &registry;
+		return controller;
+	}
+
+	Ref<AnimationController> AnimationController::FromJson(const nlohmann::json& json, std::string* outError)
+	{
+		return FromJson(json, AnimationNodeRegistry::GetProcessRegistry(), outError);
+	}
+
+	Ref<AnimationController> AnimationController::FromJson(const nlohmann::json& json, const AnimationNodeRegistry& registry, std::string* outError)
+	{
+		uint64_t version = 0;
+		const nlohmann::json* content = ReadControllerDocument(json, version, outError);
+		if (!content)
+			return nullptr;
+		if (version == c_GraphFormatVersion)
+		{
+			AnimationGraphProblem problem;
+			const std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(*content, registry, &problem);
+			if (!data)
+			{
+				if (outError)
+					*outError = problem.ToString();
+				return nullptr;
+			}
+			return CreateGraph(*data, registry, outError);
+		}
 		std::optional<AnimationControllerData> data = DataFromJson(*content, outError);
 		if (!data)
 			return nullptr;
 		return Create(std::move(*data), outError);
+	}
+
+	bool AnimationController::CollectReferences(const nlohmann::json& document, std::vector<AssetHandle>& outReferences, std::string* outError)
+	{
+		uint64_t version = 0;
+		const nlohmann::json* content = ReadControllerDocument(document, version, outError);
+		if (!content)
+			return false;
+		if (version == c_GraphFormatVersion)
+		{
+			const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry();
+			AnimationGraphProblem problem;
+			const std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(*content, registry, &problem);
+			if (!data)
+			{
+				if (outError)
+					*outError = problem.ToString();
+				return false;
+			}
+			for (AssetHandle handle : data->CollectReferences(registry))
+				outReferences.push_back(handle);
+			return true;
+		}
+		const std::optional<AnimationControllerData> data = DataFromJson(*content, outError);
+		if (!data)
+			return false;
+		for (const AnimationState& state : data->States)
+			outReferences.push_back(state.Clip);
+		return true;
 	}
 
 	Ref<AnimationController> AnimationController::Deserialize(std::span<const uint8_t> data, std::string* outError)
@@ -536,8 +618,11 @@ namespace Strata
 	nlohmann::json AnimationController::Serialize() const
 	{
 		nlohmann::json json;
-		json["Strata"] = { { "Format", c_DocumentKey }, { "Version", c_FormatVersion } };
-		json[std::string(c_DocumentKey)] = DataToJson(m_Data);
+		json["Strata"] = { { "Format", c_DocumentKey }, { "Version", GetFormatVersion() } };
+		if (m_Graph && m_Registry)
+			json[std::string(c_DocumentKey)] = m_Graph->GetData().ToJson(*m_Registry);
+		else
+			json[std::string(c_DocumentKey)] = DataToJson(m_Data);
 		return json;
 	}
 
@@ -549,6 +634,8 @@ namespace Strata
 			bytes += state.Name.capacity() + state.Events.size() * sizeof(AnimationEvent);
 		for (const AnimationTransition& transition : m_Data.Transitions)
 			bytes += transition.Conditions.size() * sizeof(AnimationCondition);
+		if (m_Graph)
+			bytes += m_Graph->GetMemoryUsage();
 		return AssetMemoryUsage { bytes };
 	}
 

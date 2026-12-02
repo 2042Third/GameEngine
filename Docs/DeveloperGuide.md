@@ -55,6 +55,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [Crash locations and containment](#crash-locations-and-containment)
 - [Audio](#audio)
 - [Animation](#animation)
+  - [Animation graphs](#animation-graphs)
 - [Physics](#physics)
   - [Contact recycling](#contact-recycling)
   - [Physics instruments](#physics-instruments)
@@ -407,14 +408,14 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
-  `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, Systems, Settling, LoaderFaults, Renderer, Network,
-  Samples, EditorUI, EditorData and Editor. Settling holds `Physics.Settling`, whose settle scenes alone take most of a
-  minute in Debug. LoaderFaults holds `Scripting.LoaderFaults`, the tests that load modules crashing in their
-  static initialization in the test process: on Linux the crash leaves the dynamic loader's lock held by the main thread,
-  so any other thread that needs it later (a job thread's first `thread_local` with a destructor) would block for good;
-  put such tests there (or in a child process), never beside tests that run jobs. (Library files cut short never reach
-  the loader: on Linux `DynamicLibrary::Load` refuses a file whose loadable segments end past its end before `dlopen`
-  would fault reading them.) `StrataTests/CoreShards.json` lists them with their doctest filters (`Suites`, `Exclude`;
+  `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
+  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorData and Editor. Settling holds `Physics.Settling`, whose
+  settle scenes alone take most of a minute in Debug. LoaderFaults holds `Scripting.LoaderFaults`, the tests that load
+  modules crashing in their static initialization in the test process: on Linux the crash leaves the dynamic loader's
+  lock held by the main thread, so any other thread that needs it later (a job thread's first `thread_local` with a
+  destructor) would block for good; put such tests there (or in a child process), never beside tests that run jobs.
+  (Library files cut short never reach the loader: on Linux `DynamicLibrary::Load` refuses a file whose loadable segments
+  end past its end before `dlopen` would fault reading them.) `StrataTests/CoreShards.json` lists them with their doctest filters (`Suites`, `Exclude`;
   `*` and `?`, case-insensitive) and the suites of the own CTests (`OwnTests`); `StrataTests/CMakeLists.txt` makes the CTests from it.
   `Testing.Shards` fails, naming them, on suites that run in no shard or in two (it reads the binary's
   `--list-test-suites`), and on test cases outside any `TEST_SUITE`, which no shard's filter matches: **a new suite
@@ -885,12 +886,15 @@ exercised by it.
   - a feature script fails a check or does not complete, a script class never runs, or the run logs a warning or error
     other than the messages the scripts log on purpose (`c_ExpectedLogMessages` in `FeatureTestUtils.cpp`);
   - an asset type has no asset in the project, an asset imports with warnings, or importing rewrites a `.meta` file;
+  - a registered animation graph node type is in no version 2 controller (`.stanimator`) of the project, or one of them
+    does not run in `Tests::GraphTestHarness` on the project's skeleton (Animation, "Animation graphs");
   - a registered project settings section is not set in `FeatureTest.stproj`, or set to its default.
 - **Extending the feature test:** a new component gets an entity (or joins one) in `Feature.stscene` with a non-default
   value for every property; edit the JSON, or open a copy of the project in the editor, edit and save, and copy the
   scene back. A new script API is called from a feature script (extend the matching `Scripts/*Features.cpp`, or add a
   class with an entity in the scene and journal its `OnCreate`) that `Expect`s its effect; a new host function is also
-  listed in `ST_SCRIPT_HOST_FUNCTIONS`. A new asset type gets a small asset with its `.meta` in `Assets/`. A new project
+  listed in `ST_SCRIPT_HOST_FUNCTIONS`. A new asset type gets a small asset with its `.meta` in `Assets/`. A new animation
+  graph node type goes into a version 2 controller of `Assets/Animations/` (`ArmGraph.stanimator`). A new project
   settings section gets a value in `FeatureTest.stproj` (set it in a copy opened in the editor and copy the file back).
   Messages scripts log on purpose go into `c_ExpectedLogMessages`.
 
@@ -2241,6 +2245,87 @@ and `AudioSystem`, the built-in "Audio" scene system.
   `SceneRendererStats::StalePoses`), and the system poses such an animator for the next frame, also while the scene is
   paused (`SceneSystem::OnPausedUpdate`, which paused frames call instead of the updates): `viewport.capture` renders
   again until it shows the pose of the moment.
+
+
+### Animation graphs
+
+An animation controller of version 2 (`.stanimator`, the same `AssetType::AnimationController`) holds an animation graph,
+Strata's port of Esoterica's (commit c99a946; MIT, `ThirdPartyNotices.md`): nodes compute values and poses, pose nodes
+record **pose tasks** that run afterwards, and **sync tracks** keep blended animations in phase. Version 1 controllers keep
+`AnimatorInstance` (their documents and `Perf.Animation.Evaluate1000` do not change); until the graph runtime plays graphs
+in `AnimationSystem`, an animator with a graph controller plays its clip and says so once. The parts, in
+`Strata/src/Strata/Animation/` and its `Graph/` folder:
+
+- **Sync tracks** (`SyncTrack`, `SyncTrackTime`, `SyncTrackTimeRange`): events that tile one loop (markers become events
+  that last until the next marker, the last wrapping to the first), times as an event index plus the fraction through
+  it, start-event offsets, update ranges and blends of two tracks with the least common multiple of their event counts
+  (at most `SyncTrack::c_MaxEvents`; past it the dominant track stays as it is). Tracks never allocate. Ported from
+  `AnimationSyncTrack.*` closely, with four fixes, each tested: times before the start count backwards (floor, not the
+  integer part), the closest-event search includes event 0, the not-found index is the start event's (0), and the time 1
+  is the end of the last event only on tracks whose first event starts at 0.
+- **The document** (`AnimationGraphData`, plain data as `AnimationControllerData` is): the "AnimationController" object of a
+  version 2 document. `FromJson` reads it, `Validate` checks data built in code by the same rules, `ToJson` writes the
+  canonical form (every property, so `FromJson(ToJson(data)) == data`); `AnimationGraphDefinition::Compile` adds what a graph
+  needs to run. None of them asserts: they return the first problem as an `AnimationGraphProblem`, its path the ids from
+  the root graph to the node, state, transition or result (`Locomotion/Walk/Clip: the input 'Speed' is not connected`).
+- **The node registry** (`AnimationNodeRegistry`): every node type's `AnimationNodeDescriptor` (name, category,
+  description, output type, typed input pins, dynamic input pins, property descriptors with defaults, ranges, enum
+  options, roles and `InactiveReason`, state machine parts, instance size and alignment, the instantiate and optional
+  prepare functions) and, built from it, the JSON Schema of its node object and of its properties. Node families register
+  in the process registry from a function of their own, called by one line of `RegisterAnimationGraphNodes`; games add
+  theirs through `ModuleRegistrationOptions::Extra`; `RegisterBuiltinModules` freezes it, so loaders read it on any thread.
+  Documents, commands, the graph editor and validation all read it: a node family needs no command or UI code.
+- **The runtime contract** (Esoterica's shapes): `GraphNode`, `PoseNode` (duration, current and previous time as fractions,
+  a sync track, `Update(context, syncRange)` returning a `PoseNodeResult`: its task, root motion and sampled event range)
+  and `ValueNode` (`GetValue<T>`, cached by update id); initialization is reference counted, and nodes initialize and shut
+  down their inputs. `GraphContext` carries the update id, time step, skeleton, parameters, branch state, layer, the task
+  list and the sampled event buffer. Pose tasks are trivially copyable structs (`c_Name`, `c_Stage`, a static `Execute`)
+  recorded into the instance's `PoseTaskList` (capacity fixed by the definition, no heap per task) with up to four
+  dependencies; they run in registration order with buffers of a `PoseBufferPool` (each worker its own), pre-physics then
+  post-physics. `AnimationGraphDefinition` lays the nodes the root reaches out in dependency order in one aligned block
+  (inputs before readers, the root last) and bounds the tasks and pose buffers; `AnimationGraphInstance` makes the nodes,
+  holds the parameters, updates and executes. Nothing allocates while it runs.
+- **Tests:** `Tests::GraphTestHarness` (`StrataTests/src/Animation/GraphTestHarness.h`) runs a definition on a skeleton
+  without a scene: each update is the graph's update and both task stages. Node families test themselves with it, with
+  test-only node types in a registry of their own (`Tests::GetTestNodeRegistry`, `TestGraphNodes.h`). Their suites are
+  `Animation.Graph.*` (shard `AnimationGraph`). The feature test runs every version 2 controller of the feature project in
+  the harness and fails when a registered node type is in none of them.
+
+The version 2 document (other members are refused; members marked optional may be left out, and properties left out
+keep their defaults):
+
+```
+{ "Strata": { "Format": "AnimationController", "Version": 2 },
+  "AnimationController": {
+    "Parameters": [ { "Name", "Type": "Float" | "Bool" | "Trigger" | "ID" | "Vector" | "Target",
+      "Default" (Float: number, Bool: bool, ID: string, Vector: [x, y, z]; none for Trigger and Target), "Group" } ],
+    "BoneMasks": [ { "Name", "Default": weight of joints not listed, "Weights": [ { "Joint", "Weight": 0..1 or -1 (feather) } ] } ],
+    "Graph": <graph> } }
+<graph> = { "Nodes": [ <node> ], "Links": [ { "From": node id, "To": node id or "$Result", "Pin": input or result name } ],
+  "Comments": [ { "Id", "Text", "Position": [x, y], "Size": [w, h] } ], "ResultPosition": [x, y] }
+<node> = { "Id", "Type", "Name" (optional), "Position": [x, y] (optional), "Properties": { name: value } (optional),
+  "DynamicInputs": count (types with dynamic inputs; default their minimum),
+  "StateMachine": { "EntryState": state id,                             (state machine types only, and required there)
+    "States": [ { "Id", "Name", "Position", "Properties", "Graph": <graph> } ],
+    "Transitions": [ { "Id", "From": state id or "AnyState": true, "To": state id, "Properties", "Graph": <graph> } ] } }
+```
+
+- Ids (nodes, states, transitions, comments) are unique in the whole document: 1 to 64 letters, digits, `_` and `-`.
+  Names are 1 to 256 printable characters; state names are unique in their machine (what `Play` names).
+- Every node has one output, of its type's output type. A link goes from a node to an input pin of a node of the same
+  graph, or to one of the graph's results (`To: "$Result"`): the root graph's result is `Pose`, a state's graph has its
+  machine type's `StateResults`, a transition's graph its `TransitionResults`. Types must match; an input takes one link;
+  a pose output feeds one input (pose nodes keep time); value outputs feed any number; links form no cycle. Dynamic pins
+  are named by the prefix and the index (`Source0`, `Source1`...).
+- Property values have their property's type and range; enum values are option names; asset values are handles (or
+  null). Properties of role Parameter name a parameter of an accepted type, BoneMask a bone mask of the document; Joint
+  names a joint (checked when an instance binds a skeleton); empty references are valid only where the property allows
+  them.
+- Limits: 256 parameters, 64 bone masks of 4,096 weights, 4,096 nodes and 1,024 graphs per document, 256 states and 1,024
+  transitions per machine, 8,192 links and 1,024 comments per graph, state machines 16 deep.
+- Compiling adds: the root's `Pose` result, every required input of the nodes the root reaches and every required
+  result of their states' and transitions' graphs is connected, and every node type's `Prepare` accepts its node. Nodes
+  the root does not reach are not compiled (a graph being edited may hold incomplete ones).
 
 ## Physics
 

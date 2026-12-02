@@ -375,7 +375,10 @@ namespace Strata
 			if (loading)
 				continue;
 			const Skeleton& skeleton = static_cast<const Skeleton&>(*skeletonAsset);
+			// Graph controllers (version 2) play nothing here, as in play mode: the animator shows its clip.
 			const AnimationController* controller = controllerAsset ? static_cast<const AnimationController*>(controllerAsset.get()) : nullptr;
+			if (controller && controller->IsGraph())
+				controller = nullptr;
 			const uint32_t state = controller ? controller->GetDefaultState() : AnimatorInstance::c_ClipState;
 			const AssetHandle clipHandle = controller ? controller->GetStates()[state].Clip : key.Clip;
 			Ref<Asset> clipAsset;
@@ -553,7 +556,10 @@ namespace Strata
 			return;
 		}
 		const Ref<Skeleton> skeleton = std::static_pointer_cast<Skeleton>(skeletonAsset);
-		const Ref<AnimationController> controller = controllerAsset ? std::static_pointer_cast<AnimationController>(controllerAsset) : nullptr;
+		// Graph controllers (version 2) play nothing here, as in play mode: the animator plays its clip.
+		Ref<AnimationController> controller = controllerAsset ? std::static_pointer_cast<AnimationController>(controllerAsset) : nullptr;
+		if (controller && controller->IsGraph())
+			controller.reset();
 
 		// The clip the request shows: a named state's, a clip, or what the animator plays on start.
 		uint32_t state = AnimatorInstance::c_ClipState;

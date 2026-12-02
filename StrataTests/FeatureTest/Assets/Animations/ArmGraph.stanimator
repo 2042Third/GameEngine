@@ -1,0 +1,82 @@
+{
+	"AnimationController": {
+		"BoneMasks": [
+			{
+				"Default": 0.0,
+				"Name": "Forearm",
+				"Weights": [
+					{
+						"Joint": "Elbow",
+						"Weight": 1.0
+					},
+					{
+						"Joint": "Wrist",
+						"Weight": -1.0
+					}
+				]
+			}
+		],
+		"Graph": {
+			"Comments": [
+				{
+					"Id": "Note",
+					"Position": [
+						0.0,
+						-80.0
+					],
+					"Size": [
+						240.0,
+						60.0
+					],
+					"Text": "The rest pose until the arm's graph has clips"
+				}
+			],
+			"Links": [
+				{
+					"From": "Rest",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Rest",
+					"Name": "Rest",
+					"Position": [
+						0.0,
+						0.0
+					],
+					"Properties": {},
+					"Type": "ReferencePose"
+				}
+			],
+			"ResultPosition": [
+				240.0,
+				0.0
+			]
+		},
+		"Parameters": [
+			{
+				"Default": 0.5,
+				"Group": "Motion",
+				"Name": "Speed",
+				"Type": "Float"
+			},
+			{
+				"Default": true,
+				"Group": "",
+				"Name": "Raised",
+				"Type": "Bool"
+			},
+			{
+				"Group": "",
+				"Name": "Swing",
+				"Type": "Trigger"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}

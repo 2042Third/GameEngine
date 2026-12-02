@@ -404,7 +404,13 @@ namespace Strata
 			failures.push_back(fmt::format("the skeleton {} did not load ({})", DescribeAsset(set.SkeletonHandle), DescribeFailure(set.SkeletonHandle, AssetType::Skeleton)));
 
 		bool controllerChanged = false;
-		if (Ref<AnimationController> controller = RequestAsset<AnimationController>(set.ControllerHandle, loading))
+		Ref<AnimationController> requestedController = RequestAsset<AnimationController>(set.ControllerHandle, loading);
+		// Graph controllers (version 2) are not played by AnimatorInstance: until the graph runtime plays them, the animator
+		// plays its clip, as with a controller that failed to load.
+		const bool controllerIsGraph = requestedController && requestedController->IsGraph();
+		if (controllerIsGraph)
+			requestedController.reset();
+		if (Ref<AnimationController> controller = std::move(requestedController))
 		{
 			if (controller != set.Controller)
 			{
@@ -416,14 +422,17 @@ namespace Strata
 		}
 		else
 		{
-			set.ControllerFailed = set.ControllerHandle.IsValid() && !loading;
+			set.ControllerFailed = set.ControllerHandle.IsValid() && (!loading || controllerIsGraph);
 			if (set.ControllerFailed && set.Controller)
 			{
 				set.Controller.reset();
 				set.ControllerId = 0;
 				controllerChanged = true;
 			}
-			if (set.ControllerFailed)
+			if (set.ControllerFailed && controllerIsGraph)
+				failures.push_back(fmt::format("the animation controller {} is an animation graph (version 2), which animators do not play yet; the animator plays its clip",
+					DescribeAsset(set.ControllerHandle)));
+			else if (set.ControllerFailed)
 				failures.push_back(fmt::format("the animation controller {} did not load ({}); the animator plays its clip", DescribeAsset(set.ControllerHandle),
 					DescribeFailure(set.ControllerHandle, AssetType::AnimationController)));
 		}

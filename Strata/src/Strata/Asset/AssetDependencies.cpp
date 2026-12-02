@@ -202,12 +202,12 @@ namespace Strata
 		else if (type == AssetType::AnimationController)
 		{
 #if ST_WITH_ANIMATION
-			// The clips of its states.
-			const std::optional<AnimationControllerData> controller = AnimationController::DataFromJson(*content, outError);
-			if (!controller)
+			// The clips of its states (version 1), or the assets its graph's nodes name (version 2).
+			std::vector<AssetHandle> controllerReferences;
+			if (!AnimationController::CollectReferences(document, controllerReferences, outError))
 				return false;
-			for (const AnimationState& state : controller->States)
-				references.Add(state.Clip);
+			for (AssetHandle handle : controllerReferences)
+				references.Add(handle);
 #else
 			if (outError)
 				*outError = "animation controllers cannot be read: the engine has no animation module";

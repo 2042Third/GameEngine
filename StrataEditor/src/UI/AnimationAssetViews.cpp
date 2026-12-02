@@ -10,6 +10,7 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/Graph/AnimationGraphDefinition.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/StringUtils.h>
@@ -410,6 +411,14 @@ namespace Strata
 		if (!controller)
 		{
 			ImGui::TextColored(colors.TextSecondary, "Loading the controller...");
+			return;
+		}
+		if (controller->IsGraph())
+		{
+			// Graphs (version 2) have no tables of states and transitions to edit here.
+			const AnimationGraphData& graph = controller->GetGraph()->GetData();
+			ImGui::TextColored(colors.TextSecondary, "Animation graph \xC2\xB7 %u nodes \xC2\xB7 %zu parameters \xC2\xB7 %zu bone masks", graph.GetNodeCount(),
+				graph.Parameters.size(), graph.BoneMasks.size());
 			return;
 		}
 		// Another controller, or this one changed under the edit (saved, undone, reloaded): the edit in progress ends.

@@ -120,8 +120,8 @@ Every runner, suite and helper: [Testing](Docs/DeveloperGuide.md#testing).
 - Expectations that differ in Dist say so with `#if defined(ST_DIST)` ([Releases](Docs/DeveloperGuide.md#releases)).
 - The **feature test** (golden rule 6, `StrataTests/FeatureTest/`) fails when something registered (a component, a
   property's non-default value, a settings section, a script field type, callback, host function or SDK name, an asset
-  type) goes unexercised, a feature script fails, or the run logs a warning or error it does not expect ([Feature
-  test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
+  type, an animation graph node type) goes unexercised, a feature script fails, or the run logs a warning or error it
+  does not expect ([Feature test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
 - Package tests (label `package`) need CMake and a compiler, `StrataTools.*` tests Python 3; a change to a sample must
   keep its `Editor/<Sample>Commands.json.in` passing.
 
@@ -308,6 +308,9 @@ Skeletons, clips, controllers and the "Animation" scene system live in `Strata/s
 - Evaluation is parallel and deterministic: jobs write only their animator's record; what changes the scene happens on
   the main thread afterwards.
 - Root motion moves entities only in `AnimationSystem::ApplyRootMotion`.
+- Graph node types register in `AnimationNodeRegistry` (a line in `RegisterAnimationGraphNodes`); nodes record pose tasks
+  into fixed lists and never allocate per update; documents are validated, never asserted on
+  ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
 
 ## Worlds
 
