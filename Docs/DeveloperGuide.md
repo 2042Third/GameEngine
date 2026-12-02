@@ -2420,6 +2420,70 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   (`Tests::GetCoreTestNodeRegistry`: hand-made poses, a blend driver, a sync driver and a value sink); the feature
   project's `ArmGraph.stanimator` plays its clip through them.
 
+### Value nodes, cached poses, events and root motion
+
+The graph runtime's value nodes, cached poses, event semantics and root motion through blends (A1, part 1), ported from
+Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nodes (files named in
+`ThirdPartyNotices.md`):
+
+- **Value nodes** (category `Values/...`; one file per family, each with a `Register<Family>Nodes` line in
+  `RegisterAnimationGraphNodes`). They compute once per update (`WasUpdated`), read only the inputs their result needs,
+  register no tasks and never allocate after instantiation. Outputs are always finite.
+  - `Graph/ConstValueNodes.h`: `ConstBool`, `ConstFloat`, `ConstID` (an `EventID` string, hashed; empty is
+    `c_NoAnimationID`) and `ConstVector` output their `Value`.
+  - `Graph/BoolNodes.h`: `And` and `Or` take 2 to 16 dynamic `Input<N>` pins and stop at the first input that decides;
+    `Not` (unconnected: true).
+  - `Graph/FloatNodes.h`: `FloatCompare` (`Input` against `Comparand`, or the `Value` property unconnected;
+    `GreaterOrEqual`, `LessOrEqual`, `NearEqual` within `Epsilon`, `Greater`, `Less`), `FloatRangeCompare` (`Min`..`Max`,
+    `Inclusive`), `FloatMath` (`A` op `B` or `ValueB`; unary operators never read `B`; division and modulo by a divisor
+    within 1e-6 of 0 give 0; `ReturnAbsolute`, `ReturnNegated`; the static `Compute`), `FloatRemap` (clamped, either way
+    round; an input range of no length is a step at its start; the static `Remap`), `FloatClamp` (`Min` and `Max` in either
+    order), `FloatEase` (eases from where it is to its input over `EaseTime` seconds along `Easing`, starting over when
+    the input changes and snapping within 0.01; `EaseTime` 0 follows at once; `UseStartValue` starts from `StartValue`
+    instead of the first input) and `FloatSwitch` (the `True` or `False` input, or the `TrueValue` and `FalseValue`
+    properties, chosen by the Bool `Switch`; only the chosen input is read).
+  - `Graph/IDNodes.h`: `IDCompare` tests whether `Input` `Matches` (or `DoesNotMatch`) one of its `IDs` list; an empty
+    list matches no id (`c_NoAnimationID`).
+  - `Graph/Easing.h`: Esoterica's curves (`Linear`, then `In`, `Out`, `InOut` of Quad, Cubic, Quart, Quint, Sine, Expo,
+    Circ); `Easing::Evaluate(operation, t)` clamps `t` to [0, 1] (NaN is 0).
+  - Cut for now: `FloatSpring`, `FloatCurve`, the cached value nodes, angle math and vector nodes.
+- **Cached poses** (`Graph/CachedPose.h`): the instance owns a `CachedPoseStore` sized when it is made, never pooled
+  memory a worker lends, so a pose written in one update is there in the next on any thread. A node type declares how
+  many it holds (`AnimationNodeDescriptor::MaxCachedPoses`, at most `c_MaxCachedPosesPerNode`, pose nodes only); the
+  definition sums them (`GetCachedPoseCapacity`; a graph whose nodes hold more than `CachedPoseStore::c_MaxCachedPoses`
+  fails to compile). Nodes `Create` their poses when they initialize (`GraphContext::CachedPoses`; `c_NoCachedPose` when
+  the store is full, counted by `GetRefusedCount`) and `Destroy` them when they shut down. `CachedPoseWriteTask` passes
+  its dependency on and copies it into the cache; `CachedPoseReadTask` gives the cached pose (no pose, the rest pose,
+  while nothing was written). Tasks reach the store through `PoseTaskExecution::GetCachedPose`. A node whose update is
+  skipped (`WhenVisible`) writes nothing: what it read last stays.
+- **Events** (`SampledEvents.h`): every sample carries its weight, whether it came from the active branch and whether it
+  is ignored. A node that blends two results calls `SampledEventBuffer::BlendEventRanges(source, target, weight)` (the
+  ranges must be neighbors, source first: update source then target; weights scale by `1 - weight` and `weight` and
+  nested blends multiply), a branch being left updates with `GraphContext::Branch` Inactive and marks its range with
+  `MarkInactiveBranch`, and events that must not count are `MarkIgnoredAndClearWeights`. Queries (`ContainsGraphEvent`,
+  `ContainsSpecificGraphEvent`, `ContainsAnimationEvent`, whole buffer or range, optionally active branch only) skip
+  ignored events. `SampledEventTracker` (fixed capacity, reserved once) turns each update's samples into new,
+  continuing and ended events: samples of one event (`SampledEvent::IsSameEvent`: node, source event, id and kind) keep
+  the most relevant (`IsLessRelevant`: not ignored, active branch, heavier); immediate events are new every update they
+  are sampled; past its capacity events are dropped and counted.
+- **Root motion through the graph** (`Graph/PoseNodeResults.h`): nodes that blend results return
+  `PoseNodeResults::Blend(context, source, target, weight, mode, task)`, which sanitizes the weight, blends the deltas by
+  `RootMotionBlendMode` (`Blend`, `Additive`, `IgnoreSource`, `IgnoreTarget`; `AnimationBlender::BlendRootMotionDeltas`)
+  and the event ranges, so a blend's delta is its inputs' deltas combined as the blender combines poses. The graph's
+  delta at the root (`AnimationGraphInstance::Update`'s result) is what the animator applies:
+  `PoseNodeResults::ToRootMotionDelta` makes the version 1 `RootMotionDelta` (the move in the plane and the yaw) for
+  `AnimationSystem::ApplyRootMotion`.
+- **For the system's integration (part 2):** an animator playing a graph runs `AnimationGraphInstance::Update` and its
+  tasks in its job, feeds the root's `PoseNodeResult::Events` range to its own `SampledEventTracker` (the
+  `IAnimationEventSource` listeners read its new and ended events) and converts the root's delta with
+  `ToRootMotionDelta`.
+- **Tests:** `Animation.Graph.Values`, `.CachedPose`, `.Events` and `.Exactness` (a clip driven by every value node type
+  through a cached pose poses bit for bit as a version 1 state; value nodes, caches, events and root motion give the
+  same bits on 1 and 7 worker threads), with the test node types of `RuntimeGraphTestNodes.h`
+  (`Tests::GetRuntimeTestNodeRegistry`: a value recorder, a freeze through a cached pose, a node holding four cached
+  poses, a result blend, and clip sources with events); the feature project's `ArmValues.stanimator` uses every value
+  node type.
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the
