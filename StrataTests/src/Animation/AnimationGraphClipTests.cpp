@@ -34,8 +34,10 @@ namespace
 	constexpr uint64_t c_ClipHandle = 0xC1;
 	const char* const c_ClipHandleText = "00000000000000C1";
 
-	// A clip source with events and sync markers, as a clip document will be: events in fractions of the clip, sampled with
-	// the semantics AnimationClipSource documents (Esoterica's).
+	// A clip source with events and sync markers, as a clip document will be: of another asset type than imported clips
+	// (which the core test registry accepts for the Clip property), events in fractions of the clip, sampled with the
+	// semantics AnimationClipSource documents (Esoterica's). Events with equal names share their text, as a document's
+	// interned names may.
 	class TestClipSource : public Asset, public AnimationClipSource
 	{
 	public:
@@ -49,26 +51,34 @@ namespace
 		TestClipSource(Ref<AnimationClip> clip, std::vector<Event> events, SyncTrack syncTrack)
 			: m_Clip(std::move(clip)), m_Events(std::move(events)), m_SyncTrack(syncTrack)
 		{
+			for (size_t index = 0; index < m_Events.size(); index++)
+			{
+				size_t first = 0;
+				while (m_Events[first].Name != m_Events[index].Name)
+					first++;
+				m_NameOf.push_back(first);
+			}
 		}
 
-		AssetType GetType() const override { return AssetType::AnimationClip; }
+		AssetType GetType() const override { return c_TestClipSourceType; }
 		const AnimationClip* GetAnimationClip() const override { return m_Clip.get(); }
 		const SyncTrack& GetSyncTrack() const override { return m_SyncTrack; }
 		void SampleEvents(const AnimationClipEventQuery& query, SampledEventBuffer& events) const override
 		{
-			const bool includeTrailingEdge = query.To == 1.0f;
-			for (const Event& event : m_Events)
+			for (size_t index = 0; index < m_Events.size(); index++)
 			{
+				const Event& event = m_Events[index];
 				if (event.Start > query.To)
 					break;
 				const float end = event.Start + event.Duration;
 				if (!(query.From <= end && event.Start <= query.To))
 					continue;
-				if (!includeTrailingEdge && event.Start == query.To)
+				if (!query.IncludeTrailingEdge && event.Start == query.To)
 					continue;
 				SampledEvent sampled;
 				sampled.ID = MakeAnimationID(event.Name);
-				sampled.Name = event.Name;
+				sampled.Name = m_Events[m_NameOf[index]].Name;
+				sampled.SourceEvent = static_cast<uint32_t>(index);
 				sampled.SourceNode = query.Node;
 				sampled.IsFromActiveBranch = query.IsFromActiveBranch;
 				if (event.Duration > 0.0f)
@@ -84,6 +94,7 @@ namespace
 	private:
 		Ref<AnimationClip> m_Clip;
 		std::vector<Event> m_Events;
+		std::vector<size_t> m_NameOf; // Per event: the first event with its name (whose text it shares)
 		SyncTrack m_SyncTrack;
 	};
 
@@ -305,13 +316,14 @@ TEST_SUITE("Animation.Graph.Clip")
 		CHECK(node.HasLooped());
 		CHECK(node.GetClipTime() == doctest::Approx(0.9f));
 
-		// Resetting while reversed restarts at the (reversed) start: the clip's end.
+		// Resetting while reversed restarts at the (reversed) start: the clip's end. The trigger is consumed when it acts, so
+		// one SetTrigger restarts the clip once.
+		const int32_t reset = harness.GetInstance().FindParameter("Reset");
+		REQUIRE(reset >= 0);
 		harness.SetBool("Reset", true);
 		harness.Update(0.1f);
 		CHECK(node.GetClipTime() == doctest::Approx(0.9f));
-		harness.Update(0.1f);
-		CHECK(node.GetClipTime() == doctest::Approx(0.9f));
-		harness.SetBool("Reset", false);
+		CHECK_FALSE(harness.GetInstance().GetParameters()[static_cast<size_t>(reset)].Bool);
 		harness.Update(0.1f);
 		CHECK(node.GetClipTime() == doctest::Approx(0.8f));
 
@@ -320,6 +332,31 @@ TEST_SUITE("Animation.Graph.Clip")
 		harness.Update(0.1f);
 		CHECK_FALSE(node.IsPlayingInReverse());
 		CHECK(node.GetClipTime() == doctest::Approx(0.9f));
+	}
+
+	TEST_CASE("A Bool on ResetTime holds the clip at its start while true and is not consumed")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const Ref<AnimationClip> clip = CreateWaveClip(1.0f, 0.0f);
+		const std::vector<Ref<Asset>> resources { clip };
+		const Ref<const AnimationGraphDefinition> definition = CompileClipGraph(ClipNodeJson(1.0f, true),
+			Array({ NodeJson("Reset", "BoolParameter", { { "Parameter", "Reset" } }) }), Array({ LinkJson("Reset", "Clip", "ResetTime") }),
+			Array({ { { "Name", "Reset" }, { "Type", "Bool" } } }));
+		GraphTestHarness harness(definition, skeleton, resources);
+		ClipNode& node = GetClipNode(harness);
+		const int32_t reset = harness.GetInstance().FindParameter("Reset");
+		REQUIRE(reset >= 0);
+		harness.Update(0.3f);
+		CHECK(node.GetClipTime() == doctest::Approx(0.3f));
+		harness.SetBool("Reset", true);
+		harness.Update(0.1f);
+		CHECK(node.GetClipTime() == doctest::Approx(0.1f));
+		harness.Update(0.1f);
+		CHECK(node.GetClipTime() == doctest::Approx(0.1f));
+		CHECK(harness.GetInstance().GetParameters()[static_cast<size_t>(reset)].Bool);
+		harness.SetBool("Reset", false);
+		harness.Update(0.1f);
+		CHECK(node.GetClipTime() == doctest::Approx(0.2f));
 	}
 
 	TEST_CASE("A non-looping Clip node stops at its end and reports times as fractions of the clip; its duration follows the speed")
@@ -421,6 +458,49 @@ TEST_SUITE("Animation.Graph.Clip")
 		CHECK(graphEvent.IsFromActiveBranch);
 	}
 
+	TEST_CASE("Two duration events of one name sampled across a loop boundary stay two events")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const Ref<AnimationClip> clip = CreateWaveClip(1.0f, 0.0f);
+		// Both span both sides of the boundary the second update crosses, and they share their name's text.
+		const std::vector<TestClipSource::Event> events { { "Long", 0.05f, 0.92f }, { "Long", 0.1f, 0.85f } };
+		const Ref<TestClipSource> source = CreateRef<TestClipSource>(clip, events, SyncTrack());
+		const std::vector<Ref<Asset>> resources { source };
+		GraphTestHarness harness(CompileClipGraph(ClipNodeJson(1.0f, true)), skeleton, resources);
+		harness.Update(0.9f);
+		harness.Update(0.25f);
+		std::vector<uint32_t> sampled;
+		for (const SampledEvent& event : harness.GetInstance().GetSampledEvents().GetEvents())
+			sampled.push_back(event.SourceEvent);
+		CHECK(sampled == std::vector<uint32_t> { 0, 1 });
+	}
+
+	TEST_CASE("A non-looping Clip node held at its end samples an event there once; a duration event reaching the end lasts")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const Ref<AnimationClip> clip = CreateWaveClip(1.0f, 0.0f);
+		const std::vector<TestClipSource::Event> events { { "Tail", 0.8f, 0.2f }, { "End", 1.0f, 0.0f } };
+		const Ref<TestClipSource> source = CreateRef<TestClipSource>(clip, events, SyncTrack());
+		const std::vector<Ref<Asset>> resources { source };
+		GraphTestHarness harness(CompileClipGraph(ClipNodeJson(1.0f, false)), skeleton, resources);
+		auto names = [&]()
+		{
+			std::vector<std::string> sampled;
+			for (const SampledEvent& event : harness.GetInstance().GetSampledEvents().GetEvents())
+				sampled.push_back(std::string(event.Name));
+			return sampled;
+		};
+		harness.Update(0.5f);
+		CHECK(names().empty());
+		harness.Update(0.6f);
+		CHECK(names() == std::vector<std::string> { "Tail", "End" });
+		for (int update = 0; update < 3; update++)
+		{
+			harness.Update(0.1f);
+			CHECK(names() == std::vector<std::string> { "Tail" });
+		}
+	}
+
 	TEST_CASE("The static SampleEvents asks the source for a range, refusing reversed ranges")
 	{
 		const Ref<AnimationClip> clip = CreateWaveClip(1.0f, 0.0f);
@@ -485,6 +565,74 @@ TEST_SUITE("Animation.Graph.Clip")
 			CHECK(harness.GetInstance().GetSampledEvents().GetCount() == 0);
 			CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == skeleton->GetRestPose());
 		}
+	}
+
+	TEST_CASE("The Clip node is a ClipReferenceNode that reports its clip and the root's average speed")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const RootMotionSetup setup = RootMotionSetup::Create(*skeleton);
+		// 3 units along +Z in 2 seconds, and a clip that turns in place.
+		const Ref<AnimationClip> walk = CreateWaveClip(2.0f, 3.0f, "Walk");
+		CHECK(RootMotionMath::ComputeAverageLinearVelocity(*walk, walk->Bind(*skeleton), *skeleton, setup) == doctest::Approx(1.5f));
+		const Ref<AnimationClip> turn = CreateTurnClip();
+		CHECK(RootMotionMath::ComputeAverageLinearVelocity(*turn, turn->Bind(*skeleton), *skeleton, setup) == doctest::Approx(0.0f));
+
+		const std::vector<Ref<Asset>> resources { walk };
+		GraphTestHarness harness(CompileClipGraph(ClipNodeJson(1.0f, false)), skeleton, resources);
+		ClipReferenceNode* reference = dynamic_cast<ClipReferenceNode*>(&GetClipNode(harness));
+		REQUIRE(reference);
+		CHECK(reference->HasClip());
+		CHECK(reference->GetClip() == walk.get());
+		CHECK(reference->GetSource() == static_cast<const AnimationClipSource*>(walk.get()));
+		CHECK_FALSE(reference->IsLooping());
+		GraphContext context;
+		context.AnimatedSkeleton = skeleton.get();
+		CHECK(reference->GetAverageLinearVelocity(context) == doctest::Approx(1.5f));
+		// With the instance's root motion setup the same.
+		context.RootMotion = &setup;
+		CHECK(reference->GetAverageLinearVelocity(context) == doctest::Approx(1.5f));
+		reference->DisableRootMotionSampling();
+		CHECK_FALSE(GetClipNode(harness).IsSamplingRootMotion());
+
+		const std::vector<Ref<Asset>> none { Ref<Asset>() };
+		GraphTestHarness empty(CompileClipGraph(ClipNodeJson(1.0f, true)), skeleton, none);
+		const ClipReferenceNode& missing = GetClipNode(empty);
+		CHECK_FALSE(missing.HasClip());
+		CHECK(missing.GetSource() == nullptr);
+		CHECK(missing.GetAverageLinearVelocity(context) == 0.0f);
+	}
+
+	TEST_CASE("Asset properties accept the types the registry adds for their filter, and their schemas name them")
+	{
+		AnimationNodeRegistry registry;
+		RegisterClipNode(registry);
+		const AnimationNodeDescriptor* clip = registry.Find(ClipNode::c_TypeName);
+		REQUIRE(clip);
+		auto describe = [&]() { return clip->PropertiesSchema["properties"]["Clip"]["description"].get<std::string>(); };
+		CHECK(describe().find("AnimationClip, or null") != std::string::npos);
+		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClip));
+		CHECK_FALSE(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Prefab));
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip });
+
+		std::string error;
+		REQUIRE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::Prefab, &error));
+		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Prefab));
+		CHECK_FALSE(registry.AcceptsAssetType(AssetType::Prefab, AssetType::AnimationClip));
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip, AssetType::Prefab });
+		// The schema of the type registered before is rebuilt.
+		CHECK(describe().find("AnimationClip or Prefab, or null") != std::string::npos);
+		CHECK(registry.AcceptsAssetType(AssetType::None, AssetType::Scene));
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::None).empty());
+
+		CHECK_FALSE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::Prefab, &error));
+		CHECK(error.find("accepted already") != std::string::npos);
+		CHECK_FALSE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::AnimationClip, &error));
+		CHECK_FALSE(registry.AcceptAssetType(AssetType::None, AssetType::Prefab, &error));
+		CHECK_FALSE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::None, &error));
+		registry.Freeze();
+		CHECK_FALSE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::Scene, &error));
+		CHECK(error.find("frozen") != std::string::npos);
+		CHECK_FALSE(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Scene));
 	}
 
 	TEST_CASE("The Sample task writes the clip's pose on the rest pose, and fails without a clip or with a time that is not finite")

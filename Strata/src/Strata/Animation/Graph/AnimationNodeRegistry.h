@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -238,6 +239,17 @@ namespace Strata
 		// a name taken or invalid, and for an incomplete or contradictory descriptor (no output, no instantiate function,
 		// pins without names or types, a default its own property refuses...).
 		bool Register(AnimationNodeDescriptor descriptor, std::string* outError = nullptr);
+		// Lets asset properties whose filter is `filter` also name assets of `type`: a clip document (AnimationClipSetup)
+		// where an imported AnimationClip is asked for, both being AnimationClipSources. Registered node types' schemas are
+		// rebuilt, so the order of registrations does not matter. Refused (false, with the reason) once frozen, for None, and
+		// for a type the filter already accepts.
+		bool AcceptAssetType(AssetType filter, AssetType type, std::string* outError = nullptr);
+		// Whether a property filtering on `filter` accepts an asset of `type`: the filter itself, any type for None, and
+		// the types AcceptAssetType added. Editors, commands and the code that loads a graph's resources ask this; never
+		// compare with the filter alone.
+		bool AcceptsAssetType(AssetType filter, AssetType type) const;
+		// The filter (first) and the types it also accepts; empty for None (any type).
+		std::vector<AssetType> GetAcceptedAssetTypes(AssetType filter) const;
 		void Freeze() { m_Frozen = true; }
 		bool IsFrozen() const { return m_Frozen; }
 
@@ -248,18 +260,23 @@ namespace Strata
 		// {"oneOf": [the node schemas]}: the JSON Schema of any node object.
 		nlohmann::json GetNodeSchema() const;
 	private:
+		// The node object's schema and its "Properties" schema (asset properties naming the types they accept).
+		void BuildSchemas(AnimationNodeDescriptor& descriptor) const;
+	private:
 		std::vector<std::unique_ptr<AnimationNodeDescriptor>> m_Descriptors;
+		std::vector<std::pair<AssetType, AssetType>> m_AcceptedAssetTypes; // (filter, also accepted)
 		std::vector<const AnimationNodeDescriptor*> m_Ordered;
 		std::unordered_map<std::string, const AnimationNodeDescriptor*> m_ByName;
 		bool m_Frozen = false;
 	};
 
-	// The JSON Schema of one property's value in documents and commands, and of a list's array.
-	nlohmann::json GetAnimationPropertySchema(const AnimationNodePropertyDescriptor& property);
-	nlohmann::json GetAnimationListSchema(const AnimationNodeListDescriptor& list);
+	// The JSON Schema of one property's value in documents and commands, and of a list's array. With a registry, asset
+	// properties name every type it accepts for their filter (AcceptsAssetType); without one, the filter alone.
+	nlohmann::json GetAnimationPropertySchema(const AnimationNodePropertyDescriptor& property, const AnimationNodeRegistry* registry = nullptr);
+	nlohmann::json GetAnimationListSchema(const AnimationNodeListDescriptor& list, const AnimationNodeRegistry* registry = nullptr);
 	// The JSON Schema of a "Properties" object holding these properties and lists.
 	nlohmann::json GetAnimationPropertiesObjectSchema(std::span<const AnimationNodePropertyDescriptor> properties, std::span<const AnimationNodeListDescriptor> lists,
-		std::string description);
+		std::string description, const AnimationNodeRegistry* registry = nullptr);
 	// Checks a value for a property: its type, a finite number within the range, a known enum option, a string within
 	// c_MaxNameLength-sized limits. References are checked against a document by AnimationGraphData::Validate.
 	bool CheckAnimationPropertyValue(const AnimationNodePropertyDescriptor& property, const PropertyValue& value, std::string& outError);

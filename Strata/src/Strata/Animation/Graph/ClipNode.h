@@ -3,7 +3,7 @@
 
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationClipSource.h"
-#include "Strata/Animation/Graph/GraphNode.h"
+#include "Strata/Animation/Graph/ClipReferenceNode.h"
 #include "Strata/Core/Base.h"
 
 #include <cstdint>
@@ -14,6 +14,7 @@ namespace Strata
 {
 
 	class AnimationNodeRegistry;
+	class TriggerParameterNode;
 
 	// "Clip": plays a clip (Esoterica's AnimationClipNode). Its Clip property names an asset that is an AnimationClipSource
 	// (an imported clip, or a clip document with events and sync markers); the node resolves it when its instance is made,
@@ -28,16 +29,19 @@ namespace Strata
 	//
 	// Inputs (optional Bool): PlayInReverse plays the clip from its end towards its start while true (switching keeps the
 	// pose: the playhead is mirrored); ResetTime restarts the clip while true. Both are read in unsynchronized updates
-	// only, as Esoterica's.
+	// only, as Esoterica's. A TriggerParameter linked straight to ResetTime is consumed when it restarts the clip, so one
+	// SetTrigger restarts it once (a trigger reached through other value nodes is not: link it directly).
 	//
 	// Root motion: while the instance has a root motion setup (AnimationGraphInstance::SetRootMotion) and SampleRootMotion
 	// is set, the result carries the root's motion over the update (RootMotionMath::ComputeTravel: a move in the plane, in
 	// the frame the root faced where the update started, and a turn about +Y) and the pose holds the root where the clip
 	// started; otherwise the pose keeps the root's motion and the delta is the identity.
 	//
-	// Events: the source's events over the update's range (split across a loop boundary, duplicates removed), then a
-	// Generic graph event per GraphEvents item.
-	class ClipNode : public PoseNode
+	// Events: the source's events over the update's range (split across a loop boundary; a duration event sampled on both
+	// sides is kept once, matched by SampledEvent::SourceEvent), then a Generic graph event per GraphEvents item. A
+	// non-looping clip held at an end samples a range of length 0, which repeats no immediate event (the trailing edge is
+	// included only when the playhead reached the end in the update).
+	class ClipNode : public ClipReferenceNode
 	{
 	public:
 		static constexpr const char* c_TypeName = "Clip";
@@ -57,12 +61,13 @@ namespace Strata
 		const SyncTrack& GetSyncTrack() const override;
 		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override;
 
-		bool HasClip() const { return m_Clip != nullptr; }
-		const AnimationClipSource* GetSource() const { return m_Source; }
-		const AnimationClip* GetClip() const { return m_Clip; }
-		bool IsLooping() const { return m_Loop; }
-		// Stops sampling root motion until the node is initialized again (a state machine's states that ignore it).
-		void DisableRootMotionSampling() { m_SampleRootMotion = false; }
+		bool HasClip() const override { return m_Clip != nullptr; }
+		const AnimationClipSource* GetSource() const override { return m_Clip ? m_Source : nullptr; }
+		const AnimationClip* GetClip() const override { return m_Clip; }
+		bool IsLooping() const override { return m_Loop; }
+		void DisableRootMotionSampling() override { m_SampleRootMotion = false; }
+		// Measured once per node, on the first call (RootMotionMath::ComputeAverageLinearVelocity).
+		float GetAverageLinearVelocity(const GraphContext& context) const override;
 		bool IsSamplingRootMotion() const { return m_SampleRootMotion; }
 		// The time in the clip (seconds) the last update sampled.
 		float GetClipTime() const { return SampleTimeOf(m_Progress); }
@@ -90,6 +95,7 @@ namespace Strata
 		Scope<SyncTrack> m_OffsetSyncTrack; // The source's track with StartSyncEventOffset applied (null without an offset)
 		BoolValueNode* m_PlayInReverseNode = nullptr;
 		BoolValueNode* m_ResetTimeNode = nullptr;
+		const TriggerParameterNode* m_ResetTrigger = nullptr; // m_ResetTimeNode when it is a trigger (consumed when it acts)
 		std::vector<AnimationID> m_GraphEventIDs;
 		float m_Speed = 1.0f;
 		bool m_Loop = true;
@@ -102,6 +108,7 @@ namespace Strata
 		// Where the playhead is in the direction it plays (seconds; the clip's time when not reversed, its time from the end
 		// when reversed), within [0, duration].
 		float m_Progress = 0.0f;
+		mutable float m_AverageLinearVelocity = -1.0f; // Below 0 until measured
 	};
 
 	// Registers the Clip node type.

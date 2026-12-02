@@ -11,8 +11,9 @@ namespace Strata
 	// The blend tasks. Each reads two dependencies, the source (0) and the target (1), and leaves its result in the
 	// source's buffer (ModelSpaceBlendTask: in the target's). Weight is the target's share (sanitized when made:
 	// AnimationBlender::SanitizeWeight); Mask, when not null, weighs it per joint: a bone mask a node built, evaluated on the
-	// graph's binding when the task runs, which the node keeps unchanged until the update's tasks ran (as node members
-	// are). A task whose mask names masks the binding lacks fails. A dependency without a pose (Unset) stands for the rest
+	// graph's binding when the task runs. The task holds only a pointer (its payload has no room for the list), so the list
+	// must live in a member of the node or in the definition's shared data, never in a local or per-update scratch, and
+	// stay unchanged until the update's last stage ran (Any-stage tasks may run after physics). A task whose mask names masks the binding lacks fails. A dependency without a pose (Unset) stands for the rest
 	// pose, or for the zero pose beside an additive one. Blending an additive pose with a full one is an error that gives
 	// the rest pose (Esoterica leaves no pose there).
 

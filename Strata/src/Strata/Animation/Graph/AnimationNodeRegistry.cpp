@@ -63,10 +63,10 @@ namespace Strata
 			return {};
 		}
 
-		void AddProperties(nlohmann::json& outProperties, std::span<const AnimationNodePropertyDescriptor> properties)
+		void AddProperties(nlohmann::json& outProperties, std::span<const AnimationNodePropertyDescriptor> properties, const AnimationNodeRegistry* registry)
 		{
 			for (const AnimationNodePropertyDescriptor& property : properties)
-				outProperties[property.Info.Name] = GetAnimationPropertySchema(property);
+				outProperties[property.Info.Name] = GetAnimationPropertySchema(property, registry);
 		}
 
 
@@ -444,8 +444,20 @@ namespace Strata
 		if (descriptor.DisplayName.empty())
 			descriptor.DisplayName = Utils::PascalCaseToDisplayName(descriptor.Name);
 
+		BuildSchemas(descriptor);
+
+		auto stored = std::make_unique<AnimationNodeDescriptor>(std::move(descriptor));
+		const AnimationNodeDescriptor* pointer = stored.get();
+		m_ByName.emplace(pointer->Name, pointer);
+		m_Ordered.push_back(pointer);
+		m_Descriptors.push_back(std::move(stored));
+		return true;
+	}
+
+	void AnimationNodeRegistry::BuildSchemas(AnimationNodeDescriptor& descriptor) const
+	{
 		// The node object as documents and commands write it (AnimationGraphData's schema in the Developer Guide).
-		descriptor.PropertiesSchema = GetAnimationPropertiesObjectSchema(descriptor.Properties, descriptor.Lists, "The node's properties and lists by name; those left out keep their defaults (lists: empty)");
+		descriptor.PropertiesSchema = GetAnimationPropertiesObjectSchema(descriptor.Properties, descriptor.Lists, "The node's properties and lists by name; those left out keep their defaults (lists: empty)", this);
 		nlohmann::json properties = {
 			{ "Id", { { "type", "string" }, { "minLength", 1 }, { "maxLength", c_MaxNameLength }, { "description", "Unique in the document: letters, digits, '_' and '-'" } } },
 			{ "Type", { { "type", "string" }, { "enum", nlohmann::json::array({ descriptor.Name }) }, { "description", "The node type" } } },
@@ -458,15 +470,15 @@ namespace Strata
 			nlohmann::json count = { { "type", "integer" }, { "minimum", dynamic.Min }, { "maximum", dynamic.Max },
 				{ "description", fmt::format("The number of '{}<n>' inputs, each with the default properties", dynamic.Prefix) } };
 			nlohmann::json perPin = { { "type", "array" }, { "minItems", dynamic.Min }, { "maxItems", dynamic.Max },
-				{ "items", GetAnimationPropertiesObjectSchema(dynamic.Properties, {}, "One input's properties; those left out keep their defaults") },
+				{ "items", GetAnimationPropertiesObjectSchema(dynamic.Properties, {}, "One input's properties; those left out keep their defaults", this) },
 				{ "description", fmt::format("The '{}<n>' inputs in order, each with its properties", dynamic.Prefix) } };
 			properties["DynamicInputs"] = { { "description", dynamic.Description }, { "oneOf", nlohmann::json::array({ std::move(count), std::move(perPin) }) } };
 		}
 		if (descriptor.IsStateMachine)
 		{
-			nlohmann::json stateProperties = GetAnimationPropertiesObjectSchema(descriptor.StateProperties, descriptor.StateLists, "The state's properties and lists by name");
+			nlohmann::json stateProperties = GetAnimationPropertiesObjectSchema(descriptor.StateProperties, descriptor.StateLists, "The state's properties and lists by name", this);
 			nlohmann::json transitionProperties = GetAnimationPropertiesObjectSchema(descriptor.TransitionProperties, descriptor.TransitionLists,
-				"The transition's properties and lists by name");
+				"The transition's properties and lists by name", this);
 			nlohmann::json graph = { { "type", "object" }, { "description", "A graph: Nodes, Links, Comments, ResultPosition (Developer Guide, \"Animation graphs\")" } };
 			nlohmann::json state = { { "type", "object" },
 				{ "properties", { { "Id", { { "type", "string" } } }, { "Name", { { "type", "string" } } }, { "Position", NumberArraySchema(2, "Where the graph editor draws the state") },
@@ -486,13 +498,47 @@ namespace Strata
 			required.push_back("StateMachine");
 		descriptor.Schema = { { "type", "object" }, { "title", descriptor.DisplayName }, { "description", descriptor.Description }, { "properties", std::move(properties) },
 			{ "required", std::move(required) }, { "additionalProperties", false } };
+	}
 
-		auto stored = std::make_unique<AnimationNodeDescriptor>(std::move(descriptor));
-		const AnimationNodeDescriptor* pointer = stored.get();
-		m_ByName.emplace(pointer->Name, pointer);
-		m_Ordered.push_back(pointer);
-		m_Descriptors.push_back(std::move(stored));
+	bool AnimationNodeRegistry::AcceptAssetType(AssetType filter, AssetType type, std::string* outError)
+	{
+		auto fail = [&](std::string message)
+		{
+			if (outError)
+				*outError = fmt::format("Animation asset properties of type {} accepting {}: {}", AssetTypeToString(filter), AssetTypeToString(type), message);
+			return false;
+		};
+		if (m_Frozen)
+			return fail("the registry is frozen (asset types are accepted while the engine's modules register)");
+		if (filter == AssetType::None || type == AssetType::None)
+			return fail("None is no asset type");
+		if (AcceptsAssetType(filter, type))
+			return fail("it is accepted already");
+		m_AcceptedAssetTypes.emplace_back(filter, type);
+		for (const std::unique_ptr<AnimationNodeDescriptor>& descriptor : m_Descriptors)
+			BuildSchemas(*descriptor);
 		return true;
+	}
+
+	bool AnimationNodeRegistry::AcceptsAssetType(AssetType filter, AssetType type) const
+	{
+		if (filter == AssetType::None || filter == type)
+			return true;
+		return std::find(m_AcceptedAssetTypes.begin(), m_AcceptedAssetTypes.end(), std::pair<AssetType, AssetType>(filter, type)) != m_AcceptedAssetTypes.end();
+	}
+
+	std::vector<AssetType> AnimationNodeRegistry::GetAcceptedAssetTypes(AssetType filter) const
+	{
+		std::vector<AssetType> types;
+		if (filter == AssetType::None)
+			return types;
+		types.push_back(filter);
+		for (const auto& [accepting, type] : m_AcceptedAssetTypes)
+		{
+			if (accepting == filter)
+				types.push_back(type);
+		}
+		return types;
 	}
 
 	const AnimationNodeDescriptor* AnimationNodeRegistry::Find(std::string_view name) const
@@ -509,7 +555,7 @@ namespace Strata
 		return { { "oneOf", std::move(options) } };
 	}
 
-	nlohmann::json GetAnimationPropertySchema(const AnimationNodePropertyDescriptor& property)
+	nlohmann::json GetAnimationPropertySchema(const AnimationNodePropertyDescriptor& property, const AnimationNodeRegistry* registry)
 	{
 		const PropertyInfo& info = property.Info;
 		std::string description = info.Tooltip;
@@ -557,10 +603,16 @@ namespace Strata
 				break;
 			}
 			case PropertyType::Asset:
+			{
 				schema = { { "type", nlohmann::json::array({ "string", "null" }) } };
-				description += fmt::format("{}An asset handle (16 hexadecimal digits) of a{} {}, or null", description.empty() ? "" : ". ",
-					info.AssetFilter == AssetType::AnimationClip ? "n" : "", AssetTypeToString(info.AssetFilter));
+				std::string types;
+				const std::vector<AssetType> accepted = registry ? registry->GetAcceptedAssetTypes(info.AssetFilter) : std::vector<AssetType> { info.AssetFilter };
+				for (size_t index = 0; index < accepted.size(); index++)
+					types += fmt::format("{}{}", index == 0 ? "" : index + 1 == accepted.size() ? " or " : ", ", AssetTypeToString(accepted[index]));
+				description += fmt::format("{}An asset handle (16 hexadecimal digits) of {}, or null", description.empty() ? "" : ". ",
+					info.AssetFilter == AssetType::None ? std::string("any asset") : fmt::format("an asset of type {}", types));
 				break;
+			}
 			case PropertyType::Entity: schema = { { "type", "null" } }; break;
 		}
 		schema["description"] = std::move(description);
@@ -568,22 +620,22 @@ namespace Strata
 		return schema;
 	}
 
-	nlohmann::json GetAnimationListSchema(const AnimationNodeListDescriptor& list)
+	nlohmann::json GetAnimationListSchema(const AnimationNodeListDescriptor& list, const AnimationNodeRegistry* registry)
 	{
 		nlohmann::json fields = nlohmann::json::object();
-		AddProperties(fields, list.Fields);
+		AddProperties(fields, list.Fields, registry);
 		nlohmann::json item = { { "type", "object" }, { "properties", std::move(fields) }, { "additionalProperties", false },
 			{ "description", "One item; fields left out keep their defaults" } };
 		return { { "type", "array" }, { "items", std::move(item) }, { "maxItems", list.MaxItems }, { "description", list.Description }, { "default", nlohmann::json::array() } };
 	}
 
 	nlohmann::json GetAnimationPropertiesObjectSchema(std::span<const AnimationNodePropertyDescriptor> properties, std::span<const AnimationNodeListDescriptor> lists,
-		std::string description)
+		std::string description, const AnimationNodeRegistry* registry)
 	{
 		nlohmann::json schemaProperties = nlohmann::json::object();
-		AddProperties(schemaProperties, properties);
+		AddProperties(schemaProperties, properties, registry);
 		for (const AnimationNodeListDescriptor& list : lists)
-			schemaProperties[list.Name] = GetAnimationListSchema(list);
+			schemaProperties[list.Name] = GetAnimationListSchema(list, registry);
 		return { { "type", "object" }, { "description", std::move(description) }, { "properties", std::move(schemaProperties) }, { "additionalProperties", false } };
 	}
 

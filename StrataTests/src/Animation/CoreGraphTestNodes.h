@@ -19,7 +19,11 @@ namespace Strata::Tests
 	//   Test.SyncDriver   Updates its Input synchronized through the range set with SetRange (unsynchronized without one)
 	//   Test.ValueSink    Passes its Input through and reads its optional value inputs (Float, Bool, ID, Vector, Target)
 	//                     every update (TestValueSinkNode shows what it read)
+	//   It accepts c_TestClipSourceType where an AnimationClip is asked for, as the engine's registry will accept clip
+	//   documents (AnimationNodeRegistry::AcceptAssetType).
 	AnimationNodeRegistry& GetCoreTestNodeRegistry();
+	// The asset type the tests' clip sources report: an asset type that is no clip, standing for a clip document's.
+	constexpr AssetType c_TestClipSourceType = AssetType::Prefab;
 
 	// The poses Test.FixedPose writes on the arm skeleton (CreateArmSkeleton), by variant.
 	std::vector<JointPose> GetFixedPose(int32_t variant);

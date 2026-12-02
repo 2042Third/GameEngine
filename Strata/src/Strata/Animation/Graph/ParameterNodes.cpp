@@ -122,7 +122,7 @@ namespace Strata
 		RegisterParameterNode<FloatParameterNode>(registry, GraphValueType::Float, GraphParameterType::Float, "The value of a Float parameter");
 		RegisterParameterNode<BoolParameterNode>(registry, GraphValueType::Bool, GraphParameterType::Bool, "The value of a Bool parameter");
 		RegisterParameterNode<TriggerParameterNode>(registry, GraphValueType::Bool, GraphParameterType::Trigger,
-			"The value of a Trigger parameter: true once set, until a node acting on it (a transition) consumes it");
+			"The value of a Trigger parameter: true once set, until a node acting on it (a transition, a Clip's ResetTime) consumes it");
 		RegisterParameterNode<VectorParameterNode>(registry, GraphValueType::Vector, GraphParameterType::Vector, "The value of a Vector parameter");
 		RegisterParameterNode<IDParameterNode>(registry, GraphValueType::ID, GraphParameterType::ID, "The value of an ID parameter");
 		RegisterParameterNode<TargetParameterNode>(registry, GraphValueType::Target, GraphParameterType::Target, "The value of a Target parameter");

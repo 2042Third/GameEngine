@@ -178,13 +178,17 @@ TEST_SUITE("FeatureTest")
 			}
 			GraphTestHarness harness(controller->GetGraph(), skeleton, resources);
 			harness.GetInstance().SetRootMotion(&rootMotion);
+			const int32_t swing = harness.GetInstance().FindParameter("Swing");
 			for (int update = 0; update < 30; update++)
 			{
 				harness.Update(1.0f / 30.0f);
-				// Its Raised and Swing parameters reverse and restart the clip.
-				if (update == 10 && harness.GetInstance().FindParameter("Swing") >= 0)
+				// Its Raised and Swing parameters reverse and restart the clip: the Swing trigger restarts it once, in the
+				// next update, which consumes it.
+				if (update == 10 && swing >= 0)
 					harness.SetBool("Swing", true);
 			}
+			if (swing >= 0)
+				CHECK_FALSE(harness.GetInstance().GetParameters()[static_cast<size_t>(swing)].Bool);
 			for (const JointPose& joint : harness.GetPose())
 				CHECK((std::isfinite(joint.Translation.x) && std::isfinite(joint.Rotation.w) && std::isfinite(joint.Scale.y)));
 		}

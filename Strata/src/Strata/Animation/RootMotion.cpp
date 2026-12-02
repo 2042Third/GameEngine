@@ -1,3 +1,4 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/Animation/ResourceCompilers/ResourceCompiler_AnimationClip.cpp (ComputeAverageLinearVelocity)
 #include "stpch.h"
 #include "Strata/Animation/RootMotion.h"
 
@@ -122,6 +123,26 @@ namespace Strata
 				travel.Append(last, toSample, clipStart);
 			}
 			return travel;
+		}
+
+		float ComputeAverageLinearVelocity(const AnimationClip& clip, const AnimationClipBinding& binding, const Skeleton& skeleton, const RootMotionSetup& setup)
+		{
+			const float duration = clip.GetDuration();
+			if (!(duration > 0.0f) || !std::isfinite(duration))
+				return 0.0f;
+			const float wanted = std::ceil(duration * c_AverageVelocitySampleRate);
+			const uint32_t steps = static_cast<uint32_t>(std::clamp(wanted, 1.0f, static_cast<float>(c_MaxAverageVelocitySamples)));
+			float distance = 0.0f;
+			glm::vec3 previous = Sample(clip, binding, skeleton, setup, 0.0f).Position;
+			for (uint32_t step = 1; step <= steps; step++)
+			{
+				const float time = step == steps ? duration : duration * static_cast<float>(step) / static_cast<float>(steps);
+				const glm::vec3 position = Sample(clip, binding, skeleton, setup, time).Position;
+				distance += glm::length(glm::vec2(position.x - previous.x, position.z - previous.z));
+				previous = position;
+			}
+			const float velocity = distance / duration;
+			return std::isfinite(velocity) ? velocity : 0.0f;
 		}
 
 		void HoldModel(std::span<glm::mat4> model, const RootMotionSetup& setup, JointIndex root, const glm::vec3& offset, float yaw)

@@ -109,7 +109,10 @@ namespace Strata
 		std::vector<AnimationTransitionDefinition> Transitions;
 	};
 
-	// An asset the graph's nodes name (a clip), once per handle: instances get the loaded assets in this order.
+	// An asset the graph's nodes name (a clip), once per handle: instances get the loaded assets in this order. Type is the
+	// filter of the property that names it; the asset may be of any type the registry accepts for that filter
+	// (AnimationNodeRegistry::AcceptsAssetType: a clip document where a clip is asked for), so load resources by handle and
+	// check the loaded type with AcceptsAssetType, never with Type alone.
 	struct AnimationGraphResource
 	{
 		AssetHandle Handle;
@@ -206,7 +209,8 @@ namespace Strata
 		}
 
 		// A resource by the reference of the property that names it (AnimationPropertyValues::GetReference): null for no
-		// reference, a missing asset or one of another type.
+		// reference, a missing asset or one of another class than T (properties that accept several types, as the Clip
+		// node's does, find their interface with dynamic_cast on Resources instead).
 		template<typename T>
 		const T* GetResource(int32_t reference) const
 		{

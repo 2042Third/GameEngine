@@ -70,6 +70,13 @@ namespace Strata
 		RootMotionTravel ComputeTravel(const AnimationClip& clip, const AnimationClipBinding& binding, const Skeleton& skeleton, const RootMotionSetup& setup,
 			float from, float to, int64_t crossings, uint32_t maxLoops);
 
+		// The root's mean speed in the plane over one play of the clip (Esoterica's average linear velocity: the length of
+		// the path it travels, sampled c_AverageVelocitySampleRate times a second, over the duration); 0 for a clip of no
+		// duration.
+		float ComputeAverageLinearVelocity(const AnimationClip& clip, const AnimationClipBinding& binding, const Skeleton& skeleton, const RootMotionSetup& setup);
+		constexpr float c_AverageVelocitySampleRate = 60.0f;
+		constexpr uint32_t c_MaxAverageVelocitySamples = 4096;
+
 		// Holds the root's subtree of model-space transforms back where the motion took it: moved by -offset in the plane
 		// and turned by -yaw about the root's position (AnimatorInstance's pose with root motion).
 		void HoldModel(std::span<glm::mat4> model, const RootMotionSetup& setup, JointIndex root, const glm::vec3& offset, float yaw);

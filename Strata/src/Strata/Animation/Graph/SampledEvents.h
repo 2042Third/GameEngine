@@ -29,6 +29,8 @@ namespace Strata
 	// holds the event, which outlives the update.
 	struct SampledEvent
 	{
+		static constexpr uint32_t c_NoSourceEvent = 0xFFFFFFFFu;
+
 		AnimationID ID = c_NoAnimationID;
 		std::string_view Name;
 		GraphNodeIndex SourceNode = c_NoGraphNode;
@@ -42,6 +44,9 @@ namespace Strata
 		float Weight = 1.0f;
 		float PercentageThrough = 1.0f; // Animation events: how far through the event when sampled (duration events)
 		float Duration = 0.0f;          // Animation events: the event's length in seconds (0: immediate)
+		// Animation events: which event of its source this is (its index there; c_NoSourceEvent when unknown). A clip
+		// node matches the samples of one duration event on both sides of a loop boundary by it (with SourceNode).
+		uint32_t SourceEvent = c_NoSourceEvent;
 	};
 
 	// A range [Start, End) of the sampled event buffer: what a node and its inputs emitted in an update.

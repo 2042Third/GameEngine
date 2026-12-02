@@ -9,6 +9,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <string>
 
 namespace Strata::Tests
 {
@@ -255,6 +256,9 @@ namespace Strata::Tests
 				{ "ID", GraphValueType::ID, false, "" }, { "Vector", GraphValueType::Vector, false, "" }, { "Target", GraphValueType::Target, false, "" } };
 			RegisterOrFail(s_Registry, std::move(sink));
 
+			std::string error;
+			const bool accepted = s_Registry.AcceptAssetType(AssetType::AnimationClip, c_TestClipSourceType, &error);
+			REQUIRE_MESSAGE(accepted, error);
 			s_Registry.Freeze();
 			return true;
 		}();

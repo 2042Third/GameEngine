@@ -5,6 +5,7 @@
 #include "Strata/Animation/AnimationPlayhead.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
+#include "Strata/Animation/Graph/ParameterNodes.h"
 #include "Strata/Animation/Graph/SampleTask.h"
 #include "Strata/Animation/RootMotion.h"
 #include "Strata/Asset/Asset.h"
@@ -21,18 +22,19 @@ namespace Strata
 	namespace
 	{
 
-		// Whether two sampled events are the same event of the source (a long duration event sampled on both sides of a
-		// loop boundary): the same name (the view of the source's text), id and type.
+		// Whether two sampled events are one duration event of the source sampled on both sides of a loop boundary: the same
+		// source event (its index there) of the same node. Immediate events are sampled on one side only, and events
+		// without a source index are never merged.
 		bool IsSameSourceEvent(const SampledEvent& a, const SampledEvent& b)
 		{
-			return !a.IsGraphEvent && !b.IsGraphEvent && a.ID == b.ID && a.Name.data() == b.Name.data() && a.Name.size() == b.Name.size()
-				&& a.EventType == b.EventType && a.SourceNode == b.SourceNode;
+			return !a.IsGraphEvent && !b.IsGraphEvent && a.Duration > 0.0f && b.Duration > 0.0f && a.SourceEvent != SampledEvent::c_NoSourceEvent
+				&& a.SourceEvent == b.SourceEvent && a.SourceNode == b.SourceNode;
 		}
 
 	}
 
 	ClipNode::ClipNode(const AnimationNodeInstantiation& instantiation)
-		: PoseNode(instantiation)
+		: ClipReferenceNode(instantiation)
 	{
 		const AnimationNodeDefinition& node = instantiation.Node;
 		m_Loop = node.GetBool(c_LoopProperty);
@@ -42,6 +44,7 @@ namespace Strata
 			m_Speed = 0.0f;
 		m_PlayInReverseNode = instantiation.GetInput<BoolValueNode>(c_PlayInReverseInput);
 		m_ResetTimeNode = instantiation.GetInput<BoolValueNode>(c_ResetTimeInput);
+		m_ResetTrigger = dynamic_cast<const TriggerParameterNode*>(m_ResetTimeNode);
 
 		// The source: any loaded asset that is one (an imported clip, a clip document).
 		const int32_t reference = node.GetReference(c_ClipProperty);
@@ -73,6 +76,21 @@ namespace Strata
 		if (!m_Clip)
 			return SyncTrack::GetDefault();
 		return m_OffsetSyncTrack ? *m_OffsetSyncTrack : m_Source->GetSyncTrack();
+	}
+
+	float ClipNode::GetAverageLinearVelocity(const GraphContext& context) const
+	{
+		if (!m_Clip || !context.AnimatedSkeleton)
+			return 0.0f;
+		if (m_AverageLinearVelocity < 0.0f)
+		{
+			const Skeleton& skeleton = *context.AnimatedSkeleton;
+			if (context.RootMotion && context.RootMotion->IsFor(skeleton))
+				m_AverageLinearVelocity = RootMotionMath::ComputeAverageLinearVelocity(*m_Clip, m_Binding, skeleton, *context.RootMotion);
+			else
+				m_AverageLinearVelocity = RootMotionMath::ComputeAverageLinearVelocity(*m_Clip, m_Binding, skeleton, RootMotionSetup::Create(skeleton));
+		}
+		return m_AverageLinearVelocity;
 	}
 
 	void ClipNode::InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime)
@@ -162,7 +180,12 @@ namespace Strata
 				}
 			}
 			if (m_ResetTimeNode && m_ResetTimeNode->GetValue<bool>(context))
+			{
 				m_Progress = 0.0f;
+				// A trigger restarts the clip once per SetTrigger (else it would hold the clip at its start until reset).
+				if (m_ResetTrigger)
+					m_ResetTrigger->Consume(context);
+			}
 			previousProgress = m_Progress;
 
 			if (!(duration > 0.0f))
@@ -287,6 +310,8 @@ namespace Strata
 		AnimationClipEventQuery query;
 		query.From = from;
 		query.To = to;
+		// Esoterica includes events at the clip's end whenever To is 1; a clip held there would repeat them every update.
+		query.IncludeTrailingEdge = to == 1.0f && from < to;
 		query.PlayInReverse = playInReverse;
 		query.Node = node;
 		query.IsFromActiveBranch = context.Branch == BranchState::Active;
@@ -300,7 +325,8 @@ namespace Strata
 			"playing the clip exactly; a negative Speed plays backwards");
 		descriptor.Inputs = {
 			{ "PlayInReverse", GraphValueType::Bool, false, "While true the clip plays from its end towards its start (unsynchronized updates)" },
-			{ "ResetTime", GraphValueType::Bool, false, "While true the clip restarts from its start (unsynchronized updates)" }
+			{ "ResetTime", GraphValueType::Bool, false,
+				"While true the clip restarts from its start (unsynchronized updates); a TriggerParameter linked here is consumed when it restarts the clip" }
 		};
 		descriptor.Properties.push_back(AnimationNodeProperty::Asset("Clip", AssetType::AnimationClip, "The clip to play"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Bool("Loop", true, "Whether the clip starts over at its end (else it holds its last pose)"));

@@ -13,7 +13,7 @@ namespace Strata
 	// The parameter nodes (Esoterica's control parameters): each outputs the current value of the graph parameter its
 	// Parameter property names (GraphContext::Parameters), of its own type. FloatParameter, BoolParameter, VectorParameter,
 	// IDParameter and TargetParameter read parameters of their type; TriggerParameter reads a Trigger as a Bool, which the
-	// node that acts on it consumes (Consume: a transition that fires).
+	// node that acts on it consumes (Consume: a transition that fires, a Clip node it restarts).
 
 	// The parameter a parameter node reads: its index in the definition's order, or -1.
 	class ParameterNodeIndex
