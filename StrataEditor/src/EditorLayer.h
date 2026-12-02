@@ -105,6 +105,7 @@ namespace Strata
 		constexpr const char* c_Activity = "Activity";       // ActivityPanel, opened from the viewport's agent chip or the View menu
 		constexpr const char* c_ProjectSettings = "ProjectSettings"; // ProjectSettingsPanel, opened from File > Project Settings...
 		constexpr const char* c_Welcome = "Welcome"; // The launcher (WelcomePanel)
+		constexpr const char* c_AnimationGraph = "AnimationGraph"; // AnimationGraphPanel: the graph of an animation graph controller
 	}
 
 	// The editor application layer: owns the editor state (EditorContext), the command registry shared with automation,

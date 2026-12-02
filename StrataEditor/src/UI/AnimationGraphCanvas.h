@@ -1,0 +1,212 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp
+#pragma once
+
+#include <Strata/Animation/Graph/AnimationGraphTypes.h>
+
+#include <glm/glm.hpp>
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace Strata
+{
+
+	class AnimationNodeRegistry;
+	struct AnimationGraphData;
+
+	// The node canvas of the animation graph editor: one flow graph of a document (the root graph, or a state's or
+	// transition's), drawn with ImDrawList as Esoterica's NodeGraph_View draws its flow graphs: a grid that pans (right or
+	// middle drag) and zooms around the mouse (wheel), nodes laid out from their types' registry descriptors (title, typed
+	// input pins on the left, the output on the right; the graph's results as one more node), links as bezier curves in the
+	// color of their type. Left clicks select (Ctrl or Shift toggles), a left drag on empty canvas selects by a box, a drag on
+	// a node moves the selection, a drag from a pin draws a link that turns green over a pin it may join and red otherwise
+	// (AnimationGraphEdit::CheckLink), Alt and a click removes the link under the mouse or into the pin, Delete removes the
+	// selection, and a right click opens a menu of node types by category (with a search field) or of the node clicked.
+	//
+	// The canvas never changes the document: it asks for edits, AnimationGraphEdit actions with their parameters (the
+	// controller left out), through the function it is given, which runs the animgraph.* commands in the editor. A drag
+	// shows its nodes moving and asks for one moveNodes when it ends, so a drag is one undo step. Edits run after the canvas
+	// is drawn, at most one per frame. Its geometry (node sizes, pins, links) is cached per document version, graph and
+	// font size; a frame draws the nodes and links in view. Sizes are canvas units, c_UnitsPerText to a line of text, so the
+	// layout follows the UI scale. Main thread only.
+	class AnimationGraphCanvas
+	{
+	public:
+		static constexpr float c_UnitsPerText = 16.0f; // Canvas units per text height at zoom 1
+		static constexpr float c_MinZoom = 0.2f;       // Esoterica's range
+		static constexpr float c_MaxZoom = 2.0f;
+		static constexpr float c_ZoomStep = 0.1f;     // Per notch of the mouse wheel
+
+		// Runs an edit: an AnimationGraphEdit action ("addNode", "connect"...) with its parameters. Returns what the edit
+		// answered, or nothing when it was refused.
+		using EditFunction = std::function<std::optional<nlohmann::json>(std::string_view action, const nlohmann::json& parameters)>;
+
+		// Draws graph `graph` of `data` in a child region of `size` (0: the rest of the window's space) and handles its input.
+		// `version` must change whenever the document does (the cached geometry is rebuilt then).
+		void Draw(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, uint64_t version, const EditFunction& edit,
+			const ImVec2& size = ImVec2(0.0f, 0.0f));
+
+		// The selected node ids (AnimationGraphData::c_ResultNode for the graph's results).
+		const std::vector<std::string>& GetSelection() const { return m_Selection; }
+		void SetSelection(std::vector<std::string> ids);
+		// A drag is in progress (the editor keeps drawing at its full rate).
+		bool IsInteracting() const { return m_Drag != DragMode::None; }
+		// The view of the graph drawn last: its zoom and the canvas position at the canvas' top-left corner. Views are kept
+		// per graph (by its owner's id), so a graph left and shown again keeps its view.
+		float GetZoom() const;
+		glm::vec2 GetViewOffset() const;
+		// Fits the graph's nodes into the canvas at zoom 1 (centered) when it is drawn next.
+		void ResetView();
+
+		// Where the latest frame drew things, in screen coordinates (tests drive the canvas with real input through these).
+		ImVec2 CanvasToScreen(const glm::vec2& position) const;
+		glm::vec2 ScreenToCanvas(const ImVec2& position) const;
+		std::optional<ImVec2> FindNodeTitle(std::string_view id) const;      // The middle of a node's title bar
+		std::optional<ImVec2> FindInputPin(std::string_view id, std::string_view pin) const; // c_ResultNode: a result
+		std::optional<ImVec2> FindOutputPin(std::string_view id) const;
+		// The canvas' rectangle in the latest frame.
+		ImVec2 GetCanvasMin() const { return m_CanvasMin; }
+		ImVec2 GetCanvasMax() const { return m_CanvasMax; }
+		// Nodes and links drawn in the latest frame (the others are out of view).
+		uint32_t GetDrawnNodeCount() const { return m_DrawnNodes; }
+		uint32_t GetDrawnLinkCount() const { return m_DrawnLinks; }
+	private:
+		struct PinLayout
+		{
+			std::string Name;
+			GraphValueType Type = GraphValueType::Unknown;
+			bool Required = true;
+			bool Linked = false;
+			float LabelWidth = 0.0f; // Canvas units
+		};
+
+		struct NodeLayout
+		{
+			std::string Id;
+			std::string Title;
+			std::string Type;
+			glm::vec2 Position = glm::vec2(0.0f);
+			glm::vec2 Size = glm::vec2(0.0f);
+			GraphValueType Output = GraphValueType::Unknown;
+			bool HasOutput = true;
+			bool IsResult = false;
+			uint32_t DynamicInputs = 0;
+			bool HasDynamicInputs = false;
+			std::vector<PinLayout> Inputs;
+		};
+
+		struct LinkLayout
+		{
+			uint32_t From = 0;
+			uint32_t To = 0;
+			uint32_t Pin = 0;
+			GraphValueType Type = GraphValueType::Unknown;
+		};
+
+		struct View
+		{
+			glm::vec2 Offset = glm::vec2(0.0f);
+			float Zoom = 1.0f;
+			bool Placed = false; // Fitted to the graph once
+		};
+
+		enum class DragMode : uint8_t
+		{
+			None = 0,
+			View,
+			Nodes,
+			Link,
+			Box
+		};
+
+		// A pin under the mouse: a node and its input (or ~0u: its output).
+		struct PinHit
+		{
+			int32_t Node = -1;
+			uint32_t Input = ~0u;
+			bool IsOutput() const { return Input == ~0u; }
+		};
+
+		struct PendingEdit
+		{
+			std::string Action;
+			nlohmann::json Parameters;
+			bool SelectResult = false; // Select the node the edit made (its "id")
+		};
+
+		void RebuildLayout(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph);
+		void FitView(View& view, const glm::vec2& canvasSize) const;
+		glm::vec2 GetNodePosition(size_t node) const;
+		glm::vec2 GetInputPosition(size_t node, uint32_t input) const;
+		glm::vec2 GetOutputPosition(size_t node) const;
+		void UpdateHover(const ImVec2& mouse);
+		void HandleInput(const AnimationGraphData& data, const AnimationNodeRegistry& registry, bool hovered, const ImVec2& mouse);
+		void DrawGrid(ImDrawList& drawList) const;
+		void DrawLinks(ImDrawList& drawList);
+		void DrawNodes(ImDrawList& drawList);
+		void DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const AnimationNodeRegistry& registry, const ImVec2& mouse);
+		void DrawContextMenu(const AnimationNodeRegistry& registry);
+		void Request(std::string action, nlohmann::json parameters, bool selectResult = false);
+		// The link a drag from `start` to `end` would make: from, to and pin; none for two pins of one direction.
+		bool ResolveLink(const PinHit& start, const PinHit& end, std::string& outFrom, std::string& outTo, std::string& outPin) const;
+		void DeleteSelection();
+		View& CurrentView();
+		const View* FindCurrentView() const;
+		float GetScale() const; // Screen pixels per canvas unit
+	private:
+		// The geometry of the graph drawn, and what it was built for.
+		std::vector<NodeLayout> m_Nodes;
+		std::unordered_map<std::string, size_t> m_NodeIndex;
+		std::vector<LinkLayout> m_Links;
+		uint64_t m_LayoutVersion = 0;
+		uint32_t m_LayoutGraph = ~0u;
+		float m_LayoutFontSize = 0.0f;
+		const AnimationNodeRegistry* m_LayoutRegistry = nullptr;
+		const AnimationGraphData* m_LayoutData = nullptr;
+		std::string m_Owner; // The graph's owner id ("": the root graph)
+
+		std::unordered_map<std::string, View> m_Views; // By the graph owner's id
+		std::vector<std::string> m_Selection;
+
+		// The latest frame's canvas.
+		ImVec2 m_CanvasMin = ImVec2(0.0f, 0.0f);
+		ImVec2 m_CanvasMax = ImVec2(0.0f, 0.0f);
+		float m_Unit = 1.0f; // Screen pixels per canvas unit at zoom 1 (the font's)
+		uint32_t m_DrawnNodes = 0;
+		uint32_t m_DrawnLinks = 0;
+		bool m_Focused = false;
+
+		// The mouse this frame.
+		int32_t m_HoveredNode = -1;
+		PinHit m_HoveredPin;
+		int32_t m_HoveredLink = -1;
+
+		// Interaction.
+		DragMode m_Drag = DragMode::None;
+		bool m_LeftPressed = false;  // A left press on the canvas waits to become a click or a drag
+		bool m_OtherPressed = false; // A right or middle press, the same
+		int32_t m_PressedNode = -1;
+		PinHit m_PressedPin;
+		ImVec2 m_PressPosition = ImVec2(0.0f, 0.0f);
+		glm::vec2 m_DragStartOffset = glm::vec2(0.0f); // View drags: the view's offset when it began
+		glm::vec2 m_DragOffset = glm::vec2(0.0f);      // Node drags: how far the dragged nodes moved, in canvas units
+		std::unordered_set<size_t> m_DraggedNodes;
+
+		// The context menu: where it opened and for which node (-1: the canvas).
+		bool m_OpenMenu = false;
+		int32_t m_MenuNode = -1;
+		glm::vec2 m_MenuPosition = glm::vec2(0.0f);
+		std::string m_MenuFilter;
+
+		std::optional<PendingEdit> m_Pending;
+	};
+
+}

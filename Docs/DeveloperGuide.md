@@ -3926,6 +3926,22 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   one per pair of states (or per target from any state). Removing a state takes its transitions and graph, and a machine
   whose entry state goes enters its first remaining state. `paste` gives every id it defines a new one and keeps only the
   links among the pasted nodes (`AnimationGraphEdit::Copy` makes the fragment).
+- **The graph editor** (`Panels/AnimationGraphPanel`, the panel `AnimationGraph`, closed until opened and then docked
+  beside the views) shows the graph controller the Asset tab inspects on `UI/AnimationGraphCanvas`, a port of Esoterica's
+  `NodeGraph_View`: a grid drawn with `ImDrawList` that pans (right or middle drag) and zooms around the mouse (the wheel,
+  0.2 to 2), nodes laid out from their registry descriptors (title; typed input pins on the left, the output on the
+  right; the graph's results as a node of their own), bezier links in their type's color. A left click selects (Ctrl or
+  Shift toggles), a drag on empty canvas selects by a box, a drag of a node moves the selection, a drag from a pin draws
+  a link that turns green over a pin `AnimationGraphEdit::CheckLink` allows and red elsewhere, Alt and a click breaks the
+  link into a pin or under the mouse, Delete removes the selection and a right click opens the node types by category
+  (categories are paths, a menu per level, with a search field) or, on a node, its menu (inputs of dynamic pins, Delete).
+  The canvas never changes the document: it asks for edits, at most one per frame, which the panel runs as the person's
+  animgraph commands; a drag moves the nodes on the canvas only and asks for one `moveNodes` when it ends, so it is one
+  undo step. Its layout is cached per document version (the panel counts a new loaded controller as one), graph and font
+  size, and a frame draws only the nodes and links in view. `AnimationGraphPanel::SetGraph` shows a state's or
+  transition's graph; `AnimationGraphCanvas::GetSelection`, the screen positions of nodes and pins and the drawn counts are
+  the seams for the views around it and for tests (`Editor.UI.AnimationGraph` drives it with real input; the edits'
+  rules are tested in `Editor.AnimationGraphEdit` with the test node registry, the commands in `Editor.AnimationGraph`).
 
 ### Stepping a paused game
 

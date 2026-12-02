@@ -1,0 +1,939 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp
+#include "UI/AnimationGraphCanvas.h"
+
+#include "Editor/AnimationGraphEdit.h"
+#include "UI/ItemProbe.h"
+#include "UI/Theme.h"
+#include "UI/Widgets.h"
+
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Core/Profiling.h>
+
+#include <imgui_internal.h>
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		// Canvas units (c_UnitsPerText to a line of text at zoom 1).
+		constexpr float c_TitleHeight = 24.0f;
+		constexpr float c_RowHeight = 20.0f;
+		constexpr float c_Padding = 10.0f;
+		constexpr float c_MinNodeWidth = 120.0f;
+		constexpr float c_PinRadius = 5.0f;      // Esoterica's 6 pixels at its 14 pixel font
+		constexpr float c_PinHoverExtra = 4.0f;  // Pins are hit a little outside their circle
+		constexpr float c_GridSpacing = 30.0f;   // Esoterica's grid
+		constexpr float c_LinkTangent = 50.0f;   // Esoterica's bezier control offsets
+		constexpr float c_LinkHitDistance = 6.0f;
+		constexpr float c_Rounding = 4.0f;
+		// Screen pixels the mouse moves before a press becomes a drag (Esoterica's 3).
+		constexpr float c_DragThreshold = 3.0f;
+		constexpr std::string_view c_Result = AnimationGraphData::c_ResultNode;
+
+		ImVec4 GetTypeColor(GraphValueType type)
+		{
+			const UI::ThemePalette& palette = UI::GetThemePalette();
+			switch (type)
+			{
+				case GraphValueType::Pose: return palette.Malachite;
+				case GraphValueType::Float: return palette.Azurite;
+				case GraphValueType::Bool: return palette.Cinnabar;
+				case GraphValueType::ID: return palette.Sulfur;
+				case GraphValueType::Vector: return palette.Sandstone;
+				case GraphValueType::Target: return palette.Ochre;
+				case GraphValueType::BoneMask: return palette.Ash;
+				case GraphValueType::Layer: return palette.Rust;
+				case GraphValueType::Unknown: return palette.Dust;
+			}
+			return palette.Dust;
+		}
+
+		float Distance(const ImVec2& a, const ImVec2& b)
+		{
+			const float x = a.x - b.x;
+			const float y = a.y - b.y;
+			return std::sqrt(x * x + y * y);
+		}
+
+		bool Overlaps(const ImVec2& minA, const ImVec2& maxA, const ImVec2& minB, const ImVec2& maxB)
+		{
+			return minA.x <= maxB.x && maxA.x >= minB.x && minA.y <= maxB.y && maxA.y >= minB.y;
+		}
+
+		// The control points of a link from an output at `from` to an input at `to` (screen), as Esoterica bends them.
+		void GetLinkCurve(const ImVec2& from, const ImVec2& to, float scale, ImVec2 (&outPoints)[4])
+		{
+			const float tangent = c_LinkTangent * scale;
+			outPoints[0] = from;
+			outPoints[1] = ImVec2(from.x + tangent, from.y);
+			outPoints[2] = ImVec2(to.x - tangent, to.y);
+			outPoints[3] = to;
+		}
+
+		ImVec4 GetTitleColor(GraphValueType type)
+		{
+			// The control color with a touch of the output's, so that pose and value nodes read apart.
+			const ImVec4 base = UI::GetThemeColors().Control;
+			const ImVec4 tint = GetTypeColor(type);
+			constexpr float c_Tint = 0.25f;
+			return ImVec4(base.x + (tint.x - base.x) * c_Tint, base.y + (tint.y - base.y) * c_Tint, base.z + (tint.z - base.z) * c_Tint, 1.0f);
+		}
+
+		// The node types of the context menu by category: a level of the category paths.
+		struct MenuCategory
+		{
+			std::map<std::string, MenuCategory> Children;
+			std::vector<const AnimationNodeDescriptor*> Types;
+		};
+
+		void DrawMenuCategory(const MenuCategory& category, const std::string& path, const std::function<void(const AnimationNodeDescriptor&)>& item)
+		{
+			for (const auto& [name, child] : category.Children)
+			{
+				const std::string childPath = path.empty() ? name : path + "/" + name;
+				const bool open = ImGui::BeginMenu(name.c_str());
+				UI::ItemProbe::Record(fmt::format("AnimationGraph.Menu.Category.{}", childPath));
+				if (!open)
+					continue;
+				DrawMenuCategory(child, childPath, item);
+				ImGui::EndMenu();
+			}
+			for (const AnimationNodeDescriptor* descriptor : category.Types)
+				item(*descriptor);
+		}
+
+		void GetCurveBounds(const ImVec2 (&points)[4], ImVec2& outMin, ImVec2& outMax)
+		{
+			outMin = points[0];
+			outMax = points[0];
+			for (const ImVec2& point : points)
+			{
+				outMin = ImMin(outMin, point);
+				outMax = ImMax(outMax, point);
+			}
+		}
+
+	}
+
+	void AnimationGraphCanvas::SetSelection(std::vector<std::string> ids)
+	{
+		m_Selection = std::move(ids);
+	}
+
+	float AnimationGraphCanvas::GetZoom() const
+	{
+		const View* view = FindCurrentView();
+		return view ? view->Zoom : 1.0f;
+	}
+
+	glm::vec2 AnimationGraphCanvas::GetViewOffset() const
+	{
+		const View* view = FindCurrentView();
+		return view ? view->Offset : glm::vec2(0.0f);
+	}
+
+	void AnimationGraphCanvas::ResetView()
+	{
+		CurrentView().Placed = false;
+	}
+
+	AnimationGraphCanvas::View& AnimationGraphCanvas::CurrentView()
+	{
+		return m_Views[m_Owner];
+	}
+
+	const AnimationGraphCanvas::View* AnimationGraphCanvas::FindCurrentView() const
+	{
+		const auto view = m_Views.find(m_Owner);
+		return view != m_Views.end() ? &view->second : nullptr;
+	}
+
+	float AnimationGraphCanvas::GetScale() const
+	{
+		return m_Unit * GetZoom();
+	}
+
+	ImVec2 AnimationGraphCanvas::CanvasToScreen(const glm::vec2& position) const
+	{
+		const glm::vec2 screen = (position - GetViewOffset()) * GetScale();
+		return ImVec2(m_CanvasMin.x + screen.x, m_CanvasMin.y + screen.y);
+	}
+
+	glm::vec2 AnimationGraphCanvas::ScreenToCanvas(const ImVec2& position) const
+	{
+		return glm::vec2(position.x - m_CanvasMin.x, position.y - m_CanvasMin.y) / GetScale() + GetViewOffset();
+	}
+
+	glm::vec2 AnimationGraphCanvas::GetNodePosition(size_t node) const
+	{
+		return m_Nodes[node].Position + (m_DraggedNodes.contains(node) ? m_DragOffset : glm::vec2(0.0f));
+	}
+
+	glm::vec2 AnimationGraphCanvas::GetInputPosition(size_t node, uint32_t input) const
+	{
+		return GetNodePosition(node) + glm::vec2(0.0f, c_TitleHeight + c_RowHeight * (static_cast<float>(input) + 0.5f));
+	}
+
+	glm::vec2 AnimationGraphCanvas::GetOutputPosition(size_t node) const
+	{
+		return GetNodePosition(node) + glm::vec2(m_Nodes[node].Size.x, c_TitleHeight * 0.5f);
+	}
+
+	std::optional<ImVec2> AnimationGraphCanvas::FindNodeTitle(std::string_view id) const
+	{
+		const auto node = m_NodeIndex.find(std::string(id));
+		if (node == m_NodeIndex.end())
+			return std::nullopt;
+		return CanvasToScreen(GetNodePosition(node->second) + glm::vec2(m_Nodes[node->second].Size.x * 0.5f, c_TitleHeight * 0.5f));
+	}
+
+	std::optional<ImVec2> AnimationGraphCanvas::FindInputPin(std::string_view id, std::string_view pin) const
+	{
+		const auto node = m_NodeIndex.find(std::string(id));
+		if (node == m_NodeIndex.end())
+			return std::nullopt;
+		const std::vector<PinLayout>& inputs = m_Nodes[node->second].Inputs;
+		for (uint32_t index = 0; index < inputs.size(); index++)
+		{
+			if (inputs[index].Name == pin)
+				return CanvasToScreen(GetInputPosition(node->second, index));
+		}
+		return std::nullopt;
+	}
+
+	std::optional<ImVec2> AnimationGraphCanvas::FindOutputPin(std::string_view id) const
+	{
+		const auto node = m_NodeIndex.find(std::string(id));
+		if (node == m_NodeIndex.end() || !m_Nodes[node->second].HasOutput)
+			return std::nullopt;
+		return CanvasToScreen(GetOutputPosition(node->second));
+	}
+
+	void AnimationGraphCanvas::RebuildLayout(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph)
+	{
+		ST_PROFILE_FUNCTION();
+		m_Nodes.clear();
+		m_NodeIndex.clear();
+		m_Links.clear();
+		m_DraggedNodes.clear();
+		if (graph >= data.Graphs.size())
+			return;
+		const AnimationFlowGraph& flow = data.Graphs[graph];
+		const float textToUnits = c_UnitsPerText / std::max(1.0f, ImGui::GetFontSize());
+		auto measure = [textToUnits](std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x * textToUnits; };
+
+		auto finish = [&](NodeLayout& node)
+		{
+			float labels = 0.0f;
+			for (PinLayout& pin : node.Inputs)
+			{
+				pin.LabelWidth = measure(pin.Name);
+				labels = std::max(labels, pin.LabelWidth);
+			}
+			const float width = std::max({ c_MinNodeWidth, measure(node.Title) + c_Padding * 3.0f, labels + c_Padding * 4.0f });
+			const float rows = static_cast<float>(std::max<size_t>(1, node.Inputs.size()));
+			node.Size = glm::vec2(width, c_TitleHeight + rows * c_RowHeight + c_Padding * 0.5f);
+		};
+
+		for (const AnimationGraphNode& graphNode : flow.Nodes)
+		{
+			NodeLayout node;
+			node.Id = graphNode.Id;
+			node.Type = graphNode.Type;
+			node.Position = graphNode.Position;
+			node.DynamicInputs = graphNode.DynamicInputs;
+			const AnimationNodeDescriptor* descriptor = registry.Find(graphNode.Type);
+			node.Title = !graphNode.Name.empty() ? graphNode.Name : descriptor ? descriptor->DisplayName : graphNode.Type;
+			if (descriptor)
+			{
+				node.Output = descriptor->Output;
+				node.HasDynamicInputs = descriptor->DynamicInputs.has_value();
+				for (uint32_t index = 0; index < descriptor->GetInputCount(graphNode.DynamicInputs); index++)
+				{
+					PinLayout pin;
+					pin.Name = descriptor->GetInputName(index);
+					if (const std::optional<AnimationNodeDescriptor::ResolvedPin> resolved = descriptor->FindInput(pin.Name, graphNode.DynamicInputs))
+					{
+						pin.Type = resolved->Type;
+						pin.Required = resolved->Required;
+					}
+					node.Inputs.push_back(std::move(pin));
+				}
+			}
+			finish(node);
+			m_NodeIndex.emplace(node.Id, m_Nodes.size());
+			m_Nodes.push_back(std::move(node));
+		}
+
+		NodeLayout result;
+		result.Id = std::string(c_Result);
+		result.Title = "Result";
+		result.Position = flow.ResultPosition;
+		result.HasOutput = false;
+		result.IsResult = true;
+		for (const AnimationPinDescriptor& descriptor : AnimationGraphEdit::GetGraphResults(data, registry, graph))
+			result.Inputs.push_back({ descriptor.Name, descriptor.Type, descriptor.Required, false, 0.0f });
+		finish(result);
+		m_NodeIndex.emplace(result.Id, m_Nodes.size());
+		m_Nodes.push_back(std::move(result));
+
+		for (const AnimationGraphLink& link : flow.Links)
+		{
+			const auto from = m_NodeIndex.find(link.From);
+			const auto to = m_NodeIndex.find(link.To);
+			if (from == m_NodeIndex.end() || to == m_NodeIndex.end())
+				continue;
+			std::vector<PinLayout>& inputs = m_Nodes[to->second].Inputs;
+			for (uint32_t index = 0; index < inputs.size(); index++)
+			{
+				if (inputs[index].Name != link.Pin)
+					continue;
+				inputs[index].Linked = true;
+				m_Links.push_back({ static_cast<uint32_t>(from->second), static_cast<uint32_t>(to->second), index, m_Nodes[from->second].Output });
+				break;
+			}
+		}
+
+		// Nodes that are gone leave the selection.
+		std::erase_if(m_Selection, [this](const std::string& id) { return !m_NodeIndex.contains(id); });
+	}
+
+	void AnimationGraphCanvas::FitView(View& view, const glm::vec2& canvasSize) const
+	{
+		view.Zoom = 1.0f;
+		view.Placed = true;
+		const glm::vec2 visible = canvasSize / std::max(m_Unit, 0.001f);
+		glm::vec2 minimum(std::numeric_limits<float>::max());
+		glm::vec2 maximum(std::numeric_limits<float>::lowest());
+		for (const NodeLayout& node : m_Nodes)
+		{
+			minimum = glm::min(minimum, node.Position);
+			maximum = glm::max(maximum, node.Position + node.Size);
+		}
+		const glm::vec2 center = m_Nodes.empty() ? glm::vec2(0.0f) : (minimum + maximum) * 0.5f;
+		view.Offset = center - visible * 0.5f;
+	}
+
+	void AnimationGraphCanvas::UpdateHover(const ImVec2& mouse)
+	{
+		m_HoveredNode = -1;
+		m_HoveredPin = {};
+		m_HoveredLink = -1;
+		const float scale = GetScale();
+		const float pinReach = (c_PinRadius + c_PinHoverExtra) * scale;
+		// Later nodes are drawn over earlier ones: the last one under the mouse is hit.
+		for (size_t index = m_Nodes.size(); index-- > 0;)
+		{
+			const NodeLayout& node = m_Nodes[index];
+			for (uint32_t input = 0; input < node.Inputs.size(); input++)
+			{
+				if (Distance(CanvasToScreen(GetInputPosition(index, input)), mouse) <= pinReach)
+				{
+					m_HoveredPin = { static_cast<int32_t>(index), input };
+					m_HoveredNode = static_cast<int32_t>(index);
+					return;
+				}
+			}
+			if (node.HasOutput && Distance(CanvasToScreen(GetOutputPosition(index)), mouse) <= pinReach)
+			{
+				m_HoveredPin = { static_cast<int32_t>(index), ~0u };
+				m_HoveredNode = static_cast<int32_t>(index);
+				return;
+			}
+		}
+		for (size_t index = m_Nodes.size(); index-- > 0;)
+		{
+			const ImVec2 min = CanvasToScreen(GetNodePosition(index));
+			const ImVec2 max = CanvasToScreen(GetNodePosition(index) + m_Nodes[index].Size);
+			if (mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y)
+			{
+				m_HoveredNode = static_cast<int32_t>(index);
+				return;
+			}
+		}
+		const float tolerance = ImGui::GetStyle().CurveTessellationTol;
+		for (size_t index = 0; index < m_Links.size(); index++)
+		{
+			const LinkLayout& link = m_Links[index];
+			ImVec2 points[4];
+			GetLinkCurve(CanvasToScreen(GetOutputPosition(link.From)), CanvasToScreen(GetInputPosition(link.To, link.Pin)), scale, points);
+			const ImVec2 closest = ImBezierCubicClosestPointCasteljau(points[0], points[1], points[2], points[3], mouse, tolerance);
+			if (Distance(closest, mouse) <= c_LinkHitDistance * std::max(1.0f, m_Unit))
+			{
+				m_HoveredLink = static_cast<int32_t>(index);
+				return;
+			}
+		}
+	}
+
+	bool AnimationGraphCanvas::ResolveLink(const PinHit& start, const PinHit& end, std::string& outFrom, std::string& outTo, std::string& outPin) const
+	{
+		if (start.Node < 0 || end.Node < 0 || start.IsOutput() == end.IsOutput())
+			return false;
+		const PinHit& output = start.IsOutput() ? start : end;
+		const PinHit& input = start.IsOutput() ? end : start;
+		outFrom = m_Nodes[static_cast<size_t>(output.Node)].Id;
+		outTo = m_Nodes[static_cast<size_t>(input.Node)].Id;
+		outPin = m_Nodes[static_cast<size_t>(input.Node)].Inputs[input.Input].Name;
+		return true;
+	}
+
+	void AnimationGraphCanvas::Request(std::string action, nlohmann::json parameters, bool selectResult)
+	{
+		// One edit per frame: the document it changes is drawn again before the next.
+		if (!m_Pending)
+			m_Pending = PendingEdit { std::move(action), std::move(parameters), selectResult };
+	}
+
+	void AnimationGraphCanvas::DeleteSelection()
+	{
+		nlohmann::json ids = nlohmann::json::array();
+		for (const std::string& id : m_Selection)
+		{
+			if (id != c_Result)
+				ids.push_back(id);
+		}
+		if (!ids.empty())
+			Request("removeNodes", { { "nodes", std::move(ids) } });
+	}
+
+	void AnimationGraphCanvas::HandleInput(const AnimationGraphData& data, const AnimationNodeRegistry& registry, bool hovered, const ImVec2& mouse)
+	{
+		const ImGuiIO& io = ImGui::GetIO();
+		View& view = CurrentView();
+
+		// Esoterica zooms around the mouse: the canvas point under it stays there.
+		if (hovered && io.MouseWheel != 0.0f && m_Drag == DragMode::None)
+		{
+			const glm::vec2 anchor = ScreenToCanvas(mouse);
+			view.Zoom = std::clamp(view.Zoom + io.MouseWheel * c_ZoomStep, c_MinZoom, c_MaxZoom);
+			view.Offset = anchor - glm::vec2(mouse.x - m_CanvasMin.x, mouse.y - m_CanvasMin.y) / GetScale();
+		}
+
+		if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
+			if (io.KeyAlt)
+			{
+				// Alt and a click breaks the link into the pin, or the link under the mouse (Esoterica).
+				std::string to;
+				std::string pin;
+				if (m_HoveredPin.Node >= 0 && !m_HoveredPin.IsOutput() && m_Nodes[static_cast<size_t>(m_HoveredPin.Node)].Inputs[m_HoveredPin.Input].Linked)
+				{
+					to = m_Nodes[static_cast<size_t>(m_HoveredPin.Node)].Id;
+					pin = m_Nodes[static_cast<size_t>(m_HoveredPin.Node)].Inputs[m_HoveredPin.Input].Name;
+				}
+				else if (m_HoveredLink >= 0)
+				{
+					const LinkLayout& link = m_Links[static_cast<size_t>(m_HoveredLink)];
+					to = m_Nodes[link.To].Id;
+					pin = m_Nodes[link.To].Inputs[link.Pin].Name;
+				}
+				if (!to.empty())
+				{
+					nlohmann::json parameters = { { "to", to }, { "pin", pin } };
+					if (to == c_Result)
+						parameters["graph"] = m_Owner;
+					Request("disconnect", std::move(parameters));
+				}
+			}
+			else
+			{
+				m_LeftPressed = true;
+				m_PressPosition = mouse;
+				m_PressedNode = m_HoveredNode;
+				m_PressedPin = m_HoveredPin;
+			}
+		}
+		if (hovered && !m_LeftPressed && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle)))
+		{
+			m_OtherPressed = true;
+			m_PressPosition = mouse;
+			m_DragStartOffset = view.Offset;
+		}
+
+		const glm::vec2 moved(mouse.x - m_PressPosition.x, mouse.y - m_PressPosition.y);
+		const bool beyondThreshold = glm::length(moved) > c_DragThreshold * std::max(1.0f, m_Unit);
+
+		if (m_OtherPressed)
+		{
+			if (m_Drag == DragMode::None && beyondThreshold)
+				m_Drag = DragMode::View;
+			if (m_Drag == DragMode::View)
+				view.Offset = m_DragStartOffset - moved / GetScale();
+			const bool rightReleased = ImGui::IsMouseReleased(ImGuiMouseButton_Right);
+			if (rightReleased || ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
+			{
+				if (m_Drag == DragMode::None && rightReleased)
+				{
+					m_OpenMenu = true;
+					m_MenuNode = m_HoveredNode;
+					m_MenuPosition = ScreenToCanvas(mouse);
+					m_MenuFilter.clear();
+					// The node clicked joins the selection, as in Esoterica.
+					if (m_HoveredNode >= 0 && std::find(m_Selection.begin(), m_Selection.end(), m_Nodes[static_cast<size_t>(m_HoveredNode)].Id) == m_Selection.end())
+						m_Selection = { m_Nodes[static_cast<size_t>(m_HoveredNode)].Id };
+				}
+				m_OtherPressed = false;
+				if (m_Drag == DragMode::View)
+					m_Drag = DragMode::None;
+			}
+		}
+
+		if (m_LeftPressed)
+		{
+			if (m_Drag == DragMode::None && beyondThreshold)
+			{
+				if (m_PressedPin.Node >= 0)
+				{
+					m_Drag = DragMode::Link;
+				}
+				else if (m_PressedNode >= 0)
+				{
+					m_Drag = DragMode::Nodes;
+					const std::string& pressed = m_Nodes[static_cast<size_t>(m_PressedNode)].Id;
+					if (std::find(m_Selection.begin(), m_Selection.end(), pressed) == m_Selection.end())
+						m_Selection = { pressed };
+					m_DraggedNodes.clear();
+					for (const std::string& id : m_Selection)
+					{
+						if (const auto node = m_NodeIndex.find(id); node != m_NodeIndex.end())
+							m_DraggedNodes.insert(node->second);
+					}
+				}
+				else
+				{
+					m_Drag = DragMode::Box;
+				}
+			}
+			if (m_Drag == DragMode::Nodes)
+				m_DragOffset = moved / GetScale();
+
+			if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+			{
+				const bool toggle = io.KeyCtrl || io.KeyShift;
+				switch (m_Drag)
+				{
+					case DragMode::None:
+					{
+						if (m_PressedNode < 0)
+						{
+							if (!toggle)
+								m_Selection.clear();
+							break;
+						}
+						const std::string& id = m_Nodes[static_cast<size_t>(m_PressedNode)].Id;
+						const auto selected = std::find(m_Selection.begin(), m_Selection.end(), id);
+						if (!toggle)
+							m_Selection = { id };
+						else if (selected != m_Selection.end())
+							m_Selection.erase(selected);
+						else
+							m_Selection.push_back(id);
+						break;
+					}
+					case DragMode::Nodes:
+					{
+						if (m_DragOffset != glm::vec2(0.0f))
+						{
+							nlohmann::json positions = nlohmann::json::object();
+							for (const size_t node : m_DraggedNodes)
+							{
+								const glm::vec2 position = glm::round(m_Nodes[node].Position + m_DragOffset);
+								positions[m_Nodes[node].Id] = { position.x, position.y };
+								// The preview stays until the edited document is drawn.
+								m_Nodes[node].Position = position;
+							}
+							Request("moveNodes", { { "positions", std::move(positions) }, { "graph", m_Owner } });
+						}
+						break;
+					}
+					case DragMode::Link:
+					{
+						std::string from;
+						std::string to;
+						std::string pin;
+						if (ResolveLink(m_PressedPin, m_HoveredPin, from, to, pin)
+							&& !AnimationGraphEdit::CheckLink(data, registry, m_LayoutGraph, from, to, pin))
+							Request("connect", { { "from", from }, { "to", to }, { "pin", pin } });
+						break;
+					}
+					case DragMode::Box:
+					{
+						const ImVec2 boxMin = ImMin(m_PressPosition, mouse);
+						const ImVec2 boxMax = ImMax(m_PressPosition, mouse);
+						if (!toggle)
+							m_Selection.clear();
+						for (size_t index = 0; index < m_Nodes.size(); index++)
+						{
+							const ImVec2 min = CanvasToScreen(GetNodePosition(index));
+							const ImVec2 max = CanvasToScreen(GetNodePosition(index) + m_Nodes[index].Size);
+							if (Overlaps(min, max, boxMin, boxMax) && std::find(m_Selection.begin(), m_Selection.end(), m_Nodes[index].Id) == m_Selection.end())
+								m_Selection.push_back(m_Nodes[index].Id);
+						}
+						break;
+					}
+					case DragMode::View:
+						break;
+				}
+				m_LeftPressed = false;
+				m_PressedNode = -1;
+				m_PressedPin = {};
+				m_DraggedNodes.clear();
+				m_DragOffset = glm::vec2(0.0f);
+				if (m_Drag != DragMode::View)
+					m_Drag = DragMode::None;
+			}
+		}
+
+		if (m_Focused && m_Drag == DragMode::None && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+			DeleteSelection();
+	}
+
+	void AnimationGraphCanvas::DrawGrid(ImDrawList& drawList) const
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		drawList.AddRectFilled(m_CanvasMin, m_CanvasMax, UI::ToColorU32(colors.Chrome));
+		const float spacing = c_GridSpacing * GetScale();
+		// Lines closer than a few pixels would fill the canvas: the grid fades out first.
+		if (spacing < 4.0f)
+			return;
+		const ImU32 color = UI::ToColorU32(colors.Border, 0.5f);
+		const glm::vec2 offset = GetViewOffset();
+		const float startX = -std::fmod(offset.x * GetScale(), spacing);
+		const float startY = -std::fmod(offset.y * GetScale(), spacing);
+		for (float x = m_CanvasMin.x + (startX < 0.0f ? startX + spacing : startX); x < m_CanvasMax.x; x += spacing)
+			drawList.AddLine(ImVec2(x, m_CanvasMin.y), ImVec2(x, m_CanvasMax.y), color);
+		for (float y = m_CanvasMin.y + (startY < 0.0f ? startY + spacing : startY); y < m_CanvasMax.y; y += spacing)
+			drawList.AddLine(ImVec2(m_CanvasMin.x, y), ImVec2(m_CanvasMax.x, y), color);
+	}
+
+	void AnimationGraphCanvas::DrawLinks(ImDrawList& drawList)
+	{
+		const float scale = GetScale();
+		const float thickness = std::max(1.0f, 2.0f * scale);
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		for (size_t index = 0; index < m_Links.size(); index++)
+		{
+			const LinkLayout& link = m_Links[index];
+			ImVec2 points[4];
+			GetLinkCurve(CanvasToScreen(GetOutputPosition(link.From)), CanvasToScreen(GetInputPosition(link.To, link.Pin)), scale, points);
+			ImVec2 min;
+			ImVec2 max;
+			GetCurveBounds(points, min, max);
+			if (!Overlaps(min, max, m_CanvasMin, m_CanvasMax))
+				continue;
+			m_DrawnLinks++;
+			const bool hovered = static_cast<int32_t>(index) == m_HoveredLink;
+			const ImU32 color = UI::ToColorU32(hovered ? colors.AccentHover : GetTypeColor(link.Type));
+			drawList.AddBezierCubic(points[0], points[1], points[2], points[3], color, hovered ? thickness * 1.5f : thickness);
+		}
+	}
+
+	void AnimationGraphCanvas::DrawNodes(ImDrawList& drawList)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float scale = GetScale();
+		const float zoom = GetZoom();
+		ImFont* font = ImGui::GetFont();
+		const float fontSize = ImGui::GetFontSize() * zoom;
+		// Text too small to read is left out (Esoterica draws none below its minimum zoom either).
+		const bool drawText = fontSize >= 5.0f;
+		const float rounding = c_Rounding * scale;
+		const float pinRadius = std::max(2.0f, c_PinRadius * scale);
+		const float padding = c_Padding * scale;
+
+		for (size_t index = 0; index < m_Nodes.size(); index++)
+		{
+			const NodeLayout& node = m_Nodes[index];
+			const glm::vec2 position = GetNodePosition(index);
+			const ImVec2 min = CanvasToScreen(position);
+			const ImVec2 max = CanvasToScreen(position + node.Size);
+			if (!Overlaps(min, max, m_CanvasMin, m_CanvasMax))
+				continue;
+			m_DrawnNodes++;
+			const bool selected = std::find(m_Selection.begin(), m_Selection.end(), node.Id) != m_Selection.end();
+			const bool hovered = static_cast<int32_t>(index) == m_HoveredNode;
+			const ImVec2 titleMax(max.x, min.y + c_TitleHeight * scale);
+
+			drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Raised), rounding);
+			const ImVec4 titleColor = node.IsResult ? colors.AccentMuted : GetTitleColor(node.Output);
+			drawList.AddRectFilled(min, titleMax, UI::ToColorU32(titleColor), rounding, ImDrawFlags_RoundCornersTop);
+			const ImVec4 border = selected ? colors.Accent : hovered ? colors.TextSecondary : colors.Border;
+			drawList.AddRect(min, max, UI::ToColorU32(border), rounding, selected ? std::max(1.0f, 2.0f * zoom) : 1.0f);
+			if (drawText)
+			{
+				const ImVec2 titleSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, node.Title.c_str());
+				const ImVec2 titlePosition(min.x + padding, min.y + (c_TitleHeight * scale - titleSize.y) * 0.5f);
+				drawList.AddText(font, fontSize, titlePosition, UI::ToColorU32(colors.Text), node.Title.c_str());
+			}
+
+			for (uint32_t input = 0; input < node.Inputs.size(); input++)
+			{
+				const PinLayout& pin = node.Inputs[input];
+				const ImVec2 center = CanvasToScreen(GetInputPosition(index, input));
+				const bool pinHovered = m_HoveredPin.Node == static_cast<int32_t>(index) && m_HoveredPin.Input == input;
+				const ImU32 color = UI::ToColorU32(GetTypeColor(pin.Type));
+				if (pin.Linked)
+					drawList.AddCircleFilled(center, pinRadius, color);
+				else
+					drawList.AddCircle(center, pinRadius, color, 0, std::max(1.0f, 1.5f * zoom));
+				if (pinHovered)
+					drawList.AddCircle(center, pinRadius + 2.0f, UI::ToColorU32(colors.AccentHover));
+				if (drawText)
+				{
+					const ImVec2 labelPosition(center.x + pinRadius + padding * 0.5f, center.y - fontSize * 0.5f);
+					drawList.AddText(font, fontSize, labelPosition, UI::ToColorU32(pin.Required ? colors.Text : colors.TextSecondary), pin.Name.c_str());
+				}
+			}
+			if (node.HasOutput)
+			{
+				const ImVec2 center = CanvasToScreen(GetOutputPosition(index));
+				drawList.AddCircleFilled(center, pinRadius, UI::ToColorU32(GetTypeColor(node.Output)));
+				if (m_HoveredPin.Node == static_cast<int32_t>(index) && m_HoveredPin.IsOutput())
+					drawList.AddCircle(center, pinRadius + 2.0f, UI::ToColorU32(colors.AccentHover));
+			}
+		}
+	}
+
+	void AnimationGraphCanvas::DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const AnimationNodeRegistry& registry, const ImVec2& mouse)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		if (m_Drag == DragMode::Box)
+		{
+			const ImVec2 min = ImMin(m_PressPosition, mouse);
+			const ImVec2 max = ImMax(m_PressPosition, mouse);
+			drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Accent, 0.15f));
+			drawList.AddRect(min, max, UI::ToColorU32(colors.Accent));
+			return;
+		}
+		if (m_Drag != DragMode::Link || m_PressedPin.Node < 0)
+			return;
+		const size_t node = static_cast<size_t>(m_PressedPin.Node);
+		const bool fromOutput = m_PressedPin.IsOutput();
+		const ImVec2 pinPosition = CanvasToScreen(fromOutput ? GetOutputPosition(node) : GetInputPosition(node, m_PressedPin.Input));
+		const GraphValueType type = fromOutput ? m_Nodes[node].Output : m_Nodes[node].Inputs[m_PressedPin.Input].Type;
+		// Over a pin the link turns green where it may go and red where it may not (Esoterica's valid and invalid colors).
+		ImVec4 color = GetTypeColor(type);
+		std::string from;
+		std::string to;
+		std::string pin;
+		if (m_HoveredPin.Node >= 0)
+		{
+			const bool valid = ResolveLink(m_PressedPin, m_HoveredPin, from, to, pin) && !AnimationGraphEdit::CheckLink(data, registry, m_LayoutGraph, from, to, pin);
+			color = valid ? colors.Success : colors.Error;
+		}
+		ImVec2 points[4];
+		if (fromOutput)
+			GetLinkCurve(pinPosition, mouse, GetScale(), points);
+		else
+			GetLinkCurve(mouse, pinPosition, GetScale(), points);
+		drawList.AddBezierCubic(points[0], points[1], points[2], points[3], UI::ToColorU32(color), std::max(1.0f, 2.0f * GetScale()));
+	}
+
+	void AnimationGraphCanvas::DrawContextMenu(const AnimationNodeRegistry& registry)
+	{
+		if (m_OpenMenu)
+		{
+			ImGui::OpenPopup("##AnimationGraphMenu");
+			m_OpenMenu = false;
+		}
+		if (!ImGui::BeginPopup("##AnimationGraphMenu"))
+			return;
+
+		if (m_MenuNode >= 0 && static_cast<size_t>(m_MenuNode) < m_Nodes.size())
+		{
+			const NodeLayout& node = m_Nodes[static_cast<size_t>(m_MenuNode)];
+			ImGui::TextDisabled("%s", node.Title.c_str());
+			ImGui::Separator();
+			if (node.HasDynamicInputs)
+			{
+				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+				const bool canAdd = descriptor && descriptor->DynamicInputs && node.DynamicInputs < descriptor->DynamicInputs->Max;
+				const bool canRemove = descriptor && descriptor->DynamicInputs && node.DynamicInputs > descriptor->DynamicInputs->Min;
+				if (ImGui::MenuItem("Add input", nullptr, false, canAdd))
+					Request("setNodeProperties", { { "node", node.Id }, { "dynamicInputs", node.DynamicInputs + 1 } });
+				UI::ItemProbe::Record("AnimationGraph.Menu.AddInput", canAdd);
+				if (ImGui::MenuItem("Remove input", nullptr, false, canRemove))
+					Request("setNodeProperties", { { "node", node.Id }, { "dynamicInputs", node.DynamicInputs - 1 } });
+				UI::ItemProbe::Record("AnimationGraph.Menu.RemoveInput", canRemove);
+			}
+			const bool canDelete = std::any_of(m_Selection.begin(), m_Selection.end(), [](const std::string& id) { return id != c_Result; });
+			if (ImGui::MenuItem("Delete", "Del", false, canDelete))
+				DeleteSelection();
+			UI::ItemProbe::Record("AnimationGraph.Menu.Delete", canDelete);
+			ImGui::EndPopup();
+			return;
+		}
+
+		// Node types by category, or those whose names hold the search text.
+		if (ImGui::IsWindowAppearing())
+			ImGui::SetKeyboardFocusHere();
+		UI::SearchField("AnimationGraph.Menu.Search", m_MenuFilter, "Search node types", ImGui::GetFontSize() * 14.0f);
+		ImGui::Separator();
+		auto matches = [this](const AnimationNodeDescriptor& descriptor)
+		{
+			if (m_MenuFilter.empty())
+				return true;
+			auto lower = [](std::string text)
+			{
+				std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+				return text;
+			};
+			const std::string filter = lower(m_MenuFilter);
+			return lower(descriptor.DisplayName).find(filter) != std::string::npos || lower(descriptor.Name).find(filter) != std::string::npos;
+		};
+		const std::function<void(const AnimationNodeDescriptor&)> item = [&](const AnimationNodeDescriptor& descriptor)
+		{
+			if (ImGui::MenuItem(descriptor.DisplayName.c_str()))
+			{
+				Request("addNode", { { "type", descriptor.Name }, { "graph", m_Owner },
+					{ "position", { std::round(m_MenuPosition.x), std::round(m_MenuPosition.y) } } }, true);
+			}
+			UI::ItemProbe::Record(fmt::format("AnimationGraph.Menu.Type.{}", descriptor.Name));
+			if (!descriptor.Description.empty() && UI::IsTooltipDue())
+				ImGui::SetTooltip("%s", descriptor.Description.c_str());
+		};
+		if (!m_MenuFilter.empty())
+		{
+			bool any = false;
+			for (const AnimationNodeDescriptor* descriptor : registry.GetAll())
+			{
+				if (!matches(*descriptor))
+					continue;
+				any = true;
+				item(*descriptor);
+			}
+			if (!any)
+				ImGui::TextDisabled("No node type matches");
+		}
+		else
+		{
+			// Categories are paths ("Blends/Directional"): a menu per level, as Esoterica's category tree.
+			MenuCategory categories;
+			for (const AnimationNodeDescriptor* descriptor : registry.GetAll())
+			{
+				MenuCategory* level = &categories;
+				std::string_view path = descriptor->Category;
+				while (!path.empty())
+				{
+					const size_t separator = path.find('/');
+					level = &level->Children[std::string(path.substr(0, separator))];
+					path = separator == std::string_view::npos ? std::string_view() : path.substr(separator + 1);
+				}
+				level->Types.push_back(descriptor);
+			}
+			DrawMenuCategory(categories, {}, item);
+			if (categories.Children.empty() && categories.Types.empty())
+				ImGui::TextDisabled("No node types are registered");
+		}
+		ImGui::EndPopup();
+	}
+
+	void AnimationGraphCanvas::Draw(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, uint64_t version, const EditFunction& edit,
+		const ImVec2& size)
+	{
+		ST_PROFILE_FUNCTION();
+		const std::string owner = AnimationGraphEdit::GetGraphOwner(data, graph);
+		const bool otherGraph = owner != m_Owner || graph != m_LayoutGraph;
+		m_Owner = owner;
+		const float fontSize = ImGui::GetFontSize();
+		m_Unit = fontSize / c_UnitsPerText;
+		if (version != m_LayoutVersion || otherGraph || fontSize != m_LayoutFontSize || &registry != m_LayoutRegistry || &data != m_LayoutData)
+		{
+			// Another graph starts without a selection or an interaction (an edited one keeps its selection).
+			if (otherGraph)
+			{
+				m_Drag = DragMode::None;
+				m_LeftPressed = false;
+				m_OtherPressed = false;
+				m_Selection.clear();
+			}
+			RebuildLayout(data, registry, graph);
+			m_LayoutVersion = version;
+			m_LayoutGraph = graph;
+			m_LayoutFontSize = fontSize;
+			m_LayoutRegistry = &registry;
+			m_LayoutData = &data;
+			m_PressedNode = -1;
+			m_PressedPin = {};
+			if (m_Drag == DragMode::Nodes || m_Drag == DragMode::Link)
+			{
+				m_Drag = DragMode::None;
+				m_LeftPressed = false;
+			}
+		}
+
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		const bool visible = ImGui::BeginChild("##AnimationGraphCanvas", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+			| ImGuiWindowFlags_NoMove);
+		ImGui::PopStyleVar();
+		if (!visible)
+		{
+			ImGui::EndChild();
+			return;
+		}
+		m_CanvasMin = ImGui::GetCursorScreenPos();
+		const ImVec2 canvasSize = ImMax(ImGui::GetContentRegionAvail(), ImVec2(1.0f, 1.0f));
+		m_CanvasMax = ImVec2(m_CanvasMin.x + canvasSize.x, m_CanvasMin.y + canvasSize.y);
+		View& view = CurrentView();
+		if (!view.Placed)
+			FitView(view, glm::vec2(canvasSize.x, canvasSize.y));
+
+		ImGui::InvisibleButton("##Canvas", canvasSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+		const bool hovered = ImGui::IsItemHovered();
+		m_Focused = ImGui::IsWindowFocused();
+		UI::ItemProbe::RecordRect("AnimationGraph.Canvas", m_CanvasMin, m_CanvasMax);
+		const ImVec2 mouse = ImGui::GetIO().MousePos;
+
+		if (hovered || m_Drag != DragMode::None)
+			UpdateHover(mouse);
+		else
+		{
+			m_HoveredNode = -1;
+			m_HoveredPin = {};
+			m_HoveredLink = -1;
+		}
+		HandleInput(data, registry, hovered, mouse);
+
+		ImDrawList& drawList = *ImGui::GetWindowDrawList();
+		drawList.PushClipRect(m_CanvasMin, m_CanvasMax, true);
+		m_DrawnNodes = 0;
+		m_DrawnLinks = 0;
+		DrawGrid(drawList);
+		DrawLinks(drawList);
+		DrawNodes(drawList);
+		DrawDragPreview(drawList, data, registry, mouse);
+		drawList.PopClipRect();
+
+		DrawContextMenu(registry);
+		ImGui::EndChild();
+
+		if (m_Pending)
+		{
+			PendingEdit pending = std::move(*m_Pending);
+			m_Pending.reset();
+			const std::optional<nlohmann::json> result = edit ? edit(pending.Action, pending.Parameters) : std::nullopt;
+			if (result && pending.SelectResult && result->contains("id") && (*result)["id"].is_string())
+				m_Selection = { (*result)["id"].get<std::string>() };
+			else if (result && pending.Action == "removeNodes")
+				m_Selection.clear();
+			// The next frame draws the edited document (or, refused, the one the edit was asked of).
+			m_LayoutVersion = ~version;
+		}
+	}
+
+}

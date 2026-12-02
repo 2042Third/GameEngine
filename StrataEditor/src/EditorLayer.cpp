@@ -10,6 +10,7 @@
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
 #include "Panels/ActivityPanel.h"
+#include "Panels/AnimationGraphPanel.h"
 #include "Panels/AssetInspectorPanel.h"
 #include "Panels/ConsolePanel.h"
 #include "Panels/ContentBrowserPanel.h"
@@ -278,7 +279,8 @@ namespace Strata
 			"Streaming (asset memory per pool against its budget, loads, uploads, the assets), Performance (where the frames go, stage by "
 			"stage), Problems (the last script build's errors and warnings, the scripts' crash with where it happened), Activity (every "
 			"command the person, agents and scripts ran: editor.activity), ProjectSettings (the project's settings, page by page: what "
-			"project.settings lists; needs a project), Console, ContentBrowser, Hierarchy, Inspector, AssetInspector (the "
+			"project.settings lists; needs a project), AnimationGraph (the node graph of the animation graph controller the Asset tab "
+			"shows: animgraph.info describes it), Console, ContentBrowser, Hierarchy, Inspector, AssetInspector (the "
 			"Asset tab: the inspected asset, its settings and preview), Viewport (the Scene view; \"Scene\" works too) or Game (the Game view: the "
 			"game through its camera); for the ContentBrowser, scripts: true shows its Scripts root "
 			"(the project's script files with their classes, as script.list lists them) and false its asset folders; for the Hierarchy, search "
@@ -523,6 +525,8 @@ namespace Strata
 		add(EditorPanels::c_Activity, "Activity", Icons::History, []() { return CreateScope<ActivityPanel>(); }, EditorPanelPlacement::Docked, false);
 		add(EditorPanels::c_ProjectSettings, "Project Settings", Icons::Settings2, [this]() { return CreateScope<ProjectSettingsPanel>(m_SettingsPages); },
 			EditorPanelPlacement::Docked, false);
+		add(EditorPanels::c_AnimationGraph, "Animation Graph", Icons::Workflow, []() { return CreateScope<AnimationGraphPanel>(); }, EditorPanelPlacement::Docked,
+			false);
 
 		if (ContentBrowserPanel* contentBrowser = m_Panels.Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser))
 		{
@@ -1635,6 +1639,8 @@ namespace Strata
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_Game).c_str(), center);
 		// Pages of fields need room: the Project Settings join the views when they open.
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_ProjectSettings).c_str(), center);
+		// So does the animation graph's canvas.
+		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_AnimationGraph).c_str(), center);
 		ImGui::DockBuilderFinish(dockspaceId);
 		// On first run the Content Browser is the bottom area's visible tab, and the Inspector the right one's (the Asset tab
 		// comes forward when an asset is inspected).
@@ -2413,6 +2419,7 @@ namespace Strata
 			dockNew(id, console);
 		// The Project Settings' pages need room: beside the Scene view.
 		dockNew(EditorPanels::c_ProjectSettings, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str()));
+		dockNew(EditorPanels::c_AnimationGraph, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str()));
 	}
 
 	bool EditorLayer::DrawAutomationPill()
