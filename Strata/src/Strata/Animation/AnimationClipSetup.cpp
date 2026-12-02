@@ -595,6 +595,11 @@ namespace Strata
 			for (const AnimationClipEvent& event : track.Events)
 				bytes += event.ID.capacity();
 		}
+		// The bound form (the clip is an asset of its own and counts there).
+		bytes += m_Events.capacity() * sizeof(AnimationClipSourceEvent) + m_EventNames.capacity() * sizeof(std::string)
+			+ m_ReverseOrder.capacity() * sizeof(uint32_t) + m_SyncTrack.GetEventCount() * sizeof(SyncTrack::Event);
+		for (const std::string& name : m_EventNames)
+			bytes += name.capacity();
 		return AssetMemoryUsage { bytes };
 	}
 

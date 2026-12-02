@@ -6,6 +6,7 @@
 #include "Strata/Core/Hash.h"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -425,6 +426,30 @@ namespace Strata
 		for (const std::string& target : m_TargetNames)
 			usage.Cpu += sizeof(std::string) + target.capacity();
 		return usage;
+	}
+
+	float AnimationClip::EstimateFrameRate() const
+	{
+		float shortest = 0.0f;
+		for (const AnimationChannel& channel : m_Channels)
+		{
+			for (uint32_t key = 1; key < channel.KeyCount; key++)
+			{
+				const float step = m_Times[channel.FirstTime + key] - m_Times[channel.FirstTime + key - 1];
+				if (step > 0.0f && (shortest == 0.0f || step < shortest))
+					shortest = step;
+			}
+		}
+		if (!(shortest > 0.0f))
+			return 0.0f;
+		float rate = 1.0f / shortest;
+		if (!(rate >= c_MinFrameRate * 0.99f && rate <= c_MaxFrameRate * 1.01f))
+			return 0.0f;
+		// Key times are floats: 1/30 s steps give 29.99... frames per second.
+		const float whole = std::round(rate);
+		if (std::abs(rate - whole) <= rate * 0.01f)
+			rate = whole;
+		return std::clamp(rate, c_MinFrameRate, c_MaxFrameRate);
 	}
 
 	uint64_t AnimationClip::GetKeyCount() const

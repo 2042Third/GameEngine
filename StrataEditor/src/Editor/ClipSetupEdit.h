@@ -25,8 +25,9 @@ namespace Strata
 		// canonical form (tabs, a final newline). Invalid content fails with the reason.
 		std::optional<std::string> BuildDocument(const AnimationClipSetupData& data, std::string* outError = nullptr);
 
-		// The setup's current data, read from the loaded asset (loading it if needed). Fails without a project, for assets
-		// that are not clip setups of the project (InvalidParameters) and for setups that do not load (Failed).
+		// The setup's data as saved: read from its file, not from the loaded asset, which a timeline drag may be previewing
+		// (an edit made meanwhile must not save the drag's data). Fails without a project, for assets that are not clip
+		// setups of the project (InvalidParameters) and for files that cannot be read or are not valid (Failed).
 		std::optional<AnimationClipSetupData> GetData(EditorContext& context, AssetHandle setup, std::string* outError = nullptr,
 			EditorCommandError* outErrorKind = nullptr);
 

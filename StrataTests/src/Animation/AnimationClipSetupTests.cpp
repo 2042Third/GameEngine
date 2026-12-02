@@ -1,10 +1,16 @@
 #include <doctest/doctest.h>
 
 #include "Animation/AnimationTestUtils.h"
+#include "Animation/GraphTestHarness.h"
+#include "Animation/TestGraphNodes.h"
 #include "TestHelpers.h"
 
+#include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationClipSetup.h"
-#include "Strata/Animation/AnimationClipSetupSource.h"
+#include "Strata/Animation/AnimationClipSource.h"
+#include "Strata/Animation/Graph/AnimationGraphNodes.h"
+#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
+#include "Strata/Animation/Graph/SampledEvents.h"
 #include "Strata/Asset/AssetDependencies.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Reflection/PropertyJson.h"
@@ -69,41 +75,107 @@ namespace
 		return data;
 	}
 
-	// A setup of one ID track (immediate events at the given seconds) of a clip of 1 second, and its source.
-	Ref<const AnimationClipSetupSource> MakeSource(std::vector<AnimationEventTrack> tracks, float clipDuration = 1.0f, bool loop = true)
+	// A setup of the given tracks for a clip of `clipDuration` seconds, bound to such a clip.
+	Ref<const AnimationClipSetup> MakeSource(std::vector<AnimationEventTrack> tracks, float clipDuration = 1.0f)
 	{
 		AnimationClipSetupData data;
 		data.Clip = c_SourceClip;
-		data.Loop = loop;
 		data.Tracks = std::move(tracks);
 		std::string error;
 		const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(std::move(data), &error);
 		REQUIRE_MESSAGE(setup, error);
-		const Ref<const AnimationClipSetupSource> source = AnimationClipSetupSource::Create(setup, CreateWaveClip(clipDuration));
+		const Ref<const AnimationClipSetup> source = AnimationClipSetup::Bind(*setup, CreateWaveClip(clipDuration));
 		REQUIRE(source);
 		return source;
 	}
 
-	Ref<const AnimationClipSetupSource> MakeImmediateSource(std::vector<std::pair<float, const char*>> events, bool loop = true)
+	// A bound setup of one ID track (immediate events at the given fractions) of a clip of 1 second.
+	Ref<const AnimationClipSetup> MakeImmediateSource(std::vector<std::pair<float, const char*>> events)
 	{
 		std::vector<AnimationClipEvent> list;
 		for (const auto& [time, id] : events)
 			list.push_back(MakeEvent(time, 0.0f, id));
-		return MakeSource({ MakeTrack("Events", AnimationEventType::ID, AnimationEventTrackKind::Immediate, std::move(list)) }, 1.0f, loop);
+		return MakeSource({ MakeTrack("Events", AnimationEventType::ID, AnimationEventTrackKind::Immediate, std::move(list)) });
 	}
 
-	// The names of an update's events, in order.
-	std::vector<std::string> Sample(const AnimationClipSetupSource& source, float from, float delta, bool loop = true)
+	// Whether two sampled events are the same event of the source: the Clip node's test (Esoterica's), the name's text
+	// by address.
+	bool IsSameSourceEvent(const SampledEvent& a, const SampledEvent& b)
+	{
+		return !a.IsGraphEvent && !b.IsGraphEvent && a.ID == b.ID && a.Name.data() == b.Name.data() && a.Name.size() == b.Name.size()
+			&& a.EventType == b.EventType && a.SourceNode == b.SourceNode;
+	}
+
+	// An update that moves the playhead from `from` by `delta` (fractions of the clip; less than a loop either way), asked
+	// of the source as the Clip node asks (Esoterica's AnimationClipNode): one stretch, or across the loop boundary the
+	// stretch to the end and the one from the start in the playing direction, keeping a duration event sampled in both
+	// once (its later sample). A clip that does not loop stops at its ends.
+	std::vector<SampledEvent> SampleUpdate(const AnimationClipSource& source, float from, float delta, bool loop = true)
 	{
 		SampledEventBuffer buffer;
-		const SampledEventRange range = source.SampleEvents(from, delta, loop, buffer);
-		std::vector<std::string> names;
-		for (const SampledEvent& event : buffer.GetEvents(range))
+		const bool backwards = delta < 0.0f;
+		auto stretch = [&](float start, float end)
+		{
+			AnimationClipEventQuery query;
+			query.From = start;
+			query.To = end;
+			query.PlayInReverse = backwards;
+			source.SampleEvents(query, buffer);
+		};
+		float to = from + delta;
+		if (!loop)
+			to = std::clamp(to, 0.0f, 1.0f);
+		if (to >= 0.0f && to <= 1.0f)
+		{
+			stretch(std::min(from, to), std::max(from, to));
+		}
+		else if (!backwards)
+		{
+			stretch(from, 1.0f);
+			stretch(0.0f, to - 1.0f);
+		}
+		else
+		{
+			stretch(0.0f, from);
+			stretch(to + 1.0f, 1.0f);
+		}
+		std::vector<SampledEvent> events(buffer.GetEvents().begin(), buffer.GetEvents().end());
+		for (size_t later = events.size(); later-- > 0;)
+		{
+			for (size_t earlier = 0; earlier < later; earlier++)
+			{
+				if (IsSameSourceEvent(events[earlier], events[later]))
+				{
+					events.erase(events.begin() + static_cast<std::ptrdiff_t>(earlier));
+					break;
+				}
+			}
+		}
+		return events;
+	}
+
+	using Names = std::vector<std::string>;
+
+	// The names of an update's events, in order.
+	Names Sample(const AnimationClipSource& source, float from, float delta, bool loop = true)
+	{
+		Names names;
+		for (const SampledEvent& event : SampleUpdate(source, from, delta, loop))
 			names.emplace_back(event.Name);
 		return names;
 	}
 
-	using Names = std::vector<std::string>;
+	// The events of one stretch, asked directly.
+	std::vector<SampledEvent> SampleStretch(const AnimationClipSource& source, float from, float to, bool reverse = false)
+	{
+		SampledEventBuffer buffer;
+		AnimationClipEventQuery query;
+		query.From = from;
+		query.To = to;
+		query.PlayInReverse = reverse;
+		source.SampleEvents(query, buffer);
+		return std::vector<SampledEvent>(buffer.GetEvents().begin(), buffer.GetEvents().end());
+	}
 
 	nlohmann::json ToDocument(const AnimationClipSetupData& data)
 	{
@@ -309,21 +381,35 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(references.empty());
 	}
 
-	TEST_CASE("The source turns events into fractions of the loaded clip, leaving out those past its end")
+	TEST_CASE("A setup bound to its loaded clip is the clip source a Clip node plays, in fractions of the clip")
 	{
 		AnimationClipSetupData data = MakeWalkSetup();
 		data.Tracks[1].Events.push_back(MakeEvent(3.0f, 0.0f, "Late")); // Past the end of a 2 second clip
 		data.Tracks[2].Events[0].Duration = 2.0f;                        // Reaches past the end: cut at it
 		const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(data);
 		REQUIRE(setup);
+		setup->Handle = UUID(0x5EC0000000000010ull);
+		// As loaded it is unbound: no clip to play, the default sync track and no events.
+		CHECK_FALSE(setup->IsBound());
+		CHECK(setup->GetAnimationClip() == nullptr);
+		CHECK(setup->GetSyncTrack() == SyncTrack::GetDefault());
+		CHECK(SampleStretch(*setup, 0.0f, 1.0f).empty());
+
 		const Ref<AnimationClip> clip = CreateWaveClip(2.0f);
-		const Ref<const AnimationClipSetupSource> source = AnimationClipSetupSource::Create(setup, clip);
+		const Ref<const AnimationClipSetup> source = AnimationClipSetup::Bind(*setup, clip);
 		REQUIRE(source);
+		CHECK(source->Handle == setup->Handle);
+		CHECK(source->GetData() == setup->GetData());
+		CHECK(source->IsBound());
 		CHECK(source->GetDuration() == 2.0f);
 		CHECK(source->GetDroppedEventCount() == 1);
-		CHECK(source->IsLooping());
-		CHECK_FALSE(source->SamplesRootMotion());
-		CHECK(&source->GetClip() == clip.get());
+		CHECK(source->GetBoundClip() == clip);
+		// What a Clip node does with its resource: a clip setup asset that is an AnimationClipSource playing the clip.
+		const Ref<Asset> resource = std::const_pointer_cast<AnimationClipSetup>(source);
+		CHECK(resource->GetType() == AssetType::AnimationClipSetup);
+		const AnimationClipSource* clipSource = dynamic_cast<const AnimationClipSource*>(resource.get());
+		REQUIRE(clipSource);
+		CHECK(clipSource->GetAnimationClip() == clip.get());
 
 		const std::span<const AnimationClipSourceEvent> events = source->GetEvents();
 		REQUIRE(events.size() == 7);
@@ -340,34 +426,59 @@ TEST_SUITE("Animation.ClipSetup")
 			if (event.Type == AnimationEventType::Foot)
 			{
 				CHECK(event.ID == MakeAnimationID(FootPhaseToString(event.Foot)));
+				CHECK(event.Name == FootPhaseToString(event.Foot));
 				CHECK(event.Duration == 1.0f);
 			}
 			if (event.Name == "Step")
 				CHECK_FALSE(event.IsDurationEvent());
 		}
+		// Every event views text of its own.
+		for (size_t index = 1; index < events.size(); index++)
+			CHECK(events[index - 1].Name.data() != events[index].Name.data());
 
 		// The sync track: a marker at each foot phase's start, named by the phase.
-		const SyncTrack& sync = source->GetSyncTrack();
+		const SyncTrack& sync = clipSource->GetSyncTrack();
 		REQUIRE(sync.GetEventCount() == 2);
 		CHECK(sync.GetEvents()[0].ID == MakeAnimationID("LeftFootDown"));
 		CHECK(sync.GetEvents()[0].StartTime == 0.0f);
 		CHECK(sync.GetEvents()[0].Duration == doctest::Approx(0.5f));
 		CHECK(sync.GetEvents()[1].ID == MakeAnimationID("RightFootDown"));
 
-		// A setup of another clip, or a missing one, makes no source.
+		// Another clip than the one named, or none, binds nothing.
 		const Ref<AnimationClip> other = CreateWaveClip(2.0f);
 		other->Handle = UUID(0x5EC0000000000002ull);
-		CHECK_FALSE(AnimationClipSetupSource::Create(setup, other));
-		CHECK_FALSE(AnimationClipSetupSource::Create(setup, nullptr));
-		CHECK_FALSE(AnimationClipSetupSource::Create(nullptr, clip));
+		CHECK_FALSE(AnimationClipSetup::Bind(*setup, other));
+		CHECK_FALSE(AnimationClipSetup::Bind(*setup, nullptr));
 		other->Handle = c_SourceClip;
-		CHECK(AnimationClipSetupSource::Create(setup, other));
+		CHECK(AnimationClipSetup::Bind(*setup, other));
+	}
+
+	TEST_CASE("GetBound shares one bound setup per clip object and binds again when the clip is replaced")
+	{
+		const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(MakeWalkSetup());
+		REQUIRE(setup);
+		const Ref<AnimationClip> clip = CreateWaveClip(2.0f);
+		const Ref<const AnimationClipSetup> first = setup->GetBound(clip);
+		REQUIRE(first);
+		CHECK(setup->GetBound(clip) == first);
+		CHECK(setup->GetBound(nullptr) == nullptr);
+
+		// A re-imported clip is another object: the setup is bound to it, and instances holding the first keep it whole.
+		const Ref<AnimationClip> reimported = CreateWaveClip(1.0f);
+		const Ref<const AnimationClipSetup> second = setup->GetBound(reimported);
+		REQUIRE(second);
+		CHECK(second != first);
+		CHECK(second->GetBoundClip() == reimported);
+		CHECK(second->GetDuration() == 1.0f);
+		CHECK(setup->GetBound(reimported) == second);
+		CHECK(first->GetBoundClip() == clip);
+		CHECK(first->GetDuration() == 2.0f);
 	}
 
 	TEST_CASE("The sync track comes from the marked track's starts: offsets, one marker, none")
 	{
 		// Markers not starting at 0: the last event wraps around to the first.
-		const Ref<const AnimationClipSetupSource> offset = MakeSource({ MakeTrack("Sync", AnimationEventType::ID, AnimationEventTrackKind::Immediate,
+		const Ref<const AnimationClipSetup> offset = MakeSource({ MakeTrack("Sync", AnimationEventType::ID, AnimationEventTrackKind::Immediate,
 			{ MakeEvent(0.25f, 0.0f, "A"), MakeEvent(0.75f, 0.0f, "B") }, true) });
 		REQUIRE(offset->GetSyncTrack().GetEventCount() == 2);
 		CHECK(offset->GetSyncTrack().GetEvents()[0].StartTime == 0.25f);
@@ -376,7 +487,7 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(offset->GetSyncTrack().GetEvents()[1].Duration == doctest::Approx(0.5f));
 
 		// One marker: one event over the whole loop, starting at it.
-		const Ref<const AnimationClipSetupSource> single = MakeSource({ MakeTrack("Sync", AnimationEventType::ID, AnimationEventTrackKind::Immediate,
+		const Ref<const AnimationClipSetup> single = MakeSource({ MakeTrack("Sync", AnimationEventType::ID, AnimationEventTrackKind::Immediate,
 			{ MakeEvent(0.4f, 0.0f, "Only") }, true) });
 		REQUIRE(single->GetSyncTrack().GetEventCount() == 1);
 		CHECK(single->GetSyncTrack().GetEvents()[0].ID == MakeAnimationID("Only"));
@@ -384,76 +495,83 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(single->GetSyncTrack().GetEvents()[0].Duration == doctest::Approx(1.0f));
 
 		// No sync track (or an empty one): the default track of one event.
-		const Ref<const AnimationClipSetupSource> none = MakeImmediateSource({ { 0.5f, "A" } });
+		const Ref<const AnimationClipSetup> none = MakeImmediateSource({ { 0.5f, "A" } });
 		CHECK(none->GetSyncTrack() == SyncTrack::GetDefault());
-		const Ref<const AnimationClipSetupSource> empty = MakeSource({ MakeTrack("Sync", AnimationEventType::Foot, AnimationEventTrackKind::Duration, {}, true) });
+		const Ref<const AnimationClipSetup> empty = MakeSource({ MakeTrack("Sync", AnimationEventType::Foot, AnimationEventTrackKind::Duration, {}, true) });
 		CHECK(empty->GetSyncTrack() == SyncTrack::GetDefault());
 
 		// Transition markers name sync events by their optional id.
 		AnimationClipEvent marker = MakeEvent(0.0f, 0.5f, "Window");
-		const Ref<const AnimationClipSetupSource> transitions = MakeSource({ MakeTrack("Sync", AnimationEventType::Transition,
+		const Ref<const AnimationClipSetup> transitions = MakeSource({ MakeTrack("Sync", AnimationEventType::Transition,
 			AnimationEventTrackKind::Duration, { marker, MakeEvent(0.5f, 0.5f) }, true) });
 		REQUIRE(transitions->GetSyncTrack().GetEventCount() == 2);
 		CHECK(transitions->GetSyncTrack().GetEvents()[0].ID == MakeAnimationID("Window"));
 		CHECK(transitions->GetSyncTrack().GetEvents()[1].ID == c_NoAnimationID);
 	}
 
-	TEST_CASE("Immediate events are sampled once as the playhead passes them, forward, across loops and backwards")
+	TEST_CASE("Immediate events are sampled once as the playhead passes them, forward, across the loop and backwards")
 	{
-		const Ref<const AnimationClipSetupSource> source = MakeImmediateSource({ { 0.0f, "Start" }, { 0.25f, "A" }, { 0.5f, "B" }, { 0.75f, "C" } });
+		const Ref<const AnimationClipSetup> source = MakeImmediateSource({ { 0.0f, "Start" }, { 0.25f, "A" }, { 0.5f, "B" }, { 0.75f, "C" } });
 		// From where the playhead was (included) to where it is (excluded).
 		CHECK(Sample(*source, 0.0f, 0.25f) == Names { "Start" });
 		CHECK(Sample(*source, 0.25f, 0.25f) == Names { "A" });
 		CHECK(Sample(*source, 0.3f, 0.1f).empty());
 		CHECK(Sample(*source, 0.0f, 0.0f).empty());
-		// Across the loop: to the end, then from the start, in that order.
+		// Across the loop: the stretch to the end, then the one from the start.
 		CHECK(Sample(*source, 0.6f, 0.5f) == Names { "C", "Start" });
 		CHECK(Sample(*source, 0.8f, 0.5f) == Names { "Start", "A" });
-		// A whole loop or more: every event once, in the order the playhead reaches them.
-		CHECK(Sample(*source, 0.6f, 2.5f) == Names { "C", "Start", "A", "B" });
-		CHECK(Sample(*source, 0.25f, 1.0f) == Names { "A", "B", "C", "Start" });
-		CHECK(Sample(*source, 0.0f, 1000.0f) == Names { "Start", "A", "B", "C" });
 
-		// Backwards: mirrored, ends first.
+		// Backwards: mirrored, the playhead meets ends first and the clip's start is the trailing edge.
 		CHECK(Sample(*source, 0.6f, -0.2f) == Names { "B" });
 		CHECK(Sample(*source, 0.5f, -0.25f) == Names { "B" });
 		CHECK(Sample(*source, 0.25f, -0.5f) == Names { "A", "Start" });
-		CHECK(Sample(*source, 0.6f, -3.0f) == Names { "B", "A", "Start", "C" });
 
 		// Not looping: the playhead stops at the ends, where the end's events fire once.
 		CHECK(Sample(*source, 0.6f, 5.0f, false) == Names { "C" });
 		CHECK(Sample(*source, 0.1f, -5.0f, false) == Names { "Start" });
-		const Ref<const AnimationClipSetupSource> end = MakeImmediateSource({ { 1.0f, "End" } }, false);
+		const Ref<const AnimationClipSetup> end = MakeImmediateSource({ { 1.0f, "End" } });
 		CHECK(Sample(*end, 0.5f, 0.5f, false) == Names { "End" });
 		CHECK(Sample(*end, 0.9f, 0.5f) == Names { "End" });
-		// Invalid times sample nothing.
+		// Invalid stretches sample nothing.
 		CHECK(Sample(*source, std::nanf(""), 0.1f).empty());
-		CHECK(Sample(*source, 0.1f, INFINITY).empty());
+		CHECK(SampleStretch(*source, 0.6f, 0.4f).empty());
+		CHECK(SampleStretch(*source, 0.0f, INFINITY).empty());
 	}
 
 	TEST_CASE("A clip held at its end does not repeat its last frame's events (Esoterica's trailing edge)")
 	{
-		// Esoterica includes the trailing edge whenever an update ends at 1, so a clip that stopped at its end sampled its
-		// last frame's events again in every update that followed. Only the update that reaches the end does here.
-		const Ref<const AnimationClipSetupSource> source = MakeImmediateSource({ { 1.0f, "End" } }, false);
+		// Esoterica includes the trailing edge whenever a stretch ends at 1, so a clip that stopped at its end sampled its
+		// last frame's events again in every update that followed (the Clip node asks for [1, 1] then). Only the stretch
+		// that reaches the end does here.
+		const Ref<const AnimationClipSetup> source = MakeImmediateSource({ { 1.0f, "End" } });
 		CHECK(Sample(*source, 0.75f, 0.25f, false) == Names { "End" });
 		CHECK(Sample(*source, 1.0f, 0.25f, false).empty());
 		CHECK(Sample(*source, 1.0f, 0.0f, false).empty());
+		CHECK(SampleStretch(*source, 1.0f, 1.0f).empty());
 		// A looping clip at its end samples it once too: the next update starts past it.
 		CHECK(Sample(*source, 1.0f, 0.25f, true).empty());
+		// Playing in reverse the start is the end: held there, its events do not repeat either.
+		const Ref<const AnimationClipSetup> start = MakeImmediateSource({ { 0.0f, "Start" } });
+		CHECK(SampleStretch(*start, 0.0f, 0.25f, true).size() == 1);
+		CHECK(SampleStretch(*start, 0.0f, 0.0f, true).empty());
 	}
 
-	TEST_CASE("Duration events enter, continue and exit, once per update, in either direction")
+	TEST_CASE("Duration events enter, continue and exit, once per stretch, in either direction")
 	{
 		// A span over [0.25, 0.75] of the clip, sampled in steps of an eighth (exact in floats).
-		const Ref<const AnimationClipSetupSource> source = MakeSource({ MakeTrack("Spans", AnimationEventType::ID, AnimationEventTrackKind::Duration,
+		const Ref<const AnimationClipSetup> source = MakeSource({ MakeTrack("Spans", AnimationEventType::ID, AnimationEventTrackKind::Duration,
 			{ MakeEvent(0.25f, 0.5f, "Span") }) });
 		std::vector<float> forward;
 		for (int step = 0; step < 8; step++)
 		{
 			SampledEventBuffer buffer;
-			const SampledEventRange range = source->SampleEvents(step * 0.125f, 0.125f, buffer, 7, false);
-			for (const SampledEvent& event : buffer.GetEvents(range))
+			AnimationClipEventQuery query;
+			query.From = step * 0.125f;
+			query.To = (step + 1) * 0.125f;
+			query.Node = 7;
+			query.IsFromActiveBranch = false;
+			source->SampleEvents(query, buffer);
+			for (const SampledEvent& event : buffer.GetEvents())
 			{
 				CHECK(event.Name == "Span");
 				CHECK(event.Duration == 0.5f);
@@ -466,13 +584,11 @@ TEST_SUITE("Animation.ClipSetup")
 		}
 		CHECK(forward == std::vector<float> { 0.25f, 0.5f, 0.75f, 1.0f });
 
-		// Backwards the playhead meets the end first; the percentage counts in the playing direction.
+		// In reverse the playhead meets the end first; the percentage counts in the playing direction.
 		std::vector<float> backward;
 		for (int step = 0; step < 8; step++)
 		{
-			SampledEventBuffer buffer;
-			const SampledEventRange range = source->SampleEvents(1.0f - step * 0.125f, -0.125f, buffer);
-			for (const SampledEvent& event : buffer.GetEvents(range))
+			for (const SampledEvent& event : SampleStretch(*source, 1.0f - (step + 1) * 0.125f, 1.0f - step * 0.125f, true))
 				backward.push_back(event.PercentageThrough);
 		}
 		CHECK(backward == std::vector<float> { 0.25f, 0.5f, 0.75f, 1.0f });
@@ -481,49 +597,53 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(Sample(*source, 0.5f, 0.0f) == Names { "Span" });
 		CHECK(Sample(*source, 0.25f, 0.0f).empty());
 		CHECK(Sample(*source, 0.75f, 0.0f).empty());
-		// Left in the update that passes its end: exit once, never again from its end (Esoterica's inclusive overlap
-		// sampled it again in an update starting exactly at its end).
-		CHECK(Sample(*source, 0.75f, 0.125f).empty());
+		// Left in the stretch that passes its end: exit once, never again from its end (Esoterica's inclusive overlap
+		// sampled it again in a stretch starting exactly at its end), in either direction.
+		CHECK(SampleStretch(*source, 0.75f, 0.875f).empty());
+		CHECK(SampleStretch(*source, 0.125f, 0.25f, true).empty());
 
 		// A span over the whole clip comes once in an update across the loop, as far through as the playhead is now.
-		const Ref<const AnimationClipSetupSource> whole = MakeSource({ MakeTrack("Spans", AnimationEventType::ID, AnimationEventTrackKind::Duration,
+		const Ref<const AnimationClipSetup> whole = MakeSource({ MakeTrack("Spans", AnimationEventType::ID, AnimationEventTrackKind::Duration,
 			{ MakeEvent(0.0f, 1.0f, "Whole") }) });
-		SampledEventBuffer buffer;
-		SampledEventRange range = whole->SampleEvents(0.875f, 0.25f, buffer);
-		REQUIRE(range.GetLength() == 1);
-		CHECK(buffer.GetEvents(range)[0].PercentageThrough == 0.125f);
-		// Over a whole loop it comes once too, the events active where the update began first.
-		const Ref<const AnimationClipSetupSource> mixed = MakeSource({
-			MakeTrack("Spans", AnimationEventType::ID, AnimationEventTrackKind::Duration, { MakeEvent(0.25f, 0.5f, "Span") }),
-			MakeTrack("Points", AnimationEventType::ID, AnimationEventTrackKind::Immediate, { MakeEvent(0.125f, 0.0f, "Early"), MakeEvent(0.875f, 0.0f, "Late") }) });
-		buffer.Reset();
-		range = mixed->SampleEvents(0.5f, 1.25f, buffer);
-		std::vector<std::string> names;
-		for (const SampledEvent& event : buffer.GetEvents(range))
-			names.emplace_back(event.Name);
-		CHECK(names == Names { "Span", "Late", "Early" });
-		// The update ends at 0.75, the span's end: it was left.
-		CHECK(buffer.GetEvents(range)[0].PercentageThrough == 1.0f);
-		buffer.Reset();
-		range = mixed->SampleEvents(0.0f, 1.375f, buffer);
-		REQUIRE(range.GetLength() == 3);
-		CHECK(buffer.GetEvents(range)[0].Name == "Early");
-		CHECK(buffer.GetEvents(range)[1].PercentageThrough == 0.25f);
+		std::vector<SampledEvent> events = SampleUpdate(*whole, 0.875f, 0.25f);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].PercentageThrough == 0.125f);
+		events = SampleUpdate(*whole, 0.125f, -0.25f);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].PercentageThrough == 0.125f);
+	}
+
+	TEST_CASE("Two events of one foot phase sampled across the loop boundary both come")
+	{
+		// The Clip node keeps an event sampled on both sides of the boundary once, telling events apart by the address of
+		// their name: events of the same phase must not share it (a static phase name did).
+		AnimationClipEvent first = MakeEvent(0.0f, 0.25f);
+		first.Foot = FootPhase::LeftFootDown;
+		AnimationClipEvent passing = MakeEvent(0.25f, 0.25f);
+		passing.Foot = FootPhase::RightFootPassing;
+		AnimationClipEvent second = MakeEvent(0.5f, 0.5f);
+		second.Foot = FootPhase::LeftFootDown;
+		const Ref<const AnimationClipSetup> source = MakeSource({ MakeTrack("Feet", AnimationEventType::Foot, AnimationEventTrackKind::Duration,
+			{ first, passing, second }) });
+		const std::vector<SampledEvent> events = SampleUpdate(*source, 0.875f, 0.25f);
+		REQUIRE(events.size() == 2);
+		CHECK(events[0].Foot == FootPhase::LeftFootDown);
+		CHECK(events[0].PercentageThrough == 1.0f); // The second one, left at the end
+		CHECK(events[1].Foot == FootPhase::LeftFootDown);
+		CHECK(events[1].PercentageThrough == 0.5f); // The first one, entered from the start
 	}
 
 	TEST_CASE("Sampled events carry their type, foot phase, transition rule and length; a full buffer drops and counts")
 	{
 		const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(MakeWalkSetup());
 		REQUIRE(setup);
-		const Ref<const AnimationClipSetupSource> source = AnimationClipSetupSource::Create(setup, CreateWaveClip(2.0f));
+		const Ref<const AnimationClipSetup> source = AnimationClipSetup::Bind(*setup, CreateWaveClip(2.0f));
 		REQUIRE(source);
-		SampledEventBuffer buffer;
-		const SampledEventRange range = source->SampleEvents(0.0f, 0.3f, buffer);
 		bool foot = false;
 		bool block = false;
 		bool exitWindow = false;
 		bool step = false;
-		for (const SampledEvent& event : buffer.GetEvents(range))
+		for (const SampledEvent& event : SampleStretch(*source, 0.0f, 0.3f))
 		{
 			if (event.EventType == AnimationEventType::Foot)
 			{
@@ -556,50 +676,110 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(step);
 
 		SampledEventBuffer small(2);
-		const SampledEventRange clipped = source->SampleEvents(0.0f, 1.5f, small);
-		CHECK(clipped.GetLength() == 2);
+		AnimationClipEventQuery query;
+		query.To = 1.0f;
+		source->SampleEvents(query, small);
+		CHECK(small.GetCount() == 2);
 		CHECK(small.GetDroppedCount() > 0);
 	}
 
-	TEST_CASE("Over 100,000 updates of any size, every passed event comes exactly once and in order")
+	TEST_CASE("A node's asset property may accept clips and clip setups: the schema names both, the definition no single type")
+	{
+		// What the Clip node's Clip property becomes when the integration lets it play clip setups.
+		const AnimationNodePropertyDescriptor clip = AnimationNodeProperty::Asset("Clip", { AssetType::AnimationClip, AssetType::AnimationClipSetup },
+			"What it plays");
+		CHECK(clip.Info.AssetFilter == AssetType::AnimationClip);
+		CHECK(clip.AcceptsAssetType(AssetType::AnimationClip));
+		CHECK(clip.AcceptsAssetType(AssetType::AnimationClipSetup));
+		CHECK_FALSE(clip.AcceptsAssetType(AssetType::Skeleton));
+		CHECK_FALSE(clip.AcceptsAssetType(AssetType::None));
+		const std::string description = GetAnimationPropertySchema(clip)["description"].get<std::string>();
+		CHECK_MESSAGE(description.find("of an AnimationClip or AnimationClipSetup, or null") != std::string::npos, description);
+		const AnimationNodePropertyDescriptor single = AnimationNodeProperty::Asset("Skeleton", AssetType::Skeleton, "One type");
+		CHECK(single.AcceptsAssetType(AssetType::Skeleton));
+		CHECK_FALSE(single.AcceptsAssetType(AssetType::AnimationClip));
+		CHECK(GetAnimationPropertySchema(single)["description"].get<std::string>().find("of a Skeleton, or null") != std::string::npos);
+		CHECK_FALSE(AnimationNodeProperty::Bool("Flag", false, "Not an asset").AcceptsAssetType(AssetType::AnimationClip));
+
+		AnimationNodeRegistry registry;
+		RegisterAnimationGraphNodes(registry);
+		AnimationNodeDescriptor clock = MakeAnimationNodeDescriptor<TestClockNode>("Test.SetupClock", "Test/Pose", GraphValueType::Pose, "Time without motion");
+		clock.Properties.push_back(AnimationNodeProperty::Float("Duration", 1.0f, 0.01f, 100.0f, "Seconds"));
+		clock.Properties.push_back(AnimationNodeProperty::Int("Markers", 1, 1, 8, "Sync events"));
+		clock.Properties.push_back(clip);
+		clock.MaxTasksPerUpdate = 1;
+		std::string error;
+		REQUIRE_MESSAGE(registry.Register(std::move(clock), &error), error);
+		registry.Freeze();
+		const nlohmann::json content = GraphContentJson(nlohmann::json::array({ NodeJson("Clock", "Test.SetupClock", { { "Clip", "00000000000000AB" } }) }),
+			nlohmann::json::array({ LinkJson("Clock", "$Result", "Pose") }));
+		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(content, registry);
+		REQUIRE(definition);
+		REQUIRE(definition->GetResources().size() == 1);
+		CHECK(definition->GetResources()[0].Handle == UUID(0xAB));
+		CHECK(definition->GetResources()[0].Type == AssetType::None);
+	}
+
+	TEST_CASE("A clip's frame rate is estimated from its shortest key step, for editors counting in its frames")
+	{
+		auto clipWithTimes = [](std::vector<float> times)
+		{
+			std::vector<float> values(times.size() * 3, 0.0f);
+			for (size_t index = 0; index < times.size(); index++)
+				values[index * 3] = static_cast<float>(index);
+			std::vector<AnimationChannelData> channels;
+			channels.push_back(MakeChannel("Shoulder", AnimationPath::Translation, AnimationInterpolation::Linear, std::move(times), std::move(values)));
+			std::string error;
+			Ref<AnimationClip> clip = AnimationClip::Create("Steps", std::move(channels), &error);
+			REQUIRE_MESSAGE(clip, error);
+			return clip;
+		};
+		// Baked at 24 frames per second, with keys the reduction removed between.
+		CHECK(clipWithTimes({ 0.0f, 1.0f / 24.0f, 2.0f / 24.0f, 10.0f / 24.0f, 11.0f / 24.0f })->EstimateFrameRate() == 24.0f);
+		CHECK(clipWithTimes({ 0.0f, 1.0f / 30.0f, 0.5f })->EstimateFrameRate() == 30.0f);
+		CHECK(clipWithTimes({ 0.0f, 3.0f / 60.0f, 4.0f / 60.0f })->EstimateFrameRate() == 60.0f);
+		// Keys that are no sampling: hand-placed ones half a second apart, a single key, a step finer than 240 per second.
+		CHECK(CreateWaveClip(1.0f)->EstimateFrameRate() == 0.0f);
+		CHECK(clipWithTimes({ 0.0f })->EstimateFrameRate() == 0.0f);
+		CHECK(clipWithTimes({ 0.0f, 0.001f, 1.0f })->EstimateFrameRate() == 0.0f);
+	}
+
+	TEST_CASE("Over 100,000 updates of up to a loop, asked as the Clip node asks, every passed event comes exactly once and in order")
 	{
 		// Events at odd 128ths, steps of whole 64ths (exact in floats, so no event sits on an update's edge): every
 		// crossing of an event's position by the playhead samples it once.
 		const std::vector<std::pair<float, const char*>> events = { { 3.0f / 128.0f, "A" }, { 37.0f / 128.0f, "B" }, { 77.0f / 128.0f, "C" },
 			{ 121.0f / 128.0f, "D" } };
-		const Ref<const AnimationClipSetupSource> source = MakeImmediateSource(events);
+		const Ref<const AnimationClipSetup> source = MakeImmediateSource(events);
 		uint32_t random = 12345u;
 		int64_t position = 0; // In 64ths of the clip, unwrapped
 		std::vector<int64_t> counts(events.size(), 0);
-		SampledEventBuffer buffer;
 		for (int update = 0; update < 100000; update++)
 		{
 			random = random * 1664525u + 1013904223u;
-			// Mostly small steps, sometimes several loops, a quarter of them backwards.
+			// Mostly small steps, sometimes almost a whole loop, a quarter of them backwards.
 			int64_t step = static_cast<int64_t>((random >> 8) % 24u);
 			if ((random >> 4) % 97u == 0)
-				step += 64 * static_cast<int64_t>(1 + (random >> 12) % 3u);
+				step += 40;
 			if ((random >> 20) % 4u == 0)
 				step = -step;
 			const int64_t wrapped = ((position % 64) + 64) % 64;
-			buffer.Reset();
-			const SampledEventRange range = source->SampleEvents(static_cast<float>(wrapped) / 64.0f, static_cast<float>(step) / 64.0f, buffer);
+			const std::vector<SampledEvent> sampled = SampleUpdate(*source, static_cast<float>(wrapped) / 64.0f, static_cast<float>(step) / 64.0f);
 
-			// Expected: per event, how often the playhead crosses it; the order is the order of the first crossings.
+			// Expected: the events the playhead crosses, in the order it crosses them.
 			std::vector<std::pair<int64_t, size_t>> expected;
 			for (size_t index = 0; index < events.size(); index++)
 			{
 				const int64_t at = static_cast<int64_t>(events[index].first * 128.0f); // In 128ths
 				const int64_t from = position * 2;
 				const int64_t to = (position + step) * 2;
-				// Distance (in 128ths) from the start to the first crossing in the playing direction.
+				// Distance (in 128ths) from the start to the crossing in the playing direction.
 				int64_t distance = step >= 0 ? (((at - from) % 128) + 128) % 128 : (((from - at) % 128) + 128) % 128;
 				const int64_t length = step >= 0 ? to - from : from - to;
 				if (distance < length)
 					expected.emplace_back(distance, index);
 			}
 			std::sort(expected.begin(), expected.end());
-			const std::span<SampledEvent> sampled = buffer.GetEvents(range);
 			REQUIRE(sampled.size() == expected.size());
 			for (size_t index = 0; index < expected.size(); index++)
 			{
@@ -634,11 +814,11 @@ TEST_SUITE("Animation.ClipSetup.Sweep")
 			REQUIRE(again);
 			CHECK(again->GetData() == setup->GetData());
 			// And its source samples without trouble on any clip.
-			const Ref<const AnimationClipSetupSource> source = AnimationClipSetupSource::Create(setup, CreateWaveClip(2.0f));
+			const Ref<const AnimationClipSetup> source = AnimationClipSetup::Bind(*setup, CreateWaveClip(2.0f));
 			REQUIRE(source);
-			SampledEventBuffer buffer;
-			source->SampleEvents(0.5f, 1.75f, buffer);
-			source->SampleEvents(0.5f, -0.3f, buffer);
+			SampleUpdate(*source, 0.5f, 0.75f);
+			SampleUpdate(*source, 0.5f, -0.3f);
+			SampleStretch(*source, 0.0f, 1.0f, true);
 		};
 		for (const size_t length : Tests::SelectSweepOffsets(text.size(), {}, 0, 256))
 			check(std::string_view(text).substr(0, length));

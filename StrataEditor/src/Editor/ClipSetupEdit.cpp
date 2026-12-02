@@ -4,7 +4,6 @@
 #include "Editor/EditorContext.h"
 
 #include <Strata/Animation/AnimationClip.h>
-#include <Strata/Animation/AnimationClipSetupSource.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/JsonUtils.h>
@@ -58,13 +57,21 @@ namespace Strata
 					EditorCommandError::InvalidParameters);
 				return std::nullopt;
 			}
-			const Ref<AnimationClipSetup> loaded = AssetManager::LoadAssetSync<AnimationClipSetup>(setup);
-			if (!loaded)
+			// The file, not the loaded asset: a timeline drag may be previewing other data there, which an edit must not save.
+			std::vector<uint8_t> document;
+			std::string error;
+			if (!AssetEdit::ReadDocument(*assets, setup, document, &error))
 			{
-				Fail(outError, outErrorKind, fmt::format("Loading the clip setup failed: {}", assets->GetAssetError(setup)), EditorCommandError::Failed);
+				Fail(outError, outErrorKind, error, EditorCommandError::Failed);
 				return std::nullopt;
 			}
-			return loaded->GetData();
+			const Ref<AnimationClipSetup> saved = AnimationClipSetup::Deserialize(document, &error);
+			if (!saved)
+			{
+				Fail(outError, outErrorKind, fmt::format("The clip setup's file is not valid: {}", error), EditorCommandError::Failed);
+				return std::nullopt;
+			}
+			return saved->GetData();
 		}
 
 		std::optional<float> GetClipDuration(AssetHandle clip, std::string* outError, EditorCommandError* outErrorKind)
@@ -178,8 +185,8 @@ namespace Strata
 			clip["duration"] = loaded->GetDuration();
 			result["clip"] = std::move(clip);
 
-			// What graphs play: the runtime form on the loaded clip (sync events as fractions of the clip).
-			const Ref<const AnimationClipSetupSource> source = AnimationClipSetupSource::Create(asset, loaded);
+			// What graphs play: the setup bound to the loaded clip (sync events as fractions of the clip).
+			const Ref<const AnimationClipSetup> source = AnimationClipSetup::Bind(*asset, loaded);
 			if (!source)
 				return result;
 			nlohmann::json syncEvents = nlohmann::json::array();

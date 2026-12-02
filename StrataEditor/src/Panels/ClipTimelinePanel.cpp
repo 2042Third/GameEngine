@@ -15,6 +15,7 @@
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationPreview.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/Log.h>
@@ -42,7 +43,6 @@ namespace Strata
 
 		constexpr float c_DetailsWidth = 20.0f; // Font sizes: the fields beside the timeline
 		constexpr float c_DefaultSpan = 0.25f;  // Seconds: a span added with a double click
-		constexpr float c_MinSpan = 1.0f / UI::Timeline::c_SnapFramesPerSecond;
 		// Esoterica's order of the foot phases in a walk cycle: an event added after one takes the next phase.
 		constexpr FootPhase c_FootCycle[] = { FootPhase::LeftFootDown, FootPhase::RightFootPassing, FootPhase::RightFootDown, FootPhase::LeftFootPassing };
 
@@ -67,8 +67,8 @@ namespace Strata
 		{
 			static const PropertyInfo c_Foot = []()
 			{
-				PropertyInfo property = MakeProperty("Foot", PropertyType::Enum, "The foot phase the span marks: foot IK locks planted feet by it, and "
-					"transitions between locomotion clips match it");
+				PropertyInfo property = MakeProperty("Foot", PropertyType::Enum, "The foot phase the span marks (which foot is down or passing), as "
+					"animation graphs playing the setup sample it");
 				for (const FootPhase phase : { FootPhase::LeftFootDown, FootPhase::RightFootPassing, FootPhase::RightFootDown, FootPhase::LeftFootPassing, FootPhase::None })
 					property.EnumValues.push_back({ FootPhaseToString(phase), static_cast<int32_t>(phase), {} });
 				return property;
@@ -273,6 +273,10 @@ namespace Strata
 				ImGui::TextColored(colors.TextSecondary, "Loading %s...", metadata->Name.c_str());
 			return;
 		}
+		// Something else replaced the setup during a drag (an agent's clip.* command, an undo, the file reloaded): the drag
+		// started from data that is no longer saved, so it ends here; committing or restoring it would overwrite that change.
+		if (m_Pending && m_Pending->Published.lock() != setup)
+			AbandonPending();
 		const AnimationClipSetupData& loaded = setup->GetData();
 		const Ref<AnimationClip> clip = AssetManager::GetAssetType(loaded.Clip) == AssetType::AnimationClip ? AssetManager::GetAsset<AnimationClip>(loaded.Clip) : nullptr;
 		if (!clip)
@@ -286,6 +290,12 @@ namespace Strata
 			return;
 		}
 		const float length = clip->GetDuration();
+		// Times count in the clip's own frames (the rate its keys were sampled at), or 30 a second when its keys do not tell.
+		if (m_FrameRateClip.lock() != clip)
+		{
+			m_FrameRateClip = clip;
+			m_Timeline.SetFrameRate(clip->EstimateFrameRate());
+		}
 		// Held for the frame: an edit made while drawing may end the drag.
 		const std::shared_ptr<const AnimationClipSetupData> pendingData = m_Pending ? m_Pending->Edited : nullptr;
 		const AnimationClipSetupData& shown = pendingData ? *pendingData : loaded;
@@ -309,7 +319,7 @@ namespace Strata
 		ImGui::EndChild();
 
 		HandleActions(panelContext, actions, shown, length);
-		UpdatePreview(context, loaded.Clip);
+		UpdatePreview(context, loaded.Clip, clip);
 	}
 
 	void ClipTimelinePanel::UpdateView(const Ref<const AnimationClipSetup>& loaded, const AnimationClipSetupData& shown)
@@ -398,6 +408,14 @@ namespace Strata
 			? "Pose the selected animator with this clip at the playhead (the scene does not change)"
 			: "Select an entity with an Animator while the scene is edited to pose it with this clip at the playhead", hasAnimator);
 
+		if (!m_PreviewNote.empty())
+		{
+			ImGui::SameLine();
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextColored(colors.TextSecondary, "%s", m_PreviewNote.c_str());
+			UI::ItemProbe::Record("ClipTimeline.PreviewNote", true, 0, m_PreviewNote);
+		}
+
 		if (m_Pending && !m_PendingProblem.empty())
 		{
 			ImGui::TextColored(colors.Warning, "%s  %s", Icons::TriangleAlert, m_PendingProblem.c_str());
@@ -458,7 +476,7 @@ namespace Strata
 				if (spans && ImGui::MenuItem(fmt::format("{}  Expand to Fill the Gap", Icons::ArrowLeftRight).c_str()))
 				{
 					const float end = menu->Item.Item + 1 < track.Events.size() ? track.Events[menu->Item.Item + 1].StartTime : length;
-					if (end - event.StartTime >= c_MinSpan)
+					if (end - event.StartTime >= m_Timeline.GetFrameLength())
 					{
 						SelectAnswered(data, RunCommand(panelContext, "clip.moveEvent", { { "track", track.Name }, { "event", menu->Item.Item },
 							{ "duration", end - event.StartTime } }));
@@ -519,7 +537,7 @@ namespace Strata
 		const bool spans = track.Kind == AnimationEventTrackKind::Duration;
 		static const PropertyInfo c_Start = MakeSecondsProperty("Start", "Seconds from the clip's start");
 		static const PropertyInfo c_Duration = MakeSecondsProperty("Duration", "Seconds the span lasts");
-		static const PropertyInfo c_ID = MakeProperty("ID", PropertyType::String, "The id listeners and scripts receive (OnAnimationEvent)");
+		static const PropertyInfo c_ID = MakeProperty("ID", PropertyType::String, "The event's id, as animation graphs playing the setup sample it");
 		static const PropertyInfo c_Marker = MakeProperty("Marker", PropertyType::String, "An optional id that transitions can ask for");
 
 		UI::Heading("Event", UI::TextSize::Body);
@@ -548,7 +566,8 @@ namespace Strata
 			const PropertyEditResult durationResult = DrawPropertyWidget(c_Duration, duration, scene, options);
 			if (durationResult.Changed || durationResult.Finished)
 			{
-				const float seconds = std::clamp(std::get<float>(duration), std::min(c_MinSpan, length), std::max(length - event.StartTime, c_MinSpan));
+				const float seconds = std::clamp(std::get<float>(duration), std::min(m_Timeline.GetFrameLength(), length),
+					std::max(length - event.StartTime, m_Timeline.GetFrameLength()));
 				PreviewEventTimes(context, data, selected, event.StartTime, seconds);
 				if (durationResult.Finished)
 					CommitPending(panelContext);
@@ -689,7 +708,8 @@ namespace Strata
 			AnimationClipSetupData original = m_Pending && m_Pending->Setup == m_Setup ? m_Pending->Original : data;
 			CancelPending(context);
 			auto edited = std::make_shared<AnimationClipSetupData>(original);
-			m_Pending = PendingEdit { m_Setup, std::move(original), std::move(edited), event.Track, event.Item };
+			m_Pending = PendingEdit { m_Setup, std::move(original), std::move(edited), event.Track, event.Item,
+				AssetManager::GetAsset<AnimationClipSetup>(m_Setup) };
 			m_PendingVersion++;
 		}
 		AnimationClipEvent& edited = m_Pending->Edited->Tracks[event.Track].Events[event.Item];
@@ -701,9 +721,14 @@ namespace Strata
 		// The loaded setup follows the drag (previews, graphs), sorted as a saved one would be; nothing is written.
 		std::string error;
 		if (ClipSetupEdit::PreviewData(context, m_Setup, *m_Pending->Edited, &error))
+		{
 			m_PendingProblem.clear();
+			m_Pending->Published = AssetManager::GetAsset<AnimationClipSetup>(m_Setup);
+		}
 		else
+		{
 			m_PendingProblem = error;
+		}
 	}
 
 	void ClipTimelinePanel::CommitPending(EditorPanelContext& panelContext)
@@ -746,6 +771,16 @@ namespace Strata
 			ST_WARN("Restoring the clip setup after a cancelled drag: {}", error);
 	}
 
+	void ClipTimelinePanel::AbandonPending()
+	{
+		if (!m_Pending)
+			return;
+		m_Pending.reset();
+		m_PendingVersion++;
+		m_PendingProblem.clear();
+		m_Timeline.CancelEdit();
+	}
+
 	nlohmann::json ClipTimelinePanel::RunCommand(EditorPanelContext& panelContext, const char* name, nlohmann::json parameters)
 	{
 		parameters["clip"] = UUIDToJson(m_Setup);
@@ -763,7 +798,7 @@ namespace Strata
 		{
 			// A span of c_DefaultSpan, moved back where the clip's end leaves it less than a frame.
 			const float span = std::min(c_DefaultSpan, length);
-			if (length - start < c_MinSpan)
+			if (length - start < m_Timeline.GetFrameLength())
 				start = length - span;
 			parameters["duration"] = std::min(span, length - start);
 		}
@@ -832,31 +867,63 @@ namespace Strata
 		m_Timeline.SelectItem(UI::TimelineItemRef { index, answer["event"].get<uint32_t>() });
 	}
 
-	void ClipTimelinePanel::UpdatePreview(EditorContext& context, AssetHandle clip)
+	void ClipTimelinePanel::UpdatePreview(EditorContext& context, AssetHandle clipHandle, const Ref<AnimationClip>& clip)
 	{
+		m_PreviewNote.clear();
+		if (!m_PreviewEnabled)
+		{
+			StopPreview(context);
+			return;
+		}
 		AnimationPreview* preview = context.FindAnimationPreview();
-		const Entity target = m_PreviewEnabled && preview && !context.IsPlaying() ? context.GetPrimarySelection() : Entity();
+		if (!preview || context.IsPlaying())
+		{
+			StopPreview(context);
+			m_PreviewNote = "No preview while the game plays";
+			return;
+		}
+		const Entity target = context.GetPrimarySelection();
 		if (!target || !target.HasComponent<AnimatorComponent>())
 		{
 			StopPreview(context);
+			m_PreviewNote = "No preview: select an entity with an Animator to pose it with this clip";
 			return;
 		}
+		// An animator whose skeleton has none of the clip's joints would only show its rest pose: say so instead.
+		const AssetHandle skeletonHandle = target.GetComponent<AnimatorComponent>().Skeleton;
+		const Ref<Skeleton> skeleton = AssetManager::GetAssetType(skeletonHandle) == AssetType::Skeleton ? AssetManager::GetAsset<Skeleton>(skeletonHandle) : nullptr;
+		if (skeleton && (m_BindSkeleton.lock() != skeleton || m_BindClip.lock() != clip))
+		{
+			m_BindSkeleton = skeleton;
+			m_BindClip = clip;
+			m_ClipBinds = clip->Bind(*skeleton).BoundChannels > 0;
+		}
+		if (skeleton && !m_ClipBinds)
+		{
+			StopPreview(context);
+			m_PreviewNote = fmt::format("No preview: the skeleton of {} has none of the joints this clip moves", target.GetName());
+			return;
+		}
+
 		if (m_Previewed && (m_Previewed->EntityId != target.GetUUID() || m_Previewed->EditScene.lock() != context.GetEditScene()))
 			StopPreview(context);
 		const float time = m_Timeline.GetPlayhead();
-		if (m_Previewed && m_Previewed->Clip == clip && m_Previewed->Time == time)
-			return;
-		AnimationPreview::Request request;
-		request.Clip = clip;
-		request.Time = time;
-		std::string error;
-		if (!preview->Set(target, request, &error))
+		if (!m_Previewed || m_Previewed->Clip != clipHandle || m_Previewed->Time != time)
 		{
-			ST_WARN("Previewing the clip on {}: {}", target.GetName(), error);
-			m_PreviewEnabled = false;
-			return;
+			AnimationPreview::Request request;
+			request.Clip = clipHandle;
+			request.Time = time;
+			std::string error;
+			if (!preview->Set(target, request, &error))
+			{
+				m_PreviewNote = fmt::format("No preview: {}", error);
+				return;
+			}
+			m_Previewed = PreviewRequest { target.GetUUID(), clipHandle, time, context.GetEditScene() };
 		}
-		m_Previewed = PreviewRequest { target.GetUUID(), clip, time, context.GetEditScene() };
+		std::string error;
+		if (preview->GetStatus(target, &error) == AnimationPreview::Status::Failed)
+			m_PreviewNote = fmt::format("The preview failed: {}", error);
 	}
 
 	void ClipTimelinePanel::StopPreview(EditorContext& context)

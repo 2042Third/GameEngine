@@ -10,6 +10,7 @@
 #include "UI/ItemProbe.h"
 #include "UI/Timeline.h"
 
+#include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Asset/AssetManager.h>
@@ -23,6 +24,7 @@
 
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -39,7 +41,6 @@ namespace
 	constexpr AssetHandle c_WaveClip = UUID(0x149C5DE55254DA1Full);
 	constexpr uint32_t c_Steps = 1;
 	constexpr uint32_t c_Swoosh = 2;
-	constexpr float c_Frame = 1.0f / UI::Timeline::c_SnapFramesPerSecond;
 
 	// An editor with a copy of the feature project and the Clip Timeline showing the Swing clip's setup. Tall enough that the
 	// docked panel shows every track and field.
@@ -222,7 +223,7 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		// Six frames to the right: the span moves from 0.3 to 0.5 seconds.
 		const UI::ItemProbe::Item swoosh = timeline.Probe("ClipTimeline.Item.2.0");
 		const ImVec2 from = swoosh.GetCenter();
-		const float distance = 6.0f * c_Frame * timeline.Timeline().GetPixelsPerSecond();
+		const float distance = 6.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond();
 		timeline.Drag(from, ImVec2(from.x + distance, from.y), false);
 		// While the button is down the loaded setup follows (graphs and the preview see it), nothing is written.
 		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime == doctest::Approx(0.5f));
@@ -246,7 +247,7 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		// The end of a span resizes it: three frames longer.
 		const UI::ItemProbe::Item restored = timeline.Probe("ClipTimeline.Item.2.0");
 		const ImVec2 end(restored.Max.x - 2.0f, restored.GetCenter().y);
-		timeline.Drag(end, ImVec2(end.x + 3.0f * c_Frame * timeline.Timeline().GetPixelsPerSecond(), end.y));
+		timeline.Drag(end, ImVec2(end.x + 3.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond(), end.y));
 		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime == doctest::Approx(0.3f));
 		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events[0].Duration == doctest::Approx(0.4f));
 		CHECK(timeline.GetHistorySize() == history + 1);
@@ -270,7 +271,7 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		const std::string saved = timeline.ReadFile();
 		const size_t history = timeline.GetHistorySize();
 		const ImVec2 from = timeline.Probe("ClipTimeline.Item.2.0").GetCenter();
-		timeline.Drag(from, ImVec2(from.x + 6.0f * c_Frame * timeline.Timeline().GetPixelsPerSecond(), from.y), false);
+		timeline.Drag(from, ImVec2(from.x + 6.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond(), from.y), false);
 		REQUIRE(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime == doctest::Approx(0.5f));
 
 		timeline.PressKey(ImGuiKey_Escape);
@@ -443,4 +444,66 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		CHECK(timeline.Loaded(created).Tracks[0].Events[0].Foot == FootPhase::LeftFootDown);
 		CHECK(timeline.Loaded(created).Tracks[0].Events[0].Duration == doctest::Approx(0.25f));
 	}
+	TEST_CASE("A command or an undo during a drag ends the drag instead of saving it over the change")
+	{
+		TimelineEditor timeline("ClipTimelineConcurrent");
+		timeline.Show();
+		const size_t history = timeline.GetHistorySize();
+
+		// The person drags Swoosh; meanwhile an agent adds a step.
+		const ImVec2 from = timeline.Probe("ClipTimeline.Item.2.0").GetCenter();
+		const float frame = timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond();
+		timeline.Drag(from, ImVec2(from.x + 6.0f * frame, from.y), false);
+		REQUIRE(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime != doctest::Approx(0.3f));
+		const nlohmann::json added = timeline.Editor.Run("clip.addEvent", { { "clip", UUIDToJson(c_SwingSetup) }, { "track", "Steps" }, { "start", 0.5 },
+			{ "id", "Step" } });
+		CHECK(added["event"] == 1);
+		// The agent's step saved the file as it was plus its event, not the drag's preview.
+		CHECK(timeline.ReadFile().find("\"Start\": 0.5") != std::string::npos);
+		CHECK(timeline.GetHistorySize() == history + 1);
+
+		// The drag goes on and is let go: it ends without a step, and the agent's event stays (in the file and loaded).
+		timeline.Editor.Harness.MoveMouse(ImVec2(from.x + 9.0f * frame, from.y));
+		timeline.Editor.Frames(1);
+		timeline.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		timeline.Editor.Frames(2);
+		CHECK(timeline.GetHistorySize() == history + 1);
+		CHECK_FALSE(timeline.Panel().IsAnimating());
+		CHECK(timeline.Loaded().FindTrack("Steps")->Events.size() == 3);
+		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime == doctest::Approx(0.3f));
+		const std::string file = timeline.ReadFile();
+		const Ref<AnimationClipSetup> saved = AnimationClipSetup::Deserialize(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(file.data()), file.size()));
+		REQUIRE(saved);
+		CHECK(saved->GetData() == timeline.Loaded());
+
+		// An undo pressed during a drag: the undone setup stays, the drag writes nothing.
+		const ImVec2 again = timeline.Probe("ClipTimeline.Item.2.0").GetCenter();
+		timeline.Drag(again, ImVec2(again.x + 6.0f * frame, again.y), false);
+		timeline.Editor.Run("edit.undo");
+		timeline.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		timeline.Editor.Frames(2);
+		CHECK(timeline.Loaded().FindTrack("Steps")->Events.size() == 2);
+		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime == doctest::Approx(0.3f));
+		CHECK(timeline.Editor.Context().GetUndoStack().CanRedo());
+	}
+
+	TEST_CASE("The timeline counts in the clip's frames, and the toolbar says why nothing is previewed")
+	{
+		TimelineEditor timeline("ClipTimelineFrames");
+		timeline.Show();
+		const Ref<AnimationClip> clip = AssetManager::GetAsset<AnimationClip>(c_SwingClip);
+		REQUIRE(clip);
+		const float rate = clip->EstimateFrameRate();
+		CHECK(timeline.Timeline().GetFrameRate() == (rate > 0.0f ? rate : UI::Timeline::c_DefaultFrameRate));
+
+		// Nothing selected: no pose, and the toolbar says what to do.
+		CHECK(timeline.Editor.Context().FindAnimationPreview()->GetCount() == 0);
+		CHECK(timeline.Panel().GetPreviewNote().find("select an entity with an Animator") != std::string::npos);
+		CHECK(UI::ItemProbe::Find("ClipTimeline.PreviewNote").has_value());
+		// Turned off: nothing to say.
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Preview"));
+		timeline.Editor.Frames(1);
+		CHECK(timeline.Panel().GetPreviewNote().empty());
+	}
+
 }

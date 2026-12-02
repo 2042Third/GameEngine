@@ -97,13 +97,14 @@ namespace Strata::UI
 	// the mouse wheel zoom around the mouse, Shift and the wheel (or a horizontal wheel) pan, the wheel scrolls the tracks; a
 	// double click on a lane's empty space asks for an item there; Space plays or pauses, the arrows step a frame and Delete
 	// asks to delete the selected item while the timeline's window has the keyboard focus. Times snap to frames of
-	// c_SnapFramesPerSecond while snapping is on. Sizes follow the font; every lane, item, header and control records its
+	// the frame rate (SetFrameRate: the clip's own) while snapping is on. Sizes follow the font; every lane, item, header and control records its
 	// rectangle in UI::ItemProbe under "<id>.Lane.<track>", "<id>.Item.<track>.<item>", "<id>.Header.<track>",
 	// "<id>.Flag.<track>", "<id>.Ruler" and "<id>.<control>" (Start, Play, End, Loop, Snap, Fit). Main thread only.
 	class Timeline
 	{
 	public:
-		static constexpr float c_SnapFramesPerSecond = 30.0f;
+		// Frames per second when nothing else is known.
+		static constexpr float c_DefaultFrameRate = 30.0f;
 
 		explicit Timeline(std::string id);
 
@@ -124,6 +125,11 @@ namespace Strata::UI
 		void SetLooping(bool looping) { m_Looping = looping; }
 		bool IsSnapping() const { return m_Snapping; }
 		void SetSnapping(bool snapping) { m_Snapping = snapping; }
+		// The frames times snap to, the arrows step by and the readout counts (frames per second; a value that is not
+		// positive and finite restores c_DefaultFrameRate). Spans are at least a frame long.
+		float GetFrameRate() const { return m_FrameRate; }
+		void SetFrameRate(float framesPerSecond);
+		float GetFrameLength() const { return 1.0f / m_FrameRate; }
 
 		TimelineItemRef GetSelectedItem() const { return m_SelectedItem; }
 		// The selected track: the selected item's, or a track whose header or empty space was clicked.
@@ -197,6 +203,7 @@ namespace Strata::UI
 		bool m_Playing = false;
 		bool m_Looping = true;
 		bool m_Snapping = true;
+		float m_FrameRate = c_DefaultFrameRate;
 		bool m_Scrubbing = false;
 		bool m_WheelHovered = false; // The ruler or a lane was under the mouse this frame
 

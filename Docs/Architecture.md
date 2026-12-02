@@ -494,8 +494,8 @@ the module registers the engine service `IAudioOutput` (master volume). Details:
 pose; the cooked `STSK` form), `AnimationClip` (per-joint translation, rotation and scale channels with step, linear and
 cubic spline interpolation, bound to skeletons by joint name; the cooked `STAC` form; `ReduceKeys` is the importer's
 keyframe reduction), `AnimationController` (the `.stanimator` document: parameters, states, transitions, events) and
-`AnimationClipSetup` (the `.stclip` document: a clip's typed event tracks, sync track, looping and root motion, played by
-graphs through `AnimationClipSetupSource`); `AnimatorInstance` (one animator's playback: state machine, cross-fades,
+`AnimationClipSetup` (the `.stclip` document: a clip's typed event tracks, sync track, looping and root motion; bound
+to its loaded clip, the `AnimationClipSource` graphs' Clip nodes play); `AnimatorInstance` (one animator's playback: state machine, cross-fades,
 events, root motion, poses) and
 `AnimationSystem`, the "Animation" scene system (Play only), which offers the scene services `ISkinningPoses`,
 `IAnimatorControl` and `IAnimationEventSource`. `AnimationTypes.h` has the joint pose and its math. See

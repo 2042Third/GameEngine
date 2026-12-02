@@ -1,6 +1,7 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 
+#include "Strata/Core/Assert.h"
 #include "Strata/Reflection/PropertyJson.h"
 
 #include <algorithm>
@@ -241,8 +242,15 @@ namespace Strata
 
 		AnimationNodePropertyDescriptor Asset(std::string name, AssetType type, std::string tooltip)
 		{
+			return Asset(std::move(name), std::vector<AssetType> { type }, std::move(tooltip));
+		}
+
+		AnimationNodePropertyDescriptor Asset(std::string name, std::vector<AssetType> types, std::string tooltip)
+		{
+			ST_CORE_ASSERT(!types.empty(), "Asset property '{}' accepts no asset type", name);
 			AnimationNodePropertyDescriptor property = MakeProperty(std::move(name), PropertyType::Asset, UUID::Null(), std::move(tooltip));
-			property.Info.AssetFilter = type;
+			property.Info.AssetFilter = types.empty() ? AssetType::None : types.front();
+			property.AssetTypes = std::move(types);
 			return property;
 		}
 
@@ -284,6 +292,15 @@ namespace Strata
 			return property;
 		}
 
+	}
+
+	bool AnimationNodePropertyDescriptor::AcceptsAssetType(AssetType type) const
+	{
+		if (Info.Type != PropertyType::Asset || type == AssetType::None)
+			return false;
+		if (AssetTypes.empty())
+			return Info.AssetFilter == AssetType::None || Info.AssetFilter == type;
+		return std::find(AssetTypes.begin(), AssetTypes.end(), type) != AssetTypes.end();
 	}
 
 	const PropertyValue* AnimationNodePropertyView::Find(std::string_view name) const
@@ -557,10 +574,20 @@ namespace Strata
 				break;
 			}
 			case PropertyType::Asset:
+			{
 				schema = { { "type", nlohmann::json::array({ "string", "null" }) } };
-				description += fmt::format("{}An asset handle (16 hexadecimal digits) of a{} {}, or null", description.empty() ? "" : ". ",
-					info.AssetFilter == AssetType::AnimationClip ? "n" : "", AssetTypeToString(info.AssetFilter));
+				// "an AnimationClip or AnimationClipSetup".
+				const std::span<const AssetType> accepted = property.AssetTypes.empty() ? std::span<const AssetType>(&info.AssetFilter, 1)
+					: std::span<const AssetType>(property.AssetTypes);
+				std::string types;
+				for (size_t index = 0; index < accepted.size(); index++)
+					types += fmt::format("{}{}", index == 0 ? "" : index + 1 == accepted.size() ? " or " : ", ", AssetTypeToString(accepted[index]));
+				const char first = types.empty() ? ' ' : types.front();
+				const bool vowel = first == 'A' || first == 'E' || first == 'I' || first == 'O' || first == 'U';
+				description += fmt::format("{}An asset handle (16 hexadecimal digits) of a{} {}, or null", description.empty() ? "" : ". ", vowel ? "n" : "",
+					types);
 				break;
+			}
 			case PropertyType::Entity: schema = { { "type", "null" } }; break;
 		}
 		schema["description"] = std::move(description);

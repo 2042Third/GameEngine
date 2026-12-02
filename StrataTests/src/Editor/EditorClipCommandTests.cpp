@@ -317,6 +317,11 @@ TEST_SUITE("Editor.Clip")
 		data->Loop = false;
 		REQUIRE(ClipSetupEdit::PreviewData(harness.Context, handle, *data, &error));
 		CHECK_FALSE(harness.GetLoaded(c_SwingSetup)->IsLooping());
+		// Commands edit what is saved, never a preview (an edit made during a drag would save the drag): GetData reads the
+		// file.
+		const std::optional<AnimationClipSetupData> saved = ClipSetupEdit::GetData(harness.Context, handle, &error);
+		REQUIRE_MESSAGE(saved, error);
+		CHECK(*saved == original);
 		REQUIRE(ClipSetupEdit::SetData(harness.Context, handle, original, "Drag", {}, &error));
 		CHECK(harness.GetLoaded(c_SwingSetup)->IsLooping());
 		// No step: the undone drag is still there to redo.

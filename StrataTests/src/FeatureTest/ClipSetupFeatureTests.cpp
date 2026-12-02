@@ -6,7 +6,8 @@
 #if ST_WITH_ANIMATION
 	#include "Strata/Animation/AnimationClip.h"
 	#include "Strata/Animation/AnimationClipSetup.h"
-	#include "Strata/Animation/AnimationClipSetupSource.h"
+	#include "Strata/Animation/AnimationClipSource.h"
+	#include "Strata/Animation/Graph/SampledEvents.h"
 #endif
 
 #include <set>
@@ -57,18 +58,27 @@ TEST_SUITE("FeatureTest")
 			// small steps samples each event once (duration events in several updates, but entered once).
 			const Ref<AnimationClip> clip = std::dynamic_pointer_cast<AnimationClip>(manager->LoadAssetSync(setup->GetClip()));
 			REQUIRE(clip);
-			const Ref<const AnimationClipSetupSource> source = AnimationClipSetupSource::Create(setup, clip);
+			// What a Clip node gets for the setup: the setup bound to its clip, a clip source playing that clip.
+			const Ref<const AnimationClipSetup> source = setup->GetBound(clip);
 			REQUIRE(source);
+			const Ref<Asset> resource = std::const_pointer_cast<AnimationClipSetup>(source);
+			const AnimationClipSource* clipSource = dynamic_cast<const AnimationClipSource*>(resource.get());
+			REQUIRE(clipSource);
+			CHECK(clipSource->GetAnimationClip() == clip.get());
 			CHECK(source->GetDroppedEventCount() == 0);
 			if (const AnimationEventTrack* sync = setup->GetData().FindSyncTrack())
-				CHECK(source->GetSyncTrack().GetEventCount() == static_cast<int32_t>(sync->Events.size()));
+				CHECK(clipSource->GetSyncTrack().GetEventCount() == static_cast<int32_t>(sync->Events.size()));
 			uint32_t immediate = 0;
 			uint32_t exits = 0;
 			SampledEventBuffer buffer;
 			for (int step = 0; step < 64; step++)
 			{
 				buffer.Reset();
-				for (const SampledEvent& event : buffer.GetEvents(source->SampleEvents(step / 64.0f, 1.0f / 64.0f, buffer)))
+				AnimationClipEventQuery query;
+				query.From = step / 64.0f;
+				query.To = (step + 1) / 64.0f;
+				clipSource->SampleEvents(query, buffer);
+				for (const SampledEvent& event : buffer.GetEvents())
 				{
 					if (event.Duration == 0.0f)
 						immediate++;

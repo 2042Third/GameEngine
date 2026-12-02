@@ -23,6 +23,7 @@ namespace Strata
 	class AnimationClip;
 	class EditorContext;
 	class Scene;
+	class Skeleton;
 
 	// The Clip Timeline: Esoterica's clip editor for an animation clip setup (".stclip"), the clip setup the Asset tab
 	// inspected last (a double click in the Content Browser, the Asset tab's Edit Events, a clip's Set Up Events). Above
@@ -49,6 +50,8 @@ namespace Strata
 		void ShowSetup(AssetHandle setup);
 		AssetHandle GetSetup() const { return m_Setup; }
 		const UI::Timeline& GetTimeline() const { return m_Timeline; }
+		// Why the playhead poses no animator ("" while it does, or while the preview is turned off): shown in the toolbar.
+		const std::string& GetPreviewNote() const { return m_PreviewNote; }
 	private:
 		// An event being dragged (on the timeline or in a field) and previewed, not written yet.
 		struct PendingEdit
@@ -60,6 +63,9 @@ namespace Strata
 			std::shared_ptr<AnimationClipSetupData> Edited;
 			uint32_t Track = 0;
 			uint32_t Event = 0;
+			// The loaded setup the drag published last: when another is loaded (a command, an undo or a reload replaced it)
+			// the drag ends without writing or restoring anything, since its Original is no longer what is saved.
+			std::weak_ptr<const AnimationClipSetup> Published;
 		};
 
 		// The pose this panel asked of an animator (AnimationPreview), to change and end only its own request.
@@ -87,6 +93,8 @@ namespace Strata
 		void PreviewEventTimes(EditorContext& context, const AnimationClipSetupData& data, UI::TimelineItemRef event, float start, float duration);
 		void CommitPending(EditorPanelContext& panelContext);
 		void CancelPending(EditorContext& context);
+		// Ends the drag leaving the loaded setup as it is (what replaced the drag's preview).
+		void AbandonPending();
 
 		// The clip.* commands the panel runs, as the person's (CommandSource::UI); the answer, or null when they failed.
 		nlohmann::json RunCommand(EditorPanelContext& panelContext, const char* name, nlohmann::json parameters);
@@ -98,7 +106,8 @@ namespace Strata
 		// Selects the event a command answered with ({"track", "event"}).
 		void SelectAnswered(const AnimationClipSetupData& data, const nlohmann::json& answer);
 
-		void UpdatePreview(EditorContext& context, AssetHandle clip);
+		// Poses the selected animator with the clip at the playhead, or says why it does not (GetPreviewNote).
+		void UpdatePreview(EditorContext& context, AssetHandle clipHandle, const Ref<AnimationClip>& clip);
 		void StopPreview(EditorContext& context);
 	private:
 		UI::Timeline m_Timeline;
@@ -119,6 +128,13 @@ namespace Strata
 
 		bool m_PreviewEnabled = true;
 		std::optional<PreviewRequest> m_Previewed;
+		std::string m_PreviewNote;
+		// Whether the selected animator's skeleton has joints the clip moves, for the objects last checked.
+		std::weak_ptr<const Skeleton> m_BindSkeleton;
+		std::weak_ptr<const AnimationClip> m_BindClip;
+		bool m_ClipBinds = true;
+		// The clip whose frame rate the timeline counts in.
+		std::weak_ptr<const AnimationClip> m_FrameRateClip;
 		std::string m_NewTrackName;
 	};
 

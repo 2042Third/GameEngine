@@ -31,8 +31,6 @@ namespace Strata::UI
 		constexpr float c_PanStep = 3.0f;         // Font sizes per notch of the wheel
 		constexpr float c_ZoomStep = 1.2f;        // Per notch of the wheel
 		constexpr float c_ItemInset = 0.15f;      // Of a lane's height, above and below a span
-		// Spans are at least a frame long (Esoterica's items are at least one frame).
-		constexpr float c_MinSpan = 1.0f / Timeline::c_SnapFramesPerSecond;
 		// The ruler's steps between labeled ticks, in seconds: the first that leaves c_MajorTickSpacing between labels.
 		constexpr float c_TickSteps[] = { 0.001f, 0.002f, 0.005f, 0.01f, 0.02f, 0.05f, 0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 30.0f, 60.0f,
 			120.0f, 300.0f, 600.0f, 1800.0f, 3600.0f };
@@ -109,7 +107,12 @@ namespace Strata::UI
 
 	float Timeline::Snap(float seconds) const
 	{
-		return m_Snapping ? std::round(seconds * c_SnapFramesPerSecond) / c_SnapFramesPerSecond : seconds;
+		return m_Snapping ? std::round(seconds * m_FrameRate) / m_FrameRate : seconds;
+	}
+
+	void Timeline::SetFrameRate(float framesPerSecond)
+	{
+		m_FrameRate = std::isfinite(framesPerSecond) && framesPerSecond > 0.0f ? framesPerSecond : c_DefaultFrameRate;
 	}
 
 	const std::string& Timeline::GetTrackKey(std::vector<std::string>& keys, std::string_view kind, uint32_t track)
@@ -288,8 +291,9 @@ namespace Strata::UI
 		ImGui::SameLine();
 		ButtonStyle snap;
 		snap.Active = m_Snapping;
-		if (ToolbarButton(m_ControlIds[4].c_str(), Icons::Magnet, nullptr, m_Snapping ? "Times snap to frames (30 per second): click to place them freely"
-			: "Times are placed freely: click to snap them to frames (30 per second)", snap))
+		const ShortText snapTooltip = m_Snapping ? ShortText("Times snap to frames ({:g} per second): click to place them freely", m_FrameRate)
+			: ShortText("Times are placed freely: click to snap them to frames ({:g} per second)", m_FrameRate);
+		if (ToolbarButton(m_ControlIds[4].c_str(), Icons::Magnet, nullptr, snapTooltip.Text, snap))
 		{
 			m_Snapping = !m_Snapping;
 		}
@@ -297,7 +301,8 @@ namespace Strata::UI
 		if (ToolbarButton(m_ControlIds[5].c_str(), Icons::ChevronsLeftRight, nullptr, "Fit the whole clip into view", style))
 			m_FitRequested = true;
 		ImGui::SameLine();
-		const ShortText time("{:.3f} / {:.3f} s  \xC2\xB7  frame {}", m_Playhead, m_Length, static_cast<int64_t>(std::floor(m_Playhead * c_SnapFramesPerSecond + 1.0e-3f)));
+		const ShortText time("{:.3f} / {:.3f} s  \xC2\xB7  frame {} at {:g} fps", m_Playhead, m_Length,
+			static_cast<int64_t>(std::floor(m_Playhead * m_FrameRate + 1.0e-3f)), m_FrameRate);
 		PushFont(EditorFont::Mono, TextSize::Body);
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextColored(GetThemeColors().TextSecondary, "%s", time.Text);
@@ -656,7 +661,8 @@ namespace Strata::UI
 		// Esoterica's HandleUserInput item edition: the mouse's way from where it was pressed, snapped, within the clip.
 		const float offset = (ImGui::GetIO().MousePos.x - m_Edit.GrabX) / m_PixelsPerSecond;
 		const float originalEnd = m_Edit.OriginalStart + m_Edit.OriginalDuration;
-		const float minSpan = std::min(c_MinSpan, m_Length);
+		// Spans are at least a frame long (Esoterica's items are at least one frame).
+		const float minSpan = std::min(GetFrameLength(), m_Length);
 		float start = m_Edit.OriginalStart;
 		float duration = m_Edit.OriginalDuration;
 		switch (m_Edit.Mode)
@@ -695,12 +701,12 @@ namespace Strata::UI
 		if (!navigating && ImGui::Shortcut(ImGuiKey_LeftArrow, ImGuiInputFlags_RouteFocused | ImGuiInputFlags_Repeat))
 		{
 			m_Playing = false;
-			SetPlayhead(std::round(m_Playhead * c_SnapFramesPerSecond - 1.0f) / c_SnapFramesPerSecond);
+			SetPlayhead(std::round(m_Playhead * m_FrameRate - 1.0f) / m_FrameRate);
 		}
 		if (!navigating && ImGui::Shortcut(ImGuiKey_RightArrow, ImGuiInputFlags_RouteFocused | ImGuiInputFlags_Repeat))
 		{
 			m_Playing = false;
-			SetPlayhead(std::round(m_Playhead * c_SnapFramesPerSecond + 1.0f) / c_SnapFramesPerSecond);
+			SetPlayhead(std::round(m_Playhead * m_FrameRate + 1.0f) / m_FrameRate);
 		}
 		if (m_SelectedItem.IsValid() && !IsEditing() && ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteFocused))
 			actions.Delete = m_SelectedItem;

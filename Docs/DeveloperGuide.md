@@ -2361,7 +2361,8 @@ keep their defaults):
 Imported clips (glTF sub-assets) carry no events. A **clip setup** (`.stclip`, `AssetType::AnimationClipSetup`,
 `Animation/AnimationClipSetup.h`) is Esoterica's clip descriptor without its resource compiler: it names an imported
 `AnimationClip` (its one reference, recorded by `AssetDependencies`), holds typed **event tracks** and says whether
-graphs loop the clip and sample its root motion. A Clip node plays a setup instead of the bare clip.
+graphs may loop the clip and sample its root motion. Graphs play a setup in place of the bare clip; version 1
+controllers and an Animator's own `Clip` play clips without setups, so their events never come from one.
 
 - **Tracks** have a unique name, a type (`ID`: a named moment or span, such as a footstep sound; `Foot`: a foot phase,
   `FootPhase`; `Transition`: a window with a `TransitionRule` and an optional marker id) and a kind (`Immediate` events
@@ -2374,39 +2375,52 @@ graphs loop the clip and sample its root motion. A Clip node plays a setup inste
   type or kind does not use, every limit (64 tracks, 1,024 events per track, 64 sync events, times up to an hour) and
   every rule above, with the track and event in the message; `DataToJson` writes the canonical form. Its loader never
   asserts (`Animation.ClipSetup.Sweep` loads truncated and flipped documents).
-- **The runtime form** (`AnimationClipSetupSource`, made once per setup and loaded clip, immutable and shared): events as
-  fractions of the loaded clip (those starting past its end are left out and counted, those ending past it end at it;
-  the clip may have been re-imported shorter), the sync track (`SyncTrack::FromMarkers`) and `SampleEvents`, Esoterica's
-  `GetEventsForRange` with the clip node's loop handling: an update moves the playhead from a time by a signed delta
-  (fractions; a looping clip wraps any number of times, one that does not stops at its ends). Immediate events fire when
-  the playhead passes them, from where it was (included) to where it is (excluded), plus those at the end in the update
-  that reaches it; duration events are sampled in every update that overlaps them, `PercentageThrough` saying how far
-  (1 in the update that leaves them). An update that wraps samples the end and then the start, a duration event in both
-  once; an update of a whole loop or more samples every event once, in the order the playhead meets them; backwards play
-  mirrors it all. Two of Esoterica's edges are fixed and tested: a clip held at its end no longer repeats its last
-  frame's events every update, and an update starting exactly at a duration event's end no longer samples it again.
-  `SampledEvent` gets the type, foot phase, rule and length in seconds. Sampling never allocates.
-- **Graphs** read a setup through the Clip node's clip source seam: `AnimationClipSetupSource` gives the clip, duration,
-  sync track, looping, root motion and event sampling. The animation system loads a setup's clip with it (its
-  reference) and makes the source when both are in.
+- **The clip source** (the seam of `Animation/AnimationClipSource.h`, which a Clip node finds with `dynamic_cast` on its
+  resource): a setup is one once it is **bound** to its loaded clip. The loader makes it unbound (no clip to play, the
+  default sync track, no events: a Clip node given it plays nothing), so whoever makes graph instances loads a setup's
+  clip (`GetClip`) with it, waits until both are in and hands instances `GetBound(clip)`: the setup bound to that clip
+  object (`Bind`, made once and shared; made again when a re-import replaces the clip). The bound form holds events as
+  fractions of the clip (those starting past its end are left out and counted, those ending past it end at it), each
+  with text of its own (the Clip node removes an event sampled on both sides of a loop boundary by the address of its
+  name, so two events of one foot phase must not share it), and the sync track (`SyncTrack::FromMarkers`). A Clip node
+  loops a setup and samples its root motion when both its own `Loop` and `SampleRootMotion` and the setup's `Loop` and
+  `RootMotion` allow it.
+- **Event sampling** (`SampleEvents(AnimationClipEventQuery)`, Esoterica's `GetEventsForRange`): the Clip node asks for
+  one stretch per update, or two across a loop boundary (to the end, then from the start), and keeps the wrapping and
+  its duplicates to itself. In playing time (mirrored in reverse) a stretch runs from where the playhead was to where it
+  is: immediate events are sampled from where it was (included) to where it is (excluded), plus at the trailing edge
+  (the clip's end, its start in reverse) in a stretch that reaches it; duration events in every stretch that overlaps
+  them and while the playhead stands inside them, `PercentageThrough` saying how far through them it is now (1 in the
+  stretch that leaves them). Two of Esoterica's edges are fixed and tested: a clip held at its end (the node asks for
+  `[1, 1]`) no longer repeats its last frame's events, and a stretch starting exactly at a duration event's end no
+  longer samples it again. Events carry the type, foot phase, rule and length in seconds. Sampling never allocates.
 - **Edits** go through the `clip.*` commands (Animation commands) and `Editor/ClipSetupEdit` (one `AssetDocumentAction`
-  per edit, merged by key for timeline drags, `PreviewData` for the live state of a drag). Tests: `Animation.ClipSetup`
-  (document, source, sampling: every update of 100,000 random sizes and directions samples each passed event once, in
-  order), `Editor.Clip` (commands) and the feature project's `Animations/Swing.stclip`, which must use every event type
-  and kind, a sync track and a non-default option (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
+  per edit, merged by key for timeline drags, `PreviewData` for the live state of a drag). Commands read the setup from
+  its file (`GetData`), never from the loaded asset a drag may be previewing. Tests: `Animation.ClipSetup` (document,
+  binding, sampling asked as the Clip node asks: each of 100,000 updates of up to a loop, of random sizes and
+  directions, samples each passed event once, in order), `Editor.Clip` (commands) and the feature project's
+  `Animations/Swing.stclip`, which must use every event type and kind, a sync track and a non-default option
+  (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
+- **A node property naming a clip** may accept several asset types (`AnimationNodeProperty::Asset` with a list of types,
+  `AnimationNodePropertyDescriptor::AcceptsAssetType`): the Clip node's `Clip` takes an `AnimationClip` or an
+  `AnimationClipSetup`; its schema names both, and the definition records such a resource with `AssetType::None` (the
+  loaded asset says which it is).
 - **The Clip Timeline** (`Panels/ClipTimelinePanel`, closed by default, docked with the Console) edits the clip setup
   the Asset tab inspected last: a double click on a `.stclip` in the Content Browser, the Asset tab's Edit Events, or a
   clip's Set Up Events (`clip.create` beside the clip's file) opens it. It draws `UI::Timeline` (`UI/Timeline.h`, a
   port of Esoterica's `TimelineEditor`: playback controls, a ruler that scrubs, a lane per track with a sync flag button,
-  Ctrl and the wheel to zoom, Shift and the wheel to pan, Space, the arrows and Delete while focused, times snapped to
-  30 frames a second). The widget changes no data: it reports drags, adds, deletes and flag clicks, and the panel runs a
-  `clip.*` command for each, one undo step. A drag (on the timeline or in the Start and Duration fields) shows the
-  dragged event through `ClipSetupEdit::PreviewData` and keeps its index while it lasts (the shown copy is not sorted
-  again); on release the panel restores the saved setup first and then runs `clip.moveEvent` with the index the event
-  had, so the command moves the right event even when the drag passed another; Escape restores the setup. While the
-  scene is edited the playhead poses the selected animator with the setup's clip (`AnimationPreview`, the panel's own
-  request: it ends only that one). Tests: `Editor.UI.ClipTimeline` (real input on the panel, checking the loaded setup,
-  the file and the undo history).
+  Ctrl and the wheel to zoom, Shift and the wheel to pan, Space, the arrows and Delete while focused). Times snap to,
+  and the arrows and the readout count, the clip's own frames (`AnimationClip::EstimateFrameRate`, from its shortest key
+  step; 30 a second when the keys do not tell). The widget changes no data: it reports drags, adds, deletes and flag
+  clicks, and the panel runs a `clip.*` command for each, one undo step. A drag (on the timeline or in the Start and
+  Duration fields) shows the dragged event through `ClipSetupEdit::PreviewData` and keeps its index while it lasts (the
+  shown copy is not sorted again); on release the panel restores the saved setup first and then runs `clip.moveEvent`
+  with the index the event had; Escape restores the setup. When something else replaces the loaded setup during a drag
+  (an agent's command, an undo, a reload) the drag ends without writing or restoring anything. While the scene is edited
+  the playhead poses the selected animator with the setup's clip (`AnimationPreview`, the panel's own request: it ends
+  only that one); the toolbar says why nothing is posed (no animator selected, a skeleton without the clip's joints, a
+  failed preview). Tests: `Editor.UI.ClipTimeline` (real input on the panel, checking the loaded setup, the file and
+  the undo history).
 
 ## Physics
 

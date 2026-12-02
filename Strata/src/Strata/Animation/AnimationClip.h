@@ -106,6 +106,12 @@ namespace Strata
 		const std::vector<std::string>& GetTargetNames() const { return m_TargetNames; }
 		const std::vector<AnimationChannel>& GetChannels() const { return m_Channels; }
 		uint64_t GetKeyCount() const;
+		// The rate its keys were sampled at (frames per second, for editors that count in the clip's frames), estimated from
+		// the shortest step between two keys of a channel (baked clips keep some neighbouring keys after reduction); 0 when
+		// that says nothing plausible: no channel with two keys, or a rate outside c_MinFrameRate to c_MaxFrameRate.
+		float EstimateFrameRate() const;
+		static constexpr float c_MinFrameRate = 10.0f;
+		static constexpr float c_MaxFrameRate = 240.0f;
 
 		// The channels' joints in `skeleton` (see AnimationClipBinding).
 		AnimationClipBinding Bind(const Skeleton& skeleton) const;
