@@ -236,10 +236,16 @@ namespace Strata
 			"Turns a version 1 animation controller of the project (a state machine of clips) into a version 2 animation graph: one StateMachine "
 			"node whose states play their clips (Clip nodes) and whose transitions keep their cross-fades, conditions, exit times and trigger "
 			"consumption (ParameterConditions nodes); transitions from any state are tested first, as before. One undo step. Returns the "
-			"controller as animation.info describes it, and notes: what the graph plays differently (state events by time are dropped, a "
-			"state's cross-fade into itself restarts it at once, cross-fades are at most 10 s). Refuses controllers that are graphs already.",
-			{ { "type", "object" }, { "properties", { { "controller", AssetSchema("The animation controller: handle or path") } } }, { "additionalProperties", false },
-				{ "required", { "controller" } } },
+			"controller as animation.info describes it, notes (what the graph plays differently: a state's cross-fade into itself restarts it "
+			"at once, cross-fades are at most 10 s, state events by time are dropped) and eventsDropped (the states whose events, such as "
+			"footsteps scripts and sounds listen for, the graph no longer emits). Refuses controllers that are graphs already, and controllers "
+			"with state events unless dropEvents is true.",
+			{ { "type", "object" },
+				{ "properties",
+					{ { "controller", AssetSchema("The animation controller: handle or path") },
+						{ "dropEvents", { { "type", "boolean" }, { "default", false },
+							{ "description", "Upgrade also when states carry events by time, which the graph drops (listeners stop hearing them)" } } } } },
+				{ "additionalProperties", false }, { "required", { "controller" } } },
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				EditorAssetManager* assets = context.GetAssetManager();
@@ -247,6 +253,7 @@ namespace Strata
 					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
 				CommandArguments arguments(parameters);
 				const AssetHandle handle = ResolveAsset(context, arguments, "controller", AssetType::AnimationController);
+				const bool dropEvents = arguments.GetBool("dropEvents", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				Ref<AnimationController> current = AssetManager::LoadAssetSync<AnimationController>(handle);
@@ -256,6 +263,19 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters("The controller is an animation graph (version 2) already");
 
 				const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(current->GetData());
+				nlohmann::json eventsDropped = nlohmann::json::array();
+				std::string withEvents;
+				for (const AnimationControllerUpgrade::DroppedEvents& dropped : upgrade.EventsDropped)
+				{
+					eventsDropped.push_back({ { "state", dropped.State }, { "count", dropped.Count } });
+					withEvents += fmt::format("{}{} ({})", withEvents.empty() ? "" : ", ", dropped.State, dropped.Count);
+				}
+				// Footsteps and other state events would go silent: only an explicit request drops them.
+				if (!upgrade.EventsDropped.empty() && !dropEvents)
+				{
+					return EditorCommandResult::InvalidParameters(fmt::format("States carry events by time, which the graph would drop: {}. Pass "
+						"dropEvents: true to upgrade anyway (listeners of these events stop hearing them)", withEvents));
+				}
 				std::string error;
 				Ref<AnimationController> upgraded = AnimationController::FromJson(AnimationControllerUpgrade::MakeDocument(upgrade.Content),
 					AnimationNodeRegistry::GetProcessRegistry(), &error);
@@ -276,6 +296,7 @@ namespace Strata
 					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", assets->GetAssetError(handle)));
 				nlohmann::json result = DescribeController(handle, *controller);
 				result["notes"] = upgrade.Notes;
+				result["eventsDropped"] = std::move(eventsDropped);
 				return EditorCommandResult::Ok(std::move(result));
 			} });
 

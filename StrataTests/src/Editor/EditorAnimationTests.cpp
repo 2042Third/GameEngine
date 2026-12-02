@@ -140,13 +140,22 @@ TEST_SUITE("Editor.Animation")
 		REQUIRE(before.contains("controller"));
 		const size_t history = harness.Context.GetUndoStack().GetHistory().size();
 
-		const nlohmann::json upgraded = harness.Run("animation.upgradeController", { { "controller", c_ArmController } });
+		// Two of the arm's states carry events by time, which graphs read from clip documents: without dropEvents the
+		// controller stays as it is (its listeners would go silent).
+		const EditorCommandResult refused = harness.Fail("animation.upgradeController", { { "controller", c_ArmController } });
+		CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(refused.Error.find("dropEvents") != std::string::npos);
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history);
+		CHECK(harness.Run("animation.info", { { "asset", c_ArmController } })["controller"] == before["controller"]);
+
+		const nlohmann::json upgraded = harness.Run("animation.upgradeController", { { "controller", c_ArmController }, { "dropEvents", true } });
 		CHECK(upgraded["version"] == AnimationController::c_GraphFormatVersion);
 		CHECK(upgraded["compiles"] == true);
 		CHECK(upgraded["graph"]["Graph"]["Nodes"][0]["Type"] == "StateMachine");
-		// Two of the arm's states carry events by time, which graphs read from clip documents.
 		REQUIRE(upgraded["notes"].is_array());
 		CHECK(upgraded["notes"].size() == 2);
+		REQUIRE(upgraded["eventsDropped"].size() == 2);
+		CHECK(upgraded["eventsDropped"][0]["count"].get<uint32_t>() > 0);
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
 		Ref<AnimationController> loaded = AssetManager::GetAsset<AnimationController>(*UUIDFromJson(nlohmann::json(c_ArmController)));
 		REQUIRE(loaded);

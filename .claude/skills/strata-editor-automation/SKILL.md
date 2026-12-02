@@ -519,7 +519,8 @@ animation.preview {"entity": "<root id>", "state": "Run", "time": 0.25}
                    answers once this pose shows)
 animation.preview {"stop": true}
 animation.upgradeController {"controller": "Animations/Hero.stanimator"}
-                  (into an animation graph of one state machine; one undo step; "notes" say what plays differently)
+                  (into an animation graph of one state machine; one undo step; "notes" say what plays differently;
+                   refused when states carry events, which the graph drops, unless "dropEvents": true)
 ```
 
 Modes: `Greater`/`Less` (floats, with `Threshold`), `True`/`False` (bools), `Set` (triggers, consumed when the

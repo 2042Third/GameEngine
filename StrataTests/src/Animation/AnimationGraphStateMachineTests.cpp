@@ -298,6 +298,50 @@ namespace
 		BoneMaskTaskList m_Mask;
 	};
 
+	// "Test.LayerProbe" updates its Input in a layer of its own, as a layer blend node does, and keeps what the layer's nodes
+	// set it to (a state machine layer's states set its weights and mask).
+	class TestLayerProbeNode : public PoseNode
+	{
+	public:
+		explicit TestLayerProbeNode(const AnimationNodeInstantiation& instantiation)
+			: PoseNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(0))
+		{
+		}
+
+		const SyncTrack& GetSyncTrack() const override { return m_Input->GetSyncTrack(); }
+
+		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override
+		{
+			MarkNodeActive(context);
+			m_Layer.Reset();
+			GraphLayerContext* outer = context.Layer;
+			context.Layer = &m_Layer;
+			const PoseNodeResult result = m_Input->Update(context, updateRange);
+			context.Layer = outer;
+			m_Duration = m_Input->GetDuration();
+			m_PreviousTime = m_Input->GetPreviousTime();
+			m_CurrentTime = m_Input->GetCurrentTime();
+			return result;
+		}
+
+		const GraphLayerContext& GetLayer() const { return m_Layer; }
+	protected:
+		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override
+		{
+			PoseNode::InitializePoseInternal(context, initialTime);
+			m_Input->Initialize(context, initialTime);
+		}
+
+		void ShutdownInternal(GraphContext& context) override
+		{
+			m_Input->Shutdown(context);
+			PoseNode::ShutdownInternal(context);
+		}
+	private:
+		PoseNode* m_Input = nullptr;
+		GraphLayerContext m_Layer;
+	};
+
 	const AnimationNodeRegistry& GetMaskTestRegistry()
 	{
 		static AnimationNodeRegistry s_Registry;
@@ -308,6 +352,10 @@ namespace
 			mask.Properties.push_back(AnimationNodeProperty::BoneMask("Mask", false, "The mask"));
 			std::string error;
 			REQUIRE_MESSAGE(s_Registry.Register(std::move(mask), &error), error);
+			AnimationNodeDescriptor probe = MakeAnimationNodeDescriptor<TestLayerProbeNode>("Test.LayerProbe", "Test/Layers", GraphValueType::Pose,
+				"Its Input, updated in a layer");
+			probe.Inputs = { { "Input", GraphValueType::Pose, true, "" } };
+			REQUIRE_MESSAGE(s_Registry.Register(std::move(probe), &error), error);
 			REQUIRE_MESSAGE(s_Registry.AcceptAssetType(AssetType::AnimationClip, c_TestClipSourceType, &error), error);
 			s_Registry.Freeze();
 			return true;
@@ -461,7 +509,10 @@ TEST_SUITE("Animation.Graph.StateMachine")
 			{ "MatchTimeInSeconds", 0.12f, 0.6f },
 			{ "OffsetTimeInSeconds", 0.3f, 0.25f },
 			{ "None", 1.5f, 0.75f },
+			// A quarter event back: the last event, three quarters through (Esoterica's Abs(ModF) gives event 0, a quarter in).
+			{ "None", -0.25f, 0.875f },
 			{ "None", 0.0f, 0.25f }, // No match: the target starts at its start and plays the update
+			{ "OffsetTimeInSeconds", 0.0f, 0.0f }, // At its start, also without an offset: no time passes for it in the update
 		};
 		for (const Case& match : cases)
 		{
@@ -774,6 +825,8 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		run.Harness->Update(0.3f);
 		CHECK(run.ActiveState() == "Idle");
 		CHECK_FALSE(run.ParameterSet("Go"));
+		// An instant transition ends in the update it fires in (as version 1's cut does).
+		CHECK_FALSE(run.Machine().IsInTransition());
 	}
 
 	TEST_CASE("Root motion blends as the transition's mode says")
@@ -908,6 +961,9 @@ TEST_SUITE("Animation.Graph.StateMachine")
 
 		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data);
 		// Walk's events (by time) are dropped, the long cross-fade shortened, and the cross-fade into itself cut.
+		REQUIRE(upgrade.EventsDropped.size() == 1);
+		CHECK(upgrade.EventsDropped[0].State == "Walk");
+		CHECK(upgrade.EventsDropped[0].Count == 2);
 		REQUIRE(upgrade.Notes.size() == 3);
 		CHECK(upgrade.Notes[0].find("Walk") != std::string::npos);
 		CHECK(upgrade.Notes[1].find("at most") != std::string::npos);
@@ -974,5 +1030,408 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		CHECK(current() == "Jump");
 		harness.Update(0.1f);
 		CHECK(current() == "Idle");
+	}
+
+	TEST_CASE("A transition back to a state that fades out blends back from its share and keeps the state's time")
+	{
+		const ClipSet clips;
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const float jump = MaxDifference(ModelOf(*skeleton, GetFixedPose(0)), ModelOf(*skeleton, GetFixedPose(1)));
+		REQUIRE(jump > 0.5f);
+		{
+			Json content = MachineContentJson("A", Array({ FixedStateJson("A", 0), FixedStateJson("B", 1) }),
+				Array({ ParameterTransitionJson("AB", "A", "B", "ToB", { { "Duration", 0.4 } }), ParameterTransitionJson("BA", "B", "A", "ToA", { { "Duration", 0.4 } }) }),
+				BoolParameters({ "ToB", "ToA" }));
+			MachineRun run(content, clips);
+			run.Harness->Update(c_Frame);
+			run.Harness->SetBool("ToB", true);
+			std::vector<glm::mat4> previous = ModelOf(*skeleton, run.Harness->GetPose());
+			float largestStep = 0.0f;
+			for (int frame = 0; frame < 60; frame++)
+			{
+				float shareOfB = 0.0f;
+				if (frame == 12)
+				{
+					// Halfway to B, back to A, which fades out: the blend turns at once (Esoterica waits for the fade to end).
+					REQUIRE(run.Machine().IsInTransition());
+					shareOfB = run.Machine().GetActiveTransition()->GetBlendWeight();
+					REQUIRE(shareOfB > 0.3f);
+					REQUIRE(shareOfB < 0.7f);
+					run.Harness->SetBool("ToB", false);
+					run.Harness->SetBool("ToA", true);
+				}
+				run.Harness->Update(c_Frame);
+				if (frame == 12)
+				{
+					CHECK(run.ActiveState() == "A");
+					REQUIRE(run.Machine().IsInTransition());
+					CHECK(run.Machine().GetTransitionChainLength() == 1);
+					// A's share when the reversal fired (B's grew in the update first) is where the blend back starts.
+					CHECK(run.Machine().GetActiveTransition()->GetBlendWeight() == doctest::Approx(1.0f - (shareOfB + c_Frame / 0.4f)).epsilon(1.0e-3));
+					run.Harness->SetBool("ToA", false);
+				}
+				const std::vector<glm::mat4> model = ModelOf(*skeleton, run.Harness->GetPose());
+				largestStep = std::max(largestStep, MaxDifference(previous, model));
+				previous = model;
+			}
+			CHECK(run.ActiveState() == "A");
+			CHECK_FALSE(run.Machine().IsInTransition());
+			CHECK(largestStep < jump * 0.1f);
+		}
+		{
+			Json content = MachineContentJson("Idle", Array({ ClipStateJson("Idle", c_IdleHandle), ClipStateJson("Walk", c_WalkHandle) }),
+				Array({ ParameterTransitionJson("Go", "Idle", "Walk", "Go", { { "Duration", 0.4 } }),
+					ParameterTransitionJson("Stop", "Walk", "Idle", "Stop", { { "Duration", 0.4 } }) }),
+				BoolParameters({ "Go", "Stop" }));
+			MachineRun run(content, clips);
+			run.Harness->Update(0.5f);
+			run.Harness->SetBool("Go", true);
+			run.Harness->Update(0.1f);
+			run.Harness->Update(0.1f);
+			REQUIRE(run.ActiveState() == "Walk");
+			const float idleTime = run.Clip("IdleClip").GetCurrentTime();
+			run.Harness->SetBool("Go", false);
+			run.Harness->SetBool("Stop", true);
+			run.Harness->Update(0.1f);
+			CHECK(run.ActiveState() == "Idle");
+			REQUIRE(run.Machine().IsInTransition());
+			// Idle played on while it faded out and goes on from there; it entered again, so its elapsed time restarted.
+			CHECK(run.Clip("IdleClip").GetCurrentTime() == doctest::Approx(idleTime + 0.05f));
+			run.Harness->SetBool("Stop", false);
+			run.Harness->Update(0.1f);
+			CHECK(run.Clip("IdleClip").GetCurrentTime() == doctest::Approx(idleTime + 0.1f));
+			CHECK(run.Machine().GetActiveStateNode()->GetElapsedTime() == doctest::Approx(0.1f));
+			for (int step = 0; step < 4; step++)
+				run.Harness->Update(0.1f);
+			CHECK(run.ActiveState() == "Idle");
+			CHECK_FALSE(run.Machine().IsInTransition());
+		}
+	}
+
+	TEST_CASE("A transition back to a state in the middle of a chain of interruptions closes the chain around it")
+	{
+		const ClipSet clips;
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const float jump = MaxDifference(ModelOf(*skeleton, GetFixedPose(0)), ModelOf(*skeleton, GetFixedPose(1)));
+		Json content = MachineContentJson("A", Array({ FixedStateJson("A", 0), FixedStateJson("B", 1), FixedStateJson("C", 0) }),
+			Array({ ParameterTransitionJson("AB", "A", "B", "ToB", { { "Duration", 0.4 } }), ParameterTransitionJson("BC", "B", "C", "ToC", { { "Duration", 0.4 } }),
+				ParameterTransitionJson("CB", "C", "B", "Back", { { "Duration", 0.4 } }) }),
+			BoolParameters({ "ToB", "ToC", "Back" }));
+		MachineRun run(content, clips);
+		run.Harness->Update(c_Frame);
+		run.Harness->SetBool("ToB", true);
+		std::vector<glm::mat4> previous = ModelOf(*skeleton, run.Harness->GetPose());
+		float largestStep = 0.0f;
+		for (int frame = 0; frame < 80; frame++)
+		{
+			if (frame == 10)
+				run.Harness->SetBool("ToC", true);
+			if (frame == 16)
+			{
+				// A blends to B, which blends to C: back to B, the target of the interrupted transition.
+				REQUIRE(run.Machine().GetTransitionChainLength() == 2);
+				run.Harness->SetBool("ToC", false);
+				run.Harness->SetBool("Back", true);
+			}
+			run.Harness->Update(c_Frame);
+			if (frame == 16)
+			{
+				CHECK(run.ActiveState() == "B");
+				// A to B ended: B to C blends from A now, and the blend back to B from that.
+				REQUIRE(run.Machine().GetTransitionChainLength() == 2);
+				const StateMachineTransition* source = run.Machine().GetActiveTransition()->GetSourceTransition();
+				REQUIRE(source);
+				CHECK(source->GetTarget()->GetName() == "C");
+				CHECK(source->GetSource() == &run.Machine().GetState(0));
+				run.Harness->SetBool("Back", false);
+			}
+			const std::vector<glm::mat4> model = ModelOf(*skeleton, run.Harness->GetPose());
+			largestStep = std::max(largestStep, MaxDifference(previous, model));
+			previous = model;
+		}
+		CHECK(run.ActiveState() == "B");
+		CHECK_FALSE(run.Machine().IsInTransition());
+		CHECK(largestStep < jump * 0.1f);
+	}
+
+	TEST_CASE("Forcing a state that fades out blends back to it; forcing the active state restarts it")
+	{
+		const ClipSet clips;
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const float jump = MaxDifference(ModelOf(*skeleton, GetFixedPose(0)), ModelOf(*skeleton, GetFixedPose(1)));
+		MachineRun run(MachineContentJson("A", Array({ FixedStateJson("A", 0), FixedStateJson("B", 1) }), Json::array()), clips);
+		GraphTestHarness& harness = *run.Harness;
+		harness.Update(c_Frame);
+		REQUIRE(AnimationGraphStates::Request(harness.GetInstance(), "B", 0.4f));
+		std::vector<glm::mat4> previous = ModelOf(*skeleton, harness.GetPose());
+		float largestStep = 0.0f;
+		for (int frame = 0; frame < 60; frame++)
+		{
+			// A cross-fade back to A while A fades out (a game's CrossFade("Idle") during Idle to Attack).
+			if (frame == 12)
+				REQUIRE(AnimationGraphStates::Request(harness.GetInstance(), "A", 0.4f));
+			harness.Update(c_Frame);
+			if (frame == 12)
+			{
+				CHECK(run.ActiveState() == "A");
+				REQUIRE(run.Machine().IsInTransition());
+				CHECK(run.Machine().GetTransitionChainLength() == 1);
+				CHECK(run.Machine().GetActiveTransition()->GetTransitionDuration() == doctest::Approx(0.4f));
+			}
+			const std::vector<glm::mat4> model = ModelOf(*skeleton, harness.GetPose());
+			largestStep = std::max(largestStep, MaxDifference(previous, model));
+			previous = model;
+		}
+		CHECK(run.ActiveState() == "A");
+		CHECK_FALSE(run.Machine().IsInTransition());
+		CHECK(largestStep < jump * 0.1f);
+
+		// The active state forced with a fade restarts at once: graphs keep no cached pose to fade from.
+		REQUIRE(AnimationGraphStates::Request(harness.GetInstance(), "A", 0.4f));
+		harness.Update(c_Frame);
+		CHECK(run.ActiveState() == "A");
+		CHECK_FALSE(run.Machine().IsInTransition());
+	}
+
+	TEST_CASE("An upgraded version 1 controller plays as AnimatorInstance does: states, fades, reversals, triggers and exit times")
+	{
+		const AnimationControllerData data = CreateLocomotionControllerData(UUID(c_IdleHandle), UUID(c_WalkHandle), UUID(c_JumpHandle));
+		const Ref<AnimationClip> idle = CreateWaveClip(2.0f, 0.0f, "Idle");
+		const Ref<AnimationClip> walk = CreateWaveClip(1.0f, 2.0f, "Walk");
+		const Ref<AnimationClip> jumpClip = CreateWaveClip(0.5f, 0.0f, "Jump");
+		idle->Handle = UUID(c_IdleHandle);
+		walk->Handle = UUID(c_WalkHandle);
+		jumpClip->Handle = UUID(c_JumpHandle);
+		TestAnimatorAssets assets(CreateArmSkeleton(), CreateController(data), { idle, walk, jumpClip });
+		AnimatorInstance animator;
+		const AnimatorSettings settings;
+		std::vector<AnimatorFiredEvent> fired;
+		animator.Start();
+
+		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data);
+		std::string error;
+		const Ref<AnimationController> controller = AnimationController::FromJson(AnimationControllerUpgrade::MakeDocument(upgrade.Content), GetCoreTestNodeRegistry(), &error);
+		REQUIRE_MESSAGE(controller, error);
+		REQUIRE_MESSAGE(controller->GetGraph(), controller->GetGraphProblem());
+		std::vector<Ref<Asset>> resources;
+		for (const AnimationGraphResource& resource : controller->GetGraph()->GetResources())
+		{
+			Ref<Asset> found;
+			for (const Ref<AnimationClip>& clip : { idle, walk, jumpClip })
+			{
+				if (clip->Handle == resource.Handle)
+					found = clip;
+			}
+			resources.push_back(found);
+		}
+		GraphTestHarness harness(controller->GetGraph(), CreateArmSkeleton(), resources);
+
+		// Speed crosses 0.5 during fades (Walk back to Idle while Idle fades to Walk, and back again), Jump fires from Walk
+		// and during a fade and lands by its exit time. Updates of 0.03 s end no fade or clip exactly on an update.
+		constexpr float c_Step = 0.03f;
+		for (int frame = 0; frame < 140; frame++)
+		{
+			CAPTURE(frame);
+			float speed = -1.0f;
+			if (frame == 10 || frame == 15)
+				speed = 1.0f;
+			else if (frame == 13 || frame == 90)
+				speed = 0.0f;
+			if (speed >= 0.0f)
+			{
+				CHECK(animator.SetFloat(assets.Get(), "Speed", speed));
+				harness.SetFloat("Speed", speed);
+			}
+			if (frame == 40 || frame == 92)
+			{
+				CHECK(animator.SetTrigger(assets.Get(), "Jump", true));
+				harness.SetBool("Jump", true);
+			}
+			fired.clear();
+			REQUIRE(animator.Advance(c_Step, assets.Get(), settings, fired));
+			harness.Update(c_Step);
+
+			const std::optional<AnimationGraphStates::Info> graph = AnimationGraphStates::GetCurrent(harness.GetInstance());
+			REQUIRE(graph);
+			const std::string& state = data.States[animator.GetCurrentState()].Name;
+			CHECK(graph->State == state);
+			CHECK(graph->IsInTransition == animator.IsInTransition());
+			// States entered afresh keep version 1's times (a state entered again while it fades out keeps its time in the
+			// graph, where version 1 fades in a second copy from its start).
+			if (frame < 13 || state == "Jump")
+				CHECK(graph->NormalizedTime == doctest::Approx(animator.GetNormalizedTime()).epsilon(1.0e-4));
+		}
+	}
+
+	TEST_CASE("In a layer, states set the layer's weights and mask, off states silence it, and transitions blend them")
+	{
+		const ClipSet clips;
+		const Json masks = Array({ { { "Name", "Elbow" }, { "Weights", Array({ { { "Joint", "Elbow" }, { "Weight", 1.0 } } }) } } });
+		const Json off = ClipStateJson("Off", c_IdleHandle, { { "IsOffState", true } });
+		const Json wave = ClipStateJson("Wave", c_WalkHandle, Json::object(), Json::object(),
+			Array({ NodeJson("Weight", "FloatParameter", { { "Parameter", "Weight" } }), NodeJson("RootWeight", "FloatParameter", { { "Parameter", "RootWeight" } }),
+				NodeJson("Mask", "Test.Mask", { { "Mask", "Elbow" } }) }),
+			Array({ LinkJson("Weight", "$Result", "LayerWeight"), LinkJson("RootWeight", "$Result", "LayerRootMotionWeight"), LinkJson("Mask", "$Result", "LayerBoneMask") }));
+		const Json full = ClipStateJson("Full", c_RunHandle);
+		const Json machine = { { "Id", "Machine" }, { "Type", "StateMachine" }, { "Properties", Json::object() },
+			{ "StateMachine",
+				{ { "EntryState", "Off" }, { "States", Array({ off, wave, full }) },
+					{ "Transitions",
+						Array({ ParameterTransitionJson("OffWave", "Off", "Wave", "ToWave", { { "Duration", 1.0 } }),
+							ParameterTransitionJson("WaveOff", "Wave", "Off", "ToOff", { { "Duration", 1.0 } }),
+							ParameterTransitionJson("WaveFull", "Wave", "Full", "ToFull", { { "Duration", 1.0 } }) }) } } } };
+		const Json parameters = Json::parse(R"([{ "Name": "ToWave", "Type": "Bool" }, { "Name": "ToOff", "Type": "Bool" }, { "Name": "ToFull", "Type": "Bool" },
+			{ "Name": "Weight", "Type": "Float", "Default": 0.6 }, { "Name": "RootWeight", "Type": "Float", "Default": 0.3 }])");
+		const Json content = GraphContentJson(Array({ machine, NodeJson("Layer", "Test.LayerProbe") }),
+			Array({ LinkJson("Machine", "Layer", "Input"), LinkJson("Layer", "$Result", "Pose") }), parameters, masks);
+		MachineRun run(content, clips, GetMaskTestRegistry());
+		const GraphNode* probeNode = run.Harness->GetInstance().GetNode(run.Definition->FindNode("Layer"));
+		REQUIRE(probeNode);
+		const TestLayerProbeNode& probe = *static_cast<const TestLayerProbeNode*>(probeNode);
+		auto expect = [&](float weight, float rootWeight, float shoulder, float elbow)
+		{
+			const GraphLayerContext& layer = probe.GetLayer();
+			CHECK(layer.LayerWeight == doctest::Approx(weight));
+			CHECK(layer.RootMotionLayerWeight == doctest::Approx(rootWeight));
+			const BoneMaskWeights weights(layer.LayerMaskTaskList, &run.Harness->GetInstance().GetBinding());
+			REQUIRE(weights.IsValid());
+			CHECK(weights.GetWeight(0) == doctest::Approx(shoulder));
+			CHECK(weights.GetWeight(1) == doctest::Approx(elbow));
+		};
+		// Starts the transition on `parameter` and goes halfway through it.
+		auto halfway = [&](const char* parameter)
+		{
+			run.Harness->SetBool(parameter, true);
+			run.Harness->Update(0.0f);
+			REQUIRE(run.Machine().IsInTransition());
+			run.Harness->SetBool(parameter, false);
+			run.Harness->Update(0.5f);
+		};
+
+		// The off state: the layer weighs nothing (its pose is not read), whatever its mask says.
+		run.Harness->Update(c_Frame);
+		expect(0.0f, 0.0f, 1.0f, 1.0f);
+		// From an off state the target's mask holds the whole way while the weights rise.
+		halfway("ToWave");
+		expect(0.3f, 0.15f, 0.0f, 1.0f);
+		run.Harness->Update(0.6f);
+		REQUIRE_FALSE(run.Machine().IsInTransition());
+		expect(0.6f, 0.3f, 0.0f, 1.0f);
+		// Towards an off state the source's mask holds while the weights fall.
+		halfway("ToOff");
+		expect(0.3f, 0.15f, 0.0f, 1.0f);
+		run.Harness->Update(0.6f);
+		REQUIRE_FALSE(run.Machine().IsInTransition());
+		expect(0.0f, 0.0f, 1.0f, 1.0f);
+		// To a state without a mask the mask opens towards every joint.
+		run.Harness->SetBool("ToWave", true);
+		run.Harness->Update(0.0f);
+		run.Harness->SetBool("ToWave", false);
+		run.Harness->Update(1.0f);
+		REQUIRE_FALSE(run.Machine().IsInTransition());
+		halfway("ToFull");
+		expect(0.8f, 0.65f, 0.5f, 1.0f);
+	}
+
+	TEST_CASE("ClampDuration keeps a transition within what is left of its source, in seconds also when synchronized")
+	{
+		const ClipSet clips;
+		for (const bool clamp : { false, true })
+		{
+			CAPTURE(clamp);
+			Json content = MachineContentJson("Walk", Array({ ClipStateJson("Walk", c_WalkHandle), ClipStateJson("Idle", c_IdleHandle) }),
+				Array({ ParameterTransitionJson("Stop", "Walk", "Idle", "Stop", { { "Duration", 0.5 }, { "ClampDuration", clamp } }) }), BoolParameters({ "Stop" }));
+			MachineRun run(content, clips);
+			for (int step = 0; step < 3; step++)
+				run.Harness->Update(0.3f);
+			run.Harness->SetBool("Stop", true);
+			run.Harness->Update(0.0f);
+			REQUIRE(run.Machine().IsInTransition());
+			// Walk (1 s) is 0.9 through: 0.1 s of it are left.
+			CHECK(run.Machine().GetActiveTransition()->GetTransitionDuration() == doctest::Approx(clamp ? 0.1f : 0.5f));
+		}
+
+		// Synchronized, the sync time an update covers counts in seconds of the blend. Run (1.2 s) 0.9 through leaves 0.12 s,
+		// and an update of 0.05 s moves the transition 0.05 / 0.12 of the way (Esoterica divides the fraction of the track by
+		// the duration, 0.05 / 1.2 / 0.12, which takes 1.2 times as long).
+		Json content = MachineContentJson("Run", Array({ ClipStateJson("Run", c_RunHandle), ClipStateJson("Walk", c_WalkHandle) }),
+			Array({ ParameterTransitionJson("Slow", "Run", "Walk", "Slow", { { "Duration", 0.4 }, { "ClampDuration", true }, { "TimeMatch", "Synchronized" } }) }),
+			BoolParameters({ "Slow" }));
+		MachineRun run(content, clips);
+		for (int step = 0; step < 3; step++)
+			run.Harness->Update(0.36f);
+		REQUIRE(run.Clip("RunClip").GetCurrentTime() == doctest::Approx(0.9f));
+		run.Harness->SetBool("Slow", true);
+		run.Harness->Update(0.0f);
+		REQUIRE(run.Machine().IsInTransition());
+		CHECK(run.Machine().GetActiveTransition()->GetTransitionDuration() == doctest::Approx(0.12f).epsilon(1.0e-3));
+		run.Harness->Update(0.05f);
+		CHECK(run.Machine().GetActiveTransition()->GetProgress() == doctest::Approx(0.05f / 0.12f).epsilon(1.0e-3));
+	}
+
+	TEST_CASE("Duration and time offset overrides and the target sync id are read when the transition starts")
+	{
+		const ClipSet clips;
+		struct DurationCase
+		{
+			float Fade;
+			float Expected;
+		};
+		for (const DurationCase& test : { DurationCase { 0.6f, 0.6f }, DurationCase { 50.0f, 10.0f } })
+		{
+			CAPTURE(test.Fade);
+			const Json transition = TransitionJson("Stop", "Walk", "Idle", { { "Duration", 0.2 } },
+				Array({ NodeJson("Go", "BoolParameter", { { "Parameter", "Stop" } }), NodeJson("Fade", "FloatParameter", { { "Parameter", "Fade" } }) }), "Go",
+				Array({ LinkJson("Fade", "$Result", "DurationOverride") }));
+			const Json parameters = Json::parse(R"([{ "Name": "Stop", "Type": "Bool" }, { "Name": "Fade", "Type": "Float" }])");
+			MachineRun run(MachineContentJson("Walk", Array({ ClipStateJson("Walk", c_WalkHandle), ClipStateJson("Idle", c_IdleHandle) }), Array({ transition }), parameters),
+				clips);
+			run.Harness->SetFloat("Fade", test.Fade);
+			run.Harness->SetBool("Stop", true);
+			run.Harness->Update(c_Frame);
+			REQUIRE(run.Machine().IsInTransition());
+			// The longest transition takes c_MaxTransitionDuration.
+			CHECK(run.Machine().GetActiveTransition()->GetTransitionDuration() == doctest::Approx(test.Expected));
+		}
+
+		struct StartCase
+		{
+			const char* Match;
+			const char* Foot;
+			float Offset;
+			float Expected; // Run's time (fraction), started when Walk is at 0.6 (RightDown, 20% through)
+		};
+		// Run's markers: RightDown at 0, LeftDown at 0.5.
+		const StartCase cases[] = {
+			{ "OffsetTimeInSeconds", "", 0.3f, 0.25f },                       // The override's seconds
+			{ "None", "", 1.5f, 0.75f },                                      // The override's sync events
+			{ "MatchSyncEventID", "LeftDown", 0.0f, 0.5f },                   // TargetSyncID's event, not the source's RightDown
+			{ "MatchClosestSyncEventIDAndPercentage", "LeftDown", 0.0f, 0.6f },
+		};
+		for (const StartCase& test : cases)
+		{
+			CAPTURE(test.Match);
+			CAPTURE(test.Foot);
+			Json nodes = Array({ NodeJson("Go", "BoolParameter", { { "Parameter", "Run" } }), NodeJson("Offset", "FloatParameter", { { "Parameter", "Offset" } }) });
+			Json links = Array({ LinkJson("Offset", "$Result", "TimeOffsetOverride") });
+			if (*test.Foot)
+			{
+				nodes.push_back(NodeJson("Foot", "IDParameter", { { "Parameter", "Foot" } }));
+				links.push_back(LinkJson("Foot", "$Result", "TargetSyncID"));
+			}
+			const Json transition = TransitionJson("ToRun", "Walk", "Run", { { "Duration", 0.3 }, { "TimeMatch", test.Match }, { "TimeOffset", 0.0 } }, nodes, "Go", links);
+			const Json parameters = Json::parse(R"([{ "Name": "Run", "Type": "Bool" }, { "Name": "Offset", "Type": "Float" }, { "Name": "Foot", "Type": "ID" }])");
+			MachineRun run(MachineContentJson("Walk", Array({ ClipStateJson("Walk", c_WalkHandle), ClipStateJson("Run", c_RunHandle) }), Array({ transition }), parameters),
+				clips);
+			run.Harness->Update(0.3f);
+			run.Harness->SetFloat("Offset", test.Offset);
+			if (*test.Foot)
+				run.Harness->SetID("Foot", test.Foot);
+			run.Harness->SetBool("Run", true);
+			run.Harness->Update(0.3f);
+			REQUIRE(run.Machine().IsInTransition());
+			CHECK(run.Clip("WalkClip").GetCurrentTime() == doctest::Approx(0.6f));
+			CHECK(run.Clip("RunClip").GetCurrentTime() == doctest::Approx(test.Expected).epsilon(1.0e-4));
+		}
 	}
 }

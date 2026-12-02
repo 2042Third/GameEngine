@@ -43,7 +43,7 @@ namespace Strata
 		MatchSyncEventIDAndPercentage,
 		MatchClosestSyncEventIDAndPercentage,
 		MatchTimeInSeconds,                     // ... at the source's time in seconds (plus TimeOffset seconds)
-		OffsetTimeInSeconds                     // ... TimeOffset seconds in
+		OffsetTimeInSeconds                     // ... TimeOffset seconds in, also 0 (no time passes for it in that update)
 	};
 
 	// A state of a StateMachineNode (Esoterica's StateNode): it plays its graph's Pose result, emits the state's events (entry,
@@ -91,6 +91,9 @@ namespace Strata
 		bool IsTransitioning() const { return m_TransitionState != TransitionState::None; }
 		void SetTransitionState(TransitionState state) { m_TransitionState = state; }
 		void StartTransitionIn() { m_TransitionState = TransitionState::TransitioningIn; }
+		// Enters the state again while it plays (it fades out in the machine's chain): its pose keeps its time, its elapsed
+		// time restarts and it blends in (entry events) as a started state does.
+		void Reenter();
 		// Starts leaving the state: the events it emitted this update become inactive, and an instant transition (which gives
 		// it no further update) emits its exit events now. Returns its event range, which may have grown.
 		SampledEventRange StartTransitionOut(GraphContext& context, bool instant);
@@ -174,6 +177,13 @@ namespace Strata
 		// Starts the transition (it is initialized): leaves the source, starts the target as the time match says and updates
 		// it, and blends (Esoterica's InitializeTargetStateAndUpdateTransition).
 		PoseNodeResult Start(GraphContext& context, const StartOptions& options);
+		// Starts the transition (it is initialized) to a target that plays already: one the machine took out of its chain of
+		// transitions (DetachPlayingState), whose share of the pose was `targetWeight`. The target keeps its time (no time
+		// match applies), the blend weight starts at that share and eases to 1 over the duration, and no task is registered:
+		// the machine's pose for this update is the chain's. A start bone mask is not applied (the target's joints have
+		// their share already). Returns the events of the state being left (with its exit events when the transition is
+		// instant, which shuts the source down at once).
+		SampledEventRange StartToPlayingTarget(GraphContext& context, const StartOptions& options, float targetWeight);
 
 		// Whether the next update would finish it (an instant transition is complete at once).
 		bool IsComplete(const GraphContext& context) const;
@@ -182,13 +192,21 @@ namespace Strata
 		void EndSourceTransition(GraphContext& context);
 		// A forced transition (null definition): blends over `seconds`, without matching times.
 		void ConfigureForced(StateMachineState* target, float seconds);
+		// Takes the source of `removed` (the transition this one blends from, whose target leaves the chain): `removed`
+		// keeps no source, so shutting it down shuts nothing it blended from.
+		void TakeSourceOf(StateMachineTransition& removed);
+		// Blends from `state` from now on (the target of the source transition the machine took out of the chain).
+		void SetSourceState(StateMachineState* state);
+		// Forgets the source without shutting it down (the machine keeps it playing elsewhere).
+		void DropSource();
 
 		int32_t GetIndex() const { return m_Index; }
 		StateMachineState* GetTarget() const { return m_Target; }
 		PoseNode* GetSource() const { return m_Source; }
 		bool IsSourceATransition() const { return m_Source && m_SourceType == SourceType::Transition; }
 		StateMachineTransition* GetSourceTransition() const { return IsSourceATransition() ? static_cast<StateMachineTransition*>(m_Source) : nullptr; }
-		// How far through it is (0 to 1), its blend weight (the target's share) and its length in seconds.
+		// How far through it is (0 to 1), its blend weight (the target's share: from its start weight, 0 unless it
+		// started to a playing target, to 1) and its length in seconds.
 		float GetProgress() const { return m_Progress; }
 		float GetBlendWeight() const { return m_BlendWeight; }
 		float GetTransitionDuration() const { return m_TransitionDuration; }
@@ -239,6 +257,7 @@ namespace Strata
 		float m_TransitionDuration = 0.0f; // Seconds
 		float m_SyncEventOffset = 0.0f;
 		float m_BlendWeight = 0.0f;
+		float m_StartWeight = 0.0f; // The target's share when the transition started (StartToPlayingTarget)
 		float m_BlendedDuration = 0.0f;
 		BoneMaskTaskList m_BoneMaskTaskList; // The start bone mask's blend; blend tasks point at it
 	};
@@ -248,14 +267,18 @@ namespace Strata
 	// whose EntryCondition holds (Esoterica's entry state overrides). After every update of the active branch it tests the
 	// active state's transitions in order, its own then those from any state; transitions from any state skip states with a
 	// transition of their own to the same target, and the active state itself unless CanTransitionToSelf.
-	// GlobalTransitionsFirst tests them as version 1 controllers do: every transition from any state first, then the state's. A transition never starts towards a state that is transitioning
-	// (it would play twice). The first transition whose condition holds starts: the triggers its graph reads are consumed and
-	// the blend starts from the state, or from the transition under way, which it interrupts (the blends chain: the pose stays
-	// continuous). Chains are bounded (c_MaxTransitionChain): starting one more ends the oldest source transition early.
+	// GlobalTransitionsFirst tests them as version 1 controllers do: every transition from any state first, then the
+	// state's. The first transition whose condition holds starts: the triggers its graph reads are consumed and the blend
+	// starts from the state, or from the transition under way, which it interrupts (the blends chain: the pose stays
+	// continuous). Chains are bounded (c_MaxTransitionChain): starting one more ends the oldest source transition early. An
+	// instant transition (duration 0) ends in the update it starts.
 	//
-	// Transitions to the state they leave (from the state itself, or from any state with CanTransitionToSelf) and forced states
-	// (RequestState) of states that are playing cut: the state restarts at once (each state has one playhead; Esoterica blends
-	// them from a cached pose, which graphs do not keep).
+	// A transition to a state that fades out in the chain (a reversal, such as Walk back to Idle while Idle fades to Walk)
+	// takes the state out of the chain and blends to it from its share of the pose: the state keeps its time, so the pose
+	// stays continuous (each state has one playhead; Esoterica refuses such transitions, version 1 fades in a second copy of
+	// the state from its start). Transitions to the state they leave (from the state itself, or from any state with
+	// CanTransitionToSelf) and forced states (RequestState) of the active state cut: the state restarts at once (Esoterica
+	// blends them from a cached pose, which graphs do not keep).
 	class StateMachineNode final : public PoseNode
 	{
 	public:
@@ -318,9 +341,11 @@ namespace Strata
 		uint32_t GetTransitionChainLength() const;
 
 		// Forces a state (IAnimatorControl's Play and CrossFade on graphs): after the next update of the active branch (or
-		// when the machine starts) the machine blends to it over `fadeSeconds` (0: at once), whatever its transitions say. A
-		// state that is playing (the active state, or one a transition under way blends) restarts at once. False for an index
-		// out of range or a fade that is not finite or below 0; a later request replaces an earlier one.
+		// when the machine starts) the machine blends to it over `fadeSeconds` (0: at once, from its start), whatever its
+		// transitions say. A state fading out in a transition under way blends back from its share of the pose, keeping its
+		// time (with a fade of 0 it restarts at once); the active state restarts at once whatever the fade (a cut: graphs
+		// keep no cached pose to fade from). False for an index out of range or a fade that is not finite or below 0; a
+		// later request replaces an earlier one.
 		bool RequestState(int32_t state, float fadeSeconds);
 		bool HasPendingRequest() const { return m_RequestedState >= 0; }
 	protected:
@@ -340,6 +365,14 @@ namespace Strata
 		void EvaluateTransitions(GraphContext& context, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
 		void ConsumeTriggers(GraphContext& context, int32_t transition);
 		void StartTransition(GraphContext& context, StateMachineTransition& transition, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
+		// Takes a state that fades out in the chain of transitions out of it: the transition that blends to it (or from it,
+		// when it is the oldest source) ends and the chain closes around it. Returns the state's share of the pose before.
+		float DetachPlayingState(GraphContext& context, StateMachineState& state);
+		// Starts `transition` (its target detached from the chain, with that share) from what plays now.
+		void ReenterPlayingState(GraphContext& context, StateMachineTransition& transition, float targetWeight, PoseNodeResult& result);
+		// The machine's bookkeeping once `transition` started: it is the active transition (unless it was instant, which
+		// ends at once) and its target the active state.
+		void ActivateTransition(GraphContext& context, StateMachineTransition& transition);
 		// Ends everything playing and starts `state` at once (self transitions and forced states that are playing).
 		void RestartInState(GraphContext& context, int32_t state, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
 		void CopyTimes();

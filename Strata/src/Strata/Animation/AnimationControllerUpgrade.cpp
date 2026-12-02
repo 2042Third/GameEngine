@@ -82,7 +82,8 @@ namespace Strata
 				if (toSelf && duration > 0.0f)
 					notes.push_back(fmt::format("The transition from {} to {} restarts {} at once (version 1 cross-fades a state into itself)", from, to, to));
 
-				nlohmann::json transitionProperties = { { "Duration", duration } };
+				// Version 1 starts a state at its start and moves it from the next update on.
+				nlohmann::json transitionProperties = { { "Duration", duration }, { "TimeMatch", "OffsetTimeInSeconds" }, { "TimeOffset", 0.0f } };
 				if (fromAny)
 					transitionProperties["CanTransitionToSelf"] = transition.CanTransitionToSelf;
 				nlohmann::json json = { { "Id", id }, { "To", StateId(transition.To) }, { "Properties", std::move(transitionProperties) },
@@ -110,6 +111,7 @@ namespace Strata
 				states.push_back(StateJson(state, index));
 				if (!state.Events.empty())
 				{
+					result.EventsDropped.push_back(DroppedEvents { state.Name, static_cast<uint32_t>(state.Events.size()) });
 					result.Notes.push_back(fmt::format("The {} events of state {} are dropped: graphs read events from clip documents (sync and "
 						"animation events), not from controllers", state.Events.size(), state.Name));
 				}

@@ -158,6 +158,12 @@ namespace Strata
 		PoseNode::ShutdownInternal(context);
 	}
 
+	void StateMachineState::Reenter()
+	{
+		m_TransitionState = TransitionState::TransitioningIn;
+		m_ElapsedTime = 0.0f;
+	}
+
 	SampledEventRange StateMachineState::StartTransitionOut(GraphContext& context, bool instant)
 	{
 		m_TransitionState = TransitionState::TransitioningOut;
@@ -327,6 +333,24 @@ namespace Strata
 		m_DurationSetting = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, c_MaxTransitionDuration) : 0.0f;
 	}
 
+	void StateMachineTransition::TakeSourceOf(StateMachineTransition& removed)
+	{
+		m_Source = removed.m_Source;
+		m_SourceType = removed.m_SourceType;
+		removed.m_Source = nullptr;
+	}
+
+	void StateMachineTransition::SetSourceState(StateMachineState* state)
+	{
+		m_Source = state;
+		m_SourceType = SourceType::State;
+	}
+
+	void StateMachineTransition::DropSource()
+	{
+		m_Source = nullptr;
+	}
+
 	bool StateMachineTransition::ShouldMatchSourceTime() const
 	{
 		return m_TimeMatch != TransitionTimeMatch::None && m_TimeMatch != TransitionTimeMatch::Synchronized && m_TimeMatch != TransitionTimeMatch::OffsetTimeInSeconds;
@@ -373,6 +397,7 @@ namespace Strata
 		m_TransitionDuration = m_DurationOverride ? std::clamp(ReadFloat(context, m_DurationOverride, m_DurationSetting), 0.0f, c_MaxTransitionDuration) : m_DurationSetting;
 		m_Progress = 0.0f;
 		m_BlendWeight = 0.0f;
+		m_StartWeight = 0.0f;
 		m_BlendedDuration = 0.0f;
 		m_SyncTrack = SyncTrack();
 		if (m_StartBoneMask)
@@ -423,7 +448,7 @@ namespace Strata
 		if (m_TransitionDuration <= 0.0f)
 			m_BlendWeight = 1.0f;
 		else
-			m_BlendWeight = ClampWeight(AnimationEasing::Evaluate(m_Easing, m_Progress));
+			m_BlendWeight = m_StartWeight + (1.0f - m_StartWeight) * ClampWeight(AnimationEasing::Evaluate(m_Easing, m_Progress));
 	}
 
 	SampledEventRange StateMachineTransition::BlendEventRanges(GraphContext& context, SampledEventRange source, SampledEventRange target, float weight)
@@ -463,7 +488,8 @@ namespace Strata
 		outResult.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(sourceResult.RootMotionDelta, targetResult.RootMotionDelta, m_BlendWeight, m_RootMotionBlend);
 		float poseWeight = m_BlendWeight;
 		const BoneMaskTaskList* mask = nullptr;
-		if (m_StartBoneMask)
+		// A target that played already (StartToPlayingTarget) has its share in every joint: no joint blends in first.
+		if (m_StartBoneMask && m_StartWeight <= 0.0f)
 		{
 			if (const BoneMaskTaskList* start = m_StartBoneMask->GetValue<const BoneMaskTaskList*>(context))
 			{
@@ -583,7 +609,9 @@ namespace Strata
 				m_TransitionDuration = std::min(m_TransitionDuration, (1.0f - m_Source->GetCurrentTime()) * sourceDuration);
 
 			const bool matchSourceTime = ShouldMatchSourceTime();
-			if (matchSourceTime || m_SyncEventOffset != 0.0f)
+			// An offset in seconds starts the target where it says also at 0 (Esoterica plays the update from the start
+			// then): the update that starts it shows its start, as version 1 controllers start their states.
+			if (matchSourceTime || m_SyncEventOffset != 0.0f || m_TimeMatch == TransitionTimeMatch::OffsetTimeInSeconds)
 			{
 				SyncTrackTime targetStart;
 				const bool matchSeconds = m_TimeMatch == TransitionTimeMatch::MatchTimeInSeconds;
@@ -690,6 +718,60 @@ namespace Strata
 		m_Duration = m_Target->GetDuration();
 		result.Events = BlendEventRanges(context, sourceResult.Events, targetResult.Events, m_BlendWeight);
 		return result;
+	}
+
+	SampledEventRange StateMachineTransition::StartToPlayingTarget(GraphContext& context, const StartOptions& options, float targetWeight)
+	{
+		ST_CORE_ASSERT(IsInitialized() && options.Source && m_Target && m_Target->IsInitialized(), "A transition to a playing state starts initialized, from a source");
+		m_Source = options.Source;
+		m_SourceType = options.IsSourceATransition ? SourceType::Transition : SourceType::State;
+		m_StartWeight = ClampWeight(targetWeight);
+		m_SyncEventOffset = 0.0f;
+		const float sourceDuration = m_Source->GetDuration();
+		if (m_ClampDuration && sourceDuration > 0.0f)
+			m_TransitionDuration = std::min(m_TransitionDuration, (1.0f - m_Source->GetCurrentTime()) * sourceDuration);
+
+		// The state being left: the source, or the target of the source transition. Its events of this update become inactive.
+		const bool instant = m_TransitionDuration <= 0.0f;
+		StateMachineState* left = m_SourceType == SourceType::State ? static_cast<StateMachineState*>(m_Source) : GetSourceTransition()->m_Target;
+		const SampledEventRange leftEvents = left->StartTransitionOut(context, instant);
+		m_Target->Reenter();
+		if (instant)
+		{
+			if (IsSourceATransition())
+				EndSourceTransition(context);
+			m_Source->Shutdown(context);
+			m_Source = nullptr;
+		}
+		CalculateBlendWeight();
+
+		if (!m_Source)
+		{
+			m_PreviousTime = 0.0f;
+			m_CurrentTime = 0.0f;
+			m_BlendedDuration = m_Target->GetDuration();
+			m_SyncTrack = m_Target->GetSyncTrack();
+		}
+		else if (IsSynchronized() || options.UpdateRange)
+		{
+			// From here on both move through the blended sync track from the source's sync time (the target follows it).
+			const SyncTrack& sourceTrack = m_Source->GetSyncTrack();
+			const SyncTrack& targetTrack = m_Target->GetSyncTrack();
+			m_SyncTrack = SyncTrack::Blend(sourceTrack, targetTrack, m_BlendWeight);
+			m_BlendedDuration = SyncTrack::CalculateDurationSynchronized(m_Source->GetDuration(), m_Target->GetDuration(), sourceTrack.GetEventCount(),
+				targetTrack.GetEventCount(), m_SyncTrack.GetEventCount(), m_BlendWeight);
+			m_CurrentTime = m_SyncTrack.GetPercentageThrough(sourceTrack.GetTime(m_Source->GetCurrentTime()));
+			m_PreviousTime = m_CurrentTime;
+		}
+		else
+		{
+			m_PreviousTime = 0.0f;
+			m_CurrentTime = 0.0f;
+			m_BlendedDuration = sourceDuration + (m_Target->GetDuration() - sourceDuration) * m_BlendWeight;
+			m_SyncTrack = m_Target->GetSyncTrack();
+		}
+		m_Duration = m_Target->GetDuration();
+		return leftEvents;
 	}
 
 	PoseNodeResult StateMachineTransition::Update(GraphContext& context, const SyncTrackTimeRange* updateRange)
@@ -1082,7 +1164,22 @@ namespace Strata
 			StateMachineState& target = *m_States[static_cast<size_t>(requested)];
 			if (target.IsInitialized())
 			{
-				RestartInState(context, requested, updateRange, result);
+				// The active state (a cut: there is no cached pose to fade from), or a cut asked for, restarts.
+				if (requested == m_ActiveState || fade <= 0.0f)
+				{
+					RestartInState(context, requested, updateRange, result);
+					return;
+				}
+				// A state fading out blends back from its share; taking it out of the chain frees a forced transition.
+				const float share = DetachPlayingState(context, target);
+				StateMachineTransition* forced = FindFreeForcedTransition();
+				if (!forced)
+				{
+					RestartInState(context, requested, updateRange, result);
+					return;
+				}
+				forced->ConfigureForced(&target, fade);
+				ReenterPlayingState(context, *forced, share, result);
 				return;
 			}
 			// Room for one more transition: the oldest source transition ends when the chain is full, which frees a forced one.
@@ -1116,17 +1213,25 @@ namespace Strata
 			StateMachineTransition& transition = *m_Transitions[index];
 			StateMachineState* target = transition.GetTarget();
 			const bool toSelf = target == &active;
-			// A transition to a state already playing in a transition would play it twice (infinite transition loops).
-			if (!toSelf && target->IsTransitioning())
-				continue;
 			BoolValueNode* condition = transition.GetCondition();
 			if (!condition || !condition->GetValue<bool>(context))
 				continue;
 			ConsumeTriggers(context, index);
 			if (toSelf)
+			{
 				RestartInState(context, m_ActiveState, updateRange, result);
+			}
+			else if (target->IsInitialized())
+			{
+				// The target fades out in the chain (only the chain's states are initialized): a reversal. Esoterica refuses
+				// these, so a quick change of mind waits for the fade to end; this blends back from the state's share.
+				const float share = DetachPlayingState(context, *target);
+				ReenterPlayingState(context, transition, share, result);
+			}
 			else
+			{
 				StartTransition(context, transition, updateRange, result);
+			}
 			return;
 		}
 	}
@@ -1156,12 +1261,84 @@ namespace Strata
 		options.IsSourceATransition = m_ActiveTransition != nullptr;
 		options.Source = m_ActiveTransition ? static_cast<PoseNode*>(m_ActiveTransition) : m_States[static_cast<size_t>(m_ActiveState)].get();
 		result = transition.Start(context, options);
+		ActivateTransition(context, transition);
+	}
 
-		m_ActiveTransition = &transition;
+	float StateMachineNode::DetachPlayingState(GraphContext& context, StateMachineState& state)
+	{
+		// The chain: the active transition blends from its source (a transition or the oldest state) to the active state.
+		// Each state's share of the pose is its weight in its transition times what every newer transition leaves to it.
+		float newerShare = 1.0f;
+		StateMachineTransition* newer = nullptr;
+		for (StateMachineTransition* transition = m_ActiveTransition; transition; transition = transition->GetSourceTransition())
+		{
+			if (transition->GetTarget() == &state)
+			{
+				// The state is the target of an interrupted transition (never the active one's: that is the active state).
+				ST_CORE_ASSERT(newer, "The active state is not detached from the chain");
+				if (!newer)
+					return 0.0f;
+				const float share = transition->GetBlendWeight() * newerShare;
+				newer->TakeSourceOf(*transition);
+				transition->Shutdown(context);
+				return share;
+			}
+			if (!transition->IsSourceATransition())
+			{
+				if (transition->GetSource() != &state)
+					break;
+				// The oldest source: its transition ends and the transition's target takes its place.
+				const float share = (1.0f - transition->GetBlendWeight()) * newerShare;
+				StateMachineState* target = transition->GetTarget();
+				transition->DropSource();
+				transition->Shutdown(context);
+				target->SetTransitionState(StateMachineState::TransitionState::TransitioningOut);
+				if (newer)
+					newer->SetSourceState(target);
+				else
+					m_ActiveTransition = nullptr;
+				return share;
+			}
+			newerShare *= 1.0f - transition->GetBlendWeight();
+			newer = transition;
+		}
+		ST_CORE_ASSERT(false, "The state '{}' is not in the chain of transitions", state.GetName());
+		return 0.0f;
+	}
+
+	void StateMachineNode::ReenterPlayingState(GraphContext& context, StateMachineTransition& transition, float targetWeight, PoseNodeResult& result)
+	{
+		transition.Initialize(context, SyncTrackTime());
+		StateMachineTransition::StartOptions options;
+		options.SourceResult = &result;
+		options.UpdateRange = nullptr;
+		options.IsSourceATransition = m_ActiveTransition != nullptr;
+		options.Source = m_ActiveTransition ? static_cast<PoseNode*>(m_ActiveTransition) : m_States[static_cast<size_t>(m_ActiveState)].get();
+		const SampledEventRange left = transition.StartToPlayingTarget(context, options, targetWeight);
+		// The pose of this update is the chain's (its tasks are registered); the events of the state left may have grown.
+		if (result.Events.IsEmpty())
+			result.Events = left;
+		else if (!left.IsEmpty())
+			result.Events.End = std::max(result.Events.End, left.End);
+		ActivateTransition(context, transition);
+	}
+
+	void StateMachineNode::ActivateTransition(GraphContext& context, StateMachineTransition& transition)
+	{
 		m_DeferredConditionShutdown = m_ActiveState;
 		m_ActiveState = static_cast<int32_t>(transition.GetTarget()->GetIndex());
+		// An instant transition has left its source: it ends now, and its target plays alone from the next update.
+		if (transition.GetSource())
+		{
+			m_ActiveTransition = &transition;
+		}
+		else
+		{
+			transition.Shutdown(context);
+			m_ActiveTransition = nullptr;
+		}
 		InitializeTransitionConditions(context, m_ActiveState);
-		const StateMachineState& target = *transition.GetTarget();
+		const StateMachineState& target = *m_States[static_cast<size_t>(m_ActiveState)];
 		m_Duration = target.GetDuration();
 		m_PreviousTime = target.GetPreviousTime();
 		m_CurrentTime = target.GetCurrentTime();
