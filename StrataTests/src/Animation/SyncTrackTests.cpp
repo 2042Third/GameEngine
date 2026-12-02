@@ -14,8 +14,6 @@ using namespace Strata;
 namespace
 {
 
-	constexpr float c_Tolerance = 1.0e-5f;
-
 	SyncTrack MakeTrack(std::vector<float> starts, int32_t offset = 0)
 	{
 		std::vector<SyncTrack::EventMarker> markers;
