@@ -1,11 +1,14 @@
 #pragma once
 
+#include "Strata/Core/Hash.h"
+
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace Strata
 {
@@ -24,6 +27,16 @@ namespace Strata
 	// Index of a joint in its skeleton; c_NoJoint where there is none (the parent of a root joint).
 	using JointIndex = uint16_t;
 	constexpr JointIndex c_NoJoint = 0xFFFF;
+
+	// A name as animation code compares it (sync events, event ids, graph ID values): its FNV-1a hash, stable across runs
+	// and platforms. c_NoAnimationID is no name.
+	using AnimationID = uint64_t;
+	constexpr AnimationID c_NoAnimationID = 0;
+
+	constexpr AnimationID MakeAnimationID(std::string_view name)
+	{
+		return name.empty() ? c_NoAnimationID : Hash::FNV1a(name);
+	}
 
 	namespace AnimationMath
 	{

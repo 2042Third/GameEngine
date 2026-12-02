@@ -14,7 +14,8 @@
 	"Shards": [
 		{ "Name": "Core", "Suites": [ "Core*", "Math*", "Reflection*", "Engine*", "Architecture*", "PerfLab*", "TestHelpers*", "Testing*", "Docs*" ] },
 		{ "Name": "Asset", "Suites": [ "Asset*" ] },
-		{ "Name": "Scene", "Suites": [ "Scene*", "Project*", "Animation*" ], "Exclude": [ "Scene.Timing*" ] },
+		{ "Name": "Scene", "Suites": [ "Scene*", "Project*", "Animation*" ], "Exclude": [ "Scene.Timing*", "Animation.Graph*" ] },
+		{ "Name": "AnimationGraph", "Suites": [ "Animation.Graph*" ] },
 		{ "Name": "SceneTiming", "Suites": [ "Scene.Timing*" ] },
 		{ "Name": "Systems", "Suites": [ "Physics*", "Audio*", "Scripting*", "World*" ], "Exclude": [ "Scripting.LoaderFaults", "Physics.Settling" ] },
 		{ "Name": "Settling", "Suites": [ "Physics.Settling" ] },
