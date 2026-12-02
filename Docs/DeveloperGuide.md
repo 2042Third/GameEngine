@@ -2355,6 +2355,50 @@ keep their defaults):
   result of their states' and transitions' graphs is connected, and every node type's `Prepare` accepts its node. Nodes
   the root does not reach are not compiled (a graph being edited may hold incomplete ones).
 
+### Animation IK
+
+Inverse kinematics after physics, ported from Esoterica's two-bone solver and its IK nodes (`IK/TwoBoneIK.*`,
+`Tasks/Animation_Task_{TwoBoneIK,FootIK}.*`, `Nodes/*_{TwoBoneIK,FootIK}.*`); grounding feet with probes is Strata's
+own (Esoterica's foot IK node takes targets and leaves the ground to games).
+
+- **The solver** (`Animation/IK/TwoBoneIK.h`): `TwoBoneIK::Solve` works on character-space transforms of a chain's root,
+  middle joint and effector, as Esoterica's does: the middle joint turns until the root-to-effector distance is the
+  target's (law of cosines, clamped: targets out of reach stretch the chain fully towards them, targets too close fold
+  it), the root turns the effector onto the line to the target, and a pole (a point) turns the chain about that line so
+  the middle joint is on the pole's side. It turns joints only (bones keep their lengths) and never makes NaN: a bone
+  without length refuses the solve and leaves the chain as it was; a straight chain bends about the rest pose's hinge
+  (`ComputeRestHinge`), else towards `BendDirection`, else about any axis across it, and a nearly straight one (sine of
+  the middle angle below 0.1) bent against the rest hinge, as slightly hyperextended mocap knees are, bends the rest
+  pose's way. The effector's rotation is the target's (the animation's when the target's is not finite), the animation's
+  or the chain's (`IKEffectorRotation`). `SolvePose` does it in a local pose (joint frames from
+  `ComputeFrame`, which follows scales), applying a weight by moving the target from the effector or by blending the
+  three rotations (`IKBlendMode`); it is exact while the root's parents and the root scale uniformly. `IKWeight` turns
+  an IK node on and off over a time each way.
+- **TwoBoneIK** (node type, category IK): Input pose, optional Target (a transform in `TargetSpace`, Character or World,
+  or a joint with an offset in its or the character's space), optional Pole and optional Enable; without a Target input
+  the `TargetJoint` property and `TargetOffset` (in that joint's space) are the target. An unset target, a joint the
+  skeleton lacks or an effector with fewer than two parents passes the input through (`IsValidSetup`).
+- **FootIK** (node type): LeftFoot and RightFoot (ankles; their parents and grandparents are knees and hips), Pelvis
+  (optional), `LayerMask`. Each update it requests two probes (`GraphContext::RequestProbe`): straight down in the
+  character's space from the hip's height above where the foot was in the last update (the rest pose at first), reaching
+  `MaxStepDown` below the character. After physics its task reads the hits in character space (the hit's plane at the
+  foot, since the character moved after the probe was aimed), lowers the pelvis by the lower foot's ground (at most
+  `MaxPelvisDrop`, at `PelvisSpeed`), moves each foot by its ground's height, turns it to the ground's normal (at most
+  `MaxFootAngle`) and solves the legs, straight legs bending towards `KneeDirection`. While the input's Foot events say a
+  foot is down (as Esoterica's phase groups: the left foot during `LeftFootDown` and `RightFootPassing`, the right one
+  during `RightFootDown` and `LeftFootPassing`, with weights summing to at least 0.5) it stays where it went down in the
+  world, until the event ends or it drifts `MaxLockDistance` from where the animation puts it (then it waits for the
+  event to end); a foot let go returns over `UnlockTime`, and one that locks while returning locks where it is. The weight
+  (Enable, `BlendInTime`, `BlendOutTime`) scales every offset, turn and lock's pull; at 0 nothing is requested and locks
+  are dropped.
+- **State between updates:** the foot IK task keeps its feet, pelvis offset and locks in its node (`FootIKRuntime`,
+  reached through the task's pointer); only this animator's update and stages touch it, so evaluation stays parallel and
+  deterministic (`Animation.Graph.IK` compares runs with 1 and 7 threads bit for bit).
+- **Both tasks run after physics** (`PoseTaskStage::PostPhysics`): world targets and probe hits are read at the world
+  transform physics left the animator at. The animation system casts the probes and runs the stage (`AnimationSystem`'s
+  graph path); tests inject results with `GraphTestHarness::SetProbeResult`. Suites: `Animation.Graph.IK.Solver` (the
+  solver) and `Animation.Graph.IK` (the nodes on the harness); the feature project's `ArmIK.stanimator` uses both nodes.
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the

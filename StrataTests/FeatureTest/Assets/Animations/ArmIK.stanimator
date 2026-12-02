@@ -1,0 +1,94 @@
+{
+	"AnimationController": {
+		"BoneMasks": [],
+		"Graph": {
+			"Comments": [
+				{
+					"Id": "Note",
+					"Position": [
+						0.0,
+						-80.0
+					],
+					"Size": [
+						360.0,
+						60.0
+					],
+					"Text": "Foot IK grounds the wrist (the arm has no legs: its probes miss), then two-bone IK reaches beside the shoulder"
+				}
+			],
+			"Links": [
+				{
+					"From": "Rest",
+					"Pin": "Input",
+					"To": "Ground"
+				},
+				{
+					"From": "Ground",
+					"Pin": "Input",
+					"To": "Reach"
+				},
+				{
+					"From": "Reach",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Rest",
+					"Name": "Rest",
+					"Position": [
+						0.0,
+						0.0
+					],
+					"Properties": {},
+					"Type": "ReferencePose"
+				},
+				{
+					"Id": "Ground",
+					"Name": "Ground",
+					"Position": [
+						240.0,
+						0.0
+					],
+					"Properties": {
+						"LayerMask": 3,
+						"LeftFoot": "Wrist",
+						"MaxPelvisDrop": 0.2,
+						"Pelvis": "Shoulder",
+						"RightFoot": "Wrist"
+					},
+					"Type": "FootIK"
+				},
+				{
+					"Id": "Reach",
+					"Name": "Reach",
+					"Position": [
+						480.0,
+						0.0
+					],
+					"Properties": {
+						"Effector": "Wrist",
+						"EffectorRotation": "Animated",
+						"TargetJoint": "Shoulder",
+						"TargetOffset": [
+							0.3,
+							0.5,
+							0.2
+						]
+					},
+					"Type": "TwoBoneIK"
+				}
+			],
+			"ResultPosition": [
+				720.0,
+				0.0
+			]
+		},
+		"Parameters": []
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}

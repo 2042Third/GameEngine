@@ -1,0 +1,742 @@
+#include <doctest/doctest.h>
+
+#include "Animation/AnimationTestUtils.h"
+#include "Animation/GraphTestHarness.h"
+#include "Animation/IKTestUtils.h"
+#include "Animation/TestGraphNodes.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/AnimationGraphNodes.h"
+#include "Strata/Animation/Graph/FootIKNode.h"
+#include "Strata/Animation/Graph/TwoBoneIKNode.h"
+#include "Strata/Animation/IK/TwoBoneIK.h"
+#include "Strata/Core/JobSystem.h"
+
+#include <glm/gtc/quaternion.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <initializer_list>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+namespace
+{
+
+	using Json = nlohmann::json;
+
+	Json Array(std::initializer_list<Json> items)
+	{
+		Json array = Json::array();
+		for (const Json& item : items)
+			array.push_back(item);
+		return array;
+	}
+
+	// Test value nodes reading parameters (the engine's parameter nodes come with another stream), and a pose node emitting
+	// Foot events.
+	class IKTargetParameterNode : public TargetValueNode
+	{
+	public:
+		explicit IKTargetParameterNode(const AnimationNodeInstantiation& instantiation)
+			: TargetValueNode(instantiation), m_Parameter(instantiation.Node.GetReference(0))
+		{
+		}
+	protected:
+		void GetValueInternal(GraphContext& context, void* outValue) override
+		{
+			MarkNodeActive(context);
+			*static_cast<AnimationTarget*>(outValue) = m_Parameter >= 0 ? context.Parameters[static_cast<size_t>(m_Parameter)].Target : AnimationTarget();
+		}
+	private:
+		int32_t m_Parameter = -1;
+	};
+
+	class IKBoolParameterNode : public BoolValueNode
+	{
+	public:
+		explicit IKBoolParameterNode(const AnimationNodeInstantiation& instantiation)
+			: BoolValueNode(instantiation), m_Parameter(instantiation.Node.GetReference(0))
+		{
+		}
+	protected:
+		void GetValueInternal(GraphContext& context, void* outValue) override
+		{
+			MarkNodeActive(context);
+			*static_cast<bool*>(outValue) = m_Parameter >= 0 && context.Parameters[static_cast<size_t>(m_Parameter)].Bool;
+		}
+	private:
+		int32_t m_Parameter = -1;
+	};
+
+	// Passes its Input through and emits a Foot event with the phase the Float parameter "Phase" names (below 0: none).
+	class IKFootEventsNode : public PoseNode
+	{
+	public:
+		explicit IKFootEventsNode(const AnimationNodeInstantiation& instantiation)
+			: PoseNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(0)), m_Parameter(instantiation.Node.GetReference(0))
+		{
+		}
+		const SyncTrack& GetSyncTrack() const override { return m_Input->GetSyncTrack(); }
+		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override
+		{
+			MarkNodeActive(context);
+			PoseNodeResult result = m_Input->Update(context, updateRange);
+			const uint16_t start = result.Events.IsEmpty() ? context.GetEmptySampledEventRange().Start : result.Events.Start;
+			const float phase = m_Parameter >= 0 ? context.Parameters[static_cast<size_t>(m_Parameter)].Float : -1.0f;
+			if (phase >= 0.0f)
+			{
+				SampledEvent event;
+				event.SourceNode = GetNodeIndex();
+				event.EventType = AnimationEventType::Foot;
+				event.Foot = static_cast<FootPhase>(static_cast<int>(phase));
+				context.Events->Add(event);
+			}
+			result.Events = SampledEventRange { start, static_cast<uint16_t>(context.Events->GetCount()) };
+			return result;
+		}
+	protected:
+		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override
+		{
+			PoseNode::InitializePoseInternal(context, initialTime);
+			m_Input->Initialize(context, initialTime);
+		}
+		void ShutdownInternal(GraphContext& context) override
+		{
+			m_Input->Shutdown(context);
+			PoseNode::ShutdownInternal(context);
+		}
+	private:
+		PoseNode* m_Input = nullptr;
+		int32_t m_Parameter = -1;
+	};
+
+	const AnimationNodeRegistry& GetIKTestRegistry()
+	{
+		static AnimationNodeRegistry s_Registry;
+		static const bool s_Filled = []()
+		{
+			RegisterAnimationGraphNodes(s_Registry);
+			RegisterTestGraphNodes(s_Registry);
+			AnimationNodeDescriptor target = MakeAnimationNodeDescriptor<IKTargetParameterNode>("Test.IK.Target", "Test", GraphValueType::Target, "A Target parameter");
+			target.Properties.push_back(AnimationNodeProperty::Parameter("Parameter", GraphParameterTypeBit(GraphParameterType::Target), false, "The parameter"));
+			REQUIRE(s_Registry.Register(std::move(target)));
+			AnimationNodeDescriptor boolean = MakeAnimationNodeDescriptor<IKBoolParameterNode>("Test.IK.Bool", "Test", GraphValueType::Bool, "A Bool parameter");
+			boolean.Properties.push_back(AnimationNodeProperty::Parameter("Parameter", GraphParameterTypeBit(GraphParameterType::Bool), false, "The parameter"));
+			REQUIRE(s_Registry.Register(std::move(boolean)));
+			AnimationNodeDescriptor feet = MakeAnimationNodeDescriptor<IKFootEventsNode>("Test.IK.FootEvents", "Test", GraphValueType::Pose, "Foot events");
+			feet.Inputs = { { "Input", GraphValueType::Pose, true, "" } };
+			feet.Properties.push_back(AnimationNodeProperty::Parameter("Phase", GraphParameterTypeBit(GraphParameterType::Float), false, "The phase"));
+			REQUIRE(s_Registry.Register(std::move(feet)));
+			s_Registry.Freeze();
+			return true;
+		}();
+		(void)s_Filled;
+		return s_Registry;
+	}
+
+	// Two legs under a pelvis 1 m above the root: hips 0.1 m to the sides, knees 0.45 m below them and 0.15 m forward (+Z),
+	// ankles 0.45 m below the knees, 0.1 m above the ground (the character's origin).
+	Ref<Skeleton> CreateLegsSkeleton()
+	{
+		std::vector<JointPose> rest(8);
+		rest[1].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+		for (const size_t side : { size_t(0), size_t(1) })
+		{
+			const size_t hip = 2 + side * 3;
+			rest[hip].Translation = glm::vec3(side == 0 ? 0.1f : -0.1f, 0.0f, 0.0f);
+			rest[hip + 1].Translation = glm::vec3(0.0f, -0.45f, 0.15f);
+			rest[hip + 2].Translation = glm::vec3(0.0f, -0.45f, -0.15f);
+		}
+		std::string error;
+		Ref<Skeleton> skeleton = Skeleton::Create({ "Root", "Pelvis", "UpperLeg.L", "LowerLeg.L", "Foot.L", "UpperLeg.R", "LowerLeg.R", "Foot.R" },
+			{ c_NoJoint, 0, 1, 2, 3, 1, 5, 6 }, rest, c_NoJoint, &error);
+		REQUIRE_MESSAGE(skeleton, error);
+		return skeleton;
+	}
+
+	// CreateArmSkeleton's arm under a root, beside a marker joint moved to (0.5, 1, 0.3) and turned 90 degrees about Z: joint
+	// targets and offsets in its space differ from those in the character's.
+	Ref<Skeleton> CreateMarkedArmSkeleton()
+	{
+		std::vector<JointPose> rest(5);
+		rest[2].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+		rest[3].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+		rest[4].Translation = glm::vec3(0.5f, 1.0f, 0.3f);
+		rest[4].Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+		std::string error;
+		Ref<Skeleton> skeleton = Skeleton::Create({ "Root", "Shoulder", "Elbow", "Wrist", "Marker" }, { c_NoJoint, 0, 1, 2, 0 }, rest, c_NoJoint, &error);
+		REQUIRE_MESSAGE(skeleton, error);
+		return skeleton;
+	}
+
+	constexpr JointIndex c_MarkedWrist = 3;
+	// The offset (0.2, 0.3, 0) in the marker's space, and in the character's.
+	constexpr glm::vec3 c_MarkerJointOffsetTarget = glm::vec3(0.2f, 1.2f, 0.3f);
+	constexpr glm::vec3 c_MarkerCharacterOffsetTarget = glm::vec3(0.7f, 1.3f, 0.3f);
+
+	constexpr JointIndex c_Pelvis = 1;
+	constexpr JointIndex c_LeftFoot = 4;
+	constexpr JointIndex c_RightFoot = 7;
+
+	GraphProbeResult GroundHit(const glm::vec3& position, const glm::vec3& normal = glm::vec3(0.0f, 1.0f, 0.0f))
+	{
+		GraphProbeResult result;
+		result.Hit = true;
+		result.Position = position;
+		result.Normal = glm::normalize(normal);
+		return result;
+	}
+
+	// Rest -> [FootEvents] -> FootIK -> result, with instant pelvis motion and blends unless `properties` says otherwise.
+	Json FootIKContent(Json properties = Json::object(), bool withEvents = false, bool withEnable = false)
+	{
+		Json ik = { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" }, { "Pelvis", "Pelvis" }, { "PelvisSpeed", 0.0 }, { "BlendInTime", 0.0 }, { "BlendOutTime", 0.0 } };
+		if (properties.is_object())
+			ik.update(properties);
+		Json nodes = Array({ NodeJson("Rest", "ReferencePose"), NodeJson("IK", "FootIK", ik) });
+		Json links = Array({ LinkJson("IK", "$Result", "Pose") });
+		Json parameters = Json::array();
+		if (withEvents)
+		{
+			nodes.push_back(NodeJson("Feet", "Test.IK.FootEvents", { { "Phase", "Phase" } }));
+			links.push_back(LinkJson("Rest", "Feet", "Input"));
+			links.push_back(LinkJson("Feet", "IK", "Input"));
+			parameters.push_back({ { "Name", "Phase" }, { "Type", "Float" }, { "Default", -1.0 } });
+		}
+		else
+		{
+			links.push_back(LinkJson("Rest", "IK", "Input"));
+		}
+		if (withEnable)
+		{
+			nodes.push_back(NodeJson("Grounded", "Test.IK.Bool", { { "Parameter", "Grounded" } }));
+			links.push_back(LinkJson("Grounded", "IK", "Enable"));
+			parameters.push_back({ { "Name", "Grounded" }, { "Type", "Bool" }, { "Default", false } });
+		}
+		return GraphContentJson(nodes, links, parameters);
+	}
+
+	// Rest -> TwoBoneIK (Effector Wrist of the arm) -> result; the Target, Pole and Enable inputs from parameters when asked.
+	Json TwoBoneIKContent(Json properties, bool withTarget = false, bool withPole = false, bool withEnable = false)
+	{
+		Json ik = { { "Effector", "Wrist" }, { "BlendInTime", 0.0 }, { "BlendOutTime", 0.0 } };
+		if (properties.is_object())
+			ik.update(properties);
+		Json nodes = Array({ NodeJson("Rest", "ReferencePose"), NodeJson("IK", "TwoBoneIK", ik) });
+		Json links = Array({ LinkJson("Rest", "IK", "Input"), LinkJson("IK", "$Result", "Pose") });
+		Json parameters = Json::array();
+		auto addInput = [&](const char* name, const char* type, const char* node, const char* pin)
+		{
+			nodes.push_back(NodeJson(node, type, { { "Parameter", name } }));
+			links.push_back(LinkJson(node, "IK", pin));
+			Json parameter = { { "Name", name }, { "Type", std::string(type) == "Test.IK.Bool" ? "Bool" : "Target" } };
+			if (std::string(type) == "Test.IK.Bool")
+				parameter["Default"] = false;
+			parameters.push_back(parameter);
+		};
+		if (withTarget)
+			addInput("Target", "Test.IK.Target", "TargetValue", "Target");
+		if (withPole)
+			addInput("Pole", "Test.IK.Target", "PoleValue", "Pole");
+		if (withEnable)
+			addInput("Enabled", "Test.IK.Bool", "EnabledValue", "Enable");
+		return GraphContentJson(nodes, links, parameters);
+	}
+
+	void SetTarget(GraphTestHarness& harness, std::string_view name, const AnimationTarget& target)
+	{
+		const int32_t parameter = harness.GetInstance().FindParameter(name);
+		REQUIRE(parameter >= 0);
+		REQUIRE(harness.GetInstance().SetTarget(static_cast<uint32_t>(parameter), target));
+	}
+
+	AnimationTarget TransformTarget(const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
+	{
+		AnimationTarget target;
+		target.TargetKind = AnimationTarget::Kind::Transform;
+		target.Transform = AnimationTransform { position, rotation };
+		return target;
+	}
+
+	template<typename T>
+	T* FindNode(GraphTestHarness& harness, std::string_view id)
+	{
+		const GraphNodeIndex index = harness.GetDefinition().FindNode(id);
+		REQUIRE(index != c_NoGraphNode);
+		return static_cast<T*>(harness.GetInstance().GetNode(index));
+	}
+
+}
+
+TEST_SUITE("Animation.Graph.IK")
+{
+	TEST_CASE("TwoBoneIK reaches its TargetJoint with an offset in that joint's space after physics")
+	{
+		const Ref<Skeleton> skeleton = CreateMarkedArmSkeleton();
+		GraphTestHarness harness(TwoBoneIKContent({ { "TargetJoint", "Marker" }, { "TargetOffset", Array({ 0.2, 0.3, 0.0 }) } }), skeleton, GetIKTestRegistry());
+		harness.UpdateGraph(1.0f / 60.0f);
+		CHECK(harness.ExecuteStage(PoseTaskStage::PrePhysics) == PoseTaskStatus::PostPhysicsPending);
+		CHECK(harness.ExecuteStage(PoseTaskStage::PostPhysics) == PoseTaskStatus::Complete);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_MarkedWrist), c_MarkerJointOffsetTarget, 1.0e-4f);
+		CHECK(FindNode<TwoBoneIKNode>(harness, "IK")->IsValidSetup());
+		CHECK(std::string(harness.GetInstance().GetTaskList().GetTask(1).Name) == "TwoBoneIK");
+		// The effector's rotation is the target's: the marker's, whose +Y points along -X.
+		const glm::mat4 wrist = ModelTransforms(*skeleton, harness.GetPose())[c_MarkedWrist];
+		CheckNear(glm::vec3(wrist[1]), glm::vec3(-1.0f, 0.0f, 0.0f), 1.0e-5f);
+	}
+
+	TEST_CASE("TwoBoneIK reads its Target input in character or world space, and joints with offsets")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const AnimationTransform world { glm::vec3(4.0f, 0.0f, 0.0f), glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)) };
+		const glm::vec3 local(1.0f, 1.0f, 0.5f);
+		{
+			GraphTestHarness harness(TwoBoneIKContent({ { "TargetSpace", "World" } }, true), skeleton, GetIKTestRegistry());
+			// Before physics the animator is elsewhere: the target is read where physics left it.
+			harness.SetWorldTransform(AnimationTransform { glm::vec3(-3.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f) });
+			harness.SetPostPhysicsWorldTransform(world);
+			SetTarget(harness, "Target", TransformTarget(world.TransformPoint(local)));
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), local, 1.0e-4f);
+		}
+		{
+			GraphTestHarness harness(TwoBoneIKContent({}, true), skeleton, GetIKTestRegistry());
+			harness.SetWorldTransform(world);
+			SetTarget(harness, "Target", TransformTarget(local));
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), local, 1.0e-4f);
+
+			// Unset targets and joints the skeleton lacks turn the IK off: the input passes through.
+			for (const AnimationTarget& off : { AnimationTarget(), AnimationTarget { AnimationTarget::Kind::Joint, {}, MakeAnimationID("Knee") } })
+			{
+				SetTarget(harness, "Target", off);
+				harness.Update(1.0f / 60.0f);
+				CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == skeleton->GetRestPose());
+				CHECK(harness.GetInstance().GetTaskList().GetCount() == 1);
+			}
+		}
+		{
+			// A joint target (the marker, moved and turned) with an offset in the joint's space, then in the character's,
+			// then without one; the effector takes the joint's rotation and the offset's.
+			const Ref<Skeleton> marked = CreateMarkedArmSkeleton();
+			GraphTestHarness harness(TwoBoneIKContent({}, true), marked, GetIKTestRegistry());
+			AnimationTarget joint;
+			joint.TargetKind = AnimationTarget::Kind::Joint;
+			joint.Joint = MakeAnimationID("Marker");
+			joint.UseJointOffset = true;
+			joint.Transform.Translation = glm::vec3(0.2f, 0.3f, 0.0f);
+			joint.Transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+			SetTarget(harness, "Target", joint);
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*marked, harness.GetPose(), c_MarkedWrist), c_MarkerJointOffsetTarget, 1.0e-4f);
+			// Joint space: the offset turns first (+Y to +Z), then the marker (+Z stays).
+			CheckNear(glm::vec3(ModelTransforms(*marked, harness.GetPose())[c_MarkedWrist][1]), glm::vec3(0.0f, 0.0f, 1.0f), 1.0e-5f);
+			joint.IsOffsetRelativeToJoint = false;
+			SetTarget(harness, "Target", joint);
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*marked, harness.GetPose(), c_MarkedWrist), c_MarkerCharacterOffsetTarget, 1.0e-4f);
+			// Character space: the marker turns first (+Y to -X), then the offset (-X stays).
+			CheckNear(glm::vec3(ModelTransforms(*marked, harness.GetPose())[c_MarkedWrist][1]), glm::vec3(-1.0f, 0.0f, 0.0f), 1.0e-5f);
+			joint.UseJointOffset = false;
+			SetTarget(harness, "Target", joint);
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*marked, harness.GetPose(), c_MarkedWrist), glm::vec3(0.5f, 1.0f, 0.3f), 1.0e-4f);
+		}
+	}
+
+	TEST_CASE("TwoBoneIK's Pole input says where the middle joint points")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		GraphTestHarness harness(TwoBoneIKContent({}, true, true), skeleton, GetIKTestRegistry());
+		SetTarget(harness, "Target", TransformTarget(glm::vec3(0.0f, 1.5f, 0.0f)));
+		for (const glm::vec3& pole : { glm::vec3(0.0f, 1.0f, 3.0f), glm::vec3(0.0f, 1.0f, -3.0f), glm::vec3(-3.0f, 0.5f, 0.0f) })
+		{
+			SetTarget(harness, "Pole", TransformTarget(pole));
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), glm::vec3(0.0f, 1.5f, 0.0f), 1.0e-4f);
+			const glm::vec3 elbow = ModelPosition(*skeleton, harness.GetPose(), 1);
+			const glm::vec3 side = glm::normalize(glm::vec3(pole.x, 0.0f, pole.z));
+			CHECK(glm::dot(glm::normalize(glm::vec3(elbow.x, 0.0f, elbow.z)), side) > 0.9999f);
+		}
+	}
+
+	TEST_CASE("TwoBoneIK blends in and out with its Enable input")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		GraphTestHarness harness(TwoBoneIKContent({ { "BlendInTime", 0.5 }, { "BlendOutTime", 1.0 }, { "EffectorRotation", "Animated" } }, true, false, true),
+			skeleton, GetIKTestRegistry());
+		SetTarget(harness, "Target", TransformTarget(glm::vec3(1.0f, 1.0f, 0.0f)));
+		harness.Update(0.25f);
+		CHECK(FindNode<TwoBoneIKNode>(harness, "IK")->GetWeight() == 0.0f);
+		CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == skeleton->GetRestPose());
+		harness.SetBool("Enabled", true);
+		harness.Update(0.25f);
+		CHECK(FindNode<TwoBoneIKNode>(harness, "IK")->GetWeight() == doctest::Approx(0.5f));
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), glm::vec3(0.5f, 1.5f, 0.0f), 1.0e-4f);
+		harness.Update(0.25f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), glm::vec3(1.0f, 1.0f, 0.0f), 1.0e-4f);
+		harness.SetBool("Enabled", false);
+		harness.Update(0.25f);
+		CHECK(FindNode<TwoBoneIKNode>(harness, "IK")->GetWeight() == doctest::Approx(0.75f));
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), glm::vec3(0.75f, 1.25f, 0.0f), 1.0e-4f);
+	}
+
+	TEST_CASE("TwoBoneIK passes its input through when the skeleton cannot solve it")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		for (const Json& properties : { Json { { "Effector", "Elbow" }, { "TargetJoint", "Shoulder" } }, Json { { "Effector", "Hand" }, { "TargetJoint", "Shoulder" } },
+				 Json { { "TargetJoint", "Knee" } }, Json::object() })
+		{
+			CAPTURE(properties.dump());
+			GraphTestHarness harness(TwoBoneIKContent(properties), skeleton, GetIKTestRegistry());
+			harness.Update(1.0f / 60.0f);
+			CHECK_FALSE(FindNode<TwoBoneIKNode>(harness, "IK")->IsValidSetup());
+			CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == skeleton->GetRestPose());
+			CHECK(harness.GetInstance().GetTaskList().GetCount() == 1);
+		}
+	}
+
+	TEST_CASE("FootIK requests a probe per foot from the hip's height, through its layers")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "LayerMask", 5 }, { "MaxStepDown", 0.3 } }), skeleton, GetIKTestRegistry());
+		CHECK(harness.GetDefinition().GetProbeCapacity() == 2);
+		const AnimationTransform world { glm::vec3(10.0f, 2.0f, -3.0f), glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)) };
+		harness.SetWorldTransform(world);
+		harness.Update(1.0f / 60.0f);
+		const std::span<const GraphProbeRequest> requests = harness.GetInstance().GetProbeRequests();
+		REQUIRE(requests.size() == 2);
+		for (size_t side = 0; side < 2; side++)
+		{
+			CAPTURE(side);
+			CheckNear(requests[side].Origin, world.TransformPoint(glm::vec3(side == 0 ? 0.1f : -0.1f, 1.0f, 0.0f)), 1.0e-5f);
+			CheckNear(requests[side].Direction, glm::vec3(0.0f, -1.0f, 0.0f), 1.0e-6f);
+			CHECK(requests[side].MaxDistance == doctest::Approx(1.3f));
+			CHECK(requests[side].LayerMask == 5u);
+			CHECK(requests[side].Node == harness.GetDefinition().FindNode("IK"));
+		}
+		// Misses: the feet stay as animated.
+		for (JointIndex joint = 0; joint < skeleton->GetJointCount(); joint++)
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), joint), ModelPosition(*skeleton, skeleton->GetRestPose(), joint), 1.0e-5f);
+	}
+
+	TEST_CASE("FootIK lifts a foot onto a step and drops the pelvis for a foot below")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent(), skeleton, GetIKTestRegistry());
+		// A 0.2 m step under the left foot.
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.2f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
+		harness.Update(1.0f / 60.0f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.3f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.1f, 0.1f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-6f);
+		// The knee bent forward, as the rest pose bends.
+		CHECK(ModelPosition(*skeleton, harness.GetPose(), 3).z > 0.15f);
+
+		// Standing on the step, the right foot over the floor 0.2 m below: the pelvis drops 0.2 m.
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.0f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, -0.2f, 0.0f)));
+		harness.Update(1.0f / 60.0f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 0.8f, 0.0f), 1.0e-5f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.1f, -0.1f, 0.0f), 1.0e-4f);
+		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().PelvisOffset == doctest::Approx(-0.2f));
+	}
+
+	TEST_CASE("FootIK's pelvis drop is limited and follows the ground at its speed")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "MaxPelvisDrop", 0.15 }, { "PelvisSpeed", 1.0 } }), skeleton, GetIKTestRegistry());
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.0f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
+		harness.Update(0.1f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-6f);
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, -0.3f, 0.0f)));
+		harness.Update(0.1f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 0.9f, 0.0f), 1.0e-5f);
+		harness.Update(0.1f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 0.85f, 0.0f), 1.0e-5f);
+		// The right foot reaches what the dropped pelvis lets it: the leg fully stretched.
+		const glm::vec3 rightHip = ModelPosition(*skeleton, harness.GetPose(), 5);
+		const float legLength = 2.0f * std::sqrt(0.45f * 0.45f + 0.15f * 0.15f);
+		CHECK(glm::distance(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), rightHip) == doctest::Approx(legLength).epsilon(1.0e-4));
+		CHECK(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot).y < 0.0f);
+	}
+
+	TEST_CASE("FootIK turns feet to a 20 degree slope, clamped, and reads the slope's plane under the foot")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		const float slope = glm::radians(20.0f);
+		// The ground rises along +X: the left foot stands higher than the right.
+		const glm::vec3 normal(-std::sin(slope), std::cos(slope), 0.0f);
+		auto groundAt = [&](float x, float z) { return glm::vec3(x, std::tan(slope) * x, z); };
+		for (const float maxAngle : { 30.0f, 10.0f })
+		{
+			CAPTURE(maxAngle);
+			GraphTestHarness harness(FootIKContent({ { "MaxFootAngle", maxAngle } }), skeleton, GetIKTestRegistry());
+			// The hits are 0.3 m from the feet (the probes went down before the character moved): the plane says the height.
+			harness.SetProbeResult(0, GroundHit(groundAt(0.4f, 0.2f), normal));
+			harness.SetProbeResult(1, GroundHit(groundAt(-0.4f, 0.2f), normal));
+			harness.Update(1.0f / 60.0f);
+			const float drop = std::tan(slope) * 0.1f;
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 1.0f - drop, 0.0f), 1.0e-5f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), groundAt(0.1f, 0.0f) + glm::vec3(0.0f, 0.1f, 0.0f), 1.0e-4f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), groundAt(-0.1f, 0.0f) + glm::vec3(0.0f, 0.1f, 0.0f), 1.0e-4f);
+			for (const JointIndex foot : { c_LeftFoot, c_RightFoot })
+			{
+				const glm::vec3 up = ModelUp(*skeleton, harness.GetPose(), foot);
+				CHECK(glm::degrees(std::acos(std::clamp(up.y, -1.0f, 1.0f))) == doctest::Approx(std::min(maxAngle, 20.0f)).epsilon(1.0e-3));
+				CHECK(up.x < 0.0f);
+				CHECK(std::abs(up.z) < 1.0e-4f);
+			}
+		}
+		// Without AlignToGround the feet keep the animation's rotation.
+		GraphTestHarness flat(FootIKContent({ { "AlignToGround", false } }), skeleton, GetIKTestRegistry());
+		flat.SetProbeResult(0, GroundHit(groundAt(0.1f, 0.0f), normal));
+		flat.SetProbeResult(1, GroundHit(groundAt(-0.1f, 0.0f), normal));
+		flat.Update(1.0f / 60.0f);
+		CheckNear(ModelUp(*skeleton, flat.GetPose(), c_LeftFoot), glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-5f);
+	}
+
+	TEST_CASE("FootIK's weight blends over its times with the Enable input")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "BlendInTime", 0.5 }, { "BlendOutTime", 1.0 } }, false, true), skeleton, GetIKTestRegistry());
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.2f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
+		harness.Update(0.25f);
+		CHECK(harness.GetInstance().GetProbeRequests().empty());
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-6f);
+		harness.SetBool("Grounded", true);
+		for (const float expected : { 0.5f, 1.0f, 1.0f })
+		{
+			harness.Update(0.25f);
+			CHECK(FindNode<FootIKNode>(harness, "IK")->GetWeight() == doctest::Approx(expected));
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f + 0.2f * expected, 0.0f), 1.0e-4f);
+		}
+		harness.SetBool("Grounded", false);
+		harness.Update(0.25f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f + 0.2f * 0.75f, 0.0f), 1.0e-4f);
+	}
+
+	TEST_CASE("FootIK keeps a foot in place in the world while its Foot event says it is down")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "MaxLockDistance", 0.3 }, { "UnlockTime", 0.2 } }, true), skeleton, GetIKTestRegistry());
+		auto ground = [&](float characterX)
+		{
+			harness.SetProbeResult(0, GroundHit(glm::vec3(characterX + 0.1f, 0.0f, 0.0f)));
+			harness.SetProbeResult(1, GroundHit(glm::vec3(characterX - 0.1f, 0.0f, 0.0f)));
+		};
+		auto moveTo = [&](float x)
+		{
+			harness.SetWorldTransform(AnimationTransform { glm::vec3(x, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f) });
+			ground(x);
+			harness.Update(0.1f);
+		};
+		harness.SetFloat("Phase", static_cast<float>(FootPhase::LeftFootDown));
+		moveTo(0.0f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[1].Locked);
+		// The character moves on: the locked left foot stays where it went down, the right one goes along.
+		moveTo(0.1f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.0f, 0.1f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.1f, 0.1f, 0.0f), 1.0e-4f);
+		// While the right foot passes, the left one is still down (Esoterica's phase groups): it stays locked.
+		harness.SetFloat("Phase", static_cast<float>(FootPhase::RightFootPassing));
+		moveTo(0.15f);
+		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[1].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(-0.05f, 0.1f, 0.0f), 1.0e-4f);
+		// Too far from where the animation puts it: let go, returning over the unlock time (half way after 0.1 s).
+		moveTo(0.5f);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f + (0.1f - 0.5f - 0.1f) * 0.5f, 0.1f, 0.0f), 1.0e-4f);
+		// It does not lock again until its event ends (the foot lifts): it returns to the animation.
+		moveTo(0.5f);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+		// The right foot goes down and locks; the left one is free.
+		harness.SetFloat("Phase", static_cast<float>(FootPhase::RightFootDown));
+		moveTo(0.55f);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[1].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.1f, 0.1f, 0.0f), 1.0e-4f);
+		// The left foot goes down again (it lifted in between) and locks; the right one, let go, returns half way.
+		harness.SetFloat("Phase", static_cast<float>(FootPhase::LeftFootDown));
+		moveTo(0.6f);
+		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[1].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.125f, 0.1f, 0.0f), 1.0e-4f);
+		// A foot that locks while it returns locks where it is (a quarter of the way back after 0.05 s more): nothing jumps.
+		// The left foot passing counts as the right one down.
+		harness.SetFloat("Phase", static_cast<float>(FootPhase::LeftFootPassing));
+		for (int update = 0; update < 2; update++)
+		{
+			harness.Update(0.05f);
+			CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[1].Locked);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.1125f, 0.1f, 0.0f), 1.0e-4f);
+		}
+
+		// LockFeet off: events change nothing.
+		GraphTestHarness unlocked(FootIKContent({ { "LockFeet", false } }, true), skeleton, GetIKTestRegistry());
+		unlocked.SetFloat("Phase", static_cast<float>(FootPhase::LeftFootDown));
+		unlocked.Update(0.1f);
+		CHECK_FALSE(FindNode<FootIKNode>(unlocked, "IK")->GetRuntime().Legs[0].Locked);
+	}
+
+	TEST_CASE("FootIK lets a locked foot go with its weight as it turns off")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "BlendOutTime", 0.2 } }, true, true), skeleton, GetIKTestRegistry());
+		auto placeAt = [&](float x)
+		{
+			harness.SetWorldTransform(AnimationTransform { glm::vec3(x, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f) });
+			harness.SetProbeResult(0, GroundHit(glm::vec3(x + 0.1f, 0.0f, 0.0f)));
+			harness.SetProbeResult(1, GroundHit(glm::vec3(x - 0.1f, 0.0f, 0.0f)));
+		};
+		harness.SetBool("Grounded", true);
+		harness.SetFloat("Phase", static_cast<float>(FootPhase::LeftFootDown));
+		placeAt(0.0f);
+		harness.Update(0.1f);
+		placeAt(0.1f);
+		harness.Update(0.1f);
+		REQUIRE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.0f, 0.1f, 0.0f), 1.0e-4f);
+
+		// Enable goes off with the foot still down: it returns to the animation (0.1 m ahead) a weight step per update, with
+		// no jump when the node stops solving.
+		harness.SetBool("Grounded", false);
+		for (const float weight : { 0.75f, 0.5f, 0.25f, 0.0f })
+		{
+			CAPTURE(weight);
+			placeAt(0.1f);
+			harness.Update(0.05f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f - 0.1f * weight, 0.1f, 0.0f), 1.0e-4f);
+		}
+		placeAt(0.1f);
+		harness.Update(0.05f);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Locked);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-6f);
+	}
+
+	TEST_CASE("Knees animated slightly hyperextended bend the rest pose's way when IK raises the foot")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		const std::optional<TwoBoneIKChain> chain = TwoBoneIK::FindChain(*skeleton, c_LeftFoot);
+		REQUIRE(chain);
+		// The rest pose bends the left knee forward (+Z); the animation straightens it and bends it 0.5 degrees backwards.
+		std::vector<JointPose> pose = skeleton->GetRestPose();
+		const float straighten = 2.0f * std::atan(0.15f / 0.45f);
+		pose[chain->Middle].Rotation = glm::angleAxis(-(straighten + glm::radians(0.5f)), glm::vec3(1.0f, 0.0f, 0.0f));
+		// How far the knee is in front of the hip-to-foot line.
+		auto kneeForward = [&]()
+		{
+			const glm::vec3 hip = ModelPosition(*skeleton, pose, chain->Root);
+			const glm::vec3 axis = glm::normalize(ModelPosition(*skeleton, pose, chain->Effector) - hip);
+			const glm::vec3 knee = ModelPosition(*skeleton, pose, chain->Middle) - hip;
+			return (knee - glm::dot(knee, axis) * axis).z;
+		};
+		REQUIRE(kneeForward() < 0.0f);
+
+		// As FootIK solves a leg, lifting the foot onto a 0.2 m step.
+		const glm::vec3 foot = ModelPosition(*skeleton, pose, chain->Effector) + glm::vec3(0.0f, 0.2f, 0.0f);
+		TwoBoneIKSettings settings;
+		settings.EffectorRotation = IKEffectorRotation::Animated;
+		settings.RestHinge = TwoBoneIK::ComputeRestHinge(*skeleton, *chain);
+		settings.BendDirection = glm::vec3(0.0f, 0.0f, 1.0f);
+		REQUIRE(TwoBoneIK::SolvePose(*skeleton, pose, *chain, AnimationTransform { foot, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) }, settings));
+		CheckNear(ModelPosition(*skeleton, pose, chain->Effector), foot, 1.0e-4f);
+		CHECK(kneeForward() > 0.1f);
+	}
+
+	TEST_CASE("FootIK passes its input through when the skeleton has no legs to solve")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "LeftFoot", "Pelvis" }, { "RightFoot", "Missing" } }), skeleton, GetIKTestRegistry());
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.2f, 0.0f)));
+		harness.Update(1.0f / 60.0f);
+		CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->IsValidSetup());
+		CHECK(harness.GetInstance().GetProbeRequests().empty());
+		CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == skeleton->GetRestPose());
+	}
+
+	TEST_CASE("IK poses are bit-identical with any number of threads")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		Json content = FootIKContent({ { "PelvisSpeed", 0.5 }, { "BlendInTime", 0.3 } }, true);
+		content["Graph"]["Nodes"].push_back(NodeJson("Reach", "TwoBoneIK", { { "Effector", "Foot.R" }, { "TargetJoint", "Pelvis" }, { "TargetOffset", Array({ 0.2, -0.6, 0.3 }) } }));
+		for (Json& link : content["Graph"]["Links"])
+		{
+			if (link["To"] == "$Result")
+				link["From"] = "Reach";
+		}
+		content["Graph"]["Links"].push_back(LinkJson("IK", "Reach", "Input"));
+		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(content, GetIKTestRegistry());
+
+		// 64 animators on uneven ground, walking at different speeds with their left feet down every other two updates.
+		auto run = [&]()
+		{
+			constexpr uint32_t c_Animators = 64;
+			std::vector<Scope<AnimationGraphInstance>> instances;
+			std::vector<PoseBufferPool> pools(c_Animators);
+			std::vector<std::vector<JointPose>> poses(c_Animators, skeleton->GetRestPose());
+			for (uint32_t index = 0; index < c_Animators; index++)
+				instances.push_back(CreateScope<AnimationGraphInstance>(definition, skeleton));
+			std::vector<uint8_t> bytes;
+			for (int update = 0; update < 30; update++)
+			{
+				JobSystem::ParallelFor(c_Animators, 1, [&](uint32_t begin, uint32_t end)
+				{
+					for (uint32_t index = begin; index < end; index++)
+					{
+						AnimationGraphInstance& instance = *instances[index];
+						const float time = static_cast<float>(update) / 30.0f;
+						const float x = time * (1.0f + 0.05f * static_cast<float>(index));
+						instance.SetFloat(0, update % 4 < 2 ? 0.0f : -1.0f);
+						const AnimationTransform world { glm::vec3(x, 0.01f * static_cast<float>(index), 0.0f), glm::angleAxis(0.01f * static_cast<float>(index), glm::vec3(0.0f, 1.0f, 0.0f)) };
+						instance.Update(1.0f / 30.0f, world);
+						instance.ExecutePrePhysicsTasks(pools[index], poses[index]);
+						const std::span<GraphProbeResult> results = instance.GetProbeResults();
+						const std::span<const GraphProbeRequest> requests = instance.GetProbeRequests();
+						for (size_t probe = 0; probe < results.size(); probe++)
+						{
+							const glm::vec3 origin = requests[probe].Origin;
+							results[probe].Hit = true;
+							results[probe].Position = glm::vec3(origin.x, 0.1f * std::sin(origin.x * 3.0f + origin.z), origin.z);
+							results[probe].Normal = glm::normalize(glm::vec3(-0.3f * std::cos(origin.x * 3.0f + origin.z), 1.0f, 0.0f));
+						}
+						instance.ExecutePostPhysicsTasks(world, poses[index]);
+					}
+				});
+				for (const std::vector<JointPose>& pose : poses)
+				{
+					const size_t offset = bytes.size();
+					bytes.resize(offset + pose.size() * sizeof(JointPose));
+					std::memcpy(bytes.data() + offset, pose.data(), pose.size() * sizeof(JointPose));
+				}
+			}
+			return bytes;
+		};
+		// Without the job system everything runs on this thread.
+		const std::vector<uint8_t> reference = run();
+		for (const uint32_t threads : { 1u, 7u })
+		{
+			CAPTURE(threads);
+			ScopedJobSystem jobs(threads, 1);
+			CHECK(run() == reference);
+		}
+	}
+}
