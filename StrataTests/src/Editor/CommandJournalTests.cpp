@@ -103,6 +103,7 @@ namespace
 		"animation.createController", "animation.setController",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
+		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.removeEvent", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
 		"component.add", "component.remove", "component.set",
 		"edit.redo", "edit.undo",
 		"editor.batch",
@@ -123,6 +124,7 @@ namespace
 		"asset.findReferences", "asset.info", "asset.list", "asset.stats", "asset.types",
 		"audio.state",
 		"camera.get",
+		"clip.info",
 		"component.get", "component.list",
 		"edit.history",
 		"editor.activity", "editor.commands", "editor.perf", "editor.recentProjects", "editor.status", "editor.wait",
@@ -192,8 +194,8 @@ namespace
 	// project's assets are scanned in the background, the registry runs them once the scan ended. A command that moves to
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
-		"animation.info", "asset.findReferences", "asset.info", "asset.list", "material.get", "prefab.status", "project.export", "scene.recover",
-		"scene.recoveryStatus", "world.info",
+		"animation.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status", "project.export",
+		"scene.recover", "scene.recoveryStatus", "world.info",
 	};
 
 	template<size_t N>

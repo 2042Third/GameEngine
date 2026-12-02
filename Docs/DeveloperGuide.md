@@ -2389,9 +2389,11 @@ graphs loop the clip and sample its root motion. A Clip node plays a setup inste
 - **Graphs** read a setup through the Clip node's clip source seam: `AnimationClipSetupSource` gives the clip, duration,
   sync track, looping, root motion and event sampling. The animation system loads a setup's clip with it (its
   reference) and makes the source when both are in.
-- **Tests**: `Animation.ClipSetup` (document, source, sampling: every update of 100,000 random sizes and directions
-  samples each passed event once, in order) and the feature project's `Animations/Swing.stclip`, which must use every
-  event type and kind, a sync track and a non-default option (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
+- **Edits** go through the `clip.*` commands (Animation commands) and `Editor/ClipSetupEdit` (one `AssetDocumentAction`
+  per edit, merged by key for timeline drags, `PreviewData` for the live state of a drag). Tests: `Animation.ClipSetup`
+  (document, source, sampling: every update of 100,000 random sizes and directions samples each passed event once, in
+  order), `Editor.Clip` (commands) and the feature project's `Animations/Swing.stclip`, which must use every event type
+  and kind, a sync track and a non-default option (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
 
 ## Physics
 
@@ -3947,6 +3949,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   edit, whose fields never get narrower than their content needs: a narrow tab scrolls the table sideways); the
   Inspector shows a playing animator's state (a cross-fade as the state it comes from and the state it goes to,
   `AnimationSystem::GetBlendSource`) and, under a heading of their own, its parameters.
+
+- **Clip commands** (`Editor/Commands/ClipCommands.cpp`, toolset `animation`): `clip.create {path, source, loop?,
+  rootMotion?, tracks?}` makes a `.stclip` of an imported clip; `clip.setEvents {clip, tracks}` replaces every track;
+  `clip.setOptions {clip, source?, loop?, rootMotion?}`; `clip.addEvent {clip, track, start, duration?, id?, foot?,
+  rule?, trackType?}` (a track that does not exist is made: its type from `trackType`, immediate without a duration);
+  `clip.moveEvent {clip, track, event, start?, duration?, toTrack?}` (events by index in their track, by start time;
+  another track of the same type and kind); `clip.removeEvent {clip, track, event}`; `clip.setSyncTrack {clip, track |
+  null, fillGaps?}` (`fillGaps` stretches a duration track's events to tile the clip, Esoterica's
+  `FillGapsForDurationItems`) and `clip.info {clip}` (the content, the source clip's name and duration, the sync track
+  it makes in fractions, `droppedEvents`). Tracks and events take the document's form; every edit is checked against
+  the source clip's duration (events may not end after it) and is one undo step through `ClipSetupEdit::SetData`; edits
+  answer as `clip.info` does, `addEvent` and `moveEvent` with the event's track and new index.
 
 ### Stepping a paused game
 

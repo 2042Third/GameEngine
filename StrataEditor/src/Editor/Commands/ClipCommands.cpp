@@ -1,0 +1,518 @@
+#include "Editor/ClipSetupEdit.h"
+#include "Editor/CommandUtils.h"
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+
+#include <Strata/Animation/AnimationClipSetup.h>
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Reflection/PropertyJson.h>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <string>
+#include <utility>
+
+// The clip.* commands: animation clip setups (".stclip"), the events, sync track, looping and root motion of an imported
+// clip that animation graphs play. Every edit is one undo step (ClipSetupEdit::SetData), and the clip timeline makes its
+// edits through these commands.
+
+namespace Strata
+{
+
+	using namespace CommandUtils;
+
+	namespace
+	{
+
+		constexpr const char* c_EventFields = "Events: {\"Start\": seconds, \"Duration\": seconds (duration tracks only, above 0), \"ID\": text (ID tracks: "
+			"required; Transition tracks: optional marker id), \"Foot\": \"LeftFootDown\" | \"RightFootPassing\" | \"RightFootDown\" | "
+			"\"LeftFootPassing\" | \"None\" (Foot tracks), \"Rule\": \"AllowTransition\" | \"ConditionallyAllowTransition\" | \"BlockTransition\" "
+			"(Transition tracks)}";
+
+		nlohmann::json TracksSchema()
+		{
+			return { { "type", "array" }, { "items", { { "type", "object" } } },
+				{ "description", std::string("Event tracks: [{\"Name\" (unique), \"Type\": \"ID\" | \"Foot\" (foot phases) | \"Transition\" (where "
+					"transitions may leave the state), \"Kind\": \"Immediate\" (moments; ID tracks only, their default) | \"Duration\" (spans), "
+					"\"Sync\": true for the track whose events make the clip's sync track (at most one), \"Events\": [...]}]. ") + c_EventFields } };
+		}
+
+		// An optional number of seconds; records the problem in `arguments` when it is not one.
+		std::optional<float> ReadSeconds(const nlohmann::json& parameters, std::string_view name, CommandArguments& arguments)
+		{
+			const auto value = parameters.find(name);
+			if (value == parameters.end() || value->is_null())
+				return std::nullopt;
+			if (!value->is_number() || !std::isfinite(value->get<double>()) || value->get<double>() < 0.0
+				|| value->get<double>() > static_cast<double>(AnimationClipSetup::c_MaxTime))
+			{
+				arguments.SetError(fmt::format("Parameter '{}' must be a number of seconds from 0 to {}", name, AnimationClipSetup::c_MaxTime));
+				return std::nullopt;
+			}
+			return static_cast<float>(value->get<double>());
+		}
+
+		std::optional<bool> ReadOptionalBool(const nlohmann::json& parameters, std::string_view name, CommandArguments& arguments)
+		{
+			const auto value = parameters.find(name);
+			if (value == parameters.end() || value->is_null())
+				return std::nullopt;
+			if (!value->is_boolean())
+			{
+				arguments.SetError(fmt::format("Parameter '{}' must be true or false", name));
+				return std::nullopt;
+			}
+			return value->get<bool>();
+		}
+
+		// The tracks of a "tracks" parameter (the document's form); null with the problem.
+		std::optional<std::vector<AnimationEventTrack>> ReadTracks(const nlohmann::json& parameters, std::string& outError)
+		{
+			const auto tracks = parameters.find("tracks");
+			if (tracks == parameters.end() || tracks->is_null())
+				return std::vector<AnimationEventTrack>();
+			if (!tracks->is_array())
+			{
+				outError = "Parameter 'tracks' must be an array of tracks";
+				return std::nullopt;
+			}
+			std::vector<AnimationEventTrack> result;
+			for (const nlohmann::json& object : *tracks)
+			{
+				std::optional<AnimationEventTrack> track = AnimationClipSetup::TrackFromJson(object, &outError);
+				if (!track)
+					return std::nullopt;
+				result.push_back(std::move(*track));
+			}
+			return result;
+		}
+
+		std::string ListTracks(const AnimationClipSetupData& data)
+		{
+			std::string names;
+			for (const AnimationEventTrack& track : data.Tracks)
+				names += (names.empty() ? "" : ", ") + track.Name;
+			return names.empty() ? "none" : names;
+		}
+
+		// The track a "track" parameter names, recording the problem when there is none.
+		AnimationEventTrack* FindTrack(AnimationClipSetupData& data, const std::string& name, CommandArguments& arguments, std::string_view parameter = "track")
+		{
+			AnimationEventTrack* track = data.FindTrack(name);
+			if (!track)
+				arguments.SetError(fmt::format("Parameter '{}': the clip has no track '{}' (its tracks: {})", parameter, name, ListTracks(data)));
+			return track;
+		}
+
+		// The event an "event" index names in a track, recording the problem when there is none.
+		int64_t ReadEventIndex(CommandArguments& arguments, const AnimationEventTrack* track)
+		{
+			const int64_t index = arguments.GetInt("event", -1, 0, static_cast<int64_t>(AnimationClipSetup::c_MaxEventsPerTrack) - 1);
+			if (!arguments.IsValid() || !track)
+				return -1;
+			if (index < 0 || static_cast<size_t>(index) >= track->Events.size())
+			{
+				arguments.SetError(fmt::format("Parameter 'event': track '{}' has {} events (indices from 0, by start time)", track->Name, track->Events.size()));
+				return -1;
+			}
+			return index;
+		}
+
+		// Inserts an event where sorting by start keeps it (after events starting at the same time); its index.
+		size_t InsertEvent(AnimationEventTrack& track, AnimationClipEvent event)
+		{
+			const auto position = std::upper_bound(track.Events.begin(), track.Events.end(), event.StartTime,
+				[](float start, const AnimationClipEvent& other) { return start < other.StartTime; });
+			const size_t index = static_cast<size_t>(position - track.Events.begin());
+			track.Events.insert(position, std::move(event));
+			return index;
+		}
+
+		// Commits edited data in one undo step and answers with the setup as clip.info describes it (plus `extra`). Events
+		// past the clip's end and invalid content are refused before anything changes.
+		EditorCommandResult CommitSetup(EditorContext& context, AssetHandle handle, const AnimationClipSetupData& data, const std::string& action,
+			nlohmann::json extra = nlohmann::json::object())
+		{
+			std::string error;
+			EditorCommandError kind = EditorCommandError::Failed;
+			if (!AnimationClipSetup::Validate(data, &error))
+				return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
+			const std::optional<float> duration = ClipSetupEdit::GetClipDuration(data.Clip, &error, &kind);
+			if (!duration)
+				return EditorCommandResult::Fail(error, kind);
+			if (!ClipSetupEdit::CheckEventTimes(data, *duration, &error))
+				return EditorCommandResult::InvalidParameters(error);
+			const std::string name = fmt::format("{} in {}", action, context.GetAssetManager()->GetMetadata(handle)->Name);
+			if (!ClipSetupEdit::SetData(context, handle, data, name, {}, &error, &kind))
+				return EditorCommandResult::Fail(error, kind);
+			const Ref<AnimationClipSetup> loaded = AssetManager::LoadAssetSync<AnimationClipSetup>(handle);
+			if (!loaded)
+				return EditorCommandResult::Fail(fmt::format("Loading the clip setup failed: {}", context.GetAssetManager()->GetAssetError(handle)));
+			nlohmann::json result = ClipSetupEdit::Describe(handle, loaded);
+			for (auto& [key, value] : extra.items())
+				result[key] = value;
+			return EditorCommandResult::Ok(std::move(result));
+		}
+
+		// Resolves the "clip" parameter and reads the setup's data; the failure as a result otherwise.
+		std::optional<EditorCommandResult> ReadSetup(EditorContext& context, CommandArguments& arguments, AssetHandle& outHandle, AnimationClipSetupData& outData)
+		{
+			if (!context.GetAssetManager())
+				return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+			outHandle = ResolveAsset(context, arguments, "clip", AssetType::AnimationClipSetup);
+			if (!arguments.IsValid())
+				return arguments.Fail();
+			std::string error;
+			EditorCommandError kind = EditorCommandError::Failed;
+			std::optional<AnimationClipSetupData> data = ClipSetupEdit::GetData(context, outHandle, &error, &kind);
+			if (!data)
+				return EditorCommandResult::Fail(error, kind);
+			outData = std::move(*data);
+			return std::nullopt;
+		}
+
+		// The event of addEvent's flat parameters for a track of a type and kind, checked as the document checks events.
+		std::optional<AnimationClipEvent> ReadEventParameters(const nlohmann::json& parameters, const AnimationEventTrack& track, CommandArguments& arguments)
+		{
+			const std::optional<float> start = ReadSeconds(parameters, "start", arguments);
+			const std::optional<float> duration = ReadSeconds(parameters, "duration", arguments);
+			const std::string id = arguments.GetString("id", std::string());
+			const std::string foot = arguments.GetString("foot", std::string());
+			const std::string rule = arguments.GetString("rule", std::string());
+			if (!arguments.IsValid())
+				return std::nullopt;
+			if (!start)
+			{
+				arguments.SetError("Parameter 'start' (seconds) is required");
+				return std::nullopt;
+			}
+			const char* type = AnimationEventTypeToString(track.Type);
+			if (arguments.Has("foot") && track.Type != AnimationEventType::Foot)
+				arguments.SetError(fmt::format("Parameter 'foot' applies to Foot tracks; '{}' is a {} track", track.Name, type));
+			if (arguments.Has("rule") && track.Type != AnimationEventType::Transition)
+				arguments.SetError(fmt::format("Parameter 'rule' applies to Transition tracks; '{}' is a {} track", track.Name, type));
+			if (arguments.Has("id") && track.Type == AnimationEventType::Foot)
+				arguments.SetError(fmt::format("Parameter 'id' does not apply to Foot tracks (the phase names a foot event); '{}' is one", track.Name));
+			if (track.Kind == AnimationEventTrackKind::Immediate && duration.value_or(0.0f) != 0.0f)
+				arguments.SetError(fmt::format("Track '{}' holds immediate events: they have no duration", track.Name));
+			if (track.Kind == AnimationEventTrackKind::Duration && !(duration.value_or(0.0f) > 0.0f))
+				arguments.SetError(fmt::format("Track '{}' holds duration events: 'duration' (seconds, above 0) is required", track.Name));
+			if (!arguments.IsValid())
+				return std::nullopt;
+
+			AnimationClipEvent event;
+			event.StartTime = *start;
+			event.Duration = track.Kind == AnimationEventTrackKind::Duration ? *duration : 0.0f;
+			event.ID = id;
+			if (track.Type == AnimationEventType::Foot && !foot.empty())
+			{
+				const std::optional<FootPhase> phase = FootPhaseFromString(foot);
+				if (!phase)
+				{
+					arguments.SetError(fmt::format("Parameter 'foot': unknown phase '{}' (LeftFootDown, RightFootPassing, RightFootDown, LeftFootPassing or None)", foot));
+					return std::nullopt;
+				}
+				event.Foot = *phase;
+			}
+			if (track.Type == AnimationEventType::Transition && !rule.empty())
+			{
+				const std::optional<TransitionRule> parsed = TransitionRuleFromString(rule);
+				if (!parsed)
+				{
+					arguments.SetError(fmt::format("Parameter 'rule': unknown rule '{}' (AllowTransition, ConditionallyAllowTransition or BlockTransition)", rule));
+					return std::nullopt;
+				}
+				event.Rule = *parsed;
+			}
+			return event;
+		}
+
+	}
+
+	void RegisterClipCommands(EditorCommandRegistry& registry)
+	{
+		registry.Register({ "clip.create",
+			"Creates an animation clip setup (.stclip) for an imported animation clip: its events (ID events such as footstep sounds, Foot phases, "
+			"Transition markers; moments or spans, in seconds of the clip), the track whose events make its sync track (which keeps blended clips in "
+			"phase), and whether animation graphs loop it and sample its root motion. A Clip node of a version 2 controller plays the setup instead "
+			"of the clip. Returns it as clip.info describes it.",
+			ObjectSchema({ { "path", StringSchema("Path relative to the asset directory, ending in .stclip, e.g. \"Animations/Walk.stclip\"") },
+				{ "source", AssetSchema("The animation clip it sets up (animation.info lists a model's clips)") },
+				{ "loop", BoolSchema("Whether graphs play it looping (default true)") },
+				{ "rootMotion", BoolSchema("Whether graphs sample its root motion (default true)") },
+				{ "tracks", TracksSchema() } }, { "path", "source" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				EditorAssetManager* assets = context.GetAssetManager();
+				if (!assets)
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const std::string path = arguments.GetString("path");
+				AnimationClipSetupData data;
+				data.Clip = ResolveAsset(context, arguments, "source", AssetType::AnimationClip);
+				data.Loop = ReadOptionalBool(parameters, "loop", arguments).value_or(true);
+				data.RootMotion = ReadOptionalBool(parameters, "rootMotion", arguments).value_or(true);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!path.ends_with(GetNativeAssetExtension(AssetType::AnimationClipSetup)))
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'path': '{}' must end in .stclip", path));
+				std::string error;
+				std::optional<std::vector<AnimationEventTrack>> tracks = ReadTracks(parameters, error);
+				if (!tracks)
+					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
+				data.Tracks = std::move(*tracks);
+				if (!AnimationClipSetup::Validate(data, &error))
+					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
+				EditorCommandError kind = EditorCommandError::Failed;
+				const std::optional<float> duration = ClipSetupEdit::GetClipDuration(data.Clip, &error, &kind);
+				if (!duration)
+					return EditorCommandResult::Fail(error, kind);
+				if (!ClipSetupEdit::CheckEventTimes(data, *duration, &error))
+					return EditorCommandResult::InvalidParameters(error);
+				const std::optional<std::string> document = ClipSetupEdit::BuildDocument(data, &error);
+				if (!document)
+					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
+				const AssetHandle handle = assets->CreateNativeAsset(path, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(document->data()), document->size()), &error);
+				if (!handle.IsValid())
+					return EditorCommandResult::Fail(error);
+				const Ref<AnimationClipSetup> setup = AssetManager::LoadAssetSync<AnimationClipSetup>(handle);
+				if (!setup)
+					return EditorCommandResult::Fail(fmt::format("Loading the clip setup failed: {}", assets->GetAssetError(handle)));
+				return EditorCommandResult::Ok(ClipSetupEdit::Describe(handle, setup));
+			} });
+
+		registry.Register({ "clip.setEvents",
+			"Replaces all event tracks of an animation clip setup (the tracks given are the setup's tracks afterwards; [] removes them all). One undo "
+			"step; graphs and previews use the new events at once. Returns the setup as clip.info describes it.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") }, { "tracks", TracksSchema() } }, { "clip", "tracks" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				AssetHandle handle;
+				AnimationClipSetupData data;
+				if (std::optional<EditorCommandResult> failed = ReadSetup(context, arguments, handle, data))
+					return std::move(*failed);
+				std::string error;
+				std::optional<std::vector<AnimationEventTrack>> tracks = ReadTracks(parameters, error);
+				if (!tracks)
+					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
+				data.Tracks = std::move(*tracks);
+				AnimationClipSetup::SortEvents(data);
+				return CommitSetup(context, handle, data, "Set events");
+			} });
+
+		registry.Register({ "clip.setOptions",
+			"Changes an animation clip setup's source clip, looping or root motion (those given; the events stay, and must fit a new source clip). One "
+			"undo step. Returns the setup as clip.info describes it.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
+				{ "source", AssetSchema("Another animation clip to set up") },
+				{ "loop", BoolSchema("Whether graphs play it looping") },
+				{ "rootMotion", BoolSchema("Whether graphs sample its root motion") } }, { "clip" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				AssetHandle handle;
+				AnimationClipSetupData data;
+				if (std::optional<EditorCommandResult> failed = ReadSetup(context, arguments, handle, data))
+					return std::move(*failed);
+				if (arguments.Has("source"))
+					data.Clip = ResolveAsset(context, arguments, "source", AssetType::AnimationClip);
+				if (const std::optional<bool> loop = ReadOptionalBool(parameters, "loop", arguments))
+					data.Loop = *loop;
+				if (const std::optional<bool> rootMotion = ReadOptionalBool(parameters, "rootMotion", arguments))
+					data.RootMotion = *rootMotion;
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				return CommitSetup(context, handle, data, "Set options");
+			} });
+
+		registry.Register({ "clip.addEvent",
+			"Adds an event to a track of an animation clip setup: an ID event (id), a Foot phase (foot) or a Transition marker (rule, optional id), at "
+			"start seconds, lasting duration seconds in duration tracks. A track that does not exist yet is made (trackType, default ID; immediate "
+			"without a duration, a duration track with one). One undo step. Returns the setup and the event's index in its track (events are by "
+			"start time).",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
+				{ "track", StringSchema("The track's name") },
+				{ "trackType", StringSchema("A new track's type: \"ID\" (default), \"Foot\" or \"Transition\" (these two hold duration events)") },
+				{ "start", NumberSchema("Seconds from the clip's start") },
+				{ "duration", NumberSchema("Seconds (duration tracks; above 0)") },
+				{ "id", StringSchema("ID events: the id (required); Transition events: an optional marker id") },
+				{ "foot", StringSchema("Foot events: LeftFootDown (default), RightFootPassing, RightFootDown, LeftFootPassing or None") },
+				{ "rule", StringSchema("Transition events: AllowTransition (default), ConditionallyAllowTransition or BlockTransition") } },
+				{ "clip", "track", "start" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				AssetHandle handle;
+				AnimationClipSetupData data;
+				if (std::optional<EditorCommandResult> failed = ReadSetup(context, arguments, handle, data))
+					return std::move(*failed);
+				const std::string trackName = arguments.GetString("track");
+				const std::string trackType = arguments.GetString("trackType", std::string());
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				AnimationEventTrack* track = data.FindTrack(trackName);
+				if (track && !trackType.empty() && trackType != AnimationEventTypeToString(track->Type))
+				{
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'trackType': track '{}' exists and is a {} track", trackName,
+						AnimationEventTypeToString(track->Type)));
+				}
+				if (!track)
+				{
+					const std::optional<AnimationEventType> type = trackType.empty() ? AnimationEventType::ID : AnimationEventTypeFromString(trackType);
+					if (!type)
+						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'trackType': unknown type '{}' (ID, Foot or Transition)", trackType));
+					const std::optional<float> duration = ReadSeconds(parameters, "duration", arguments);
+					AnimationEventTrack created;
+					created.Name = trackName;
+					created.Type = *type;
+					created.Kind = *type != AnimationEventType::ID || duration.value_or(0.0f) > 0.0f ? AnimationEventTrackKind::Duration : AnimationEventTrackKind::Immediate;
+					data.Tracks.push_back(std::move(created));
+					track = &data.Tracks.back();
+				}
+				std::optional<AnimationClipEvent> event = ReadEventParameters(parameters, *track, arguments);
+				if (!event)
+					return arguments.Fail();
+				const size_t index = InsertEvent(*track, std::move(*event));
+				return CommitSetup(context, handle, data, "Add event", { { "track", trackName }, { "event", index } });
+			} });
+
+		registry.Register({ "clip.moveEvent",
+			"Moves or resizes an event of an animation clip setup: a new start (seconds), a new duration (duration tracks) and/or another track of "
+			"the same type and kind (toTrack). One undo step. Returns the setup and the event's track and index afterwards (events are by start time).",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
+				{ "track", StringSchema("The event's track") },
+				{ "event", IntegerSchema("The event's index in its track (from 0, by start time)", 0, AnimationClipSetup::c_MaxEventsPerTrack - 1) },
+				{ "start", NumberSchema("The new start in seconds") },
+				{ "duration", NumberSchema("The new duration in seconds (duration tracks; above 0)") },
+				{ "toTrack", StringSchema("Another track of the same type and kind to move it to") } }, { "clip", "track", "event" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				AssetHandle handle;
+				AnimationClipSetupData data;
+				if (std::optional<EditorCommandResult> failed = ReadSetup(context, arguments, handle, data))
+					return std::move(*failed);
+				const std::string trackName = arguments.GetString("track");
+				const std::string toTrackName = arguments.GetString("toTrack", trackName);
+				const std::optional<float> start = ReadSeconds(parameters, "start", arguments);
+				const std::optional<float> duration = ReadSeconds(parameters, "duration", arguments);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				AnimationEventTrack* track = FindTrack(data, trackName, arguments);
+				const int64_t index = ReadEventIndex(arguments, track);
+				AnimationEventTrack* target = FindTrack(data, toTrackName, arguments, "toTrack");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (target->Type != track->Type || target->Kind != track->Kind)
+				{
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'toTrack': '{}' holds {} {} events, '{}' {} {} events", toTrackName,
+						AnimationEventTrackKindToString(target->Kind), AnimationEventTypeToString(target->Type), trackName,
+						AnimationEventTrackKindToString(track->Kind), AnimationEventTypeToString(track->Type)));
+				}
+				if (duration && track->Kind == AnimationEventTrackKind::Immediate)
+					return EditorCommandResult::InvalidParameters(fmt::format("Track '{}' holds immediate events: they have no duration", trackName));
+				if (duration && !(*duration > 0.0f))
+					return EditorCommandResult::InvalidParameters("Parameter 'duration' must be above 0 seconds");
+				AnimationClipEvent event = track->Events[static_cast<size_t>(index)];
+				event.StartTime = start.value_or(event.StartTime);
+				event.Duration = duration.value_or(event.Duration);
+				track->Events.erase(track->Events.begin() + index);
+				const size_t moved = InsertEvent(*target, std::move(event));
+				return CommitSetup(context, handle, data, "Move event", { { "track", toTrackName }, { "event", moved } });
+			} });
+
+		registry.Register({ "clip.removeEvent",
+			"Removes an event from a track of an animation clip setup (the track stays, also when empty). One undo step. Returns the setup.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
+				{ "track", StringSchema("The event's track") },
+				{ "event", IntegerSchema("The event's index in its track (from 0, by start time)", 0, AnimationClipSetup::c_MaxEventsPerTrack - 1) } },
+				{ "clip", "track", "event" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				AssetHandle handle;
+				AnimationClipSetupData data;
+				if (std::optional<EditorCommandResult> failed = ReadSetup(context, arguments, handle, data))
+					return std::move(*failed);
+				const std::string trackName = arguments.GetString("track");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				AnimationEventTrack* track = FindTrack(data, trackName, arguments);
+				const int64_t index = ReadEventIndex(arguments, track);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				track->Events.erase(track->Events.begin() + index);
+				return CommitSetup(context, handle, data, "Remove event");
+			} });
+
+		registry.Register({ "clip.setSyncTrack",
+			"Chooses the track of an animation clip setup whose events make its sync track (one sync event per event, from its start to the next "
+			"one's), or none (null: one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
+			"one's start and the last to the clip's end, as foot phases tile a walk. One undo step. Returns the setup with the sync track it makes.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
+				{ "track", { { "type", { "string", "null" } }, { "description", "The track's name, or null for no sync track" } } },
+				{ "fillGaps", BoolSchema("Stretch the track's duration events to tile the clip first (default false)") } }, { "clip", "track" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				AssetHandle handle;
+				AnimationClipSetupData data;
+				if (std::optional<EditorCommandResult> failed = ReadSetup(context, arguments, handle, data))
+					return std::move(*failed);
+				const bool fillGaps = arguments.GetBool("fillGaps", false);
+				AnimationEventTrack* chosen = nullptr;
+				if (arguments.Has("track"))
+				{
+					const std::string trackName = arguments.GetString("track");
+					if (arguments.IsValid())
+						chosen = FindTrack(data, trackName, arguments);
+				}
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (fillGaps && (!chosen || chosen->Kind != AnimationEventTrackKind::Duration))
+					return EditorCommandResult::InvalidParameters("Parameter 'fillGaps' needs a track of duration events");
+				for (AnimationEventTrack& track : data.Tracks)
+					track.IsSyncTrack = &track == chosen;
+				if (fillGaps && !chosen->Events.empty())
+				{
+					std::string error;
+					EditorCommandError kind = EditorCommandError::Failed;
+					const std::optional<float> clipDuration = ClipSetupEdit::GetClipDuration(data.Clip, &error, &kind);
+					if (!clipDuration)
+						return EditorCommandResult::Fail(error, kind);
+					// Esoterica's FillGapsForDurationItems. An event left without length (two starting together) is refused by
+					// the sync track's checks.
+					for (size_t index = 0; index < chosen->Events.size(); index++)
+					{
+						AnimationClipEvent& event = chosen->Events[index];
+						const float end = index + 1 < chosen->Events.size() ? chosen->Events[index + 1].StartTime : *clipDuration;
+						event.Duration = std::max(end - event.StartTime, 0.0f);
+					}
+				}
+				return CommitSetup(context, handle, data, "Set sync track");
+			} });
+
+		registry.Register({ "clip.info",
+			"Describes an animation clip setup: its content (source clip, loop, rootMotion, tracks with their events in seconds), the source clip's "
+			"name and duration, the sync track it makes on that clip (events with ids, starts and durations as fractions of the clip) and how many "
+			"events start past the clip's end (droppedEvents: a clip re-imported shorter).",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") } }, { "clip" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (!context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = ResolveAsset(context, arguments, "clip", AssetType::AnimationClipSetup);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const Ref<AnimationClipSetup> setup = AssetManager::LoadAssetSync<AnimationClipSetup>(handle);
+				if (!setup)
+					return EditorCommandResult::Fail(fmt::format("Loading the clip setup failed: {}", context.GetAssetManager()->GetAssetError(handle)));
+				return EditorCommandResult::Ok(ClipSetupEdit::Describe(handle, setup));
+			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
+	}
+
+}
