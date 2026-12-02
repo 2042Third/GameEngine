@@ -2,6 +2,7 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 
+#include "Strata/Animation/RootMotion.h"
 #include "Strata/Animation/Skeleton.h"
 
 #include <algorithm>
@@ -171,6 +172,7 @@ namespace Strata
 	{
 		PoseTaskStageContext context;
 		context.AnimatedSkeleton = m_Skeleton.get();
+		context.Binding = m_Binding.get();
 		context.DeltaTime = m_Context.DeltaTime;
 		context.WorldTransform = worldTransform;
 		context.WorldTransformInverse = worldTransform.GetInverse();
@@ -203,6 +205,11 @@ namespace Strata
 		m_PrePhysicsRan = true;
 		m_PostPhysicsPending = false;
 		return status;
+	}
+
+	void AnimationGraphInstance::SetRootMotion(const RootMotionSetup* setup)
+	{
+		m_Context.RootMotion = setup && setup->IsFor(*m_Skeleton) ? setup : nullptr;
 	}
 
 	GraphNode* AnimationGraphInstance::GetNode(GraphNodeIndex index) const

@@ -2,6 +2,7 @@
 #include "Strata/Animation/AnimationClip.h"
 
 #include "Strata/Animation/Skeleton.h"
+#include "Strata/Animation/SyncTrack.h"
 #include "Strata/Core/BinaryStream.h"
 #include "Strata/Core/Hash.h"
 
@@ -123,6 +124,16 @@ namespace Strata
 			size_t operator()(const TimesKey& key) const { return static_cast<size_t>(key.Hash ^ (key.Count * 0x9E3779B97F4A7C15ull)); }
 		};
 
+	}
+
+	const SyncTrack& AnimationClip::GetSyncTrack() const
+	{
+		return SyncTrack::GetDefault();
+	}
+
+	void AnimationClip::SampleEvents(const AnimationClipEventQuery&, SampledEventBuffer&) const
+	{
+		// Imported clips carry no events (clip documents add them).
 	}
 
 	const char* AnimationPathToString(AnimationPath path)

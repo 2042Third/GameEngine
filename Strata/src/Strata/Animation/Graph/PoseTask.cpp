@@ -2,6 +2,7 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/PoseTask.h"
 
+#include "Strata/Animation/AnimationBlender.h"
 #include "Strata/Animation/Skeleton.h"
 
 #include <algorithm>
@@ -272,7 +273,12 @@ namespace Strata
 		const PoseBuffer* result = pool.Get(last.Buffer);
 		if (!result || result->Joints.size() != outPose.size())
 			return Fail(pool, skeleton, outPose);
-		std::copy(result->Joints.begin(), result->Joints.end(), outPose.begin());
+		if (!IsPoseSet(result->State))
+			WriteRestPose(skeleton, outPose);
+		else if (IsAdditivePose(result->State))
+			AnimationBlender::ApplyAdditiveToReferencePose(skeleton.GetRestPose(), result->Joints, 1.0f, nullptr, outPose);
+		else
+			std::copy(result->Joints.begin(), result->Joints.end(), outPose.begin());
 		for (uint32_t index = 0; index < m_Count; index++)
 			m_Tasks[index].Buffer = -1;
 		pool.ReleaseAll();

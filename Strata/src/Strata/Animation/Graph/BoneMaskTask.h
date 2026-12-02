@@ -1,11 +1,16 @@
 // Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/TaskSystem/Animation_BoneMaskTask.h
 #pragma once
 
+#include "Strata/Animation/AnimationTypes.h"
+
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace Strata
 {
+
+	class AnimationGraphBinding;
 
 	// One operation of a bone mask command list: a mask of the graph (bound to the skeleton: AnimationGraphBinding), a mask
 	// of one weight for every joint, or a scale, product or blend of earlier results (by their task index).
@@ -83,6 +88,28 @@ namespace Strata
 	private:
 		std::array<BoneMaskTask, c_MaxTasks> m_Tasks {};
 		uint32_t m_Count = 0;
+	};
+
+	// The per-joint weights (0 to 1) a blend reads: a bone mask task list evaluated on a binding (the graph's masks on the
+	// animator's skeleton; Esoterica's BoneMaskTaskList::GenerateBoneMask), or weights given per joint. Weights are computed
+	// joint by joint as the list says (masks, generated weights, scales, products and blends of earlier results), so nothing
+	// is allocated; the empty list weighs every joint fully. Joints past the given weights weigh 0. It refers to the list,
+	// binding and weights it is made from, which outlive it (a blend task's run).
+	class BoneMaskWeights
+	{
+	public:
+		// `binding` resolves the list's Mask tasks (lists without them need none).
+		BoneMaskWeights(const BoneMaskTaskList& list, const AnimationGraphBinding* binding);
+		explicit BoneMaskWeights(std::span<const float> weights);
+
+		// Whether the list is valid and every mask it names is the binding's (blends refuse to run otherwise).
+		bool IsValid() const { return m_Valid; }
+		float GetWeight(JointIndex joint) const;
+	private:
+		const BoneMaskTaskList* m_List = nullptr;
+		const AnimationGraphBinding* m_Binding = nullptr;
+		std::span<const float> m_Weights;
+		bool m_Valid = true;
 	};
 
 }

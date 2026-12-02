@@ -61,6 +61,12 @@ namespace Strata
 		// Every parameter back to its default.
 		void ResetParameters();
 
+		// Root motion: the skeleton's setup while the animator applies root motion (clips then report their root's motion and
+		// hold it out of their poses), null while it does not (the default). A setup made for another skeleton is ignored
+		// (as null). The caller keeps it alive while the instance updates and its tasks execute (tasks read it).
+		void SetRootMotion(const RootMotionSetup* setup);
+		const RootMotionSetup* GetRootMotion() const { return m_Context.RootMotion; }
+
 		// Updates the graph by deltaTime seconds at the animator's world transform: the task list and the event and probe
 		// buffers start empty, the root node (initialized at the first update) updates its inputs. Returns the root's
 		// result (its task, root motion and events).

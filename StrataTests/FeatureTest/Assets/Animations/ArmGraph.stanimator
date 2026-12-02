@@ -28,12 +28,22 @@
 						240.0,
 						60.0
 					],
-					"Text": "The rest pose until the arm's graph has clips"
+					"Text": "The arm's clip, reversed while Raised and restarted by Swing; the other parameters' nodes and the zero pose wait for the blends"
 				}
 			],
 			"Links": [
 				{
-					"From": "Rest",
+					"From": "Raised",
+					"Pin": "PlayInReverse",
+					"To": "Clip"
+				},
+				{
+					"From": "Swing",
+					"Pin": "ResetTime",
+					"To": "Clip"
+				},
+				{
+					"From": "Clip",
 					"Pin": "Pose",
 					"To": "$Result"
 				}
@@ -44,10 +54,110 @@
 					"Name": "Rest",
 					"Position": [
 						0.0,
-						0.0
+						240.0
 					],
 					"Properties": {},
 					"Type": "ReferencePose"
+				},
+				{
+					"Id": "Zero",
+					"Name": "Zero",
+					"Position": [
+						0.0,
+						320.0
+					],
+					"Properties": {},
+					"Type": "ZeroPose"
+				},
+				{
+					"Id": "Raised",
+					"Name": "Raised",
+					"Position": [
+						-240.0,
+						0.0
+					],
+					"Properties": {
+						"Parameter": "Raised"
+					},
+					"Type": "BoolParameter"
+				},
+				{
+					"Id": "Swing",
+					"Name": "Swing",
+					"Position": [
+						-240.0,
+						80.0
+					],
+					"Properties": {
+						"Parameter": "Swing"
+					},
+					"Type": "TriggerParameter"
+				},
+				{
+					"Id": "Speed",
+					"Name": "Speed",
+					"Position": [
+						-240.0,
+						160.0
+					],
+					"Properties": {
+						"Parameter": "Speed"
+					},
+					"Type": "FloatParameter"
+				},
+				{
+					"Id": "Heading",
+					"Name": "Heading",
+					"Position": [
+						-240.0,
+						240.0
+					],
+					"Properties": {
+						"Parameter": "Heading"
+					},
+					"Type": "VectorParameter"
+				},
+				{
+					"Id": "Stance",
+					"Name": "Stance",
+					"Position": [
+						-240.0,
+						320.0
+					],
+					"Properties": {
+						"Parameter": "Stance"
+					},
+					"Type": "IDParameter"
+				},
+				{
+					"Id": "LookAt",
+					"Name": "LookAt",
+					"Position": [
+						-240.0,
+						400.0
+					],
+					"Properties": {
+						"Parameter": "LookAt"
+					},
+					"Type": "TargetParameter"
+				},
+				{
+					"Id": "Clip",
+					"Name": "Clip",
+					"Position": [
+						0.0,
+						0.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F",
+						"GraphEvents": [
+							{
+								"EventID": "Wave"
+							}
+						],
+						"Speed": 1.25
+					},
+					"Type": "Clip"
 				}
 			],
 			"ResultPosition": [
@@ -72,6 +182,21 @@
 				"Group": "",
 				"Name": "Swing",
 				"Type": "Trigger"
+			},
+			{
+				"Group": "",
+				"Name": "Heading",
+				"Type": "Vector"
+			},
+			{
+				"Group": "",
+				"Name": "Stance",
+				"Type": "ID"
+			},
+			{
+				"Group": "",
+				"Name": "LookAt",
+				"Type": "Target"
 			}
 		]
 	},

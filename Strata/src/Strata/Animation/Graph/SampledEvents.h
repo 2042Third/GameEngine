@@ -91,6 +91,13 @@ namespace Strata
 			return &m_Events.back();
 		}
 
+		// Removes the event at an index (later events move down); nothing for an index out of range.
+		void Erase(uint32_t index)
+		{
+			if (index < m_Events.size())
+				m_Events.erase(m_Events.begin() + index);
+		}
+
 		std::span<const SampledEvent> GetEvents() const { return m_Events; }
 		std::span<SampledEvent> GetEvents(SampledEventRange range)
 		{

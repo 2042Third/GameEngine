@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/AnimationTypes.h"
 #include "Strata/Asset/Asset.h"
 
@@ -69,11 +70,12 @@ namespace Strata
 	// files). Channels name their joint, so a clip plays on any skeleton with joints of those names; joints without a
 	// channel keep their rest pose. The clip lasts until its last key (Duration); before a channel's first key and after
 	// its last one the channel holds the key's value. Events (named moments) are authored per state in the animation
-	// controller, since imported clips carry none.
+	// controller, since imported clips carry none. A clip is its own AnimationClipSource for graphs' Clip nodes: no events
+	// and the default sync track (one event spanning the clip).
 	//
 	// Cooked format ("STAC"): a header, the target names, the channels, the shared key times and the values. Deserialize
 	// validates everything (counts and ranges of every channel, times strictly increasing and finite, values finite).
-	class AnimationClip : public Asset
+	class AnimationClip : public Asset, public AnimationClipSource
 	{
 	public:
 		static AssetType GetStaticType() { return AssetType::AnimationClip; }
@@ -113,6 +115,11 @@ namespace Strata
 		// Writes every bound channel's value at `time` (seconds; clamped to each channel's keys) into `pose`, one entry per
 		// skeleton joint; joints without a channel keep what `pose` holds (the caller starts from the rest pose).
 		void Sample(const AnimationClipBinding& binding, float time, std::span<JointPose> pose) const;
+		// AnimationClipSource: the clip itself, the default sync track, no events.
+		const AnimationClip* GetAnimationClip() const override { return this; }
+		const SyncTrack& GetSyncTrack() const override;
+		void SampleEvents(const AnimationClipEventQuery& query, SampledEventBuffer& events) const override;
+
 		// One channel's value at `time`, written into the part of `pose` the channel animates.
 		void SampleChannel(const AnimationChannel& channel, float time, JointPose& pose) const;
 		// The root motion joint's pose at `time`: `restPose` with the root motion channels applied.

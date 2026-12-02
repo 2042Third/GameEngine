@@ -19,6 +19,7 @@ namespace Strata
 	class GraphNode;
 	class PoseTaskList;
 	class Skeleton;
+	struct RootMotionSetup;
 
 	// Whether a node's output belongs to the state the graph is in, or to one it is leaving (a transition's source).
 	enum class BranchState : uint8_t
@@ -126,16 +127,20 @@ namespace Strata
 		uint32_t m_Refused = 0;
 	};
 
-	// What nodes read and write while an instance updates: the update's id and time step, the skeleton and its binding, the
-	// world transform (and its inverse), the parameters, the task list they register pose tasks into, the buffers they emit
-	// events and request probes into, the branch and layer they are in, and every node of the instance by index (a
-	// transition's conditions read the state they leave). The instance owns it; nodes change Branch and Layer only for
-	// their inputs' updates and restore them.
+	// What nodes read and write while an instance updates: the update's id and time step, the skeleton and its binding,
+	// how root motion is measured (or null), the world transform (and its inverse), the parameters, the task list they
+	// register pose tasks into, the buffers they emit events and request probes into, the branch and layer they are in,
+	// and every node of the instance by index (a transition's conditions read the state they leave). The instance owns it;
+	// nodes change Branch and Layer only for their inputs' updates and restore them.
 	struct GraphContext
 	{
 		const AnimationGraphDefinition* Definition = nullptr;
 		const Skeleton* AnimatedSkeleton = nullptr;
 		const AnimationGraphBinding* Binding = nullptr;
+		// The skeleton's root motion setup while the animator applies root motion (AnimationGraphInstance::SetRootMotion):
+		// clips then report their root's motion and hold it out of their poses. Null: poses keep the root's motion and
+		// nodes report none.
+		const RootMotionSetup* RootMotion = nullptr;
 		uint32_t UpdateID = 0;
 		float DeltaTime = 0.0f;
 		BranchState Branch = BranchState::Active;

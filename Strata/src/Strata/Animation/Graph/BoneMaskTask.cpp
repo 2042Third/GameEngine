@@ -2,6 +2,8 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/BoneMaskTask.h"
 
+#include "Strata/Animation/Graph/AnimationGraphBinding.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -10,6 +12,9 @@ namespace Strata
 
 	namespace
 	{
+
+		// Esoterica's Math::Epsilon: blend weights this close to 0 or 1 count as 0 or 1.
+		constexpr float c_WeightEpsilon = 1.0e-6f;
 
 		bool IsUnitWeight(float weight)
 		{
@@ -156,6 +161,72 @@ namespace Strata
 	bool BoneMaskTaskList::operator==(const BoneMaskTaskList& other) const
 	{
 		return m_Count == other.m_Count && std::equal(m_Tasks.begin(), m_Tasks.begin() + m_Count, other.m_Tasks.begin());
+	}
+
+	BoneMaskWeights::BoneMaskWeights(const BoneMaskTaskList& list, const AnimationGraphBinding* binding)
+		: m_List(&list), m_Binding(binding)
+	{
+		m_Valid = list.IsValid();
+		for (uint32_t index = 0; m_Valid && index < list.GetCount(); index++)
+		{
+			const BoneMaskTask& task = list.GetTask(index);
+			if (task.TaskType == BoneMaskTask::Type::Mask && (!binding || task.MaskIndex >= binding->GetBoneMaskCount()))
+				m_Valid = false;
+		}
+	}
+
+	BoneMaskWeights::BoneMaskWeights(std::span<const float> weights)
+		: m_Weights(weights)
+	{
+	}
+
+	float BoneMaskWeights::GetWeight(JointIndex joint) const
+	{
+		if (!m_List)
+			return joint < m_Weights.size() ? m_Weights[joint] : 0.0f;
+		if (!m_Valid)
+			return 0.0f;
+		if (!m_List->HasTasks())
+			return 1.0f;
+		// Each task's weight for this joint, in order (tasks read only earlier ones).
+		std::array<float, BoneMaskTaskList::c_MaxTasks> results {};
+		for (uint32_t index = 0; index < m_List->GetCount(); index++)
+		{
+			const BoneMaskTask& task = m_List->GetTask(index);
+			float& result = results[index];
+			switch (task.TaskType)
+			{
+				case BoneMaskTask::Type::Mask:
+				{
+					const std::span<const float> weights = m_Binding->GetBoneMaskWeights(task.MaskIndex);
+					result = joint < weights.size() ? weights[joint] : 0.0f;
+					break;
+				}
+				case BoneMaskTask::Type::GenerateMask:
+					result = task.Weight;
+					break;
+				case BoneMaskTask::Type::Scale:
+					result = results[static_cast<size_t>(task.Source)] * task.Weight;
+					break;
+				case BoneMaskTask::Type::Combine:
+					result = results[static_cast<size_t>(task.Source)] * results[static_cast<size_t>(task.Target)];
+					break;
+				case BoneMaskTask::Type::Blend:
+				{
+					// Esoterica's BoneMask::BlendFrom: weights near 0 or 1 take the source or the target as they are.
+					const float source = results[static_cast<size_t>(task.Source)];
+					const float target = results[static_cast<size_t>(task.Target)];
+					if (std::abs(task.Weight - 1.0f) <= c_WeightEpsilon)
+						result = target;
+					else if (std::abs(task.Weight) <= c_WeightEpsilon)
+						result = source;
+					else
+						result = source + (target - source) * task.Weight;
+					break;
+				}
+			}
+		}
+		return results[m_List->GetCount() - 1];
 	}
 
 }

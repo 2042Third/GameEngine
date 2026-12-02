@@ -18,6 +18,7 @@
 namespace Strata
 {
 
+	class AnimationGraphBinding;
 	class Skeleton;
 
 	using PoseTaskIndex = int16_t;
@@ -39,8 +40,12 @@ namespace Strata
 		Pose,      // A pose (joint transforms relative to their parents)
 		Reference, // The skeleton's rest pose
 		Zero,      // Identity transforms (an additive that adds nothing)
-		Additive   // Differences to add to a pose
+		Additive   // Differences to add to a pose (AnimationBlender)
 	};
+
+	// Whether a buffer in this state holds a pose (not Unset), and whether that pose is an additive one (Zero or Additive).
+	constexpr bool IsPoseSet(PoseState state) { return state != PoseState::Unset; }
+	constexpr bool IsAdditivePose(PoseState state) { return state == PoseState::Zero || state == PoseState::Additive; }
 
 	// One pose of the pool: a transform per joint of the skeleton.
 	struct PoseBuffer
@@ -84,12 +89,14 @@ namespace Strata
 	class PoseTaskList;
 	struct PoseTask;
 
-	// What tasks of a stage see of the world: the skeleton, the update's time step, the animator's world transform (before
-	// physics the one the update ran with; after physics where physics moved it) and its inverse, and after physics the
-	// results of the update's probe requests (GraphProbeBuffer), by the index the request returned.
+	// What tasks of a stage see of the world: the skeleton and the graph's binding to it (its bone masks), the update's time
+	// step, the animator's world transform (before physics the one the update ran with; after physics where physics moved it)
+	// and its inverse, and after physics the results of the update's probe requests (GraphProbeBuffer), by the index the
+	// request returned.
 	struct PoseTaskStageContext
 	{
 		const Skeleton* AnimatedSkeleton = nullptr;
+		const AnimationGraphBinding* Binding = nullptr;
 		float DeltaTime = 0.0f;
 		AnimationTransform WorldTransform;
 		AnimationTransform WorldTransformInverse;
@@ -102,6 +109,8 @@ namespace Strata
 	{
 	public:
 		const Skeleton& GetSkeleton() const { return *m_Context.AnimatedSkeleton; }
+		// The graph's binding to the skeleton (bone masks), or null where tasks run without a graph.
+		const AnimationGraphBinding* GetBinding() const { return m_Context.Binding; }
 		float GetDeltaTime() const { return m_Context.DeltaTime; }
 		const AnimationTransform& GetWorldTransform() const { return m_Context.WorldTransform; }
 		const AnimationTransform& GetWorldTransformInverse() const { return m_Context.WorldTransformInverse; }
@@ -212,7 +221,8 @@ namespace Strata
 
 		// Runs the tasks the stage may run, in order, with buffers from `pool` (prepared for the skeleton). PrePhysics runs
 		// every task of stage Any or PrePhysics whose dependencies are complete; PostPhysics runs the rest. When the last
-		// task completes, its pose is written to outPose and the pool released. No tasks: the rest pose.
+		// task completes, its pose is written to outPose and the pool released: no pose (Unset) is the rest pose, an
+		// additive one is added onto the rest pose (as Esoterica's graphs end). No tasks: the rest pose.
 		PoseTaskStatus Execute(PoseTaskStage stage, PoseBufferPool& pool, const PoseTaskStageContext& context, std::span<JointPose> outPose);
 		// Moves the results completed tasks still hold from `from` into `to` (prepared here with as many buffers), and
 		// releases `from`: after a pre-physics stage that left tasks pending, so that the worker's pool serves other

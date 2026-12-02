@@ -1,0 +1,110 @@
+// Derived from Esoterica (MIT, c99a946): Code/Engine/Animation/Graph/Nodes/Animation_RuntimeGraphNode_AnimationClip.h
+#pragma once
+
+#include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/AnimationClipSource.h"
+#include "Strata/Animation/Graph/GraphNode.h"
+#include "Strata/Core/Base.h"
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace Strata
+{
+
+	class AnimationNodeRegistry;
+
+	// "Clip": plays a clip (Esoterica's AnimationClipNode). Its Clip property names an asset that is an AnimationClipSource
+	// (an imported clip, or a clip document with events and sync markers); the node resolves it when its instance is made,
+	// and without one (none named, not loaded, not a source, no keyframes) it plays nothing: no task, no events.
+	//
+	// Time: the playhead moves in seconds as AnimatorInstance's states do (AnimationPlayhead), so a clip played by a graph
+	// poses bit for bit as a version 1 state playing it: dt * Speed per update (a negative speed plays backwards), wrapping
+	// when Loop is set and stopping at either end otherwise. Times are reported as fractions of the clip; the duration is
+	// the clip's divided by |Speed|. A synchronized update takes the playhead to the end of the range its parent gives,
+	// through the node's sync track (the source's, with StartSyncEventOffset applied). A clip of a single pose (duration 0)
+	// goes from 0 to 1 in its first update and stays at 1.
+	//
+	// Inputs (optional Bool): PlayInReverse plays the clip from its end towards its start while true (switching keeps the
+	// pose: the playhead is mirrored); ResetTime restarts the clip while true. Both are read in unsynchronized updates
+	// only, as Esoterica's.
+	//
+	// Root motion: while the instance has a root motion setup (AnimationGraphInstance::SetRootMotion) and SampleRootMotion
+	// is set, the result carries the root's motion over the update (RootMotionMath::ComputeTravel: a move in the plane, in
+	// the frame the root faced where the update started, and a turn about +Y) and the pose holds the root where the clip
+	// started; otherwise the pose keeps the root's motion and the delta is the identity.
+	//
+	// Events: the source's events over the update's range (split across a loop boundary, duplicates removed), then a
+	// Generic graph event per GraphEvents item.
+	class ClipNode : public PoseNode
+	{
+	public:
+		static constexpr const char* c_TypeName = "Clip";
+
+		// Property, input and list indices of the descriptor.
+		static constexpr uint32_t c_ClipProperty = 0;
+		static constexpr uint32_t c_LoopProperty = 1;
+		static constexpr uint32_t c_SampleRootMotionProperty = 2;
+		static constexpr uint32_t c_SpeedProperty = 3;
+		static constexpr uint32_t c_StartSyncEventOffsetProperty = 4;
+		static constexpr uint32_t c_PlayInReverseInput = 0;
+		static constexpr uint32_t c_ResetTimeInput = 1;
+		static constexpr uint32_t c_GraphEventsList = 0;
+
+		explicit ClipNode(const AnimationNodeInstantiation& instantiation);
+
+		const SyncTrack& GetSyncTrack() const override;
+		PoseNodeResult Update(GraphContext& context, const SyncTrackTimeRange* updateRange = nullptr) override;
+
+		bool HasClip() const { return m_Clip != nullptr; }
+		const AnimationClipSource* GetSource() const { return m_Source; }
+		const AnimationClip* GetClip() const { return m_Clip; }
+		bool IsLooping() const { return m_Loop; }
+		// Stops sampling root motion until the node is initialized again (a state machine's states that ignore it).
+		void DisableRootMotionSampling() { m_SampleRootMotion = false; }
+		bool IsSamplingRootMotion() const { return m_SampleRootMotion; }
+		// The time in the clip (seconds) the last update sampled.
+		float GetClipTime() const { return SampleTimeOf(m_Progress); }
+		// Whether the last update crossed the clip's loop boundary.
+		bool HasLooped() const { return m_HasLooped; }
+		bool IsPlayingInReverse() const { return m_PlayInReverse; }
+
+		// Appends the source's events of a range of the clip (fractions; from <= to) to the context's buffer, as Esoterica's
+		// AnimationClipNode::SampleEvents (also for state machines' Clip states).
+		static void SampleEvents(GraphContext& context, GraphNodeIndex node, const AnimationClipSource& source, float from, float to, bool playInReverse);
+	protected:
+		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override;
+		void ShutdownInternal(GraphContext& context) override;
+	private:
+		float GetClipDuration() const { return m_Clip ? m_Clip->GetDuration() : 0.0f; }
+		float SampleTimeOf(float progress) const { return m_PlayInReverse ? GetClipDuration() - progress : progress; }
+		// `crossings`: the loop boundaries the playhead crossed (forward positive); `backwards`: whether the playhead moves
+		// towards the clip's start in the clip's time.
+		PoseNodeResult CalculateResult(GraphContext& context, float previousProgress, int64_t crossings, bool backwards);
+		void SampleNodeEvents(GraphContext& context, int64_t crossings, bool backwards, PoseNodeResult& result);
+	private:
+		const AnimationClipSource* m_Source = nullptr;
+		const AnimationClip* m_Clip = nullptr;
+		AnimationClipBinding m_Binding;
+		Scope<SyncTrack> m_OffsetSyncTrack; // The source's track with StartSyncEventOffset applied (null without an offset)
+		BoolValueNode* m_PlayInReverseNode = nullptr;
+		BoolValueNode* m_ResetTimeNode = nullptr;
+		std::vector<AnimationID> m_GraphEventIDs;
+		float m_Speed = 1.0f;
+		bool m_Loop = true;
+		bool m_SampleRootMotionSetting = true;
+
+		bool m_SampleRootMotion = true;
+		bool m_PlayInReverse = false;
+		bool m_IsFirstUpdate = true;
+		bool m_HasLooped = false;
+		// Where the playhead is in the direction it plays (seconds; the clip's time when not reversed, its time from the end
+		// when reversed), within [0, duration].
+		float m_Progress = 0.0f;
+	};
+
+	// Registers the Clip node type.
+	void RegisterClipNode(AnimationNodeRegistry& registry);
+
+}

@@ -2355,6 +2355,54 @@ keep their defaults):
   result of their states' and transitions' graphs is connected, and every node type's `Prepare` accepts its node. Nodes
   the root does not reach are not compiled (a graph being edited may hold incomplete ones).
 
+### Clips, parameters and blends
+
+The graph's core nodes and the blender (A0b), ported from Esoterica's `AnimationClip` node, `Sample` and `Blend` tasks,
+parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
+
+- **Clip** (`Graph/ClipNode.h`) plays the asset its `Clip` property names when that asset is an **`AnimationClipSource`**
+  (`AnimationClipSource.h`): the keyframes (`GetAnimationClip`), a sync track and `SampleEvents(query, buffer)` (events
+  overlapping `[From, To)`, the trailing edge included at `To == 1`, duration events with how far through they are). The
+  node finds the source with `dynamic_cast` on the loaded resource when its instance is made, so a new kind of clip
+  document only implements the interface; an imported `AnimationClip` is its own source (no events, the default
+  one-event track). The playhead runs in seconds with **the arithmetic of `AnimatorInstance`'s states**
+  (`AnimationPlayhead::AdvanceLooping`, `RootMotionMath`, shared by both): a graph playing one clip poses, moves and turns
+  bit for bit as a version 1 state playing it (`Animation.Graph.Clip` compares them), so never change one player's time,
+  sampling or root motion without the other. Properties: `Loop`, `SampleRootMotion`, `Speed` (negative plays backwards;
+  the duration is the clip's over `|Speed|`), `StartSyncEventOffset`, the list `GraphEvents` (Generic graph events every
+  update); optional Bool inputs `PlayInReverse` (mirrors the playhead, so the pose stays) and `ResetTime`, read in
+  unsynchronized updates only. A synchronized update goes to the end of its parent's range on the node's track. Across a
+  loop boundary events are sampled on both sides and duplicates (the same source event) kept once. A clip of one pose goes
+  0 to 1 in its first update. Without a source (none named, missing, not a source) it registers nothing.
+- **Root motion:** `AnimationGraphInstance::SetRootMotion(setup)` gives the graph the skeleton's `RootMotionSetup` while
+  the animator applies root motion (null, the default, keeps the motion in the pose). Then a Clip with `SampleRootMotion`
+  reports the root's travel as `PoseNodeResult::RootMotionDelta` (a move in the plane in the frame the root faced at the
+  update's start and a turn about +Y: the version 1 `RootMotionDelta`) and its `Sample` task holds the root where the clip
+  started (`RootMotionMath::HoldLocal`, in parent space; exact where the root's ancestors scale uniformly).
+- **Parameter nodes** (`Graph/ParameterNodes.h`): `FloatParameter`, `BoolParameter`, `TriggerParameter` (a Bool that
+  stays set until the node acting on it calls `Consume`), `VectorParameter`, `IDParameter` and `TargetParameter` output
+  `GraphContext::Parameters[index]` of the parameter their `Parameter` property names (of their type only).
+- **`AnimationBlender`** (`AnimationBlender.h`) blends poses of per-joint parent-space transforms with non-uniform scale:
+  rotations by `AnimationMath::Slerp`, translations and scales linearly. `Blend` (weight 1 is the target, also masked),
+  `OverlayBlend` (joints the mask leaves at 0 stay bit for bit), `AdditiveBlend` and `ApplyAdditiveToReferencePose`
+  (additives add translation and scale differences and turn each joint in its own frame: `base * additive`; the zero pose
+  adds nothing) and `ModelSpaceBlend` (masked joints keep the layer's orientation in the model; joints masked out keep the
+  base, roots included: Esoterica left a masked-out root at the layer's). Weights go through `SanitizeWeight` (not finite
+  or below 0: 0; within 1e-6 of 1: 1). `BlendRootMotionDeltas` blends, adds or ignores deltas.
+- **Bone mask weights** (`BoneMaskWeights`, `BoneMaskTask.h`): a `BoneMaskTaskList` evaluated per joint on the graph's
+  binding (Esoterica's mask generation without the per-task weight arrays), or weights given per joint; the empty list is
+  every joint fully, and a list naming masks the binding lacks is invalid.
+- **Blend tasks** (`Graph/BlendTasks.h`): `BlendTask`, `OverlayBlendTask`, `AdditiveBlendTask` and `ModelSpaceBlendTask`
+  read the source (dependency 0) and target (1), a weight (made with `Make`, sanitized) and an optional mask list owned by
+  the node that registered them (unchanged until the update's tasks ran). A dependency without a pose stands for the rest
+  pose (the zero pose beside an additive); mixing an additive pose with a full one gives the rest pose; a mask the binding
+  lacks fails the task (and the update, to the rest pose). Tasks reach the binding through `PoseTaskExecution::GetBinding`.
+- **ZeroPose** (`Graph/ZeroPoseNode.h`): the zero pose (state Zero), an additive that adds nothing. A graph whose final
+  pose is additive shows it on the rest pose, and one with no pose (Unset) shows the rest pose (`PoseTaskList::Execute`).
+- **Tests:** `Animation.Graph.Clip`, `.Parameters` and `.Blend`, with the test node types of `CoreGraphTestNodes.h`
+  (`Tests::GetCoreTestNodeRegistry`: hand-made poses, a blend driver, a sync driver and a value sink); the feature
+  project's `ArmGraph.stanimator` plays its clip through them.
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the

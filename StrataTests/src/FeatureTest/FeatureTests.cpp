@@ -25,6 +25,7 @@
 	#include "Strata/Animation/AnimationController.h"
 	#include "Strata/Animation/Graph/AnimationGraphData.h"
 	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
+	#include "Strata/Animation/RootMotion.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
 
@@ -148,6 +149,7 @@ TEST_SUITE("FeatureTest")
 		REQUIRE_FALSE(skeletons.empty());
 		const Ref<const Skeleton> skeleton = std::dynamic_pointer_cast<Skeleton>(manager->LoadAssetSync(skeletons[0].Handle));
 		REQUIRE(skeleton);
+		const RootMotionSetup rootMotion = RootMotionSetup::Create(*skeleton);
 
 		std::set<std::string> used;
 		uint32_t graphs = 0;
@@ -166,10 +168,23 @@ TEST_SUITE("FeatureTest")
 				for (const AnimationGraphNode& node : graph.Nodes)
 					used.insert(node.Type);
 			}
-			// It runs on the project's skeleton without a scene, as an animator will run it.
-			GraphTestHarness harness(controller->GetGraph(), skeleton);
+			// It runs on the project's skeleton without a scene, as an animator applying root motion will run it, with the
+			// assets its nodes name.
+			std::vector<Ref<Asset>> resources;
+			for (const AnimationGraphResource& resource : controller->GetGraph()->GetResources())
+			{
+				resources.push_back(manager->LoadAssetSync(resource.Handle));
+				CHECK(resources.back());
+			}
+			GraphTestHarness harness(controller->GetGraph(), skeleton, resources);
+			harness.GetInstance().SetRootMotion(&rootMotion);
 			for (int update = 0; update < 30; update++)
+			{
 				harness.Update(1.0f / 30.0f);
+				// Its Raised and Swing parameters reverse and restart the clip.
+				if (update == 10 && harness.GetInstance().FindParameter("Swing") >= 0)
+					harness.SetBool("Swing", true);
+			}
 			for (const JointPose& joint : harness.GetPose())
 				CHECK((std::isfinite(joint.Translation.x) && std::isfinite(joint.Rotation.w) && std::isfinite(joint.Scale.y)));
 		}
