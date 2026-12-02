@@ -216,6 +216,10 @@ namespace Strata
 		uint32_t GetCount() const { return m_Count; }
 		uint32_t GetCapacity() const { return static_cast<uint32_t>(m_Tasks.size()); }
 		uint32_t GetRefusedCount() const { return m_Refused; }
+		// Drops the tasks registered after the first `count` (Esoterica's RollbackToTaskIndexMarker: a layer that turned out
+		// to be off). Only while the update records tasks, before they execute; tasks registered later may depend only on
+		// the ones kept.
+		void Rollback(uint32_t count);
 		const PoseTask& GetTask(PoseTaskIndex index) const { return m_Tasks[static_cast<size_t>(index)]; }
 		bool HasPostPhysicsTasks() const { return m_HasPostPhysics; }
 

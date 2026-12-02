@@ -158,6 +158,19 @@ namespace Strata
 		m_Finished = false;
 	}
 
+	void PoseTaskList::Rollback(uint32_t count)
+	{
+		if (count >= m_Count)
+			return;
+		m_Count = count;
+		m_HasPostPhysics = false;
+		for (uint32_t index = 0; index < m_Count; index++)
+		{
+			if (m_Tasks[index].Stage == PoseTaskStage::PostPhysics)
+				m_HasPostPhysics = true;
+		}
+	}
+
 	PoseTask* PoseTaskList::Add(GraphNodeIndex node, const char* name, PoseTaskStage stage, std::initializer_list<PoseTaskIndex> dependencies)
 	{
 		bool valid = m_Count < m_Tasks.size() && dependencies.size() <= PoseTask::c_MaxDependencies;

@@ -2422,8 +2422,8 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
 
 ### Blends, layers and masks
 
-The blend nodes (ported from Esoterica's runtime nodes, with a triangulation of Strata's own) build on the blend tasks
-above; each family registers from its own file in `RegisterAnimationGraphNodes`.
+The blend, layer, bone mask, time scale and selector nodes (ported from Esoterica's runtime nodes, with a triangulation
+of Strata's own) build on the blend tasks above; each family registers from its own file in `RegisterAnimationGraphNodes`.
 
 - **`Blend1D`** (`Graph/Blend1DNode.h`): a `Parameter` and 2 to 16 `Source` pins, each with a `Value`. At load
   (`Prepare`) the values are sorted (ties by input order) into ranges (`BlendParameterization`); the node blends the two
@@ -2443,10 +2443,40 @@ above; each family registers from its own file in `RegisterAnimationGraphNodes`.
   of the triangle holding the point (one source within 1e-4 of a vertex) or, outside, those of its projection onto the
   nearest hull edge; `BlendSpaceWeights` chains them as two blends (`Weight01`, `Weight12`; the shares sum to 1). The
   three sources are synchronized through the blend of their tracks.
-- **Tests:** `Animation.Graph.Blend1D` and `.Blend2D`, with the node types of `BlendGraphTestNodes.h`
-  (`Tests::GetBlendTestNodeRegistry`: timed hand-made poses with sync markers, events and root motion, a state machine for
-  layers and a mask sink; `TestSyncClipSource` is a clip with sync markers); the feature project's `ArmBlends.stanimator`
-  runs every node type of the family.
+- **`Layer` and `LayerBlend`** (`Graph/LayerNodes.h`): a `Layer` node (output type Layer) is one layer: `Input`, the
+  optional `Weight`, `RootMotionWeight` (unconnected: 1) and `BoneMask` (unconnected: every joint), `BlendMode` (Overlay,
+  Additive, ModelSpace), `IsSynchronized` (the input updates through the base's range) and `IgnoreEvents`. `LayerBlend`
+  updates its `Base`, then each `Layer` in order in a `GraphLayerContext` of its own (the mask list a blend task points at
+  lives in the node). A layer of weight above 1e-4 that registered a pose is laid over the result (ModelSpace without a
+  mask falls back to Overlay); joints its mask leaves at 0 keep what is below bit for bit. A layer that ends at weight 0
+  drops the tasks it registered (`PoseTaskList::Rollback`, Esoterica's task marker) and its events are marked ignored.
+  Events are weighted by the layer's weight; root motion is the base's unless `OnlySampleBaseRootMotion` is off (then each
+  layer's blends in by its weight times its root motion weight, added for Additive layers). A layer blend inside a layer
+  gives the outer layer its context back.
+- **State machine layers:** a `Layer` whose `Input` is a state machine (its descriptor's `IsStateMachine`) updates every
+  update, also at weight 0, and its states set its weight, root motion weight and mask by writing `GraphContext::Layer`
+  (`LayerWeight`, `RootMotionLayerWeight`, `LayerMaskTaskList`); `Prepare` refuses a connected `Weight`,
+  `RootMotionWeight` or `BoneMask` on such a layer. The state machine node does that writing (the tests'
+  `TestBlends.LayerMachine` shows how).
+- **Bone mask nodes** (`Graph/BoneMaskNodes.h`, output BoneMask; the value is a `const BoneMaskTaskList*` to a list in
+  the node): `BoneMask` (a mask of the document, feathered by the binding), `FixedWeightBoneMask`, `BoneMaskBlend`
+  (Source to Target by Weight; a blend too long for one list keeps the side of the larger weight), `BoneMaskSelector`
+  (the `Option` whose `ID` is the ID parameter's value, else `Default`, else every joint) and `BoneMaskSwitch` (True or
+  False by a Bool). The selector and the switch choose when they start; with `SwitchDynamically` they follow their input,
+  blending over `BlendTime`.
+- **Time scale nodes** (`Graph/SpeedScaleNodes.h`): `SpeedScale` (a rate), `DurationScale` (the seconds the input should
+  last) and `VelocityBasedSpeedScale` (the rate that moves a clip's root at a speed: its input must be a
+  `ClipReferenceNode`, another plays at rate 1). Unsynchronized, the input updates with the time step times the rate (0
+  holds it); the node's duration is the input's over the rate. The value pin is optional (a `Default*` property).
+- **Selectors** (`Graph/SelectorNodes.h`): `Selector` plays the first `Option` whose `Condition` (ConditionN for OptionN;
+  `Prepare` requires exactly one per option) is true when it starts; `ParameterizedSelector` plays the option its
+  `Parameter` picks (the floor of its absolute value counted through the options by their `Weight`: `PickOption`),
+  leaving out Clip options without a clip when `IgnoreInvalidOptions` is set. Both choose only when they start and never
+  start the other options.
+- **Tests:** `Animation.Graph.Blend1D`, `.Blend2D`, `.Layers`, `.BoneMasks`, `.SpeedScale` and `.Selectors`, with the
+  node types of `BlendGraphTestNodes.h` (`Tests::GetBlendTestNodeRegistry`: timed hand-made poses with sync markers,
+  events and root motion, a state machine for layers and a mask sink; `TestSyncClipSource` is a clip with sync markers);
+  the feature project's `ArmBlends.stanimator` runs every node type of the family.
 
 ## Physics
 
