@@ -2420,6 +2420,34 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   (`Tests::GetCoreTestNodeRegistry`: hand-made poses, a blend driver, a sync driver and a value sink); the feature
   project's `ArmGraph.stanimator` plays its clip through them.
 
+### Blends, layers and masks
+
+The blend nodes (ported from Esoterica's runtime nodes, with a triangulation of Strata's own) build on the blend tasks
+above; each family registers from its own file in `RegisterAnimationGraphNodes`.
+
+- **`Blend1D`** (`Graph/Blend1DNode.h`): a `Parameter` and 2 to 16 `Source` pins, each with a `Value`. At load
+  (`Prepare`) the values are sorted (ties by input order) into ranges (`BlendParameterization`); the node blends the two
+  sources bracketing the parameter (clamped; not finite counts as the smallest; a weight within 1e-6 of 0 or 1 plays one
+  source alone). It is synchronized: its sync track is the blend of the two sources' tracks (`SyncTrack::Blend`, the
+  least common multiple of their events), its duration `CalculateDurationSynchronized`, and both sources update through
+  the same range of that track, so a walk of 2 markers and a run of 4 keep their feet in step. Only the chosen sources
+  update (as Esoterica's); a source that comes back is put in phase again by the range. Unsynchronized it moves through
+  its track by the time step over its duration (`PoseNodeHelpers::AdvancePercentage`: it loops when `AllowLooping` is
+  set, else stops at 1). A source without a pose stands as the rest pose, or as the zero pose inside an additive layer
+  (`PoseNodeHelpers::RegisterDefaultPose`); events are weighted by the shares, root motion is blended.
+- **`Blend2D`** (`Graph/Blend2DNode.h`, `Graph/BlendSpace2D.h`): `X`, `Y` and 2 to 32 `Source` pins with per-pin `X` and
+  `Y`. `Prepare` triangulates the points once (`BlendSpace2D::Triangulate`: Bowyer-Watson in double precision with the
+  hull's dents filled, so the triangles cover the convex hull; Esoterica's delabella is not used) and refuses no points,
+  more than 32, coordinates that are not finite and points at one place (within 1e-5 of the extent). Points within 1e-4
+  of the extent of one line make no triangles and blend along the line. `CalculateWeights` gives the barycentric weights
+  of the triangle holding the point (one source within 1e-4 of a vertex) or, outside, those of its projection onto the
+  nearest hull edge; `BlendSpaceWeights` chains them as two blends (`Weight01`, `Weight12`; the shares sum to 1). The
+  three sources are synchronized through the blend of their tracks.
+- **Tests:** `Animation.Graph.Blend1D` and `.Blend2D`, with the node types of `BlendGraphTestNodes.h`
+  (`Tests::GetBlendTestNodeRegistry`: timed hand-made poses with sync markers, events and root motion, a state machine for
+  layers and a mask sink; `TestSyncClipSource` is a clip with sync markers); the feature project's `ArmBlends.stanimator`
+  runs every node type of the family.
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the

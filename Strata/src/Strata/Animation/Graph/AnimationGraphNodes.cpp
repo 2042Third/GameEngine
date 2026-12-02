@@ -2,6 +2,8 @@
 #include "Strata/Animation/Graph/AnimationGraphNodes.h"
 
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
+#include "Strata/Animation/Graph/Blend1DNode.h"
+#include "Strata/Animation/Graph/Blend2DNode.h"
 #include "Strata/Animation/Graph/ClipNode.h"
 #include "Strata/Animation/Graph/ParameterNodes.h"
 #include "Strata/Animation/Graph/ReferencePoseNode.h"
@@ -16,6 +18,8 @@ namespace Strata
 		RegisterZeroPoseNode(registry);
 		RegisterClipNode(registry);
 		RegisterParameterNodes(registry);
+		RegisterBlend1DNode(registry);
+		RegisterBlend2DNode(registry);
 	}
 
 }
