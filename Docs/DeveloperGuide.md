@@ -3909,6 +3909,23 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   edit, whose fields never get narrower than their content needs: a narrow tab scrolls the table sideways); the
   Inspector shows a playing animator's state (a cross-fade as the state it comes from and the state it goes to,
   `AnimationSystem::GetBlendSource`) and, under a heading of their own, its parameters.
+- **Animation graph commands** (`Editor/EditorAnimationGraphCommands.cpp`, MCP toolset `animation`) edit version 2
+  controllers: `animgraph.create {path, parameters?, boneMasks?}`, `animgraph.info {controller?, graph?, nodeTypes?}` (the
+  document, whether it compiles and why not, one graph's nodes with their pins and links and its results, the registry's
+  node types with their pins, properties and categories) and one command per edit of `Editor/AnimationGraphEdit`:
+  `addNode`, `removeNodes`, `setNodeProperties`, `connect`, `disconnect`, `moveNodes`, `addState`, `addTransition`,
+  `setTransition`, `setEntryState`, `setParameters`, `setBoneMask`, `addComment` and `paste`. An edit works on the
+  document's JSON form and is kept only when `AnimationGraphData::FromJson` accepts the result, so the commands refuse
+  what the document refuses, with its reason, and change nothing; the type names of their schemas come from the node
+  registry. Each edit writes the document through `AssetEdit::SetControllerGraph` (one `AssetDocumentAction`; an edit that
+  changes nothing records nothing) and answers whether the graph compiles now. Graphs are named by their owner: none for
+  the root graph, else the id of the state or transition that owns one (ids are unique in the whole document); results
+  are linked as `to: "$Result"`. The rules follow Esoterica's graphs (`NodeGraph_FlowGraph.cpp`,
+  `NodeGraph_StateMachineGraph.cpp`): no link from a node to itself, equal types, no cycles; a link into an input
+  replaces the input's link and a pose or layer output moves to the new input; no transition from a state to itself and
+  one per pair of states (or per target from any state). Removing a state takes its transitions and graph, and a machine
+  whose entry state goes enters its first remaining state. `paste` gives every id it defines a new one and keeps only the
+  links among the pasted nodes (`AnimationGraphEdit::Copy` makes the fragment).
 
 ### Stepping a paused game
 
@@ -7274,7 +7291,7 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   (`scene.`, `entity.`, `component.`, `prefab.`, `selection.`, `edit.`, `lighting.`, and `asset.place` by its exact name, so
   an agent placing props gets `scene.raycast`, `asset.place`, `prefab.instantiate` and `entity.dropToGround` together),
   `assets` (`asset.`, `material.`, `project.`),
-  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation`, `viewport`
+  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `viewport`
   (`viewport.`, `camera.`), `streaming` (`asset.stats`, `asset.setBudget`), `perf` (`editor.perf`), `editor` (`editor.`,
   `log.`), `ui` (`ui.create`, `ui.layout`, `ui.hitTest`), `world` (`world.`, `physics.`) and `settings` (the project's
   settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.save`, the project's other

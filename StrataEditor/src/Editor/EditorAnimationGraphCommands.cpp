@@ -1,0 +1,333 @@
+#include "Editor/AnimationGraphEdit.h"
+#include "Editor/AssetEdit.h"
+#include "Editor/CommandUtils.h"
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+
+#include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Animation/Graph/AnimationGraphDefinition.h>
+#include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Reflection/PropertyJson.h>
+
+#include <spdlog/fmt/fmt.h>
+
+#include <optional>
+#include <span>
+#include <string>
+
+namespace Strata
+{
+
+	using namespace CommandUtils;
+
+	namespace
+	{
+
+		const char* GetRoleName(AnimationPropertyRole role)
+		{
+			switch (role)
+			{
+				case AnimationPropertyRole::Value: return "Value";
+				case AnimationPropertyRole::Parameter: return "Parameter";
+				case AnimationPropertyRole::BoneMask: return "BoneMask";
+				case AnimationPropertyRole::Joint: return "Joint";
+				case AnimationPropertyRole::EventID: return "EventID";
+			}
+			return "Value";
+		}
+
+		const char* GetGraphRoleName(AnimationGraphRole role)
+		{
+			switch (role)
+			{
+				case AnimationGraphRole::Root: return "Root";
+				case AnimationGraphRole::State: return "State";
+				case AnimationGraphRole::Transition: return "Transition";
+			}
+			return "Root";
+		}
+
+		nlohmann::json DescribePins(std::span<const AnimationPinDescriptor> pins)
+		{
+			nlohmann::json list = nlohmann::json::array();
+			for (const AnimationPinDescriptor& pin : pins)
+			{
+				list.push_back({ { "name", pin.Name }, { "type", GraphValueTypeToString(pin.Type) }, { "required", pin.Required },
+					{ "description", pin.Description } });
+			}
+			return list;
+		}
+
+		nlohmann::json DescribeProperties(std::span<const AnimationNodePropertyDescriptor> properties)
+		{
+			nlohmann::json list = nlohmann::json::array();
+			for (const AnimationNodePropertyDescriptor& property : properties)
+			{
+				nlohmann::json described = DescribeProperty(property.Info);
+				described["default"] = PropertyValueToJson(property.Info, property.Default);
+				described["role"] = GetRoleName(property.Role);
+				if (property.Role != AnimationPropertyRole::Value)
+					described["allowEmpty"] = property.AllowEmpty;
+				list.push_back(std::move(described));
+			}
+			return list;
+		}
+
+		nlohmann::json DescribeLists(std::span<const AnimationNodeListDescriptor> lists)
+		{
+			nlohmann::json list = nlohmann::json::array();
+			for (const AnimationNodeListDescriptor& descriptor : lists)
+			{
+				list.push_back({ { "name", descriptor.Name }, { "displayName", descriptor.DisplayName }, { "description", descriptor.Description },
+					{ "maxItems", descriptor.MaxItems }, { "fields", DescribeProperties(descriptor.Fields) } });
+			}
+			return list;
+		}
+
+		// A node type as agents and the graph editor read it from the registry.
+		nlohmann::json DescribeNodeType(const AnimationNodeDescriptor& descriptor)
+		{
+			nlohmann::json type = { { "name", descriptor.Name }, { "displayName", descriptor.DisplayName }, { "category", descriptor.Category },
+				{ "description", descriptor.Description }, { "output", GraphValueTypeToString(descriptor.Output) }, { "inputs", DescribePins(descriptor.Inputs) },
+				{ "properties", DescribeProperties(descriptor.Properties) }, { "lists", DescribeLists(descriptor.Lists) },
+				{ "isStateMachine", descriptor.IsStateMachine } };
+			if (descriptor.DynamicInputs)
+			{
+				const AnimationDynamicPins& dynamic = *descriptor.DynamicInputs;
+				type["dynamicInputs"] = { { "prefix", dynamic.Prefix }, { "type", GraphValueTypeToString(dynamic.Type) }, { "min", dynamic.Min }, { "max", dynamic.Max },
+					{ "required", dynamic.Required }, { "description", dynamic.Description }, { "properties", DescribeProperties(dynamic.Properties) } };
+			}
+			if (descriptor.IsStateMachine)
+			{
+				type["stateProperties"] = DescribeProperties(descriptor.StateProperties);
+				type["stateLists"] = DescribeLists(descriptor.StateLists);
+				type["stateResults"] = DescribePins(descriptor.StateResults);
+				type["transitionProperties"] = DescribeProperties(descriptor.TransitionProperties);
+				type["transitionLists"] = DescribeLists(descriptor.TransitionLists);
+				type["transitionResults"] = DescribePins(descriptor.TransitionResults);
+			}
+			return type;
+		}
+
+		// One graph of a document as the canvas shows it: its results and its nodes with their pins and the links into them.
+		nlohmann::json DescribeGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph)
+		{
+			const AnimationFlowGraph& flow = data.Graphs[graph];
+			nlohmann::json nodes = nlohmann::json::array();
+			for (const AnimationGraphNode& node : flow.Nodes)
+			{
+				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+				nlohmann::json inputs = nlohmann::json::array();
+				if (descriptor)
+				{
+					for (uint32_t index = 0; index < descriptor->GetInputCount(node.DynamicInputs); index++)
+					{
+						const std::string pin = descriptor->GetInputName(index);
+						const std::optional<AnimationNodeDescriptor::ResolvedPin> resolved = descriptor->FindInput(pin, node.DynamicInputs);
+						nlohmann::json link = nullptr;
+						for (const AnimationGraphLink& item : flow.Links)
+						{
+							if (item.To == node.Id && item.Pin == pin)
+								link = item.From;
+						}
+						inputs.push_back({ { "pin", pin }, { "type", resolved ? GraphValueTypeToString(resolved->Type) : "Unknown" },
+							{ "required", resolved && resolved->Required }, { "from", std::move(link) } });
+					}
+				}
+				nodes.push_back({ { "id", node.Id }, { "type", node.Type }, { "name", node.Name.empty() && descriptor ? descriptor->DisplayName : node.Name },
+					{ "position", { node.Position.x, node.Position.y } }, { "output", descriptor ? GraphValueTypeToString(descriptor->Output) : "Unknown" },
+					{ "inputs", std::move(inputs) }, { "isStateMachine", node.StateMachine >= 0 } });
+			}
+			nlohmann::json results = nlohmann::json::array();
+			for (const AnimationPinDescriptor& result : AnimationGraphEdit::GetGraphResults(data, registry, graph))
+			{
+				nlohmann::json link = nullptr;
+				for (const AnimationGraphLink& item : flow.Links)
+				{
+					if (item.To == AnimationGraphData::c_ResultNode && item.Pin == result.Name)
+						link = item.From;
+				}
+				results.push_back({ { "pin", result.Name }, { "type", GraphValueTypeToString(result.Type) }, { "required", result.Required }, { "from", std::move(link) } });
+			}
+			return { { "owner", AnimationGraphEdit::GetGraphOwner(data, graph) }, { "role", GetGraphRoleName(flow.Role) }, { "nodes", std::move(nodes) },
+				{ "results", std::move(results) }, { "resultPosition", { flow.ResultPosition.x, flow.ResultPosition.y } }, { "comments", flow.Comments.size() } };
+		}
+
+		// What every graph command answers about the controller: whether its graph compiles, and why not.
+		void DescribeCompilation(const AnimationController& controller, nlohmann::json& out)
+		{
+			out["compiles"] = controller.GetGraph() != nullptr;
+			out["problem"] = controller.GetGraphProblem();
+			out["nodeCount"] = controller.GetGraphData() ? controller.GetGraphData()->GetNodeCount() : 0;
+		}
+
+		// The graph controller a command names (InvalidParameters for a version 1 controller).
+		Ref<AnimationController> LoadGraphController(EditorContext& context, CommandArguments& arguments, AssetHandle& outHandle, std::optional<EditorCommandResult>& outFailure)
+		{
+			outHandle = ResolveAsset(context, arguments, "controller", AssetType::AnimationController);
+			if (!arguments.IsValid())
+			{
+				outFailure = arguments.Fail();
+				return nullptr;
+			}
+			Ref<AnimationController> controller = AssetManager::LoadAssetSync<AnimationController>(outHandle);
+			if (!controller)
+			{
+				const Ref<AssetManagerBase>& manager = AssetManager::GetActive();
+				outFailure = EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", manager ? manager->GetAssetError(outHandle) : "no asset manager"));
+				return nullptr;
+			}
+			if (!controller->IsGraph())
+			{
+				outFailure = EditorCommandResult::InvalidParameters("The controller is a state machine of version 1, not an animation graph: animation.setController edits it, "
+					"animgraph.create makes a graph controller");
+				return nullptr;
+			}
+			return controller;
+		}
+
+		EditorCommandResult RunGraphEdit(EditorContext& context, std::string_view action, const nlohmann::json& parameters)
+		{
+			if (!context.GetAssetManager())
+				return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+			CommandArguments arguments(parameters);
+			AssetHandle handle;
+			std::optional<EditorCommandResult> failure;
+			Ref<AnimationController> controller = LoadGraphController(context, arguments, handle, failure);
+			if (!controller)
+				return *failure;
+			nlohmann::json actionParameters = parameters;
+			actionParameters.erase("controller");
+			const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry();
+			AnimationGraphEdit::Result edit = AnimationGraphEdit::Apply(*controller->GetGraphData(), registry, action, actionParameters);
+			if (!edit.Success)
+				return EditorCommandResult::Fail(edit.Error, edit.ErrorKind);
+			const std::optional<AssetMetadata> metadata = context.GetAssetManager()->GetMetadata(handle);
+			const std::string name = fmt::format("{} in {}", edit.Description, metadata ? metadata->Name : handle.ToString());
+			std::string error;
+			EditorCommandError kind = EditorCommandError::Failed;
+			if (!AssetEdit::SetControllerGraph(context, handle, *edit.Data, registry, name, &error, &kind))
+				return EditorCommandResult::Fail(error, kind);
+			Ref<AnimationController> edited = AssetManager::LoadAssetSync<AnimationController>(handle);
+			if (!edited)
+				return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", context.GetAssetManager()->GetAssetError(handle)));
+			nlohmann::json value = std::move(edit.Value);
+			value["controller"] = UUIDToJson(handle);
+			DescribeCompilation(*edited, value);
+			return EditorCommandResult::Ok(std::move(value));
+		}
+
+	}
+
+	void RegisterAnimationGraphCommands(EditorCommandRegistry& registry)
+	{
+		const AnimationNodeRegistry& nodes = AnimationNodeRegistry::GetProcessRegistry();
+
+		registry.Register({ "animgraph.create",
+			"Creates an animation graph controller asset (.stanimator version 2): an empty graph to build with the other animgraph.* commands, which an "
+			"Animator component plays (its Controller property). Returns the new asset.",
+			ObjectSchema({ { "path", StringSchema("Path relative to the asset directory, e.g. \"Animations/Hero.stanimator\"") },
+				{ "parameters", { { "type", "array" }, { "items", { { "type", "object" } } }, { "description", "Parameters: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | "
+					"\"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\"}]" } } },
+				{ "boneMasks", { { "type", "array" }, { "items", { { "type", "object" } } }, { "description", "Bone masks: [{\"Name\", \"Default\", \"Weights\": "
+					"[{\"Joint\", \"Weight\"}]}]" } } } },
+				{ "path" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				EditorAssetManager* assets = context.GetAssetManager();
+				if (!assets)
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const std::string path = arguments.GetString("path");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				nlohmann::json content = { { "Parameters", parameters.value("parameters", nlohmann::json::array()) },
+					{ "BoneMasks", parameters.value("boneMasks", nlohmann::json::array()) }, { "Graph", { { "ResultPosition", { 320.0, 0.0 } } } } };
+				const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry();
+				AnimationGraphProblem problem;
+				const std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(content, registry, &problem);
+				if (!data)
+					return EditorCommandResult::InvalidParameters(fmt::format("Invalid animation graph: {}", problem.ToString()));
+				std::string error;
+				const std::optional<std::string> document = AssetEdit::BuildGraphDocument(*data, registry, &error);
+				if (!document)
+					return EditorCommandResult::InvalidParameters(fmt::format("Invalid animation graph: {}", error));
+				const AssetHandle handle = assets->CreateNativeAsset(path, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(document->data()), document->size()), &error);
+				if (!handle.IsValid())
+					return EditorCommandResult::Fail(error);
+				Ref<AnimationController> controller = AssetManager::LoadAssetSync<AnimationController>(handle);
+				if (!controller)
+					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", assets->GetAssetError(handle)));
+				nlohmann::json value = { { "controller", UUIDToJson(handle) } };
+				DescribeCompilation(*controller, value);
+				return EditorCommandResult::Ok(std::move(value));
+			} });
+
+		for (const AnimationGraphEdit::Action& action : AnimationGraphEdit::GetActions())
+		{
+			nlohmann::json schema = AnimationGraphEdit::GetParameterSchema(action.Name, nodes);
+			schema["properties"]["controller"] = AssetSchema("The animation graph controller (version 2): handle or path");
+			schema["required"].push_back("controller");
+			const std::string name = action.Name;
+			registry.Register({ fmt::format("animgraph.{}", action.Name),
+				fmt::format("{} One undo step; animators and previews use the changed graph at once. Answers whether the graph compiles now.", action.Description),
+				std::move(schema),
+				[name](EditorContext& context, const nlohmann::json& parameters) { return RunGraphEdit(context, name, parameters); } });
+		}
+
+		registry.Register({ "animgraph.info",
+			"Describes an animation graph controller (its document, whether it compiles and why not; with graph, that graph's nodes, pins, links and "
+			"results) and, with nodeTypes, the node types the graphs may use (pins, properties with defaults and ranges, categories).",
+			ObjectSchema({ { "controller", AssetSchema("An animation graph controller: handle or path") },
+				{ "graph", StringSchema("A graph to describe in detail: \"\" for the root graph, or a state's or transition's id") },
+				{ "nodeTypes", BoolSchema("List the registered node types") } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const bool nodeTypes = arguments.GetBool("nodeTypes", false);
+				const bool hasGraph = parameters.contains("graph") && !parameters["graph"].is_null();
+				const std::string owner = hasGraph ? arguments.GetString("graph") : std::string();
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!arguments.Has("controller") && !nodeTypes)
+					return EditorCommandResult::InvalidParameters("Name a controller, or ask for the node types (nodeTypes: true)");
+				const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry();
+				nlohmann::json value = nlohmann::json::object();
+				if (arguments.Has("controller"))
+				{
+					AssetHandle handle;
+					std::optional<EditorCommandResult> failure;
+					Ref<AnimationController> controller = LoadGraphController(context, arguments, handle, failure);
+					if (!controller)
+						return *failure;
+					const AnimationGraphData& data = *controller->GetGraphData();
+					value["controller"] = UUIDToJson(handle);
+					value["document"] = data.ToJson(registry);
+					DescribeCompilation(*controller, value);
+					if (hasGraph)
+					{
+						const std::optional<uint32_t> graph = AnimationGraphEdit::FindGraph(data, owner);
+						if (!graph)
+							return EditorCommandResult::InvalidParameters(fmt::format("No state or transition '{}' owns a graph", owner));
+						value["graph"] = DescribeGraph(data, registry, *graph);
+					}
+				}
+				else if (hasGraph)
+				{
+					return EditorCommandResult::InvalidParameters("Parameter 'graph' needs a controller");
+				}
+				if (nodeTypes)
+				{
+					nlohmann::json types = nlohmann::json::array();
+					for (const AnimationNodeDescriptor* descriptor : registry.GetAll())
+						types.push_back(DescribeNodeType(*descriptor));
+					value["nodeTypes"] = std::move(types);
+				}
+				return EditorCommandResult::Ok(std::move(value));
+			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
+	}
+
+}

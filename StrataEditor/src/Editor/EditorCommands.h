@@ -210,6 +210,7 @@ namespace Strata
 	void RegisterInputCommands(EditorCommandRegistry& registry);
 	void RegisterStreamingCommands(EditorCommandRegistry& registry);
 	void RegisterAnimationCommands(EditorCommandRegistry& registry);
+	void RegisterAnimationGraphCommands(EditorCommandRegistry& registry); // animgraph.* (EditorAnimationGraphCommands.cpp)
 	void RegisterWorldCommands(EditorCommandRegistry& registry); // world.cook, world.info, physics.stats, physics.setDetailedStats (EditorWorldCommands.cpp)
 	void RegisterLightingCommands(EditorCommandRegistry& registry); // lighting.* (EditorLightingCommands.cpp)
 	void RegisterAudioCommands(EditorCommandRegistry& registry); // audio.* (Commands/AudioCommands.cpp)

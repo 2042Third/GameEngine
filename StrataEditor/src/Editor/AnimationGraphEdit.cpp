@@ -1,0 +1,1522 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_FlowGraph.cpp,
+// Code/EngineTools/NodeGraph/NodeGraph_StateMachineGraph.cpp, Code/EngineTools/NodeGraph/NodeGraph_View.cpp
+#include "Editor/AnimationGraphEdit.h"
+
+#include "Editor/CommandUtils.h"
+
+#include <Strata/Core/JsonUtils.h>
+
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		using IdSet = std::unordered_set<std::string>;
+		constexpr std::string_view c_Result = AnimationGraphData::c_ResultNode;
+
+		const std::vector<AnimationPinDescriptor>& GetRootResults()
+		{
+			static const std::vector<AnimationPinDescriptor> s_Results = { { std::string(AnimationGraphData::c_RootResult), GraphValueType::Pose, true,
+				"The pose the graph produces" } };
+			return s_Results;
+		}
+
+		constexpr AnimationGraphEdit::Action c_Actions[] = {
+			{ "addNode", "Adds a node of a registered type (animgraph.info {nodeTypes: true} lists them with their pins and properties) to a graph of an "
+				"animation graph controller (version 2). A state machine node starts with one state, its entry state. Returns the node's id." },
+			{ "removeNodes", "Deletes nodes, comments, states or transitions of an animation graph controller by id, with the links, transitions and "
+				"nested graphs that belong to them." },
+			{ "setNodeProperties", "Sets property values, the name or the number of dynamic inputs of a node, or the name or properties of a state, "
+				"of an animation graph controller (the properties not given keep their values)." },
+			{ "connect", "Links a node's output to an input of a node of the same graph, or to a result of the graph (to: \"$Result\"). Types must "
+				"match and links make no cycle; the input's earlier link goes, and a pose output moves from the input it fed." },
+			{ "disconnect", "Removes the link into a node's input, or into a result of a graph (to: \"$Result\", with graph)." },
+			{ "moveNodes", "Moves nodes, comments, states or a graph's results (\"$Result\", with graph) to positions on the graph's canvas." },
+			{ "addState", "Adds a state, with an empty graph of its own, to a state machine node. Returns the state's id." },
+			{ "addTransition", "Adds a transition between two states of a state machine node (or from any state to one), with an empty condition "
+				"graph of its own. Returns the transition's id." },
+			{ "setTransition", "Changes a transition's properties, the state it leaves (or any state) or the state it goes to." },
+			{ "setEntryState", "Makes a state the entry state of its state machine." },
+			{ "setParameters", "Replaces the parameters of an animation graph controller (the values games set: IAnimatorControl and scripts)." },
+			{ "setBoneMask", "Adds, replaces or (mask: null) removes a named bone mask of an animation graph controller: per-joint weights masked "
+				"blends and layers use." },
+			{ "addComment", "Adds a comment box to a graph of an animation graph controller. Returns its id." },
+			{ "paste", "Pastes nodes, links and comments (the form of a graph in the document, as the graph editor copies them) into a graph of an "
+				"animation graph controller, with new ids; links that leave the pasted nodes are left out. Returns the ids it gave them." } };
+
+		nlohmann::json GraphOwnerSchema()
+		{
+			return CommandUtils::StringSchema("The graph: the id of the state or transition that owns it (default: the root graph)");
+		}
+
+		nlohmann::json PositionSchema(std::string description)
+		{
+			return { { "type", "array" }, { "items", { { "type", "number" } } }, { "minItems", 2 }, { "maxItems", 2 }, { "description", std::move(description) } };
+		}
+
+		nlohmann::json IdArraySchema(std::string description)
+		{
+			return { { "type", "array" }, { "items", { { "type", "string" } } }, { "minItems", 1 }, { "description", std::move(description) } };
+		}
+
+		nlohmann::json MakeObjectSchema(nlohmann::json properties, std::vector<std::string> required)
+		{
+			nlohmann::json schema = { { "type", "object" }, { "properties", std::move(properties) }, { "additionalProperties", false } };
+			if (!required.empty())
+				schema["required"] = std::move(required);
+			return schema;
+		}
+
+		nlohmann::json NodeTypeSchema(const AnimationNodeRegistry& registry)
+		{
+			nlohmann::json schema = CommandUtils::StringSchema("The node type (animgraph.info {nodeTypes: true} lists them)");
+			nlohmann::json names = nlohmann::json::array();
+			for (const AnimationNodeDescriptor* descriptor : registry.GetAll())
+				names.push_back(descriptor->Name);
+			if (!names.empty())
+				schema["enum"] = std::move(names);
+			return schema;
+		}
+
+		nlohmann::json DynamicInputsSchema()
+		{
+			return { { "description", "Types with dynamic inputs: how many (a count), or an array with an object of each input's properties" },
+				{ "oneOf", { { { "type", "integer" }, { "minimum", 0 }, { "maximum", AnimationNodeRegistry::c_MaxDynamicInputs } },
+					{ { "type", "array" }, { "items", { { "type", "object" } } }, { "maxItems", AnimationNodeRegistry::c_MaxDynamicInputs } } } } };
+		}
+
+		AnimationGraphEdit::Result Fail(std::string message)
+		{
+			AnimationGraphEdit::Result result;
+			result.ErrorKind = EditorCommandError::InvalidParameters;
+			result.Error = std::move(message);
+			return result;
+		}
+
+		std::string SanitizeId(std::string_view base)
+		{
+			std::string id;
+			for (const char character : base)
+			{
+				const bool allowed = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9')
+					|| character == '_' || character == '-';
+				id.push_back(allowed ? character : '_');
+			}
+			if (id.empty())
+				id = "Node";
+			// Room for a number after it.
+			const size_t limit = AnimationGraphData::c_MaxIdLength - 8;
+			if (id.size() > limit)
+				id.resize(limit);
+			return id;
+		}
+
+		std::string MakeUniqueIdIn(const IdSet& ids, std::string_view base)
+		{
+			const std::string sanitized = SanitizeId(base);
+			if (!ids.contains(sanitized))
+				return sanitized;
+			for (uint32_t number = 2;; number++)
+			{
+				std::string candidate = sanitized + std::to_string(number);
+				if (!ids.contains(candidate))
+					return candidate;
+			}
+		}
+
+		// Every graph object of a document's JSON form (the root graph first), states' and transitions' graphs included.
+		void ForEachGraph(nlohmann::json& graph, const std::function<void(nlohmann::json&)>& visit)
+		{
+			if (!graph.is_object())
+				return;
+			visit(graph);
+			const auto nodes = graph.find("Nodes");
+			if (nodes == graph.end() || !nodes->is_array())
+				return;
+			for (nlohmann::json& node : *nodes)
+			{
+				const auto machine = node.is_object() ? node.find("StateMachine") : node.end();
+				if (!node.is_object() || machine == node.end() || !machine->is_object())
+					continue;
+				for (const char* list : { "States", "Transitions" })
+				{
+					const auto items = machine->find(list);
+					if (items == machine->end() || !items->is_array())
+						continue;
+					for (nlohmann::json& item : *items)
+					{
+						if (item.is_object() && item.contains("Graph"))
+							ForEachGraph(item["Graph"], visit);
+					}
+				}
+			}
+		}
+
+		bool HasId(const nlohmann::json& object, std::string_view id)
+		{
+			const auto value = object.find("Id");
+			return value != object.end() && value->is_string() && value->get_ref<const std::string&>() == id;
+		}
+
+		// An item of an array member of a JSON object: the array and the index.
+		struct ArrayItem
+		{
+			nlohmann::json* Owner = nullptr; // The object holding the array (a graph, or a node's "StateMachine")
+			nlohmann::json* Array = nullptr;
+			size_t Index = 0;
+
+			nlohmann::json& Get() const { return (*Array)[Index]; }
+		};
+
+		std::optional<ArrayItem> FindInGraphs(nlohmann::json& root, std::string_view member, std::string_view id)
+		{
+			std::optional<ArrayItem> found;
+			ForEachGraph(root, [&](nlohmann::json& graph)
+			{
+				const auto items = graph.find(member);
+				if (found || items == graph.end() || !items->is_array())
+					return;
+				for (size_t index = 0; index < items->size(); index++)
+				{
+					if ((*items)[index].is_object() && HasId((*items)[index], id))
+					{
+						found = ArrayItem { &graph, &*items, index };
+						return;
+					}
+				}
+			});
+			return found;
+		}
+
+		std::optional<ArrayItem> FindNodeJson(nlohmann::json& root, std::string_view id) { return FindInGraphs(root, "Nodes", id); }
+		std::optional<ArrayItem> FindCommentJson(nlohmann::json& root, std::string_view id) { return FindInGraphs(root, "Comments", id); }
+
+		// A state ("States") or transition ("Transitions") of any state machine: the owner is the node's "StateMachine" object.
+		std::optional<ArrayItem> FindMachineItem(nlohmann::json& root, std::string_view list, std::string_view id)
+		{
+			std::optional<ArrayItem> found;
+			ForEachGraph(root, [&](nlohmann::json& graph)
+			{
+				const auto nodes = graph.find("Nodes");
+				if (found || nodes == graph.end() || !nodes->is_array())
+					return;
+				for (nlohmann::json& node : *nodes)
+				{
+					const auto machine = node.is_object() ? node.find("StateMachine") : node.end();
+					if (!node.is_object() || machine == node.end() || !machine->is_object())
+						continue;
+					const auto items = machine->find(list);
+					if (items == machine->end() || !items->is_array())
+						continue;
+					for (size_t index = 0; index < items->size(); index++)
+					{
+						if ((*items)[index].is_object() && HasId((*items)[index], id))
+						{
+							found = ArrayItem { &*machine, &*items, index };
+							return;
+						}
+					}
+				}
+			});
+			return found;
+		}
+
+		nlohmann::json* FindGraphJson(nlohmann::json& root, std::string_view owner)
+		{
+			if (owner.empty())
+				return &root;
+			for (const char* list : { "States", "Transitions" })
+			{
+				if (std::optional<ArrayItem> item = FindMachineItem(root, list, owner))
+				{
+					nlohmann::json& object = item->Get();
+					return object.contains("Graph") ? &object["Graph"] : nullptr;
+				}
+			}
+			return nullptr;
+		}
+
+		void CollectIds(nlohmann::json& root, IdSet& ids)
+		{
+			ForEachGraph(root, [&ids](nlohmann::json& graph)
+			{
+				for (const char* member : { "Nodes", "Comments" })
+				{
+					const auto items = graph.find(member);
+					if (items == graph.end() || !items->is_array())
+						continue;
+					for (const nlohmann::json& item : *items)
+					{
+						if (item.is_object() && item.contains("Id") && item["Id"].is_string())
+							ids.insert(item["Id"].get<std::string>());
+						const auto machine = item.is_object() ? item.find("StateMachine") : item.end();
+						if (!item.is_object() || machine == item.end() || !machine->is_object())
+							continue;
+						for (const char* list : { "States", "Transitions" })
+						{
+							const auto entries = machine->find(list);
+							if (entries == machine->end() || !entries->is_array())
+								continue;
+							for (const nlohmann::json& entry : *entries)
+							{
+								if (entry.is_object() && entry.contains("Id") && entry["Id"].is_string())
+									ids.insert(entry["Id"].get<std::string>());
+							}
+						}
+					}
+				}
+			});
+		}
+
+		// Two finite numbers.
+		bool IsPosition(const nlohmann::json& value)
+		{
+			if (!value.is_array() || value.size() != 2)
+				return false;
+			return std::all_of(value.begin(), value.end(), [](const nlohmann::json& number)
+			{
+				return number.is_number() && std::isfinite(number.get<double>()) && std::abs(number.get<double>()) <= AnimationGraphData::c_MaxCoordinate;
+			});
+		}
+
+		void EraseLinks(nlohmann::json& graph, const std::function<bool(const nlohmann::json& link)>& predicate, nlohmann::json* outRemoved = nullptr)
+		{
+			const auto links = graph.find("Links");
+			if (links == graph.end() || !links->is_array())
+				return;
+			for (size_t index = links->size(); index-- > 0;)
+			{
+				if (!predicate((*links)[index]))
+					continue;
+				if (outRemoved)
+					outRemoved->push_back((*links)[index]);
+				links->erase(index);
+			}
+		}
+
+		std::string LinkString(const nlohmann::json& link, std::string_view key)
+		{
+			const auto value = link.find(key);
+			return value != link.end() && value->is_string() ? value->get<std::string>() : std::string();
+		}
+
+		// The name a node, state or result goes by in step names and messages.
+		std::string DescribeNode(const nlohmann::json& node, const AnimationNodeRegistry& registry)
+		{
+			if (node.contains("Name") && node["Name"].is_string() && !node["Name"].get_ref<const std::string&>().empty())
+				return node["Name"].get<std::string>();
+			if (node.contains("Type") && node["Type"].is_string())
+			{
+				if (const AnimationNodeDescriptor* descriptor = registry.Find(node["Type"].get_ref<const std::string&>()))
+					return descriptor->DisplayName;
+			}
+			return LinkString(node, "Id");
+		}
+
+		std::string DescribeTarget(std::string_view to)
+		{
+			return to == c_Result ? std::string("the result") : fmt::format("'{}'", to);
+		}
+
+		std::string DescribeDocumentItem(nlohmann::json& root, const AnimationNodeRegistry& registry, std::string_view id)
+		{
+			if (std::optional<ArrayItem> node = FindNodeJson(root, id))
+				return fmt::format("'{}'", DescribeNode(node->Get(), registry));
+			if (std::optional<ArrayItem> state = FindMachineItem(root, "States", id))
+				return fmt::format("state '{}'", LinkString(state->Get(), "Name"));
+			if (FindMachineItem(root, "Transitions", id))
+				return fmt::format("transition '{}'", id);
+			return fmt::format("comment '{}'", id);
+		}
+
+		// One edit in progress: the document's JSON form being changed and what the action answers.
+		struct EditContext
+		{
+			const AnimationGraphData& Data;
+			const AnimationNodeRegistry& Registry;
+			const nlohmann::json& Parameters;
+			nlohmann::json& Content;
+			nlohmann::json& Root; // Content["Graph"]
+			AnimationGraphEdit::Result& Out;
+
+			bool Fail(std::string message)
+			{
+				Out.ErrorKind = EditorCommandError::InvalidParameters;
+				Out.Error = std::move(message);
+				return false;
+			}
+
+			bool Has(std::string_view key) const
+			{
+				const auto value = Parameters.find(key);
+				return value != Parameters.end() && !value->is_null();
+			}
+
+			// A string parameter (required or optional: false only on a wrong type or a missing required one).
+			bool ReadString(std::string_view key, bool required, std::string& out)
+			{
+				const auto value = Parameters.find(key);
+				if (value == Parameters.end() || value->is_null())
+					return !required || Fail(fmt::format("Missing parameter '{}'", key));
+				if (!value->is_string())
+					return Fail(fmt::format("Parameter '{}' must be a string", key));
+				out = value->get<std::string>();
+				return true;
+			}
+
+			bool ReadPosition(std::string_view key, nlohmann::json& out)
+			{
+				const auto value = Parameters.find(key);
+				if (value == Parameters.end() || value->is_null())
+					return true;
+				if (!IsPosition(*value))
+					return Fail(fmt::format("Parameter '{}' must be two finite numbers [x, y] within {}", key, AnimationGraphData::c_MaxCoordinate));
+				out = *value;
+				return true;
+			}
+
+			bool ReadObject(std::string_view key, const nlohmann::json*& out)
+			{
+				const auto value = Parameters.find(key);
+				out = nullptr;
+				if (value == Parameters.end() || value->is_null())
+					return true;
+				if (!value->is_object())
+					return Fail(fmt::format("Parameter '{}' must be an object", key));
+				out = &*value;
+				return true;
+			}
+
+			bool ReadGraph(nlohmann::json*& out, std::string& outOwner)
+			{
+				if (!ReadString("graph", false, outOwner))
+					return false;
+				out = FindGraphJson(Root, outOwner);
+				if (!out)
+					return Fail(fmt::format("No state or transition '{}' owns a graph (graph: a state's or transition's id, or none for the root graph)", outOwner));
+				return true;
+			}
+
+			// The id an item gets: the "id" parameter (which must be free) or a new one from `base`.
+			bool ReadNewId(std::string_view base, IdSet& ids, std::string& out)
+			{
+				std::string requested;
+				if (!ReadString("id", false, requested))
+					return false;
+				if (requested.empty())
+				{
+					out = MakeUniqueIdIn(ids, base);
+				}
+				else
+				{
+					if (ids.contains(requested))
+						return Fail(fmt::format("The id '{}' is taken: ids are unique in the whole document", requested));
+					out = requested;
+				}
+				ids.insert(out);
+				return true;
+			}
+
+			// A state machine node by id: its "StateMachine" object.
+			nlohmann::json* ReadMachine(std::string_view key)
+			{
+				std::string id;
+				if (!ReadString(key, true, id))
+					return nullptr;
+				std::optional<ArrayItem> node = FindNodeJson(Root, id);
+				if (!node)
+				{
+					Fail(fmt::format("No node '{}' in the document", id));
+					return nullptr;
+				}
+				nlohmann::json& object = node->Get();
+				if (!object.contains("StateMachine") || !object["StateMachine"].is_object())
+				{
+					Fail(fmt::format("'{}' is a {} node, no state machine", id, LinkString(object, "Type")));
+					return nullptr;
+				}
+				return &object["StateMachine"];
+			}
+		};
+
+		const nlohmann::json* FindStateIn(const nlohmann::json& machine, std::string_view id)
+		{
+			const auto states = machine.find("States");
+			if (states == machine.end() || !states->is_array())
+				return nullptr;
+			for (const nlohmann::json& state : *states)
+			{
+				if (state.is_object() && HasId(state, id))
+					return &state;
+			}
+			return nullptr;
+		}
+
+		// Esoterica's rule for transitions (StateMachineGraph::CanCreateTransitionConduit): none to the state it leaves, and one
+		// per pair of states (or per target from any state). `ignore` is the transition being changed.
+		bool CheckTransitionEnds(EditContext& edit, const nlohmann::json& machine, const std::string& from, const std::string& to, std::string_view ignore)
+		{
+			if (!FindStateIn(machine, to))
+				return edit.Fail(fmt::format("'{}' is no state of the machine", to));
+			if (!from.empty() && !FindStateIn(machine, from))
+				return edit.Fail(fmt::format("'{}' is no state of the machine", from));
+			if (from == to)
+				return edit.Fail("A state does not transition to itself");
+			for (const nlohmann::json& transition : machine["Transitions"])
+			{
+				if (HasId(transition, ignore))
+					continue;
+				if (LinkString(transition, "To") == to && LinkString(transition, "From") == from)
+				{
+					return edit.Fail(from.empty() ? fmt::format("A transition from any state to '{}' exists already ('{}')", to, LinkString(transition, "Id"))
+												  : fmt::format("A transition from '{}' to '{}' exists already ('{}')", from, to, LinkString(transition, "Id")));
+				}
+			}
+			return true;
+		}
+
+		// "from" or "anyState": true (exactly one when `required`); outFrom "" for any state. Unchanged when neither is given.
+		bool ReadTransitionSource(EditContext& edit, bool required, std::optional<std::string>& outFrom)
+		{
+			std::string from;
+			if (!edit.ReadString("from", false, from))
+				return false;
+			bool anyState = false;
+			if (edit.Has("anyState"))
+			{
+				const nlohmann::json& value = edit.Parameters["anyState"];
+				if (!value.is_boolean())
+					return edit.Fail("Parameter 'anyState' must be true or false");
+				anyState = value.get<bool>();
+			}
+			if (!from.empty() && anyState)
+				return edit.Fail("A transition leaves a state (from) or any state (anyState: true), not both");
+			if (anyState)
+				outFrom = std::string();
+			else if (!from.empty())
+				outFrom = from;
+			else if (required)
+				return edit.Fail("Name the state the transition leaves (from), or set anyState: true");
+			return true;
+		}
+
+		void SetTransitionSource(nlohmann::json& transition, const std::string& from)
+		{
+			transition.erase("From");
+			transition.erase("AnyState");
+			if (from.empty())
+				transition["AnyState"] = true;
+			else
+				transition["From"] = from;
+		}
+
+		bool MergeProperties(EditContext& edit, nlohmann::json& object)
+		{
+			const nlohmann::json* properties = nullptr;
+			if (!edit.ReadObject("properties", properties))
+				return false;
+			if (!properties)
+				return true;
+			nlohmann::json& target = object["Properties"];
+			if (!target.is_object())
+				target = nlohmann::json::object();
+			for (const auto& [key, value] : properties->items())
+				target[key] = value;
+			return true;
+		}
+
+		uint32_t CountDynamicInputs(const nlohmann::json& node)
+		{
+			const auto inputs = node.find("DynamicInputs");
+			if (inputs == node.end())
+				return 0;
+			if (inputs->is_array())
+				return static_cast<uint32_t>(inputs->size());
+			return inputs->is_number_unsigned() || inputs->is_number_integer() ? static_cast<uint32_t>(std::max<int64_t>(0, inputs->get<int64_t>())) : 0;
+		}
+
+		// The index of a dynamic pin's name ("Source3": 3), or none.
+		std::optional<uint32_t> ParseDynamicPin(std::string_view pin, std::string_view prefix)
+		{
+			if (pin.size() <= prefix.size() || pin.substr(0, prefix.size()) != prefix)
+				return std::nullopt;
+			uint32_t index = 0;
+			const std::string_view digits = pin.substr(prefix.size());
+			const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index);
+			if (error != std::errc() || end != digits.data() + digits.size())
+				return std::nullopt;
+			return index;
+		}
+
+		bool AddNode(EditContext& edit)
+		{
+			nlohmann::json* graph = nullptr;
+			std::string owner;
+			std::string type;
+			if (!edit.ReadGraph(graph, owner) || !edit.ReadString("type", true, type))
+				return false;
+			const AnimationNodeDescriptor* descriptor = edit.Registry.Find(type);
+			if (!descriptor)
+				return edit.Fail(fmt::format("Unknown node type '{}' (animgraph.info {{nodeTypes: true}} lists them)", type));
+			IdSet ids;
+			CollectIds(edit.Root, ids);
+			std::string id;
+			if (!edit.ReadNewId(type, ids, id))
+				return false;
+			nlohmann::json node = { { "Id", id }, { "Type", type } };
+			std::string name;
+			if (!edit.ReadString("name", false, name))
+				return false;
+			if (!name.empty())
+				node["Name"] = name;
+			nlohmann::json position = nlohmann::json::array({ 0.0, 0.0 });
+			if (!edit.ReadPosition("position", position))
+				return false;
+			node["Position"] = position;
+			const nlohmann::json* properties = nullptr;
+			if (!edit.ReadObject("properties", properties))
+				return false;
+			if (properties)
+				node["Properties"] = *properties;
+			if (edit.Has("dynamicInputs"))
+			{
+				if (!descriptor->DynamicInputs)
+					return edit.Fail(fmt::format("A {} node has no dynamic inputs", type));
+				node["DynamicInputs"] = edit.Parameters["dynamicInputs"];
+			}
+			if (descriptor->IsStateMachine)
+			{
+				// A machine has at least one state: it starts with its entry state.
+				const std::string state = MakeUniqueIdIn(ids, "State");
+				node["StateMachine"] = { { "EntryState", state },
+					{ "States", { { { "Id", state }, { "Name", "State" }, { "Position", nlohmann::json::array({ 0.0, 0.0 }) }, { "Graph", nlohmann::json::object() } } } },
+					{ "Transitions", nlohmann::json::array() } };
+				edit.Out.Value["entryState"] = state;
+			}
+			if (!(*graph)["Nodes"].is_array())
+				(*graph)["Nodes"] = nlohmann::json::array();
+			(*graph)["Nodes"].push_back(std::move(node));
+			edit.Out.Value["id"] = id;
+			edit.Out.Description = fmt::format("Add node '{}'", name.empty() ? descriptor->DisplayName : name);
+			return true;
+		}
+
+		bool RemoveNodes(EditContext& edit)
+		{
+			const auto list = edit.Parameters.find("nodes");
+			if (list == edit.Parameters.end() || !list->is_array() || list->empty())
+				return edit.Fail("Parameter 'nodes' must be an array of at least one id");
+			std::vector<std::string> ids;
+			for (const nlohmann::json& value : *list)
+			{
+				if (!value.is_string())
+					return edit.Fail("Parameter 'nodes' must hold ids (strings)");
+				ids.push_back(value.get<std::string>());
+			}
+			// Everything named must exist before anything goes (a node's removal takes what it holds with it).
+			for (const std::string& id : ids)
+			{
+				if (!FindNodeJson(edit.Root, id) && !FindCommentJson(edit.Root, id) && !FindMachineItem(edit.Root, "States", id)
+					&& !FindMachineItem(edit.Root, "Transitions", id))
+					return edit.Fail(fmt::format("No node, comment, state or transition '{}' in the document", id));
+			}
+			edit.Out.Description = ids.size() == 1 ? fmt::format("Delete {}", DescribeDocumentItem(edit.Root, edit.Registry, ids[0]))
+												   : fmt::format("Delete {} items", ids.size());
+			for (const std::string& id : ids)
+			{
+				if (std::optional<ArrayItem> node = FindNodeJson(edit.Root, id))
+				{
+					node->Array->erase(node->Index);
+					EraseLinks(*node->Owner, [&id](const nlohmann::json& link) { return LinkString(link, "From") == id || LinkString(link, "To") == id; });
+				}
+				else if (std::optional<ArrayItem> comment = FindCommentJson(edit.Root, id))
+				{
+					comment->Array->erase(comment->Index);
+				}
+				else if (std::optional<ArrayItem> state = FindMachineItem(edit.Root, "States", id))
+				{
+					nlohmann::json& machine = *state->Owner;
+					state->Array->erase(state->Index);
+					nlohmann::json& transitions = machine["Transitions"];
+					for (size_t index = transitions.size(); index-- > 0;)
+					{
+						if (LinkString(transitions[index], "From") == id || LinkString(transitions[index], "To") == id)
+							transitions.erase(index);
+					}
+					// The machine enters its first remaining state (a machine without states is refused when the document is read).
+					if (LinkString(machine, "EntryState") == id)
+						machine["EntryState"] = !state->Array->empty() ? LinkString((*state->Array)[0], "Id") : std::string();
+				}
+				else if (std::optional<ArrayItem> transition = FindMachineItem(edit.Root, "Transitions", id))
+				{
+					transition->Array->erase(transition->Index);
+				}
+			}
+			edit.Out.Value["removed"] = ids;
+			return true;
+		}
+
+		bool SetNodeProperties(EditContext& edit)
+		{
+			std::string id;
+			if (!edit.ReadString("node", true, id))
+				return false;
+			std::optional<ArrayItem> node = FindNodeJson(edit.Root, id);
+			std::optional<ArrayItem> state = node ? std::nullopt : FindMachineItem(edit.Root, "States", id);
+			if (!node && !state)
+				return edit.Fail(fmt::format("No node or state '{}' in the document", id));
+			nlohmann::json& object = node ? node->Get() : state->Get();
+			if (edit.Has("name"))
+			{
+				std::string name;
+				if (!edit.ReadString("name", false, name))
+					return false;
+				if (state && name.empty())
+					return edit.Fail("A state needs a name");
+				object["Name"] = name;
+			}
+			if (!MergeProperties(edit, object))
+				return false;
+			if (edit.Has("dynamicInputs"))
+			{
+				if (state)
+					return edit.Fail("States have no dynamic inputs");
+				const AnimationNodeDescriptor* descriptor = edit.Registry.Find(LinkString(object, "Type"));
+				if (!descriptor || !descriptor->DynamicInputs)
+					return edit.Fail(fmt::format("A {} node has no dynamic inputs", LinkString(object, "Type")));
+				const nlohmann::json& value = edit.Parameters["dynamicInputs"];
+				uint32_t count = 0;
+				if (value.is_array())
+				{
+					count = static_cast<uint32_t>(value.size());
+					object["DynamicInputs"] = value;
+				}
+				else if (value.is_number_integer() && value.get<int64_t>() >= 0 && value.get<int64_t>() <= AnimationNodeRegistry::c_MaxDynamicInputs)
+				{
+					count = static_cast<uint32_t>(value.get<int64_t>());
+					nlohmann::json& current = object["DynamicInputs"];
+					if (current.is_array())
+					{
+						// Inputs with properties of their own keep theirs; new ones get the defaults.
+						while (current.size() > count)
+							current.erase(current.size() - 1);
+						while (current.size() < count)
+							current.push_back(nlohmann::json::object());
+					}
+					else
+					{
+						current = count;
+					}
+				}
+				else
+				{
+					return edit.Fail(fmt::format("Parameter 'dynamicInputs' must be a count from 0 to {} or an array of the inputs' properties",
+						AnimationNodeRegistry::c_MaxDynamicInputs));
+				}
+				// Links into inputs that are gone go with them (Esoterica's DestroyDynamicPin).
+				const std::string prefix = descriptor->DynamicInputs->Prefix;
+				EraseLinks(*node->Owner, [&](const nlohmann::json& link)
+				{
+					if (LinkString(link, "To") != id)
+						return false;
+					const std::optional<uint32_t> index = ParseDynamicPin(LinkString(link, "Pin"), prefix);
+					return index && *index >= count && !descriptor->FindInput(LinkString(link, "Pin"), 0);
+				});
+			}
+			edit.Out.Description = node ? fmt::format("Edit node '{}'", DescribeNode(object, edit.Registry)) : fmt::format("Edit state '{}'", LinkString(object, "Name"));
+			return true;
+		}
+
+		bool Connect(EditContext& edit)
+		{
+			std::string from;
+			std::string to;
+			std::string pin;
+			if (!edit.ReadString("from", true, from) || !edit.ReadString("to", true, to) || !edit.ReadString("pin", true, pin))
+				return false;
+			uint32_t graphIndex = 0;
+			if (!edit.Data.FindNode(from, &graphIndex))
+				return edit.Fail(fmt::format("No node '{}' in the document", from));
+			if (const std::optional<std::string> problem = AnimationGraphEdit::CheckLink(edit.Data, edit.Registry, graphIndex, from, to, pin))
+				return edit.Fail(*problem);
+			std::optional<ArrayItem> source = FindNodeJson(edit.Root, from);
+			nlohmann::json& graph = *source->Owner;
+			const nlohmann::json link = { { "From", from }, { "To", to }, { "Pin", pin } };
+			const std::string target = to == c_Result ? fmt::format("result '{}'", pin) : fmt::format("'{}'.{}", DescribeNode(FindNodeJson(edit.Root, to)->Get(), edit.Registry), pin);
+			edit.Out.Description = fmt::format("Connect '{}' to {}", DescribeNode(source->Get(), edit.Registry), target);
+			edit.Out.Value["link"] = link;
+			nlohmann::json replaced = nlohmann::json::array();
+			const bool exists = graph.contains("Links") && std::any_of(graph["Links"].begin(), graph["Links"].end(), [&link](const nlohmann::json& item) { return item == link; });
+			if (!exists)
+			{
+				EraseLinks(graph, [&](const nlohmann::json& item) { return LinkString(item, "To") == to && LinkString(item, "Pin") == pin; }, &replaced);
+				// A pose (or layer) output feeds one input: it moves (Esoterica's pins without multiple out connections).
+				const AnimationNodeDescriptor* descriptor = edit.Registry.Find(edit.Data.FindNode(from)->Type);
+				if (descriptor && (descriptor->Output == GraphValueType::Pose || descriptor->Output == GraphValueType::Layer))
+					EraseLinks(graph, [&from](const nlohmann::json& item) { return LinkString(item, "From") == from; }, &replaced);
+				if (!graph["Links"].is_array())
+					graph["Links"] = nlohmann::json::array();
+				graph["Links"].push_back(link);
+			}
+			edit.Out.Value["replaced"] = std::move(replaced);
+			return true;
+		}
+
+		bool Disconnect(EditContext& edit)
+		{
+			std::string to;
+			std::string pin;
+			if (!edit.ReadString("to", true, to) || !edit.ReadString("pin", true, pin))
+				return false;
+			nlohmann::json* graph = nullptr;
+			if (to == c_Result)
+			{
+				std::string owner;
+				if (!edit.ReadGraph(graph, owner))
+					return false;
+			}
+			else
+			{
+				std::optional<ArrayItem> node = FindNodeJson(edit.Root, to);
+				if (!node)
+					return edit.Fail(fmt::format("No node '{}' in the document", to));
+				graph = node->Owner;
+			}
+			nlohmann::json removed = nlohmann::json::array();
+			EraseLinks(*graph, [&](const nlohmann::json& link) { return LinkString(link, "To") == to && LinkString(link, "Pin") == pin; }, &removed);
+			if (removed.empty())
+				return edit.Fail(fmt::format("No link goes into {}.{}", DescribeTarget(to), pin));
+			edit.Out.Value["removed"] = std::move(removed);
+			edit.Out.Description = fmt::format("Disconnect {}.{}", DescribeTarget(to), pin);
+			return true;
+		}
+
+		bool MoveNodes(EditContext& edit)
+		{
+			const auto positions = edit.Parameters.find("positions");
+			if (positions == edit.Parameters.end() || !positions->is_object() || positions->empty())
+				return edit.Fail("Parameter 'positions' must be an object of at least one id with its position [x, y]");
+			nlohmann::json* resultGraph = nullptr;
+			std::string owner;
+			if (!edit.ReadGraph(resultGraph, owner))
+				return false;
+			for (const auto& [id, position] : positions->items())
+			{
+				if (!IsPosition(position))
+					return edit.Fail(fmt::format("The position of '{}' must be two finite numbers [x, y] within {}", id, AnimationGraphData::c_MaxCoordinate));
+				if (id == c_Result)
+				{
+					(*resultGraph)["ResultPosition"] = position;
+					continue;
+				}
+				std::optional<ArrayItem> item = FindNodeJson(edit.Root, id);
+				if (!item)
+					item = FindCommentJson(edit.Root, id);
+				if (!item)
+					item = FindMachineItem(edit.Root, "States", id);
+				if (!item)
+					return edit.Fail(fmt::format("No node, comment or state '{}' in the document (\"$Result\" moves the results of the graph named by graph)", id));
+				item->Get()["Position"] = position;
+			}
+			edit.Out.Description = positions->size() == 1 ? fmt::format("Move {}", positions->begin().key() == c_Result ? std::string("the result")
+																			: DescribeDocumentItem(edit.Root, edit.Registry, positions->begin().key()))
+														  : fmt::format("Move {} items", positions->size());
+			return true;
+		}
+
+		bool AddState(EditContext& edit)
+		{
+			nlohmann::json* machine = edit.ReadMachine("machine");
+			std::string name;
+			if (!machine || !edit.ReadString("name", true, name))
+				return false;
+			IdSet ids;
+			CollectIds(edit.Root, ids);
+			std::string id;
+			if (!edit.ReadNewId(name, ids, id))
+				return false;
+			nlohmann::json position = nlohmann::json::array({ 0.0, 0.0 });
+			if (!edit.ReadPosition("position", position))
+				return false;
+			nlohmann::json state = { { "Id", id }, { "Name", name }, { "Position", position }, { "Graph", nlohmann::json::object() } };
+			if (!MergeProperties(edit, state))
+				return false;
+			(*machine)["States"].push_back(std::move(state));
+			edit.Out.Value["id"] = id;
+			edit.Out.Description = fmt::format("Add state '{}'", name);
+			return true;
+		}
+
+		bool AddTransition(EditContext& edit)
+		{
+			nlohmann::json* machine = edit.ReadMachine("machine");
+			std::string to;
+			if (!machine || !edit.ReadString("to", true, to))
+				return false;
+			std::optional<std::string> from;
+			if (!ReadTransitionSource(edit, true, from) || !CheckTransitionEnds(edit, *machine, *from, to, {}))
+				return false;
+			IdSet ids;
+			CollectIds(edit.Root, ids);
+			std::string id;
+			if (!edit.ReadNewId(from->empty() ? "AnyTo" + to : *from + "To" + to, ids, id))
+				return false;
+			nlohmann::json transition = { { "Id", id }, { "To", to }, { "Graph", nlohmann::json::object() } };
+			SetTransitionSource(transition, *from);
+			if (!MergeProperties(edit, transition))
+				return false;
+			(*machine)["Transitions"].push_back(std::move(transition));
+			edit.Out.Value["id"] = id;
+			const std::string toName = LinkString(*FindStateIn(*machine, to), "Name");
+			edit.Out.Description = from->empty() ? fmt::format("Add transition from any state to '{}'", toName)
+												 : fmt::format("Add transition from '{}' to '{}'", LinkString(*FindStateIn(*machine, *from), "Name"), toName);
+			return true;
+		}
+
+		bool SetTransition(EditContext& edit)
+		{
+			std::string id;
+			if (!edit.ReadString("transition", true, id))
+				return false;
+			std::optional<ArrayItem> item = FindMachineItem(edit.Root, "Transitions", id);
+			if (!item)
+				return edit.Fail(fmt::format("No transition '{}' in the document", id));
+			nlohmann::json& transition = item->Get();
+			std::optional<std::string> from;
+			std::string to = LinkString(transition, "To");
+			if (!ReadTransitionSource(edit, false, from) || !edit.ReadString("to", false, to))
+				return false;
+			if (to.empty())
+				to = LinkString(transition, "To");
+			const std::string source = from ? *from : LinkString(transition, "From");
+			if (!CheckTransitionEnds(edit, *item->Owner, source, to, id) || !MergeProperties(edit, transition))
+				return false;
+			SetTransitionSource(transition, source);
+			transition["To"] = to;
+			edit.Out.Description = fmt::format("Edit transition '{}'", id);
+			return true;
+		}
+
+		bool SetEntryState(EditContext& edit)
+		{
+			std::string id;
+			if (!edit.ReadString("state", true, id))
+				return false;
+			std::optional<ArrayItem> state = FindMachineItem(edit.Root, "States", id);
+			if (!state)
+				return edit.Fail(fmt::format("No state '{}' in the document", id));
+			(*state->Owner)["EntryState"] = id;
+			edit.Out.Description = fmt::format("Enter state '{}' first", LinkString(state->Get(), "Name"));
+			return true;
+		}
+
+		bool SetParameters(EditContext& edit)
+		{
+			const auto parameters = edit.Parameters.find("parameters");
+			if (parameters == edit.Parameters.end() || !parameters->is_array())
+				return edit.Fail("Parameter 'parameters' must be an array");
+			edit.Content["Parameters"] = *parameters;
+			edit.Out.Description = "Edit parameters";
+			return true;
+		}
+
+		bool SetBoneMask(EditContext& edit)
+		{
+			std::string name;
+			if (!edit.ReadString("name", true, name))
+				return false;
+			const auto mask = edit.Parameters.find("mask");
+			if (mask == edit.Parameters.end())
+				return edit.Fail("Missing parameter 'mask' (an object {Default, Weights}, or null to remove the mask)");
+			nlohmann::json& masks = edit.Content["BoneMasks"];
+			if (!masks.is_array())
+				masks = nlohmann::json::array();
+			const auto existing = std::find_if(masks.begin(), masks.end(), [&name](const nlohmann::json& item) { return LinkString(item, "Name") == name; });
+			if (mask->is_null())
+			{
+				if (existing == masks.end())
+					return edit.Fail(fmt::format("No bone mask '{}' in the document", name));
+				masks.erase(existing);
+				edit.Out.Description = fmt::format("Remove bone mask '{}'", name);
+				return true;
+			}
+			if (!mask->is_object())
+				return edit.Fail("Parameter 'mask' must be an object {Default, Weights} or null");
+			if (mask->contains("Name"))
+				return edit.Fail("Parameter 'mask' takes Default and Weights; the mask's name is the parameter 'name'");
+			nlohmann::json value = *mask;
+			value["Name"] = name;
+			edit.Out.Description = fmt::format("{} bone mask '{}'", existing == masks.end() ? "Add" : "Edit", name);
+			if (existing == masks.end())
+				masks.push_back(std::move(value));
+			else
+				*existing = std::move(value);
+			return true;
+		}
+
+		bool AddComment(EditContext& edit)
+		{
+			nlohmann::json* graph = nullptr;
+			std::string owner;
+			std::string text;
+			if (!edit.ReadGraph(graph, owner) || !edit.ReadString("text", true, text))
+				return false;
+			IdSet ids;
+			CollectIds(edit.Root, ids);
+			std::string id;
+			nlohmann::json position = nlohmann::json::array({ 0.0, 0.0 });
+			nlohmann::json size = nlohmann::json::array({ 240.0, 120.0 });
+			if (!edit.ReadNewId("Comment", ids, id) || !edit.ReadPosition("position", position) || !edit.ReadPosition("size", size))
+				return false;
+			if (size[0].get<double>() < 0.0 || size[1].get<double>() < 0.0)
+				return edit.Fail("Parameter 'size' must not be negative");
+			if (!(*graph)["Comments"].is_array())
+				(*graph)["Comments"] = nlohmann::json::array();
+			(*graph)["Comments"].push_back({ { "Id", id }, { "Text", text }, { "Position", position }, { "Size", size } });
+			edit.Out.Value["id"] = id;
+			edit.Out.Description = "Add comment";
+			return true;
+		}
+
+		// Gives every id a fragment defines a new one (`remap`: old to new), recursively, and renames the references to them.
+		void CollectFragmentIds(const nlohmann::json& graph, std::vector<std::string>& outIds)
+		{
+			for (const char* member : { "Nodes", "Comments" })
+			{
+				const auto items = graph.find(member);
+				if (items == graph.end() || !items->is_array())
+					continue;
+				for (const nlohmann::json& item : *items)
+				{
+					if (!item.is_object())
+						continue;
+					if (item.contains("Id") && item["Id"].is_string())
+						outIds.push_back(item["Id"].get<std::string>());
+					const auto machine = item.find("StateMachine");
+					if (machine == item.end() || !machine->is_object())
+						continue;
+					for (const char* list : { "States", "Transitions" })
+					{
+						const auto entries = machine->find(list);
+						if (entries == machine->end() || !entries->is_array())
+							continue;
+						for (const nlohmann::json& entry : *entries)
+						{
+							if (!entry.is_object())
+								continue;
+							if (entry.contains("Id") && entry["Id"].is_string())
+								outIds.push_back(entry["Id"].get<std::string>());
+							if (entry.contains("Graph"))
+								CollectFragmentIds(entry["Graph"], outIds);
+						}
+					}
+				}
+			}
+		}
+
+		void RenameIds(nlohmann::json& graph, const std::unordered_map<std::string, std::string>& remap)
+		{
+			auto rename = [&remap](nlohmann::json& object, const char* key)
+			{
+				const auto value = object.find(key);
+				if (value == object.end() || !value->is_string())
+					return;
+				if (const auto found = remap.find(value->get<std::string>()); found != remap.end())
+					*value = found->second;
+			};
+			for (const char* member : { "Nodes", "Comments", "Links" })
+			{
+				const auto items = graph.find(member);
+				if (items == graph.end() || !items->is_array())
+					continue;
+				for (nlohmann::json& item : *items)
+				{
+					if (!item.is_object())
+						continue;
+					rename(item, "Id");
+					rename(item, "From");
+					rename(item, "To");
+					const auto machine = item.find("StateMachine");
+					if (machine == item.end() || !machine->is_object())
+						continue;
+					rename(*machine, "EntryState");
+					for (const char* list : { "States", "Transitions" })
+					{
+						const auto entries = machine->find(list);
+						if (entries == machine->end() || !entries->is_array())
+							continue;
+						for (nlohmann::json& entry : *entries)
+						{
+							if (!entry.is_object())
+								continue;
+							rename(entry, "Id");
+							rename(entry, "From");
+							rename(entry, "To");
+							if (entry.contains("Graph"))
+								RenameIds(entry["Graph"], remap);
+						}
+					}
+				}
+			}
+		}
+
+		bool Paste(EditContext& edit)
+		{
+			nlohmann::json* graph = nullptr;
+			std::string owner;
+			const nlohmann::json* data = nullptr;
+			if (!edit.ReadGraph(graph, owner) || !edit.ReadObject("data", data))
+				return false;
+			if (!data)
+				return edit.Fail("Missing parameter 'data' (nodes, links and comments as a graph holds them)");
+			for (const auto& [key, value] : data->items())
+			{
+				if (key != "Nodes" && key != "Links" && key != "Comments")
+					return edit.Fail(fmt::format("Pasted data has an unknown member \"{}\" (it holds Nodes, Links and Comments)", key));
+				if (!value.is_array())
+					return edit.Fail(fmt::format("Pasted data's \"{}\" must be an array", key));
+			}
+			nlohmann::json fragment = *data;
+			const size_t nodeCount = fragment.contains("Nodes") ? fragment["Nodes"].size() : 0;
+			const size_t commentCount = fragment.contains("Comments") ? fragment["Comments"].size() : 0;
+			if (nodeCount + commentCount == 0)
+				return edit.Fail("Nothing to paste: the data holds no nodes or comments");
+
+			// Only links among the pasted nodes come along (Esoterica's paste); their ends are the fragment's own ids.
+			IdSet pastedNodes;
+			for (const nlohmann::json& node : fragment.value("Nodes", nlohmann::json::array()))
+			{
+				if (node.is_object() && node.contains("Id") && node["Id"].is_string())
+					pastedNodes.insert(node["Id"].get<std::string>());
+			}
+			if (fragment.contains("Links"))
+			{
+				EraseLinks(fragment, [&pastedNodes](const nlohmann::json& link)
+				{
+					return !pastedNodes.contains(LinkString(link, "From")) || !pastedNodes.contains(LinkString(link, "To"));
+				});
+			}
+
+			// Fresh ids for everything the fragment defines.
+			IdSet ids;
+			CollectIds(edit.Root, ids);
+			std::vector<std::string> defined;
+			CollectFragmentIds(fragment, defined);
+			std::unordered_map<std::string, std::string> remap;
+			for (const std::string& id : defined)
+			{
+				if (remap.contains(id))
+					return edit.Fail(fmt::format("Pasted data defines the id '{}' twice", id));
+				std::string fresh = MakeUniqueIdIn(ids, id);
+				ids.insert(fresh);
+				remap.emplace(id, std::move(fresh));
+			}
+			RenameIds(fragment, remap);
+
+			// The top-left corner of what is pasted lands at the position.
+			nlohmann::json position;
+			if (!edit.ReadPosition("position", position))
+				return false;
+			if (!position.is_null())
+			{
+				glm::vec2 minimum(std::numeric_limits<float>::max());
+				for (const char* member : { "Nodes", "Comments" })
+				{
+					for (const nlohmann::json& item : fragment.value(member, nlohmann::json::array()))
+					{
+						const nlohmann::json corner = item.is_object() && item.contains("Position") && IsPosition(item["Position"]) ? item["Position"] : nlohmann::json::array({ 0.0, 0.0 });
+						minimum = glm::min(minimum, glm::vec2(corner[0].get<float>(), corner[1].get<float>()));
+					}
+				}
+				const glm::vec2 offset = glm::vec2(position[0].get<float>(), position[1].get<float>()) - minimum;
+				for (const char* member : { "Nodes", "Comments" })
+				{
+					if (!fragment.contains(member))
+						continue;
+					for (nlohmann::json& item : fragment[member])
+					{
+						if (!item.is_object())
+							continue;
+						const nlohmann::json corner = item.contains("Position") && IsPosition(item["Position"]) ? item["Position"] : nlohmann::json::array({ 0.0, 0.0 });
+						item["Position"] = { corner[0].get<float>() + offset.x, corner[1].get<float>() + offset.y };
+					}
+				}
+			}
+
+			for (const char* member : { "Nodes", "Links", "Comments" })
+			{
+				if (!fragment.contains(member))
+					continue;
+				if (!(*graph)[member].is_array())
+					(*graph)[member] = nlohmann::json::array();
+				for (nlohmann::json& item : fragment[member])
+					(*graph)[member].push_back(std::move(item));
+			}
+			nlohmann::json mapping = nlohmann::json::object();
+			for (const auto& [from, to] : remap)
+				mapping[from] = to;
+			edit.Out.Value["ids"] = std::move(mapping);
+			edit.Out.Description = nodeCount + commentCount == 1 ? "Paste 1 item" : fmt::format("Paste {} items", nodeCount + commentCount);
+			return true;
+		}
+
+		using ActionFunction = bool (*)(EditContext&);
+
+		ActionFunction FindActionFunction(std::string_view action)
+		{
+			static const std::pair<std::string_view, ActionFunction> s_Functions[] = { { "addNode", &AddNode }, { "removeNodes", &RemoveNodes },
+				{ "setNodeProperties", &SetNodeProperties }, { "connect", &Connect }, { "disconnect", &Disconnect }, { "moveNodes", &MoveNodes },
+				{ "addState", &AddState }, { "addTransition", &AddTransition }, { "setTransition", &SetTransition }, { "setEntryState", &SetEntryState },
+				{ "setParameters", &SetParameters }, { "setBoneMask", &SetBoneMask }, { "addComment", &AddComment }, { "paste", &Paste } };
+			for (const auto& [name, function] : s_Functions)
+			{
+				if (name == action)
+					return function;
+			}
+			return nullptr;
+		}
+
+		const AnimationGraphNode* FindNodeInGraph(const AnimationFlowGraph& graph, std::string_view id)
+		{
+			for (const AnimationGraphNode& node : graph.Nodes)
+			{
+				if (node.Id == id)
+					return &node;
+			}
+			return nullptr;
+		}
+
+	}
+
+	namespace AnimationGraphEdit
+	{
+
+		std::span<const Action> GetActions()
+		{
+			return c_Actions;
+		}
+
+		const Action* FindAction(std::string_view name)
+		{
+			for (const Action& action : c_Actions)
+			{
+				if (name == action.Name)
+					return &action;
+			}
+			return nullptr;
+		}
+
+		nlohmann::json GetParameterSchema(std::string_view action, const AnimationNodeRegistry& registry)
+		{
+			using namespace CommandUtils;
+			const nlohmann::json properties = { { "type", "object" }, { "description", "Property values by name (lists as arrays of objects of their fields), as the "
+				"document writes them; animgraph.info {nodeTypes: true} describes each type's" } };
+			if (action == "addNode")
+			{
+				return MakeObjectSchema({ { "graph", GraphOwnerSchema() }, { "type", NodeTypeSchema(registry) },
+					{ "id", StringSchema("The node's id (default: made from the type); 1 to 64 letters, digits, '_' and '-', unique in the document") },
+					{ "name", StringSchema("What the editor shows (default: the type's name)") }, { "position", PositionSchema("Where it sits on the canvas [x, y]") },
+					{ "properties", properties }, { "dynamicInputs", DynamicInputsSchema() } }, { "type" });
+			}
+			if (action == "removeNodes")
+				return MakeObjectSchema({ { "nodes", IdArraySchema("Ids of nodes, comments, states or transitions") } }, { "nodes" });
+			if (action == "setNodeProperties")
+			{
+				return MakeObjectSchema({ { "node", StringSchema("The node's (or state's) id") }, { "name", StringSchema("The new name (\"\": the type's name; states need one)") },
+					{ "properties", properties }, { "dynamicInputs", DynamicInputsSchema() } }, { "node" });
+			}
+			if (action == "connect")
+			{
+				return MakeObjectSchema({ { "from", StringSchema("The node whose output links") },
+					{ "to", StringSchema("The node whose input takes the link, or \"$Result\" for a result of the graph") },
+					{ "pin", StringSchema("The input's name (dynamic inputs: prefix and index, \"Source0\"), or the result's (the root graph's: \"Pose\")") } },
+					{ "from", "to", "pin" });
+			}
+			if (action == "disconnect")
+			{
+				return MakeObjectSchema({ { "to", StringSchema("The node whose input loses its link, or \"$Result\"") }, { "pin", StringSchema("The input's or result's name") },
+					{ "graph", GraphOwnerSchema() } }, { "to", "pin" });
+			}
+			if (action == "moveNodes")
+			{
+				return MakeObjectSchema({ { "positions", { { "type", "object" }, { "additionalProperties", PositionSchema("[x, y]") },
+					{ "description", "New positions by id (nodes, comments, states; \"$Result\": the results of the graph named by graph)" } } },
+					{ "graph", GraphOwnerSchema() } }, { "positions" });
+			}
+			if (action == "addState")
+			{
+				return MakeObjectSchema({ { "machine", StringSchema("The state machine node's id") }, { "name", StringSchema("The state's name, unique in its machine") },
+					{ "id", StringSchema("The state's id (default: made from the name)") }, { "position", PositionSchema("Where it sits in the machine's view [x, y]") },
+					{ "properties", properties } }, { "machine", "name" });
+			}
+			if (action == "addTransition")
+			{
+				return MakeObjectSchema({ { "machine", StringSchema("The state machine node's id") }, { "from", StringSchema("The state it leaves (or anyState)") },
+					{ "anyState", BoolSchema("A transition from whatever state the machine is in") }, { "to", StringSchema("The state it goes to") },
+					{ "id", StringSchema("The transition's id (default: made from the states)") }, { "properties", properties } }, { "machine", "to" });
+			}
+			if (action == "setTransition")
+			{
+				return MakeObjectSchema({ { "transition", StringSchema("The transition's id") }, { "from", StringSchema("The state it leaves") },
+					{ "anyState", BoolSchema("Leave whatever state the machine is in instead") }, { "to", StringSchema("The state it goes to") },
+					{ "properties", properties } }, { "transition" });
+			}
+			if (action == "setEntryState")
+				return MakeObjectSchema({ { "state", StringSchema("The state's id") } }, { "state" });
+			if (action == "setParameters")
+			{
+				return MakeObjectSchema({ { "parameters", { { "type", "array" }, { "items", { { "type", "object" } } },
+					{ "description", "Every parameter: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | \"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\"}]; "
+						"nodes must not name parameters that go" } } } }, { "parameters" });
+			}
+			if (action == "setBoneMask")
+			{
+				return MakeObjectSchema({ { "name", StringSchema("The mask's name") },
+					{ "mask", { { "type", { "object", "null" } }, { "description", "{\"Default\": weight of joints not listed, \"Weights\": [{\"Joint\", \"Weight\": 0..1 or -1 "
+						"(feather)}]}, or null to remove the mask" } } } }, { "name", "mask" });
+			}
+			if (action == "addComment")
+			{
+				return MakeObjectSchema({ { "graph", GraphOwnerSchema() }, { "text", StringSchema("The comment") }, { "id", StringSchema("The comment's id (default: new)") },
+					{ "position", PositionSchema("Its top-left corner [x, y]") }, { "size", PositionSchema("Its width and height [w, h] (default [240, 120])") } }, { "text" });
+			}
+			if (action == "paste")
+			{
+				return MakeObjectSchema({ { "graph", GraphOwnerSchema() },
+					{ "data", { { "type", "object" }, { "description", "{\"Nodes\", \"Links\", \"Comments\"} in the document's graph form (Developer Guide, "
+						"\"Animation graphs\")" } } },
+					{ "position", PositionSchema("Where the top-left corner of the pasted items goes (default: where they were)") } }, { "data" });
+			}
+			return nullptr;
+		}
+
+		Result Apply(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string_view action, const nlohmann::json& parameters)
+		{
+			const ActionFunction function = FindActionFunction(action);
+			if (!function)
+				return Fail(fmt::format("Unknown animation graph edit '{}'", action));
+			EditorCommand command;
+			command.Name = fmt::format("animgraph.{}", action);
+			command.Parameters = GetParameterSchema(action, registry);
+			if (std::optional<std::string> problem = EditorCommandRegistry::CheckParameters(command, parameters))
+				return Fail(std::move(*problem));
+
+			Result result;
+			try
+			{
+				nlohmann::json content = data.ToJson(registry);
+				EditContext edit { data, registry, parameters, content, content["Graph"], result };
+				if (!function(edit))
+					return result;
+				AnimationGraphProblem problem;
+				std::optional<AnimationGraphData> edited = AnimationGraphData::FromJson(content, registry, &problem);
+				if (!edited)
+					return Fail(fmt::format("The edit would make the graph invalid: {}", problem.ToString()));
+				result.Data = std::move(*edited);
+				result.Success = true;
+				return result;
+			}
+			catch (const nlohmann::json::exception& exception)
+			{
+				return Fail(fmt::format("Invalid parameters for animgraph.{}: {}", action, exception.what()));
+			}
+		}
+
+		std::optional<uint32_t> FindGraph(const AnimationGraphData& data, std::string_view owner)
+		{
+			if (owner.empty())
+				return data.Graphs.empty() ? std::nullopt : std::optional<uint32_t>(0);
+			for (const AnimationStateMachine& machine : data.StateMachines)
+			{
+				for (const AnimationGraphState& state : machine.States)
+				{
+					if (state.Id == owner)
+						return state.Graph;
+				}
+				for (const AnimationGraphTransition& transition : machine.Transitions)
+				{
+					if (transition.Id == owner)
+						return transition.Graph;
+				}
+			}
+			return std::nullopt;
+		}
+
+		std::string GetGraphOwner(const AnimationGraphData& data, uint32_t graph)
+		{
+			if (graph == 0 || graph >= data.Graphs.size())
+				return {};
+			for (const AnimationStateMachine& machine : data.StateMachines)
+			{
+				for (const AnimationGraphState& state : machine.States)
+				{
+					if (state.Graph == graph)
+						return state.Id;
+				}
+				for (const AnimationGraphTransition& transition : machine.Transitions)
+				{
+					if (transition.Graph == graph)
+						return transition.Id;
+				}
+			}
+			return {};
+		}
+
+		std::span<const AnimationPinDescriptor> GetGraphResults(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph)
+		{
+			if (graph >= data.Graphs.size())
+				return {};
+			const AnimationFlowGraph& flow = data.Graphs[graph];
+			if (flow.Role == AnimationGraphRole::Root)
+				return GetRootResults();
+			if (flow.StateMachine < 0 || static_cast<size_t>(flow.StateMachine) >= data.StateMachines.size())
+				return {};
+			const AnimationGraphNode* node = data.FindNode(data.StateMachines[static_cast<size_t>(flow.StateMachine)].Node);
+			const AnimationNodeDescriptor* descriptor = node ? registry.Find(node->Type) : nullptr;
+			if (!descriptor)
+				return {};
+			return flow.Role == AnimationGraphRole::State ? std::span<const AnimationPinDescriptor>(descriptor->StateResults)
+														  : std::span<const AnimationPinDescriptor>(descriptor->TransitionResults);
+		}
+
+		std::optional<std::string> CheckLink(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::string_view from,
+			std::string_view to, std::string_view pin)
+		{
+			if (graph >= data.Graphs.size())
+				return std::string("The graph does not exist");
+			const AnimationFlowGraph& flow = data.Graphs[graph];
+			const AnimationGraphNode* source = FindNodeInGraph(flow, from);
+			if (!source)
+				return fmt::format("No node '{}' in the graph", from);
+			const AnimationNodeDescriptor* sourceType = registry.Find(source->Type);
+			if (!sourceType)
+				return fmt::format("'{}' has an unknown type {}", from, source->Type);
+
+			GraphValueType inputType = GraphValueType::Unknown;
+			if (to == c_Result)
+			{
+				const std::span<const AnimationPinDescriptor> results = GetGraphResults(data, registry, graph);
+				const auto result = std::find_if(results.begin(), results.end(), [pin](const AnimationPinDescriptor& descriptor) { return descriptor.Name == pin; });
+				if (result == results.end())
+				{
+					std::string names;
+					for (const AnimationPinDescriptor& descriptor : results)
+						names += (names.empty() ? "" : ", ") + descriptor.Name;
+					return fmt::format("The graph has no result '{}' (its results: {})", pin, names.empty() ? std::string("none") : names);
+				}
+				inputType = result->Type;
+			}
+			else
+			{
+				// Esoterica: a node never links to itself.
+				if (to == from)
+					return fmt::format("'{}' cannot link to itself", from);
+				const AnimationGraphNode* target = FindNodeInGraph(flow, to);
+				if (!target)
+					return fmt::format("No node '{}' in the graph of '{}' (links stay within one graph)", to, from);
+				const AnimationNodeDescriptor* targetType = registry.Find(target->Type);
+				if (!targetType)
+					return fmt::format("'{}' has an unknown type {}", to, target->Type);
+				const std::optional<AnimationNodeDescriptor::ResolvedPin> input = targetType->FindInput(pin, target->DynamicInputs);
+				if (!input)
+				{
+					std::string names;
+					for (uint32_t index = 0; index < targetType->GetInputCount(target->DynamicInputs); index++)
+						names += (names.empty() ? "" : ", ") + targetType->GetInputName(index);
+					return fmt::format("'{}' has no input '{}' (its inputs: {})", to, pin, names.empty() ? std::string("none") : names);
+				}
+				inputType = input->Type;
+			}
+			if (sourceType->Output != inputType)
+				return fmt::format("A {} output cannot feed the {} input '{}'", GraphValueTypeToString(sourceType->Output), GraphValueTypeToString(inputType), pin);
+			if (to == c_Result)
+				return std::nullopt;
+
+			// Esoterica's cycle check: the target must not feed the source already, directly or through other nodes.
+			std::vector<std::string_view> pending = { from };
+			std::unordered_set<std::string_view> visited;
+			while (!pending.empty())
+			{
+				const std::string_view current = pending.back();
+				pending.pop_back();
+				if (!visited.insert(current).second)
+					continue;
+				for (const AnimationGraphLink& link : flow.Links)
+				{
+					if (link.To != current)
+						continue;
+					if (link.From == to)
+						return fmt::format("The link would make a cycle: '{}' feeds '{}' already", to, from);
+					pending.push_back(link.From);
+				}
+			}
+			return std::nullopt;
+		}
+
+		nlohmann::json Copy(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::span<const std::string> ids)
+		{
+			nlohmann::json fragment = { { "Nodes", nlohmann::json::array() }, { "Links", nlohmann::json::array() }, { "Comments", nlohmann::json::array() } };
+			if (graph >= data.Graphs.size())
+				return fragment;
+			nlohmann::json content = data.ToJson(registry);
+			nlohmann::json* source = FindGraphJson(content["Graph"], GetGraphOwner(data, graph));
+			if (!source)
+				return fragment;
+			const IdSet selected(ids.begin(), ids.end());
+			IdSet copiedNodes;
+			for (const nlohmann::json& node : (*source)["Nodes"])
+			{
+				if (selected.contains(LinkString(node, "Id")))
+				{
+					copiedNodes.insert(LinkString(node, "Id"));
+					fragment["Nodes"].push_back(node);
+				}
+			}
+			for (const nlohmann::json& comment : (*source)["Comments"])
+			{
+				if (selected.contains(LinkString(comment, "Id")))
+					fragment["Comments"].push_back(comment);
+			}
+			for (const nlohmann::json& link : (*source)["Links"])
+			{
+				if (copiedNodes.contains(LinkString(link, "From")) && copiedNodes.contains(LinkString(link, "To")))
+					fragment["Links"].push_back(link);
+			}
+			return fragment;
+		}
+
+		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base)
+		{
+			IdSet ids;
+			for (const AnimationFlowGraph& graph : data.Graphs)
+			{
+				for (const AnimationGraphNode& node : graph.Nodes)
+					ids.insert(node.Id);
+				for (const AnimationGraphComment& comment : graph.Comments)
+					ids.insert(comment.Id);
+			}
+			for (const AnimationStateMachine& machine : data.StateMachines)
+			{
+				for (const AnimationGraphState& state : machine.States)
+					ids.insert(state.Id);
+				for (const AnimationGraphTransition& transition : machine.Transitions)
+					ids.insert(transition.Id);
+			}
+			return MakeUniqueIdIn(ids, base);
+		}
+
+	}
+
+}
