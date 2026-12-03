@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "Editor/EditorCamera.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
@@ -23,12 +25,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -45,8 +49,10 @@ namespace
 	// (rotationDisplayFactor).
 	constexpr float c_DefaultGizmoSize = 0.1f;
 	constexpr float c_RingFactor = 1.2f;
-	// The view ring's radius relative to the largest axis ring's (STRATA_CHANGES.md).
+	// The view ring's radius relative to the largest axis ring's, and how far back a ring is clipped relative to its radius
+	// (STRATA_CHANGES.md).
 	constexpr float c_ViewRingFactor = 1.2f;
+	constexpr float c_RingClipBias = 0.1f;
 	// A dial gesture turns by this much around the gizmo's center on screen; the entity turns by about as much.
 	constexpr float c_DialDegrees = 40.0f;
 
@@ -105,31 +111,76 @@ namespace
 		return geometry;
 	}
 
-	// The half ring DrawRotationGizmo draws for its loop index (0: the Z ring, 1: Y, 2: X): 65 points in the world.
-	std::vector<glm::vec3> GetDrawnRing(const GizmoGeometry& geometry, int loop)
+	// The view direction and the angle (around a ring of DrawRotationGizmo's loop index: 0 the Z ring, 1 Y, 2 X) of the
+	// middle of its half that faces the camera, as ImGuizmo computes them.
+	glm::vec3 GetRingViewDirection(const GizmoGeometry& geometry)
 	{
-		const glm::vec3 viewDirection = geometry.Orthographic ? -glm::normalize(glm::vec3(geometry.InverseView[2]))
-			: glm::normalize(glm::vec3(geometry.InverseView[2]));
+		return geometry.Orthographic ? -glm::normalize(glm::vec3(geometry.InverseView[2])) : glm::normalize(glm::vec3(geometry.InverseView[2]));
+	}
+
+	float GetRingFacingAngle(const GizmoGeometry& geometry, int loop)
+	{
+		const glm::vec3 viewDirection = GetRingViewDirection(geometry);
 		const float angleStart = std::atan2(viewDirection[(4 - loop) % 3], viewDirection[(3 - loop) % 3])
 			+ (geometry.Orthographic ? c_Pi : -c_Pi) * 0.5f + (geometry.RightHandedProjection ? 0.0f : c_Pi);
+		return angleStart + c_Pi * 0.5f;
+	}
+
+	glm::vec3 GetRingPoint(const GizmoGeometry& geometry, int loop, float angle)
+	{
+		const glm::vec3 onAxes(std::cos(angle), std::sin(angle), 0.0f);
+		const glm::vec3 position(onAxes[loop], onAxes[(loop + 1) % 3], onAxes[(loop + 2) % 3]);
+		return geometry.Center + position * geometry.ScreenFactor * c_RingFactor;
+	}
+
+	// The half of a ring that faces the camera: 65 points in the world, its ends where the ring looks widest. ImGuizmo always
+	// draws (at least) this half.
+	std::vector<glm::vec3> GetFrontHalf(const GizmoGeometry& geometry, int loop)
+	{
+		const float start = GetRingFacingAngle(geometry, loop) - c_Pi * 0.5f;
 		std::vector<glm::vec3> points;
 		for (int i = 0; i <= 64; i++)
-		{
-			const float angle = angleStart + c_Pi * static_cast<float>(i) / 64.0f;
-			const glm::vec3 onAxes(std::cos(angle), std::sin(angle), 0.0f);
-			const glm::vec3 position(onAxes[loop], onAxes[(loop + 1) % 3], onAxes[(loop + 2) % 3]);
-			points.push_back(geometry.Center + position * geometry.ScreenFactor * c_RingFactor);
-		}
+			points.push_back(GetRingPoint(geometry, loop, start + c_Pi * static_cast<float>(i) / 64.0f));
 		return points;
 	}
 
-	// The radius of the view ring ImGuizmo draws around the rings (mRadiusSquareCenter).
+	// What ImGuizmo draws of a ring while the view ring shows, on screen: the arc in front of the plane through the center
+	// facing the camera, moved back by c_RingClipBias times the radius (the whole ring when it nearly faces the camera).
+	std::vector<glm::vec2> GetDrawnRing(const GizmoGeometry& geometry, int loop)
+	{
+		const glm::vec3 viewDirection = GetRingViewDirection(geometry);
+		const float inPlane = std::sqrt(viewDirection[(4 - loop) % 3] * viewDirection[(4 - loop) % 3]
+			+ viewDirection[(3 - loop) % 3] * viewDirection[(3 - loop) % 3]);
+		const float halfArc = inPlane > c_RingClipBias ? std::acos(-c_RingClipBias / inPlane) : c_Pi;
+		const float middle = GetRingFacingAngle(geometry, loop);
+		std::vector<glm::vec2> points;
+		for (int i = 0; i <= 128; i++)
+			points.push_back(geometry.ToScreen(GetRingPoint(geometry, loop, middle - halfArc + 2.0f * halfArc * static_cast<float>(i) / 128.0f)));
+		return points;
+	}
+
+	// The distance on screen from a point to a polyline.
+	float GetDistanceToPolyline(const glm::vec2& point, const std::vector<glm::vec2>& polyline)
+	{
+		float best = std::numeric_limits<float>::max();
+		for (size_t i = 0; i + 1 < polyline.size(); i++)
+		{
+			const glm::vec2 segment = polyline[i + 1] - polyline[i];
+			const float lengthSquared = glm::dot(segment, segment);
+			const float t = lengthSquared > 0.0f ? std::clamp(glm::dot(point - polyline[i], segment) / lengthSquared, 0.0f, 1.0f) : 0.0f;
+			best = std::min(best, glm::length(point - (polyline[i] + segment * t)));
+		}
+		return best;
+	}
+
+	// The radius of the view ring ImGuizmo draws around the rings (mRadiusSquareCenter): c_ViewRingFactor times the
+	// largest ring's where it looks widest.
 	float GetViewRingRadius(const GizmoGeometry& geometry)
 	{
 		float ringRadius = 0.0f;
 		for (int loop = 0; loop < 3; loop++)
-			ringRadius = std::max(ringRadius, glm::length(geometry.ToScreen(GetDrawnRing(geometry, loop)[0]) - geometry.GetScreenCenter()));
-		return std::max(0.06f * geometry.Size.y, c_ViewRingFactor * ringRadius);
+			ringRadius = std::max(ringRadius, glm::length(geometry.ToScreen(GetFrontHalf(geometry, loop)[0]) - geometry.GetScreenCenter()));
+		return c_ViewRingFactor * ringRadius;
 	}
 
 	// Counterclockwise as the viewer sees it (screen y points down).
@@ -321,9 +372,11 @@ namespace
 			const float halfHeight = 4.0f;
 			const float halfWidth = halfHeight * display.x / display.y;
 			m_Projection = Math::OrthographicReverseZ(-halfWidth, halfWidth, -halfHeight, halfHeight, 0.1f, 100.0f);
-			// ImGuizmo's state outlives harnesses: no drag of an earlier test carries over.
+			// ImGuizmo's state outlives harnesses: no drag of an earlier test carries over, and the style is ImGuizmo's own (the
+			// editor's, set by the Scene view of an earlier case, would scale pick distances with its UI).
 			ImGuizmo::Enable(false);
 			ImGuizmo::Enable(true);
+			ImGuizmo::GetStyle() = ImGuizmo::Style();
 			Frames(2);
 		}
 
@@ -437,12 +490,12 @@ namespace
 		rig.ResetEntity();
 	}
 
-	// Dials an axis ring from points along its drawn half (sample n of 8 eighths).
+	// Dials an axis ring from points along its front half (sample n of 8 eighths).
 	void CheckRing(GizmoRig& rig, int loop, std::initializer_list<int> samples, int hoverFrames = 3)
 	{
 		rig.SetOperation(GizmoOperation::Rotate);
 		const GizmoGeometry geometry = rig.GetGeometry();
-		const std::vector<glm::vec3> ring = GetDrawnRing(geometry, loop);
+		const std::vector<glm::vec3> ring = GetFrontHalf(geometry, loop);
 		for (int sample : samples)
 			CheckDial(rig, geometry.ToScreen(ring[sample * 8]), GetLoopAxis(loop), std::string(GetLoopName(loop)) + " eighth " + std::to_string(sample), hoverFrames);
 	}
@@ -459,6 +512,37 @@ namespace
 			const float angle = glm::radians(30.0f + 90.0f * static_cast<float>(sample));
 			const glm::vec2 grab = center + radius * glm::vec2(std::cos(angle), -std::sin(angle));
 			CheckDial(rig, grab, geometry.GetTowardViewer(), "view ring at " + std::to_string(30 + 90 * sample) + " degrees");
+		}
+	}
+
+	// The orthographic views of a person working in axis views, through OrthographicRig.
+	struct OrthographicView
+	{
+		const char* Name;
+		glm::vec3 Eye;
+		glm::vec3 Up;
+		int FacingLoop;    // The ring that faces the camera (the others are edge-on)
+		int HiddenAxis;    // The axis that points at the camera
+	};
+	const OrthographicView c_OrthographicViews[] = {
+		{ "Front", glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0, 2 },
+		{ "Top", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1, 1 },
+		{ "Right", glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 2, 0 },
+	};
+
+	// Dials a ring that faces the camera at four points around it, two on each half: all of it answers.
+	void CheckRingAllAround(GizmoRig& rig, int loop)
+	{
+		rig.SetOperation(GizmoOperation::Rotate);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float radius = glm::length(geometry.ToScreen(GetFrontHalf(geometry, loop)[0]) - center);
+		// Between the lines of the rings seen edge-on, which run through the center along the screen's axes.
+		for (int sample = 0; sample < 4; sample++)
+		{
+			const float degrees = 22.5f + 90.0f * static_cast<float>(sample);
+			const glm::vec2 grab = center + radius * glm::vec2(std::cos(glm::radians(degrees)), -std::sin(glm::radians(degrees)));
+			CheckDial(rig, grab, GetLoopAxis(loop), std::string(GetLoopName(loop)) + " at " + std::to_string(static_cast<int>(degrees)) + " degrees");
 		}
 	}
 
@@ -545,31 +629,55 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CheckScaleAxis(rig, 2);
 	}
 
-	TEST_CASE("The gizmo is as large on screen in a wide view as in a narrow one, and larger with the UI")
+	TEST_CASE("The gizmo is as large on screen in a wide view as in a narrow or a tall one, and larger with the UI")
 	{
-		// The Z ring faces the camera from the front at eye level: a circle whose drawn vertices lie around its radius.
-		const auto measureRing = [](const ImGuiHarness::Specification& specification)
+		// The Z ring faces the camera from the front at eye level: a circle whose drawn vertices lie around its radius, as the
+		// white view ring's do around its own.
+		struct Measured
+		{
+			float Ring = 0.0f;
+			float ViewRing = 0.0f;
+		};
+		enum class Shape { Wide, Portrait, Tall };
+		const auto measure = [](const ImGuiHarness::Specification& specification, Shape shape)
 		{
 			EditorRig rig(specification);
 			rig.SetView(0.0f, 0.0f);
 			rig.SetOperation(GizmoOperation::Rotate);
-			INFO("image ", rig.GetPanel().GetImageArea().Size.x, " x ", rig.GetPanel().GetImageArea().Size.y);
-			const std::vector<ImDrawVert> vertices = rig.FindGizmoVertices(UI::GetThemeColors().AxisZ, 400.0f);
-			REQUIRE(vertices.size() > 64);
+			const glm::vec2 image = rig.GetPanel().GetImageArea().Size;
+			INFO("image ", image.x, " x ", image.y);
+			// The cases the gizmo's size must not depend on: an image taller than wide (ImGuizmo measures along the longer
+			// side), and one so tall that ImGuizmo's old floor of the view ring (6% of the height) would win.
+			if (shape == Shape::Portrait)
+				REQUIRE(image.y > image.x);
+			if (shape == Shape::Tall)
+				REQUIRE(0.06f * image.y > c_ViewRingFactor * c_RingFactor * ViewportPanel::c_GizmoPixels * specification.ContentScale * 1.1f);
 			const glm::vec2 center = rig.GetGeometry().GetScreenCenter();
-			float sum = 0.0f;
-			for (const ImDrawVert& vertex : vertices)
-				sum += glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center);
-			return sum / static_cast<float>(vertices.size());
+			const auto averageRadius = [&](const ImVec4& color)
+			{
+				const std::vector<ImDrawVert> vertices = rig.FindGizmoVertices(color, 600.0f);
+				REQUIRE(vertices.size() > 64);
+				float sum = 0.0f;
+				for (const ImDrawVert& vertex : vertices)
+					sum += glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center);
+				return sum / static_cast<float>(vertices.size());
+			};
+			return Measured { averageRadius(UI::GetThemeColors().AxisZ), averageRadius(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)) };
 		};
-		const float wide = measureRing({ ImVec2(1920.0f, 1080.0f), 1.0f });
-		// The narrow view's image is taller than wide.
-		const float narrow = measureRing({ ImVec2(800.0f, 700.0f), 1.0f });
-		const float large = measureRing({ ImVec2(1920.0f, 1080.0f), 2.0f });
-		INFO("ring radius: ", wide, " pixels in the wide view, ", narrow, " in the narrow one, ", large, " at UI scale 2");
-		CHECK(wide == doctest::Approx(c_RingFactor * ViewportPanel::c_GizmoPixels).epsilon(0.02));
-		CHECK(narrow == doctest::Approx(wide).epsilon(0.02));
-		CHECK(large == doctest::Approx(2.0f * wide).epsilon(0.02));
+		const Measured wide = measure({ ImVec2(1920.0f, 1080.0f), 1.0f }, Shape::Wide);
+		const Measured narrow = measure({ ImVec2(800.0f, 700.0f), 1.0f }, Shape::Portrait);
+		const Measured tall = measure({ ImVec2(1400.0f, 3000.0f), 1.0f }, Shape::Tall);
+		const Measured large = measure({ ImVec2(1920.0f, 1080.0f), 2.0f }, Shape::Wide);
+		INFO("ring radius: ", wide.Ring, " pixels in the wide view, ", narrow.Ring, " in the narrow one, ", tall.Ring, " in the tall one, ", large.Ring,
+			" at UI scale 2; view ring: ", wide.ViewRing, ", ", narrow.ViewRing, ", ", tall.ViewRing, ", ", large.ViewRing);
+		CHECK(wide.Ring == doctest::Approx(c_RingFactor * ViewportPanel::c_GizmoPixels).epsilon(0.02));
+		CHECK(narrow.Ring == doctest::Approx(wide.Ring).epsilon(0.02));
+		CHECK(tall.Ring == doctest::Approx(wide.Ring).epsilon(0.02));
+		CHECK(large.Ring == doctest::Approx(2.0f * wide.Ring).epsilon(0.02));
+		CHECK(wide.ViewRing == doctest::Approx(c_ViewRingFactor * wide.Ring).epsilon(0.02));
+		CHECK(narrow.ViewRing == doctest::Approx(wide.ViewRing).epsilon(0.02));
+		CHECK(tall.ViewRing == doctest::Approx(wide.ViewRing).epsilon(0.02));
+		CHECK(large.ViewRing == doctest::Approx(2.0f * wide.ViewRing).epsilon(0.02));
 	}
 
 	TEST_CASE("The ring under the mouse is drawn opaque in the accent and thicker than the others")
@@ -625,7 +733,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		REQUIRE(lineThickness > 0.0f);
 
 		// The mouse on the X ring (away from where the other rings cross it).
-		const glm::vec2 onRing = geometry.ToScreen(GetDrawnRing(geometry, 2)[16]);
+		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 2)[16]);
 		rig.GetHarness().MoveMouse(ImVec2(onRing.x, onRing.y));
 		rig.Frames(2);
 		REQUIRE(ImGuizmo::IsOver());
@@ -643,6 +751,36 @@ TEST_SUITE("Editor.UI.Gizmo")
 		difference = measureX(theme.AxisX) - measureY();
 		INFO("the X ring is drawn ", difference, " pixels wider than the Y ring");
 		CHECK(std::abs(difference) < 0.1f * lineThickness);
+
+		// The view ring, a translation axis and a scale knob under the mouse take the accent too; away from them, nothing does.
+		const auto hover = [&](const glm::vec2& at)
+		{
+			rig.GetHarness().MoveMouse(ImVec2(at.x, at.y));
+			rig.Frames(2);
+		};
+		const glm::vec2 away(geometry.Min.x + 4.0f, geometry.Min.y + geometry.Size.y - 4.0f);
+		const float viewRing = GetViewRingRadius(geometry);
+		hover(center + viewRing * glm::vec2(std::cos(glm::radians(30.0f)), -std::sin(glm::radians(30.0f))));
+		CHECK(hasOpaqueAccent());
+		CHECK(rig.FindGizmoVertices(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), reach).empty());
+		hover(away);
+		CHECK_FALSE(hasOpaqueAccent());
+		CHECK_FALSE(rig.FindGizmoVertices(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), reach).empty());
+		for (const GizmoOperation operation : { GizmoOperation::Translate, GizmoOperation::Scale })
+		{
+			const char* handle = operation == GizmoOperation::Translate ? "the Z translation axis" : "the Z scale knob";
+			INFO(handle);
+			rig.SetOperation(operation);
+			// From the side the Z axis runs across the screen; ImGuizmo draws it on the side where it looks longer.
+			const glm::vec2 plus = geometry.ToScreen(geometry.Center + glm::vec3(0.0f, 0.0f, geometry.ScreenFactor)) - center;
+			const glm::vec2 minus = geometry.ToScreen(geometry.Center - glm::vec3(0.0f, 0.0f, geometry.ScreenFactor)) - center;
+			const glm::vec2 tip = center + (glm::length(plus) >= glm::length(minus) ? plus : minus);
+			hover(operation == GizmoOperation::Translate ? center + (tip - center) * 0.6f : tip);
+			REQUIRE(ImGuizmo::IsOver());
+			CHECK(hasOpaqueAccent());
+			hover(away);
+			CHECK_FALSE(hasOpaqueAccent());
+		}
 	}
 
 	TEST_CASE("A press on a handle drags in the first frame the mouse is on it")
@@ -671,7 +809,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		rig.Select(target);
 		const GizmoGeometry geometry = rig.GetGeometry();
 		const glm::vec2 center = geometry.GetScreenCenter();
-		const float ringRadius = glm::length(geometry.ToScreen(GetDrawnRing(geometry, 0)[0]) - center);
+		const float ringRadius = glm::length(geometry.ToScreen(GetFrontHalf(geometry, 0)[0]) - center);
 		const auto press = [&](const glm::vec2& at)
 		{
 			editor.Harness.MoveMouse(ImVec2(at.x, at.y));
@@ -686,7 +824,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		};
 
 		// A click on the Z ring without moving: the gizmo's, the selection stays.
-		const glm::vec2 onRing = geometry.ToScreen(GetDrawnRing(geometry, 0)[16]);
+		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
 		press(onRing);
 		CHECK(ImGuizmo::IsUsing());
 		release();
@@ -778,7 +916,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		{
 			const GizmoGeometry geometry = rig.GetGeometry();
 			const glm::vec2 center = geometry.GetScreenCenter();
-			const glm::vec2 grab = geometry.ToScreen(GetDrawnRing(geometry, 0)[16]);
+			const glm::vec2 grab = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
 			const float radius = glm::length(grab - center);
 			const float start = AngleAround(grab, center);
 			editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
@@ -844,7 +982,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		{
 			const GizmoGeometry geometry = rig.GetGeometry();
 			const glm::vec2 center = geometry.GetScreenCenter();
-			const glm::vec2 onRing = geometry.ToScreen(GetDrawnRing(geometry, 0)[16]);
+			const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
 			const glm::vec2 outward = glm::normalize(onRing - center);
 			CheckDial(rig, onRing + outward * 12.0f, GetLoopAxis(0), "12 pixels outside the Z ring");
 		}
@@ -857,20 +995,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 
 	TEST_CASE("In orthographic Front, Top and Right views every ring not edge-on turns and every axis not toward the camera scales")
 	{
-		struct OrthographicView
-		{
-			const char* Name;
-			glm::vec3 Eye;
-			glm::vec3 Up;
-			int FacingLoop;    // The ring that faces the camera (the others are edge-on)
-			int HiddenAxis;    // The axis that points at the camera
-		};
-		const OrthographicView views[] = {
-			{ "Front", glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0, 2 },
-			{ "Top", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1, 1 },
-			{ "Right", glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 2, 0 },
-		};
-		for (const OrthographicView& view : views)
+		for (const OrthographicView& view : c_OrthographicViews)
 		{
 			INFO(view.Name, " view");
 			OrthographicRig rig(view.Eye, view.Up);
@@ -883,4 +1008,128 @@ TEST_SUITE("Editor.UI.Gizmo")
 			}
 		}
 	}
+
+	TEST_CASE("Rings seen face-on answer all the way around, in perspective and orthographic views")
+	{
+		// Upstream drew and Strata first picked only the front half of each ring: seen face-on, the other half was dead.
+		{
+			EditorRig rig;
+			struct PerspectiveView
+			{
+				const char* Name;
+				float Yaw;
+				float Pitch;
+				int Loop;
+			};
+			const PerspectiveView views[] = { { "Front", 0.0f, 0.0f, 0 }, { "Side", 90.0f, 0.0f, 2 }, { "Top", 0.0f, -EditorCamera::c_MaxPitch, 1 } };
+			for (const PerspectiveView& view : views)
+			{
+				INFO(view.Name, " view in perspective");
+				rig.SetView(view.Yaw, view.Pitch);
+				CheckRingAllAround(rig, view.Loop);
+			}
+		}
+		for (const OrthographicView& view : c_OrthographicViews)
+		{
+			INFO(view.Name, " view in orthographic");
+			OrthographicRig rig(view.Eye, view.Up);
+			CheckRingAllAround(rig, view.FacingLoop);
+		}
+	}
+
+	TEST_CASE("Where two rings pass close to each other a press takes the nearer one, and the view ring has a wider band")
+	{
+		EditorRig rig;
+		rig.SetView(45.0f, -30.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float viewRing = GetViewRingRadius(geometry);
+		std::vector<std::vector<glm::vec2>> rings;
+		for (int loop = 0; loop < 3; loop++)
+			rings.push_back(GetDrawnRing(geometry, loop));
+
+		// A point on one ring within the pick distance (8 pixels) of another, which ImGuizmo looks at earlier (upstream took
+		// the first ring in reach), and well away from the third and from the view ring: points along each drawn ring.
+		std::optional<std::pair<glm::vec2, int>> found;
+		for (int nearest = 0; nearest < 3 && !found; nearest++)
+		{
+			const std::vector<glm::vec2>& ring = rings[nearest];
+			for (size_t i = 0; i + 1 < ring.size() && !found; i++)
+			{
+				for (const glm::vec2& point : { ring[i], (ring[i] + ring[i + 1]) * 0.5f })
+				{
+					const float fromCenter = glm::length(point - center);
+					if (fromCenter < 20.0f || std::abs(fromCenter - viewRing) < 12.0f)
+						continue;
+					std::array<float, 3> distances {};
+					for (int loop = 0; loop < 3; loop++)
+						distances[loop] = GetDistanceToPolyline(point, rings[loop]);
+					std::array<int, 3> order { 0, 1, 2 };
+					std::sort(order.begin(), order.end(), [&](int a, int b) { return distances[a] < distances[b]; });
+					if (order[0] == nearest && distances[order[1]] > 4.0f && distances[order[1]] < 7.0f && distances[order[2]] > 12.0f && order[1] < nearest)
+					{
+						found = std::make_pair(point, nearest);
+						break;
+					}
+				}
+			}
+		}
+		REQUIRE(found.has_value());
+		CheckDial(rig, found->first, GetLoopAxis(found->second), std::string("nearer to the ") + GetLoopName(found->second));
+
+		// 6 pixels outside the view ring (upstream grabbed it within 4).
+		const glm::vec2 outward(std::cos(glm::radians(30.0f)), -std::sin(glm::radians(30.0f)));
+		CheckDial(rig, center + (viewRing + 6.0f) * outward, geometry.GetTowardViewer(), "6 pixels outside the view ring");
+	}
+
+	TEST_CASE("Snapped turns are whole steps, also past half a turn, on rings seen edge-on and face-on")
+	{
+		EditorRig rig;
+		ViewportSettings& settings = rig.GetEditor().Context().GetViewport().GetSettings();
+		settings.Snap = true;
+		const float step = settings.RotateSnap;
+		REQUIRE(step > 1.0f);
+		struct Case
+		{
+			const char* Name;
+			float Yaw;
+			float Pitch;
+			int Loop;
+			int Eighth;  // Where the front half is grabbed
+		};
+		// The X ring from the front is a line through the center; the Z ring faces the camera.
+		const Case cases[] = { { "X ring edge-on", 0.0f, -30.0f, 2, 1 }, { "Z ring face-on", 0.0f, 0.0f, 0, 2 } };
+		for (const Case& ring : cases)
+		{
+			for (const float dial : { 40.0f, 200.0f })
+			{
+				INFO(ring.Name, ", dialled ", dial, " degrees");
+				rig.SetView(ring.Yaw, ring.Pitch);
+				rig.SetOperation(GizmoOperation::Rotate);
+				const GizmoGeometry geometry = rig.GetGeometry();
+				const glm::vec2 center = geometry.GetScreenCenter();
+				const glm::vec2 grab = geometry.ToScreen(GetFrontHalf(geometry, ring.Loop)[ring.Eighth * 8]);
+				const float radius = glm::length(grab - center);
+				const float startAngle = AngleAround(grab, center);
+				std::vector<glm::vec2> path;
+				for (float swept = 5.0f; swept <= dial + 0.5f; swept += 5.0f)
+				{
+					const float angle = startAngle + glm::radians(swept);
+					path.push_back(center + radius * glm::vec2(std::cos(angle), -std::sin(angle)));
+				}
+				REQUIRE(rig.Drag(grab, path));
+				const Turn turn = GetTurn(rig.GetPose().Rotation);
+				INFO("turned ", turn.Degrees, " degrees about (", turn.Axis.x, ", ", turn.Axis.y, ", ", turn.Axis.z, ")");
+				CHECK(std::abs(glm::dot(turn.Axis, GetLoopAxis(ring.Loop))) > 0.99f);
+				// A whole number of steps, the nearest to the dial (a turn past half is seen as the shorter turn the other way).
+				const float steps = turn.Degrees / step;
+				CHECK(std::abs(steps - std::round(steps)) < 0.01f);
+				const float expected = dial <= 180.0f ? dial : 360.0f - dial;
+				CHECK(std::abs(turn.Degrees - expected) <= step * 0.5f + 2.0f);
+				rig.ResetEntity();
+			}
+		}
+	}
+
 }

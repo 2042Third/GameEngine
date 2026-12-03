@@ -24,9 +24,11 @@ code").
    - `GetScaleType` measures the mouse itself against the drawn axis, as `GetMoveType` does, instead of the mouse ray's
      point on a plane (whose lines are removed).
    - A single-axis scale drags on the plane through the axis that faces the camera most.
-3. **The view ring lies outside the axis rings.** Its radius is `viewRingFactor` (1.2) times the largest shown axis
-   ring's (`ComputeViewRingRadius`), where upstream drew it at the axis rings' radius, through their ends, so a press on
-   a ring's end turned about the view axis. Drawing and picking compute it for the frame (picking read the radius the
+3. **The view ring lies outside the axis rings.** Its radius is `viewRingFactor` (1.2) times the largest axis ring's,
+   measured where each looks widest (`ComputeViewRingRadius`, `ComputeRotationRingFacingAngle`,
+   `ComputeRotationRingPoint`), where upstream drew it at the axis rings' radius, through their ends, so a press on a
+   ring's end turned about the view axis. Upstream's floor of 6% of the view's height (`screenRotateSize`, removed) is
+   gone, so that the view ring keeps its size in UI units in tall views too. Drawing and picking compute it for the frame (picking read the radius the
    previous frame drew). The view ring is picked within `ringPickDistance`, as the axis rings are (upstream: 4 pixels),
    and the ring nearest the mouse wins. `DrawRotationGizmo` draws the rings through the helpers picking uses
    (`ComputeRotationViewDirection`, `ComputeRotationRingScreen`, `IsRotationRingShown`).
@@ -37,3 +39,10 @@ code").
    hovered or dragged handle (a ring, the view ring, a translation or scale axis) that many times as thick, and its arrow
    head or scale knob as much larger (`GetHandleSize`). The editor sets it to 1.5 and the selection color to its accent,
    opaque.
+6. **No part of a ring seen face-on is dead.** Upstream draws (and, after change 2, Strata picks) the front half of each
+   ring while the view ring is shown; seen face-on, that is half a circle whose other half answers nothing, and which
+   half shows flips as the view turns a degree. `ComputeRotationRingScreen` now clips a ring as Blender clips its dials:
+   it shows the points in front of a plane through the center facing the camera, moved back by `ringClipBias` (0.1)
+   times the radius. A ring seen edge-on shows a little more than its front half, the arc grows as the ring turns
+   toward the camera, and within about 6 degrees of facing it the whole ring shows and answers. Drawing uses a fixed
+   array instead of `alloca`.

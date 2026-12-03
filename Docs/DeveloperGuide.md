@@ -4529,8 +4529,11 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
   `ViewportPanel::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
   grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the
-  mouse sweeps around the gizmo's center, as Blender's do, so rings seen edge-on still turn; the view ring lies outside
-  the axis rings (1.2 times their radius) and the ring nearest the mouse wins. The handle under the mouse is drawn in
+  mouse sweeps around the gizmo's center, as Blender's do, so rings seen edge-on still turn; each ring shows (and
+  answers on) the arc in front of a plane through the center facing the camera, set back by a tenth of its radius as
+  Blender clips its dials, so a ring within about 6 degrees of facing the camera shows whole; the view ring lies outside
+  the axis rings (1.2 times their largest radius, in UI units in views of every height) and the ring nearest the mouse
+  wins. The handle under the mouse is drawn in
   the theme's accent, opaque, its lines `c_GizmoHoveredLineScale` (1.5) times as thick (`Style::HoveredLineThicknessScale`).
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
   in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,

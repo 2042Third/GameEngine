@@ -47,13 +47,15 @@ namespace IMGUIZMO_NAMESPACE
    static const float ZPI = 3.14159265358979323846f;
    static const float RAD2DEG = (180.f / ZPI);
    static const float DEG2RAD = (ZPI / 180.f);
-   const float screenRotateSize = 0.06f;
    // scale a bit so translate axis do not touch when in universal
    const float rotationDisplayFactor = 1.2f;
    // Strata: the view ring lies outside the axis rings by this factor, so it never runs through their ends (as Blender's).
    const float viewRingFactor = 1.2f;
    // Strata: how far from a ring, in pixels, a press still grabs it (the nearest ring wins).
    const float ringPickDistance = 8.f;
+   // Strata: a ring shows its points in front of a plane through its center facing the camera, moved back by this times
+   // its radius (Blender's dials clip so), which shows all of a ring within about 6 degrees of facing the camera.
+   const float ringClipBias = 0.1f;
 
    static OPERATION operator&(OPERATION lhs, OPERATION rhs)
    {
@@ -1415,20 +1417,48 @@ namespace IMGUIZMO_NAMESPACE
       return viewDirNormalized;
    }
 
-   // Strata: the screen points of the ring DrawRotationGizmo draws for its loop index (0: Z, 1: Y, 2: X).
-   static int ComputeRotationRingScreen(int axis, int circleMul, const vec_t& viewDirNormalized, ImVec2* circlePos)
+   // Strata: the angle, around a ring of DrawRotationGizmo's loop index (0: Z, 1: Y, 2: X), of the middle of the half
+   // that faces the camera; the half's ends, a quarter turn either way, are where the ring looks widest.
+   static float ComputeRotationRingFacingAngle(int axis, const vec_t& viewDirNormalized)
    {
       const bool rightHanded = gContext.mProjectionMat.m[2][3] < 0.f;
       const float angleStart = atan2f(viewDirNormalized[(4 - axis) % 3], viewDirNormalized[(3 - axis) % 3]) + (gContext.mIsOrthographic ? ZPI : -ZPI) * 0.5f + (rightHanded ? 0.f : ZPI);
-      const int count = circleMul * halfCircleSegmentCount + 1;
-      for (int i = 0; i < count; i++)
+      return angleStart + ZPI * 0.5f;
+   }
+
+   // Strata: a point of a ring on screen, at an angle around it.
+   static ImVec2 ComputeRotationRingPoint(int axis, float angle)
+   {
+      const vec_t axisPos = makeVect(cosf(angle), sinf(angle), 0.f);
+      const vec_t pos = makeVect(axisPos[axis], axisPos[(axis + 1) % 3], axisPos[(axis + 2) % 3]) * gContext.mScreenFactor * rotationDisplayFactor;
+      return worldToPos(pos, gContext.mMVP);
+   }
+
+   // Strata: the screen points of the ring DrawRotationGizmo draws for its loop index (0: Z, 1: Y, 2: X), at most
+   // 2 * halfCircleSegmentCount + 1. The whole ring, or (`facingOnly`) the part that faces the camera, as Blender clips its
+   // dials: the points in front of a plane through the center facing the camera, moved back by ringClipBias times the
+   // radius. That is a little more than the front half of a ring seen edge-on, a larger arc the more the ring turns toward
+   // the camera, and the whole ring within about 6 degrees of facing it, so no part of a ring seen face-on is dead and the
+   // arc does not jump from one half to the other as the view turns a degree.
+   static int ComputeRotationRingScreen(int axis, bool facingOnly, const vec_t& viewDirNormalized, ImVec2* circlePos)
+   {
+      const float middle = ComputeRotationRingFacingAngle(axis, viewDirNormalized);
+      float halfArc = ZPI;
+      if (facingOnly)
       {
-         float ng = angleStart + (float)circleMul * ZPI * ((float)i / (float)(circleMul * halfCircleSegmentCount));
-         vec_t axisPos = makeVect(cosf(ng), sinf(ng), 0.f);
-         vec_t pos = makeVect(axisPos[axis], axisPos[(axis + 1) % 3], axisPos[(axis + 2) % 3]) * gContext.mScreenFactor * rotationDisplayFactor;
-         circlePos[i] = worldToPos(pos, gContext.mMVP);
+         const float viewLength = sqrtf(viewDirNormalized.Dot3(viewDirNormalized));
+         const float inPlane = viewLength > FLT_EPSILON ? sqrtf(viewDirNormalized[(4 - axis) % 3] * viewDirNormalized[(4 - axis) % 3] + viewDirNormalized[(3 - axis) % 3] * viewDirNormalized[(3 - axis) % 3]) / viewLength : 0.f;
+         if (inPlane > ringClipBias)
+         {
+            halfArc = acosf(-ringClipBias / inPlane);
+         }
       }
-      return count;
+      const int segments = 2 * halfCircleSegmentCount;
+      for (int i = 0; i <= segments; i++)
+      {
+         circlePos[i] = ComputeRotationRingPoint(axis, middle - halfArc + 2.f * halfArc * ((float)i / (float)segments));
+      }
+      return segments + 1;
    }
 
    // Strata: whether DrawRotationGizmo draws the ring of its loop index (the operation has it and no mask hides it).
@@ -1444,24 +1474,19 @@ namespace IMGUIZMO_NAMESPACE
       return !((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked);
    }
 
-   // Strata: the view ring's radius on screen, viewRingFactor times the largest shown axis ring's, and at least
-   // screenRotateSize of the height. Drawing and picking both compute it for the frame (picking used to read the radius
-   // the previous frame drew, which equalled the axis rings' and so lay on their ends).
-   static float ComputeViewRingRadius(OPERATION op, const vec_t& viewDirNormalized)
+   // Strata: the view ring's radius on screen, viewRingFactor times the largest axis ring's (measured where each looks
+   // widest, so in UI units like the rings, whatever the view's size). Drawing and picking both compute it for the frame
+   // (picking used to read the radius the previous frame drew, which equalled the axis rings' and so lay on their ends).
+   static float ComputeViewRingRadius(const vec_t& viewDirNormalized)
    {
       const ImVec2 center = worldToPos(gContext.mModel.v.position, gContext.mViewProjection);
       float axisRadius = 0.f;
       for (int axis = 0; axis < 3; axis++)
       {
-         if (!IsRotationRingShown(op, axis))
-         {
-            continue;
-         }
-         ImVec2 circlePos[halfCircleSegmentCount + 1];
-         ComputeRotationRingScreen(axis, 1, viewDirNormalized, circlePos);
-         axisRadius = ImMax(axisRadius, sqrtf(ImLengthSqr(circlePos[0] - center)));
+         const ImVec2 widest = ComputeRotationRingPoint(axis, ComputeRotationRingFacingAngle(axis, viewDirNormalized) - ZPI * 0.5f);
+         axisRadius = ImMax(axisRadius, sqrtf(ImLengthSqr(widest - center)));
       }
-      return ImMax(screenRotateSize * gContext.mHeight, viewRingFactor * axisRadius);
+      return viewRingFactor * axisRadius;
    }
 
    static void DrawRotationGizmo(OPERATION op, MOVETYPE type)
@@ -1481,7 +1506,7 @@ namespace IMGUIZMO_NAMESPACE
 
       // Strata: the view direction, the rings and the view ring's radius come from the helpers picking uses.
       const vec_t viewDirNormalized = ComputeRotationViewDirection();
-      gContext.mRadiusSquareCenter = ComputeViewRingRadius(op, viewDirNormalized);
+      gContext.mRadiusSquareCenter = ComputeViewRingRadius(viewDirNormalized);
 
       bool hasRSC = Intersects(op, ROTATE_SCREEN);
       for (int axis = 0; axis < 3; axis++)
@@ -1491,18 +1516,17 @@ namespace IMGUIZMO_NAMESPACE
             continue;
          }
          const bool usingAxis = (gContext.mbUsing && type == MT_ROTATE_Z - axis);
-         const int circleMul = (hasRSC && !usingAxis) ? 1 : 2;
-
-         ImVec2* circlePos = (ImVec2*)alloca(sizeof(ImVec2) * (circleMul * halfCircleSegmentCount + 1));
-         ComputeRotationRingScreen(axis, circleMul, viewDirNormalized, circlePos);
+         // Strata: the part of the ring that faces the camera (ComputeRotationRingScreen), the whole ring while it is dragged.
+         ImVec2 circlePos[2 * halfCircleSegmentCount + 1];
+         const int count = ComputeRotationRingScreen(axis, hasRSC && !usingAxis, viewDirNormalized, circlePos);
          if (!gContext.mbUsing || usingAxis)
          {
             // Strata: the hovered ring thicker (GetHandleSize).
             const float thickness = GetHandleSize(gContext.mStyle.RotationLineThickness, type == MT_ROTATE_Z - axis);
 #if IMGUI_VERSION_NUM < 19276
-            drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], 0, thickness );
+            drawList->AddPolyline(circlePos, count, colors[3 - axis], 0, thickness );
 #else
-            drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], thickness, 0 );
+            drawList->AddPolyline(circlePos, count, colors[3 - axis], thickness, 0 );
 #endif
          }
       }
@@ -2263,7 +2287,7 @@ namespace IMGUIZMO_NAMESPACE
 
       // Strata: the view ring as this frame draws it, picked within the same distance as the axis rings.
       const vec_t viewDirNormalized = ComputeRotationViewDirection();
-      const float viewRingRadius = ComputeViewRingRadius(op, viewDirNormalized);
+      const float viewRingRadius = ComputeViewRingRadius(viewDirNormalized);
       vec_t deltaScreen = { io.MousePos.x - gContext.mScreenSquareCenter.x, io.MousePos.y - gContext.mScreenSquareCenter.y, 0.f, 0.f };
       float dist = deltaScreen.Length();
       if (Intersects(op, ROTATE_SCREEN) && fabsf(dist - viewRingRadius) < bestDistance)
@@ -2281,9 +2305,8 @@ namespace IMGUIZMO_NAMESPACE
          {
             continue;
          }
-         const int circleMul = hasRSC ? 1 : 2;
          ImVec2 circlePos[2 * halfCircleSegmentCount + 1];
-         const int count = ComputeRotationRingScreen(axis, circleMul, viewDirNormalized, circlePos);
+         const int count = ComputeRotationRingScreen(axis, hasRSC, viewDirNormalized, circlePos);
          for (int i = 0; i + 1 < count; i++)
          {
             const vec_t closest = PointOnSegment(makeVect(io.MousePos), makeVect(circlePos[i]), makeVect(circlePos[i + 1]));
