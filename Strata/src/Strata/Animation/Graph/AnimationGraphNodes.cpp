@@ -10,6 +10,7 @@
 #include "Strata/Animation/Graph/ConstValueNodes.h"
 #include "Strata/Animation/Graph/EventConditionNodes.h"
 #include "Strata/Animation/Graph/FloatNodes.h"
+#include "Strata/Animation/Graph/FootIKNode.h"
 #include "Strata/Animation/Graph/IDNodes.h"
 #include "Strata/Animation/Graph/LayerNodes.h"
 #include "Strata/Animation/Graph/ParameterNodes.h"
@@ -18,6 +19,7 @@
 #include "Strata/Animation/Graph/SpeedScaleNodes.h"
 #include "Strata/Animation/Graph/StateConditionNodes.h"
 #include "Strata/Animation/Graph/StateMachineNode.h"
+#include "Strata/Animation/Graph/TwoBoneIKNode.h"
 #include "Strata/Animation/Graph/ZeroPoseNode.h"
 
 namespace Strata
@@ -42,6 +44,8 @@ namespace Strata
 		RegisterBoneMaskNodes(registry);
 		RegisterSpeedScaleNodes(registry);
 		RegisterSelectorNodes(registry);
+		RegisterTwoBoneIKNode(registry);
+		RegisterFootIKNode(registry);
 	}
 
 }
