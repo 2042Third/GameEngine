@@ -2,6 +2,8 @@
 
 #include "Strata/Animation/AnimationEditPose.h"
 #include "Strata/Animation/AnimatorInstance.h"
+#include "Strata/Animation/Graph/GraphContext.h"
+#include "Strata/Animation/Graph/PoseTask.h"
 #include "Strata/Asset/AssetTypes.h"
 #include "Strata/Core/Base.h"
 #include "Strata/Scene/Entity.h"
@@ -41,6 +43,15 @@ namespace Strata
 		AnimationEditPose EditPose = AnimationEditPose::Rest;
 	};
 
+	// A value a preview gives a parameter of an animator's graph (version 2 controllers): its name, the type the caller means
+	// (the graph's parameter must have it; Bool also sets a Trigger) and the value (the field of that type).
+	struct AnimationPreviewParameter
+	{
+		std::string Name;
+		GraphParameterType Type = GraphParameterType::Float;
+		GraphParameterValue Value;
+	};
+
 	// What the edit poses cost (tests check that idle updates add nothing).
 	struct AnimationPreviewStats
 	{
@@ -53,9 +64,12 @@ namespace Strata
 	// the scene service ISkinningPoses of that scene while the preview exists, so its skinned meshes show the poses asked
 	// for, and its attachments (AttachToJointComponent) and the meshes under them are drawn at their joints
 	// (GetRenderTransforms). A pose is a state of the animator's controller, a clip, or what the animator plays on start,
-	// at a time; with AnimationPreviewSpecification::RestPoses the other animators show their edit pose: their skeleton's
-	// rest pose, or the first frame of what they play on start (AnimationEditPose). Nothing in the scene changes (no
-	// transforms move, no root motion, no events). Main thread only.
+	// at a time. An animator whose controller is an animation graph that compiles plays the graph from its start for the
+	// time (in steps of c_GraphStep, at most c_MaxGraphSteps of them, both task stages; probes miss), with the request's
+	// parameter values (Request::Parameters; the graph editor's Parameters panel changes them with SetParameters) and the
+	// others at their defaults; a clip still shows the clip. With AnimationPreviewSpecification::RestPoses the other
+	// animators show their edit pose: their skeleton's rest pose, or the first frame of what they play on start
+	// (AnimationEditPose). Nothing in the scene changes (no transforms move, no root motion, no events). Main thread only.
 	//
 	// Edit poses cost nothing while nothing changes: one per skeleton (and controller and clip), shared by its animators,
 	// computed again only when one of their assets' sources changes (a reimport; an eviction keeps the matrices). Animators
@@ -64,11 +78,18 @@ namespace Strata
 	class AnimationPreview final : public ISkinningPoses
 	{
 	public:
+		// The time step a graph is played by, and the most updates a pose takes (longer times take longer steps).
+		static constexpr float c_GraphStep = 1.0f / 60.0f;
+		static constexpr uint32_t c_MaxGraphSteps = 1200;
+
 		struct Request
 		{
 			std::string State;                // A state of the animator's controller; empty: Clip, or what it plays on start
 			AssetHandle Clip = UUID::Null();  // An animation clip, when no state is named
 			float Time = 0.0f;                // Seconds into the state or clip (loops follow the state or the component)
+			// Graph controllers: parameter values (each name once); the others keep their defaults. A request with values
+			// fails for an animator whose controller is no graph.
+			std::vector<AnimationPreviewParameter> Parameters;
 		};
 
 		enum class Status : uint8_t
@@ -92,6 +113,9 @@ namespace Strata
 		// Poses the animator on `animator` as asked (replacing an earlier request for it) from the next Update on. False, with
 		// the reason, for an entity without an AnimatorComponent and for a negative or non-finite time.
 		bool Set(Entity animator, const Request& request, std::string* outError = nullptr);
+		// Replaces the parameter values of the animator's request (an animator without one gets a request for what it plays on
+		// start), which is posed again: what the graph editor's Parameters panel calls. False, with the reason, as Set.
+		bool SetParameters(Entity animator, std::vector<AnimationPreviewParameter> parameters, std::string* outError = nullptr);
 		bool Clear(Entity animator);
 		void ClearAll();
 		size_t GetCount() const { return m_Entries.size(); }
@@ -191,6 +215,9 @@ namespace Strata
 		void FailRestPose(RestPose& pose, std::vector<std::pair<AssetHandle, uint64_t>> sources);
 		void ReleaseRestPose(const EditPoseKey& key);
 		void UpdateEntry(AssetManagerBase* manager, entt::entity handle, Entry& entry);
+		// UpdateEntry for an animator whose controller is a graph that compiles (`objects`: the skeleton and the controller).
+		void UpdateGraphEntry(AssetManagerBase& manager, const AnimatorComponent& component, Entry& entry, const Ref<const Skeleton>& skeleton,
+			const AnimationController& controller, std::vector<std::weak_ptr<const Asset>> objects);
 		void Fail(Entry& entry, std::string error, bool requestInvalid = false);
 		// Where an attachment is drawn: its animator's world transform times its joint's pose, while the animator is posed.
 		std::optional<glm::mat4> GetAttachmentWorld(Entity entity, const AttachToJointComponent& attachment) const;
@@ -205,6 +232,7 @@ namespace Strata
 		uint64_t m_PosesVersion = 1;
 		uint64_t m_NextVersion = 1;
 		std::vector<JointPose> m_Scratch;
+		PoseBufferPool m_GraphPool;
 		std::vector<RenderTransform> m_RenderTransforms;
 		uint64_t m_RenderTransformsVersion = 1;
 		// What the render transforms were computed from (UpdateRenderTransforms).

@@ -3,6 +3,12 @@
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimatorInstance.h"
+#include "Strata/Animation/Graph/AnimationGraphBinding.h"
+#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/PoseTask.h"
+#include "Strata/Animation/Graph/SampledEvents.h"
+#include "Strata/Animation/RootMotion.h"
 #include "Strata/Asset/AssetTypes.h"
 #include "Strata/Core/Base.h"
 #include "Strata/Core/Timestep.h"
@@ -15,6 +21,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -54,6 +61,9 @@ namespace Strata
 		uint32_t AssetSets = 0;        // Distinct skeleton, controller and clip combinations
 		uint32_t Attachments = 0;      // AttachToJointComponents the latest update moved
 		uint64_t EventsDispatched = 0; // Animation events since the scene started (each counted once, whatever the listeners)
+		uint32_t Graphs = 0;           // Active animators playing an animation graph (version 2 controllers), at the latest update
+		uint32_t PostPhysics = 0;      // Graph animators whose pose the latest update finished after physics (OnLateUpdate)
+		uint32_t Probes = 0;           // Probes graph nodes asked for that the latest update cast (IPhysicsQueries::Raycast)
 	};
 
 	// Plays the animators of a running scene: the built-in "Animation" scene system (Play mode only). It updates after the
@@ -77,11 +87,30 @@ namespace Strata
 	// ISkinningPoses; joints are not entities, so animating adds no transform changes to the scene except root motion and
 	// attachments. The system offers ISkinningPoses, IAnimatorControl and IAnimationEventSource while it exists. Main thread
 	// only.
+	//
+	// Animators whose controller is an animation graph (version 2) that compiles play it beside the others, through the same
+	// steps: their asset set also holds the graph's resources (loaded by handle, of a type the graph's registry accepts) and
+	// its binding to the skeleton, and the animator waits until all of them are in. Each has an AnimationGraphInstance, made
+	// on the main thread and made again when the set's graph, skeleton or resources change (a hot reload), keeping the
+	// parameter values whose name and type the new graph has. In its job it updates the graph by the time step (scaled by
+	// its speed; graphs do not play backwards), takes the root's root motion and its new events (SampledEventTracker:
+	// immediate events and the start of duration and graph events, from the active branch and not ignored), and runs the
+	// pre-physics tasks with the worker's pose pool. A graph whose tasks wait for physics (IK) is finished in OnLateUpdate:
+	// the probes its nodes asked for are cast on the main thread through IPhysicsQueries::Raycast (all of them, before the
+	// jobs), the post-physics tasks run on the job system at the world transform physics left the entity at, and the pose and
+	// its attachments are published after them, so a frame never draws a pose the graph did not finish. A WhenVisible graph
+	// that is not seen updates its nodes (time, events, root motion) but runs no tasks and casts no probes. The reach of a
+	// graph animator is the union of the reaches of the clips its graph names. PlayOnStart, Loop and Clip are version 1's:
+	// a graph runs while its animator is active. IAnimatorControl sets a graph's Float, Bool and Trigger parameters by name;
+	// Play, CrossFade and PlayClip refuse graphs (states belong to state machines), and the state queries answer as for an
+	// animator that plays no state.
 	class AnimationSystem final : public SceneSystem, public ISkinningPoses, public IAnimatorControl, public IAnimationEventSource
 	{
 	public:
 		// Animators per job of the evaluation.
 		static constexpr uint32_t c_EvaluationBatchSize = 8;
+		// The events a graph animator's tracker follows at once (SampledEventTracker).
+		static constexpr uint32_t c_GraphEventCapacity = SampledEventBuffer::c_DefaultCapacity;
 
 		explicit AnimationSystem(Scene& scene);
 		~AnimationSystem() override;
@@ -94,6 +123,9 @@ namespace Strata
 		void OnRuntimeStart() override;
 		void OnRuntimeStop() override;
 		void OnUpdate(Timestep timestep) override;
+		// After physics: finishes the graph animators whose tasks wait for physics (their probes, the post-physics tasks, the
+		// poses and the attachments). Nothing to do in scenes without such graphs.
+		void OnLateUpdate(Timestep timestep) override;
 		// While the scene is paused no time passes, but an animator that skipped its poses while unseen still shows an older
 		// one: those a renderer reported since are posed at their time, so the paused frame shows what the game is at.
 		void OnPausedUpdate() override;
@@ -147,7 +179,11 @@ namespace Strata
 
 		// The playback of an animator (null for entities without an AnimatorComponent, or inactive ones).
 		const AnimatorInstance* FindInstance(Entity animator) const;
-		// The parameters of the animator's controller with their values; empty without a controller.
+		// The graph an animator plays (null for animators without a graph controller, inactive ones and while the graph's
+		// assets load): its definition, parameters, active nodes and the latest update's events.
+		const AnimationGraphInstance* FindGraphInstance(Entity animator) const;
+		// The parameters of the animator's controller with their values; empty without a controller. Graphs: their Float, Bool
+		// and Trigger parameters (FindGraphInstance has every type).
 		std::vector<AnimatorParameterValue> GetParameters(Entity animator) const;
 		AnimationSystemStats GetStats() const;
 	private:
@@ -165,7 +201,9 @@ namespace Strata
 
 			Ref<Skeleton> SkeletonAsset;
 			uint64_t SkeletonId = 0;     // Changes with the skeleton object (bindings follow it)
-			RootMotionSetup RootMotion;  // Of SkeletonAsset
+			// Of SkeletonAsset. Shared: graph tasks recorded in one stage keep a pointer to it until the next, while m_Sets may
+			// grow (and move its sets) in between.
+			Ref<const RootMotionSetup> RootMotion;
 			Ref<AnimationController> Controller;
 			uint64_t ControllerId = 0;   // AnimatorAssets::ControllerId
 			bool ControllerFailed = false; // A controller is set but will not load: the animator plays Clip
@@ -179,6 +217,49 @@ namespace Strata
 			uint32_t ReachVersion = 0;
 			bool ClipsLoading = false;
 			bool Reported = false; // A failed asset was reported (once per set)
+
+			// A graph controller (version 2) that compiles: its definition, the resources its nodes name (loaded, in the
+			// definition's order; null where one is missing or of a type the graph's registry does not accept), its binding to
+			// the skeleton and where its clips take the joints (without and with root motion). GraphVersion changes whenever
+			// one of them does: instances made for another version are made again.
+			Ref<const AnimationGraphDefinition> Graph;
+			std::vector<Ref<Asset>> GraphResources;
+			Ref<const AnimationGraphBinding> GraphBinding;
+			uint64_t GraphVersion = 0;
+			bool GraphResourcesLoading = false;
+			AnimatorReach GraphReach;
+			AnimatorReach GraphRootMotionReach;
+		};
+
+		// A parameter value given before the animator's graph instance exists (its controller or graph assets load), applied
+		// when it is made; hot reloads carry the instance's values over the same way.
+		struct GraphParameterSetting
+		{
+			std::string Name;
+			GraphParameterType Type = GraphParameterType::Float;
+			GraphParameterValue Value;
+		};
+
+		// An animator's running graph.
+		struct GraphPlayback
+		{
+			Scope<AnimationGraphInstance> Instance;
+			uint64_t Version = 0; // AssetSet::GraphVersion it was made for
+			SampledEventTracker Tracker { c_GraphEventCapacity };
+			std::vector<JointPose> Local; // The pose the tasks write (parent space, per joint of the skeleton)
+			AnimationTransform WorldTransform; // The entity's at the update (without scale)
+			AnimationTransform PostPhysicsTransform; // Where physics left it (OnLateUpdate)
+			RootMotionDelta RootMotion;        // Of the latest update (with ApplyRootMotion)
+			// The latest update's new events for the listeners (their names view the instance's assets; reserved once).
+			std::vector<SampledEvent> NewEvents;
+			bool PostPhysicsPending = false; // The latest update's tasks wait for OnLateUpdate
+		};
+
+		// What evaluation jobs use per worker.
+		struct EvaluationScratch
+		{
+			std::vector<JointPose> Joints;
+			PoseBufferPool Pool;
 		};
 
 		// What an update does with an animator.
@@ -232,6 +313,11 @@ namespace Strata
 			bool ReachMayCull = false;
 			bool ReachRootMotion = false;
 			std::vector<AnimatorFiredEvent> Events;
+
+			// Graph controllers: the graph it plays (made once its set's graph assets are in), and the parameter values given
+			// before that.
+			Scope<GraphPlayback> Graph;
+			std::vector<GraphParameterSetting> PendingGraphParameters;
 		};
 
 		// What an attachment was last given: the local transform aimed at and the values written for it.
@@ -295,8 +381,26 @@ namespace Strata
 		// The settings and work of a step from the component.
 		void PrepareStep(AnimatorRecord& record, const AnimatorComponent& component) const;
 		// Advances the animator and computes its pose when it is to (thread-safe across records).
-		void StepRecord(AnimatorRecord& record, float deltaTime, std::vector<JointPose>& scratch) const;
+		void StepRecord(AnimatorRecord& record, float deltaTime, EvaluationScratch& scratch) const;
+		// StepRecord for a graph: updates it and runs its pre-physics tasks (when it poses).
+		void StepGraph(AnimatorRecord& record, float deltaTime, EvaluationScratch& scratch) const;
 		bool IsReady(const AnimatorRecord& record) const;
+		// Resolves a set's graph: its resources, binding and reaches (ResolveSet; main thread). True when any of them changed.
+		bool ResolveGraph(AssetSet& set, bool rebuild, std::vector<std::string>& failures);
+		// Makes the record's graph instance for its set (or drops it when the set has no graph), keeping parameter values.
+		void PrepareGraph(AnimatorRecord& record, const AssetSet& set);
+		// Sets a graph parameter by name: on the instance, or kept until it is made. False for a parameter the graph lacks,
+		// of another type, or a value the type refuses.
+		bool SetGraphParameter(AnimatorRecord& record, const AssetSet& set, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
+		// Keeps a value for the graph instance the record will have (replacing an earlier one for the name).
+		void KeepGraphParameter(AnimatorRecord& record, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
+		// IAnimatorControl's parameter setters: a graph's parameter of the type, else the state machine's (the function).
+		bool SetControllerParameter(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value,
+			const std::function<bool(AnimatorInstance&, const AnimatorAssets&)>& setStateMachineParameter);
+		// Casts the probes the record's graph asked for (main thread) and returns how many.
+		uint32_t CastProbes(AnimatorRecord& record, IPhysicsQueries* physics);
+		// The set of a record, or null.
+		const AssetSet* FindSet(const AnimatorRecord& record) const { return record.Set != c_NoSet ? &m_Sets[record.Set] : nullptr; }
 		void PlaceAttachments();
 		void DispatchEvents();
 	private:
@@ -324,6 +428,11 @@ namespace Strata
 		std::vector<Ref<EventListener>> m_Listeners;
 		AnimationEventListenerID m_NextListenerID = 1;
 		std::vector<PendingEvent> m_PendingEvents;
+
+		// Graph animators the latest update left for OnLateUpdate, and the scratch of the main thread's graph work (paused
+		// poses).
+		uint32_t m_PostPhysicsPending = 0;
+		EvaluationScratch m_MainScratch;
 
 		uint64_t m_UpdateIndex = 0;
 		uint64_t m_PosesVersion = 1;

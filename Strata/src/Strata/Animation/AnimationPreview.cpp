@@ -4,7 +4,11 @@
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationController.h"
+#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/RestPose.h"
+#include "Strata/Animation/RootMotion.h"
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Scene/Components.h"
@@ -151,6 +155,20 @@ namespace Strata
 			return fail("the entity has no Animator component");
 		if (!std::isfinite(request.Time) || request.Time < 0.0f)
 			return fail("the time must be finite and not negative");
+		for (size_t index = 0; index < request.Parameters.size(); index++)
+		{
+			const AnimationPreviewParameter& parameter = request.Parameters[index];
+			if (parameter.Type == GraphParameterType::Float && !std::isfinite(parameter.Value.Float))
+				return fail(fmt::format("the parameter '{}' must be finite", parameter.Name));
+			if (parameter.Type == GraphParameterType::Vector && !(std::isfinite(parameter.Value.Vector.x) && std::isfinite(parameter.Value.Vector.y)
+				&& std::isfinite(parameter.Value.Vector.z)))
+				return fail(fmt::format("the parameter '{}' must be finite", parameter.Name));
+			for (size_t other = 0; other < index; other++)
+			{
+				if (request.Parameters[other].Name == parameter.Name)
+					return fail(fmt::format("the parameter '{}' is given twice", parameter.Name));
+			}
+		}
 		Entry& entry = m_Entries[animator.GetHandle()];
 		m_RequestsRevision++;
 		entry.Asked = request;
@@ -159,6 +177,14 @@ namespace Strata
 		entry.State = Status::Waiting;
 		entry.Error.clear();
 		return true;
+	}
+
+	bool AnimationPreview::SetParameters(Entity animator, std::vector<AnimationPreviewParameter> parameters, std::string* outError)
+	{
+		auto it = m_Entries.find(animator.GetHandle());
+		Request request = it != m_Entries.end() ? it->second.Asked : Request();
+		request.Parameters = std::move(parameters);
+		return Set(animator, request, outError);
 	}
 
 	bool AnimationPreview::Clear(Entity animator)
@@ -556,10 +582,27 @@ namespace Strata
 			return;
 		}
 		const Ref<Skeleton> skeleton = std::static_pointer_cast<Skeleton>(skeletonAsset);
-		// Graph controllers (version 2) play nothing here, as in play mode: the animator plays its clip.
 		Ref<AnimationController> controller = controllerAsset ? std::static_pointer_cast<AnimationController>(controllerAsset) : nullptr;
+		// A graph that compiles plays (a clip asked for still shows the clip); one that does not plays the animator's clip, as
+		// in play mode.
+		if (controller && controller->IsGraph() && controller->GetGraph() && !entry.Asked.Clip.IsValid())
+		{
+			if (!entry.Asked.State.empty())
+			{
+				Fail(entry, fmt::format("the controller is an animation graph: it is previewed by its parameters and a time, not by a state ('{}')",
+					entry.Asked.State), true);
+				return;
+			}
+			UpdateGraphEntry(*manager, *component, entry, skeleton, *controller, { skeletonAsset, controllerAsset });
+			return;
+		}
 		if (controller && controller->IsGraph())
 			controller.reset();
+		if (!entry.Asked.Parameters.empty())
+		{
+			Fail(entry, "parameter values are for an animator whose controller is an animation graph that compiles, previewed without a clip", true);
+			return;
+		}
 
 		// The clip the request shows: a named state's, a clip, or what the animator plays on start.
 		uint32_t state = AnimatorInstance::c_ClipState;
@@ -626,6 +669,101 @@ namespace Strata
 			return;
 		}
 		entry.Objects = objects;
+		entry.Version = m_NextVersion++;
+		entry.State = Status::Posed;
+		entry.Dirty = false;
+		entry.Error.clear();
+		m_PosesVersion++;
+	}
+
+	void AnimationPreview::UpdateGraphEntry(AssetManagerBase& manager, const AnimatorComponent& component, Entry& entry, const Ref<const Skeleton>& skeleton,
+		const AnimationController& controller, std::vector<std::weak_ptr<const Asset>> objects)
+	{
+		const Ref<const AnimationGraphDefinition>& graph = controller.GetGraph();
+		const std::span<const AnimationParameterDefinition> declared = graph->GetParameters();
+		// The values must fit the graph's parameters (Bool also sets a Trigger).
+		for (const AnimationPreviewParameter& parameter : entry.Asked.Parameters)
+		{
+			const int32_t index = graph->FindParameter(parameter.Name);
+			if (index < 0)
+			{
+				std::string names;
+				for (const AnimationParameterDefinition& definition : declared)
+					names += (names.empty() ? "" : ", ") + definition.Name;
+				Fail(entry, fmt::format("the graph has no parameter '{}' (its parameters: {})", parameter.Name, names.empty() ? "none" : names), true);
+				return;
+			}
+			const GraphParameterType type = declared[static_cast<size_t>(index)].Type;
+			if (type != parameter.Type && !(type == GraphParameterType::Trigger && parameter.Type == GraphParameterType::Bool))
+			{
+				Fail(entry, fmt::format("the graph's parameter '{}' is a {}, not a {}", parameter.Name, GraphParameterTypeToString(type),
+					GraphParameterTypeToString(parameter.Type)), true);
+				return;
+			}
+		}
+
+		// The assets its nodes name, by handle, of a type the graph's registry accepts (others, and those that do not load,
+		// are missing: their nodes play nothing).
+		const AnimationNodeRegistry& registry = controller.GetRegistry() ? *controller.GetRegistry() : AnimationNodeRegistry::GetProcessRegistry();
+		const std::span<const AnimationGraphResource> resources = graph->GetResources();
+		std::vector<Ref<Asset>> loaded(resources.size());
+		for (size_t index = 0; index < resources.size(); index++)
+		{
+			Ref<Asset> asset = manager.GetAsset(resources[index].Handle);
+			if (!asset && manager.GetAssetState(resources[index].Handle) == AssetState::Loading)
+			{
+				entry.State = Status::Waiting;
+				return;
+			}
+			if (asset && registry.AcceptsAssetType(resources[index].Type, asset->GetType()))
+				loaded[index] = std::move(asset);
+			objects.push_back(loaded[index]);
+		}
+
+		bool sameObjects = entry.Objects.size() == objects.size();
+		for (size_t index = 0; sameObjects && index < objects.size(); index++)
+			sameObjects = !entry.Objects[index].owner_before(objects[index]) && !objects[index].owner_before(entry.Objects[index]);
+		if (!entry.Dirty && sameObjects && entry.State == Status::Posed)
+			return;
+
+		// From the graph's start to the time, as an animator plays it (both stages; the probes miss), with the root's motion
+		// held out of the pose when the animator applies root motion.
+		AnimationGraphInstance instance(graph, skeleton, loaded);
+		if (!instance.IsValid())
+		{
+			Fail(entry, "the graph could not be made for the animator's skeleton");
+			return;
+		}
+		for (const AnimationPreviewParameter& parameter : entry.Asked.Parameters)
+		{
+			const uint32_t index = static_cast<uint32_t>(instance.FindParameter(parameter.Name));
+			switch (parameter.Type)
+			{
+				case GraphParameterType::Float: instance.SetFloat(index, parameter.Value.Float); break;
+				case GraphParameterType::Bool:
+				case GraphParameterType::Trigger: instance.SetBool(index, parameter.Value.Bool); break;
+				case GraphParameterType::ID: instance.SetID(index, parameter.Value.ID); break;
+				case GraphParameterType::Vector: instance.SetVector(index, parameter.Value.Vector); break;
+				case GraphParameterType::Target: instance.SetTarget(index, parameter.Value.Target); break;
+			}
+		}
+		const RootMotionSetup rootMotion = RootMotionSetup::Create(*skeleton);
+		if (component.ApplyRootMotion)
+			instance.SetRootMotion(&rootMotion);
+		const uint32_t steps = entry.Asked.Time > 0.0f
+			? std::clamp(static_cast<uint32_t>(std::ceil(entry.Asked.Time / c_GraphStep)), 1u, c_MaxGraphSteps) : 0u;
+		const float step = steps > 0 ? entry.Asked.Time / static_cast<float>(steps) : 0.0f;
+		std::vector<JointPose> local = skeleton->GetRestPose();
+		for (uint32_t update = 0; update < std::max(steps, 1u); update++)
+		{
+			instance.Update(step);
+			if (instance.ExecutePrePhysicsTasks(m_GraphPool, local) == PoseTaskStatus::PostPhysicsPending)
+				instance.ExecutePostPhysicsTasks(AnimationTransform(), local);
+		}
+		entry.Pose.resize(skeleton->GetJointCount());
+		skeleton->ComputeModelTransforms(local, entry.Pose);
+
+		entry.Objects = std::move(objects);
 		entry.Version = m_NextVersion++;
 		entry.State = Status::Posed;
 		entry.Dirty = false;

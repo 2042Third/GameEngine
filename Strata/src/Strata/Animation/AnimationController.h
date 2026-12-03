@@ -157,6 +157,9 @@ namespace Strata
 		const Ref<const AnimationGraphData>& GetGraphData() const { return m_GraphData; }
 		const Ref<const AnimationGraphDefinition>& GetGraph() const { return m_Graph; }
 		const std::string& GetGraphProblem() const { return m_GraphProblem; }
+		// Graph controllers: the node registry the graph was compiled against (its node types and the asset types it accepts
+		// for asset properties, AnimationNodeRegistry::AcceptsAssetType); null for version 1.
+		const AnimationNodeRegistry* GetRegistry() const { return m_Registry; }
 		const AnimationControllerData& GetData() const { return m_Data; }
 		const std::vector<AnimationParameter>& GetParameters() const { return m_Data.Parameters; }
 		const std::vector<AnimationState>& GetStates() const { return m_Data.States; }
