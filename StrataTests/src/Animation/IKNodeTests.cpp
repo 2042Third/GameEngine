@@ -4,6 +4,8 @@
 #include "Animation/GraphTestHarness.h"
 #include "Animation/IKTestUtils.h"
 #include "Animation/TestGraphNodes.h"
+#include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/AnimationClipSetup.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/AnimationGraphNodes.h"
 #include "Strata/Animation/Graph/FootIKNode.h"
@@ -660,6 +662,66 @@ TEST_SUITE("Animation.Graph.IK")
 		REQUIRE(TwoBoneIK::SolvePose(*skeleton, pose, *chain, AnimationTransform { foot, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) }, settings));
 		CheckNear(ModelPosition(*skeleton, pose, chain->Effector), foot, 1.0e-4f);
 		CHECK(kneeForward() > 0.1f);
+	}
+
+	TEST_CASE("FootIK locks the feet a clip setup's Foot events say are down, played by a Clip node")
+	{
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		// A second of standing (the pelvis at its rest height), whose setup puts the left foot down in the first half and the
+		// right one in the second, as the clip editor marks them.
+		std::vector<AnimationChannelData> channels;
+		channels.push_back(MakeChannel("Pelvis", AnimationPath::Translation, AnimationInterpolation::Linear, { 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f }));
+		std::string error;
+		const Ref<AnimationClip> clip = AnimationClip::Create("Stand", std::move(channels), &error);
+		REQUIRE_MESSAGE(clip, error);
+		clip->Handle = UUID(0x57A2D);
+		AnimationClipSetupData data;
+		data.Clip = clip->Handle;
+		AnimationEventTrack feet;
+		feet.Name = "Feet";
+		feet.Type = AnimationEventType::Foot;
+		feet.Kind = AnimationEventTrackKind::Duration;
+		AnimationClipEvent left;
+		left.Duration = 0.5f;
+		left.Foot = FootPhase::LeftFootDown;
+		AnimationClipEvent right = left;
+		right.StartTime = 0.5f;
+		right.Foot = FootPhase::RightFootDown;
+		feet.Events = { left, right };
+		data.Tracks = { feet };
+		const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(data, &error);
+		REQUIRE_MESSAGE(setup, error);
+
+		Json ik = { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" }, { "Pelvis", "Pelvis" }, { "PelvisSpeed", 0.0 }, { "BlendInTime", 0.0 }, { "BlendOutTime", 0.0 } };
+		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(GraphContentJson(
+			Array({ NodeJson("Stand", "Clip", { { "Clip", "0000000000057A2D" } }), NodeJson("IK", "FootIK", ik) }),
+			Array({ LinkJson("Stand", "IK", "Input"), LinkJson("IK", "$Result", "Pose") })));
+		REQUIRE(definition->GetResources().size() == 1);
+		auto play = [&](const Ref<Asset>& resource, std::vector<std::pair<bool, bool>>& locks)
+		{
+			const std::vector<Ref<Asset>> resources { resource };
+			GraphTestHarness harness(definition, skeleton, resources);
+			harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.0f, 0.0f)));
+			harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
+			for (int update = 0; update < 8; update++)
+			{
+				harness.Update(0.1f);
+				const FootIKRuntime& runtime = FindNode<FootIKNode>(harness, "IK")->GetRuntime();
+				locks.emplace_back(runtime.Legs[0].Locked, runtime.Legs[1].Locked);
+			}
+		};
+		// The setup bound to its clip: the left foot locks while its phase lasts, then the right one.
+		std::vector<std::pair<bool, bool>> locks;
+		play(std::const_pointer_cast<AnimationClipSetup>(setup->GetBound(clip)), locks);
+		CHECK(locks[0] == std::make_pair(true, false));
+		CHECK(locks[3] == std::make_pair(true, false));
+		CHECK(locks[6] == std::make_pair(false, true));
+		CHECK(locks[7] == std::make_pair(false, true));
+		// The bare clip has no events: nothing locks.
+		std::vector<std::pair<bool, bool>> bare;
+		play(clip, bare);
+		for (const std::pair<bool, bool>& lock : bare)
+			CHECK(lock == std::make_pair(false, false));
 	}
 
 	TEST_CASE("FootIK passes its input through when the skeleton has no legs to solve")

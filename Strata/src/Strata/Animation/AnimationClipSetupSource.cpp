@@ -144,11 +144,13 @@ namespace Strata
 		const float to = std::clamp(query.To, 0.0f, 1.0f);
 		const float was = reverse ? 1.0f - to : from;
 		const float is = reverse ? 1.0f - from : to;
-		// The trailing edge (the end of playing time) only for a stretch that reaches it: not for a clip held there.
-		const bool reachesEnd = is >= 1.0f && was < is;
+		// Events exactly where the playhead is count only when asked (the stretch reached the clip's end in the playing
+		// direction: not for a clip held there).
+		const bool trailingEdge = query.IncludeTrailingEdge;
 
-		auto add = [&](const AnimationClipSourceEvent& event, float percentageThrough)
+		auto add = [&](uint32_t index, float percentageThrough)
 		{
+			const AnimationClipSourceEvent& event = m_Events[index];
 			SampledEvent sampled;
 			sampled.ID = event.ID;
 			sampled.Name = event.Name;
@@ -160,27 +162,29 @@ namespace Strata
 			sampled.IsFromActiveBranch = query.IsFromActiveBranch;
 			sampled.PercentageThrough = percentageThrough;
 			sampled.Duration = event.Duration;
+			sampled.SourceEvent = index;
 			events.Add(sampled);
 		};
 
-		for (size_t index = 0; index < m_Events.size(); index++)
+		for (size_t order = 0; order < m_Events.size(); order++)
 		{
-			const AnimationClipSourceEvent& event = GetPlayEvent(index, reverse);
+			const uint32_t index = GetPlayIndex(order, reverse);
+			const AnimationClipSourceEvent& event = m_Events[index];
 			const float playStart = GetPlayStart(event, reverse);
 			// In the order of their starts: past where the playhead is, nothing more is in the stretch.
 			if (playStart > is)
 				break;
 			if (!event.IsDurationEvent())
 			{
-				if ((playStart >= was && playStart < is) || (reachesEnd && playStart >= is))
-					add(event, 1.0f);
+				if ((playStart >= was && playStart < is) || (trailingEdge && playStart >= is))
+					add(index, 1.0f);
 				continue;
 			}
 			const float playEnd = GetPlayEnd(event, reverse);
-			// Not reached yet (it starts where the playhead is, unless that is the end), or left before the stretch.
-			if ((playStart >= is && !reachesEnd) || playEnd <= was)
+			// Not reached yet (it starts where the playhead is, unless the trailing edge counts), or left before the stretch.
+			if ((playStart >= is && !trailingEdge) || playEnd <= was)
 				continue;
-			add(event, std::clamp((is - playStart) / (playEnd - playStart), 0.0f, 1.0f));
+			add(index, std::clamp((is - playStart) / (playEnd - playStart), 0.0f, 1.0f));
 		}
 	}
 

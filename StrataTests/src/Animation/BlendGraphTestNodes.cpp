@@ -194,7 +194,10 @@ namespace Strata::Tests
 		for (size_t index = 0; index < m_Events.size(); index++)
 		{
 			const Event& event = m_Events[index];
-			const bool inside = event.Time >= query.From && (event.Time < query.To || (query.IncludeTrailingEdge && event.Time == query.To));
+			// From where the playhead was (included) to where it is (excluded unless the trailing edge counts), as the clip
+			// source contract says: backwards the playhead runs from To to From.
+			const float is = query.PlayInReverse ? query.From : query.To;
+			const bool inside = event.Time >= query.From && event.Time <= query.To && (event.Time != is || query.IncludeTrailingEdge);
 			if (!inside)
 				continue;
 			SampledEvent sampled;

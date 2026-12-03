@@ -73,7 +73,8 @@ namespace
 				const float end = event.Start + event.Duration;
 				if (!(query.From <= end && event.Start <= query.To))
 					continue;
-				if (!query.IncludeTrailingEdge && event.Start == query.To)
+				// Where the playhead is (the range's start when it plays backwards) only with the trailing edge.
+				if (!query.IncludeTrailingEdge && event.Start == (query.PlayInReverse ? query.From : query.To))
 					continue;
 				SampledEvent sampled;
 				sampled.ID = MakeAnimationID(event.Name);
@@ -605,22 +606,26 @@ TEST_SUITE("Animation.Graph.Clip")
 	TEST_CASE("Asset properties accept the types the registry adds for their filter, and their schemas name them")
 	{
 		AnimationNodeRegistry registry;
+		// The Clip node's registration lets clip properties name clip setups (.stclip), as every registry with it does.
 		RegisterClipNode(registry);
 		const AnimationNodeDescriptor* clip = registry.Find(ClipNode::c_TypeName);
 		REQUIRE(clip);
 		auto describe = [&]() { return clip->PropertiesSchema["properties"]["Clip"]["description"].get<std::string>(); };
-		CHECK(describe().find("AnimationClip, or null") != std::string::npos);
+		CHECK(describe().find("AnimationClip or AnimationClipSetup, or null") != std::string::npos);
 		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClip));
+		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClipSetup));
 		CHECK_FALSE(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Prefab));
-		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip });
+		CHECK_FALSE(registry.AcceptsAssetType(AssetType::Skeleton, AssetType::AnimationClipSetup));
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip, AssetType::AnimationClipSetup });
 
 		std::string error;
 		REQUIRE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::Prefab, &error));
 		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Prefab));
 		CHECK_FALSE(registry.AcceptsAssetType(AssetType::Prefab, AssetType::AnimationClip));
-		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip, AssetType::Prefab });
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip)
+			== std::vector<AssetType> { AssetType::AnimationClip, AssetType::AnimationClipSetup, AssetType::Prefab });
 		// The schema of the type registered before is rebuilt.
-		CHECK(describe().find("AnimationClip or Prefab, or null") != std::string::npos);
+		CHECK(describe().find("AnimationClip, AnimationClipSetup or Prefab, or null") != std::string::npos);
 		CHECK(registry.AcceptsAssetType(AssetType::None, AssetType::Scene));
 		CHECK(registry.GetAcceptedAssetTypes(AssetType::None).empty());
 

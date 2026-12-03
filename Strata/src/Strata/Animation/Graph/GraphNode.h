@@ -11,6 +11,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <string>
 
 namespace Strata
 {
@@ -44,6 +45,9 @@ namespace Strata
 		bool WasUpdated(const GraphContext& context) const { return IsNodeActive(context.UpdateID); }
 		// Marks the node updated in this update (value nodes cache by it) and tracks it as active.
 		void MarkNodeActive(GraphContext& context);
+		// What keeps the node from doing its work, in words ("" when nothing): a Clip node whose asset is missing plays
+		// nothing. Asked once, when the instance is made (AnimationGraphInstance::GetProblems).
+		virtual std::string DescribeProblem() const { return {}; }
 	protected:
 		// Called by the first Initialize: initialize the inputs used from the start (and count the node initialized by
 		// calling the base). ShutdownInternal is called by the last Shutdown: shut the inputs down.

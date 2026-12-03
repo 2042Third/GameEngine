@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +22,13 @@ namespace Strata
 {
 
 	class Skeleton;
+
+	// A node of an instance that cannot do its work (GraphNode::DescribeProblem), such as a Clip node whose clip is missing.
+	struct AnimationGraphNodeProblem
+	{
+		GraphNodeIndex Node = c_NoGraphNode;
+		std::string Message;
+	};
 
 	// One animator's running graph: every compiled node in one block (laid out by the definition), the parameter values,
 	// the task list, the event and probe buffers of the current update, and a pose pool of its own for tasks that wait for
@@ -96,6 +104,9 @@ namespace Strata
 		const PoseNodeResult& GetLastResult() const { return m_LastResult; }
 		// The nodes the last update updated, in order.
 		std::span<const GraphNodeIndex> GetActiveNodes() const { return m_ActiveNodes; }
+		// The nodes that cannot do their work, in node order, as found when the instance was made (tools show them: a typo
+		// in a graph would otherwise only show as a character in its rest pose).
+		std::span<const AnimationGraphNodeProblem> GetProblems() const { return m_Problems; }
 		GraphNode* GetNode(GraphNodeIndex index) const;
 	private:
 		void DestroyNodes();
@@ -114,6 +125,7 @@ namespace Strata
 		PoseBufferPool m_PostPhysicsPool;
 		CachedPoseStore m_CachedPoses;
 		std::vector<GraphNodeIndex> m_ActiveNodes;
+		std::vector<AnimationGraphNodeProblem> m_Problems;
 		GraphContext m_Context;
 		PoseNodeResult m_LastResult;
 		bool m_PrePhysicsRan = false;

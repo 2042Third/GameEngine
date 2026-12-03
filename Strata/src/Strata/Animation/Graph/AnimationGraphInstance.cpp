@@ -63,6 +63,12 @@ namespace Strata
 		}
 		m_Context.Nodes = m_Nodes;
 		m_Valid = m_Definition->GetRootNode() != c_NoGraphNode;
+		for (size_t index = 0; index < m_Nodes.size(); index++)
+		{
+			std::string problem = m_Nodes[index]->DescribeProblem();
+			if (!problem.empty())
+				m_Problems.push_back(AnimationGraphNodeProblem { static_cast<GraphNodeIndex>(index), std::move(problem) });
+		}
 		for (GraphNodeIndex persistent : m_Definition->GetPersistentNodes())
 			m_Nodes[static_cast<size_t>(persistent)]->Initialize(m_Context);
 	}

@@ -242,15 +242,8 @@ namespace Strata
 
 		AnimationNodePropertyDescriptor Asset(std::string name, AssetType type, std::string tooltip)
 		{
-			return Asset(std::move(name), std::vector<AssetType> { type }, std::move(tooltip));
-		}
-
-		AnimationNodePropertyDescriptor Asset(std::string name, std::vector<AssetType> types, std::string tooltip)
-		{
-			ST_CORE_ASSERT(!types.empty(), "Asset property '{}' accepts no asset type", name);
 			AnimationNodePropertyDescriptor property = MakeProperty(std::move(name), PropertyType::Asset, UUID::Null(), std::move(tooltip));
-			property.Info.AssetFilter = types.empty() ? AssetType::None : types.front();
-			property.AssetTypes = std::move(types);
+			property.Info.AssetFilter = type;
 			return property;
 		}
 
@@ -292,15 +285,6 @@ namespace Strata
 			return property;
 		}
 
-	}
-
-	bool AnimationNodePropertyDescriptor::AcceptsAssetType(AssetType type) const
-	{
-		if (Info.Type != PropertyType::Asset || type == AssetType::None)
-			return false;
-		if (AssetTypes.empty())
-			return Info.AssetFilter == AssetType::None || Info.AssetFilter == type;
-		return std::find(AssetTypes.begin(), AssetTypes.end(), type) != AssetTypes.end();
 	}
 
 	const PropertyValue* AnimationNodePropertyView::Find(std::string_view name) const
@@ -626,19 +610,13 @@ namespace Strata
 			case PropertyType::Asset:
 			{
 				schema = { { "type", nlohmann::json::array({ "string", "null" }) } };
-				// The types the property lists itself (AnimationNodeProperty::Asset with several types), or its filter with the
-				// types the registry accepts for it (AcceptAssetType): "an AnimationClip or AnimationClipSetup".
-				std::vector<AssetType> accepted = property.AssetTypes;
-				if (accepted.empty() && info.AssetFilter != AssetType::None)
+				// Its filter with the types the registry accepts for it (AcceptAssetType): "an AnimationClip or
+				// AnimationClipSetup".
+				std::vector<AssetType> accepted;
+				if (registry)
+					accepted = registry->GetAcceptedAssetTypes(info.AssetFilter);
+				else if (info.AssetFilter != AssetType::None)
 					accepted.push_back(info.AssetFilter);
-				if (registry && info.AssetFilter != AssetType::None)
-				{
-					for (const AssetType type : registry->GetAcceptedAssetTypes(info.AssetFilter))
-					{
-						if (std::find(accepted.begin(), accepted.end(), type) == accepted.end())
-							accepted.push_back(type);
-					}
-				}
 				std::string types;
 				for (size_t index = 0; index < accepted.size(); index++)
 					types += fmt::format("{}{}", index == 0 ? "" : index + 1 == accepted.size() ? " or " : ", ", AssetTypeToString(accepted[index]));

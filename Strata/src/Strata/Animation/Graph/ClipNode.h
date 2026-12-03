@@ -4,10 +4,12 @@
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/Graph/ClipReferenceNode.h"
+#include "Strata/Asset/AssetTypes.h"
 #include "Strata/Core/Base.h"
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Strata
@@ -17,8 +19,10 @@ namespace Strata
 	class TriggerParameterNode;
 
 	// "Clip": plays a clip (Esoterica's AnimationClipNode). Its Clip property names an asset that is an AnimationClipSource
-	// (an imported clip, or a clip document with events and sync markers); the node resolves it when its instance is made,
-	// and without one (none named, not loaded, not a source, no keyframes) it plays nothing: no task, no events.
+	// (an imported clip, or a clip setup with events and sync markers, bound to its clip by AnimationGraphResources); the
+	// node resolves it when its instance is made, and without one (none named, not loaded, not a source, no keyframes) it
+	// plays nothing: no task, no events. It loops and samples root motion where both its own Loop and SampleRootMotion
+	// properties and the source (AnimationClipSource::IsLooping, SamplesRootMotion: a clip setup's options) allow.
 	//
 	// Time: the playhead moves in seconds as AnimatorInstance's states do (AnimationPlayhead), so a clip played by a graph
 	// poses bit for bit as a version 1 state playing it: dt * Speed per update (a negative speed plays backwards), wrapping
@@ -40,7 +44,7 @@ namespace Strata
 	// Events: the source's events over the update's range (split across a loop boundary; a duration event sampled on both
 	// sides is kept once, matched by SampledEvent::SourceEvent), then a Generic graph event per GraphEvents item. A
 	// non-looping clip held at an end samples a range of length 0, which repeats no immediate event (the trailing edge is
-	// included only when the playhead reached the end in the update).
+	// included only when the playhead reached the end in the update: AnimationClipEventQuery::ForStretch).
 	class ClipNode : public ClipReferenceNode
 	{
 	public:
@@ -74,6 +78,9 @@ namespace Strata
 		// Whether the last update crossed the clip's loop boundary.
 		bool HasLooped() const { return m_HasLooped; }
 		bool IsPlayingInReverse() const { return m_PlayInReverse; }
+		// Why the node plays nothing ("" while it plays a clip): no clip named, the asset missing (not loaded, or of a type
+		// that is no clip source) or a source without keyframes.
+		std::string DescribeProblem() const override;
 
 		// Appends the source's events of a range of the clip (fractions; from <= to) to the context's buffer, as Esoterica's
 		// AnimationClipNode::SampleEvents (also for state machines' Clip states).
@@ -90,6 +97,8 @@ namespace Strata
 		void SampleNodeEvents(GraphContext& context, int64_t crossings, bool backwards, PoseNodeResult& result);
 	private:
 		const AnimationClipSource* m_Source = nullptr;
+		AssetHandle m_ClipHandle = UUID::Null(); // What the Clip property names (for DescribeProblem)
+		bool m_ClipAssetLoaded = false;          // Whether the instance was given an asset for it
 		const AnimationClip* m_Clip = nullptr;
 		AnimationClipBinding m_Binding;
 		Scope<SyncTrack> m_OffsetSyncTrack; // The source's track with StartSyncEventOffset applied (null without an offset)

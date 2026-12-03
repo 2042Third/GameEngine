@@ -2360,21 +2360,26 @@ keep their defaults):
 
 ### Clips, parameters and blends
 
-The graph's core nodes and the blender (A0b), ported from Esoterica's `AnimationClip` node, `Sample` and `Blend` tasks,
+The graph's core nodes and the blender, ported from Esoterica's `AnimationClip` node, `Sample` and `Blend` tasks,
 parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
 
 - **Clip** (`Graph/ClipNode.h`) plays the asset its `Clip` property names when that asset is an **`AnimationClipSource`**
-  (`AnimationClipSource.h`): the keyframes (`GetAnimationClip`), a sync track and `SampleEvents(query, buffer)` (events
-  meeting `[From, To]` except those starting at `To` unless the query's `IncludeTrailingEdge` is set, which the node sets
-  only when the playhead reached the clip's end in the update, so a clip held at its end repeats no event there; duration
-  events with how far through they are; every event with its index in the source, `SampledEvent::SourceEvent`, by which
-  a duration event sampled on both sides of a loop boundary is kept once). The node finds the source with `dynamic_cast`
-  on the loaded resource when its instance is made; an imported `AnimationClip` is its own source (no events, the default
-  one-event track). The `Clip` property filters on `AnimationClip`, and a clip document's asset type reaches it through
-  **`AnimationNodeRegistry::AcceptAssetType(AssetType::AnimationClip, <its type>)`**, called where the document's module
-  registers: schemas then name both types, and editors, commands and the code that loads a graph's resources accept an
-  asset by `AcceptsAssetType`, never by comparing with the filter (`AnimationGraphResource::Type` is the filter; load
-  resources by handle). The playhead runs in seconds with **the arithmetic of `AnimatorInstance`'s states**
+  (`AnimationClipSource.h`): the keyframes (`GetAnimationClip`), a sync track, `IsLooping` and `SamplesRootMotion` (a
+  clip setup's options) and `SampleEvents(query, buffer)`. Its contract is in playing time (mirrored in reverse): a
+  stretch runs from where the playhead was to where it is; immediate events are sampled from where it was (included) to
+  where it is (excluded), and at where it is too when the query's `IncludeTrailingEdge` is set; duration events unless
+  they start at or after where it is (without the flag) or end at or before where it was, with how far through they are
+  where it is; every event with its index in the source, `SampledEvent::SourceEvent`, by which a duration event sampled
+  on both sides of a loop boundary is kept once. The node asks with **`AnimationClipEventQuery::ForStretch`**, which sets
+  the flag only for a stretch that moved and reached the clip's end (its start in reverse), so a clip held at its end
+  repeats no event there. The node finds the source with `dynamic_cast` on its resource when its instance is made and
+  loops and samples root motion only where both its properties and the source allow; an imported `AnimationClip` is its
+  own source (no events, the default one-event track, both options on). The `Clip` property filters on `AnimationClip`,
+  and a clip document's asset type reaches it through **`AnimationNodeRegistry::AcceptAssetType(AssetType::AnimationClip,
+  <its type>)`** (`RegisterClipNode` accepts `AnimationClipSetup`): schemas then name both types, and editors (the
+  property widgets' `AcceptedAssetTypes`, `AnimationGraphValidation`), commands (`animgraph.*` refuse a new reference of
+  a type the property does not take) and `AnimationGraphResources::Resolve` accept an asset by `AcceptsAssetType`, never
+  by comparing with the filter (`AnimationGraphResource::Type` is the filter; load resources by handle). The playhead runs in seconds with **the arithmetic of `AnimatorInstance`'s states**
   (`AnimationPlayhead::AdvanceLooping`, `RootMotionMath`, shared by both): a graph playing one clip poses, moves and turns
   bit for bit as a version 1 state playing it (`Animation.Graph.Clip` compares them), so never change one player's time,
   sampling or root motion without the other. Properties: `Loop`, `SampleRootMotion`, `Speed` (negative plays backwards;
@@ -2384,7 +2389,8 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   (one `SetTrigger`, one restart); a Bool holds the clip at its start while true; a trigger reached through other value
   nodes is not consumed, so link triggers directly. A synchronized update goes to the end of its parent's range on the
   node's track. A clip of one pose goes 0 to 1 in its first update. Without a source (none named, missing, not a source)
-  it registers nothing.
+  it registers nothing and says why (`GraphNode::DescribeProblem`, collected by `AnimationGraphInstance::GetProblems` when
+  the instance is made and listed by `animation.info` as `problems`).
 - **`ClipReferenceNode`** (`Graph/ClipReferenceNode.h`, Esoterica's `AnimationClipReferenceNode`) is the base of nodes
   that play one clip at a time (the Clip node, clip selectors): `HasClip`, `GetSource`, `GetClip`,
   `DisableRootMotionSampling`, `IsLooping` and `GetAverageLinearVelocity(context)` (the root's mean speed in the plane,
@@ -2493,9 +2499,11 @@ Esoterica's `EntitySystem_Animation.cpp`, `Component_AnimationGraph.cpp` and `Re
 the stages). A graph that does not compile plays the animator's clip and is reported once, as before.
 
 - **Assets through the set:** the asset set of a graph controller loads the graph's resources by handle
-  (`AnimationGraphDefinition::GetResources`; a resource of a type the controller's registry does not accept for the
-  property, `AnimationNodeRegistry::AcceptsAssetType`, or one that fails to load, is missing: its node plays nothing and
-  the set reports it once), makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of
+  (`AnimationGraphDefinition::GetResources`) through **`AnimationGraphResources::Resolve`** (`AnimationGraphResources.h`,
+  which previews and tools use too): a clip setup is loaded with its clip and handed to instances bound to it, and bound
+  again when a re-import replaces the clip; a resource of a type the controller's registry does not accept for the
+  property (`AnimationNodeRegistry::AcceptsAssetType`), one that fails to load or a setup whose clip does is missing: its
+  node plays nothing and the set reports it once, naming the setup and its clip, makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of
   the clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. Animators wait while a
   resource loads. Each change gives the set a new `GraphVersion`.
 - **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
@@ -2524,7 +2532,9 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated
   again: an update, even of zero seconds, consumes triggers and may take transitions, which wait for the game to go on.
 - **Events and root motion:** the tracker's new events from the active branch that are not ignored reach the listeners
-  (`IAnimationEventSource`, scripts' `OnAnimationEvent`) once, with no state name and time 0 (an event sampled twice in
+  (`IAnimationEventSource`, scripts' `OnAnimationEvent`: a clip setup's ID events by their id, its Foot events by their
+  phase's name, its duration events when they start; nameless ones, transition windows without an id, are left out)
+  once, with no state name and time 0 (an event sampled twice in
   the update it starts in, on both sides of a loop seam or in a state left and entered again, is new once, with its
   most relevant sample). The tracker follows `c_GraphEventCapacity` (64) distinct events at once (more are dropped and
   counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
@@ -2728,17 +2738,19 @@ controllers and an Animator's own `Clip` play clips without setups, so their eve
   resource): a setup is one once it is **bound** to its loaded clip. The loader makes it unbound (no clip to play, the
   default sync track, no events: a Clip node given it plays nothing), so whoever makes graph instances loads a setup's
   clip (`GetClip`) with it, waits until both are in and hands instances `GetBound(clip)`: the setup bound to that clip
-  object (`Bind`, made once and shared; made again when a re-import replaces the clip). The bound form holds events as
+  object (`Bind`, made once and shared; made again when a re-import replaces the clip). `AnimationGraphResources::Resolve`
+  does this for the Animation system, previews and tools; nothing else binds setups. The bound form holds events as
   fractions of the clip (those starting past its end are left out and counted, those ending past it end at it), each
-  with text of its own (the Clip node removes an event sampled on both sides of a loop boundary by the address of its
-  name, so two events of one foot phase must not share it), and the sync track (`SyncTrack::FromMarkers`). A Clip node
+  sampled with its index in the setup (`SourceEvent`, by which the Clip node keeps an event sampled on both sides of a
+  loop boundary once), and the sync track (`SyncTrack::FromMarkers`). A Clip node
   loops a setup and samples its root motion when both its own `Loop` and `SampleRootMotion` and the setup's `Loop` and
   `RootMotion` allow it.
 - **Event sampling** (`SampleEvents(AnimationClipEventQuery)`, Esoterica's `GetEventsForRange`): the Clip node asks for
-  one stretch per update, or two across a loop boundary (to the end, then from the start), and keeps the wrapping and
-  its duplicates to itself. In playing time (mirrored in reverse) a stretch runs from where the playhead was to where it
-  is: immediate events are sampled from where it was (included) to where it is (excluded), plus at the trailing edge
-  (the clip's end, its start in reverse) in a stretch that reaches it; duration events in every stretch that overlaps
+  one stretch per update, or two across a loop boundary (to the end, then from the start), each made by
+  `AnimationClipEventQuery::ForStretch`, and keeps the wrapping and its duplicates to itself. In playing time (mirrored
+  in reverse) a stretch runs from where the playhead was to where it is: immediate events are sampled from where it was
+  (included) to where it is (excluded), plus at the trailing edge (the clip's end, its start in reverse) when the query
+  says the stretch reaches it (`IncludeTrailingEdge`); duration events in every stretch that overlaps
   them and while the playhead stands inside them, `PercentageThrough` saying how far through them it is now (1 in the
   stretch that leaves them). Two of Esoterica's edges are fixed and tested: a clip held at its end (the node asks for
   `[1, 1]`) no longer repeats its last frame's events, and a stretch starting exactly at a duration event's end no
@@ -2750,10 +2762,13 @@ controllers and an Animator's own `Clip` play clips without setups, so their eve
   directions, samples each passed event once, in order), `Editor.Clip` (commands) and the feature project's
   `Animations/Swing.stclip`, which must use every event type and kind, a sync track and a non-default option
   (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
-- **A node property naming a clip** may accept several asset types (`AnimationNodeProperty::Asset` with a list of types,
-  `AnimationNodePropertyDescriptor::AcceptsAssetType`): the Clip node's `Clip` takes an `AnimationClip` or an
-  `AnimationClipSetup`; its schema names both, and the definition records such a resource with `AssetType::None` (the
-  loaded asset says which it is).
+- **A node property naming a clip** takes setups through the registry (`AcceptAssetType(AssetType::AnimationClip,
+  AssetType::AnimationClipSetup)`, in `RegisterClipNode`; see "Clips, parameters and blends"): the Clip node's `Clip`
+  takes an `AnimationClip` or an `AnimationClipSetup`, its schema names both, and the definition records the resource
+  with the filter, `AnimationClip` (the loaded asset says which it is). Tests: `Animation.Graph.ClipSetup` (a scene
+  playing setups: events to listeners, waiting for the clip, re-imports, missing clips, the options),
+  `Animation.Graph.IK` (FootIK locks feet by a setup's Foot events) and the feature project's "Clip Rig", whose script
+  hears `Swing.stclip`'s events (`ClipEventFeatures`).
 - **The Clip Timeline** (`Panels/ClipTimelinePanel`, closed by default, docked with the Console) edits the clip setup
   the Asset tab inspected last: a double click on a `.stclip` in the Content Browser, the Asset tab's Edit Events, or a
   clip's Set Up Events (`clip.create` beside the clip's file) opens it. It draws `UI::Timeline` (`UI/Timeline.h`, a
@@ -2800,8 +2815,8 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   `MaxStepDown` below the character. After physics its task reads the hits in character space (the hit's plane at the
   foot, since the character moved after the probe was aimed), lowers the pelvis by the lower foot's ground (at most
   `MaxPelvisDrop`, at `PelvisSpeed`), moves each foot by its ground's height, turns it to the ground's normal (at most
-  `MaxFootAngle`) and solves the legs, straight legs bending towards `KneeDirection`. While the input's Foot events say a
-  foot is down (as Esoterica's phase groups: the left foot during `LeftFootDown` and `RightFootPassing`, the right one
+  `MaxFootAngle`) and solves the legs, straight legs bending towards `KneeDirection`. While the input's Foot events (a
+  clip setup's Foot track, played by a Clip node) say a foot is down (as Esoterica's phase groups: the left foot during `LeftFootDown` and `RightFootPassing`, the right one
   during `RightFootDown` and `LeftFootPassing`, with weights summing to at least 0.5) it stays where it went down in the
   world, until the event ends or it drifts `MaxLockDistance` from where the animation puts it (then it waits for the
   event to end); a foot let go returns over `UnlockTime`, and one that locks while returning locks where it is. The weight
@@ -4358,8 +4373,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   transitions, defaultState}` and `animation.setController {controller, ...}` (the sections given replace the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
   | entity}` (a model's skeleton and clips, a skeleton's joints, a clip's channels, a controller's graph; an animator's
-  assets and, while playing, its state and parameters; a graph's every parameter, the nodes its latest update ran and
-  its event count), `animation.upgradeController {controller, dropEvents?}` (a version 1 controller becomes a version 2
+  assets and, while playing, its state and parameters; a graph's every parameter, the nodes its latest update ran, its
+  event count and its problems), `animation.upgradeController {controller, dropEvents?}` (a version 1 controller becomes a version 2
   graph, `AnimationControllerUpgrade`: one undo step, the answer's `notes` saying what plays differently and
   `eventsDropped` the states whose events it drops; graphs, and controllers with state events unless `dropEvents`, are
   refused) and `animation.preview {entity, state?, clip?, time?, parameters?, live?, stop?}` (`parameters`: a graph's

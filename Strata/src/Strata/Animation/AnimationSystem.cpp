@@ -4,6 +4,7 @@
 #include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationController.h"
+#include "Strata/Animation/AnimationGraphResources.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/PoseNodeResults.h"
 #include "Strata/Animation/Skeleton.h"
@@ -595,9 +596,10 @@ namespace Strata
 			return true;
 		}
 
-		// The resources by handle, of any type the graph's registry accepts for the property naming them (a clip document
-		// where a clip is asked for). A load in progress keeps the object held, as clips do; instances are made only once
-		// every resource is in or will not come (a node then gets null for it).
+		// The resources by handle, of any type the graph's registry accepts for the property naming them (a clip setup where
+		// a clip is asked for, bound to its clip once that is in too: AnimationGraphResources). A load in progress keeps the
+		// object held, as clips do; instances are made only once every resource is in or will not come (a node then gets
+		// null for it).
 		const AnimationNodeRegistry* registry = set.Controller->GetRegistry();
 		if (!registry)
 			registry = &AnimationNodeRegistry::GetProcessRegistry();
@@ -606,30 +608,36 @@ namespace Strata
 		for (size_t index = 0; index < resources.size(); index++)
 		{
 			const AnimationGraphResource& resource = resources[index];
-			Ref<Asset> asset = manager && resource.Handle.IsValid() ? manager->GetAsset(resource.Handle) : nullptr;
-			if (asset && !registry->AcceptsAssetType(resource.Type, asset->GetType()))
+			AnimationGraphResolvedResource resolved = AnimationGraphResources::Resolve(manager.get(), *registry, resource);
+			if (resolved.State == AnimationGraphResourceState::Loading)
 			{
-				failures.push_back(fmt::format("the animation graph {} names {}, which is a {}, not a {}", DescribeAsset(set.ControllerHandle), DescribeAsset(resource.Handle),
-					AssetTypeToString(asset->GetType()), AssetTypeToString(resource.Type)));
-				asset.reset();
+				set.GraphResourcesLoading = true;
+				continue;
 			}
-			else if (!asset)
+			if (resolved.State == AnimationGraphResourceState::Failed)
 			{
-				const bool loading = manager && resource.Handle.IsValid() && manager->GetAssetState(resource.Handle) == AssetState::Loading;
-				if (loading)
-				{
-					set.GraphResourcesLoading = true;
-					continue;
-				}
 				if (set.GraphResources[index])
 				{
 					set.GraphResources[index].reset();
 					rebuild = true;
 				}
-				failures.push_back(fmt::format("the animation graph {} names {}, which did not load ({})", DescribeAsset(set.ControllerHandle), DescribeAsset(resource.Handle),
-					DescribeFailure(resource.Handle, resource.Type)));
+				// The setup's clip, or the resource itself.
+				const std::string what = resolved.FailedHandle == resource.Handle
+					? DescribeAsset(resource.Handle)
+					: fmt::format("the clip setup {}, whose clip {}", DescribeAsset(resource.Handle), DescribeAsset(resolved.FailedHandle));
+				if (resolved.ActualType != AssetType::None)
+				{
+					failures.push_back(fmt::format("the animation graph {} names {}, which is a {}, not a {}", DescribeAsset(set.ControllerHandle), what,
+						AssetTypeToString(resolved.ActualType), AssetTypeToString(resolved.ExpectedType)));
+				}
+				else
+				{
+					failures.push_back(fmt::format("the animation graph {} names {}, which did not load ({})", DescribeAsset(set.ControllerHandle), what,
+						DescribeFailure(resolved.FailedHandle, resolved.ExpectedType)));
+				}
 				continue;
 			}
+			Ref<Asset> asset = std::move(resolved.Asset);
 			if (asset != set.GraphResources[index])
 			{
 				set.GraphResources[index] = std::move(asset);
@@ -972,10 +980,14 @@ namespace Strata
 			if (graph && !graph->NewEvents.empty())
 			{
 				// Names are copied (they view the instance's assets): listeners may change or remove the animator. A graph's
-				// events name no state, nor a time in a clip.
+				// events name no state, nor a time in a clip. Events without a name (a clip setup's transition windows that
+				// carry no ID) are for the graph's transitions only: a listener could not tell them apart.
 				const UUID id = registry.get<IDComponent>(record.Handle).ID;
 				for (const SampledEvent& event : graph->NewEvents)
-					m_PendingEvents.push_back(PendingEvent { record.Handle, id, std::string(event.Name), std::string(), 0.0f });
+				{
+					if (!event.Name.empty())
+						m_PendingEvents.push_back(PendingEvent { record.Handle, id, std::string(event.Name), std::string(), 0.0f });
+				}
 			}
 			if (!record.Events.empty())
 			{
