@@ -57,6 +57,7 @@ namespace Strata::CLI
 			{ "--idle-timeout", true },
 			{ "--window-size", true },
 			{ "--ui-scale", true },
+			{ "--layout", true },
 			{ "--stall-timeout", true },
 			{ "--no-wait-scan", false },
 			{ "--toolsets", true },
@@ -309,6 +310,10 @@ namespace Strata::CLI
 				return ReportUsageError("--window-size sizes the editor's window: it cannot be combined with --headless or --no-gpu", errorOutput);
 			specification.WindowSize = arguments.WindowSize.value_or(std::string());
 			specification.UIScale = arguments.UIScale;
+			if (arguments.Layout && (arguments.Headless || arguments.NoGpu))
+				return ReportUsageError("--layout is the editor window's panel layout: it cannot be combined with --headless or --no-gpu", errorOutput);
+			if (arguments.Layout)
+				specification.LayoutFile = ToAbsolutePath(*arguments.Layout);
 			if (arguments.IdleTimeoutSeconds && *arguments.IdleTimeoutSeconds > 0)
 				specification.IdleTimeout = std::chrono::seconds(*arguments.IdleTimeoutSeconds);
 			if (arguments.WaitTimeoutMilliseconds)
@@ -498,6 +503,15 @@ namespace Strata::CLI
 				}
 				result.UIScale = static_cast<float>(scale);
 			}
+			else if (name == "--layout")
+			{
+				if (value.empty())
+				{
+					error = "--layout expects the path of the editor's panel layout file (e.g. Layout.ini)";
+					return std::nullopt;
+				}
+				result.Layout = value;
+			}
 			else if (name == "--idle-timeout")
 			{
 				const std::optional<int64_t> seconds = ParseInteger(value);
@@ -614,8 +628,8 @@ namespace Strata::CLI
 			"  StrataCLI list [connection options] [--json]\n"
 			"  StrataCLI status [connection options]\n"
 			"  StrataCLI launch [--project <dir>] [--headless | --no-gpu | --window-size <w>x<h>] [--ui-scale <factor>]\n"
-			"                   [--idle-timeout <s>] [--editor <path>] [--wait-timeout <ms>] [--stall-timeout <s>]\n"
-			"                   [--no-wait-scan]\n"
+			"                   [--layout <file.ini>] [--idle-timeout <s>] [--editor <path>] [--wait-timeout <ms>]\n"
+			"                   [--stall-timeout <s>] [--no-wait-scan]\n"
 			"  StrataCLI mcp [connection options] [--editor <path>] [--timeout <ms>] [--idle-timeout <s>] [--stall-timeout <s>]\n"
 			"                [--toolsets <name,...> | all]\n"
 			"  StrataCLI --help | --version\n"
@@ -635,7 +649,9 @@ namespace Strata::CLI
 			"           connected for --idle-timeout seconds. --headless runs without a window, --no-gpu also without\n"
 			"           a graphics device; --window-size opens a window of exactly that many pixels (at least\n"
 			"           640x360) and --ui-scale draws the UI at that scale (1 is 100%) instead of the display's:\n"
-			"           with both, screenshots of the editor compare across machines\n"
+			"           with both, screenshots of the editor compare across machines. --layout keeps the panel\n"
+			"           layout in that file (default: EditorLayout.ini in STRATA_SESSION_DIR when it is set, else\n"
+			"           the user's layout)\n"
 			"  mcp      Serve the Model Context Protocol on stdin/stdout (for AI agents). Editors it starts close\n"
 			"           themselves after --idle-timeout seconds without a client (default 600, 0: never). Only the\n"
 			"           commands of --toolsets are tools (default core: about 30; all: every command); the tools\n"

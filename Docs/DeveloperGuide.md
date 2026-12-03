@@ -4153,7 +4153,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   than the display, and a display whose screen coordinates are more than a pixel makes only the sizes its scale steps
   through (a Retina display's 2: even ones; `MatchWindowPixels` tells the two apart, and the message then names the
   nearest size the scale makes), logged and never in a dialog (a run with `--window-size` is a Console run):
-  `StrataCLI launch` then fails at once, naming the editor's exit code (`LaunchEditor`). Only the start is checked: the
+  `StrataCLI launch` then fails at once, naming the editor's exit code (`LaunchEditor`). `--layout <file.ini>` keeps the
+  panel layout in that file instead of the user's; `StrataCLI launch --layout` passes it on, and a launch with
+  `STRATA_SESSION_DIR` set passes `EditorLayout.ini` in that directory (`ResolveLayoutFile`), so editors that tests and
+  agents start in private sessions never change the user's layout. Only the start is checked: the
   window stays resizable, so a person, a snap or a window manager can change its size later (`editor.screenshot`'s
   `width` and `height` say what a picture got). `--ui-scale <factor>` draws the
   UI at a fixed scale instead of the display's and the person's preference (e.g. 1 to check it at 100% on a 150%

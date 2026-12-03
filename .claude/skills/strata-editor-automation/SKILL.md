@@ -40,7 +40,9 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   no client has been connected for that long; it paces itself at 60 frames/s. `launch` passes
   `--idle-timeout <s>` when given; editors started through MCP close after 10 minutes without a client.
 - Several editors: pick one with `--project <dir>` on every call; otherwise the newest is used.
-- `STRATA_SESSION_DIR` moves the session directory; editor and clients must agree on it (tests use it).
+- `STRATA_SESSION_DIR` moves the session directory; editor and clients must agree on it (tests use it). An editor
+  `launch` starts with a window keeps its panel layout in `EditorLayout.ini` there, never in the user's layout;
+  `launch --layout <file.ini>` names another file (refused with `--headless` and `--no-gpu`, which have no panels).
 
 ## 2. Call commands
 
@@ -709,7 +711,8 @@ is still loading shows as it is: after a start, `editor.wait` first. It needs a 
 editor with `StrataCLI launch --window-size 1600x900 --ui-scale 1` (or `StrataEditor --window-size ... --ui-scale 1`;
 at least 640x360, within the display and, on a Retina display, even, else the editor does not start) for pictures that
 compare across machines, and bring a panel to the front with `editor.showPanel` first (a closed panel or one behind
-another tab fails).
+another tab fails). Panels lie as the layout file has them: give pictures their own (`--layout`, or a private
+`STRATA_SESSION_DIR`), so the user's arrangement neither shows nor changes.
 
 **Play it (simulated input)**: while the game runs (`play.start`), the `input.*` commands press keys and buttons the way a
 player would; scripts see them through `Input::IsKeyDown/IsKeyPressed/IsKeyReleased` (also while the viewport has no focus).
