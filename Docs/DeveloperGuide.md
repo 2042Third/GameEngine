@@ -2487,10 +2487,19 @@ Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nod
   - `Graph/Easing.h`: Esoterica's curves (`Linear`, then `In`, `Out`, `InOut` of Quad, Cubic, Quart, Quint, Sine, Expo,
     Circ); `Easing::Evaluate(operation, t)` clamps `t` to [0, 1] (NaN is 0).
   - `Graph/VectorNodes.h` (Esoterica's `Animation_RuntimeGraphNode_Vectors.*`): `VectorInfo` outputs a component of its
-    `Vector` input or its length (`Info`: `X`, `Y`, `Z`, `Length`; a length that overflows is 0), so Vector parameters
-    and constants have a reader. Esoterica's horizontal and vertical angles to the character's forward are not ported (a
-    character's forward axis is not fixed for graphs), nor `VectorCreate` and `VectorNegate`.
-  - Cut for now: `FloatSpring`, `FloatCurve`, the cached value nodes, angle math and the other vector nodes.
+    `Vector` input, its length or its angle in degrees to the character's forward (`Info`: `X`, `Y`, `Z`, `Length`,
+    `AngleHorizontal`, `AngleVertical`; a value that is not finite, such as a length that overflows, is 0). The vector is
+    taken in character space, where the forward is +Z and up +Y, the axes root motion turns about (Esoterica's are -Y
+    forward, Z up): `AngleHorizontal` is the turn about +Y from +Z to the vector's horizontal part, positive toward +X,
+    in (-180, 180] (Esoterica's `CalculateYawAngleBetweenVectors`); `AngleVertical` the elevation above the horizontal
+    plane, positive up, in [-90, 90] (`CalculatePitchAngleBetweenUnitVectors`). A vector near zero (every component
+    within Esoterica's epsilon, 1e-6) has angles 0, and so has the heading of one pointing straight up or down; Esoterica
+    logs a warning there, Strata's graphs have no per-update log. `VectorCreate` makes a vector of its optional `Vector`
+    input (zero when unconnected) with the components its optional `X`, `Y` and `Z` Float inputs give replaced;
+    `VectorNegate` negates its `Vector`. Each computes once per update. A heading for `AngleHorizontal` comes from a
+    Vector parameter a script sets in the character's space (a move direction relative to the entity), so a Blend1D or a
+    transition can read where the player steers.
+  - Cut for now: `FloatSpring`, `FloatCurve`, `FloatAngleMath` and the cached value nodes.
 - **Cached poses** (`Graph/CachedPose.h`): the instance owns a `CachedPoseStore` sized when it is made, never pooled
   memory a worker lends, so a pose written in one update is there in the next on any thread. A node type declares how
   many it holds (`AnimationNodeDescriptor::MaxCachedPoses`, at most `c_MaxCachedPosesPerNode`, pose nodes only); the
