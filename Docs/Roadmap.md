@@ -1135,9 +1135,12 @@ graph debugger and the proof on the Third-Person robot with these docs (`ci/wave
   standing and running jumps landing in step, waves and thumbs up on a layer masked per gesture while it moves, foot IK
   on its slopes and a new step), checked by `StrataEditor.ThirdPerson`; `Animation.Graph.Blend2D` proves directional
   locomotion with feet in phase on a test character.
-- Open: `Perf.Animation.Graph1000` stays provisional until measured on the reference machine; foot sliding is tuned by
-  eye; ragdolls (after physics joints), warps, referenced graphs, float curves, skeleton LOD, compressed clips and
-  moving version 1 controllers onto the graph path wait (the Later list).
+- Open: `Perf.Animation.Graph1000` and `Perf.Animation.FootIK100` stay provisional until measured on the reference
+  machine; `Perf.Animation.CulledAnimators10k` is about 7% slower than at af019015 (0.194 against 0.180 ms on the
+  development machine, within its budget), not from the animator record's size (smaller than at af019015) nor from
+  reading its extras (an A/B without that read measured the same): a profile of the culled path must find it; foot
+  sliding is tuned by eye; ragdolls (after physics joints), warps, referenced graphs, float curves, skeleton LOD,
+  compressed clips and moving version 1 controllers onto the graph path wait (the Later list).
 
 ## Waves
 

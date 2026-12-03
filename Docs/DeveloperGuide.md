@@ -2491,10 +2491,19 @@ Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nod
   - `Graph/Easing.h`: Esoterica's curves (`Linear`, then `In`, `Out`, `InOut` of Quad, Cubic, Quart, Quint, Sine, Expo,
     Circ); `Easing::Evaluate(operation, t)` clamps `t` to [0, 1] (NaN is 0).
   - `Graph/VectorNodes.h` (Esoterica's `Animation_RuntimeGraphNode_Vectors.*`): `VectorInfo` outputs a component of its
-    `Vector` input or its length (`Info`: `X`, `Y`, `Z`, `Length`; a length that overflows is 0), so Vector parameters
-    and constants have a reader. Esoterica's horizontal and vertical angles to the character's forward are not ported (a
-    character's forward axis is not fixed for graphs), nor `VectorCreate` and `VectorNegate`.
-  - Cut for now: `FloatSpring`, `FloatCurve`, the cached value nodes, angle math and the other vector nodes.
+    `Vector` input, its length or its angle in degrees to the character's forward (`Info`: `X`, `Y`, `Z`, `Length`,
+    `AngleHorizontal`, `AngleVertical`; a value that is not finite, such as a length that overflows, is 0). The vector is
+    taken in character space, where the forward is +Z and up +Y, the axes root motion turns about (Esoterica's are -Y
+    forward, Z up): `AngleHorizontal` is the turn about +Y from +Z to the vector's horizontal part, positive toward +X,
+    in (-180, 180] (Esoterica's `CalculateYawAngleBetweenVectors`); `AngleVertical` the elevation above the horizontal
+    plane, positive up, in [-90, 90] (`CalculatePitchAngleBetweenUnitVectors`). A vector near zero (every component
+    within Esoterica's epsilon, 1e-6) has angles 0, and so has the heading of one pointing straight up or down; Esoterica
+    logs a warning there, Strata's graphs have no per-update log. `VectorCreate` makes a vector of its optional `Vector`
+    input (zero when unconnected) with the components its optional `X`, `Y` and `Z` Float inputs give replaced;
+    `VectorNegate` negates its `Vector`. Each computes once per update. A heading for `AngleHorizontal` comes from a
+    Vector parameter a script sets in the character's space (a move direction relative to the entity), so a Blend1D or a
+    transition can read where the player steers.
+  - Cut for now: `FloatSpring`, `FloatCurve`, `FloatAngleMath` and the cached value nodes.
 - **Cached poses** (`Graph/CachedPose.h`): the instance owns a `CachedPoseStore` sized when it is made, never pooled
   memory a worker lends, so a pose written in one update is there in the next on any thread. A node type declares how
   many it holds (`AnimationNodeDescriptor::MaxCachedPoses`, at most `c_MaxCachedPosesPerNode`, pose nodes only); the
@@ -2884,13 +2893,24 @@ reported once.
   measured in the rest pose), FootIK by its legs' chains plus `MaxPelvisDrop`, an overlay Layer by nothing. A graph with
   a node whose distance has no bound (additive and model-space Layers) or a clip without a reach has none (no culling
   bound, as version 1 has for such a clip), so a `WhenVisible` animator is never culled while part of it shows.
-  Animators wait while a resource loads. Each change gives the set a new `GraphVersion`.
+  Animators wait while a resource loads, except those already playing an older version of the graph (a hot reload, a
+  re-import): they play on with their instance (`AnimationSystem::KeepsPlayingGraph`), which holds what it uses, until
+  the new one can be made. Each change gives the set a new `GraphVersion`.
 - **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
   `AnimationGraphInstance`, its event tracker and its local pose; it is made (again) in the synchronization step when the
-  set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type;
-  values given while the controller loads (`IAnimatorControl::SetFloat`... before it is known to be a graph) are kept
-  and applied once it is. The root motion setup is shared by the set (a `Ref`), so tasks waiting for physics keep a
-  valid pointer.
+  set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type
+  (values given while the old instance plays on go to it and carry over; `GetParameters` answers as the new graph will
+  have them); values given while the controller loads (`IAnimatorControl::SetFloat`... before it is known to be a graph)
+  are kept and applied once it is. The new instance continues the old one: its root starts at the old root's sync time
+  (`AnimationGraphInstance::SetStartTime`, `GetRootTime`), its state machines resume the states the old ones held as far
+  through them (`AnimationGraphStates::GetHeldStates` and `Resume`), and its tracker takes over the events the old one
+  was receiving (`SampledEventTracker::TakeOver`; the old instance is kept for two updates, since the events' names view
+  its assets), so a reload neither restarts the graph nor reports again the events it goes on sampling the same way
+  (`SampledEvent::IsSameEvent`: a graph event of the same node, id and type; a clip event of the same clip object, so
+  those of a re-imported clip start again). The root motion setup is shared by the set and held by the playback (a
+  `Ref`), so tasks waiting for physics keep a valid pointer. What animators rarely have (pending graph values and state,
+  a debugging record, a clip played directly) lives in `AnimatorRecord::Extras`, made when needed and dropped when
+  empty: the record every animator steps through stays small (`Perf.Animation.CulledAnimators10k`).
 - **World transforms:** graphs see the entity's position, rotation and uniform scale (`AnimationTransform::Scale`,
   Esoterica's uniform-scale `Transform`): poses are in the entity's model space, which its scale scales, so a world-space
   hit comes into a scaled character (the Third-Person robot's 0.4) through the scale. A non-uniform scale is taken as the
@@ -2936,19 +2956,21 @@ reported once.
   `Play` and `CrossFade` force a state of the graph's state machines through `AnimationGraphStates::Request` (a name, or
   `<machine node id>/<name>` when machines share it; a fade that is finite and not negative): the machine takes it in
   its next update, which plays the target at its start as the machine's own transitions do, so a fade lasts its seconds
-  from the update after the call (version 1's fades count the update they are asked before). Asked while the controller
-  loads, or while the animator's instance is of an older version of the graph (a re-imported clip or edited clip setup
-  that loaded, a hot reload, not yet made again), the state waits for the new instance (its name is checked then: a
-  state the graph lacks is reported once, as a warning). An instance made again starts each machine that ran in the
-  state the old one was in (or was asked for, with its fade), from the state's start, so a reload never sends a
-  character back to its entry state. A request made before the graph's first update applies only to machines that start
-  in that update; others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine
-  that runs, the first in the order the result's inputs reach them depth first (a `LayerBlend`'s Base before its layers,
-  whatever order the document lists the machines in), until the next update, with the request; `animation.info` reports
-  them for graphs with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the
-  instance (tools, `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter`
-  takes its state machine fallback as a template). Graphs play forwards: a negative component speed holds them.
-  `PlayOnStart`, `Loop` and `Clip` are version 1's.
+  from the update after the call (version 1's fades count the update they are asked before). Asked while the animator's
+  instance is of an older version of the graph (a re-imported clip or edited clip setup that loaded, a hot reload, not
+  yet made again), a state the new graph has is played by the instance that plays on, at once, if it has it too (a jump
+  pressed during the load happens), and the new instance takes it over where it is; otherwise, and while the controller
+  loads, the state waits for the new instance (its name is checked then: a state the graph lacks is reported once, as a
+  warning). An instance made again starts each machine that ran in the state the old one was in, as far through it, or
+  in the state it was asked for (with its fade), from that state's start, so a reload never sends a character back to
+  its entry state. A request made before the graph's first update applies only to machines that start in that update;
+  others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine that runs, the
+  first in the order the result's inputs reach them depth first (a `LayerBlend`'s Base before its layers, whatever order
+  the document lists the machines in), until the next update, with the request; `animation.info` reports them for graphs
+  with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
+  `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter` takes its state
+  machine fallback as a template). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop`
+  and `Clip` are version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
   Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
@@ -2973,9 +2995,13 @@ reported once.
   (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
   loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
   paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones,
-  FootIK on box3d steps, slopes and drops at scales 1 and 0.5), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
+  FootIK on box3d steps, slopes and drops at scales 1 and 0.5 and on a body moved under a foot, hot reloads that play on
+  while the new graph's clips load and continue where they were, states played meanwhile by the instance playing on, with
+  the debugger and a recording following across the swap), `Animation.StateMachine`'s thread test (graph animators
+  give the same poses, motion and events with 1 and 7 threads), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
   version 2 documents are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000`
-  (provisional, target three times `Evaluate1000`'s measurement); the feature scene's "Graph Rig", "Values Rig", "Clip
+  (provisional, target three times `Evaluate1000`'s measurement) and `Perf.Animation.FootIK100` (provisional: 100 legs
+  standing on box3d steps, 200 probes a frame); the feature scene's "Graph Rig", "Values Rig", "Clip
   Rig" (`ClipEventFeatures` hears `Swing.stclip`'s events) and "States Rig" (`AnimationStateFeatures` forces its states).
 
 ### A character's graph: the Third-Person robot
