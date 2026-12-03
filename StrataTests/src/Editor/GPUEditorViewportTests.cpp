@@ -3166,7 +3166,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		const ViewportImageArea& image = panel->GetImageArea();
 		const glm::vec2 imageCenter = image.Min + image.Size * 0.5f;
 		// The axis rings' radius on screen, the Z ring's end its widest point.
-		const float ringRadius = 1.2f * ViewportPanel::c_GizmoPixels;
+		const float ringRadius = 1.2f * ViewportGizmoTool::c_GizmoPixels;
 
 		// A click on the Z ring's end (a handle) without moving: the gizmo's, the selection stays.
 		click(imageCenter + glm::vec2(ringRadius, 0.0f));

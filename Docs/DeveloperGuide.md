@@ -4517,7 +4517,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Clicks pick without blocking (`EditorViewport::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
   Shift adds, empty space clears), as in Blender on the release of a press that did not move past ImGui's drag
   threshold, at the press (`ViewportPanel::UpdateClickPick`): a press on a handle (known once the gizmo saw it in the
-  press's frame: `UpdateGizmo` returns `ImGuizmo::IsOverNow()`, as `IsOver()` is the last frame's) or a drag never
+  press's frame: `ViewportGizmoTool::Update` says whether a handle of the view's own gizmo is, from
+  `ImGuizmo::IsOverNow()` around its `Manipulate`, as `IsOver()` is the last frame's) or a drag never
   changes the selection, and a press beside the handles, inside the gizmo's circle too, picks what is behind them. The
   image is no ImGui item, because ImGuizmo starts a drag only while no item is hovered or active and an item there would
   keep a handle from answering in the first frame the mouse is on it: picks and camera drags take presses at the
@@ -4532,8 +4533,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Esc or a right click during a drag cancels it, as in Blender (`TransformDrag::Cancel`: the entities go back exactly,
   the drag's step, back at its start, is dropped; when its merging ended during the drag, because another step was
   recorded or the scene saved, the restore is a step of its own; the right click starts no fly mode). The gizmo is
-  Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
-  `ViewportPanel::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
+  Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`), drawn by the view's
+  `Panels/ViewportGizmoTool` under an ImGuizmo ID of the view's own (its slot, `ImGuizmo::PushID`), so that a drag
+  belongs to the view it started in; `EditorLayer` calls `ImGuizmo::BeginFrame` once a frame, before the panels.
+  ImGuizmo hit-tests handles against the whole window and clips only their drawing to the view's rectangle, so a view
+  whose gizmo must not take the mouse (a camera drag runs, or the mouse is over another view) draws it disabled
+  (`ViewportGizmoView::Enabled`). Its axes are
+  `ViewportGizmoTool::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
   grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the
   mouse sweeps around the gizmo's center, as Blender's do, so rings seen edge-on still turn; each ring shows (and
   answers on) the arc in front of a plane through the center facing the camera, set back by a tenth of its radius as

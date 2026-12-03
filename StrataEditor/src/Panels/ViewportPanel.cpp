@@ -129,60 +129,10 @@ namespace Strata
 			}
 		}
 
-		ImGuizmo::OPERATION ToImGuizmo(GizmoOperation operation)
-		{
-			switch (operation)
-			{
-				case GizmoOperation::Rotate: return ImGuizmo::ROTATE;
-				case GizmoOperation::Scale:  return ImGuizmo::SCALE;
-				case GizmoOperation::Translate:
-				case GizmoOperation::None:   break;
-			}
-			return ImGuizmo::TRANSLATE;
-		}
-
-		// The transform gizmo in the theme's axis colors, its lines as thick and its handles as easy to grab (relative to the
-		// text) at every UI scale; the handle under the mouse in the accent, opaque and thicker, so it is clear what a press
-		// would take.
-		void ApplyGizmoStyle()
-		{
-			const UI::ThemeColors& colors = UI::GetThemeColors();
-			const float scale = ImGui::GetStyle().FontScaleDpi;
-			const ImGuizmo::Style defaults;
-			ImGuizmo::Style& style = ImGuizmo::GetStyle();
-			style.TranslationLineThickness = defaults.TranslationLineThickness * scale;
-			style.TranslationLineArrowSize = defaults.TranslationLineArrowSize * scale;
-			style.RotationLineThickness = defaults.RotationLineThickness * scale;
-			style.RotationOuterLineThickness = defaults.RotationOuterLineThickness * scale;
-			style.ScaleLineThickness = defaults.ScaleLineThickness * scale;
-			style.ScaleLineCircleSize = defaults.ScaleLineCircleSize * scale;
-			style.HatchedAxisLineThickness = defaults.HatchedAxisLineThickness * scale;
-			style.CenterCircleSize = defaults.CenterCircleSize * scale;
-			style.PickDistanceScale = defaults.PickDistanceScale * scale;
-			style.Colors[ImGuizmo::DIRECTION_X] = colors.AxisX;
-			style.Colors[ImGuizmo::DIRECTION_Y] = colors.AxisY;
-			style.Colors[ImGuizmo::DIRECTION_Z] = colors.AxisZ;
-			style.Colors[ImGuizmo::PLANE_X] = UI::WithAlpha(colors.AxisX, defaults.Colors[ImGuizmo::PLANE_X].w);
-			style.Colors[ImGuizmo::PLANE_Y] = UI::WithAlpha(colors.AxisY, defaults.Colors[ImGuizmo::PLANE_Y].w);
-			style.Colors[ImGuizmo::PLANE_Z] = UI::WithAlpha(colors.AxisZ, defaults.Colors[ImGuizmo::PLANE_Z].w);
-			style.Colors[ImGuizmo::SELECTION] = UI::WithAlpha(colors.Accent, 1.0f);
-			style.HoveredLineThicknessScale = ViewportPanel::c_GizmoHoveredLineScale;
-		}
-
-	}
-
-	float ViewportPanel::GetGizmoClipSize(const glm::vec2& imageSize, float uiScale)
-	{
-		// Clip space spans 2 across the image; ImGuizmo corrects lengths for the aspect ratio so that they are measured
-		// across the longer side.
-		const float longerSide = std::max(imageSize.x, imageSize.y);
-		return longerSide > 0.0f ? 2.0f * c_GizmoPixels * uiScale / longerSide : 0.0f;
 	}
 
 	EditorPanelWindowOptions ViewportPanel::GetWindowOptions(EditorPanelContext&)
 	{
-		ImGuizmo::BeginFrame();
-
 		EditorPanelWindowOptions options;
 		options.NoPadding = true;
 		options.Flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
@@ -258,7 +208,7 @@ namespace Strata
 			m_Piloting = false;
 			m_Click.reset();
 			EndCameraDrag();
-			EndGizmoDrag(context);
+			m_Gizmo.End(context);
 			if (!m_CanvasMode.IsDragging())
 				HandleSelectionShortcuts(panelContext);
 		}
@@ -311,7 +261,8 @@ namespace Strata
 
 		if (view)
 			DrawAgentFlash(context, *view);
-		const bool overGizmoHandle = view && !canvasMode && UpdateGizmo(context, *view);
+		// The view's gizmo, enabled while no camera drag runs (the only view: slot 1).
+		const bool overGizmoHandle = view && !canvasMode && m_Gizmo.Update(context, ViewportGizmoView { 1, m_Image, *view, m_CameraDrag == CameraDrag::None });
 		// A press on a handle is never a pick: the gizmo takes it as a drag of the handle (ImGuizmo starts drags only in the
 		// press's frame, and a handle it drags is under the mouse), or cannot take it while an item of another panel is still
 		// active in that frame.
@@ -354,7 +305,7 @@ namespace Strata
 
 	bool ViewportPanel::IsAnimating() const
 	{
-		return m_CameraDrag != CameraDrag::None || m_GizmoDrag.has_value() || m_CanvasMode.IsDragging() || (!m_FlashBounds.empty() && IsFlashing(Now()));
+		return m_CameraDrag != CameraDrag::None || m_Gizmo.IsDragging() || m_CanvasMode.IsDragging() || (!m_FlashBounds.empty() && IsFlashing(Now()));
 	}
 
 	bool ViewportPanel::IsFlashing(std::chrono::steady_clock::time_point now) const
@@ -371,7 +322,7 @@ namespace Strata
 		m_Click.reset();
 		m_FlashBounds.clear();
 		EndCameraDrag();
-		EndGizmoDrag(context);
+		m_Gizmo.End(context);
 		m_CanvasMode.Reset(context);
 		m_Drag.reset();
 		context.GetViewport().GetPlacementPreview().Clear();
@@ -886,12 +837,12 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		const ImGuiIO& io = ImGui::GetIO();
 		// The selection's shortcuts while the viewport has the keyboard focus, never during a camera fly or a gizmo drag.
-		if (m_CameraDrag != CameraDrag::Fly && !m_GizmoDrag && !ImGuizmo::IsUsing())
+		if (m_CameraDrag != CameraDrag::Fly && !m_Gizmo.IsDragging())
 			HandleSelectionShortcuts(panelContext);
 
 		// Only while the viewport is the target of the keyboard, never while typing or flying (WASD/QE move the camera).
 		// Nor during a gizmo drag, whose operation must not change under it.
-		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || m_GizmoDrag || ImGuizmo::IsUsing() || io.KeyCtrl || io.KeyAlt
+		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || m_Gizmo.IsDragging() || io.KeyCtrl || io.KeyAlt
 			|| io.KeySuper)
 		{
 			return;
@@ -928,10 +879,10 @@ namespace Strata
 		// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
 		// game plays), as in Blender: on the release, so that a press on a handle or a drag never changes the selection; a
 		// press beside the gizmo's handles picks what is behind them. Whether the press is on a handle is known only once
-		// the gizmo saw it this frame (ImGuizmo::IsOver is the last frame's), so OnImGuiRender drops the click after
-		// UpdateGizmo when it was.
+		// the gizmo saw it this frame (ImGuizmo::IsOver is the last frame's), so OnImGuiRender drops the click after the
+		// gizmo's update when it was.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !ImGuizmo::IsUsing())
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !m_Gizmo.IsDragging())
 		{
 			const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
 			m_Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y), mode };
@@ -969,7 +920,7 @@ namespace Strata
 	{
 		const ImGuiIO& io = ImGui::GetIO();
 		// Drags start on the image (not on the gizmo) and continue wherever the mouse goes until the button is released.
-		if (m_CameraDrag == CameraDrag::None && hovered && !ImGuizmo::IsUsing())
+		if (m_CameraDrag == CameraDrag::None && hovered && !m_Gizmo.IsDragging())
 		{
 			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
 				m_CameraDrag = CameraDrag::Fly;
@@ -1028,93 +979,6 @@ namespace Strata
 			Input::SetCursorMode(CursorMode::Normal);
 			m_CursorLocked = false;
 		}
-	}
-
-	////////////////////////////////////////////////////////////////////////////////
-	// Gizmo
-	////////////////////////////////////////////////////////////////////////////////
-
-	bool ViewportPanel::UpdateGizmo(EditorContext& context, const ViewportView& view)
-	{
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
-		Entity primary = context.GetPrimarySelection();
-		// No gizmo over a scene that is being replaced (a scene is being opened): it is read-only.
-		const bool readOnly = context.IsSceneLoading() && !context.IsPlaying();
-		if (!primary || settings.Gizmo == GizmoOperation::None || readOnly)
-		{
-			EndGizmoDrag(context);
-			return false;
-		}
-
-		// A selection changed under a drag (a late pick, automation) ends it: the gizmo now belongs to another entity.
-		if (m_GizmoDrag && !m_GizmoDrag->IsForSelection(context))
-			EndGizmoDrag(context);
-
-		// Esc or a right click cancels a drag, as in Blender. The right click is the drag's: UpdateCamera starts no fly mode
-		// while the gizmo is in use, and the press is over before the gizmo is free again.
-		if (m_GizmoDrag && ImGuizmo::IsUsing() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
-			CancelGizmoDrag(context);
-
-		// Shown but inert while the camera is being dragged.
-		ApplyGizmoStyle();
-		// As large on screen in views of every size (ImGuizmo's default is a fraction of the view).
-		ImGuizmo::SetGizmoSizeClipSpace(GetGizmoClipSize(m_Image.Size, ImGui::GetStyle().FontScaleDpi));
-		ImGuizmo::Enable(m_CameraDrag == CameraDrag::None);
-		ImGuizmo::SetOrthographic(view.Camera.Orthographic);
-		ImGuizmo::SetDrawlist();
-		ImGuizmo::SetRect(m_Image.Min.x, m_Image.Min.y, m_Image.Size.x, m_Image.Size.y);
-
-		const float snapStep = settings.Gizmo == GizmoOperation::Translate ? settings.TranslateSnap
-			: (settings.Gizmo == GizmoOperation::Rotate ? settings.RotateSnap : settings.ScaleSnap);
-		const float snap[3] = { snapStep, snapStep, snapStep };
-		// Ctrl inverts the snap toggle for as long as it is held.
-		const bool snapping = settings.Snap != ImGui::GetIO().KeyCtrl;
-		glm::mat4 world = context.GetActiveScene()->GetWorldTransform(primary);
-		const ImGuizmo::MODE mode = settings.Space == GizmoSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
-		const bool changed = ImGuizmo::Manipulate(&view.Camera.View[0][0], &view.Camera.Projection[0][0], ToImGuizmo(settings.Gizmo), mode, &world[0][0], nullptr,
-			snapping ? snap : nullptr);
-		// This frame's: a gizmo behind the camera (not drawn) has none.
-		const bool overHandle = ImGuizmo::IsOverNow();
-
-		// The frame the mouse is released still carries the last movement (and snap step): apply it, then end the drag.
-		const bool dragging = ImGuizmo::IsUsing();
-		if ((dragging || changed) && !m_GizmoDrag)
-			m_GizmoDrag = TransformDrag::Begin(context, settings.Gizmo);
-		std::string error;
-		if (changed && m_GizmoDrag && !m_GizmoDrag->Update(context, world, &error))
-		{
-			ST_WARN("Transform gizmo: {}", error);
-			EndGizmoDrag(context);
-			return overHandle;
-		}
-		if (!dragging)
-			EndGizmoDrag(context);
-		return overHandle;
-	}
-
-	void ViewportPanel::CancelGizmoDrag(EditorContext& context)
-	{
-		// ImGuizmo forgets its drag (it is enabled again before its next Manipulate); the left button, still held, starts no
-		// other one.
-		ImGuizmo::Enable(false);
-		if (!m_GizmoDrag)
-			return;
-		std::string error;
-		if (!m_GizmoDrag->Cancel(context, &error))
-			ST_WARN("Transform gizmo: the drag could not be cancelled: {}", error);
-		m_GizmoDrag.reset();
-	}
-
-	void ViewportPanel::EndGizmoDrag(EditorContext& context)
-	{
-		// Also cancels ImGuizmo's own drag, which would otherwise stay active while no Manipulate call sees the mouse
-		// released (the entity was deleted or the gizmo hidden); the gizmo is enabled again before its next Manipulate.
-		if (ImGuizmo::IsUsing())
-			ImGuizmo::Enable(false);
-		if (!m_GizmoDrag)
-			return;
-		m_GizmoDrag->End(context);
-		m_GizmoDrag.reset();
 	}
 
 	////////////////////////////////////////////////////////////////////////////////

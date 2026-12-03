@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Editor/EditorViewport.h"
-#include "Editor/TransformEdit.h"
 #include "Panels/CanvasModeView.h"
+#include "Panels/ViewportGizmoTool.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/Widgets.h"
@@ -61,14 +61,6 @@ namespace Strata
 		static constexpr double c_AgentFlashSeconds = 0.6;
 		// The chip shows the latest automation command while a client is connected, and this long after it ran.
 		static constexpr double c_AgentChipSeconds = 60.0;
-		// The length of the transform gizmo's axes on screen, in UI units at UI scale 1, in a view of every size (Blender's
-		// gizmos are about as large).
-		static constexpr float c_GizmoPixels = 75.0f;
-		// The handle under the mouse is drawn in the theme's accent and its lines this many times as thick.
-		static constexpr float c_GizmoHoveredLineScale = 1.5f;
-		// ImGuizmo's size of the gizmo (in clip space across the image's longer side, as ImGuizmo measures it) that draws its
-		// axes c_GizmoPixels long at the UI scale, in an image of `imageSize` UI units.
-		static float GetGizmoClipSize(const glm::vec2& imageSize, float uiScale);
 
 		// The clock the agent chip and the outline go by: std::chrono::steady_clock's unless one is given (tests give their
 		// own, so that what they see does not depend on how long their frames take). AutomationActivity::Finished is a time
@@ -116,8 +108,6 @@ namespace Strata
 		// A left click in the image picks on its release, at the press, unless the mouse moved past the drag threshold or the
 		// gizmo took the press: `imagePress` says whether a press of this frame belongs to the image.
 		void UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress);
-		// Draws the gizmo of the selection and applies its drag; true when a handle is under the mouse this frame.
-		bool UpdateGizmo(EditorContext& context, const ViewportView& view);
 		void DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame);
 		// While a scene is being opened (EditorContext::IsSceneLoading): a card in the middle of the image naming the scene, with
 		// the load's progress. The edited scene stays visible (and read-only) behind it.
@@ -142,9 +132,6 @@ namespace Strata
 		// The preview's label at the pointer.
 		void DrawPlacementLabel(EditorContext& context, const ImVec2& imageMin, const ImVec2& imageMax);
 		void EndCameraDrag();
-		void EndGizmoDrag(EditorContext& context);
-		// Esc or a right click during a gizmo drag: the entities go back where the drag started, with no undo step.
-		void CancelGizmoDrag(EditorContext& context);
 	private:
 		bool m_Focused = false;
 		bool m_Hovered = false;    // The mouse is over the image (and no other window)
@@ -170,7 +157,7 @@ namespace Strata
 		std::vector<std::string> m_PlacementLabel;
 		uint64_t m_PlacementLabelVersion = 0;
 		bool m_CursorLocked = false; // By fly mode
-		std::optional<TransformDrag> m_GizmoDrag;
+		ViewportGizmoTool m_Gizmo; // The transform gizmo (ViewportGizmoTool)
 		// The agent chip's text for the activity and age (in whole seconds) it was made for.
 		// The toolbar's chips across frames: the last ones that do not fit with their labels are drawn as icons, those that
 		// do not fit even so on more rows.

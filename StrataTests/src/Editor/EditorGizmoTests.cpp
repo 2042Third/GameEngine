@@ -6,6 +6,7 @@
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ContentBrowserPanel.h"
+#include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportPanel.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
@@ -273,6 +274,7 @@ namespace
 
 		HarnessEditor& GetEditor() { return m_Editor; }
 		UUID GetEntityID() const { return m_Entity; }
+		const glm::vec3& GetCenter() const { return m_Center; }
 		Entity GetEntity() { return m_Editor.Context().GetActiveScene()->GetEntityByUUID(m_Entity); }
 		const ViewportPanel& GetPanel() const { return *m_Panel; }
 
@@ -334,7 +336,7 @@ namespace
 			const std::optional<ViewportView> view = ResolveSceneView(m_Editor.Context(), static_cast<float>(pixels.x) / static_cast<float>(pixels.y));
 			REQUIRE(view);
 			return ComputeGeometry(view->Camera.View, view->Camera.Projection, view->Camera.Orthographic, image.Min, image.Size, m_Center,
-				ViewportPanel::GetGizmoClipSize(image.Size, ImGui::GetStyle().FontScaleDpi));
+				ViewportGizmoTool::GetGizmoClipSize(image.Size, ImGui::GetStyle().FontScaleDpi));
 		}
 
 		// The vertices the Scene view drew last in a color (its RGB, any alpha) within `reach` pixels of the gizmo's center.
@@ -582,6 +584,119 @@ namespace
 		rig.ResetEntity();
 	}
 
+
+	// Two views of the editor's selection side by side in one window, each with its own gizmo (ViewportGizmoTool, slots 2 and
+	// 3, apart from the Scene view's slot 1), drawn in one frame as one Scene panel draws its views. The editor's own UI is
+	// not drawn meanwhile. GizmoRig's gestures go to view B.
+	class TwoViewRig : public GizmoRig
+	{
+	public:
+		explicit TwoViewRig(EditorRig& editor)
+			: m_Rig(editor)
+		{
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			SetAreas(display.x * 0.5f);
+		}
+
+		// View A from the left edge to `split`, view B from there to the right edge, both looking at the entity the same way.
+		void SetAreas(float split)
+		{
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			m_AreaA.Min = glm::vec2(0.0f);
+			m_AreaA.Size = glm::vec2(split, display.y);
+			m_AreaB.Min = glm::vec2(split, 0.0f);
+			m_AreaB.Size = glm::vec2(display.x - split, display.y);
+			EditorCamera camera;
+			camera.SetTarget(m_Rig.GetCenter());
+			camera.SetOrientation(45.0f, -30.0f);
+			m_ViewA.Camera = camera.GetSceneCamera(m_AreaA.Size.x / m_AreaA.Size.y);
+			m_ViewB.Camera = camera.GetSceneCamera(m_AreaB.Size.x / m_AreaB.Size.y);
+			Frames(2);
+		}
+
+		void SetEnabled(bool enabledA, bool enabledB)
+		{
+			m_EnabledA = enabledA;
+			m_EnabledB = enabledB;
+		}
+
+		GizmoGeometry GetGeometryA() const { return GetGeometryOf(m_ViewA, m_AreaA); }
+		const ViewportImageArea& GetAreaB() const { return m_AreaB; }
+		// Whether each view's handle was under the mouse in the last frame.
+		bool IsOverA() const { return m_OverA; }
+		bool IsOverB() const { return m_OverB; }
+		// Whether a drag of each view ran in any frame since the last call.
+		std::pair<bool, bool> TakeDragged()
+		{
+			const std::pair<bool, bool> dragged(m_DraggedA, m_DraggedB);
+			m_DraggedA = false;
+			m_DraggedB = false;
+			return dragged;
+		}
+
+		ImGuiHarness& GetHarness() override { return m_Rig.GetEditor().Harness; }
+
+		void Frames(int count) override
+		{
+			for (int frame = 0; frame < count; frame++)
+				m_Rig.GetEditor().Harness.Frame([this]() { Draw(); });
+		}
+
+		void SetOperation(GizmoOperation operation) override
+		{
+			m_Rig.GetEditor().Context().GetViewport().GetSettings().Gizmo = operation;
+			Frames(1);
+		}
+
+		void ResetEntity() override
+		{
+			Entity entity = m_Rig.GetEntity();
+			TransformComponent& transform = entity.GetComponent<TransformComponent>();
+			transform.Translation = m_Rig.GetCenter();
+			transform.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+			transform.Scale = glm::vec3(1.0f);
+			entity.MarkModified<TransformComponent>();
+			Frames(2);
+		}
+
+		Pose GetPose() override { return m_Rig.GetPose(); }
+		GizmoGeometry GetGeometry() override { return GetGeometryOf(m_ViewB, m_AreaB); }
+	private:
+		GizmoGeometry GetGeometryOf(const ViewportView& view, const ViewportImageArea& area) const
+		{
+			return ComputeGeometry(view.Camera.View, view.Camera.Projection, false, area.Min, area.Size, m_Rig.GetCenter(),
+				ViewportGizmoTool::GetGizmoClipSize(area.Size, ImGui::GetStyle().FontScaleDpi));
+		}
+
+		void Draw()
+		{
+			EditorContext& context = m_Rig.GetEditor().Context();
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			ImGuizmo::BeginFrame();
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(display);
+			ImGui::Begin("TwoViews", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+			m_OverA = m_ToolA.Update(context, ViewportGizmoView { 2, m_AreaA, m_ViewA, m_EnabledA });
+			m_OverB = m_ToolB.Update(context, ViewportGizmoView { 3, m_AreaB, m_ViewB, m_EnabledB });
+			m_DraggedA = m_DraggedA || m_ToolA.IsDragging();
+			m_DraggedB = m_DraggedB || m_ToolB.IsDragging();
+			ImGui::End();
+		}
+	private:
+		EditorRig& m_Rig;
+		ViewportGizmoTool m_ToolA;
+		ViewportGizmoTool m_ToolB;
+		ViewportImageArea m_AreaA;
+		ViewportImageArea m_AreaB;
+		ViewportView m_ViewA;
+		ViewportView m_ViewB;
+		bool m_EnabledA = true;
+		bool m_EnabledB = true;
+		bool m_OverA = false;
+		bool m_OverB = false;
+		bool m_DraggedA = false;
+		bool m_DraggedB = false;
+	};
 }
 
 TEST_SUITE("Editor.UI.Gizmo")
@@ -652,7 +767,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 			if (shape == Shape::Portrait)
 				REQUIRE(image.y > image.x);
 			if (shape == Shape::Tall)
-				REQUIRE(0.06f * image.y > c_ViewRingFactor * c_RingFactor * ViewportPanel::c_GizmoPixels * specification.ContentScale * 1.1f);
+				REQUIRE(0.06f * image.y > c_ViewRingFactor * c_RingFactor * ViewportGizmoTool::c_GizmoPixels * specification.ContentScale * 1.1f);
 			const glm::vec2 center = rig.GetGeometry().GetScreenCenter();
 			const auto averageRadius = [&](const ImVec4& color)
 			{
@@ -671,7 +786,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		const Measured large = measure({ ImVec2(1920.0f, 1080.0f), 2.0f }, Shape::Wide);
 		INFO("ring radius: ", wide.Ring, " pixels in the wide view, ", narrow.Ring, " in the narrow one, ", tall.Ring, " in the tall one, ", large.Ring,
 			" at UI scale 2; view ring: ", wide.ViewRing, ", ", narrow.ViewRing, ", ", tall.ViewRing, ", ", large.ViewRing);
-		CHECK(wide.Ring == doctest::Approx(c_RingFactor * ViewportPanel::c_GizmoPixels).epsilon(0.02));
+		CHECK(wide.Ring == doctest::Approx(c_RingFactor * ViewportGizmoTool::c_GizmoPixels).epsilon(0.02));
 		CHECK(narrow.Ring == doctest::Approx(wide.Ring).epsilon(0.02));
 		CHECK(tall.Ring == doctest::Approx(wide.Ring).epsilon(0.02));
 		CHECK(large.Ring == doctest::Approx(2.0f * wide.Ring).epsilon(0.02));
@@ -691,7 +806,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		const ImU32 accent = ImGui::ColorConvertFloat4ToU32(UI::WithAlpha(theme.Accent, 1.0f));
 		const GizmoGeometry geometry = rig.GetGeometry();
 		const glm::vec2 center = geometry.GetScreenCenter();
-		const float reach = 2.0f * c_ViewRingFactor * c_RingFactor * ViewportPanel::c_GizmoPixels;
+		const float reach = 2.0f * c_ViewRingFactor * c_RingFactor * ViewportGizmoTool::c_GizmoPixels;
 		// How wide a ring's line is drawn, up to what ImGui adds for anti-aliasing (the same for every line): the spread of
 		// its vertices across the line.
 		const auto measureX = [&](const ImVec4& color)
@@ -742,7 +857,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(rig.FindGizmoVertices(theme.AxisX, reach).empty());
 		float difference = measureX(theme.Accent) - measureY();
 		INFO("the hovered X ring is drawn ", difference, " pixels wider than the Y ring, its lines ", lineThickness, " thick");
-		CHECK(difference == doctest::Approx((ViewportPanel::c_GizmoHoveredLineScale - 1.0f) * lineThickness).epsilon(0.1));
+		CHECK(difference == doctest::Approx((ViewportGizmoTool::c_GizmoHoveredLineScale - 1.0f) * lineThickness).epsilon(0.1));
 
 		// Away from the gizmo: the X ring in its axis color, as thick as the others.
 		rig.GetHarness().MoveMouse(ImVec2(geometry.Min.x + 4.0f, geometry.Min.y + geometry.Size.y - 4.0f));
@@ -827,7 +942,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		// A click on the Z ring without moving: the gizmo's, the selection stays.
 		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
 		press(onRing);
-		CHECK(ImGuizmo::IsUsing());
+		CHECK(ImGuizmo::IsUsingAny());
 		release();
 		CHECK(rig.GetSelected() == rig.GetEntityID());
 
@@ -839,14 +954,14 @@ TEST_SUITE("Editor.UI.Gizmo")
 		editor.Harness.MoveMouse(ImVec2(otherOnRing.x, otherOnRing.y));
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
 		editor.Frames(1);
-		CHECK(ImGuizmo::IsUsing());
+		CHECK(ImGuizmo::IsUsingAny());
 		release();
 		CHECK(rig.GetSelected() == rig.GetEntityID());
 		CHECK(GetTurn(rig.GetPose().Rotation).Degrees < 0.01f);
 
 		// Inside the circle, between the rings: the panel behind the gizmo, picked when the button is released.
 		press(inside);
-		CHECK_FALSE(ImGuizmo::IsUsing());
+		CHECK_FALSE(ImGuizmo::IsUsingAny());
 		CHECK(rig.GetSelected() == rig.GetEntityID());
 		release();
 		CHECK(rig.GetSelected() == panelID);
@@ -936,7 +1051,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 			editor.Frames(1);
 			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
 			editor.Frames(1);
-			REQUIRE(ImGuizmo::IsUsing());
+			REQUIRE(ImGuizmo::IsUsingAny());
 			for (int step = 1; step <= 4; step++)
 			{
 				const float angle = start + glm::radians(10.0f * static_cast<float>(step));
@@ -947,7 +1062,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 			cancel();
 			// Back exactly, no step, the gizmo free; moving on with the left button held turns nothing.
 			CHECK(rig.GetPose().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-			CHECK_FALSE(ImGuizmo::IsUsing());
+			CHECK_FALSE(ImGuizmo::IsUsingAny());
 			editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
 			editor.Frames(2);
 			CHECK(rig.GetPose().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
@@ -1242,5 +1357,66 @@ TEST_SUITE("Editor.UI.Gizmo")
 		// Released away from the chip: no toggle, and nothing picked.
 		CHECK(editor.Context().GetViewport().GetSettings().ShowGrid == grid);
 		CHECK(rig.GetSelected() == rig.GetEntityID());
+	}
+
+	TEST_CASE("Two views in one window: a drag belongs to the view it started in, hover is per view, and a disabled view takes nothing")
+	{
+		EditorRig editorRig;
+		TwoViewRig rig(editorRig);
+		EditorContext& context = editorRig.GetEditor().Context();
+		rig.SetOperation(GizmoOperation::Rotate);
+		rig.ResetEntity();
+		const size_t steps = context.GetUndoStack().GetHistory().size();
+		rig.TakeDragged();
+
+		// The mouse on B's Z ring: B's handle is under it, A's is not.
+		const GizmoGeometry geometryB = rig.GetGeometry();
+		const glm::vec2 onB = geometryB.ToScreen(GetFrontHalf(geometryB, 0)[24]);
+		rig.GetHarness().MoveMouse(ImVec2(onB.x, onB.y));
+		rig.Frames(2);
+		CHECK(rig.IsOverB());
+		CHECK_FALSE(rig.IsOverA());
+		// And on A's: A's handle is under it, B's is not (ImGuizmo's own flag stays on for the rest of the frame).
+		const GizmoGeometry geometryA = rig.GetGeometryA();
+		const glm::vec2 onA = geometryA.ToScreen(GetFrontHalf(geometryA, 0)[24]);
+		rig.GetHarness().MoveMouse(ImVec2(onA.x, onA.y));
+		rig.Frames(2);
+		CHECK(rig.IsOverA());
+		CHECK_FALSE(rig.IsOverB());
+
+		// A drag there turns the entity about Z in B alone: A's gizmo never drags, and the drag is one undo step.
+		CheckDial(rig, onB, GetLoopAxis(0), "B's Z ring");
+		const auto [draggedA, draggedB] = rig.TakeDragged();
+		CHECK(draggedB);
+		CHECK_FALSE(draggedA);
+		CHECK(context.GetUndoStack().GetHistory().size() == steps + 1);
+
+		// A narrow view A whose rings reach into B: ImGuizmo hit-tests them there too (it clips only their drawing), so a press
+		// on A's ring inside B's rectangle takes nothing while A is disabled, as the panel disables every view but the one under
+		// the mouse.
+		rig.SetAreas(120.0f);
+		const GizmoGeometry narrowA = rig.GetGeometryA();
+		std::optional<glm::vec2> insideB;
+		for (int loop = 0; loop < 3; loop++)
+		{
+			for (const glm::vec2& point : GetDrawnRing(narrowA, loop))
+			{
+				if (point.x > rig.GetAreaB().Min.x + 8.0f && (!insideB || point.x > insideB->x))
+					insideB = point;
+			}
+		}
+		REQUIRE(insideB);
+		const std::vector<glm::vec2> path = { *insideB + glm::vec2(0.0f, 20.0f), *insideB + glm::vec2(0.0f, 40.0f) };
+		rig.SetEnabled(false, true);
+		rig.TakeDragged();
+		rig.Drag(*insideB, path);
+		CHECK_FALSE(rig.TakeDragged().first);
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees < 0.01f);
+		// Enabled, A takes the same press: the press does reach A's ring there.
+		rig.SetEnabled(true, true);
+		rig.Drag(*insideB, path);
+		CHECK(rig.TakeDragged().first);
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees > 1.0f);
+		rig.ResetEntity();
 	}
 }

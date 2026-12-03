@@ -55,6 +55,7 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <ImGuizmo.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1042,6 +1043,9 @@ namespace Strata
 		BindingCapture::BeginFrame();
 		// Before the panels: a drag cancelled now is gone for every drop target this frame.
 		UI::CancelDragDropOnEscape();
+		// Once a frame, before the panels: ImGuizmo gathers whether a handle is under the mouse across every gizmo the frame
+		// draws (each Scene view's, under its own ID).
+		ImGuizmo::BeginFrame();
 		EditorPanelContext panelContext = MakePanelContext();
 		if (IsLauncherShown())
 		{
