@@ -218,11 +218,8 @@ TEST_SUITE("FeatureTest")
 		{
 			INFO("Animation graph node type ", descriptor->Name, ": use it where it runs in a version 2 controller (.stanimator) of StrataTests/FeatureTest/Assets");
 			CHECK(named.contains(descriptor->Name));
-			// Whatever makes poses, layers or masks must run; a value type may still wait for a node that reads it (Vector
-			// and Target parameters wait for the nodes that aim and reach).
-			const GraphValueType output = descriptor->Output;
-			if (output == GraphValueType::Pose || output == GraphValueType::Layer || output == GraphValueType::BoneMask)
-				CHECK(ran.contains(descriptor->Name));
+			// Every type runs: poses, layers and masks, and the values, conditions and parameters something reads.
+			CHECK(ran.contains(descriptor->Name));
 		}
 		for (const LogEntry& entry : log.GetEntries())
 		{

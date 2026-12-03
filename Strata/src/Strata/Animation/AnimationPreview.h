@@ -52,6 +52,8 @@ namespace Strata
 		std::string Name;
 		GraphParameterType Type = GraphParameterType::Float;
 		GraphParameterValue Value;
+
+		bool operator==(const AnimationPreviewParameter&) const = default;
 	};
 
 	// What the edit poses cost (tests check that idle updates add nothing).
@@ -133,6 +135,10 @@ namespace Strata
 		// Holds a live request's graph where it is (Update gives it no time) or lets it go on. False without a live request.
 		bool SetPaused(Entity animator, bool paused);
 		bool IsPaused(Entity animator) const;
+		// The values a live request's running graph was given, with its triggers as the graph left them (one it consumed reads
+		// false): what the graph editor's Parameters panel shows a fired trigger by. Null without a running graph, and while
+		// values given since (SetParameters) wait for the next Update.
+		const std::vector<AnimationPreviewParameter>* GetLiveValues(Entity animator) const;
 		// Advances a live request's graph by `seconds` (more than 0, at most c_MaxLiveStep) at the next Update, paused or not.
 		// False, with the reason, without a live request or for another time.
 		bool Step(Entity animator, float seconds, std::string* outError = nullptr);

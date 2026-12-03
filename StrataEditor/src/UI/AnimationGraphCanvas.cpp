@@ -8,6 +8,7 @@
 
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Profiling.h>
 
 #include <imgui_internal.h>
@@ -702,7 +703,8 @@ namespace Strata
 		if (ids.empty())
 			return;
 		const nlohmann::json clipboard = { { c_ClipboardKey, AnimationGraphEdit::Copy(data, registry, m_LayoutGraph, ids) } };
-		ImGui::SetClipboardText(clipboard.dump().c_str());
+		// JsonUtils::Dump replaces invalid UTF-8 (a hand-edited name) instead of throwing as nlohmann's dump does.
+		ImGui::SetClipboardText(JsonUtils::Dump(clipboard).c_str());
 	}
 
 	void AnimationGraphCanvas::PasteClipboard(const glm::vec2& position)

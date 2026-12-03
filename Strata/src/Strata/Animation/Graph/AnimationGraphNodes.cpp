@@ -20,6 +20,7 @@
 #include "Strata/Animation/Graph/StateConditionNodes.h"
 #include "Strata/Animation/Graph/StateMachineNode.h"
 #include "Strata/Animation/Graph/TwoBoneIKNode.h"
+#include "Strata/Animation/Graph/VectorNodes.h"
 #include "Strata/Animation/Graph/ZeroPoseNode.h"
 
 namespace Strata
@@ -34,6 +35,7 @@ namespace Strata
 		RegisterConstValueNodes(registry);
 		RegisterBoolNodes(registry);
 		RegisterFloatNodes(registry);
+		RegisterVectorNodes(registry);
 		RegisterIDNodes(registry);
 		RegisterStateMachineNode(registry);
 		RegisterStateConditionNodes(registry);

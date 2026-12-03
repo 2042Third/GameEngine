@@ -67,7 +67,9 @@ namespace Strata
 		std::optional<AnimationTransform> Resolve(const Skeleton& skeleton, std::span<const JointPose> pose, const AnimationTransform& worldInverse) const;
 	};
 
-	// Solves one two-bone chain for its target, after physics (world targets are where physics left the character).
+	// Solves one two-bone chain for its target after physics: world targets (a transform target or pole in World space) are
+	// where physics left the character. Targets in the character's space or on joints need no world: they solve in the first
+	// stage (TwoBoneIKCharacterTask), so the animator's pose and attachments need not wait for the post-physics stage.
 	struct TwoBoneIKTask
 	{
 		static constexpr const char* c_Name = "TwoBoneIK";
@@ -83,6 +85,14 @@ namespace Strata
 		glm::vec3 RestHinge = glm::vec3(0.0f);
 
 		static bool Execute(const TwoBoneIKTask& task, PoseTaskExecution& execution);
+		// Whether the target or the pole is a transform in the world's space (the task must run after physics).
+		bool NeedsWorld() const;
+	};
+
+	// TwoBoneIKTask for targets and poles that are not in the world's space: it runs in the first stage that reaches it.
+	struct TwoBoneIKCharacterTask : TwoBoneIKTask
+	{
+		static constexpr PoseTaskStage c_Stage = PoseTaskStage::Any;
 	};
 
 	// "TwoBoneIK": its Input's pose with a two-bone chain (the Effector joint, its parent and grandparent) solved to reach a

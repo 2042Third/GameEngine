@@ -153,8 +153,20 @@ namespace Strata
 	{
 		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
 		Scene* scene = GetScene(context);
-		if (resolved && scene)
-			m_View.Draw(*m_State, resolved->Document, *scene);
+		if (!resolved || !scene)
+		{
+			m_Preview.Stop(context.Context);
+			return;
+		}
+		m_Preview.DrawControls(context.Context);
+		m_View.Draw(*m_State, resolved->Document, *scene);
+		// After the view, which brought the preview values up to the document's parameters.
+		m_Preview.Update(context.Context, *m_State, m_State->GetController());
+	}
+
+	void AnimationGraphParametersPanel::OnClosed(EditorPanelContext& context)
+	{
+		m_Preview.Stop(context.Context);
 	}
 
 	void AnimationGraphPropertiesPanel::OnImGuiRender(EditorPanelContext& context)

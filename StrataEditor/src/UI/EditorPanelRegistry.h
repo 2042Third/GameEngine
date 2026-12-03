@@ -73,6 +73,9 @@ namespace Strata
 		virtual void OnImGuiRender(EditorPanelContext& context) = 0;
 		// The window is closed, collapsed or behind another tab this frame: end interactions that hold state.
 		virtual void OnHidden([[maybe_unused]] EditorPanelContext& context) {}
+		// The panel is closed (after OnHidden, every frame it stays closed): end what it runs while it is open, also behind
+		// another tab.
+		virtual void OnClosed([[maybe_unused]] EditorPanelContext& context) {}
 		// The editor is closing. ImGui may be gone already: no ImGui calls.
 		virtual void OnDetach([[maybe_unused]] EditorPanelContext& context) {}
 		// Whether the panel needs frames at the full rate now (a drag or an animation in progress), so the editor does not

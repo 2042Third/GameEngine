@@ -92,6 +92,12 @@ namespace Strata
 		return true;
 	}
 
+	bool TwoBoneIKTask::NeedsWorld() const
+	{
+		const auto inWorld = [](const IKTargetSource& source) { return source.Joint == c_NoJoint && source.Space == IKTargetSpace::World; };
+		return inWorld(Target) || (HasPole && inWorld(Pole));
+	}
+
 	TwoBoneIKNode::TwoBoneIKNode(const AnimationNodeInstantiation& instantiation)
 		: PoseNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(c_InputPin)), m_Target(instantiation.GetInput<TargetValueNode>(c_TargetPin)),
 		m_Pole(instantiation.GetInput<TargetValueNode>(c_PolePin)), m_Enable(instantiation.GetInput<BoolValueNode>(c_EnablePin)),
@@ -207,7 +213,17 @@ namespace Strata
 		task.BlendMode = m_BlendMode;
 		task.Weight = weight;
 		task.RestHinge = m_RestHinge;
-		const PoseTaskIndex ik = context.Tasks->Register(GetNodeIndex(), task, { result.Task });
+		PoseTaskIndex ik = c_NoPoseTask;
+		if (task.NeedsWorld())
+		{
+			ik = context.Tasks->Register(GetNodeIndex(), task, { result.Task });
+		}
+		else
+		{
+			TwoBoneIKCharacterTask characterTask;
+			static_cast<TwoBoneIKTask&>(characterTask) = task;
+			ik = context.Tasks->Register(GetNodeIndex(), characterTask, { result.Task });
+		}
 		if (ik != c_NoPoseTask)
 			result.Task = ik;
 		return result;
@@ -232,13 +248,17 @@ namespace Strata
 		descriptor.Properties.push_back(AnimationNodeProperty::Vector("TargetOffset", glm::vec3(0.0f), "The target's offset from TargetJoint, in that joint's space (metres)"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Enum("TargetSpace", { "Character", "World" }, 0,
 			"The space of transform targets from the Target and Pole inputs: the character's or the world's"));
-		descriptor.Properties.push_back(AnimationNodeProperty::Enum("EffectorRotation", { "Target", "Animated", "Chain" }, 0,
-			"The effector's rotation: the target's, the animation's (in character space), or turned with the chain"));
+		// Animated by default: a target made from a position alone (a Vector, a joint with an offset) would otherwise snap the
+		// hand or foot to that target's rotation as the IK turns on.
+		descriptor.Properties.push_back(AnimationNodeProperty::Enum("EffectorRotation", { "Target", "Animated", "Chain" }, 1,
+			"The effector's rotation: the target's (Target copies the target's rotation, a joint's or the transform's), the "
+			"animation's in character space (Animated, the default: for targets that only say where), or turned with the chain"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Enum("BlendMode", { "Effector", "Pose" }, 0,
 			"How a partial weight applies: by moving the target from the effector (Effector), or by blending the solved joints (Pose)"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("BlendInTime", 0.2f, 0.0f, 10.0f, "Seconds the IK takes to turn fully on"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("BlendOutTime", 0.2f, 0.0f, 10.0f, "Seconds the IK takes to turn fully off"));
 		descriptor.MaxTasksPerUpdate = 1;
+		descriptor.ExtendsReach = true;
 		std::string error;
 		const bool registered = registry.Register(std::move(descriptor), &error);
 		ST_CORE_VERIFY(registered, "{}", error);

@@ -671,8 +671,14 @@ namespace Strata
 		set.GraphBinding = AnimationGraphBinding::Create(*set.Graph, set.SkeletonAsset);
 		for (const std::string& problem : set.GraphBinding->GetProblems())
 			failures.push_back(fmt::format("the animation graph {} on the skeleton {}: {}", DescribeAsset(set.ControllerHandle), DescribeAsset(set.SkeletonHandle), problem));
-		// Where the graph's clips take the joints, whatever plays: nodes that move joints beyond their clips (IK) stay near
-		// them.
+		// Where the graph's clips take the joints, whatever plays. A graph with nodes that move joints beyond their clips (IK,
+		// additive and model-space layers), or with a clip that has no reach, has none (no culling bound, as version 1 has for
+		// a clip without one): an animator the bound would cull while part of it shows would stay frozen.
+		for (const AnimationNodeDefinition& node : set.Graph->GetNodes())
+		{
+			if (node.Descriptor && node.Descriptor->ExtendsReach)
+				return true;
+		}
 		for (const Ref<Asset>& asset : set.GraphResources)
 		{
 			const AnimationClipSource* source = dynamic_cast<const AnimationClipSource*>(asset.get());
@@ -681,6 +687,12 @@ namespace Strata
 				continue;
 			const AnimationClipBinding binding = clip->Bind(*set.SkeletonAsset);
 			const AnimationReach reach = AnimationReach::Compute(*clip, binding, *set.SkeletonAsset, *set.RootMotion);
+			if (!reach.Bounds.IsValid())
+			{
+				set.GraphReach = AnimatorReach();
+				set.GraphRootMotionReach = AnimatorReach();
+				return true;
+			}
 			set.GraphReach.Bounds.Expand(reach.Bounds);
 			set.GraphRootMotionReach.Bounds.Expand(reach.RootMotionBounds);
 			set.GraphReach.Scale = std::max(set.GraphReach.Scale, reach.MaxScale);
@@ -1085,6 +1097,7 @@ namespace Strata
 				// Complete, or failed (the rest pose is written): either way the pose is the update's.
 				instance.ExecutePostPhysicsTasks(graph.PostPhysicsTransform, graph.Local);
 				graph.PostPhysicsPending = false;
+				graph.PostPhysicsUpdate = m_UpdateIndex;
 				const Skeleton& skeleton = instance.GetSkeleton();
 				record.Pose.resize(skeleton.GetJointCount());
 				skeleton.ComputeModelTransforms(graph.Local, record.Pose);
@@ -1101,7 +1114,7 @@ namespace Strata
 			m_Stats.PostPhysics++;
 		}
 		m_PosesVersion++;
-		PlaceAttachments();
+		PlaceAttachments(AttachmentPass::PostPhysics);
 	}
 
 	uint32_t AnimationSystem::CastProbes(AnimatorRecord& record, IPhysicsQueries* physics)
@@ -1309,7 +1322,7 @@ namespace Strata
 		animator.MarkModified<TransformComponent>();
 	}
 
-	void AnimationSystem::PlaceAttachments()
+	void AnimationSystem::PlaceAttachments(AttachmentPass pass)
 	{
 		entt::registry& registry = m_Scene.GetRegistry();
 		for (const auto [handle, attachment] : registry.view<AttachToJointComponent>().each())
@@ -1325,6 +1338,13 @@ namespace Strata
 				continue;
 			record->AttachedUpdate = m_UpdateIndex; // It places parts: posed every update even when WhenVisible (PrepareStep)
 			if (!record->Active || record->PoseVersion == 0 || record->Set == c_NoSet)
+				continue;
+			// A pose that waits for the post-physics stage is placed once it is final (the previous one would be placed in
+			// vain); the post-physics pass places only what that stage finished.
+			const bool finishedLate = record->Graph && record->Graph->PostPhysicsUpdate == m_UpdateIndex;
+			if (pass == AttachmentPass::Posed && record->Graph && record->Graph->PostPhysicsPending)
+				continue;
+			if (pass == AttachmentPass::PostPhysics && !finishedLate)
 				continue;
 			const Skeleton* skeleton = m_Sets[record->Set].SkeletonAsset.get();
 			if (!skeleton)
@@ -1536,8 +1556,9 @@ namespace Strata
 		return record->Instance.CrossFade(assets, state, seconds);
 	}
 
+	template<typename SetStateMachineParameter>
 	bool AnimationSystem::SetControllerParameter(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value,
-		const std::function<bool(AnimatorInstance&, const AnimatorAssets&)>& setStateMachineParameter)
+		const SetStateMachineParameter& setStateMachineParameter)
 	{
 		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
 		if (!record)

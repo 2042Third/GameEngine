@@ -145,26 +145,6 @@ namespace
 		return s_Registry;
 	}
 
-	// Two legs under a pelvis 1 m above the root: hips 0.1 m to the sides, knees 0.45 m below them and 0.15 m forward (+Z),
-	// ankles 0.45 m below the knees, 0.1 m above the ground (the character's origin).
-	Ref<Skeleton> CreateLegsSkeleton()
-	{
-		std::vector<JointPose> rest(8);
-		rest[1].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
-		for (const size_t side : { size_t(0), size_t(1) })
-		{
-			const size_t hip = 2 + side * 3;
-			rest[hip].Translation = glm::vec3(side == 0 ? 0.1f : -0.1f, 0.0f, 0.0f);
-			rest[hip + 1].Translation = glm::vec3(0.0f, -0.45f, 0.15f);
-			rest[hip + 2].Translation = glm::vec3(0.0f, -0.45f, -0.15f);
-		}
-		std::string error;
-		Ref<Skeleton> skeleton = Skeleton::Create({ "Root", "Pelvis", "UpperLeg.L", "LowerLeg.L", "Foot.L", "UpperLeg.R", "LowerLeg.R", "Foot.R" },
-			{ c_NoJoint, 0, 1, 2, 3, 1, 5, 6 }, rest, c_NoJoint, &error);
-		REQUIRE_MESSAGE(skeleton, error);
-		return skeleton;
-	}
-
 	// CreateArmSkeleton's arm under a root, beside a marker joint moved to (0.5, 1, 0.3) and turned 90 degrees about Z: joint
 	// targets and offsets in its space differ from those in the character's.
 	Ref<Skeleton> CreateMarkedArmSkeleton()
@@ -230,7 +210,8 @@ namespace
 	// Rest -> TwoBoneIK (Effector Wrist of the arm) -> result; the Target, Pole and Enable inputs from parameters when asked.
 	Json TwoBoneIKContent(Json properties, bool withTarget = false, bool withPole = false, bool withEnable = false)
 	{
-		Json ik = { { "Effector", "Wrist" }, { "BlendInTime", 0.0 }, { "BlendOutTime", 0.0 } };
+		// The effector takes the target's rotation unless a test says otherwise (the type's default is Animated).
+		Json ik = { { "Effector", "Wrist" }, { "EffectorRotation", "Target" }, { "BlendInTime", 0.0 }, { "BlendOutTime", 0.0 } };
 		if (properties.is_object())
 			ik.update(properties);
 		Json nodes = Array({ NodeJson("Rest", "ReferencePose"), NodeJson("IK", "TwoBoneIK", ik) });
@@ -281,13 +262,14 @@ namespace
 
 TEST_SUITE("Animation.Graph.IK")
 {
-	TEST_CASE("TwoBoneIK reaches its TargetJoint with an offset in that joint's space after physics")
+	TEST_CASE("TwoBoneIK reaches its TargetJoint with an offset in that joint's space before physics")
 	{
 		const Ref<Skeleton> skeleton = CreateMarkedArmSkeleton();
 		GraphTestHarness harness(TwoBoneIKContent({ { "TargetJoint", "Marker" }, { "TargetOffset", Array({ 0.2, 0.3, 0.0 }) } }), skeleton, GetIKTestRegistry());
 		harness.UpdateGraph(1.0f / 60.0f);
-		CHECK(harness.ExecuteStage(PoseTaskStage::PrePhysics) == PoseTaskStatus::PostPhysicsPending);
-		CHECK(harness.ExecuteStage(PoseTaskStage::PostPhysics) == PoseTaskStatus::Complete);
+		// A joint target needs no world: the pose is done in the first stage, and nothing waits for physics.
+		CHECK(harness.ExecuteStage(PoseTaskStage::PrePhysics) == PoseTaskStatus::Complete);
+		CHECK_FALSE(harness.GetInstance().GetTaskList().HasPostPhysicsTasks());
 		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_MarkedWrist), c_MarkerJointOffsetTarget, 1.0e-4f);
 		CHECK(FindNode<TwoBoneIKNode>(harness, "IK")->IsValidSetup());
 		CHECK(std::string(harness.GetInstance().GetTaskList().GetTask(1).Name) == "TwoBoneIK");
@@ -352,6 +334,51 @@ TEST_SUITE("Animation.Graph.IK")
 			SetTarget(harness, "Target", joint);
 			harness.Update(1.0f / 60.0f);
 			CheckNear(ModelPosition(*marked, harness.GetPose(), c_MarkedWrist), glm::vec3(0.5f, 1.0f, 0.3f), 1.0e-4f);
+		}
+	}
+
+	TEST_CASE("TwoBoneIK waits for physics only for targets and poles in the world's space")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		for (const char* space : { "Character", "World" })
+		{
+			CAPTURE(space);
+			GraphTestHarness harness(TwoBoneIKContent({ { "TargetSpace", space } }, true, true), skeleton, GetIKTestRegistry());
+			SetTarget(harness, "Target", TransformTarget(glm::vec3(1.0f, 1.0f, 0.5f)));
+			SetTarget(harness, "Pole", TransformTarget(glm::vec3(0.0f, 1.0f, 2.0f)));
+			harness.UpdateGraph(1.0f / 60.0f);
+			const bool world = std::string_view(space) == "World";
+			CHECK(harness.GetInstance().GetTaskList().HasPostPhysicsTasks() == world);
+			CHECK(harness.ExecuteStage(PoseTaskStage::PrePhysics) == (world ? PoseTaskStatus::PostPhysicsPending : PoseTaskStatus::Complete));
+		}
+		// A joint target with a world pole still waits: the pole is read where physics left the character.
+		GraphTestHarness mixed(TwoBoneIKContent({ { "TargetSpace", "World" }, { "TargetJoint", "Wrist" } }, false, true), skeleton, GetIKTestRegistry());
+		SetTarget(mixed, "Pole", TransformTarget(glm::vec3(0.0f, 1.0f, 2.0f)));
+		mixed.UpdateGraph(1.0f / 60.0f);
+		CHECK(mixed.GetInstance().GetTaskList().HasPostPhysicsTasks());
+	}
+
+	TEST_CASE("TwoBoneIK keeps the animation's effector rotation unless told to take the target's")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		const glm::quat turned = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+		const glm::vec3 animatedUp = glm::vec3(ModelTransforms(*skeleton, skeleton->GetRestPose())[2][1]);
+		for (const bool byDefault : { true, false })
+		{
+			CAPTURE(byDefault);
+			// Without the property the type's default applies (Animated); "Target" copies the target's turn.
+			Json content = TwoBoneIKContent({}, true);
+			for (Json& node : content["Graph"]["Nodes"])
+			{
+				if (node["Id"] == "IK" && byDefault)
+					node["Properties"].erase("EffectorRotation");
+			}
+			GraphTestHarness harness(content, skeleton, GetIKTestRegistry());
+			SetTarget(harness, "Target", TransformTarget(glm::vec3(1.0f, 1.0f, 0.5f), turned));
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), 2), glm::vec3(1.0f, 1.0f, 0.5f), 1.0e-4f);
+			const glm::vec3 up = glm::vec3(ModelTransforms(*skeleton, harness.GetPose())[2][1]);
+			CheckNear(up, byDefault ? animatedUp : turned * glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-4f);
 		}
 	}
 

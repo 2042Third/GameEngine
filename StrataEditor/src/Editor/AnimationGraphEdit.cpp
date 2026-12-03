@@ -6,12 +6,14 @@
 
 #include <Strata/Core/JsonUtils.h>
 
+#include <glm/glm.hpp>
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>

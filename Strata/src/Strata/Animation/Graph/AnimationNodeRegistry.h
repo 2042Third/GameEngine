@@ -174,6 +174,9 @@ namespace Strata
 		// nodes that need a clip behind an input (VelocityBasedSpeedScale, VelocityBlend, clip selectors) check it when the
 		// graph compiles (PoseNodeHelpers::IsClipReference).
 		bool IsClipReference = false;
+		// Whether a node of the type may move joints beyond where the graph's clips take them (IK, additive and model-space
+		// layers): an animator whose graph has one has no reach from its clips (no culling bound, as for a clip without one).
+		bool ExtendsReach = false;
 		// The pose tasks a node of the type registers per update at most (sizes the instance's task list), and the probes
 		// it requests (GraphContext::RequestProbe; sizes the instance's probe buffer).
 		uint32_t MaxTasksPerUpdate = 0;

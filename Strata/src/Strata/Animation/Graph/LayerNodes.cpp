@@ -277,6 +277,8 @@ namespace Strata
 			"Whether the root motion is the base's alone (else the layers' blends in by their weights and root motion weights)"));
 		// The base's default pose and a blend per layer.
 		blend.MaxTasksPerUpdate = 1 + LayerBlendNode::c_MaxLayers;
+		// Additive and model-space layers move joints beyond any one clip's reach.
+		blend.ExtendsReach = true;
 		registered = registry.Register(std::move(blend), &error);
 		ST_CORE_VERIFY(registered, "{}", error);
 	}
