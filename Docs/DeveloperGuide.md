@@ -4529,8 +4529,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   primary one, local transforms are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the
   transform's update signal so physics follows, and a drag is one undo step (while playing: the running scene, no undo);
   Esc or a right click during a drag cancels it, as in Blender (`TransformDrag::Cancel`: the entities go back exactly,
-  the drag's step, back at its start, is dropped, and the right click starts no fly mode). The gizmo is Strata's copy of
-  ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
+  the drag's step, back at its start, is dropped; when its merging ended during the drag, because another step was
+  recorded or the scene saved, the restore is a step of its own; the right click starts no fly mode). The gizmo is
+  Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
   `ViewportPanel::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
   grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the
   mouse sweeps around the gizmo's center, as Blender's do, so rings seen edge-on still turn; each ring shows (and

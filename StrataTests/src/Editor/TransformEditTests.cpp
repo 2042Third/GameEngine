@@ -253,6 +253,52 @@ TEST_SUITE("Editor.TransformEdit")
 		CHECK_FALSE(context.GetUndoStack().CanUndo());
 	}
 
+	TEST_CASE("A drag cancelled after a save during it restores exactly, as an undo step of its own; while playing, with none")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity box = CreateEntity(scene, "Box", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f, 40.0f, 0.0f), glm::vec3(1.5f));
+		const TransformComponent start = box.GetComponent<TransformComponent>();
+		context.Select(box.GetUUID());
+
+		// A save during the drag ends its step's merging (UndoStack::Record never merges into a saved step): the restore
+		// cannot be absorbed, so it is recorded after the drag's step and the scene is back exactly.
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Rotate);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, Compose(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 25.0f), glm::vec3(1.0f)) * drag->GetStartTransform()));
+		context.GetUndoStack().MarkSaved();
+		REQUIRE(drag->Cancel(context));
+		const TransformComponent& now = box.GetComponent<TransformComponent>();
+		CHECK(now.Translation == start.Translation);
+		CHECK(now.Rotation == start.Rotation);
+		CHECK(now.Scale == start.Scale);
+		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+		// Undo takes back the restore, then the drag.
+		REQUIRE(context.Undo());
+		CHECK(box.GetComponent<TransformComponent>().Rotation != start.Rotation);
+		REQUIRE(context.Undo());
+		CHECK(box.GetComponent<TransformComponent>().Rotation == start.Rotation);
+
+		// While playing: the running copy goes back exactly, the edited scene and the history stay as they were.
+		const nlohmann::json edited = Snapshot(context);
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(context.Play());
+		Entity running = context.GetActiveScene()->GetEntityByUUID(box.GetUUID());
+		REQUIRE(running);
+		const TransformComponent runningStart = running.GetComponent<TransformComponent>();
+		drag = TransformDrag::Begin(context, GizmoOperation::Scale);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, Compose(glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(2.0f, 1.0f, 1.0f)) * drag->GetStartTransform()));
+		REQUIRE(running.GetComponent<TransformComponent>().Scale != runningStart.Scale);
+		REQUIRE(drag->Cancel(context));
+		CHECK(running.GetComponent<TransformComponent>().Translation == runningStart.Translation);
+		CHECK(running.GetComponent<TransformComponent>().Rotation == runningStart.Rotation);
+		CHECK(running.GetComponent<TransformComponent>().Scale == runningStart.Scale);
+		CHECK(context.GetUndoStack().GetHistory() == history);
+		context.Stop();
+		CHECK(Snapshot(context) == edited);
+	}
+
 	TEST_CASE("Selected entities follow the primary one; selected descendants are not moved twice")
 	{
 		EditorContext context(EditorContextSpecification { false });

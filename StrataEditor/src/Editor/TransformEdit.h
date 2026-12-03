@@ -78,8 +78,10 @@ namespace Strata
 		// Ends the drag: the next edit starts a new undo step.
 		void End(EditorContext& context);
 		// Puts every dragged entity back exactly as it was when the drag started and ends the drag. The drag's undo step,
-		// back at its start, changes nothing and is dropped, so the undo stack is as before the drag. Fails (changing
-		// nothing, the drag still ended) where Update would.
+		// back at its start, changes nothing and is dropped, so the undo stack is as before the drag; when its merging was
+		// ended during the drag (another step was recorded, or the scene was saved), the restore is a step of its own
+		// instead, which undo reverts like any other. While playing, nothing is recorded. Fails (changing nothing, the drag
+		// still ended) where Update would.
 		bool Cancel(EditorContext& context, std::string* outError = nullptr);
 	private:
 		struct DraggedEntity
