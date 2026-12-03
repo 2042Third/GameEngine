@@ -887,17 +887,19 @@ exercised by it.
   - a feature script fails a check or does not complete, a script class never runs, or the run logs a warning or error
     other than the messages the scripts log on purpose (`c_ExpectedLogMessages` in `FeatureTestUtils.cpp`);
   - an asset type has no asset in the project, an asset imports with warnings, or importing rewrites a `.meta` file;
-  - a registered animation graph node type is in no version 2 controller (`.stanimator`) of the project, a type whose
-    output is a pose, layer or bone mask never runs there (is never among the instance's active nodes in 30 updates; a
-    value type may wait for a node that reads it), or a controller does not run in `Tests::GraphTestHarness` on the
-    project's skeleton (Animation, "Animation graphs");
+  - a registered animation graph node type is in no version 2 controller (`.stanimator`) of the project, a type never
+    runs there (is never among the instance's active nodes in 30 updates: values and conditions count once something
+    reads them, so a value type needs a reader that runs, a condition a transition of a state that plays), or a
+    controller does not run in `Tests::GraphTestHarness` on the project's skeleton (Animation, "Animation graphs");
   - a registered project settings section is not set in `FeatureTest.stproj`, or set to its default.
 - **Extending the feature test:** a new component gets an entity (or joins one) in `Feature.stscene` with a non-default
   value for every property; edit the JSON, or open a copy of the project in the editor, edit and save, and copy the
   scene back. A new script API is called from a feature script (extend the matching `Scripts/*Features.cpp`, or add a
   class with an entity in the scene and journal its `OnCreate`) that `Expect`s its effect; a new host function is also
   listed in `ST_SCRIPT_HOST_FUNCTIONS`. A new asset type gets a small asset with its `.meta` in `Assets/`. A new animation
-  graph node type goes into a version 2 controller of `Assets/Animations/` (`ArmGraph.stanimator`). A new project
+  graph node type goes into a version 2 controller of `Assets/Animations/` where it runs (`ArmGraph.stanimator`;
+  `ArmChecks.stanimator` holds values only a transition of its entry state reads, and the event conditions of those
+  transitions). A new project
   settings section gets a value in `FeatureTest.stproj` (set it in a copy opened in the editor and copy the file back).
   Messages scripts log on purpose go into `c_ExpectedLogMessages`.
 
@@ -2449,7 +2451,11 @@ Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nod
     list matches no id (`c_NoAnimationID`).
   - `Graph/Easing.h`: Esoterica's curves (`Linear`, then `In`, `Out`, `InOut` of Quad, Cubic, Quart, Quint, Sine, Expo,
     Circ); `Easing::Evaluate(operation, t)` clamps `t` to [0, 1] (NaN is 0).
-  - Cut for now: `FloatSpring`, `FloatCurve`, the cached value nodes, angle math and vector nodes.
+  - `Graph/VectorNodes.h` (Esoterica's `Animation_RuntimeGraphNode_Vectors.*`): `VectorInfo` outputs a component of its
+    `Vector` input or its length (`Info`: `X`, `Y`, `Z`, `Length`; a length that overflows is 0), so Vector parameters
+    and constants have a reader. Esoterica's horizontal and vertical angles to the character's forward are not ported (a
+    character's forward axis is not fixed for graphs), nor `VectorCreate` and `VectorNegate`.
+  - Cut for now: `FloatSpring`, `FloatCurve`, the cached value nodes, angle math and the other vector nodes.
 - **Cached poses** (`Graph/CachedPose.h`): the instance owns a `CachedPoseStore` sized when it is made, never pooled
   memory a worker lends, so a pose written in one update is there in the next on any thread. A node type declares how
   many it holds (`AnimationNodeDescriptor::MaxCachedPoses`, at most `c_MaxCachedPosesPerNode`, pose nodes only); the
@@ -2496,8 +2502,11 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   (`AnimationGraphDefinition::GetResources`; a resource of a type the controller's registry does not accept for the
   property, `AnimationNodeRegistry::AcceptsAssetType`, or one that fails to load, is missing: its node plays nothing and
   the set reports it once), makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of
-  the clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. Animators wait while a
-  resource loads. Each change gives the set a new `GraphVersion`.
+  the clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. A graph with a node type
+  that moves joints beyond its clips (`AnimationNodeDescriptor::ExtendsReach`: TwoBoneIK, FootIK, LayerBlend's additive
+  and model-space layers) or a clip without a reach has none (no culling bound, as version 1 has for such a clip), so a
+  `WhenVisible` animator is never culled while part of it shows. Animators wait while a resource loads. Each change gives
+  the set a new `GraphVersion`.
 - **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
   `AnimationGraphInstance`, its event tracker and its local pose; it is made (again) in the synchronization step when the
   set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type;
@@ -2516,15 +2525,21 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
   (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above the
   animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's entity
-  does not stand on its own capsule), else the animator's body. Then the post-physics tasks run in jobs, and the poses
-  are published and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Graphs
-  without post-physics tasks publish in the update, as version 1 animators do.
+  does not stand on its own capsule), else the animator's body. A probe's `MaxDistance` is the world's (a node scales its
+  character-space reach by `WorldTransform.Scale`). Then the post-physics tasks run in jobs, and the poses are published
+  and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Attachments of such a graph
+  are placed once, by `OnLateUpdate` (`AttachmentPass::PostPhysics`), never in the update with the pose before; bodies
+  they carry are where the pose put them for the next frame's physics (a frame behind, as for any pose). Graphs without
+  post-physics tasks publish in the update, as version 1 animators do. The Scripting system's `OnLateUpdate` runs before
+  Animation's: a script that reads `GetJointTransform` in its late update (a camera following a hand, aiming) sees the
+  previous frame's pose of a graph that finishes after physics, and this frame's of one that does not.
 - **Culling:** an unseen `WhenVisible` graph still updates (events, root motion and parameters go on exactly as in a
   visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time by running the
   tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated
   again: an update, even of zero seconds, consumes triggers and may take transitions, which wait for the game to go on.
 - **Events and root motion:** the tracker's new events from the active branch that are not ignored reach the listeners
-  (`IAnimationEventSource`, scripts' `OnAnimationEvent`) once, with no state name and time 0 (an event sampled twice in
+  (`IAnimationEventSource`, scripts' `OnAnimationEvent`) once, when they start, with no state name and time 0 (unlike
+  version 1, whose state events carry their state and time; a duration event is reported at its start only; an event sampled twice in
   the update it starts in, on both sides of a loop seam or in a state left and entered again, is new once, with its
   most relevant sample). The tracker follows `c_GraphEventCapacity` (64) distinct events at once (more are dropped and
   counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
@@ -2533,7 +2548,9 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   not set a Trigger here; a Float must be finite). States belong to state machines: `Play`, `CrossFade` and `PlayClip`
   refuse graph animators (they reach graph state machines once those land), and the state queries answer as for no
   state. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
-  `animation.info`). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
+  `animation.info`). Game code cannot set Vector, ID or Target parameters yet (neither `IAnimatorControl` nor the script
+  ABI has setters for them): graphs read them from their defaults, the preview and tests. The setters are
+  per-frame calls that allocate nothing (`SetControllerParameter` takes its state machine fallback as a template). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
   version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
@@ -2543,12 +2560,22 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   editor passes its frame time; at most `c_MaxLiveStep` per update), `SetParameters` gives the running graph the values
   that changed (those no longer given go back to their defaults; a trigger the graph consumed fires again when given
   true again) without starting it over, so transitions, blends and eases answer a change as in play, `SetPaused` holds it
-  and `Step` advances it by a time. `AnimationPreviewStats::GraphUpdates` counts the graph updates previews ran. A state
-  asked of a graph, or values asked of an animator without a graph that compiles, is the request's fault.
+  and `Step` advances it by a time. `GetLiveValues` gives the values the running graph was given, its triggers as it left
+  them. `AnimationPreviewStats::GraphUpdates` counts the graph updates previews ran. A state asked of a graph, or values
+  asked of an animator without a graph that compiles, is the request's fault.
+- **The graph editor's preview** (`UI/AnimationGraphPreview.h`, `AnimationGraphPreviewLink`, drawn and driven by the
+  Parameters panel): while the scene is edited, the selected animator whose controller is the edited graph runs it live
+  with the panel's preview values (`AnimationGraphEditorState::GetPreviewValues`, compared by `GetPreviewVersion` and the
+  document version; a Target value is a character-space point). Changed values reach the running graph without starting
+  it over; an edit of the graph starts it over (the controller is replaced); a fired trigger shows "Set" until the graph
+  consumed it. Pause, Step (1/60 s) and Restart sit beside the Preview toggle, with a note saying why nothing runs (no
+  such animator selected, the game playing, another preview posing the animator: an `animation.preview` request or the
+  Clip Timeline's is left alone until Restart). Closing the panel ends its request (`EditorPanel::OnClosed`); behind
+  another tab the graph goes on. Test: `Editor.UI.AnimationGraphPreview`.
 - **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
   (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
   loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
-  paused frames that update nothing), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
+  paused frames that update nothing, FootIK on box3d steps, slopes and drops at scales 1 and 0.5), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
   are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three
   times `Evaluate1000`'s measurement); the feature scene's "Graph Rig" and "Values Rig".
 
@@ -2793,11 +2820,17 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
 - **TwoBoneIK** (node type, category IK): Input pose, optional Target (a transform in `TargetSpace`, Character or World,
   or a joint with an offset in its or the character's space), optional Pole and optional Enable; without a Target input
   the `TargetJoint` property and `TargetOffset` (in that joint's space) are the target. An unset target, a joint the
-  skeleton lacks or an effector with fewer than two parents passes the input through (`IsValidSetup`).
+  skeleton lacks or an effector with fewer than two parents passes the input through (`IsValidSetup`). `EffectorRotation`
+  is `Animated` by default (the animation's rotation in character space): a target made from a position alone (a Vector,
+  a joint and an offset) would otherwise snap the hand or foot to that target's rotation as the IK turns on; `Target`
+  copies the target's rotation (a weapon's grip), `Chain` turns it with the chain. Esoterica's `chainRotationWeight` (a
+  twist towards the reference pose's bend plane) is not ported: the Pole input and the rest hinge say the bend plane,
+  and an arm without a Pole bends in its animated plane (Esoterica's weight 0).
 - **FootIK** (node type): LeftFoot and RightFoot (ankles; their parents and grandparents are knees and hips), Pelvis
   (optional), `LayerMask`. Each update it requests two probes (`GraphContext::RequestProbe`): straight down in the
   character's space from the hip's height above where the foot was in the last update (the rest pose at first), reaching
-  `MaxStepDown` below the character. After physics its task reads the hits in character space (the hit's plane at the
+  `MaxStepDown` below the character (the ray's length is that reach times the animator's scale: probes are cast in the
+  world). After physics its task reads the hits in character space (the hit's plane at the
   foot, since the character moved after the probe was aimed), lowers the pelvis by the lower foot's ground (at most
   `MaxPelvisDrop`, at `PelvisSpeed`), moves each foot by its ground's height, turns it to the ground's normal (at most
   `MaxFootAngle`) and solves the legs, straight legs bending towards `KneeDirection`. While the input's Foot events say a
@@ -2810,10 +2843,15 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
 - **State between updates:** the foot IK task keeps its feet, pelvis offset and locks in its node (`FootIKRuntime`,
   reached through the task's pointer); only this animator's update and stages touch it, so evaluation stays parallel and
   deterministic (`Animation.Graph.IK` compares runs with 1 and 7 threads bit for bit).
-- **Both tasks run after physics** (`PoseTaskStage::PostPhysics`): world targets and probe hits are read at the world
-  transform physics left the animator at. The animation system casts the probes and runs the stage (`AnimationSystem`'s
-  graph path); tests inject results with `GraphTestHarness::SetProbeResult`. Suites: `Animation.Graph.IK.Solver` (the
-  solver) and `Animation.Graph.IK` (the nodes on the harness); the feature project's `ArmIK.stanimator` uses both nodes.
+- **Stages:** FootIK's task runs after physics (`PoseTaskStage::PostPhysics`): probe hits are read at the world
+  transform the frame draws the animator at. TwoBoneIK's runs after physics only when its target or pole is a transform
+  in World space (`TwoBoneIKTask`); targets in the character's space and joint targets need no world, so it runs in the
+  first stage (`TwoBoneIKCharacterTask`, stage Any) and the animator's pose and attachments do not wait for the
+  post-physics stage (a hand on a weapon). The animation system casts the probes and runs the stage ([Graphs in the
+  Animation system](#graphs-in-the-animation-system)); tests inject results with `GraphTestHarness::SetProbeResult`.
+  Suites: `Animation.Graph.IK.Solver` (the solver), `Animation.Graph.IK` (the nodes on the harness) and
+  `Animation.Graph.System` (FootIK through the system's probes on box3d colliders); the feature project's
+  `ArmIK.stanimator` uses both nodes.
 
 ## Physics
 
@@ -3378,7 +3416,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     policy (`idleAfterSeconds`, `idleFrameRate`, `unfocusedIdleFrameRate`, `activeFrameRate`) beside `cap`, `idle` and
     `throttling`, and `editor.perf`'s `interval` the time from one frame's start to the next, which is how a cap is
     verified. Headless editors, `--frames` runs and command scripts are never throttled; a panel that
-    animates without input reports it through `EditorPanel::IsAnimating`. The frame time the status bar, the viewport's
+    animates without input reports it through `EditorPanel::IsAnimating`. `EditorPanel::OnHidden` runs whenever a panel
+    is not drawn (closed, collapsed, behind another tab), `OnClosed` (after it) only while the panel is closed: work a
+    panel keeps going for the person (the graph editor's live preview) ends there, not when a tab hides it. The frame time the status bar, the viewport's
     stats and `editor.status` (`editor.frameRate.frameMilliseconds`, with the measured rate) show is what frames cost
     (`Application::GetLastFrameWorkTime`: CPU time without the waits for the GPU, the display and the frame rate cap;
     `EditorPanelContext::Frame` for panels), so an idle editor does not read as a slow one.
@@ -4363,7 +4403,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   graph, `AnimationControllerUpgrade`: one undo step, the answer's `notes` saying what plays differently and
   `eventsDropped` the states whose events it drops; graphs, and controllers with state events unless `dropEvents`, are
   refused) and `animation.preview {entity, state?, clip?, time?, parameters?, live?, stop?}` (`parameters`: a graph's
-  values by name; `live`: the graph keeps playing at the editor's frame rate):
+  values by name, an ID as its name or as `animation.info` reports it, `#` and 16 hex digits of its hash, a Vector as three
+  numbers; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
   `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show their skeleton's
   rest pose, so skinned characters stand as in play before their first animation, or with `viewport.setSettings
