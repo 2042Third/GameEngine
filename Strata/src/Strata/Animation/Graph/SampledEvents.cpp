@@ -180,8 +180,10 @@ namespace Strata
 					break;
 				}
 			}
+			// New: sampled twice in one update (a duration event on both sides of a loop seam, a state left and entered again
+			// in a transition), it is new once, with its most relevant sample.
 			if (!found)
-				Push(m_New, event);
+				AddMostRelevant(m_New, event);
 		}
 		// What was being received and was not this update has ended.
 		for (const SampledEvent& event : m_Previous)

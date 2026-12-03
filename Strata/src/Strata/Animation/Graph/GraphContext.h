@@ -67,8 +67,10 @@ namespace Strata
 	constexpr GraphProbeIndex c_NoGraphProbe = -1;
 
 	// A ray a node needs cast into the world before its post-physics tasks run (foot IK's ground probes). Nodes request
-	// probes during the update (in a job); the animation system casts them on the main thread after physics and gives the
-	// instance the results; the node's post-physics task reads them by the index the request returned.
+	// probes during the update (in a job), in the world of the update's WorldTransform; the animation system casts them on
+	// the main thread after physics, carried along with the animator to where the frame draws it (the post-physics stage's
+	// world transform), and gives the instance the results; the node's post-physics task reads them by the index the
+	// request returned.
 	struct GraphProbeRequest
 	{
 		glm::vec3 Origin = glm::vec3(0.0f); // World space
@@ -149,7 +151,7 @@ namespace Strata
 		uint32_t UpdateID = 0;
 		float DeltaTime = 0.0f;
 		BranchState Branch = BranchState::Active;
-		AnimationTransform WorldTransform; // The animator's entity in the world (without scale), before physics
+		AnimationTransform WorldTransform; // The animator's entity in the world (with its uniform scale), before physics
 		AnimationTransform WorldTransformInverse;
 		std::span<GraphParameterValue> Parameters;
 		std::span<GraphNode* const> Nodes;

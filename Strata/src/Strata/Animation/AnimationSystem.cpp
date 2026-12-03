@@ -75,26 +75,55 @@ namespace Strata
 			return error.empty() ? std::string("it did not load") : error;
 		}
 
-		// An entity's world transform as graphs take it: its position and rotation, without scale (nodes and probes work in
-		// meters of the world).
-		AnimationTransform ToAnimationTransform(const glm::mat4& world)
+		bool IsFinite(const glm::vec3& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+		// The relative difference between an entity's scale factors past which a graph's uniform scale (their mean) is reported.
+		constexpr float c_NonUniformScaleTolerance = 1.0e-3f;
+
+		// An entity's world transform as graphs take it: its position, rotation and uniform scale (the poses are in the
+		// entity's model space, which its scale scales, so world-space probes and targets come into it through the scale).
+		// A non-uniform scale is taken as the mean of its factors (outNonUniform); one that is not finite or positive as 1.
+		AnimationTransform ToAnimationTransform(const glm::mat4& world, bool* outNonUniform = nullptr)
 		{
 			AnimationTransform transform;
 			transform.Translation = glm::vec3(world[3]);
 			glm::vec3 translation;
 			glm::quat rotation;
 			glm::vec3 scale;
+			if (outNonUniform)
+				*outNonUniform = false;
 			if (Math::DecomposeTransform(world, translation, rotation, scale) && std::isfinite(rotation.x) && std::isfinite(rotation.y)
 				&& std::isfinite(rotation.z) && std::isfinite(rotation.w))
+			{
 				transform.Rotation = glm::normalize(rotation);
-			if (!(std::isfinite(transform.Translation.x) && std::isfinite(transform.Translation.y) && std::isfinite(transform.Translation.z)))
+				const glm::vec3 factors = glm::abs(scale);
+				const float uniform = (factors.x + factors.y + factors.z) / 3.0f;
+				if (IsFinite(factors) && std::isfinite(uniform) && uniform > 0.0f)
+				{
+					transform.Scale = uniform;
+					const float spread = std::max({ factors.x, factors.y, factors.z }) - std::min({ factors.x, factors.y, factors.z });
+					if (outNonUniform)
+						*outNonUniform = spread > c_NonUniformScaleTolerance * uniform;
+				}
+			}
+			if (!IsFinite(transform.Translation))
 				transform.Translation = glm::vec3(0.0f);
 			return transform;
 		}
 
-		bool IsFinite(const glm::vec3& value)
+		// Carries a probe a node asked for in the world of the update's transform (`from`) along with the animator to where
+		// the frame draws it (`to`): a ray placed relative to the character stays where it was relative to it.
+		GraphProbeRequest MoveProbe(const GraphProbeRequest& request, const AnimationTransform& from, const AnimationTransform& to)
 		{
-			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+			const AnimationTransform toCharacter = from.GetInverse();
+			GraphProbeRequest moved = request;
+			moved.Origin = to.TransformPoint(toCharacter.TransformPoint(request.Origin));
+			moved.Direction = to.TransformDirection(toCharacter.TransformDirection(request.Direction));
+			moved.MaxDistance = request.MaxDistance * (to.Scale / from.Scale);
+			return moved;
 		}
 
 	}
@@ -826,8 +855,18 @@ namespace Strata
 		// nodes and tasks read; jobs only read it.
 		for (AnimatorRecord& record : m_Records)
 		{
-			if (!record.Removed && record.Graph)
-				record.Graph->WorldTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)));
+			if (record.Removed || !record.Graph)
+				continue;
+			bool nonUniform = false;
+			record.Graph->WorldTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)), &nonUniform);
+			if (nonUniform && !record.Graph->ScaleReported)
+			{
+				// Graphs place joints at world-space targets through one scale; once per graph instance.
+				record.Graph->ScaleReported = true;
+				const NameComponent* name = m_Scene.GetRegistry().try_get<NameComponent>(record.Handle);
+				ST_CORE_WARN("Animator '{}': its animation graph takes the entity's non-uniform scale as the uniform scale {}",
+					name ? name->Name : std::string(), record.Graph->WorldTransform.Scale);
+			}
 		}
 
 		// On the job system, every animator at once: those whose activity, assets and played clip are as they were step right
@@ -982,12 +1021,14 @@ namespace Strata
 		if (m_Work.empty())
 			return;
 
-		// On the main thread, before the jobs: where physics left each animator, and its probes, cast in one batch.
+		// On the main thread, before the jobs: where the frame draws each animator after the physics steps (interpolated when
+		// the scene interpolates: the skinned mesh is drawn there, so joints placed at probe hits land on them on screen), and
+		// its probes, carried there and cast in one batch.
 		IPhysicsQueries* physics = m_Scene.GetService<IPhysicsQueries>();
 		for (size_t item = 0; item < m_Work.size(); item++)
 		{
 			AnimatorRecord& record = m_Records[m_Work[item]];
-			record.Graph->PostPhysicsTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)));
+			record.Graph->PostPhysicsTransform = ToAnimationTransform(m_Scene.GetDrawnTransform(Entity(record.Handle, &m_Scene)));
 			m_Stats.Probes += CastProbes(record, physics);
 		}
 
@@ -1023,22 +1064,39 @@ namespace Strata
 
 	uint32_t AnimationSystem::CastProbes(AnimatorRecord& record, IPhysicsQueries* physics)
 	{
-		AnimationGraphInstance& instance = *record.Graph->Instance;
+		GraphPlayback& graph = *record.Graph;
+		AnimationGraphInstance& instance = *graph.Instance;
 		const std::span<const GraphProbeRequest> requests = instance.GetProbeRequests();
 		const std::span<GraphProbeResult> results = instance.GetProbeResults();
+		if (requests.empty())
+			return 0;
+		// The animator's own body is not the ground it stands on, nor is the character it rides (a mesh under the entity of a
+		// character controller, whose capsule a foot's ray may cross): the nearest of the entity and those above it that has a
+		// character controller, else the entity (the physics owner of its colliders).
+		const Entity animator(record.Handle, &m_Scene);
+		Entity ignored = animator;
+		if (ICharacterControl* characters = m_Scene.GetService<ICharacterControl>())
+		{
+			for (Entity entity = animator; entity; entity = entity.GetParent())
+			{
+				if (characters->HasCharacterController(entity))
+				{
+					ignored = entity;
+					break;
+				}
+			}
+		}
 		uint32_t cast = 0;
 		for (size_t probe = 0; probe < requests.size() && probe < results.size(); probe++)
 		{
 			// A miss unless the ray is cast and hits; rays a node asked for with values that are no ray are not cast.
 			results[probe] = GraphProbeResult();
-			const GraphProbeRequest& request = requests[probe];
+			const GraphProbeRequest request = MoveProbe(requests[probe], graph.WorldTransform, graph.PostPhysicsTransform);
 			if (!physics || !IsFinite(request.Origin) || !IsFinite(request.Direction) || !(glm::dot(request.Direction, request.Direction) > 0.0f)
 				|| !std::isfinite(request.MaxDistance) || !(request.MaxDistance > 0.0f))
 				continue;
 			cast++;
-			// The animator's own body (a character's capsule) is not the ground it stands on.
-			const std::optional<RaycastHit> hit = physics->Raycast(request.Origin, request.Direction, request.MaxDistance, request.LayerMask,
-				Entity(record.Handle, &m_Scene), false);
+			const std::optional<RaycastHit> hit = physics->Raycast(request.Origin, request.Direction, request.MaxDistance, request.LayerMask, ignored, false);
 			if (!hit)
 				continue;
 			results[probe].Hit = true;
@@ -1337,20 +1395,19 @@ namespace Strata
 			// At its time, with the settings of its latest update: nothing advances, so no events, transitions or root motion.
 			if (record.Graph)
 			{
-				// A graph poses by an update of no time (its nodes stay where they are) and both task stages, its probes cast
-				// against the paused world; the update's events and root motion are dropped.
+				// A graph is not updated again (an update, even of no time, consumes triggers and may take transitions): the
+				// tasks its latest update recorded and did not run (it was unseen) run now, both stages, its probes cast against
+				// the paused world where the frame draws it.
 				const AssetSet& set = m_Sets[record.Set];
 				if (!set.Graph || record.Graph->Version != set.GraphVersion)
 					continue;
 				GraphPlayback& graph = *record.Graph;
 				AnimationGraphInstance& instance = *graph.Instance;
-				graph.WorldTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)));
-				instance.SetRootMotion(record.Settings.ApplyRootMotion ? set.RootMotion.get() : nullptr);
-				instance.Update(0.0f, graph.WorldTransform);
 				if (instance.ExecutePrePhysicsTasks(m_MainScratch.Pool, graph.Local) == PoseTaskStatus::PostPhysicsPending)
 				{
+					graph.PostPhysicsTransform = ToAnimationTransform(m_Scene.GetDrawnTransform(Entity(record.Handle, &m_Scene)));
 					m_Stats.Probes += CastProbes(record, m_Scene.GetService<IPhysicsQueries>());
-					instance.ExecutePostPhysicsTasks(graph.WorldTransform, graph.Local);
+					instance.ExecutePostPhysicsTasks(graph.PostPhysicsTransform, graph.Local);
 				}
 				const Skeleton& skeleton = instance.GetSkeleton();
 				record.Pose.resize(skeleton.GetJointCount());

@@ -386,8 +386,8 @@ namespace Strata
 			"Shows an animator of the edited scene posed while the scene does not play (the viewport and viewport.capture show it, skinned meshes "
 			"and the parts attached to joints alike), without changing the scene: a state of its controller, a clip, or what it plays on start, at a "
 			"time in seconds. An animator whose controller is an animation graph plays the graph from its start for the time, with the parameter "
-			"values given (the others at their defaults). Answers once this request's pose is shown (its assets loaded). stop: true ends the "
-			"entity's preview (or every preview without an entity).",
+			"values given (the others at their defaults); live: true keeps it playing on from there at the editor's frame rate. Answers once this "
+			"request's pose is shown (its assets loaded). stop: true ends the entity's preview (or every preview without an entity).",
 			ObjectSchema({ { "entity", EntitySchema("An entity with an Animator component") },
 				{ "state", StringSchema("A state of the animator's controller (default: what it plays on start)") },
 				{ "clip", AssetSchema("An animation clip to show instead of a state") },
@@ -396,6 +396,7 @@ namespace Strata
 					{ "description", "Animation graph controllers: parameter values by name (numbers for Float, booleans for Bool and Trigger, text for "
 						"ID, [x, y, z] for Vector parameters)" },
 					{ "additionalProperties", { { "type", { "number", "boolean", "string", "array" } }, { "items", { { "type", "number" } } } } } } },
+				{ "live", BoolSchema("Animation graph controllers: after the pose at the time, keep playing the graph at the editor's frame rate (default false)") },
 				{ "stop", BoolSchema("End the preview instead") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -414,6 +415,7 @@ namespace Strata
 				const Entity entity = arguments.GetEntity(*context.GetEditScene(), "entity");
 				AnimationPreview::Request request;
 				request.State = arguments.GetString("state", std::string());
+				request.Live = arguments.GetBool("live", false);
 				if (arguments.Has("clip"))
 					request.Clip = ResolveAsset(context, arguments, "clip", AssetType::AnimationClip);
 				if (const auto values = parameters.find("parameters"); values != parameters.end())

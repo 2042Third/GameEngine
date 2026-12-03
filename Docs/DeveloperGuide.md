@@ -2501,18 +2501,30 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   values given while the controller loads (`IAnimatorControl::SetFloat`... before it is known to be a graph) are kept
   and applied once it is. The root motion setup is shared by the set (a `Ref`), so tasks waiting for physics keep a
   valid pointer.
-- **Two stages:** the update's jobs run `Update` and the pre-physics tasks; a graph whose tasks wait for physics
-  publishes nothing yet (the pose before shows meanwhile). `OnLateUpdate` (after the fixed steps) casts the probes of
-  those graphs on the main thread in one batch (`IPhysicsQueries::Raycast`, ignoring the animator's own body, no
-  triggers; rays that are no ray miss uncast), then runs their post-physics tasks in jobs at the transform physics left,
-  and publishes the poses and places the attachments before anything is drawn: a frame never draws an unposed mesh.
-  Graphs without post-physics tasks publish in the update, as version 1 animators do. World transforms are read on the
-  main thread before the jobs.
+- **World transforms:** graphs see the entity's position, rotation and uniform scale (`AnimationTransform::Scale`,
+  Esoterica's uniform-scale `Transform`): poses are in the entity's model space, which its scale scales, so a world-space
+  hit comes into a scaled character (the Third-Person robot's 0.4) through the scale. A non-uniform scale is taken as the
+  mean of its factors, with one warning per instance. Root motion deltas keep a scale of 1.
+- **Two stages:** the update's jobs run `Update` (at the entity's world transform, read on the main thread before the
+  jobs) and the pre-physics tasks; a graph whose tasks wait for physics publishes nothing yet (the pose before shows
+  meanwhile). `OnLateUpdate` (after the fixed steps) runs those graphs' post-physics stage at the transform the frame
+  draws the entity at (`Scene::GetDrawnTransform`: interpolated when the scene interpolates, so joints placed at hits land
+  on them where the skinned mesh is drawn, not up to a fixed step away). Their probes, requested in the world of the
+  update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
+  (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above the
+  animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's entity
+  does not stand on its own capsule), else the animator's body. Then the post-physics tasks run in jobs, and the poses
+  are published and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Graphs
+  without post-physics tasks publish in the update, as version 1 animators do.
 - **Culling:** an unseen `WhenVisible` graph still updates (events, root motion and parameters go on exactly as in a
-  visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time (an update of
-  zero seconds, both stages, events and motion dropped).
+  visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time by running the
+  tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated
+  again: an update, even of zero seconds, consumes triggers and may take transitions, which wait for the game to go on.
 - **Events and root motion:** the tracker's new events from the active branch that are not ignored reach the listeners
-  (`IAnimationEventSource`, scripts' `OnAnimationEvent`) once, with no state name and time 0; the root's delta goes
+  (`IAnimationEventSource`, scripts' `OnAnimationEvent`) once, with no state name and time 0 (an event sampled twice in
+  the update it starts in, on both sides of a loop seam or in a state left and entered again, is new once, with its
+  most relevant sample). The tracker follows `c_GraphEventCapacity` (64) distinct events at once (more are dropped and
+  counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
   through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
 - **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
   not set a Trigger here; a Float must be finite). States belong to state machines: `Play`, `CrossFade` and `PlayClip`
@@ -2522,11 +2534,18 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
-  Trigger); `SetParameters` replaces them (what the graph editor's Parameters panel calls). A state asked of a graph, or
-  values asked of an animator without a graph that compiles, is the request's fault.
+  Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
+  start again. A live request (`Request::Live`, `animation.preview {live: true}`; what the graph editor's Parameters panel
+  uses) keeps one instance running after the pose at its time: `Update(deltaTime)` advances it by the frame's time (the
+  editor passes its frame time; at most `c_MaxLiveStep` per update), `SetParameters` gives the running graph the values
+  that changed (those no longer given go back to their defaults; a trigger the graph consumed fires again when given
+  true again) without starting it over, so transitions, blends and eases answer a change as in play, `SetPaused` holds it
+  and `Step` advances it by a time. `AnimationPreviewStats::GraphUpdates` counts the graph updates previews ran. A state
+  asked of a graph, or values asked of an animator without a graph that compiles, is the request's fault.
 - **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
   (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
-  loading keep values, probes after physics), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
+  loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
+  paused frames that update nothing), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
   are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three
   times `Evaluate1000`'s measurement); the feature scene's "Graph Rig" and "Values Rig".
 
@@ -4072,8 +4091,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
   | entity}` (a model's skeleton and clips, a skeleton's joints, a clip's channels, a controller's graph; an animator's
   assets and, while playing, its state and parameters; a graph's every parameter, the nodes its latest update ran and
-  its event count) and `animation.preview {entity, state?, clip?, time?, parameters?, stop?}` (`parameters`: a graph's
-  values by name):
+  its event count) and `animation.preview {entity, state?, clip?, time?, parameters?, live?, stop?}` (`parameters`: a
+  graph's values by name; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
   `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show their skeleton's
   rest pose, so skinned characters stand as in play before their first animation, or with `viewport.setSettings

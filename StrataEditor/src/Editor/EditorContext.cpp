@@ -2782,12 +2782,13 @@ namespace Strata
 			}
 			m_EditScene->OnUpdateEditor(timestep, &budget);
 		}
-		// Before the viewports render: previews whose assets arrived get their poses, animators without a request the edit pose
-		// the viewport settings ask for (a change of it looks at every animator once).
+		// Before the viewports render: previews whose assets arrived get their poses (live graph previews advance by the frame's
+		// time), animators without a request the edit pose the viewport settings ask for (a change of it looks at every animator
+		// once).
 		if (m_AnimationPreview)
 		{
 			m_AnimationPreview->SetEditPose(m_Viewport.GetSettings().EditPose);
-			m_AnimationPreview->Update();
+			m_AnimationPreview->Update(timestep);
 		}
 		// After the game's update and before the next input frame: taps whose frames passed let go, and input frames stop
 		// while the game is paused (a step was used up, or play mode stopped).

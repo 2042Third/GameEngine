@@ -83,6 +83,76 @@ namespace Strata
 			return instance.Advance(time, assets, settings, events) && instance.Evaluate(assets, settings, scratch, outPose);
 		}
 
+		// Gives a graph parameter a value of a type (Bool also sets a Trigger); false for a name the graph lacks or a type it
+		// refuses.
+		bool SetPreviewParameter(AnimationGraphInstance& instance, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
+		{
+			const int32_t found = instance.FindParameter(name);
+			if (found < 0)
+				return false;
+			const uint32_t index = static_cast<uint32_t>(found);
+			switch (type)
+			{
+				case GraphParameterType::Float: return instance.SetFloat(index, value.Float);
+				case GraphParameterType::Bool:
+				case GraphParameterType::Trigger: return instance.SetBool(index, value.Bool);
+				case GraphParameterType::ID: return instance.SetID(index, value.ID);
+				case GraphParameterType::Vector: return instance.SetVector(index, value.Vector);
+				case GraphParameterType::Target: return instance.SetTarget(index, value.Target);
+			}
+			return false;
+		}
+
+		const AnimationPreviewParameter* FindPreviewParameter(const std::vector<AnimationPreviewParameter>& parameters, std::string_view name)
+		{
+			for (const AnimationPreviewParameter& parameter : parameters)
+			{
+				if (parameter.Name == name)
+					return &parameter;
+			}
+			return nullptr;
+		}
+
+		// Gives a running graph the values asked for now that differ from those it was given (`applied`), and those no longer
+		// asked for their defaults. True when any value was given.
+		bool ApplyParameterChanges(AnimationGraphInstance& instance, const std::vector<AnimationPreviewParameter>& applied,
+			const std::vector<AnimationPreviewParameter>& asked)
+		{
+			bool changed = false;
+			for (const AnimationPreviewParameter& parameter : asked)
+			{
+				const AnimationPreviewParameter* previous = FindPreviewParameter(applied, parameter.Name);
+				if (previous && previous->Type == parameter.Type && previous->Value == parameter.Value)
+					continue;
+				SetPreviewParameter(instance, parameter.Name, parameter.Type, parameter.Value);
+				changed = true;
+			}
+			const std::span<const AnimationParameterDefinition> definitions = instance.GetDefinition().GetParameters();
+			for (const AnimationPreviewParameter& parameter : applied)
+			{
+				const int32_t index = instance.FindParameter(parameter.Name);
+				if (FindPreviewParameter(asked, parameter.Name) || index < 0)
+					continue;
+				const AnimationParameterDefinition& definition = definitions[static_cast<size_t>(index)];
+				SetPreviewParameter(instance, definition.Name, definition.Type, definition.Default);
+				changed = true;
+			}
+			return changed;
+		}
+
+		// Records the triggers of `applied` as the graph left them: one it consumed reads false, so giving it true again
+		// fires it again (as SetTrigger does in play).
+		void KeepConsumedTriggers(const AnimationGraphInstance& instance, std::vector<AnimationPreviewParameter>& applied)
+		{
+			const std::span<const AnimationParameterDefinition> definitions = instance.GetDefinition().GetParameters();
+			for (AnimationPreviewParameter& parameter : applied)
+			{
+				const int32_t index = instance.FindParameter(parameter.Name);
+				if (index >= 0 && definitions[static_cast<size_t>(index)].Type == GraphParameterType::Trigger)
+					parameter.Value.Bool = instance.GetParameters()[static_cast<size_t>(index)].Bool;
+			}
+		}
+
 	}
 
 	size_t AnimationPreview::EditPoseKeyHash::operator()(const EditPoseKey& key) const
@@ -155,9 +225,31 @@ namespace Strata
 			return fail("the entity has no Animator component");
 		if (!std::isfinite(request.Time) || request.Time < 0.0f)
 			return fail("the time must be finite and not negative");
-		for (size_t index = 0; index < request.Parameters.size(); index++)
+		if (!CheckParameters(request.Parameters, outError))
+			return false;
+		Entry& entry = m_Entries[animator.GetHandle()];
+		m_RequestsRevision++;
+		entry.Asked = request;
+		entry.Dirty = true;
+		entry.Restart = true;
+		entry.Paused = false;
+		// Posed only once this request's pose is computed; an earlier pose keeps showing meanwhile (Version and Pose stay).
+		entry.State = Status::Waiting;
+		entry.Error.clear();
+		return true;
+	}
+
+	bool AnimationPreview::CheckParameters(const std::vector<AnimationPreviewParameter>& parameters, std::string* outError)
+	{
+		auto fail = [outError](std::string message)
 		{
-			const AnimationPreviewParameter& parameter = request.Parameters[index];
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		};
+		for (size_t index = 0; index < parameters.size(); index++)
+		{
+			const AnimationPreviewParameter& parameter = parameters[index];
 			if (parameter.Type == GraphParameterType::Float && !std::isfinite(parameter.Value.Float))
 				return fail(fmt::format("the parameter '{}' must be finite", parameter.Name));
 			if (parameter.Type == GraphParameterType::Vector && !(std::isfinite(parameter.Value.Vector.x) && std::isfinite(parameter.Value.Vector.y)
@@ -165,26 +257,72 @@ namespace Strata
 				return fail(fmt::format("the parameter '{}' must be finite", parameter.Name));
 			for (size_t other = 0; other < index; other++)
 			{
-				if (request.Parameters[other].Name == parameter.Name)
+				if (parameters[other].Name == parameter.Name)
 					return fail(fmt::format("the parameter '{}' is given twice", parameter.Name));
 			}
 		}
-		Entry& entry = m_Entries[animator.GetHandle()];
-		m_RequestsRevision++;
-		entry.Asked = request;
-		entry.Dirty = true;
-		// Posed only once this request's pose is computed; an earlier pose keeps showing meanwhile (Version and Pose stay).
-		entry.State = Status::Waiting;
-		entry.Error.clear();
 		return true;
 	}
 
 	bool AnimationPreview::SetParameters(Entity animator, std::vector<AnimationPreviewParameter> parameters, std::string* outError)
 	{
 		auto it = m_Entries.find(animator.GetHandle());
-		Request request = it != m_Entries.end() ? it->second.Asked : Request();
-		request.Parameters = std::move(parameters);
-		return Set(animator, request, outError);
+		if (it == m_Entries.end() || !it->second.Asked.Live)
+		{
+			Request request = it != m_Entries.end() ? it->second.Asked : Request();
+			request.Parameters = std::move(parameters);
+			return Set(animator, request, outError);
+		}
+		// A live request goes on: its graph takes the values that changed at the next update.
+		if (!animator.IsValid() || animator.GetScene() != &m_Scene || !animator.HasComponent<AnimatorComponent>())
+		{
+			if (outError)
+				*outError = "the entity has no Animator component";
+			return false;
+		}
+		if (!CheckParameters(parameters, outError))
+			return false;
+		Entry& entry = it->second;
+		m_RequestsRevision++;
+		entry.Asked.Parameters = std::move(parameters);
+		entry.Dirty = true;
+		entry.State = Status::Waiting;
+		entry.Error.clear();
+		return true;
+	}
+
+	bool AnimationPreview::SetPaused(Entity animator, bool paused)
+	{
+		auto it = m_Entries.find(animator.GetHandle());
+		if (it == m_Entries.end() || !it->second.Asked.Live)
+			return false;
+		it->second.Paused = paused;
+		return true;
+	}
+
+	bool AnimationPreview::IsPaused(Entity animator) const
+	{
+		auto it = m_Entries.find(animator.GetHandle());
+		return it != m_Entries.end() && it->second.Asked.Live && it->second.Paused;
+	}
+
+	bool AnimationPreview::Step(Entity animator, float seconds, std::string* outError)
+	{
+		auto it = m_Entries.find(animator.GetHandle());
+		if (it == m_Entries.end() || !it->second.Asked.Live)
+		{
+			if (outError)
+				*outError = "the animator has no live preview";
+			return false;
+		}
+		if (!std::isfinite(seconds) || !(seconds > 0.0f) || seconds > c_MaxLiveStep)
+		{
+			if (outError)
+				*outError = fmt::format("the step must be more than 0 and at most {} seconds", c_MaxLiveStep);
+			return false;
+		}
+		it->second.PendingTime = std::min(it->second.PendingTime + seconds, c_MaxLiveStep);
+		return true;
 	}
 
 	bool AnimationPreview::Clear(Entity animator)
@@ -222,6 +360,9 @@ namespace Strata
 		entry.Error = std::move(error);
 		entry.RequestInvalid = requestInvalid;
 		entry.Dirty = false;
+		// A live graph starts over once the request works again.
+		entry.Live.reset();
+		entry.PendingTime = 0.0f;
 	}
 
 	std::vector<std::pair<entt::entity, AnimationPreview::Request>> AnimationPreview::GetRequests() const
@@ -247,13 +388,19 @@ namespace Strata
 		return names.empty() ? std::string("none") : names;
 	}
 
-	void AnimationPreview::Update()
+	void AnimationPreview::Update(float deltaTime)
 	{
 		AssetManagerBase* manager = m_Scene.GetAssetManager();
 		if (m_Specification.RestPoses && manager)
 			UpdateRestPoses(*manager);
+		const float advance = std::isfinite(deltaTime) && deltaTime > 0.0f ? std::min(deltaTime, c_MaxLiveStep) : 0.0f;
 		for (auto& [handle, entry] : m_Entries)
+		{
+			// Live graphs that run take the frame's time (kept while their assets reload, up to one long step).
+			if (entry.Live && !entry.Paused && advance > 0.0f)
+				entry.PendingTime = std::min(entry.PendingTime + advance, c_MaxLiveStep);
 			UpdateEntry(manager, handle, entry);
+		}
 		UpdateRenderTransforms();
 	}
 
@@ -549,6 +696,7 @@ namespace Strata
 			entry.Loop = component->Loop;
 			entry.RootMotion = component->ApplyRootMotion;
 			entry.Dirty = true;
+			entry.Restart = true;
 		}
 		if (entry.State == Status::Failed && !entry.Dirty)
 			return;
@@ -598,6 +746,9 @@ namespace Strata
 		}
 		if (controller && controller->IsGraph())
 			controller.reset();
+		// No graph plays (Live is ignored): a running one is let go.
+		entry.Live.reset();
+		entry.PendingTime = 0.0f;
 		if (!entry.Asked.Parameters.empty())
 		{
 			Fail(entry, "parameter values are for an animator whose controller is an animation graph that compiles, previewed without a clip", true);
@@ -723,45 +874,80 @@ namespace Strata
 		bool sameObjects = entry.Objects.size() == objects.size();
 		for (size_t index = 0; sameObjects && index < objects.size(); index++)
 			sameObjects = !entry.Objects[index].owner_before(objects[index]) && !objects[index].owner_before(entry.Objects[index]);
-		if (!entry.Dirty && sameObjects && entry.State == Status::Posed)
-			return;
 
-		// From the graph's start to the time, as an animator plays it (both stages; the probes miss), with the root's motion
-		// held out of the pose when the animator applies root motion.
-		AnimationGraphInstance instance(graph, skeleton, loaded);
-		if (!instance.IsValid())
+		std::vector<JointPose>* local = nullptr;
+		std::vector<JointPose> replayed;
+		if (entry.Asked.Live)
 		{
-			Fail(entry, "the graph could not be made for the animator's skeleton");
-			return;
-		}
-		for (const AnimationPreviewParameter& parameter : entry.Asked.Parameters)
-		{
-			const uint32_t index = static_cast<uint32_t>(instance.FindParameter(parameter.Name));
-			switch (parameter.Type)
+			LiveGraph* live = entry.Live.get();
+			if (!live || entry.Restart || !sameObjects || live->AppliesRootMotion != component.ApplyRootMotion)
 			{
-				case GraphParameterType::Float: instance.SetFloat(index, parameter.Value.Float); break;
-				case GraphParameterType::Bool:
-				case GraphParameterType::Trigger: instance.SetBool(index, parameter.Value.Bool); break;
-				case GraphParameterType::ID: instance.SetID(index, parameter.Value.ID); break;
-				case GraphParameterType::Vector: instance.SetVector(index, parameter.Value.Vector); break;
-				case GraphParameterType::Target: instance.SetTarget(index, parameter.Value.Target); break;
+				// Made (again) and played to the request's time; from then on it goes on by the time updates give it.
+				entry.Live.reset();
+				Scope<LiveGraph> made = CreateScope<LiveGraph>();
+				made->Instance = CreateScope<AnimationGraphInstance>(graph, skeleton, loaded);
+				if (!made->Instance->IsValid())
+				{
+					Fail(entry, "the graph could not be made for the animator's skeleton");
+					return;
+				}
+				made->RootMotion = RootMotionSetup::Create(*skeleton);
+				made->AppliesRootMotion = component.ApplyRootMotion;
+				if (made->AppliesRootMotion)
+					made->Instance->SetRootMotion(&made->RootMotion);
+				made->Local = skeleton->GetRestPose();
+				PlayGraphFromStart(*made->Instance, entry, made->Local);
+				made->Applied = entry.Asked.Parameters;
+				entry.Live = std::move(made);
+				entry.PendingTime = 0.0f;
+				entry.Restart = false;
 			}
+			else
+			{
+				// Values asked since the latest pose (SetParameters) that changed go into the running graph, which goes on from
+				// where it is.
+				bool changed = false;
+				if (entry.Dirty)
+				{
+					changed = ApplyParameterChanges(*live->Instance, live->Applied, entry.Asked.Parameters);
+					live->Applied = entry.Asked.Parameters;
+				}
+				const float deltaTime = entry.PendingTime;
+				entry.PendingTime = 0.0f;
+				if (!changed && !(deltaTime > 0.0f))
+				{
+					// Nothing to play: the pose shown is the request's.
+					entry.State = Status::Posed;
+					entry.Dirty = false;
+					return;
+				}
+				StepGraph(*live->Instance, deltaTime, live->Local);
+			}
+			KeepConsumedTriggers(*entry.Live->Instance, entry.Live->Applied);
+			local = &entry.Live->Local;
 		}
-		const RootMotionSetup rootMotion = RootMotionSetup::Create(*skeleton);
-		if (component.ApplyRootMotion)
-			instance.SetRootMotion(&rootMotion);
-		const uint32_t steps = entry.Asked.Time > 0.0f
-			? std::clamp(static_cast<uint32_t>(std::ceil(entry.Asked.Time / c_GraphStep)), 1u, c_MaxGraphSteps) : 0u;
-		const float step = steps > 0 ? entry.Asked.Time / static_cast<float>(steps) : 0.0f;
-		std::vector<JointPose> local = skeleton->GetRestPose();
-		for (uint32_t update = 0; update < std::max(steps, 1u); update++)
+		else
 		{
-			instance.Update(step);
-			if (instance.ExecutePrePhysicsTasks(m_GraphPool, local) == PoseTaskStatus::PostPhysicsPending)
-				instance.ExecutePostPhysicsTasks(AnimationTransform(), local);
+			entry.Live.reset();
+			entry.PendingTime = 0.0f;
+			if (!entry.Dirty && sameObjects && entry.State == Status::Posed)
+				return;
+			// From the graph's start to the time, as an animator plays it.
+			AnimationGraphInstance instance(graph, skeleton, loaded);
+			if (!instance.IsValid())
+			{
+				Fail(entry, "the graph could not be made for the animator's skeleton");
+				return;
+			}
+			const RootMotionSetup rootMotion = RootMotionSetup::Create(*skeleton);
+			if (component.ApplyRootMotion)
+				instance.SetRootMotion(&rootMotion);
+			replayed = skeleton->GetRestPose();
+			PlayGraphFromStart(instance, entry, replayed);
+			local = &replayed;
 		}
 		entry.Pose.resize(skeleton->GetJointCount());
-		skeleton->ComputeModelTransforms(local, entry.Pose);
+		skeleton->ComputeModelTransforms(*local, entry.Pose);
 
 		entry.Objects = std::move(objects);
 		entry.Version = m_NextVersion++;
@@ -769,6 +955,27 @@ namespace Strata
 		entry.Dirty = false;
 		entry.Error.clear();
 		m_PosesVersion++;
+	}
+
+	void AnimationPreview::PlayGraphFromStart(AnimationGraphInstance& instance, const Entry& entry, std::vector<JointPose>& local)
+	{
+		// The request's values (checked against the graph's parameters), then the time in c_GraphStep steps (both stages; the
+		// probes miss), with the root's motion held out of the pose when the animator applies root motion (the caller's setup).
+		for (const AnimationPreviewParameter& parameter : entry.Asked.Parameters)
+			SetPreviewParameter(instance, parameter.Name, parameter.Type, parameter.Value);
+		const uint32_t steps = entry.Asked.Time > 0.0f
+			? std::clamp(static_cast<uint32_t>(std::ceil(entry.Asked.Time / c_GraphStep)), 1u, c_MaxGraphSteps) : 0u;
+		const float step = steps > 0 ? entry.Asked.Time / static_cast<float>(steps) : 0.0f;
+		for (uint32_t update = 0; update < std::max(steps, 1u); update++)
+			StepGraph(instance, step, local);
+	}
+
+	void AnimationPreview::StepGraph(AnimationGraphInstance& instance, float deltaTime, std::vector<JointPose>& local)
+	{
+		instance.Update(deltaTime);
+		if (instance.ExecutePrePhysicsTasks(m_GraphPool, local) == PoseTaskStatus::PostPhysicsPending)
+			instance.ExecutePostPhysicsTasks(AnimationTransform(), local);
+		m_Stats.GraphUpdates++;
 	}
 
 	AnimationPreview::Status AnimationPreview::GetStatus(Entity animator, std::string* outError, bool* outRequestInvalid) const

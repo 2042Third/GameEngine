@@ -424,7 +424,125 @@ TEST_SUITE("Animation.Graph.System")
 		CHECK(stats.Culled == 1);
 		CHECK(scene.GetJoint(standing, 0)[3].y == doctest::Approx(-1.5f).epsilon(1e-4));
 	}
+
+	TEST_CASE("Probes and the post-physics stage follow where a scaled mesh riding an interpolated character is drawn")
+	{
+		ScopedTestControllerLoader loader;
+		GraphScene scene;
+		constexpr uint64_t c_ProbeGraph = 0xA3F2;
+		const Json content = GraphContentJson(Array({ NodeJson("Rest", "ReferencePose"), NodeJson("Feet", "Test.Probe", { { "MaxDistance", 10.0 } }) }),
+			Array({ LinkJson("Rest", "Feet", "Input"), LinkJson("Feet", "$Result", "Pose") }));
+		scene.Manager->AddStored(c_ProbeGraph, AssetType::AnimationController, StoreGraph(content), "Arm/RiderProbe.stanimator");
+		REQUIRE(scene.Manager->LoadAssetSync(UUID(c_ProbeGraph)));
+		Scene& world = *scene.SceneRef;
+		world.GetSettings().FixedTimestep = 1.0f / 64.0f;
+		Entity ground = world.CreateEntity("Ground");
+		ground.GetTransform().Translation = glm::vec3(0.0f, -0.5f, 0.0f); // Its top at y = 0
+		ground.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(50.0f, 0.5f, 50.0f);
+		// A character moved by fixed steps, and its mesh: an animator above the capsule (its probe crosses the capsule on the
+		// way to the ground) at the Third-Person robot's scale.
+		Entity walker = world.CreateEntity("Walker");
+		walker.GetTransform().Translation = glm::vec3(-10.0f, 0.0f, 0.0f);
+		walker.MarkModified<TransformComponent>();
+		CharacterControllerComponent& controller = walker.AddComponent<CharacterControllerComponent>();
+		controller.Height = 1.8f;
+		controller.Radius = 0.3f;
+		Entity rider = scene.CreateAnimator("Rider", AnimationTestAssets::Wave, c_ProbeGraph);
+		world.SetParent(rider, walker);
+		rider.GetTransform().Translation = glm::vec3(0.0f, 3.0f, 0.0f);
+		rider.GetTransform().Scale = glm::vec3(0.4f);
+		rider.MarkModified<TransformComponent>();
+		world.SetInterpolation(true);
+		scene.Start();
+		ICharacterControl* characters = world.GetService<ICharacterControl>();
+		REQUIRE(characters);
+
+		uint32_t between = 0;
+		uint32_t trailing = 0;
+		uint32_t wrong = 0;
+		float worst = 0.0f;
+		for (int update = 0; update < 120; update++)
+		{
+			REQUIRE(characters->MoveCharacter(walker, glm::vec3(6.5f, 0.0f, 0.0f)));
+			const uint64_t steps = world.GetFixedStepCount();
+			scene.Update(0.004f);
+			CHECK(scene.System()->GetStats().PostPhysics == 1);
+			// The probed joint, in the world as the frame draws the mesh, is on the ground below where the mesh is drawn.
+			const glm::mat4 drawn = world.GetDrawnTransform(rider);
+			const glm::vec3 joint(drawn * scene.GetJoint(rider, 0)[3]);
+			const glm::vec3 expected(drawn[3].x, 0.0f, drawn[3].z);
+			const float error = glm::length(joint - expected);
+			worst = std::max(worst, error);
+			wrong += error <= 1.0e-3f ? 0u : 1u;
+			between += world.GetFixedStepCount() == steps ? 1u : 0u;
+			trailing += std::abs(drawn[3].x - world.GetWorldTransform(rider)[3].x) > 1.0e-3f ? 1u : 0u;
+		}
+		MESSAGE("Largest distance of the probed joint from the ground below the drawn mesh: ", worst, " m");
+		CHECK(wrong == 0);
+		CHECK(between > 60);
+		CHECK(trailing > 60);
+	}
 #endif
+
+	TEST_CASE("Graph world transforms carry the entity's uniform scale, and with a scale of 1 act as rigid transforms")
+	{
+		const AnimationTransform world { glm::vec3(1.0f, 2.0f, 3.0f), glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)), 0.4f };
+		const glm::vec3 point(0.5f, -1.0f, 2.0f);
+		const glm::vec3 there = world.TransformPoint(point);
+		CHECK(there.x == doctest::Approx(1.8f));
+		CHECK(there.y == doctest::Approx(1.6f));
+		CHECK(there.z == doctest::Approx(2.8f));
+		const glm::vec3 back = world.GetInverse().TransformPoint(there);
+		CHECK(back.x == doctest::Approx(point.x));
+		CHECK(back.y == doctest::Approx(point.y));
+		CHECK(back.z == doctest::Approx(point.z));
+		const AnimationTransform identity = world.Compose(world.GetInverse());
+		CHECK(glm::length(identity.Translation) == doctest::Approx(0.0f));
+		CHECK(identity.Scale == doctest::Approx(1.0f));
+		const glm::vec3 offset = world.TransformVector(glm::vec3(1.0f, 0.0f, 0.0f));
+		CHECK(offset.z == doctest::Approx(-0.4f));
+		CHECK(glm::length(world.TransformDirection(glm::vec3(1.0f, 0.0f, 0.0f))) == doctest::Approx(1.0f));
+
+		const AnimationTransform rigid { world.Translation, world.Rotation };
+		CHECK(rigid.TransformPoint(point) == rigid.Translation + rigid.Rotation * point);
+		const glm::quat inverse = glm::conjugate(rigid.Rotation);
+		CHECK(rigid.GetInverse() == AnimationTransform { inverse * -rigid.Translation, inverse });
+	}
+
+	TEST_CASE("A paused frame poses an unseen graph by the tasks its update recorded, without updating it again")
+	{
+		GraphScene scene;
+		Entity unseen = scene.CreateAnimator("Unseen", AnimationTestAssets::Wave, c_GraphHandle);
+		unseen.GetComponent<AnimatorComponent>().CullingMode = AnimatorCullingMode::WhenVisible;
+		Entity clip = scene.CreateAnimator("Clip", AnimationTestAssets::Wave);
+		scene.Start();
+		scene.Update(0.1f);
+		scene.Update(0.1f);
+		CHECK(scene.System()->GetStats().Culled == 1);
+		CHECK_FALSE(SameMatrices(scene.GetJoint(unseen, 1), scene.GetJoint(clip, 1), 1e-3f));
+
+		// A trigger set before the pause waits for the game: the paused pose consumes nothing and takes no transition.
+		REQUIRE(scene.Control().SetTrigger(unseen, "Restart"));
+		const AnimationGraphInstance* instance = scene.System()->FindGraphInstance(unseen);
+		REQUIRE(instance);
+		const uint32_t updateID = instance->GetUpdateID();
+		scene.SceneRef->SetPaused(true);
+		ISkinningPoses* poses = scene.SceneRef->GetService<ISkinningPoses>();
+		REQUIRE(poses);
+		CHECK(poses->ReportVisible(unseen.GetHandle()));
+		scene.Update(0.1f);
+		CHECK(scene.System()->GetStats().PausedEvaluations == 1);
+		CHECK(SameMatrices(scene.GetJoint(unseen, 1), scene.GetJoint(clip, 1), 1e-6f));
+		CHECK(scene.System()->FindGraphInstance(unseen)->GetUpdateID() == updateID);
+		CHECK(FindParameter(scene.System()->GetParameters(unseen), "Restart") == 1.0f);
+
+		// Going on, the trigger restarts the clip and is consumed.
+		scene.SceneRef->SetPaused(false);
+		poses->ReportVisible(unseen.GetHandle()); // Seen again (its pose is current: nothing to report back)
+		scene.Update(0.1f);
+		CHECK(FindParameter(scene.System()->GetParameters(unseen), "Restart") == 0.0f);
+		CHECK_FALSE(SameMatrices(scene.GetJoint(unseen, 1), scene.GetJoint(clip, 1), 1e-3f));
+	}
 }
 
 TEST_SUITE("Animation.Graph.Preview")
@@ -491,6 +609,84 @@ TEST_SUITE("Animation.Graph.Preview")
 		preview.Update();
 		CHECK(preview.GetStatus(rig, &error, &invalid) == AnimationPreview::Status::Failed);
 		CHECK(invalid);
+	}
+
+	TEST_CASE("A live preview keeps its graph running, and parameter changes reach it without starting it over")
+	{
+		GraphScene assets;
+		Scene scene("Preview");
+		Entity rig = scene.CreateEntity("Rig");
+		AnimatorComponent& animator = rig.AddComponent<AnimatorComponent>();
+		animator.Skeleton = UUID(AnimationTestAssets::Skeleton);
+		animator.Clip = UUID(AnimationTestAssets::Wave);
+		animator.Controller = UUID(c_RootMotionGraphHandle);
+		AnimationPreview preview(scene);
+		const auto rootZ = [&preview, &rig]()
+		{
+			SkeletonPose pose;
+			REQUIRE(preview.GetPose(rig.GetHandle(), pose));
+			return pose.Joints[0][3].z; // The walk's root: 2 per second
+		};
+
+		// Played to its time once, then by the time each update gives it.
+		AnimationPreview::Request request;
+		request.Time = 0.25f;
+		request.Live = true;
+		REQUIRE(preview.Set(rig, request));
+		preview.Update(0.1f);
+		REQUIRE(preview.GetStatus(rig) == AnimationPreview::Status::Posed);
+		CHECK(rootZ() == doctest::Approx(0.5f).epsilon(1e-4));
+		const uint64_t played = preview.GetStats().GraphUpdates;
+		preview.Update(0.1f);
+		CHECK(preview.GetStats().GraphUpdates == played + 1);
+		CHECK(rootZ() == doctest::Approx(0.7f).epsilon(1e-4));
+		// Nothing changed and no time: no update.
+		preview.Update();
+		CHECK(preview.GetStats().GraphUpdates == played + 1);
+
+		// A trigger given to the running graph restarts its clip from where it is, once, in one update.
+		AnimationPreviewParameter restart;
+		restart.Name = "Restart";
+		restart.Type = GraphParameterType::Trigger;
+		restart.Value.Bool = true;
+		REQUIRE(preview.SetParameters(rig, { restart }));
+		CHECK(preview.GetStatus(rig) == AnimationPreview::Status::Waiting);
+		preview.Update();
+		CHECK(preview.GetStatus(rig) == AnimationPreview::Status::Posed);
+		CHECK(preview.GetStats().GraphUpdates == played + 2);
+		CHECK(rootZ() == doctest::Approx(0.0f).epsilon(1e-4));
+		preview.Update(0.1f);
+		CHECK(rootZ() == doctest::Approx(0.2f).epsilon(1e-4));
+		// The same values again change nothing, but a trigger the graph consumed fires again.
+		REQUIRE(preview.SetParameters(rig, { restart }));
+		preview.Update();
+		CHECK(rootZ() == doctest::Approx(0.0f).epsilon(1e-4));
+		preview.Update(0.15f);
+		CHECK(rootZ() == doctest::Approx(0.3f).epsilon(1e-4));
+
+		// Paused it holds; a step advances it; a long frame advances it by at most c_MaxLiveStep.
+		CHECK(preview.SetPaused(rig, true));
+		CHECK(preview.IsPaused(rig));
+		preview.Update(0.1f);
+		CHECK(rootZ() == doctest::Approx(0.3f).epsilon(1e-4));
+		std::string error;
+		CHECK_FALSE(preview.Step(rig, 0.0f, &error));
+		CHECK_FALSE(preview.Step(rig, AnimationPreview::c_MaxLiveStep * 2.0f, &error));
+		CHECK(preview.Step(rig, 0.05f, &error));
+		preview.Update(0.1f);
+		CHECK(rootZ() == doctest::Approx(0.4f).epsilon(1e-4));
+		CHECK(preview.SetPaused(rig, false));
+		preview.Update(5.0f);
+		CHECK(rootZ() == doctest::Approx(0.4f + 2.0f * AnimationPreview::c_MaxLiveStep).epsilon(1e-4));
+
+		// A new request plays from its time again; one that is not live cannot be paused or stepped.
+		request.Live = false;
+		REQUIRE(preview.Set(rig, request));
+		preview.Update(0.1f);
+		CHECK(rootZ() == doctest::Approx(0.5f).epsilon(1e-4));
+		CHECK_FALSE(preview.SetPaused(rig, true));
+		CHECK_FALSE(preview.Step(rig, 0.1f, &error));
+		CHECK(error.find("no live preview") != std::string::npos);
 	}
 }
 

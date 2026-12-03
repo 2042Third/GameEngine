@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -203,6 +204,15 @@ TEST_SUITE("Editor.Animation")
 		// Parameter values are for graphs.
 		CHECK(harness.Fail("animation.preview", { { "entity", c_ArmRig }, { "parameters", { { "Speed", 1.0 } } } }).ErrorKind
 			== EditorCommandError::InvalidParameters);
+		// live: the graph goes on playing after its pose, by the time the editor's updates give it.
+		const nlohmann::json live = harness.Run("animation.preview", { { "entity", c_GraphRig }, { "live", true } });
+		CHECK(live["posed"] == true);
+		AnimationPreview& preview = harness.Context.GetAnimationPreview();
+		const std::vector<std::pair<entt::entity, AnimationPreview::Request>> requests = preview.GetRequests();
+		CHECK(std::count_if(requests.begin(), requests.end(), [](const auto& request) { return request.second.Live; }) == 1);
+		const uint64_t updates = preview.GetStats().GraphUpdates;
+		preview.Update(0.05f);
+		CHECK(preview.GetStats().GraphUpdates == updates + 1);
 		harness.Run("animation.preview", { { "stop", true } });
 
 		// While playing: every parameter's value, and the nodes that ran.

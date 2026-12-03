@@ -221,6 +221,27 @@ TEST_SUITE("Animation.Graph.Events")
 		tracker.Update({});
 		CHECK(tracker.GetEndedEvents().empty());
 
+		// Sampled twice in the update it starts in (both sides of a loop seam, a state entered again), an event is new once,
+		// with the more relevant sample; so is an immediate one.
+		SampledEvent before = swing;
+		before.Weight = 0.2f;
+		before.IsFromActiveBranch = false;
+		SampledEvent after = swing;
+		after.Weight = 0.8f;
+		update = { before, step, after, step };
+		tracker.Update(update);
+		REQUIRE(tracker.GetNewEvents().size() == 2);
+		CHECK(NamesOf(tracker.GetNewEvents()) == std::vector<std::string> { "Swing", "Step" });
+		CHECK(tracker.GetNewEvents()[0].Weight == 0.8f);
+		CHECK(tracker.GetNewEvents()[0].IsFromActiveBranch);
+		update = { after };
+		tracker.Update(update);
+		CHECK(tracker.GetNewEvents().empty());
+		CHECK(NamesOf(tracker.GetContinuingEvents()) == std::vector<std::string> { "Swing" });
+		tracker.Update({});
+		CHECK(NamesOf(tracker.GetEndedEvents()) == std::vector<std::string> { "Swing" });
+		tracker.Update({});
+
 		// Past its capacity events are dropped and counted.
 		std::vector<SampledEvent> many;
 		for (uint32_t index = 0; index < 10; index++)

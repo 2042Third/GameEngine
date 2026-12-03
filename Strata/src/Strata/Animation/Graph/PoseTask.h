@@ -90,8 +90,8 @@ namespace Strata
 	struct PoseTask;
 
 	// What tasks of a stage see of the world: the skeleton and the graph's binding to it (its bone masks), the update's time
-	// step, the animator's world transform (before physics the one the update ran with; after physics where physics moved it)
-	// and its inverse, and after physics the results of the update's probe requests (GraphProbeBuffer), by the index the
+	// step, the animator's world transform with its uniform scale (before physics the one the update ran with; after physics
+	// where the frame draws it, after physics moved it) and its inverse, and after physics the results of the update's probe requests (GraphProbeBuffer), by the index the
 	// request returned.
 	struct PoseTaskStageContext
 	{

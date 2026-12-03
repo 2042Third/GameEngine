@@ -95,11 +95,17 @@ namespace Strata
 	// parameter values whose name and type the new graph has. In its job it updates the graph by the time step (scaled by
 	// its speed; graphs do not play backwards), takes the root's root motion and its new events (SampledEventTracker:
 	// immediate events and the start of duration and graph events, from the active branch and not ignored), and runs the
-	// pre-physics tasks with the worker's pose pool. A graph whose tasks wait for physics (IK) is finished in OnLateUpdate:
-	// the probes its nodes asked for are cast on the main thread through IPhysicsQueries::Raycast (all of them, before the
-	// jobs), the post-physics tasks run on the job system at the world transform physics left the entity at, and the pose and
-	// its attachments are published after them, so a frame never draws a pose the graph did not finish. A WhenVisible graph
-	// that is not seen updates its nodes (time, events, root motion) but runs no tasks and casts no probes. The reach of a
+	// pre-physics tasks with the worker's pose pool. Graphs see the entity's world transform with its uniform scale (a
+	// non-uniform one is taken as the mean of its factors, with one warning), so world-space hits and targets come into the
+	// scaled model space of the pose. A graph whose tasks wait for physics (IK) is finished in OnLateUpdate: the post-physics
+	// stage runs at the transform the frame draws the entity at (Scene::GetDrawnTransform: interpolated when the scene
+	// interpolates), the probes its nodes asked for (in the world of the update's transform) are carried there with the
+	// entity and cast on the main thread through IPhysicsQueries::Raycast (all of them, before the jobs; ignoring the nearest
+	// character controller at or above the entity, else the entity's body), the post-physics tasks run on the job system, and
+	// the pose and its attachments are published after them, so a frame never draws a pose the graph did not finish. A
+	// WhenVisible graph that is not seen updates its nodes (time, events, root motion) but runs no tasks and casts no probes;
+	// a paused frame that needs its pose runs the tasks its latest update recorded (no update: triggers and transitions wait
+	// for the game to go on). The reach of a
 	// graph animator is the union of the reaches of the clips its graph names. PlayOnStart, Loop and Clip are version 1's:
 	// a graph runs while its animator is active. IAnimatorControl sets a graph's Float, Bool and Trigger parameters by name;
 	// Play, CrossFade and PlayClip refuse graphs (states belong to state machines), and the state queries answer as for an
@@ -109,8 +115,10 @@ namespace Strata
 	public:
 		// Animators per job of the evaluation.
 		static constexpr uint32_t c_EvaluationBatchSize = 8;
-		// The events a graph animator's tracker follows at once (SampledEventTracker).
-		static constexpr uint32_t c_GraphEventCapacity = SampledEventBuffer::c_DefaultCapacity;
+		// The distinct events a graph animator's tracker follows at once (SampledEventTracker: new, continuing and ended ones;
+		// more are dropped and counted). Each animator holds five lists of this many events, so it stays small: a character
+		// receives a few footsteps, sounds and markers at a time, not the instance's whole buffer.
+		static constexpr uint32_t c_GraphEventCapacity = 64;
 
 		explicit AnimationSystem(Scene& scene);
 		~AnimationSystem() override;
@@ -247,12 +255,13 @@ namespace Strata
 			uint64_t Version = 0; // AssetSet::GraphVersion it was made for
 			SampledEventTracker Tracker { c_GraphEventCapacity };
 			std::vector<JointPose> Local; // The pose the tasks write (parent space, per joint of the skeleton)
-			AnimationTransform WorldTransform; // The entity's at the update (without scale)
-			AnimationTransform PostPhysicsTransform; // Where physics left it (OnLateUpdate)
+			AnimationTransform WorldTransform; // The entity's at the update (with its uniform scale)
+			AnimationTransform PostPhysicsTransform; // Where the frame draws it after the physics steps (OnLateUpdate)
 			RootMotionDelta RootMotion;        // Of the latest update (with ApplyRootMotion)
 			// The latest update's new events for the listeners (their names view the instance's assets; reserved once).
 			std::vector<SampledEvent> NewEvents;
 			bool PostPhysicsPending = false; // The latest update's tasks wait for OnLateUpdate
+			bool ScaleReported = false;      // A non-uniform scale was reported (once)
 		};
 
 		// What evaluation jobs use per worker.

@@ -2671,9 +2671,10 @@ system, not to entities: a character's joints add no entities and no transform c
   steps (Docs/DeveloperGuide.md, "Graphs in the Animation system"): its asset set also loads the graph's resources and
   binds the graph to the skeleton; its `AnimationGraphInstance` is made on the main thread (again after a reload, keeping
   parameter values by name and type); its job updates the graph and runs the pre-physics tasks. A graph whose tasks wait
-  for physics is finished in `OnLateUpdate`, after the fixed steps: its probes are cast on the main thread in one batch
-  (`IPhysicsQueries::Raycast`), the post-physics tasks run on the job system at the transform physics left, then its pose
-  is published and the attachments placed, all before the frame is drawn. Events from the active branch reach the
+  for physics is finished in `OnLateUpdate`, after the fixed steps, at the transform the frame draws the entity at
+  (`Scene::GetDrawnTransform`, with its uniform scale): its probes are carried there and cast on the main thread in one
+  batch (`IPhysicsQueries::Raycast`), the post-physics tasks run on the job system, then its pose is published and the
+  attachments placed, all before the frame is drawn. Events from the active branch reach the
   listeners once; the root's delta goes through `ApplyRootMotion`; unseen `WhenVisible` graphs update but run no task and
   cast no probe.
 - **Root motion.** With `ApplyRootMotion` the root motion joint's horizontal travel and turn about +Y during the update
