@@ -33,6 +33,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
@@ -460,6 +461,13 @@ namespace Strata
 
 	void ClipTimelinePanel::DrawContextMenu(EditorPanelContext& panelContext, const AnimationClipSetupData& data, float length)
 	{
+		// A menu item, recorded as "ClipTimeline.Menu.<probe>".
+		const auto item = [](const char* probe, const char* icon, std::string_view label)
+		{
+			const bool clicked = ImGui::MenuItem(fmt::format("{}  {}", icon, label).c_str());
+			UI::ItemProbe::Record(fmt::format("ClipTimeline.Menu.{}", probe));
+			return clicked;
+		};
 		const std::optional<UI::TimelineContextMenu> menu = m_Timeline.BeginContextMenu();
 		if (!menu)
 			return;
@@ -470,10 +478,10 @@ namespace Strata
 			if (menu->Item.IsValid() && IsValidEvent(data, menu->Item))
 			{
 				const AnimationClipEvent& event = track.Events[menu->Item.Item];
-				if (ImGui::MenuItem(fmt::format("{}  Delete Event", Icons::Trash2).c_str()))
+				if (item("DeleteEvent", Icons::Trash2, "Delete Event"))
 					RemoveEvent(panelContext, data, menu->Item);
 				// Esoterica's GrowItemToFillGap: to the next event's start, the last to the clip's end.
-				if (spans && ImGui::MenuItem(fmt::format("{}  Expand to Fill the Gap", Icons::ArrowLeftRight).c_str()))
+				if (spans && item("Expand", Icons::ArrowLeftRight, "Expand to Fill the Gap"))
 				{
 					const float end = menu->Item.Item + 1 < track.Events.size() ? track.Events[menu->Item.Item + 1].StartTime : length;
 					if (end - event.StartTime >= m_Timeline.GetFrameLength())
@@ -485,14 +493,14 @@ namespace Strata
 			}
 			else
 			{
-				if (ImGui::MenuItem(fmt::format("{}  Add Event Here", Icons::Plus).c_str()))
+				if (item("AddEvent", Icons::Plus, "Add Event Here"))
 					AddEvent(panelContext, data, menu->Track, menu->Time, length);
-				if (ImGui::MenuItem(fmt::format("{}  {}", Icons::RefreshCw, track.IsSyncTrack ? "Clear the Sync Track" : "Use as the Sync Track").c_str()))
+				if (item("Sync", Icons::RefreshCw, track.IsSyncTrack ? "Clear the Sync Track" : "Use as the Sync Track"))
 					SetSyncTrack(panelContext, track.IsSyncTrack ? nullptr : &track, false);
 				// Esoterica's FillGapsForDurationItems, as foot phases tile a walk.
-				if (spans && !track.Events.empty() && ImGui::MenuItem(fmt::format("{}  Fill the Gaps and Use as the Sync Track", Icons::ArrowLeftRight).c_str()))
+				if (spans && !track.Events.empty() && item("FillGaps", Icons::ArrowLeftRight, "Fill the Gaps and Use as the Sync Track"))
 					SetSyncTrack(panelContext, &track, true);
-				if (ImGui::MenuItem(fmt::format("{}  Delete Track", Icons::Trash2).c_str()))
+				if (item("DeleteTrack", Icons::Trash2, "Delete Track"))
 				{
 					std::vector<AnimationEventTrack> tracks = data.Tracks;
 					tracks.erase(tracks.begin() + menu->Track);

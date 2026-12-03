@@ -18,6 +18,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -273,6 +274,7 @@ TEST_SUITE("Animation.Graph.System")
 		});
 		uint32_t comparedPoses = 0;
 		uint32_t comparedEvents = 0;
+		std::vector<std::string> comparedNames;
 
 		// Speed crosses 0.5 during fades, Jump fires from Walk and during a fade and lands by its exit time, Walk starts
 		// afresh. Updates of 0.03 s end no fade or clip exactly on an update.
@@ -310,6 +312,11 @@ TEST_SUITE("Animation.Graph.System")
 				CHECK(control.GetNormalizedTime(graph) == doctest::Approx(control.GetNormalizedTime(version1)).epsilon(1.0e-4));
 				CHECK(graphHeard == version1Heard);
 				comparedEvents += static_cast<uint32_t>(version1Heard.size());
+				for (const std::string& name : graphHeard)
+				{
+					if (std::find(comparedNames.begin(), comparedNames.end(), name) == comparedNames.end())
+						comparedNames.push_back(name);
+				}
 				if (!control.IsInTransition(version1))
 				{
 					const std::vector<glm::mat4> expected = scene.GetPose(version1);
@@ -328,5 +335,8 @@ TEST_SUITE("Animation.Graph.System")
 		// The windows hold poses of every state and Walk's steps after it starts again at frame 125.
 		CHECK(comparedPoses > 20);
 		CHECK(comparedEvents >= 2);
+		// Both of Walk's events, which the graph hears from the clip setup (.stclip) the upgrade wrote, not from a state.
+		std::sort(comparedNames.begin(), comparedNames.end());
+		CHECK(comparedNames == std::vector<std::string> { "StepLeft", "StepRight" });
 	}
 }

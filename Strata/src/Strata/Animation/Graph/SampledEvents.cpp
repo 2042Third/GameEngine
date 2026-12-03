@@ -112,6 +112,19 @@ namespace Strata
 		m_Dropped = 0;
 	}
 
+	void SampledEventTracker::TakeOver(const SampledEventTracker& previous)
+	{
+		Reset();
+		// What Update counts as being received when it starts: the continuing events and the new ones that last.
+		for (const SampledEvent& event : previous.m_Continuing)
+			AddMostRelevant(m_Continuing, event);
+		for (const SampledEvent& event : previous.m_New)
+		{
+			if (!event.IsImmediate())
+				AddMostRelevant(m_Continuing, event);
+		}
+	}
+
 	bool SampledEventTracker::Push(std::vector<SampledEvent>& list, const SampledEvent& event)
 	{
 		if (list.size() >= m_Capacity)

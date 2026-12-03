@@ -542,18 +542,24 @@ and shows skeletons and clips.
 **Animation graphs** (version 2 controllers, `.stanimator`): `animgraph.create {"path", "parameters"}` makes an empty
 graph and answers its `controller` handle; every edit is one command and one undo step, and answers whether the graph
 `compiles` now (and why not). `animgraph.info {"nodeTypes": true}` lists the node types with their pins and properties;
-`{"controller", "graph": ""}` a graph's nodes and links (a state's or transition's graph by its id). A state machine of
-clips, built through commands only (`StrataTests/Editor/AnimationGraphCommands.json.in` runs it):
+`{"controller", "graph": ""}` a graph's nodes and links (a state's or transition's graph by its id). `addNode` takes
+`"connect": {"from": "<node>"}` (its output into the new node's first input of its type, or `"pin"`) or `{"to": "<node>",
+"pin": "<input>"}` (the new node into an input; `"$Result"` for the graph's results): node and link in one step. Without
+`"position": [x, y]` a node is placed clear of the others (right of what feeds it, left of what it feeds) and a state
+right of its machine's states, so graphs built this way read left to right; `animgraph.show {"controller", "graph": "<id>"
+| "machine": "<id>", "select": ["<id>"]}` opens a graph in the Animation Graph panel with items selected, for the person
+or an `editor.screenshot`. A state machine of clips, built through commands only
+(`StrataTests/Editor/AnimationGraphCommands.json.in` runs it):
 
 ```text
 animgraph.create {"path": "Animations/Arm.stanimator", "parameters": [{"Name": "Speed", "Type": "Float", "Default": 1}]}
-animgraph.addNode {"controller": "<handle>", "type": "StateMachine", "id": "Machine"}   (entryState: "State")
-animgraph.connect {"controller": "<handle>", "from": "Machine", "to": "$Result", "pin": "Pose"}
+animgraph.addNode {"controller": "<handle>", "type": "StateMachine", "id": "Machine",
+                   "connect": {"to": "$Result", "pin": "Pose"}}                    (entryState: "State")
 animgraph.addState {"controller": "<handle>", "machine": "Machine", "name": "Wave", "id": "Wave"}
 animgraph.setEntryState {"controller": "<handle>", "state": "Wave"}
 animgraph.removeNodes {"controller": "<handle>", "nodes": ["State"]}
-animgraph.addNode {"controller": "<handle>", "graph": "Wave", "type": "Clip", "id": "WaveClip", "properties": {"Clip": "<clip>"}}
-animgraph.connect {"controller": "<handle>", "from": "WaveClip", "to": "$Result", "pin": "Pose"}
+animgraph.addNode {"controller": "<handle>", "graph": "Wave", "type": "Clip", "id": "WaveClip", "properties": {"Clip": "<clip>"},
+                   "connect": {"to": "$Result", "pin": "Pose"}}
 animgraph.addTransition {"controller": "<handle>", "machine": "Machine", "from": "Wave", "to": "Swing",
                          "properties": {"Duration": 0.2}}                          (id: "WaveToSwing")
 animgraph.addNode {"controller": "<handle>", "graph": "WaveToSwing", "type": "TimeCondition", "id": "Long",
@@ -589,8 +595,8 @@ animgraph.addNode {"controller", "graph": "State", "type": "Blend1D", "id": "Mov
 animgraph.addNode {"controller", "graph": "State", "type": "Clip", "id": "WalkClip", "properties": {"Clip": "<Hero.Walk.stclip>"}}
                   (IdleClip and RunClip alike; the Clip's "Speed" matches a clip to the ground speed)
 animgraph.connect {"controller", "from": "WalkClip", "to": "MoveBlend", "pin": "Source1"}   (Source0 idle, Source2 run)
-animgraph.addNode {"controller", "graph": "State", "type": "FloatParameter", "id": "SpeedValue", "properties": {"Parameter": "Speed"}}
-animgraph.connect {"controller", "from": "SpeedValue", "to": "MoveBlend", "pin": "Parameter"}
+animgraph.addNode {"controller", "graph": "State", "type": "FloatParameter", "id": "SpeedValue", "properties": {"Parameter": "Speed"},
+                   "connect": {"to": "MoveBlend", "pin": "Parameter"}}
 animgraph.connect {"controller", "from": "MoveBlend", "to": "$Result", "pin": "Pose"}
 animgraph.addState / addTransition {"machine": "Locomotion", "anyState": true, "to": "Jump", "properties": {"Duration": 0.1}}
 animgraph.addNode {"controller", "graph": "<transition id>", "type": "ParameterConditions", "id": "ToJumpConditions",
@@ -604,11 +610,12 @@ animgraph.addNode {"controller", "graph": "<Wave state>", "type": "BoneMask", "i
 animgraph.addTransition {"controller", "machine": "Gestures", "anyState": true, "to": "<Wave state>",
                          "properties": {"Duration": 0.2, "CanTransitionToSelf": true}}
                   (a ParameterConditions of Wave "Set": a press during the wave restarts it instead of waiting)
-animgraph.addNode {"controller", "type": "Layer", "id": "GestureLayer", "properties": {"BlendMode": "Overlay"}}
+animgraph.addNode {"controller", "type": "Layer", "id": "GestureLayer", "properties": {"BlendMode": "Overlay"},
+                   "connect": {"from": "Gestures"}, "position": [600, 200]}   (a position puts a node where you want it)
 animgraph.addNode {"controller", "type": "LayerBlend", "id": "Layers", "dynamicInputs": 1}
 animgraph.addNode {"controller", "type": "FootIK", "id": "FeetOnGround", "properties": {"LeftFoot": "<ankle>",
                    "RightFoot": "<ankle>", "Pelvis": "<hips>"}}  (feet that are IK controls: also "LeftKnee", "RightKnee")
-                  links: Gestures -> GestureLayer.Input, Locomotion -> Layers.Base,
+                  links: Locomotion -> Layers.Base,
                   GestureLayer -> Layers.Layer0, Layers -> FeetOnGround.Input, a BoolParameter of Grounded ->
                   FeetOnGround.Enable, FeetOnGround -> "$Result" "Pose"
 ```

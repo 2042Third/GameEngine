@@ -130,9 +130,15 @@ namespace Strata
 	void ExportDialog::WatchExports(EditorPanelContext& context)
 	{
 		// The dialog's own export reports through its command (StartExport). Another one is shown while the dialog is open or
-		// opening, from whatever it showed (the form, or the outcome of an earlier export).
+		// opening, from whatever it showed (the form, or the outcome of an earlier export): one still running, or one that
+		// started since the dialog last looked while it was showing, even when it already ended (a small export can start and
+		// end between two frames, and its outcome is then all there is to show).
 		const Ref<GameExport>& current = context.Context.GetGameExport();
-		if (!m_Exporting && (m_Open || m_OpenRequested) && current && !current->IsFinished() && m_Watched.lock() != current)
+		const bool showing = m_Open || m_OpenRequested;
+		const bool startedSinceLastLook = m_WasShowing && m_LastSeen.lock() != current;
+		m_LastSeen = current;
+		m_WasShowing = showing;
+		if (!m_Exporting && showing && current && (!current->IsFinished() || startedSinceLastLook) && m_Watched.lock() != current)
 		{
 			m_Watched = current;
 			m_Finished = false;
@@ -491,6 +497,8 @@ namespace Strata
 				}
 			}
 		}, CommandOrigin { CommandSource::UI });
+		// The export just started is the dialog's own: once its command answered it is not followed as another one.
+		m_LastSeen = context.Context.GetGameExport();
 	}
 
 }

@@ -104,6 +104,21 @@ namespace
 		return *exitCode;
 	}
 
+#if defined(STRATA_TESTS_HAVE_RUNTIME)
+	// The test helper's arguments that run the program with STRATA_ERROR_DIALOG_FILE naming the file, where the program then
+	// writes what its error dialog would say instead of showing it. Only the child's environment says so, never this process's
+	// (run-with-environment, which passes the child its own pipes, the null device or console).
+	std::vector<std::string> WithDialogFile(const std::filesystem::path& dialog, const std::filesystem::path& program,
+		const std::vector<std::string>& arguments)
+	{
+		REQUIRE_MESSAGE(FileSystem::IsRegularFile(program), FileSystem::ToUTF8(program), " is not built");
+		std::vector<std::string> helper = { "--strata-test-helper=run-with-environment", "STRATA_ERROR_DIALOG_FILE=" + FileSystem::ToUTF8(dialog),
+			"--", FileSystem::ToUTF8(program) };
+		helper.insert(helper.end(), arguments.begin(), arguments.end());
+		return helper;
+	}
+#endif
+
 	// What the error dialog of a run said (STRATA_ERROR_DIALOG_FILE): its title, a line, then its message; nothing without one.
 	std::optional<std::string> ReadDialog(const std::filesystem::path& file)
 	{
@@ -115,6 +130,22 @@ namespace
 		return text.find(part) != std::string::npos;
 	}
 
+	// What --version prints: the program, the engine's version and the commit of the build ("unknown" outside a checkout),
+	// the whole first line, so that a bug report names the exact build.
+	std::string GetVersionLine(const std::string& program)
+	{
+		return program + " " + c_EngineVersion + " (" + c_EngineCommit + ")";
+	}
+
+	// The first line of an output, without its line break (CRLF when the program writes text to a pipe on Windows).
+	std::string GetFirstLine(const std::string& output)
+	{
+		std::string line = output.substr(0, output.find('\n'));
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		return line;
+	}
+
 }
 
 TEST_SUITE("EndToEnd.StandardStreams")
@@ -124,7 +155,8 @@ TEST_SUITE("EndToEnd.StandardStreams")
 		const std::filesystem::path editor = FindBuiltExecutable("STRATA_TEST_EDITOR_PATH", "StrataEditor");
 		const Process::RunResult version = RunCaptured(editor, { "--version" });
 		CHECK(version.ExitCode == 0);
-		CHECK(version.Output.rfind(std::string("Strata Editor ") + c_EngineVersion, 0) == 0);
+		CHECK(GetFirstLine(version.Output) == GetVersionLine("Strata Editor"));
+		CHECK(version.ErrorOutput.empty());
 
 		// A command line it does not understand: the usage on stderr, exit code 3.
 		const Process::RunResult usage = RunCaptured(editor, { "--frames", "abc" });
@@ -144,17 +176,47 @@ TEST_SUITE("EndToEnd.StandardStreams")
 		CHECK((result.Output + result.ErrorOutput).find(std::string("Strata ") + c_EngineVersion) != std::string::npos);
 	}
 
+	TEST_CASE("The runtime prints its version and the build's commit and exits 0, before it looks for a game")
+	{
+		const std::filesystem::path runtime = FindBuiltExecutable("STRATA_TEST_RUNTIME_PATH", "StrataRuntime");
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("StandardStreams");
+		const std::filesystem::path dialog = directory / "Dialog.txt";
+		const std::filesystem::path helper = Tests::GetTestExecutablePath();
+
+		// Alone, and with a game that does not exist or an option it does not know: the version is answered first, as the
+		// editor answers it, with no game, log or window (a release's packaged runtime is checked this way).
+		for (const std::vector<std::string>& arguments : { std::vector<std::string> { "--version" },
+				 std::vector<std::string> { "--version", "--game", FileSystem::ToUTF8(directory / "Missing.stgame") },
+				 std::vector<std::string> { "--version", "--bogus" } })
+		{
+			CAPTURE(arguments.back());
+			const Process::RunResult version = RunCaptured(helper, WithDialogFile(dialog, runtime, arguments));
+			CHECK(version.ExitCode == 0);
+			CHECK(GetFirstLine(version.Output) == GetVersionLine("Strata Runtime"));
+			CHECK(version.ErrorOutput.empty());
+			CHECK_FALSE(ReadDialog(dialog));
+		}
+		// A launcher that discards the output gets the exit code alone, and no dialog.
+		CHECK(RunDiscarded(helper, WithDialogFile(dialog, runtime, { "--version" })) == 0);
+		CHECK_FALSE(ReadDialog(dialog));
+
+		// The usage lists it.
+		const Process::RunResult help = RunCaptured(runtime, { "--help" });
+		CHECK(help.ExitCode == 0);
+		CHECK(Contains(help.Output, "--version"));
+	}
+
 	TEST_CASE("A game that cannot start shows a person why, and never stops a tool with a dialog")
 	{
 		const std::filesystem::path runtime = FindBuiltExecutable("STRATA_TEST_RUNTIME_PATH", "StrataRuntime");
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("StandardStreams");
 		const std::filesystem::path missing = directory / "Missing.stgame";
 		const std::filesystem::path dialog = directory / "Dialog.txt";
-		Tests::ScopedEnvironmentVariable dialogFile("STRATA_ERROR_DIALOG_FILE", FileSystem::ToUTF8(dialog));
+		const std::filesystem::path helper = Tests::GetTestExecutablePath();
 
 		// A person's run whose output nobody reads (a launcher, the desktop): the dialog says what is wrong, what to do and
 		// where the log is.
-		CHECK(RunDiscarded(runtime, { "--game", FileSystem::ToUTF8(missing) }) == 1);
+		CHECK(RunDiscarded(helper, WithDialogFile(dialog, runtime, { "--game", FileSystem::ToUTF8(missing) })) == 1);
 		const std::optional<std::string> shown = ReadDialog(dialog);
 		REQUIRE(shown);
 		CHECK(shown->rfind("Strata Game\n", 0) == 0);
@@ -165,9 +227,9 @@ TEST_SUITE("EndToEnd.StandardStreams")
 		REQUIRE(FileSystem::Remove(dialog));
 
 		// Whoever reads the output gets the error there: no dialog. Nor in a headless run (a server, CI), whatever its output.
-		CHECK(RunCaptured(runtime, { "--game", FileSystem::ToUTF8(missing) }).ExitCode == 1);
+		CHECK(RunCaptured(helper, WithDialogFile(dialog, runtime, { "--game", FileSystem::ToUTF8(missing) })).ExitCode == 1);
 		CHECK_FALSE(ReadDialog(dialog));
-		CHECK(RunDiscarded(runtime, { "--game", FileSystem::ToUTF8(missing), "--headless" }) == 1);
+		CHECK(RunDiscarded(helper, WithDialogFile(dialog, runtime, { "--game", FileSystem::ToUTF8(missing), "--headless" })) == 1);
 		CHECK_FALSE(ReadDialog(dialog));
 	}
 #endif
@@ -232,7 +294,7 @@ TEST_SUITE("EndToEnd.StandardStreams")
 			FileSystem::ToUTF8(editor), "--version" });
 		INFO(version.ErrorOutput);
 		CHECK(version.ExitCode == 0);
-		CHECK(version.Output.find(std::string("Strata Editor ") + c_EngineVersion) != std::string::npos);
+		CHECK(Contains(version.Output, GetVersionLine("Strata Editor")));
 
 		const Process::RunResult usage = RunCaptured(Tests::GetTestExecutablePath(), { "--strata-test-helper=console-output",
 			FileSystem::ToUTF8(editor), "--frames", "abc" });
@@ -261,12 +323,19 @@ TEST_SUITE("EndToEnd.StandardStreams")
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("StandardStreams");
 		const std::filesystem::path missing = directory / "Missing.stgame";
 		const std::filesystem::path dialog = directory / "Dialog.txt";
-		Tests::ScopedEnvironmentVariable dialogFile("STRATA_ERROR_DIALOG_FILE", FileSystem::ToUTF8(dialog));
+		const std::filesystem::path helper = Tests::GetTestExecutablePath();
+		// The helper's console stands for the terminal: the environment reaches the program through it.
+		const auto inConsole = [&](const std::vector<std::string>& arguments)
+		{
+			REQUIRE_MESSAGE(FileSystem::IsRegularFile(runtime), FileSystem::ToUTF8(runtime), " is not built");
+			std::vector<std::string> command = { "--strata-test-helper=console-output", FileSystem::ToUTF8(runtime) };
+			command.insert(command.end(), arguments.begin(), arguments.end());
+			return RunCaptured(helper, WithDialogFile(dialog, helper, command));
+		};
 
 		// A person's window: nothing in the terminal (whose Ctrl+C and closing would end it, and whose prompt the log would run
 		// into), so the person learns in a dialog why the game cannot start.
-		const Process::RunResult windowed = RunCaptured(Tests::GetTestExecutablePath(), { "--strata-test-helper=console-output",
-			FileSystem::ToUTF8(runtime), "--game", FileSystem::ToUTF8(missing) });
+		const Process::RunResult windowed = inConsole({ "--game", FileSystem::ToUTF8(missing) });
 		INFO(windowed.ErrorOutput);
 		CHECK(windowed.ExitCode == 1);
 		CHECK_FALSE(Contains(windowed.Output, "No game to run"));
@@ -277,11 +346,17 @@ TEST_SUITE("EndToEnd.StandardStreams")
 		REQUIRE(FileSystem::Remove(dialog));
 
 		// A headless run prints into the terminal and shows no dialog.
-		const Process::RunResult headless = RunCaptured(Tests::GetTestExecutablePath(), { "--strata-test-helper=console-output",
-			FileSystem::ToUTF8(runtime), "--game", FileSystem::ToUTF8(missing), "--headless" });
+		const Process::RunResult headless = inConsole({ "--game", FileSystem::ToUTF8(missing), "--headless" });
 		INFO(headless.ErrorOutput);
 		CHECK(headless.ExitCode == 1);
 		CHECK(Contains(headless.Output, "No game to run"));
+		CHECK_FALSE(ReadDialog(dialog));
+
+		// --version is a Console run: it prints into the terminal (an Interactive run would leave it alone).
+		const Process::RunResult version = inConsole({ "--version" });
+		INFO(version.ErrorOutput);
+		CHECK(version.ExitCode == 0);
+		CHECK(Contains(version.Output, GetVersionLine("Strata Runtime")));
 		CHECK_FALSE(ReadDialog(dialog));
 	}
 #endif

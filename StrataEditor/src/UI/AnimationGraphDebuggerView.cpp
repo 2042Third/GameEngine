@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace Strata
 {
@@ -119,9 +120,14 @@ namespace Strata
 			LogEvents(*snapshot);
 
 		// Three columns that scroll on their own, so that a short panel (docked with the Console) shows each: the parameters,
-		// the pose tasks, the events and their log.
-		if (!ImGui::BeginTable("##DebuggerColumns", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, ImVec2(0.0f, ImGui::GetContentRegionAvail().y)))
+		// the pose tasks, the events and their log. The tasks' table has four columns: it gets the most room, in every session
+		// (a width dragged lasts the session; saved widths would keep layouts saved before from these weights).
+		if (!ImGui::BeginTable("##DebuggerColumns", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings,
+				ImVec2(0.0f, ImGui::GetContentRegionAvail().y)))
 			return;
+		ImGui::TableSetupColumn("Parameters", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+		ImGui::TableSetupColumn("Tasks", ImGuiTableColumnFlags_WidthStretch, 1.8f);
+		ImGui::TableSetupColumn("Events", ImGuiTableColumnFlags_WidthStretch, 1.0f);
 		ImGui::TableNextColumn();
 		if (ImGui::BeginChild("##ParametersColumn"))
 			DrawParameters(context, state, *snapshot, liveInstance);
@@ -311,8 +317,9 @@ namespace Strata
 		}
 		if (!ImGui::BeginTable("##DebugParameters", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
 			return;
+		// Names as wide as values: a check box or a number needs no more room than a parameter's name.
 		ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-		ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+		ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
 		ImGui::BeginDisabled(!editable);
 		for (size_t index = 0; index < parameters.size() && index < values.size(); index++)
 		{
@@ -421,10 +428,14 @@ namespace Strata
 		const AnimationGraphDefinition& definition = *snapshot.Definition;
 		if (!ImGui::BeginTable("##DebugTasks", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
 			return;
-		ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-		ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-		ImGui::TableSetupColumn("Stage", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-		ImGui::TableSetupColumn("\xC2\xB5s", ImGuiTableColumnFlags_WidthStretch, 0.7f);
+		// The stage and the time fit their widest values; the task and the node share the rest, the node's path shortened at its
+		// start (its node's name stays) and whole in a tooltip.
+		const float stageWidth = std::max({ ImGui::CalcTextSize(StageName(PoseTaskStage::PostPhysics)).x, ImGui::CalcTextSize(StageName(PoseTaskStage::PrePhysics)).x,
+			ImGui::CalcTextSize("Not run").x });
+		ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+		ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+		ImGui::TableSetupColumn("Stage", ImGuiTableColumnFlags_WidthFixed, stageWidth);
+		ImGui::TableSetupColumn("\xC2\xB5s", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000.0").x);
 		ImGui::TableHeadersRow();
 		ImGuiListClipper clipper;
 		clipper.Begin(static_cast<int>(tasks.size()));
@@ -439,9 +450,31 @@ namespace Strata
 				UI::ItemProbe::Record(UI::NumberedProbeKey("AnimationGraph.Debugger.Task.", static_cast<size_t>(row)), true, 0, task.Name);
 				ImGui::TableNextColumn();
 				const bool known = task.Node >= 0 && static_cast<size_t>(task.Node) < definition.GetNodes().size();
-				ImGui::TextUnformatted(known ? definition.GetNode(task.Node).Path.c_str() : "");
+				if (known)
+				{
+					const std::string& path = definition.GetNode(task.Node).Path;
+					const float width = ImGui::GetContentRegionAvail().x;
+					if (ImGui::CalcTextSize(path.c_str()).x <= width)
+					{
+						ImGui::TextUnformatted(path.c_str());
+						UI::ItemProbe::Record(UI::NumberedProbeKey("AnimationGraph.Debugger.Node.", static_cast<size_t>(row)), true, 0, path);
+					}
+					else
+					{
+						const std::string shown = UI::ElideStart(path, width);
+						ImGui::TextUnformatted(shown.c_str());
+						UI::ItemProbe::Record(UI::NumberedProbeKey("AnimationGraph.Debugger.Node.", static_cast<size_t>(row)), true, 0, shown);
+						if (UI::IsTooltipDue() && ImGui::IsItemHovered())
+							ImGui::SetTooltip("%s", path.c_str());
+					}
+				}
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(task.Complete ? StageName(task.ActualStage) : "Not run");
+				const char* stage = task.Complete ? StageName(task.ActualStage) : "Not run";
+				// The cell, for tests that check the stage fits.
+				const ImVec2 cell = ImGui::GetCursorScreenPos();
+				UI::ItemProbe::RecordRect(UI::NumberedProbeKey("AnimationGraph.Debugger.Stage.", static_cast<size_t>(row)), cell,
+					ImVec2(cell.x + ImGui::GetContentRegionAvail().x, cell.y + ImGui::GetTextLineHeight()), true, 0, stage);
+				ImGui::TextUnformatted(stage);
 				ImGui::TableNextColumn();
 				ImGui::Text("%.1f", task.Microseconds);
 			}

@@ -1006,8 +1006,8 @@ namespace Strata
 		if (const UI::PropertyDrawer* drawer = UI::PropertyDrawers::Find(info.TypeId, property.Name))
 		{
 			const UI::PropertyDrawContext row { commands, entities, info, property, shared->Value, shared->Mixed, property.IsReadOnly() || !inactive.empty(), probe };
-			(*drawer)(context, row);
-			return;
+			if ((*drawer)(context, row))
+				return;
 		}
 		PropertyWidgetOptions options;
 		options.Mixed = shared->Mixed;

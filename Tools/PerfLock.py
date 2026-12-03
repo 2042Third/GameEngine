@@ -6,6 +6,7 @@ same one (TMPDIR on Linux and macOS, TEMP on Windows).
 
     python Tools/PerfLock.py --label <who> -- <command> [arguments...]
     python Tools/PerfLock.py --status
+    python Tools/PerfLock.py --selftest
 
 The lock is a file in the user's temporary directory, locked with the operating system's file locks (fcntl on Linux and
 macOS, msvcrt on Windows), so it is released whenever its holder ends, also when it crashes. A holder file beside it names
@@ -16,6 +17,10 @@ who holds it, since when and what runs, for --status.
   The command runs in a process group of its own, which is ended whole (also what it leaves running, and when the lock
   is interrupted) before the lock is released, so nothing it started measures afterwards.
 - Prints a line to stderr when it has to wait, naming the holder, and when it starts the command.
+- Gives the command its own standard streams, also to a windowed program on Windows (StrataEditor, StrataRuntime), which
+  Windows would otherwise start without any: `PerfLock.py ... -- StrataEditor --version > file` writes the line.
+- --lock-directory uses another lock than the user's (the self-test's private one); --selftest checks the streams and the
+  exit codes with a console and, on Windows, a windowed Python (pythonw beside the interpreter), under a private lock.
 
 Exit codes: the command's, 75 when the lock was not acquired in time, 124 when the command ran out of time, 2 for usage
 errors. Only the standard library is used.
@@ -24,6 +29,7 @@ errors. Only the standard library is used.
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -38,8 +44,8 @@ else:
 c_ExitNotAcquired = 75
 c_ExitTimedOut = 124
 c_LockDirectory = os.path.join(tempfile.gettempdir(), 'StrataPerfLock')
-c_LockFile = os.path.join(c_LockDirectory, 'perf.lock')
-c_HolderFile = os.path.join(c_LockDirectory, 'holder.json')
+c_LockFileName = 'perf.lock'
+c_HolderFileName = 'holder.json'
 
 
 def try_lock(handle):
@@ -63,10 +69,22 @@ def unlock(handle):
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def standard_stream(descriptor):
+    """This process's standard stream with the descriptor, or None when it has none (a closed or invalid one)."""
+    try:
+        os.fstat(descriptor)
+        return descriptor
+    except OSError:
+        return None
+
+
 def start(command):
     """Starts the command in a process group of its own, so that it can be ended with everything it starts."""
     if os.name == 'nt':
-        return subprocess.Popen(command, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        # Windows hands a console program this process's standard handles by itself, but a windowed (GUI-subsystem) one
+        # only those passed explicitly: without them StrataEditor --version would print nowhere.
+        return subprocess.Popen(command, stdin=standard_stream(0), stdout=standard_stream(1), stderr=standard_stream(2),
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     return subprocess.Popen(command, start_new_session=True)
 
 
@@ -83,9 +101,9 @@ def end_tree(process):
     process.wait()
 
 
-def read_holder():
+def read_holder(directory):
     try:
-        with open(c_HolderFile, encoding='utf-8') as file:
+        with open(os.path.join(directory, c_HolderFileName), encoding='utf-8') as file:
             return json.load(file)
     except (OSError, ValueError):
         return None
@@ -98,50 +116,38 @@ def describe(holder):
     return '%s (pid %s, since %s): %s' % (holder.get('label', '?'), holder.get('pid', '?'), started, ' '.join(holder.get('command', [])))
 
 
-def is_locked():
+def is_locked(directory):
     """Whether another process holds the lock now (takes and drops it when free)."""
-    os.makedirs(c_LockDirectory, exist_ok=True)
-    with open(c_LockFile, 'a+') as handle:
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, c_LockFileName), 'a+') as handle:
         if try_lock(handle):
             unlock(handle)
             return False
         return True
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Runs a command under the perf lock of the user\'s temporary directory.')
-    parser.add_argument('--label', help='who measures (an agent\'s stream key, a person\'s name)')
-    parser.add_argument('--wait', type=float, default=30.0, help='minutes to wait for the lock (default 30)')
-    parser.add_argument('--limit', type=float, default=25.0, help='minutes the command may run (default 25)')
-    parser.add_argument('--status', action='store_true', help='print who holds the lock and exit')
-    parser.add_argument('command', nargs=argparse.REMAINDER, help='-- <command> [arguments...]')
-    options = parser.parse_args()
-
-    if options.status:
-        print('held by ' + describe(read_holder()) if is_locked() else 'free')
-        return 0
-    command = options.command[1:] if options.command[:1] == ['--'] else options.command
-    if not command or not options.label:
-        parser.print_usage(sys.stderr)
-        print('PerfLock.py: --label and a command after -- are required', file=sys.stderr)
-        return 2
-
-    os.makedirs(c_LockDirectory, exist_ok=True)
-    with open(c_LockFile, 'a+') as handle:
+def run_locked(options, command):
+    directory = options.lock_directory
+    os.makedirs(directory, exist_ok=True)
+    holder_file = os.path.join(directory, c_HolderFileName)
+    with open(os.path.join(directory, c_LockFileName), 'a+') as handle:
         deadline = time.monotonic() + options.wait * 60.0
         announced = False
         while not try_lock(handle):
             if time.monotonic() >= deadline:
-                print('PerfLock: not acquired within %g minutes, held by %s' % (options.wait, describe(read_holder())), file=sys.stderr)
+                print('PerfLock: not acquired within %g minutes, held by %s' % (options.wait, describe(read_holder(directory))), file=sys.stderr)
                 return c_ExitNotAcquired
             if not announced:
-                print('PerfLock: waiting for %s' % describe(read_holder()), file=sys.stderr)
+                print('PerfLock: waiting for %s' % describe(read_holder(directory)), file=sys.stderr)
                 announced = True
             time.sleep(2.0)
         try:
-            with open(c_HolderFile, 'w', encoding='utf-8') as file:
+            with open(holder_file, 'w', encoding='utf-8') as file:
                 json.dump({'label': options.label, 'pid': os.getpid(), 'started': time.time(), 'command': command}, file)
             print('PerfLock: %s runs %s' % (options.label, ' '.join(command)), file=sys.stderr)
+            # What this process printed comes before the command's output in a file both write to.
+            sys.stderr.flush()
+            sys.stdout.flush()
             try:
                 process = start(command)
             except OSError as error:
@@ -169,10 +175,78 @@ def main():
                     signal.signal(number, handler)
         finally:
             try:
-                os.remove(c_HolderFile)
+                os.remove(holder_file)
             except OSError:
                 pass
             unlock(handle)
+
+
+def selftest():
+    """Runs Python programs under a private lock with their output sent to files, as `> file 2> file` does, and checks
+    that what they print and their exit codes arrive: a console Python everywhere, a windowed one (pythonw) on Windows,
+    which Windows starts without standard handles unless they are passed."""
+    programs = [('console', sys.executable)]
+    if os.name == 'nt':
+        windowed = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+        if not os.path.isfile(windowed):
+            print('selftest: no pythonw.exe beside %s, the windowed program the test runs' % sys.executable, file=sys.stderr)
+            return 1
+        programs.append(('windowed', windowed))
+    script = 'import sys; sys.stdout.write("out of %s\\n" % sys.argv[1]); sys.stderr.write("err of %s\\n" % sys.argv[1]); sys.exit(7)'
+    work = tempfile.mkdtemp(prefix='PerfLockSelftest')
+    failures = []
+    try:
+        for name, program in programs:
+            output_path = os.path.join(work, name + '.out')
+            error_path = os.path.join(work, name + '.err')
+            with open(output_path, 'wb') as output, open(error_path, 'wb') as error:
+                code = subprocess.call([sys.executable, '-I', os.path.abspath(__file__), '--label', 'selftest', '--wait', '1',
+                    '--limit', '2', '--lock-directory', os.path.join(work, 'Lock'), '--', program, '-I', '-c', script, name],
+                    stdin=subprocess.DEVNULL, stdout=output, stderr=error, timeout=180)
+            with open(output_path, 'rb') as file:
+                printed = file.read().decode('utf-8', 'replace').replace('\r\n', '\n')
+            with open(error_path, 'rb') as file:
+                errors = file.read().decode('utf-8', 'replace').replace('\r\n', '\n')
+            if code != 7:
+                failures.append('%s: exit code %d, expected the program\'s 7 (stderr: %r)' % (name, code, errors))
+            if printed != 'out of %s\n' % name:
+                failures.append('%s: stdout was %r' % (name, printed))
+            if 'err of %s\n' % name not in errors or 'PerfLock: selftest runs ' not in errors:
+                failures.append('%s: stderr was %r' % (name, errors))
+            if os.path.exists(os.path.join(work, 'Lock', c_HolderFileName)):
+                failures.append('%s: the holder file stayed after the run' % name)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for failure in failures:
+        print('selftest: ' + failure, file=sys.stderr)
+    print('selftest: %s' % ('failed' if failures else 'passed (%s)' % ', '.join(name for name, _ in programs)))
+    return 1 if failures else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Runs a command under the perf lock of the user\'s temporary directory.')
+    parser.add_argument('--label', help='who measures (an agent\'s stream key, a person\'s name)')
+    parser.add_argument('--wait', type=float, default=30.0, help='minutes to wait for the lock (default 30)')
+    parser.add_argument('--limit', type=float, default=25.0, help='minutes the command may run (default 25)')
+    parser.add_argument('--status', action='store_true', help='print who holds the lock and exit')
+    parser.add_argument('--lock-directory', default=c_LockDirectory,
+        help='the lock\'s directory (default: StrataPerfLock in the user\'s temporary directory, which every measurement shares)')
+    parser.add_argument('--selftest', action='store_true', help='check that commands get the standard streams and exit codes')
+    parser.add_argument('command', nargs=argparse.REMAINDER, help='-- <command> [arguments...]')
+    options = parser.parse_args()
+
+    if options.selftest:
+        return selftest()
+    if options.status:
+        directory = options.lock_directory
+        print('held by ' + describe(read_holder(directory)) if is_locked(directory) else 'free')
+        return 0
+    command = options.command[1:] if options.command[:1] == ['--'] else options.command
+    if not command or not options.label:
+        parser.print_usage(sys.stderr)
+        print('PerfLock.py: --label and a command after -- are required', file=sys.stderr)
+        return 2
+    return run_locked(options, command)
 
 
 if __name__ == '__main__':

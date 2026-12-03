@@ -82,7 +82,7 @@ namespace Strata
 			{ "--automation-port", "<port>", "Serve automation on this port (0, the default, picks a free one)" },
 			{ "--idle-timeout", "<seconds>", "Close after this long without an automation client (0: never)" },
 			{ "--imgui-demo", nullptr, "Offer ImGui's demo window in the Help menu" },
-			{ "--version", nullptr, "Print the version and exit" },
+			{ "--version", nullptr, "Print the version and the build's commit and exit" },
 			{ "--help", nullptr, "Print this help and exit" } };
 
 		std::string GetUsage()
@@ -331,7 +331,7 @@ namespace Strata
 		}
 		if (commandLine.HasFlag("--version"))
 		{
-			std::printf("Strata Editor %s\n", std::string(c_EngineVersion).c_str());
+			std::printf("Strata Editor %s (%s)\n", c_EngineVersion, c_EngineCommit);
 			Application::SetStartupExitCode(0);
 			return std::nullopt;
 		}

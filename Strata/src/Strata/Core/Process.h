@@ -18,7 +18,7 @@ namespace Strata
 	enum class ProcessOutputMode : uint8_t
 	{
 		Capture,        // stdout + stderr are merged into a buffer readable through Process::TakeOutput
-		Inherit,        // The child shares this process's stdout/stderr
+		Inherit,        // The child shares this process's stdin/stdout/stderr, a windowed program on Windows too (a console is shared as the console)
 		Discard,        // The child's output is redirected to the null device
 		CaptureSeparate // stdout is read through Process::TakeOutput and stderr through Process::TakeErrorOutput
 	};

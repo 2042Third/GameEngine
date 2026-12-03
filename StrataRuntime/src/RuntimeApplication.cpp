@@ -5,6 +5,7 @@
 #include <Strata/Core/Layer.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
+#include <Strata/Core/Version.h>
 #include <Strata/Engine/EntryPoint.h>
 #include <Strata/Project/GameManifest.h>
 #include <Strata/Project/ProjectModule.h>
@@ -351,6 +352,7 @@ namespace Strata
 			{ "--save-directory", "<folder>", "Keep the game's save files in this folder (default: the player's data)" },
 			{ "--quality", "<low|medium|high|ultra>", "Draw with this Graphics Quality preset for this run (default: the project's, with "
 				"the players' saved options over it); nothing is saved" },
+			{ "--version", nullptr, "Print the engine's version and the build's commit and exit" },
 			{ "--help", nullptr, "Print this help and exit" } };
 
 		// --quality's value: a named preset, any case (Custom is the project's values, never a run's).
@@ -372,6 +374,11 @@ namespace Strata
 		bool AsksForHelp(const CommandLine& commandLine)
 		{
 			return commandLine.HasFlag("--help") || commandLine.HasFlag("-h");
+		}
+
+		bool AsksForVersion(const CommandLine& commandLine)
+		{
+			return commandLine.HasFlag("--version");
 		}
 
 		// What is wrong with the values of the command line's options, before anything starts.
@@ -415,20 +422,27 @@ namespace Strata
 	{
 		// Runs that end by themselves (servers, checks, screenshots, perf logs) and command lines with a mistake print into
 		// the terminal that started them; a person playing in a window leaves it alone.
-		if (AsksForHelp(commandLine) || commandLine.HasFlag("--headless") || commandLine.HasFlag("--frames") || commandLine.HasFlag("--seconds")
-			|| CheckOptions(commandLine))
+		if (AsksForHelp(commandLine) || AsksForVersion(commandLine) || commandLine.HasFlag("--headless") || commandLine.HasFlag("--frames")
+			|| commandLine.HasFlag("--seconds") || CheckOptions(commandLine))
 			return ProgramRun::Console;
 		return ProgramRun::Interactive;
 	}
 
 	std::optional<ApplicationLaunch> CreateApplication(const CommandLine& commandLine)
 	{
-		// Answered before anything starts (no log file, no window), like the editor: the usage, and the problem with a command
-		// line the runtime does not understand, which ends with c_UsageExitCode. A Console run (GetProgramRun): the terminal
-		// that started it shows them.
+		// Answered before anything starts (no log file, no window, no game looked for), like the editor: the usage, the version,
+		// and the problem with a command line the runtime does not understand, which ends with c_UsageExitCode. A Console run
+		// (GetProgramRun): the terminal that started it shows them.
 		if (AsksForHelp(commandLine))
 		{
 			std::fputs(GetUsage().c_str(), stdout);
+			Application::SetStartupExitCode(0);
+			return std::nullopt;
+		}
+		if (AsksForVersion(commandLine))
+		{
+			// The engine's version and commit, also under an exported game's name: what a bug report about the game needs.
+			std::printf("Strata Runtime %s (%s)\n", c_EngineVersion, c_EngineCommit);
 			Application::SetStartupExitCode(0);
 			return std::nullopt;
 		}
