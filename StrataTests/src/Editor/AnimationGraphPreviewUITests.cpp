@@ -144,6 +144,26 @@ TEST_SUITE("Editor.UI.AnimationGraphPreview")
 		CHECK(editor.Preview().IsPaused(editor.GetRig()));
 	}
 
+	TEST_CASE("A running graph preview keeps the editor at its busy frame rate, and a paused one lets it idle")
+	{
+		PreviewEditor editor("EditorAnimationGraphPreviewBusy");
+		REQUIRE(editor.Editor.Layer->IsThrottlingEnabled());
+		REQUIRE(editor.Editor.FramesUntil([&]() { return editor.HasLiveRequest(); }));
+		// Seconds without input or commands: the graph still plays, so the editor does not idle (it would show the pose
+		// at the idle rate).
+		editor.Editor.Frames(3, 1.0f);
+		CHECK_FALSE(editor.Editor.Layer->IsIdle());
+		CHECK(editor.Preview().IsAnimating());
+
+		// Paused, nothing moves: the editor idles once the click is old enough.
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Preview.Pause").has_value());
+		editor.Editor.ClickAt(UI::ItemProbe::Find("AnimationGraph.Preview.Pause")->GetCenter());
+		REQUIRE(editor.Editor.FramesUntil([&]() { return editor.Preview().IsPaused(editor.GetRig()); }));
+		CHECK_FALSE(editor.Preview().IsAnimating());
+		editor.Editor.Frames(3, 1.0f);
+		CHECK(editor.Editor.Layer->IsIdle());
+	}
+
 	TEST_CASE("The graph preview ends when the selection leaves the controller's animators, when switched off and when the panel closes")
 	{
 		PreviewEditor editor("EditorAnimationGraphPreviewEnds");

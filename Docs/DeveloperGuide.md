@@ -3466,18 +3466,19 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     projects folder).
   - Idle throttling follows the person's `Editor.FrameRate` policy (`EditorLayer::UpdateFrameRate`): a windowed editor
     runs at most at `ActiveFrameRate` (0: unlimited) while anything happens (input in the last `IdleAfterSeconds`, a
-    running unpaused scene or pending steps, loading assets, pending commands, an automation request in the last second or
-    `IdleAfterSeconds` if longer, a script build, a panel's `IsAnimating`) and otherwise at `IdleFrameRate`
-    (`UnfocusedIdleFrameRate` without the focus), through `EditorHost::SetMaxFrameRate`; `IdleAfterSeconds` 0 never idles
-    (a branch of its own, not throttling turned off, which would keep the last idle cap). Frames that run work someone
-    waits for by frames (pending steps, commands, automation requests: `EditorLayer::RunsUncapped`) are never capped, so
-    the active cap never overwrites `UpdateSteppingFrameRate`'s lift. `editor.status`'s `editor.frameRate` reports the
-    policy (`idleAfterSeconds`, `idleFrameRate`, `unfocusedIdleFrameRate`, `activeFrameRate`) beside `cap`, `idle` and
-    `throttling`, and `editor.perf`'s `interval` the time from one frame's start to the next, which is how a cap is
-    verified. Headless editors, `--frames` runs and command scripts are never throttled; a panel that
-    animates without input reports it through `EditorPanel::IsAnimating`. `EditorPanel::OnHidden` runs whenever a panel
-    is not drawn (closed, collapsed, behind another tab), `OnClosed` (after it) only while the panel is closed: work a
-    panel keeps going for the person (the graph editor's live preview) ends there, not when a tab hides it. The frame time the status bar, the viewport's
+    running unpaused scene or pending steps, loading assets, pending commands, an automation request in the last second
+    or `IdleAfterSeconds` if longer, a script build, a panel's `IsAnimating`, a live graph preview that plays:
+    `AnimationPreview::IsAnimating`) and otherwise at `IdleFrameRate` (`UnfocusedIdleFrameRate` without the focus),
+    through `EditorHost::SetMaxFrameRate`; `IdleAfterSeconds` 0 never idles (a branch of its own, not throttling turned
+    off, which would keep the last idle cap). Frames that run work someone waits for by frames (pending steps, commands,
+    automation requests: `EditorLayer::RunsUncapped`) are never capped, so the active cap never overwrites
+    `UpdateSteppingFrameRate`'s lift. `editor.status`'s `editor.frameRate` reports the policy (`idleAfterSeconds`,
+    `idleFrameRate`, `unfocusedIdleFrameRate`, `activeFrameRate`) beside `cap`, `idle` and `throttling`, and
+    `editor.perf`'s `interval` the time from one frame's start to the next, which is how a cap is verified. Headless
+    editors, `--frames` runs and command scripts are never throttled; a panel that animates without input reports it
+    through `EditorPanel::IsAnimating`. `EditorPanel::OnHidden` runs whenever a panel is not drawn (closed, collapsed,
+    behind another tab), `OnClosed` (after it) only while the panel is closed: work a panel keeps going for the person
+    (the graph editor's live preview) ends there, not when a tab hides it. The frame time the status bar, the viewport's
     stats and `editor.status` (`editor.frameRate.frameMilliseconds`, with the measured rate) show is what frames cost
     (`Application::GetLastFrameWorkTime`: CPU time without the waits for the GPU, the display and the frame rate cap;
     `EditorPanelContext::Frame` for panels), so an idle editor does not read as a slow one.

@@ -162,6 +162,8 @@ namespace Strata
 		// Whether an animator waits for its skeleton (or clip) to show its edit pose (thumbnails wait for it like for their
 		// meshes).
 		bool HasWaitingRestPoses() const { return m_WaitingRestPoses > 0 || !m_DirtyAnimators.empty(); }
+		// Whether a live graph plays (not paused): its pose changes every frame, so the editor keeps drawing at its busy rate.
+		bool IsAnimating() const;
 		const AnimationPreviewStats& GetStats() const { return m_Stats; }
 		// `outRequestInvalid`: a failure because the request names what the animator does not have (a state its controller
 		// lacks), rather than because an asset did not load.

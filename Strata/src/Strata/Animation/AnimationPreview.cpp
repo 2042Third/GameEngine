@@ -301,6 +301,16 @@ namespace Strata
 		return true;
 	}
 
+	bool AnimationPreview::IsAnimating() const
+	{
+		for (const auto& [handle, entry] : m_Entries)
+		{
+			if (entry.Asked.Live && entry.Live && !entry.Paused)
+				return true;
+		}
+		return false;
+	}
+
 	bool AnimationPreview::IsPaused(Entity animator) const
 	{
 		auto it = m_Entries.find(animator.GetHandle());

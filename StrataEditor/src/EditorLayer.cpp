@@ -38,6 +38,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Log.h>
@@ -1175,6 +1176,9 @@ namespace Strata
 			return true;
 		}
 		if (m_Panels.IsAnyAnimating())
+			return true;
+		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
+		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
 			return true;
 		if (m_Context.IsPlaying())
 		{
