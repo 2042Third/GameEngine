@@ -40,6 +40,7 @@
 #include <Strata/Scene/SceneServices.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <ImGuizmo.h>
 
 #include <algorithm>
@@ -65,6 +66,14 @@ namespace Strata
 		// The agent flash's outline, in text heights (2 pixels at the base text size), and how many entities it outlines.
 		constexpr float c_AgentFlashThicknessInFontSizes = 1.0f / 7.0f;
 		constexpr size_t c_MaxAgentFlashEntities = 64;
+
+		// Whether an ImGui item is hovered or active (a toolbar chip, a field being edited elsewhere): a press in the image
+		// then belongs to it, not to the view. The window's own move id (set by ImGui while a press in it is held) is no item.
+		bool IsAnotherItemInUse()
+		{
+			const ImGuiContext& g = *ImGui::GetCurrentContext();
+			return ImGui::IsAnyItemHovered() || (g.ActiveId != 0 && g.ActiveId != ImGui::GetCurrentWindow()->MoveId);
+		}
 
 		// A length of shadow texels for people: millimeters, centimeters or meters.
 		std::string FormatTexelSize(float meters)
@@ -168,14 +177,9 @@ namespace Strata
 	{
 		ImGuizmo::BeginFrame();
 
-		// ImGuizmo starts a drag only while no ImGui item is hovered or active, so over the gizmo (as of the last frame)
-		// the image is not an item; the window then must not move with the mouse either (when it floats).
-		m_OverGizmo = ImGuizmo::IsOver();
 		EditorPanelWindowOptions options;
 		options.NoPadding = true;
 		options.Flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-		if (m_OverGizmo)
-			options.Flags |= ImGuiWindowFlags_NoMove;
 		return options;
 	}
 
@@ -219,17 +223,15 @@ namespace Strata
 		}
 		ImGui::SetCursorScreenPos(imageMin);
 
-		// Elsewhere an item covering the image takes the clicks, so dragging in the viewport never moves a floating window.
-		if (m_OverGizmo)
-		{
-			ImGui::Dummy(available);
-		}
-		else
-		{
-			ImGui::SetNextItemAllowOverlap();
-			ImGui::InvisibleButton("SceneImage", available, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-		}
-		m_Hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+		// The image is no ImGui item: ImGuizmo starts a drag only while no item is hovered or active, so an item there would
+		// keep a handle from answering in the first frame the mouse is on it. The view takes presses at the window's level
+		// (when no other item is hovered or active), and presses on the window's background never move it (when it floats).
+		// The Dummy only gives the window its content size.
+		ImGui::Dummy(available);
+		ImGui::GetCurrentWindow()->BgClickFlags = ImGuiWindowBgClickFlags_None;
+		m_Hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
+			&& ImGui::IsMouseHoveringRect(imageMin, ImVec2(imageMin.x + available.x, imageMin.y + available.y));
+		const bool imagePress = m_Hovered && !IsAnotherItemInUse();
 		UI::ItemProbe::RecordRect("Viewport.Image", imageMin, ImVec2(imageMin.x + available.x, imageMin.y + available.y));
 		AcceptAssetDrops();
 
@@ -248,6 +250,7 @@ namespace Strata
 			if (view)
 				m_CanvasMode.ApplyView(*view);
 			m_Piloting = false;
+			m_Click.reset();
 			EndCameraDrag();
 			EndGizmoDrag(context);
 			if (!m_CanvasMode.IsDragging())
@@ -259,29 +262,10 @@ namespace Strata
 			m_Piloting = view && view->FromScene;
 			HandleShortcuts(panelContext);
 			if (!m_Piloting)
-				UpdateCamera(context, m_Hovered);
+				UpdateCamera(context, imagePress);
 			else
 				EndCameraDrag();
-			// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
-			// game plays); clicks on the gizmo are its own.
-			const ImGuiIO& io = ImGui::GetIO();
-			if (m_Hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
-			{
-				const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
-				if (const std::optional<glm::uvec2> pixel = m_Image.ToPixel(glm::vec2(io.MousePos.x, io.MousePos.y)))
-				{
-					// The game UI the view shows is in front of the scene (its screen-space canvases while Game UI is on, the
-					// canvases in the scene always): a click on one of its elements selects it.
-					const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
-					const glm::mat4 viewProjection = view ? view->Camera.Projection * view->Camera.View : glm::mat4(1.0f);
-					const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
-						settings.ShowGameUI, view ? &viewProjection : nullptr);
-					if (element)
-						EditorViewport::ApplyPick(context, element, mode);
-					else
-						viewport.RequestPick(*pixel, size, mode);
-				}
-			}
+			UpdateClickPick(context, view, imagePress);
 			// The camera may have moved this frame.
 			view = ResolveSceneView(context, aspectRatio);
 		}
@@ -323,6 +307,9 @@ namespace Strata
 			DrawAgentFlash(context, *view);
 		if (view && !canvasMode)
 			UpdateGizmo(context, *view);
+		// A press the gizmo took is a drag of its handle, never a pick (also one ImGuizmo::IsOver did not see coming).
+		if (ImGuizmo::IsUsing())
+			m_Click.reset();
 
 		// The chips, in the toolbar from its left; the agent's at its right. The last chips that do not fit with their labels
 		// are drawn as icons (their labels in their tooltips), and those that do not fit even so on the rows under the first.
@@ -374,6 +361,7 @@ namespace Strata
 	{
 		m_Focused = false;
 		m_Hovered = false;
+		m_Click.reset();
 		m_FlashBounds.clear();
 		EndCameraDrag();
 		EndGizmoDrag(context);
@@ -928,6 +916,47 @@ namespace Strata
 			settings.PilotGameCamera = !settings.PilotGameCamera;
 	}
 
+	void ViewportPanel::UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress)
+	{
+		// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
+		// game plays), as in Blender: on the release, so that a press on a handle (which the gizmo takes) or a drag never
+		// changes the selection; a press beside the gizmo's handles picks what is behind them.
+		const ImGuiIO& io = ImGui::GetIO();
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !ImGuizmo::IsOver()
+			&& !ImGuizmo::IsUsing())
+		{
+			const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
+			m_Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y), mode };
+			return;
+		}
+		if (!m_Click)
+			return;
+		if (ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left) || m_CameraDrag != CameraDrag::None)
+		{
+			m_Click.reset();
+			return;
+		}
+		if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+			return;
+
+		const PendingClick click = *m_Click;
+		m_Click.reset();
+		const std::optional<glm::uvec2> pixel = m_Image.ToPixel(click.Position);
+		if (!pixel)
+			return;
+		// The game UI the view shows is in front of the scene (its screen-space canvases while Game UI is on, the canvases in
+		// the scene always): a click on one of its elements selects it.
+		const glm::uvec2 size = m_Image.GetPixelSize();
+		const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
+		const glm::mat4 viewProjection = view ? view->Camera.Projection * view->Camera.View : glm::mat4(1.0f);
+		const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
+			context.GetViewport().GetSettings().ShowGameUI, view ? &viewProjection : nullptr);
+		if (element)
+			EditorViewport::ApplyPick(context, element, click.Mode);
+		else
+			context.GetViewport().RequestPick(*pixel, size, click.Mode);
+	}
+
 	void ViewportPanel::UpdateCamera(EditorContext& context, bool hovered)
 	{
 		const ImGuiIO& io = ImGui::GetIO();
@@ -1207,7 +1236,9 @@ namespace Strata
 	void ViewportPanel::AcceptAssetDrops()
 	{
 		m_Drag.reset();
-		if (!ImGui::BeginDragDropTarget())
+		// Over the image's rectangle (the image is no item).
+		const ImRect image(ImVec2(m_Image.Min.x, m_Image.Min.y), ImVec2(m_Image.Min.x + m_Image.Size.x, m_Image.Min.y + m_Image.Size.y));
+		if (!ImGui::BeginDragDropTargetCustom(image, ImGui::GetID("SceneImage")))
 			return;
 		// Accepted before the release, so that the view shows where it would land while it hovers: no rectangle around the
 		// whole view, and the view's label at the pointer instead of the source's tooltip. Every asset is accepted, so that a

@@ -6,6 +6,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/PlacementPreview.h"
 #include "Editor/ProjectThumbnail.h"
@@ -39,6 +40,7 @@
 #include <Strata/Scene/Components.h>
 
 #include <imgui.h>
+#include <ImGuizmo.h>
 #include <stb_image.h>
 
 #include <algorithm>
@@ -3096,6 +3098,88 @@ TEST_SUITE("GPU.Editor.Viewport")
 		// Off on the camera: no lens.
 		harness.Run("component.set", { { "entity", camera }, { "component", "Camera" }, { "values", { { "DepthOfField", false } } } });
 		CHECK_FALSE(render(*viewport.GetGameRenderer(), ViewportCameraSource::Scene).DepthOfField);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Clicks in the Scene view pick on their release: a mesh, also inside the gizmo's circle; empty space clears; a handle keeps the selection")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Tests::HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, Tests::WithFeatureProject("GPUClickPick"));
+		// Editor frames inside device frames, as the application runs them.
+		const auto frames = [&](int count)
+		{
+			for (int frame = 0; frame < count; frame++)
+			{
+				REQUIRE(gpu.GetDevice().BeginFrame());
+				Renderer::BeginFrame();
+				editor.Frames(1);
+				gpu.GetDevice().EndFrame();
+			}
+		};
+		const auto framesUntil = [&](const std::function<bool()>& condition)
+		{
+			for (int frame = 0; frame < 600; frame++)
+			{
+				if (condition())
+					return true;
+				frames(1);
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			return condition();
+		};
+		const auto click = [&](const glm::vec2& at)
+		{
+			editor.Harness.MoveMouse(ImVec2(at.x, at.y));
+			frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			frames(1);
+		};
+		frames(2);
+
+		// High above the scene, looking up into the sky: an empty transform under the gizmo and a cube around it.
+		const glm::vec3 center(0.0f, 200.0f, 0.0f);
+		const nlohmann::json target = editor.Run("entity.create", { { "name", "Target" },
+			{ "components", { { "Transform", { { "Translation", { center.x, center.y, center.z } } } } } } })["id"];
+		const nlohmann::json cube = editor.Run("entity.create", { { "name", "Cube" }, { "components", {
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
+			{ "Transform", { { "Translation", { center.x, center.y, center.z } } } } } } })["id"];
+		EditorViewport& viewport = editor.Context().GetViewport();
+		viewport.GetSettings().Gizmo = GizmoOperation::Rotate;
+		EditorCamera& camera = viewport.GetCamera();
+		camera.SetTarget(center);
+		camera.SetOrientation(0.0f, 35.0f);
+		camera.SetDistance(6.0f);
+		const auto selected = [&]()
+		{
+			const Entity primary = editor.Context().GetPrimarySelection();
+			return primary ? UUIDToJson(primary.GetUUID()) : nlohmann::json();
+		};
+		editor.Run("selection.set", { { "entities", { target } } });
+		frames(4);
+		const ViewportPanel* panel = editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+		REQUIRE(panel);
+		REQUIRE(viewport.GetRenderer());
+		const ViewportImageArea& image = panel->GetImageArea();
+		const glm::vec2 imageCenter = image.Min + image.Size * 0.5f;
+		// The axis rings' radius on screen, the Z ring's end its widest point.
+		const float ringRadius = 1.2f * ViewportPanel::c_GizmoPixels;
+
+		// A click on the Z ring's end (a handle) without moving: the gizmo's, the selection stays.
+		click(imageCenter + glm::vec2(ringRadius, 0.0f));
+		frames(10);
+		CHECK_FALSE(viewport.IsPickPending());
+		CHECK(selected() == target);
+
+		// Inside the gizmo's circle between its rings, on the cube: the cube is picked.
+		click(imageCenter + glm::vec2(0.3f, 0.3f) * ringRadius);
+		CHECK(framesUntil([&]() { return selected() == cube; }));
+
+		// A click on the sky clears the selection.
+		click(image.Min + glm::vec2(20.0f));
+		CHECK(framesUntil([&]() { return selected().is_null() && !viewport.IsPickPending(); }));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

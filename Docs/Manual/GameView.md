@@ -13,6 +13,10 @@ The editor shows the world in two views, docked as tabs of one panel by default:
   also while the game plays (you then change the running copy);
 - the **Game** view is what a player sees: the scene's primary camera with the game's HUD, without editor overlays.
 
+A click in the Scene view selects what is under the pointer when you release the button, so a drag never changes the
+selection, and a click inside the transform gizmo's circle but off its handles selects what is behind it. The gizmo's
+handle under the pointer is drawn in the accent color, thicker, so you can see what a press would take.
+
 Pressing Play brings the Game view forward and gives it the keyboard, so the game gets your input; Stop brings the Scene
 view back. Drag a tab beside the other to see both at once. To look through the game's camera in the Scene view (with the
 overlays), press **F8** or the toolbar's **Game camera** chip.

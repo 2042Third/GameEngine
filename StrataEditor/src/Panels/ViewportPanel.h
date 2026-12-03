@@ -112,6 +112,9 @@ namespace Strata
 		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
 		void HandleSelectionShortcuts(EditorPanelContext& context);
 		void UpdateCamera(EditorContext& context, bool hovered);
+		// A left click in the image picks on its release, at the press, unless the mouse moved past the drag threshold or the
+		// gizmo took the press: `imagePress` says whether a press of this frame belongs to the image.
+		void UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress);
 		void UpdateGizmo(EditorContext& context, const ViewportView& view);
 		void DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame);
 		// While a scene is being opened (EditorContext::IsSceneLoading): a card in the middle of the image naming the scene, with
@@ -129,7 +132,7 @@ namespace Strata
 		void DrawAgentFlash(EditorContext& context, const ViewportView& view);
 		void DrawBoneMask(EditorContext& context, const ViewportView& view);
 		std::chrono::steady_clock::time_point Now() const { return m_Clock ? m_Clock() : std::chrono::steady_clock::now(); }
-		// The asset dragged over the image this frame (m_Drag), read right after the image item.
+		// The asset dragged over the image this frame (m_Drag).
 		void AcceptAssetDrops();
 		// Feeds the placement preview the pointer through the view's final camera while an asset is dragged over the image (it
 		// clears it otherwise), and drops it on the release: asset.place for what it places, component.set for a material.
@@ -140,10 +143,16 @@ namespace Strata
 		void EndGizmoDrag(EditorContext& context);
 	private:
 		bool m_Focused = false;
-		bool m_Hovered = false;
+		bool m_Hovered = false;    // The mouse is over the image (and no other window)
 		bool m_Piloting = false;   // Looking through the scene's primary camera ("Game camera")
-		bool m_OverGizmo = false;  // The mouse was over the gizmo in the last frame (asked before the window begins)
 		ViewportImageArea m_Image;
+		// A left press in the image that picks when it is released without moving (UpdateClickPick).
+		struct PendingClick
+		{
+			glm::vec2 Position { 0.0f };
+			ViewportPickMode Mode = ViewportPickMode::Replace;
+		};
+		std::optional<PendingClick> m_Click;
 		CanvasModeView m_CanvasMode; // The 2D canvas mode (ViewportSettings::CanvasMode)
 		CameraDrag m_CameraDrag = CameraDrag::None;
 		// An asset dragged over the image this frame, and whether the release delivers it now.

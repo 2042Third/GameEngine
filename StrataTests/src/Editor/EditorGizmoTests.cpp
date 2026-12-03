@@ -3,10 +3,12 @@
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
+#include "Panels/ContentBrowserPanel.h"
 #include "Panels/ViewportPanel.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/Theme.h"
 
+#include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
@@ -217,6 +219,7 @@ namespace
 		}
 
 		HarnessEditor& GetEditor() { return m_Editor; }
+		UUID GetEntityID() const { return m_Entity; }
 		Entity GetEntity() { return m_Editor.Context().GetActiveScene()->GetEntityByUUID(m_Entity); }
 		const ViewportPanel& GetPanel() const { return *m_Panel; }
 
@@ -250,6 +253,19 @@ namespace
 			transform.Scale = glm::vec3(1.0f);
 			entity.MarkModified<TransformComponent>();
 			m_Editor.Frames(2);
+		}
+
+		// The selection's primary entity (invalid UUID for none).
+		UUID GetSelected()
+		{
+			const Entity primary = m_Editor.Context().GetPrimarySelection();
+			return primary ? primary.GetUUID() : UUID::Null();
+		}
+
+		void Select(const nlohmann::json& entity)
+		{
+			m_Editor.Run("selection.set", { { "entities", nlohmann::json::array({ entity }) } });
+			m_Editor.Frames(1);
 		}
 
 		Pose GetPose() override
@@ -626,6 +642,123 @@ TEST_SUITE("Editor.UI.Gizmo")
 		difference = measureX(theme.AxisX) - measureY();
 		INFO("the X ring is drawn ", difference, " pixels wider than the Y ring");
 		CHECK(std::abs(difference) < 0.1f * lineThickness);
+	}
+
+	TEST_CASE("A press on a handle drags in the first frame the mouse is on it")
+	{
+		EditorRig rig;
+		rig.SetView(0.0f, -30.0f);
+		CheckRing(rig, 2, { 1, 7 }, 1);
+		rig.SetView(0.0f, -20.0f);
+		CheckScaleAxis(rig, 0, 1);
+	}
+
+	TEST_CASE("Clicks pick on their release, also inside the gizmo's circle off its handles; handles, chips and drags pick nothing")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Context().GetViewport().GetSettings().ShowGameUI = true;
+		// A panel of the game's UI under the gizmo: what a click there picks without a GPU (the scene's entities are picked
+		// from the rendered image).
+		const nlohmann::json canvas = editor.Run("ui.create", { { "type", "canvas" } });
+		const nlohmann::json panel = editor.Run("ui.create", { { "type", "panel" }, { "parent", canvas["entity"] }, { "size", { 800, 600 } } });
+		const UUID panelID = *UUIDFromJson(panel["entity"]);
+		const nlohmann::json target = UUIDToJson(rig.GetEntityID());
+		// From the front at eye level the X and Y rings are lines through the center and the Z ring a circle around it.
+		rig.SetView(0.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		rig.Select(target);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float ringRadius = glm::length(geometry.ToScreen(GetDrawnRing(geometry, 0)[0]) - center);
+		const auto press = [&](const glm::vec2& at)
+		{
+			editor.Harness.MoveMouse(ImVec2(at.x, at.y));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+		};
+		const auto release = [&]()
+		{
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(2);
+		};
+
+		// A click on the Z ring without moving: the gizmo's, the selection stays.
+		const glm::vec2 onRing = geometry.ToScreen(GetDrawnRing(geometry, 0)[16]);
+		press(onRing);
+		CHECK(ImGuizmo::IsUsing());
+		release();
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+
+		// Inside the circle, between the rings: the panel behind the gizmo, picked when the button is released.
+		const glm::vec2 inside = center + glm::vec2(0.35f, -0.35f) * ringRadius;
+		press(inside);
+		CHECK_FALSE(ImGuizmo::IsUsing());
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+		release();
+		CHECK(rig.GetSelected() == panelID);
+
+		// A press there that moves past the drag threshold before the release picks nothing.
+		rig.Select(target);
+		press(inside);
+		for (int step = 1; step <= 3; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(inside.x + 10.0f * static_cast<float>(step), inside.y));
+			editor.Frames(1);
+		}
+		release();
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+
+		// A click on a toolbar chip is the chip's: neither a pick nor a cleared selection.
+		const bool grid = editor.Context().GetViewport().GetSettings().ShowGrid;
+		REQUIRE(editor.Click("Viewport.Grid"));
+		editor.Frames(1);
+		CHECK(editor.Context().GetViewport().GetSettings().ShowGrid != grid);
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+	}
+
+	TEST_CASE("An asset dragged from the Content Browser and dropped on the Scene view is placed there")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle crate = assets->FindAssetByPath("Prefabs/Crate.stprefab");
+		REQUIRE(crate.IsValid());
+		browser->SetCurrentDirectory("Prefabs");
+		editor.Frames(3);
+		const std::optional<ContentBrowserPanel::ItemRect> tile = browser->FindItemRect(crate);
+		REQUIRE(tile.has_value());
+		const ImVec2 from((tile->Min.x + tile->Max.x) * 0.5f, (tile->Min.y + tile->Max.y) * 0.5f);
+		// Into the image, away from the gizmo.
+		const ViewportImageArea& image = rig.GetPanel().GetImageArea();
+		const ImVec2 to(image.Min.x + image.Size.x * 0.25f, image.Min.y + image.Size.y * 0.3f);
+		Scene& scene = *editor.Context().GetActiveScene();
+		const size_t entities = scene.GetEntityCount();
+
+		editor.Harness.MoveMouse(from);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 6; step++)
+		{
+			const float t = static_cast<float>(step) / 6.0f;
+			editor.Harness.MoveMouse(ImVec2(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t));
+			editor.Frames(1);
+		}
+		// While it hovers, the view shows where it would land.
+		CHECK(editor.Context().GetViewport().GetPlacementPreview().IsActive());
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		CHECK(editor.FramesUntil([&]() { return scene.GetEntityCount() > entities; }));
+		// The placed crate is selected.
+		const Entity placed = editor.Context().GetPrimarySelection();
+		REQUIRE(placed);
+		CHECK(placed.GetUUID() != rig.GetEntityID());
+		CHECK(placed.GetName().rfind("Crate", 0) == 0); // "Crate (1)" beside the scene's own crate
 	}
 
 	TEST_CASE("At UI scale 2 handles are grabbed as far off as the UI is larger, and the front views' rings and scale handles work")

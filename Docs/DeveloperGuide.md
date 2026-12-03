@@ -4514,11 +4514,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   selection outline is the theme's accent and the debug views use its meanings (`ViewportSettings::SelectionColor` and
   `DebugColors`, set by the UI, not saved).
   Clicks pick without blocking (`EditorViewport::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
-  Shift adds, empty space clears) and never when they hit the gizmo. Gizmo drags go through `TransformDrag`
-  (`Editor/TransformEdit.h`): selected entities without a selected ancestor follow the primary one, local transforms
-  are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the transform's update signal so
-  physics follows, and a drag is one undo step (while playing: the running scene, no undo). ImGuizmo only starts a drag
-  while no ImGui item is hovered, so the image is a plain `Dummy` while the mouse is over the gizmo. The gizmo is
+  Shift adds, empty space clears), as in Blender on the release of a press that did not move past ImGui's drag
+  threshold, at the press (`ViewportPanel::UpdateClickPick`): a press the gizmo takes (on a handle) or a drag never
+  changes the selection, and a press beside the handles, inside the gizmo's circle too, picks what is behind them. The
+  image is no ImGui item, because ImGuizmo starts a drag only while no item is hovered or active and an item there would
+  keep a handle from answering in the first frame the mouse is on it: picks and camera drags take presses at the
+  window's level, only while no other item (a toolbar chip) is hovered or active, the window's background never moves
+  it (`BgClickFlags`), and assets are dropped on the image's rectangle (`BeginDragDropTargetCustom`). Gizmo drags go
+  through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor follow the primary
+  one, local transforms are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the transform's
+  update signal so physics follows, and a drag is one undo step (while playing: the running scene, no undo). The gizmo is
   Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
   `ViewportPanel::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
   grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the
