@@ -5,6 +5,7 @@
 #include "Editor/AssetBounds.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/EditorGameWindow.h"
+#include "Editor/EditorKeymap.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProjectMigration.h"
@@ -638,6 +639,10 @@ namespace Strata
 		// "<project>/.strata/EditorViewport.json" when the project closes and restored when it opens.
 		EditorViewport& GetViewport() { return m_Viewport; }
 		const EditorViewport& GetViewport() const { return m_Viewport; }
+		// The editor's actions and their chords in the active preset (Strata's own keys by default); the UI reads them through
+		// UI/KeymapInput.
+		EditorKeymap& GetKeymap() { return m_Keymap; }
+		const EditorKeymap& GetKeymap() const { return m_Keymap; }
 
 		// Once per frame: script hot reload and builds, asset hot reload and loading, a running export, then the scene update
 		// (simulation while playing) and the running game's requests, then finished viewport picks. A script crash while
@@ -979,6 +984,7 @@ namespace Strata
 		uint64_t m_ScriptModuleLoadCount = 0;
 		Ref<AssetManagerBase> m_BuiltinAssets; // Active while no project is open
 		EditorViewport m_Viewport;
+		EditorKeymap m_Keymap = EditorKeymap::CreateDefault();
 		// A first view of a scene that was framed while some of its meshes were still loading.
 		struct PendingFrame
 		{

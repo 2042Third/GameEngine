@@ -4,7 +4,9 @@
 
 #include "Editor/AnimationDebugger.h"
 #include "Editor/AnimationGraphEdit.h"
+#include "Editor/EditorKeymapActions.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -684,11 +686,11 @@ namespace Strata
 
 		if (!m_Focused || m_Drag != DragMode::None || io.WantTextInput)
 			return;
-		if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+		if (KeymapInput::IsPressed(KeymapActions::c_GraphDelete))
 			DeleteSelection();
-		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false))
+		if (KeymapInput::IsPressed(KeymapActions::c_GraphCopy))
 			CopySelection(data, registry);
-		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false))
+		if (KeymapInput::IsPressed(KeymapActions::c_GraphPaste))
 		{
 			// At the mouse when it is over the canvas, else in the middle of the view.
 			const ImVec2 at = hovered ? mouse : ImVec2((m_CanvasMin.x + m_CanvasMax.x) * 0.5f, (m_CanvasMin.y + m_CanvasMax.y) * 0.5f);
@@ -1036,18 +1038,18 @@ namespace Strata
 				UI::ItemProbe::Record("AnimationGraph.Menu.Open");
 			}
 			const bool canCopy = std::any_of(m_Selection.begin(), m_Selection.end(), [](const std::string& id) { return id != c_Result; });
-			if (ImGui::MenuItem("Copy", "Ctrl+C", false, canCopy) && m_LayoutData && m_LayoutRegistry)
+			if (ImGui::MenuItem("Copy", KeymapInput::GetShortcutText(KeymapActions::c_GraphCopy), false, canCopy) && m_LayoutData && m_LayoutRegistry)
 				CopySelection(*m_LayoutData, *m_LayoutRegistry);
 			UI::ItemProbe::Record("AnimationGraph.Menu.Copy", canCopy);
 			const bool canDelete = canCopy;
-			if (ImGui::MenuItem("Delete", "Del", false, canDelete))
+			if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_GraphDelete), false, canDelete))
 				DeleteSelection();
 			UI::ItemProbe::Record("AnimationGraph.Menu.Delete", canDelete);
 			ImGui::EndPopup();
 			return;
 		}
 
-		if (ImGui::MenuItem("Paste", "Ctrl+V"))
+		if (ImGui::MenuItem("Paste", KeymapInput::GetShortcutText(KeymapActions::c_GraphPaste)))
 			PasteClipboard(m_MenuPosition);
 		UI::ItemProbe::Record("AnimationGraph.Menu.Paste");
 		const bool aroundSelection = std::any_of(m_Selection.begin(), m_Selection.end(), [this](const std::string& id) { return m_NodeIndex.contains(id); });

@@ -4,6 +4,7 @@
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/SceneBounds.h"
@@ -16,6 +17,7 @@
 #include "UI/EditorShell.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/TextFormat.h"
 #include "UI/Theme.h"
@@ -367,7 +369,7 @@ namespace Strata
 			if (ImGui::DragFloat("Fly speed", &speed, 0.1f, EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed, "%.2f", ImGuiSliderFlags_Logarithmic))
 				camera.SetFlySpeed(speed);
 			ImGui::Separator();
-			if (ImGui::MenuItem("Frame Selection", "F", false, !context.GetSelection().empty()))
+			if (ImGui::MenuItem("Frame Selection", KeymapInput::GetShortcutText(KeymapActions::c_FrameSelection), false, !context.GetSelection().empty()))
 			{
 				std::vector<Entity> selection;
 				for (UUID id : context.GetSelection())
@@ -377,7 +379,7 @@ namespace Strata
 				}
 				viewport.Focus(context, selection);
 			}
-			if (ImGui::MenuItem("Frame All", "Home"))
+			if (ImGui::MenuItem("Frame All", KeymapInput::GetShortcutText(KeymapActions::c_FrameAll)))
 				viewport.Focus(context, {});
 			if (ImGui::MenuItem("Reset View"))
 				camera.Reset();
@@ -435,7 +437,8 @@ namespace Strata
 		DrawQualityChip(panelContext, settings, sceneCamera);
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.GameCamera", Icons::Camera, "Game camera", &settings.PilotGameCamera,
-			"Look through the scene's primary camera with the editor's overlays (F8); the editor camera stays where it was");
+			KeymapInput::WithShortcut("Look through the scene's primary camera with the editor's overlays; the editor camera stays where it was",
+				KeymapActions::c_GameCamera).c_str());
 	}
 
 	void ViewportPanel::DrawPreviewChip(EditorPanelContext& panelContext)
@@ -839,7 +842,8 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		EditorActions::HandleSelectionShortcuts(context, panelContext.Commands, true);
 		const Entity primary = context.GetPrimarySelection();
-		if (primary && panelContext.Shell && context.AcceptsEditShortcuts() && ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteFocused))
+		if (primary && panelContext.Shell && context.AcceptsEditShortcuts()
+			&& KeymapInput::IsPressed(KeymapActions::c_Rename, KeymapInput::Route::Focused))
 			panelContext.Shell->RenameEntity(primary.GetUUID());
 	}
 
@@ -851,25 +855,23 @@ namespace Strata
 		if (m_CameraDrag != CameraDrag::Fly && !IsToolActive())
 			HandleSelectionShortcuts(panelContext);
 
-		// Only while the viewport is the target of the keyboard, never while typing or flying (WASD/QE move the camera).
+		// Only while the viewport is the target of the keyboard, never while typing or flying (the fly keys move the camera).
 		// Nor during a gizmo drag, whose operation must not change under it.
-		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || IsToolActive() || io.KeyCtrl || io.KeyAlt
-			|| io.KeySuper)
-		{
+		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || IsToolActive())
 			return;
-		}
 
+		using namespace KeymapActions;
 		ViewportSettings& settings = context.GetViewport().GetSettings();
 		ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
-		if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
+		if (KeymapInput::IsPressed(c_GizmoNone))
 			toolSettings.Gizmo = GizmoOperation::None;
-		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
+		if (KeymapInput::IsPressed(c_GizmoMove))
 			toolSettings.Gizmo = GizmoOperation::Translate;
-		if (ImGui::IsKeyPressed(ImGuiKey_E, false))
+		if (KeymapInput::IsPressed(c_GizmoRotate))
 			toolSettings.Gizmo = GizmoOperation::Rotate;
-		if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+		if (KeymapInput::IsPressed(c_GizmoScale))
 			toolSettings.Gizmo = GizmoOperation::Scale;
-		if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyShift)
+		if (KeymapInput::IsPressed(c_FrameSelection))
 		{
 			std::vector<Entity> selection;
 			for (UUID id : context.GetSelection())
@@ -880,9 +882,9 @@ namespace Strata
 			if (!selection.empty())
 				context.GetViewport().Focus(context, selection);
 		}
-		if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
+		if (KeymapInput::IsPressed(c_FrameAll))
 			context.GetViewport().Focus(context, {});
-		if (ImGui::IsKeyPressed(ImGuiKey_F8, false))
+		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
 	}
 
@@ -930,22 +932,26 @@ namespace Strata
 
 	void ViewportPanel::UpdateCamera(EditorContext& context, bool hovered)
 	{
+		using namespace KeymapActions;
 		const ImGuiIO& io = ImGui::GetIO();
-		// Drags start on the image (not on a tool's handle) and continue wherever the mouse goes until the button is released.
+		// Drags start on the image (an orbit not on a tool's handle) and continue wherever the mouse goes until the button is
+		// released.
+		bool started = false;
 		if (m_CameraDrag == CameraDrag::None && hovered && !IsToolActive())
 		{
-			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+			if (KeymapInput::IsPressed(c_Fly))
 				m_CameraDrag = CameraDrag::Fly;
-			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
+			else if (KeymapInput::IsPressed(c_Pan))
 				m_CameraDrag = CameraDrag::Pan;
-			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt && !m_OverToolHandle)
+			else if (!m_OverToolHandle && KeymapInput::IsPressed(c_Orbit))
 				m_CameraDrag = CameraDrag::Orbit;
-			if (m_CameraDrag != CameraDrag::None)
+			started = m_CameraDrag != CameraDrag::None;
+			if (started)
 				ImGui::SetWindowFocus();
 		}
-		const bool held = (m_CameraDrag == CameraDrag::Fly && ImGui::IsMouseDown(ImGuiMouseButton_Right))
-			|| (m_CameraDrag == CameraDrag::Pan && ImGui::IsMouseDown(ImGuiMouseButton_Middle))
-			|| (m_CameraDrag == CameraDrag::Orbit && ImGui::IsMouseDown(ImGuiMouseButton_Left));
+		const bool held = (m_CameraDrag == CameraDrag::Fly && KeymapInput::IsDragging(c_Fly))
+			|| (m_CameraDrag == CameraDrag::Pan && KeymapInput::IsDragging(c_Pan))
+			|| (m_CameraDrag == CameraDrag::Orbit && KeymapInput::IsDragging(c_Orbit));
 		if (m_CameraDrag != CameraDrag::None && !held)
 			EndCameraDrag();
 
@@ -958,26 +964,24 @@ namespace Strata
 
 		EditorCameraInput input;
 		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window).
-		if (m_CameraDrag != CameraDrag::None && !ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseClicked(ImGuiMouseButton_Right)
-			&& !ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-		{
+		if (m_CameraDrag != CameraDrag::None && !started)
 			input.MouseDelta = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
-		}
 		if (!std::isfinite(input.MouseDelta.x) || !std::isfinite(input.MouseDelta.y))
 			input.MouseDelta = glm::vec2(0.0f);
 		input.Orbit = m_CameraDrag == CameraDrag::Orbit;
 		input.Pan = m_CameraDrag == CameraDrag::Pan;
 		input.Fly = m_CameraDrag == CameraDrag::Fly;
 		if (hovered || input.Fly)
-			input.Scroll = io.MouseWheel;
+			input.Scroll = KeymapInput::GetWheel(c_Dolly);
 		if (input.Fly)
 		{
-			input.MoveForward = ImGui::IsKeyDown(ImGuiKey_W);
-			input.MoveBackward = ImGui::IsKeyDown(ImGuiKey_S);
-			input.MoveLeft = ImGui::IsKeyDown(ImGuiKey_A);
-			input.MoveRight = ImGui::IsKeyDown(ImGuiKey_D);
-			input.MoveUp = ImGui::IsKeyDown(ImGuiKey_E);
-			input.MoveDown = ImGui::IsKeyDown(ImGuiKey_Q);
+			input.MoveForward = KeymapInput::IsDown(c_FlyForward);
+			input.MoveBackward = KeymapInput::IsDown(c_FlyBackward);
+			input.MoveLeft = KeymapInput::IsDown(c_FlyLeft);
+			input.MoveRight = KeymapInput::IsDown(c_FlyRight);
+			input.MoveUp = KeymapInput::IsDown(c_FlyUp);
+			input.MoveDown = KeymapInput::IsDown(c_FlyDown);
+			// Shift flies faster whatever the fly keys are.
 			input.Fast = io.KeyShift;
 		}
 		context.GetViewport().GetCamera().Update(input, io.DeltaTime, m_Image.Size);

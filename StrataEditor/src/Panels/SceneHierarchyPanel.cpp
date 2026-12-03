@@ -3,6 +3,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/GameUIPresets.h"
@@ -12,6 +13,7 @@
 #include "UI/EntityIcons.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -377,7 +379,7 @@ namespace Strata
 		// While the panel (or its list) has the keyboard focus.
 		if (!readOnly)
 			EditorActions::HandleSelectionShortcuts(context, commands, false);
-		if (!readOnly && context.AcceptsEditShortcuts() && !ImGui::GetTopMostPopupModal() && ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteFocused))
+		if (!readOnly && context.AcceptsEditShortcuts() && !ImGui::GetTopMostPopupModal() && KeymapInput::IsPressed(KeymapActions::c_Rename, KeymapInput::Route::Focused))
 		{
 			if (const Entity primary = context.GetPrimarySelection())
 				BeginRename(primary.GetUUID());
@@ -934,15 +936,15 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", "F2"))
+		if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_Rename)))
 			BeginRename(id);
-		if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
+		if (ImGui::MenuItem("Duplicate", KeymapInput::GetShortcutText(KeymapActions::c_Duplicate)))
 			schedule([&context, &commands]() { EditorActions::DuplicateSelection(context, commands); });
-		if (ImGui::MenuItem("Copy", "Ctrl+C"))
+		if (ImGui::MenuItem("Copy", KeymapInput::GetShortcutText(KeymapActions::c_Copy)))
 			schedule([&context, &commands]() { EditorActions::CopySelection(context, commands); });
-		if (ImGui::MenuItem("Cut", "Ctrl+X"))
+		if (ImGui::MenuItem("Cut", KeymapInput::GetShortcutText(KeymapActions::c_Cut)))
 			schedule([&context, &commands]() { EditorActions::CutSelection(context, commands); });
-		if (ImGui::MenuItem("Paste", "Ctrl+V", false, EditorActions::CanPaste()))
+		if (ImGui::MenuItem("Paste", KeymapInput::GetShortcutText(KeymapActions::c_Paste), false, EditorActions::CanPaste()))
 			schedule([&context, &commands]() { EditorActions::Paste(context, commands); });
 		ImGui::Separator();
 		DrawPrefabMenuItems(context, commands, scene, row);
@@ -969,7 +971,7 @@ namespace Strata
 				m_View.SetSubtreeExpanded(scene, id, false);
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Delete", "Del"))
+		if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_Delete)))
 			schedule([&context, &commands]() { EditorActions::DeleteSelection(context, commands); });
 		ImGui::EndPopup();
 	}

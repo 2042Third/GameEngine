@@ -3,10 +3,12 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/PropertyEdit.h"
 #include "UI/Icons.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -319,21 +321,22 @@ namespace Strata
 		{
 			if (ImGui::GetTopMostPopupModal() || !context.AcceptsEditShortcuts())
 				return;
-			// RouteFocused (ImGui::Shortcut's default): only while this window or one inside it has the keyboard focus.
-			constexpr ImGuiInputFlags c_Focused = ImGuiInputFlags_RouteFocused;
-			if (ImGui::Shortcut(ImGuiKey_Delete, c_Focused))
+			// Only while this window or one inside it has the keyboard focus.
+			using namespace KeymapActions;
+			constexpr KeymapInput::Route c_Focused = KeymapInput::Route::Focused;
+			if (KeymapInput::IsPressed(c_Delete, c_Focused))
 				DeleteSelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, c_Focused))
+			if (KeymapInput::IsPressed(c_Duplicate, c_Focused))
 				DuplicateSelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, c_Focused))
+			if (KeymapInput::IsPressed(c_Copy, c_Focused))
 				CopySelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X, c_Focused))
+			if (KeymapInput::IsPressed(c_Cut, c_Focused))
 				CutSelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, c_Focused))
+			if (KeymapInput::IsPressed(c_Paste, c_Focused))
 				Paste(context, commands);
-			if (ImGui::Shortcut(ImGuiKey_End, c_Focused))
+			if (KeymapInput::IsPressed(c_DropToGround, c_Focused))
 				DropSelectionToGround(context, commands);
-			if (selectAll && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A, c_Focused))
+			if (selectAll && KeymapInput::IsPressed(c_SelectAll, c_Focused))
 				SelectAll(context);
 		}
 

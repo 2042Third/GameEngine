@@ -1,0 +1,80 @@
+#pragma once
+
+namespace Strata
+{
+
+	class EditorKeymap;
+
+	// The ids of the editor's keymap actions. Each area registers its own in Editor/EditorKeymapActions.cpp
+	// (Register<Area>Actions, collected by RegisterEditorKeymapActions) with its display name, scope and chords.
+	namespace KeymapActions
+	{
+
+		// Global (EditorLayer)
+		constexpr const char* c_Play = "editor.play";
+		constexpr const char* c_Undo = "edit.undo";
+		constexpr const char* c_Redo = "edit.redo";
+		constexpr const char* c_SaveScene = "file.saveScene";
+		constexpr const char* c_SaveSceneAs = "file.saveSceneAs";
+		constexpr const char* c_OpenScene = "file.openScene";
+		constexpr const char* c_BuildScripts = "scripts.build";
+
+		// The selection (the Scene view and the Hierarchy: EditorActions::HandleSelectionShortcuts)
+		constexpr const char* c_Delete = "selection.delete";
+		constexpr const char* c_Duplicate = "selection.duplicate";
+		constexpr const char* c_Copy = "selection.copy";
+		constexpr const char* c_Cut = "selection.cut";
+		constexpr const char* c_Paste = "selection.paste";
+		constexpr const char* c_SelectAll = "selection.selectAll";
+		constexpr const char* c_DropToGround = "selection.dropToGround";
+		constexpr const char* c_Rename = "selection.rename";
+
+		// The Scene view
+		constexpr const char* c_GizmoNone = "viewport.gizmoNone";
+		constexpr const char* c_GizmoMove = "viewport.gizmoMove";
+		constexpr const char* c_GizmoRotate = "viewport.gizmoRotate";
+		constexpr const char* c_GizmoScale = "viewport.gizmoScale";
+		constexpr const char* c_FrameSelection = "viewport.frameSelection";
+		constexpr const char* c_FrameAll = "viewport.frameAll";
+		constexpr const char* c_GameCamera = "viewport.gameCamera";
+		constexpr const char* c_Orbit = "viewport.orbit";
+		constexpr const char* c_Pan = "viewport.pan";
+		constexpr const char* c_Fly = "viewport.fly";
+		constexpr const char* c_Dolly = "viewport.dolly";
+
+		// The Scene view while flying
+		constexpr const char* c_FlyForward = "viewport.flyForward";
+		constexpr const char* c_FlyBackward = "viewport.flyBackward";
+		constexpr const char* c_FlyLeft = "viewport.flyLeft";
+		constexpr const char* c_FlyRight = "viewport.flyRight";
+		constexpr const char* c_FlyUp = "viewport.flyUp";
+		constexpr const char* c_FlyDown = "viewport.flyDown";
+
+		// The Game view
+		constexpr const char* c_ReleaseGameInput = "gameView.releaseInput";
+
+		// Timelines
+		constexpr const char* c_TimelinePlay = "timeline.play";
+		constexpr const char* c_TimelinePreviousFrame = "timeline.previousFrame";
+		constexpr const char* c_TimelineNextFrame = "timeline.nextFrame";
+		constexpr const char* c_TimelineDelete = "timeline.delete";
+
+		// The Content Browser
+		constexpr const char* c_BrowserParentFolder = "contentBrowser.parentFolder";
+		constexpr const char* c_BrowserDelete = "contentBrowser.delete";
+		constexpr const char* c_BrowserRename = "contentBrowser.rename";
+
+		// The animation graph's canvases
+		constexpr const char* c_GraphDelete = "graph.delete";
+		constexpr const char* c_GraphCopy = "graph.copy";
+		constexpr const char* c_GraphPaste = "graph.paste";
+
+		// The Performance panel
+		constexpr const char* c_PerformancePause = "performance.pause";
+
+	}
+
+	// Registers every editor action with its chords in the built-in presets (EditorKeymap::CreateDefault).
+	void RegisterEditorKeymapActions(EditorKeymap& keymap);
+
+}

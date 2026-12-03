@@ -375,8 +375,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - A component property another property can turn off gets an `InactiveReason` (`ComponentRegistry::SetInactiveReason`,
   [Inspectors](Docs/DeveloperGuide.md#inspectors)).
 - UI code takes colors only from theme tokens, sizes relative to the font, panels through `EditorPanelRegistry`, the
-  editor's fonts and the widget kit ([Editor UI rules](Docs/DeveloperGuide.md#editor-ui-rules); selection shortcuts:
-  [Shortcuts](Docs/DeveloperGuide.md#shortcuts-and-editor-status)).
+  editor's fonts and the widget kit ([Editor UI rules](Docs/DeveloperGuide.md#editor-ui-rules)); keys and drags only as
+  keymap actions (`EditorKeymapActions.cpp`, read via `UI/KeymapInput`; [Shortcuts](Docs/DeveloperGuide.md#shortcuts-and-editor-status)).
 - Never walk the scene or the asset directory per frame in UI code: draw cached views (`HierarchyView`,
   `AssetBrowserView`) rebuilt when versions change, and long lists through `ImGuiListClipper`.
 - Only `Editor/SceneRecovery` writes recovery files, scenes load through `SceneLoader` (never `LoadAssetSync`) and are

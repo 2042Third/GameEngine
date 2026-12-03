@@ -1,9 +1,11 @@
 #include "Panels/CanvasModeView.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
@@ -236,11 +238,11 @@ namespace Strata
 
 		// F frames the selected element (the whole canvas without one on it), Home shows the whole canvas, like the
 		// viewport's F and Home frame the selection and the scene.
-		if (!keyboard || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper || io.KeyShift || m_Drag)
+		if (!keyboard || io.WantTextInput || m_Drag)
 			return;
-		if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
+		if (KeymapInput::IsPressed(KeymapActions::c_FrameAll))
 			m_Framing.Reset();
-		if (!ImGui::IsKeyPressed(ImGuiKey_F, false))
+		if (!KeymapInput::IsPressed(KeymapActions::c_FrameSelection))
 			return;
 		Scene& scene = *context.GetActiveScene();
 		GameUIScene& ui = GameUIScene::Get(scene);

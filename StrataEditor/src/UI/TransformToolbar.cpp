@@ -1,6 +1,8 @@
 #include "UI/TransformToolbar.h"
 
+#include "Editor/EditorKeymapActions.h"
 #include "UI/Icons.h"
+#include "UI/KeymapInput.h"
 #include "UI/Widgets.h"
 
 #include <imgui.h>
@@ -18,18 +20,18 @@ namespace Strata::UI
 
 	void DrawTransformToolbar(ViewportToolSettings& settings)
 	{
-		auto gizmoButton = [&settings](const char* id, const char* icon, GizmoOperation operation, const char* tooltip)
+		auto gizmoButton = [&settings](const char* id, const char* icon, GizmoOperation operation, const char* tooltip, const char* action)
 		{
 			ButtonStyle style;
 			style.Active = settings.Gizmo == operation;
-			if (ToolbarButton(id, icon, nullptr, tooltip, style))
+			if (ToolbarButton(id, icon, nullptr, KeymapInput::WithShortcut(tooltip, action).c_str(), style))
 				settings.Gizmo = operation;
 			ImGui::SameLine();
 		};
-		gizmoButton("Toolbar.Select", Icons::MousePointer2, GizmoOperation::None, "Select: no transform gizmo (Q)");
-		gizmoButton("Toolbar.Move", Icons::Move3d, GizmoOperation::Translate, "Move the selection (W)");
-		gizmoButton("Toolbar.Rotate", Icons::Rotate3d, GizmoOperation::Rotate, "Rotate the selection (E)");
-		gizmoButton("Toolbar.Scale", Icons::Scale3d, GizmoOperation::Scale, "Scale the selection (R)");
+		gizmoButton("Toolbar.Select", Icons::MousePointer2, GizmoOperation::None, "Select: no transform gizmo", KeymapActions::c_GizmoNone);
+		gizmoButton("Toolbar.Move", Icons::Move3d, GizmoOperation::Translate, "Move the selection", KeymapActions::c_GizmoMove);
+		gizmoButton("Toolbar.Rotate", Icons::Rotate3d, GizmoOperation::Rotate, "Rotate the selection", KeymapActions::c_GizmoRotate);
+		gizmoButton("Toolbar.Scale", Icons::Scale3d, GizmoOperation::Scale, "Scale the selection", KeymapActions::c_GizmoScale);
 
 		const ImGuiStyle& style = ImGui::GetStyle();
 		ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);

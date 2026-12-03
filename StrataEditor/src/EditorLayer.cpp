@@ -2,6 +2,7 @@
 
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
@@ -33,6 +34,7 @@
 #include "UI/GraphicsQualityPage.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Notifications.h"
 #include "UI/TextFormat.h"
 #include "UI/Theme.h"
@@ -908,6 +910,8 @@ namespace Strata
 		// clients of cancelled commands still get their answers.
 		m_CommandRunner.CancelAll("The editor is closing");
 		m_ScreenshotsToRead.clear();
+		if (&KeymapInput::GetKeymap() == &m_Context.GetKeymap())
+			KeymapInput::SetKeymap(nullptr);
 		if (m_UIDrawn)
 		{
 			EditorPanelContext panelContext = MakePanelContext();
@@ -1036,6 +1040,8 @@ namespace Strata
 	void EditorLayer::OnImGuiRender()
 	{
 		m_UIDrawn = true;
+		// Every chord the UI reads this frame comes from this editor's keymap.
+		KeymapInput::SetKeymap(&m_Context.GetKeymap());
 		TrackInput();
 		// Before any shortcut reads the keyboard: a binding capture the Project Settings window runs keeps it.
 		BindingCapture::BeginFrame();
@@ -1273,9 +1279,10 @@ namespace Strata
 		// the keyboard focus (EditorActions::HandleSelectionShortcuts): a key pressed in another panel never edits the scene.
 		if (ImGui::GetTopMostPopupModal())
 			return;
-		const ImGuiInputFlags global = ImGuiInputFlags_RouteGlobal;
+		using namespace KeymapActions;
+		constexpr KeymapInput::Route c_Global = KeymapInput::Route::Global;
 		// Play mode toggles always: it is also the way out of a game that has the input.
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, global))
+		if (KeymapInput::IsPressed(c_Play, c_Global))
 		{
 			if (m_Context.IsPlaying())
 				StopPlay();
@@ -1286,19 +1293,18 @@ namespace Strata
 		if (!m_Context.AcceptsEditShortcuts())
 			return;
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them.
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, global) && m_Context.GetUndoStack().CanUndo() && !m_Context.IsPlaying())
+		if (KeymapInput::IsPressed(c_Undo, c_Global) && m_Context.GetUndoStack().CanUndo() && !m_Context.IsPlaying())
 			RunEditorCommand(m_Context, m_Commands, "edit.undo");
-		if ((ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, global) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global))
-			&& m_Context.GetUndoStack().CanRedo() && !m_Context.IsPlaying())
+		if (KeymapInput::IsPressed(c_Redo, c_Global) && m_Context.GetUndoStack().CanRedo() && !m_Context.IsPlaying())
 			RunEditorCommand(m_Context, m_Commands, "edit.redo");
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global))
+		if (KeymapInput::IsPressed(c_SaveScene, c_Global))
 			SaveScene();
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global))
+		if (KeymapInput::IsPressed(c_SaveSceneAs, c_Global))
 			SaveSceneAs();
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, global))
+		if (KeymapInput::IsPressed(c_OpenScene, c_Global))
 			ShowOpenSceneDialog();
 		// Like the menu item and the toolbar button, the shortcut does nothing while a build runs.
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, global) && !m_Context.GetScriptBuilder().IsRunning())
+		if (KeymapInput::IsPressed(c_BuildScripts, c_Global) && !m_Context.GetScriptBuilder().IsRunning())
 			BuildScripts();
 	}
 
@@ -1817,13 +1823,13 @@ namespace Strata
 					RequestDiscardChanges([this]() { RunEditorCommand(m_Context, m_Commands, "scene.new", { { "force", true } }); });
 				UI::ItemProbe::Record("Menu.File.NewScene", !m_Context.IsPlaying());
 				const bool canOpenScene = m_Context.HasProject() && !m_Context.IsPlaying();
-				if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, canOpenScene))
+				if (ImGui::MenuItem("Open Scene...", KeymapInput::GetShortcutText(KeymapActions::c_OpenScene), false, canOpenScene))
 					ShowOpenSceneDialog();
 				UI::ItemProbe::Record("Menu.File.OpenScene", canOpenScene);
-				if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, !m_Context.IsPlaying()))
+				if (ImGui::MenuItem("Save Scene", KeymapInput::GetShortcutText(KeymapActions::c_SaveScene), false, !m_Context.IsPlaying()))
 					SaveScene();
 				UI::ItemProbe::Record("Menu.File.SaveScene", !m_Context.IsPlaying());
-				if (ImGui::MenuItem("Save Scene As...", "Ctrl+Shift+S", false, m_Context.HasProject() && !m_Context.IsPlaying()))
+				if (ImGui::MenuItem("Save Scene As...", KeymapInput::GetShortcutText(KeymapActions::c_SaveSceneAs), false, m_Context.HasProject() && !m_Context.IsPlaying()))
 					SaveSceneAs();
 				const bool recoverable = RecoveryDialog::HasOffer(m_Context);
 				if (ImGui::MenuItem("Recover Unsaved Changes...", nullptr, false, recoverable))
@@ -1870,30 +1876,30 @@ namespace Strata
 		{
 			const std::string undo = m_Context.GetUndoStack().GetUndoName();
 			const std::string redo = m_Context.GetUndoStack().GetRedoName();
-			if (ImGui::MenuItem(undo.empty() ? "Undo" : ("Undo " + undo).c_str(), "Ctrl+Z", false, !undo.empty() && !m_Context.IsPlaying()))
+			if (ImGui::MenuItem(undo.empty() ? "Undo" : ("Undo " + undo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Undo), false, !undo.empty() && !m_Context.IsPlaying()))
 				RunEditorCommand(m_Context, m_Commands, "edit.undo");
-			if (ImGui::MenuItem(redo.empty() ? "Redo" : ("Redo " + redo).c_str(), "Ctrl+Y", false, !redo.empty() && !m_Context.IsPlaying()))
+			if (ImGui::MenuItem(redo.empty() ? "Redo" : ("Redo " + redo).c_str(), KeymapInput::GetShortcutText(KeymapActions::c_Redo), false, !redo.empty() && !m_Context.IsPlaying()))
 				RunEditorCommand(m_Context, m_Commands, "edit.redo");
 			// The selection's actions: also shortcuts of the Hierarchy and the Viewport while they have the keyboard focus.
 			ImGui::Separator();
 			const bool selected = m_Context.GetPrimarySelection().IsValid();
 			const bool editable = m_Context.AcceptsEditShortcuts();
-			if (ImGui::MenuItem("Cut", "Ctrl+X", false, selected && editable))
+			if (ImGui::MenuItem("Cut", KeymapInput::GetShortcutText(KeymapActions::c_Cut), false, selected && editable))
 				EditorActions::CutSelection(m_Context, m_Commands);
-			if (ImGui::MenuItem("Copy", "Ctrl+C", false, selected))
+			if (ImGui::MenuItem("Copy", KeymapInput::GetShortcutText(KeymapActions::c_Copy), false, selected))
 				EditorActions::CopySelection(m_Context, m_Commands);
-			if (ImGui::MenuItem("Paste", "Ctrl+V", false, editable && EditorActions::CanPaste()))
+			if (ImGui::MenuItem("Paste", KeymapInput::GetShortcutText(KeymapActions::c_Paste), false, editable && EditorActions::CanPaste()))
 				EditorActions::Paste(m_Context, m_Commands);
-			if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, selected && editable))
+			if (ImGui::MenuItem("Duplicate", KeymapInput::GetShortcutText(KeymapActions::c_Duplicate), false, selected && editable))
 				EditorActions::DuplicateSelection(m_Context, m_Commands);
-			if (ImGui::MenuItem("Rename", "F2", false, selected && editable))
+			if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_Rename), false, selected && editable))
 				RenameEntity(m_Context.GetPrimarySelection().GetUUID());
-			if (ImGui::MenuItem("Delete", "Del", false, selected && editable))
+			if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_Delete), false, selected && editable))
 				EditorActions::DeleteSelection(m_Context, m_Commands);
-			if (ImGui::MenuItem("Drop to Ground", "End", false, selected && editable))
+			if (ImGui::MenuItem("Drop to Ground", KeymapInput::GetShortcutText(KeymapActions::c_DropToGround), false, selected && editable))
 				EditorActions::DropSelectionToGround(m_Context, m_Commands);
 			ImGui::Separator();
-			if (ImGui::MenuItem("Select All", "Ctrl+A"))
+			if (ImGui::MenuItem("Select All", KeymapInput::GetShortcutText(KeymapActions::c_SelectAll)))
 				EditorActions::SelectAll(m_Context);
 			ImGui::EndMenu();
 		}
@@ -1918,7 +1924,7 @@ namespace Strata
 		if (scriptsMenu)
 		{
 			const bool building = m_Context.GetScriptBuilder().IsRunning();
-			if (ImGui::MenuItem("Build Scripts", "Ctrl+B", false, m_Context.HasProject() && !building))
+			if (ImGui::MenuItem("Build Scripts", KeymapInput::GetShortcutText(KeymapActions::c_BuildScripts), false, m_Context.HasProject() && !building))
 				BuildScripts();
 			const Ref<ScriptEngine>& engine = m_Context.GetScriptEngine();
 			if (ImGui::MenuItem("Reload Scripts", nullptr, false, m_Context.HasProject() && !building))
@@ -2051,14 +2057,15 @@ namespace Strata
 		play.Primary = !playing;
 		play.Active = state == SceneState::Play;
 		play.ActiveColor = colors.PlayState.Play;
-		const char* playTooltip = "Play: run the scene with scripts, physics and audio (Ctrl+P); scripts that changed are built first";
+		std::string playTooltip = KeymapInput::WithShortcut("Play: run the scene with scripts, physics and audio; scripts that changed are built first",
+			KeymapActions::c_Play);
 		if (playing)
 			playTooltip = "Playing";
 		else if (sceneLoading)
 			playTooltip = "A scene is being opened: play once it is open";
 		else if (m_Context.GetPlayBuildID() != 0)
 			playTooltip = "Building the scripts to play (the status bar's pill cancels)";
-		if (UI::ToolbarButton("Toolbar.Play", Icons::Play, nullptr, playTooltip, play))
+		if (UI::ToolbarButton("Toolbar.Play", Icons::Play, nullptr, playTooltip.c_str(), play))
 			StartPlay();
 		ImGui::SameLine();
 
@@ -2087,7 +2094,7 @@ namespace Strata
 
 		UI::ButtonStyle stop;
 		stop.Enabled = playing;
-		if (UI::ToolbarButton("Toolbar.Stop", Icons::Square, nullptr, "Stop and return to the edited scene (Ctrl+P)", stop))
+		if (UI::ToolbarButton("Toolbar.Stop", Icons::Square, nullptr, KeymapInput::WithShortcut("Stop and return to the edited scene", KeymapActions::c_Play).c_str(), stop))
 			StopPlay();
 	}
 
@@ -2105,8 +2112,8 @@ namespace Strata
 		buildStyle.Enabled = m_Context.HasProject() && !building;
 		buildStyle.Active = building || failed;
 		buildStyle.ActiveColor = building ? colors.Info : colors.Error;
-		const char* tooltip = failed ? "The last build failed (see the Console): build the scripts again (Ctrl+B)"
-			: "Build the project's scripts and hot-reload them (Ctrl+B)";
+		const std::string tooltip = KeymapInput::WithShortcut(failed ? "The last build failed (see the Console): build the scripts again"
+			: "Build the project's scripts and hot-reload them", KeymapActions::c_BuildScripts);
 
 		// Export: the game's progress while it is written.
 		const Ref<GameExport>& exporter = m_Context.GetGameExport();
@@ -2132,7 +2139,7 @@ namespace Strata
 			ShowExportDialog();
 		}
 		ImGui::SameLine();
-		if (UI::ToolbarButton("Toolbar.BuildScripts", icon, label.c_str(), tooltip, buildStyle))
+		if (UI::ToolbarButton("Toolbar.BuildScripts", icon, label.c_str(), tooltip.c_str(), buildStyle))
 			BuildScripts();
 	}
 
@@ -2536,9 +2543,9 @@ namespace Strata
 		// ask for a build.
 		if (HasScriptBuild() && m_Context.DoScenesUseScripts())
 		{
-			if (UI::Pill("Status.Scripts", Icons::Hammer, StatusPillText(Icons::Hammer, "Scripts not built"), colors.Warning,
-				"The project has scripts, but no script module is loaded: they are not built yet, or their module could not be loaded "
-				"(see the Console). Click to build them (Ctrl+B)."))
+			const std::string tooltip = KeymapInput::WithShortcut("The project has scripts, but no script module is loaded: they are not built "
+				"yet, or their module could not be loaded (see the Console). Click to build them", KeymapActions::c_BuildScripts) + ".";
+			if (UI::Pill("Status.Scripts", Icons::Hammer, StatusPillText(Icons::Hammer, "Scripts not built"), colors.Warning, tooltip.c_str()))
 			{
 				BuildScripts();
 			}

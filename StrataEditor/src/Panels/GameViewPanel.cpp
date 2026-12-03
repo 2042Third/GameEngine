@@ -2,11 +2,13 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorGameWindow.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ViewportToolbar.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -242,7 +244,7 @@ namespace Strata
 	{
 		// Shift+F1 leaves the view (and frees a cursor the game locked or hid) without stopping the game. Only asked while it
 		// is shown: Reset runs this without an ImGui frame (when the editor detaches).
-		if (shown && m_Focused && ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F1, false))
+		if (shown && m_Focused && KeymapInput::IsPressed(KeymapActions::c_ReleaseGameInput))
 		{
 			ImGui::SetWindowFocus(nullptr);
 			m_Focused = false;

@@ -2,6 +2,7 @@
 
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SettingsFileWriter.h"
 #include "Editor/UndoStack.h"
@@ -10,6 +11,7 @@
 #include "UI/EditorShell.h"
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
+#include "UI/KeymapInput.h"
 #include "UI/TextFormat.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -397,8 +399,8 @@ namespace Strata
 		else if (!problem.empty())
 			Outcome(problem, colors.Warning, width);
 		else
-			Outcome(fmt::format("Copies the sample to {} and opens the copy; the sample itself stays as it is. Build its scripts (Ctrl+B) to play it.",
-				UI::DisplayPath(target)), colors.TextSecondary, width);
+			Outcome(fmt::format("Copies the sample to {} and opens the copy; the sample itself stays as it is. {} to play it.",
+				UI::DisplayPath(target), KeymapInput::WithShortcut("Build its scripts", KeymapActions::c_BuildScripts)), colors.TextSecondary, width);
 		ImGui::Spacing();
 
 		PlaceDialogButtons(width, "Cancel", "Copy and Open");

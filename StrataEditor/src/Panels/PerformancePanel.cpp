@@ -1,9 +1,11 @@
 #include "Panels/PerformancePanel.h"
 
 #include "Editor/CommandUtils.h"
+#include "Editor/EditorKeymapActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -204,7 +206,7 @@ namespace Strata
 		// Space toggles the pause while the panel (or a window inside it) has the keyboard focus, and only while ImGui's
 		// navigation cursor is hidden: while it shows (after an arrow or Tab press) Space presses the item it is on, so one key
 		// press never does two things.
-		if (!ImGui::GetCurrentContext()->NavCursorVisible && ImGui::Shortcut(ImGuiKey_Space, ImGuiInputFlags_RouteFocused))
+		if (!ImGui::GetCurrentContext()->NavCursorVisible && KeymapInput::IsPressed(KeymapActions::c_PerformancePause, KeymapInput::Route::Focused))
 		{
 			if (IsPaused())
 				Resume();

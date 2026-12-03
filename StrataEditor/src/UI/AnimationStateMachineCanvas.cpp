@@ -4,7 +4,9 @@
 
 #include "Editor/AnimationDebugger.h"
 #include "Editor/AnimationGraphEdit.h"
+#include "Editor/EditorKeymapActions.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Animation/Graph/AnimationGraphData.h>
@@ -502,7 +504,7 @@ namespace Strata
 				m_OpenRequest = m_Transitions[static_cast<size_t>(m_HoveredTransition)].Id;
 		}
 
-		if (m_Focused && m_Drag == DragMode::None && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+		if (m_Focused && m_Drag == DragMode::None && !io.WantTextInput && KeymapInput::IsPressed(KeymapActions::c_GraphDelete))
 			DeleteSelection();
 	}
 
@@ -706,7 +708,7 @@ namespace Strata
 			if (ImGui::MenuItem("Add transition from any state", nullptr, false, canAddGlobal))
 				Request("addTransition", { { "machine", m_MachineNode }, { "anyState", true }, { "to", state.Id } }, true);
 			UI::ItemProbe::Record("AnimationGraph.StateMenu.AnyTransition", canAddGlobal);
-			if (ImGui::MenuItem("Delete", "Del"))
+			if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_GraphDelete)))
 				DeleteSelection();
 			UI::ItemProbe::Record("AnimationGraph.StateMenu.Delete");
 		}
@@ -718,7 +720,7 @@ namespace Strata
 			if (ImGui::MenuItem("Open graph"))
 				m_OpenRequest = transition.Id;
 			UI::ItemProbe::Record("AnimationGraph.StateMenu.Open");
-			if (ImGui::MenuItem("Delete", "Del"))
+			if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_GraphDelete)))
 				DeleteSelection();
 			UI::ItemProbe::Record("AnimationGraph.StateMenu.Delete");
 		}

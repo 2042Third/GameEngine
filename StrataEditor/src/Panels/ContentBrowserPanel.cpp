@@ -4,6 +4,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
@@ -14,6 +15,7 @@
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -1172,7 +1174,7 @@ namespace Strata
 		if (item.Kind == AssetBrowserItemKind::SubAsset)
 			return;
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", "F2"))
+		if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_BrowserRename)))
 			BeginRename(item);
 		// Imports run in the background: the command answers frames later.
 		if (EditorAssetManager* assets = context.GetAssetManager(); assets && assets->GetImporter(item.Handle) && !assets->GetImporter(item.Handle)->StoresSourceDirectly()
@@ -1185,7 +1187,7 @@ namespace Strata
 			}, CommandOrigin { CommandSource::UI });
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Delete...", "Delete"))
+		if (ImGui::MenuItem("Delete...", KeymapInput::GetShortcutText(KeymapActions::c_BrowserDelete)))
 			m_DeleteDialog.OpenForAsset(context, item.Handle);
 	}
 
@@ -1199,7 +1201,7 @@ namespace Strata
 		if (folder.empty())
 			return;
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", "F2"))
+		if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_BrowserRename)))
 		{
 			AssetBrowserItem item;
 			item.Kind = AssetBrowserItemKind::Folder;
@@ -1210,7 +1212,7 @@ namespace Strata
 		if (ImGui::MenuItem("Copy Path"))
 			ImGui::SetClipboardText(folder.c_str());
 		ImGui::Separator();
-		if (ImGui::MenuItem("Delete Folder...", "Delete"))
+		if (ImGui::MenuItem("Delete Folder...", KeymapInput::GetShortcutText(KeymapActions::c_BrowserDelete)))
 			m_DeleteDialog.OpenForFolder(panelContext.Context, folder);
 	}
 
@@ -1258,7 +1260,7 @@ namespace Strata
 		// The script sources are no assets: Delete, F2 and Enter act on the asset selection, which does not show.
 		if (m_ShowingScripts)
 		{
-			if (ImGui::IsKeyPressed(ImGuiKey_Backspace))
+			if (KeymapInput::IsPressed(KeymapActions::c_BrowserParentFolder, KeymapInput::Route::Direct, true))
 				ShowScripts(panelContext.Context, false);
 			return;
 		}
@@ -1282,18 +1284,18 @@ namespace Strata
 			treeFolder.Path = m_SelectedFolder;
 			selected = &treeFolder;
 		}
-		if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && !m_View.GetFolder().empty())
+		if (KeymapInput::IsPressed(KeymapActions::c_BrowserParentFolder, KeymapInput::Route::Direct, true) && !m_View.GetFolder().empty())
 			m_View.SetFolder(AssetBrowserView::GetParentFolder(m_View.GetFolder()));
 		if (!selected)
 			return;
-		if (ImGui::IsKeyPressed(ImGuiKey_Delete))
+		if (KeymapInput::IsPressed(KeymapActions::c_BrowserDelete))
 		{
 			if (selected->Kind == AssetBrowserItemKind::Folder)
 				m_DeleteDialog.OpenForFolder(panelContext.Context, selected->Path);
 			else if (selected->Kind == AssetBrowserItemKind::Asset)
 				m_DeleteDialog.OpenForAsset(panelContext.Context, selected->Handle);
 		}
-		else if (ImGui::IsKeyPressed(ImGuiKey_F2))
+		else if (KeymapInput::IsPressed(KeymapActions::c_BrowserRename))
 		{
 			BeginRename(*selected);
 		}

@@ -484,6 +484,35 @@ namespace
 		return findings;
 	}
 
+	////////////////////////////////////////////////////////////////////////////////
+	// Keys
+	////////////////////////////////////////////////////////////////////////////////
+
+	// Keys and chords come from the keymap (Editor/EditorKeymap, read through UI/KeymapInput): UI code never asks ImGui for a
+	// key by name, so that every shortcut is an action a preset can bind. Escape, Enter and KeypadEnter stay literal: they
+	// cancel and confirm wherever they are pressed, as ImGui's own widgets have them do. Reads of keys that are not named
+	// (EditorLayer's input tracking walks every key) pass.
+	std::vector<std::string> FindLiteralKeyReads(const SourceFile& file)
+	{
+		static const std::regex read(R"(\b(Shortcut|IsKeyPressed|IsKeyDown|IsKeyReleased|IsKeyChordPressed)\s*\()");
+		static const std::regex key(R"(\b(ImGuiKey|ImGuiMod)_(\w+))");
+		std::vector<std::string> findings;
+		for (std::sregex_iterator it(file.Code.begin(), file.Code.end(), read), end; it != end; ++it)
+		{
+			const size_t open = static_cast<size_t>(it->position() + it->length() - 1);
+			const std::string arguments = GetArguments(file.Code, open);
+			for (std::sregex_iterator keyIt(arguments.begin(), arguments.end(), key), keyEnd; keyIt != keyEnd; ++keyIt)
+			{
+				const std::string name = (*keyIt)[2].str();
+				if ((*keyIt)[1] == "ImGuiKey" && (name == "Escape" || name == "Enter" || name == "KeypadEnter"))
+					continue;
+				findings.push_back(Describe(file, static_cast<size_t>(it->position()), it->str() + arguments + ")"));
+				break;
+			}
+		}
+		return findings;
+	}
+
 	size_t CountColorFindings(const std::string& code)
 	{
 		return FindColorLiterals(MakeSourceFile("Test.cpp", code)).size();
@@ -647,6 +676,40 @@ TEST_SUITE("Editor.UI.Source")
 		const SourceFile reads = MakeSourceFile("Panels/Ok.cpp", "FileSystem::ReadText(path);\nFileSystem::Exists(path);\nFileSystem::GetUniquePath(path);\n"
 			"// FileSystem::Remove(path) in a comment\n");
 		CHECK(FindFileSystemWrites(reads).empty());
+	}
+
+	TEST_CASE("Keys are read through the keymap")
+	{
+		std::vector<std::string> findings;
+		for (const SourceFile& file : LoadUISources())
+		{
+			if (file.Name == "UI/KeymapInput.cpp")
+				continue;
+			for (std::string& finding : FindLiteralKeyReads(file))
+				findings.push_back(std::move(finding));
+		}
+		for (const std::string& finding : findings)
+			FAIL_CHECK("A key read by name outside UI/KeymapInput.cpp (register an action in Editor/EditorKeymapActions.cpp and read it with "
+				"KeymapInput): " << finding);
+		CHECK(findings.empty());
+	}
+
+	TEST_CASE("The key rule finds keys read by name however they are asked for, and only those")
+	{
+		const SourceFile named = MakeSourceFile("Panels/Old.cpp", "if (ImGui::IsKeyPressed(ImGuiKey_Q, false))\n"
+			"if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal))\n"
+			"if (ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteFocused))\n"
+			"input.MoveForward = ImGui::IsKeyDown(ImGuiKey_W);\n"
+			"if (ImGui::IsKeyDown(ImGuiMod_Shift))\n"
+			"if (ImGui::IsKeyReleased(ImGuiKey_Space))\n");
+		CHECK(FindLiteralKeyReads(named).size() == 6);
+		const SourceFile allowed = MakeSourceFile("Panels/Ok.cpp", "if (ImGui::IsKeyPressed(ImGuiKey_Escape))\n"
+			"if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))\n"
+			"active = ImGui::IsKeyDown(static_cast<ImGuiKey>(key));\n"
+			"if (KeymapInput::IsPressed(KeymapActions::c_Undo, KeymapInput::Route::Global))\n"
+			"UI::Tooltip(KeymapInput::WithShortcut(\"Move\", KeymapActions::c_GizmoMove));\n"
+			"// ImGui::IsKeyPressed(ImGuiKey_Q) in a comment\n");
+		CHECK(FindLiteralKeyReads(allowed).empty());
 	}
 
 	TEST_CASE("The panel rule finds windows panels begin themselves")

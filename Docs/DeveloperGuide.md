@@ -4265,12 +4265,32 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 
 ### Shortcuts and editor status
 
-- **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+P, Ctrl+B). Ctrl+O
-  is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then `scene.open` through
-  the runner once the question about unsaved changes is answered (`EditorLayer::OpenSceneFile`).
-  Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2, End) are
-  `ImGuiInputFlags_RouteFocused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
+- **The keymap:** every shortcut and camera drag is an action of the editor's keymap (`Editor/EditorKeymap.h`,
+  `EditorContext::GetKeymap`): an id (`<area>.<action>`, the ids in `Editor/EditorKeymapActions.h`), a display name, a
+  scope (`KeymapScope`: where it is read) and its chords. A chord (`KeyChord`) is a key, a mouse button's click or drag,
+  or the wheel, with the modifiers held; it reads and prints as menus show it (`KeyChord::Parse`, `ToString`: "Ctrl+Shift+Z",
+  "Alt+LeftDrag", "MiddleDrag", "Wheel"). Key chords match their modifiers exactly, mouse chords at least theirs. A
+  preset is a whole keymap; an action's chords are the same in every preset or chosen per preset. "Strata" (the default)
+  has the keys below; "Blender" is Strata's with Play on F5 (Blender's Ctrl+P parents), not offered in the UI yet. Each
+  area registers its actions in `Editor/EditorKeymapActions.cpp` (`Register<Area>Actions`); `FindConflicts` reports a
+  chord bound twice in scopes that are read together (a scope with itself, Global with every scope, Selection with the
+  Viewport and the Hierarchy), and no built-in preset has one (`Editor.Keymap`). UI code reads actions only through
+  `UI/KeymapInput` (`IsPressed` with a `Route`: Direct, Focused or Global as ImGui routes shortcuts; `IsDown`,
+  `IsDragging`, `GetWheel`) and shows their chords from it (`GetShortcutText` for menu items, `WithShortcut` for
+  tooltips), never a key by name: `Editor.UI.Source` refuses `Shortcut`, `IsKeyPressed` and `IsKeyDown` with a named key
+  outside `UI/KeymapInput.cpp`, except Escape, Enter and KeypadEnter, which cancel and confirm everywhere. A new shortcut
+  is a new action with a line in its area's function.
+- **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
+  Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
+  (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
+  End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
   `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene. The Edit menu runs the same actions.
+  The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F, Home (framing, also in its 2D canvas mode) and F8
+  (the game camera); Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D, E, Q move meanwhile, Shift
+  faster) and the wheel dollies. The Game view leaves on Shift+F1; timelines play on Space and step on the arrows; the
+  Content Browser goes up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete,
+  copy and paste on Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals
