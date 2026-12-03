@@ -2054,6 +2054,7 @@ namespace Strata
 			return;
 		record.Extras->PlayedClip.reset();
 		record.Extras->PlayedBinding = AnimationClipBinding();
+		record.Extras->PlayedReach = AnimationReach();
 		record.Extras->PlayedBindingSkeletonId = 0;
 		DropEmptyExtras(record);
 	}
