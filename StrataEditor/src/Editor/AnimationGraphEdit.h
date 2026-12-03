@@ -76,6 +76,10 @@ namespace Strata
 		// already may be made again (it changes nothing).
 		std::optional<std::string> CheckLink(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::string_view from,
 			std::string_view to, std::string_view pin);
+		// The input a new node of this type takes a link of `type` into (Esoterica's node made from a dragged output): its
+		// first fixed input of the type, else its first dynamic input when those are of the type (addNode gives the node one
+		// then); none when no input takes the type. A new node of a type whose Output is `type` feeds a dragged input.
+		std::optional<std::string> FindCompatibleInput(const AnimationNodeDescriptor& descriptor, GraphValueType type);
 		// The state machine (index into AnimationGraphData::StateMachines) the node with this id holds, or none.
 		std::optional<uint32_t> FindStateMachine(const AnimationGraphData& data, std::string_view node);
 		// Whether a transition from state `from` ("": from any state) to state `to` of a machine may be made: nothing when it

@@ -603,4 +603,55 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		Refuse(data, "setComment", { { "comment", id }, { "size", { -1, 10 } } });
 		Refuse(data, "setComment", { { "comment", id }, { "text", 5 } });
 	}
+
+	TEST_CASE("addNode with connect links the new node in the same edit, as connect would, or refuses without a change")
+	{
+		AnimationGraphData data = MakeFlowDocument();
+		const AnimationNodeRegistry& registry = GetTestNodeRegistry();
+		// The input a dragged output goes into: the first fixed input of its type, else the first dynamic one.
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Offset"), GraphValueType::Float) == "Amount");
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Offset"), GraphValueType::Pose) == "Input");
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Blend"), GraphValueType::Pose) == "Source0");
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Layers"), GraphValueType::Layer) == "Layer0");
+		CHECK_FALSE(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Clock"), GraphValueType::Pose).has_value());
+		CHECK_FALSE(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Add"), GraphValueType::Unknown).has_value());
+
+		// From a node's output into the new node's first input of its type.
+		nlohmann::json answer = Edit(data, "addNode", { { "type", "Test.Add" }, { "id", "Sum2" }, { "connect", { { "from", "One" } } } });
+		CHECK(answer["id"] == "Sum2");
+		CHECK(answer["link"] == nlohmann::json({ { "From", "One" }, { "To", "Sum2" }, { "Pin", "A" } }));
+		CHECK(HasLink(data, "One", "Sum2", "A"));
+		// Into an input named.
+		Edit(data, "addNode", { { "type", "Test.Add" }, { "id", "Sum3" }, { "connect", { { "from", "Two" }, { "pin", "B" } } } });
+		CHECK(HasLink(data, "Two", "Sum3", "B"));
+		// From the new node into an input, and into the graph's result.
+		Edit(data, "addNode", { { "type", "Test.ConstFloat" }, { "id", "Three" }, { "connect", { { "to", "Offset" }, { "pin", "Amount" } } } });
+		CHECK(HasLink(data, "Three", "Offset", "Amount"));
+		Edit(data, "addNode", { { "type", "Test.Clock" }, { "id", "Clock2" }, { "connect", { { "to", "$Result" }, { "pin", "Pose" } } } });
+		CHECK(HasLink(data, "Clock2", "$Result", "Pose"));
+		// A pose output moves from the input it fed, as connect does: Clock2 now feeds a new Offset instead of the result.
+		Edit(data, "addNode", { { "type", "Test.Offset" }, { "id", "Offset2" }, { "connect", { { "from", "Clock2" } } } });
+		CHECK(HasLink(data, "Clock2", "Offset2", "Input"));
+		CHECK_FALSE(HasLink(data, "Clock2", "$Result", "Pose"));
+
+		// Dynamic inputs: a type that has none to begin with gets the one the link goes into.
+		Edit(data, "addNode", { { "type", "Test.Layer" }, { "id", "Layer" } });
+		Edit(data, "addNode", { { "type", "Test.Layers" }, { "id", "Layers" }, { "connect", { { "from", "Layer" } } } });
+		CHECK(data.FindNode("Layers")->DynamicInputs == 1);
+		CHECK(HasLink(data, "Layer", "Layers", "Layer0"));
+
+		// Refused, with nothing added: both ends or neither, a missing pin, an unknown node, a type without a fitting input, a
+		// wrong type, a node of another graph.
+		const size_t nodes = data.Graphs[0].Nodes.size();
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "One" }, { "to", "Sum" }, { "pin", "A" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", nlohmann::json::object() } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "to", "Sum" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "Missing" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Clock" }, { "connect", { { "from", "One" } } } });
+		CHECK(Refuse(data, "addNode", { { "type", "Test.ConstFloat" }, { "connect", { { "to", "Offset" }, { "pin", "Input" } } } }).find("Float") != std::string::npos);
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "One" }, { "pin", "Missing" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "One" }, { "extra", 1 } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", 1 } } } });
+		CHECK(data.Graphs[0].Nodes.size() == nodes);
+	}
 }

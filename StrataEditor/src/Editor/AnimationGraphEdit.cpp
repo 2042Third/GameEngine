@@ -41,7 +41,8 @@ namespace Strata
 
 		constexpr AnimationGraphEdit::Action c_Actions[] = {
 			{ "addNode", "Adds a node of a registered type (animgraph.info {nodeTypes: true} lists them with their pins and properties) to a graph of an "
-				"animation graph controller (version 2). A state machine node starts with one state, its entry state. Returns the node's id." },
+				"animation graph controller (version 2). A state machine node starts with one state, its entry state; with connect it is linked in the same "
+				"step. Returns the node's id." },
 			{ "removeNodes", "Deletes nodes, comments, states or transitions of an animation graph controller by id, with the links, transitions and "
 				"nested graphs that belong to them." },
 			{ "setNodeProperties", "Sets property values, the name or the number of dynamic inputs of a node, or the name or properties of a state, "
@@ -635,6 +636,8 @@ namespace Strata
 			return index;
 		}
 
+		bool Connect(EditContext& edit); // addNode links the node it makes through it
+
 		bool AddNode(EditContext& edit)
 		{
 			nlohmann::json* graph = nullptr;
@@ -671,6 +674,52 @@ namespace Strata
 					return edit.Fail(fmt::format("A {} node has no dynamic inputs", type));
 				node["DynamicInputs"] = edit.Parameters["dynamicInputs"];
 			}
+			// The link the node is made with (Esoterica's node made from a dragged pin): checked as connect checks it, once the
+			// node is in the document.
+			const nlohmann::json* connect = nullptr;
+			if (!edit.ReadObject("connect", connect))
+				return false;
+			nlohmann::json link;
+			if (connect)
+			{
+				for (const auto& [key, value] : connect->items())
+				{
+					if (key != "from" && key != "to" && key != "pin")
+						return edit.Fail(fmt::format("Parameter 'connect' takes 'from', 'to' and 'pin', not '{}'", key));
+					if (!value.is_string())
+						return edit.Fail(fmt::format("Parameter 'connect.{}' must be a string", key));
+				}
+				const bool hasFrom = connect->contains("from");
+				const bool hasTo = connect->contains("to");
+				if (hasFrom == hasTo)
+					return edit.Fail("Parameter 'connect' names either 'from' (a node whose output feeds the new node) or 'to' with 'pin' (an input the new node feeds)");
+				if (hasTo)
+				{
+					if (!connect->contains("pin"))
+						return edit.Fail("Parameter 'connect' with 'to' needs 'pin': the input (or result) the new node feeds");
+					link = { { "from", id }, { "to", (*connect)["to"] }, { "pin", (*connect)["pin"] } };
+				}
+				else
+				{
+					const std::string from = (*connect)["from"].get<std::string>();
+					const AnimationGraphNode* source = edit.Data.FindNode(from);
+					if (!source)
+						return edit.Fail(fmt::format("No node '{}' in the document", from));
+					const AnimationNodeDescriptor* sourceType = edit.Registry.Find(source->Type);
+					std::string pin;
+					if (connect->contains("pin"))
+						pin = (*connect)["pin"].get<std::string>();
+					else if (const std::optional<std::string> compatible = sourceType ? AnimationGraphEdit::FindCompatibleInput(*descriptor, sourceType->Output) : std::nullopt)
+						pin = *compatible;
+					else
+						return edit.Fail(fmt::format("A {} node has no input that takes the output of '{}'", type, from));
+					// A dynamic input linked into: the node has it (one, unless dynamicInputs says how many).
+					const uint32_t inputs = descriptor->DynamicInputs ? descriptor->DynamicInputs->Min : 0;
+					if (!edit.Has("dynamicInputs") && !descriptor->FindInput(pin, inputs) && descriptor->FindInput(pin, 1))
+						node["DynamicInputs"] = 1;
+					link = { { "from", from }, { "to", id }, { "pin", std::move(pin) } };
+				}
+			}
 			if (descriptor->IsStateMachine)
 			{
 				// A machine has at least one state: it starts with its entry state.
@@ -683,8 +732,19 @@ namespace Strata
 			if (!(*graph)["Nodes"].is_array())
 				(*graph)["Nodes"] = nlohmann::json::array();
 			(*graph)["Nodes"].push_back(std::move(node));
+			const std::string description = fmt::format("Add node '{}'", name.empty() ? descriptor->DisplayName : name);
+			if (!link.is_null())
+			{
+				AnimationGraphProblem problem;
+				const std::optional<AnimationGraphData> added = AnimationGraphData::FromJson(edit.Content, edit.Registry, &problem);
+				if (!added)
+					return edit.Fail(fmt::format("The edit would make the graph invalid: {}", problem.ToString()));
+				EditContext linking { *added, edit.Registry, link, edit.Content, edit.Root, edit.Out };
+				if (!Connect(linking))
+					return false;
+			}
 			edit.Out.Value["id"] = id;
-			edit.Out.Description = fmt::format("Add node '{}'", name.empty() ? descriptor->DisplayName : name);
+			edit.Out.Description = link.is_null() ? description : fmt::format("{} and connect it", description);
 			return true;
 		}
 
@@ -1465,10 +1525,16 @@ namespace Strata
 				"document writes them; animgraph.info {nodeTypes: true} describes each type's" } };
 			if (action == "addNode")
 			{
+				nlohmann::json connect = MakeObjectSchema({ { "from", StringSchema("A node of the graph whose output links into the new node") },
+					{ "to", StringSchema("A node of the graph (or \"$Result\") whose input the new node's output links into") },
+					{ "pin", StringSchema("With to: that input (or result). With from: the new node's input (default: its first that takes the output's "
+						"type; a dynamic one is added)") } }, {});
+				connect["description"] = "Links the new node in the same step (as the graph editor does when a pin is dragged onto empty canvas): from "
+					"a node's output into it, or from it to an input";
 				return MakeObjectSchema({ { "graph", GraphOwnerSchema() }, { "type", NodeTypeSchema(registry) },
 					{ "id", StringSchema("The node's id (default: made from the type); 1 to 64 letters, digits, '_' and '-', unique in the document") },
 					{ "name", StringSchema("What the editor shows (default: the type's name)") }, { "position", PositionSchema("Where it sits on the canvas [x, y]") },
-					{ "properties", properties }, { "dynamicInputs", DynamicInputsSchema() } }, { "type" });
+					{ "properties", properties }, { "dynamicInputs", DynamicInputsSchema() }, { "connect", std::move(connect) } }, { "type" });
 			}
 			if (action == "removeNodes")
 				return MakeObjectSchema({ { "nodes", IdArraySchema("Ids of nodes, comments, states or transitions") } }, { "nodes" });
@@ -1747,6 +1813,20 @@ namespace Strata
 					fragment["Links"].push_back(link);
 			}
 			return fragment;
+		}
+
+		std::optional<std::string> FindCompatibleInput(const AnimationNodeDescriptor& descriptor, GraphValueType type)
+		{
+			if (type == GraphValueType::Unknown)
+				return std::nullopt;
+			for (const AnimationPinDescriptor& input : descriptor.Inputs)
+			{
+				if (input.Type == type)
+					return input.Name;
+			}
+			if (descriptor.DynamicInputs && descriptor.DynamicInputs->Type == type && descriptor.DynamicInputs->Max > 0)
+				return descriptor.DynamicInputs->GetPinName(0);
+			return std::nullopt;
 		}
 
 		std::optional<uint32_t> FindStateMachine(const AnimationGraphData& data, std::string_view node)

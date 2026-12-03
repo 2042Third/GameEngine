@@ -124,6 +124,12 @@ namespace Strata
 				item(*descriptor);
 		}
 
+		// A node's width (canvas units) for the widths of its title and its longest input label.
+		float GetNodeWidth(float title, float labels)
+		{
+			return std::max({ c_MinNodeWidth, title + c_Padding * 3.0f, labels + c_Padding * 4.0f });
+		}
+
 		void GetCurveBounds(const ImVec2 (&points)[4], ImVec2& outMin, ImVec2& outMax)
 		{
 			outMin = points[0];
@@ -253,7 +259,7 @@ namespace Strata
 				pin.LabelWidth = measure(pin.Name);
 				labels = std::max(labels, pin.LabelWidth);
 			}
-			const float width = std::max({ c_MinNodeWidth, measure(node.Title) + c_Padding * 3.0f, labels + c_Padding * 4.0f });
+			const float width = GetNodeWidth(measure(node.Title), labels);
 			const float rows = static_cast<float>(std::max<size_t>(1, node.Inputs.size()));
 			node.Size = glm::vec2(width, c_TitleHeight + rows * c_RowHeight + c_Padding * 0.5f);
 		};
@@ -542,6 +548,7 @@ namespace Strata
 				if (m_Drag == DragMode::None && rightReleased)
 				{
 					m_OpenMenu = true;
+					m_MenuForLink = false;
 					m_MenuNode = m_HoveredNode >= 0 ? m_Nodes[static_cast<size_t>(m_HoveredNode)].Id : std::string();
 					m_MenuPosition = ScreenToCanvas(mouse);
 					m_MenuFilter.clear();
@@ -641,9 +648,16 @@ namespace Strata
 						std::string from;
 						std::string to;
 						std::string pin;
-						if (ResolveLink(m_PressedPin, m_HoveredPin, from, to, pin)
-							&& !AnimationGraphEdit::CheckLink(data, registry, m_LayoutGraph, from, to, pin))
-							Request("connect", { { "from", from }, { "to", to }, { "pin", pin } });
+						if (m_HoveredPin.Node >= 0)
+						{
+							if (ResolveLink(m_PressedPin, m_HoveredPin, from, to, pin) && !AnimationGraphEdit::CheckLink(data, registry, m_LayoutGraph, from, to, pin))
+								Request("connect", { { "from", from }, { "to", to }, { "pin", pin } });
+						}
+						else if (hovered && m_HoveredNode < 0 && m_PressedPin.Node >= 0)
+						{
+							// Let go on empty canvas: the node types that may join the pin (Esoterica's auto-connect menu).
+							OpenLinkMenu(m_PressedPin, mouse);
+						}
 						break;
 					}
 					case DragMode::Box:
@@ -969,6 +983,32 @@ namespace Strata
 			drawList.AddRect(min, max, UI::ToColorU32(colors.Accent));
 			return;
 		}
+		if (m_MenuForLink && m_LinkMenuShown)
+		{
+			// The dropped link waits for the menu's choice: drawn from its pin to where the menu opened.
+			const auto found = m_NodeIndex.find(m_MenuLinkNode);
+			if (found == m_NodeIndex.end())
+				return;
+			const NodeLayout& node = m_Nodes[found->second];
+			std::optional<ImVec2> pinPosition;
+			if (m_MenuLinkPin.empty() && node.HasOutput)
+				pinPosition = CanvasToScreen(GetOutputPosition(found->second));
+			for (uint32_t input = 0; input < node.Inputs.size() && !m_MenuLinkPin.empty(); input++)
+			{
+				if (node.Inputs[input].Name == m_MenuLinkPin)
+					pinPosition = CanvasToScreen(GetInputPosition(found->second, input));
+			}
+			if (!pinPosition)
+				return;
+			ImVec2 points[4];
+			const ImVec2 end = CanvasToScreen(m_MenuPosition);
+			if (m_MenuLinkPin.empty())
+				GetLinkCurve(*pinPosition, end, GetScale(), points);
+			else
+				GetLinkCurve(end, *pinPosition, GetScale(), points);
+			drawList.AddBezierCubic(points[0], points[1], points[2], points[3], UI::ToColorU32(GetTypeColor(m_MenuLinkType)), std::max(1.0f, 2.0f * GetScale()));
+			return;
+		}
 		if (m_Drag != DragMode::Link || m_PressedPin.Node < 0)
 			return;
 		const size_t node = static_cast<size_t>(m_PressedPin.Node);
@@ -1000,8 +1040,19 @@ namespace Strata
 			ImGui::OpenPopup("##AnimationGraphMenu");
 			m_OpenMenu = false;
 		}
+		m_LinkMenuShown = false;
 		if (!ImGui::BeginPopup("##AnimationGraphMenu"))
+		{
+			// Closed without a choice (Escape, a click elsewhere): the dropped link goes.
+			m_MenuForLink = false;
 			return;
+		}
+		if (m_MenuForLink)
+		{
+			DrawLinkMenu(registry);
+			ImGui::EndPopup();
+			return;
+		}
 
 		if (!m_MenuNode.empty())
 		{
@@ -1055,23 +1106,6 @@ namespace Strata
 			AddComment();
 		UI::ItemProbe::Record("AnimationGraph.Menu.AddComment");
 		ImGui::Separator();
-		// Node types by category, or those whose names hold the search text.
-		if (ImGui::IsWindowAppearing())
-			ImGui::SetKeyboardFocusHere();
-		UI::SearchField("AnimationGraph.Menu.Search", m_MenuFilter, "Search node types", ImGui::GetFontSize() * 14.0f);
-		ImGui::Separator();
-		auto matches = [this](const AnimationNodeDescriptor& descriptor)
-		{
-			if (m_MenuFilter.empty())
-				return true;
-			auto lower = [](std::string text)
-			{
-				std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-				return text;
-			};
-			const std::string filter = lower(m_MenuFilter);
-			return lower(descriptor.DisplayName).find(filter) != std::string::npos || lower(descriptor.Name).find(filter) != std::string::npos;
-		};
 		const std::function<void(const AnimationNodeDescriptor&)> item = [&](const AnimationNodeDescriptor& descriptor)
 		{
 			if (ImGui::MenuItem(descriptor.DisplayName.c_str()))
@@ -1083,18 +1117,38 @@ namespace Strata
 			if (!descriptor.Description.empty() && UI::IsTooltipDue())
 				ImGui::SetTooltip("%s", descriptor.Description.c_str());
 		};
+		DrawNodeTypes(registry, [](const AnimationNodeDescriptor&) { return true; }, item);
+		ImGui::EndPopup();
+	}
+
+	void AnimationGraphCanvas::DrawNodeTypes(const AnimationNodeRegistry& registry, const std::function<bool(const AnimationNodeDescriptor&)>& fits,
+		const std::function<void(const AnimationNodeDescriptor&)>& item)
+	{
+		// Node types by category, or those whose names hold the search text.
+		if (ImGui::IsWindowAppearing())
+			ImGui::SetKeyboardFocusHere();
+		UI::SearchField("AnimationGraph.Menu.Search", m_MenuFilter, "Search node types", ImGui::GetFontSize() * 14.0f);
+		ImGui::Separator();
+		auto lower = [](std::string text)
+		{
+			std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+			return text;
+		};
+		const std::string filter = lower(m_MenuFilter);
+		auto matches = [&](const AnimationNodeDescriptor& descriptor)
+		{
+			return filter.empty() || lower(descriptor.DisplayName).find(filter) != std::string::npos || lower(descriptor.Name).find(filter) != std::string::npos;
+		};
+		bool any = false;
 		if (!m_MenuFilter.empty())
 		{
-			bool any = false;
 			for (const AnimationNodeDescriptor* descriptor : registry.GetAll())
 			{
-				if (!matches(*descriptor))
+				if (!fits(*descriptor) || !matches(*descriptor))
 					continue;
 				any = true;
 				item(*descriptor);
 			}
-			if (!any)
-				ImGui::TextDisabled("No node type matches");
 		}
 		else
 		{
@@ -1102,6 +1156,9 @@ namespace Strata
 			MenuCategory categories;
 			for (const AnimationNodeDescriptor* descriptor : registry.GetAll())
 			{
+				if (!fits(*descriptor))
+					continue;
+				any = true;
 				MenuCategory* level = &categories;
 				std::string_view path = descriptor->Category;
 				while (!path.empty())
@@ -1113,10 +1170,84 @@ namespace Strata
 				level->Types.push_back(descriptor);
 			}
 			DrawMenuCategory(categories, {}, item);
-			if (categories.Children.empty() && categories.Types.empty())
-				ImGui::TextDisabled("No node types are registered");
 		}
-		ImGui::EndPopup();
+		if (!any)
+			ImGui::TextDisabled("%s", m_MenuFilter.empty() ? "No node type fits" : "No node type matches");
+	}
+
+	void AnimationGraphCanvas::OpenLinkMenu(const PinHit& pin, const ImVec2& mouse)
+	{
+		const NodeLayout& node = m_Nodes[static_cast<size_t>(pin.Node)];
+		const GraphValueType type = pin.IsOutput() ? node.Output : node.Inputs[pin.Input].Type;
+		if (type == GraphValueType::Unknown)
+			return;
+		m_OpenMenu = true;
+		m_MenuForLink = true;
+		m_MenuNode.clear();
+		m_MenuLinkNode = node.Id;
+		m_MenuLinkPin = pin.IsOutput() ? std::string() : node.Inputs[pin.Input].Name;
+		m_MenuLinkType = type;
+		m_MenuPosition = ScreenToCanvas(mouse);
+		m_MenuFilter.clear();
+	}
+
+	void AnimationGraphCanvas::DrawLinkMenu(const AnimationNodeRegistry& registry)
+	{
+		// The pin's node, wherever a layout rebuilt since (an undo, an agent's edit) put it; gone, the menu closes.
+		if (!m_NodeIndex.contains(m_MenuLinkNode))
+		{
+			ImGui::CloseCurrentPopup();
+			return;
+		}
+		m_LinkMenuShown = true;
+		const bool fromOutput = m_MenuLinkPin.empty();
+		const std::string header = fmt::format("Node types with {} {} {}", m_MenuLinkType == GraphValueType::ID ? "an" : "a", GraphValueTypeToString(m_MenuLinkType),
+			fromOutput ? "input" : "output");
+		ImGui::TextDisabled("%s", header.c_str());
+		UI::ItemProbe::Record("AnimationGraph.Menu.Link", true, 0, header);
+		// From an output: types with an input of its type, which it feeds. From an input: types whose output it takes.
+		auto fits = [this, fromOutput](const AnimationNodeDescriptor& descriptor)
+		{
+			return fromOutput ? AnimationGraphEdit::FindCompatibleInput(descriptor, m_MenuLinkType).has_value() : descriptor.Output == m_MenuLinkType;
+		};
+		const float textToUnits = c_UnitsPerText / std::max(1.0f, ImGui::GetFontSize());
+		const std::function<void(const AnimationNodeDescriptor&)> item = [&](const AnimationNodeDescriptor& descriptor)
+		{
+			if (ImGui::MenuItem(descriptor.DisplayName.c_str()))
+			{
+				// Placed so that the pin it links by sits where the link was let go: its output there (it feeds the input dragged
+				// from), else the input it takes the dragged output by.
+				glm::vec2 position = m_MenuPosition;
+				nlohmann::json connect;
+				if (fromOutput)
+				{
+					connect = { { "from", m_MenuLinkNode } };
+					const std::optional<std::string> pin = AnimationGraphEdit::FindCompatibleInput(descriptor, m_MenuLinkType);
+					const uint32_t inputs = descriptor.DynamicInputs ? std::max(descriptor.DynamicInputs->Min, 1u) : 0;
+					const std::optional<AnimationNodeDescriptor::ResolvedPin> resolved = pin ? descriptor.FindInput(*pin, inputs) : std::nullopt;
+					position.y -= c_TitleHeight + c_RowHeight * (static_cast<float>(resolved ? resolved->Index : 0) + 0.5f);
+				}
+				else
+				{
+					connect = { { "to", m_MenuLinkNode }, { "pin", m_MenuLinkPin } };
+					float labels = 0.0f;
+					const uint32_t inputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->Min : 0;
+					for (uint32_t input = 0; input < descriptor.GetInputCount(inputs); input++)
+					{
+						const std::string name = descriptor.GetInputName(input);
+						labels = std::max(labels, ImGui::CalcTextSize(name.c_str()).x * textToUnits);
+					}
+					position -= glm::vec2(GetNodeWidth(ImGui::CalcTextSize(descriptor.DisplayName.c_str()).x * textToUnits, labels), c_TitleHeight * 0.5f);
+				}
+				Request("addNode", { { "type", descriptor.Name }, { "graph", m_Owner }, { "position", { std::round(position.x), std::round(position.y) } },
+					{ "connect", std::move(connect) } }, true);
+				m_MenuForLink = false;
+			}
+			UI::ItemProbe::Record(fmt::format("AnimationGraph.Menu.Type.{}", descriptor.Name));
+			if (!descriptor.Description.empty() && UI::IsTooltipDue())
+				ImGui::SetTooltip("%s", descriptor.Description.c_str());
+		};
+		DrawNodeTypes(registry, fits, item);
 	}
 
 	void AnimationGraphCanvas::Draw(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, uint64_t version, const EditFunction& edit,

@@ -22,6 +22,7 @@ namespace Strata
 
 	class AnimationGraphDebugView;
 	class AnimationNodeRegistry;
+	struct AnimationNodeDescriptor;
 	struct AnimationGraphData;
 	struct AnimationGraphNodeDebug;
 
@@ -31,7 +32,8 @@ namespace Strata
 	// input pins on the left, the output on the right; the graph's results as one more node), links as bezier curves in the
 	// color of their type. Left clicks select (Ctrl or Shift toggles), a left drag on empty canvas selects by a box, a drag on
 	// a node moves the selection, a drag from a pin draws a link that turns green over a pin it may join and red otherwise
-	// (AnimationGraphEdit::CheckLink), Alt and a click removes the link under the mouse or into the pin, Delete removes the
+	// (AnimationGraphEdit::CheckLink) and, let go on empty canvas, opens the menu of the node types with a pin it may join
+	// (Esoterica's auto-connect menu: a type picked is added there, linked to the pin, in one addNode), Alt and a click removes the link under the mouse or into the pin, Delete removes the
 	// selection, Ctrl+C copies it to the clipboard (a JSON fragment: AnimationGraphEdit::Copy) and Ctrl+V pastes a fragment at
 	// the mouse (the paste action), a double click on a state machine node asks to open it (TakeOpenRequest), and a right click
 	// opens a menu of node types by category (with a search field, Paste and Add comment) or of the node clicked (Open states,
@@ -188,6 +190,14 @@ namespace Strata
 		void DrawNodeDebug(ImDrawList& drawList, size_t node, const ImVec2& min, const ImVec2& max);
 		void DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const AnimationNodeRegistry& registry, const ImVec2& mouse);
 		void DrawContextMenu(const AnimationNodeRegistry& registry);
+		// The menu of the node types a link dropped on empty canvas may join: picking one adds it there, linked (addNode with
+		// connect).
+		void DrawLinkMenu(const AnimationNodeRegistry& registry);
+		void OpenLinkMenu(const PinHit& pin, const ImVec2& mouse);
+		// The node types of the registry as the menu lists them: by category (a menu per level), or those whose names hold the
+		// search text; only those `fits` takes.
+		void DrawNodeTypes(const AnimationNodeRegistry& registry, const std::function<bool(const AnimationNodeDescriptor&)>& fits,
+			const std::function<void(const AnimationNodeDescriptor&)>& item);
 		void Request(std::string action, nlohmann::json parameters, bool selectResult = false);
 		// The link a drag from `start` to `end` would make: from, to and pin; none for two pins of one direction.
 		bool ResolveLink(const PinHit& start, const PinHit& end, std::string& outFrom, std::string& outTo, std::string& outPin) const;
@@ -245,6 +255,13 @@ namespace Strata
 		std::string m_MenuNode;
 		glm::vec2 m_MenuPosition = glm::vec2(0.0f);
 		std::string m_MenuFilter;
+		// A menu opened by a link let go on empty canvas: the pin dragged from (its node's id, its input's name or "" for its
+		// output, its type), and whether the menu showed in the latest frame (the link is drawn to it meanwhile).
+		bool m_MenuForLink = false;
+		std::string m_MenuLinkNode;
+		std::string m_MenuLinkPin;
+		GraphValueType m_MenuLinkType = GraphValueType::Unknown;
+		bool m_LinkMenuShown = false;
 
 		std::optional<PendingEdit> m_Pending;
 		std::string m_OpenRequest;

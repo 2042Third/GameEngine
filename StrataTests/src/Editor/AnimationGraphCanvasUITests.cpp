@@ -416,6 +416,91 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(canvas.Edits.empty());
 	}
 
+	TEST_CASE("A link let go on empty canvas offers the node types it may join; the one picked is added there, linked, in one edit")
+	{
+		CanvasHarness canvas(FlowGraph());
+		// A float output dropped on empty canvas: only types with a Float input are offered (searched: every test type).
+		const glm::vec2 drop(80.0f, 420.0f);
+		canvas.Drag(canvas.Output("One"), canvas.Canvas.CanvasToScreen(drop));
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Menu.Link")->Text == "Node types with a Float input");
+		CHECK(canvas.Edits.empty());
+		canvas.Harness.TypeText("test");
+		canvas.Frames(2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Offset").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Clock").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.ConstFloat").has_value());
+		const std::optional<UI::ItemProbe::Item> add = UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Add");
+		REQUIRE(add.has_value());
+		canvas.Click(add->GetCenter());
+		CHECK(canvas.Edits == std::vector<std::string> { "addNode" });
+		REQUIRE(canvas.Canvas.GetSelection().size() == 1);
+		const std::string sum = canvas.Canvas.GetSelection()[0];
+		REQUIRE(canvas.Data.FindNode(sum) != nullptr);
+		CHECK(canvas.Data.FindNode(sum)->Type == "Test.Add");
+		CHECK(canvas.HasLink("One", sum, "A"));
+		// Its input A sits where the link was let go.
+		const ImVec2 pin = canvas.Input(sum, "A");
+		const ImVec2 dropped = canvas.Canvas.CanvasToScreen(drop);
+		CHECK(std::abs(pin.x - dropped.x) <= 2.0f);
+		CHECK(std::abs(pin.y - dropped.y) <= 2.0f);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+
+		// From a pose input: the types whose output is a pose, the new node's output where the link was let go.
+		const glm::vec2 left(-400.0f, 0.0f);
+		canvas.Drag(canvas.Input("Offset", "Input"), canvas.Canvas.CanvasToScreen(left));
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Menu.Link")->Text == "Node types with a Pose output");
+		canvas.Harness.TypeText("test");
+		canvas.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Add").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Layer").has_value());
+		const std::optional<UI::ItemProbe::Item> clock = UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Clock");
+		REQUIRE(clock.has_value());
+		canvas.Click(clock->GetCenter());
+		REQUIRE(canvas.Canvas.GetSelection().size() == 1);
+		const std::string source = canvas.Canvas.GetSelection()[0];
+		CHECK(canvas.HasLink(source, "Offset", "Input"));
+		const ImVec2 output = canvas.Output(source);
+		CHECK(std::abs(output.x - canvas.Canvas.CanvasToScreen(left).x) <= 2.0f);
+		CHECK(std::abs(output.y - canvas.Canvas.CanvasToScreen(left).y) <= 2.0f);
+		CHECK(canvas.Edits.size() == 2);
+
+		// Escape closes the menu without an edit; a link let go on a node's body (no pin) opens none.
+		canvas.Drag(canvas.Output("Clock"), canvas.Canvas.CanvasToScreen(glm::vec2(-200.0f, 300.0f)));
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+		// The first Escape leaves the search field the menu opened in, the second the menu.
+		for (int press = 0; press < 2; press++)
+		{
+			canvas.Harness.SetKey(ImGuiKey_Escape, true);
+			canvas.Frames(1);
+			canvas.Harness.SetKey(ImGuiKey_Escape, false);
+			canvas.Frames(2);
+		}
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+		const ImVec2 body = canvas.Canvas.CanvasToScreen(canvas.Data.FindNode(sum)->Position + glm::vec2(60.0f, 30.0f));
+		canvas.Drag(canvas.Output("Clock"), body);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+		CHECK(canvas.Edits.size() == 2);
+	}
+
+	TEST_CASE("A layer dropped on empty canvas makes a layers node with the dynamic input it links into")
+	{
+		CanvasHarness canvas({ { "Nodes", { { { "Id", "Layer" }, { "Type", "Test.Layer" }, { "Position", { 0, 0 } } } } }, { "ResultPosition", { 400, 0 } } });
+		canvas.Drag(canvas.Output("Layer"), canvas.Canvas.CanvasToScreen(glm::vec2(300.0f, 200.0f)));
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Link").has_value());
+		canvas.Harness.TypeText("layers");
+		canvas.Frames(2);
+		const std::optional<UI::ItemProbe::Item> layers = UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.Layers");
+		REQUIRE(layers.has_value());
+		canvas.Click(layers->GetCenter());
+		REQUIRE(canvas.Canvas.GetSelection().size() == 1);
+		const AnimationGraphNode* node = canvas.Data.FindNode(canvas.Canvas.GetSelection()[0]);
+		REQUIRE(node != nullptr);
+		CHECK(node->DynamicInputs == 1);
+		CHECK(canvas.HasLink("Layer", node->Id, "Layer0"));
+	}
+
 	TEST_CASE("The Animation Graph panel follows the inspected graph controller and edits it through the commands")
 	{
 		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphPanel"));
