@@ -12,9 +12,9 @@ itself when nobody touches the menu. An AI agent made it through the editor alon
 
 | Engine feature | Where |
 | --- | --- |
-| Skeletal animation with a controller: Speed, Grounded, Jump, Wave and Dance parameters, cross-fades between Idle, Walk, Run, Jump, Wave and Dance, and Footstep events at the foot contacts ([Animation](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#animation)) | `Animations/Robot.stanimator`, `Scripts/Footsteps.cpp` |
+| An animation graph made through the editor's commands: idle, walk and run in one Blend1D over Speed, kept in step by the Foot events of their clip setups; jumps standing and running, the running one landing on the foot it comes down on (a synchronized transition); waves and thumbs up on the upper body (a masked layer) while the legs walk or run; and foot IK that keeps the feet on the slope and the step (the robot's feet are IK controls: FootIK's knees name its legs); Footstep events at the foot contacts ([Animation](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#animation)) | `Animations/Robot.stanimator`, `Animations/Robot.*.stclip`, `Scripts/Footsteps.cpp`, `Scenes/Course.stscene` (`Step`) |
 | A character controller: camera-relative movement, running, jumps with coyote time, pushing a dynamic crate, checkpoints and falling off the islands | `Scripts/ThirdPersonPlayer.cpp`, `Scripts/Pushable.cpp` |
-| Input actions: the project's Gameplay map (Move, Look, Jump, Run, Wave, Dance, Respawn, Pause), which the scripts read instead of keys, so the controls change in the project's settings, not in code ([Input actions](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#input-actions-and-rebinding)) | `ThirdPerson.stproj`, `Scripts/ThirdPersonPlayer.cpp`, `Scripts/FollowCamera.cpp`, `Scripts/PauseMenu.cpp` |
+| Input actions: the project's Gameplay map (Move, Look, Jump, Run, Wave, Dance, ThumbsUp, Respawn, Pause), which the scripts read instead of keys, so the controls change in the project's settings, not in code ([Input actions](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#input-actions-and-rebinding)) | `ThirdPerson.stproj`, `Scripts/ThirdPersonPlayer.cpp`, `Scripts/FollowCamera.cpp`, `Scripts/PauseMenu.cpp` |
 | A third-person camera that orbits with the mouse or the right stick, zooms, shortens its arm with a raycast so that walls never hide the player, and lets it out smoothly; it follows the robot as drawn between physics steps (`GetDrawnPosition`) | `Scripts/FollowCamera.cpp` |
 | Triggers: spinning coins (sphere triggers), jump pads and the goal (box triggers), each a prefab ([Prefabs](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Prefabs.md)) | `Prefabs/Coin.stprefab`, `Prefabs/JumpPad.stprefab`, `Scripts/Coin.cpp`, `Scripts/JumpPad.cpp`, `Scripts/Goal.cpp` |
 | Static mesh colliders: the course is 35 Platformer Kit blocks with non-convex mesh colliders | `Prefabs/Course/` |
@@ -44,7 +44,8 @@ wheel are read directly.
 | Space | A | Jump |
 | Mouse | Right stick | Look around (the cursor is locked while you play) |
 | Scroll wheel | | Zoom |
-| 1 / 2 | X / Y | Wave / dance (standing) |
+| 1 / 3 | X / Left bumper | Wave / thumbs up (also while walking or running) |
+| 2 | Y | Dance (standing, until you move) |
 | R | | Back to the last checkpoint |
 | Esc | Start | Pause menu (Esc again resumes) |
 

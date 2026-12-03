@@ -51,8 +51,9 @@ namespace ThirdPerson
 	// "1:05.3" for 65.3 seconds.
 	std::string FormatTime(float seconds);
 
-	// The player's animation states, in the order ThirdPersonPlayer::AnimatorState numbers them.
-	constexpr std::array<std::string_view, 6> c_AnimatorStates = { "Idle", "Walk", "Run", "Jump", "Wave", "Dance" };
+	// The states of the robot graph's Locomotion machine, in the order ThirdPersonPlayer::AnimatorState numbers them (Move
+	// blends idling, walking and running by the Speed parameter; the gestures are a layer of their own over it).
+	constexpr std::array<std::string_view, 4> c_AnimatorStates = { "Move", "Jump", "WalkJump", "Dance" };
 
 	// The index of a state in c_AnimatorStates, -1 for another (or none).
 	int32_t GetAnimatorStateIndex(std::string_view state);

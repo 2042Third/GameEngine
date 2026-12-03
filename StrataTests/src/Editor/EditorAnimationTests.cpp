@@ -19,6 +19,7 @@
 #include <Strata/Scene/SceneServices.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -192,11 +193,23 @@ TEST_SUITE("Editor.Animation")
 			CHECK(assets.GetMetadata(setup));
 	}
 
-	TEST_CASE("The Third-Person sample's Robot controller upgrades with its footsteps in clip setups")
+	TEST_CASE("The Third-Person sample's version 1 Robot controller upgrades with its footsteps in clip setups")
 	{
 		std::string error;
 		const std::filesystem::path project = Tests::CopySampleProject("ThirdPerson", &error);
 		REQUIRE_MESSAGE(!project.empty(), error);
+		// The sample's robot plays a graph since its upgrade; the controller it had before (kept as a fixture) still upgrades
+		// as it did, into clip setups of the names the sample's own graph now uses.
+		const std::filesystem::path animations = project / "Assets" / "Animations";
+		std::error_code fileError;
+		std::filesystem::copy_file(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "Editor" / "Fixtures" / "ThirdPersonRobotV1.stanimator",
+			animations / "Robot.stanimator", std::filesystem::copy_options::overwrite_existing, fileError);
+		REQUIRE_MESSAGE(!fileError, fileError.message());
+		for (const char* setup : { "Robot.Walk.stclip", "Robot.Run.stclip" })
+		{
+			REQUIRE(std::filesystem::remove(animations / setup, fileError));
+			REQUIRE(std::filesystem::remove(animations / (std::string(setup) + ".meta"), fileError));
+		}
 		EditorContext context { EditorContextSpecification { false } };
 		EditorCommandRegistry commands;
 		RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(project) } });
