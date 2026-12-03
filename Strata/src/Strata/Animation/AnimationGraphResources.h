@@ -14,7 +14,7 @@ namespace Strata
 
 	enum class AnimationGraphResourceState : uint8_t
 	{
-		Ready = 0, // Asset is what the graph's instances get
+		Ready = 0, // LoadedAsset is what the graph's instances get
 		Loading,   // The asset, or the clip a clip setup names, is on its way: make no instance yet
 		Failed     // It will not come: missing, failed to load, or of a type the property does not accept
 	};
@@ -25,7 +25,7 @@ namespace Strata
 	struct AnimationGraphResolvedResource
 	{
 		AnimationGraphResourceState State = AnimationGraphResourceState::Failed;
-		Ref<Asset> Asset;
+		Ref<Asset> LoadedAsset;
 		AssetHandle FailedHandle = UUID::Null();
 		AssetType ExpectedType = AssetType::None;
 		AssetType ActualType = AssetType::None;

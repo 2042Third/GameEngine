@@ -885,7 +885,7 @@ namespace Strata
 				entry.State = Status::Waiting;
 				return;
 			}
-			loaded[index] = std::move(resolved.Asset);
+			loaded[index] = std::move(resolved.LoadedAsset);
 			objects.push_back(loaded[index]);
 		}
 

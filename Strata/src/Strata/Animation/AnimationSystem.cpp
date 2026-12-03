@@ -685,7 +685,7 @@ namespace Strata
 				}
 				continue;
 			}
-			Ref<Asset> asset = std::move(resolved.Asset);
+			Ref<Asset> asset = std::move(resolved.LoadedAsset);
 			if (asset != set.GraphResources[index])
 			{
 				set.GraphResources[index] = std::move(asset);

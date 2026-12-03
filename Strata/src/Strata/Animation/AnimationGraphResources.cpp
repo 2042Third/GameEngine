@@ -74,7 +74,7 @@ namespace Strata
 
 			AnimationGraphResolvedResource resolved;
 			resolved.State = AnimationGraphResourceState::Ready;
-			resolved.Asset = std::move(asset);
+			resolved.LoadedAsset = std::move(asset);
 			return resolved;
 		}
 

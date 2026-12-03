@@ -226,7 +226,7 @@ namespace Strata
 			speeds[source] = std::isfinite(speed) ? speed : 0.0f;
 		}
 		// Finite values of 2 to 16 sources (the descriptor's pins): Create cannot refuse them.
-		const bool created = BlendParameterization::Create(std::span<const float>(speeds.data(), count), m_Parameterization);
+		[[maybe_unused]] const bool created = BlendParameterization::Create(std::span<const float>(speeds.data(), count), m_Parameterization);
 		ST_CORE_ASSERT(created, "VelocityBlend with {} sources", count);
 	}
 

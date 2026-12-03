@@ -185,7 +185,7 @@ TEST_SUITE("FeatureTest")
 					CHECK(manager->LoadAssetSync(setup->GetClip()));
 				AnimationGraphResolvedResource resolved = AnimationGraphResources::Resolve(manager.get(), registry, resource);
 				CHECK(resolved.State == AnimationGraphResourceState::Ready);
-				resources.push_back(std::move(resolved.Asset));
+				resources.push_back(std::move(resolved.LoadedAsset));
 			}
 			GraphTestHarness harness(controller->GetGraph(), skeleton, resources);
 			// Every node can do its work (a Clip node plays its clip).

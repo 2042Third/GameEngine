@@ -283,15 +283,15 @@ TEST_SUITE("Animation.Graph.ClipSetup")
 		// An imported clip is what it is; a clip setup is bound to its clip, the same object while neither changes.
 		const AnimationGraphResolvedResource clip = AnimationGraphResources::Resolve(manager.get(), registry, { UUID(AnimationTestAssets::Wave), AssetType::AnimationClip });
 		CHECK(clip.State == AnimationGraphResourceState::Ready);
-		CHECK(clip.Asset == manager->GetAsset(UUID(AnimationTestAssets::Wave)));
+		CHECK(clip.LoadedAsset == manager->GetAsset(UUID(AnimationTestAssets::Wave)));
 		REQUIRE(manager->LoadAssetSync(UUID(c_LoopingSetup)));
 		const AnimationGraphResolvedResource setup = AnimationGraphResources::Resolve(manager.get(), registry, { UUID(c_LoopingSetup), AssetType::AnimationClip });
 		REQUIRE(setup.State == AnimationGraphResourceState::Ready);
-		const AnimationClipSetup* bound = dynamic_cast<const AnimationClipSetup*>(setup.Asset.get());
+		const AnimationClipSetup* bound = dynamic_cast<const AnimationClipSetup*>(setup.LoadedAsset.get());
 		REQUIRE(bound);
 		CHECK(bound->IsBound());
 		CHECK(bound->GetBoundClip() == manager->GetAsset(UUID(AnimationTestAssets::Wave)));
-		CHECK(AnimationGraphResources::Resolve(manager.get(), registry, { UUID(c_LoopingSetup), AssetType::AnimationClip }).Asset == setup.Asset);
+		CHECK(AnimationGraphResources::Resolve(manager.get(), registry, { UUID(c_LoopingSetup), AssetType::AnimationClip }).LoadedAsset == setup.LoadedAsset);
 
 		// A skeleton where a clip is asked for, a setup where a skeleton is, an unknown asset, no manager.
 		const AnimationGraphResolvedResource skeleton = AnimationGraphResources::Resolve(manager.get(), registry, { UUID(AnimationTestAssets::Skeleton), AssetType::AnimationClip });
