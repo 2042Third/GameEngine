@@ -13,6 +13,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
@@ -152,6 +153,13 @@ namespace Strata
 		void CreateFolder(EditorPanelContext& context);
 		// A new material in the open folder (material.create), selected and renamed in place.
 		void CreateMaterial(EditorPanelContext& context, EditorAssetManager& assets);
+		// A new animation graph controller (animgraph.create) in the open folder, selected (the Asset tab offers Edit Graph) and
+		// renamed in place.
+		void CreateAnimationGraph(EditorPanelContext& context, EditorAssetManager& assets);
+		// What CreateMaterial and CreateAnimationGraph share: runs `command` with {path} for a free path of `name` and `extension`,
+		// then selects the asset its result names under `resultKey` and renames it in place.
+		void CreateDocument(EditorPanelContext& context, EditorAssetManager& assets, const char* command, std::string_view name, std::string_view extension,
+			AssetType type, const char* resultKey);
 		// A new world in the current folder (world.create), opened once unsaved changes are settled.
 		void CreateWorld(EditorPanelContext& context, EditorAssetManager& assets);
 		void RebuildLabels();

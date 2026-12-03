@@ -101,6 +101,9 @@ namespace
 	// a decision. The three commands of the editor's window (EditorLayer) are checked in Editor.UI.Dialogs.
 	constexpr std::string_view c_EditCommands[] = {
 		"animation.createController", "animation.setController", "animation.upgradeController",
+		"animgraph.addComment", "animgraph.addNode", "animgraph.addState", "animgraph.addTransition", "animgraph.connect", "animgraph.create",
+		"animgraph.disconnect", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask", "animgraph.setBoneMask",
+		"animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters", "animgraph.setTransition",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
 		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.removeEvent", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",
@@ -120,7 +123,7 @@ namespace
 		"world.cook", "world.create", "world.moveEntities", "world.setLayers",
 	};
 	constexpr std::string_view c_QueryCommands[] = {
-		"animation.info",
+		"animation.info", "animgraph.info",
 		"asset.findReferences", "asset.info", "asset.list", "asset.stats", "asset.types",
 		"audio.state",
 		"camera.get",
@@ -194,8 +197,8 @@ namespace
 	// project's assets are scanned in the background, the registry runs them once the scan ended. A command that moves to
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
-		"animation.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status", "project.export",
-		"scene.recover", "scene.recoveryStatus", "world.info",
+		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
+		"project.export", "scene.recover", "scene.recoveryStatus", "world.info",
 	};
 
 	template<size_t N>

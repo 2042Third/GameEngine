@@ -1,0 +1,760 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp (state machine graphs)
+#include "UI/AnimationStateMachineCanvas.h"
+
+#include "Editor/AnimationGraphEdit.h"
+#include "UI/ItemProbe.h"
+#include "UI/Theme.h"
+
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Core/Profiling.h>
+
+#include <imgui_internal.h>
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <limits>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		// Canvas units, as the flow canvas measures them (AnimationGraphCanvas::c_UnitsPerText to a line of text).
+		constexpr float c_StateHeight = 40.0f;
+		constexpr float c_StatePadding = 14.0f;
+		constexpr float c_MinStateWidth = 120.0f;
+		constexpr float c_EntryStripWidth = 6.0f;
+		constexpr float c_AnyStateGap = 80.0f;     // Between the "Any state" box and the states below it
+		constexpr float c_ArrowWidth = 3.0f;       // Esoterica's s_transitionArrowWidth
+		constexpr float c_ArrowHeadLength = 10.0f;
+		constexpr float c_TransitionOffset = 8.0f; // Esoterica's s_transitionArrowOffset
+		constexpr float c_HitDistance = 5.0f;      // Esoterica's s_connectionSelectionExtraRadius (screen pixels at 100%)
+		constexpr float c_Rounding = 4.0f;
+		constexpr float c_DragThreshold = 3.0f;    // Screen pixels at 100%
+
+		bool Overlaps(const ImVec2& minA, const ImVec2& maxA, const ImVec2& minB, const ImVec2& maxB)
+		{
+			return minA.x <= maxB.x && maxA.x >= minB.x && minA.y <= maxB.y && maxA.y >= minB.y;
+		}
+
+		// The point of a rectangle's border nearest to `point` (ImGuiX::GetClosestPointOnRectBorder).
+		glm::vec2 GetClosestPointOnBorder(const glm::vec2& min, const glm::vec2& max, const glm::vec2& point)
+		{
+			const glm::vec2 clamped = glm::clamp(point, min, max);
+			if (clamped != point)
+				return clamped;
+			// Inside: out to the nearest edge.
+			const float left = point.x - min.x;
+			const float right = max.x - point.x;
+			const float top = point.y - min.y;
+			const float bottom = max.y - point.y;
+			const float nearest = std::min({ left, right, top, bottom });
+			if (nearest == left)
+				return glm::vec2(min.x, point.y);
+			if (nearest == right)
+				return glm::vec2(max.x, point.y);
+			if (nearest == top)
+				return glm::vec2(point.x, min.y);
+			return glm::vec2(point.x, max.y);
+		}
+
+		float DistanceToSegment(const glm::vec2& point, const glm::vec2& start, const glm::vec2& end)
+		{
+			const glm::vec2 segment = end - start;
+			const float lengthSquared = glm::dot(segment, segment);
+			const float t = lengthSquared > 0.0f ? std::clamp(glm::dot(point - start, segment) / lengthSquared, 0.0f, 1.0f) : 0.0f;
+			return glm::length(point - (start + segment * t));
+		}
+
+		// Esoterica's ImGuiX::DrawArrow: a line with a filled head at its end.
+		void DrawArrow(ImDrawList& drawList, const ImVec2& from, const ImVec2& to, ImU32 color, float width, float headLength)
+		{
+			const glm::vec2 start(from.x, from.y);
+			const glm::vec2 end(to.x, to.y);
+			const float length = glm::length(end - start);
+			if (length <= 0.0f)
+				return;
+			const glm::vec2 direction = (end - start) / length;
+			const glm::vec2 side(-direction.y, direction.x);
+			const float head = std::min(headLength, length);
+			const glm::vec2 base = end - direction * head;
+			drawList.AddLine(from, ImVec2(base.x, base.y), color, width);
+			const glm::vec2 left = base + side * head * 0.5f;
+			const glm::vec2 right = base - side * head * 0.5f;
+			drawList.AddTriangleFilled(to, ImVec2(left.x, left.y), ImVec2(right.x, right.y), color);
+		}
+
+	}
+
+	float AnimationStateMachineCanvas::GetZoom() const
+	{
+		const View* view = FindCurrentView();
+		return view ? view->Zoom : 1.0f;
+	}
+
+	glm::vec2 AnimationStateMachineCanvas::GetViewOffset() const
+	{
+		const View* view = FindCurrentView();
+		return view ? view->Offset : glm::vec2(0.0f);
+	}
+
+	AnimationStateMachineCanvas::View& AnimationStateMachineCanvas::CurrentView()
+	{
+		return m_Views[m_MachineNode];
+	}
+
+	const AnimationStateMachineCanvas::View* AnimationStateMachineCanvas::FindCurrentView() const
+	{
+		const auto view = m_Views.find(m_MachineNode);
+		return view != m_Views.end() ? &view->second : nullptr;
+	}
+
+	float AnimationStateMachineCanvas::GetScale() const
+	{
+		return m_Unit * GetZoom();
+	}
+
+	ImVec2 AnimationStateMachineCanvas::CanvasToScreen(const glm::vec2& position) const
+	{
+		const glm::vec2 screen = (position - GetViewOffset()) * GetScale();
+		return ImVec2(m_CanvasMin.x + screen.x, m_CanvasMin.y + screen.y);
+	}
+
+	glm::vec2 AnimationStateMachineCanvas::ScreenToCanvas(const ImVec2& position) const
+	{
+		return glm::vec2(position.x - m_CanvasMin.x, position.y - m_CanvasMin.y) / GetScale() + GetViewOffset();
+	}
+
+	glm::vec2 AnimationStateMachineCanvas::GetStatePosition(size_t state) const
+	{
+		const bool dragged = state < m_Dragged.size() && m_Dragged[state];
+		return m_States[state].Position + (dragged ? m_DragOffset : glm::vec2(0.0f));
+	}
+
+	std::optional<ImVec2> AnimationStateMachineCanvas::FindState(std::string_view id) const
+	{
+		const auto state = m_StateIndex.find(std::string(id));
+		if (state == m_StateIndex.end())
+			return std::nullopt;
+		return CanvasToScreen(GetStatePosition(state->second) + m_States[state->second].Size * 0.5f);
+	}
+
+	std::optional<ImVec2> AnimationStateMachineCanvas::FindTransition(std::string_view id) const
+	{
+		for (const TransitionLayout& transition : m_Transitions)
+		{
+			if (transition.Id != id)
+				continue;
+			glm::vec2 start;
+			glm::vec2 end;
+			GetArrow(transition, start, end);
+			return CanvasToScreen((start + end) * 0.5f);
+		}
+		return std::nullopt;
+	}
+
+	bool AnimationStateMachineCanvas::IsSelected(std::string_view id) const
+	{
+		return std::find(m_Selection.begin(), m_Selection.end(), id) != m_Selection.end();
+	}
+
+	void AnimationStateMachineCanvas::RebuildLayout(const AnimationGraphData& data, uint32_t machine)
+	{
+		ST_PROFILE_FUNCTION();
+		m_States.clear();
+		m_StateIndex.clear();
+		m_Transitions.clear();
+		m_Dragged.clear();
+		const float textToUnits = AnimationGraphCanvas::c_UnitsPerText / std::max(1.0f, ImGui::GetFontSize());
+		auto measure = [textToUnits](const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x * textToUnits; };
+
+		glm::vec2 minimum(std::numeric_limits<float>::max());
+		if (machine < data.StateMachines.size())
+		{
+			const AnimationStateMachine& states = data.StateMachines[machine];
+			for (const AnimationGraphState& state : states.States)
+			{
+				StateLayout layout;
+				layout.Id = state.Id;
+				layout.Name = state.Name;
+				layout.Position = state.Position;
+				layout.Entry = state.Id == states.EntryState;
+				layout.Size = glm::vec2(std::max(c_MinStateWidth, measure(state.Name) + c_StatePadding * 2.0f + c_EntryStripWidth), c_StateHeight);
+				minimum = glm::min(minimum, layout.Position);
+				m_StateIndex.emplace(layout.Id, m_States.size());
+				m_States.push_back(std::move(layout));
+			}
+		}
+		// Esoterica gathers global transitions in a node of their own: here a box above the states, the source of the
+		// transitions from any state.
+		StateLayout any;
+		any.Id = std::string(c_AnyState);
+		any.Name = "Any state";
+		any.IsAnyState = true;
+		any.Size = glm::vec2(std::max(c_MinStateWidth, measure(any.Name) + c_StatePadding * 2.0f), c_StateHeight);
+		any.Position = m_States.empty() ? glm::vec2(0.0f, -c_StateHeight - c_AnyStateGap) : glm::vec2(minimum.x, minimum.y - c_StateHeight - c_AnyStateGap);
+		const uint32_t anyIndex = static_cast<uint32_t>(m_States.size());
+		m_StateIndex.emplace(any.Id, m_States.size());
+		m_States.push_back(std::move(any));
+
+		if (machine < data.StateMachines.size())
+		{
+			for (const AnimationGraphTransition& transition : data.StateMachines[machine].Transitions)
+			{
+				const auto to = m_StateIndex.find(transition.To);
+				const auto from = transition.From.empty() ? m_StateIndex.end() : m_StateIndex.find(transition.From);
+				if (to == m_StateIndex.end() || (!transition.From.empty() && from == m_StateIndex.end()))
+					continue;
+				m_Transitions.push_back({ transition.Id, transition.From.empty() ? anyIndex : static_cast<uint32_t>(from->second), static_cast<uint32_t>(to->second) });
+			}
+		}
+		m_Dragged.assign(m_States.size(), false);
+
+		// What is gone leaves the selection (ids are unique in a document).
+		std::erase_if(m_Selection, [this](const std::string& id)
+		{
+			if (id == c_AnyState)
+				return true;
+			return !m_StateIndex.contains(id)
+				&& std::none_of(m_Transitions.begin(), m_Transitions.end(), [&id](const TransitionLayout& transition) { return transition.Id == id; });
+		});
+	}
+
+	void AnimationStateMachineCanvas::FitView(View& view, const glm::vec2& canvasSize) const
+	{
+		view.Zoom = 1.0f;
+		view.Placed = true;
+		const glm::vec2 visible = canvasSize / std::max(m_Unit, 0.001f);
+		glm::vec2 minimum(std::numeric_limits<float>::max());
+		glm::vec2 maximum(std::numeric_limits<float>::lowest());
+		for (const StateLayout& state : m_States)
+		{
+			minimum = glm::min(minimum, state.Position);
+			maximum = glm::max(maximum, state.Position + state.Size);
+		}
+		const glm::vec2 center = m_States.empty() ? glm::vec2(0.0f) : (minimum + maximum) * 0.5f;
+		view.Offset = center - visible * 0.5f;
+	}
+
+	void AnimationStateMachineCanvas::GetArrow(const TransitionLayout& transition, glm::vec2& outStart, glm::vec2& outEnd) const
+	{
+		// Esoterica's GetConnectionPointsBetweenStateMachineNodes: the borders' points nearest the middle between the boxes,
+		// then the arrow moved to its left so that a transition back runs beside it.
+		const glm::vec2 fromMin = GetStatePosition(transition.From);
+		const glm::vec2 fromMax = fromMin + m_States[transition.From].Size;
+		const glm::vec2 toMin = GetStatePosition(transition.To);
+		const glm::vec2 toMax = toMin + m_States[transition.To].Size;
+		const glm::vec2 middle = ((fromMin + fromMax) * 0.5f + (toMin + toMax) * 0.5f) * 0.5f;
+		outStart = GetClosestPointOnBorder(fromMin, fromMax, middle);
+		outEnd = GetClosestPointOnBorder(toMin, toMax, middle);
+		const glm::vec2 direction = outEnd - outStart;
+		const float length = glm::length(direction);
+		if (length <= 0.0f)
+			return;
+		const glm::vec2 offset = glm::vec2(direction.y, -direction.x) / length * c_TransitionOffset;
+		outStart += offset;
+		outEnd += offset;
+	}
+
+	void AnimationStateMachineCanvas::UpdateHover(const ImVec2& mouse)
+	{
+		m_HoveredState = -1;
+		m_HoveredTransition = -1;
+		for (size_t index = m_States.size(); index-- > 0;)
+		{
+			const ImVec2 min = CanvasToScreen(GetStatePosition(index));
+			const ImVec2 max = CanvasToScreen(GetStatePosition(index) + m_States[index].Size);
+			if (mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y)
+			{
+				m_HoveredState = static_cast<int32_t>(index);
+				return;
+			}
+		}
+		const glm::vec2 point(mouse.x, mouse.y);
+		const float reach = c_HitDistance * std::max(1.0f, m_Unit);
+		for (size_t index = 0; index < m_Transitions.size(); index++)
+		{
+			glm::vec2 start;
+			glm::vec2 end;
+			GetArrow(m_Transitions[index], start, end);
+			const ImVec2 screenStart = CanvasToScreen(start);
+			const ImVec2 screenEnd = CanvasToScreen(end);
+			if (DistanceToSegment(point, glm::vec2(screenStart.x, screenStart.y), glm::vec2(screenEnd.x, screenEnd.y)) <= reach)
+			{
+				m_HoveredTransition = static_cast<int32_t>(index);
+				return;
+			}
+		}
+	}
+
+	void AnimationStateMachineCanvas::Request(std::string action, nlohmann::json parameters, bool selectResult)
+	{
+		if (!m_Pending)
+			m_Pending = PendingEdit { std::move(action), std::move(parameters), selectResult };
+	}
+
+	void AnimationStateMachineCanvas::DeleteSelection()
+	{
+		nlohmann::json ids = nlohmann::json::array();
+		for (const std::string& id : m_Selection)
+		{
+			if (id != c_AnyState)
+				ids.push_back(id);
+		}
+		if (!ids.empty())
+			Request("removeNodes", { { "nodes", std::move(ids) } });
+	}
+
+	void AnimationStateMachineCanvas::HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse)
+	{
+		const ImGuiIO& io = ImGui::GetIO();
+		View& view = CurrentView();
+
+		if (hovered && io.MouseWheel != 0.0f && m_Drag == DragMode::None)
+		{
+			const glm::vec2 anchor = ScreenToCanvas(mouse);
+			view.Zoom = std::clamp(view.Zoom + io.MouseWheel * AnimationGraphCanvas::c_ZoomStep, AnimationGraphCanvas::c_MinZoom, AnimationGraphCanvas::c_MaxZoom);
+			view.Offset = anchor - glm::vec2(mouse.x - m_CanvasMin.x, mouse.y - m_CanvasMin.y) / GetScale();
+		}
+
+		if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
+			m_LeftPressed = true;
+			m_PressedWithAlt = io.KeyAlt;
+			m_PressPosition = mouse;
+			m_PressedState = m_HoveredState;
+			m_PressedTransition = m_HoveredTransition;
+		}
+		if (hovered && !m_LeftPressed && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle)))
+		{
+			m_OtherPressed = true;
+			m_PressPosition = mouse;
+			m_DragStartOffset = view.Offset;
+		}
+
+		const glm::vec2 moved(mouse.x - m_PressPosition.x, mouse.y - m_PressPosition.y);
+		const bool beyondThreshold = glm::length(moved) > c_DragThreshold * std::max(1.0f, m_Unit);
+
+		if (m_OtherPressed)
+		{
+			if (m_Drag == DragMode::None && beyondThreshold)
+				m_Drag = DragMode::View;
+			if (m_Drag == DragMode::View)
+				view.Offset = m_DragStartOffset - moved / GetScale();
+			const bool rightReleased = ImGui::IsMouseReleased(ImGuiMouseButton_Right);
+			if (rightReleased || ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
+			{
+				if (m_Drag == DragMode::None && rightReleased)
+				{
+					m_OpenMenu = true;
+					m_MenuState = m_HoveredState >= 0 && !m_States[static_cast<size_t>(m_HoveredState)].IsAnyState ? m_States[static_cast<size_t>(m_HoveredState)].Id
+						: std::string();
+					m_MenuTransition = m_MenuState.empty() && m_HoveredTransition >= 0 ? m_Transitions[static_cast<size_t>(m_HoveredTransition)].Id : std::string();
+					m_MenuPosition = ScreenToCanvas(mouse);
+					const std::string clicked = !m_MenuState.empty() ? m_MenuState : m_MenuTransition;
+					if (!clicked.empty() && !IsSelected(clicked))
+						m_Selection = { clicked };
+				}
+				m_OtherPressed = false;
+				if (m_Drag == DragMode::View)
+					m_Drag = DragMode::None;
+			}
+		}
+
+		if (m_LeftPressed)
+		{
+			if (m_Drag == DragMode::None && beyondThreshold)
+			{
+				const bool fromAny = m_PressedState >= 0 && m_States[static_cast<size_t>(m_PressedState)].IsAnyState;
+				if (m_PressedState >= 0 && (fromAny || m_PressedWithAlt))
+				{
+					// Esoterica draws a transition with Alt and a drag from a state.
+					m_Drag = DragMode::Transition;
+				}
+				else if (m_PressedState >= 0)
+				{
+					m_Drag = DragMode::States;
+					const std::string& pressed = m_States[static_cast<size_t>(m_PressedState)].Id;
+					if (!IsSelected(pressed))
+						m_Selection = { pressed };
+					m_Dragged.assign(m_States.size(), false);
+					for (const std::string& id : m_Selection)
+					{
+						if (const auto state = m_StateIndex.find(id); state != m_StateIndex.end() && !m_States[state->second].IsAnyState)
+							m_Dragged[state->second] = true;
+					}
+				}
+				else if (m_PressedTransition < 0)
+				{
+					m_Drag = DragMode::Box;
+				}
+			}
+			if (m_Drag == DragMode::States)
+				m_DragOffset = moved / GetScale();
+
+			if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+			{
+				const bool toggle = io.KeyCtrl || io.KeyShift;
+				switch (m_Drag)
+				{
+					case DragMode::None:
+					{
+						std::string id;
+						if (m_PressedState >= 0 && !m_States[static_cast<size_t>(m_PressedState)].IsAnyState)
+							id = m_States[static_cast<size_t>(m_PressedState)].Id;
+						else if (m_PressedState < 0 && m_PressedTransition >= 0)
+							id = m_Transitions[static_cast<size_t>(m_PressedTransition)].Id;
+						if (id.empty())
+						{
+							if (!toggle)
+								m_Selection.clear();
+							break;
+						}
+						const auto selected = std::find(m_Selection.begin(), m_Selection.end(), id);
+						if (!toggle)
+							m_Selection = { id };
+						else if (selected != m_Selection.end())
+							m_Selection.erase(selected);
+						else
+							m_Selection.push_back(id);
+						break;
+					}
+					case DragMode::States:
+					{
+						if (m_DragOffset != glm::vec2(0.0f))
+						{
+							nlohmann::json positions = nlohmann::json::object();
+							for (size_t index = 0; index < m_States.size(); index++)
+							{
+								if (!m_Dragged[index])
+									continue;
+								const glm::vec2 position = glm::round(m_States[index].Position + m_DragOffset);
+								positions[m_States[index].Id] = { position.x, position.y };
+								// The preview stays until the edited document is drawn.
+								m_States[index].Position = position;
+							}
+							if (!positions.empty())
+								Request("moveNodes", { { "positions", std::move(positions) } });
+						}
+						break;
+					}
+					case DragMode::Transition:
+					{
+						const StateLayout& from = m_States[static_cast<size_t>(m_PressedState)];
+						if (m_HoveredState >= 0 && !m_States[static_cast<size_t>(m_HoveredState)].IsAnyState)
+						{
+							const std::string fromId = from.IsAnyState ? std::string() : from.Id;
+							const std::string& to = m_States[static_cast<size_t>(m_HoveredState)].Id;
+							if (!AnimationGraphEdit::CheckTransition(data, m_LayoutMachine, fromId, to))
+							{
+								nlohmann::json parameters = { { "machine", m_MachineNode }, { "to", to } };
+								if (fromId.empty())
+									parameters["anyState"] = true;
+								else
+									parameters["from"] = fromId;
+								Request("addTransition", std::move(parameters), true);
+							}
+						}
+						break;
+					}
+					case DragMode::Box:
+					{
+						const ImVec2 boxMin = ImMin(m_PressPosition, mouse);
+						const ImVec2 boxMax = ImMax(m_PressPosition, mouse);
+						if (!toggle)
+							m_Selection.clear();
+						for (size_t index = 0; index < m_States.size(); index++)
+						{
+							const ImVec2 min = CanvasToScreen(GetStatePosition(index));
+							const ImVec2 max = CanvasToScreen(GetStatePosition(index) + m_States[index].Size);
+							if (!m_States[index].IsAnyState && Overlaps(min, max, boxMin, boxMax) && !IsSelected(m_States[index].Id))
+								m_Selection.push_back(m_States[index].Id);
+						}
+						break;
+					}
+					case DragMode::View:
+						break;
+				}
+				m_LeftPressed = false;
+				m_PressedState = -1;
+				m_PressedTransition = -1;
+				m_Dragged.assign(m_States.size(), false);
+				m_DragOffset = glm::vec2(0.0f);
+				if (m_Drag != DragMode::View)
+					m_Drag = DragMode::None;
+			}
+		}
+
+		// A double-click opens the graph of a state or transition (Esoterica's child graphs).
+		if (hovered && m_Drag == DragMode::None && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+		{
+			if (m_HoveredState >= 0 && !m_States[static_cast<size_t>(m_HoveredState)].IsAnyState)
+				m_OpenRequest = m_States[static_cast<size_t>(m_HoveredState)].Id;
+			else if (m_HoveredState < 0 && m_HoveredTransition >= 0)
+				m_OpenRequest = m_Transitions[static_cast<size_t>(m_HoveredTransition)].Id;
+		}
+
+		if (m_Focused && m_Drag == DragMode::None && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+			DeleteSelection();
+	}
+
+	void AnimationStateMachineCanvas::DrawTransitions(ImDrawList& drawList)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float scale = GetScale();
+		const float width = std::max(1.0f, c_ArrowWidth * scale);
+		const float head = std::max(4.0f, c_ArrowHeadLength * scale);
+		for (size_t index = 0; index < m_Transitions.size(); index++)
+		{
+			const TransitionLayout& transition = m_Transitions[index];
+			glm::vec2 start;
+			glm::vec2 end;
+			GetArrow(transition, start, end);
+			const ImVec2 from = CanvasToScreen(start);
+			const ImVec2 to = CanvasToScreen(end);
+			if (!Overlaps(ImMin(from, to), ImMax(from, to), m_CanvasMin, m_CanvasMax))
+				continue;
+			m_DrawnTransitions++;
+			const bool selected = IsSelected(transition.Id);
+			const bool hovered = static_cast<int32_t>(index) == m_HoveredTransition && m_HoveredState < 0;
+			// Esoterica's connection colors: hovered, selected, else the plain one; global transitions in the secondary text color.
+			const ImVec4 color = hovered ? colors.AccentHover : selected ? colors.Accent : m_States[transition.From].IsAnyState ? colors.TextDisabled : colors.TextSecondary;
+			DrawArrow(drawList, from, to, UI::ToColorU32(color), selected ? width * 1.5f : width, selected ? head * 1.5f : head);
+		}
+	}
+
+	void AnimationStateMachineCanvas::DrawStates(ImDrawList& drawList)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float scale = GetScale();
+		const float zoom = GetZoom();
+		ImFont* font = ImGui::GetFont();
+		const float fontSize = ImGui::GetFontSize() * zoom;
+		const bool drawText = fontSize >= 5.0f;
+		const float rounding = c_Rounding * scale;
+		for (size_t index = 0; index < m_States.size(); index++)
+		{
+			const StateLayout& state = m_States[index];
+			const glm::vec2 position = GetStatePosition(index);
+			const ImVec2 min = CanvasToScreen(position);
+			const ImVec2 max = CanvasToScreen(position + state.Size);
+			if (!Overlaps(min, max, m_CanvasMin, m_CanvasMax))
+				continue;
+			if (!state.IsAnyState)
+				m_DrawnStates++;
+			const bool selected = IsSelected(state.Id);
+			const bool hovered = static_cast<int32_t>(index) == m_HoveredState;
+			drawList.AddRectFilled(min, max, UI::ToColorU32(state.IsAnyState ? colors.Panel : colors.Raised), rounding);
+			float textLeft = min.x + c_StatePadding * scale;
+			if (state.Entry)
+			{
+				// Esoterica marks the default entry state: a strip in the accent at the box's left edge.
+				drawList.AddRectFilled(min, ImVec2(min.x + c_EntryStripWidth * scale, max.y), UI::ToColorU32(colors.Accent), rounding, ImDrawFlags_RoundCornersLeft);
+				textLeft += c_EntryStripWidth * scale;
+			}
+			const ImVec4 border = selected ? colors.Accent : hovered ? colors.TextSecondary : colors.Border;
+			drawList.AddRect(min, max, UI::ToColorU32(border), rounding, selected ? std::max(1.0f, 2.0f * zoom) : 1.0f);
+			if (drawText)
+			{
+				const ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, state.Name.c_str());
+				drawList.AddText(font, fontSize, ImVec2(textLeft, min.y + (max.y - min.y - textSize.y) * 0.5f),
+					UI::ToColorU32(state.IsAnyState ? colors.TextSecondary : colors.Text), state.Name.c_str());
+			}
+		}
+	}
+
+	void AnimationStateMachineCanvas::DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const ImVec2& mouse)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		if (m_Drag == DragMode::Box)
+		{
+			const ImVec2 min = ImMin(m_PressPosition, mouse);
+			const ImVec2 max = ImMax(m_PressPosition, mouse);
+			drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Accent, 0.15f));
+			drawList.AddRect(min, max, UI::ToColorU32(colors.Accent));
+			return;
+		}
+		if (m_Drag != DragMode::Transition || m_PressedState < 0)
+			return;
+		const StateLayout& from = m_States[static_cast<size_t>(m_PressedState)];
+		ImVec4 color = colors.TextSecondary;
+		if (m_HoveredState >= 0 && m_HoveredState != m_PressedState)
+		{
+			const StateLayout& to = m_States[static_cast<size_t>(m_HoveredState)];
+			const bool valid = !to.IsAnyState && !AnimationGraphEdit::CheckTransition(data, m_LayoutMachine, from.IsAnyState ? std::string() : from.Id, to.Id);
+			color = valid ? colors.Success : colors.Error;
+		}
+		const ImVec2 start = CanvasToScreen(GetStatePosition(static_cast<size_t>(m_PressedState)) + from.Size * 0.5f);
+		DrawArrow(drawList, start, mouse, UI::ToColorU32(color), std::max(1.0f, c_ArrowWidth * GetScale()), std::max(4.0f, c_ArrowHeadLength * GetScale()));
+	}
+
+	void AnimationStateMachineCanvas::DrawContextMenu(const AnimationGraphData& data)
+	{
+		if (m_OpenMenu)
+		{
+			ImGui::OpenPopup("##AnimationStateMachineMenu");
+			m_OpenMenu = false;
+		}
+		if (!ImGui::BeginPopup("##AnimationStateMachineMenu"))
+			return;
+
+		// The state or transition clicked, wherever a layout rebuilt since put it; gone, the menu closes.
+		const auto menuState = m_MenuState.empty() ? m_StateIndex.end() : m_StateIndex.find(m_MenuState);
+		const auto menuTransition = std::find_if(m_Transitions.begin(), m_Transitions.end(),
+			[this](const TransitionLayout& transition) { return !m_MenuTransition.empty() && transition.Id == m_MenuTransition; });
+		if ((!m_MenuState.empty() && menuState == m_StateIndex.end()) || (!m_MenuTransition.empty() && menuTransition == m_Transitions.end()))
+		{
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
+		}
+		if (menuState != m_StateIndex.end())
+		{
+			const StateLayout& state = m_States[menuState->second];
+			ImGui::TextDisabled("%s", state.Name.c_str());
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Header", true, 0, state.Id);
+			ImGui::Separator();
+			if (ImGui::MenuItem("Open graph"))
+				m_OpenRequest = state.Id;
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Open");
+			if (ImGui::MenuItem("Make entry state", nullptr, false, !state.Entry))
+				Request("setEntryState", { { "state", state.Id } });
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Entry", !state.Entry);
+			const bool canAddGlobal = !AnimationGraphEdit::CheckTransition(data, m_LayoutMachine, {}, state.Id);
+			if (ImGui::MenuItem("Add transition from any state", nullptr, false, canAddGlobal))
+				Request("addTransition", { { "machine", m_MachineNode }, { "anyState", true }, { "to", state.Id } }, true);
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.AnyTransition", canAddGlobal);
+			if (ImGui::MenuItem("Delete", "Del"))
+				DeleteSelection();
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Delete");
+		}
+		else if (menuTransition != m_Transitions.end())
+		{
+			const TransitionLayout& transition = *menuTransition;
+			ImGui::TextDisabled("%s -> %s", m_States[transition.From].Name.c_str(), m_States[transition.To].Name.c_str());
+			ImGui::Separator();
+			if (ImGui::MenuItem("Open graph"))
+				m_OpenRequest = transition.Id;
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Open");
+			if (ImGui::MenuItem("Delete", "Del"))
+				DeleteSelection();
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Delete");
+		}
+		else
+		{
+			if (ImGui::MenuItem("Add state"))
+			{
+				// State names are unique in their machine: "State", "State2"...
+				std::string name = "State";
+				for (uint32_t number = 2; std::any_of(m_States.begin(), m_States.end(), [&name](const StateLayout& state) { return !state.IsAnyState && state.Name == name; });
+					 number++)
+					name = fmt::format("State{}", number);
+				Request("addState", { { "machine", m_MachineNode }, { "name", name },
+					{ "position", { std::round(m_MenuPosition.x), std::round(m_MenuPosition.y) } } }, true);
+			}
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.AddState");
+		}
+		ImGui::EndPopup();
+	}
+
+	void AnimationStateMachineCanvas::Draw(const AnimationGraphData& data, uint32_t machine, uint64_t version, const EditFunction& edit, const ImVec2& size)
+	{
+		ST_PROFILE_FUNCTION();
+		const std::string node = machine < data.StateMachines.size() ? data.StateMachines[machine].Node : std::string();
+		const bool otherMachine = node != m_MachineNode || machine != m_LayoutMachine;
+		m_MachineNode = node;
+		const float fontSize = ImGui::GetFontSize();
+		m_Unit = fontSize / AnimationGraphCanvas::c_UnitsPerText;
+		if (version != m_LayoutVersion || otherMachine || fontSize != m_LayoutFontSize || &data != m_LayoutData)
+		{
+			if (otherMachine)
+			{
+				m_Drag = DragMode::None;
+				m_LeftPressed = false;
+				m_OtherPressed = false;
+			}
+			RebuildLayout(data, machine);
+			m_LayoutVersion = version;
+			m_LayoutMachine = machine;
+			m_LayoutFontSize = fontSize;
+			m_LayoutData = &data;
+			m_PressedState = -1;
+			m_PressedTransition = -1;
+			if (m_Drag == DragMode::States || m_Drag == DragMode::Transition)
+			{
+				m_Drag = DragMode::None;
+				m_LeftPressed = false;
+			}
+		}
+
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		const bool visible = ImGui::BeginChild("##AnimationStateMachineCanvas", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar
+			| ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoMove);
+		ImGui::PopStyleVar();
+		if (!visible)
+		{
+			ImGui::EndChild();
+			return;
+		}
+		m_CanvasMin = ImGui::GetCursorScreenPos();
+		const ImVec2 canvasSize = ImMax(ImGui::GetContentRegionAvail(), ImVec2(1.0f, 1.0f));
+		m_CanvasMax = ImVec2(m_CanvasMin.x + canvasSize.x, m_CanvasMin.y + canvasSize.y);
+		View& view = CurrentView();
+		if (!view.Placed)
+			FitView(view, glm::vec2(canvasSize.x, canvasSize.y));
+		if (!m_CenterOn.empty())
+		{
+			const std::optional<ImVec2> target = FindState(m_CenterOn).has_value() ? FindState(m_CenterOn) : FindTransition(m_CenterOn);
+			if (target)
+			{
+				const glm::vec2 center = ScreenToCanvas(*target);
+				view.Offset = center - glm::vec2(canvasSize.x, canvasSize.y) * 0.5f / GetScale();
+				view.Placed = true;
+			}
+			m_CenterOn.clear();
+		}
+
+		ImGui::InvisibleButton("##Canvas", canvasSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+		const bool hovered = ImGui::IsItemHovered();
+		m_Focused = ImGui::IsWindowFocused();
+		UI::ItemProbe::RecordRect("AnimationGraph.StateMachine", m_CanvasMin, m_CanvasMax);
+		const ImVec2 mouse = ImGui::GetIO().MousePos;
+		if (hovered || m_Drag != DragMode::None)
+			UpdateHover(mouse);
+		else
+		{
+			m_HoveredState = -1;
+			m_HoveredTransition = -1;
+		}
+		HandleInput(data, hovered, mouse);
+
+		ImDrawList& drawList = *ImGui::GetWindowDrawList();
+		drawList.PushClipRect(m_CanvasMin, m_CanvasMax, true);
+		m_DrawnStates = 0;
+		m_DrawnTransitions = 0;
+		AnimationGraphCanvas::DrawCanvasGrid(drawList, m_CanvasMin, m_CanvasMax, GetViewOffset(), GetScale());
+		DrawTransitions(drawList);
+		DrawStates(drawList);
+		DrawDragPreview(drawList, data, mouse);
+		drawList.PopClipRect();
+
+		DrawContextMenu(data);
+		ImGui::EndChild();
+
+		if (m_Pending)
+		{
+			PendingEdit pending = std::move(*m_Pending);
+			m_Pending.reset();
+			const std::optional<nlohmann::json> result = edit ? edit(pending.Action, pending.Parameters) : std::nullopt;
+			if (result && pending.SelectResult && result->contains("id") && (*result)["id"].is_string())
+				m_Selection = { (*result)["id"].get<std::string>() };
+			else if (result && pending.Action == "removeNodes")
+				m_Selection.clear();
+			m_LayoutVersion = ~version;
+		}
+	}
+
+}

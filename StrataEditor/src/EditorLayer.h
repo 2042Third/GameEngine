@@ -7,6 +7,7 @@
 #include "Editor/EditorFrameRate.h"
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
+#include "UI/AnimationGraphEditor.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/ExportDialog.h"
@@ -106,6 +107,7 @@ namespace Strata
 		constexpr const char* c_ProjectSettings = "ProjectSettings"; // ProjectSettingsPanel, opened from File > Project Settings...
 		constexpr const char* c_ClipTimeline = "ClipTimeline"; // ClipTimelinePanel: a clip setup's events, from the Content Browser or Asset tab
 		constexpr const char* c_Welcome = "Welcome"; // The launcher (WelcomePanel)
+		constexpr const char* c_AnimationGraph = "AnimationGraph"; // AnimationGraphPanel: the graph of an animation graph controller
 	}
 
 	// The editor application layer: owns the editor state (EditorContext), the command registry shared with automation,
@@ -305,6 +307,8 @@ namespace Strata
 		EditorCommandRunner m_CommandRunner;
 		// Declared after what it serves, so it stops before they go away.
 		EditorAutomation m_Automation;
+		// The animation graph editor's state, shared by its panels and the Scene view (bone mask colors).
+		Ref<AnimationGraphEditorState> m_AnimationGraph = CreateRef<AnimationGraphEditorState>();
 		// Declared before the panels that draw its pages.
 		EditorSettingsPageRegistry m_SettingsPages;
 		EditorPanelRegistry m_Panels;

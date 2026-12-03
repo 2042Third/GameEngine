@@ -10,6 +10,7 @@
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ViewportToolbar.h"
+#include "UI/AnimationBoneMaskView.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -20,7 +21,9 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationPreview.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/Log.h>
@@ -32,7 +35,9 @@
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Runtime/GameGraphicsService.h>
 #include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <imgui.h>
 #include <ImGuizmo.h>
@@ -1062,6 +1067,84 @@ namespace Strata
 		ViewportRenderer* renderer = viewport.GetRenderer();
 		if (viewport.GetSettings().ShowStats && renderer)
 			ViewportToolbar::DrawStatsOverlay(drawList, ImVec2(imageMin.x + margin, top), *renderer, view, frame);
+		DrawBoneMask(context, view);
+	}
+
+	void ViewportPanel::DrawBoneMask(EditorContext& context, const ViewportView& view)
+	{
+		if (!m_AnimationGraph)
+			return;
+		const AnimationBoneMaskOverlay& overlay = m_AnimationGraph->GetBoneMaskOverlay();
+		const Entity selected = context.GetPrimarySelection();
+		const Ref<Scene>& scene = context.GetActiveScene();
+		if (!overlay.Enabled || !selected || !scene)
+			return;
+		const AnimatorComponent* animator = selected.TryGetComponent<AnimatorComponent>();
+		const ISkinningPoses* poses = scene->GetService<ISkinningPoses>();
+		AssetManagerBase* assets = scene->GetAssetManager();
+		if (!animator || !poses || !assets)
+			return;
+		const Ref<Skeleton> skeleton = assets->GetAsset<Skeleton>(animator->Skeleton);
+		SkeletonPose& pose = m_MaskPose; // Kept between frames: no allocation per frame
+		if (!skeleton || !poses->GetPose(selected.GetHandle(), pose) || pose.Joints.size() != skeleton->GetJointCount())
+			return;
+		// The mask names joints: look its weights up once per mask change and skeleton, not per frame.
+		if (m_MaskWeightsVersion != overlay.Version || m_MaskWeightsSkeleton != animator->Skeleton || m_MaskWeights.size() != skeleton->GetJointCount())
+		{
+			m_MaskWeights.assign(skeleton->GetJointCount(), overlay.DefaultWeight);
+			for (uint32_t joint = 0; joint < skeleton->GetJointCount(); joint++)
+			{
+				const auto weight = overlay.Weights.find(skeleton->GetJointName(static_cast<JointIndex>(joint)));
+				if (weight != overlay.Weights.end())
+					m_MaskWeights[joint] = weight->second;
+			}
+			m_MaskWeightsVersion = overlay.Version;
+			m_MaskWeightsSkeleton = animator->Skeleton;
+		}
+
+		const glm::mat4* drawn = scene->FindDrawnTransform(selected.GetHandle());
+		const glm::mat4 model = drawn ? *drawn : scene->GetWorldTransform(selected);
+		const glm::mat4 viewProjection = view.Camera.Projection * view.Camera.View * model;
+		// Kept between frames: no allocation per frame.
+		std::vector<ImVec2>& screen = m_MaskScreen;
+		std::vector<uint8_t>& visible = m_MaskVisible;
+		screen.assign(pose.Joints.size(), ImVec2(0.0f, 0.0f));
+		visible.assign(pose.Joints.size(), 0);
+		for (size_t joint = 0; joint < pose.Joints.size(); joint++)
+		{
+			const glm::vec4 clip = viewProjection * pose.Joints[joint][3];
+			if (clip.w <= 0.0f)
+				continue;
+			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+			screen[joint] = ImVec2(m_Image.Min.x + (ndc.x * 0.5f + 0.5f) * m_Image.Size.x, m_Image.Min.y + (0.5f - ndc.y * 0.5f) * m_Image.Size.y);
+			visible[joint] = 1;
+		}
+		const ImVec2 imageMin(m_Image.Min.x, m_Image.Min.y);
+		const ImVec2 imageMax(m_Image.Min.x + m_Image.Size.x, m_Image.Min.y + m_Image.Size.y);
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		drawList->PushClipRect(imageMin, imageMax, true);
+		const float radius = std::max(2.0f, ImGui::GetFontSize() * 0.25f);
+		const float thickness = std::max(1.0f, ImGui::GetFontSize() * 0.12f);
+		const ImU32 outline = UI::ToColorU32(UI::GetThemeColors().Chrome);
+		for (size_t joint = 0; joint < pose.Joints.size(); joint++)
+		{
+			if (!visible[joint])
+				continue;
+			const ImU32 color = UI::ToColorU32(AnimationBoneMaskView::GetWeightColor(m_MaskWeights[joint]));
+			const JointIndex parent = skeleton->GetParent(static_cast<JointIndex>(joint));
+			if (parent != c_NoJoint && parent < pose.Joints.size() && visible[parent])
+				drawList->AddLine(screen[parent], screen[joint], color, thickness);
+			drawList->AddCircleFilled(screen[joint], radius + 1.0f, outline);
+			drawList->AddCircleFilled(screen[joint], radius, color);
+		}
+		drawList->PopClipRect();
+		const auto first = std::find(visible.begin(), visible.end(), 1);
+		if (first != visible.end())
+		{
+			const size_t joint = static_cast<size_t>(first - visible.begin());
+			UI::ItemProbe::Record("Viewport.BoneMask", true, UI::ToColorU32(AnimationBoneMaskView::GetWeightColor(m_MaskWeights[joint])),
+				fmt::format("{} {}", overlay.Mask, pose.Joints.size()));
+		}
 	}
 
 	void ViewportPanel::DrawSceneLoadOverlay(EditorContext& context)

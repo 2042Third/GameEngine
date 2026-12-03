@@ -1,0 +1,832 @@
+#include <doctest/doctest.h>
+
+#include "Animation/AnimationTestUtils.h"
+#include "Animation/TestGraphNodes.h"
+#include "Editor/HarnessEditor.h"
+#include "Editor/ImGuiHarness.h"
+#include "EditorLayer.h"
+#include "FeatureTest/FeatureTestUtils.h"
+#include "TestHelpers.h"
+
+#include "Editor/AnimationGraphEdit.h"
+#include "Panels/AnimationGraphPanel.h"
+#include "UI/AnimationBoneMaskView.h"
+#include "UI/AnimationGraphEditor.h"
+#include "UI/AnimationGraphViews.h"
+#include "UI/AnimationStateMachineCanvas.h"
+#include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
+#include "UI/Theme.h"
+
+#include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Animation/Skeleton.h>
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Scene.h>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+namespace
+{
+
+	constexpr AssetHandle c_ArmGraph = UUID(0xF7A0000000000013ull);
+
+	enum class SideView
+	{
+		None,
+		Parameters,
+		Properties,
+		Validation,
+		BoneMasks
+	};
+
+	// The graph editor's views over a document of the test registry's types: the graph (breadcrumbs and canvases) on the
+	// left, one side view on the right; edits apply AnimationGraphEdit actions to the document, as the commands do.
+	struct GraphEditorHarness
+	{
+		ImGuiHarness Harness;
+		AnimationGraphEditorState State;
+		AnimationGraphView View;
+		AnimationGraphParametersView Parameters;
+		AnimationGraphPropertiesView Properties;
+		AnimationGraphValidationView Validation;
+		AnimationBoneMaskView Masks;
+		AnimationGraphData Data;
+		uint64_t Version = 1;
+		std::vector<std::string> Edits; // The actions asked for, refused ones too
+		Ref<Scene> EditedScene = CreateRef<Scene>();
+		Ref<Skeleton> MaskSkeleton;
+		SideView Side = SideView::None;
+
+		explicit GraphEditorHarness(AnimationGraphData data, SideView side = SideView::None)
+			: Data(std::move(data)), Side(side)
+		{
+			Frames(2);
+		}
+
+		void Edit(std::string_view action, const nlohmann::json& parameters)
+		{
+			AnimationGraphEdit::Result result = AnimationGraphEdit::Apply(Data, GetTestNodeRegistry(), action, parameters);
+			REQUIRE_MESSAGE(result.Success, action, ": ", result.Error);
+			Data = std::move(*result.Data);
+			Version++;
+		}
+
+		AnimationGraphDocument Document()
+		{
+			AnimationGraphDocument document;
+			document.Data = &Data;
+			document.Registry = &GetTestNodeRegistry();
+			document.Version = Version;
+			document.Edit = [this](std::string_view action, const nlohmann::json& parameters) -> std::optional<nlohmann::json>
+			{
+				Edits.emplace_back(action);
+				AnimationGraphEdit::Result result = AnimationGraphEdit::Apply(Data, GetTestNodeRegistry(), action, parameters);
+				if (!result.Success)
+					return std::nullopt;
+				Data = std::move(*result.Data);
+				Version++;
+				return result.Value;
+			};
+			return document;
+		}
+
+		void Frames(int count, float deltaTime = ImGuiHarness::c_DeltaTime)
+		{
+			for (int frame = 0; frame < count; frame++)
+			{
+				Harness.Frame([this]()
+				{
+					const ImVec2 display = ImGui::GetIO().DisplaySize;
+					const float split = Side == SideView::None ? display.x : display.x * 0.55f;
+					constexpr ImGuiWindowFlags c_Flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+					ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+					ImGui::SetNextWindowSize(ImVec2(split, display.y));
+					ImGui::Begin("Graph", nullptr, c_Flags);
+					View.Draw(State, Document());
+					ImGui::End();
+					if (Side == SideView::None)
+						return;
+					ImGui::SetNextWindowPos(ImVec2(split, 0.0f));
+					ImGui::SetNextWindowSize(ImVec2(display.x - split, display.y));
+					ImGui::Begin("Side", nullptr, c_Flags);
+					switch (Side)
+					{
+						case SideView::Parameters: Parameters.Draw(State, Document(), *EditedScene); break;
+						case SideView::Properties: Properties.Draw(State, Document(), *EditedScene); break;
+						case SideView::Validation: Validation.Draw(State, Document()); break;
+						case SideView::BoneMasks: Masks.Draw(State, Document(), *EditedScene, MaskSkeleton); break;
+						case SideView::None: break;
+					}
+					ImGui::End();
+				}, deltaTime);
+			}
+		}
+
+		void Press(const ImVec2& position, ImGuiMouseButton button = ImGuiMouseButton_Left)
+		{
+			Harness.MoveMouse(position);
+			Frames(1);
+			Harness.SetMouseButton(button, true);
+			Frames(1);
+			Harness.SetMouseButton(button, false);
+			Frames(1);
+		}
+
+		void Click(const ImVec2& position, ImGuiMouseButton button = ImGuiMouseButton_Left)
+		{
+			// Longer than ImGui's double-click time since the last click: two clicks on one place are no double click.
+			Frames(1, 0.5f);
+			Press(position, button);
+			Frames(1);
+		}
+
+		void Click(std::string_view probe)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probe);
+			REQUIRE_MESSAGE(item.has_value(), "No item ", probe);
+			Click(item->GetCenter());
+		}
+
+		void DoubleClick(const ImVec2& position)
+		{
+			Press(position);
+			Press(position);
+			Frames(2);
+		}
+
+		void Drag(const ImVec2& from, const ImVec2& to, ImGuiMouseButton button = ImGuiMouseButton_Left)
+		{
+			Frames(1, 0.5f); // No double click with the last click (see Click)
+			Harness.MoveMouse(from);
+			Frames(1);
+			Harness.SetMouseButton(button, true);
+			Frames(1);
+			for (int step = 1; step <= 4; step++)
+			{
+				const float t = static_cast<float>(step) / 4.0f;
+				Harness.MoveMouse(ImVec2(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t));
+				Frames(1);
+			}
+			Harness.SetMouseButton(button, false);
+			Frames(2);
+		}
+
+		// Clicks into a text field, replaces its text and presses Enter.
+		void Type(std::string_view probe, std::string_view text)
+		{
+			Click(probe);
+			Harness.SetKey(ImGuiMod_Ctrl, true);
+			Harness.SetKey(ImGuiKey_A, true);
+			Frames(1);
+			Harness.SetKey(ImGuiKey_A, false);
+			Harness.SetKey(ImGuiMod_Ctrl, false);
+			Frames(1);
+			Harness.TypeText(text);
+			Frames(1);
+			Harness.SetKey(ImGuiKey_Enter, true);
+			Frames(1);
+			Harness.SetKey(ImGuiKey_Enter, false);
+			Frames(2);
+		}
+
+		ImVec2 StateAt(std::string_view id) const
+		{
+			const std::optional<ImVec2> position = View.GetStateMachineCanvas().FindState(id);
+			REQUIRE_MESSAGE(position.has_value(), "No state ", id);
+			return *position;
+		}
+
+		const AnimationStateMachine& Machine() const
+		{
+			REQUIRE_FALSE(Data.StateMachines.empty());
+			return Data.StateMachines[0];
+		}
+	};
+
+	AnimationGraphData MakeDocument(const nlohmann::json& parameters = nlohmann::json::array())
+	{
+		const nlohmann::json content = { { "Parameters", parameters }, { "BoneMasks", nlohmann::json::array() }, { "Graph", nlohmann::json::object() } };
+		AnimationGraphProblem problem;
+		std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(content, GetTestNodeRegistry(), &problem);
+		REQUIRE_MESSAGE(data.has_value(), problem.ToString());
+		return std::move(*data);
+	}
+
+	void Apply(AnimationGraphData& data, std::string_view action, const nlohmann::json& parameters)
+	{
+		AnimationGraphEdit::Result result = AnimationGraphEdit::Apply(data, GetTestNodeRegistry(), action, parameters);
+		REQUIRE_MESSAGE(result.Success, action, ": ", result.Error);
+		data = std::move(*result.Data);
+	}
+
+	// The machine Locomotion (in the root graph, at the origin) with the states State (entry, at the origin) and Run (to its
+	// right), and the transition StateToRun.
+	AnimationGraphData MakeMachineDocument()
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Locomotion" }, { "position", { -400, 0 } } });
+		Apply(data, "addState", { { "machine", "Locomotion" }, { "name", "Run" }, { "id", "Run" }, { "position", { 360, 0 } } });
+		Apply(data, "addTransition", { { "machine", "Locomotion" }, { "from", "State" }, { "to", "Run" } });
+		return data;
+	}
+
+	const AnimationGraphTransition* FindTransition(const AnimationStateMachine& machine, std::string_view from, std::string_view to)
+	{
+		const auto transition = std::find_if(machine.Transitions.begin(), machine.Transitions.end(),
+			[&](const AnimationGraphTransition& item) { return item.From == from && item.To == to; });
+		return transition != machine.Transitions.end() ? &*transition : nullptr;
+	}
+
+	bool IsEnabled(std::string_view probe)
+	{
+		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probe);
+		REQUIRE_MESSAGE(item.has_value(), "No item ", probe);
+		return item->Enabled;
+	}
+
+	std::string ProbeText(std::string_view probe)
+	{
+		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probe);
+		REQUIRE_MESSAGE(item.has_value(), "No item ", probe);
+		return item->Text;
+	}
+
+}
+
+TEST_SUITE("Editor.UI.AnimationGraph")
+{
+	TEST_CASE("The state machine view draws states and transitions; Alt and a drag adds a transition by Esoterica's rules")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.Frames(2);
+		const AnimationStateMachineCanvas& canvas = editor.View.GetStateMachineCanvas();
+		CHECK(canvas.GetDrawnStateCount() == 2);
+		CHECK(canvas.GetDrawnTransitionCount() == 1);
+		CHECK(canvas.FindState(AnimationStateMachineCanvas::c_AnyState).has_value());
+		CHECK(canvas.FindTransition("StateToRun").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.StateMachine").has_value());
+
+		// Alt and a drag from Run to State adds that transition.
+		editor.Harness.SetKey(ImGuiMod_Alt, true);
+		editor.Drag(editor.StateAt("Run"), editor.StateAt("State"));
+		editor.Harness.SetKey(ImGuiMod_Alt, false);
+		editor.Frames(1);
+		REQUIRE(FindTransition(editor.Machine(), "Run", "State") != nullptr);
+		CHECK(editor.Edits == std::vector<std::string> { "addTransition" });
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { FindTransition(editor.Machine(), "Run", "State")->Id });
+		CHECK(canvas.GetDrawnTransitionCount() == 2);
+
+		// The same pair again, and a state to itself, are not even asked for.
+		editor.Harness.SetKey(ImGuiMod_Alt, true);
+		editor.Drag(editor.StateAt("Run"), editor.StateAt("State"));
+		editor.Drag(editor.StateAt("Run"), ImVec2(editor.StateAt("Run").x + 4.0f, editor.StateAt("Run").y + 4.0f));
+		editor.Harness.SetKey(ImGuiMod_Alt, false);
+		editor.Frames(1);
+		CHECK(editor.Edits.size() == 1);
+		CHECK(editor.Machine().Transitions.size() == 2);
+
+		// From the "Any state" box: a global transition.
+		editor.Drag(editor.StateAt(AnimationStateMachineCanvas::c_AnyState), editor.StateAt("Run"));
+		CHECK(FindTransition(editor.Machine(), "", "Run") != nullptr);
+	}
+
+	TEST_CASE("The state machine view's menus add states and set the entry state, and a drag moves a state in one edit")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.Frames(2);
+
+		editor.Click(editor.StateAt("State"), ImGuiMouseButton_Right);
+		CHECK_FALSE(IsEnabled("AnimationGraph.StateMenu.Entry")); // Already the entry state
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(1);
+		editor.Click(editor.StateAt("Run"), ImGuiMouseButton_Right);
+		REQUIRE(IsEnabled("AnimationGraph.StateMenu.Entry"));
+		editor.Click("AnimationGraph.StateMenu.Entry");
+		CHECK(editor.Machine().EntryState == "Run");
+
+		// The canvas' menu adds a state where it opened, selected, with a name no state has.
+		const AnimationStateMachineCanvas& canvas = editor.View.GetStateMachineCanvas();
+		const ImVec2 empty = canvas.CanvasToScreen(glm::vec2(0.0f, 300.0f));
+		editor.Click(empty, ImGuiMouseButton_Right);
+		editor.Click("AnimationGraph.StateMenu.AddState");
+		REQUIRE(editor.Machine().States.size() == 3);
+		const AnimationGraphState& added = editor.Machine().States.back();
+		CHECK(added.Name == "State2");
+		CHECK(std::abs(added.Position.y - 300.0f) <= 2.0f);
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { added.Id });
+
+		// A drag of Run is one moveNodes when it ends.
+		editor.Edits.clear();
+		const float scale = canvas.GetZoom() * ImGui::GetFontSize() / AnimationGraphCanvas::c_UnitsPerText;
+		const ImVec2 from = editor.StateAt("Run");
+		editor.Drag(from, ImVec2(from.x + 40.0f * scale, from.y + 80.0f * scale));
+		CHECK(editor.Edits == std::vector<std::string> { "moveNodes" });
+		const auto run = std::find_if(editor.Machine().States.begin(), editor.Machine().States.end(), [](const AnimationGraphState& state) { return state.Id == "Run"; });
+		REQUIRE(run != editor.Machine().States.end());
+		CHECK(run->Position.x == doctest::Approx(400.0f).epsilon(0.02));
+		CHECK(run->Position.y == doctest::Approx(80.0f).epsilon(0.05));
+	}
+
+	TEST_CASE("Double clicks open a machine and its states' graphs, breadcrumbs lead back, and a location that went away shows the root")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		const std::optional<ImVec2> machine = editor.View.GetCanvas().FindNodeTitle("Locomotion");
+		REQUIRE(machine.has_value());
+		CHECK(ProbeText("AnimationGraph.Crumb.0") == "Graph");
+		editor.DoubleClick(*machine);
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
+		CHECK(editor.View.GetStateMachineCanvas().GetDrawnStateCount() == 2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Crumb.1").has_value());
+
+		editor.DoubleClick(editor.StateAt("Run"));
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location { "Run", {} });
+		CHECK(ProbeText("AnimationGraph.Crumb.2") == "Run");
+		// The state's graph: its results, nothing else.
+		CHECK(editor.View.GetCanvas().GetDrawnNodeCount() == 1);
+
+		editor.Click("AnimationGraph.Crumb.1");
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location { {}, "Locomotion" });
+		editor.DoubleClick(*editor.View.GetStateMachineCanvas().FindTransition("StateToRun"));
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location { "StateToRun", {} });
+		editor.Click("AnimationGraph.Crumb.0");
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location {});
+
+		// Removed while shown (undo, another client): the root graph shows.
+		editor.State.SetLocation({ "Run", {} });
+		editor.Frames(1);
+		editor.Edit("removeNodes", { { "nodes", { "Run" } } });
+		editor.Frames(2);
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location {});
+		CHECK(ProbeText("AnimationGraph.Crumb.0") == "Graph");
+	}
+
+	TEST_CASE("The canvas lays its graph out once per document version, not every frame")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		const uint64_t builds = editor.View.GetCanvas().GetLayoutBuildCount();
+		editor.Frames(10);
+		CHECK(editor.View.GetCanvas().GetLayoutBuildCount() == builds);
+		editor.Edit("addNode", { { "type", "Test.Clock" } });
+		editor.Frames(3);
+		CHECK(editor.View.GetCanvas().GetLayoutBuildCount() == builds + 1);
+	}
+
+	TEST_CASE("Ctrl+C and Ctrl+V copy the selection and paste it at the mouse with new ids, selected")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addNode", { { "type", "Test.Clock" }, { "id", "Clock" } });
+		Apply(data, "addNode", { { "type", "Test.Offset" }, { "id", "Offset" }, { "position", { 260, 0 } } });
+		Apply(data, "connect", { { "from", "Clock" }, { "to", "Offset" }, { "pin", "Input" } });
+		GraphEditorHarness editor(std::move(data));
+		editor.State.SetSelection({ "Clock", "Offset" });
+		editor.Frames(2);
+		const AnimationGraphCanvas& canvas = editor.View.GetCanvas();
+		editor.Click(canvas.CanvasToScreen(glm::vec2(-300.0f, 300.0f))); // Focus (clears the selection: select again)
+		editor.State.SetSelection({ "Clock", "Offset" });
+		editor.Frames(2);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Harness.SetKey(ImGuiKey_C, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_C, false);
+		editor.Frames(1);
+		const ImVec2 target = canvas.CanvasToScreen(glm::vec2(0.0f, 400.0f));
+		editor.Harness.MoveMouse(target);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_V, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_V, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(3);
+		CHECK(editor.Edits == std::vector<std::string> { "paste" });
+		REQUIRE(editor.Data.Graphs[0].Nodes.size() == 4);
+		REQUIRE(editor.Data.Graphs[0].Links.size() == 2);
+		const std::vector<std::string>& selection = editor.State.GetSelection();
+		REQUIRE(selection.size() == 2);
+		for (const std::string& id : selection)
+		{
+			CHECK(id != "Clock");
+			CHECK(id != "Offset");
+			REQUIRE(editor.Data.FindNode(id) != nullptr);
+			CHECK(editor.Data.FindNode(id)->Position.y >= 390.0f);
+		}
+	}
+
+	TEST_CASE("The Parameters view adds, renames and retypes parameters through setParameters; preview values stay in the editor")
+	{
+		GraphEditorHarness editor(MakeDocument(), SideView::Parameters);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Parameters.Empty").has_value());
+		editor.Click("AnimationGraph.Parameters.Add");
+		editor.Click("AnimationGraph.Parameters.Add.Float");
+		CHECK(editor.Edits == std::vector<std::string> { "setParameters" });
+		REQUIRE(editor.Data.Parameters.size() == 1);
+		CHECK(editor.Data.Parameters[0].Name == "Parameter");
+		CHECK(editor.Data.Parameters[0].Type == GraphParameterType::Float);
+
+		editor.Type("AnimationGraph.Parameters.Parameter.Name", "Speed");
+		REQUIRE(editor.Data.Parameters.size() == 1);
+		CHECK(editor.Data.Parameters[0].Name == "Speed");
+		CHECK(editor.Edits.size() == 2);
+
+		// Dragging the preview value changes what the preview plays, never the document.
+		REQUIRE(editor.State.FindPreviewValue("Speed") != nullptr);
+		const uint64_t previewVersion = editor.State.GetPreviewVersion();
+		const std::optional<UI::ItemProbe::Item> preview = UI::ItemProbe::Find("AnimationGraph.Parameters.Speed.Preview");
+		REQUIRE(preview.has_value());
+		editor.Drag(preview->GetCenter(), ImVec2(preview->GetCenter().x + 60.0f, preview->GetCenter().y));
+		CHECK(editor.State.FindPreviewValue("Speed")->Float > 0.0f);
+		CHECK(editor.State.GetPreviewVersion() > previewVersion);
+		CHECK(editor.Edits.size() == 2);
+		CHECK(editor.Data.Parameters[0].DefaultFloat == 0.0f);
+
+		// The default is the document's: a drag is one edit when it ends.
+		const std::optional<UI::ItemProbe::Item> value = UI::ItemProbe::Find("AnimationGraph.Parameters.Speed.Default");
+		REQUIRE(value.has_value());
+		editor.Drag(value->GetCenter(), ImVec2(value->GetCenter().x + 60.0f, value->GetCenter().y));
+		CHECK(editor.Edits.size() == 3);
+		CHECK(editor.Data.Parameters[0].DefaultFloat > 0.0f);
+		// The preview value is the editor's: edits of the document keep it.
+		CHECK(editor.State.FindPreviewValue("Speed")->Float > 0.0f);
+
+		// A trigger's preview is set by a click, until the preview consumes it.
+		editor.Click("AnimationGraph.Parameters.Add");
+		editor.Click("AnimationGraph.Parameters.Add.Trigger");
+		REQUIRE(editor.Data.Parameters.size() == 2);
+		CHECK(editor.Data.Parameters[1].Type == GraphParameterType::Trigger);
+		editor.Click("AnimationGraph.Parameters.Parameter.Preview");
+		CHECK(editor.State.FindPreviewValue("Parameter")->Bool);
+
+		editor.Click("AnimationGraph.Parameters.Parameter.Delete");
+		REQUIRE(editor.Data.Parameters.size() == 1);
+		CHECK(editor.State.FindPreviewValue("Parameter") == nullptr);
+	}
+
+	TEST_CASE("The Properties view edits the selected node from its descriptor, greys out inactive properties and commits a drag once")
+	{
+		AnimationGraphData data = MakeMachineDocument();
+		Apply(data, "addNode", { { "type", "Test.Offset" }, { "id", "Offset" }, { "position", { 0, 300 } } });
+		Apply(data, "addNode", { { "type", "Test.Blend" }, { "id", "Blend" }, { "position", { 0, 600 } } });
+		GraphEditorHarness editor(std::move(data), SideView::Properties);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Properties.Empty").has_value());
+
+		editor.State.SetSelection({ "Offset" });
+		editor.Frames(2);
+		CHECK(IsEnabled("AnimationGraph.Properties.Offset.Distance.Label"));
+		editor.Click("AnimationGraph.Properties.Offset.Enabled");
+		CHECK(editor.Edits == std::vector<std::string> { "setNodeProperties" });
+		CHECK_FALSE(std::get<bool>(editor.Data.FindNode("Offset")->Properties[0]));
+		CHECK_FALSE(IsEnabled("AnimationGraph.Properties.Offset.Distance.Label"));
+		CHECK(ProbeText("AnimationGraph.Properties.Offset.Distance.Inactive") == "Enabled is off");
+
+		// A drag of Distance shows as it goes and is one edit when it ends.
+		const std::optional<UI::ItemProbe::Item> distance = UI::ItemProbe::Find("AnimationGraph.Properties.Offset.Distance");
+		REQUIRE(distance.has_value());
+		editor.Drag(distance->GetCenter(), ImVec2(distance->GetCenter().x + 80.0f, distance->GetCenter().y));
+		CHECK(editor.Edits.size() == 2);
+		CHECK(std::get<float>(editor.Data.FindNode("Offset")->Properties[1]) > 0.0f);
+
+		editor.Type("AnimationGraph.Properties.Offset.Name", "Shift");
+		CHECK(editor.Data.FindNode("Offset")->Name == "Shift");
+
+		// Dynamic inputs within the type's range.
+		editor.State.SetSelection({ "Blend" });
+		editor.Frames(2);
+		CHECK_FALSE(IsEnabled("AnimationGraph.Properties.Blend.Inputs.Remove"));
+		editor.Click("AnimationGraph.Properties.Blend.Inputs.Add");
+		CHECK(editor.Data.FindNode("Blend")->DynamicInputs == 3);
+
+		// A transition: its ends and its machine's transition properties (selected where it is drawn: the selection is the shown graph's).
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.State.SetSelection({ "StateToRun" });
+		editor.Frames(2);
+		CHECK(IsEnabled("AnimationGraph.Properties.StateToRun.Duration.Label"));
+		editor.Click("AnimationGraph.Properties.StateToRun.Blend");
+		CHECK_FALSE(std::get<bool>(editor.Machine().Transitions[0].Properties[0]));
+		CHECK(ProbeText("AnimationGraph.Properties.StateToRun.Duration.Inactive") == "Blend is off");
+		CHECK(editor.Edits.back() == "setTransition");
+
+		// A state: its name and the entry state.
+		editor.State.SetSelection({ "Run" });
+		editor.Frames(2);
+		editor.Click("AnimationGraph.Properties.Run.Entry");
+		CHECK(editor.Machine().EntryState == "Run");
+		CHECK(editor.Edits.back() == "setEntryState");
+	}
+
+	TEST_CASE("The Validation view lists the issues and a click shows the item in its graph")
+	{
+		AnimationGraphData data = MakeMachineDocument();
+		Apply(data, "addNode", { { "type", "Test.Clock" }, { "id", "RunClock" }, { "graph", "Run" } });
+		GraphEditorHarness editor(std::move(data), SideView::Validation);
+		const std::vector<AnimationGraphIssue>& issues = editor.Validation.GetIssues();
+		REQUIRE_FALSE(issues.empty());
+		CHECK(ProbeText("AnimationGraph.Validation.Summary").rfind("0 ", 0) != 0); // Errors: the results are not linked
+		const auto clock = std::find_if(issues.begin(), issues.end(), [](const AnimationGraphIssue& issue) { return issue.Target && issue.Target->Item == "RunClock"; });
+		REQUIRE(clock != issues.end());
+		editor.Click(fmt::format("AnimationGraph.Issue.{}", clock - issues.begin()));
+		CHECK(editor.State.GetLocation() == AnimationGraphNavigation::Location { "Run", {} });
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "RunClock" });
+		CHECK(editor.View.GetCanvas().GetSelection() == std::vector<std::string> { "RunClock" });
+
+		// Fixed, the list follows the document.
+		editor.Edit("connect", { { "from", "Locomotion" }, { "to", "$Result" }, { "pin", "Pose" } });
+		editor.Edit("connect", { { "from", "RunClock" }, { "to", "$Result" }, { "pin", "Pose" } });
+		editor.Frames(2);
+		const std::vector<AnimationGraphIssue>& after = editor.Validation.GetIssues();
+		CHECK(std::none_of(after.begin(), after.end(), [](const AnimationGraphIssue& issue) { return issue.Target && issue.Target->Item == "RunClock"; }));
+	}
+
+	TEST_CASE("The Bone Masks view edits weights per joint, feathers along the chain and colors the joints")
+	{
+		GraphEditorHarness editor(MakeDocument(), SideView::BoneMasks);
+		editor.MaskSkeleton = CreateArmSkeleton();
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Empty").has_value());
+		editor.Click("AnimationGraph.BoneMasks.Add");
+		REQUIRE(editor.Data.BoneMasks.size() == 1);
+		CHECK(editor.Data.BoneMasks[0].Name == "Mask");
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Mask") == "Mask");
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Joint.Elbow") == "0.000");
+
+		editor.Edit("setBoneMask", { { "name", "Mask" }, { "mask", { { "Default", 0.0 }, { "Weights", { { { "Joint", "Shoulder" }, { "Weight", 1.0 } },
+			{ { "Joint", "Wrist" }, { "Weight", 0.0 } } } } } } });
+		editor.Frames(2);
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Joint.Shoulder") == "1.000");
+		editor.Click("AnimationGraph.BoneMasks.Joint.Elbow.Feather");
+		CHECK(editor.Edits.back() == "setBoneMask");
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Joint.Elbow") == "0.500");
+		CHECK(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Elbow")->Color == UI::ToColorU32(AnimationBoneMaskView::GetWeightColor(0.5f)));
+		const AnimationBoneMaskOverlay& overlay = editor.State.GetBoneMaskOverlay();
+		CHECK(overlay.Enabled);
+		CHECK(overlay.Mask == "Mask");
+		CHECK(overlay.Weights.at("Elbow") == doctest::Approx(0.5f));
+
+		// Back to the mask's default.
+		editor.Click("AnimationGraph.BoneMasks.Joint.Shoulder.Reset");
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Joint.Shoulder") == "0.000");
+		CHECK(overlay.Weights.at("Shoulder") == doctest::Approx(0.0f));
+
+		editor.Click("AnimationGraph.BoneMasks.Delete");
+		CHECK(editor.Data.BoneMasks.empty());
+		CHECK_FALSE(editor.State.GetBoneMaskOverlay().Enabled);
+	}
+
+	TEST_CASE("The graph editor's panels share one state, open from the graph panel and edit through the commands")
+	{
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphPanels"));
+		REQUIRE(editor.Context().SetInspectedAsset(c_ArmGraph));
+		editor.Layer->GetPanels().Focus(EditorPanels::c_AnimationGraph);
+		AnimationGraphPanel* panel = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
+		REQUIRE(panel != nullptr);
+		REQUIRE(editor.FramesUntil([&]() { return panel->GetCanvas().FindNodeTitle("Rest").has_value(); }));
+		// The panel was just brought forward: let it settle before clicking its toolbar, as the canvas test does (a click in
+		// the frames right after the feature graph's nodes first showed was lost).
+		editor.Frames(3);
+
+		const std::string show = fmt::format("AnimationGraph.Show.{}", AnimationGraphPanels::c_Parameters);
+		REQUIRE(UI::ItemProbe::Find(show).has_value());
+		editor.ClickAt(UI::ItemProbe::Find(show)->GetCenter());
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("AnimationGraph.Parameters.Add").has_value(); }));
+		CHECK(editor.Layer->GetPanels().IsOpen(AnimationGraphPanels::c_Parameters));
+
+		const size_t history = editor.Context().GetUndoStack().GetHistory().size();
+		const size_t parameters = AssetManager::GetAsset<AnimationController>(c_ArmGraph)->GetGraphData()->Parameters.size();
+		editor.ClickAt(UI::ItemProbe::Find("AnimationGraph.Parameters.Add")->GetCenter());
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Parameters.Add.Bool").has_value());
+		editor.ClickAt(UI::ItemProbe::Find("AnimationGraph.Parameters.Add.Bool")->GetCenter());
+		editor.Frames(2);
+		CHECK(AssetManager::GetAsset<AnimationController>(c_ArmGraph)->GetGraphData()->Parameters.size() == parameters + 1);
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history + 1);
+
+		// The Properties panel shows what the graph panel selected.
+		panel->GetState().SetSelection({ "Rest" });
+		editor.Layer->GetPanels().Focus(AnimationGraphPanels::c_Properties);
+		CHECK(editor.FramesUntil([&]() { return UI::ItemProbe::Find("AnimationGraph.Properties.Rest.Name").has_value(); }));
+		editor.Layer->GetPanels().Focus(AnimationGraphPanels::c_Validation);
+		CHECK(editor.FramesUntil([&]() { return UI::ItemProbe::Find("AnimationGraph.Validation.Summary").has_value(); }));
+		editor.Layer->GetPanels().Focus(AnimationGraphPanels::c_BoneMasks);
+		CHECK(editor.FramesUntil([&]() { return UI::ItemProbe::Find("AnimationGraph.BoneMasks.Add").has_value(); }));
+	}
+
+	TEST_CASE("The Scene view colors the selected animator's joints by the bone mask the Bone Masks panel shows")
+	{
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphBoneMask"));
+		editor.Run("scene.open", { { "scene", "Scenes/Feature.stscene" } });
+		REQUIRE(editor.FramesUntil([&]() { return !editor.Context().IsSceneLoading(); }));
+		LoadAllAssets(*editor.Context().GetAssetManager());
+		const std::string rig = editor.Run("entity.find", { { "name", "Arm Rig" } })["entities"][0].get<std::string>();
+		editor.Run("selection.set", { { "entities", { rig } } });
+		// A pose to draw the joints of (edit mode poses only while previewing).
+		editor.RunToCompletion("animation.preview", { { "entity", rig }, { "state", "Wave" }, { "time", 0.5 } });
+		editor.Run("animgraph.setBoneMask", { { "controller", UUIDToJson(c_ArmGraph) }, { "name", "Upper" }, { "mask", { { "Default", 1.0 } } } });
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.BoneMask").has_value());
+
+		REQUIRE(editor.Context().SetInspectedAsset(c_ArmGraph));
+		editor.Layer->GetPanels().Focus(AnimationGraphPanels::c_BoneMasks);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.BoneMasks.Mask").has_value(); }));
+		// The controller has a mask of its own, shown first: choose Upper (as the panel's combo does).
+		AnimationGraphPanel* graph = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
+		REQUIRE(graph != nullptr);
+		graph->GetState().SetBoneMask("Upper");
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.BoneMasks.Mask").has_value()
+			&& UI::ItemProbe::Find("AnimationGraph.BoneMasks.Mask")->Text == "Upper"; }));
+		// The Scene view draws before the panel: it shows the mask the frame after the panel chose it.
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.BoneMask").has_value()
+			&& UI::ItemProbe::Find("Viewport.BoneMask")->Text.starts_with("Upper "); }));
+		const UI::ItemProbe::Item joints = *UI::ItemProbe::Find("Viewport.BoneMask");
+		CHECK(joints.Color == UI::ToColorU32(AnimationBoneMaskView::GetWeightColor(1.0f)));
+
+		// Hidden, the panel shows no mask: the view draws none.
+		editor.Layer->GetPanels().SetOpen(AnimationGraphPanels::c_BoneMasks, false);
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.BoneMask").has_value());
+	}
+
+	TEST_CASE("Panels asked for in one frame each come to the front of their dock node, whichever takes the keyboard focus")
+	{
+		// The feature capture's editor.showPanel commands run in one frame: the graph (beside the Scene view), its validation
+		// log (with the Console), its parameters and bone masks (with the Hierarchy) and its properties (with the Inspector).
+		// One window takes the keyboard focus, and ImGui brings a dock node's tab forward by that focus: the graph's tab must
+		// still come forward in its own node.
+		HarnessEditor editor({ ImVec2(1280.0f, 720.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphFocus"));
+		editor.Run("scene.open", { { "scene", "Scenes/Feature.stscene" } });
+		EditorPanelRegistry& panels = editor.Layer->GetPanels();
+		panels.Focus(EditorPanels::c_Inspector);
+		editor.Frames(10);
+		editor.Run("selection.set", { { "asset", UUIDToJson(c_ArmGraph) } });
+		for (const char* id : { AnimationGraphPanels::c_Parameters, AnimationGraphPanels::c_Validation, AnimationGraphPanels::c_BoneMasks,
+			AnimationGraphPanels::c_Properties, EditorPanels::c_AnimationGraph })
+			panels.Focus(id);
+		editor.Frames(10);
+		ImGuiWindow* graph = editor.FindPanelWindow(EditorPanels::c_AnimationGraph);
+		ImGuiWindow* validation = editor.FindPanelWindow(AnimationGraphPanels::c_Validation);
+		REQUIRE(graph);
+		REQUIRE(validation);
+		CHECK(graph->DockTabIsVisible);
+		CHECK(validation->DockTabIsVisible);
+		CHECK(panels.GetShownWindowRect(EditorPanels::c_AnimationGraph).has_value());
+		// The properties show beside the Inspector, and one of the parameters and the bone masks, which share the Hierarchy's node.
+		ImGuiWindow* properties = editor.FindPanelWindow(AnimationGraphPanels::c_Properties);
+		ImGuiWindow* parameters = editor.FindPanelWindow(AnimationGraphPanels::c_Parameters);
+		ImGuiWindow* boneMasks = editor.FindPanelWindow(AnimationGraphPanels::c_BoneMasks);
+		REQUIRE(properties);
+		REQUIRE(parameters);
+		REQUIRE(boneMasks);
+		CHECK(properties->DockTabIsVisible);
+		REQUIRE(parameters->DockNode);
+		CHECK(parameters->DockNode == boneMasks->DockNode);
+		CHECK(static_cast<bool>(parameters->DockTabIsVisible) != static_cast<bool>(boneMasks->DockTabIsVisible));
+	}
+
+	TEST_CASE("The Parameters view renames a parameter with the properties naming it and asks before deleting one in use")
+	{
+		AnimationGraphData data = MakeDocument({ { { "Name", "Speed" }, { "Type", "Float" } }, { { "Name", "Weight" }, { "Type", "Float" } } });
+		Apply(data, "addNode", { { "type", "Test.Parameter" }, { "id", "Param" }, { "properties", { { "Parameter", "Speed" } } } });
+		GraphEditorHarness editor(std::move(data), SideView::Parameters);
+
+		// A rename is one setParameters that renames Param's property too.
+		editor.Type("AnimationGraph.Parameters.Speed.Name", "Pace");
+		CHECK(editor.Edits == std::vector<std::string> { "setParameters" });
+		REQUIRE(editor.Data.Parameters.size() == 2);
+		CHECK(editor.Data.Parameters[0].Name == "Pace");
+		CHECK(std::get<std::string>(editor.Data.FindNode("Param")->Properties[0]) == "Pace");
+
+		// Nothing names Weight: it goes at once.
+		editor.Click("AnimationGraph.Parameters.Weight.Delete");
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Parameters.DeleteUsed.Confirm").has_value());
+		REQUIRE(editor.Data.Parameters.size() == 1);
+
+		// Param needs Pace: the question lists it and cannot clear it; Keep closes it without an edit.
+		const size_t edits = editor.Edits.size();
+		editor.Click("AnimationGraph.Parameters.Pace.Delete");
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Parameters.DeleteUsed.Confirm").has_value());
+		CHECK_FALSE(IsEnabled("AnimationGraph.Parameters.DeleteUsed.Confirm"));
+		editor.Click("AnimationGraph.Parameters.DeleteUsed.Cancel");
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Parameters.DeleteUsed.Confirm").has_value());
+		CHECK(editor.Edits.size() == edits);
+		CHECK(editor.Data.Parameters.size() == 1);
+	}
+
+	TEST_CASE("The Bone Masks view renames a mask with the properties naming it and deletes one in use after asking")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "setBoneMask", { { "name", "Upper" }, { "mask", { { "Default", 1.0 } } } });
+		Apply(data, "addNode", { { "type", "Test.Layers" }, { "id", "Layers" }, { "properties", { { "Mask", "Upper" } } } });
+		GraphEditorHarness editor(std::move(data), SideView::BoneMasks);
+		editor.MaskSkeleton = CreateArmSkeleton();
+		editor.Frames(2);
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Mask") == "Upper");
+
+		editor.Type("AnimationGraph.BoneMasks.Name", "Arms");
+		CHECK(editor.Edits == std::vector<std::string> { "renameBoneMask" });
+		REQUIRE(editor.Data.BoneMasks.size() == 1);
+		CHECK(editor.Data.BoneMasks[0].Name == "Arms");
+		CHECK(std::get<std::string>(editor.Data.FindNode("Layers")->Properties[0]) == "Arms");
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Mask") == "Arms");
+
+		// Layers names it (its mask may be empty): Delete asks, and the confirmation clears the property in the same edit.
+		editor.Click("AnimationGraph.BoneMasks.Delete");
+		CHECK(editor.Data.BoneMasks.size() == 1);
+		REQUIRE(IsEnabled("AnimationGraph.BoneMasks.DeleteUsed.Confirm"));
+		editor.Click("AnimationGraph.BoneMasks.DeleteUsed.Confirm");
+		CHECK(editor.Edits == std::vector<std::string> { "renameBoneMask", "setBoneMask" });
+		CHECK(editor.Data.BoneMasks.empty());
+		CHECK(std::get<std::string>(editor.Data.FindNode("Layers")->Properties[0]).empty());
+	}
+
+	TEST_CASE("The Bone Masks view rebuilds its joint rows for a new skeleton, also one allocated where the old one was")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "setBoneMask", { { "name", "Mask" }, { "mask", { { "Default", 0.0 } } } });
+		GraphEditorHarness editor(std::move(data), SideView::BoneMasks);
+		editor.MaskSkeleton = CreateArmSkeleton();
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Elbow").has_value());
+
+		// The old skeleton goes first, so the new one may well take its address: the rows follow the skeleton, not the address.
+		editor.MaskSkeleton.reset();
+		std::vector<JointPose> rest(2);
+		std::string error;
+		editor.MaskSkeleton = Skeleton::Create({ "Hip", "Knee" }, { c_NoJoint, 0 }, rest, c_NoJoint, &error);
+		REQUIRE_MESSAGE(editor.MaskSkeleton, error);
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Knee").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Elbow").has_value());
+	}
+
+	TEST_CASE("A state's menu follows its state across edits that reorder the machine and closes when the state goes")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		editor.Edit("addState", { { "machine", "Locomotion" }, { "name", "Walk" }, { "id", "Walk" }, { "position", { 0, 300 } } });
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.Frames(2);
+		editor.Click(editor.StateAt("Walk"), ImGuiMouseButton_Right);
+		CHECK(ProbeText("AnimationGraph.StateMenu.Header") == "Walk");
+
+		// Another client removes the state before it: the menu still belongs to Walk.
+		editor.Edit("removeNodes", { { "nodes", { "Run" } } });
+		editor.Frames(2);
+		CHECK(ProbeText("AnimationGraph.StateMenu.Header") == "Walk");
+		editor.Edit("removeNodes", { { "nodes", { "Walk" } } });
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.StateMenu.Header").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.StateMenu.Delete").has_value());
+	}
+
+	TEST_CASE("The Properties view edits a selected comment's text and size through setComment")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addComment", { { "text", "Locomotion" }, { "position", { 0, 0 } } });
+		GraphEditorHarness editor(std::move(data), SideView::Properties);
+		editor.State.SetSelection({ "Comment" });
+		editor.Frames(2);
+
+		// A multiline field: Enter starts a line, leaving the field is one edit.
+		editor.Click("AnimationGraph.Properties.Comment.Text");
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Harness.SetKey(ImGuiKey_A, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_A, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		editor.Harness.TypeText("Upper body");
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Harness.TypeText("Waves");
+		editor.Frames(2);
+		CHECK(editor.Edits.empty());
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		editor.Click(ImVec2(display.x - 20.0f, display.y - 20.0f));
+		CHECK(editor.Edits == std::vector<std::string> { "setComment" });
+		REQUIRE(editor.Data.Graphs[0].Comments.size() == 1);
+		CHECK(editor.Data.Graphs[0].Comments[0].Text == "Upper body\nWaves");
+
+		// The width's drag is one edit when it ends.
+		const std::optional<UI::ItemProbe::Item> width = UI::ItemProbe::Find("AnimationGraph.Properties.Comment.Size.X.Value");
+		REQUIRE(width.has_value());
+		editor.Drag(width->GetCenter(), ImVec2(width->GetCenter().x + 60.0f, width->GetCenter().y));
+		CHECK(editor.Edits == std::vector<std::string> { "setComment", "setComment" });
+		CHECK(editor.Data.Graphs[0].Comments[0].Size.x > 240.0f);
+		CHECK(editor.Data.Graphs[0].Comments[0].Size.y == 120.0f);
+	}
+}

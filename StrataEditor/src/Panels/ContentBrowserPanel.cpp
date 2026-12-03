@@ -6,6 +6,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/ThumbnailCache.h"
+#include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
@@ -17,6 +18,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationController.h>
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
@@ -330,6 +332,15 @@ namespace Strata
 		context.SetInspectedAsset(item.Handle);
 		if (item.Type == AssetType::AnimationClipSetup && panelContext.Shell)
 			panelContext.Shell->ShowPanel(ClipTimelinePanel::c_PanelId);
+		// A graph controller (version 2) opens in the Animation Graph panel too, which shows what the Asset tab inspects; one
+		// still loading opens there as well (the panel waits for it), a version 1 controller only in the Asset tab.
+		if (item.Type == AssetType::AnimationController && panelContext.Shell)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			const Ref<AnimationController> controller = assets ? assets->GetAsset<AnimationController>(item.Handle) : nullptr;
+			if (!controller || controller->IsGraph())
+				panelContext.Shell->ShowPanel(AnimationGraphPanels::c_Graph);
+		}
 	}
 
 	void ContentBrowserPanel::BeginRename(const AssetBrowserItem& item)
@@ -383,22 +394,34 @@ namespace Strata
 	void ContentBrowserPanel::CreateMaterial(EditorPanelContext& panelContext, EditorAssetManager& assets)
 	{
 		// "Material", "Material 2", ...: made, selected (the Asset tab shows it) and renamed in place, like a new folder.
-		const std::string path = CommandUtils::MakeUniqueAssetPath(assets, m_View.GetFolder(), "Material", ".stmat", "Material");
-		const nlohmann::json created = RunEditorCommand(panelContext.Context, panelContext.Commands, "material.create", { { "path", path } });
-		const std::optional<UUID> handle = created.is_object() ? UUIDFromJson(created.value("asset", nlohmann::json())) : std::nullopt;
+		CreateDocument(panelContext, assets, "material.create", "Material", ".stmat", AssetType::Material, "asset");
+	}
+
+	void ContentBrowserPanel::CreateAnimationGraph(EditorPanelContext& panelContext, EditorAssetManager& assets)
+	{
+		// An empty graph to build in the Animation Graph panel (the Asset tab's Edit Graph opens it).
+		CreateDocument(panelContext, assets, "animgraph.create", "Animation Graph", ".stanimator", AssetType::AnimationController, "controller");
+	}
+
+	void ContentBrowserPanel::CreateDocument(EditorPanelContext& panelContext, EditorAssetManager& assets, const char* command, std::string_view name,
+		std::string_view extension, AssetType type, const char* resultKey)
+	{
+		const std::string path = CommandUtils::MakeUniqueAssetPath(assets, m_View.GetFolder(), name, extension, name);
+		const nlohmann::json created = RunEditorCommand(panelContext.Context, panelContext.Commands, command, { { "path", path } });
+		const std::optional<UUID> handle = created.is_object() ? UUIDFromJson(created.value(resultKey, nlohmann::json())) : std::nullopt;
 		const std::optional<AssetMetadata> metadata = handle ? assets.GetMetadata(*handle) : std::nullopt;
 		if (!metadata)
 			return;
-		AssetBrowserItem material;
-		material.Kind = AssetBrowserItemKind::Asset;
-		material.Handle = *handle;
-		material.Type = AssetType::Material;
-		material.Name = AssetBrowserView::GetFileName(metadata->Path);
-		material.Path = metadata->Path;
-		Select(panelContext.Context, material);
+		AssetBrowserItem document;
+		document.Kind = AssetBrowserItemKind::Asset;
+		document.Handle = *handle;
+		document.Type = type;
+		document.Name = AssetBrowserView::GetFileName(metadata->Path);
+		document.Path = metadata->Path;
+		Select(panelContext.Context, document);
 		m_Revealed = *handle;
 		m_ScrollToRevealed = true;
-		BeginRename(material);
+		BeginRename(document);
 	}
 
 	void ContentBrowserPanel::AcceptDrops(EditorPanelContext& panelContext, const std::string& folder)
@@ -565,7 +588,7 @@ namespace Strata
 		const float right = UI::GetToolbarButtonWidth(Icons::Plus, "New") + UI::GetToolbarButtonWidth(Icons::Import, "Import") + style.ItemSpacing.x;
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - right));
-		if (UI::ToolbarButton("ContentBrowser.New", Icons::Plus, "New", "Make a folder, a material or a script"))
+		if (UI::ToolbarButton("ContentBrowser.New", Icons::Plus, "New", "Make a folder, a material, an animation graph, a world or a script"))
 			ImGui::OpenPopup("ContentBrowser.NewMenu");
 		if (ImGui::BeginPopup("ContentBrowser.NewMenu"))
 		{
@@ -573,6 +596,11 @@ namespace Strata
 			UI::ItemProbe::Record("ContentBrowser.New.Folder");
 			const bool material = ImGui::MenuItem((std::string(Icons::Palette) + "  Material").c_str());
 			UI::ItemProbe::Record("ContentBrowser.New.Material");
+			const bool graph = ImGui::MenuItem((std::string(Icons::Workflow) + "  Animation Graph").c_str());
+			UI::ItemProbe::Record("ContentBrowser.New.AnimationGraph");
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+				ImGui::SetTooltip("An animation graph controller an Animator plays: nodes, state machines, parameters and bone masks, edited in the "
+					"Animation Graph panel (animgraph.create)");
 			const bool world = ImGui::MenuItem((std::string(Icons::Earth) + "  World").c_str());
 			UI::ItemProbe::Record("ContentBrowser.New.World");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
@@ -585,6 +613,8 @@ namespace Strata
 				CreateFolder(panelContext);
 			if (material)
 				CreateMaterial(panelContext, assets);
+			if (graph)
+				CreateAnimationGraph(panelContext, assets);
 			if (world)
 				CreateWorld(panelContext, assets);
 			if (script)
@@ -1193,6 +1223,11 @@ namespace Strata
 		{
 			if (EditorAssetManager* assets = context.GetAssetManager())
 				CreateMaterial(panelContext, *assets);
+		}
+		if (ImGui::MenuItem((std::string(Icons::Workflow) + "  New Animation Graph").c_str()))
+		{
+			if (EditorAssetManager* assets = context.GetAssetManager())
+				CreateAnimationGraph(panelContext, *assets);
 		}
 		if (ImGui::MenuItem((std::string(Icons::Earth) + "  New World").c_str()))
 		{

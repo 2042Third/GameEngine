@@ -1,0 +1,201 @@
+#include "Panels/AnimationGraphPanel.h"
+
+#include "Editor/EditorContext.h"
+#include "UI/EditorActions.h"
+#include "UI/EditorFonts.h"
+#include "UI/EditorShell.h"
+#include "UI/Icons.h"
+#include "UI/Theme.h"
+#include "UI/Widgets.h"
+
+#include <Strata/Animation/AnimationComponents.h>
+#include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Animation/Skeleton.h>
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		// The document every panel of the graph editor shows this frame, or why there is none (drawn by the panel).
+		struct ResolvedDocument
+		{
+			Ref<AnimationController> Controller;
+			std::string Name;
+			AnimationGraphDocument Document;
+		};
+
+		std::optional<ResolvedDocument> ResolveDocument(EditorPanelContext& context, AnimationGraphEditorState& state)
+		{
+			const UI::ThemeColors& colors = UI::GetThemeColors();
+			EditorAssetManager* assets = context.Context.GetAssetManager();
+			if (!assets)
+			{
+				UI::CenteredText("AnimationGraph.Empty", "Open a project to edit animation graphs", colors.TextSecondary);
+				return std::nullopt;
+			}
+
+			// Follow the inspector to the graph controller it shows (whichever panel draws first).
+			const AssetHandle inspected = context.Context.GetInspectedAsset();
+			if (inspected != state.GetFollowedInspection())
+			{
+				state.SetFollowedInspection(inspected);
+				const std::optional<AssetMetadata> metadata = inspected.IsValid() ? assets->GetMetadata(inspected) : std::nullopt;
+				if (metadata && metadata->Type == AssetType::AnimationController)
+					state.SetController(inspected);
+			}
+
+			const AssetHandle handle = state.GetController();
+			const std::optional<AssetMetadata> metadata = handle.IsValid() ? assets->GetMetadata(handle) : std::nullopt;
+			if (!metadata || metadata->Type != AssetType::AnimationController)
+			{
+				UI::CenteredText("AnimationGraph.Empty", "Select an animation graph controller (.stanimator) to edit its graph", colors.TextSecondary);
+				return std::nullopt;
+			}
+			Ref<AnimationController> controller = assets->GetAsset<AnimationController>(handle);
+			if (!controller)
+			{
+				const std::string error = assets->GetAssetError(handle);
+				ImGui::TextColored(error.empty() ? colors.TextSecondary : colors.Error, "%s",
+					error.empty() ? "Loading the controller..." : fmt::format("The controller does not load: {}", error).c_str());
+				return std::nullopt;
+			}
+			if (!controller->IsGraph())
+			{
+				UI::CenteredText("AnimationGraph.Version1", "This controller is a state machine of version 1: the Asset Inspector edits it", colors.TextSecondary);
+				return std::nullopt;
+			}
+			state.TrackDocument(controller->GetGraphData());
+
+			ResolvedDocument resolved;
+			resolved.Name = metadata->Name;
+			resolved.Document.Data = controller->GetGraphData().get();
+			resolved.Document.Registry = &AnimationNodeRegistry::GetProcessRegistry();
+			resolved.Document.Version = state.GetDocumentVersion();
+			EditorContext& editor = context.Context;
+			const EditorCommandRegistry& commands = context.Commands;
+			resolved.Document.Edit = [&editor, &commands, handle](std::string_view action, const nlohmann::json& parameters) -> std::optional<nlohmann::json>
+			{
+				nlohmann::json withController = parameters;
+				withController["controller"] = UUIDToJson(handle);
+				nlohmann::json result = RunEditorCommand(editor, commands, fmt::format("animgraph.{}", action), withController);
+				if (result.is_null())
+					return std::nullopt;
+				return result;
+			};
+			resolved.Controller = std::move(controller);
+			return resolved;
+		}
+
+		Scene* GetScene(EditorPanelContext& context)
+		{
+			return context.Context.GetActiveScene().get();
+		}
+
+	}
+
+	AnimationGraphPanel::AnimationGraphPanel(Ref<AnimationGraphEditorState> state)
+		: m_State(std::move(state))
+	{
+	}
+
+	void AnimationGraphPanel::OnImGuiRender(EditorPanelContext& context)
+	{
+		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
+		if (!resolved)
+			return;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		UI::PushFont(UI::EditorFont::SemiBold);
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(resolved->Name.c_str());
+		ImGui::PopFont();
+		// The panels around the graph, as Esoterica's graph editor docks its windows around the graph view.
+		if (context.Shell)
+		{
+			struct SidePanel
+			{
+				const char* Id;
+				const char* Icon;
+				const char* Label;
+				const char* Tooltip;
+			};
+			constexpr SidePanel c_SidePanels[] = {
+				{ AnimationGraphPanels::c_Parameters, Icons::SlidersHorizontal, "Parameters", "The graph's parameters and their preview values" },
+				{ AnimationGraphPanels::c_Properties, Icons::SquarePen, "Properties", "The properties of the selected node, state or transition" },
+				{ AnimationGraphPanels::c_Validation, Icons::CircleAlert, "Validation", "What keeps the graph from compiling, linked to the nodes" },
+				{ AnimationGraphPanels::c_BoneMasks, Icons::Bone, "Bone masks", "The graph's bone masks on a skeleton" } };
+			for (const SidePanel& panel : c_SidePanels)
+			{
+				ImGui::SameLine();
+				if (UI::ToolbarButton(fmt::format("AnimationGraph.Show.{}", panel.Id).c_str(), panel.Icon, panel.Label, panel.Tooltip))
+					context.Shell->ShowPanel(panel.Id);
+			}
+		}
+		const std::string& problem = resolved->Controller->GetGraphProblem();
+		if (!problem.empty())
+			UI::Banner("AnimationGraph.Problem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", problem), colors.Warning);
+		m_View.Draw(*m_State, resolved->Document);
+	}
+
+	void AnimationGraphParametersPanel::OnImGuiRender(EditorPanelContext& context)
+	{
+		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
+		Scene* scene = GetScene(context);
+		if (resolved && scene)
+			m_View.Draw(*m_State, resolved->Document, *scene);
+	}
+
+	void AnimationGraphPropertiesPanel::OnImGuiRender(EditorPanelContext& context)
+	{
+		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
+		Scene* scene = GetScene(context);
+		if (resolved && scene)
+			m_View.Draw(*m_State, resolved->Document, *scene);
+	}
+
+	void AnimationGraphValidationPanel::OnImGuiRender(EditorPanelContext& context)
+	{
+		if (const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State))
+			m_View.Draw(*m_State, resolved->Document);
+	}
+
+	void AnimationBoneMasksPanel::OnImGuiRender(EditorPanelContext& context)
+	{
+		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
+		Scene* scene = GetScene(context);
+		if (!resolved || !scene)
+		{
+			m_State->GetBoneMaskOverlay().Enabled = false;
+			return;
+		}
+		// The skeleton chosen in the panel, else the selected animator's.
+		AssetHandle skeletonHandle = m_State->GetMaskSkeleton();
+		if (!skeletonHandle.IsValid())
+		{
+			const Entity selected = context.Context.GetPrimarySelection();
+			if (selected && selected.HasComponent<AnimatorComponent>())
+				skeletonHandle = selected.GetComponent<AnimatorComponent>().Skeleton;
+		}
+		AssetManagerBase* manager = scene->GetAssetManager();
+		const Ref<Skeleton> skeleton = skeletonHandle.IsValid() && manager ? manager->GetAsset<Skeleton>(skeletonHandle) : nullptr;
+		m_View.Draw(*m_State, resolved->Document, *scene, skeleton);
+	}
+
+	void AnimationBoneMasksPanel::OnHidden(EditorPanelContext&)
+	{
+		m_State->GetBoneMaskOverlay().Enabled = false;
+	}
+
+}

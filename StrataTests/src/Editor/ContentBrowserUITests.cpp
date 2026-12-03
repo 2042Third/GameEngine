@@ -4,12 +4,15 @@
 #include "Editor/AssetBrowserView.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/HarnessEditor.h"
+#include "Panels/AnimationGraphPanel.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "TestHelpers.h"
 #include "UI/DeleteAssetDialog.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 
+#include <Strata/Animation/AnimationController.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Log.h>
@@ -495,6 +498,59 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		editor.Frames(1);
 		editor.PressKey(ImGuiKey_Enter);
 		CHECK(editor.Assets().GetMetadata(created)->Path == "Materials/Brick.stmat");
+	}
+
+	TEST_CASE("Graph controllers open in the Animation Graph panel from a double click and the Asset tab, and New makes one")
+	{
+		BrowserEditor editor("ContentBrowserAnimationGraph");
+		ContentBrowserPanel& browser = editor.Browser();
+		EditorPanelRegistry& panels = editor.Layer->GetPanels();
+		browser.SetCurrentDirectory("Animations");
+		editor.Frames(3);
+		const AssetHandle graph = editor.Assets().FindAssetByPath("Animations/ArmGraph.stanimator");
+		const AssetHandle table = editor.Assets().FindAssetByPath("Animations/Arm.stanimator"); // Version 1: the Asset tab's tables
+		REQUIRE(graph.IsValid());
+		REQUIRE(table.IsValid());
+		REQUIRE_FALSE(panels.IsOpen(EditorPanels::c_AnimationGraph));
+
+		// A version 1 controller opens in the Asset tab only.
+		REQUIRE(editor.Assets().LoadAssetSync<AnimationController>(table)); // Loaded: a controller still loading opens in the graph panel too
+		editor.DoubleClickAt(editor.ItemCenter(table));
+		editor.Frames(3);
+		CHECK(editor.Context().GetInspectedAsset() == table);
+		CHECK_FALSE(panels.IsOpen(EditorPanels::c_AnimationGraph));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.EditGraph").has_value());
+
+		// A graph controller opens in the Animation Graph panel too.
+		editor.DoubleClickAt(editor.ItemCenter(graph));
+		AnimationGraphPanel* panel = panels.Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
+		REQUIRE(panel != nullptr);
+		REQUIRE(editor.FramesUntil([&]() { return panels.IsOpen(EditorPanels::c_AnimationGraph) && panel->GetController() == graph; }));
+
+		// Closed, it opens again from the Asset tab's Edit Graph.
+		panels.SetOpen(EditorPanels::c_AnimationGraph, false);
+		panels.Focus(EditorPanels::c_AssetInspector);
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("AssetInspector.EditGraph").has_value(); }));
+		CHECK_FALSE(panels.IsOpen(EditorPanels::c_AnimationGraph));
+		REQUIRE(editor.Click("AssetInspector.EditGraph"));
+		CHECK(editor.FramesUntil([&]() { return panels.IsOpen(EditorPanels::c_AnimationGraph) && panel->GetCanvas().FindNodeTitle("Rest").has_value(); }));
+
+		// New > Animation Graph makes an empty graph controller in the open folder through animgraph.create, selected and being renamed.
+		panels.Focus(EditorPanels::c_ContentBrowser);
+		editor.Frames(3);
+		REQUIRE(editor.Click("ContentBrowser.New"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("ContentBrowser.New.AnimationGraph"));
+		editor.Frames(3);
+		const AssetHandle created = editor.Assets().FindAssetByPath("Animations/Animation Graph.stanimator");
+		REQUIRE(created.IsValid());
+		CHECK(editor.Assets().GetMetadata(created)->Type == AssetType::AnimationController);
+		CHECK(browser.GetSelectedAsset() == created);
+		CHECK(editor.Context().GetInspectedAsset() == created);
+		CHECK(ImGui::GetIO().WantTextInput);
+		const Ref<AnimationController> controller = editor.Assets().LoadAssetSync<AnimationController>(created);
+		REQUIRE(controller);
+		CHECK(controller->IsGraph());
 	}
 
 	TEST_CASE("Breadcrumb links sit on the line of the current folder's name, and New and Import end where the view buttons do")

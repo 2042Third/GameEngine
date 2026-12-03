@@ -20,9 +20,11 @@
 namespace Strata
 {
 
+	class AnimationNodeRegistry;
 	class AssetManagerBase;
 	class EditorAssetManager;
 	class EditorContext;
+	struct AnimationGraphData;
 	struct MaterialProperties;
 
 	// A texture in a material slot whose import usage does not fit the slot (AssetEdit::FindTextureUsageMismatches).
@@ -106,6 +108,14 @@ namespace Strata
 		// the project (InvalidParameters) and for invalid content (InvalidParameters, with the reason).
 		bool SetControllerData(EditorContext& context, AssetHandle controller, const AnimationControllerData& data, const std::string& name,
 			const std::string& mergeKey = {}, std::string* outError = nullptr, EditorCommandError* outErrorKind = nullptr);
+		// An animation graph controller document (".stanimator" version 2) with `data` as its graph, validated against the registry
+		// (AnimationController::CreateGraph: data that does not compile is kept) and written in the canonical form.
+		std::optional<std::string> BuildGraphDocument(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError = nullptr);
+		// Replaces the graph of an animation graph controller of the open project, as SetControllerData does for version 1: the
+		// file is written, the loaded controller replaced and one undo step named `name` recorded (none when nothing changed).
+		// Fails, changing nothing, without a project, for assets that are not controllers of the project and for invalid data.
+		bool SetControllerGraph(EditorContext& context, AssetHandle controller, const AnimationGraphData& data, const AnimationNodeRegistry& registry,
+			const std::string& name, std::string* outError = nullptr, EditorCommandError* outErrorKind = nullptr);
 
 	}
 
