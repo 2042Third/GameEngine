@@ -165,6 +165,8 @@ namespace Strata
 			return m_LastResult;
 
 		m_Context.UpdateID++;
+		if (m_Debugging)
+			std::copy(m_Parameters.begin(), m_Parameters.end(), m_UpdateParameters.begin());
 		m_Context.DeltaTime = std::isfinite(deltaTime) ? deltaTime : 0.0f;
 		m_Context.WorldTransform = worldTransform;
 		m_Context.WorldTransformInverse = worldTransform.GetInverse();
@@ -228,6 +230,51 @@ namespace Strata
 		if (index < 0 || static_cast<size_t>(index) >= m_Nodes.size())
 			return nullptr;
 		return m_Nodes[static_cast<size_t>(index)];
+	}
+
+	bool AnimationGraphInstance::ReadNodeValue(GraphNodeIndex index, GraphParameterValue& outValue)
+	{
+		GraphNode* node = GetNode(index);
+		if (!m_Valid || !node || !node->IsNodeActive(m_Context.UpdateID))
+			return false;
+		// Nodes cache their value for the update they were updated in, so this reads what the update computed; parameter
+		// nodes track themselves active on every read, which must not add to the update's list.
+		const GraphValueType type = node->GetValueType();
+		if (type != GraphValueType::Bool && type != GraphValueType::ID && type != GraphValueType::Float && type != GraphValueType::Vector
+			&& type != GraphValueType::Target)
+			return false;
+		const size_t activeNodes = m_ActiveNodes.size();
+		// Nodes that cache nothing read the parameters the update began with (they only read them here: triggers are consumed
+		// while nodes update, never while their values are read).
+		const std::span<GraphParameterValue> parameters = m_Context.Parameters;
+		if (m_Debugging)
+			m_Context.Parameters = m_UpdateParameters;
+		ValueNode& value = static_cast<ValueNode&>(*node);
+		switch (type)
+		{
+			case GraphValueType::Bool: outValue.Bool = value.GetValue<bool>(m_Context); break;
+			case GraphValueType::ID: outValue.ID = value.GetValue<AnimationID>(m_Context); break;
+			case GraphValueType::Float: outValue.Float = value.GetValue<float>(m_Context); break;
+			case GraphValueType::Vector: outValue.Vector = value.GetValue<glm::vec3>(m_Context); break;
+			case GraphValueType::Target: outValue.Target = value.GetValue<AnimationTarget>(m_Context); break;
+			default: break;
+		}
+		m_Context.Parameters = parameters;
+		m_ActiveNodes.resize(activeNodes);
+		return true;
+	}
+
+	void AnimationGraphInstance::SetDebugging(bool debugging)
+	{
+		m_Tasks.SetTimed(debugging);
+		if (debugging == m_Debugging)
+			return;
+		m_Debugging = debugging;
+		// Until the next update, the parameters it begins with are the current ones.
+		if (debugging)
+			m_UpdateParameters = m_Parameters;
+		else
+			std::vector<GraphParameterValue>().swap(m_UpdateParameters);
 	}
 
 }

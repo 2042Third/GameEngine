@@ -548,6 +548,8 @@ namespace Strata
 			[this]() { return CreateScope<AnimationGraphValidationPanel>(m_AnimationGraph); }, EditorPanelPlacement::Docked, false);
 		add(AnimationGraphPanels::c_BoneMasks, "Bone Masks", Icons::Bone, [this]() { return CreateScope<AnimationBoneMasksPanel>(m_AnimationGraph); },
 			EditorPanelPlacement::Docked, false);
+		add(AnimationGraphPanels::c_Debugger, "Graph Debugger", Icons::Bug, [this]() { return CreateScope<AnimationGraphDebuggerPanel>(m_AnimationGraph); },
+			EditorPanelPlacement::Docked, false);
 		if (ViewportPanel* viewport = m_Panels.Get<ViewportPanel>(EditorPanels::c_Viewport))
 			viewport->SetAnimationGraphState(m_AnimationGraph);
 
@@ -1669,12 +1671,13 @@ namespace Strata
 		// So does the animation graph's canvas.
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(EditorPanels::c_AnimationGraph).c_str(), center);
 		// Its other windows around it as in Esoterica's graph editor: the parameters (and the bone masks) left with the Hierarchy,
-		// the properties right with the Inspector, the validation log below with the Console. Spread so, no node holds more tabs
-		// than it shows.
+		// the properties right with the Inspector, the validation log and the debugger below with the Console. Spread so, no
+		// node holds more tabs than it shows.
 		for (const char* id : { AnimationGraphPanels::c_Parameters, AnimationGraphPanels::c_BoneMasks })
 			ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(id).c_str(), left);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(AnimationGraphPanels::c_Properties).c_str(), right);
 		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(AnimationGraphPanels::c_Validation).c_str(), bottom);
+		ImGui::DockBuilderDockWindow(m_Panels.GetWindowName(AnimationGraphPanels::c_Debugger).c_str(), bottom);
 		ImGui::DockBuilderFinish(dockspaceId);
 		// On first run the Content Browser is the bottom area's visible tab, and the Inspector the right one's (the Asset tab
 		// comes forward when an asset is inspected).
@@ -2450,7 +2453,7 @@ namespace Strata
 		};
 		const ImGuiWindow* console = ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Console).c_str());
 		for (const char* id : { EditorPanels::c_Problems, EditorPanels::c_Streaming, EditorPanels::c_Performance, EditorPanels::c_Activity,
-			EditorPanels::c_ClipTimeline, AnimationGraphPanels::c_Validation })
+			EditorPanels::c_ClipTimeline, AnimationGraphPanels::c_Validation, AnimationGraphPanels::c_Debugger })
 			dockNew(id, console);
 		// The Project Settings' pages need room: beside the Scene view.
 		dockNew(EditorPanels::c_ProjectSettings, ImGui::FindWindowByName(m_Panels.GetWindowName(EditorPanels::c_Viewport).c_str()));

@@ -7,6 +7,7 @@
 #include "Strata/Animation/Skeleton.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace Strata
 {
@@ -153,7 +154,18 @@ namespace Strata
 	void PoseTaskList::SetCapacity(uint32_t capacity)
 	{
 		m_Tasks.assign(std::min(capacity, c_MaxTasks), PoseTask());
+		if (m_Timed)
+			m_Microseconds.assign(m_Tasks.size(), 0.0f);
 		Reset();
+	}
+
+	void PoseTaskList::SetTimed(bool timed)
+	{
+		m_Timed = timed;
+		if (timed)
+			m_Microseconds.assign(m_Tasks.size(), 0.0f);
+		else
+			m_Microseconds = std::vector<float>();
 	}
 
 	void PoseTaskList::Reset()
@@ -198,6 +210,8 @@ namespace Strata
 			return nullptr;
 		}
 
+		if (m_Timed)
+			m_Microseconds[m_Count] = 0.0f;
 		PoseTask& task = m_Tasks[m_Count++];
 		task = PoseTask();
 		task.Name = name;
@@ -282,7 +296,15 @@ namespace Strata
 			}
 
 			PoseTaskExecution execution(*this, task, pool, context, stage);
-			if (!task.Execute || !task.Execute(task.Payload.data(), execution) || task.Buffer < 0)
+			if (m_Timed)
+			{
+				const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+				const bool executed = task.Execute && task.Execute(task.Payload.data(), execution);
+				m_Microseconds[index] = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count();
+				if (!executed || task.Buffer < 0)
+					return Fail(pool, skeleton, outPose);
+			}
+			else if (!task.Execute || !task.Execute(task.Payload.data(), execution) || task.Buffer < 0)
 				return Fail(pool, skeleton, outPose);
 			task.Complete = true;
 			task.ActualStage = stage;

@@ -20,8 +20,10 @@
 namespace Strata
 {
 
+	class AnimationGraphDebugView;
 	class AnimationNodeRegistry;
 	struct AnimationGraphData;
+	struct AnimationGraphNodeDebug;
 
 	// The node canvas of the animation graph editor: one flow graph of a document (the root graph, or a state's or
 	// transition's), drawn with ImDrawList as Esoterica's NodeGraph_View draws its flow graphs: a grid that pans (right or
@@ -41,7 +43,11 @@ namespace Strata
 	// shows its nodes moving and asks for one moveNodes when it ends, so a drag is one undo step. Edits run after the canvas
 	// is drawn, at most one per frame. Its geometry (node sizes, pins, links) is cached per document version, graph and
 	// font size; a frame draws the nodes and links in view. Sizes are canvas units, c_UnitsPerText to a line of text, so the
-	// layout follows the UI scale. Main thread only.
+	// layout follows the UI scale.
+	//
+	// In debug mode (SetDebugView: an update of a running or recorded graph is shown, Esoterica's graph debugging) the nodes
+	// the update ran are lit and the others dimmed, pose links carry the share of the pose that came through them and value
+	// links the values, and pose nodes show a bar of their time. Main thread only.
 	class AnimationGraphCanvas
 	{
 	public:
@@ -70,6 +76,10 @@ namespace Strata
 		glm::vec2 GetViewOffset() const;
 		// Fits the graph's nodes into the canvas at zoom 1 (centered) when it is drawn next.
 		void ResetView();
+		// The update debug mode shows (null, or a view that shows nothing: off). The view must outlive the next Draw. Each node
+		// drawn records the probe "AnimationGraph.Debug.Node.<id>" with the text "active <weight>" (pose and layer nodes),
+		// "active <value>" (value nodes) or "inactive".
+		void SetDebugView(const AnimationGraphDebugView* view) { m_Debug = view; }
 
 		// Where the latest frame drew things, in screen coordinates (tests drive the canvas with real input through these).
 		ImVec2 CanvasToScreen(const glm::vec2& position) const;
@@ -121,6 +131,7 @@ namespace Strata
 			bool IsComment = false; // A comment box: Title is its text's first line, Text the rest
 			std::string Text;
 			std::vector<PinLayout> Inputs;
+			std::string DebugProbe; // "AnimationGraph.Debug.Node.<id>"
 		};
 
 		struct LinkLayout
@@ -172,6 +183,9 @@ namespace Strata
 		void DrawGrid(ImDrawList& drawList) const;
 		void DrawLinks(ImDrawList& drawList);
 		void DrawNodes(ImDrawList& drawList);
+		// Debug mode: what the shown update did with each node of the layout (null where nothing: off, or not compiled).
+		void ResolveDebug();
+		void DrawNodeDebug(ImDrawList& drawList, size_t node, const ImVec2& min, const ImVec2& max);
 		void DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const AnimationNodeRegistry& registry, const ImVec2& mouse);
 		void DrawContextMenu(const AnimationNodeRegistry& registry);
 		void Request(std::string action, nlohmann::json parameters, bool selectResult = false);
@@ -236,6 +250,9 @@ namespace Strata
 		std::string m_OpenRequest;
 		std::string m_CenterOn;
 		uint64_t m_LayoutBuilds = 0;
+
+		const AnimationGraphDebugView* m_Debug = nullptr;
+		std::vector<const AnimationGraphNodeDebug*> m_NodeDebug; // Per layout node, this frame (empty: debug mode off)
 	};
 
 }

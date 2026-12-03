@@ -1,6 +1,8 @@
-// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp (state machine graphs)
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp (state machine graphs); debug
+// mode: Code/EngineTools/Animation/ToolsGraph/Nodes/Animation_ToolsGraphNode_State.cpp
 #include "UI/AnimationStateMachineCanvas.h"
 
+#include "Editor/AnimationDebugger.h"
 #include "Editor/AnimationGraphEdit.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -12,6 +14,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <limits>
@@ -182,6 +185,7 @@ namespace Strata
 				layout.Name = state.Name;
 				layout.Position = state.Position;
 				layout.Entry = state.Id == states.EntryState;
+				layout.DebugProbe = fmt::format("AnimationGraph.Debug.State.{}", state.Id);
 				layout.Size = glm::vec2(std::max(c_MinStateWidth, measure(state.Name) + c_StatePadding * 2.0f + c_EntryStripWidth), c_StateHeight);
 				minimum = glm::min(minimum, layout.Position);
 				m_StateIndex.emplace(layout.Id, m_States.size());
@@ -208,7 +212,8 @@ namespace Strata
 				const auto from = transition.From.empty() ? m_StateIndex.end() : m_StateIndex.find(transition.From);
 				if (to == m_StateIndex.end() || (!transition.From.empty() && from == m_StateIndex.end()))
 					continue;
-				m_Transitions.push_back({ transition.Id, transition.From.empty() ? anyIndex : static_cast<uint32_t>(from->second), static_cast<uint32_t>(to->second) });
+				m_Transitions.push_back({ transition.Id, transition.From.empty() ? anyIndex : static_cast<uint32_t>(from->second), static_cast<uint32_t>(to->second),
+					fmt::format("AnimationGraph.Debug.Transition.{}", transition.Id) });
 			}
 		}
 		m_Dragged.assign(m_States.size(), false);
@@ -504,6 +509,7 @@ namespace Strata
 	void AnimationStateMachineCanvas::DrawTransitions(ImDrawList& drawList)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const bool debugging = m_Debug && m_Debug->IsShown();
 		const float scale = GetScale();
 		const float width = std::max(1.0f, c_ArrowWidth * scale);
 		const float head = std::max(4.0f, c_ArrowHeadLength * scale);
@@ -521,8 +527,38 @@ namespace Strata
 			const bool selected = IsSelected(transition.Id);
 			const bool hovered = static_cast<int32_t>(index) == m_HoveredTransition && m_HoveredState < 0;
 			// Esoterica's connection colors: hovered, selected, else the plain one; global transitions in the secondary text color.
-			const ImVec4 color = hovered ? colors.AccentHover : selected ? colors.Accent : m_States[transition.From].IsAnyState ? colors.TextDisabled : colors.TextSecondary;
-			DrawArrow(drawList, from, to, UI::ToColorU32(color), selected ? width * 1.5f : width, selected ? head * 1.5f : head);
+			ImVec4 color = hovered ? colors.AccentHover : selected ? colors.Accent : m_States[transition.From].IsAnyState ? colors.TextDisabled : colors.TextSecondary;
+			const std::optional<AnimationGraphDebugView::TransitionInfo> debug = debugging ? m_Debug->FindTransition(m_MachineNode, transition.Id) : std::nullopt;
+			if (debug && !hovered && !selected)
+				color = colors.Success;
+			const bool wide = selected || debug.has_value();
+			DrawArrow(drawList, from, to, UI::ToColorU32(color), wide ? width * 1.5f : width, wide ? head * 1.5f : head);
+			if (!debugging)
+				continue;
+			std::array<char, 32> text {};
+			std::array<char, 16> labelText {};
+			std::string_view probe = "idle";
+			if (debug)
+			{
+				const auto result = fmt::format_to_n(text.data(), text.size() - 1, "progress {:.2f}", debug->Progress);
+				probe = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
+				// The progress at the arrow's middle, on a plate.
+				const ImVec2 middle((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f);
+				const auto labelResult = fmt::format_to_n(labelText.data(), labelText.size() - 1, "{:.2f}", debug->Progress);
+				const std::string_view label(labelText.data(), std::min<size_t>(static_cast<size_t>(labelResult.size), labelText.size() - 1));
+				ImFont* font = ImGui::GetFont();
+				const float fontSize = ImGui::GetFontSize() * GetZoom();
+				if (fontSize >= 5.0f)
+				{
+					const ImVec2 size = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, label.data(), label.data() + label.size());
+					const ImVec2 plateMin(middle.x - size.x * 0.5f - 3.0f * scale, middle.y - size.y * 0.5f - scale);
+					const ImVec2 plateMax(middle.x + size.x * 0.5f + 3.0f * scale, middle.y + size.y * 0.5f + scale);
+					drawList.AddRectFilled(plateMin, plateMax, UI::ToColorU32(colors.Chrome, 0.85f), 3.0f * scale);
+					drawList.AddText(font, fontSize, ImVec2(plateMin.x + 3.0f * scale, plateMin.y + scale), UI::ToColorU32(colors.Success), label.data(),
+						label.data() + label.size());
+				}
+			}
+			UI::ItemProbe::RecordRect(transition.DebugProbe, ImMin(from, to), ImMax(from, to), true, debug ? UI::ToColorU32(colors.Success) : 0, probe);
 		}
 	}
 
@@ -535,6 +571,7 @@ namespace Strata
 		const float fontSize = ImGui::GetFontSize() * zoom;
 		const bool drawText = fontSize >= 5.0f;
 		const float rounding = c_Rounding * scale;
+		const bool debugging = m_Debug && m_Debug->IsShown();
 		for (size_t index = 0; index < m_States.size(); index++)
 		{
 			const StateLayout& state = m_States[index];
@@ -563,7 +600,49 @@ namespace Strata
 				drawList.AddText(font, fontSize, ImVec2(textLeft, min.y + (max.y - min.y - textSize.y) * 0.5f),
 					UI::ToColorU32(state.IsAnyState ? colors.TextSecondary : colors.Text), state.Name.c_str());
 			}
+			if (debugging && !state.IsAnyState)
+				DrawStateDebug(drawList, state, min, max);
 		}
+	}
+
+	void AnimationStateMachineCanvas::DrawStateDebug(ImDrawList& drawList, const StateLayout& state, const ImVec2& min, const ImVec2& max)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float scale = GetScale();
+		const float rounding = c_Rounding * scale;
+		const std::optional<AnimationGraphDebugView::StateInfo> debug = m_Debug->FindState(m_MachineNode, state.Id);
+		std::array<char, 32> text {};
+		std::string_view probe = "inactive";
+		if (!debug || (!debug->Active && !(debug->Weight > 0.0f)))
+		{
+			drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Chrome, 0.6f), rounding);
+			UI::ItemProbe::RecordRect(state.DebugProbe, min, max, true, 0, probe);
+			return;
+		}
+		const auto result = debug->Active ? fmt::format_to_n(text.data(), text.size() - 1, "active {:.2f}", debug->Weight)
+			: fmt::format_to_n(text.data(), text.size() - 1, "{:.2f}", debug->Weight);
+		probe = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
+		const ImVec4 lit = debug->Active ? colors.Success : colors.Info;
+		drawList.AddRect(ImVec2(min.x - 2.0f * scale, min.y - 2.0f * scale), ImVec2(max.x + 2.0f * scale, max.y + 2.0f * scale), UI::ToColorU32(lit), rounding,
+			std::max(1.5f, 2.0f * scale));
+		UI::ItemProbe::RecordRect(state.DebugProbe, min, max, true, UI::ToColorU32(lit), probe);
+		// The share of the machine's pose above the box, and the active state's time through its loop as a bar below it.
+		const float fontSize = ImGui::GetFontSize() * GetZoom() * 0.85f;
+		if (fontSize >= 5.0f)
+		{
+			const auto weight = fmt::format_to_n(text.data(), text.size() - 1, "{:.2f}", debug->Weight);
+			const size_t length = std::min<size_t>(static_cast<size_t>(weight.size), text.size() - 1);
+			drawList.AddText(ImGui::GetFont(), fontSize, ImVec2(min.x, min.y - fontSize - 3.0f * scale), UI::ToColorU32(lit), text.data(), text.data() + length);
+		}
+		if (!debug->Active)
+			return;
+		const float barHeight = std::max(2.0f, 4.0f * scale);
+		const ImVec2 barMin(min.x, max.y + 3.0f * scale);
+		const ImVec2 barMax(max.x, barMin.y + barHeight);
+		const double through = debug->NormalizedTime - std::floor(debug->NormalizedTime);
+		const float fraction = std::clamp(static_cast<float>(through), 0.0f, 1.0f);
+		drawList.AddRectFilled(barMin, barMax, UI::ToColorU32(colors.Control), barHeight * 0.5f);
+		drawList.AddRectFilled(barMin, ImVec2(barMin.x + (barMax.x - barMin.x) * fraction, barMax.y), UI::ToColorU32(colors.Accent), barHeight * 0.5f);
 	}
 
 	void AnimationStateMachineCanvas::DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const ImVec2& mouse)

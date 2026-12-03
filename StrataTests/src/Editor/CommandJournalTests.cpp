@@ -123,7 +123,7 @@ namespace
 		"world.cook", "world.create", "world.moveEntities", "world.setLayers",
 	};
 	constexpr std::string_view c_QueryCommands[] = {
-		"animation.info", "animgraph.info",
+		"animation.debug", "animation.info", "animgraph.info",
 		"asset.findReferences", "asset.info", "asset.list", "asset.stats", "asset.types",
 		"audio.state",
 		"camera.get",
@@ -148,7 +148,7 @@ namespace
 		"world.info", "world.status",
 	};
 	constexpr std::string_view c_SessionCommands[] = {
-		"animation.preview",
+		"animation.preview", "animation.record", "animation.setParameter",
 		"asset.setBudget",
 		"camera.focus", "camera.set",
 		"editor.activity.export", "editor.quit", "editor.removeRecentProject",
@@ -170,7 +170,8 @@ namespace
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
 	// from them.
 	constexpr std::string_view c_SessionResultCommands[] = {
-		"asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects", "editor.status", "input.state",
+		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects", "editor.status",
+		"input.state",
 		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
 		"viewport.getSettings", "world.status",
 	};

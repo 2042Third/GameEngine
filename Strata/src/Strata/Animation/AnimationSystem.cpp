@@ -757,6 +757,19 @@ namespace Strata
 			record.Graph.reset();
 			record.PendingGraphParameters.clear();
 			record.PendingGraphState.reset();
+			if (record.Debug)
+			{
+				// Nothing of a graph to show any more: the snapshot goes, and a recording ends with what it has (whoever holds it
+				// reads it as stopped).
+				record.Debug->HasSnapshot = false;
+				record.Debug->PostPhysicsPending = false;
+				if (record.Debug->Recording)
+				{
+					record.Debug->Recording->SetActive(false);
+					record.Debug->Recording.reset();
+				}
+				UpdateDebugState(record);
+			}
 			return;
 		}
 		if (record.Graph && record.Graph->Instance && record.Graph->Version == set.GraphVersion)
@@ -828,6 +841,15 @@ namespace Strata
 			record.PendingGraphState.reset();
 		}
 		record.Graph = std::move(graph);
+		if (record.Debug)
+		{
+			// A debugger watching the animator follows the new graph: timed tasks, and a recording of it from here on.
+			record.Debug->HasSnapshot = false;
+			record.Debug->PostPhysicsPending = false;
+			if (record.Debug->Recording && record.Debug->Recording->GetDefinition() != set.Graph)
+				record.Debug->Recording->Restart(set.Graph);
+			UpdateDebugState(record);
+		}
 	}
 
 	bool AnimationSystem::SetGraphParameter(AnimatorRecord& record, const AssetSet& set, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
@@ -1172,6 +1194,12 @@ namespace Strata
 				const Skeleton& skeleton = instance.GetSkeleton();
 				record.Pose.resize(skeleton.GetJointCount());
 				skeleton.ComputeModelTransforms(graph.Local, record.Pose);
+				if (record.Debug && record.Debug->PostPhysicsPending)
+				{
+					// The update is complete now: its snapshot takes the tasks the stage ran and goes to the recording.
+					record.Debug->Snapshot.CaptureTasks(instance);
+					FinishDebugSnapshot(record);
+				}
 			}
 		});
 
@@ -1296,12 +1324,19 @@ namespace Strata
 				graph.NewEvents.push_back(event);
 		}
 		graph.PostPhysicsPending = false;
+		const float graphDeltaTime = deltaTime * std::max(record.Settings.Speed, 0.0f);
 		if (!record.Evaluate)
+		{
+			if (record.Debug)
+				CaptureDebugSnapshot(record, graphDeltaTime, false);
 			return;
+		}
 		const PoseTaskStatus status = instance.ExecutePrePhysicsTasks(scratch.Pool, graph.Local);
 		if (status == PoseTaskStatus::PostPhysicsPending)
 		{
 			graph.PostPhysicsPending = true;
+			if (record.Debug)
+				CaptureDebugSnapshot(record, graphDeltaTime, true);
 			return;
 		}
 		// Complete, or failed (the rest pose is written).
@@ -1309,6 +1344,33 @@ namespace Strata
 		record.Pose.resize(skeleton.GetJointCount());
 		skeleton.ComputeModelTransforms(graph.Local, record.Pose);
 		record.Evaluated = true;
+		if (record.Debug)
+			CaptureDebugSnapshot(record, graphDeltaTime, true);
+	}
+
+	void AnimationSystem::CaptureDebugSnapshot(AnimatorRecord& record, float deltaTime, bool posed) const
+	{
+		GraphDebugState& debug = *record.Debug;
+		GraphPlayback& graph = *record.Graph;
+		AnimationGraphSnapshot::UpdateInfo info;
+		info.Update = m_UpdateIndex;
+		info.DeltaTime = deltaTime;
+		info.Posed = posed;
+		info.WorldTransform = graph.WorldTransform;
+		// Prepared for the graph when it was made (PrepareGraph): the capture copies without allocating.
+		debug.Snapshot.Capture(*graph.Instance, graph.Tracker, info);
+		debug.HasSnapshot = true;
+		debug.PostPhysicsPending = graph.PostPhysicsPending;
+		if (!debug.PostPhysicsPending)
+			FinishDebugSnapshot(record);
+	}
+
+	void AnimationSystem::FinishDebugSnapshot(AnimatorRecord& record) const
+	{
+		GraphDebugState& debug = *record.Debug;
+		debug.PostPhysicsPending = false;
+		if (debug.Recording && debug.Recording->IsActive())
+			debug.Recording->Add(debug.Snapshot);
 	}
 
 	void AnimationSystem::StepRecord(AnimatorRecord& record, float deltaTime, EvaluationScratch& scratch) const
@@ -1896,6 +1958,113 @@ namespace Strata
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
 		return record && record->Active && record->Graph ? record->Graph->Instance.get() : nullptr;
+	}
+
+	////////////////////////////////////////////////////////////////////////////////
+	// Graph debugging
+	////////////////////////////////////////////////////////////////////////////////
+
+	void AnimationSystem::UpdateDebugState(AnimatorRecord& record)
+	{
+		if (!record.Debug)
+			return;
+		const bool watched = record.Debug->Debugging || record.Debug->Recording;
+		if (record.Graph && record.Graph->Instance)
+			record.Graph->Instance->SetDebugging(watched);
+		if (!watched)
+		{
+			record.Debug.reset();
+			return;
+		}
+		// Sized for the graph here, on the main thread, so the update's jobs copy into it without allocating.
+		if (record.Graph && record.Graph->Instance && !record.Debug->Snapshot.IsPreparedFor(record.Graph->Instance->GetDefinition()))
+		{
+			record.Debug->Snapshot.Prepare(record.Graph->Instance->GetSharedDefinition());
+			record.Debug->HasSnapshot = false;
+		}
+	}
+
+	bool AnimationSystem::SetGraphDebugging(Entity animator, bool debugging)
+	{
+		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		if (!record)
+			return false;
+		if (debugging && !record->Debug)
+			record->Debug = CreateScope<GraphDebugState>();
+		if (record->Debug)
+			record->Debug->Debugging = debugging;
+		UpdateDebugState(*record);
+		return true;
+	}
+
+	bool AnimationSystem::IsGraphDebugging(Entity animator) const
+	{
+		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		return record && record->Debug && record->Debug->Debugging;
+	}
+
+	const AnimationGraphSnapshot* AnimationSystem::FindGraphSnapshot(Entity animator) const
+	{
+		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		// An inactive animator's last snapshot, or one of a graph it no longer plays, is no latest update.
+		return record && record->Active && record->Graph && record->Debug && record->Debug->HasSnapshot ? &record->Debug->Snapshot : nullptr;
+	}
+
+	bool AnimationSystem::CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot)
+	{
+		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		if (!record || !record->Active || !record->Graph || !record->Graph->Instance)
+			return false;
+		GraphPlayback& graph = *record->Graph;
+		AnimationGraphSnapshot::UpdateInfo info;
+		info.Update = m_UpdateIndex;
+		info.Posed = record->PoseVersion != 0 && !record->PoseStale;
+		info.WorldTransform = graph.WorldTransform;
+		if (record->Debug && record->Debug->HasSnapshot)
+			info.DeltaTime = record->Debug->Snapshot.DeltaTime;
+		outSnapshot.Capture(*graph.Instance, graph.Tracker, info);
+		return true;
+	}
+
+	Ref<AnimationGraphRecording> AnimationSystem::StartGraphRecording(Entity animator, uint32_t capacity)
+	{
+		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		if (!record || !record->Active || !record->Graph || !record->Graph->Instance)
+			return nullptr;
+		if (!record->Debug)
+			record->Debug = CreateScope<GraphDebugState>();
+		if (record->Debug->Recording)
+			record->Debug->Recording->SetActive(false);
+		record->Debug->Recording = CreateRef<AnimationGraphRecording>(record->Graph->Instance->GetSharedDefinition(), capacity);
+		UpdateDebugState(*record);
+		return record->Debug->Recording;
+	}
+
+	Ref<AnimationGraphRecording> AnimationSystem::StopGraphRecording(Entity animator)
+	{
+		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		if (!record || !record->Debug || !record->Debug->Recording)
+			return nullptr;
+		Ref<AnimationGraphRecording> recording = std::move(record->Debug->Recording);
+		recording->SetActive(false);
+		UpdateDebugState(*record);
+		return recording;
+	}
+
+	Ref<AnimationGraphRecording> AnimationSystem::FindGraphRecording(Entity animator) const
+	{
+		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		return record && record->Debug ? record->Debug->Recording : nullptr;
+	}
+
+	bool AnimationSystem::SetGraphParameterValue(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
+	{
+		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		if (!record)
+			return false;
+		CommandAssets(*record);
+		const AssetSet* set = FindSet(*record);
+		return set && set->Graph && SetGraphParameter(*record, *set, name, type, value);
 	}
 
 	std::vector<AnimatorParameterValue> AnimationSystem::GetParameters(Entity animator) const

@@ -1,3 +1,4 @@
+#include "Editor/AnimationDebugger.h"
 #include "Editor/AssetEdit.h"
 #include "Editor/AssetFileAction.h"
 #include "Editor/ClipSetupEdit.h"
@@ -144,53 +145,6 @@ namespace Strata
 				{ "clips", std::move(clips) } };
 		}
 
-		// A graph parameter's value as JSON: a number, a bool, an id (its hash as "#" and 16 hex digits: ids keep no names at
-		// run time; animation.preview takes the same text back), a vector [x, y, z], or a target (null while unset).
-		nlohmann::json DescribeGraphParameter(GraphParameterType type, const GraphParameterValue& value)
-		{
-			switch (type)
-			{
-				case GraphParameterType::Float: return value.Float;
-				case GraphParameterType::Bool:
-				case GraphParameterType::Trigger: return value.Bool;
-				case GraphParameterType::ID: return value.ID == c_NoAnimationID ? nlohmann::json(nullptr) : nlohmann::json(fmt::format("#{:016X}", value.ID));
-				case GraphParameterType::Vector: return nlohmann::json::array({ value.Vector.x, value.Vector.y, value.Vector.z });
-				case GraphParameterType::Target:
-				{
-					if (!value.Target.IsSet())
-						return nullptr;
-					const glm::vec3& position = value.Target.Transform.Translation;
-					nlohmann::json target = { { "position", { position.x, position.y, position.z } } };
-					if (value.Target.TargetKind == AnimationTarget::Kind::Joint)
-						target["joint"] = fmt::format("{:016X}", value.Target.Joint);
-					return target;
-				}
-			}
-			return nullptr;
-		}
-
-		// An id's hash as animation.info reports it ("#" and 16 hex digits).
-		std::optional<AnimationID> ParseIDHash(std::string_view text)
-		{
-			if (text.size() != 17 || text[0] != '#')
-				return std::nullopt;
-			AnimationID id = 0;
-			for (const char digit : text.substr(1))
-			{
-				uint64_t value = 0;
-				if (digit >= '0' && digit <= '9')
-					value = static_cast<uint64_t>(digit - '0');
-				else if (digit >= 'A' && digit <= 'F')
-					value = static_cast<uint64_t>(digit - 'A' + 10);
-				else if (digit >= 'a' && digit <= 'f')
-					value = static_cast<uint64_t>(digit - 'a' + 10);
-				else
-					return std::nullopt;
-				id = (id << 4) | value;
-			}
-			return id;
-		}
-
 		// A preview's graph parameter values from a command's object {name: value}: numbers are Float, booleans Bool (also
 		// for triggers), strings ID (a name, or a hash as animation.info reports it: "#" and 16 hex digits) and [x, y, z]
 		// arrays Vector parameters. False with the reason for other values.
@@ -219,7 +173,7 @@ namespace Strata
 				{
 					parameter.Type = GraphParameterType::ID;
 					const std::string text = value.get<std::string>();
-					const std::optional<AnimationID> hash = ParseIDHash(text);
+					const std::optional<AnimationID> hash = ParseGraphIDHash(text);
 					parameter.Value.ID = hash ? *hash : MakeAnimationID(text);
 				}
 				else if (value.is_array() && value.size() == 3 && value[0].is_number() && value[1].is_number() && value[2].is_number())
@@ -254,7 +208,7 @@ namespace Strata
 				const AnimationGraphDefinition& definition = graph->GetDefinition();
 				nlohmann::json parameters = nlohmann::json::object();
 				for (size_t index = 0; index < definition.GetParameters().size(); index++)
-					parameters[definition.GetParameters()[index].Name] = DescribeGraphParameter(definition.GetParameters()[index].Type, graph->GetParameters()[index]);
+					parameters[definition.GetParameters()[index].Name] = DescribeGraphValue(definition.GetParameters()[index].Type, graph->GetParameters()[index]);
 				nlohmann::json nodes = nlohmann::json::array();
 				for (const GraphNodeIndex node : graph->GetActiveNodes())
 					nodes.push_back(definition.GetNode(node).Path);

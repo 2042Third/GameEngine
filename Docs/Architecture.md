@@ -2756,7 +2756,10 @@ system, not to entities: a character's joints add no entities and no transform c
   controllers as tables (`UI/AnimationAssetViews`; each field has a least width in font sizes, which is also its share
   of a wider table, and a tab narrower than a table's least width scrolls it sideways instead of squeezing names and
   numbers into ellipses) and shows skeletons and clips, and the Inspector shows a playing animator's state and
-  parameters.
+  parameters. The graph debugger reads the running game through `AnimationSystem`'s snapshots: an animator someone
+  watches is copied at the end of its update into storage prepared for its graph (nothing is spent for the others), and
+  a recording is a ring of such snapshots that outlives play mode; `animation.debug`, `animation.record` and
+  `animation.setParameter` give agents the same (DeveloperGuide.md, "Animation debugging").
 
 ## World partition
 

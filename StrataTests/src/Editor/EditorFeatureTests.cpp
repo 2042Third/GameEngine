@@ -119,9 +119,23 @@ TEST_SUITE("Editor.FeatureTest")
 		const nlohmann::json edit = editor.Run("component.set", { { "entity", sign }, { "component", "Text" }, { "values", { { "Text", "Edited while playing" } } } });
 		CHECK(edit.contains("warning"));
 
+		// The graph debugger's commands on the animator of the animation graph: its latest update, a parameter set to the value
+		// it has (the scenario plays on unchanged) and a recording of the updates until the game quits, kept after play.
+		const std::string graphRig = editor.FindEntity("Graph Rig");
+		const nlohmann::json debugged = editor.Run("animation.debug", { { "entity", graphRig } });
+		CHECK_FALSE(debugged["nodes"].empty());
+		CHECK_FALSE(debugged["tasks"].empty());
+		const nlohmann::json speed = debugged["parameters"]["Speed"];
+		CHECK(editor.Run("animation.setParameter", { { "entity", graphRig }, { "parameter", "Speed" }, { "value", speed } })["value"] == speed);
+		CHECK(editor.Run("animation.record", { { "entity", graphRig }, { "action", "start" }, { "updates", 16 } })["recording"] == true);
+
 		// The game quits after the scenario: play mode stops.
 		PlayFeatureQuitFrame(*played, *engine, [&]() { editor.Context.Update(Timestep(c_FeatureFrameTime)); });
 		CHECK_FALSE(editor.Context.IsPlaying());
+		const nlohmann::json recorded = editor.Run("animation.record", { { "entity", graphRig }, { "action", "stop" } });
+		CHECK(recorded["recording"] == false);
+		CHECK(recorded["updates"].get<uint32_t>() >= 1);
+		CHECK(editor.Run("animation.debug", { { "entity", graphRig }, { "update", -1 } })["recording"]["active"] == false);
 		CHECK_FALSE(played->IsRunning());
 		CheckFeatureJournal(*played, *engine);
 		// The edited scene is untouched by play mode.
