@@ -12,7 +12,9 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
+#include <Strata/Animation/Graph/AnimationGraphInstance.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -21,8 +23,10 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include <spdlog/fmt/fmt.h>
 
+#include <glm/glm.hpp>
+
 #include <algorithm>
-#include <cstring>
+#include <cmath>
 
 namespace Strata
 {
@@ -55,25 +59,42 @@ namespace Strata
 
 	}
 
+	AnimationGraphDebuggerView::AnimationGraphDebuggerView()
+		: m_RecordTooltip(fmt::format("Record the animator's updates (the last {})", AnimationGraphRecording::c_DefaultCapacity))
+	{
+	}
+
 	void AnimationGraphDebuggerView::Draw(EditorPanelContext& context, AnimationGraphEditorState& state)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		EditorContext& editor = context.Context;
 		const UUID target = state.GetDebugTarget();
 		const Entity entity = target != UUID::Null() ? editor.GetActiveScene()->GetEntityByUUID(target) : Entity();
-		if (!entity)
+		const AnimationDebugger::Recording* recorded = target != UUID::Null() ? editor.GetAnimationDebugger().FindRecordingEntry(target) : nullptr;
+		if (!entity && !recorded)
 		{
+			DrawRecordings(context, state, false);
 			UI::CenteredText("AnimationGraph.Debugger.Empty", editor.IsPlaying() ? "Select an animator that plays this graph to debug it"
 				: "Play the scene and select an animator that plays this graph to debug it", colors.TextSecondary);
 			return;
 		}
-		const Ref<AnimationGraphRecording> recording = editor.GetAnimationDebugger().FindRecording(target);
-		const bool live = editor.IsPlaying() && state.GetReviewIndex() < 0;
+		const Ref<AnimationGraphRecording> recording = recorded ? recorded->Updates : nullptr;
 		const AnimationGraphSnapshot* snapshot = state.GetDebugView().GetSnapshot();
+		// The running game's animator, while its latest update is shown (its parameters are edited live).
+		const AnimationGraphInstance* liveInstance = nullptr;
+		if (entity && editor.IsPlaying() && state.GetReviewIndex() < 0)
+		{
+			const AnimationSystem* system = editor.GetActiveScene()->GetSystem<AnimationSystem>();
+			liveInstance = system ? system->FindGraphInstance(entity) : nullptr;
+		}
+		const bool live = liveInstance != nullptr;
 
-		// Who is debugged, and what is shown of it.
+		// Who is debugged (by the name recorded once the animator is gone), and what is shown of it.
 		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted(entity.GetName().c_str());
+		if (entity)
+			ImGui::TextUnformatted(entity.GetName().c_str());
+		else
+			ImGui::Text("%s (gone)", recorded->Name.c_str());
 		ImGui::SameLine();
 		if (live)
 			UI::Pill("AnimationGraph.Debugger.Mode", Icons::Radio, "Live", colors.Success, "The running game's latest update");
@@ -82,7 +103,9 @@ namespace Strata
 		else
 			UI::Pill("AnimationGraph.Debugger.Mode", Icons::Circle, "Nothing to show", colors.TextSecondary, "Play the scene, or record the animator");
 
-		DrawRecorder(context, state, recording.get(), live);
+		// One line over the columns, so that a short panel keeps its rows in view.
+		DrawRecordings(context, state, true);
+		DrawRecorder(context, state, recording.get(), live, entity && editor.IsPlaying());
 		if (!snapshot)
 			return;
 		if (target != m_LogTarget)
@@ -101,11 +124,14 @@ namespace Strata
 			return;
 		ImGui::TableNextColumn();
 		if (ImGui::BeginChild("##ParametersColumn"))
-			DrawParameters(context, state, *snapshot, live);
+			DrawParameters(context, state, *snapshot, liveInstance);
 		ImGui::EndChild();
 		ImGui::TableNextColumn();
 		if (ImGui::BeginChild("##TasksColumn"))
+		{
+			DrawRootMotion(*snapshot);
 			DrawTasks(*snapshot);
+		}
 		ImGui::EndChild();
 		ImGui::TableNextColumn();
 		if (ImGui::BeginChild("##EventsColumn"))
@@ -117,7 +143,8 @@ namespace Strata
 		ImGui::EndTable();
 	}
 
-	void AnimationGraphDebuggerView::DrawRecorder(EditorPanelContext& context, AnimationGraphEditorState& state, const AnimationGraphRecording* recording, bool live)
+	void AnimationGraphDebuggerView::DrawRecorder(EditorPanelContext& context, AnimationGraphEditorState& state, const AnimationGraphRecording* recording, bool live,
+		bool canRecord)
 	{
 		ImGui::SameLine();
 		EditorContext& editor = context.Context;
@@ -129,7 +156,7 @@ namespace Strata
 			if (UI::IconButton("AnimationGraph.Debugger.Stop", Icons::Square, "Stop recording (the recorded updates stay to be reviewed)"))
 				RunEditorCommand(editor, context.Commands, "animation.record", { { "entity", entity }, { "action", "stop" } });
 		}
-		else if (UI::IconButton("AnimationGraph.Debugger.Record", Icons::CircleDot, "Record the animator's updates (the last 600)", playing))
+		else if (UI::IconButton("AnimationGraph.Debugger.Record", Icons::CircleDot, m_RecordTooltip.c_str(), canRecord))
 		{
 			if (!RunEditorCommand(editor, context.Commands, "animation.record", { { "entity", entity }, { "action", "start" } }).is_null())
 				state.SetReviewIndex(-1);
@@ -146,7 +173,7 @@ namespace Strata
 		if (UI::IconButton("AnimationGraph.Debugger.StepForward", Icons::StepForward, "The update after", count > 0 && shown >= 0 && shown < last))
 			state.SetReviewIndex(shown + 1);
 		ImGui::SameLine();
-		if (UI::IconButton("AnimationGraph.Debugger.Live", Icons::Radio, "Back to the running game's latest update", playing && !live))
+		if (UI::IconButton("AnimationGraph.Debugger.Live", Icons::Radio, "Back to the running game's latest update", canRecord && !live))
 			state.SetReviewIndex(-1);
 
 		ImGui::SameLine();
@@ -171,16 +198,103 @@ namespace Strata
 		}
 	}
 
+	void AnimationGraphDebuggerView::DrawRecordings(EditorPanelContext& context, AnimationGraphEditorState& state, bool sameLine)
+	{
+		// The recordings of animators that played this controller: one not selected, or gone (spawned by the game, which
+		// stopped), is reviewed by choosing it here.
+		const AnimationDebugger& debugger = context.Context.GetAnimationDebugger();
+		const AssetHandle controller = state.GetController();
+		const AnimationDebugger::Recording* chosen = nullptr;
+		size_t available = 0;
+		for (const AnimationDebugger::Recording& entry : debugger.GetRecordings())
+		{
+			if (entry.Controller != controller)
+				continue;
+			available++;
+			if (entry.Entity == state.GetDebugTarget())
+				chosen = &entry;
+		}
+		if (available == 0)
+			return;
+		if (sameLine)
+			ImGui::SameLine();
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+		if (ImGui::BeginCombo("##Recordings", chosen ? chosen->Name.c_str() : "Recordings"))
+		{
+			int id = 0;
+			for (const AnimationDebugger::Recording& entry : debugger.GetRecordings())
+			{
+				if (entry.Controller != controller)
+					continue;
+				ImGui::PushID(id++);
+				if (ImGui::Selectable(entry.Name.c_str(), &entry == chosen))
+				{
+					state.SetDebugTarget(entry.Entity);
+					state.SetReviewIndex(-1);
+				}
+				ImGui::PopID();
+			}
+			ImGui::EndCombo();
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			ImGui::SetTooltip("The recordings of animators that played this graph (kept until the project closes)");
+		UI::ItemProbe::Record("AnimationGraph.Debugger.Recordings", true, 0, chosen ? std::string_view(chosen->Name) : std::string_view());
+	}
+
+	void AnimationGraphDebuggerView::DrawRootMotion(const AnimationGraphSnapshot& snapshot)
+	{
+		// Esoterica's root motion debugger in one line: where the update moved the character (why it drifts).
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const glm::vec3& move = snapshot.RootMotion.Translation;
+		const float turn = glm::degrees(2.0f * std::acos(std::min(std::abs(snapshot.RootMotion.Rotation.w), 1.0f)));
+		std::array<char, 96> text {};
+		const auto result = fmt::format_to_n(text.data(), text.size() - 1, "Root motion ({:.3f}, {:.3f}, {:.3f}), turn {:.1f} deg", move.x, move.y, move.z, turn);
+		const std::string_view line(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
+		ImGui::TextColored(colors.TextSecondary, "%.*s", static_cast<int>(line.size()), line.data());
+		UI::ItemProbe::Record("AnimationGraph.Debugger.RootMotion", true, 0, line);
+	}
+
 	void AnimationGraphDebuggerView::SetParameter(EditorPanelContext& context, AnimationGraphEditorState& state, const std::string& name, nlohmann::json value)
 	{
 		RunEditorCommand(context.Context, context.Commands, "animation.setParameter",
 			{ { "entity", UUIDToJson(state.GetDebugTarget()) }, { "parameter", name }, { "value", std::move(value) } });
 	}
 
-	void AnimationGraphDebuggerView::DrawParameters(EditorPanelContext& context, AnimationGraphEditorState& state, const AnimationGraphSnapshot& snapshot, bool editable)
+	void AnimationGraphDebuggerView::FinishEdit(EditorPanelContext& context, AnimationGraphEditorState& state, const AnimationParameterDefinition& parameter, size_t index)
 	{
+		// Drags send their value once, when they end (one command, one journal entry, per drag); the widget shows the value
+		// being dragged until then.
+		if (m_EditedParameter != index)
+			return;
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			if (parameter.Type == GraphParameterType::Float)
+				SetParameter(context, state, parameter.Name, m_EditedValue.Float);
+			else
+				SetParameter(context, state, parameter.Name, nlohmann::json::array({ m_EditedValue.Vector.x, m_EditedValue.Vector.y, m_EditedValue.Vector.z }));
+			m_EditedParameter = c_NoParameter;
+		}
+		else if (!ImGui::IsItemActive())
+			m_EditedParameter = c_NoParameter;
+	}
+
+	void AnimationGraphDebuggerView::DrawParameters(EditorPanelContext& context, AnimationGraphEditorState& state, const AnimationGraphSnapshot& snapshot,
+		const AnimationGraphInstance* live)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const AnimationGraphDefinition& definition = *snapshot.Definition;
 		const std::span<const AnimationParameterDefinition> parameters = definition.GetParameters();
+		// Live: the game's current values, which a pause does not hold back (the snapshot's are those its latest update began
+		// with); otherwise the reviewed update's.
+		if (live && live->GetSharedDefinition() != snapshot.Definition)
+			live = nullptr;
+		const bool editable = live != nullptr;
+		const std::span<const GraphParameterValue> values = live ? live->GetParameters() : std::span<const GraphParameterValue>(snapshot.Parameters);
+		if (!editable)
+		{
+			m_EditedParameter = c_NoParameter;
+			m_IDParameter = c_NoParameter;
+		}
 		if (m_KeysDefinition != snapshot.Definition)
 		{
 			m_KeysDefinition = snapshot.Definition;
@@ -200,24 +314,29 @@ namespace Strata
 		ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.0f);
 		ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 2.0f);
 		ImGui::BeginDisabled(!editable);
-		for (size_t index = 0; index < parameters.size() && index < snapshot.Parameters.size(); index++)
+		for (size_t index = 0; index < parameters.size() && index < values.size(); index++)
 		{
 			const AnimationParameterDefinition& parameter = parameters[index];
-			GraphParameterValue value = snapshot.Parameters[index];
+			GraphParameterValue value = m_EditedParameter == index ? m_EditedValue : values[index];
+			const bool consumed = index < snapshot.ConsumedTriggers.size() && snapshot.ConsumedTriggers[index] != 0;
 			ImGui::PushID(static_cast<int>(index));
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 			ImGui::AlignTextToFramePadding();
 			ImGui::TextUnformatted(parameter.Name.c_str());
 			ImGui::TableNextColumn();
-			ImGui::SetNextItemWidth(-FLT_MIN);
+			ImGui::SetNextItemWidth(consumed ? -ImGui::CalcTextSize("consumed").x - ImGui::GetStyle().ItemSpacing.x : -FLT_MIN);
 			std::array<char, 64> text {};
 			std::string_view shown;
 			switch (parameter.Type)
 			{
 				case GraphParameterType::Float:
 					if (ImGui::DragFloat("##Value", &value.Float, 0.01f))
-						SetParameter(context, state, parameter.Name, value.Float);
+					{
+						m_EditedParameter = index;
+						m_EditedValue = value;
+					}
+					FinishEdit(context, state, parameter, index);
 					shown = FormatGraphValue(GraphValueType::Float, value, text);
 					break;
 				case GraphParameterType::Bool:
@@ -229,17 +348,35 @@ namespace Strata
 				case GraphParameterType::ID:
 				{
 					shown = FormatGraphValue(GraphValueType::ID, value, text);
-					// Ids keep no names at run time: the hash shows, a name typed sets it (Enter).
-					if (ImGui::InputTextWithHint("##Value", std::string(shown).c_str(), &m_IDText, ImGuiInputTextFlags_EnterReturnsTrue))
+					// Ids keep no names at run time: the hash shows, a name typed sets it (Enter). Only the row being typed in
+					// holds the text.
+					m_IDScratch.clear();
+					std::string* buffer = m_IDParameter == index ? &m_IDText : &m_IDScratch;
+					if (ImGui::InputTextWithHint("##Value", text.data(), buffer, ImGuiInputTextFlags_EnterReturnsTrue))
 					{
-						SetParameter(context, state, parameter.Name, m_IDText);
+						SetParameter(context, state, parameter.Name, *buffer);
 						m_IDText.clear();
+						m_IDParameter = c_NoParameter;
+					}
+					else if (ImGui::IsItemActive() && m_IDParameter != index)
+					{
+						m_IDText = *buffer;
+						m_IDParameter = index;
+					}
+					else if (!ImGui::IsItemActive() && m_IDParameter == index)
+					{
+						m_IDText.clear();
+						m_IDParameter = c_NoParameter;
 					}
 					break;
 				}
 				case GraphParameterType::Vector:
 					if (ImGui::DragFloat3("##Value", &value.Vector.x, 0.01f))
-						SetParameter(context, state, parameter.Name, nlohmann::json::array({ value.Vector.x, value.Vector.y, value.Vector.z }));
+					{
+						m_EditedParameter = index;
+						m_EditedValue = value;
+					}
+					FinishEdit(context, state, parameter, index);
 					shown = FormatGraphValue(GraphValueType::Vector, value, text);
 					break;
 				case GraphParameterType::Target:
@@ -247,7 +384,23 @@ namespace Strata
 					ImGui::TextUnformatted(shown.data(), shown.data() + shown.size());
 					break;
 			}
-			UI::ItemProbe::Record(m_ParameterKeys[index], editable, 0, shown);
+			// The probe is the value widget's; a trigger the update consumed (set as it began, reset by a transition or a
+			// clip's reset in it) says so after it.
+			std::array<char, 80> probe {};
+			std::string_view probeText = shown;
+			if (consumed)
+			{
+				const auto result = fmt::format_to_n(probe.data(), probe.size() - 1, "{}, consumed", shown);
+				probeText = std::string_view(probe.data(), std::min<size_t>(static_cast<size_t>(result.size), probe.size() - 1));
+			}
+			UI::ItemProbe::Record(m_ParameterKeys[index], editable, 0, probeText);
+			if (consumed)
+			{
+				ImGui::SameLine();
+				ImGui::TextColored(colors.Info, "consumed");
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+					ImGui::SetTooltip("Set as the update began; a transition or a clip's reset consumed it in the update");
+			}
 			ImGui::PopID();
 		}
 		ImGui::EndDisabled();

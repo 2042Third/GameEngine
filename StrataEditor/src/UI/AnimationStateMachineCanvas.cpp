@@ -536,6 +536,7 @@ namespace Strata
 			if (!debugging)
 				continue;
 			std::array<char, 32> text {};
+			std::array<char, 16> labelText {};
 			std::string_view probe = "idle";
 			if (debug)
 			{
@@ -543,7 +544,8 @@ namespace Strata
 				probe = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
 				// The progress at the arrow's middle, on a plate.
 				const ImVec2 middle((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f);
-				const std::string_view label = probe.substr(9);
+				const auto labelResult = fmt::format_to_n(labelText.data(), labelText.size() - 1, "{:.2f}", debug->Progress);
+				const std::string_view label(labelText.data(), std::min<size_t>(static_cast<size_t>(labelResult.size), labelText.size() - 1));
 				ImFont* font = ImGui::GetFont();
 				const float fontSize = ImGui::GetFontSize() * GetZoom();
 				if (fontSize >= 5.0f)

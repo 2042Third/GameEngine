@@ -13,6 +13,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphInstance.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -48,15 +49,22 @@ namespace
 		return text.rfind(prefix, 0) == 0;
 	}
 
-	// The graph's parameter Raised in the running game.
-	bool IsRaised(HarnessEditor& editor)
+	// A parameter of the graph rig's in the running game.
+	GraphParameterValue Parameter(HarnessEditor& editor, std::string_view name)
 	{
 		Scene& scene = *editor.Context().GetActiveScene();
 		const AnimationSystem* system = scene.GetSystem<AnimationSystem>();
 		REQUIRE(system);
 		const AnimationGraphInstance* instance = system->FindGraphInstance(scene.GetEntityByUUID(*UUIDFromJson(nlohmann::json(c_GraphRig))));
 		REQUIRE(instance);
-		return instance->GetParameters()[static_cast<size_t>(instance->FindParameter("Raised"))].Bool;
+		const int32_t index = instance->FindParameter(name);
+		REQUIRE(index >= 0);
+		return instance->GetParameters()[static_cast<size_t>(index)];
+	}
+
+	bool IsRaised(HarnessEditor& editor)
+	{
+		return Parameter(editor, "Raised").Bool;
 	}
 
 }
@@ -149,11 +157,51 @@ TEST_SUITE("Editor.UI.AnimationGraph.Debugger")
 		REQUIRE(editor.Click("AnimationGraph.Debugger.Live"));
 		CHECK(editor.FramesUntil([&]() { return ProbeText("AnimationGraph.Debugger.Mode") == "Live"; }));
 		CHECK(UI::ItemProbe::Find("AnimationGraph.Debugger.Parameter.Raised")->Enabled);
+		CHECK(StartsWith(ProbeText("AnimationGraph.Debugger.RootMotion"), "Root motion ("));
+
+		// Paused, the live values still edit: a drag moves Speed as far as the mouse goes, and is sent once, when it ends.
+		editor.Run("play.pause", { { "paused", true } });
+		editor.Frames(2);
+		const float before = Parameter(editor, "Speed").Float;
+		const std::optional<UI::ItemProbe::Item> speed = UI::ItemProbe::Find("AnimationGraph.Debugger.Parameter.Speed");
+		REQUIRE(speed.has_value());
+		REQUIRE(speed->Enabled);
+		const ImVec2 start = speed->GetCenter();
+		editor.Harness.MoveMouse(start);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 5; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + 20.0f * static_cast<float>(step), start.y));
+			editor.Frames(1);
+		}
+		CHECK(Parameter(editor, "Speed").Float == before);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(Parameter(editor, "Speed").Float > before + 0.5f);
+		editor.Run("play.pause", { { "paused", false } });
 
 		// After play stops, the recording stays to be reviewed: its newest update.
 		editor.Run("play.stop");
 		REQUIRE(editor.FramesUntil([&]() { return ProbeText("AnimationGraph.Debugger.Mode") == "Review"; }));
 		CHECK(ProbeText("AnimationGraph.Debug.Node.Raised") == "active false");
+
+		// An animator the game spawned, recorded while it played, stays the debugger's after it is gone with the game.
+		editor.Run("play.start");
+		Scene& again = *editor.Context().GetActiveScene();
+		Entity spawned = again.CreateEntity("Spawned");
+		spawned.AddComponent<AnimatorComponent>(again.GetEntityByUUID(*UUIDFromJson(nlohmann::json(c_GraphRig))).GetComponent<AnimatorComponent>());
+		const UUID spawnedID = spawned.GetUUID();
+		editor.Run("selection.set", { { "entities", { UUIDToJson(spawnedID) } } });
+		REQUIRE(editor.FramesUntil([&]() { return graph->GetState().GetDebugTarget() == spawnedID && ProbeText("AnimationGraph.Debugger.Mode") == "Live"; }));
+		editor.Run("animation.record", { { "entity", UUIDToJson(spawnedID) }, { "action", "start" }, { "updates", 4 } });
+		editor.Frames(4);
+		editor.Run("play.stop");
+		REQUIRE(editor.FramesUntil([&]() { return ProbeText("AnimationGraph.Debugger.Mode") == "Review"; }));
+		CHECK(graph->GetState().GetDebugTarget() == spawnedID);
+		CHECK(ProbeText("AnimationGraph.Debugger.Recordings") == "Spawned");
+		CHECK(ProbeText("AnimationGraph.Debug.Node.Clip") == "active 1.00");
 	}
 
 	TEST_CASE("The state machine canvas debugs the selected animator: the active state, its weight and a transition's progress")

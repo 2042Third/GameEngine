@@ -119,9 +119,14 @@ namespace Strata
 		const AnimationBoneMaskOverlay& GetBoneMaskOverlay() const { return m_Overlay; }
 		AnimationBoneMaskOverlay& GetBoneMaskOverlay() { return m_Overlay; }
 
-		// The animator the debugger shows (Null: none): one playing the controller shown, by entity.
+		// The animator the debugger shows (Null: none): one playing the controller shown, by entity, or one recorded playing it
+		// (also once it is gone: spawned by the game).
 		UUID GetDebugTarget() const { return m_DebugTarget; }
 		void SetDebugTarget(UUID entity) { m_DebugTarget = entity; }
+		// The selection the debug target last followed: a newly selected animator that plays the controller becomes the
+		// target, one chosen otherwise (a recording) stays while the selection does not change.
+		UUID GetFollowedSelection() const { return m_FollowedSelection; }
+		void SetFollowedSelection(UUID entity) { m_FollowedSelection = entity; }
 		// The recorded update the views show (an index into the target's recording, oldest first), or -1: the live one while
 		// the game plays, the newest recorded one after.
 		int32_t GetReviewIndex() const { return m_ReviewIndex; }
@@ -145,6 +150,7 @@ namespace Strata
 		AssetHandle m_MaskSkeleton = UUID::Null();
 		AnimationBoneMaskOverlay m_Overlay;
 		UUID m_DebugTarget = UUID::Null();
+		UUID m_FollowedSelection = UUID::Null();
 		int32_t m_ReviewIndex = -1;
 		AnimationGraphDebugView m_DebugView;
 	};

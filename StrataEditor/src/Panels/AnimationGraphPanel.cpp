@@ -111,45 +111,53 @@ namespace Strata
 		}
 
 		// Before each panel of the graph editor that shows the update draws (a command run by a panel drawn before it, such as
-		// play.stop, may have released the snapshot shown): the animator the debugger shows (the selected one that plays the
-		// controller shown, else the one before while it still does) and the update the views show of it: a recorded one
-		// under review, the running game's latest, or after the game stopped the newest recorded one.
+		// play.stop, may have released the snapshot shown): the animator the debugger shows (a newly selected one that plays
+		// the controller shown, else the one before while it still does or a recording of it playing the controller is kept:
+		// one the game spawned stays after it is gone) and the update the views show of it: a recorded one under review, the
+		// running game's latest, or after the game stopped (or the animator went) the newest recorded one.
 		void ResolveDebugging(EditorPanelContext& context, AnimationGraphEditorState& state)
 		{
 			EditorContext& editor = context.Context;
 			Scene& scene = *editor.GetActiveScene();
+			AnimationDebugger& debugger = editor.GetAnimationDebugger();
 			const AssetHandle controller = state.GetController();
 			const Entity selected = editor.GetPrimarySelection();
-			if (PlaysController(selected, controller) && selected.GetUUID() != state.GetDebugTarget())
+			const UUID selectedID = selected ? selected.GetUUID() : UUID::Null();
+			if ((selectedID != state.GetFollowedSelection() || state.GetDebugTarget() == UUID::Null()) && PlaysController(selected, controller)
+				&& selectedID != state.GetDebugTarget())
 			{
-				state.SetDebugTarget(selected.GetUUID());
+				state.SetDebugTarget(selectedID);
 				state.SetReviewIndex(-1);
 			}
+			state.SetFollowedSelection(selectedID);
+
 			Entity target = state.GetDebugTarget() != UUID::Null() ? scene.GetEntityByUUID(state.GetDebugTarget()) : Entity();
+			const AnimationDebugger::Recording* recorded = state.GetDebugTarget() != UUID::Null() ? debugger.FindRecordingEntry(state.GetDebugTarget()) : nullptr;
+			if (recorded && recorded->Controller != controller)
+				recorded = nullptr;
 			if (!PlaysController(target, controller))
 			{
 				target = Entity();
-				state.SetDebugTarget(UUID::Null());
-				state.SetReviewIndex(-1);
+				if (!recorded)
+				{
+					state.SetDebugTarget(UUID::Null());
+					state.SetReviewIndex(-1);
+				}
 			}
 			const AnimationGraphSnapshot* shown = nullptr;
-			if (target)
+			if (target && editor.IsPlaying())
+				debugger.SetTarget(target.GetUUID());
+			const Ref<AnimationGraphRecording> recording = recorded ? recorded->Updates : nullptr;
+			const int32_t count = recording ? static_cast<int32_t>(recording->GetCount()) : 0;
+			if (count > 0 && state.GetReviewIndex() >= 0)
+				shown = &recording->Get(static_cast<uint32_t>(std::min(state.GetReviewIndex(), count - 1)));
+			else if (target && editor.IsPlaying())
 			{
-				AnimationDebugger& debugger = editor.GetAnimationDebugger();
-				if (editor.IsPlaying())
-					debugger.SetTarget(target.GetUUID());
-				const Ref<AnimationGraphRecording> recording = debugger.FindRecording(target.GetUUID());
-				const int32_t count = recording ? static_cast<int32_t>(recording->GetCount()) : 0;
-				if (count > 0 && state.GetReviewIndex() >= 0)
-					shown = &recording->Get(static_cast<uint32_t>(std::min(state.GetReviewIndex(), count - 1)));
-				else if (editor.IsPlaying())
-				{
-					const AnimationSystem* system = scene.GetSystem<AnimationSystem>();
-					shown = system ? system->FindGraphSnapshot(target) : nullptr;
-				}
-				else if (count > 0)
-					shown = &recording->Get(static_cast<uint32_t>(count - 1));
+				const AnimationSystem* system = scene.GetSystem<AnimationSystem>();
+				shown = system ? system->FindGraphSnapshot(target) : nullptr;
 			}
+			else if (count > 0)
+				shown = &recording->Get(static_cast<uint32_t>(count - 1));
 			state.GetDebugView().Show(shown);
 		}
 
