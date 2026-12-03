@@ -312,8 +312,7 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   into fixed lists and never allocate per update; documents are validated, never asserted on
   ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
 - A graph's Clip node poses as a version 1 state does (shared `AnimationPlayhead`, `RootMotionMath`): change both
-  players together. Nodes that need the world request probes and finish after physics
-  ([Animation IK](Docs/DeveloperGuide.md#animation-ik)).
+  players together.
 
 ## Worlds
 

@@ -125,7 +125,9 @@ Double-click the node (or choose **Open states**) to see its states as boxes:
   run); `MatchSyncEventIDAndPercentage` starts the target at the event of the same name and as far through it (a
   landing that goes on with the foot it lands on); `OffsetTimeInSeconds` starts it later (past a jump's crouch).
 - Triggers a transition tests are used up when it fires. A transition can fire while another blends (an interruption):
-  the blends chain and nothing snaps.
+  the blends chain and nothing snaps. A trigger no transition can use yet stays set until one fires; for an action that
+  a second press should restart, give it a transition from **any state** with **Can Transition To Self**, so the press
+  is used at once instead of firing after the action ends.
 - An **off state** (**Is Off State** in its properties) plays nothing: in a layer it leaves the body to what is below.
 
 The robot's `Locomotion` machine has four states. `Move` blends idle, walk and run by speed. `Jump` and `WalkJump` are
@@ -166,8 +168,12 @@ while the panel shows a mask. A `BoneMask` node then names the mask in the graph
 
 A layer whose input is a state machine with an off state is the usual way to play actions over locomotion: while the
 machine is in its off state the layer weighs nothing, and its other states fade in and out with their transitions. The
-robot's `Gestures` machine (`None`, `Wave`, `ThumbsUp`, each gesture able to interrupt the other) is an Overlay layer
-under the `UpperBody` mask (legs, hips and feet 0, the abdomen 0.5, the rest 1), so it waves while it walks or runs.
+robot's `Gestures` machine (`None`, `Wave`, `ThumbsUp`, each entered from any state, so a gesture interrupts the other
+and a second press restarts it) is an Overlay layer, so it waves while it walks or runs. A state can give the layer its
+own mask (its **Layer Bone Mask** result): the robot's `Wave` takes only the head and right arm (`WaveArm`), `ThumbsUp`
+the head and both forearms it moves (`ThumbsUpArm`). Mask only the joints the gesture's clip animates: a joint a clip
+does not animate plays its rest pose, so a broad mask (the whole upper body) holds the free arm and torso still and
+stops them swinging with the walk.
 
 ## Feet on the ground and hands on targets
 
@@ -228,7 +234,8 @@ since walk and run both step while they blend) and `MenuRobot` makes the menu's 
 
 ## Checking it in play
 
-Press Play. Select the character: the Inspector shows its state (of the outermost state machine) and its Float, Bool
+Press Play. Select the character: the Inspector shows its state (of the outermost state machine; with layers, the base's
+machine comes before a layer's) and its Float, Bool
 and Trigger parameters as the game sets them. Agents read the
 same with `animation.info {"entity": ...}` (the state, every parameter, the nodes that ran). When the character does
 something unexpected, check in this order: the parameter values (is the script setting what the graph reads?), the
@@ -241,11 +248,14 @@ Everything above is a command an agent (or a script of commands) can run: `animg
 `animgraph.connect`, `animgraph.addState`, `animgraph.addTransition` and the other `animgraph.*` commands for the graph,
 `clip.create` and the other `clip.*` commands for clip setups. The robot was built that way; the Developer Guide's [A
 character's graph: the Third-Person robot](../DeveloperGuide.md#a-characters-graph-the-third-person-robot) lists the
-steps, and the `strata-editor-automation` skill shows the commands.
+steps, and the `strata-editor-automation` skill shows the commands (its character recipe runs as a test on the feature
+project's arm).
 
 ## Limits
 
 - Graphs play forwards: a negative Animator **Speed** holds them (a Clip node's own **Speed** may be negative).
 - Not yet: ragdolls, aim and orientation warps, graphs that reference other graphs, float curves in clips, and
   retargeting clips between skeletons.
-- Foot sliding is tuned by eye (a clip's speed against the character's); Lock Feet needs root motion.
+- Foot sliding is matched by measurement, not removed: the ground speed a clip shows is its planted foot's speed in the
+  clip times the model's scale and the Clip node's **Speed**; set **Speed** so that it meets the character's. Clips whose
+  left and right steps differ still slide a little on one foot. Lock Feet removes sliding but needs root motion.

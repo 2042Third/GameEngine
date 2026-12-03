@@ -12,7 +12,7 @@ itself when nobody touches the menu. An AI agent made it through the editor alon
 
 | Engine feature | Where |
 | --- | --- |
-| An animation graph made through the editor's commands: idle, walk and run in one Blend1D over Speed, kept in step by the Foot events of their clip setups; jumps standing and running, the running one landing on the foot it comes down on (a synchronized transition); waves and thumbs up on the upper body (a masked layer) while the legs walk or run; and foot IK that keeps the feet on the slope and the step (the robot's feet are IK controls: FootIK's knees name its legs); Footstep events at the foot contacts ([Animation](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#animation)) | `Animations/Robot.stanimator`, `Animations/Robot.*.stclip`, `Scripts/Footsteps.cpp`, `Scenes/Course.stscene` (`Step`) |
+| An animation graph made through the editor's commands: idle, walk and run in one Blend1D over Speed, kept in step by the Foot events of their clip setups; jumps standing and running, the running one landing on the foot it comes down on (a synchronized transition); waves and thumbs up on the arm that makes them (a layer masked per gesture; a second press restarts one) while the legs walk or run; and foot IK that keeps the feet on the slope and the step (the robot's feet are IK controls: FootIK's knees name its legs); Footstep events at the foot contacts ([Animation](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#animation)) | `Animations/Robot.stanimator`, `Animations/Robot.*.stclip`, `Scripts/Footsteps.cpp`, `Scenes/Course.stscene` (`Step`) |
 | A character controller: camera-relative movement, running, jumps with coyote time, pushing a dynamic crate, checkpoints and falling off the islands | `Scripts/ThirdPersonPlayer.cpp`, `Scripts/Pushable.cpp` |
 | Input actions: the project's Gameplay map (Move, Look, Jump, Run, Wave, Dance, ThumbsUp, Respawn, Pause), which the scripts read instead of keys, so the controls change in the project's settings, not in code ([Input actions](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#input-actions-and-rebinding)) | `ThirdPerson.stproj`, `Scripts/ThirdPersonPlayer.cpp`, `Scripts/FollowCamera.cpp`, `Scripts/PauseMenu.cpp` |
 | A third-person camera that orbits with the mouse or the right stick, zooms, shortens its arm with a raycast so that walls never hide the player, and lets it out smoothly; it follows the robot as drawn between physics steps (`GetDrawnPosition`) | `Scripts/FollowCamera.cpp` |
@@ -64,12 +64,16 @@ that off). To start in the course, open `Scenes/Course.stscene` and press Play.
 ## How it was made
 
 The project began as `project.create` with the basic3d template. `asset.import` brought in the robot, 20 Platformer Kit
-models, the HDR sky, the sounds and the font; `animation.createController` made the robot's controller (its footstep
-event times were read off the clips' foot keys). Prefabs for the course's pieces (each model at twice its size, static
-with a mesh collider) and for the coin and the jump pad were made with `entity.create` and `prefab.create`, and the
-course was laid out on a 4 m grid with `prefab.instantiate {instances}`. The menus are `ui.create` presets with their
-`EventTarget`s on the scenes' Game entities; `scene.saveAs` made the menu and the loading scene, and
-`project.setStartScene` and `project.setExportSettings` made them the start and the export's loading scene.
+models, the HDR sky, the sounds and the font; `animation.createController` made the robot's first controller (its
+footstep event times were read off the clips' foot keys); `animation.upgradeController` turned it into an animation
+graph, which `clip.*` (foot sync tracks) and `animgraph.*` commands then reshaped into a synchronized walk and run,
+gestures masked to the arm that makes them and feet kept on the ground by `FootIK` (every step: [A character's graph:
+the Third-Person robot](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#a-characters-graph-the-third-person-robot)),
+and the `Step` of Island B was added to show the feet at two heights. Prefabs for the course's pieces (each model at
+twice its size, static with a mesh collider) and for the coin and the jump pad were made with `entity.create` and
+`prefab.create`, and the course was laid out on a 4 m grid with `prefab.instantiate {instances}`. The menus are
+`ui.create` presets with their `EventTarget`s on the scenes' Game entities; `scene.saveAs` made the menu and the loading
+scene, and `project.setStartScene` and `project.setExportSettings` made them the start and the export's loading scene.
 `StrataTests/Editor/ThirdPersonCommands.json.in` is the regression (CTest `StrataEditor.ThirdPerson`): it plays the
 menu and the course with simulated input and exports the game, whose headless runs play the attract mode.
 

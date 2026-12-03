@@ -1128,10 +1128,10 @@ graph debugger and the proof on the Third-Person robot with these docs (`ci/wave
 - **Tooling:** the Animation Graph panel (flow and state machine canvases, Parameters with a live preview,
   Properties, Validation, Bone masks), every edit an `animgraph.*` or `clip.*` command and one undo step;
   `animation.upgradeController` turns version 1 controllers into graphs, their events into clip setups.
-- **Proof:** the Third-Person robot is a graph made through commands only (a synchronized idle-walk-run blend, standing
-  and running jumps landing in step, waves and thumbs up on an upper-body layer while it moves, foot IK on its slopes
-  and a new step), checked by `StrataEditor.ThirdPerson`; `Animation.Graph.Blend2D` proves directional locomotion with
-  feet in phase on a test character.
+- **Proof:** the Third-Person robot is a graph made through editor commands (a synchronized idle-walk-run blend,
+  standing and running jumps landing in step, waves and thumbs up on a layer masked per gesture while it moves, foot IK
+  on its slopes and a new step), checked by `StrataEditor.ThirdPerson`; `Animation.Graph.Blend2D` proves directional
+  locomotion with feet in phase on a test character.
 - Open: `Perf.Animation.Graph1000` stays provisional until measured on the reference machine; foot sliding is tuned by
   eye; ragdolls (after physics joints), warps, referenced graphs, float curves, skeleton LOD, compressed clips and
   moving version 1 controllers onto the graph path wait (the Later list).

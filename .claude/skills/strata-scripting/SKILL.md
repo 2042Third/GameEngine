@@ -324,10 +324,11 @@ void OnAnimationEvent(std::string_view name) override // A clip setup's "Footste
   `Input::IsActionPressed`, not `IsActionDown`), `SetVector`, `SetID` and the Target setters. A setter of the wrong
   type, or a name the graph lacks, fails (and logs).
 - **`Play` and `CrossFade` on graphs** force a state of the graph's state machines by name (`"Locomotion/Dance"`, the
-  machine node's id and the state, when two machines have a state of that name); the machine takes it in its next
-  update and its own transitions go on from there. `Play` is a fade of 0, which restarts the state if it plays.
-  `GetCurrentState` and `GetNormalizedTime` answer for the outermost state machine; `Play(clip)` is refused by graphs.
-  Prefer parameters: a transition that tests them keeps the graph's blends and time matches.
+  machine node's id and the state, when two machines have a state of that name); the machine takes it in its next update
+  and its own transitions go on from there. `Play` is a fade of 0, which restarts the state if it plays.
+  `GetCurrentState` and `GetNormalizedTime` answer for the outermost state machine (with layers, the base's machine
+  before a layer's); `Play(clip)` is refused by graphs. Prefer parameters: a transition that tests them keeps the
+  graph's blends and time matches.
 - **Events from graphs** come from clip setups (`.stclip`, the `clip.*` commands): an ID track's events by their id,
   a Foot track's by their phase's name (`LeftFootDown`, `RightFootPassing`, `RightFootDown`, `LeftFootPassing`), once
   each, when they start. While two clips blend in step (walk into run) both emit their events: ignore a repeat within

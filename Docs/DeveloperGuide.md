@@ -2320,7 +2320,8 @@ them ([Graphs in the Animation system](#graphs-in-the-animation-system)). The pa
   world transform and inverse, probe results). The pre-physics stage borrows a worker's `PoseBufferPool`, free again when
   it returns: results the waiting tasks read move into the instance's own pool (`MovePendingResults`), so one worker serves
   any number of animators that wait for physics. Nodes that need the world after physics (foot IK) request **probes**
-  (`GraphContext::RequestProbe`, at most `MaxProbesPerUpdate` per node type) in their update; the animation system casts
+  (`GraphContext::RequestProbe`, at most `MaxProbesPerUpdate` per node type) in their update, never casting rays or
+  reading the scene themselves, and finish in post-physics tasks; the animation system casts
   them after physics and writes the results (`AnimationGraphInstance::GetProbeResults`) before the post-physics stage,
   which `ExecutePostPhysicsTasks` runs at the world transform physics left. `AnimationGraphDefinition` lays the nodes the
   root reaches out in dependency order in one aligned block (inputs before readers, the root last), bounds the tasks,
@@ -2806,7 +2807,8 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   grandparent as the middle joint and root; `FindDetachedChain(skeleton, effector, middle)` makes a chain of a named
   middle joint (the knee), its parent (the hip) and an effector that is no child of the leg
   (`TwoBoneIKChain::DetachedEffector`). It refuses joints that do not exist, a middle joint without a parent and an
-  effector that is the middle joint or one of its parents (turning the chain would move it). `SolvePose` takes the lower
+  effector that is the middle joint or one of its parents (turning the chain would move it); an effector that is the
+  middle joint's child makes the ordinary chain (a knee named for a foot that hangs from it). `SolvePose` takes the lower
   bone as the middle joint's distance to the control in the pose being solved, turns the root and middle joint, and
   writes the control's translation and rotation where the chain's tip ends, in the control's parent's space; it refuses
   (returns false, the pose unchanged) when that parent's frame has a scale of 0.
@@ -2838,10 +2840,12 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
 - **FootIK on IK-control feet:** the optional `LeftKnee` and `RightKnee` properties name the knees of a rig whose feet
   are controls (the Third-Person robot's `Foot.L` and `Foot.R` hang from `Bone`, not from the shins): with a knee named,
   that leg is a detached chain (`FindDetachedChain(skeleton, foot, knee)`; the knee's parent is the hip) and the foot
-  goes where the solved leg ends; without one, the foot's parent is the knee, as before. Feet that are controls do not
-  hang from the pelvis, so when the pelvis drops they move down with it before the legs are solved: each still ends its
-  leg, and the lower foot reaches its ground through the drop. The reach a culled animator publishes counts such a leg
-  from its hip as for any leg (`ExtendReach`).
+  goes where the solved leg ends; without one, the foot's parent is the knee, as before. Controls outside the pelvis
+  (hanging from the root) do not move with it, so when the pelvis drops they move down with it before the legs are
+  solved (`FootIKLeg::FollowsPelvis`; once, when both feet name the same control): each still ends its leg with its
+  length, and the lower foot reaches its ground through the drop. Controls below the pelvis move with it already and
+  are left alone. The reach a culled animator publishes (`ExtendReach`) counts such a leg from its hip to the knee, the
+  knee to the control (rest pose) and what hangs below the control.
 - **State between updates:** the foot IK task keeps its feet, pelvis offset and locks in its node (`FootIKRuntime`,
   reached through the task's pointer); only this animator's update and stages touch it, so evaluation stays parallel and
   deterministic (`Animation.Graph.IK` compares runs with 1 and 7 threads bit for bit).
@@ -2853,7 +2857,8 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   Animation system](#graphs-in-the-animation-system)); tests inject results with `GraphTestHarness::SetProbeResult`.
   Suites: `Animation.Graph.IK.Solver` (the solver), `Animation.Graph.IK` (the nodes on the harness) and
   `Animation.Graph.System` (FootIK through the system's probes on box3d colliders); the feature project's
-  `ArmIK.stanimator` uses both nodes.
+  `ArmIK.stanimator` uses both nodes, and `ArmGrip.stanimator` grounds the arm's `Grip` control (a joint under the
+  shoulder where the wrist rests) through FootIK's knees, checked by the feature test.
 
 ### Graphs in the Animation system
 
@@ -2934,11 +2939,12 @@ reported once.
   state the old one was in (or was asked for, with its fade), from the state's start, so a reload never sends a
   character back to its entry state. A request made before the graph's first update applies only to machines that start
   in that update; others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine
-  that runs (until the next update, with the request); `animation.info` reports them for graphs with one.
-  `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
-  `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter` takes its state
-  machine fallback as a template). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop`
-  and `Clip` are version 1's.
+  that runs, the first in the order the result's inputs reach them depth first (a `LayerBlend`'s Base before its layers,
+  whatever order the document lists the machines in), until the next update, with the request; `animation.info` reports
+  them for graphs with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the
+  instance (tools, `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter`
+  takes its state machine fallback as a template). Graphs play forwards: a negative component speed holds them.
+  `PlayOnStart`, `Loop` and `Clip` are version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
   Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
@@ -2971,8 +2977,11 @@ reported once.
 ### A character's graph: the Third-Person robot
 
 `Samples/ThirdPerson/Assets/Animations/Robot.stanimator` is the reference for a game character's graph: a version 2
-graph made in the editor through commands only, as agents make one (people do the same in the graph editor:
+graph made in the editor through commands, as agents make one (people do the same in the graph editor:
 [Manual/Animation.md](Manual/Animation.md)). Copy its shape for a new character and change the clips, speeds and joints.
+The command sequence that made it was not kept; the same recipe on the feature arm (clip setup with a Foot sync track,
+Move blend, jump, masked gesture layer with a restarting any-state transition, FootIK with knees) is a command script
+that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `StrataEditor.AnimationGraphCommands`).
 
 - **How it was made.** `animation.upgradeController {controller}` turned the version 1 controller (states Idle, Walk,
   Run, Jump, Wave and Dance; Walk and Run with `Footstep` events) into one state machine and wrote the footsteps into
@@ -2985,30 +2994,41 @@ graph made in the editor through commands only, as agents make one (people do th
   `addNode`, `connect`, `addState`, `addTransition`, `setTransition`, `setNodeProperties` and `removeNodes` reshaped
   the graph, `animgraph.info {controller, graph}` and the answers'
   `compiles` checked each step, and `animation.info {entity}` while playing checked the result. Every step is one undo
-  step; nothing was written by hand.
+  step. A later pass replaced the shared `UpperBody` mask with a mask per gesture (`setBoneMask`, `BoneMask` nodes into
+  the states' `LayerBoneMask`) and the gestures' transitions between states with any-state ones (`removeNodes`,
+  `addTransition {anyState}`, `setTransition`).
 - **Parameters:** `Speed` (Float, the ground speed in m/s), `Grounded` (Bool, default true), `Jump`, `Wave` and
-  `ThumbsUp` (Triggers), `Dance` (Bool). Bone mask `UpperBody`: weight 1 by default, 0 for the root joints, hips, legs
-  and foot controls, 0.5 for `Abdomen` (where the upper body meets the hips).
+  `ThumbsUp` (Triggers), `Dance` (Bool). Bone masks `WaveArm` (`Head`, `Shoulder.R`, the right arm and fingers) and
+  `ThumbsUpArm` (`Head`, the right arm and fingers, `LowerArm.L`), weight 0 by default: a gesture takes only the joints
+  its clip moves, since a joint the clip does not animate plays its rest pose and would pull the walking arm and torso
+  out of the cycle.
 - **Root graph:** a `LayerBlend` (`OnlySampleBaseRootMotion`) whose Base is the `Locomotion` machine and whose one layer
-  (`Layer`, Overlay, `BoneMask` from a `BoneMask` node of `UpperBody`) is the `Gestures` machine, under a `FootIK`
-  whose Enable is a `BoolParameter` of `Grounded`.
-- **Locomotion** (the machine `IAnimatorControl` and `animation.info` report: the outermost that runs). State `Move`
-  plays a `Blend1D` of three Clip nodes, Idle (0), Walking (3) and Running (6.5), over a `FloatEase` of `Speed`
-  (`EaseTime` 0.25 s, `InOutSine`), so walking and running blend by speed and their feet stay in step: the Blend1D
-  moves both clips through the blend of their `Feet` tracks. The Walking and Running Clips play at `Speed` 2 and 2.4
-  (the robot's clips are slow for the controller's 3 and 6.5 m/s; tuned by eye, nothing measures sliding yet), and
-  Running's `StartSyncEventOffset` is 1 so that its cycle starts on the same foot as Walking's. `Jump` and `WalkJump`
-  are entered from any state when the `Jump` trigger is set, with `Speed` below or above 0.1 (`ParameterConditions`),
-  `OffsetTimeInSeconds` 0.12 and 0.1 s in (past the crouch: the controller leaves the ground as the trigger is set),
-  and left for `Move` once `Grounded` holds after `ExitTime` 0.4. `WalkJump` lands into `Move` with `TimeMatch`
-  `MatchSyncEventIDAndPercentage`: the walk or run cycle starts at the sync event of the name the jump is in
-  (`LeftFootPassing` in the air, `LeftFootDown` on landing) and as far through it, so the feet go on where the jump
-  left them. `Dance` is entered while the `Dance` Bool
-  holds and `Speed` is below 0.1, and left when it clears.
+  (`Layer`, Overlay, no mask of its own: each gesture state gives its `LayerBoneMask`) is the `Gestures` machine, under
+  a `FootIK` whose Enable is a `BoolParameter` of `Grounded`.
+- **Locomotion** (the machine `IAnimatorControl` and `animation.info` report: the Base comes before the layer). State
+  `Move` plays a `Blend1D` of three Clip nodes, Idle (0), Walking (3) and Running (6.5), over a `FloatEase` of `Speed`
+  (`EaseTime` 0.25 s, `InOutSine`), so walking and running blend by speed and their feet stay in step: the Blend1D moves
+  both clips through the blend of their `Feet` tracks. The Walking and Running Clips play at `Speed` 2 and 2.4 (the
+  robot's clips are slow for the controller's 3 and 6.5 m/s), and Running's `StartSyncEventOffset` is 1 so that its
+  cycle starts on the same foot as Walking's. `Jump` and `WalkJump` are entered from any state when the `Jump` trigger
+  is set, with `Speed` below or above 0.1 (`ParameterConditions`), `OffsetTimeInSeconds` 0.12 and 0.1 s in (past the
+  crouch: the controller leaves the ground as the trigger is set), and left for `Move` once `Grounded` holds after
+  `ExitTime` 0.4. `WalkJump` lands into `Move` with `TimeMatch` `MatchSyncEventIDAndPercentage`: the walk or run cycle
+  starts at the sync event of the name the jump is in (`LeftFootPassing` in the air, `LeftFootDown` on landing) and as
+  far through it, so the feet go on where the jump left them. `Dance` is entered while the `Dance` Bool holds and
+  `Speed` is below 0.1, and left when it clears.
+- **Foot sliding** is measured, not judged by eye: the ground speed a clip shows is the speed of a planted foot in the
+  clip (the foot joint's world position over the frames where it stays lowest, from the model's keys), times the
+  model's scale (the robot: entity 0.4 times its armature's 100) and the Clip's `Speed`. At `Speed` 2 the walk's planted
+  feet move at about 2.8 (left) and 3.2 m/s (right) against the controller's 3; at 2.4 the run's at about 5.8 and 7.0
+  m/s against 6.5 (its contacts are short). The left and right feet differ in the clips themselves, so no one `Speed`
+  removes all sliding; `LockFeet` would, for a character moved by root motion.
 - **Gestures** (the masked layer): an off state `None` (`IsOffState`, a `ReferencePose`) and `Wave` and `ThumbsUp`
-  (Clips without loop), entered from `None` on their triggers, left for `None` by a `StateCompletedCondition` over 0.3
-  s, and each entered from the other on its trigger, so a gesture interrupts the other (the chain blends; nothing
-  snaps). The layer's weight is the states' (0 in `None`), so the legs walk, run and jump below a wave.
+  (Clips without loop, each with its mask), entered from any state on their triggers (`AnyToWave`, `AnyToThumbsUp`:
+  `CanTransitionToSelf`, 0.2 s, masks blended in over 0.33 s) and left for `None` by a `StateCompletedCondition` over
+  0.3 s. A gesture interrupts the other, and a second press during a gesture restarts it: the trigger is used up at
+  once, so no press waits to fire after the gesture ends. The layer's weight is the states' (0 in `None`), so the legs
+  walk, run and jump below a wave.
 - **FootIK** (`Pelvis` `Body`, feet `Foot.L` and `Foot.R` with knees `LowerLeg.L` and `LowerLeg.R`: the robot's feet
   are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
@@ -3021,14 +3041,16 @@ graph made in the editor through commands only, as agents make one (people do th
   event, once within `MinInterval` (0.12 s): while walking and running blend, both clips emit their steps in step.
   `MenuRobot` dances with the `Dance` Bool and waves with the `Wave` trigger.
 - **Tests:** `StrataEditor.ThirdPerson` plays `StrataTests/Editor/ThirdPersonCommands.json.in` and reads the graph
-  through `animation.info` (`/graph`, `/state`, `/parameters/<name>`): walking in `Move` at a `Speed` of at least 2.9,
-  a wave while walking (`Wave` consumed, still `Move`), a thumbs up and a running jump into `WalkJump` (both triggers
+  through `animation.info` (`/graph`, `/state`, `/parameters/<name>`): walking in `Move` at a `Speed` of at least 2.9, a
+  wave while walking (`Wave` consumed, still `Move`), a thumbs up and a running jump into `WalkJump` (both triggers
   consumed), the standing jump into `Jump`, a dance that a move ends, and standing on the 22 cm `Step` of Island B
-  (`Course.stscene`) with `Grounded` true. A check that waits for a value earlier steps may already have reached passes
-  before what it waits for happens: `MaxJumpHeight` keeps the last jump's height until the next jump starts, so the
-  old jump check sets it to 0 before pressing Space, as every such check must reset what it reads. `Editor.Animation`
-  upgrades the sample's version 1 controller, kept as `StrataTests/Editor/Fixtures/ThirdPersonRobotV1.stanimator`,
-  and checks its footsteps in clip setups.
+  (`Course.stscene`) with `Grounded` true and its feet at two heights (markers `AttachToJoint` on `Foot.L` and `Foot.R`:
+  the left on the floor about 0.5 below the right, in the robot's space), and a second wave while one plays (the trigger
+  consumed at once, not kept for later). A check that waits for a value earlier steps may already have reached passes
+  before what it waits for happens: `MaxJumpHeight` keeps the last jump's height until the next jump starts, so the old
+  jump check sets it to 0 before pressing Space, as every such check must reset what it reads. `Editor.Animation`
+  upgrades the sample's version 1 controller, kept as `StrataTests/Editor/Fixtures/ThirdPersonRobotV1.stanimator`, and
+  checks its footsteps in clip setups.
 
 ## Physics
 
