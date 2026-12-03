@@ -2,64 +2,134 @@
 	"AnimationController": {
 		"BoneMasks": [
 			{
-				"Default": 1,
-				"Name": "UpperBody",
+				"Default": 0,
+				"Name": "WaveArm",
 				"Weights": [
 					{
-						"Joint": "RootNode",
-						"Weight": 0
+						"Joint": "Head",
+						"Weight": 1
 					},
 					{
-						"Joint": "RobotArmature",
-						"Weight": 0
+						"Joint": "Shoulder.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "Bone",
-						"Weight": 0
+						"Joint": "UpperArm.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "Body",
-						"Weight": 0
+						"Joint": "LowerArm.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "Hips",
-						"Weight": 0
+						"Joint": "Palm1.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "UpperLeg.L",
-						"Weight": 0
+						"Joint": "Palm2.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "LowerLeg.L",
-						"Weight": 0
+						"Joint": "Palm3.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "UpperLeg.R",
-						"Weight": 0
+						"Joint": "Index.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "LowerLeg.R",
-						"Weight": 0
+						"Joint": "Index2.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "Foot.L",
-						"Weight": 0
+						"Joint": "Middle1.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "Foot.R",
-						"Weight": 0
+						"Joint": "Middle2.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "PoleTarget.L",
-						"Weight": 0
+						"Joint": "Ring1.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "PoleTarget.R",
-						"Weight": 0
+						"Joint": "Ring2.R",
+						"Weight": 1
 					},
 					{
-						"Joint": "Abdomen",
-						"Weight": 0.5
+						"Joint": "Thumb.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb2.R",
+						"Weight": 1
+					}
+				]
+			},
+			{
+				"Default": 0,
+				"Name": "ThumbsUpArm",
+				"Weights": [
+					{
+						"Joint": "Head",
+						"Weight": 1
+					},
+					{
+						"Joint": "UpperArm.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "LowerArm.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "LowerArm.L",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm3.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Index.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Index2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Middle1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Middle2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Ring1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Ring2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb2.R",
+						"Weight": 1
 					}
 				]
 			}
@@ -70,11 +140,6 @@
 				{
 					"From": "Gestures",
 					"Pin": "Input",
-					"To": "GestureLayer"
-				},
-				{
-					"From": "UpperBodyMask",
-					"Pin": "BoneMask",
 					"To": "GestureLayer"
 				},
 				{
@@ -817,6 +882,11 @@
 											"From": "WaveClip",
 											"Pin": "Pose",
 											"To": "$Result"
+										},
+										{
+											"From": "WaveArmMask",
+											"Pin": "LayerBoneMask",
+											"To": "$Result"
 										}
 									],
 									"Nodes": [
@@ -836,6 +906,18 @@
 												"StartSyncEventOffset": 0
 											},
 											"Type": "Clip"
+										},
+										{
+											"Id": "WaveArmMask",
+											"Name": "",
+											"Position": [
+												-250,
+												150
+											],
+											"Properties": {
+												"Mask": "WaveArm"
+											},
+											"Type": "BoneMask"
 										}
 									],
 									"ResultPosition": [
@@ -867,6 +949,11 @@
 											"From": "ThumbsUpClip",
 											"Pin": "Pose",
 											"To": "$Result"
+										},
+										{
+											"From": "ThumbsUpArmMask",
+											"Pin": "LayerBoneMask",
+											"To": "$Result"
 										}
 									],
 									"Nodes": [
@@ -886,6 +973,18 @@
 												"StartSyncEventOffset": 0
 											},
 											"Type": "Clip"
+										},
+										{
+											"Id": "ThumbsUpArmMask",
+											"Name": "",
+											"Position": [
+												-250,
+												150
+											],
+											"Properties": {
+												"Mask": "ThumbsUpArm"
+											},
+											"Type": "BoneMask"
 										}
 									],
 									"ResultPosition": [
@@ -911,108 +1010,6 @@
 							}
 						],
 						"Transitions": [
-							{
-								"From": "NoGesture",
-								"Graph": {
-									"Comments": [],
-									"Links": [
-										{
-											"From": "StartWaveConditions",
-											"Pin": "Condition",
-											"To": "$Result"
-										}
-									],
-									"Nodes": [
-										{
-											"Id": "StartWaveConditions",
-											"Name": "",
-											"Position": [
-												-250,
-												0
-											],
-											"Properties": {
-												"Conditions": [
-													{
-														"Mode": "Set",
-														"Parameter": "Wave",
-														"Threshold": 0
-													}
-												],
-												"ExitTime": 1,
-												"UseExitTime": false
-											},
-											"Type": "ParameterConditions"
-										}
-									],
-									"ResultPosition": [
-										0,
-										0
-									]
-								},
-								"Id": "StartWave",
-								"Properties": {
-									"BoneMaskBlendInTime": 0.33,
-									"CanTransitionToSelf": false,
-									"ClampDuration": false,
-									"Duration": 0.2,
-									"Easing": "Linear",
-									"RootMotionBlend": "Blend",
-									"TimeMatch": "None",
-									"TimeOffset": 0
-								},
-								"To": "Wave"
-							},
-							{
-								"From": "NoGesture",
-								"Graph": {
-									"Comments": [],
-									"Links": [
-										{
-											"From": "StartThumbsUpConditions",
-											"Pin": "Condition",
-											"To": "$Result"
-										}
-									],
-									"Nodes": [
-										{
-											"Id": "StartThumbsUpConditions",
-											"Name": "",
-											"Position": [
-												-250,
-												0
-											],
-											"Properties": {
-												"Conditions": [
-													{
-														"Mode": "Set",
-														"Parameter": "ThumbsUp",
-														"Threshold": 0
-													}
-												],
-												"ExitTime": 1,
-												"UseExitTime": false
-											},
-											"Type": "ParameterConditions"
-										}
-									],
-									"ResultPosition": [
-										0,
-										0
-									]
-								},
-								"Id": "StartThumbsUp",
-								"Properties": {
-									"BoneMaskBlendInTime": 0.33,
-									"CanTransitionToSelf": false,
-									"ClampDuration": false,
-									"Duration": 0.2,
-									"Easing": "Linear",
-									"RootMotionBlend": "Blend",
-									"TimeMatch": "None",
-									"TimeOffset": 0
-								},
-								"To": "ThumbsUp"
-							},
 							{
 								"From": "Wave",
 								"Graph": {
@@ -1096,70 +1093,19 @@
 								"To": "NoGesture"
 							},
 							{
-								"From": "Wave",
+								"AnyState": true,
 								"Graph": {
 									"Comments": [],
 									"Links": [
 										{
-											"From": "WaveToThumbsUpConditions",
+											"From": "AnyToWaveConditions",
 											"Pin": "Condition",
 											"To": "$Result"
 										}
 									],
 									"Nodes": [
 										{
-											"Id": "WaveToThumbsUpConditions",
-											"Name": "",
-											"Position": [
-												-250,
-												0
-											],
-											"Properties": {
-												"Conditions": [
-													{
-														"Mode": "Set",
-														"Parameter": "ThumbsUp",
-														"Threshold": 0
-													}
-												],
-												"ExitTime": 1,
-												"UseExitTime": false
-											},
-											"Type": "ParameterConditions"
-										}
-									],
-									"ResultPosition": [
-										0,
-										0
-									]
-								},
-								"Id": "WaveToThumbsUp",
-								"Properties": {
-									"BoneMaskBlendInTime": 0.33,
-									"CanTransitionToSelf": false,
-									"ClampDuration": false,
-									"Duration": 0.2,
-									"Easing": "Linear",
-									"RootMotionBlend": "Blend",
-									"TimeMatch": "None",
-									"TimeOffset": 0
-								},
-								"To": "ThumbsUp"
-							},
-							{
-								"From": "ThumbsUp",
-								"Graph": {
-									"Comments": [],
-									"Links": [
-										{
-											"From": "ThumbsUpToWaveConditions",
-											"Pin": "Condition",
-											"To": "$Result"
-										}
-									],
-									"Nodes": [
-										{
-											"Id": "ThumbsUpToWaveConditions",
+											"Id": "AnyToWaveConditions",
 											"Name": "",
 											"Position": [
 												-250,
@@ -1184,10 +1130,10 @@
 										0
 									]
 								},
-								"Id": "ThumbsUpToWave",
+								"Id": "AnyToWave",
 								"Properties": {
 									"BoneMaskBlendInTime": 0.33,
-									"CanTransitionToSelf": false,
+									"CanTransitionToSelf": true,
 									"ClampDuration": false,
 									"Duration": 0.2,
 									"Easing": "Linear",
@@ -1196,22 +1142,61 @@
 									"TimeOffset": 0
 								},
 								"To": "Wave"
+							},
+							{
+								"AnyState": true,
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "AnyToThumbsUpConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "AnyToThumbsUpConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Set",
+														"Parameter": "ThumbsUp",
+														"Threshold": 0
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "AnyToThumbsUp",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": true,
+									"ClampDuration": false,
+									"Duration": 0.2,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "ThumbsUp"
 							}
 						]
 					},
 					"Type": "StateMachine"
-				},
-				{
-					"Id": "UpperBodyMask",
-					"Name": "",
-					"Position": [
-						-600,
-						340
-					],
-					"Properties": {
-						"Mask": "UpperBody"
-					},
-					"Type": "BoneMask"
 				},
 				{
 					"Id": "GestureLayer",
