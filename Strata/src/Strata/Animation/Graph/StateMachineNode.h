@@ -8,7 +8,9 @@
 #include "Strata/Animation/AnimationBlender.h"
 #include "Strata/Animation/Graph/BoneMaskTask.h"
 #include "Strata/Animation/Graph/Easing.h"
+#include "Strata/Animation/Graph/GraphContext.h"
 #include "Strata/Animation/Graph/GraphNode.h"
+#include "Strata/Animation/Graph/PoseTask.h"
 #include "Strata/Core/Base.h"
 
 #include <cstdint>
@@ -154,17 +156,27 @@ namespace Strata
 		enum class SourceType : uint8_t
 		{
 			State = 0,
-			Transition
+			Transition,
+			CachedPose // The pose of what played when it started, frozen (Esoterica's cached-pose source)
 		};
 
 		// What a transition starts from: the source's result of this update (its task, root motion and events), the machine's
-		// sync range when it is updated synchronized, and the source.
+		// sync range when it is updated synchronized, and the source. SourceTasks and SourceProbes mark where the machine's
+		// update began recording: an instant transition drops what the source recorded after them (Esoterica's
+		// RollbackToTaskIndexMarker). CacheSourcePose ends the source at once, as an instant transition does, but keeps its pose
+		// of this update in a cached pose the transition blends from (the machine checks there is room first).
 		struct StartOptions
 		{
 			const PoseNodeResult* SourceResult = nullptr;
 			const SyncTrackTimeRange* UpdateRange = nullptr;
 			PoseNode* Source = nullptr;
 			bool IsSourceATransition = false;
+			const PoseTaskList::Marker* SourceTasks = nullptr;
+			const GraphProbeBuffer::Marker* SourceProbes = nullptr;
+			bool CacheSourcePose = false;
+			// In a layer: what the layer gave the machine before its states changed it (its connected weights and mask),
+			// which the target's states change in turn.
+			const GraphLayerContext* LayerBase = nullptr;
 		};
 
 		// A transition of the document (index into the machine's transitions), or, with a null definition, one the machine
@@ -187,6 +199,8 @@ namespace Strata
 
 		// Whether the next update would finish it (an instant transition is complete at once).
 		bool IsComplete(const GraphContext& context) const;
+		// The seconds it would take if it started now (its duration override read now, else its duration).
+		float GetStartDuration(GraphContext& context) const;
 		// Ends a source transition early: it shuts down and its target becomes the source (the machine bounds chains of
 		// interrupted transitions so).
 		void EndSourceTransition(GraphContext& context);
@@ -204,6 +218,7 @@ namespace Strata
 		StateMachineState* GetTarget() const { return m_Target; }
 		PoseNode* GetSource() const { return m_Source; }
 		bool IsSourceATransition() const { return m_Source && m_SourceType == SourceType::Transition; }
+		bool IsSourceACachedPose() const { return m_SourceType == SourceType::CachedPose; }
 		StateMachineTransition* GetSourceTransition() const { return IsSourceATransition() ? static_cast<StateMachineTransition*>(m_Source) : nullptr; }
 		// How far through it is (0 to 1), its blend weight (the target's share: from its start weight, 0 unless it
 		// started to a playing target, to 1) and its length in seconds.
@@ -222,6 +237,9 @@ namespace Strata
 		void ShutdownInternal(GraphContext& context) override;
 	private:
 		bool IsSynchronized() const { return m_TimeMatch == TransitionTimeMatch::Synchronized; }
+		// Whether the source moves in time with the target: a state or transition that plays (not a cached pose, nor an off
+		// state, which has no pose and no time of its own: Esoterica's IsSourceACachedPoseOrOffState).
+		bool HasTimedSource() const;
 		bool ShouldMatchSourceTime() const;
 		bool ShouldMatchSyncEventIndex() const;
 		bool ShouldMatchSyncEventID() const;
@@ -252,6 +270,8 @@ namespace Strata
 
 		PoseNode* m_Source = nullptr;
 		SourceType m_SourceType = SourceType::State;
+		CachedPoseID m_CachedPose = c_NoCachedPose; // The source's pose (SourceType::CachedPose)
+		GraphLayerContext m_CachedLayer;            // ... and, in a layer, the weights and mask it had
 		SyncTrack m_SyncTrack;
 		float m_Progress = 0.0f;
 		float m_TransitionDuration = 0.0f; // Seconds
@@ -268,22 +288,30 @@ namespace Strata
 	// active state's transitions in order, its own then those from any state; transitions from any state skip states with a
 	// transition of their own to the same target, and the active state itself unless CanTransitionToSelf.
 	// GlobalTransitionsFirst tests them as version 1 controllers do: every transition from any state first, then the
-	// state's. The first transition whose condition holds starts: the triggers its graph reads are consumed and the blend
-	// starts from the state, or from the transition under way, which it interrupts (the blends chain: the pose stays
-	// continuous). Chains are bounded (c_MaxTransitionChain): starting one more ends the oldest source transition early. An
-	// instant transition (duration 0) ends in the update it starts.
+	// state's. The first transition whose condition holds starts: the triggers its graph read true in the update are consumed
+	// (in Or(Attack, Dodge) firing on Attack, a Dodge that read false stays set) and the blend starts from the state, or from
+	// the transition under way, which it interrupts (the blends chain: the pose stays continuous). An instant transition
+	// (duration 0) ends in the update it starts, and what its source recorded in that update is dropped (Esoterica's task
+	// rollback). Chains are bounded (c_MaxTransitionChain): one more transition starts from a cached pose of the whole chain
+	// (it freezes and fades out, the pose stays continuous), or, without a cached pose free, ends the oldest source
+	// transition early.
 	//
 	// A transition to a state that fades out in the chain (a reversal, such as Walk back to Idle while Idle fades to Walk)
 	// takes the state out of the chain and blends to it from its share of the pose: the state keeps its time, so the pose
 	// stays continuous (each state has one playhead; Esoterica refuses such transitions, version 1 fades in a second copy of
 	// the state from its start). Transitions to the state they leave (from the state itself, or from any state with
-	// CanTransitionToSelf) and forced states (RequestState) of the active state cut: the state restarts at once (Esoterica
-	// blends them from a cached pose, which graphs do not keep).
+	// CanTransitionToSelf) and forced states (RequestState) of the active state restart the state and fade to it from a
+	// cached pose of what played (Esoterica's cached-pose forced transition: the old pose freezes and fades out); with a
+	// duration of 0, or without a cached pose free (c_MaxCachedPoses), they cut. A source that is an off state has no pose
+	// or time of its own: transitions from it are never synchronized.
 	class StateMachineNode final : public PoseNode
 	{
 	public:
 		static constexpr const char* c_TypeName = "StateMachine";
 		static constexpr uint32_t c_MaxTransitionChain = 8;
+		// The cached poses a machine holds at once (one per cross-fade from a cached pose; a second covers one starting while
+		// another ends).
+		static constexpr uint32_t c_MaxCachedPoses = 2;
 		// The longest transition in seconds (Esoterica bounds duration overrides so).
 		static constexpr float c_MaxTransitionDuration = 10.0f;
 
@@ -343,11 +371,15 @@ namespace Strata
 		// Forces a state (IAnimatorControl's Play and CrossFade on graphs): after the next update of the active branch (or
 		// when the machine starts) the machine blends to it over `fadeSeconds` (0: at once, from its start), whatever its
 		// transitions say. A state fading out in a transition under way blends back from its share of the pose, keeping its
-		// time (with a fade of 0 it restarts at once); the active state restarts at once whatever the fade (a cut: graphs
-		// keep no cached pose to fade from). False for an index out of range or a fade that is not finite or below 0; a
-		// later request replaces an earlier one.
+		// time (with a fade of 0 it restarts at once); the active state restarts and fades in from a cached pose of what
+		// played (a cut with a fade of 0, or without a cached pose free). False for an index out of range or a fade that is
+		// not finite or below 0; a later request replaces an earlier one, and shutting the machine down drops it. Call it on
+		// the main thread between updates (it writes the machine's state with no lock).
 		bool RequestState(int32_t state, float fadeSeconds);
 		bool HasPendingRequest() const { return m_RequestedState >= 0; }
+		// The state a pending request names (-1 without one), and its fade.
+		int32_t GetRequestedState() const { return m_RequestedState; }
+		float GetRequestedFade() const { return m_RequestedFade; }
 	protected:
 		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override;
 		void ShutdownInternal(GraphContext& context) override;
@@ -373,8 +405,19 @@ namespace Strata
 		// The machine's bookkeeping once `transition` started: it is the active transition (unless it was instant, which
 		// ends at once) and its target the active state.
 		void ActivateTransition(GraphContext& context, StateMachineTransition& transition);
-		// Ends everything playing and starts `state` at once (self transitions and forced states that are playing).
+		// Ends everything playing and starts `state` at once (self transitions and forced states that are playing), dropping
+		// what the update recorded for what played.
 		void RestartInState(GraphContext& context, int32_t state, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
+		// Starts `transition` (to the active state, or any state when the chain is full) from a cached pose of what plays now:
+		// everything playing ends, the target starts and blends in. False, with nothing changed, when the transition would be
+		// instant or no cached pose is free.
+		bool StartFromCachedPose(GraphContext& context, StateMachineTransition& requested, const SyncTrackTimeRange* updateRange, PoseNodeResult& result);
+		// Ends the oldest source transition of the chain (its target becomes the oldest source).
+		void EndOldestSourceTransition(GraphContext& context);
+		// Whether a cached pose is free for StartFromCachedPose.
+		bool CanCachePose(const GraphContext& context) const;
+		// Drops the tasks and probes the update recorded after it began (what played, when it is cut).
+		void RollbackUpdate(GraphContext& context) const;
 		void CopyTimes();
 		StateMachineTransition* FindFreeForcedTransition() const;
 	private:
@@ -392,25 +435,44 @@ namespace Strata
 		int32_t m_DeferredConditionShutdown = -1; // The state whose conditions shut down at the next update (as Esoterica)
 		int32_t m_RequestedState = -1;
 		float m_RequestedFade = 0.0f;
+		// Where the task list and the probes stood when the update began (RollbackUpdate), and in a layer what the layer
+		// gave the machine (a transition starting in the update gives it to its target).
+		PoseTaskList::Marker m_UpdateTasks;
+		GraphProbeBuffer::Marker m_UpdateProbes;
+		GraphLayerContext m_LayerBase;
 	};
 
 	// The state machines of a running graph as IAnimatorControl addresses them: by state name, in the root graph's machines
-	// first (then those nested in states), in the definition's order.
+	// first (then those nested in states), in the definition's order. A name several machines have is ambiguous: it is
+	// qualified by the StateMachine node's id, "<machine id>/<state>". Main thread, between the instance's updates.
 	namespace AnimationGraphStates
 	{
 
-		// The machine with a state of this name (and the state's index), or null.
-		StateMachineNode* FindMachine(const AnimationGraphInstance& instance, std::string_view state, int32_t* outState = nullptr);
-		// RequestState on the machine with the state; false when no machine has it or the fade is invalid.
-		bool Request(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds);
+		enum class RequestProblem : uint8_t
+		{
+			None = 0,
+			UnknownState,   // No machine has the state
+			AmbiguousState, // Several machines have it (qualify it with the machine's id)
+			NotRunning,     // Its machine does not run (a state or branch that is not playing), after the graph's first update
+			InvalidFade     // Not finite, or below 0
+		};
+		const char* RequestProblemToString(RequestProblem problem);
+
+		// The machine with a state of this name (and the state's index), or null. With several, the first (outAmbiguous set).
+		StateMachineNode* FindMachine(const AnimationGraphInstance& instance, std::string_view state, int32_t* outState = nullptr, bool* outAmbiguous = nullptr);
+		// RequestState on the machine with the state; false (and the reason) when no machine or several have it, its machine
+		// does not run (machines that are not running take requests only before the graph's first update, when the machines
+		// it starts begin in the state), or the fade is invalid.
+		bool Request(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds, RequestProblem* outProblem = nullptr);
 
 		struct Info
 		{
-			std::string_view State;       // The state the machine is in
+			std::string_view State;       // The state the machine is in (or a pending request names)
 			double NormalizedTime = 0.0;  // Its loops plus the fraction through it
 			bool IsInTransition = false;
 		};
-		// The first root-graph machine that has started (else any that has), or none.
+		// The first root-graph machine that has started (else any that has), or none. A state requested of it and not yet
+		// applied is the one it is in, at time 0, in transition when it fades (as version 1's Play and CrossFade answer).
 		std::optional<Info> GetCurrent(const AnimationGraphInstance& instance);
 
 	}

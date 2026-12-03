@@ -13,7 +13,7 @@ namespace Strata
 		capacity = std::min(capacity, c_MaxCachedPoses);
 		m_Storage.assign(static_cast<size_t>(jointCount) * capacity, JointPose());
 		m_Buffers.resize(capacity);
-		m_InUse.assign(capacity, 0);
+		m_Slots.assign(capacity, Slot::Free);
 		for (uint32_t index = 0; index < capacity; index++)
 			m_Buffers[index] = PoseBuffer { std::span<JointPose>(m_Storage.data() + static_cast<size_t>(index) * jointCount, jointCount), PoseState::Unset };
 		m_JointCount = jointCount;
@@ -23,11 +23,11 @@ namespace Strata
 
 	CachedPoseID CachedPoseStore::Create()
 	{
-		for (size_t index = 0; index < m_InUse.size(); index++)
+		for (size_t index = 0; index < m_Slots.size(); index++)
 		{
-			if (!m_InUse[index])
+			if (m_Slots[index] == Slot::Free)
 			{
-				m_InUse[index] = 1;
+				m_Slots[index] = Slot::InUse;
 				m_Buffers[index].State = PoseState::Unset;
 				m_InUseCount++;
 				return static_cast<CachedPoseID>(index);
@@ -39,23 +39,33 @@ namespace Strata
 
 	void CachedPoseStore::Destroy(CachedPoseID id)
 	{
-		if (id < 0 || static_cast<size_t>(id) >= m_InUse.size() || !m_InUse[static_cast<size_t>(id)])
+		if (id < 0 || static_cast<size_t>(id) >= m_Slots.size() || m_Slots[static_cast<size_t>(id)] != Slot::InUse)
 			return;
-		m_InUse[static_cast<size_t>(id)] = 0;
-		m_Buffers[static_cast<size_t>(id)].State = PoseState::Unset;
-		m_InUseCount--;
+		m_Slots[static_cast<size_t>(id)] = Slot::Destroyed;
+	}
+
+	void CachedPoseStore::ReleaseDestroyed()
+	{
+		for (size_t index = 0; index < m_Slots.size(); index++)
+		{
+			if (m_Slots[index] != Slot::Destroyed)
+				continue;
+			m_Slots[index] = Slot::Free;
+			m_Buffers[index].State = PoseState::Unset;
+			m_InUseCount--;
+		}
 	}
 
 	PoseBuffer* CachedPoseStore::Get(CachedPoseID id)
 	{
-		if (id < 0 || static_cast<size_t>(id) >= m_InUse.size() || !m_InUse[static_cast<size_t>(id)])
+		if (id < 0 || static_cast<size_t>(id) >= m_Slots.size() || m_Slots[static_cast<size_t>(id)] == Slot::Free)
 			return nullptr;
 		return &m_Buffers[static_cast<size_t>(id)];
 	}
 
 	const PoseBuffer* CachedPoseStore::Get(CachedPoseID id) const
 	{
-		if (id < 0 || static_cast<size_t>(id) >= m_InUse.size() || !m_InUse[static_cast<size_t>(id)])
+		if (id < 0 || static_cast<size_t>(id) >= m_Slots.size() || m_Slots[static_cast<size_t>(id)] == Slot::Free)
 			return nullptr;
 		return &m_Buffers[static_cast<size_t>(id)];
 	}

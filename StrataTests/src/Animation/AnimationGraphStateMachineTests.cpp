@@ -3,6 +3,7 @@
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/CoreGraphTestNodes.h"
 #include "Animation/GraphTestHarness.h"
+#include "Animation/TestGraphNodes.h"
 #include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimationControllerUpgrade.h"
@@ -582,16 +583,26 @@ TEST_SUITE("Animation.Graph.StateMachine")
 				{ { "Duration", 2.0 } }));
 		}
 		MachineRun ring(MachineContentJson("S0", states, transitions, BoolParameters({ "Spin" })), clips);
+		ring.Harness->Update(c_Frame);
 		ring.Harness->SetBool("Spin", true);
 		uint32_t longest = 0;
+		float ringStep = 0.0f;
+		std::vector<glm::mat4> ringPrevious = ModelOf(*skeleton, ring.Harness->GetPose());
 		for (int frame = 0; frame < 40; frame++)
 		{
 			ring.Harness->Update(c_Frame);
 			longest = std::max(longest, ring.Machine().GetTransitionChainLength());
 			CHECK(ring.Machine().GetTransitionChainLength() <= StateMachineNode::c_MaxTransitionChain);
 			CHECK(ring.Harness->GetInstance().GetTaskList().GetCount() <= ring.Definition->GetTaskCapacity());
+			CHECK(ring.Harness->GetInstance().GetTaskList().GetRefusedCount() == 0);
+			// A full chain freezes into a cached pose the next transition fades from: no source's share drops out at once.
+			const std::vector<glm::mat4> model = ModelOf(*skeleton, ring.Harness->GetPose());
+			ringStep = std::max(ringStep, MaxDifference(ringPrevious, model));
+			ringPrevious = model;
 		}
 		CHECK(longest == StateMachineNode::c_MaxTransitionChain);
+		CHECK(ringStep < jump * 0.1f);
+		CHECK(ring.Harness->GetInstance().GetCachedPoses().GetRefusedCount() == 0);
 	}
 
 	TEST_CASE("Transitions from any state fire in every state but their target, after the state's own, and skip states with their own (Esoterica's order)")
@@ -640,30 +651,90 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		}
 	}
 
-	TEST_CASE("A transition to the state it leaves restarts the state")
+	TEST_CASE("A transition to the state it leaves restarts the state and fades in from a cached pose of what played; an instant one cuts")
 	{
 		const ClipSet clips;
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
 		for (const bool fromAnyState : { true, false })
 		{
-			CAPTURE(fromAnyState);
-			const Json again = fromAnyState
-				? ParameterTransitionJson("Again", "", "Jump", "Jump", { { "Duration", 0.2 }, { "CanTransitionToSelf", true } }, "TriggerParameter")
-				: ParameterTransitionJson("Again", "Jump", "Jump", "Jump", { { "Duration", 0.2 } }, "TriggerParameter");
-			Json content = MachineContentJson("Jump", Array({ ClipStateJson("Jump", c_JumpHandle, Json::object(), { { "Loop", false } }) }), Array({ again }),
-				BoolParameters({ "Jump" }, "Trigger"));
-			MachineRun run(content, clips);
-			run.Harness->Update(0.2f);
-			run.Harness->Update(0.1f);
-			CHECK(run.Clip("JumpClip").GetCurrentTime() == doctest::Approx(0.6f));
-			run.Harness->SetBool("Jump", true);
-			run.Harness->Update(0.1f);
-			CHECK_FALSE(run.ParameterSet("Jump"));
-			CHECK(run.ActiveState() == "Jump");
-			CHECK_FALSE(run.Machine().IsInTransition());
-			// Restarted in the update: it played the update from its start.
-			CHECK(run.Clip("JumpClip").GetCurrentTime() == doctest::Approx(0.2f));
-			run.Harness->Update(0.1f);
-			CHECK(run.Clip("JumpClip").GetCurrentTime() == doctest::Approx(0.4f));
+			// The cut's pose (the state at its start) measures the gap a fade must bridge, and the state's own motion after it
+			// the steps any pose takes.
+			std::vector<glm::mat4> cutPose;
+			float cutMotion = 0.0f;
+			for (const float duration : { 0.0f, 0.2f })
+			{
+				CAPTURE(fromAnyState);
+				CAPTURE(duration);
+				const Json again = fromAnyState
+					? ParameterTransitionJson("Again", "", "Jump", "Jump", { { "Duration", duration }, { "CanTransitionToSelf", true } }, "TriggerParameter")
+					: ParameterTransitionJson("Again", "Jump", "Jump", "Jump", { { "Duration", duration } }, "TriggerParameter");
+				Json content = MachineContentJson("Jump", Array({ ClipStateJson("Jump", c_JumpHandle, Json::object(), { { "Loop", false } }) }), Array({ again }),
+					BoolParameters({ "Jump" }, "Trigger"));
+				// The same graph, never triggered: the pose the state would have had.
+				MachineRun run(content, clips);
+				MachineRun untouched(content, clips);
+				for (MachineRun* each : { &run, &untouched })
+				{
+					each->Harness->Update(0.15f);
+					each->Harness->Update(0.1f);
+				}
+				CHECK(run.Clip("JumpClip").GetCurrentTime() == doctest::Approx(0.5f));
+				const uint32_t steadyTasks = run.Harness->GetInstance().GetTaskList().GetCount();
+				run.Harness->SetBool("Jump", true);
+				run.Harness->Update(0.1f);
+				untouched.Harness->Update(0.1f);
+				CHECK_FALSE(run.ParameterSet("Jump"));
+				CHECK(run.ActiveState() == "Jump");
+				// Restarted in the update: it played the update from its start.
+				CHECK(run.Clip("JumpClip").GetCurrentTime() == doctest::Approx(0.2f));
+				CHECK(run.Harness->GetInstance().GetTaskList().GetRefusedCount() == 0);
+				if (duration == 0.0f)
+				{
+					cutPose = ModelOf(*skeleton, run.Harness->GetPose());
+					// A cut: what the state recorded before it restarted is dropped, so the update holds one state's tasks.
+					CHECK_FALSE(run.Machine().IsInTransition());
+					CHECK(run.Harness->GetInstance().GetTaskList().GetCount() == steadyTasks);
+					CHECK(run.Harness->GetInstance().GetCachedPoses().GetInUseCount() == 0);
+					std::vector<glm::mat4> cutPrevious = cutPose;
+					for (int frame = 0; frame < 15; frame++)
+					{
+						run.Harness->Update(0.02f);
+						const std::vector<glm::mat4> model = ModelOf(*skeleton, run.Harness->GetPose());
+						cutMotion = std::max(cutMotion, MaxDifference(cutPrevious, model));
+						cutPrevious = model;
+					}
+					CHECK(run.Clip("JumpClip").GetCurrentTime() == doctest::Approx(0.8f));
+					continue;
+				}
+				// A fade from the pose the state had: this update shows that pose, then the restarted state blends in.
+				REQUIRE(run.Machine().IsInTransition());
+				CHECK(run.Machine().GetActiveTransition()->IsSourceACachedPose());
+				CHECK(run.Machine().GetActiveTransition()->GetTransitionDuration() == doctest::Approx(0.2f));
+				CHECK(run.Harness->GetInstance().GetCachedPoses().GetInUseCount() == 1);
+				std::vector<glm::mat4> previous = ModelOf(*skeleton, run.Harness->GetPose());
+				CHECK(MaxDifference(previous, ModelOf(*skeleton, untouched.Harness->GetPose())) < 1.0e-5f);
+				const float gap = MaxDifference(previous, cutPose);
+				REQUIRE(gap > 0.05f);
+				float largestStep = 0.0f;
+				for (int frame = 0; frame < 15; frame++)
+				{
+					// The trigger again while it fades (from any state the playing transition fires again).
+					if (frame == 4)
+						run.Harness->SetBool("Jump", true);
+					run.Harness->Update(0.02f);
+					const std::vector<glm::mat4> model = ModelOf(*skeleton, run.Harness->GetPose());
+					largestStep = std::max(largestStep, MaxDifference(previous, model));
+					previous = model;
+					CHECK(run.Harness->GetInstance().GetCachedPoses().GetInUseCount() <= StateMachineNode::c_MaxCachedPoses);
+					CHECK(run.Machine().GetTransitionChainLength() <= 1);
+				}
+				CHECK(largestStep < cutMotion + 0.35f * gap);
+				for (int frame = 0; frame < 15; frame++)
+					run.Harness->Update(0.02f);
+				CHECK_FALSE(run.Machine().IsInTransition());
+				CHECK(run.Harness->GetInstance().GetCachedPoses().GetInUseCount() == 0);
+				CHECK(run.Harness->GetInstance().GetCachedPoses().GetRefusedCount() == 0);
+			}
 		}
 	}
 
@@ -1194,11 +1265,27 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		CHECK_FALSE(run.Machine().IsInTransition());
 		CHECK(largestStep < jump * 0.1f);
 
-		// The active state forced with a fade restarts at once: graphs keep no cached pose to fade from.
-		REQUIRE(AnimationGraphStates::Request(harness.GetInstance(), "A", 0.4f));
+		// The active state forced with a fade restarts and fades in from a cached pose of what played; until the next
+		// update the request is what the state queries answer.
+		REQUIRE(AnimationGraphStates::Request(harness.GetInstance(), "B", 0.0f));
 		harness.Update(c_Frame);
-		CHECK(run.ActiveState() == "A");
+		CHECK(run.ActiveState() == "B");
+		REQUIRE(AnimationGraphStates::Request(harness.GetInstance(), "B", 0.4f));
+		const std::optional<AnimationGraphStates::Info> pending = AnimationGraphStates::GetCurrent(harness.GetInstance());
+		REQUIRE(pending);
+		CHECK(pending->State == "B");
+		CHECK(pending->IsInTransition);
+		CHECK(pending->NormalizedTime == 0.0);
+		harness.Update(c_Frame);
+		CHECK(run.ActiveState() == "B");
+		REQUIRE(run.Machine().IsInTransition());
+		CHECK(run.Machine().GetActiveTransition()->IsSourceACachedPose());
+		CHECK(run.Machine().GetActiveTransition()->GetTransitionDuration() == doctest::Approx(0.4f));
+		CHECK(harness.GetInstance().GetCachedPoses().GetInUseCount() == 1);
+		for (int frame = 0; frame < 30; frame++)
+			harness.Update(c_Frame);
 		CHECK_FALSE(run.Machine().IsInTransition());
+		CHECK(harness.GetInstance().GetCachedPoses().GetInUseCount() == 0);
 	}
 
 	TEST_CASE("An upgraded version 1 controller plays as AnimatorInstance does: states, fades, reversals, triggers and exit times")
@@ -1441,5 +1528,139 @@ TEST_SUITE("Animation.Graph.StateMachine")
 			CHECK(run.Clip("WalkClip").GetCurrentTime() == doctest::Approx(0.6f));
 			CHECK(run.Clip("RunClip").GetCurrentTime() == doctest::Approx(test.Expected).epsilon(1.0e-4));
 		}
+	}
+}
+
+TEST_SUITE("Animation.Graph.StateMachine")
+{
+	TEST_CASE("An instant transition and a cut drop the tasks and probes the state they leave recorded in the update")
+	{
+		const ClipSet clips;
+		// Every state plays the rest pose through a probe node (a task and a probe per update).
+		auto probeState = [](const std::string& id)
+		{
+			return Json { { "Id", id }, { "Name", id },
+				{ "Graph", FlowGraphJson(Array({ NodeJson(id + "Rest", "ReferencePose"), NodeJson(id + "Probe", "Test.Probe", { { "MaxDistance", 2.0 } }) }),
+					Array({ LinkJson(id + "Rest", id + "Probe", "Input"), LinkJson(id + "Probe", "$Result", "Pose") })) } };
+		};
+		const Json content = MachineContentJson("A", Array({ probeState("A"), probeState("B") }),
+			Array({ ParameterTransitionJson("AB", "A", "B", "Go", { { "Duration", 0.0 } }),
+				ParameterTransitionJson("Again", "B", "B", "Again", { { "Duration", 0.0 } }, "TriggerParameter") }),
+			Json::parse(R"([{ "Name": "Go", "Type": "Bool" }, { "Name": "Again", "Type": "Trigger" }])"));
+		MachineRun run(content, clips, GetTestNodeRegistry());
+		AnimationGraphInstance& instance = run.Harness->GetInstance();
+		run.Harness->Update(c_Frame);
+		const uint32_t steadyTasks = instance.GetTaskList().GetCount();
+		REQUIRE(instance.GetProbeRequests().size() == 1);
+
+		run.Harness->SetBool("Go", true);
+		run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "B");
+		CHECK(instance.GetTaskList().GetCount() == steadyTasks);
+		CHECK(instance.GetProbeRequests().size() == 1);
+		CHECK(instance.GetProbeRequests()[0].Node == run.Definition->FindNode("BProbe"));
+
+		run.Harness->SetBool("Again", true);
+		run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "B");
+		CHECK_FALSE(run.ParameterSet("Again"));
+		CHECK(instance.GetTaskList().GetCount() == steadyTasks);
+		CHECK(instance.GetTaskList().GetRefusedCount() == 0);
+		CHECK(instance.GetProbeRequests().size() == 1);
+		CHECK(instance.GetProbes().GetRefusedCount() == 0);
+	}
+
+	TEST_CASE("A transition consumes only the triggers that read true when it fired")
+	{
+		const ClipSet clips;
+		// Attack or Dodge: the Or stops at Attack, so a Dodge set in the same update stays for whoever reads it next.
+		Json anyNode = NodeJson("Any", "Or");
+		anyNode["DynamicInputs"] = 2;
+		const Json attack = TransitionJson("Attack", "Idle", "Walk", { { "Duration", 0.0 } },
+			Array({ NodeJson("ReadAttack", "TriggerParameter", { { "Parameter", "Attack" } }), NodeJson("ReadDodge", "TriggerParameter", { { "Parameter", "Dodge" } }),
+				anyNode }),
+			"Any", Array({ LinkJson("ReadAttack", "Any", "Input0"), LinkJson("ReadDodge", "Any", "Input1") }));
+		const Json content = MachineContentJson("Idle", Array({ ClipStateJson("Idle", c_IdleHandle), ClipStateJson("Walk", c_WalkHandle) }), Array({ attack }),
+			BoolParameters({ "Attack", "Dodge" }, "Trigger"));
+		MachineRun run(content, clips);
+		run.Harness->Update(c_Frame);
+		run.Harness->SetBool("Attack", true);
+		run.Harness->SetBool("Dodge", true);
+		run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "Walk");
+		CHECK_FALSE(run.ParameterSet("Attack"));
+		CHECK(run.ParameterSet("Dodge"));
+	}
+
+	TEST_CASE("A synchronized transition out of an off state moves its target at the target's own pace")
+	{
+		const ClipSet clips;
+		Json off = FixedStateJson("Off", 0);
+		off["Properties"] = { { "IsOffState", true } };
+		const Json content = MachineContentJson("Off", Array({ off, ClipStateJson("Walk", c_WalkHandle) }),
+			Array({ ParameterTransitionJson("On", "Off", "Walk", "Go", { { "Duration", 0.5 }, { "TimeMatch", "Synchronized" } }) }), BoolParameters({ "Go" }));
+		MachineRun run(content, clips);
+		run.Harness->Update(c_Frame);
+		run.Harness->SetBool("Go", true);
+		constexpr float c_Step = 0.03f;
+		run.Harness->Update(c_Step);
+		REQUIRE(run.Machine().IsInTransition());
+		for (int frame = 0; frame < 10; frame++)
+			run.Harness->Update(c_Step);
+		// Walk lasts 1 s: 11 updates of 0.03 s (an off state has no time of its own to keep it in step with).
+		CHECK(run.Clip("WalkClip").GetCurrentTime() == doctest::Approx(0.33f).epsilon(1.0e-3));
+	}
+
+	TEST_CASE("Forcing a state by name refuses ambiguous names unless qualified, and machines that do not run; a machine that stops drops its request")
+	{
+		const ClipSet clips;
+		// The root machine's Deep state plays a nested machine; both machines have a state named Idle.
+		Json nestedIdle = ClipStateJson("NestedIdle", c_JumpHandle);
+		nestedIdle["Name"] = "Idle";
+		const Json nested = { { "Id", "Nested" }, { "Type", "StateMachine" },
+			{ "StateMachine", { { "EntryState", "Stand" }, { "States", Array({ ClipStateJson("Stand", c_IdleHandle), nestedIdle, ClipStateJson("Stride", c_WalkHandle) }) },
+				{ "Transitions", Json::array() } } } };
+		const Json deep = { { "Id", "Deep" }, { "Name", "Deep" }, { "Graph", FlowGraphJson(Array({ nested }), Array({ LinkJson("Nested", "$Result", "Pose") })) } };
+		const Json content = MachineContentJson("Deep", Array({ deep, ClipStateJson("Idle", c_IdleHandle) }),
+			Array({ ParameterTransitionJson("Out", "Deep", "Idle", "Out", { { "Duration", 0.2 } }), ParameterTransitionJson("In", "Idle", "Deep", "In", { { "Duration", 0.0 } }) }),
+			BoolParameters({ "Out", "In" }));
+		MachineRun run(content, clips);
+		AnimationGraphInstance& instance = run.Harness->GetInstance();
+		auto nestedMachine = [&]() -> StateMachineNode& { return *static_cast<StateMachineNode*>(instance.GetNode(run.Definition->FindNode("Nested"))); };
+		auto nestedState = [&]() { return std::string(nestedMachine().GetActiveStateNode() ? nestedMachine().GetActiveStateNode()->GetName() : ""); };
+
+		AnimationGraphStates::RequestProblem problem = AnimationGraphStates::RequestProblem::None;
+		CHECK_FALSE(AnimationGraphStates::Request(instance, "Idle", 0.0f, &problem));
+		CHECK(problem == AnimationGraphStates::RequestProblem::AmbiguousState);
+		CHECK_FALSE(AnimationGraphStates::Request(instance, "Swim", 0.0f, &problem));
+		CHECK(problem == AnimationGraphStates::RequestProblem::UnknownState);
+		CHECK_FALSE(AnimationGraphStates::Request(instance, "Stride", -1.0f, &problem));
+		CHECK(problem == AnimationGraphStates::RequestProblem::InvalidFade);
+		// Qualified by the machine's node id.
+		CHECK(AnimationGraphStates::Request(instance, "Nested/Idle", 0.0f, &problem));
+		CHECK(problem == AnimationGraphStates::RequestProblem::None);
+		run.Harness->Update(c_Frame);
+		CHECK(nestedState() == "Idle");
+		CHECK(run.ActiveState() == "Deep");
+
+		// Deep fades out: its machine still runs, takes the request, and drops it when it stops before applying it (its
+		// transitions do not run while it fades out).
+		run.Harness->SetBool("Out", true);
+		run.Harness->Update(c_Frame);
+		REQUIRE(run.Machine().IsInTransition());
+		CHECK(AnimationGraphStates::Request(instance, "Stride", 0.0f));
+		for (int frame = 0; frame < 20; frame++)
+			run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "Idle");
+		CHECK_FALSE(nestedMachine().IsInitialized());
+		CHECK_FALSE(nestedMachine().HasPendingRequest());
+		// It does not run now: refused.
+		CHECK_FALSE(AnimationGraphStates::Request(instance, "Stride", 0.0f, &problem));
+		CHECK(problem == AnimationGraphStates::RequestProblem::NotRunning);
+		run.Harness->SetBool("Out", false);
+		run.Harness->SetBool("In", true);
+		run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "Deep");
+		CHECK(nestedState() == "Stand");
 	}
 }
