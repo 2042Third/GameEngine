@@ -2,12 +2,14 @@
 // (the graph editor's shared state, navigation and breadcrumbs)
 #pragma once
 
+#include "Editor/AnimationDebugger.h"
 #include "Editor/AnimationGraphNavigation.h"
 #include "UI/AnimationGraphCanvas.h"
 #include "UI/AnimationStateMachineCanvas.h"
 
 #include <Strata/Animation/Graph/AnimationGraphTypes.h>
 #include <Strata/Asset/Asset.h>
+#include <Strata/Core/UUID.h>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -62,9 +64,10 @@ namespace Strata
 		uint64_t Version = 0;
 	};
 
-	// What the graph editor's panels share (the Graph, Parameters, Properties, Validation and Bone Masks panels): the
-	// controller shown, where the Graph view looks (AnimationGraphNavigation::Location), the selection there, the preview
-	// values and the bone mask overlay. Plain state without ImGui calls; main thread only.
+	// What the graph editor's panels share (the Graph, Parameters, Properties, Validation, Bone Masks and Debugger panels):
+	// the controller shown, where the Graph view looks (AnimationGraphNavigation::Location), the selection there, the preview
+	// values, the bone mask overlay and the debugger's target with the update the views show of it. Plain state without
+	// ImGui calls; main thread only.
 	class AnimationGraphEditorState
 	{
 	public:
@@ -115,6 +118,18 @@ namespace Strata
 		void SetMaskSkeleton(AssetHandle skeleton) { m_MaskSkeleton = skeleton; }
 		const AnimationBoneMaskOverlay& GetBoneMaskOverlay() const { return m_Overlay; }
 		AnimationBoneMaskOverlay& GetBoneMaskOverlay() { return m_Overlay; }
+
+		// The animator the debugger shows (Null: none): one playing the controller shown, by entity.
+		UUID GetDebugTarget() const { return m_DebugTarget; }
+		void SetDebugTarget(UUID entity) { m_DebugTarget = entity; }
+		// The recorded update the views show (an index into the target's recording, oldest first), or -1: the live one while
+		// the game plays, the newest recorded one after.
+		int32_t GetReviewIndex() const { return m_ReviewIndex; }
+		void SetReviewIndex(int32_t index) { m_ReviewIndex = index; }
+		// The update the canvases show in debug mode (nothing shown: no debug mode), resolved by each panel before it draws
+		// (it points into the running scene or a recording).
+		const AnimationGraphDebugView& GetDebugView() const { return m_DebugView; }
+		AnimationGraphDebugView& GetDebugView() { return m_DebugView; }
 	private:
 		AssetHandle m_Controller = UUID::Null();
 		AssetHandle m_FollowedInspection = UUID::Null();
@@ -129,6 +144,9 @@ namespace Strata
 		std::string m_BoneMask;
 		AssetHandle m_MaskSkeleton = UUID::Null();
 		AnimationBoneMaskOverlay m_Overlay;
+		UUID m_DebugTarget = UUID::Null();
+		int32_t m_ReviewIndex = -1;
+		AnimationGraphDebugView m_DebugView;
 	};
 
 	// The Graph panel's contents: the breadcrumbs from the root graph to where the editor looks (each leads back there, as

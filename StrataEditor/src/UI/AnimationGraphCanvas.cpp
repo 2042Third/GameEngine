@@ -1,6 +1,8 @@
-// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/NodeGraph/NodeGraph_View.cpp; debug mode:
+// Code/EngineTools/Animation/ToolsGraph/Nodes/Animation_ToolsGraphNode.cpp (DrawPoseNodeDebugInfo)
 #include "UI/AnimationGraphCanvas.h"
 
+#include "Editor/AnimationDebugger.h"
 #include "Editor/AnimationGraphEdit.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -14,6 +16,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -298,6 +301,7 @@ namespace Strata
 				}
 			}
 			finish(node);
+			node.DebugProbe = fmt::format("AnimationGraph.Debug.Node.{}", node.Id);
 			m_NodeIndex.emplace(node.Id, m_Nodes.size());
 			m_Nodes.push_back(std::move(node));
 		}
@@ -756,9 +760,110 @@ namespace Strata
 				continue;
 			m_DrawnLinks++;
 			const bool hovered = static_cast<int32_t>(index) == m_HoveredLink;
-			const ImU32 color = UI::ToColorU32(hovered ? colors.AccentHover : GetTypeColor(link.Type));
-			drawList.AddBezierCubic(points[0], points[1], points[2], points[3], color, hovered ? thickness * 1.5f : thickness);
+			const AnimationGraphNodeDebug* debug = m_NodeDebug.empty() ? nullptr : m_NodeDebug[link.From];
+			if (m_NodeDebug.empty() || hovered)
+			{
+				const ImU32 color = UI::ToColorU32(hovered ? colors.AccentHover : GetTypeColor(link.Type));
+				drawList.AddBezierCubic(points[0], points[1], points[2], points[3], color, hovered ? thickness * 1.5f : thickness);
+				continue;
+			}
+			// Debug mode: what the update did not use fades; what it used is drawn wider, with what went through it.
+			const bool active = debug && debug->Active;
+			drawList.AddBezierCubic(points[0], points[1], points[2], points[3], UI::ToColorU32(GetTypeColor(link.Type), active ? 1.0f : 0.25f),
+				active ? thickness * 1.5f : thickness);
+			if (!active || ImGui::GetFontSize() * GetZoom() < 5.0f)
+				continue;
+			std::array<char, 48> text {};
+			std::string_view label;
+			if (link.Type == GraphValueType::Pose || link.Type == GraphValueType::Layer)
+			{
+				const auto result = fmt::format_to_n(text.data(), text.size() - 1, "{:.2f}", debug->Weight);
+				label = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
+			}
+			else if (debug->HasValue)
+			{
+				label = FormatGraphValue(link.Type, debug->Value, text);
+			}
+			if (label.empty())
+				continue;
+			// At the curve's middle (the cubic at t = 0.5), on a plate so it reads over the grid.
+			const ImVec2 middle((points[0].x + 3.0f * (points[1].x + points[2].x) + points[3].x) * 0.125f,
+				(points[0].y + 3.0f * (points[1].y + points[2].y) + points[3].y) * 0.125f);
+			ImFont* font = ImGui::GetFont();
+			const float fontSize = ImGui::GetFontSize() * GetZoom();
+			const ImVec2 size = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, label.data(), label.data() + label.size());
+			const ImVec2 padding(3.0f * scale, 1.0f * scale);
+			const ImVec2 plateMin(middle.x - size.x * 0.5f - padding.x, middle.y - size.y * 0.5f - padding.y);
+			const ImVec2 plateMax(middle.x + size.x * 0.5f + padding.x, middle.y + size.y * 0.5f + padding.y);
+			drawList.AddRectFilled(plateMin, plateMax, UI::ToColorU32(colors.Chrome, 0.85f), 3.0f * scale);
+			drawList.AddText(font, fontSize, ImVec2(plateMin.x + padding.x, plateMin.y + padding.y), UI::ToColorU32(colors.Text), label.data(), label.data() + label.size());
 		}
+	}
+
+	void AnimationGraphCanvas::ResolveDebug()
+	{
+		if (!m_Debug || !m_Debug->IsShown())
+		{
+			m_NodeDebug.clear();
+			return;
+		}
+		m_NodeDebug.resize(m_Nodes.size());
+		for (size_t index = 0; index < m_Nodes.size(); index++)
+		{
+			const NodeLayout& node = m_Nodes[index];
+			m_NodeDebug[index] = node.IsComment || node.IsResult ? nullptr : m_Debug->FindNode(node.Id);
+		}
+	}
+
+	void AnimationGraphCanvas::DrawNodeDebug(ImDrawList& drawList, size_t index, const ImVec2& min, const ImVec2& max)
+	{
+		const NodeLayout& node = m_Nodes[index];
+		if (node.IsResult)
+			return;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float scale = GetScale();
+		const float rounding = c_Rounding * scale;
+		const AnimationGraphNodeDebug* debug = m_NodeDebug[index];
+		std::array<char, 64> text {};
+		std::string_view probe = "inactive";
+		if (!debug || !debug->Active)
+		{
+			// Not run by the update (or not in the graph that runs: the document changed since): dimmed.
+			drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Chrome, 0.6f), rounding);
+			UI::ItemProbe::RecordRect(node.DebugProbe, min, max, true, 0, probe);
+			return;
+		}
+		// Lit: Esoterica's active node border.
+		drawList.AddRect(ImVec2(min.x - 2.0f * scale, min.y - 2.0f * scale), ImVec2(max.x + 2.0f * scale, max.y + 2.0f * scale),
+			UI::ToColorU32(colors.Success), rounding, std::max(1.5f, 2.0f * scale));
+		if (node.Output == GraphValueType::Pose || node.Output == GraphValueType::Layer)
+		{
+			const auto result = fmt::format_to_n(text.data(), text.size() - 1, "active {:.2f}", debug->Weight);
+			probe = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
+		}
+		else
+		{
+			std::array<char, 48> value {};
+			const std::string_view formatted = debug->HasValue ? FormatGraphValue(node.Output, debug->Value, value) : std::string_view();
+			const auto result = fmt::format_to_n(text.data(), text.size() - 1, "active {}", formatted);
+			probe = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
+		}
+		UI::ItemProbe::RecordRect(node.DebugProbe, min, max, true, UI::ToColorU32(colors.Success), probe);
+		if (node.Output != GraphValueType::Pose || !(debug->Duration > 0.0f))
+			return;
+		// The time bar under the node (Esoterica's pose node debug info): how far through its duration it is, and the seconds.
+		const float barHeight = std::max(2.0f, 4.0f * scale);
+		const ImVec2 barMin(min.x, max.y + 3.0f * scale);
+		const ImVec2 barMax(max.x, barMin.y + barHeight);
+		const float fraction = std::clamp(debug->CurrentTime, 0.0f, 1.0f);
+		drawList.AddRectFilled(barMin, barMax, UI::ToColorU32(colors.Control), barHeight * 0.5f);
+		drawList.AddRectFilled(barMin, ImVec2(barMin.x + (barMax.x - barMin.x) * fraction, barMax.y), UI::ToColorU32(colors.Accent), barHeight * 0.5f);
+		const float fontSize = ImGui::GetFontSize() * GetZoom() * 0.85f;
+		if (fontSize < 5.0f)
+			return;
+		const auto result = fmt::format_to_n(text.data(), text.size() - 1, "{:.2f}/{:.2f}s", debug->CurrentTime * debug->Duration, debug->Duration);
+		const size_t length = std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1);
+		drawList.AddText(ImGui::GetFont(), fontSize, ImVec2(barMin.x, barMax.y + 1.0f * scale), UI::ToColorU32(colors.TextSecondary), text.data(), text.data() + length);
 	}
 
 	void AnimationGraphCanvas::DrawNodes(ImDrawList& drawList)
@@ -846,6 +951,8 @@ namespace Strata
 				if (m_HoveredPin.Node == static_cast<int32_t>(index) && m_HoveredPin.IsOutput())
 					drawList.AddCircle(center, pinRadius + 2.0f, UI::ToColorU32(colors.AccentHover));
 			}
+			if (!m_NodeDebug.empty())
+				DrawNodeDebug(drawList, index, min, max);
 		}
 	}
 
@@ -1093,6 +1200,7 @@ namespace Strata
 		m_DrawnNodes = 0;
 		m_DrawnLinks = 0;
 		DrawGrid(drawList);
+		ResolveDebug();
 		DrawLinks(drawList);
 		DrawNodes(drawList);
 		DrawDragPreview(drawList, data, registry, mouse);

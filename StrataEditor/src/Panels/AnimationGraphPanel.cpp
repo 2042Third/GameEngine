@@ -10,6 +10,7 @@
 
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 #include <Strata/Animation/Skeleton.h>
@@ -104,6 +105,54 @@ namespace Strata
 			return context.Context.GetActiveScene().get();
 		}
 
+		bool PlaysController(const Entity& entity, AssetHandle controller)
+		{
+			return entity && entity.HasComponent<AnimatorComponent>() && entity.GetComponent<AnimatorComponent>().Controller == controller;
+		}
+
+		// Before each panel of the graph editor that shows the update draws (a command run by a panel drawn before it, such as
+		// play.stop, may have released the snapshot shown): the animator the debugger shows (the selected one that plays the
+		// controller shown, else the one before while it still does) and the update the views show of it: a recorded one
+		// under review, the running game's latest, or after the game stopped the newest recorded one.
+		void ResolveDebugging(EditorPanelContext& context, AnimationGraphEditorState& state)
+		{
+			EditorContext& editor = context.Context;
+			Scene& scene = *editor.GetActiveScene();
+			const AssetHandle controller = state.GetController();
+			const Entity selected = editor.GetPrimarySelection();
+			if (PlaysController(selected, controller) && selected.GetUUID() != state.GetDebugTarget())
+			{
+				state.SetDebugTarget(selected.GetUUID());
+				state.SetReviewIndex(-1);
+			}
+			Entity target = state.GetDebugTarget() != UUID::Null() ? scene.GetEntityByUUID(state.GetDebugTarget()) : Entity();
+			if (!PlaysController(target, controller))
+			{
+				target = Entity();
+				state.SetDebugTarget(UUID::Null());
+				state.SetReviewIndex(-1);
+			}
+			const AnimationGraphSnapshot* shown = nullptr;
+			if (target)
+			{
+				AnimationDebugger& debugger = editor.GetAnimationDebugger();
+				if (editor.IsPlaying())
+					debugger.SetTarget(target.GetUUID());
+				const Ref<AnimationGraphRecording> recording = debugger.FindRecording(target.GetUUID());
+				const int32_t count = recording ? static_cast<int32_t>(recording->GetCount()) : 0;
+				if (count > 0 && state.GetReviewIndex() >= 0)
+					shown = &recording->Get(static_cast<uint32_t>(std::min(state.GetReviewIndex(), count - 1)));
+				else if (editor.IsPlaying())
+				{
+					const AnimationSystem* system = scene.GetSystem<AnimationSystem>();
+					shown = system ? system->FindGraphSnapshot(target) : nullptr;
+				}
+				else if (count > 0)
+					shown = &recording->Get(static_cast<uint32_t>(count - 1));
+			}
+			state.GetDebugView().Show(shown);
+		}
+
 	}
 
 	AnimationGraphPanel::AnimationGraphPanel(Ref<AnimationGraphEditorState> state)
@@ -116,6 +165,7 @@ namespace Strata
 		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
 		if (!resolved)
 			return;
+		ResolveDebugging(context, *m_State);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		UI::PushFont(UI::EditorFont::SemiBold);
 		ImGui::AlignTextToFramePadding();
@@ -135,7 +185,8 @@ namespace Strata
 				{ AnimationGraphPanels::c_Parameters, Icons::SlidersHorizontal, "Parameters", "The graph's parameters and their preview values" },
 				{ AnimationGraphPanels::c_Properties, Icons::SquarePen, "Properties", "The properties of the selected node, state or transition" },
 				{ AnimationGraphPanels::c_Validation, Icons::CircleAlert, "Validation", "What keeps the graph from compiling, linked to the nodes" },
-				{ AnimationGraphPanels::c_BoneMasks, Icons::Bone, "Bone masks", "The graph's bone masks on a skeleton" } };
+				{ AnimationGraphPanels::c_BoneMasks, Icons::Bone, "Bone masks", "The graph's bone masks on a skeleton" },
+				{ AnimationGraphPanels::c_Debugger, Icons::Bug, "Debugger", "The selected animator's updates in the running game: recorder, live parameters, tasks, events" } };
 			for (const SidePanel& panel : c_SidePanels)
 			{
 				ImGui::SameLine();
@@ -169,6 +220,14 @@ namespace Strata
 	{
 		if (const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State))
 			m_View.Draw(*m_State, resolved->Document);
+	}
+
+	void AnimationGraphDebuggerPanel::OnImGuiRender(EditorPanelContext& context)
+	{
+		if (!ResolveDocument(context, *m_State))
+			return;
+		ResolveDebugging(context, *m_State);
+		m_View.Draw(context, *m_State);
 	}
 
 	void AnimationBoneMasksPanel::OnImGuiRender(EditorPanelContext& context)

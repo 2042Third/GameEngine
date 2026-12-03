@@ -32,8 +32,11 @@ namespace Strata
 	// the entry state, add a transition from any state, delete; on a transition: open, delete).
 	//
 	// As the flow canvas, it never changes the document: it asks for edits (AnimationGraphEdit actions) through the function
-	// it is given, at most one per frame, and caches its geometry per document version, machine and font size. Main thread
-	// only.
+	// it is given, at most one per frame, and caches its geometry per document version, machine and font size.
+	//
+	// In debug mode (SetDebugView) the update shown lights the active state and the states that share the machine's pose with
+	// their weights (the others dimmed), the active state's time as a bar, and the transitions under way with their progress.
+	// Main thread only.
 	class AnimationStateMachineCanvas
 	{
 	public:
@@ -57,6 +60,10 @@ namespace Strata
 		std::string TakeOpenRequest() { return std::exchange(m_OpenRequest, std::string()); }
 		// Centers the view on a state or transition when the machine is drawn next.
 		void CenterOn(std::string id) { m_CenterOn = std::move(id); }
+		// The update debug mode shows (null, or a view that shows nothing: off); it must outlive the next Draw. States drawn
+		// record the probes "AnimationGraph.Debug.State.<id>" (text "active <weight>", "<weight>" or "inactive"), transitions
+		// "AnimationGraph.Debug.Transition.<id>" ("progress <fraction>" while under way, else "idle").
+		void SetDebugView(const AnimationGraphDebugView* view) { m_Debug = view; }
 
 		// Where the latest frame drew things, in screen coordinates (tests drive the canvas through these).
 		ImVec2 CanvasToScreen(const glm::vec2& position) const;
@@ -76,6 +83,7 @@ namespace Strata
 			glm::vec2 Size = glm::vec2(0.0f);
 			bool Entry = false;
 			bool IsAnyState = false;
+			std::string DebugProbe; // "AnimationGraph.Debug.State.<id>"
 		};
 
 		struct TransitionLayout
@@ -83,6 +91,7 @@ namespace Strata
 			std::string Id;
 			uint32_t From = 0; // Indices into m_States (the "Any state" box for global transitions)
 			uint32_t To = 0;
+			std::string DebugProbe; // "AnimationGraph.Debug.Transition.<id>"
 		};
 
 		struct View
@@ -117,6 +126,7 @@ namespace Strata
 		void HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse);
 		void DrawTransitions(ImDrawList& drawList);
 		void DrawStates(ImDrawList& drawList);
+		void DrawStateDebug(ImDrawList& drawList, const StateLayout& state, const ImVec2& min, const ImVec2& max);
 		void DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const ImVec2& mouse);
 		void DrawContextMenu(const AnimationGraphData& data);
 		void Request(std::string action, nlohmann::json parameters, bool selectResult = false);
@@ -168,6 +178,7 @@ namespace Strata
 		std::optional<PendingEdit> m_Pending;
 		std::string m_OpenRequest;
 		std::string m_CenterOn;
+		const AnimationGraphDebugView* m_Debug = nullptr;
 	};
 
 }

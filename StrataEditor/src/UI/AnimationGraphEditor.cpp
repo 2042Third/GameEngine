@@ -153,6 +153,7 @@ namespace Strata
 				m_Machine.SetSelection(state.GetSelection());
 			if (!center.empty())
 				m_Machine.CenterOn(center);
+			m_Machine.SetDebugView(&state.GetDebugView());
 			m_Machine.Draw(data, machine.value_or(0), document.Version, document.Edit, size);
 			if (m_Machine.GetSelection() != state.GetSelection())
 				state.SetSelection(m_Machine.GetSelection());
@@ -167,6 +168,7 @@ namespace Strata
 				m_Canvas.SetSelection(state.GetSelection());
 			if (!center.empty())
 				m_Canvas.CenterOn(center);
+			m_Canvas.SetDebugView(&state.GetDebugView());
 			m_Canvas.Draw(data, *document.Registry, graph.value_or(0), document.Version, document.Edit, size);
 			if (m_Canvas.GetSelection() != state.GetSelection())
 				state.SetSelection(m_Canvas.GetSelection());

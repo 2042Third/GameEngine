@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UI/AnimationBoneMaskView.h"
+#include "UI/AnimationGraphDebuggerView.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/AnimationGraphViews.h"
 #include "UI/EditorPanelRegistry.h"
@@ -25,11 +26,14 @@ namespace Strata
 		constexpr const char* c_Properties = "AnimationGraphProperties"; // AnimationGraphPropertiesPanel
 		constexpr const char* c_Validation = "AnimationGraphValidation"; // AnimationGraphValidationPanel
 		constexpr const char* c_BoneMasks = "AnimationBoneMasks";        // AnimationBoneMasksPanel
+		constexpr const char* c_Debugger = "AnimationGraphDebugger";     // AnimationGraphDebuggerPanel
 
 	}
 
 	// The graph (panel id "AnimationGraph"): the controller's name and whether its graph compiles over the breadcrumbs and
-	// the canvas of where the editor looks (AnimationGraphView), with buttons that show the other panels.
+	// the canvas of where the editor looks (AnimationGraphView), with buttons that show the other panels. While an animator
+	// that plays the controller is selected in a running game (or after it stopped, with a recording of it), the canvases
+	// are in debug mode: they show its update (AnimationGraphEditorState::GetDebugView).
 	class AnimationGraphPanel : public EditorPanel
 	{
 	public:
@@ -86,6 +90,19 @@ namespace Strata
 	private:
 		Ref<AnimationGraphEditorState> m_State;
 		AnimationGraphValidationView m_View;
+	};
+
+	// The graph debugger (panel id AnimationGraphPanels::c_Debugger): the debugged animator's update, the recorder, the live
+	// parameters, the pose tasks and the events (AnimationGraphDebuggerView).
+	class AnimationGraphDebuggerPanel : public EditorPanel
+	{
+	public:
+		explicit AnimationGraphDebuggerPanel(Ref<AnimationGraphEditorState> state) : m_State(std::move(state)) {}
+		void OnImGuiRender(EditorPanelContext& context) override;
+		const AnimationGraphDebuggerView& GetView() const { return m_View; }
+	private:
+		Ref<AnimationGraphEditorState> m_State;
+		AnimationGraphDebuggerView m_View;
 	};
 
 	// The bone masks on a skeleton (panel id AnimationGraphPanels::c_BoneMasks): the one chosen in the panel, else the
