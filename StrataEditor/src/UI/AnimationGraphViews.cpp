@@ -439,6 +439,17 @@ namespace Strata
 			m_Pending = PendingEdit { std::move(action), std::move(parameters) };
 	}
 
+	std::span<const AssetType> AnimationGraphPropertiesView::FindAcceptedAssetTypes(const AnimationNodeRegistry& registry, AssetType filter)
+	{
+		for (const AcceptedAssetTypes& accepted : m_AcceptedAssetTypes)
+		{
+			if (accepted.Registry == &registry && accepted.Filter == filter)
+				return accepted.Types;
+		}
+		m_AcceptedAssetTypes.push_back(AcceptedAssetTypes { &registry, filter, registry.GetAcceptedAssetTypes(filter) });
+		return m_AcceptedAssetTypes.back().Types;
+	}
+
 	void AnimationGraphPropertiesView::DrawPropertyRows(std::string_view key, std::span<const AnimationNodePropertyDescriptor> properties,
 		std::span<const PropertyValue> values, const AnimationGraphData& data, const AnimationNodeRegistry& registry, Scene& scene,
 		const std::function<void(nlohmann::json)>& commit)
@@ -496,7 +507,8 @@ namespace Strata
 			else
 			{
 				PropertyValue value = m_ValueKey == probe ? m_Value : values[index];
-				const std::vector<AssetType> accepted = info.Type == PropertyType::Asset ? registry.GetAcceptedAssetTypes(info.AssetFilter) : std::vector<AssetType>();
+				const std::span<const AssetType> accepted = info.Type == PropertyType::Asset ? FindAcceptedAssetTypes(registry, info.AssetFilter)
+					: std::span<const AssetType>();
 				const PropertyEditResult result = DrawPropertyWidget(info, value, scene, { .DefaultValue = &property.Default, .ProbeKey = probe, .AcceptedAssetTypes = accepted });
 				if (result.Changed && !result.Finished)
 				{

@@ -8,6 +8,7 @@
 
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Asset/AssetTypes.h>
 #include <Strata/Reflection/Property.h>
 
 #include <nlohmann/json.hpp>
@@ -92,11 +93,22 @@ namespace Strata
 		void DrawLists(std::string_view key, std::span<const AnimationNodeListDescriptor> lists, std::span<const AnimationGraphList> values,
 			const AnimationGraphData& data, const AnimationNodeRegistry& registry, Scene& scene, const std::function<void(nlohmann::json)>& commit);
 		void Request(std::string action, nlohmann::json parameters);
+		// What a registry accepts for an asset filter, worked out once (the rows draw every frame; types are accepted when
+		// modules register, before anything draws).
+		std::span<const AssetType> FindAcceptedAssetTypes(const AnimationNodeRegistry& registry, AssetType filter);
 	private:
+		struct AcceptedAssetTypes
+		{
+			const AnimationNodeRegistry* Registry = nullptr;
+			AssetType Filter = AssetType::None;
+			std::vector<AssetType> Types;
+		};
+
 		AnimationGraphTextEdit m_Text;
 		std::string m_ValueKey;
 		PropertyValue m_Value;
 		std::optional<PendingEdit> m_Pending;
+		std::vector<AcceptedAssetTypes> m_AcceptedAssetTypes;
 	};
 
 	// The Validation panel's contents (Esoterica's compilation log): what AnimationGraphValidation::Check finds, errors
