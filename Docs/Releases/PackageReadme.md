@@ -128,6 +128,7 @@ Claude Code, copy the three folders into `~/.claude/skills/` (every project) or 
   and `~/Library/Application Support/Strata/Logs` on macOS. An exported game logs to `Logs/Game.log` in a folder named
   after the game beside `Strata` (`%LOCALAPPDATA%\<Game>\Logs\Game.log` on Windows).
 - Help > About Strata shows the version, the GPU and the driver; `StrataEditor --version` prints the version and the
-  build's commit, and so does `StrataRuntime --version` (also under an exported game's name).
+  build's commit, and so does `StrataRuntime --version` (also under an exported game's name, where it names the engine's
+  build; the game's own title and version are the first line of its `Game.log`).
 - Report problems at https://github.com/2042Third/GameEngine/issues with the version, your system, what you did and the
   log.

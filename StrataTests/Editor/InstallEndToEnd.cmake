@@ -210,6 +210,11 @@ foreach(file "${game}" "${build}/Install Game.stgame" "${build}/InstallGameScrip
 	endif()
 endforeach()
 check_subsystem("${game}" "0200")
+# The exported game is the runtime under the game's name: it answers --version as the runtime does (Releases, step 1).
+execute_process(COMMAND "${game}" --version WORKING_DIRECTORY "${build}" OUTPUT_VARIABLE output ERROR_VARIABLE output RESULT_VARIABLE result)
+if(NOT result EQUAL 0 OR NOT output MATCHES "^Strata Runtime ${VERSION} \\(")
+	fail("the exported game's --version printed '${output}' (${result}), expected 'Strata Runtime ${VERSION} (<commit>)'")
+endif()
 execute_process(COMMAND "${game}" --headless --frames 30 --save-directory "${WORK_DIR}/Saves" WORKING_DIRECTORY "${build}"
 	OUTPUT_VARIABLE output ERROR_VARIABLE output RESULT_VARIABLE result)
 message("${output}")
