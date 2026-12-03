@@ -824,7 +824,9 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	set_tests_properties(StrataEditor.FeatureTest PROPERTIES FIXTURES_REQUIRED StrataFeatureTestProject FIXTURES_SETUP StrataFeatureTestGame LABELS "feature")
 	# An animation graph built through commands only (animgraph.create, addNode, addState, addTransition, setTransition,
 	# setEntryState, connect) on its own copy of the feature project, placed on a new entity and played: its state machine
-	# enters its entry state and takes the timed transition (animation.info's activeNodes).
+	# enters its entry state and takes the timed transition (animation.info's activeNodes). Then the character recipe of the
+	# strata-editor-automation skill on the arm: a clip setup with a Foot sync track, a Move Blend1D and a jump, a masked
+	# gesture layer whose any-state transition restarts its state, FootIK with knees, compiled and played in Move.
 	set(STRATA_ANIMATION_GRAPH_RUN_DIR "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphRun")
 	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Editor/AnimationGraphCommands.json.in" "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphCommands.json" @ONLY)
 	add_test(NAME StrataEditor.AnimationGraphCommands.Clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${STRATA_ANIMATION_GRAPH_RUN_DIR}")

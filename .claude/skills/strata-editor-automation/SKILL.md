@@ -556,9 +556,11 @@ animgraph.setTransition {"controller": "<handle>", "transition": "WaveToSwing", 
 
 **A game character's graph** (what `Samples/ThirdPerson`'s `Robot.stanimator` is; its steps: Docs/DeveloperGuide.md, "A
 character's graph: the Third-Person robot"). Clip setups first: locomotion clips get a `Foot` sync track (phases read
-off the foot joints' keys with `animation.preview {"entity", "clip", "time"}` and `viewport.capture`, or
-`animation.info` of the clip's channels), clips with sounds an ID track. Then the graph: a machine `Locomotion` whose
-`Move` state is a synchronized `Blend1D` by speed, a masked overlay layer of gestures, `FootIK` last:
+off the foot joints by posing the clip with `animation.preview {"entity", "clip", "time"}` at several times and looking
+at `viewport.capture`s, or at an `AttachToJoint` marker on the foot read with `component.get`), clips with sounds an ID
+track. Then the graph: a machine `Locomotion` whose `Move` state is a synchronized `Blend1D` by speed, an overlay layer
+of gestures masked per state, `FootIK` last (`StrataTests/Editor/AnimationGraphCommands.json.in` runs this recipe on the
+feature arm):
 
 ```text
 clip.create {"path": "Animations/Hero.Walk.stclip", "source": "<walk clip>", "tracks": [
@@ -570,7 +572,8 @@ clip.create {"path": "Animations/Hero.Walk.stclip", "source": "<walk clip>", "tr
                    clip.info shows the sync track it makes)
 animgraph.create {"path": "Animations/Hero.stanimator", "parameters": [{"Name": "Speed", "Type": "Float", "Default": 0},
   {"Name": "Grounded", "Type": "Bool", "Default": true}, {"Name": "Jump", "Type": "Trigger"}, {"Name": "Wave", "Type": "Trigger"}],
-  "boneMasks": [{"Name": "UpperBody", "Default": 1, "Weights": [{"Joint": "Hips", "Weight": 0}, {"Joint": "Spine", "Weight": -1}]}]}
+  "boneMasks": [{"Name": "WaveArm", "Default": 0, "Weights": [{"Joint": "UpperArm.R", "Weight": 1}, {"Joint": "LowerArm.R", "Weight": 1}]}]}
+                  (mask only the joints the gesture's clip animates: the others play their rest pose)
 animgraph.addNode {"controller", "type": "StateMachine", "id": "Locomotion"}   (answers entryState: its first state, "State")
 animgraph.setNodeProperties {"controller", "node": "State", "name": "Move"}
 animgraph.addNode {"controller", "graph": "State", "type": "Blend1D", "id": "MoveBlend",
@@ -587,14 +590,17 @@ animgraph.addNode {"controller", "graph": "<transition id>", "type": "ParameterC
                   (a landing that keeps the feet' phase: setTransition "properties": {"TimeMatch": "MatchSyncEventIDAndPercentage"},
                    with a Foot track on the jump's clip setup)
 animgraph.addNode {"controller", "type": "StateMachine", "id": "Gestures"}   (its entryState renamed "None", with
-                  "properties": {"IsOffState": true}, playing a ReferencePose; "Wave" entered on its trigger, left by a
-                  StateCompletedCondition)
-animgraph.addNode {"controller", "type": "BoneMask", "id": "UpperBodyMask", "properties": {"Mask": "UpperBody"}}
+                  "properties": {"IsOffState": true}, playing a ReferencePose; "Wave" left by a StateCompletedCondition)
+animgraph.addNode {"controller", "graph": "<Wave state>", "type": "BoneMask", "id": "WaveArmMask", "properties": {"Mask": "WaveArm"}}
+                  (-> "$Result", pin "LayerBoneMask": the layer takes the mask of the state it plays)
+animgraph.addTransition {"controller", "machine": "Gestures", "anyState": true, "to": "<Wave state>",
+                         "properties": {"Duration": 0.2, "CanTransitionToSelf": true}}
+                  (a ParameterConditions of Wave "Set": a press during the wave restarts it instead of waiting)
 animgraph.addNode {"controller", "type": "Layer", "id": "GestureLayer", "properties": {"BlendMode": "Overlay"}}
 animgraph.addNode {"controller", "type": "LayerBlend", "id": "Layers", "dynamicInputs": 1}
 animgraph.addNode {"controller", "type": "FootIK", "id": "FeetOnGround", "properties": {"LeftFoot": "<ankle>",
                    "RightFoot": "<ankle>", "Pelvis": "<hips>"}}  (feet that are IK controls: also "LeftKnee", "RightKnee")
-                  links: Gestures -> GestureLayer.Input, UpperBodyMask -> GestureLayer.BoneMask, Locomotion -> Layers.Base,
+                  links: Gestures -> GestureLayer.Input, Locomotion -> Layers.Base,
                   GestureLayer -> Layers.Layer0, Layers -> FeetOnGround.Input, a BoolParameter of Grounded ->
                   FeetOnGround.Enable, FeetOnGround -> "$Result" "Pose"
 ```
