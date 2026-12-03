@@ -69,7 +69,7 @@ namespace Strata
 		constexpr uint32_t c_MaxCaptureExposureFrames = 8;
 		// Frames a capture may render again while global illumination settles (SceneRendererStats::GlobalIlluminationSettled):
 		// the capture renderer voxelizes everything in its first frame, but meshes still uploading join the voxels as they arrive,
-		// and the bounces settle up to c_GIMaxSettleFrames frames after the last of them.
+		// and the bounces and the field's history settle up to c_GIMaxSettleFrames frames after the last of them.
 		constexpr uint32_t c_MaxCaptureGIFrames = RenderData::c_GIMaxSettleFrames + 16;
 		// Polls a finished capture waits for its frame's GPU times (they are resolved 1-3 frames after the GPU finished it).
 		constexpr uint32_t c_MaxCaptureGPUStatsPolls = 8;

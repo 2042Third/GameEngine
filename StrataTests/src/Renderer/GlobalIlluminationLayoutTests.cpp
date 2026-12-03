@@ -148,12 +148,13 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.Field == 4423680);
 		CHECK(high.FieldDepth == 36864000); // 92,160 probes, a 10 x 10 tile of two halves each
 		CHECK(high.FieldIrradiance == 6635520); // Nine RGBA16F harmonics each
+		CHECK(high.FieldHistory == 20647936);   // 28 RGBA16F texels each (state, the frame's faces, the means), and 128 regions
 		CHECK(high.Tiles == 262144);
 		CHECK(high.WorkItems == 1572864);
 		CHECK(high.Regions == 196640);
 		CHECK(high.Movers == 3200000); // 512 bricks: 512 voxels of 12 bytes and two records of 48 each, and 64 boxes of 80
-		CHECK(high.GetTotal() == 163305072);
-		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 163305072);
+		CHECK(high.GetTotal() == 183953008);
+		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 183953008);
 
 		const GlobalIlluminationMemory low = GetLayout(GlobalIlluminationLevel::Low).GetMemory();
 		CHECK(low.VoxelLevels == 7864320);
@@ -164,11 +165,12 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(low.Field == 552960);
 		CHECK(low.FieldDepth == 4608000);
 		CHECK(low.FieldIrradiance == 829440);
+		CHECK(low.FieldHistory == 2584576);
 		CHECK(low.Tiles == 262144);
 		CHECK(low.WorkItems == 1572864);
 		CHECK(low.Regions == 196640);
 		CHECK(low.Movers == 1602560); // 256 bricks
-		CHECK(low.GetTotal() == 26091120);
+		CHECK(low.GetTotal() == 28675696);
 	}
 
 	TEST_CASE("Directions and solid angles")
@@ -270,6 +272,125 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(sums[2] == doctest::Approx(sums[3]).epsilon(1e-5));
 			CHECK(sums[4] == doctest::Approx(sums[5]).epsilon(1e-5));
 		}
+	}
+
+	TEST_CASE("The frame's rotation of the field's directions")
+	{
+		// The field's history turns the cascades' directions every frame (GlobalIllumination::GetFrameRotation): the identity in a
+		// history's first frame (a fresh renderer's first frame is the field without history), proper rotations after it, the same
+		// for the same frame, and frames that follow each other turned far apart, their axes spread over the sphere.
+		const glm::mat3 first = GlobalIllumination::GetFrameRotation(0);
+		CHECK(first == glm::mat3(1.0f));
+		const glm::vec3 probe = glm::normalize(glm::vec3(0.3f, 0.5f, 0.8f));
+		std::vector<glm::vec3> turned;
+		for (uint32_t frame = 1; frame <= 64; frame++)
+		{
+			CAPTURE(frame);
+			const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(frame);
+			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame));
+			CHECK(glm::determinant(rotation) == doctest::Approx(1.0f).epsilon(1e-5));
+			const glm::mat3 product = glm::transpose(rotation) * rotation;
+			for (int column = 0; column < 3; column++)
+			{
+				for (int row = 0; row < 3; row++)
+					CHECK(product[column][row] == doctest::Approx(column == row ? 1.0f : 0.0f).epsilon(1e-5));
+			}
+			turned.push_back(rotation * probe);
+		}
+		// Consecutive frames turn far apart (the rotation between them is more than a radian: about three texels of cascade 0's 8 x 8
+		// tile), and the 64 frames' turned directions cover both halves of every axis.
+		for (uint32_t frame = 2; frame <= 64; frame++)
+		{
+			CAPTURE(frame);
+			const glm::mat3 between = glm::transpose(GlobalIllumination::GetFrameRotation(frame)) * GlobalIllumination::GetFrameRotation(frame - 1);
+			const float cosine = (between[0][0] + between[1][1] + between[2][2] - 1.0f) * 0.5f;
+			CHECK(cosine < std::cos(1.0f));
+		}
+		for (int axis = 0; axis < 3; axis++)
+		{
+			CAPTURE(axis);
+			uint32_t positive = 0;
+			for (const glm::vec3& direction : turned)
+				positive += direction[axis] > 0.0f ? 1 : 0;
+			CHECK(positive > 20);
+			CHECK(positive < 44);
+		}
+		// The faces' cosine sums under a rotation still read a uniform radiance exactly.
+		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(7);
+		for (uint32_t face = 0; face < 6; face++)
+		{
+			CAPTURE(face);
+			const float sum = GlobalIllumination::GetFaceCosineSum(face, 8, rotation);
+			CHECK(sum > 0.9f * glm::pi<float>());
+			CHECK(sum < 1.2f * glm::pi<float>());
+			const glm::vec3 axis = GlobalIllumination::GetFaceAxis(face);
+			double reduced = 0.0;
+			for (uint32_t v = 0; v < 8; v++)
+			{
+				for (uint32_t u = 0; u < 8; u++)
+					reduced += static_cast<double>(std::max(glm::dot(rotation * GlobalIllumination::GetDirection(u, v, 8), axis), 0.0f)) * GlobalIllumination::GetSolidAngle(u, v, 8) / sum;
+			}
+			CHECK(reduced == doctest::Approx(1.0).epsilon(1e-5));
+			CHECK(GlobalIllumination::GetFaceCosineSum(face, 8, glm::mat3(1.0f)) == GlobalIllumination::GetFaceCosineSum(face, 8));
+		}
+	}
+
+	TEST_CASE("The coarser cascades' lattices move every frame")
+	{
+		// The lattices of cascades 1 and up move by GlobalIllumination::GetFrameLatticeOffset each frame of the field's history, in
+		// their spacings: none in a history's first frame, within [-0.5, 0.5) after it, the same for the same frame, consecutive
+		// frames at least a third of a spacing apart on every axis (counted around the cell: an offset of -0.5 puts the lattice
+		// where 0.5 does), and the 64 frames' offsets on both sides of every axis.
+		CHECK(GlobalIllumination::GetFrameLatticeOffset(0) == glm::vec3(0.0f));
+		glm::uvec3 positive(0);
+		for (uint32_t frame = 1; frame <= 64; frame++)
+		{
+			CAPTURE(frame);
+			const glm::vec3 offset = GlobalIllumination::GetFrameLatticeOffset(frame);
+			CHECK(offset == GlobalIllumination::GetFrameLatticeOffset(frame));
+			for (int axis = 0; axis < 3; axis++)
+			{
+				CAPTURE(axis);
+				CHECK(offset[axis] >= -0.5f);
+				CHECK(offset[axis] < 0.5f);
+				positive[axis] += offset[axis] > 0.0f ? 1 : 0;
+				if (frame >= 2)
+				{
+					const float apart = std::abs(offset[axis] - GlobalIllumination::GetFrameLatticeOffset(frame - 1)[axis]);
+					CHECK(std::min(apart, 1.0f - apart) > 0.33f);
+				}
+			}
+		}
+		for (int axis = 0; axis < 3; axis++)
+		{
+			CAPTURE(axis);
+			CHECK(positive[axis] > 24);
+			CHECK(positive[axis] < 40);
+		}
+	}
+
+	TEST_CASE("The field's toroidal texels follow its world probes")
+	{
+		// The field's textures hold a probe at its world index modulo the grid (GetFieldTexel), so a scroll keeps every probe both
+		// grids share at its texels: a step of the field's snap moves the texel of the minimum by the snap's probes, wrapped.
+		const GlobalIlluminationLayout& layout = GetLayout(GlobalIlluminationLevel::High);
+		const glm::uvec3 grid = layout.Cascades.front().Grid;
+		const double spacing = layout.Cascades.front().Spacing;
+		const glm::dvec3 minimum = GlobalIllumination::GetFieldMinimum(layout, glm::dvec3(3.0, 1.0, -7.0));
+		const glm::i64vec3 index = GlobalIllumination::GetFieldProbeIndex(layout, minimum);
+		CHECK(glm::all(glm::equal(glm::dvec3(index) * spacing, minimum)));
+		const glm::uvec3 texel = GlobalIllumination::GetFieldTexel(layout, index);
+		CHECK(glm::all(glm::lessThan(texel, grid)));
+		const glm::dvec3 moved = GlobalIllumination::GetFieldMinimum(layout, glm::dvec3(3.0 + layout.FieldSnap, 1.0, -7.0 - layout.FieldSnap));
+		const glm::i64vec3 movedIndex = GlobalIllumination::GetFieldProbeIndex(layout, moved);
+		const int64_t snapProbes = static_cast<int64_t>(std::llround(layout.FieldSnap / spacing));
+		CHECK(movedIndex == index + glm::i64vec3(snapProbes, 0, -snapProbes));
+		const glm::uvec3 movedTexel = GlobalIllumination::GetFieldTexel(layout, movedIndex);
+		CHECK(movedTexel.x == (texel.x + snapProbes) % grid.x);
+		CHECK(movedTexel.y == texel.y);
+		CHECK(movedTexel.z == (texel.z + grid.z - snapProbes) % grid.z);
+		// Far from the origin and below zero the texel stays inside the grid.
+		CHECK(glm::all(glm::lessThan(GlobalIllumination::GetFieldTexel(layout, glm::i64vec3(-40001, 7, 39999)), grid)));
 	}
 
 	TEST_CASE("The field stays centred on the camera")
@@ -558,6 +679,13 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK_FALSE(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->Bounces);
 	}
 
+	TEST_CASE("High moves its upper lattices, Low keeps them on the grid")
+	{
+		// Low's coarser voxels let a moved parent's rays through a sealed room's walls ("A sealed room stays dark").
+		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High)->OffsetsLattices);
+		CHECK_FALSE(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->OffsetsLattices);
+	}
+
 	TEST_CASE("Bounces settle by the scene's brightest albedo")
 	{
 		// The series' next term r^k (1 - r) below 0.25%, plus two frames: 10 + 2 for the sun room's plaster (0.58, its measured K
@@ -568,8 +696,9 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(GlobalIllumination::GetSettleFrames(1e-6f) == 1 + RenderData::c_GISettleMarginFrames);
 		CHECK(GlobalIllumination::GetSettleFrames(148.0f / 255.0f) == 12);
 		CHECK(GlobalIllumination::GetSettleFrames(186.0f / 255.0f) == 17);
-		CHECK(GlobalIllumination::GetSettleFrames(RenderData::c_GIMaxBounceAlbedo) == RenderData::c_GIMaxSettleFrames);
-		CHECK(GlobalIllumination::GetSettleFrames(1.0f) == RenderData::c_GIMaxSettleFrames);
+		CHECK(GlobalIllumination::GetSettleFrames(RenderData::c_GIMaxBounceAlbedo) == RenderData::c_GIMaxBounceSettleFrames);
+		CHECK(GlobalIllumination::GetSettleFrames(1.0f) == RenderData::c_GIMaxBounceSettleFrames);
+		CHECK(RenderData::c_GIMaxSettleFrames == RenderData::c_GIMaxBounceSettleFrames + RenderData::c_GIHistorySettleFrames);
 		uint32_t previous = 0;
 		for (int step = 1; step <= 90; step++)
 		{

@@ -24,7 +24,8 @@ namespace
 	// The gi view's strafe bounds (Gate W, correction 9), settled first: 1.5 times the measured values, never above the spec's
 	// guesses (fence Blocks 0.10%, BlocksP99 1.0%, grass Blocks 0.2%), TAA's from its own measurement where that is lower.
 	// Measured (GIFence, 1280 x 720): fence Blocks 0.0230%, BlocksP99 0.440%, grass Blocks 0.0251%; with TAA 0.0233%, 0.420%,
-	// 0.0233%.
+	// 0.0233%. With the field's history (wave 9, the rays turning every frame): fence 0.0291%, 0.433%, grass 0.0279%; with TAA
+	// 0.0296%, 0.423%, 0.0271%.
 	constexpr double c_GIFenceBlocks = 0.00035;
 	constexpr double c_GIFenceBlocksP99 = 0.0066;
 	constexpr double c_GIGrassBlocks = 0.00038;

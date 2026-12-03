@@ -4,7 +4,8 @@
 
 // One cascade's rays (Docs/DeveloperGuide.md, "Global illumination"), cascades top down from the top to 1 (FieldReduce.comp marches
 // cascade 0): a thread per atlas texel (probe.xy * a + direction texel, probe.z), from the probe as ProbeValidity.comp moved it off
-// a surface it sat on. Directions are fixed (nothing jitters, nothing blends over frames). The texel is the mean of s x s sub-rays
+// a surface it sat on. Every direction turns by the frame's rotation (RotateFrameDirection: the field's history, FieldReduce.comp,
+// accumulates what the turned rays see; this cascade keeps no history of its own). The texel is the mean of s x s sub-rays
 // spread over it (ProbeCascadeLayout::SubRays): one ray a texel catches a source smaller than the texel whole or not at all (the
 // sun room's floor patch, half a texel of cascade 2 seen from the north wall, lit some probes three times over and left their
 // neighbours dark). Each ray marches GIMarch.slang's march over [start - lead-in, end + overlap): the lead-in reaches back to the
@@ -26,7 +27,7 @@ float4 Merge(uint3 probe, uint2 texel)
 {
 	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
 	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor((float3(probe) - 0.5) * 0.5));
+	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Grid.w)));
 	uint parentDirections = u_Pass.ParentGrid.w;
 	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
 	float total = 0.0;
@@ -62,7 +63,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	}
 
 	// From the probe as ProbeValidity.comp moved it off a surface it sat on.
-	float3 origin = GetProbePosition(probe, u_Pass.Interval.x) + DecodeProbeMove(validity, u_Pass.Interval.x);
+	float3 origin = GetCascadeProbePosition(probe, u_Pass.Interval.x, u_Pass.Grid.w) + DecodeProbeMove(validity, u_Pass.Interval.x);
 	float start = u_Pass.Interval.y;
 	float end = u_Pass.Interval.z;
 	bool top = end < 0.0;
@@ -82,7 +83,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		n.y += n.y >= 0.0 ? -fold : fold;
 		bool left;
 		float3 hit;
-		float4 ray = MarchRay(origin, normalize(n), start, end, top, minimumLevel, left, hit);
+		float4 ray = MarchRay(origin, RotateFrameDirection(normalize(n)), start, end, top, minimumLevel, left, hit);
 		own += ray;
 		if (left)
 			leftShare += ray.a;
@@ -93,7 +94,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	// The top cascade's rays that left every level read the sky (the texel's direction); the others' rest merges the next cascade.
 	float4 rest = float4(0.0, 0.0, 0.0, 0.0);
 	if (top)
-		rest = own.a > 0.0 ? float4(GetSkyRadiance(GetTileDirection(texel, a)), 1.0) * (leftShare / own.a) : float4(0.0, 0.0, 0.0, 0.0);
+		rest = own.a > 0.0 ? float4(GetSkyRadiance(RotateFrameDirection(GetTileDirection(texel, a))), 1.0) * (leftShare / own.a) : float4(0.0, 0.0, 0.0, 0.0);
 	else if (own.a > 0.0)
 		rest = Merge(probe, texel);
 	o_Atlas[globalID] = float4(own.rgb + own.a * rest.rgb, own.a * rest.a);

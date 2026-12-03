@@ -54,6 +54,20 @@
 #define ST_GI_FIELD_DEPTH_TEXELS 10       // c_GIFieldDepthTexels
 #define ST_GI_FIELD_DIRECTIONS 64u        // c_GIFieldDirections
 #define ST_GI_FIELD_DEPTH_SHARPNESS 8.0   // c_GIFieldDepthSharpness (FieldReduce.comp squares three times: change both)
+#define ST_GI_HISTORY_CHANGE float2(3.0, 6.0) // c_GIHistoryChange
+#define ST_GI_HISTORY_STATE_TEXELS 7u     // c_GIHistoryStateTexels
+#define ST_GI_HISTORY_DRIFT float2(1.2, 2.4) // c_GIHistoryDrift
+#define ST_GI_HISTORY_DRIFT_RATE 0.25     // c_GIHistoryDriftRate
+#define ST_GI_HISTORY_DRIFT_CLAMP 3.0     // c_GIHistoryDriftClamp
+#define ST_GI_HISTORY_NOISE_FRAMES 8.0    // c_GIHistoryNoiseFrames
+#define ST_GI_HISTORY_NOISE_CLAMP 4.0     // c_GIHistoryNoiseClamp
+#define ST_GI_HISTORY_NOISE_INITIAL 0.25  // c_GIHistoryNoiseInitial
+#define ST_GI_HISTORY_NOISE_FLOOR 0.02    // c_GIHistoryNoiseFloor
+#define ST_GI_HISTORY_MOVE 0.1            // c_GIHistoryMove
+#define ST_GI_HISTORY_MOVER_FRAMES 3.0    // c_GIHistoryMoverFrames
+#define ST_GI_HISTORY_MOVER_REACH float2(2.0, 6.0) // c_GIHistoryMoverReach
+#define ST_GI_HISTORY_OUTPUT_FRAMES 3.0   // c_GIHistoryOutputFrames
+#define ST_GI_HISTORY_MOVER_NOISE 0.1     // c_GIHistoryMoverNoise
 
 // A probe's move off the surface it sits on (ProbeValidity.comp), stored in its validity texel's gba (RGBA8) as 128 + round(127 o)
 // over 255, o the move over half a spacing (so no move is stored exactly), and read back in meters.
@@ -151,9 +165,32 @@ struct GlobalIlluminationConstants
 	float4 SolidAngleNorms; // The solid angle of a tile texel is this over |p|^3 (p its octahedron point): x cascade 0's tiles
 	float4 FaceWeights[2];  // 1 / C_f per face (+X, -X, +Y, -Y, +Z, -Z) over cascade 0's directions
 	float4 Bounce;          // x: the bounce's gain (0: one bounce); yzw: this frame's camera minus last frame's (VoxelInject)
+	float4 Rotation[3];     // The frame's rotation of the cascades' directions (rows; GlobalIllumination::GetFrameRotation)
+	int4 FieldTexel;        // xyz: the field's textures hold cascade-0 probe i at texel (i + FieldTexel) mod the grid (toroidal)
+	int4 History;           // xyz: probe i held probe i + History.xyz of the history's grid; w: 1 when the history goes on
+	float4 LatticeOffset;   // xyz: the frame's offset of cascades 1 and up's probe lattices, in their spacings (cascade 0: none); w: the longest history, frames
+	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
 };
 
 ConstantBuffer<GlobalIlluminationConstants> u_GI : register(b1);
+
+// A direction of a cascade's tile turned by the frame's rotation (the field's history: every frame the probes' rays point
+// elsewhere, and cascade 0's probes accumulate them; GI/CascadeMarch.comp, FieldReduce.comp). Every cascade turns by the same
+// rotation, so a child's texel and the parent texels it merges still cover the same directions.
+float3 RotateFrameDirection(float3 direction)
+{
+	// Written out and `precise` (no dot): the field's history needs the same directions, to the bit, in every compile of a pass.
+	precise float3 turned = float3((u_GI.Rotation[0].x * direction.x + u_GI.Rotation[0].y * direction.y) + u_GI.Rotation[0].z * direction.z,
+		(u_GI.Rotation[1].x * direction.x + u_GI.Rotation[1].y * direction.y) + u_GI.Rotation[1].z * direction.z,
+		(u_GI.Rotation[2].x * direction.x + u_GI.Rotation[2].y * direction.y) + u_GI.Rotation[2].z * direction.z);
+	return turned;
+}
+
+// Where the field's textures hold cascade-0 probe `probe` of a grid (toroidal: GlobalIlluminationConstants::FieldTexel).
+int3 GetFieldStorageProbe(int3 probe, int3 offset, int3 grid)
+{
+	return ((probe + offset) % grid + grid) % grid;
+}
 
 // GetLevelWeight (below) for reads up to `reach` meters from the point on every axis (a probe's search for open space): the same
 // blend moved inward by the reach, so wherever it is above 0 every read lies inside the level's valid box less its guard (windows

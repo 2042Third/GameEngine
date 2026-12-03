@@ -52,7 +52,15 @@ namespace
 		return options;
 	}
 
-	// Renders until the GI has nothing left to do: every proxy resident with its mesh, nothing queued (at most 100 frames).
+	// Whether the frame's voxels are whole: no rebuild pending and no region queued (GlobalIlluminationSettled waits for the
+	// field's history too, which these voxel tests do not look at).
+	bool VoxelsComplete(const SceneRendererStats& stats)
+	{
+		return !stats.GlobalIlluminationPending && stats.GIQueuedRegions == 0;
+	}
+
+	// Renders until the GI's voxels have nothing left to do: every proxy resident with its mesh, nothing queued (at most 100
+	// frames).
 	void RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options = VoxelView())
 	{
 		for (uint32_t frame = 0; frame < 100; frame++)
@@ -60,7 +68,7 @@ namespace
 			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
 			const SceneRendererStats& stats = renderer.GetStats();
 			REQUIRE(stats.GlobalIllumination);
-			if (stats.GlobalIlluminationSettled && stats.GIWaitingProxies == 0 && stats.PendingAssets == 0)
+			if (VoxelsComplete(stats) && stats.GIWaitingProxies == 0 && stats.PendingAssets == 0)
 				return;
 		}
 		FAIL("the GI did not settle within 100 frames");
@@ -280,7 +288,7 @@ namespace
 		for (uint32_t frame = 0; frame < 100 && (frame < 2 || renderer.GetStats().PendingAssets > 0 || renderer.GetStats().DeferredProxies > 0); frame++)
 			REQUIRE(RenderGIFrame(renderer, scene, camera, SceneRenderOptions {}));
 		REQUIRE(RenderGIFrame(renderer, scene, camera, VoxelView()));
-		CHECK(renderer.GetStats().GlobalIlluminationSettled);
+		CHECK(VoxelsComplete(renderer.GetStats()));
 		renderer.ResolveGPUStats(true);
 		const SceneRendererGPUStats& counts = renderer.GetGPUStats();
 		REQUIRE(counts.HasGICounters);
@@ -949,7 +957,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		for (uint32_t frame = 1; frame <= 140; frame++)
 		{
 			REQUIRE(RenderGIFrame(*renderer, scene, path(frame), VoxelView()));
-			CHECK(renderer->GetStats().GlobalIlluminationSettled);
+			CHECK(VoxelsComplete(renderer->GetStats()));
 			const size_t differences = CountDifferences(ReadLevels(*renderer), ReadFreshVoxels(scene, path(0), path(frame)));
 			if (differences > 0)
 			{
@@ -1065,13 +1073,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 				const SceneRendererStats& stats = renderer->GetStats();
 				CHECK(stats.GIQueuedRegions <= queued);
 				queued = stats.GIQueuedRegions;
-				if (stats.GlobalIlluminationSettled)
+				if (VoxelsComplete(stats))
 					break;
 				pendingFrames += stats.GlobalIlluminationPending ? 1 : 0;
 			}
 			MESSAGE("a rebuild at 2,000 triangles a frame was pending for ", pendingFrames, " frames");
 			CHECK(pendingFrames > 2);
-			CHECK(renderer->GetStats().GlobalIlluminationSettled);
+			CHECK(VoxelsComplete(renderer->GetStats()));
 			CHECK(CountDifferences(ReadLevels(*renderer), ReadFreshVoxels(scene, home, home)) == 0);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -1184,7 +1192,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		for (size_t step = 1; step < path.size(); step++)
 		{
 			REQUIRE(RenderGIFrame(*renderer, scene, path[step], VoxelView()));
-			unsettledFrames += renderer->GetStats().GlobalIlluminationSettled ? 0 : 1;
+			unsettledFrames += VoxelsComplete(renderer->GetStats()) ? 0 : 1;
 			if (step % 8 != 0 && step + 1 != path.size())
 				continue;
 			RenderUntilSettled(*renderer, scene, path[step]);

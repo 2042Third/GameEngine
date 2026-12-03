@@ -81,6 +81,7 @@ namespace Strata
 		uint64_t Field = 0;       // Six RGBA16F faces per probe of the first cascade
 		uint64_t FieldDepth = 0;  // A 10 x 10 tile of depth moments (two halves a texel) per probe of the first cascade
 		uint64_t FieldIrradiance = 0; // Nine RGBA16F harmonics per probe of the first cascade (what scene passes read)
+		uint64_t FieldHistory = 0;    // Per probe of the first cascade: c_GIHistoryStateTexels RGBA16F texels of history state, its latest frame's six faces alone and the first running means of its faces and harmonics
 		uint64_t Tiles = 0;       // The large triangles' tiles of a batch (8 bytes each)
 		uint64_t WorkItems = 0;   // The frame's work items (16 bytes) and triangle groups (8 bytes)
 		uint64_t Regions = 0;     // The frame's voxel regions (48 bytes each) and the GI's counters
@@ -109,6 +110,10 @@ namespace Strata
 		// High's (the Cornell box's ceiling, 165-235 nits per albedo against 89-142), though the gather's depth-moment visibility
 		// and its guard now keep bounced light outside a closed room out of its corners.
 		bool Bounces = false;
+		// The lattices of cascades 1 and up move every frame of the field's history (GlobalIllumination::GetFrameLatticeOffset):
+		// High. Low's stay on the grid: its coarser voxels let a moved parent's rays and weights through a room's walls (a
+		// sealed room's floor took up to 5.6% of the open room's light, nothing with the lattices on the grid).
+		bool OffsetsLattices = false;
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }
@@ -146,9 +151,25 @@ namespace Strata
 		// What GetSolidAngle multiplies the octahedron's Jacobian 1 / |p|^3 by for an a x a tile (its texels add up to 4 pi).
 		float GetSolidAngleNormalization(uint32_t a);
 		float GetFaceCosineSum(uint32_t face, uint32_t a);
+		// The same sum over the directions turned by a rotation (the field's history turns them every frame: GetFrameRotation).
+		float GetFaceCosineSum(uint32_t face, uint32_t a, const glm::mat3& rotation);
+		// The rotation the cascades' directions turn by in frame `frame` of the field's history: the identity in frame 0 (a fresh
+		// history's first frame is the field without history), then uniform rotations from the 3D R-sequence (Roberts' low
+		// discrepancy sequence of the plastic number) mapped by Shoemake's method, so frames that follow each other point their
+		// rays far apart. A function of the frame alone (computed in double): the same frames give the same rotations.
+		glm::mat3 GetFrameRotation(uint32_t frame);
+
+		// The frame's offset of the probe lattices of cascades 1 and up, in each one's spacings, within [-0.5, 0.5) (zero on a
+		// history's first frame): the merge's interpolation error then changes from frame to frame, and the field's history
+		// averages it (GI/ProbeValidity.comp, ProbeWeights.comp and CascadeMarch.comp place the probes there).
+		glm::vec3 GetFrameLatticeOffset(uint32_t frame);
 		// The probe field's minimum corner around a camera: the nearest whole step of the layout's FieldSnap to the camera less
 		// half the field's extent, per axis, so the camera stays within half a step of the field's center.
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);
+		// The world index of the probe at a field minimum (in cascade-0 spacings), and the texel the field's toroidal textures hold
+		// it at: the index's non-negative remainder by the grid.
+		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum);
+		glm::uvec3 GetFieldTexel(const GlobalIlluminationLayout& layout, const glm::i64vec3& probeIndex);
 
 		// The world voxel index of a position: floor(position / voxelSize).
 		glm::i64vec3 GetVoxelIndex(const glm::dvec3& position, float voxelSize);

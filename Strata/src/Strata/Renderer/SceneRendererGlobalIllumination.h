@@ -71,6 +71,12 @@ namespace Strata
 		nvrhi::BufferHandle MoverBoxes;              // RenderData::VoxelMover
 		nvrhi::BufferHandle MoverBricks;             // RenderData::VoxelMoverBrick: twice the layout's bricks
 		nvrhi::BufferHandle MoverBackup;             // Three words per voxel of a brick
+		// Where something moves, for the field's history (RenderData::GIHistoryRegion): the bounds of the movers that moved and where
+		// they were the frame before; MoverBounds keeps the frame's movers' bounds in world space (minimum, maximum).
+		nvrhi::BufferHandle HistoryRegions;
+		std::vector<RenderData::GIHistoryRegion> HistoryRegionData;
+		std::vector<std::pair<glm::dvec3, glm::dvec3>> MoverBounds;
+		std::vector<std::pair<glm::dvec3, glm::dvec3>> PreviousMoverBounds; // The frame before's (kept: no allocation per frame)
 		nvrhi::BindingLayoutHandle MoverLayout;
 		nvrhi::ComputePipelineHandle MoverPipeline;
 		std::vector<nvrhi::BindingSetHandle> MoverSets;
@@ -90,6 +96,17 @@ namespace Strata
 		nvrhi::TextureHandle Field;
 		nvrhi::TextureHandle FieldDepth; // R32_UINT, two halves: each cascade-0 probe's tile of depth moments (FieldReduce.comp)
 		nvrhi::TextureHandle FieldIrradiance; // RGBA16F: each cascade-0 probe's irradiance as nine harmonics (what scene passes read)
+		nvrhi::TextureHandle FieldHistory;    // RGBA16F: each cascade-0 probe's history state, c_GIHistoryStateTexels texels (FieldReduce.comp)
+		nvrhi::TextureHandle FrameField;      // RGBA16F: the latest frame's faces alone, laid out as Field (what re-injection reads)
+		nvrhi::TextureHandle FieldMean;       // RGBA16F: the history's first running mean of the faces, laid out as Field
+		nvrhi::TextureHandle FieldIrradianceMean; // RGBA16F: the history's first running mean of the harmonics, laid out as FieldIrradiance
+		// The field's history (Docs/DeveloperGuide.md, "Global illumination": History). The field's textures are toroidal: probe
+		// i of the grid lives at texel (i + FieldTexel) mod the grid, FieldTexel the field minimum's world probe index mod the grid.
+		// HistoryFrames counts the frames accumulated since the history started again (0: the next frame starts it), the frame's
+		// rotation is GetFrameRotation(HistoryFrames - 1), and HistoryProbe is the world probe index of the minimum the history's
+		// grid had.
+		uint32_t HistoryFrames = 0;
+		glm::i64vec3 HistoryProbe { 0 };
 		// Multi-bounce by re-injection: VoxelInject reads the field the frame before left (its texture and cascade 0's validity
 		// still hold it when injection runs) through these constants (b3), relative to that frame's camera.
 		nvrhi::BufferHandle PreviousFieldBuffer;   // RenderData::GIFieldConstants
@@ -111,10 +128,20 @@ namespace Strata
 			bool operator==(const LightInputs&) const = default;
 		};
 		LightInputs SettleInputs;
+		// The field's history in the frame's constants (FieldReduce.comp): whether it goes on and by how many probes the field
+		// moved since the frame before, the frame's rotation of the directions and offset of the upper lattices (the identity and
+		// none on a history's first frame), and cascade 0's faces' cosine sums under that rotation.
+		void SetFieldHistory(bool goesOn, const glm::i64vec3& shift);
+		// The frame's directions and lattices: those of the history's frame `turn` (GetFrameRotation, GetFrameLatticeOffset; 0
+		// the identity and the grid), and the longest history the frame blends (LatticeOffset.w).
+		void SetFrameTurn(uint32_t turn, float longest);
+		// Whether the sun or the sky changed at once between two frames (RenderData::c_GIHistorySunJumpRadians,
+		// c_GIHistoryLightJump): the field's history then starts again.
+		static bool LightJumped(const LightInputs& before, const LightInputs& after);
 		glm::dvec3 FieldMinimum { 0.0 };             // This frame's field minimum corner (world)
 		uint32_t StableFrames = 0;
+		uint32_t StableInputFrames = 0;           // Frames since the light last changed (voxel work, materials, movers, the sun, the sky; not the field's place)
 		glm::vec4 SolidAngleNorms { 0.0f };        // RenderData::GlobalIlluminationConstants::SolidAngleNorms
-		std::array<glm::vec4, 2> FaceWeights = {}; // ...FaceWeights
 		struct Pass
 		{
 			nvrhi::BindingLayoutHandle Layout;

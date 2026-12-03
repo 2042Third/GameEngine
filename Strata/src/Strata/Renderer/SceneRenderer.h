@@ -753,6 +753,10 @@ namespace Strata
 		uint32_t GIMoverDispatches = 0;
 		uint32_t GIUnvoxelizedSubmeshes = 0;
 		uint32_t GISettleFrames = 0;
+		// The frames the field's history has accumulated, this one included, since it last started again (a cut, a pending frame,
+		// a reset, its first frame; Docs/DeveloperGuide.md, "Global illumination": History). Settled waits for
+		// c_GIHistorySettleFrames of them, and as many since the light's inputs last changed.
+		uint32_t GIHistoryFrames = 0;
 		// Copies of the scene's color the frame made for transmissive surfaces and spatial reflections (CopySceneColor: 1 when
 		// it made one, else 0).
 		uint32_t SceneColorCopies = 0;

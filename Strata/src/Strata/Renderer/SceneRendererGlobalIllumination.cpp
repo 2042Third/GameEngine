@@ -70,6 +70,41 @@ namespace Strata
 			return device->createBindingLayout(desc);
 		}
 
+		bool ReadTexture3D(nvrhi::IDevice* device, nvrhi::ITexture* texture, std::vector<uint8_t>& outTexels);
+
+		// A field texture (toroidal: probe i of the grid at storage probe (i + fieldTexel) mod the grid, `probeTexels` texels a probe
+		// in x and y) read in the grid's order.
+		bool ReadFieldTexture(nvrhi::IDevice* device, nvrhi::ITexture* texture, const glm::uvec2& probeTexels, const glm::uvec3& grid,
+			const glm::ivec4& fieldTexel, std::vector<uint8_t>& outTexels)
+		{
+			std::vector<uint8_t> stored;
+			if (!ReadTexture3D(device, texture, stored))
+				return false;
+			const nvrhi::TextureDesc& desc = texture->getDesc();
+			const glm::uvec3 size(desc.width, desc.height, desc.depth);
+			if (size != glm::uvec3(grid.x * probeTexels.x, grid.y * probeTexels.y, grid.z))
+				return false;
+			const size_t texelBytes = nvrhi::getFormatInfo(desc.format).bytesPerBlock;
+			const glm::uvec3 offset(fieldTexel);
+			outTexels.resize(stored.size());
+			for (uint32_t z = 0; z < size.z; z++)
+			{
+				for (uint32_t y = 0; y < size.y; y++)
+				{
+					for (uint32_t x = 0; x < size.x; x++)
+					{
+						const glm::uvec3 probe(x / probeTexels.x, y / probeTexels.y, z);
+						const glm::uvec3 source = (probe + offset) % grid;
+						const size_t from = ((static_cast<size_t>(source.z) * size.y + source.y * probeTexels.y + y % probeTexels.y) * size.x
+							+ source.x * probeTexels.x + x % probeTexels.x) * texelBytes;
+						const size_t to = ((static_cast<size_t>(z) * size.y + y) * size.x + x) * texelBytes;
+						std::memcpy(outTexels.data() + to, stored.data() + from, texelBytes);
+					}
+				}
+			}
+			return true;
+		}
+
 		// A 3D texture as the GPU holds it, texels in rows of x, then y, then z (tests and tools: waits for the GPU).
 		bool ReadTexture3D(nvrhi::IDevice* device, nvrhi::ITexture* texture, std::vector<uint8_t>& outTexels)
 		{
@@ -327,10 +362,20 @@ namespace Strata
 		// The probes' irradiance as scene passes read it (FieldReduce.comp): nine coefficients, 3 x 3 texels a probe.
 		gi->FieldIrradiance = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 3 * firstCascade.Grid.y,
 			firstCascade.Grid.z), name + "FieldIrradiance");
-		// Cascade 0's solid angle normalization and its faces' cosine sums, the same every frame.
+		// The probes' history state (FieldReduce.comp): c_GIHistoryStateTexels texels a probe.
+		gi->FieldHistory = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(RenderData::c_GIHistoryStateTexels * firstCascade.Grid.x, firstCascade.Grid.y, firstCascade.Grid.z),
+			name + "FieldHistory");
+		// This frame's faces alone, which the next frame's re-injection reads (FieldReduce.comp).
+		gi->FrameField = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 2 * firstCascade.Grid.y, firstCascade.Grid.z),
+			name + "FrameField");
+		// The history's first running means of the faces and the harmonics, laid out as Field and FieldIrradiance (FieldReduce.comp).
+		gi->FieldMean = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 2 * firstCascade.Grid.y, firstCascade.Grid.z),
+			name + "FieldMean");
+		gi->FieldIrradianceMean = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 3 * firstCascade.Grid.y,
+			firstCascade.Grid.z), name + "FieldIrradianceMean");
+		// Cascade 0's solid angle normalization, the same every frame (its faces' cosine sums turn with the frame's rotation:
+		// PrepareGlobalIllumination).
 		gi->SolidAngleNorms = glm::vec4(GlobalIllumination::GetSolidAngleNormalization(firstCascade.DirectionsPerAxis), 0.0f, 0.0f, 0.0f);
-		for (uint32_t face = 0; face < RenderData::c_GIFieldFaces; face++)
-			gi->FaceWeights[face / 4][face % 4] = 1.0f / GlobalIllumination::GetFaceCosineSum(face, firstCascade.DirectionsPerAxis);
 
 		// Buffers the voxelizer writes start and stay in UnorderedAccess; what the CPU writes is read as ShaderResource.
 		const auto createBuffer = [&](uint64_t byteSize, uint32_t stride, bool raw, bool unorderedAccess, const char* debugName)
@@ -444,6 +489,8 @@ namespace Strata
 			"MoverBoxes");
 		gi->MoverBricks = createBuffer(2ull * layout.MoverBricks * sizeof(RenderData::VoxelMoverBrick), sizeof(RenderData::VoxelMoverBrick), false, false, "MoverBricks");
 		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * 3 * sizeof(uint32_t), 0, true, true, "MoverBackup");
+		gi->HistoryRegions = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxHistoryRegions) * sizeof(RenderData::GIHistoryRegion),
+			sizeof(RenderData::GIHistoryRegion), false, false, "HistoryRegions");
 		{
 			nvrhi::BindingLayoutDesc desc;
 			desc.visibility = nvrhi::ShaderType::Compute;
@@ -525,6 +572,10 @@ namespace Strata
 		release(gi.Field);
 		release(gi.FieldDepth);
 		release(gi.FieldIrradiance);
+		release(gi.FieldHistory);
+		release(gi.FrameField);
+		release(gi.FieldMean);
+		release(gi.FieldIrradianceMean);
 		for (GlobalIlluminationResources::Pass* pass : { &gi.Inject, &gi.Downsample, &gi.Validity, &gi.Weights, &gi.March, &gi.Reduce })
 		{
 			for (nvrhi::BindingSetHandle& set : pass->Sets)
@@ -550,6 +601,7 @@ namespace Strata
 		release(gi.MoverPipeline);
 		release(gi.MoverLayout);
 		release(gi.MoverBoxes);
+		release(gi.HistoryRegions);
 		release(gi.MoverBricks);
 		release(gi.MoverBackup);
 		release(gi.RepeatSampler);
@@ -568,6 +620,48 @@ namespace Strata
 		release(gi.ViewLayout);
 		m_GI.reset();
 		m_GIFrame = false;
+	}
+
+	// A history that starts again draws what a fresh renderer's first frame draws (the identity, no offset).
+	void SceneRenderer::GlobalIlluminationResources::SetFieldHistory(bool goesOn, const glm::i64vec3& shift)
+	{
+		RenderData::GlobalIlluminationConstants& constants = Constants;
+		HistoryFrames = goesOn ? HistoryFrames + 1 : 1;
+		constants.History = glm::ivec4(goesOn ? glm::ivec3(shift) : glm::ivec3(0), goesOn ? 1 : 0);
+		SetFrameTurn(HistoryFrames - 1, static_cast<float>(RenderData::c_GIHistoryFrames));
+	}
+
+	void SceneRenderer::GlobalIlluminationResources::SetFrameTurn(uint32_t turn, float longest)
+	{
+		RenderData::GlobalIlluminationConstants& constants = Constants;
+		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn);
+		for (uint32_t row = 0; row < 3; row++)
+			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
+		constants.LatticeOffset = glm::vec4(Layout.OffsetsLattices ? GlobalIllumination::GetFrameLatticeOffset(turn) : glm::vec3(0.0f), longest);
+		const uint32_t directionsPerAxis = Layout.Cascades.front().DirectionsPerAxis;
+		for (uint32_t face = 0; face < RenderData::c_GIFieldFaces; face++)
+			constants.FaceWeights[face / 4][face % 4] = 1.0f / GlobalIllumination::GetFaceCosineSum(face, directionsPerAxis, rotation);
+	}
+
+	// Whether the sun or the sky changed at once between two frames (a light switched, a sun dragged or set): the field's
+	// history then starts again in the frame, as the light it held is no longer the world's anywhere. A sun that turns
+	// slowly (a day's course: a hundredth of a degree a frame) keeps it; its probes follow by their own drift (FieldReduce.comp).
+	bool SceneRenderer::GlobalIlluminationResources::LightJumped(const LightInputs& before, const LightInputs& after)
+	{
+		const auto changed = [](const glm::vec4& a, const glm::vec4& b)
+		{
+			const glm::vec3 difference = glm::abs(glm::vec3(a) - glm::vec3(b));
+			const float scale = std::max({ std::abs(a.x), std::abs(a.y), std::abs(a.z), std::abs(b.x), std::abs(b.y), std::abs(b.z), 1e-6f });
+			return std::max({ difference.x, difference.y, difference.z }) > RenderData::c_GIHistoryLightJump * scale || a.w != b.w;
+		};
+		const glm::vec3 sunBefore(before.SunDirection);
+		const glm::vec3 sunAfter(after.SunDirection);
+		const float lengths = glm::length(sunBefore) * glm::length(sunAfter);
+		// A sun that appeared or went (no direction on one side) jumped too.
+		const bool turned = lengths > 0.0f ? glm::dot(sunBefore, sunAfter) < lengths * std::cos(RenderData::c_GIHistorySunJumpRadians)
+			: (glm::length(sunBefore) > 0.0f) != (glm::length(sunAfter) > 0.0f);
+		return turned || changed(before.SunColor, after.SunColor) || changed(before.Ambient, after.Ambient)
+			|| changed(before.Environment, after.Environment) || before.EnvironmentCube != after.EnvironmentCube;
 	}
 
 	void SceneRenderer::PrepareGlobalIllumination(const RenderScene& renderScene, const Ref<AssetManagerBase>& assets, const SceneCamera& camera,
@@ -607,14 +701,29 @@ namespace Strata
 		}
 		// The probe field, snapped to whole top-cascade steps around the camera so every probe keeps its world position.
 		const ProbeCascadeLayout& firstCascade = gi.Layout.Cascades.front();
-		const glm::vec3 fieldOrigin(GlobalIllumination::GetFieldMinimum(gi.Layout, cameraPosition) - cameraPosition);
+		const glm::dvec3 fieldMinimum = GlobalIllumination::GetFieldMinimum(gi.Layout, cameraPosition);
+		const glm::vec3 fieldOrigin(fieldMinimum - cameraPosition);
 		constants.FieldOrigin = glm::vec4(fieldOrigin, firstCascade.Spacing);
 		constants.FieldGrid = glm::uvec4(firstCascade.Grid, static_cast<uint32_t>(gi.Layout.Cascades.size()));
 		constants.SolidAngleNorms = gi.SolidAngleNorms;
-		for (size_t index = 0; index < gi.FaceWeights.size(); index++)
-			constants.FaceWeights[index] = gi.FaceWeights[index];
 
+		// The field's history (Docs/DeveloperGuide.md, "Global illumination": History) goes on from the frame before when that
+		// frame of this renderer recorded its light whole and used its field, and this frame cuts nothing (a rebuild, another
+		// render scene, a window's jump): the textures then hold that frame's field, its probes at their world places. A scroll
+		// keeps the probes both grids share; those it brings in start again (FieldReduce.comp). ResetHistory (TAA's: a view
+		// switched, a capture's incomplete frame) leaves it: the light it holds is the world's, whatever the screen shows.
 		const VoxelFrame& work = gi.Frame;
+		const glm::i64vec3 fieldProbe = GlobalIllumination::GetFieldProbeIndex(gi.Layout, fieldMinimum);
+		const glm::i64vec3 shift = fieldProbe - gi.HistoryProbe;
+		const glm::i64vec3 grid(firstCascade.Grid);
+		const bool historyInGrid = glm::all(glm::lessThan(glm::abs(shift), grid));
+		const bool historyGoesOn = gi.HistoryFrames > 0 && gi.FieldRender != 0 && gi.FieldRender == m_RenderCount
+			&& gi.LastField.FieldSize.w > 0.0f && !work.Pending && !work.Cut && !work.Rebuilt && historyInGrid;
+		gi.SetFieldHistory(historyGoesOn, shift);
+		gi.HistoryProbe = fieldProbe;
+		constants.FieldTexel = glm::ivec4(glm::ivec3(GlobalIllumination::GetFieldTexel(gi.Layout, fieldProbe)), 0);
+		m_Stats.GIHistoryFrames = gi.HistoryFrames;
+
 		// What the forward pass reads: the field (used unless the frame is pending) and voxel levels 0-2.
 		RenderData::GIFieldConstants& field = m_GIFieldConstants;
 		field = {};
@@ -631,6 +740,7 @@ namespace Strata
 			field.VoxelValidMaximum[level] = data.ValidMaximum;
 		}
 		field.VoxelDimensions = glm::vec4(glm::vec3(dimensions), m_Specification.GlobalIllumination.GapLight ? 1.0f : 0.0f);
+		field.FieldTexel = constants.FieldTexel;
 
 		// Re-injection (multi-bounce): VoxelInject reads the field the frame before left, when that frame of this renderer recorded its
 		// light whole and used its field (not pending) and this frame cuts nothing (a rebuild or a jump starts again from one bounce).
@@ -653,9 +763,50 @@ namespace Strata
 		}
 		gi.PreviousField.VoxelDimensions = field.VoxelDimensions;
 		constants.Bounce = glm::vec4(previousField ? bounceGain : 0.0f, glm::vec3(cameraPosition - gi.LastCamera));
+		// Where something moves, for the field's history: the bounds of the frame's movers that moved since the frame before,
+		// and where they were then (where a mover's shade was), relative to this camera. A mover that waits where it stopped
+		// (c_GIMoverRestSeconds) or stands still between moves is not one: its probes' histories grow long again at once.
+		gi.PreviousMoverBounds.swap(gi.MoverBounds);
+		gi.MoverBounds.clear();
+		const std::vector<std::pair<glm::dvec3, glm::dvec3>>& previousBounds = gi.PreviousMoverBounds;
+		for (const RenderData::VoxelMover& mover : work.Movers)
+		{
+			const glm::dvec3 half(glm::abs(glm::vec3(mover.AxisX)) + glm::abs(glm::vec3(mover.AxisY)) + glm::abs(glm::vec3(mover.AxisZ)));
+			const glm::dvec3 center = cameraPosition + glm::dvec3(glm::vec3(mover.Center));
+			gi.MoverBounds.emplace_back(center - half, center + half);
+		}
+		// Camera-relative floats moved back to the world: a still mover's bounds agree to well within a millimetre.
+		constexpr double c_StillDistance = 1e-3;
+		const auto findIn = [](const std::vector<std::pair<glm::dvec3, glm::dvec3>>& list, const std::pair<glm::dvec3, glm::dvec3>& bounds)
+		{
+			for (const auto& other : list)
+			{
+				const glm::dvec3 apart = glm::max(glm::abs(other.first - bounds.first), glm::abs(other.second - bounds.second));
+				if (glm::max(apart.x, glm::max(apart.y, apart.z)) <= c_StillDistance)
+					return true;
+			}
+			return false;
+		};
+		gi.HistoryRegionData.clear();
+		const auto addRegion = [&](const std::pair<glm::dvec3, glm::dvec3>& bounds)
+		{
+			if (gi.HistoryRegionData.size() < RenderData::c_GIMaxHistoryRegions)
+				gi.HistoryRegionData.push_back({ glm::vec4(glm::vec3(bounds.first - cameraPosition), 0.0f), glm::vec4(glm::vec3(bounds.second - cameraPosition), 0.0f) });
+		};
+		for (const auto& bounds : previousBounds)
+		{
+			if (!findIn(gi.MoverBounds, bounds))
+				addRegion(bounds);
+		}
+		for (const auto& bounds : gi.MoverBounds)
+		{
+			if (!findIn(previousBounds, bounds))
+				addRegion(bounds);
+		}
+		constants.HistoryRegions = glm::uvec4(static_cast<uint32_t>(gi.HistoryRegionData.size()), 0u, 0u, 0u);
 		gi.LastField = field;
 		gi.LastCamera = cameraPosition;
-		gi.FieldMinimum = GlobalIllumination::GetFieldMinimum(gi.Layout, cameraPosition);
+		gi.FieldMinimum = fieldMinimum;
 
 		m_Stats.GlobalIllumination = true;
 		m_Stats.GlobalIlluminationPending = work.Pending;
@@ -691,13 +842,35 @@ namespace Strata
 		inputs.Environment = frame.EnvironmentParams;
 		inputs.EnvironmentCube = GetEnvironmentCube();
 		inputs.FieldMinimum = gi.FieldMinimum;
+		// The field's history then takes c_GIHistorySettleFrames more to take in the settled light, and as many after it started
+		// again or the light changed. The field's place is no change of the light for it: a scroll keeps each probe's history
+		// (those it brings in, at the field's faded edge, start again).
 		const VoxelFrame& work = gi.Frame;
-		const bool changed = gi.Constants.Bounce.x <= 0.0f || !work.Batches.empty() || work.MaterialsChanged || work.MoversChanged || inputs != gi.SettleInputs;
+		GlobalIlluminationResources::LightInputs placed = gi.SettleInputs;
+		placed.FieldMinimum = inputs.FieldMinimum;
+		const bool lightChanged = !work.Batches.empty() || work.MaterialsChanged || work.MoversChanged || inputs != placed;
+		const bool inputsChanged = lightChanged || inputs != gi.SettleInputs;
+		const bool changed = gi.Constants.Bounce.x <= 0.0f || inputsChanged;
+		if (gi.Constants.History.w != 0 && GlobalIlluminationResources::LightJumped(gi.SettleInputs, inputs))
+		{
+			gi.SetFieldHistory(false, glm::i64vec3(0));
+			m_Stats.GIHistoryFrames = gi.HistoryFrames;
+		}
 		gi.SettleInputs = inputs;
-		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
+		// A history starts with the bounces (a cut, a pending frame, a frame after one without the field and a jump of the light
+		// start both): while they build up, one a frame, each frame's field is drawn alone with the first frame's directions and
+		// lattices (what a renderer without history drew: the climb holds still), and the history turns and accumulates from the
+		// frame the series has settled, so no frame of the climb stays in it.
 		const uint32_t settleFrames = GlobalIllumination::GetSettleFrames(gi.Clipmap->GetBounceAlbedo() * GetBounceGain(m_Specification.GlobalIllumination, gi.Layout));
+		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
+		if (bounces && gi.HistoryFrames <= settleFrames)
+			gi.SetFrameTurn(0, 1.0f);
+		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
+		gi.StableInputFrames = lightChanged ? 0 : gi.StableInputFrames + 1;
 		m_Stats.GISettleFrames = settleFrames;
-		if (gi.StableFrames < settleFrames)
+		const bool bouncesSettled = gi.StableFrames >= settleFrames + (bounces ? RenderData::c_GIHistorySettleFrames : 0);
+		const bool historySettled = gi.HistoryFrames >= RenderData::c_GIHistorySettleFrames && gi.StableInputFrames >= RenderData::c_GIHistorySettleFrames;
+		if (!bouncesSettled || !historySettled)
 			m_Stats.GlobalIlluminationSettled = false;
 	}
 
@@ -708,6 +881,8 @@ namespace Strata
 		const VoxelFrame& frame = gi.Frame;
 		commandList->writeBuffer(gi.ConstantBuffer, &gi.Constants, sizeof(gi.Constants));
 		commandList->writeBuffer(gi.PreviousFieldBuffer, &gi.PreviousField, sizeof(gi.PreviousField));
+		if (!gi.HistoryRegionData.empty())
+			commandList->writeBuffer(gi.HistoryRegions, gi.HistoryRegionData.data(), gi.HistoryRegionData.size() * sizeof(RenderData::GIHistoryRegion));
 		if (!gi.Cleared)
 		{
 			// Their first frame: no voxel holds garbage, also where no region reached yet.
@@ -729,6 +904,10 @@ namespace Strata
 			commandList->clearTextureFloat(gi.Field, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			commandList->clearTextureUInt(gi.FieldDepth, nvrhi::AllSubresources, 0);
 			commandList->clearTextureFloat(gi.FieldIrradiance, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			commandList->clearTextureFloat(gi.FieldHistory, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			commandList->clearTextureFloat(gi.FrameField, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			commandList->clearTextureFloat(gi.FieldMean, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			commandList->clearTextureFloat(gi.FieldIrradianceMean, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			gi.Cleared = true;
 		}
 		commandList->clearBufferUInt(gi.Counters, 0);
@@ -1026,10 +1205,11 @@ namespace Strata
 			{
 				nvrhi::BindingSetDesc desc = common(false);
 				add3D(desc, 53, gi.Levels[level].Emission);
-				// Re-injection reads the field the frame before left through Include/GIField.slang: its constants (b3), its faces,
-				// cascade 0's validity, its probes' depth moments and voxel levels 0-2 for the gather's visibility.
+				// Re-injection reads the field the frame before left through Include/GIField.slang: its constants (b3), its faces
+				// (that frame's alone, not the history's), cascade 0's validity, its probes' depth moments and voxel levels 0-2 for the
+				// gather's visibility.
 				desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(3, gi.PreviousFieldBuffer));
-				add3D(desc, 35, gi.Field);
+				add3D(desc, 35, gi.FrameField);
 				add3D(desc, 37, gi.Cascades.front().Validity);
 				for (uint32_t fieldLevel = 0; fieldLevel < 3; fieldLevel++)
 					add3D(desc, 38 + fieldLevel, fieldLevel < levels ? gi.Levels[fieldLevel].Material.Get() : nullptr);
@@ -1081,6 +1261,11 @@ namespace Strata
 			addUAV(reduce, 0, gi.Field);
 			addUAV(reduce, 1, gi.FieldDepth);
 			addUAV(reduce, 2, gi.FieldIrradiance);
+			addUAV(reduce, 3, gi.FieldHistory);
+			addUAV(reduce, 4, gi.FrameField);
+			addUAV(reduce, 5, gi.FieldMean);
+			addUAV(reduce, 6, gi.FieldIrradianceMean);
+			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
 			makeSet(gi.Reduce, reduce, "GI/FieldReduce.comp");
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;
@@ -1291,19 +1476,21 @@ namespace Strata
 	bool SceneRenderer::ReadGlobalIlluminationField(std::vector<uint8_t>& outTexels) const
 	{
 		outTexels.clear();
-		return m_GI && ReadTexture3D(m_Device, m_GI->Field, outTexels);
+		return m_GI && ReadFieldTexture(m_Device, m_GI->Field, glm::uvec2(3, 2), m_GI->Layout.Cascades.front().Grid, m_GI->Constants.FieldTexel, outTexels);
 	}
 
 	bool SceneRenderer::ReadGlobalIlluminationFieldIrradiance(std::vector<uint8_t>& outTexels) const
 	{
 		outTexels.clear();
-		return m_GI && ReadTexture3D(m_Device, m_GI->FieldIrradiance, outTexels);
+		return m_GI && ReadFieldTexture(m_Device, m_GI->FieldIrradiance, glm::uvec2(3, 3), m_GI->Layout.Cascades.front().Grid, m_GI->Constants.FieldTexel,
+			outTexels);
 	}
 
 	bool SceneRenderer::ReadGlobalIlluminationFieldDepth(std::vector<uint8_t>& outTexels) const
 	{
 		outTexels.clear();
-		return m_GI && ReadTexture3D(m_Device, m_GI->FieldDepth, outTexels);
+		return m_GI && ReadFieldTexture(m_Device, m_GI->FieldDepth, glm::uvec2(RenderData::c_GIFieldDepthTexels), m_GI->Layout.Cascades.front().Grid,
+			m_GI->Constants.FieldTexel, outTexels);
 	}
 
 	bool SceneRenderer::DrawProbeView(nvrhi::ICommandList* commandList, const nvrhi::Viewport& viewport)

@@ -23,7 +23,7 @@
 namespace Strata
 {
 
-	static_assert(ProjectThumbnail::c_MaxGIFrames >= RenderData::c_GIMaxSettleFrames + 16, "the picture allows the bounces' longest settling");
+	static_assert(ProjectThumbnail::c_MaxGIFrames >= RenderData::c_GIMaxSettleFrames + 16, "the picture allows global illumination's longest settling");
 
 	struct ProjectThumbnail::WriteState
 	{

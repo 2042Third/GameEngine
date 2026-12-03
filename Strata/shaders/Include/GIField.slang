@@ -21,6 +21,7 @@ struct GIFieldConstants
 	int4 VoxelValidMinimum[3];   // xyz: the valid box's first voxel, relative to the window's minimum corner
 	int4 VoxelValidMaximum[3];   // xyz: one past its last voxel
 	float4 VoxelDimensions;      // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light
+	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal)
 };
 ConstantBuffer<GIFieldConstants> u_GIField : register(b3);
 
@@ -46,8 +47,15 @@ float GetFieldWeight(float3 position)
 
 // A cascade-0 probe's ambient cube read along a normal: n.x^2 E(+-X) + n.y^2 E(+-Y) + n.z^2 E(+-Z), the faces picked by the
 // normal's signs (rgb irradiance over pi times ST_GI_RADIANCE_SCALE, a the sky share).
-float4 ReadAmbientCube(int3 probe, float3 normal)
+// Where the field's textures hold a probe of the grid (they are toroidal: a scroll of the field keeps every probe's texels).
+int3 GetFieldTexelProbe(int3 probe)
 {
+	return GetFieldStorageProbe(probe, u_GIField.FieldTexel.xyz, int3(u_GIField.FieldSize.xyz));
+}
+
+float4 ReadAmbientCube(int3 gridProbe, float3 normal)
+{
+	int3 probe = GetFieldTexelProbe(gridProbe);
 	int3 base = int3(probe.x * 3, probe.y * 2, probe.z);
 	float3 squared = normal * normal;
 	float4 x = u_GIFieldCubes.Load(int4(base + (normal.x >= 0.0 ? int3(0, 0, 0) : int3(1, 0, 0)), 0));
@@ -67,12 +75,13 @@ float4 ReadAmbientCube(int3 probe, float3 normal)
 // the axes glows around a sun patch on it; never black). The re-injection (GI/VoxelInject.comp) and the probes view read only the
 // cubes, at SRV 35 (they define ST_GI_FIELD_AMBIENT_CUBE): their weights are never negative, so the bounces' series rises to its
 // limit and stays there (the harmonics' negative lobes made it cycle by a rounding step, and still frames differed).
-float4 ReadProbeIrradiance(int3 probe, float3 normal)
+float4 ReadProbeIrradiance(int3 gridProbe, float3 normal)
 {
-	float4 cube = ReadAmbientCube(probe, normal);
+	float4 cube = ReadAmbientCube(gridProbe, normal);
 #ifdef ST_GI_FIELD_AMBIENT_CUBE
 	return cube;
 #else
+	int3 probe = GetFieldTexelProbe(gridProbe);
 	float basis[9];
 	ProbeSHBasis(normal, basis);
 	// Band 0's texel holds its coefficient times the basis already (FieldReduce.comp: the mean radiance, which fits the format
@@ -148,8 +157,9 @@ float GetFieldTransmittance(SamplerState repeat, float3 from, float3 to)
 // Whether a point lies before every ray of a cascade-0 probe around its direction hit anything (FieldReduce.comp's depth moments):
 // nearer than the nearest of the four texels of the probe's tile around the direction's octahedral point, each texel's mean
 // distance less twice its spread (meters). There the guard has nothing to find.
-bool LiesBeforeProbeHits(int3 probe, float3 probePosition, float3 target)
+bool LiesBeforeProbeHits(int3 gridProbe, float3 probePosition, float3 target)
 {
+	int3 probe = GetFieldTexelProbe(gridProbe);
 	float3 toTarget = target - probePosition;
 	float distance = length(toTarget);
 	if (distance <= 1e-5)

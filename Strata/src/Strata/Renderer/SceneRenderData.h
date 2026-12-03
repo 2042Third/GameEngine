@@ -865,10 +865,58 @@ namespace Strata
 		constexpr float c_GIMaxBounceAlbedo = 0.9f;
 		// Settling under re-injection (GlobalIllumination::GetSettleFrames): GlobalIlluminationSettled waits, after the light's
 		// inputs last changed, until a closed room's next bounce would change its light by less than this share, plus a margin;
-		// c_GIMaxSettleFrames is the wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)), what captures allow for.
+		// c_GIMaxBounceSettleFrames is the wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)).
 		constexpr float c_GISettleChange = 0.0025f;
 		constexpr uint32_t c_GISettleMarginFrames = 2;
-		constexpr uint32_t c_GIMaxSettleFrames = 38;
+		// The field's history (GI/FieldReduce.comp's UpdateHistory, Docs/DeveloperGuide.md "Global illumination": History): every
+		// frame the cascades' directions turn by a rotation of a low-discrepancy sequence (GlobalIllumination::GetFrameRotation),
+		// the lattices of cascades 1 and up move by an offset (GetFrameLatticeOffset), and each cascade-0 probe blends its new
+		// faces and harmonics into their running means with the weight 1 / n, n the frames it has accumulated, at most
+		// c_GIHistoryFrames, and fewer where its light changed, and what is drawn follows the means over half as many frames
+		// (two means in a row: about as much of a frame's error stays as in one, and a frame moves what is drawn by about the
+		// square of its weight, so nothing shimmers); its depth moments blend once. Per face (luminance), z is the frame's distance from the history
+		// in its noise: two frames running on one side further than c_GIHistoryChange.x shorten n, by c_GIHistoryChange.y to
+		// the frame alone (a light switched); a running mean of z, each frame's within c_GIHistoryDriftClamp, at
+		// c_GIHistoryDriftRate a frame, further than c_GIHistoryDrift.x from zero shortens it too, by c_GIHistoryDrift.y to the
+		// frame alone (light that keeps moving: a mover's shade, the sun's patch). The noise is half the mean square of
+		// consecutive frames' differences, each taken within c_GIHistoryNoiseClamp noises, over about
+		// c_GIHistoryNoiseFrames frames (a new probe's: c_GIHistoryNoiseInitial of its light; at least c_GIHistoryNoiseFloor of
+		// the probe's brightest face). A probe that moved more than c_GIHistoryMove spacings starts again.
+		constexpr uint32_t c_GIHistoryFrames = 32;
+		constexpr glm::vec2 c_GIHistoryChange { 3.0f, 6.0f };
+		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
+		constexpr float c_GIHistoryDriftRate = 0.25f;
+		constexpr float c_GIHistoryDriftClamp = 3.0f;
+		constexpr uint32_t c_GIHistoryNoiseFrames = 8;
+		constexpr float c_GIHistoryNoiseClamp = 4.0f;
+		constexpr float c_GIHistoryNoiseInitial = 0.25f;
+		constexpr float c_GIHistoryNoiseFloor = 0.02f;
+		constexpr float c_GIHistoryMove = 0.1f;
+		// The sun turning by more than c_GIHistorySunJumpRadians in a frame, or the sun's color, the ambient light or the
+		// environment's parameters changing by more than c_GIHistoryLightJump of their largest component (or the environment's
+		// cube), starts the field's history again (SceneRenderer::SettleGlobalIllumination).
+		constexpr float c_GIHistorySunJumpRadians = 0.005f;
+		constexpr float c_GIHistoryLightJump = 0.01f;
+		// Where something moves the field's history is short: a probe within c_GIHistoryMoverReach.x cascade-0 spacings of a
+		// moving proxy's bounds (a mover that moved since the frame before, here or where it was: GIHistoryRegion) keeps (r / c_GIHistoryMoverNoise)^2
+		// frames, r its largest face's frame-to-frame spread over its light, at least c_GIHistoryMoverFrames, rising smoothly to
+		// c_GIHistoryFrames at c_GIHistoryMoverReach.y, so a mover's shade and light follow it with no trail where the probe's
+		// frames agree, and noisy probes (beside a small bright source) keep the frames they need not to flicker.
+		// Where a history that went on shortens (that, or a change) or a probe relocated, what is drawn still eases toward the first mean over
+		// c_GIHistoryOutputFrames frames (a weight of at most its inverse), so it never shows one frame's directions alone.
+		constexpr uint32_t c_GIHistoryMoverFrames = 3;
+		constexpr glm::vec2 c_GIHistoryMoverReach { 2.0f, 6.0f };
+		constexpr uint32_t c_GIHistoryOutputFrames = 3;
+		constexpr float c_GIHistoryMoverNoise = 0.1f;
+		constexpr uint32_t c_GIMaxHistoryRegions = 2 * c_GIMaxMoverBoxes;
+		constexpr uint32_t c_GIHistoryStateTexels = 7; // RGBA16F texels of history state per probe (GI/FieldReduce.comp)
+		// Frames the field's history accumulates before GlobalIlluminationSettled, after it started again or after the light's
+		// inputs last changed (on top of the bounces' settling).
+		constexpr uint32_t c_GIHistorySettleFrames = 48;
+		// The bounces' wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)), and the whole wait with the history's:
+		// what captures allow for.
+		constexpr uint32_t c_GIMaxBounceSettleFrames = 38;
+		constexpr uint32_t c_GIMaxSettleFrames = c_GIMaxBounceSettleFrames + c_GIHistorySettleFrames;
 
 		// VoxelWorkItem::Flags
 		constexpr uint32_t c_VoxelItemClosed = 1u << 0;      // A closed mesh whose submeshes are all opaque: its triangles add winding steps
@@ -946,8 +994,33 @@ namespace Strata
 			// before: one bounce), yzw this frame's camera minus last frame's (m; a camera-relative point plus it is relative to
 			// last frame's camera, as the field VoxelInject reads at b3).
 			glm::vec4 Bounce;
+			// The frame's rotation of the cascades' directions (rows; w unused): GlobalIllumination::GetFrameRotation of the field's
+			// history frame, the identity on the first frame of a history.
+			glm::vec4 Rotation[3];
+			// The field's toroidal storage: cascade-0 probe i (of the grid around the camera) lives at texel (i + FieldTexel) mod
+			// the grid of the field's textures (each probe's faces, harmonics, depth tile and history state); w unused.
+			glm::ivec4 FieldTexel;
+			// xyz: this frame's field minimum less the history's, in probes (probe i held probe i + History.xyz of the history's
+			// grid); w: 1 when the history goes on (0: every probe starts again from this frame).
+			glm::ivec4 History;
+			// xyz: the frame's offset of the lattices of cascades 1 and up, in each one's spacings, within [-0.5, 0.5)
+			// (GlobalIllumination::GetFrameLatticeOffset; cascade 0's probes keep their places: the field's history holds them);
+			// w: the longest history this frame, in frames (c_GIHistoryFrames; 1 while the bounces of a history's first frames
+			// still build up: SceneRenderer::SettleGlobalIllumination).
+			glm::vec4 LatticeOffset;
+			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
+			glm::uvec4 HistoryRegions;
 		};
-		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16);
+		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 16);
+
+		// A box a mover left or reached since the frame before (a moving proxy's bounds there and here), camera-relative:
+		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp).
+		struct GIHistoryRegion
+		{
+			glm::vec4 Minimum; // xyz (m); w unused
+			glm::vec4 Maximum;
+		};
+		static_assert(sizeof(GIHistoryRegion) == 32);
 
 		// The probe passes' push constants (b2; Include/GIProbes.slang): the cascade a dispatch works on.
 		struct GIProbePassParameters
@@ -975,8 +1048,9 @@ namespace Strata
 			glm::ivec4 VoxelValidMinimum[3]; // xyz: the valid box's first voxel, relative to the window's minimum corner
 			glm::ivec4 VoxelValidMaximum[3]; // xyz: one past its last voxel
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
+			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w unused
 		};
-		static_assert(sizeof(GIFieldConstants) == 256);
+		static_assert(sizeof(GIFieldConstants) == 272);
 
 		// The voxelizer's push constants (b2; Include/Voxelize.slang): a batch of VoxelFrame.
 		struct VoxelPassParameters

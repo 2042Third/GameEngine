@@ -2,6 +2,7 @@
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -65,7 +66,7 @@ namespace Strata
 
 	uint64_t GlobalIlluminationMemory::GetTotal() const
 	{
-		return VoxelLevels + Scratch + Atlases + Weights + Validity + Field + FieldDepth + FieldIrradiance + Tiles + WorkItems + Regions + Movers;
+		return VoxelLevels + Scratch + Atlases + Weights + Validity + Field + FieldDepth + FieldIrradiance + FieldHistory + Tiles + WorkItems + Regions + Movers;
 	}
 
 	GlobalIlluminationMemory GlobalIlluminationLayout::GetMemory() const
@@ -80,6 +81,8 @@ namespace Strata
 		constexpr uint64_t c_FieldBytes = 6 * 8;
 		constexpr uint64_t c_FieldDepthBytes = RenderData::c_GIFieldDepthTexels * RenderData::c_GIFieldDepthTexels * 4;
 		constexpr uint64_t c_FieldIrradianceBytes = 9 * 8;
+		// The history's state, the latest frame's faces alone and the first running means of the faces and the harmonics.
+		constexpr uint64_t c_FieldHistoryBytes = RenderData::c_GIHistoryStateTexels * 8 + 6 * 8 + 6 * 8 + 9 * 8;
 		constexpr uint64_t c_MaxTiles = 32768;
 		constexpr uint64_t c_TileBytes = 8;
 		constexpr uint64_t c_MaxWorkItems = 65536;
@@ -103,6 +106,7 @@ namespace Strata
 				memory.Field = probes * c_FieldBytes;
 				memory.FieldDepth = probes * c_FieldDepthBytes;
 				memory.FieldIrradiance = probes * c_FieldIrradianceBytes;
+				memory.FieldHistory = probes * c_FieldHistoryBytes + RenderData::c_GIMaxHistoryRegions * sizeof(RenderData::GIHistoryRegion);
 			}
 		}
 		memory.Tiles = c_MaxTiles * c_TileBytes;
@@ -196,6 +200,7 @@ namespace Strata
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
+			layout.OffsetsLattices = high;
 			return layout;
 		}
 
@@ -235,14 +240,78 @@ namespace Strata
 
 		float GetFaceCosineSum(uint32_t face, uint32_t a)
 		{
+			return GetFaceCosineSum(face, a, glm::mat3(1.0f));
+		}
+
+		float GetFaceCosineSum(uint32_t face, uint32_t a, const glm::mat3& rotation)
+		{
 			const glm::vec3 axis = GetFaceAxis(face);
 			double sum = 0.0;
 			for (uint32_t v = 0; v < a; v++)
 			{
 				for (uint32_t u = 0; u < a; u++)
-					sum += static_cast<double>(std::max(glm::dot(GetDirection(u, v, a), axis), 0.0f)) * GetSolidAngle(u, v, a);
+					sum += static_cast<double>(std::max(glm::dot(rotation * GetDirection(u, v, a), axis), 0.0f)) * GetSolidAngle(u, v, a);
 			}
 			return static_cast<float>(sum);
+		}
+
+		glm::mat3 GetFrameRotation(uint32_t frame)
+		{
+			if (frame == 0)
+				return glm::mat3(1.0f);
+			// The R-sequence in three dimensions: frac(0.5 + n / phi^k), phi the plastic number (the real root of x^4 = x + 1).
+			constexpr double c_Phi = 1.2207440846057594753616853491;
+			const double n = static_cast<double>(frame);
+			double u[3];
+			double power = c_Phi;
+			for (double& value : u)
+			{
+				const double raw = 0.5 + n / power;
+				value = raw - std::floor(raw);
+				power *= c_Phi;
+			}
+			// Shoemake's uniform random rotation from three uniform numbers.
+			const double tau = 2.0 * glm::pi<double>();
+			const double a = std::sqrt(1.0 - u[0]);
+			const double b = std::sqrt(u[0]);
+			const glm::dquat rotation(b * std::cos(tau * u[2]), a * std::sin(tau * u[1]), a * std::cos(tau * u[1]), b * std::sin(tau * u[2]));
+			return glm::mat3(glm::mat3_cast(glm::normalize(rotation)));
+		}
+
+		glm::vec3 GetFrameLatticeOffset(uint32_t frame)
+		{
+			if (frame == 0)
+				return glm::vec3(0.0f);
+			// The R-sequence in six dimensions, its last three (frac(0.5 + n / phi^k), k 4 to 6, phi the real root of x^7 = x + 1),
+			// centered: consecutive frames lie at least 0.35 apart on every axis (counted around the cell), so neighbouring frames'
+			// merge errors do not lean the same way (FieldReduce.comp's change test reads two frames running on one side as a
+			// change), and the numbers are not the rotation's, which would pair each rotation with one offset.
+			constexpr double c_Phi6 = 1.1127756842787055;
+			const double n = static_cast<double>(frame);
+			glm::vec3 offset(0.0f);
+			double power = c_Phi6 * c_Phi6 * c_Phi6 * c_Phi6;
+			for (uint32_t axis = 0; axis < 3; axis++)
+			{
+				const double raw = 0.5 + n / power;
+				offset[axis] = static_cast<float>(raw - std::floor(raw) - 0.5);
+				power *= c_Phi6;
+			}
+			return offset;
+		}
+
+		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum)
+		{
+			if (layout.Cascades.empty())
+				return glm::i64vec3(0);
+			const glm::dvec3 scaled = glm::round(fieldMinimum / static_cast<double>(layout.Cascades.front().Spacing));
+			return glm::i64vec3(static_cast<int64_t>(scaled.x), static_cast<int64_t>(scaled.y), static_cast<int64_t>(scaled.z));
+		}
+
+		glm::uvec3 GetFieldTexel(const GlobalIlluminationLayout& layout, const glm::i64vec3& probeIndex)
+		{
+			if (layout.Cascades.empty())
+				return glm::uvec3(0);
+			return GetTexel(probeIndex, layout.Cascades.front().Grid);
 		}
 
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition)
