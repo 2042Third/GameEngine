@@ -299,8 +299,8 @@ and `Audio`), never `AudioEngine` directly; tests mix on the null device.
 
 ## Animation
 
-Skeletons, clips, controllers and the "Animation" scene system live in `Strata/src/Strata/Animation/`
-([Animation](Docs/DeveloperGuide.md#animation)).
+Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and the "Animation" scene system live in
+`Strata/src/Strata/Animation/` ([Animation](Docs/DeveloperGuide.md#animation)).
 
 - Poses are not entities: never create entities per joint or write joint transforms into the scene.
 - Other engine modules reach animation only through scene services (`ISkinningPoses`, `IAnimatorControl`,
@@ -311,6 +311,9 @@ Skeletons, clips, controllers and the "Animation" scene system live in `Strata/s
 - Graph node types register in `AnimationNodeRegistry` (a line in `RegisterAnimationGraphNodes`); nodes record pose tasks
   into fixed lists and never allocate per update; documents are validated, never asserted on
   ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
+- A graph's Clip node poses as a version 1 state does (shared `AnimationPlayhead`, `RootMotionMath`): change both
+  players together. Nodes that need the world request probes and finish after physics
+  ([Animation IK](Docs/DeveloperGuide.md#animation-ik)).
 
 ## Worlds
 

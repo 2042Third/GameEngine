@@ -89,7 +89,7 @@ ST_SCRIPT_CLASS(Turret)
 | `OnReload()` | After a hot reload, instead of `OnCreate`. Re-acquire cached pointers and non-field state. |
 | `OnCollisionEnter/Exit(collision)` | The entity's physics body starts/stops touching another body (after a fixed step). |
 | `OnTriggerEnter/Exit(collision)` | The same for contacts where either body is a trigger. Triggers see convex colliders (boxes, spheres, capsules, convex meshes) and characters, never triangle-mesh colliders: a moving trigger crossing a mesh wall or floor reports nothing (box3d's sensors skip them; give such a wall a box collider if a trigger must see it). |
-| `OnAnimationEvent(name)` | The entity's animator passed an event of its controller's current state (after the animators were evaluated). |
+| `OnAnimationEvent(name)` | The entity's animator passed an event (after the animators were evaluated): a version 1 state's event, or a graph's clip setup event (an ID event by its id, a foot phase by its name), once when it starts. |
 | `OnUIClick(widget)` | The player clicked a UI button on the entity, or one whose `EventTarget` is the entity (before `OnUpdate`). |
 | `OnUIValueChanged(widget, value)` | The player changed a slider (its value) or a toggle (1 on, 0 off) on the entity or targeting it. |
 | `OnUIFocusChanged(widget, focused)` | A selectable on the entity or targeting it gained or lost the keyboard/gamepad focus. |
@@ -285,9 +285,10 @@ second to load is dropped. Clip, volume, pitch, looping and spatial settings are
 ### Animation
 
 Characters are entities with an `Animator` component (a model's root gets one on import: its skeleton and first clip)
-whose meshes carry `Skin` components naming it. With an animation controller (`.stanimator`: states, transitions,
-parameters, events; made with `animation.createController`, see the editor automation skill) scripts mostly set
-parameters and let the transitions do the rest:
+whose meshes carry `Skin` components naming it. Its `Controller` is an animation graph (`.stanimator` version 2: state
+machines, blends, layers, IK; built with the `animgraph.*` commands, see the editor automation skill, or in the
+Animation Graph panel, `Docs/Manual/Animation.md`) or an older version 1 controller (states and transitions,
+`animation.createController`). Either way scripts mostly set parameters and let the graph do the rest:
 
 ```cpp
 Animator animator = GetEntity().GetAnimator();
@@ -309,7 +310,7 @@ float progress = animator.GetNormalizedTime();       // 1.5: halfway through the
 if (std::optional<JointTransform> hand = animator.GetJointTransform("Hand_R"))
 	sword.GetTransform().SetWorldPosition(hand->Position);
 
-void OnAnimationEvent(std::string_view name) override // Events of the controller's states ("Footstep" at 0.25 s)
+void OnAnimationEvent(std::string_view name) override // A clip setup's "Footstep", a foot phase ("LeftFootDown")...
 {
 	if (name == "Footstep")
 		Audio::PlayOneShotAt(step, GetTransform().GetWorldPosition());
@@ -317,6 +318,23 @@ void OnAnimationEvent(std::string_view name) override // Events of the controlle
 ```
 
 - Parameters and states are named as in the controller; commands given while it loads apply once it has loaded.
+- **Graph parameters** have the types the graph gives them: `SetFloat` (finite), `SetBool` (holds until changed: a
+  stance, `Grounded`, a dance that lasts until the player moves), `SetTrigger` (set once when the thing happens; it
+  stays set until the transition that tests it fires and consumes it, so a held key must not set it every update:
+  `Input::IsActionPressed`, not `IsActionDown`), `SetVector`, `SetID` and the Target setters. A setter of the wrong
+  type, or a name the graph lacks, fails (and logs).
+- **`Play` and `CrossFade` on graphs** force a state of the graph's state machines by name (`"Locomotion/Dance"`, the
+  machine node's id and the state, when two machines have a state of that name); the machine takes it in its next
+  update and its own transitions go on from there. `Play` is a fade of 0, which restarts the state if it plays.
+  `GetCurrentState` and `GetNormalizedTime` answer for the outermost state machine; `Play(clip)` is refused by graphs.
+  Prefer parameters: a transition that tests them keeps the graph's blends and time matches.
+- **Events from graphs** come from clip setups (`.stclip`, the `clip.*` commands): an ID track's events by their id,
+  a Foot track's by their phase's name (`LeftFootDown`, `RightFootPassing`, `RightFootDown`, `LeftFootPassing`), once
+  each, when they start. While two clips blend in step (walk into run) both emit their events: ignore a repeat within
+  a short interval (the Third-Person sample's `Footsteps` script keeps 0.12 s between steps).
+- The Third-Person sample's `ThirdPersonPlayer` is a complete example: `Speed` and `Grounded` every update, the `Jump`
+  trigger when it jumps, `Wave` and `ThumbsUp` triggers on input actions while walking or running (an upper-body layer
+  plays them over the legs), and a `Dance` Bool held until the player moves.
 - Prefer an `AttachToJoint` component (Animator entity and joint name) over copying joint transforms every frame: the
   animation system places the entity after each pose.
 - `ApplyRootMotion` on the component moves the entity by the clip's root travel (walk cycles that do not slide); on an

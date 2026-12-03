@@ -554,6 +554,58 @@ animgraph.connect {"controller": "<handle>", "from": "Long", "to": "$Result", "p
 animgraph.setTransition {"controller": "<handle>", "transition": "WaveToSwing", "properties": {"Duration": 0.1}}
 ```
 
+**A game character's graph** (what `Samples/ThirdPerson`'s `Robot.stanimator` is; its steps: Docs/DeveloperGuide.md, "A
+character's graph: the Third-Person robot"). Clip setups first: locomotion clips get a `Foot` sync track (phases read
+off the foot joints' keys with `animation.preview {"entity", "clip", "time"}` and `viewport.capture`, or
+`animation.info` of the clip's channels), clips with sounds an ID track. Then the graph: a machine `Locomotion` whose
+`Move` state is a synchronized `Blend1D` by speed, a masked overlay layer of gestures, `FootIK` last:
+
+```text
+clip.create {"path": "Animations/Hero.Walk.stclip", "source": "<walk clip>", "tracks": [
+  {"Name": "Feet", "Type": "Foot", "Kind": "Duration", "Sync": true, "Events": [
+    {"Start": 0.0, "Duration": 0.25, "Foot": "LeftFootDown"}, {"Start": 0.25, "Duration": 0.25, "Foot": "RightFootPassing"},
+    {"Start": 0.5, "Duration": 0.25, "Foot": "RightFootDown"}, {"Start": 0.75, "Duration": 0.25, "Foot": "LeftFootPassing"}]},
+  {"Name": "Footsteps", "Type": "ID", "Events": [{"Start": 0.02, "ID": "Footstep"}, {"Start": 0.52, "ID": "Footstep"}]}]}
+                  (the same for the run, whose phases have the same names; clip.setEvents replaces a setup's tracks,
+                   clip.info shows the sync track it makes)
+animgraph.create {"path": "Animations/Hero.stanimator", "parameters": [{"Name": "Speed", "Type": "Float", "Default": 0},
+  {"Name": "Grounded", "Type": "Bool", "Default": true}, {"Name": "Jump", "Type": "Trigger"}, {"Name": "Wave", "Type": "Trigger"}],
+  "boneMasks": [{"Name": "UpperBody", "Default": 1, "Weights": [{"Joint": "Hips", "Weight": 0}, {"Joint": "Spine", "Weight": -1}]}]}
+animgraph.addNode {"controller", "type": "StateMachine", "id": "Locomotion"}   (answers entryState: its first state, "State")
+animgraph.setNodeProperties {"controller", "node": "State", "name": "Move"}
+animgraph.addNode {"controller", "graph": "State", "type": "Blend1D", "id": "MoveBlend",
+                   "dynamicInputs": [{"Value": 0}, {"Value": 3}, {"Value": 6.5}]}
+animgraph.addNode {"controller", "graph": "State", "type": "Clip", "id": "WalkClip", "properties": {"Clip": "<Hero.Walk.stclip>"}}
+                  (IdleClip and RunClip alike; the Clip's "Speed" matches a clip to the ground speed)
+animgraph.connect {"controller", "from": "WalkClip", "to": "MoveBlend", "pin": "Source1"}   (Source0 idle, Source2 run)
+animgraph.addNode {"controller", "graph": "State", "type": "FloatParameter", "id": "SpeedValue", "properties": {"Parameter": "Speed"}}
+animgraph.connect {"controller", "from": "SpeedValue", "to": "MoveBlend", "pin": "Parameter"}
+animgraph.connect {"controller", "from": "MoveBlend", "to": "$Result", "pin": "Pose"}
+animgraph.addState / addTransition {"machine": "Locomotion", "anyState": true, "to": "Jump", "properties": {"Duration": 0.1}}
+animgraph.addNode {"controller", "graph": "<transition id>", "type": "ParameterConditions", "id": "ToJumpConditions",
+                   "properties": {"Conditions": [{"Parameter": "Jump", "Mode": "Set"}]}}   (-> "$Result", pin "Condition")
+                  (a landing that keeps the feet' phase: setTransition "properties": {"TimeMatch": "MatchSyncEventIDAndPercentage"},
+                   with a Foot track on the jump's clip setup)
+animgraph.addNode {"controller", "type": "StateMachine", "id": "Gestures"}   (its entryState renamed "None", with
+                  "properties": {"IsOffState": true}, playing a ReferencePose; "Wave" entered on its trigger, left by a
+                  StateCompletedCondition)
+animgraph.addNode {"controller", "type": "BoneMask", "id": "UpperBodyMask", "properties": {"Mask": "UpperBody"}}
+animgraph.addNode {"controller", "type": "Layer", "id": "GestureLayer", "properties": {"BlendMode": "Overlay"}}
+animgraph.addNode {"controller", "type": "LayerBlend", "id": "Layers", "dynamicInputs": 1}
+animgraph.addNode {"controller", "type": "FootIK", "id": "FeetOnGround", "properties": {"LeftFoot": "<ankle>",
+                   "RightFoot": "<ankle>", "Pelvis": "<hips>"}}  (feet that are IK controls: also "LeftKnee", "RightKnee")
+                  links: Gestures -> GestureLayer.Input, UpperBodyMask -> GestureLayer.BoneMask, Locomotion -> Layers.Base,
+                  GestureLayer -> Layers.Layer0, Layers -> FeetOnGround.Input, a BoolParameter of Grounded ->
+                  FeetOnGround.Enable, FeetOnGround -> "$Result" "Pose"
+```
+
+Each answer says whether the graph `compiles`; `animgraph.info {"controller", "graph": "<id>"}` shows a graph's
+unlinked inputs. Then set the graph as the Animator's `Controller`, check edit-mode poses with `animation.preview
+{"entity", "parameters": {"Speed": 3}, "live": true}` and captures, and in play mode drive it with input and read
+`animation.info {"entity"}` (`/graph`, `/state`, `/parameters/<name>`: a trigger reads false once a transition used
+it). In a command script, a check that waits for a value earlier steps may already have reached (a jump height field
+from an earlier jump) passes at once: reset the field (`script.setField`) before the action it checks.
+
 An Animator whose `Controller` is the graph plays it; while playing, `animation.info {"entity"}` lists every parameter
 (an ID as `#` and its hash) and `activeNodes`, the node paths its latest update ran (`Machine/Wave/WaveClip`).
 `animation.preview {"entity", "parameters": {...}, "live": true}` runs the graph in edit mode with the values given
