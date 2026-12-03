@@ -1,18 +1,25 @@
 #include <doctest/doctest.h>
 
 #include "Animation/AnimationTestUtils.h"
+#include "Animation/IKTestUtils.h"
 #include "Asset/AssetTestUtils.h"
+#include "Strata/Animation/AnimationClipSetup.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimationControllerUpgrade.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/JsonUtils.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneServices.h"
 #include "TestHelpers.h"
 
+#include <glm/glm.hpp>
+
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,10 +34,25 @@ namespace
 
 	constexpr uint64_t c_UpgradedHandle = 0xA3F1; // The locomotion controller, upgraded
 	constexpr uint64_t c_ForcedHandle = 0xA3F2;   // Idle, Walk and Jump without transitions but one on a trigger, upgraded
+	constexpr uint64_t c_FirstSetupHandle = 0xA3F3; // The clip setups of the upgraded controllers' states with events
 
-	std::vector<uint8_t> StoreUpgraded(const AnimationControllerData& data)
+	// The upgraded controller, with the clip setups its states' events need (stored and, with `preload`, loaded).
+	std::vector<uint8_t> StoreUpgraded(FakeAssetManager& manager, const AnimationControllerData& data, uint64_t& nextSetup, bool preload)
 	{
-		const std::string document = AnimationControllerUpgrade::Upgrade(data, {}).Document;
+		std::vector<AssetHandle> setups;
+		for (const AnimationControllerUpgrade::StateClipSetup& planned : AnimationControllerUpgrade::PlanClipSetups(data))
+		{
+			std::string error;
+			const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(planned.Data, &error);
+			REQUIRE_MESSAGE(setup, error);
+			const std::string text = JsonUtils::Dump(setup->Serialize());
+			const uint64_t handle = nextSetup++;
+			manager.AddStored(handle, AssetType::AnimationClipSetup, std::vector<uint8_t>(text.begin(), text.end()), "Arm/" + data.States[planned.State].Name + ".stclip");
+			if (preload)
+				REQUIRE(manager.LoadAssetSync(UUID(handle)));
+			setups.push_back(UUID(handle));
+		}
+		const std::string document = AnimationControllerUpgrade::Upgrade(data, setups).Document;
 		return std::vector<uint8_t>(document.begin(), document.end());
 	}
 
@@ -59,9 +81,11 @@ namespace
 			AssetManager::SetActive(Manager);
 			AddAnimationTestAssets(*Manager, preload);
 			using namespace AnimationTestAssets;
+			uint64_t nextSetup = c_FirstSetupHandle;
 			Manager->AddStored(c_UpgradedHandle, AssetType::AnimationController,
-				StoreUpgraded(CreateLocomotionControllerData(UUID(Idle), UUID(Walk), UUID(Jump))), "Arm/Upgraded.stanimator");
-			Manager->AddStored(c_ForcedHandle, AssetType::AnimationController, StoreUpgraded(ForcedControllerData()), "Arm/Forced.stanimator");
+				StoreUpgraded(*Manager, CreateLocomotionControllerData(UUID(Idle), UUID(Walk), UUID(Jump)), nextSetup, preload), "Arm/Upgraded.stanimator");
+			Manager->AddStored(c_ForcedHandle, AssetType::AnimationController, StoreUpgraded(*Manager, ForcedControllerData(), nextSetup, preload),
+				"Arm/Forced.stanimator");
 			if (preload)
 			{
 				REQUIRE(Manager->LoadAssetSync(UUID(c_UpgradedHandle)));
@@ -95,6 +119,15 @@ namespace
 		}
 
 		void Update(float seconds) { SceneRef->OnUpdateRuntime(seconds); }
+
+		std::vector<glm::mat4> GetPose(Entity animator) const
+		{
+			const ISkinningPoses* poses = SceneRef->GetService<ISkinningPoses>();
+			REQUIRE(poses);
+			SkeletonPose pose;
+			REQUIRE(poses->GetPose(animator.GetHandle(), pose));
+			return std::vector<glm::mat4>(pose.Joints.begin(), pose.Joints.end());
+		}
 
 		IAnimatorControl& Control() const
 		{
@@ -229,6 +262,17 @@ TEST_SUITE("Animation.Graph.System")
 		Entity graph = scene.CreateAnimator("Graph", c_UpgradedHandle);
 		scene.Start();
 		IAnimatorControl& control = scene.Control();
+		// The events of each update, per animator (the graph's come from the clip setups the upgrade made of Walk's events).
+		IAnimationEventSource* events = scene.SceneRef->GetService<IAnimationEventSource>();
+		REQUIRE(events);
+		std::vector<std::string> version1Heard;
+		std::vector<std::string> graphHeard;
+		const AnimationEventListenerID listener = events->AddAnimationEventListener([&](const AnimationEventInfo& info)
+		{
+			(info.AnimatorID == graph.GetUUID() ? graphHeard : version1Heard).emplace_back(info.Name);
+		});
+		uint32_t comparedPoses = 0;
+		uint32_t comparedEvents = 0;
 
 		// Speed crosses 0.5 during fades, Jump fires from Walk and during a fade and lands by its exit time, Walk starts
 		// afresh. Updates of 0.03 s end no fade or clip exactly on an update.
@@ -250,6 +294,8 @@ TEST_SUITE("Animation.Graph.System")
 				if (frame == 125)
 					CHECK(control.SetFloat(animator, "Speed", 1.0f));
 			}
+			version1Heard.clear();
+			graphHeard.clear();
 			scene.Update(c_Step);
 
 			const std::optional<std::string> state = control.GetCurrentState(version1);
@@ -257,9 +303,30 @@ TEST_SUITE("Animation.Graph.System")
 			CHECK(control.GetCurrentState(graph) == state);
 			CHECK(control.IsInTransition(graph) == control.IsInTransition(version1));
 			// States entered afresh keep version 1's times (a state entered again while it fades out keeps its time in the
-			// graph, where version 1 fades in a second copy from its start).
+			// graph, where version 1 fades in a second copy from its start), and so their events and, outside fades (version
+			// 1 blends its copies, the graph its frozen pose), their poses.
 			if (frame < 13 || *state == "Jump" || frame > 125)
+			{
 				CHECK(control.GetNormalizedTime(graph) == doctest::Approx(control.GetNormalizedTime(version1)).epsilon(1.0e-4));
+				CHECK(graphHeard == version1Heard);
+				comparedEvents += static_cast<uint32_t>(version1Heard.size());
+				if (!control.IsInTransition(version1))
+				{
+					const std::vector<glm::mat4> expected = scene.GetPose(version1);
+					const std::vector<glm::mat4> actual = scene.GetPose(graph);
+					REQUIRE(actual.size() == expected.size());
+					for (size_t joint = 0; joint < expected.size(); joint++)
+					{
+						for (int column = 0; column < 4; column++)
+							CheckNear(glm::vec3(actual[joint][column]), glm::vec3(expected[joint][column]), 1.0e-4f);
+					}
+					comparedPoses++;
+				}
+			}
 		}
+		CHECK(events->RemoveAnimationEventListener(listener));
+		// The windows hold poses of every state and Walk's steps after it starts again at frame 125.
+		CHECK(comparedPoses > 20);
+		CHECK(comparedEvents >= 2);
 	}
 }

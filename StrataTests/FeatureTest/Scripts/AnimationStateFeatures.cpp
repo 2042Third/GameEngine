@@ -11,23 +11,33 @@
 using namespace Strata;
 using namespace FeatureTest;
 
+namespace
+{
+
+	// Swing (the arm clip, a second) and Rest (until RestOver) take about two seconds of the scene's time: a bound well
+	// above that.
+	constexpr float c_LeaveSeconds = 10.0f;
+
+}
+
 class AnimationStateFeatures : public FeatureScript
 {
 public:
 	int32_t Stage = 0;
-	int32_t Frames = 0;
+	// Seconds since the latest command: the cross-fade checked within its length, the forced state left within a bound.
+	float Seconds = 0.0f;
 
 	void OnCreate() override
 	{
 		Journal(*this, "AnimationStateFeatures", "OnCreate");
 	}
 
-	void OnUpdate(float) override
+	void OnUpdate(float deltaTime) override
 	{
 		if (Completed)
 			return;
 		Animator animator = GetEntity().GetAnimator();
-		Frames++;
+		Seconds += deltaTime;
 		switch (Stage)
 		{
 			case 0:
@@ -36,11 +46,16 @@ public:
 					break;
 				Expect(animator.CrossFade("Wave", 0.25f), "a graph's state cross-fades into itself");
 				Stage = 1;
-				Frames = 0;
+				Seconds = deltaTime;
 				break;
 			case 1:
-				if (Frames < 2)
+				// The fade has run at most the time of the frame that asked for it and of this one (the animators update by the
+				// frame's time). Frames that took most of the fade (a hitch) ask again rather than check a fade about to end.
+				if (Seconds >= 0.2f)
+				{
+					Stage = 0;
 					break;
+				}
 				Expect(animator.GetCurrentState() == "Wave" && animator.IsInTransition(), "a graph fades into the state it plays");
 				Stage = 2;
 				break;
@@ -49,13 +64,13 @@ public:
 					break;
 				Expect(animator.Play("Swing") && animator.GetCurrentState() == "Swing", "a graph's state plays by name");
 				Stage = 3;
-				Frames = 0;
+				Seconds = 0.0f;
 				break;
 			case 3:
 				// Swing ends in Rest, and Rest goes back to Wave: the machine's own transitions run after a forced state.
 				if (animator.GetCurrentState() != "Wave" || animator.IsInTransition())
 				{
-					Expect(Frames < 150, "the machine leaves a forced state by its transitions");
+					Expect(Seconds < c_LeaveSeconds, "the machine leaves a forced state by its transitions");
 					break;
 				}
 				Completed = true;
@@ -72,5 +87,5 @@ ST_SCRIPT_CLASS(AnimationStateFeatures)
 	ST_SCRIPT_FIELD(Failure);
 	ST_SCRIPT_FIELD(Completed);
 	ST_SCRIPT_FIELD(Stage);
-	ST_SCRIPT_FIELD(Frames);
+	ST_SCRIPT_FIELD(Seconds);
 }

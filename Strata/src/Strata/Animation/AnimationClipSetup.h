@@ -121,16 +121,17 @@ namespace Strata
 	// Members a type does not use and unknown members are refused; "Loop", "RootMotion", "Tracks", "Kind" (ID: Immediate,
 	// others: Duration), "Sync" and "Duration" may be left out. Times are seconds of the source clip.
 	//
-	// A setup is a clip source for graphs' Clip nodes (AnimationClipSource, which the node finds with dynamic_cast on its
-	// resource; the animation module lets Clip properties name setups with AnimationNodeRegistry::AcceptAssetType) once it
-	// is bound to its loaded clip. The loader makes it unbound (the clip is a reference that loads on its own), and an
-	// unbound setup has no clip to play: a Clip node given one plays nothing. Whoever makes graph instances therefore
-	// resolves its resources through AnimationGraphResources, which loads a setup's clip (GetClip) with it, waits until both
-	// are in, and hands instances GetBound(clip) in place of the loaded setup. The bound form turns times into fractions of the loaded clip, sorted by
-	// start (Esoterica's compiler): events starting past the clip's end are left out (and counted), those ending past it
-	// end at it (the clip may have been re-imported shorter since the events were authored). Its sync track has a marker
-	// at each start of the sync track's events, with the event's id (SyncTrack::FromMarkers); without one it is the
-	// default track of one event. A bound setup is immutable: jobs read it on any thread, and sampling never allocates.
+	// A setup is a clip source for graphs' Clip nodes (AnimationClipSource, which the node finds with dynamic_cast on
+	// its resource; the animation module lets Clip properties name setups with AnimationNodeRegistry::AcceptAssetType)
+	// once it is bound to its loaded clip. The loader makes it unbound (the clip is a reference that loads on its own),
+	// and an unbound setup has no clip to play: a Clip node given one plays nothing. Whoever makes graph instances
+	// therefore resolves its resources through AnimationGraphResources, which loads a setup's clip (GetClip) with it,
+	// waits until both are in, and hands instances GetBound(clip) in place of the loaded setup. The bound form turns
+	// times into fractions of the loaded clip, sorted by start (Esoterica's compiler): events starting past the clip's
+	// end are left out (and counted), those ending past it end at it (the clip may have been re-imported shorter since
+	// the events were authored). Its sync track has a marker at each start of the sync track's events, with the event's
+	// id (SyncTrack::FromMarkers); without one it is the default track of one event. A bound setup is immutable: jobs
+	// read it on any thread, and sampling never allocates.
 	class AnimationClipSetup : public Asset, public AnimationClipSource
 	{
 	public:
