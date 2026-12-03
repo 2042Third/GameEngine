@@ -33,7 +33,8 @@ selected node, state or transition), **Validation**, **Bone masks** and **Debugg
 play](#checking-it-in-play)). A banner says why the graph does not compile
 while it does not; the character then plays its Animator's clip instead.
 
-- **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer.
+- **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer. A graph
+  opens fitted into the panel; **F** (or the frame button at the right end of the breadcrumbs) fits it again.
 - **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
   comment** draws a box (around the selection, when there is one) that moves the nodes inside it when you drag its
   title. Or drag a link from a pin and let go on empty canvas: the menu lists only the node types that can take it, and
