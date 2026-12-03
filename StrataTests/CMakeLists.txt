@@ -822,6 +822,23 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DARGUMENTS=--no-gpu|--no-automation|--quit-after-commands|--project|${STRATA_FEATURE_RUN_DIR}/Project/FeatureTest.stproj|--commands|${CMAKE_CURRENT_BINARY_DIR}/FeatureCommands-$<CONFIG>.json"
 			"-DEXPECT=${STRATA_FEATURE_SCRIPTS_RAN}" -DTIMEOUT_SECONDS=600 -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.FeatureTest PROPERTIES FIXTURES_REQUIRED StrataFeatureTestProject FIXTURES_SETUP StrataFeatureTestGame LABELS "feature")
+	# An animation graph built through commands only (animgraph.create, addNode, addState, addTransition, setTransition,
+	# setEntryState, connect) on its own copy of the feature project, placed on a new entity and played: its state machine
+	# enters its entry state and takes the timed transition (animation.info's activeNodes).
+	set(STRATA_ANIMATION_GRAPH_RUN_DIR "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphRun")
+	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Editor/AnimationGraphCommands.json.in" "${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphCommands.json" @ONLY)
+	add_test(NAME StrataEditor.AnimationGraphCommands.Clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${STRATA_ANIMATION_GRAPH_RUN_DIR}")
+	set_tests_properties(StrataEditor.AnimationGraphCommands.Clean PROPERTIES FIXTURES_SETUP StrataAnimationGraphClean LABELS "feature")
+	add_test(NAME StrataEditor.AnimationGraphCommands.Copy
+		COMMAND "${CMAKE_COMMAND}" -E copy_directory "${STRATA_FEATURE_TEST_DIR}" "${STRATA_ANIMATION_GRAPH_RUN_DIR}/Project")
+	set_tests_properties(StrataEditor.AnimationGraphCommands.Copy PROPERTIES FIXTURES_REQUIRED StrataAnimationGraphClean
+		FIXTURES_SETUP StrataAnimationGraphProject LABELS "feature")
+	add_test(NAME StrataEditor.AnimationGraphCommands
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--no-gpu|--no-automation|--quit-after-commands|--project|${STRATA_ANIMATION_GRAPH_RUN_DIR}/Project/FeatureTest.stproj|--commands|${CMAKE_CURRENT_BINARY_DIR}/AnimationGraphCommands.json"
+			"-DEXPECT_PATHS=${STRATA_ANIMATION_GRAPH_RUN_DIR}/Project/Assets/Animations/CommandGraph.stanimator"
+			-DTIMEOUT_SECONDS=300 -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.AnimationGraphCommands PROPERTIES FIXTURES_REQUIRED StrataAnimationGraphProject LABELS "feature")
 	# RunAndExpect's clock bound stops a program that runs past it and fails the run (StrataEditor.FeatureTest relies on it).
 	add_test(NAME StrataEditor.RunAndExpectTimeout
 		COMMAND "${CMAKE_COMMAND}" "-DRUN_AND_EXPECT=${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake"

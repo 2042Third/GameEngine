@@ -531,6 +531,35 @@ Animators without a preview stand in their skeleton's rest pose while the scene 
 saved with the project's editor state, no undo step). The Asset tab edits controllers as tables (one undo step per edit)
 and shows skeletons and clips.
 
+**Animation graphs** (version 2 controllers, `.stanimator`): `animgraph.create {"path", "parameters"}` makes an empty
+graph and answers its `controller` handle; every edit is one command and one undo step, and answers whether the graph
+`compiles` now (and why not). `animgraph.info {"nodeTypes": true}` lists the node types with their pins and properties;
+`{"controller", "graph": ""}` a graph's nodes and links (a state's or transition's graph by its id). A state machine of
+clips, built through commands only (`StrataTests/Editor/AnimationGraphCommands.json.in` runs it):
+
+```text
+animgraph.create {"path": "Animations/Arm.stanimator", "parameters": [{"Name": "Speed", "Type": "Float", "Default": 1}]}
+animgraph.addNode {"controller": "<handle>", "type": "StateMachine", "id": "Machine"}   (entryState: "State")
+animgraph.connect {"controller": "<handle>", "from": "Machine", "to": "$Result", "pin": "Pose"}
+animgraph.addState {"controller": "<handle>", "machine": "Machine", "name": "Wave", "id": "Wave"}
+animgraph.setEntryState {"controller": "<handle>", "state": "Wave"}
+animgraph.removeNodes {"controller": "<handle>", "nodes": ["State"]}
+animgraph.addNode {"controller": "<handle>", "graph": "Wave", "type": "Clip", "id": "WaveClip", "properties": {"Clip": "<clip>"}}
+animgraph.connect {"controller": "<handle>", "from": "WaveClip", "to": "$Result", "pin": "Pose"}
+animgraph.addTransition {"controller": "<handle>", "machine": "Machine", "from": "Wave", "to": "Swing",
+                         "properties": {"Duration": 0.2}}                          (id: "WaveToSwing")
+animgraph.addNode {"controller": "<handle>", "graph": "WaveToSwing", "type": "TimeCondition", "id": "Long",
+                   "properties": {"Type": "ElapsedTime", "Operator": "GreaterThanEqual", "Comparand": 0.5}}
+animgraph.connect {"controller": "<handle>", "from": "Long", "to": "$Result", "pin": "Condition"}
+animgraph.setTransition {"controller": "<handle>", "transition": "WaveToSwing", "properties": {"Duration": 0.1}}
+```
+
+An Animator whose `Controller` is the graph plays it; while playing, `animation.info {"entity"}` lists every parameter
+(an ID as `#` and its hash) and `activeNodes`, the node paths its latest update ran (`Machine/Wave/WaveClip`).
+`animation.preview {"entity", "parameters": {...}, "live": true}` runs the graph in edit mode with the values given
+(an ID as a name or as `animation.info` reports it). In the editor the graph's Parameters panel runs the edited graph live
+on the selected animator with its preview values.
+
 **Play and inspect**: `play.start` -> `editor.wait {"frames": 120}` (about two seconds) -> `entity.get` /
 `component.get` / `log.read` -> `play.stop`. `play.pause {"paused": true}` and `play.step {"steps": n}` advance
 a paused scene by exactly n fixed steps, one per frame (unthrottled), and **answer once the steps ran** (`stepsRun`,

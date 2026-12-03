@@ -88,7 +88,11 @@ Design the code for verification before writing it:
   in `OnAnimationEvent`). Walk cycles that move the root use `ApplyRootMotion` so the feet do not slide (with a
   `CharacterController` on the root, the controller walks the root motion and collides as it walks); otherwise move
   the entity from the script and keep the clips in place. Check poses in edit mode with `animation.preview` and a
-  `viewport.capture`; while playing, `animation.info {"entity": "<root>"}` reports the state and parameters.
+  `viewport.capture`; while playing, `animation.info {"entity": "<root>"}` reports the state and parameters. Blends,
+  layers, masks and IK (feet on uneven ground: `FootIK`; a hand on a target: `TwoBoneIK`) need an animation graph
+  (`animgraph.create` and the other `animgraph.*` commands, one node, state or transition per command; the editor
+  automation skill's "Animation graphs" builds a state machine of clips); scripts drive its Float, Bool and Trigger
+  parameters the same way.
 - **Models, before you place them:**
   - Size: `asset.info {"asset": "<model>"}` gives `bounds` (`size` in meters, as placed; skinned models in their rest
     pose), and `entity.get {"entity", "world": true}` an instance's world transform and bounds. Characters are about 1.8
