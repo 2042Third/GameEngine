@@ -404,15 +404,16 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - Post effects run in `Renderer/SceneRendererPost.cpp` between the TAA resolve and the tone mapping, add no
   `FrameConstants` fields and are off in `AddNeutralPostProcess`
   ([Post-processing](Docs/DeveloperGuide.md#post-processing)).
-- Light keeps its energy and needs no history: specular is compensated for multiple scattering (`GetSpecularEnergy`)
-  and screen-space lighting denoises within the frame; check lighting changes with the debug views and the white-furnace
-  test ([Lighting](Docs/DeveloperGuide.md#lighting)).
+- Light keeps its energy: specular is compensated for multiple scattering (`GetSpecularEnergy`); screen-space lighting
+  denoises within the frame, only GI keeps history (in probe space); check lighting changes with the debug views and the
+  white-furnace test ([Lighting](Docs/DeveloperGuide.md#lighting)).
 - Rect lights are records (`c_LightRect`, faces in `u_LightShapes`); `AreaLights::Shade` is their shading's contract:
   change it with `Include/AreaLights.slang` and `GPU.SceneRenderer.AreaLights`. A mesh showing a rect light's face carries
   `LightSurface` (SSR, probe captures and area shadows leave it out); make panels lights with `lighting.makeAreaLight`
   ([Area lights](Docs/DeveloperGuide.md#area-lights)).
 - Global illumination (experimental) traces world data only, never the screen; a frame without it (not asked, the row Off,
-  pending) keeps the indirect light's old expression, bit for bit ([GI](Docs/DeveloperGuide.md#global-illumination)).
+  pending) keeps the indirect light's old expression, bit for bit; its rays turn by the renderer's frame count, never the
+  clock ([GI](Docs/DeveloperGuide.md#global-illumination)).
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
   comes from the IOR (1.5 stays 0.04); a light's size widens only its highlight
   ([Reflections](Docs/DeveloperGuide.md#reflections)).
