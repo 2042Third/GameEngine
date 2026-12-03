@@ -23,6 +23,9 @@ Guides for people making games in the editor:
   debugger.
 - [Manual/Worlds.md](Manual/Worlds.md): worlds of streamed cells: layers, editing by cell, the cell map, saving,
   cooking, playing and exporting, streaming sources and the script API, and their limits.
+- [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
+  their events and sync tracks on the Clip Timeline, state machines, blends, layers and bone masks, foot and two-bone
+  IK, the live preview, and driving the graph from scripts, following the Third-Person robot.
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,
   Apply and Revert), how prefab changes reach instances, and unpacking.
 - [Manual/GameView.md](Manual/GameView.md): playing and testing in the editor: the Scene and Game views, resolutions,
@@ -97,7 +100,8 @@ Each sample is a project with its `README.md` (what it shows, controls, how it w
 [Samples](DeveloperGuide.md#samples)):
 
 - [Samples/ThirdPerson](../Samples/ThirdPerson/): Sky Islands, a platformer course over floating islands for an animated
-  robot (a character controller, an animation controller with footstep events, a follow camera), with a main menu,
+  robot (a character controller, an animation graph made through commands: blended locomotion with feet in step,
+  jumps, gestures on an upper-body layer, foot IK, footstep events; a follow camera), with a main menu,
   settings kept in a save file, a pause menu, a loading scene and an attract mode.
 - [Samples/OpenWorld](../Samples/OpenWorld/): a 768 m island streamed in cells, 20,000 props drawn on the GPU, foxes,
   camps and a day that turns into night; a tour, flying, walking and teleports.

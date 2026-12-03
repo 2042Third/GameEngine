@@ -2616,16 +2616,23 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
 
 Skeletal animation lives in the Animation module (`Strata/src/Strata/Animation/`, a layer of its own above Scene; the
 renderer and the script host never include it and reach it through scene services). Poses belong to the animation
-system, not to entities: a character's joints add no entities and no transform changes to the scene.
+system, not to entities: a character's joints add no entities and no transform changes to the scene. Two kinds of
+controller share the asset type and the system: version 1, a table of states played by `AnimatorInstance`, and version
+2, an animation graph ported from Esoterica (commit c99a946, MIT): nodes, state machines, blends, layers, masks, clip
+setups with typed events and sync tracks, and IK after physics. New characters use graphs; version 1 stays for the
+controllers games have and upgrades on request (`animation.upgradeController`).
 
 - **Assets.** A `Skeleton` holds joint names (unique, since clips bind by name), parents in topological order (parents
   first), the rest pose (each joint's local translation, rotation and scale) and the root motion joint. An
   `AnimationClip` holds channels per joint and path (translation, rotation, scale) with step, linear or cubic spline
   keys (channels with the same key times share them); it lasts until its last key, and before a channel's first or after
   its last key the channel holds that key. `AnimationClip::Bind` maps a clip's channels to a skeleton's joints once
-  (`AnimationClipBinding`; targets the skeleton lacks are skipped). An `AnimationController` (`.stanimator`) holds
-  parameters (float, bool, trigger), states (a clip or none, a speed, looping, events) and transitions. Their loaders
-  validate everything (truncated and garbage bytes are rejected).
+  (`AnimationClipBinding`; targets the skeleton lacks are skipped). An `AnimationController` (`.stanimator`) of version
+  1 holds parameters (float, bool, trigger), states (a clip or none, a speed, looping, events) and transitions; one of
+  version 2 holds an animation graph document (parameters of six types, bone masks, nodes, links, state machines). An
+  `AnimationClipSetup` (`.stclip`) names an imported clip and adds what glTF does not carry: typed event tracks (named
+  moments, foot phases, transition windows), the sync track, and whether graphs may loop it and take its root motion.
+  Their loaders validate everything (truncated and garbage bytes are rejected).
 - **Import.** `GltfImporter` (version 9) makes one skeleton per model (sub-asset "Skeleton": the joints of every skin,
   the animated nodes and their ancestors, parents first; the root motion joint is the topmost joint of a skin), a clip
   per animation ("Animation/<name>", or its index; keyframes reduced) and skinned meshes (see Asset pipeline,
@@ -2670,16 +2677,34 @@ system, not to entities: a character's joints add no entities and no transform c
   record is flagged and leaves at the next compaction (`CompactRecords`, one pass at the start and end of an update), so
   the others keep their order. Without animators an update ends right after resetting its stats, so scenes that do not
   animate pay only for the system's calls.
-- **Graphs.** An animator whose controller is an animation graph (version 2) that compiles plays it through the same
-  steps (Docs/DeveloperGuide.md, "Graphs in the Animation system"): its asset set also loads the graph's resources and
-  binds the graph to the skeleton; its `AnimationGraphInstance` is made on the main thread (again after a reload, keeping
+- **The animation graph** (`Animation/Graph/`; Docs/DeveloperGuide.md, "Animation graphs" and the subsections after
+  it). The document is plain data (`AnimationGraphData`), validated against the node registry
+  (`AnimationNodeRegistry`: every node type's pins, properties, defaults and ranges, filled by one line per node family
+  and read by loaders, commands, the graph editor and validation alike, so a node family needs no command or UI code)
+  and compiled at load into an `AnimationGraphDefinition`: the nodes the root reaches in dependency order in one
+  aligned block, bounds on tasks, probes, pose buffers and cached poses, the assets the nodes name once each. An
+  `AnimationGraphBinding` bakes it onto a skeleton once (joints by name, bone masks as feathered weights per joint).
+  Each animator's `AnimationGraphInstance` holds the node block and the parameters, and runs Esoterica's two phases:
+  **the update** walks the nodes (value nodes compute and cache per update; pose nodes advance their time, sample
+  events into a fixed buffer and report root motion) and **records pose tasks** (sample a clip, blend, overlay through a
+  mask, cache a pose, solve IK) into a fixed list; **the execution** then runs the tasks into pose buffers lent by a
+  worker's pool. Sync tracks (events tiling a clip's loop, from a clip setup's sync track) let blends and transitions
+  move several clips through one shared phase, so feet stay in step. State machines own their states and transitions
+  (no nodes per transition) and chain interruptions; layers lay masked, additive or model-space poses over a base;
+  `FootIK` and `TwoBoneIK` request ray probes in their update and solve after physics. Nothing allocates while a graph
+  runs, and results do not depend on the threads (tests compare 1 and 7 workers bit for bit).
+- **Graphs in the system.** An animator whose controller is an animation graph (version 2) that compiles plays it
+  through the same steps (Docs/DeveloperGuide.md, "Graphs in the Animation system"): its asset set also loads the
+  graph's resources (a clip setup with its clip, bound to it) and binds the graph to the skeleton; its
+  `AnimationGraphInstance` is made on the main thread (again after a reload, keeping
   parameter values by name and type); its job updates the graph and runs the pre-physics tasks. A graph whose tasks wait
   for physics is finished in `OnLateUpdate`, after the fixed steps, at the transform the frame draws the entity at
   (`Scene::GetDrawnTransform`, with its uniform scale): its probes are carried there and cast on the main thread in one
   batch (`IPhysicsQueries::Raycast`), the post-physics tasks run on the job system, then its pose is published and the
   attachments placed, all before the frame is drawn. Events from the active branch reach the
-  listeners once; the root's delta goes through `ApplyRootMotion`; unseen `WhenVisible` graphs update but run no task and
-  cast no probe.
+  listeners once (clip setups' ID events by their id, Foot events by their phase); the root's delta goes through
+  `ApplyRootMotion`; unseen `WhenVisible` graphs update but run no task and cast no probe. `IAnimatorControl` sets the
+  graph's parameters by name and type, and `Play` and `CrossFade` force a state of its state machines.
 - **Root motion.** With `ApplyRootMotion` the root motion joint's horizontal travel and turn about +Y during the update
   are taken out of the pose and move the entity: measured per pass through the clip, split where the playhead crossed the
   loop boundary (`AdvanceEntry` counts the crossings, forward and backward, whole loops included), weighted by the
@@ -2752,7 +2777,14 @@ system, not to entities: a character's joints add no entities and no transform c
   rest poses) see them standing.
 - **Editor.** `animation.createController`, `animation.setController`, `animation.info`, `animation.upgradeController`
   (a version 1 controller into a graph of one state machine) and `animation.preview` give agents the whole workflow without
-  hand-written JSON (DeveloperGuide.md, "Animation commands"); the Asset tab edits
+  hand-written JSON, and so do `animgraph.*` (every edit of a graph) and `clip.*` (clip setups' events and options), each
+  edit one undo step through an `AssetDocumentAction` on the document (DeveloperGuide.md, "Animation commands"). The
+  Animation Graph panel (`Panels/AnimationGraphPanel`, a port of Esoterica's node graph view) shows a graph's flow
+  canvas or a state machine's states, with the Parameters (and the live preview on the selected animator), Properties,
+  Validation and Bone masks panels around it, and the Clip Timeline (`Panels/ClipTimelinePanel`) places a clip setup's
+  events and sync track; they draw cached layouts and change nothing themselves: every edit is one of those commands.
+  The Third-Person robot's graph was made that way (DeveloperGuide.md, "A character's graph: the Third-Person robot"),
+  and [Manual/Animation.md](Manual/Animation.md) walks people through it. The Asset tab edits
   controllers as tables (`UI/AnimationAssetViews`; each field has a least width in font sizes, which is also its share
   of a wider table, and a tab narrower than a table's least width scrolls it sideways instead of squeezing names and
   numbers into ellipses) and shows skeletons and clips, and the Inspector shows a playing animator's state and
