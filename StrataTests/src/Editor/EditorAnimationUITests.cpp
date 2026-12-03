@@ -111,7 +111,7 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationAssetViews"));
 		REQUIRE(editor.Context().SetInspectedAsset(c_ArmSkeleton));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Skeleton.Summary").has_value(); }));
-		CHECK(UI::ItemProbe::Find("AssetInspector.Skeleton.Summary")->Text == "4");
+		CHECK(UI::ItemProbe::Find("AssetInspector.Skeleton.Summary")->Text == "5");
 		CHECK(UI::ItemProbe::Find("AssetInspector.Header")->Text.starts_with("Skeleton"));
 
 		REQUIRE(editor.Context().SetInspectedAsset(c_SwingClip));

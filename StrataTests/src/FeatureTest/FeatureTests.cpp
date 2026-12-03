@@ -33,6 +33,7 @@
 #endif
 
 #include <entt/entt.hpp>
+#include <glm/glm.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -226,6 +227,38 @@ TEST_SUITE("FeatureTest")
 			if (entry.Level >= LogLevel::Warn)
 				FAIL_CHECK("Unexpected ", std::string(LogLevelToString(entry.Level)), " from ", entry.Logger, ": ", entry.Message);
 		}
+	}
+
+	TEST_CASE("The feature arm's IK control is grounded by FootIK through the knee it names")
+	{
+		// ArmGrip.stanimator: FootIK whose feet are the arm's Grip joint (an IK control under the shoulder, where the wrist
+		// rests) and whose knees are the elbow. Ground 0.3 m below the character with the pelvis (the shoulder) dropping 0.2 m
+		// at most: the control goes onto the ground, the forearm ending at it with its length.
+		FeatureProject project;
+		const Ref<EditorAssetManager>& manager = project.GetAssetManager();
+		const Ref<const Skeleton> skeleton = std::dynamic_pointer_cast<Skeleton>(manager->LoadAssetSync(manager->GetAllMetadata(AssetType::Skeleton).at(0).Handle));
+		REQUIRE(skeleton);
+		const Ref<AnimationController> controller = std::dynamic_pointer_cast<AnimationController>(manager->LoadAssetSync(manager->FindAssetByPath("Animations/ArmGrip.stanimator")));
+		REQUIRE(controller);
+		REQUIRE(controller->GetGraph());
+		GraphTestHarness harness(controller->GetGraph(), skeleton, {});
+		for (uint32_t probe = 0; probe < 2; probe++)
+		{
+			GraphProbeResult ground;
+			ground.Hit = true;
+			ground.Position = glm::vec3(0.0f, -0.3f, 0.0f);
+			ground.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+			harness.SetProbeResult(probe, ground);
+		}
+		harness.Update(1.0f / 30.0f);
+		REQUIRE(harness.GetInstance().GetProbeRequests().size() == 2);
+		std::vector<glm::mat4> model(skeleton->GetJointCount());
+		skeleton->ComputeModelTransforms(harness.GetPose(), model);
+		auto position = [&](const char* joint) { return glm::vec3(model[skeleton->FindJoint(joint)][3]); };
+		CHECK(position("Shoulder").y == doctest::Approx(-0.2f).epsilon(1.0e-4));
+		CHECK(glm::distance(position("Grip"), glm::vec3(0.0f, 0.7f, 0.0f)) < 1.0e-4f);
+		CHECK(glm::distance(position("Elbow"), position("Grip")) == doctest::Approx(0.5f).epsilon(1.0e-4));
+		CHECK(glm::distance(position("Shoulder"), position("Elbow")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 	}
 
 #endif
