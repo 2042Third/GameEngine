@@ -704,6 +704,14 @@ namespace Strata
 			return cleared;
 		}
 
+		// Whether an asset property takes an asset of `type`: its filter (any type for None) or one of the further types.
+		bool AcceptsAsset(const PropertyInfo& property, const PropertyWidgetOptions& options, AssetType type)
+		{
+			if (property.AssetFilter == AssetType::None || type == property.AssetFilter)
+				return true;
+			return type != AssetType::None && std::find(options.AcceptedAssetTypes.begin(), options.AcceptedAssetTypes.end(), type) != options.AcceptedAssetTypes.end();
+		}
+
 		PropertyEditResult DrawAssetPicker(const PropertyInfo& property, AssetHandle& handle, const PropertyWidgetOptions& options)
 		{
 			PropertyEditResult result;
@@ -720,7 +728,7 @@ namespace Strata
 				{
 					AssetHandle dropped = UUID::Null();
 					std::memcpy(&dropped, payload->Data, sizeof(AssetHandle));
-					if (property.AssetFilter == AssetType::None || AssetManager::GetAssetType(dropped) == property.AssetFilter)
+					if (AcceptsAsset(property, options, AssetManager::GetAssetType(dropped)))
 					{
 						result.Changed = dropped != handle || options.Mixed;
 						handle = dropped;
@@ -744,10 +752,23 @@ namespace Strata
 					s_Picker.Assets.clear();
 					if (AssetManager::HasActive())
 					{
-						for (AssetMetadata& metadata : AssetManager::GetActive()->GetAllMetadata(property.AssetFilter))
+						// The filter's assets, then those of the further types the property takes.
+						std::vector<AssetType> listed = { property.AssetFilter };
+						if (property.AssetFilter != AssetType::None)
 						{
-							if (Contains(metadata.Name, search) || Contains(metadata.Path, search))
-								s_Picker.Assets.push_back(std::move(metadata));
+							for (const AssetType accepted : options.AcceptedAssetTypes)
+							{
+								if (std::find(listed.begin(), listed.end(), accepted) == listed.end())
+									listed.push_back(accepted);
+							}
+						}
+						for (const AssetType listedType : listed)
+						{
+							for (AssetMetadata& metadata : AssetManager::GetActive()->GetAllMetadata(listedType))
+							{
+								if (Contains(metadata.Name, search) || Contains(metadata.Path, search))
+									s_Picker.Assets.push_back(std::move(metadata));
+							}
 						}
 					}
 					std::sort(s_Picker.Assets.begin(), s_Picker.Assets.end(), [](const AssetMetadata& a, const AssetMetadata& b)

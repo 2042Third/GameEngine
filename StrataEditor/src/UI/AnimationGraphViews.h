@@ -84,12 +84,13 @@ namespace Strata
 		void DrawNode(const AnimationGraphDocument& document, const AnimationGraphNode& node, Scene& scene);
 		void DrawState(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphState& state, Scene& scene);
 		void DrawTransition(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphTransition& transition, Scene& scene);
-		// Rows of properties; a finished change calls `commit` with {name: value}.
+		// Rows of properties; a finished change calls `commit` with {name: value}. Asset pickers take what the registry accepts
+		// for their filter (AnimationNodeRegistry::GetAcceptedAssetTypes: clip setups where a clip is asked for).
 		void DrawPropertyRows(std::string_view key, std::span<const AnimationNodePropertyDescriptor> properties, std::span<const PropertyValue> values,
-			const AnimationGraphData& data, Scene& scene, const std::function<void(nlohmann::json)>& commit);
+			const AnimationGraphData& data, const AnimationNodeRegistry& registry, Scene& scene, const std::function<void(nlohmann::json)>& commit);
 		// The list properties; a change calls `commit` with {listName: [items]}.
 		void DrawLists(std::string_view key, std::span<const AnimationNodeListDescriptor> lists, std::span<const AnimationGraphList> values,
-			const AnimationGraphData& data, Scene& scene, const std::function<void(nlohmann::json)>& commit);
+			const AnimationGraphData& data, const AnimationNodeRegistry& registry, Scene& scene, const std::function<void(nlohmann::json)>& commit);
 		void Request(std::string action, nlohmann::json parameters);
 	private:
 		AnimationGraphTextEdit m_Text;

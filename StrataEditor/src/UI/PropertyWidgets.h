@@ -3,6 +3,7 @@
 #include <Strata/Reflection/Property.h>
 
 #include <array>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -49,6 +50,10 @@ namespace Strata
 		// Unsigned whole numbers: what the field says while the value is 0, where 0 stands for a choice rather than none
 		// ("Auto" for capacities the engine sizes). Dragging or typing a number sets one as usual.
 		std::string_view ZeroLabel;
+		// Asset properties: further types the property takes besides its filter, which the picker lists and drops accept (an
+		// animation graph's clip properties take clip setups: AnimationNodeRegistry::GetAcceptedAssetTypes). Empty: the
+		// filter alone.
+		std::span<const AssetType> AcceptedAssetTypes;
 	};
 
 	// Draws an editor widget for a reflected property and edits `value` in place, filling the width it is given:
