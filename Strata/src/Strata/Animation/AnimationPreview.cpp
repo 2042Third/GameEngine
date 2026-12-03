@@ -4,6 +4,7 @@
 #include "Strata/Animation/AnimationClip.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationController.h"
+#include "Strata/Animation/AnimationGraphResources.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
@@ -853,21 +854,20 @@ namespace Strata
 			}
 		}
 
-		// The assets its nodes name, by handle, of a type the graph's registry accepts (others, and those that do not load,
-		// are missing: their nodes play nothing).
+		// The assets its nodes name, by handle, of a type the graph's registry accepts, clip setups bound to their clips
+		// (AnimationGraphResources; others, and those that do not load, are missing: their nodes play nothing).
 		const AnimationNodeRegistry& registry = controller.GetRegistry() ? *controller.GetRegistry() : AnimationNodeRegistry::GetProcessRegistry();
 		const std::span<const AnimationGraphResource> resources = graph->GetResources();
 		std::vector<Ref<Asset>> loaded(resources.size());
 		for (size_t index = 0; index < resources.size(); index++)
 		{
-			Ref<Asset> asset = manager.GetAsset(resources[index].Handle);
-			if (!asset && manager.GetAssetState(resources[index].Handle) == AssetState::Loading)
+			AnimationGraphResolvedResource resolved = AnimationGraphResources::Resolve(&manager, registry, resources[index]);
+			if (resolved.State == AnimationGraphResourceState::Loading)
 			{
 				entry.State = Status::Waiting;
 				return;
 			}
-			if (asset && registry.AcceptsAssetType(resources[index].Type, asset->GetType()))
-				loaded[index] = std::move(asset);
+			loaded[index] = std::move(resolved.Asset);
 			objects.push_back(loaded[index]);
 		}
 

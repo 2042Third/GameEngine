@@ -98,9 +98,7 @@ namespace Strata
 		float EndTime = 0.0f;   // Fraction of the clip (StartTime for immediate events)
 		float Duration = 0.0f;  // Seconds (0 for immediate events)
 		AnimationID ID = c_NoAnimationID;
-		// Text the bound setup keeps, one string per event: two events never share it, so a Clip node that removes an event
-		// sampled on both sides of a loop boundary (same name, id and type) never takes another event of the same id for it.
-		std::string_view Name;
+		std::string_view Name; // Text the bound setup keeps (one string per event)
 		AnimationEventType Type = AnimationEventType::ID;
 		FootPhase Foot = FootPhase::None;
 		TransitionRule Rule = TransitionRule::AllowTransition;
@@ -124,10 +122,11 @@ namespace Strata
 	// others: Duration), "Sync" and "Duration" may be left out. Times are seconds of the source clip.
 	//
 	// A setup is a clip source for graphs' Clip nodes (AnimationClipSource, which the node finds with dynamic_cast on its
-	// resource) once it is bound to its loaded clip. The loader makes it unbound (the clip is a reference that loads on
-	// its own), and an unbound setup has no clip to play: a Clip node given one plays nothing. Whoever makes graph
-	// instances therefore loads a setup's clip (GetClip) with it, waits until both are in, and hands instances
-	// GetBound(clip) in place of the loaded setup. The bound form turns times into fractions of the loaded clip, sorted by
+	// resource; the animation module lets Clip properties name setups with AnimationNodeRegistry::AcceptAssetType) once it
+	// is bound to its loaded clip. The loader makes it unbound (the clip is a reference that loads on its own), and an
+	// unbound setup has no clip to play: a Clip node given one plays nothing. Whoever makes graph instances therefore
+	// resolves its resources through AnimationGraphResources, which loads a setup's clip (GetClip) with it, waits until both
+	// are in, and hands instances GetBound(clip) in place of the loaded setup. The bound form turns times into fractions of the loaded clip, sorted by
 	// start (Esoterica's compiler): events starting past the clip's end are left out (and counted), those ending past it
 	// end at it (the clip may have been re-imported shorter since the events were authored). Its sync track has a marker
 	// at each start of the sync track's events, with the event's id (SyncTrack::FromMarkers); without one it is the
@@ -179,10 +178,10 @@ namespace Strata
 
 		const AnimationClipSetupData& GetData() const { return m_Data; }
 		AssetHandle GetClip() const { return m_Data.Clip; }
-		// Whether Clip nodes playing it may loop it and sample its root motion: a node does what both its own Loop and
-		// SampleRootMotion properties and these allow.
-		bool IsLooping() const { return m_Data.Loop; }
-		bool SamplesRootMotion() const { return m_Data.RootMotion; }
+		// Whether Clip nodes playing it may loop it and sample its root motion (AnimationClipSource): a node does what both
+		// its own Loop and SampleRootMotion properties and these allow.
+		bool IsLooping() const override { return m_Data.Loop; }
+		bool SamplesRootMotion() const override { return m_Data.RootMotion; }
 		const std::vector<AnimationEventTrack>& GetTracks() const { return m_Data.Tracks; }
 
 		// The bound form (empty while unbound).
@@ -194,20 +193,14 @@ namespace Strata
 		uint32_t GetDroppedEventCount() const { return m_DroppedEvents; }
 
 		// AnimationClipSource: the bound clip (null while unbound), the sync track and the events of one stretch of
-		// playback. A stretch runs, in playing time (the clip's time, mirrored when the query plays in reverse), from where
-		// the playhead was to where it is:
-		// - An immediate event is sampled when the playhead passes it: from where it was (included) to where it is
-		//   (excluded), plus at the trailing edge (the clip's end, or its start in reverse) in a stretch that reaches it. A
-		//   stretch that does not move samples none, so a clip held at its end does not repeat its last frame's events
-		//   (Esoterica's GetEventsForRange did).
-		// - A duration event is sampled in every stretch that overlaps it, starting before where the playhead is and ending
-		//   after where it was (a stretch starting exactly at its end does not sample it again, as Esoterica's inclusive
-		//   overlap did), and while the playhead stands inside it. PercentageThrough says how far through it the playhead
-		//   is now, in the playing direction (1 in the stretch that leaves it).
-		// Events carry the query's node and branch state, their type, foot phase, transition rule and length in seconds;
-		// weights start at 1; events past the buffer's capacity are dropped (the buffer counts them). Loop boundaries are
-		// the Clip node's: it asks for the stretch to the end and the one from the start, and keeps a duration event
-		// sampled in both once.
+		// playback, as AnimationClipSource::SampleEvents says. Two of Esoterica's edges differ: a stretch that does not move
+		// samples no immediate event (IncludeTrailingEdge is not set for it), so a clip held at its end does not repeat its
+		// last frame's events (Esoterica's GetEventsForRange did), and a stretch starting exactly at a duration event's end
+		// does not sample it again (Esoterica's inclusive overlap did); a playhead standing inside a duration event keeps
+		// sampling it. Events carry the query's node and branch state, their index in GetEvents (SourceEvent), type, foot
+		// phase, transition rule and length in seconds; weights start at 1; events past the buffer's capacity are dropped
+		// (the buffer counts them). Loop boundaries are the Clip node's: it asks for the stretch to the end and the one
+		// from the start, and keeps a duration event sampled in both once.
 		const AnimationClip* GetAnimationClip() const override { return m_Clip.get(); }
 		const SyncTrack& GetSyncTrack() const override;
 		void SampleEvents(const AnimationClipEventQuery& query, SampledEventBuffer& events) const override;
@@ -217,8 +210,8 @@ namespace Strata
 		// An event's start and end in playing time (mirrored in reverse).
 		static float GetPlayStart(const AnimationClipSourceEvent& event, bool reverse) { return reverse ? 1.0f - event.EndTime : event.StartTime; }
 		static float GetPlayEnd(const AnimationClipSourceEvent& event, bool reverse) { return reverse ? 1.0f - event.StartTime : event.EndTime; }
-		// The events in the order playing time meets their starts.
-		const AnimationClipSourceEvent& GetPlayEvent(size_t index, bool reverse) const { return m_Events[reverse ? m_ReverseOrder[index] : index]; }
+		// The index in m_Events of the event playing time meets `order`th (by start forward, by end in reverse).
+		uint32_t GetPlayIndex(size_t order, bool reverse) const { return reverse ? m_ReverseOrder[order] : static_cast<uint32_t>(order); }
 	private:
 		AnimationClipSetupData m_Data;
 

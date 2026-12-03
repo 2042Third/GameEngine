@@ -73,7 +73,8 @@ namespace
 				const float end = event.Start + event.Duration;
 				if (!(query.From <= end && event.Start <= query.To))
 					continue;
-				if (!query.IncludeTrailingEdge && event.Start == query.To)
+				// Where the playhead is (the range's start when it plays backwards) only with the trailing edge.
+				if (!query.IncludeTrailingEdge && event.Start == (query.PlayInReverse ? query.From : query.To))
 					continue;
 				SampledEvent sampled;
 				sampled.ID = MakeAnimationID(event.Name);
@@ -277,12 +278,19 @@ TEST_SUITE("Animation.Graph.Clip")
 			CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == SampleAt(*skeleton, *clip, 0.25f));
 		}
 
-		// A setup made for another skeleton is ignored.
+		// A setup made for another skeleton is ignored, also one with as many joints (its subtree would be another's).
 		const Ref<Skeleton> other = Skeleton::Create({ "Root" }, { c_NoJoint }, { JointPose() }, c_NoJoint);
 		REQUIRE(other);
 		const RootMotionSetup otherSetup = RootMotionSetup::Create(*other);
 		GraphTestHarness harness(CompileClipGraph(ClipNodeJson(1.0f, true)), skeleton, resources);
 		harness.GetInstance().SetRootMotion(&otherSetup);
+		CHECK(harness.GetInstance().GetRootMotion() == nullptr);
+		const Ref<Skeleton> twin = CreateArmSkeleton();
+		REQUIRE(twin->GetJointCount() == skeleton->GetJointCount());
+		const RootMotionSetup twinSetup = RootMotionSetup::Create(*twin);
+		CHECK_FALSE(twinSetup.IsFor(*skeleton));
+		CHECK(twinSetup.IsFor(*twin));
+		harness.GetInstance().SetRootMotion(&twinSetup);
 		CHECK(harness.GetInstance().GetRootMotion() == nullptr);
 	}
 
@@ -605,22 +613,26 @@ TEST_SUITE("Animation.Graph.Clip")
 	TEST_CASE("Asset properties accept the types the registry adds for their filter, and their schemas name them")
 	{
 		AnimationNodeRegistry registry;
+		// The Clip node's registration lets clip properties name clip setups (.stclip), as every registry with it does.
 		RegisterClipNode(registry);
 		const AnimationNodeDescriptor* clip = registry.Find(ClipNode::c_TypeName);
 		REQUIRE(clip);
 		auto describe = [&]() { return clip->PropertiesSchema["properties"]["Clip"]["description"].get<std::string>(); };
-		CHECK(describe().find("AnimationClip, or null") != std::string::npos);
+		CHECK(describe().find("AnimationClip or AnimationClipSetup, or null") != std::string::npos);
 		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClip));
+		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClipSetup));
 		CHECK_FALSE(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Prefab));
-		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip });
+		CHECK_FALSE(registry.AcceptsAssetType(AssetType::Skeleton, AssetType::AnimationClipSetup));
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip, AssetType::AnimationClipSetup });
 
 		std::string error;
 		REQUIRE(registry.AcceptAssetType(AssetType::AnimationClip, AssetType::Prefab, &error));
 		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Prefab));
 		CHECK_FALSE(registry.AcceptsAssetType(AssetType::Prefab, AssetType::AnimationClip));
-		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip) == std::vector<AssetType> { AssetType::AnimationClip, AssetType::Prefab });
+		CHECK(registry.GetAcceptedAssetTypes(AssetType::AnimationClip)
+			== std::vector<AssetType> { AssetType::AnimationClip, AssetType::AnimationClipSetup, AssetType::Prefab });
 		// The schema of the type registered before is rebuilt.
-		CHECK(describe().find("AnimationClip or Prefab, or null") != std::string::npos);
+		CHECK(describe().find("AnimationClip, AnimationClipSetup or Prefab, or null") != std::string::npos);
 		CHECK(registry.AcceptsAssetType(AssetType::None, AssetType::Scene));
 		CHECK(registry.GetAcceptedAssetTypes(AssetType::None).empty());
 

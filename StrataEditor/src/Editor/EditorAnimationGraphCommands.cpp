@@ -1,4 +1,5 @@
 #include "Editor/AnimationGraphEdit.h"
+#include "Editor/AnimationGraphValidation.h"
 #include "Editor/AssetEdit.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
@@ -14,9 +15,11 @@
 
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -205,6 +208,17 @@ namespace Strata
 			AnimationGraphEdit::Result edit = AnimationGraphEdit::Apply(*controller->GetGraphData(), registry, action, actionParameters);
 			if (!edit.Success)
 				return EditorCommandResult::Fail(edit.Error, edit.ErrorKind);
+			// Assets the edit names anew must exist and be of a type their property takes (a clip setup where a clip is asked
+			// for: AnimationNodeRegistry::AcceptsAssetType); references it keeps as they were are left to the Validation panel.
+			const std::vector<AnimationGraphAssetReference> before = AnimationGraphValidation::FindAssetReferences(*controller->GetGraphData(), registry);
+			for (const AnimationGraphAssetReference& reference : AnimationGraphValidation::FindAssetReferences(*edit.Data, registry))
+			{
+				if (std::find(before.begin(), before.end(), reference) != before.end())
+					continue;
+				const std::string problem = AnimationGraphValidation::CheckAssetReference(reference, registry, *context.GetAssetManager());
+				if (!problem.empty())
+					return EditorCommandResult::Fail(fmt::format("{}: {}", reference.Path, problem), EditorCommandError::InvalidParameters);
+			}
 			const std::optional<AssetMetadata> metadata = context.GetAssetManager()->GetMetadata(handle);
 			const std::string name = fmt::format("{} in {}", edit.Description, metadata ? metadata->Name : handle.ToString());
 			std::string error;

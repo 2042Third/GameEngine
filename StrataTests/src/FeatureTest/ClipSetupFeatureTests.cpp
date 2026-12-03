@@ -74,10 +74,8 @@ TEST_SUITE("FeatureTest")
 			for (int step = 0; step < 64; step++)
 			{
 				buffer.Reset();
-				AnimationClipEventQuery query;
-				query.From = step / 64.0f;
-				query.To = (step + 1) / 64.0f;
-				clipSource->SampleEvents(query, buffer);
+				// As the Clip node asks: the last step reaches the clip's end, so an event there is sampled too.
+				clipSource->SampleEvents(AnimationClipEventQuery::ForStretch(step / 64.0f, (step + 1) / 64.0f, false), buffer);
 				for (const SampledEvent& event : buffer.GetEvents())
 				{
 					if (event.Duration == 0.0f)

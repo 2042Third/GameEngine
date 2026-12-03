@@ -121,10 +121,9 @@ namespace Strata::UI
 		void SetPlayhead(float seconds);
 		bool IsPlaying() const { return m_Playing; }
 		void SetPlaying(bool playing) { m_Playing = playing; }
+		// The toolbar's toggles (both on to begin with): playing loops at the end, and times snap to frames.
 		bool IsLooping() const { return m_Looping; }
-		void SetLooping(bool looping) { m_Looping = looping; }
 		bool IsSnapping() const { return m_Snapping; }
-		void SetSnapping(bool snapping) { m_Snapping = snapping; }
 		// The frames times snap to, the arrows step by and the readout counts (frames per second; a value that is not
 		// positive and finite restores c_DefaultFrameRate). Spans are at least a frame long.
 		float GetFrameRate() const { return m_FrameRate; }
@@ -159,8 +158,6 @@ namespace Strata::UI
 			float OriginalDuration = 0.0f;
 			float GrabX = 0.0f;
 			bool Moved = false; // Past the drag threshold: a drag, not a click
-			float LastStart = 0.0f;
-			float LastDuration = 0.0f;
 		};
 
 		struct HoveredItem

@@ -6,6 +6,7 @@
 
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Asset/AssetManager.h>
 
 #include <spdlog/fmt/fmt.h>
 
@@ -89,6 +90,29 @@ namespace Strata
 			}
 		}
 
+		// The valid handles of asset properties among `values` (named `prefix` + the property's name).
+		void CollectAssets(std::span<const AnimationNodePropertyDescriptor> properties, std::span<const PropertyValue> values, const std::string& path,
+			const std::string& prefix, std::vector<AnimationGraphAssetReference>& outReferences)
+		{
+			for (size_t index = 0; index < properties.size() && index < values.size(); index++)
+			{
+				if (properties[index].Info.Type != PropertyType::Asset)
+					continue;
+				if (const UUID* handle = std::get_if<UUID>(&values[index]); handle && handle->IsValid())
+					outReferences.push_back({ path, prefix + properties[index].Info.Name, *handle, properties[index].Info.AssetFilter });
+			}
+		}
+
+		void CollectListAssets(std::span<const AnimationNodeListDescriptor> lists, std::span<const AnimationGraphList> values, const std::string& path,
+			std::vector<AnimationGraphAssetReference>& outReferences)
+		{
+			for (size_t list = 0; list < lists.size() && list < values.size(); list++)
+			{
+				for (size_t item = 0; item < values[list].Items.size(); item++)
+					CollectAssets(lists[list].Fields, values[list].Items[item], path, fmt::format("{}/{}/", lists[list].Name, item), outReferences);
+			}
+		}
+
 		std::string DescribeNode(const AnimationGraphNode& node, const AnimationNodeDescriptor* descriptor)
 		{
 			if (!node.Name.empty())
@@ -101,7 +125,59 @@ namespace Strata
 	namespace AnimationGraphValidation
 	{
 
-		std::vector<AnimationGraphIssue> Check(const AnimationGraphData& data, const AnimationNodeRegistry& registry)
+		std::vector<AnimationGraphAssetReference> FindAssetReferences(const AnimationGraphData& data, const AnimationNodeRegistry& registry)
+		{
+			std::vector<AnimationGraphAssetReference> references;
+			const std::vector<std::string> paths = GetGraphPaths(data);
+			for (uint32_t graph = 0; graph < data.Graphs.size(); graph++)
+			{
+				for (const AnimationGraphNode& node : data.Graphs[graph].Nodes)
+				{
+					const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+					if (!descriptor)
+						continue;
+					const std::string path = Join(paths[graph], node.Id);
+					CollectAssets(descriptor->Properties, node.Properties, path, {}, references);
+					CollectListAssets(descriptor->Lists, node.Lists, path, references);
+					if (descriptor->DynamicInputs)
+					{
+						for (size_t input = 0; input < node.DynamicInputProperties.size(); input++)
+							CollectAssets(descriptor->DynamicInputs->Properties, node.DynamicInputProperties[input], path,
+								descriptor->DynamicInputs->GetPinName(static_cast<uint32_t>(input)) + "/", references);
+					}
+					if (node.StateMachine < 0 || static_cast<size_t>(node.StateMachine) >= data.StateMachines.size())
+						continue;
+					const AnimationStateMachine& machine = data.StateMachines[static_cast<size_t>(node.StateMachine)];
+					for (const AnimationGraphState& state : machine.States)
+					{
+						CollectAssets(descriptor->StateProperties, state.Properties, Join(path, state.Id), {}, references);
+						CollectListAssets(descriptor->StateLists, state.Lists, Join(path, state.Id), references);
+					}
+					for (const AnimationGraphTransition& transition : machine.Transitions)
+					{
+						CollectAssets(descriptor->TransitionProperties, transition.Properties, Join(path, transition.Id), {}, references);
+						CollectListAssets(descriptor->TransitionLists, transition.Lists, Join(path, transition.Id), references);
+					}
+				}
+			}
+			return references;
+		}
+
+		std::string CheckAssetReference(const AnimationGraphAssetReference& reference, const AnimationNodeRegistry& registry, const AssetManagerBase& assets)
+		{
+			const std::optional<AssetMetadata> metadata = assets.GetMetadata(reference.Handle);
+			if (!metadata)
+				return fmt::format("'{}' names the asset {}, which the project does not have", reference.Property, reference.Handle.ToString());
+			if (registry.AcceptsAssetType(reference.Filter, metadata->Type))
+				return {};
+			std::string accepted;
+			const std::vector<AssetType> types = registry.GetAcceptedAssetTypes(reference.Filter);
+			for (size_t index = 0; index < types.size(); index++)
+				accepted += fmt::format("{}{}", index == 0 ? "" : index + 1 == types.size() ? " or " : ", ", AssetTypeToString(types[index]));
+			return fmt::format("'{}' names {}, which is a {}, not a {}", reference.Property, metadata->Path, AssetTypeToString(metadata->Type), accepted);
+		}
+
+		std::vector<AnimationGraphIssue> Check(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const AssetManagerBase* assets)
 		{
 			std::vector<AnimationGraphIssue> errors;
 			std::vector<AnimationGraphIssue> warnings;
@@ -175,6 +251,19 @@ namespace Strata
 			{
 				if (!usedParameters.contains(parameter.Name))
 					add(warnings, AnimationGraphIssueSeverity::Warning, fmt::format("no node reads the parameter '{}'", parameter.Name), "Parameters/" + parameter.Name);
+			}
+
+			// Assets of a type their property does not take (the node plays nothing), and assets the project lacks.
+			if (assets)
+			{
+				for (const AnimationGraphAssetReference& reference : FindAssetReferences(data, registry))
+				{
+					std::string problem = CheckAssetReference(reference, registry, *assets);
+					if (problem.empty())
+						continue;
+					const bool missing = !assets->IsHandleValid(reference.Handle);
+					add(missing ? warnings : errors, missing ? AnimationGraphIssueSeverity::Warning : AnimationGraphIssueSeverity::Error, std::move(problem), reference.Path);
+				}
 			}
 
 			// What compiling finds beyond unconnected pins (a node type refusing its values, a cycle).

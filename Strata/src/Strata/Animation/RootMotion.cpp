@@ -17,6 +17,7 @@ namespace Strata
 	RootMotionSetup RootMotionSetup::Create(const Skeleton& skeleton)
 	{
 		RootMotionSetup setup;
+		setup.MadeFor = &skeleton;
 		const JointIndex root = skeleton.GetRootMotionJoint();
 		// The ancestors' rest pose: they usually only orient the skeleton (an "Armature" node).
 		std::vector<JointIndex> chain;
@@ -40,7 +41,7 @@ namespace Strata
 
 	bool RootMotionSetup::IsFor(const Skeleton& skeleton) const
 	{
-		return InSubtree.size() == skeleton.GetJointCount();
+		return MadeFor == &skeleton && InSubtree.size() == skeleton.GetJointCount();
 	}
 
 	void RootMotionTravel::Append(const RootMotionSample& from, const RootMotionSample& to, const glm::quat& clipStart)

@@ -2,7 +2,7 @@
 
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/GraphTestHarness.h"
-#include "Animation/TestGraphNodes.h"
+
 #include "TestHelpers.h"
 
 #include "Strata/Animation/AnimationClip.h"
@@ -98,12 +98,12 @@ namespace
 		return MakeSource({ MakeTrack("Events", AnimationEventType::ID, AnimationEventTrackKind::Immediate, std::move(list)) });
 	}
 
-	// Whether two sampled events are the same event of the source: the Clip node's test (Esoterica's), the name's text
-	// by address.
+	// Whether two sampled events are one duration event of the source sampled on both sides of a loop boundary: the Clip
+	// node's test, by the event's index in the source.
 	bool IsSameSourceEvent(const SampledEvent& a, const SampledEvent& b)
 	{
-		return !a.IsGraphEvent && !b.IsGraphEvent && a.ID == b.ID && a.Name.data() == b.Name.data() && a.Name.size() == b.Name.size()
-			&& a.EventType == b.EventType && a.SourceNode == b.SourceNode;
+		return !a.IsGraphEvent && !b.IsGraphEvent && a.Duration > 0.0f && b.Duration > 0.0f && a.SourceEvent != SampledEvent::c_NoSourceEvent
+			&& a.SourceEvent == b.SourceEvent && a.SourceNode == b.SourceNode;
 	}
 
 	// An update that moves the playhead from `from` by `delta` (fractions of the clip; less than a loop either way), asked
@@ -116,11 +116,7 @@ namespace
 		const bool backwards = delta < 0.0f;
 		auto stretch = [&](float start, float end)
 		{
-			AnimationClipEventQuery query;
-			query.From = start;
-			query.To = end;
-			query.PlayInReverse = backwards;
-			source.SampleEvents(query, buffer);
+			source.SampleEvents(AnimationClipEventQuery::ForStretch(start, end, backwards), buffer);
 		};
 		float to = from + delta;
 		if (!loop)
@@ -165,15 +161,11 @@ namespace
 		return names;
 	}
 
-	// The events of one stretch, asked directly.
+	// The events of one stretch, asked as the Clip node asks (AnimationClipEventQuery::ForStretch).
 	std::vector<SampledEvent> SampleStretch(const AnimationClipSource& source, float from, float to, bool reverse = false)
 	{
 		SampledEventBuffer buffer;
-		AnimationClipEventQuery query;
-		query.From = from;
-		query.To = to;
-		query.PlayInReverse = reverse;
-		source.SampleEvents(query, buffer);
+		source.SampleEvents(AnimationClipEventQuery::ForStretch(from, to, reverse), buffer);
 		return std::vector<SampledEvent>(buffer.GetEvents().begin(), buffer.GetEvents().end());
 	}
 
@@ -565,9 +557,7 @@ TEST_SUITE("Animation.ClipSetup")
 		for (int step = 0; step < 8; step++)
 		{
 			SampledEventBuffer buffer;
-			AnimationClipEventQuery query;
-			query.From = step * 0.125f;
-			query.To = (step + 1) * 0.125f;
+			AnimationClipEventQuery query = AnimationClipEventQuery::ForStretch(step * 0.125f, (step + 1) * 0.125f, false);
 			query.Node = 7;
 			query.IsFromActiveBranch = false;
 			source->SampleEvents(query, buffer);
@@ -615,8 +605,8 @@ TEST_SUITE("Animation.ClipSetup")
 
 	TEST_CASE("Two events of one foot phase sampled across the loop boundary both come")
 	{
-		// The Clip node keeps an event sampled on both sides of the boundary once, telling events apart by the address of
-		// their name: events of the same phase must not share it (a static phase name did).
+		// The Clip node keeps an event sampled on both sides of the boundary once, telling events apart by their index in
+		// the source (SourceEvent): events of the same phase and name stay apart.
 		AnimationClipEvent first = MakeEvent(0.0f, 0.25f);
 		first.Foot = FootPhase::LeftFootDown;
 		AnimationClipEvent passing = MakeEvent(0.25f, 0.25f);
@@ -683,41 +673,58 @@ TEST_SUITE("Animation.ClipSetup")
 		CHECK(small.GetDroppedCount() > 0);
 	}
 
-	TEST_CASE("A node's asset property may accept clips and clip setups: the schema names both, the definition no single type")
+	TEST_CASE("The Clip node's property names clips and clip setups: the schema names both, the definition records the filter")
 	{
-		// What the Clip node's Clip property becomes when the integration lets it play clip setups.
-		const AnimationNodePropertyDescriptor clip = AnimationNodeProperty::Asset("Clip", { AssetType::AnimationClip, AssetType::AnimationClipSetup },
-			"What it plays");
-		CHECK(clip.Info.AssetFilter == AssetType::AnimationClip);
-		CHECK(clip.AcceptsAssetType(AssetType::AnimationClip));
-		CHECK(clip.AcceptsAssetType(AssetType::AnimationClipSetup));
-		CHECK_FALSE(clip.AcceptsAssetType(AssetType::Skeleton));
-		CHECK_FALSE(clip.AcceptsAssetType(AssetType::None));
-		const std::string description = GetAnimationPropertySchema(clip)["description"].get<std::string>();
-		CHECK_MESSAGE(description.find("of an AnimationClip or AnimationClipSetup, or null") != std::string::npos, description);
-		const AnimationNodePropertyDescriptor single = AnimationNodeProperty::Asset("Skeleton", AssetType::Skeleton, "One type");
-		CHECK(single.AcceptsAssetType(AssetType::Skeleton));
-		CHECK_FALSE(single.AcceptsAssetType(AssetType::AnimationClip));
-		CHECK(GetAnimationPropertySchema(single)["description"].get<std::string>().find("of a Skeleton, or null") != std::string::npos);
-		CHECK_FALSE(AnimationNodeProperty::Bool("Flag", false, "Not an asset").AcceptsAssetType(AssetType::AnimationClip));
-
+		// Every registry with the Clip node accepts setups where a clip is asked for (AcceptAssetType, by the filter).
 		AnimationNodeRegistry registry;
 		RegisterAnimationGraphNodes(registry);
-		AnimationNodeDescriptor clock = MakeAnimationNodeDescriptor<TestClockNode>("Test.SetupClock", "Test/Pose", GraphValueType::Pose, "Time without motion");
-		clock.Properties.push_back(AnimationNodeProperty::Float("Duration", 1.0f, 0.01f, 100.0f, "Seconds"));
-		clock.Properties.push_back(AnimationNodeProperty::Int("Markers", 1, 1, 8, "Sync events"));
-		clock.Properties.push_back(clip);
-		clock.MaxTasksPerUpdate = 1;
-		std::string error;
-		REQUIRE_MESSAGE(registry.Register(std::move(clock), &error), error);
 		registry.Freeze();
-		const nlohmann::json content = GraphContentJson(nlohmann::json::array({ NodeJson("Clock", "Test.SetupClock", { { "Clip", "00000000000000AB" } }) }),
-			nlohmann::json::array({ LinkJson("Clock", "$Result", "Pose") }));
+		CHECK(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClipSetup));
+		CHECK_FALSE(registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::Skeleton));
+		const AnimationNodeDescriptor* clip = registry.Find("Clip");
+		REQUIRE(clip);
+		const std::string description = clip->PropertiesSchema["properties"]["Clip"]["description"].get<std::string>();
+		CHECK_MESSAGE(description.find("of an AnimationClip or AnimationClipSetup, or null") != std::string::npos, description);
+		// Without a registry a schema names the filter alone.
+		CHECK(GetAnimationPropertySchema(clip->Properties[0])["description"].get<std::string>().find("of an AnimationClip, or null") != std::string::npos);
+
+		const nlohmann::json content = GraphContentJson(nlohmann::json::array({ NodeJson("Clip", "Clip", { { "Clip", "00000000000000AB" } }) }),
+			nlohmann::json::array({ LinkJson("Clip", "$Result", "Pose") }));
 		const Ref<const AnimationGraphDefinition> definition = GraphTestHarness::Compile(content, registry);
 		REQUIRE(definition);
 		REQUIRE(definition->GetResources().size() == 1);
 		CHECK(definition->GetResources()[0].Handle == UUID(0xAB));
-		CHECK(definition->GetResources()[0].Type == AssetType::None);
+		CHECK(definition->GetResources()[0].Type == AssetType::AnimationClip);
+	}
+
+	TEST_CASE("Sampled events carry their index in the setup, and the trailing edge only when the query asks for it")
+	{
+		const Ref<const AnimationClipSetup> source = MakeImmediateSource({ { 0.25f, "A" }, { 0.5f, "B" }, { 1.0f, "End" } });
+		const std::vector<SampledEvent> all = SampleStretch(*source, 0.0f, 1.0f);
+		REQUIRE(all.size() == 3);
+		for (uint32_t index = 0; index < all.size(); index++)
+		{
+			CHECK(all[index].SourceEvent == index);
+			CHECK(source->GetEvents()[index].Name == all[index].Name);
+		}
+		// The same stretch without the trailing edge, and a stretch ending inside the clip that asks for it.
+		SampledEventBuffer buffer;
+		AnimationClipEventQuery query;
+		query.To = 1.0f;
+		source->SampleEvents(query, buffer);
+		CHECK(buffer.GetCount() == 2);
+		buffer.Reset();
+		query.To = 0.5f;
+		query.IncludeTrailingEdge = true;
+		source->SampleEvents(query, buffer);
+		REQUIRE(buffer.GetCount() == 2);
+		CHECK(buffer.GetEvents()[1].Name == "B");
+		// Backwards the playing end is the clip's start: ForStretch asks for the trailing edge there.
+		CHECK(AnimationClipEventQuery::ForStretch(0.0f, 0.5f, true).IncludeTrailingEdge);
+		CHECK_FALSE(AnimationClipEventQuery::ForStretch(0.5f, 1.0f, true).IncludeTrailingEdge);
+		CHECK(AnimationClipEventQuery::ForStretch(0.5f, 1.0f, false).IncludeTrailingEdge);
+		CHECK_FALSE(AnimationClipEventQuery::ForStretch(1.0f, 1.0f, false).IncludeTrailingEdge);
+		CHECK_FALSE(AnimationClipEventQuery::ForStretch(0.0f, 0.0f, true).IncludeTrailingEdge);
 	}
 
 	TEST_CASE("A clip's frame rate is estimated from its shortest key step, for editors counting in its frames")

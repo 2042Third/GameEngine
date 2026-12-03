@@ -10,6 +10,7 @@
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
+#include <Strata/Animation/Graph/AnimationGraphInstance.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
@@ -230,6 +231,11 @@ namespace Strata
 				result["parameters"] = std::move(parameters);
 				result["activeNodes"] = std::move(nodes);
 				result["events"] = graph->GetSampledEvents().GetCount();
+				// Nodes that cannot do their work (a Clip node whose clip is missing plays nothing).
+				nlohmann::json problems = nlohmann::json::array();
+				for (const AnimationGraphNodeProblem& problem : graph->GetProblems())
+					problems.push_back({ { "node", definition.GetNode(problem.Node).Path }, { "message", problem.Message } });
+				result["problems"] = std::move(problems);
 				return result;
 			}
 			const std::optional<std::string> state = system->GetCurrentState(entity);
@@ -389,7 +395,8 @@ namespace Strata
 			"parents), an animation clip (duration and channels) or an animation controller (parameters, states with their clips, transitions). "
 			"entity: an entity's Animator (its assets and, while the scene plays, the current state, normalized time, whether it blends and the "
 			"parameter values; for an animation graph controller: graph true, every parameter's value, the nodes its latest update ran (activeNodes, "
-			"by node path) and how many events it sampled).",
+			"by node path), how many events it sampled and its problems (nodes that cannot do their work, such as a Clip node whose clip is missing: "
+			"node path and message)).",
 			ObjectSchema({ { "asset", AssetSchema("A model, skeleton, animation clip or animation controller: handle or path") },
 				{ "entity", EntitySchema("An entity with an Animator component (instead of asset)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)

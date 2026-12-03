@@ -167,9 +167,11 @@ namespace Strata
 			const JointPose layerJoint = layer[joint];
 			if (jointWeight == 0.0f)
 			{
-				// Masked out: the base's transform. (Esoterica leaves a masked-out root at the layer's.)
+				// Masked out: the base's transform, under the result's parent (whose model rotation its blended children read).
+				// (Esoterica leaves a masked-out root at the layer's and records the base's model rotation for other joints,
+				// which turns masked-in joints below a gap in the mask against the wrong parent.)
 				result[joint] = baseJoint;
-				scratch1[joint].Rotation = scratch0[joint].Rotation;
+				scratch1[joint].Rotation = isRoot ? baseJoint.Rotation : scratch1[parent].Rotation * baseJoint.Rotation;
 				continue;
 			}
 			result[joint].Translation = BlendVector(baseJoint.Translation, layerJoint.Translation, jointWeight);

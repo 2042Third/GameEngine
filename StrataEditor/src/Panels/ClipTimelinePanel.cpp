@@ -67,8 +67,8 @@ namespace Strata
 		{
 			static const PropertyInfo c_Foot = []()
 			{
-				PropertyInfo property = MakeProperty("Foot", PropertyType::Enum, "The foot phase the span marks (which foot is down or passing), as "
-					"animation graphs playing the setup sample it");
+				PropertyInfo property = MakeProperty("Foot", PropertyType::Enum, "The foot phase the span marks (which foot is down or passing): "
+					"foot IK locks a planted foot by it, and scripts receive its name (OnAnimationEvent)");
 				for (const FootPhase phase : { FootPhase::LeftFootDown, FootPhase::RightFootPassing, FootPhase::RightFootDown, FootPhase::LeftFootPassing, FootPhase::None })
 					property.EnumValues.push_back({ FootPhaseToString(phase), static_cast<int32_t>(phase), {} });
 				return property;
@@ -537,7 +537,8 @@ namespace Strata
 		const bool spans = track.Kind == AnimationEventTrackKind::Duration;
 		static const PropertyInfo c_Start = MakeSecondsProperty("Start", "Seconds from the clip's start");
 		static const PropertyInfo c_Duration = MakeSecondsProperty("Duration", "Seconds the span lasts");
-		static const PropertyInfo c_ID = MakeProperty("ID", PropertyType::String, "The event's id, as animation graphs playing the setup sample it");
+		static const PropertyInfo c_ID = MakeProperty("ID", PropertyType::String, "The event's id: animation graphs playing the setup sample it, "
+			"and listeners and scripts receive it (OnAnimationEvent)");
 		static const PropertyInfo c_Marker = MakeProperty("Marker", PropertyType::String, "An optional id that transitions can ask for");
 
 		UI::Heading("Event", UI::TextSize::Body);

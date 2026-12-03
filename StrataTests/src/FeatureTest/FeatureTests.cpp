@@ -22,7 +22,9 @@
 
 #if ST_WITH_ANIMATION
 	#include "Animation/GraphTestHarness.h"
+	#include "Strata/Animation/AnimationClipSetup.h"
 	#include "Strata/Animation/AnimationController.h"
+	#include "Strata/Animation/AnimationGraphResources.h"
 	#include "Strata/Animation/Graph/AnimationGraphData.h"
 	#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
@@ -173,14 +175,22 @@ TEST_SUITE("FeatureTest")
 					named.insert(node.Type);
 			}
 			// It runs on the project's skeleton without a scene, as an animator applying root motion will run it, with the
-			// assets its nodes name.
+			// assets its nodes name as the Animation system resolves them (clip setups bound to their clips).
 			std::vector<Ref<Asset>> resources;
+			const AnimationNodeRegistry& registry = controller->GetRegistry() ? *controller->GetRegistry() : AnimationNodeRegistry::GetProcessRegistry();
 			for (const AnimationGraphResource& resource : controller->GetGraph()->GetResources())
 			{
-				resources.push_back(manager->LoadAssetSync(resource.Handle));
-				CHECK(resources.back());
+				const Ref<Asset> asset = manager->LoadAssetSync(resource.Handle);
+				if (const Ref<AnimationClipSetup> setup = std::dynamic_pointer_cast<AnimationClipSetup>(asset))
+					CHECK(manager->LoadAssetSync(setup->GetClip()));
+				AnimationGraphResolvedResource resolved = AnimationGraphResources::Resolve(manager.get(), registry, resource);
+				CHECK(resolved.State == AnimationGraphResourceState::Ready);
+				resources.push_back(std::move(resolved.Asset));
 			}
 			GraphTestHarness harness(controller->GetGraph(), skeleton, resources);
+			// Every node can do its work (a Clip node plays its clip).
+			for (const AnimationGraphNodeProblem& problem : harness.GetInstance().GetProblems())
+				FAIL_CHECK("Node ", definition.GetNode(problem.Node).Path, ": ", problem.Message);
 			harness.GetInstance().SetRootMotion(&rootMotion);
 			const int32_t swing = harness.GetInstance().FindParameter("Swing");
 			for (int update = 0; update < 30; update++)

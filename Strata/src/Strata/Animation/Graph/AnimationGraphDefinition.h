@@ -116,7 +116,7 @@ namespace Strata
 	struct AnimationGraphResource
 	{
 		AssetHandle Handle;
-		AssetType Type = AssetType::None; // The property's asset type; None when it accepts several (the loaded asset tells)
+		AssetType Type = AssetType::None; // The filter of the property naming it (None: any type)
 	};
 
 	struct AnimationParameterDefinition

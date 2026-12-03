@@ -8,6 +8,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Reflection/PropertyJson.h>
 
@@ -439,7 +440,8 @@ namespace Strata
 	}
 
 	void AnimationGraphPropertiesView::DrawPropertyRows(std::string_view key, std::span<const AnimationNodePropertyDescriptor> properties,
-		std::span<const PropertyValue> values, const AnimationGraphData& data, Scene& scene, const std::function<void(nlohmann::json)>& commit)
+		std::span<const PropertyValue> values, const AnimationGraphData& data, const AnimationNodeRegistry& registry, Scene& scene,
+		const std::function<void(nlohmann::json)>& commit)
 	{
 		if (properties.empty() || !UI::BeginPropertyTable(fmt::format("##{}", key).c_str()))
 			return;
@@ -494,7 +496,8 @@ namespace Strata
 			else
 			{
 				PropertyValue value = m_ValueKey == probe ? m_Value : values[index];
-				const PropertyEditResult result = DrawPropertyWidget(info, value, scene, { .DefaultValue = &property.Default, .ProbeKey = probe });
+				const std::vector<AssetType> accepted = info.Type == PropertyType::Asset ? registry.GetAcceptedAssetTypes(info.AssetFilter) : std::vector<AssetType>();
+				const PropertyEditResult result = DrawPropertyWidget(info, value, scene, { .DefaultValue = &property.Default, .ProbeKey = probe, .AcceptedAssetTypes = accepted });
 				if (result.Changed && !result.Finished)
 				{
 					m_ValueKey = probe;
@@ -513,7 +516,7 @@ namespace Strata
 	}
 
 	void AnimationGraphPropertiesView::DrawLists(std::string_view key, std::span<const AnimationNodeListDescriptor> lists, std::span<const AnimationGraphList> values,
-		const AnimationGraphData& data, Scene& scene, const std::function<void(nlohmann::json)>& commit)
+		const AnimationGraphData& data, const AnimationNodeRegistry& registry, Scene& scene, const std::function<void(nlohmann::json)>& commit)
 	{
 		for (size_t list = 0; list < lists.size() && list < values.size(); list++)
 		{
@@ -533,7 +536,7 @@ namespace Strata
 					array.erase(item);
 					commit({ { descriptor.Name, std::move(array) } });
 				}
-				DrawPropertyRows(itemKey, descriptor.Fields, items.Items[item], data, scene, [&](nlohmann::json changed)
+				DrawPropertyRows(itemKey, descriptor.Fields, items.Items[item], data, registry, scene, [&](nlohmann::json changed)
 				{
 					nlohmann::json array = ListToJson(descriptor, items);
 					for (const auto& field : changed.items())
@@ -578,8 +581,8 @@ namespace Strata
 			return;
 
 		auto commit = [this, &node](nlohmann::json properties) { Request("setNodeProperties", { { "node", node.Id }, { "properties", std::move(properties) } }); };
-		DrawPropertyRows(key, descriptor->Properties, node.Properties, data, scene, commit);
-		DrawLists(key, descriptor->Lists, node.Lists, data, scene, commit);
+		DrawPropertyRows(key, descriptor->Properties, node.Properties, data, *document.Registry, scene, commit);
+		DrawLists(key, descriptor->Lists, node.Lists, data, *document.Registry, scene, commit);
 
 		if (descriptor->DynamicInputs)
 		{
@@ -599,7 +602,8 @@ namespace Strata
 				{
 					ImGui::PushID(static_cast<int>(input));
 					ImGui::TextColored(colors.TextSecondary, "%s", pins.GetPinName(static_cast<uint32_t>(input)).c_str());
-					DrawPropertyRows(fmt::format("{}.{}", key, pins.GetPinName(static_cast<uint32_t>(input))), pins.Properties, node.DynamicInputProperties[input], data, scene,
+					DrawPropertyRows(fmt::format("{}.{}", key, pins.GetPinName(static_cast<uint32_t>(input))), pins.Properties, node.DynamicInputProperties[input], data,
+						*document.Registry, scene,
 						[&](nlohmann::json changed)
 					{
 						// The inputs' properties are written whole: an array of one object per input.
@@ -643,8 +647,8 @@ namespace Strata
 		if (!descriptor)
 			return;
 		auto commit = [this, &state](nlohmann::json properties) { Request("setNodeProperties", { { "node", state.Id }, { "properties", std::move(properties) } }); };
-		DrawPropertyRows(key, descriptor->StateProperties, state.Properties, *document.Data, scene, commit);
-		DrawLists(key, descriptor->StateLists, state.Lists, *document.Data, scene, commit);
+		DrawPropertyRows(key, descriptor->StateProperties, state.Properties, *document.Data, *document.Registry, scene, commit);
+		DrawLists(key, descriptor->StateLists, state.Lists, *document.Data, *document.Registry, scene, commit);
 	}
 
 	void AnimationGraphPropertiesView::DrawTransition(const AnimationGraphDocument& document, const AnimationStateMachine& machine,
@@ -692,8 +696,8 @@ namespace Strata
 		if (!descriptor)
 			return;
 		auto commit = [this, &transition](nlohmann::json properties) { Request("setTransition", { { "transition", transition.Id }, { "properties", std::move(properties) } }); };
-		DrawPropertyRows(key, descriptor->TransitionProperties, transition.Properties, *document.Data, scene, commit);
-		DrawLists(key, descriptor->TransitionLists, transition.Lists, *document.Data, scene, commit);
+		DrawPropertyRows(key, descriptor->TransitionProperties, transition.Properties, *document.Data, *document.Registry, scene, commit);
+		DrawLists(key, descriptor->TransitionLists, transition.Lists, *document.Data, *document.Registry, scene, commit);
 	}
 
 	void AnimationGraphPropertiesView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
@@ -813,7 +817,7 @@ namespace Strata
 			return;
 		if (document.Version != m_Version || document.Data != m_Data)
 		{
-			m_Issues = AnimationGraphValidation::Check(*document.Data, *document.Registry);
+			m_Issues = AnimationGraphValidation::Check(*document.Data, *document.Registry, AssetManager::GetActive().get());
 			m_Errors = static_cast<uint32_t>(std::count_if(m_Issues.begin(), m_Issues.end(), [](const AnimationGraphIssue& issue) { return issue.Severity == AnimationGraphIssueSeverity::Error; }));
 			m_Version = document.Version;
 			m_Data = document.Data;

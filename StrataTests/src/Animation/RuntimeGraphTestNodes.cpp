@@ -134,7 +134,8 @@ namespace Strata::Tests
 			const float end = event.Start + event.Duration;
 			if (!(query.From <= end && event.Start <= query.To))
 				continue;
-			if (!query.IncludeTrailingEdge && event.Start == query.To)
+			// Where the playhead is (the range's start when it plays backwards) only with the trailing edge.
+			if (!query.IncludeTrailingEdge && event.Start == (query.PlayInReverse ? query.From : query.To))
 				continue;
 			SampledEvent sampled;
 			sampled.ID = MakeAnimationID(event.Name);

@@ -267,6 +267,7 @@ TEST_SUITE("Editor.Animation")
 		CHECK(parameters["Stance"].is_null());
 		CHECK(parameters["LookAt"].is_null());
 		CHECK(std::find(playing["activeNodes"].begin(), playing["activeNodes"].end(), "Clip") != playing["activeNodes"].end());
+		CHECK(playing["problems"] == nlohmann::json::array());
 		CHECK_FALSE(playing.contains("state"));
 		harness.Run("play.stop");
 	}

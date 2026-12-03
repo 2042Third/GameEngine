@@ -74,14 +74,8 @@ namespace Strata
 		AnimationPropertyRole Role = AnimationPropertyRole::Value;
 		uint32_t ParameterTypes = c_AnyGraphParameterType; // Role Parameter: GraphParameterTypeBit of the accepted types
 		bool AllowEmpty = false; // References (Parameter, BoneMask, Joint): whether "" (none) is valid
-		// Asset properties: every type accepted (Info.AssetFilter is the first, what generic pickers list); a Clip node's
-		// clip is an imported clip or a clip setup.
-		std::vector<AssetType> AssetTypes;
 		// Why the property has no effect with the node's other values ("" when it has); null when it always has.
 		std::function<std::string(const AnimationNodePropertyView& node)> InactiveReason;
-
-		// Whether an asset of a type may be named by this (asset) property; commands and editors check what they set.
-		bool AcceptsAssetType(AssetType type) const;
 	};
 
 	// A family of inputs whose count each node sets ("DynamicInputs" in the document): pins named Prefix0, Prefix1, ...,
@@ -125,9 +119,9 @@ namespace Strata
 		AnimationNodePropertyDescriptor Float(std::string name, float defaultValue, float min, float max, std::string tooltip);
 		AnimationNodePropertyDescriptor Vector(std::string name, glm::vec3 defaultValue, std::string tooltip);
 		AnimationNodePropertyDescriptor Enum(std::string name, std::vector<std::string> options, uint32_t defaultOption, std::string tooltip);
+		// An asset property naming an asset of `type` (its filter), or of a type the registry accepts for it
+		// (AnimationNodeRegistry::AcceptAssetType).
 		AnimationNodePropertyDescriptor Asset(std::string name, AssetType type, std::string tooltip);
-		// An asset property accepting any of several types (at least one; the first is the filter pickers use).
-		AnimationNodePropertyDescriptor Asset(std::string name, std::vector<AssetType> types, std::string tooltip);
 		AnimationNodePropertyDescriptor String(std::string name, std::string defaultValue, std::string tooltip);
 		AnimationNodePropertyDescriptor Parameter(std::string name, uint32_t parameterTypes, bool allowEmpty, std::string tooltip);
 		AnimationNodePropertyDescriptor BoneMask(std::string name, bool allowEmpty, std::string tooltip);

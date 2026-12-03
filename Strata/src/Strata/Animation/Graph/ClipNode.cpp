@@ -48,14 +48,22 @@ namespace Strata
 
 		// The source: any loaded asset that is one (an imported clip, a clip document).
 		const int32_t reference = node.GetReference(c_ClipProperty);
+		if (reference >= 0 && static_cast<size_t>(reference) < instantiation.Graph.GetResources().size())
+			m_ClipHandle = instantiation.Graph.GetResources()[static_cast<size_t>(reference)].Handle;
 		if (reference >= 0 && static_cast<size_t>(reference) < instantiation.Resources.size())
 		{
 			if (const Ref<Asset>& asset = instantiation.Resources[static_cast<size_t>(reference)])
+			{
+				m_ClipAssetLoaded = true;
 				m_Source = dynamic_cast<const AnimationClipSource*>(asset.get());
+			}
 		}
 		m_Clip = m_Source ? m_Source->GetAnimationClip() : nullptr;
 		if (m_Clip)
 		{
+			// A clip setup may forbid looping and root motion whatever the node says.
+			m_Loop = m_Loop && m_Source->IsLooping();
+			m_SampleRootMotionSetting = m_SampleRootMotionSetting && m_Source->SamplesRootMotion();
 			m_Binding = m_Clip->Bind(instantiation.AnimatedSkeleton);
 			const int32_t offset = node.GetInt(c_StartSyncEventOffsetProperty);
 			if (offset != 0)
@@ -91,6 +99,20 @@ namespace Strata
 				m_AverageLinearVelocity = RootMotionMath::ComputeAverageLinearVelocity(*m_Clip, m_Binding, skeleton, RootMotionSetup::Create(skeleton));
 		}
 		return m_AverageLinearVelocity;
+	}
+
+	std::string ClipNode::DescribeProblem() const
+	{
+		if (m_Clip)
+			return {};
+		if (!m_ClipHandle.IsValid())
+			return "names no clip: it plays nothing";
+		if (!m_ClipAssetLoaded)
+			return fmt::format("its clip {:016X} is missing (not loaded, or of a type the property does not take): it plays nothing",
+				static_cast<uint64_t>(m_ClipHandle));
+		if (!m_Source)
+			return fmt::format("its clip {:016X} is no animation clip or clip setup: it plays nothing", static_cast<uint64_t>(m_ClipHandle));
+		return fmt::format("its clip {:016X} has no keyframes (a clip setup whose clip is not bound): it plays nothing", static_cast<uint64_t>(m_ClipHandle));
 	}
 
 	void ClipNode::InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime)
@@ -307,12 +329,8 @@ namespace Strata
 	{
 		if (!context.Events || !(from <= to))
 			return;
-		AnimationClipEventQuery query;
-		query.From = from;
-		query.To = to;
 		// Esoterica includes events at the clip's end whenever To is 1; a clip held there would repeat them every update.
-		query.IncludeTrailingEdge = to == 1.0f && from < to;
-		query.PlayInReverse = playInReverse;
+		AnimationClipEventQuery query = AnimationClipEventQuery::ForStretch(from, to, playInReverse);
 		query.Node = node;
 		query.IsFromActiveBranch = context.Branch == BranchState::Active;
 		source.SampleEvents(query, *context.Events);
@@ -328,10 +346,13 @@ namespace Strata
 			{ "ResetTime", GraphValueType::Bool, false,
 				"While true the clip restarts from its start (unsynchronized updates); a TriggerParameter linked here is consumed when it restarts the clip" }
 		};
-		descriptor.Properties.push_back(AnimationNodeProperty::Asset("Clip", AssetType::AnimationClip, "The clip to play"));
-		descriptor.Properties.push_back(AnimationNodeProperty::Bool("Loop", true, "Whether the clip starts over at its end (else it holds its last pose)"));
+		descriptor.Properties.push_back(AnimationNodeProperty::Asset("Clip", AssetType::AnimationClip,
+			"The clip to play: an imported clip, or a clip setup (.stclip) adding events, sync markers and its own loop and root motion options"));
+		descriptor.Properties.push_back(AnimationNodeProperty::Bool("Loop", true,
+			"Whether the clip starts over at its end (else it holds its last pose); a clip setup that does not loop holds it either way"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Bool("SampleRootMotion", true,
-			"Whether the clip's root motion moves the animator (while it applies root motion); else the pose keeps it"));
+			"Whether the clip's root motion moves the animator (while it applies root motion); else the pose keeps it, as it does for a clip setup "
+			"without root motion"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("Speed", 1.0f, -100.0f, 100.0f, "Playback rate (negative: backwards)"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Int("StartSyncEventOffset", 0, -64, 64,
 			"Which sync event of the clip counts as its first when it is synchronized with others"));
@@ -344,6 +365,9 @@ namespace Strata
 		std::string error;
 		const bool registered = registry.Register(std::move(descriptor), &error);
 		ST_CORE_VERIFY(registered, "{}", error);
+		// Clip setups (.stclip) are clip sources too: every property asking for a clip may name one.
+		const bool accepted = registry.AcceptAssetType(AssetType::AnimationClip, AssetType::AnimationClipSetup, &error);
+		ST_CORE_VERIFY(accepted, "{}", error);
 	}
 
 }
