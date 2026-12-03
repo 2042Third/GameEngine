@@ -506,4 +506,50 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		CHECK(timeline.Panel().GetPreviewNote().empty());
 	}
 
+	TEST_CASE("The toolbar goes to the ends and toggles looping and snapping; Space plays and the arrows step a frame")
+	{
+		TimelineEditor timeline("ClipTimelineControls");
+		timeline.Show();
+		const float frame = 1.0f / timeline.Timeline().GetFrameRate();
+
+		REQUIRE(timeline.Editor.Click("ClipTimeline.End"));
+		timeline.Editor.Frames(1);
+		CHECK(timeline.Timeline().GetPlayhead() == doctest::Approx(1.0f));
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Start"));
+		timeline.Editor.Frames(1);
+		CHECK(timeline.Timeline().GetPlayhead() == 0.0f);
+
+		// The panel has the keyboard focus (the click): the arrows step a frame each way and stop playing, Space plays and
+		// pauses.
+		timeline.PressKey(ImGuiKey_RightArrow);
+		CHECK(timeline.Timeline().GetPlayhead() == doctest::Approx(frame));
+		timeline.PressKey(ImGuiKey_RightArrow);
+		timeline.PressKey(ImGuiKey_LeftArrow);
+		CHECK(timeline.Timeline().GetPlayhead() == doctest::Approx(frame));
+		timeline.PressKey(ImGuiKey_Space);
+		CHECK(timeline.Timeline().IsPlaying());
+		timeline.PressKey(ImGuiKey_Space);
+		CHECK_FALSE(timeline.Timeline().IsPlaying());
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Play"));
+		timeline.Editor.Frames(1);
+		CHECK(timeline.Timeline().IsPlaying());
+		timeline.PressKey(ImGuiKey_LeftArrow);
+		CHECK_FALSE(timeline.Timeline().IsPlaying());
+
+		// Looping and snapping, both on to begin with, toggle; writing nothing.
+		const size_t history = timeline.GetHistorySize();
+		CHECK(timeline.Timeline().IsLooping());
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Loop"));
+		timeline.Editor.Frames(1);
+		CHECK_FALSE(timeline.Timeline().IsLooping());
+		CHECK(timeline.Timeline().IsSnapping());
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Snap"));
+		timeline.Editor.Frames(1);
+		CHECK_FALSE(timeline.Timeline().IsSnapping());
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Snap"));
+		timeline.Editor.Frames(1);
+		CHECK(timeline.Timeline().IsSnapping());
+		CHECK(timeline.GetHistorySize() == history);
+	}
+
 }

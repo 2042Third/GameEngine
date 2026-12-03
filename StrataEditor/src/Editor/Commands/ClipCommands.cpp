@@ -1,3 +1,4 @@
+// Derived from Esoterica (MIT, c99a946): Code/EngineTools/Timeline/Timeline.cpp (filling gaps between duration items)
 #include "Editor/ClipSetupEdit.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
@@ -237,8 +238,9 @@ namespace Strata
 			"Creates an animation clip setup (.stclip) for an imported animation clip: its events (ID events such as footstep sounds, Foot phases, "
 			"Transition markers; moments or spans, in seconds of the clip), the track whose events make its sync track (which keeps blended clips in "
 			"phase), and whether animation graphs may loop it and sample its root motion. Animation graphs (version 2 controllers) play it through a "
-			"Clip node naming the setup in place of the clip; version 1 controllers and an Animator's own Clip play bare clips and never see these "
-			"events. Returns it as clip.info describes it.",
+			"Clip node naming the setup in place of the clip: its ID and Foot events reach scripts' OnAnimationEvent, and FootIK locks feet by its "
+			"Foot phases. Version 1 controllers and an Animator's own Clip play bare clips and never see these events. Returns it as clip.info "
+			"describes it.",
 			ObjectSchema({ { "path", StringSchema("Path relative to the asset directory, ending in .stclip, e.g. \"Animations/Walk.stclip\"") },
 				{ "source", AssetSchema("The animation clip it sets up (animation.info lists a model's clips)") },
 				{ "loop", BoolSchema("Whether graphs play it looping (default true)") },
