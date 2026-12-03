@@ -35,10 +35,10 @@ namespace Strata
 
 		// A graph animator's state for IAnimatorControl's queries: a state forced for the instance it will have (none made yet,
 		// or one of an older graph to be made again; from its start, fading when it fades), else its instance's.
-		std::optional<AnimationGraphStates::Info> CurrentGraphState(const AnimationGraphInstance* instance, const std::optional<std::string>& pending, float pendingFade)
+		std::optional<AnimationGraphStates::Info> CurrentGraphState(const AnimationGraphInstance* instance, const std::optional<std::string>* pending, float pendingFade)
 		{
-			if (pending)
-				return AnimationGraphStates::Info { *pending, 0.0, pendingFade > 0.0f };
+			if (pending && *pending)
+				return AnimationGraphStates::Info { **pending, 0.0, pendingFade > 0.0f };
 			if (instance)
 				return AnimationGraphStates::GetCurrent(*instance);
 			return std::nullopt;
@@ -394,11 +394,9 @@ namespace Strata
 				// Deactivated: it starts over when it is active again (a graph with its parameters at their defaults).
 				record.Active = false;
 				record.Instance.Reset();
-				record.PlayedClipHandle = UUID::Null();
-				record.PlayedClip.reset();
+				ClearPlayedClip(record);
 				record.Graph.reset();
-				record.PendingGraphParameters.clear();
-				record.PendingGraphState.reset();
+				ClearPendingGraph(record);
 				clearPose(record);
 			}
 			return false;
@@ -417,11 +415,9 @@ namespace Strata
 			if (hasSet && record.Active)
 			{
 				record.Instance.Reset();
-				record.PlayedClipHandle = UUID::Null();
-				record.PlayedClip.reset();
+				ClearPlayedClip(record);
 				record.Graph.reset();
-				record.PendingGraphParameters.clear();
-				record.PendingGraphState.reset();
+				ClearPendingGraph(record);
 				clearPose(record);
 				if (wasPlaying || component.PlayOnStart)
 					record.Instance.Start();
@@ -705,6 +701,10 @@ namespace Strata
 		set.GraphBinding = AnimationGraphBinding::Create(*set.Graph, set.SkeletonAsset);
 		for (const std::string& problem : set.GraphBinding->GetProblems())
 			failures.push_back(fmt::format("the animation graph {} on the skeleton {}: {}", DescribeAsset(set.ControllerHandle), DescribeAsset(set.SkeletonHandle), problem));
+		// Not all the clips are in yet: no bound until they are (an instance of the graph before may play on meanwhile, and
+		// a bound of the clips that are in could cull it while part of it shows). The last one to come rebuilds this.
+		if (set.GraphResourcesLoading)
+			return true;
 		// Where the graph's clips take the joints, whatever plays, grown by how far its nodes may move joints beyond their clips
 		// (IK by its chains, foot IK also by its pelvis drop). A graph with a node whose reach has no bound (additive and
 		// model-space layers), or with a clip that has no reach, has none (no culling bound, as version 1 has for a clip
@@ -755,18 +755,18 @@ namespace Strata
 		{
 			// The controller is not (or no longer) a graph: values given while it loaded were the state machine's.
 			record.Graph.reset();
-			record.PendingGraphParameters.clear();
-			record.PendingGraphState.reset();
-			if (record.Debug)
+			ClearPendingGraph(record);
+			if (record.Extras && record.Extras->Debug)
 			{
 				// Nothing of a graph to show any more: the snapshot goes, and a recording ends with what it has (whoever holds it
 				// reads it as stopped).
-				record.Debug->HasSnapshot = false;
-				record.Debug->PostPhysicsPending = false;
-				if (record.Debug->Recording)
+				GraphDebugState& debug = *record.Extras->Debug;
+				debug.HasSnapshot = false;
+				debug.PostPhysicsPending = false;
+				if (debug.Recording)
 				{
-					record.Debug->Recording->SetActive(false);
-					record.Debug->Recording.reset();
+					debug.Recording->SetActive(false);
+					debug.Recording.reset();
 				}
 				UpdateDebugState(record);
 			}
@@ -775,37 +775,51 @@ namespace Strata
 		if (record.Graph && record.Graph->Instance && record.Graph->Version == set.GraphVersion)
 			return;
 
-		// A graph made again (a hot reload, other resources) keeps the values of the parameters the new one has with the
-		// same name and type; values given before the instance existed come after them.
+		// A graph made again (a hot reload, other resources) takes over from the instance that played meanwhile (it went on
+		// while the new graph's assets loaded): it keeps the values of the parameters the new one has with the same name and
+		// type; values given before the instance existed come after them.
+		Scope<GraphPlayback> previous;
+		if (record.Graph && record.Graph->Instance)
+			previous = std::move(record.Graph);
+		record.Graph.reset();
 		std::vector<GraphParameterSetting> settings;
-		if (record.Graph && record.Graph->Instance)
+		if (previous)
 		{
-			const AnimationGraphInstance& previous = *record.Graph->Instance;
-			const std::span<const AnimationParameterDefinition> parameters = previous.GetDefinition().GetParameters();
+			const AnimationGraphInstance& old = *previous->Instance;
+			const std::span<const AnimationParameterDefinition> parameters = old.GetDefinition().GetParameters();
 			for (size_t index = 0; index < parameters.size(); index++)
-				settings.push_back(GraphParameterSetting { parameters[index].Name, parameters[index].Type, previous.GetParameters()[index] });
+				settings.push_back(GraphParameterSetting { parameters[index].Name, parameters[index].Type, old.GetParameters()[index] });
 		}
-		for (GraphParameterSetting& pending : record.PendingGraphParameters)
-			settings.push_back(std::move(pending));
-		record.PendingGraphParameters.clear();
-		// So does where its state machines are: a reload or a re-imported clip does not send the character back to its entry
-		// states (each machine that ran starts in its state, or the one asked of it, from the state's start).
+		if (record.Extras)
+		{
+			for (GraphParameterSetting& pending : record.Extras->PendingGraphParameters)
+				settings.push_back(std::move(pending));
+			record.Extras->PendingGraphParameters.clear();
+		}
+		// So does where its state machines are and how far through their states (AnimationGraphStates::Resume): a reload or a
+		// re-imported clip neither sends the character back to its entry states nor starts its clips over. A graph without
+		// state machines goes on from where its root was.
 		std::vector<AnimationGraphStates::HeldState> heldStates;
-		if (record.Graph && record.Graph->Instance)
-			heldStates = AnimationGraphStates::GetHeldStates(*record.Graph->Instance);
+		SyncTrackTime rootTime;
+		if (previous)
+		{
+			heldStates = AnimationGraphStates::GetHeldStates(*previous->Instance);
+			rootTime = previous->Instance->GetRootTime();
+		}
 
-		record.Graph.reset(); // The old instance goes first: the tracker's names view its assets
 		// A state played while the controller loaded (the version 1 instance kept it, not knowing the controller is a graph)
 		// is the graph's to play, unless one was forced on the graph since.
-		if (!record.PendingGraphState && record.Instance.GetPendingState())
+		if (!(record.Extras && record.Extras->PendingGraphState) && record.Instance.GetPendingState())
 		{
-			record.PendingGraphState = *record.Instance.GetPendingState();
-			record.PendingGraphFade = record.Instance.GetPendingFade();
+			RecordExtras& extras = GetExtras(record);
+			extras.PendingGraphState = *record.Instance.GetPendingState();
+			extras.PendingGraphFade = record.Instance.GetPendingFade();
 		}
 		record.Instance.Reset();
 		Scope<GraphPlayback> graph = CreateScope<GraphPlayback>();
 		graph->Instance = CreateScope<AnimationGraphInstance>(set.Graph, set.SkeletonAsset, set.GraphResources, set.GraphBinding);
 		graph->Version = set.GraphVersion;
+		graph->MotionSetup = set.RootMotion;
 		graph->Local = set.SkeletonAsset->GetRestPose();
 		graph->NewEvents.reserve(c_GraphEventCapacity);
 		graph->WorldTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)));
@@ -829,27 +843,39 @@ namespace Strata
 			}
 		}
 		// The held states first (a machine the new graph lacks, or a state it renamed, starts as the graph says), then a state
-		// forced while the instance was not made: the machines it names start in it.
+		// forced while the instance was not made: the machines it names start in it, from its start.
+		instance.SetStartTime(rootTime);
 		for (const AnimationGraphStates::HeldState& held : heldStates)
-			AnimationGraphStates::Request(instance, held.State, held.Fade);
-		if (record.PendingGraphState)
+			AnimationGraphStates::Resume(instance, held);
+		if (record.Extras && record.Extras->PendingGraphState)
 		{
+			const std::string& state = *record.Extras->PendingGraphState;
 			AnimationGraphStates::RequestProblem problem = AnimationGraphStates::RequestProblem::None;
-			if (!AnimationGraphStates::Request(instance, *record.PendingGraphState, record.PendingGraphFade, &problem))
-				ST_CORE_WARN("Animator: the state '{}' played while the animation graph {} loaded does not play: {}", *record.PendingGraphState,
-					DescribeAsset(set.ControllerHandle), AnimationGraphStates::RequestProblemToString(problem));
-			record.PendingGraphState.reset();
+			if (!AnimationGraphStates::Request(instance, state, record.Extras->PendingGraphFade, &problem))
+				ST_CORE_WARN("Animator: the state '{}' played while the animation graph {} loaded does not play: {}", state, DescribeAsset(set.ControllerHandle),
+					AnimationGraphStates::RequestProblemToString(problem));
+			record.Extras->PendingGraphState.reset();
+		}
+		// The events the previous instance was receiving go on rather than start again (listeners heard them once). Their names
+		// view its assets: it is kept until the tracker no longer holds them.
+		if (previous)
+		{
+			graph->Tracker.TakeOver(previous->Tracker);
+			graph->Replaced = std::move(previous->Instance);
+			graph->ReplacedUpdates = 2;
 		}
 		record.Graph = std::move(graph);
-		if (record.Debug)
+		if (record.Extras && record.Extras->Debug)
 		{
 			// A debugger watching the animator follows the new graph: timed tasks, and a recording of it from here on.
-			record.Debug->HasSnapshot = false;
-			record.Debug->PostPhysicsPending = false;
-			if (record.Debug->Recording && record.Debug->Recording->GetDefinition() != set.Graph)
-				record.Debug->Recording->Restart(set.Graph);
+			GraphDebugState& debug = *record.Extras->Debug;
+			debug.HasSnapshot = false;
+			debug.PostPhysicsPending = false;
+			if (debug.Recording && debug.Recording->GetDefinition() != set.Graph)
+				debug.Recording->Restart(set.Graph);
 			UpdateDebugState(record);
 		}
+		DropEmptyExtras(record);
 	}
 
 	bool AnimationSystem::SetGraphParameter(AnimatorRecord& record, const AssetSet& set, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
@@ -887,30 +913,31 @@ namespace Strata
 		record.PlayedClipLoading = false;
 		if (handle != record.PlayedClipHandle)
 		{
+			ClearPlayedClip(record);
 			record.PlayedClipHandle = handle;
-			record.PlayedClip.reset();
-			record.PlayedBindingSkeletonId = 0;
 		}
 		if (!handle.IsValid())
 			return;
 		bool loading = false;
 		Ref<AnimationClip> clip = RequestAsset<AnimationClip>(handle, loading);
-		if (clip && clip != record.PlayedClip)
+		if (clip && (!record.Extras || clip != record.Extras->PlayedClip))
 		{
-			record.PlayedClip = std::move(clip);
-			record.PlayedBindingSkeletonId = 0;
+			RecordExtras& extras = GetExtras(record);
+			extras.PlayedClip = std::move(clip);
+			extras.PlayedBindingSkeletonId = 0;
 		}
-		if (!record.PlayedClip)
+		if (!record.Extras || !record.Extras->PlayedClip)
 		{
 			// One that will not come plays the rest pose (PlayClip checked the handle's type).
 			record.PlayedClipLoading = loading;
 			return;
 		}
-		if (set.SkeletonAsset && record.PlayedBindingSkeletonId != set.SkeletonId)
+		RecordExtras& extras = *record.Extras;
+		if (set.SkeletonAsset && extras.PlayedBindingSkeletonId != set.SkeletonId)
 		{
-			record.PlayedBinding = record.PlayedClip->Bind(*set.SkeletonAsset);
-			record.PlayedReach = AnimationReach::Compute(*record.PlayedClip, record.PlayedBinding, *set.SkeletonAsset, *set.RootMotion);
-			record.PlayedBindingSkeletonId = set.SkeletonId;
+			extras.PlayedBinding = extras.PlayedClip->Bind(*set.SkeletonAsset);
+			extras.PlayedReach = AnimationReach::Compute(*extras.PlayedClip, extras.PlayedBinding, *set.SkeletonAsset, *set.RootMotion);
+			extras.PlayedBindingSkeletonId = set.SkeletonId;
 		}
 	}
 
@@ -927,8 +954,8 @@ namespace Strata
 		assets.ControllerId = set.ControllerId;
 		assets.ControllerLoading = !set.Controller && set.ControllerHandle.IsValid() && !set.ControllerFailed;
 		assets.StateClips = set.StateClips;
-		if (record.PlayedClip && set.SkeletonAsset && record.PlayedBindingSkeletonId == set.SkeletonId)
-			assets.PlayedClip = AnimatorClip { record.PlayedClip.get(), &record.PlayedBinding, &record.PlayedReach };
+		if (const RecordExtras* extras = record.Extras.get(); extras && extras->PlayedClip && set.SkeletonAsset && extras->PlayedBindingSkeletonId == set.SkeletonId)
+			assets.PlayedClip = AnimatorClip { extras->PlayedClip.get(), &extras->PlayedBinding, &extras->PlayedReach };
 		return assets;
 	}
 
@@ -949,6 +976,18 @@ namespace Strata
 		if (set.Graph && (set.GraphResourcesLoading || !set.GraphBinding))
 			return false;
 		return set.SkeletonAsset && !controllerLoading && !set.ClipsLoading && !record.PlayedClipLoading;
+	}
+
+	bool AnimationSystem::KeepsPlayingGraph(const AnimatorRecord& record) const
+	{
+		if (record.Set == c_NoSet || !record.Graph || !record.Graph->Instance)
+			return false;
+		const AssetSet& set = m_Sets[record.Set];
+		// The instance holds its graph, skeleton, resources, binding and root motion setup: it needs nothing the set loads.
+		// It goes on only while the set is a graph whose next instance waits for its resources (a controller that loads,
+		// fails or is no graph, or a skeleton that does not come, starts the animator over as before).
+		const bool controllerLoading = !set.Controller && set.ControllerHandle.IsValid() && !set.ControllerFailed;
+		return set.Graph && (set.GraphResourcesLoading || !set.GraphBinding) && set.SkeletonAsset && !controllerLoading;
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -1090,6 +1129,9 @@ namespace Strata
 				// Its pose comes after physics (OnLateUpdate); the one before shows until then.
 				if (graph->PostPhysicsPending)
 					m_PostPhysicsPending++;
+				// Here, on the main thread: the instance a reload replaced may hold the last references to old assets.
+				if (graph->Replaced && --graph->ReplacedUpdates == 0)
+					graph->Replaced.reset();
 			}
 			if (record.Evaluated)
 			{
@@ -1194,10 +1236,10 @@ namespace Strata
 				const Skeleton& skeleton = instance.GetSkeleton();
 				record.Pose.resize(skeleton.GetJointCount());
 				skeleton.ComputeModelTransforms(graph.Local, record.Pose);
-				if (record.Debug && record.Debug->PostPhysicsPending)
+				if (record.Extras && record.Extras->Debug && record.Extras->Debug->PostPhysicsPending)
 				{
 					// The update is complete now: its snapshot takes the tasks the stage ran and goes to the recording.
-					record.Debug->Snapshot.CaptureTasks(instance);
+					record.Extras->Debug->Snapshot.CaptureTasks(instance);
 					FinishDebugSnapshot(record);
 				}
 			}
@@ -1274,10 +1316,18 @@ namespace Strata
 			return RecordUpdate::Sync;
 		// A clip played directly that is new, still loading or bound to another version of the skeleton.
 		const AssetHandle played = record.Instance.GetPlayedClip();
-		if (played != record.PlayedClipHandle || (played.IsValid() && (record.PlayedClipLoading || !record.PlayedClip || record.PlayedBindingSkeletonId != set.SkeletonId)))
+		if (played != record.PlayedClipHandle
+			|| (played.IsValid() && (record.PlayedClipLoading || !record.Extras || !record.Extras->PlayedClip || record.Extras->PlayedBindingSkeletonId != set.SkeletonId)))
 			return RecordUpdate::Sync;
 		if (!IsReady(record))
-			return RecordUpdate::Waiting;
+		{
+			// A graph made again (a hot reload, a re-imported clip) whose new clips load: the instance it has plays on until the
+			// new one can be made, so the character never freezes for a load.
+			if (!KeepsPlayingGraph(record))
+				return RecordUpdate::Waiting;
+			PrepareStep(record, component);
+			return RecordUpdate::Step;
+		}
 		// A graph instance is made (again) on the main thread: none yet, one of another version of the set's graph (a reload),
 		// or one the set no longer has a graph for.
 		if (set.Graph ? !record.Graph || record.Graph->Version != set.GraphVersion : record.Graph != nullptr)
@@ -1308,9 +1358,10 @@ namespace Strata
 	{
 		GraphPlayback& graph = *record.Graph;
 		AnimationGraphInstance& instance = *graph.Instance;
-		const AssetSet& set = m_Sets[record.Set];
-		// The setup is shared by the set (its address stays while tasks recorded now wait for physics).
-		instance.SetRootMotion(record.Settings.ApplyRootMotion ? set.RootMotion.get() : nullptr);
+		// The setup of the instance's skeleton (shared with its set when it was made: its address stays while tasks recorded now
+		// wait for physics).
+		instance.SetRootMotion(record.Settings.ApplyRootMotion ? graph.MotionSetup.get() : nullptr);
+		GraphDebugState* debug = record.Extras ? record.Extras->Debug.get() : nullptr;
 		// Graphs play forwards only: a negative speed holds them.
 		const PoseNodeResult result = instance.Update(deltaTime * std::max(record.Settings.Speed, 0.0f), graph.WorldTransform);
 		graph.RootMotion = record.Settings.ApplyRootMotion ? PoseNodeResults::ToRootMotionDelta(result.RootMotionDelta) : RootMotionDelta();
@@ -1327,7 +1378,7 @@ namespace Strata
 		const float graphDeltaTime = deltaTime * std::max(record.Settings.Speed, 0.0f);
 		if (!record.Evaluate)
 		{
-			if (record.Debug)
+			if (debug)
 				CaptureDebugSnapshot(record, graphDeltaTime, false);
 			return;
 		}
@@ -1335,7 +1386,7 @@ namespace Strata
 		if (status == PoseTaskStatus::PostPhysicsPending)
 		{
 			graph.PostPhysicsPending = true;
-			if (record.Debug)
+			if (debug)
 				CaptureDebugSnapshot(record, graphDeltaTime, true);
 			return;
 		}
@@ -1344,13 +1395,13 @@ namespace Strata
 		record.Pose.resize(skeleton.GetJointCount());
 		skeleton.ComputeModelTransforms(graph.Local, record.Pose);
 		record.Evaluated = true;
-		if (record.Debug)
+		if (debug)
 			CaptureDebugSnapshot(record, graphDeltaTime, true);
 	}
 
 	void AnimationSystem::CaptureDebugSnapshot(AnimatorRecord& record, float deltaTime, bool posed) const
 	{
-		GraphDebugState& debug = *record.Debug;
+		GraphDebugState& debug = *record.Extras->Debug;
 		GraphPlayback& graph = *record.Graph;
 		AnimationGraphSnapshot::UpdateInfo info;
 		info.Update = m_UpdateIndex;
@@ -1367,7 +1418,7 @@ namespace Strata
 
 	void AnimationSystem::FinishDebugSnapshot(AnimatorRecord& record) const
 	{
-		GraphDebugState& debug = *record.Debug;
+		GraphDebugState& debug = *record.Extras->Debug;
 		debug.PostPhysicsPending = false;
 		if (debug.Recording && debug.Recording->IsActive())
 			debug.Recording->Add(debug.Snapshot);
@@ -1667,8 +1718,9 @@ namespace Strata
 		}
 		if (!known)
 			return false;
-		record.PendingGraphState = std::string(state);
-		record.PendingGraphFade = fadeSeconds;
+		RecordExtras& extras = GetExtras(record);
+		extras.PendingGraphState = std::string(state);
+		extras.PendingGraphFade = fadeSeconds;
 		return true;
 	}
 
@@ -1730,10 +1782,10 @@ namespace Strata
 
 	void AnimationSystem::KeepGraphParameter(AnimatorRecord& record, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
 	{
-		auto it = std::find_if(record.PendingGraphParameters.begin(), record.PendingGraphParameters.end(),
-			[name](const GraphParameterSetting& setting) { return setting.Name == name; });
-		if (it == record.PendingGraphParameters.end())
-			it = record.PendingGraphParameters.insert(record.PendingGraphParameters.end(), GraphParameterSetting { std::string(name), type, GraphParameterValue() });
+		std::vector<GraphParameterSetting>& pending = GetExtras(record).PendingGraphParameters;
+		auto it = std::find_if(pending.begin(), pending.end(), [name](const GraphParameterSetting& setting) { return setting.Name == name; });
+		if (it == pending.end())
+			it = pending.insert(pending.end(), GraphParameterSetting { std::string(name), type, GraphParameterValue() });
 		it->Type = type;
 		it->Value = value;
 	}
@@ -1846,7 +1898,8 @@ namespace Strata
 			return std::nullopt;
 		if (const AssetSet* set = FindSet(*record); set && set->Graph)
 		{
-			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->PendingGraphState, record->PendingGraphFade);
+			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->Extras ? &record->Extras->PendingGraphState : nullptr,
+				record->Extras ? record->Extras->PendingGraphFade : 0.0f);
 			return current ? std::string(current->State) : std::string();
 		}
 		// A state played while the controller loads is the one the animator is in, as far as callers can tell.
@@ -1866,7 +1919,8 @@ namespace Strata
 			return 0.0f;
 		if (const AssetSet* set = FindSet(*record); set && set->Graph)
 		{
-			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->PendingGraphState, record->PendingGraphFade);
+			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->Extras ? &record->Extras->PendingGraphState : nullptr,
+				record->Extras ? record->Extras->PendingGraphFade : 0.0f);
 			return current ? static_cast<float>(current->NormalizedTime) : 0.0f;
 		}
 		return static_cast<float>(record->Instance.GetNormalizedTime());
@@ -1879,7 +1933,8 @@ namespace Strata
 			return false;
 		if (const AssetSet* set = FindSet(*record); set && set->Graph)
 		{
-			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->PendingGraphState, record->PendingGraphFade);
+			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->Extras ? &record->Extras->PendingGraphState : nullptr,
+				record->Extras ? record->Extras->PendingGraphFade : 0.0f);
 			return current && current->IsInTransition;
 		}
 		return record->Instance.IsInTransition();
@@ -1964,23 +2019,58 @@ namespace Strata
 	// Graph debugging
 	////////////////////////////////////////////////////////////////////////////////
 
+	AnimationSystem::RecordExtras& AnimationSystem::GetExtras(AnimatorRecord& record)
+	{
+		if (!record.Extras)
+			record.Extras = CreateScope<RecordExtras>();
+		return *record.Extras;
+	}
+
+	void AnimationSystem::ClearPendingGraph(AnimatorRecord& record)
+	{
+		if (!record.Extras)
+			return;
+		record.Extras->PendingGraphParameters.clear();
+		record.Extras->PendingGraphState.reset();
+		DropEmptyExtras(record);
+	}
+
+	void AnimationSystem::ClearPlayedClip(AnimatorRecord& record)
+	{
+		record.PlayedClipHandle = UUID::Null();
+		if (!record.Extras)
+			return;
+		record.Extras->PlayedClip.reset();
+		record.Extras->PlayedBinding = AnimationClipBinding();
+		record.Extras->PlayedBindingSkeletonId = 0;
+		DropEmptyExtras(record);
+	}
+
+	void AnimationSystem::DropEmptyExtras(AnimatorRecord& record)
+	{
+		if (record.Extras && record.Extras->IsEmpty())
+			record.Extras.reset();
+	}
+
 	void AnimationSystem::UpdateDebugState(AnimatorRecord& record)
 	{
-		if (!record.Debug)
+		if (!record.Extras || !record.Extras->Debug)
 			return;
-		const bool watched = record.Debug->Debugging || record.Debug->Recording;
+		GraphDebugState& debug = *record.Extras->Debug;
+		const bool watched = debug.Debugging || debug.Recording;
 		if (record.Graph && record.Graph->Instance)
 			record.Graph->Instance->SetDebugging(watched);
 		if (!watched)
 		{
-			record.Debug.reset();
+			record.Extras->Debug.reset();
+			DropEmptyExtras(record);
 			return;
 		}
 		// Sized for the graph here, on the main thread, so the update's jobs copy into it without allocating.
-		if (record.Graph && record.Graph->Instance && !record.Debug->Snapshot.IsPreparedFor(record.Graph->Instance->GetDefinition()))
+		if (record.Graph && record.Graph->Instance && !debug.Snapshot.IsPreparedFor(record.Graph->Instance->GetDefinition()))
 		{
-			record.Debug->Snapshot.Prepare(record.Graph->Instance->GetSharedDefinition());
-			record.Debug->HasSnapshot = false;
+			debug.Snapshot.Prepare(record.Graph->Instance->GetSharedDefinition());
+			debug.HasSnapshot = false;
 		}
 	}
 
@@ -1989,10 +2079,10 @@ namespace Strata
 		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
 		if (!record)
 			return false;
-		if (debugging && !record->Debug)
-			record->Debug = CreateScope<GraphDebugState>();
-		if (record->Debug)
-			record->Debug->Debugging = debugging;
+		if (debugging && !(record->Extras && record->Extras->Debug))
+			GetExtras(*record).Debug = CreateScope<GraphDebugState>();
+		if (record->Extras && record->Extras->Debug)
+			record->Extras->Debug->Debugging = debugging;
 		UpdateDebugState(*record);
 		return true;
 	}
@@ -2000,14 +2090,15 @@ namespace Strata
 	bool AnimationSystem::IsGraphDebugging(Entity animator) const
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
-		return record && record->Debug && record->Debug->Debugging;
+		return record && record->Extras && record->Extras->Debug && record->Extras->Debug->Debugging;
 	}
 
 	const AnimationGraphSnapshot* AnimationSystem::FindGraphSnapshot(Entity animator) const
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
 		// An inactive animator's last snapshot, or one of a graph it no longer plays, is no latest update.
-		return record && record->Active && record->Graph && record->Debug && record->Debug->HasSnapshot ? &record->Debug->Snapshot : nullptr;
+		const GraphDebugState* debug = record && record->Extras ? record->Extras->Debug.get() : nullptr;
+		return debug && record->Active && record->Graph && debug->HasSnapshot ? &debug->Snapshot : nullptr;
 	}
 
 	bool AnimationSystem::CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot)
@@ -2020,8 +2111,8 @@ namespace Strata
 		info.Update = m_UpdateIndex;
 		info.Posed = record->PoseVersion != 0 && !record->PoseStale;
 		info.WorldTransform = graph.WorldTransform;
-		if (record->Debug && record->Debug->HasSnapshot)
-			info.DeltaTime = record->Debug->Snapshot.DeltaTime;
+		if (record->Extras && record->Extras->Debug && record->Extras->Debug->HasSnapshot)
+			info.DeltaTime = record->Extras->Debug->Snapshot.DeltaTime;
 		outSnapshot.Capture(*graph.Instance, graph.Tracker, info);
 		return true;
 	}
@@ -2031,21 +2122,23 @@ namespace Strata
 		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
 		if (!record || !record->Active || !record->Graph || !record->Graph->Instance)
 			return nullptr;
-		if (!record->Debug)
-			record->Debug = CreateScope<GraphDebugState>();
-		if (record->Debug->Recording)
-			record->Debug->Recording->SetActive(false);
-		record->Debug->Recording = CreateRef<AnimationGraphRecording>(record->Graph->Instance->GetSharedDefinition(), capacity);
+		RecordExtras& extras = GetExtras(*record);
+		if (!extras.Debug)
+			extras.Debug = CreateScope<GraphDebugState>();
+		if (extras.Debug->Recording)
+			extras.Debug->Recording->SetActive(false);
+		Ref<AnimationGraphRecording> recording = CreateRef<AnimationGraphRecording>(record->Graph->Instance->GetSharedDefinition(), capacity);
+		extras.Debug->Recording = recording;
 		UpdateDebugState(*record);
-		return record->Debug->Recording;
+		return recording;
 	}
 
 	Ref<AnimationGraphRecording> AnimationSystem::StopGraphRecording(Entity animator)
 	{
 		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
-		if (!record || !record->Debug || !record->Debug->Recording)
+		if (!record || !record->Extras || !record->Extras->Debug || !record->Extras->Debug->Recording)
 			return nullptr;
-		Ref<AnimationGraphRecording> recording = std::move(record->Debug->Recording);
+		Ref<AnimationGraphRecording> recording = std::move(record->Extras->Debug->Recording);
 		recording->SetActive(false);
 		UpdateDebugState(*record);
 		return recording;
@@ -2054,7 +2147,7 @@ namespace Strata
 	Ref<AnimationGraphRecording> AnimationSystem::FindGraphRecording(Entity animator) const
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
-		return record && record->Debug ? record->Debug->Recording : nullptr;
+		return record && record->Extras && record->Extras->Debug ? record->Extras->Debug->Recording : nullptr;
 	}
 
 	bool AnimationSystem::SetGraphParameterValue(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
@@ -2075,17 +2168,28 @@ namespace Strata
 			return parameters;
 		if (const Ref<const AnimationGraphDefinition>& graph = m_Sets[record->Set].Graph)
 		{
-			// The instance's values (before it is made: the defaults and the values kept for it).
-			const AnimationGraphInstance* instance = record->Graph && record->Graph->Version == m_Sets[record->Set].GraphVersion ? record->Graph->Instance.get() : nullptr;
+			// The instance's values; before it is made, what it will take: the defaults, the values of the instance that plays
+			// until it is made (an older version of the graph) and the values kept for it, in that order (PrepareGraph).
+			const AnimationGraphInstance* running = record->Graph ? record->Graph->Instance.get() : nullptr;
+			const AnimationGraphInstance* instance = running && record->Graph->Version == m_Sets[record->Set].GraphVersion ? running : nullptr;
 			const std::span<const AnimationParameterDefinition> declared = graph->GetParameters();
 			for (size_t index = 0; index < declared.size(); index++)
 			{
 				const AnimationParameterDefinition& parameter = declared[index];
 				GraphParameterValue value = instance ? instance->GetParameters()[index] : parameter.Default;
-				for (const GraphParameterSetting& setting : record->PendingGraphParameters)
+				if (!instance && running)
 				{
-					if (!instance && setting.Name == parameter.Name && setting.Type == parameter.Type)
-						value = setting.Value;
+					const int32_t previous = running->FindParameter(parameter.Name);
+					if (previous >= 0 && running->GetDefinition().GetParameters()[static_cast<size_t>(previous)].Type == parameter.Type)
+						value = running->GetParameters()[static_cast<size_t>(previous)];
+				}
+				if (!instance && record->Extras)
+				{
+					for (const GraphParameterSetting& setting : record->Extras->PendingGraphParameters)
+					{
+						if (setting.Name == parameter.Name && setting.Type == parameter.Type)
+							value = setting.Value;
+					}
 				}
 				switch (parameter.Type)
 				{
