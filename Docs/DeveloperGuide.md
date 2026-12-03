@@ -2989,9 +2989,12 @@ reported once.
   (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
   loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
   paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones,
-  FootIK on box3d steps, slopes and drops at scales 1 and 0.5), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
+  FootIK on box3d steps, slopes and drops at scales 1 and 0.5 and on a body moved under a foot, hot reloads that play on
+  while the new graph's clips load and continue where they were), `Animation.StateMachine`'s thread test (graph animators
+  give the same poses, motion and events with 1 and 7 threads), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
   version 2 documents are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000`
-  (provisional, target three times `Evaluate1000`'s measurement); the feature scene's "Graph Rig", "Values Rig", "Clip
+  (provisional, target three times `Evaluate1000`'s measurement) and `Perf.Animation.FootIK100` (provisional: 100 legs
+  standing on box3d steps, 200 probes a frame); the feature scene's "Graph Rig", "Values Rig", "Clip
   Rig" (`ClipEventFeatures` hears `Swing.stclip`'s events) and "States Rig" (`AnimationStateFeatures` forces its states).
 
 ### A character's graph: the Third-Person robot

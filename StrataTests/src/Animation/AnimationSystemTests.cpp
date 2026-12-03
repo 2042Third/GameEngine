@@ -1,15 +1,19 @@
 #include <doctest/doctest.h>
 
 #include "Animation/AnimationTestUtils.h"
+#include "Animation/GraphTestHarness.h"
 #include "Animation/SkinnedArmModel.h"
 #include "Animation/SkinnedMeshTestUtils.h"
 #include "Asset/AssetTestUtils.h"
 #include "Scene/SceneTestUtils.h"
+#include "Strata/Animation/AnimationClipSetup.h"
 #include "Strata/Animation/AnimationComponents.h"
+#include "Strata/Animation/AnimationControllerUpgrade.h"
 #include "Strata/Animation/AnimationPreview.h"
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Animation/RestPose.h"
 #include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/JsonUtils.h"
 #include "Strata/Core/Log.h"
 #include "Strata/Reflection/PropertyJson.h"
 #include "Strata/Renderer/RenderScene.h"
@@ -28,6 +32,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -142,6 +147,56 @@ namespace
 	glm::vec3 GetWorldPosition(const Scene& scene, Entity entity)
 	{
 		return glm::vec3(scene.GetWorldTransform(entity)[3]);
+	}
+
+	constexpr uint64_t c_UpgradedGraphHandle = 0xA3E1; // The locomotion controller upgraded to a graph (AddGraphControllers)
+	constexpr uint64_t c_ClipGraphHandle = 0xA3E2;     // A graph playing the walk with the graph event Footfall
+	constexpr uint64_t c_FirstGraphSetup = 0xA3E3;     // The upgraded controller's clip setups (Walk's steps)
+
+	std::vector<uint8_t> ToBytes(const std::string& text)
+	{
+		return std::vector<uint8_t>(text.begin(), text.end());
+	}
+
+	// Stores and loads two graph controllers beside the version 1 ones: the locomotion controller upgraded (one state
+	// machine; Walk's step events in a clip setup, its parameters Speed and Jump as version 1's) and a graph playing the walk
+	// (root motion) that emits a graph event while it plays and reads a Speed parameter of its own.
+	void AddGraphControllers(FakeAssetManager& manager)
+	{
+		using namespace AnimationTestAssets;
+		const AnimationControllerData data = CreateLocomotionControllerData(UUID(Idle), UUID(Walk), UUID(Jump));
+		std::vector<AssetHandle> setups;
+		uint64_t nextSetup = c_FirstGraphSetup;
+		for (const AnimationControllerUpgrade::StateClipSetup& planned : AnimationControllerUpgrade::PlanClipSetups(data))
+		{
+			std::string error;
+			const Ref<AnimationClipSetup> setup = AnimationClipSetup::Create(planned.Data, &error);
+			REQUIRE_MESSAGE(setup, error);
+			const uint64_t handle = nextSetup++;
+			manager.AddStored(handle, AssetType::AnimationClipSetup, ToBytes(JsonUtils::Dump(setup->Serialize())), "Arm/" + data.States[planned.State].Name + ".stclip");
+			REQUIRE(manager.LoadAssetSync(UUID(handle)));
+			setups.push_back(UUID(handle));
+		}
+		REQUIRE_FALSE(setups.empty());
+		manager.AddStored(c_UpgradedGraphHandle, AssetType::AnimationController, ToBytes(AnimationControllerUpgrade::Upgrade(data, setups).Document),
+			"Arm/Upgraded.stanimator");
+
+		nlohmann::json events = nlohmann::json::array();
+		events.push_back({ { "EventID", "Footfall" } });
+		nlohmann::json nodes = nlohmann::json::array();
+		nodes.push_back(NodeJson("Speed", "FloatParameter", { { "Parameter", "Speed" } }));
+		nodes.push_back(NodeJson("Scale", "SpeedScale"));
+		nodes.push_back(NodeJson("Clip", "Clip", { { "Clip", fmt::format("{:016X}", Walk) }, { "GraphEvents", events } }));
+		nlohmann::json links = nlohmann::json::array();
+		links.push_back(LinkJson("Clip", "Scale", "Input"));
+		links.push_back(LinkJson("Speed", "Scale", "Scale"));
+		links.push_back(LinkJson("Scale", "$Result", "Pose"));
+		nlohmann::json parameters = nlohmann::json::array();
+		parameters.push_back({ { "Name", "Speed" }, { "Type", "Float" }, { "Default", 1.0 } });
+		manager.AddStored(c_ClipGraphHandle, AssetType::AnimationController, ToBytes(JsonUtils::Dump(GraphControllerJson(GraphContentJson(nodes, links, parameters)))),
+			"Arm/ClipGraph.stanimator");
+		REQUIRE(manager.LoadAssetSync(UUID(c_UpgradedGraphHandle)));
+		REQUIRE(manager.LoadAssetSync(UUID(c_ClipGraphHandle)));
 	}
 
 	size_t CountWarnings(uint64_t after, std::string_view text)
@@ -1035,16 +1090,23 @@ TEST_SUITE("Animation.StateMachine")
 {
 	TEST_CASE("Animators evaluate the same with any number of threads")
 	{
-		// One run: 200 animators with different speeds driven through their state machines; every pose and event recorded.
+		// One run: 200 animators with different speeds driven through their state machines, and 100 graph animators (the
+		// same state machine upgraded, its events from clip setups, and a graph whose Speed scales a clip emitting a graph
+		// event); every pose, root motion and event recorded.
 		auto run = []()
 		{
 			AnimationScene scene;
+			AddGraphControllers(*scene.Manager);
 			std::vector<Entity> animators;
-			for (int index = 0; index < 200; index++)
+			for (int index = 0; index < 300; index++)
 			{
-				Entity entity = scene.CreateAnimator(fmt::format("Animator{}", index), c_WaveHandle, index % 3 == 0 ? 0 : c_ControllerHandle);
+				uint64_t controller = index % 3 == 0 ? 0 : c_ControllerHandle;
+				if (index >= 200)
+					controller = index % 2 == 0 ? c_UpgradedGraphHandle : c_ClipGraphHandle;
+				Entity entity = scene.CreateAnimator(fmt::format("Animator{}", index), c_WaveHandle, controller);
 				AnimatorComponent& component = entity.GetComponent<AnimatorComponent>();
-				component.Speed = 0.5f + 0.01f * static_cast<float>(index);
+				// The graph animators play as fast as the second hundred (fast enough to reach Walk's steps between Speed changes).
+				component.Speed = 0.5f + 0.01f * static_cast<float>(index < 200 ? index : index - 100);
 				component.ApplyRootMotion = index % 5 == 0;
 				animators.push_back(entity);
 			}
@@ -1056,6 +1118,7 @@ TEST_SUITE("Animation.StateMachine")
 				events.push_back(fmt::format("{}:{}:{}", event.Animator.GetName(), event.Name, event.Time));
 			});
 			std::vector<uint8_t> poses;
+			uint32_t graphs = 0;
 			for (int update = 0; update < 40; update++)
 			{
 				for (size_t index = 0; index < animators.size(); index++)
@@ -1077,7 +1140,21 @@ TEST_SUITE("Animation.StateMachine")
 					const uint8_t* moved = reinterpret_cast<const uint8_t*>(&translation);
 					poses.insert(poses.end(), moved, moved + sizeof(translation));
 				}
+				graphs = std::max(graphs, scene.System()->GetStats().Graphs);
 			}
+			// Every graph animator played its graph, and the graphs' events (the upgraded Walk's steps, Footfall) were heard from
+			// graph animators ("Animator200" on).
+			CHECK(graphs == 100);
+			const auto heardFromGraph = [&events](std::string_view name)
+			{
+				return std::any_of(events.begin(), events.end(), [name](const std::string& event)
+				{
+					const size_t colon = event.find(':');
+					return colon != std::string::npos && std::stoi(event.substr(8, colon - 8)) >= 200 && event.find(name, colon) == colon;
+				});
+			};
+			CHECK(heardFromGraph(":Footfall:"));
+			CHECK(heardFromGraph(":StepLeft:"));
 			return std::make_pair(poses, events);
 		};
 

@@ -2,6 +2,7 @@
 
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/GraphTestHarness.h"
+#include "Animation/IKTestUtils.h"
 #include "Animation/SkinnedMeshTestUtils.h"
 #include "Animation/TestSkinningPoses.h"
 #include "Asset/AssetTestUtils.h"
@@ -17,6 +18,10 @@
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
+
+#if ST_WITH_PHYSICS
+	#include "Strata/Physics/PhysicsComponents.h"
+#endif
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -41,6 +46,8 @@ namespace
 	constexpr uint64_t c_NodHandle = 0xB102;
 	constexpr uint64_t c_ControllerHandle = 0xB201;
 	constexpr uint64_t c_GraphHandle = 0xB202;
+	constexpr uint64_t c_LegsHandle = 0xB003;
+	constexpr uint64_t c_FootIKHandle = 0xB203;
 
 	// A chain of 60 joints, 0.1 apart.
 	Ref<Skeleton> CreateLongSkeleton()
@@ -141,6 +148,26 @@ namespace
 		return std::vector<uint8_t>(text.begin(), text.end());
 	}
 
+	// The legs' rest pose through a FootIK node that is on (the Grounded parameter's default): two probes per animator after
+	// physics, the legs' IK and the pelvis every update.
+	std::vector<uint8_t> StoreFootIKGraph()
+	{
+		using Json = nlohmann::json;
+		Json nodes = Json::array();
+		nodes.push_back(NodeJson("Rest", "ReferencePose"));
+		nodes.push_back(NodeJson("Grounded", "BoolParameter", { { "Parameter", "Grounded" } }));
+		nodes.push_back(NodeJson("Feet", "FootIK", { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" }, { "Pelvis", "Pelvis" }, { "MaxStepDown", 0.5 },
+			{ "MaxPelvisDrop", 0.4 }, { "BlendInTime", 0.2 }, { "BlendOutTime", 0.2 } }));
+		Json links = Json::array();
+		links.push_back(LinkJson("Rest", "Feet", "Input"));
+		links.push_back(LinkJson("Grounded", "Feet", "Enable"));
+		links.push_back(LinkJson("Feet", "$Result", "Pose"));
+		Json parameters = Json::array();
+		parameters.push_back({ { "Name", "Grounded" }, { "Type", "Bool" }, { "Default", true } });
+		const std::string text = JsonUtils::Dump(GraphControllerJson(GraphContentJson(std::move(nodes), std::move(links), std::move(parameters))));
+		return std::vector<uint8_t>(text.begin(), text.end());
+	}
+
 	// The assets of the animators, loaded, in the active asset manager while it exists.
 	class PerfAnimationAssets
 	{
@@ -153,7 +180,9 @@ namespace
 			m_Manager->AddStored(c_NodHandle, AssetType::AnimationClip, CreateWholeBodyClip(glm::vec3(1.0f, 0.0f, 0.0f), "Nod")->Serialize(), "Perf/Nod");
 			m_Manager->AddStored(c_ControllerHandle, AssetType::AnimationController, StoreController(*CreateCrossFadeController()), "Perf/CrossFade.stanimator");
 			m_Manager->AddStored(c_GraphHandle, AssetType::AnimationController, StoreValueGraph(), "Perf/Values.stanimator");
-			for (const uint64_t handle : { c_SkeletonHandle, c_SwayHandle, c_NodHandle, c_ControllerHandle, c_GraphHandle })
+			m_Manager->AddStored(c_LegsHandle, AssetType::Skeleton, CreateLegsSkeleton()->Serialize(), "Perf/Legs");
+			m_Manager->AddStored(c_FootIKHandle, AssetType::AnimationController, StoreFootIKGraph(), "Perf/FootIK.stanimator");
+			for (const uint64_t handle : { c_SkeletonHandle, c_SwayHandle, c_NodHandle, c_ControllerHandle, c_GraphHandle, c_LegsHandle, c_FootIKHandle })
 				REQUIRE(m_Manager->LoadAssetSync(UUID(handle)));
 		}
 
@@ -239,6 +268,51 @@ TEST_SUITE("Perf.Animation")
 		});
 		scene.OnRuntimeStop();
 	}
+
+#if ST_WITH_PHYSICS
+	TEST_CASE("A frame of 100 animators standing their feet on box3d steps through FootIK")
+	{
+		Perf::ScopedApplicationJobSystem jobs;
+		PerfAnimationAssets assets;
+		Scene scene("FootIK");
+		// A floor, and a 0.1 m step under every left foot: the legs stand 2 m apart, in ten columns along Z, each column's left
+		// feet (0.1 m to +X) over a step from 0.02 m to +X of its legs.
+		Entity floor = scene.CreateEntity("Floor");
+		floor.GetComponent<TransformComponent>().Translation = glm::vec3(10.0f, -0.5f, 10.0f);
+		floor.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(12.0f, 0.5f, 12.0f);
+		for (uint32_t column = 0; column < 10; column++)
+		{
+			Entity step = scene.CreateEntity("Step");
+			step.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(column) * 2.0f + 0.52f, 0.05f, 10.0f);
+			step.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.5f, 0.05f, 12.0f);
+		}
+		for (uint32_t index = 0; index < 100; index++)
+		{
+			Entity entity = scene.CreateEntity("Legs");
+			entity.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(index % 10) * 2.0f, 0.0f, static_cast<float>(index / 10) * 2.0f);
+			AnimatorComponent& animator = entity.AddComponent<AnimatorComponent>();
+			animator.Skeleton = UUID(c_LegsHandle);
+			animator.Controller = UUID(c_FootIKHandle);
+		}
+		scene.OnRuntimeStart(SceneRuntimeMode::Play);
+		AnimationSystem* system = scene.GetSystem<AnimationSystem>();
+		REQUIRE(system);
+		for (int frame = 0; frame < 40; frame++)
+			scene.OnUpdateRuntime(1.0f / 60.0f);
+		Perf::CheckBudgetConfirmed("Perf.Animation.FootIK100", [&]
+		{
+			const Perf::Measurement frame = Perf::Measure("Perf.Animation.FootIK100", 10, 60, [&]
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+			});
+			CHECK(system->GetStats().Graphs == 100);
+			CHECK(system->GetStats().Probes == 200);
+			CHECK(system->GetStats().PostPhysics == 100);
+			return frame.MedianMs;
+		});
+		scene.OnRuntimeStop();
+	}
+#endif
 
 	TEST_CASE("A frame of 10,000 WhenVisible animators no renderer sees")
 	{
