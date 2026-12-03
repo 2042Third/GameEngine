@@ -336,6 +336,12 @@ void OnAnimationEvent(std::string_view name) override // A clip setup's "Footste
 - The Third-Person sample's `ThirdPersonPlayer` is a complete example: `Speed` and `Grounded` every update, the `Jump`
   trigger when it jumps, `Wave` and `ThumbsUp` triggers on input actions while walking or running (an upper-body layer
   plays them over the legs), and a `Dance` Bool held until the player moves.
+- **When the graph does not do what the script asks**, look at the update that should have: while playing,
+  `animation.debug {"entity"}` gives the latest update's parameters as it began (`consumedTriggers`: which triggers it
+  used), the state machines' states and transitions and the nodes that ran with their weights; `animation.record`
+  around the action keeps the updates to read afterwards (`animation.debug {"entity", "update": i}`), and
+  `animation.setParameter` tries a value without changing the script. The graph editor's Debugger panel shows the same
+  (Docs/Manual/Animation.md, "Checking it in play").
 - Prefer an `AttachToJoint` component (Animator entity and joint name) over copying joint transforms every frame: the
   animation system places the entity after each pose.
 - `ApplyRootMotion` on the component moves the entity by the clip's root travel (walk cycles that do not slide); on an

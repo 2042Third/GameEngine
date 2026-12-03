@@ -29,7 +29,8 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
 
 The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that
 holds it. Its toolbar opens the panels the graph editor docks around it: **Parameters**, **Properties** (of the
-selected node, state or transition), **Validation** and **Bone masks**. A banner says why the graph does not compile
+selected node, state or transition), **Validation**, **Bone masks** and **Debugger** (see [Checking it in
+play](#checking-it-in-play)). A banner says why the graph does not compile
 while it does not; the character then plays its Animator's clip instead.
 
 - **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer.
@@ -235,12 +236,39 @@ since walk and run both step while they blend) and `MenuRobot` makes the menu's 
 ## Checking it in play
 
 Press Play. Select the character: the Inspector shows its state (of the outermost state machine; with layers, the base's
-machine comes before a layer's) and its Float, Bool
-and Trigger parameters as the game sets them. Agents read the
-same with `animation.info {"entity": ...}` (the state, every parameter, the nodes that ran). When the character does
-something unexpected, check in this order: the parameter values (is the script setting what the graph reads?), the
+machine comes before a layer's) and its Float, Bool and Trigger parameters as the game sets them. When the character
+does something unexpected, check in this order: the parameter values (is the script setting what the graph reads?), the
 transition's condition and its triggers, then the clip setups' tracks (a sync track missing on one of two blended
-clips leaves it out of step).
+clips leaves it out of step). The graph editor's debug mode shows all three.
+
+**Debug mode.** Open the character's graph in the Animation Graph panel and select the character while the game plays:
+the canvases show what the graph did in its latest update. Nodes that ran are lit and the others dimmed, links carry
+the weight or value that went along them, and pose nodes have a bar for their time in the clip. A state machine lights
+its active state (its weight above it, its time through the loop below), outlines the states blending out, and shows
+each transition under way with its progress.
+
+The **Debugger** panel (the bug button on the toolbar) lists, for the update shown:
+
+- the **parameters** as the update began. A trigger the update used is marked as consumed, so a jump that fired still
+  shows the `Jump` it used, though its current value is false by then. While the game runs, even paused, change a value
+  there to try it: the game takes it at its next update, and a drag is sent once, when you let go. Values set this way
+  are the running game's, gone when play stops;
+- the **pose tasks** (sampling, blends, IK) with their stage and their time in microseconds;
+- the update's **events** (entered, continued or exited, with their weight and whether their branch counted), and a
+  **log** of the events that entered and exited while you watched;
+- the **root motion** the update produced.
+
+**Recording.** Press the record button to keep the character's updates (600 by default, ten seconds at 60 updates a
+second, the newest kept), then stop the recording, pause or stop the game and step or scrub through them: the canvases
+and the panel show the chosen update, and the live button goes back to the running game. The recordings list keeps a
+recording of each character that played the graph until the project closes, also of characters the game spawned and
+removed since; up to eight are kept, and a new one drops the oldest stopped one. Debug mode covers the running game and
+its recordings, not the edit-mode **Preview**.
+
+Agents read the same through commands: `animation.info {"entity": ...}` (the state, every parameter, the nodes that
+ran), `animation.debug {"entity": ...}` (the latest update as the Debugger panel shows it; with `"update": -1` the
+newest recorded one, also after play), `animation.record` (start and stop a recording) and `animation.setParameter`
+(set any parameter in the running game).
 
 ## Building graphs through commands
 

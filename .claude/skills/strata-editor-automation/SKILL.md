@@ -617,7 +617,10 @@ Each answer says whether the graph `compiles`; `animgraph.info {"controller", "g
 unlinked inputs. Then set the graph as the Animator's `Controller`, check edit-mode poses with `animation.preview
 {"entity", "parameters": {"Speed": 3}, "live": true}` and captures, and in play mode drive it with input and read
 `animation.info {"entity"}` (`/graph`, `/state`, `/parameters/<name>`: a trigger reads false once a transition used
-it). In a command script, a check that waits for a value earlier steps may already have reached (a jump height field
+it). When the result is not what you expect, `animation.record {"entity", "action": "start"}` before the action and
+`animation.debug {"entity", "update": -1}` (and earlier indexes) after it show each update's parameters as it began,
+the triggers it consumed, the states and transitions under way and the nodes that ran with their weights. In a command
+script, a check that waits for a value earlier steps may already have reached (a jump height field
 from an earlier jump) passes at once: reset the field (`script.setField`) before the action it checks.
 
 An Animator whose `Controller` is the graph plays it; while playing, `animation.info {"entity"}` lists every parameter

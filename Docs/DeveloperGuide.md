@@ -3048,7 +3048,11 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   the left on the floor about 0.5 below the right, in the robot's space), and a second wave while one plays (the trigger
   consumed at once, not kept for later). A check that waits for a value earlier steps may already have reached passes
   before what it waits for happens: `MaxJumpHeight` keeps the last jump's height until the next jump starts, so the old
-  jump check sets it to 0 before pressing Space, as every such check must reset what it reads. `Editor.Animation`
+  jump check sets it to 0 before pressing Space, as every such check must reset what it reads. When a check fails, find
+  why in the update that should have done it ([Animation debugging](#animation-debugging)): `animation.record` around
+  the action, then `animation.debug {entity, update}` shows the parameters as each update began (`consumedTriggers`
+  says which update used a trigger), the state machines' states and transitions under way, and the nodes that ran with
+  their weights; the graph editor's debug mode shows the same on the canvases. `Editor.Animation`
   upgrades the sample's version 1 controller, kept as `StrataTests/Editor/Fixtures/ThirdPersonRobotV1.stanimator`, and
   checks its footsteps in clip setups.
 
@@ -3075,7 +3079,8 @@ What a graph did in an update, ported from Esoterica's graph recorder and debug 
   each of its updates (`FindGraphSnapshot`; a graph whose tasks run after physics completes its snapshot in the late
   update; null while the animator is inactive or plays no graph), and times its pose tasks (`PoseTaskList::SetTimed`).
   For an animator no one asks about the update tests one null pointer, and its untimed task list one flag per task;
-  `Perf.Animation.Graph1000` (which debugs nothing) is measured against its budget when the debugger lands on main.
+  `Perf.Animation.Graph1000` debugs nothing, so it measures that path (provisional until the reference machine
+  measures it).
   `CaptureGraphSnapshot` copies the latest state of any animator once. A snapshot is prepared on the main thread
   (`PrepareGraph`), captured by the animator's job, read on the main thread.
 - **Recordings:** `StartGraphRecording(entity, capacity)` keeps the last `capacity` snapshots (at most

@@ -98,7 +98,9 @@ Design the code for verification before writing it:
   clips in place and match each Clip node's `Speed` to the ground speed. Check poses in edit mode with
   `animation.preview` (a graph: `{"entity", "parameters": {...}, "live": true}`) and a `viewport.capture`; while
   playing, `animation.info {"entity": "<root>"}` reports the state and parameters; leave those checks in the game's
-  command script.
+  command script. When a state or blend does not come, `animation.debug {"entity": "<root>"}` (or a recording:
+  `animation.record`, then `animation.debug {"entity", "update": -1}`) shows the update's parameters as it began, the
+  triggers it consumed, the transitions under way and the nodes that ran with their weights.
 - **Models, before you place them:**
   - Size: `asset.info {"asset": "<model>"}` gives `bounds` (`size` in meters, as placed; skinned models in their rest
     pose), and `entity.get {"entity", "world": true}` an instance's world transform and bounds. Characters are about 1.8
