@@ -123,6 +123,25 @@ namespace Strata
 
 		uint32_t GetCapacity() const { return m_Capacity; }
 		uint32_t GetRefusedCount() const { return m_Refused; }
+
+		// Where the buffer stands, and dropping the requests (and refusals) after it: the probes of a layer whose tasks
+		// were dropped (PoseTaskList::Rollback), so no ray is cast for a task that will not run. Only during the update.
+		struct Marker
+		{
+			uint32_t Count = 0;
+			uint32_t Refused = 0;
+		};
+		Marker GetMarker() const { return Marker { static_cast<uint32_t>(m_Requests.size()), m_Refused }; }
+		void Rollback(const Marker& marker)
+		{
+			if (marker.Count < m_Requests.size())
+			{
+				m_Requests.resize(marker.Count);
+				m_Results.resize(marker.Count);
+			}
+			if (marker.Refused < m_Refused)
+				m_Refused = marker.Refused;
+		}
 		std::span<const GraphProbeRequest> GetRequests() const { return m_Requests; }
 		std::span<const GraphProbeResult> GetResults() const { return m_Results; }
 		// The results, one per request, for whoever casts the rays.

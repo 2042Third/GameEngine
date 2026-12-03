@@ -24,6 +24,7 @@
 	#include "Animation/GraphTestHarness.h"
 	#include "Strata/Animation/AnimationController.h"
 	#include "Strata/Animation/Graph/AnimationGraphData.h"
+	#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 	#include "Strata/Animation/RootMotion.h"
 	#include "Strata/Animation/Skeleton.h"
@@ -151,7 +152,9 @@ TEST_SUITE("FeatureTest")
 		REQUIRE(skeleton);
 		const RootMotionSetup rootMotion = RootMotionSetup::Create(*skeleton);
 
-		std::set<std::string> used;
+		// The node types the documents name, and those that ran (were updated or read in an update).
+		std::set<std::string> named;
+		std::set<std::string> ran;
 		uint32_t graphs = 0;
 		for (const AssetMetadata& metadata : manager->GetAllMetadata(AssetType::AnimationController))
 		{
@@ -163,10 +166,11 @@ TEST_SUITE("FeatureTest")
 			graphs++;
 			CHECK(controller->GetGraphProblem().empty());
 			REQUIRE(controller->GetGraph());
+			const AnimationGraphDefinition& definition = *controller->GetGraph();
 			for (const AnimationFlowGraph& graph : controller->GetGraphData()->Graphs)
 			{
 				for (const AnimationGraphNode& node : graph.Nodes)
-					used.insert(node.Type);
+					named.insert(node.Type);
 			}
 			// It runs on the project's skeleton without a scene, as an animator applying root motion will run it, with the
 			// assets its nodes name.
@@ -182,10 +186,17 @@ TEST_SUITE("FeatureTest")
 			for (int update = 0; update < 30; update++)
 			{
 				harness.Update(1.0f / 30.0f);
+				for (const GraphNodeIndex node : harness.GetInstance().GetActiveNodes())
+					ran.insert(definition.GetNode(node).Descriptor->Name);
 				// Its Raised and Swing parameters reverse and restart the clip: the Swing trigger restarts it once, in the
 				// next update, which consumes it.
 				if (update == 10 && swing >= 0)
 					harness.SetBool("Swing", true);
+				// ArmBlends' Hold and Stance switch its bone masks, which blend to the new ones.
+				if (update == 15 && harness.GetInstance().FindParameter("Hold") >= 0)
+					harness.SetBool("Hold", true);
+				if (update == 15 && harness.GetInstance().FindParameter("Stance") >= 0)
+					harness.SetID("Stance", "Tense");
 			}
 			if (swing >= 0)
 				CHECK_FALSE(harness.GetInstance().GetParameters()[static_cast<size_t>(swing)].Bool);
@@ -195,8 +206,13 @@ TEST_SUITE("FeatureTest")
 		CHECK(graphs > 0);
 		for (const AnimationNodeDescriptor* descriptor : AnimationNodeRegistry::GetProcessRegistry().GetAll())
 		{
-			INFO("Animation graph node type ", descriptor->Name, ": use it in a version 2 controller (.stanimator) of StrataTests/FeatureTest/Assets");
-			CHECK(used.contains(descriptor->Name));
+			INFO("Animation graph node type ", descriptor->Name, ": use it where it runs in a version 2 controller (.stanimator) of StrataTests/FeatureTest/Assets");
+			CHECK(named.contains(descriptor->Name));
+			// Whatever makes poses, layers or masks must run; a value type may still wait for a node that reads it (Vector
+			// and Target parameters wait for the nodes that aim and reach).
+			const GraphValueType output = descriptor->Output;
+			if (output == GraphValueType::Pose || output == GraphValueType::Layer || output == GraphValueType::BoneMask)
+				CHECK(ran.contains(descriptor->Name));
 		}
 		for (const LogEntry& entry : log.GetEntries())
 		{

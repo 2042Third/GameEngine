@@ -220,6 +220,17 @@ namespace Strata
 		uint32_t GetCount() const { return m_Count; }
 		uint32_t GetCapacity() const { return static_cast<uint32_t>(m_Tasks.size()); }
 		uint32_t GetRefusedCount() const { return m_Refused; }
+		// Where the list stands, and dropping what was registered after (Esoterica's GetCurrentTaskIndexMarker and
+		// RollbackToTaskIndexMarker: a layer that turned out to be off): the tasks after the marker go, and so do the
+		// refusals counted after it (they asked for room the dropped tasks no longer take). Only while the update records
+		// tasks, before they execute; tasks registered later may depend only on the ones kept.
+		struct Marker
+		{
+			uint32_t Count = 0;
+			uint32_t Refused = 0;
+		};
+		Marker GetMarker() const { return Marker { m_Count, m_Refused }; }
+		void Rollback(const Marker& marker);
 		const PoseTask& GetTask(PoseTaskIndex index) const { return m_Tasks[static_cast<size_t>(index)]; }
 		bool HasPostPhysicsTasks() const { return m_HasPostPhysics; }
 
