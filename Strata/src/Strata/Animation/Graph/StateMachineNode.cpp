@@ -1057,11 +1057,12 @@ namespace Strata
 		return length;
 	}
 
-	bool StateMachineNode::RequestState(int32_t state, float fadeSeconds)
+	bool StateMachineNode::RequestState(int32_t state, float fadeSeconds, uint32_t updateID)
 	{
 		if (state < 0 || static_cast<size_t>(state) >= m_States.size() || !std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
 			return false;
 		m_RequestedState = state;
+		m_RequestedUpdate = updateID;
 		m_RequestedFade = std::min(fadeSeconds, c_MaxTransitionDuration);
 		return true;
 	}
@@ -1138,7 +1139,11 @@ namespace Strata
 			m_ActiveState = -1;
 			return;
 		}
-		// A state forced before the machine started is where it starts.
+		// A state forced before the machine started is where it starts, if it starts in the update after the request: a
+		// request made before the graph's first update for a machine that first starts much later (its state was not
+		// playing) is dropped, as it would be had the machine been running and stopped.
+		if (m_RequestedState >= 0 && context.UpdateID != m_RequestedUpdate + 1)
+			m_RequestedState = -1;
 		if (m_RequestedState >= 0)
 		{
 			m_ActiveState = m_RequestedState;
@@ -1641,7 +1646,7 @@ namespace Strata
 			// does not run would hold the request until it next starts, which may be much later.
 			if (!machine->IsInitialized() && instance.GetUpdateID() != 0)
 				return fail(RequestProblem::NotRunning);
-			if (!machine->RequestState(index, fadeSeconds))
+			if (!machine->RequestState(index, fadeSeconds, instance.GetUpdateID()))
 				return fail(RequestProblem::InvalidFade);
 			if (outProblem)
 				*outProblem = RequestProblem::None;
@@ -1665,6 +1670,22 @@ namespace Strata
 			}
 			const StateMachineState& state = *machine->GetActiveStateNode();
 			return Info { state.GetName(), state.GetNormalizedTime(), machine->IsInTransition() };
+		}
+
+		std::vector<HeldState> GetHeldStates(const AnimationGraphInstance& instance)
+		{
+			std::vector<HeldState> held;
+			VisitMachines(instance, [&held](StateMachineNode& node)
+			{
+				const int32_t state = node.HasPendingRequest() ? node.GetRequestedState() : node.GetActiveState();
+				if (state >= 0)
+				{
+					const float fade = node.HasPendingRequest() ? node.GetRequestedFade() : 0.0f;
+					held.push_back(HeldState { fmt::format("{}/{}", node.GetDefinition().Id, node.GetState(static_cast<uint32_t>(state)).GetName()), fade });
+				}
+				return false;
+			});
+			return held;
 		}
 
 	}

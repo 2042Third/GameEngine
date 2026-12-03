@@ -2571,12 +2571,17 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   `<machine node id>/<name>` when machines share it; a fade that is finite and not negative): the machine takes it in
   its next update, which plays the target at its start as the machine's own transitions do, so a fade lasts its seconds
   from the update after the call (version 1's fades count the update they are asked before). Asked while the controller
-  loads, the state waits for it (its name is checked then: a state the graph lacks is reported once, as a warning).
-  `PlayClip` refuses graph animators. The state queries answer for the outermost machine that runs (until the next
-  update, with the request); `animation.info` reports them for graphs with one. `GetParameters` lists the Float, Bool
-  and Trigger parameters; `FindGraphInstance` gives the instance (tools, `animation.info`). The setters are per-frame
-  calls that allocate nothing (`SetControllerParameter` takes its state machine fallback as a template). Graphs play
-  forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are version 1's.
+  loads, or while the animator's instance is of an older version of the graph (a re-imported clip or edited clip setup
+  that loaded, a hot reload, not yet made again), the state waits for the new instance (its name is checked then: a
+  state the graph lacks is reported once, as a warning). An instance made again starts each machine that ran in the
+  state the old one was in (or was asked for, with its fade), from the state's start, so a reload never sends a
+  character back to its entry state. A request made before the graph's first update applies only to machines that start
+  in that update; others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine
+  that runs (until the next update, with the request); `animation.info` reports them for graphs with one.
+  `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
+  `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter` takes its state
+  machine fallback as a template). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop`
+  and `Clip` are version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
   Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the

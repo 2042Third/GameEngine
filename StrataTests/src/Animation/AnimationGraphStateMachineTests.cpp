@@ -1687,4 +1687,34 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		CHECK(run.ActiveState() == "Deep");
 		CHECK(nestedState() == "Stand");
 	}
+
+	TEST_CASE("A state forced before the first update on a machine that does not start then is dropped, not applied when it starts later")
+	{
+		const ClipSet clips;
+		// As above, but the root machine starts in Idle: Deep's nested machine does not run in the first update.
+		const Json nested = { { "Id", "Nested" }, { "Type", "StateMachine" },
+			{ "StateMachine", { { "EntryState", "Stand" }, { "States", Array({ ClipStateJson("Stand", c_IdleHandle), ClipStateJson("Stride", c_WalkHandle) }) },
+				{ "Transitions", Json::array() } } } };
+		const Json deep = { { "Id", "Deep" }, { "Name", "Deep" }, { "Graph", FlowGraphJson(Array({ nested }), Array({ LinkJson("Nested", "$Result", "Pose") })) } };
+		const Json content = MachineContentJson("Idle", Array({ deep, ClipStateJson("Idle", c_IdleHandle) }),
+			Array({ ParameterTransitionJson("In", "Idle", "Deep", "In", { { "Duration", 0.0 } }) }), BoolParameters({ "In" }));
+		MachineRun run(content, clips);
+		AnimationGraphInstance& instance = run.Harness->GetInstance();
+		auto nestedMachine = [&]() -> StateMachineNode& { return *static_cast<StateMachineNode*>(instance.GetNode(run.Definition->FindNode("Nested"))); };
+
+		// Accepted before the first update (any machine may start then), but Deep does not play in it.
+		CHECK(AnimationGraphStates::Request(instance, "Stride", 0.0f));
+		run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "Idle");
+		CHECK_FALSE(nestedMachine().IsInitialized());
+		for (int frame = 0; frame < 30; frame++)
+			run.Harness->Update(c_Frame);
+		// Deep starts half a second later: its machine starts in its entry state.
+		run.Harness->SetBool("In", true);
+		run.Harness->Update(c_Frame);
+		CHECK(run.ActiveState() == "Deep");
+		REQUIRE(nestedMachine().GetActiveStateNode());
+		CHECK(nestedMachine().GetActiveStateNode()->GetName() == "Stand");
+		CHECK_FALSE(nestedMachine().HasPendingRequest());
+	}
 }

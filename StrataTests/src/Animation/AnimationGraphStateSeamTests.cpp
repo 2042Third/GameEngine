@@ -186,6 +186,42 @@ TEST_SUITE("Animation.Graph.System")
 		CHECK(control.GetNormalizedTime(animator) > 0.0f);
 	}
 
+	TEST_CASE("A graph made again for a re-imported clip keeps its states, and a state played meanwhile plays in the new graph")
+	{
+		SeamScene scene;
+		Entity animator = scene.CreateAnimator("Forced", c_ForcedHandle);
+		scene.Start();
+		IAnimatorControl& control = scene.Control();
+		AnimationSystem& system = *scene.SceneRef->GetSystem<AnimationSystem>();
+		scene.Update(0.1f);
+		CHECK(control.Play(animator, "Walk"));
+		scene.Update(0.1f);
+		REQUIRE(system.FindGraphInstance(animator));
+		CHECK(system.FindGraphInstance(animator)->GetUpdateID() == 2);
+
+		// Idle's clip is re-imported: the graph is made again with it, in the state it was in (not its entry state, Idle).
+		scene.Manager->SetStoredData(UUID(AnimationTestAssets::Idle), CreateWaveClip(3.0f, 0.0f, "Idle")->Serialize());
+		scene.Manager->ReloadAsset(UUID(AnimationTestAssets::Idle));
+		REQUIRE(scene.Manager->WaitForPendingLoads());
+		scene.Update(0.1f);
+		REQUIRE(system.FindGraphInstance(animator));
+		CHECK(system.FindGraphInstance(animator)->GetUpdateID() == 1); // Made again
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Walk"));
+
+		// Again, and Jump is played after the reload resolved (the call resolves the assets) and before the graph is made again:
+		// the new graph plays it, the old one does not take it with it.
+		scene.Manager->SetStoredData(UUID(AnimationTestAssets::Idle), CreateWaveClip(2.0f, 0.0f, "Idle")->Serialize());
+		scene.Manager->ReloadAsset(UUID(AnimationTestAssets::Idle));
+		REQUIRE(scene.Manager->WaitForPendingLoads());
+		CHECK(control.Play(animator, "Jump"));
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Jump"));
+		scene.Update(0.1f);
+		REQUIRE(system.FindGraphInstance(animator));
+		CHECK(system.FindGraphInstance(animator)->GetUpdateID() == 1);
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Jump"));
+		CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.2f).epsilon(1.0e-3)); // 0.1 s of Jump's 0.5 s
+	}
+
 	TEST_CASE("An upgraded version 1 controller plays through the Animation system as the version 1 controller does")
 	{
 		SeamScene scene;

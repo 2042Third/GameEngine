@@ -373,9 +373,11 @@ namespace Strata
 		// transitions say. A state fading out in a transition under way blends back from its share of the pose, keeping its
 		// time (with a fade of 0 it restarts at once); the active state restarts and fades in from a cached pose of what
 		// played (a cut with a fade of 0, or without a cached pose free). False for an index out of range or a fade that is
-		// not finite or below 0; a later request replaces an earlier one, and shutting the machine down drops it. Call it on
+		// not finite or below 0; a later request replaces an earlier one, and shutting the machine down drops it, as does a
+		// machine that does not run starting in a later update than the one after the request (`updateID`: the graph's
+		// GraphContext::UpdateID when asked; a request made before the first update waits only for that update). Call it on
 		// the main thread between updates (it writes the machine's state with no lock).
-		bool RequestState(int32_t state, float fadeSeconds);
+		bool RequestState(int32_t state, float fadeSeconds, uint32_t updateID);
 		bool HasPendingRequest() const { return m_RequestedState >= 0; }
 		// The state a pending request names (-1 without one), and its fade.
 		int32_t GetRequestedState() const { return m_RequestedState; }
@@ -435,6 +437,7 @@ namespace Strata
 		int32_t m_DeferredConditionShutdown = -1; // The state whose conditions shut down at the next update (as Esoterica)
 		int32_t m_RequestedState = -1;
 		float m_RequestedFade = 0.0f;
+		uint32_t m_RequestedUpdate = 0; // The graph's update ID when the request was made
 		// Where the task list and the probes stood when the update began (RollbackUpdate), and in a layer what the layer
 		// gave the machine (a transition starting in the update gives it to its target).
 		PoseTaskList::Marker m_UpdateTasks;
@@ -474,6 +477,18 @@ namespace Strata
 		// The first root-graph machine that has started (else any that has), or none. A state requested of it and not yet
 		// applied is the one it is in, at time 0, in transition when it fades (as version 1's Play and CrossFade answer).
 		std::optional<Info> GetCurrent(const AnimationGraphInstance& instance);
+
+		// A state a machine of an instance is in, qualified by its machine's id ("<machine id>/<state>"), with the fade of a
+		// request not yet applied (0 for the state it plays).
+		struct HeldState
+		{
+			std::string State;
+			float Fade = 0.0f;
+		};
+		// Where every machine of `instance` that runs is: the state it plays, or the one asked of it and not yet applied. A new
+		// instance of the graph (made again for a reload) given these as requests before its first update starts in the same
+		// states (from their starts), rather than in its entry states.
+		std::vector<HeldState> GetHeldStates(const AnimationGraphInstance& instance);
 
 	}
 

@@ -33,14 +33,14 @@ namespace Strata
 		// The highest speed an animator accepts (AnimatorComponent::Speed's range, AnimationController::c_MaxSpeed).
 		constexpr float c_MaxAnimatorSpeed = AnimationController::c_MaxSpeed;
 
-		// A graph animator's state for IAnimatorControl's queries: its instance's, or a state forced while the instance was not
-		// made yet (from its start, fading when it fades).
+		// A graph animator's state for IAnimatorControl's queries: a state forced for the instance it will have (none made yet,
+		// or one of an older graph to be made again; from its start, fading when it fades), else its instance's.
 		std::optional<AnimationGraphStates::Info> CurrentGraphState(const AnimationGraphInstance* instance, const std::optional<std::string>& pending, float pendingFade)
 		{
-			if (instance)
-				return AnimationGraphStates::GetCurrent(*instance);
 			if (pending)
 				return AnimationGraphStates::Info { *pending, 0.0, pendingFade > 0.0f };
+			if (instance)
+				return AnimationGraphStates::GetCurrent(*instance);
 			return std::nullopt;
 		}
 
@@ -760,6 +760,11 @@ namespace Strata
 		for (GraphParameterSetting& pending : record.PendingGraphParameters)
 			settings.push_back(std::move(pending));
 		record.PendingGraphParameters.clear();
+		// So does where its state machines are: a reload or a re-imported clip does not send the character back to its entry
+		// states (each machine that ran starts in its state, or the one asked of it, from the state's start).
+		std::vector<AnimationGraphStates::HeldState> heldStates;
+		if (record.Graph && record.Graph->Instance)
+			heldStates = AnimationGraphStates::GetHeldStates(*record.Graph->Instance);
 
 		record.Graph.reset(); // The old instance goes first: the tracker's names view its assets
 		// A state played while the controller loaded (the version 1 instance kept it, not knowing the controller is a graph)
@@ -795,7 +800,10 @@ namespace Strata
 				case GraphParameterType::Target: instance.SetTarget(static_cast<uint32_t>(index), setting.Value.Target); break;
 			}
 		}
-		// A state forced while the instance was not made: the machines it names start in it.
+		// The held states first (a machine the new graph lacks, or a state it renamed, starts as the graph says), then a state
+		// forced while the instance was not made: the machines it names start in it.
+		for (const AnimationGraphStates::HeldState& held : heldStates)
+			AnimationGraphStates::Request(instance, held.State, held.Fade);
 		if (record.PendingGraphState)
 		{
 			AnimationGraphStates::RequestProblem problem = AnimationGraphStates::RequestProblem::None;
@@ -1541,10 +1549,11 @@ namespace Strata
 	{
 		if (!std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
 			return false;
-		if (record.Graph && record.Graph->Instance)
+		if (record.Graph && record.Graph->Instance && record.Graph->Version == set.GraphVersion)
 			return AnimationGraphStates::Request(*record.Graph->Instance, state, fadeSeconds);
-		// The instance waits for the graph's resources: the request waits with it, for a state the graph has (the instance
-		// checks the rest when it applies it).
+		// The instance waits for the graph's resources, or is of an older version (a re-import or reload resolved, the
+		// instance not yet made again: it would take the request with it): the request waits for the new instance, for a
+		// state the graph has (the instance checks the rest when it applies it).
 		bool known = false;
 		const size_t slash = state.rfind('/');
 		const std::string_view unqualified = slash != std::string_view::npos ? state.substr(slash + 1) : state;
