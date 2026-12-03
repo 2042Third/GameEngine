@@ -5,6 +5,7 @@
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ViewportPanel.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/Theme.h"
 
 #include <Strata/Math/Math.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -15,6 +16,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <ImGuizmo.h>
 #include <nlohmann/json.hpp>
 
@@ -35,7 +37,8 @@ namespace
 {
 
 	constexpr float c_Pi = 3.14159265358979323846f;
-	// ImGuizmo's default size of the gizmo in clip space, and the ring's size relative to the axes (rotationDisplayFactor).
+	// ImGuizmo's default size of the gizmo in clip space (the orthographic rig's), and the ring's size relative to the axes
+	// (rotationDisplayFactor).
 	constexpr float c_DefaultGizmoSize = 0.1f;
 	constexpr float c_RingFactor = 1.2f;
 	// The view ring's radius relative to the largest axis ring's (STRATA_CHANGES.md).
@@ -261,7 +264,23 @@ namespace
 			const std::optional<ViewportView> view = ResolveSceneView(m_Editor.Context(), static_cast<float>(pixels.x) / static_cast<float>(pixels.y));
 			REQUIRE(view);
 			return ComputeGeometry(view->Camera.View, view->Camera.Projection, view->Camera.Orthographic, image.Min, image.Size, m_Center,
-				c_DefaultGizmoSize);
+				ViewportPanel::GetGizmoClipSize(image.Size, ImGui::GetStyle().FontScaleDpi));
+		}
+
+		// The vertices the Scene view drew last in a color (its RGB, any alpha) within `reach` pixels of the gizmo's center.
+		std::vector<ImDrawVert> FindGizmoVertices(const ImVec4& color, float reach)
+		{
+			const ImGuiWindow* window = m_Editor.FindPanelWindow(EditorPanels::c_Viewport);
+			REQUIRE(window);
+			const ImU32 rgb = ImGui::ColorConvertFloat4ToU32(color) & ~IM_COL32_A_MASK;
+			const glm::vec2 center = GetGeometry().GetScreenCenter();
+			std::vector<ImDrawVert> vertices;
+			for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+			{
+				if ((vertex.col & ~IM_COL32_A_MASK) == rgb && glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center) < reach)
+					vertices.push_back(vertex);
+			}
+			return vertices;
 		}
 	private:
 		HarnessEditor m_Editor;
@@ -503,6 +522,53 @@ TEST_SUITE("Editor.UI.Gizmo")
 	TEST_CASE("The X and Z scale handles scale from the front")
 	{
 		EditorRig rig;
+		rig.SetView(0.0f, -20.0f);
+		CheckScaleAxis(rig, 0);
+		CheckScaleAxis(rig, 2);
+	}
+
+	TEST_CASE("The gizmo is as large on screen in a wide view as in a narrow one, and larger with the UI")
+	{
+		// The Z ring faces the camera from the front at eye level: a circle whose drawn vertices lie around its radius.
+		const auto measureRing = [](const ImGuiHarness::Specification& specification)
+		{
+			EditorRig rig(specification);
+			rig.SetView(0.0f, 0.0f);
+			rig.SetOperation(GizmoOperation::Rotate);
+			INFO("image ", rig.GetPanel().GetImageArea().Size.x, " x ", rig.GetPanel().GetImageArea().Size.y);
+			const std::vector<ImDrawVert> vertices = rig.FindGizmoVertices(UI::GetThemeColors().AxisZ, 400.0f);
+			REQUIRE(vertices.size() > 64);
+			const glm::vec2 center = rig.GetGeometry().GetScreenCenter();
+			float sum = 0.0f;
+			for (const ImDrawVert& vertex : vertices)
+				sum += glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center);
+			return sum / static_cast<float>(vertices.size());
+		};
+		const float wide = measureRing({ ImVec2(1920.0f, 1080.0f), 1.0f });
+		// The narrow view's image is taller than wide.
+		const float narrow = measureRing({ ImVec2(800.0f, 700.0f), 1.0f });
+		const float large = measureRing({ ImVec2(1920.0f, 1080.0f), 2.0f });
+		INFO("ring radius: ", wide, " pixels in the wide view, ", narrow, " in the narrow one, ", large, " at UI scale 2");
+		CHECK(wide == doctest::Approx(c_RingFactor * ViewportPanel::c_GizmoPixels).epsilon(0.02));
+		CHECK(narrow == doctest::Approx(wide).epsilon(0.02));
+		CHECK(large == doctest::Approx(2.0f * wide).epsilon(0.02));
+	}
+
+	TEST_CASE("At UI scale 2 handles are grabbed as far off as the UI is larger, and the front views' rings and scale handles work")
+	{
+		EditorRig rig({ ImVec2(1920.0f, 1080.0f), 2.0f });
+		// 12 pixels outside the face-on Z ring (8 pixels at UI scale 1).
+		rig.SetView(0.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		{
+			const GizmoGeometry geometry = rig.GetGeometry();
+			const glm::vec2 center = geometry.GetScreenCenter();
+			const glm::vec2 onRing = geometry.ToScreen(GetDrawnRing(geometry, 0)[16]);
+			const glm::vec2 outward = glm::normalize(onRing - center);
+			CheckDial(rig, onRing + outward * 12.0f, GetLoopAxis(0), "12 pixels outside the Z ring");
+		}
+		rig.SetView(0.0f, -30.0f);
+		CheckRing(rig, 2, { 1, 2, 7 });
 		rig.SetView(0.0f, -20.0f);
 		CheckScaleAxis(rig, 0);
 		CheckScaleAxis(rig, 2);

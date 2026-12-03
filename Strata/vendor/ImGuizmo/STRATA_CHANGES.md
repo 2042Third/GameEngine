@@ -28,3 +28,6 @@ code").
    previous frame drew). The view ring is picked within `ringPickDistance`, as the axis rings are (upstream: 4 pixels),
    and the ring nearest the mouse wins. `DrawRotationGizmo` draws the rings through the helpers picking uses
    (`ComputeRotationViewDirection`, `ComputeRotationRingScreen`, `IsRotationRingShown`).
+4. **Pick distances follow the UI scale.** `Style::PickDistanceScale` (1 by default) scales every distance in pixels
+   within which a press grabs a handle: the rings' and the view ring's (8), the axes' (12), the center square's (10 each
+   way) and the universal scale's band (17 to 23). The editor sets it to the UI scale with the line widths.

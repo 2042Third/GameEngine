@@ -126,7 +126,8 @@ namespace Strata
 			return ImGuizmo::TRANSLATE;
 		}
 
-		// The transform gizmo in the theme's axis colors, its lines as thick (relative to the text) at every UI scale.
+		// The transform gizmo in the theme's axis colors, its lines as thick and its handles as easy to grab (relative to the
+		// text) at every UI scale.
 		void ApplyGizmoStyle()
 		{
 			const UI::ThemeColors& colors = UI::GetThemeColors();
@@ -141,6 +142,7 @@ namespace Strata
 			style.ScaleLineCircleSize = defaults.ScaleLineCircleSize * scale;
 			style.HatchedAxisLineThickness = defaults.HatchedAxisLineThickness * scale;
 			style.CenterCircleSize = defaults.CenterCircleSize * scale;
+			style.PickDistanceScale = defaults.PickDistanceScale * scale;
 			style.Colors[ImGuizmo::DIRECTION_X] = colors.AxisX;
 			style.Colors[ImGuizmo::DIRECTION_Y] = colors.AxisY;
 			style.Colors[ImGuizmo::DIRECTION_Z] = colors.AxisZ;
@@ -150,6 +152,14 @@ namespace Strata
 			style.Colors[ImGuizmo::SELECTION] = UI::WithAlpha(colors.AccentHover, defaults.Colors[ImGuizmo::SELECTION].w);
 		}
 
+	}
+
+	float ViewportPanel::GetGizmoClipSize(const glm::vec2& imageSize, float uiScale)
+	{
+		// Clip space spans 2 across the image; ImGuizmo corrects lengths for the aspect ratio so that they are measured
+		// across the longer side.
+		const float longerSide = std::max(imageSize.x, imageSize.y);
+		return longerSide > 0.0f ? 2.0f * c_GizmoPixels * uiScale / longerSide : 0.0f;
 	}
 
 	EditorPanelWindowOptions ViewportPanel::GetWindowOptions(EditorPanelContext&)
@@ -1003,6 +1013,8 @@ namespace Strata
 
 		// Shown but inert while the camera is being dragged.
 		ApplyGizmoStyle();
+		// As large on screen in views of every size (ImGuizmo's default is a fraction of the view).
+		ImGuizmo::SetGizmoSizeClipSpace(GetGizmoClipSize(m_Image.Size, ImGui::GetStyle().FontScaleDpi));
 		ImGuizmo::Enable(m_CameraDrag == CameraDrag::None);
 		ImGuizmo::SetOrthographic(view.Camera.Orthographic);
 		ImGuizmo::SetDrawlist();

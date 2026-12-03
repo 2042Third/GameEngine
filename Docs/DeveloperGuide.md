@@ -4518,7 +4518,12 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (`Editor/TransformEdit.h`): selected entities without a selected ancestor follow the primary one, local transforms
   are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the transform's update signal so
   physics follows, and a drag is one undo step (while playing: the running scene, no undo). ImGuizmo only starts a drag
-  while no ImGui item is hovered, so the image is a plain `Dummy` while the mouse is over the gizmo.
+  while no ImGui item is hovered, so the image is a plain `Dummy` while the mouse is over the gizmo. The gizmo is
+  Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
+  `ViewportPanel::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
+  grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the
+  mouse sweeps around the gizmo's center, as Blender's do, so rings seen edge-on still turn; the view ring lies outside
+  the axis rings (1.2 times their radius) and the ring nearest the mouse wins.
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
   in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
   renderResolution)`: `Input::GetViewportSize` is then the rendered resolution, which mouse positions, the game's window

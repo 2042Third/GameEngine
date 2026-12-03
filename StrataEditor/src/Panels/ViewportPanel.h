@@ -60,6 +60,12 @@ namespace Strata
 		static constexpr double c_AgentFlashSeconds = 0.6;
 		// The chip shows the latest automation command while a client is connected, and this long after it ran.
 		static constexpr double c_AgentChipSeconds = 60.0;
+		// The length of the transform gizmo's axes on screen, in UI units at UI scale 1, in a view of every size (Blender's
+		// gizmos are about as large).
+		static constexpr float c_GizmoPixels = 75.0f;
+		// ImGuizmo's size of the gizmo (in clip space across the image's longer side, as ImGuizmo measures it) that draws its
+		// axes c_GizmoPixels long at the UI scale, in an image of `imageSize` UI units.
+		static float GetGizmoClipSize(const glm::vec2& imageSize, float uiScale);
 
 		// The clock the agent chip and the outline go by: std::chrono::steady_clock's unless one is given (tests give their
 		// own, so that what they see does not depend on how long their frames take). AutomationActivity::Finished is a time

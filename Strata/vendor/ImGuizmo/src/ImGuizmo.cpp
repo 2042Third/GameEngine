@@ -642,6 +642,7 @@ namespace IMGUIZMO_NAMESPACE
       ScaleLineCircleSize        = 6.0f;
       HatchedAxisLineThickness   = 6.0f;
       CenterCircleSize           = 6.0f;
+      PickDistanceScale          = 1.0f;
 
       // initialize default colors
       Colors[DIRECTION_X]           = ImVec4(0.666f, 0.000f, 0.000f, 1.000f);
@@ -1236,8 +1237,10 @@ namespace IMGUIZMO_NAMESPACE
 
       ImVec2 centerSSpace = worldToPos(makeVect(0.f, 0.f), gContext.mMVP);
       gContext.mScreenSquareCenter = centerSSpace;
-      gContext.mScreenSquareMin = ImVec2(centerSSpace.x - 10.f, centerSSpace.y - 10.f);
-      gContext.mScreenSquareMax = ImVec2(centerSSpace.x + 10.f, centerSSpace.y + 10.f);
+      // Strata: the pick distances follow PickDistanceScale.
+      const float screenSquareHalf = 10.f * gContext.mStyle.PickDistanceScale;
+      gContext.mScreenSquareMin = ImVec2(centerSSpace.x - screenSquareHalf, centerSSpace.y - screenSquareHalf);
+      gContext.mScreenSquareMax = ImVec2(centerSSpace.x + screenSquareHalf, centerSSpace.y + screenSquareHalf);
 
       ComputeCameraRay(gContext.mRayOrigin, gContext.mRayVector);
    }
@@ -2188,7 +2191,7 @@ namespace IMGUIZMO_NAMESPACE
          (void)posOnPlanScreen;
          vec_t closestPointOnAxis = PointOnSegment(makeVect(io.MousePos), makeVect(axisStartOnScreen), makeVect(axisEndOnScreen));
 
-         if ((closestPointOnAxis - makeVect(io.MousePos)).Length() < 12.f) // pixel size
+         if ((closestPointOnAxis - makeVect(io.MousePos)).Length() < 12.f * gContext.mStyle.PickDistanceScale) // pixel size (Strata: scaled)
          {
             if (!isAxisMasked)
                type = static_cast<MOVETYPE>(MT_SCALE_X + i);
@@ -2199,7 +2202,7 @@ namespace IMGUIZMO_NAMESPACE
 
       vec_t deltaScreen = { io.MousePos.x - gContext.mScreenSquareCenter.x, io.MousePos.y - gContext.mScreenSquareCenter.y, 0.f, 0.f };
       float dist = deltaScreen.Length();
-      if (Contains(op, SCALEU) && dist >= 17.0f && dist < 23.0f)
+      if (Contains(op, SCALEU) && dist >= 17.0f * gContext.mStyle.PickDistanceScale && dist < 23.0f * gContext.mStyle.PickDistanceScale) // Strata: scaled
       {
          type = MT_SCALE_XYZ;
       }
@@ -2225,7 +2228,7 @@ namespace IMGUIZMO_NAMESPACE
             ImVec2 worldDirSSpace = worldToPos((dirAxis * markerScale) * gContext.mScreenFactor, gContext.mMVPLocal);
 
             float distance = sqrtf(ImLengthSqr(worldDirSSpace - io.MousePos));
-            if (distance < 12.f)
+            if (distance < 12.f * gContext.mStyle.PickDistanceScale) // Strata: scaled
             {
                type = static_cast<MOVETYPE>(MT_SCALE_X + i);
             }
@@ -2247,7 +2250,7 @@ namespace IMGUIZMO_NAMESPACE
       MOVETYPE type = MT_NONE;
       // Strata: the ring nearest the mouse on screen, measured against what is drawn. The plane intersection this
       // replaces maps a ring seen edge-on to a point at its middle, so such rings could not be grabbed where they show.
-      float bestDistance = ringPickDistance;
+      float bestDistance = ringPickDistance * gContext.mStyle.PickDistanceScale;
 
       // Strata: the view ring as this frame draws it, picked within the same distance as the axis rings.
       const vec_t viewDirNormalized = ComputeRotationViewDirection();
@@ -2328,7 +2331,7 @@ namespace IMGUIZMO_NAMESPACE
          const ImVec2 axisEndOnScreen = worldToPos(gContext.mModel.v.position + dirAxis * gContext.mScreenFactor, gContext.mViewProjection) - ImVec2(gContext.mX, gContext.mY);
 
          vec_t closestPointOnAxis = PointOnSegment(screenCoord, makeVect(axisStartOnScreen), makeVect(axisEndOnScreen));
-         if ((closestPointOnAxis - screenCoord).Length() < 12.f && Intersects(op, static_cast<OPERATION>(TRANSLATE_X << i))) // pixel size
+         if ((closestPointOnAxis - screenCoord).Length() < 12.f * gContext.mStyle.PickDistanceScale && Intersects(op, static_cast<OPERATION>(TRANSLATE_X << i))) // pixel size (Strata: scaled)
          {
             if (isAxisMasked)
                break;

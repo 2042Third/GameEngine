@@ -340,6 +340,9 @@ namespace IMGUIZMO_NAMESPACE
       float ScaleLineCircleSize;        // Size of circle at the end of lines for scale gizmo
       float HatchedAxisLineThickness;   // Thickness of hatched axis lines
       float CenterCircleSize;           // Size of circle at the center of the translate/scale gizmo
+      // Strata: scales every distance in pixels within which a press grabs a handle (set with the UI's scale, so that
+      // handles are as easy to grab at every display scale).
+      float PickDistanceScale;
 
       ImVec4 Colors[COLOR::COUNT];
    };
