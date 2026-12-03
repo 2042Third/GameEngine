@@ -960,26 +960,33 @@ namespace Strata
 
 		const entt::registry& registry = m_Scene.GetRegistry();
 		// The shared assets first, once per set: requests and bindings (main thread). Sets without users are free slots.
+		bool graphs = false;
 		for (AssetSet& set : m_Sets)
 		{
-			if (set.Users > 0)
-				ResolveSet(set);
+			if (set.Users == 0)
+				continue;
+			ResolveSet(set);
+			graphs = graphs || set.Graph;
 		}
 		// Where graph animators are (main thread: the scene computes world transforms of entities that moved), which their
-		// nodes and tasks read; jobs only read it.
-		for (AnimatorRecord& record : m_Records)
+		// nodes and tasks read; jobs only read it. Only graphs of sets that still have one step (the others are synchronized
+		// first, which makes the instance again or drops it), so scenes without graphs skip the walk over the records.
+		if (graphs)
 		{
-			if (record.Removed || !record.Graph)
-				continue;
-			bool nonUniform = false;
-			record.Graph->WorldTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)), &nonUniform);
-			if (nonUniform && !record.Graph->ScaleReported)
+			for (AnimatorRecord& record : m_Records)
 			{
-				// Graphs place joints at world-space targets through one scale; once per graph instance.
-				record.Graph->ScaleReported = true;
-				const NameComponent* name = m_Scene.GetRegistry().try_get<NameComponent>(record.Handle);
-				ST_CORE_WARN("Animator '{}': its animation graph takes the entity's non-uniform scale as the uniform scale {}",
-					name ? name->Name : std::string(), record.Graph->WorldTransform.Scale);
+				if (record.Removed || !record.Graph)
+					continue;
+				bool nonUniform = false;
+				record.Graph->WorldTransform = ToAnimationTransform(m_Scene.GetWorldTransform(Entity(record.Handle, &m_Scene)), &nonUniform);
+				if (nonUniform && !record.Graph->ScaleReported)
+				{
+					// Graphs place joints at world-space targets through one scale; once per graph instance.
+					record.Graph->ScaleReported = true;
+					const NameComponent* name = m_Scene.GetRegistry().try_get<NameComponent>(record.Handle);
+					ST_CORE_WARN("Animator '{}': its animation graph takes the entity's non-uniform scale as the uniform scale {}",
+						name ? name->Name : std::string(), record.Graph->WorldTransform.Scale);
+				}
 			}
 		}
 

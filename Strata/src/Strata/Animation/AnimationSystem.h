@@ -295,6 +295,9 @@ namespace Strata
 			UUID ID = UUID::Null(); // The entity's (what SkinComponents and AttachToJointComponents name)
 			bool Removed = false; // The component went away (the record leaves at the next CompactRecords)
 			uint32_t Set = c_NoSet;
+			// Graph controllers: the graph it plays (made once its set's graph assets are in). Beside the fields every update
+			// reads, so animators without a graph pay no other cache line for asking.
+			Scope<GraphPlayback> Graph;
 			AnimatorInstance Instance;
 			bool Active = false;
 			std::vector<glm::mat4> Pose; // Model space, per joint of the skeleton
@@ -332,9 +335,7 @@ namespace Strata
 			bool ReachRootMotion = false;
 			std::vector<AnimatorFiredEvent> Events;
 
-			// Graph controllers: the graph it plays (made once its set's graph assets are in), and the parameter values given
-			// before that.
-			Scope<GraphPlayback> Graph;
+			// Graph controllers: the parameter values given before the graph was made (Graph, above).
 			std::vector<GraphParameterSetting> PendingGraphParameters;
 			// A state Play or CrossFade forced before the graph instance was made (applied when it is).
 			std::optional<std::string> PendingGraphState;
