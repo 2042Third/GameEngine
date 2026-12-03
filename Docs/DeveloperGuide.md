@@ -417,7 +417,8 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
-  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorData and Editor. Settling holds `Physics.Settling`, whose
+  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorGizmo, EditorData and Editor. EditorGizmo holds
+  `Editor.UI.Gizmo` (the transform gizmo driven through real input), which EditorUI leaves out. Settling holds `Physics.Settling`, whose
   settle scenes alone take most of a minute in Debug. LoaderFaults holds `Scripting.LoaderFaults`, the tests that load
   modules crashing in their static initialization in the test process: on Linux the crash leaves the dynamic loader's
   lock held by the main thread, so any other thread that needs it later (a job thread's first `thread_local` with a

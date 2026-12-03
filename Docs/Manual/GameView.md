@@ -15,8 +15,11 @@ The editor shows the world in two views, docked as tabs of one panel by default:
 
 A click in the Scene view selects what is under the pointer when you release the button, so a drag never changes the
 selection, and a click inside the transform gizmo's circle but off its handles selects what is behind it. The gizmo's
-handle under the pointer is drawn in the accent color, thicker, so you can see what a press would take. While you drag
-a handle, **Esc** or a right click cancels the drag: the selection goes back where it was, and nothing is added to undo.
+handle under the pointer is drawn in the accent color, thicker, so you can see what a press would take. Turn a rotation
+ring as in Blender: press on it and move the pointer around the gizmo's center; the object turns by the angle you sweep.
+A ring seen edge-on (a line) turns the same way, by circling the center, not by sliding along the line. While you drag a
+handle, **Esc** or a right click cancels the drag: the selected objects go back where they were, and nothing is added to
+undo.
 
 Pressing Play brings the Game view forward and gives it the keyboard, so the game gets your input; Stop brings the Scene
 view back. Drag a tab beside the other to see both at once. To look through the game's camera in the Scene view (with the
