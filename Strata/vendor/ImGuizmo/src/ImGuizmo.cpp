@@ -729,6 +729,11 @@ namespace IMGUIZMO_NAMESPACE
       vec_t mRotationVectorSource;
       float mRotationAngle;
       float mRotationAngleOrigin;
+      // Strata: the angle is measured around the gizmo's projected center on screen (as Blender's rotate does), so no
+      // view angle leaves a ring dead; the plane only gives the axis.
+      ImVec2 mRotationMouseLast;
+      float mRotationAccumulated = 0.f;
+      float mRotationScreenSign = 1.f;
       //vec_t mWorldToLocalAxis;
 
       // scale
@@ -1375,6 +1380,41 @@ namespace IMGUIZMO_NAMESPACE
       float angle = acosf(acosAngle);
       angle *= (Dot(localPos, perpendicularVector) < 0.f) ? 1.f : -1.f;
       return angle;
+   }
+
+   // Strata: the direction toward the camera in model space, as DrawRotationGizmo orients the half rings.
+   static vec_t ComputeRotationViewDirection()
+   {
+      vec_t viewDirNormalized;
+      matrix_t viewInverse;
+      viewInverse.Inverse(*(matrix_t*)&gContext.mViewMat);
+      if (gContext.mIsOrthographic)
+      {
+         viewDirNormalized = -viewInverse.v.dir;
+      }
+      else
+      {
+         const float handSign = (Dot(Cross(viewInverse.v.right, viewInverse.v.up), viewInverse.v.dir) >= 0.f) ? 1.f : -1.f;
+         viewDirNormalized = Normalized(gContext.mCameraDir) * handSign;
+      }
+      viewDirNormalized.TransformVector(gContext.mModelInverse);
+      return viewDirNormalized;
+   }
+
+   // Strata: the screen points of the ring DrawRotationGizmo draws for its loop index (0: Z, 1: Y, 2: X).
+   static int ComputeRotationRingScreen(int axis, int circleMul, const vec_t& viewDirNormalized, ImVec2* circlePos)
+   {
+      const bool rightHanded = gContext.mProjectionMat.m[2][3] < 0.f;
+      const float angleStart = atan2f(viewDirNormalized[(4 - axis) % 3], viewDirNormalized[(3 - axis) % 3]) + (gContext.mIsOrthographic ? ZPI : -ZPI) * 0.5f + (rightHanded ? 0.f : ZPI);
+      const int count = circleMul * halfCircleSegmentCount + 1;
+      for (int i = 0; i < count; i++)
+      {
+         float ng = angleStart + (float)circleMul * ZPI * ((float)i / (float)(circleMul * halfCircleSegmentCount));
+         vec_t axisPos = makeVect(cosf(ng), sinf(ng), 0.f);
+         vec_t pos = makeVect(axisPos[axis], axisPos[(axis + 1) % 3], axisPos[(axis + 2) % 3]) * gContext.mScreenFactor * rotationDisplayFactor;
+         circlePos[i] = worldToPos(pos, gContext.mMVP);
+      }
+      return count;
    }
 
    static void DrawRotationGizmo(OPERATION op, MOVETYPE type)
@@ -2146,9 +2186,11 @@ namespace IMGUIZMO_NAMESPACE
          const ImVec2 axisStartOnScreen = worldToPos(gContext.mModelLocal.v.position + dirAxis * gContext.mScreenFactor * startOffset, gContext.mViewProjection);
          const ImVec2 axisEndOnScreen = worldToPos(gContext.mModelLocal.v.position + dirAxis * gContext.mScreenFactor * endOffset, gContext.mViewProjection);
 
-         vec_t closestPointOnAxis = PointOnSegment(makeVect(posOnPlanScreen), makeVect(axisStartOnScreen), makeVect(axisEndOnScreen));
+         // Strata: the mouse itself, as GetMoveType does.
+         (void)posOnPlanScreen;
+         vec_t closestPointOnAxis = PointOnSegment(makeVect(io.MousePos), makeVect(axisStartOnScreen), makeVect(axisEndOnScreen));
 
-         if ((closestPointOnAxis - makeVect(posOnPlanScreen)).Length() < 12.f) // pixel size
+         if ((closestPointOnAxis - makeVect(io.MousePos)).Length() < 12.f) // pixel size
          {
             if (!isAxisMasked)
                type = static_cast<MOVETYPE>(MT_SCALE_X + i);
@@ -2206,6 +2248,9 @@ namespace IMGUIZMO_NAMESPACE
 
       ImGuiIO& io = ImGui::GetIO();
       MOVETYPE type = MT_NONE;
+      // Strata: the ring nearest the mouse on screen, measured against what is drawn. The plane intersection this
+      // replaces maps a ring seen edge-on to a point at its middle, so such rings could not be grabbed where they show.
+      float bestDistance = 8.f; // pixel size
 
       vec_t deltaScreen = { io.MousePos.x - gContext.mScreenSquareCenter.x, io.MousePos.y - gContext.mScreenSquareCenter.y, 0.f, 0.f };
       float dist = deltaScreen.Length();
@@ -2214,47 +2259,34 @@ namespace IMGUIZMO_NAMESPACE
          if (!isNoAxesMasked)
             return MT_NONE;
          type = MT_ROTATE_SCREEN;
+         bestDistance = fabsf(dist - gContext.mRadiusSquareCenter);
       }
 
-      const vec_t planNormals[] = { gContext.mModel.v.right, gContext.mModel.v.up, gContext.mModel.v.dir };
-
-      vec_t modelViewPos;
-      modelViewPos.TransformPoint(gContext.mModel.v.position, gContext.mViewMat);
-
-      for (int i = 0; i < 3 && type == MT_NONE; i++)
+      const vec_t viewDirNormalized = ComputeRotationViewDirection();
+      const bool hasRSC = Intersects(op, ROTATE_SCREEN);
+      for (int axis = 0; axis < 3; axis++)
       {
-         if(!Intersects(op, static_cast<OPERATION>(ROTATE_X << i)))
+         if (!Intersects(op, static_cast<OPERATION>(ROTATE_Z >> axis)))
          {
             continue;
          }
-         bool isAxisMasked = ((1 << i) & gContext.mAxisMask) != 0;
-         // pickup plan
-         vec_t pickupPlan = BuildPlan(gContext.mModel.v.position, planNormals[i]);
-
-         const float len = IntersectRayPlane(gContext.mRayOrigin, gContext.mRayVector, pickupPlan);
-         const vec_t intersectWorldPos = gContext.mRayOrigin + gContext.mRayVector * len;
-         vec_t intersectViewPos;
-         intersectViewPos.TransformPoint(intersectWorldPos, gContext.mViewMat);
-
-         if (ImAbs(modelViewPos.z) - ImAbs(intersectViewPos.z) < -FLT_EPSILON)
+         const bool isAxisMasked = ((1 << (2 - axis)) & gContext.mAxisMask) != 0;
+         if ((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked)
          {
             continue;
          }
-
-         const vec_t localPos = intersectWorldPos - gContext.mModel.v.position;
-         vec_t idealPosOnCircle = Normalized(localPos);
-         idealPosOnCircle.TransformVector(gContext.mModelInverse);
-         const ImVec2 idealPosOnCircleScreen = worldToPos(idealPosOnCircle * rotationDisplayFactor * gContext.mScreenFactor, gContext.mMVP);
-
-         //gContext.mDrawList->AddCircle(idealPosOnCircleScreen, 5.f, IM_COL32_WHITE);
-         const ImVec2 distanceOnScreen = idealPosOnCircleScreen - io.MousePos;
-
-         const float distance = makeVect(distanceOnScreen).Length();
-         if (distance < 8.f) // pixel size
+         const int circleMul = hasRSC ? 1 : 2;
+         ImVec2* circlePos = (ImVec2*)alloca(sizeof(ImVec2) * (circleMul * halfCircleSegmentCount + 1));
+         const int count = ComputeRotationRingScreen(axis, circleMul, viewDirNormalized, circlePos);
+         for (int i = 0; i + 1 < count; i++)
          {
-            if ((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked)
-               break;
-            type = static_cast<MOVETYPE>(MT_ROTATE_X + i);
+            const vec_t closest = PointOnSegment(makeVect(io.MousePos), makeVect(circlePos[i]), makeVect(circlePos[i + 1]));
+            const float distance = (closest - makeVect(io.MousePos)).Length();
+            if (distance < bestDistance)
+            {
+               bestDistance = distance;
+               type = static_cast<MOVETYPE>(MT_ROTATE_Z - axis);
+            }
          }
       }
 
@@ -2482,7 +2514,18 @@ namespace IMGUIZMO_NAMESPACE
             const vec_t movePlanNormal[] = { gContext.mModelLocal.v.up, gContext.mModelLocal.v.dir, gContext.mModelLocal.v.right, gContext.mModelLocal.v.dir, gContext.mModelLocal.v.up, gContext.mModelLocal.v.right, -gContext.mCameraDir };
             // pickup plan
 
-            gContext.mTranslationPlan = BuildPlan(gContext.mModelLocal.v.position, movePlanNormal[type - MT_SCALE_X]);
+            vec_t planeNormal = movePlanNormal[type - MT_SCALE_X];
+            // Strata: a single axis drags on the plane through it that faces the camera most, so an axis seen from the
+            // front does not drag on a plane seen edge-on.
+            if (type >= MT_SCALE_X && type <= MT_SCALE_Z)
+            {
+               const vec_t axis = Normalized(makeVect(gContext.mModelLocal.m[type - MT_SCALE_X][0], gContext.mModelLocal.m[type - MT_SCALE_X][1], gContext.mModelLocal.m[type - MT_SCALE_X][2]));
+               const vec_t toCamera = gContext.mIsOrthographic ? gContext.mCameraDir : Normalized(gContext.mCameraEye - gContext.mModelLocal.v.position);
+               const vec_t facing = toCamera - axis * Dot(toCamera, axis);
+               if (facing.Length() > 0.001f)
+                  planeNormal = Normalized(facing);
+            }
+            gContext.mTranslationPlan = BuildPlan(gContext.mModelLocal.v.position, planeNormal);
             const float len = IntersectRayPlane(gContext.mRayOrigin, gContext.mRayVector, gContext.mTranslationPlan);
             gContext.mTranslationPlanOrigin = gContext.mRayOrigin + gContext.mRayVector * len;
             gContext.mMatrixOrigin = gContext.mModelLocal.v.position;
@@ -2622,7 +2665,24 @@ namespace IMGUIZMO_NAMESPACE
             const float len = IntersectRayPlane(gContext.mRayOrigin, gContext.mRayVector, gContext.mTranslationPlan);
             vec_t localPos = gContext.mRayOrigin + gContext.mRayVector * len - gContext.mModel.v.position;
             gContext.mRotationVectorSource = Normalized(localPos);
-            gContext.mRotationAngleOrigin = ComputeAngleOnPlan();
+            // Strata: the angle starts at zero and follows the mouse around the projected center.
+            gContext.mRotationAngleOrigin = 0.f;
+            gContext.mRotationAccumulated = 0.f;
+            gContext.mRotationMouseLast = io.MousePos;
+            const vec_t planeNormal = makeVect(gContext.mTranslationPlan.x, gContext.mTranslationPlan.y, gContext.mTranslationPlan.z);
+            vec_t towardViewer;
+            if (gContext.mIsOrthographic)
+            {
+               matrix_t viewInverse;
+               viewInverse.Inverse(gContext.mViewMat);
+               const float handSign = (Dot(Cross(viewInverse.v.right, viewInverse.v.up), viewInverse.v.dir) >= 0.f) ? 1.f : -1.f;
+               towardViewer = gContext.mCameraDir * handSign;
+            }
+            else
+            {
+               towardViewer = gContext.mCameraEye - gContext.mModel.v.position;
+            }
+            gContext.mRotationScreenSign = Dot(planeNormal, towardViewer) >= 0.f ? 1.f : -1.f;
          }
       }
 
@@ -2634,7 +2694,25 @@ namespace IMGUIZMO_NAMESPACE
 #else
          ImGui::CaptureMouseFromApp();
 #endif
-         gContext.mRotationAngle = ComputeAngleOnPlan();
+         {
+            // Strata: counterclockwise on screen is a right-handed turn about an axis that points at the viewer.
+            const ImVec2 center = worldToPos(gContext.mModel.v.position, gContext.mViewProjection);
+            const ImVec2 previous = gContext.mRotationMouseLast - center;
+            const ImVec2 current = io.MousePos - center;
+            const float minimumRadius = 2.f; // pixel size: the angle around the center is undefined on it
+            if (ImLengthSqr(previous) > minimumRadius * minimumRadius && ImLengthSqr(current) > minimumRadius * minimumRadius)
+            {
+               const float cross = previous.x * current.y - previous.y * current.x;
+               const float dot = previous.x * current.x + previous.y * current.y;
+               gContext.mRotationAccumulated += -atan2f(cross, dot) * gContext.mRotationScreenSign;
+               gContext.mRotationMouseLast = io.MousePos;
+            }
+            else if (ImLengthSqr(current) > minimumRadius * minimumRadius)
+            {
+               gContext.mRotationMouseLast = io.MousePos;
+            }
+         }
+         gContext.mRotationAngle = gContext.mRotationAccumulated;
          if (snap)
          {
             float snapInRadian = snap[0] * DEG2RAD;

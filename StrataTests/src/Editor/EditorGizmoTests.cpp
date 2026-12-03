@@ -1,0 +1,526 @@
+#include <doctest/doctest.h>
+
+#include "Editor/HarnessEditor.h"
+#include "Editor/ImGuiHarness.h"
+#include "Editor/ViewportRenderer.h"
+#include "Panels/ViewportPanel.h"
+#include "UI/EditorPanelRegistry.h"
+
+#include <Strata/Math/Math.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <imgui.h>
+#include <ImGuizmo.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+// The transform gizmo driven through real ImGui input, as a person drags its handles: perspective views through the editor's
+// Scene view, orthographic ones through ImGuizmo alone (the editor has no orthographic view yet). The cases are the views
+// where the unmodified ImGuizmo left rings and scale handles dead (the gizmo study, Strata/vendor/ImGuizmo/STRATA_CHANGES.md).
+namespace
+{
+
+	constexpr float c_Pi = 3.14159265358979323846f;
+	// ImGuizmo's default size of the gizmo in clip space, and the ring's size relative to the axes (rotationDisplayFactor).
+	constexpr float c_DefaultGizmoSize = 0.1f;
+	constexpr float c_RingFactor = 1.2f;
+	// A dial gesture turns by this much around the gizmo's center on screen; the entity turns by about as much.
+	constexpr float c_DialDegrees = 40.0f;
+
+	// The gizmo's geometry for a frame, computed as ImGuizmo computes it from the same matrices (World mode).
+	struct GizmoGeometry
+	{
+		glm::mat4 ViewProjection { 1.0f };
+		glm::mat4 InverseView { 1.0f };
+		glm::vec2 Min { 0.0f };
+		glm::vec2 Size { 1.0f };
+		glm::vec3 Center { 0.0f };
+		float ScreenFactor = 1.0f;
+		bool Orthographic = false;
+		bool RightHandedProjection = true;
+
+		glm::vec2 ToScreen(const glm::vec3& point) const
+		{
+			const glm::vec4 clip = ViewProjection * glm::vec4(point, 1.0f);
+			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+			return Min + glm::vec2((ndc.x * 0.5f + 0.5f) * Size.x, (0.5f - ndc.y * 0.5f) * Size.y);
+		}
+
+		glm::vec2 GetScreenCenter() const { return ToScreen(Center); }
+
+		// The direction from the gizmo toward the person looking at it.
+		glm::vec3 GetTowardViewer() const
+		{
+			if (Orthographic)
+				return glm::normalize(glm::vec3(InverseView[2]));
+			return glm::normalize(glm::vec3(InverseView[3]) - Center);
+		}
+	};
+
+	GizmoGeometry ComputeGeometry(const glm::mat4& view, const glm::mat4& projection, bool orthographic, const glm::vec2& min, const glm::vec2& size,
+		const glm::vec3& center, float gizmoSize)
+	{
+		GizmoGeometry geometry;
+		geometry.ViewProjection = projection * view;
+		geometry.InverseView = glm::inverse(view);
+		geometry.Min = min;
+		geometry.Size = size;
+		geometry.Center = center;
+		geometry.Orthographic = orthographic;
+		geometry.RightHandedProjection = projection[2][3] < 0.0f;
+		// ComputeContext: the clip-space length of the camera's right vector at the gizmo, corrected for the aspect ratio.
+		const glm::vec3 right = glm::vec3(geometry.InverseView[0]);
+		const glm::vec4 start = geometry.ViewProjection * glm::vec4(center, 1.0f);
+		const glm::vec4 end = geometry.ViewProjection * glm::vec4(center + right, 1.0f);
+		glm::vec2 axis = glm::vec2(end) / end.w - glm::vec2(start) / start.w;
+		const float ratio = size.x / size.y;
+		if (ratio < 1.0f)
+			axis.x *= ratio;
+		else
+			axis.y /= ratio;
+		geometry.ScreenFactor = gizmoSize / glm::length(axis);
+		return geometry;
+	}
+
+	// The half ring DrawRotationGizmo draws for its loop index (0: the Z ring, 1: Y, 2: X): 65 points in the world.
+	std::vector<glm::vec3> GetDrawnRing(const GizmoGeometry& geometry, int loop)
+	{
+		const glm::vec3 viewDirection = geometry.Orthographic ? -glm::normalize(glm::vec3(geometry.InverseView[2]))
+			: glm::normalize(glm::vec3(geometry.InverseView[2]));
+		const float angleStart = std::atan2(viewDirection[(4 - loop) % 3], viewDirection[(3 - loop) % 3])
+			+ (geometry.Orthographic ? c_Pi : -c_Pi) * 0.5f + (geometry.RightHandedProjection ? 0.0f : c_Pi);
+		std::vector<glm::vec3> points;
+		for (int i = 0; i <= 64; i++)
+		{
+			const float angle = angleStart + c_Pi * static_cast<float>(i) / 64.0f;
+			const glm::vec3 onAxes(std::cos(angle), std::sin(angle), 0.0f);
+			const glm::vec3 position(onAxes[loop], onAxes[(loop + 1) % 3], onAxes[(loop + 2) % 3]);
+			points.push_back(geometry.Center + position * geometry.ScreenFactor * c_RingFactor);
+		}
+		return points;
+	}
+
+	// The radius of the view ring ImGuizmo draws around the rings (mRadiusSquareCenter).
+	float GetViewRingRadius(const GizmoGeometry& geometry)
+	{
+		float radius = 0.06f * geometry.Size.y;
+		for (int loop = 0; loop < 3; loop++)
+			radius = std::max(radius, glm::length(geometry.ToScreen(GetDrawnRing(geometry, loop)[0]) - geometry.GetScreenCenter()));
+		return radius;
+	}
+
+	// Counterclockwise as the viewer sees it (screen y points down).
+	float AngleAround(const glm::vec2& point, const glm::vec2& center)
+	{
+		return std::atan2(-(point.y - center.y), point.x - center.x);
+	}
+
+	glm::vec3 GetLoopAxis(int loop)
+	{
+		glm::vec3 axis(0.0f);
+		axis[2 - loop] = 1.0f;
+		return axis;
+	}
+
+	const char* GetLoopName(int loop)
+	{
+		static const char* const s_Names[3] = { "Z ring", "Y ring", "X ring" };
+		return s_Names[loop];
+	}
+
+	// The entity's rotation and scale, as the gizmo left them.
+	struct Pose
+	{
+		glm::quat Rotation { 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 Scale { 1.0f };
+	};
+
+	// What draws the gizmo: the editor's Scene view, or ImGuizmo alone.
+	class GizmoRig
+	{
+	public:
+		virtual ~GizmoRig() = default;
+
+		virtual ImGuiHarness& GetHarness() = 0;
+		virtual void Frames(int count) = 0;
+		virtual void SetOperation(GizmoOperation operation) = 0;
+		// The entity back at the gizmo's center, unrotated and at scale 1; then a frame.
+		virtual void ResetEntity() = 0;
+		virtual Pose GetPose() = 0;
+		virtual GizmoGeometry GetGeometry() = 0;
+
+		// Hovers `from` for `hoverFrames` frames, presses, moves through `path` one frame per point and releases. False when the
+		// gizmo did not take the press.
+		bool Drag(const glm::vec2& from, const std::vector<glm::vec2>& path, int hoverFrames = 3)
+		{
+			ImGuiHarness& harness = GetHarness();
+			harness.MoveMouse(ImVec2(from.x, from.y));
+			Frames(hoverFrames);
+			harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			Frames(1);
+			const bool grabbed = ImGuizmo::IsUsingAny();
+			for (const glm::vec2& point : path)
+			{
+				harness.MoveMouse(ImVec2(point.x, point.y));
+				Frames(1);
+			}
+			harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			Frames(1);
+			// Away from the gizmo, so the next hover starts fresh.
+			const GizmoGeometry geometry = GetGeometry();
+			harness.MoveMouse(ImVec2(geometry.Min.x + 4.0f, geometry.Min.y + geometry.Size.y - 4.0f));
+			Frames(1);
+			return grabbed;
+		}
+	};
+
+	// The editor at 1920 x 1080 with an entity selected at the editor camera's target.
+	class EditorRig : public GizmoRig
+	{
+	public:
+		explicit EditorRig(const ImGuiHarness::Specification& specification = { ImVec2(1920.0f, 1080.0f), 1.0f })
+			: m_Editor(specification, WithFeatureProject("EditorGizmo"))
+		{
+			m_Editor.Frames(2);
+			m_Center = m_Editor.Context().GetViewport().GetCamera().GetTarget();
+			const nlohmann::json created = m_Editor.Run("entity.create", { { "name", "GizmoTarget" },
+				{ "components", { { "Transform", { { "Translation", { m_Center.x, m_Center.y, m_Center.z } } } } } } });
+			const std::optional<UUID> id = UUIDFromJson(created["id"]);
+			REQUIRE(id);
+			m_Entity = *id;
+			m_EntityJson = created["id"];
+			m_Editor.Run("selection.set", { { "entities", { m_EntityJson } } });
+			m_Panel = m_Editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+			REQUIRE(m_Panel);
+			m_Editor.Context().GetViewport().GetSettings().Snap = false;
+			m_Editor.Frames(2);
+		}
+
+		HarnessEditor& GetEditor() { return m_Editor; }
+		Entity GetEntity() { return m_Editor.Context().GetActiveScene()->GetEntityByUUID(m_Entity); }
+		const ViewportPanel& GetPanel() const { return *m_Panel; }
+
+		void SetView(float yaw, float pitch)
+		{
+			EditorCamera& camera = m_Editor.Context().GetViewport().GetCamera();
+			camera.SetTarget(m_Center);
+			camera.SetOrientation(yaw, pitch);
+			ResetEntity();
+		}
+
+		ImGuiHarness& GetHarness() override { return m_Editor.Harness; }
+		void Frames(int count) override { m_Editor.Frames(count); }
+
+		void SetOperation(GizmoOperation operation) override
+		{
+			m_Editor.Context().GetViewport().GetSettings().Gizmo = operation;
+			m_Editor.Frames(1);
+		}
+
+		void ResetEntity() override
+		{
+			// A press the gizmo did not take is a click in the image, which may change the selection: select the entity again.
+			const Entity primary = m_Editor.Context().GetPrimarySelection();
+			if (!primary || primary.GetUUID() != m_Entity)
+				m_Editor.Run("selection.set", { { "entities", nlohmann::json::array({ m_EntityJson }) } });
+			Entity entity = GetEntity();
+			TransformComponent& transform = entity.GetComponent<TransformComponent>();
+			transform.Translation = m_Center;
+			transform.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+			transform.Scale = glm::vec3(1.0f);
+			entity.MarkModified<TransformComponent>();
+			m_Editor.Frames(2);
+		}
+
+		Pose GetPose() override
+		{
+			const TransformComponent& transform = GetEntity().GetComponent<TransformComponent>();
+			return { transform.Rotation, transform.Scale };
+		}
+
+		GizmoGeometry GetGeometry() override
+		{
+			const ViewportImageArea& image = m_Panel->GetImageArea();
+			const glm::uvec2 pixels = image.GetPixelSize();
+			const std::optional<ViewportView> view = ResolveSceneView(m_Editor.Context(), static_cast<float>(pixels.x) / static_cast<float>(pixels.y));
+			REQUIRE(view);
+			return ComputeGeometry(view->Camera.View, view->Camera.Projection, view->Camera.Orthographic, image.Min, image.Size, m_Center,
+				c_DefaultGizmoSize);
+		}
+	private:
+		HarnessEditor m_Editor;
+		const ViewportPanel* m_Panel = nullptr;
+		glm::vec3 m_Center { 0.0f };
+		UUID m_Entity;
+		nlohmann::json m_EntityJson;
+	};
+
+	// ImGuizmo alone in a window that fills the display, through an orthographic camera looking at the origin, as the
+	// editor calls it (World mode, the editor's operations).
+	class OrthographicRig : public GizmoRig
+	{
+	public:
+		// `eye`: where the camera is, looking at the origin with `up` up on screen.
+		OrthographicRig(const glm::vec3& eye, const glm::vec3& up)
+		{
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			m_View = glm::lookAt(eye, glm::vec3(0.0f), up);
+			const float halfHeight = 4.0f;
+			const float halfWidth = halfHeight * display.x / display.y;
+			m_Projection = Math::OrthographicReverseZ(-halfWidth, halfWidth, -halfHeight, halfHeight, 0.1f, 100.0f);
+			// ImGuizmo's state outlives harnesses: no drag of an earlier test carries over.
+			ImGuizmo::Enable(false);
+			ImGuizmo::Enable(true);
+			Frames(2);
+		}
+
+		ImGuiHarness& GetHarness() override { return m_Harness; }
+
+		void Frames(int count) override
+		{
+			for (int frame = 0; frame < count; frame++)
+				m_Harness.Frame([this]() { Draw(); });
+		}
+
+		void SetOperation(GizmoOperation operation) override
+		{
+			m_Operation = operation == GizmoOperation::Rotate ? ImGuizmo::ROTATE : ImGuizmo::SCALE;
+			Frames(1);
+		}
+
+		void ResetEntity() override
+		{
+			m_Model = glm::mat4(1.0f);
+			Frames(2);
+		}
+
+		Pose GetPose() override
+		{
+			Pose pose;
+			glm::mat3 rotation(m_Model);
+			for (int axis = 0; axis < 3; axis++)
+			{
+				pose.Scale[axis] = glm::length(rotation[axis]);
+				rotation[axis] /= pose.Scale[axis];
+			}
+			pose.Rotation = glm::quat_cast(rotation);
+			return pose;
+		}
+
+		GizmoGeometry GetGeometry() override
+		{
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			return ComputeGeometry(m_View, m_Projection, true, glm::vec2(0.0f), glm::vec2(display.x, display.y), glm::vec3(0.0f), c_DefaultGizmoSize);
+		}
+	private:
+		void Draw()
+		{
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			ImGuizmo::BeginFrame();
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(display);
+			ImGui::Begin("GizmoRig", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+			ImGuizmo::Enable(true);
+			ImGuizmo::SetGizmoSizeClipSpace(c_DefaultGizmoSize);
+			ImGuizmo::SetOrthographic(true);
+			ImGuizmo::SetDrawlist();
+			ImGuizmo::SetRect(0.0f, 0.0f, display.x, display.y);
+			ImGuizmo::Manipulate(&m_View[0][0], &m_Projection[0][0], m_Operation, ImGuizmo::WORLD, &m_Model[0][0]);
+			ImGui::End();
+		}
+	private:
+		ImGuiHarness m_Harness;
+		glm::mat4 m_View { 1.0f };
+		glm::mat4 m_Projection { 1.0f };
+		glm::mat4 m_Model { 1.0f };
+		ImGuizmo::OPERATION m_Operation = ImGuizmo::ROTATE;
+	};
+
+	// The turn a pose holds: degrees about an axis, the sign making it a turn of at most 180 degrees.
+	struct Turn
+	{
+		float Degrees = 0.0f;
+		glm::vec3 Axis { 0.0f, 0.0f, 1.0f };
+	};
+
+	Turn GetTurn(glm::quat rotation)
+	{
+		if (rotation.w < 0.0f)
+			rotation = -rotation;
+		Turn turn;
+		turn.Degrees = glm::degrees(2.0f * std::acos(std::min(rotation.w, 1.0f)));
+		const glm::vec3 axis(rotation.x, rotation.y, rotation.z);
+		if (glm::length(axis) > 1e-6f)
+			turn.Axis = glm::normalize(axis);
+		return turn;
+	}
+
+	// Presses at `grab` and turns the mouse 40 degrees counterclockwise around the gizmo's center on screen, as a person
+	// turns a dial; the entity must turn by about as much about `axis`, counterclockwise as the viewer sees it (unless the
+	// axis lies in the view, so that no direction can be seen).
+	void CheckDial(GizmoRig& rig, const glm::vec2& grab, const glm::vec3& axis, const std::string& what, int hoverFrames = 3)
+	{
+		INFO(what, " grabbed at (", grab.x, ", ", grab.y, ")");
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float radius = glm::length(grab - center);
+		REQUIRE(radius > 12.0f);
+		const float startAngle = AngleAround(grab, center);
+		std::vector<glm::vec2> path;
+		for (int step = 1; step <= 8; step++)
+		{
+			const float angle = startAngle + glm::radians(c_DialDegrees) * static_cast<float>(step) / 8.0f;
+			path.push_back(center + radius * glm::vec2(std::cos(angle), -std::sin(angle)));
+		}
+		CHECK(rig.Drag(grab, path, hoverFrames));
+		const Turn turn = GetTurn(rig.GetPose().Rotation);
+		INFO("turned ", turn.Degrees, " degrees about (", turn.Axis.x, ", ", turn.Axis.y, ", ", turn.Axis.z, ")");
+		CHECK(turn.Degrees > c_DialDegrees - 5.0f);
+		CHECK(turn.Degrees < c_DialDegrees + 5.0f);
+		CHECK(std::abs(glm::dot(turn.Axis, axis)) > 0.99f);
+		const glm::vec3 towardViewer = geometry.GetTowardViewer();
+		if (std::abs(glm::dot(axis, towardViewer)) > 0.05f)
+			CHECK(glm::dot(turn.Axis, towardViewer) > 0.0f);
+		rig.ResetEntity();
+	}
+
+	// Dials an axis ring from points along its drawn half (sample n of 8 eighths).
+	void CheckRing(GizmoRig& rig, int loop, std::initializer_list<int> samples, int hoverFrames = 3)
+	{
+		rig.SetOperation(GizmoOperation::Rotate);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const std::vector<glm::vec3> ring = GetDrawnRing(geometry, loop);
+		for (int sample : samples)
+			CheckDial(rig, geometry.ToScreen(ring[sample * 8]), GetLoopAxis(loop), std::string(GetLoopName(loop)) + " eighth " + std::to_string(sample), hoverFrames);
+	}
+
+	// Dials the view ring at four points.
+	void CheckViewRing(GizmoRig& rig)
+	{
+		rig.SetOperation(GizmoOperation::Rotate);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float radius = GetViewRingRadius(geometry);
+		for (int sample = 0; sample < 4; sample++)
+		{
+			const float angle = glm::radians(30.0f + 90.0f * static_cast<float>(sample));
+			const glm::vec2 grab = center + radius * glm::vec2(std::cos(angle), -std::sin(angle));
+			CheckDial(rig, grab, geometry.GetTowardViewer(), "view ring at " + std::to_string(30 + 90 * sample) + " degrees");
+		}
+	}
+
+	// Presses a scale handle at 60% of its axis and drags it 60 pixels outward: the scale along that axis grows, the others
+	// stay. `axisIndex`: 0 X, 1 Y, 2 Z.
+	void CheckScaleAxis(GizmoRig& rig, int axisIndex, int hoverFrames = 3)
+	{
+		rig.SetOperation(GizmoOperation::Scale);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		glm::vec3 axis(0.0f);
+		axis[axisIndex] = 1.0f;
+		// ImGuizmo draws an axis on the side where it looks longer on screen.
+		const glm::vec2 plus = geometry.ToScreen(geometry.Center + axis * geometry.ScreenFactor) - center;
+		const glm::vec2 minus = geometry.ToScreen(geometry.Center - axis * geometry.ScreenFactor) - center;
+		if (glm::length(minus) > glm::length(plus))
+			axis = -axis;
+		const glm::vec2 tip = geometry.ToScreen(geometry.Center + axis * geometry.ScreenFactor);
+		const glm::vec2 grab = geometry.ToScreen(geometry.Center + axis * geometry.ScreenFactor * 0.6f);
+		const float length = glm::length(tip - center);
+		INFO("scale axis ", "XYZ"[axisIndex], " grabbed at (", grab.x, ", ", grab.y, "), ", length, " pixels long");
+		REQUIRE(length > 20.0f);
+		const glm::vec2 direction = (tip - center) / length;
+		std::vector<glm::vec2> path;
+		for (int step = 1; step <= 6; step++)
+			path.push_back(grab + direction * (10.0f * static_cast<float>(step)));
+		CHECK(rig.Drag(grab, path, hoverFrames));
+		const glm::vec3 scale = rig.GetPose().Scale;
+		INFO("scale (", scale.x, ", ", scale.y, ", ", scale.z, ")");
+		CHECK(scale[axisIndex] > 1.5f);
+		for (int other = 0; other < 3; other++)
+		{
+			if (other != axisIndex)
+				CHECK(scale[other] == doctest::Approx(1.0f).epsilon(1e-4));
+		}
+		rig.ResetEntity();
+	}
+
+}
+
+TEST_SUITE("Editor.UI.Gizmo")
+{
+	TEST_CASE("Rings seen edge-on turn by as much as the dial gesture around the gizmo's center, the right way")
+	{
+		EditorRig rig;
+		// The X ring from the front: a vertical line through the center (its middle eighths lie on the center).
+		rig.SetView(0.0f, -30.0f);
+		CheckRing(rig, 2, { 1, 2, 7 });
+		// The Y ring level with the camera and just above it: a line and a thin ellipse.
+		for (const float pitch : { 0.0f, -5.0f })
+		{
+			INFO("pitch ", pitch);
+			rig.SetView(30.0f, pitch);
+			CheckRing(rig, 1, { 1, 2, 7 });
+		}
+	}
+
+	TEST_CASE("The view ring and a ring seen face-on turn by as much as the dial gesture, the right way")
+	{
+		EditorRig rig;
+		rig.SetView(45.0f, -30.0f);
+		CheckViewRing(rig);
+		// From the front at eye level the Z ring faces the camera.
+		rig.SetView(0.0f, 0.0f);
+		CheckRing(rig, 0, { 2, 3, 6 });
+	}
+
+	TEST_CASE("The X and Z scale handles scale from the front")
+	{
+		EditorRig rig;
+		rig.SetView(0.0f, -20.0f);
+		CheckScaleAxis(rig, 0);
+		CheckScaleAxis(rig, 2);
+	}
+
+	TEST_CASE("In orthographic Front, Top and Right views every ring not edge-on turns and every axis not toward the camera scales")
+	{
+		struct OrthographicView
+		{
+			const char* Name;
+			glm::vec3 Eye;
+			glm::vec3 Up;
+			int FacingLoop;    // The ring that faces the camera (the others are edge-on)
+			int HiddenAxis;    // The axis that points at the camera
+		};
+		const OrthographicView views[] = {
+			{ "Front", glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0, 2 },
+			{ "Top", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1, 1 },
+			{ "Right", glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 2, 0 },
+		};
+		for (const OrthographicView& view : views)
+		{
+			INFO(view.Name, " view");
+			OrthographicRig rig(view.Eye, view.Up);
+			CheckRing(rig, view.FacingLoop, { 2, 3, 6 });
+			CheckViewRing(rig);
+			for (int axis = 0; axis < 3; axis++)
+			{
+				if (axis != view.HiddenAxis)
+					CheckScaleAxis(rig, axis);
+			}
+		}
+	}
+}
