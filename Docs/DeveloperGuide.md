@@ -2542,10 +2542,15 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
   through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
 - **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
-  not set a Trigger here; a Float must be finite). States belong to state machines: `Play`, `CrossFade` and `PlayClip`
-  refuse graph animators (they reach graph state machines once those land), and the state queries answer as for no
-  state. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
-  `animation.info`). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
+  not set a Trigger here; a Float must be finite). `Play` and `CrossFade` force a state of the graph's state machines
+  through `AnimationGraphStates::Request` (a name, or `<machine node id>/<name>` when machines share it; a fade that is
+  finite and not negative): the machine takes it in its next update, which plays the target at its start as the
+  machine's own transitions do, so a fade lasts its seconds from the update after the call (version 1's fades count the
+  update they are asked before). Asked while the controller loads, the state waits for it (its name is checked then: a
+  state the graph lacks is reported once, as a warning). `PlayClip` refuses graph animators. The state queries answer
+  for the outermost machine that runs (until the next update, with the request); `animation.info` reports them for
+  graphs with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance
+  (tools, `animation.info`). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
   version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
@@ -2560,9 +2565,10 @@ the stages). A graph that does not compile plays the animator's clip and is repo
 - **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
   (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
   loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
-  paused frames that update nothing), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
-  are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three
-  times `Evaluate1000`'s measurement); the feature scene's "Graph Rig" and "Values Rig".
+  paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones),
+  `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents are refused, or load, save again and run),
+  `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three times `Evaluate1000`'s measurement); the
+  feature scene's "Graph Rig", "Values Rig" and "States Rig" (`AnimationStateFeatures` forces its states).
 
 ### State machines
 
@@ -2575,16 +2581,19 @@ condition nodes and the tools compiler's transition order (files named in `Third
   After each update of the active branch it tests the active state's transitions in order: its own, then those from any
   state, skipping states with a transition of their own to the same target and the state itself unless
   `CanTransitionToSelf`; `GlobalTransitionsFirst` tests every transition from any state first, as version 1 does. A
-  transition without a connected `Condition` never fires. When one fires, the `TriggerParameter` nodes of its graph (and
-  the triggers its `ParameterConditions` test with `Set`) are consumed. An instant transition (duration 0) ends in the
-  update it fires in.
+  transition without a connected `Condition` never fires. When one fires, the `TriggerParameter` nodes of its graph that
+  read true in the update (not those a short-circuited `Or` left unread: Dodge stays set when Attack fired the
+  transition) and the triggers its `ParameterConditions` test with `Set` are consumed. An instant transition (duration
+  0) ends in the update it fires in.
 - **States** play their graph's `Pose` result and emit graph events from their lists: `EntryEvents` in the first update
   and while blending in on the active branch, `ExecuteEvents` while playing alone, `ExitEvents` while blending out, and
   `TimedElapsedEvents` and `TimedRemainingEvents` by the state's time (or the seconds since it started,
   `UseElapsedTimeForTimedEvents`). Starting to leave a state marks what it emitted in the update inactive. In a layer the
-  `LayerWeight`, `LayerRootMotionWeight` and `LayerBoneMask` results set the layer's (an `IsOffState` sets its weights
-  to 0); transitions blend the weights, keep the mask of the state on the far side of an off state, and open or close a
-  mask towards every joint when one side has none. A state counts its loops (its normalized time, `GetNormalizedTime`:
+  `LayerWeight`, `LayerRootMotionWeight` and `LayerBoneMask` results multiply into what the layer gives (its connected
+  `Weight` and `BoneMask`; the masks combine) (an `IsOffState` sets its weights to 0); each side of a transition starts
+  from what the layer gives, and transitions blend the weights, keep the mask of the state on the far side of an off
+  state, and open or close a mask towards every joint when one side has none. A cached pose keeps the weights and mask
+  its states had. A state counts its loops (its normalized time, `GetNormalizedTime`:
   what exit times compare).
 - **Transitions** blend from their source to their target over `Duration` (the `DurationOverride` result's value when
   linked, at most `c_MaxTransitionDuration`; `ClampDuration`: no longer than what is left of the source), shaping the
@@ -2594,16 +2603,20 @@ condition nodes and the tools compiler's transition order (files named in `Third
   their phase; whole `TimeOffset` events shift the target), at the source's sync event index, percentage or both, at the
   first or closest sync event with the source's event's id (or the `TargetSyncID` result) with or without its percentage,
   at the source's time in seconds, or `TimeOffset` seconds in; the event modes add `TimeOffset` (or `TimeOffsetOverride`)
-  sync events (negative ones count backwards: Esoterica's `Abs(ModF)` moved them forwards). A matched target starts
+  sync events (negative ones count backwards: Esoterica's `Abs(ModF)` moved them forwards). A source that is an off state
+  has no time to keep the target in step with: synchronized transitions from it run unsynchronized. A matched target starts
   where it was matched (no time passes for it in that update); `OffsetTimeInSeconds` does so also at offset 0, which is
   how version 1 starts a state (at its start, moving from the next update). A clamped synchronized transition counts the
   sync time an update covers in seconds of the blend (Esoterica divided the fraction by seconds). A `StartBoneMask`
   result blends its joints in over the first `BoneMaskBlendInTime` of the transition, then the mask opens to every joint
   (an overlay blend: `Blend` at weight 1 is the target whatever its mask says, so Esoterica's masks opened at once).
 - **Interruptions:** a transition fires during another; its source is the transition under way, so the blends chain and
-  the pose stays continuous. Chains are bounded (`c_MaxTransitionChain`): starting one more ends the oldest source
-  transition early (its target becomes the next one's source). `MaxTasksPerUpdate` is a blend per transition of the chain
-  plus one. Leaving a state at once (duration 0) does not take back the tasks its update registered: they run, unread.
+  the pose stays continuous. Chains are bounded (`c_MaxTransitionChain`): one more freezes the whole chain into a cached
+  pose (`CachedPoseStore`, `c_MaxCachedPoses` per machine) and the new transition blends from it, so no source's share
+  drops out at once; without a free cached pose it ends the oldest source transition early (its target becomes the next
+  one's source). `MaxTasksPerUpdate` is a blend per transition of the chain plus three. Leaving a state at once (duration
+  0) and a cut restart take back what the update recorded before (`PoseTaskList::Rollback`, `GraphProbeBuffer::Rollback`
+  to the machine's markers, Esoterica's task rollback) along with what it did to a layer's weights and mask.
 - **Reversals:** a transition to a state that fades out in the chain (Walk back to Idle while Idle fades to Walk, or a
   state further back in a chain of interruptions) fires at once, where Esoterica refuses it until the fade ends. The
   machine takes the state out of the chain (`DetachPlayingState`: the transition that blends to it, or from it when it
@@ -2613,13 +2626,19 @@ condition nodes and the tools compiler's transition order (files named in `Third
   playhead: version 1 fades in a second copy of the state from its start, so after a reversal its normalized time (and
   exit times read from it) differs from version 1's.
 - **Restarts:** a transition to the state it leaves (from the state, or from any state with `CanTransitionToSelf`) and
-  the active state forced (whatever the fade) restart the state at once: graphs keep no cached pose to blend from
-  (Esoterica's forced transitions from cached poses are not ported; a game's `CrossFade` into the state that plays cuts).
+  the active state forced with a fade restart the state and fade it in over a cached pose of what played (Esoterica's
+  cached-pose forced transition: the old pose freezes, writing it into the cached pose in the update that starts the fade,
+  and reads it back after); a duration of 0, or no free cached pose, cuts. Cached poses a machine destroys stay readable
+  until the next update (`CachedPoseStore::ReleaseDestroyed`), so the update that freezes a chain holding an older cached
+  pose reads it once more.
 - **Forcing a state** (for `IAnimatorControl::Play` and `CrossFade` on graphs): `StateMachineNode::RequestState(index,
-  fadeSeconds)`, or `AnimationGraphStates::Request(instance, name, fade)`, which finds the machine with the state (root
-  graph machines first). The machine blends to it after its next update (when it starts: it starts there), whatever its
-  transitions say; a state fading out blends back as a reversal does (a fade of 0 restarts it).
-  `AnimationGraphStates::GetCurrent` names the state and its normalized time.
+  fadeSeconds)`, or `AnimationGraphStates::Request(instance, name, fade, &problem)`, which finds the machine with the
+  state: a name two machines share is refused (`AmbiguousState`) unless qualified as `<machine node id>/<name>`, and a
+  machine that does not run refuses (`NotRunning`) once the instance has updated. The machine blends to it after its next
+  update (when it starts: it starts there), whatever its transitions say; a state fading out blends back as a reversal
+  does (a fade of 0 restarts it). A machine that stops (its state left) drops its request. Requests are made on the main
+  thread between updates. `AnimationGraphStates::GetCurrent` names the state and its normalized time, or the pending
+  request (time 0, in transition when it fades).
 - **Conditions** (`Graph/StateConditionNodes.h`, `Graph/EventConditionNodes.h`) read the state their transition leaves
   (in a transition from any state: the active state) or the state holding them (`StateConditionSource`):
   `StateCompletedCondition` (from `1 - duration / state duration` on; without a duration, at the state's end or loop),
@@ -2631,15 +2650,21 @@ condition nodes and the tools compiler's transition order (files named in `Third
   allow, conditionally allow or block transitions) and `FootEventCondition` (foot phases).
 - **Version 1 controllers upgrade** (`AnimationControllerUpgrade.h`, command `animation.upgradeController`): one
   `StateMachine` (`GlobalTransitionsFirst`), a `Clip` (or `ReferencePose`) per state, a `ParameterConditions` per
-  transition starting its target as version 1 does (`OffsetTimeInSeconds` 0); the notes name what plays differently
-  (state events by time, which clip documents carry; cross-fades of a state into itself, which restart it; cross-fades
-  longer than 10 s). The command refuses controllers with state events unless `dropEvents` is true (footsteps would go
-  silent) and lists them in `eventsDropped`. An upgraded controller follows `AnimatorInstance`'s states, fades,
-  triggers and exit times update for update (states entered afresh keep its normalized times; see reversals).
+  transition starting its target as version 1 does (`OffsetTimeInSeconds` 0). A state with events by time gets a clip
+  setup of its clip (`PlanClipSetups`: one immediate ID track, `Events`, an event per version 1 event), which its `Clip`
+  node plays (`Upgrade(data, setupHandles)`; the document is JSON text). The command writes the setups next to the
+  controller (`<controller>.<state>.stclip`, leaving out events past their clip's end, which version 1 never reached)
+  and records them with the controller's new document (`AssetEdit::WriteControllerDocument`) as one undo step; undo
+  takes the setups to the trash. The notes name what plays differently (cross-fades of a state into itself, which fade
+  in over a frozen pose; cross-fades longer than 10 s). An upgraded controller follows `AnimatorInstance`'s states,
+  fades, triggers and exit times update for update (states entered afresh keep its normalized times; see reversals) and
+  emits its events (`AnimationControllerUpgradeTests.cpp`, with setups bound by hand until the Clip node takes setups).
 - **Tests:** `Animation.Graph.StateMachine` (synchronized feet, every time match and override, clamped durations,
-  interruptions, reversals and chain bounds, global transitions, markers, state events, conditions, layers and off
-  states, root motion and bone mask starts, forced states, the converter against `AnimatorInstance`) and
-  `Editor.Animation`; the feature project's `ArmStates.stanimator` uses every node type.
+  interruptions, reversals, chain bounds and cached-pose freezes, rollbacks, triggers read, global transitions, markers,
+  state events, conditions, layers and off states, root motion and bone mask starts, forced states and ambiguous names,
+  the converter against `AnimatorInstance` with its events), `Animation.Graph.Layers` (a real `StateMachine` as a
+  layer's input: `AnimationGraphStateMachineLayerTests.cpp`) and `Editor.Animation` (the Third-Person robot upgrades);
+  the feature project's `ArmStates.stanimator` uses every node type, and its "States Rig" is forced by script.
 
 ### Blends, layers and masks
 
@@ -4376,9 +4401,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
   | entity}` (a model's skeleton and clips, a skeleton's joints, a clip's channels, a controller's graph; an animator's
   assets and, while playing, its state and parameters; a graph's every parameter, the nodes its latest update ran, its
-  event count and its problems), `animation.upgradeController {controller, dropEvents?}` (a version 1 controller becomes a version 2
-  graph, `AnimationControllerUpgrade`: one undo step, the answer's `notes` saying what plays differently and
-  `eventsDropped` the states whose events it drops; graphs, and controllers with state events unless `dropEvents`, are
+  event count and its problems; for a graph with a state machine its state too), `animation.upgradeController
+  {controller}` (a version 1 controller becomes a version 2 graph, `AnimationControllerUpgrade`, and its states' events
+  clip setups next to it: one undo step, the answer's `clipSetups` naming them and `notes` saying what plays
+  differently; graphs are
   refused) and `animation.preview {entity, state?, clip?, time?, parameters?, live?, stop?}` (`parameters`: a graph's
   values by name; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's

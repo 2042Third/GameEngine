@@ -7,6 +7,7 @@
 #include "Strata/Animation/AnimationGraphResources.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/PoseNodeResults.h"
+#include "Strata/Animation/Graph/StateMachineNode.h"
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/JobSystem.h"
@@ -31,6 +32,17 @@ namespace Strata
 
 		// The highest speed an animator accepts (AnimatorComponent::Speed's range, AnimationController::c_MaxSpeed).
 		constexpr float c_MaxAnimatorSpeed = AnimationController::c_MaxSpeed;
+
+		// A graph animator's state for IAnimatorControl's queries: its instance's, or a state forced while the instance was not
+		// made yet (from its start, fading when it fades).
+		std::optional<AnimationGraphStates::Info> CurrentGraphState(const AnimationGraphInstance* instance, const std::optional<std::string>& pending, float pendingFade)
+		{
+			if (instance)
+				return AnimationGraphStates::GetCurrent(*instance);
+			if (pending)
+				return AnimationGraphStates::Info { *pending, 0.0, pendingFade > 0.0f };
+			return std::nullopt;
+		}
 
 		bool SameMatrix(const glm::mat4& a, const glm::mat4& b)
 		{
@@ -352,6 +364,7 @@ namespace Strata
 				record.PlayedClip.reset();
 				record.Graph.reset();
 				record.PendingGraphParameters.clear();
+				record.PendingGraphState.reset();
 				clearPose(record);
 			}
 			return false;
@@ -374,6 +387,7 @@ namespace Strata
 				record.PlayedClip.reset();
 				record.Graph.reset();
 				record.PendingGraphParameters.clear();
+				record.PendingGraphState.reset();
 				clearPose(record);
 				if (wasPlaying || component.PlayOnStart)
 					record.Instance.Start();
@@ -682,6 +696,7 @@ namespace Strata
 			// The controller is not (or no longer) a graph: values given while it loaded were the state machine's.
 			record.Graph.reset();
 			record.PendingGraphParameters.clear();
+			record.PendingGraphState.reset();
 			return;
 		}
 		if (record.Graph && record.Graph->Instance && record.Graph->Version == set.GraphVersion)
@@ -702,7 +717,13 @@ namespace Strata
 		record.PendingGraphParameters.clear();
 
 		record.Graph.reset(); // The old instance goes first: the tracker's names view its assets
-		// What a state machine was asked while the controller loaded (a state to play) does not apply to a graph.
+		// A state played while the controller loaded (the version 1 instance kept it, not knowing the controller is a graph)
+		// is the graph's to play, unless one was forced on the graph since.
+		if (!record.PendingGraphState && record.Instance.GetPendingState())
+		{
+			record.PendingGraphState = *record.Instance.GetPendingState();
+			record.PendingGraphFade = record.Instance.GetPendingFade();
+		}
 		record.Instance.Reset();
 		Scope<GraphPlayback> graph = CreateScope<GraphPlayback>();
 		graph->Instance = CreateScope<AnimationGraphInstance>(set.Graph, set.SkeletonAsset, set.GraphResources, set.GraphBinding);
@@ -728,6 +749,15 @@ namespace Strata
 				case GraphParameterType::Vector: instance.SetVector(static_cast<uint32_t>(index), setting.Value.Vector); break;
 				case GraphParameterType::Target: instance.SetTarget(static_cast<uint32_t>(index), setting.Value.Target); break;
 			}
+		}
+		// A state forced while the instance was not made: the machines it names start in it.
+		if (record.PendingGraphState)
+		{
+			AnimationGraphStates::RequestProblem problem = AnimationGraphStates::RequestProblem::None;
+			if (!AnimationGraphStates::Request(instance, *record.PendingGraphState, record.PendingGraphFade, &problem))
+				ST_CORE_WARN("Animator: the state '{}' played while the animation graph {} loaded does not play: {}", *record.PendingGraphState,
+					DescribeAsset(set.ControllerHandle), AnimationGraphStates::RequestProblemToString(problem));
+			record.PendingGraphState.reset();
 		}
 		record.Graph = std::move(graph);
 	}
@@ -1446,6 +1476,29 @@ namespace Strata
 	// IAnimatorControl
 	////////////////////////////////////////////////////////////////////////////////
 
+	bool AnimationSystem::RequestGraphState(AnimatorRecord& record, const AssetSet& set, std::string_view state, float fadeSeconds)
+	{
+		if (!std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
+			return false;
+		if (record.Graph && record.Graph->Instance)
+			return AnimationGraphStates::Request(*record.Graph->Instance, state, fadeSeconds);
+		// The instance waits for the graph's resources: the request waits with it, for a state the graph has (the instance
+		// checks the rest when it applies it).
+		bool known = false;
+		const size_t slash = state.rfind('/');
+		const std::string_view unqualified = slash != std::string_view::npos ? state.substr(slash + 1) : state;
+		for (const AnimationStateMachineDefinition& machine : set.Graph->GetStateMachines())
+		{
+			for (const AnimationStateDefinition& candidate : machine.States)
+				known = known || candidate.Name == state || candidate.Name == unqualified;
+		}
+		if (!known)
+			return false;
+		record.PendingGraphState = std::string(state);
+		record.PendingGraphFade = fadeSeconds;
+		return true;
+	}
+
 	bool AnimationSystem::Play(Entity animator, std::string_view state)
 	{
 		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
@@ -1453,7 +1506,9 @@ namespace Strata
 			return false;
 		const AnimatorAssets assets = CommandAssets(*record);
 		const AssetSet* set = FindSet(*record);
-		return !(set && set->Graph) && record->Instance.Play(assets, state);
+		if (set && set->Graph)
+			return RequestGraphState(*record, *set, state, 0.0f);
+		return record->Instance.Play(assets, state);
 	}
 
 	bool AnimationSystem::PlayClip(Entity animator, AssetHandle clip)
@@ -1476,7 +1531,9 @@ namespace Strata
 			return false;
 		const AnimatorAssets assets = CommandAssets(*record);
 		const AssetSet* set = FindSet(*record);
-		return !(set && set->Graph) && record->Instance.CrossFade(assets, state, seconds);
+		if (set && set->Graph)
+			return RequestGraphState(*record, *set, state, seconds);
+		return record->Instance.CrossFade(assets, state, seconds);
 	}
 
 	bool AnimationSystem::SetControllerParameter(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value,
@@ -1552,6 +1609,11 @@ namespace Strata
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
 		if (!record)
 			return std::nullopt;
+		if (const AssetSet* set = FindSet(*record); set && set->Graph)
+		{
+			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->PendingGraphState, record->PendingGraphFade);
+			return current ? std::string(current->State) : std::string();
+		}
 		// A state played while the controller loads is the one the animator is in, as far as callers can tell.
 		if (record->Instance.GetPendingState())
 			return *record->Instance.GetPendingState();
@@ -1565,13 +1627,27 @@ namespace Strata
 	float AnimationSystem::GetNormalizedTime(Entity animator)
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
-		return record ? static_cast<float>(record->Instance.GetNormalizedTime()) : 0.0f;
+		if (!record)
+			return 0.0f;
+		if (const AssetSet* set = FindSet(*record); set && set->Graph)
+		{
+			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->PendingGraphState, record->PendingGraphFade);
+			return current ? static_cast<float>(current->NormalizedTime) : 0.0f;
+		}
+		return static_cast<float>(record->Instance.GetNormalizedTime());
 	}
 
 	bool AnimationSystem::IsInTransition(Entity animator)
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
-		return record && record->Instance.IsInTransition();
+		if (!record)
+			return false;
+		if (const AssetSet* set = FindSet(*record); set && set->Graph)
+		{
+			const std::optional<AnimationGraphStates::Info> current = CurrentGraphState(record->Graph ? record->Graph->Instance.get() : nullptr, record->PendingGraphState, record->PendingGraphFade);
+			return current && current->IsInTransition;
+		}
+		return record->Instance.IsInTransition();
 	}
 
 	std::optional<std::string> AnimationSystem::GetBlendSource(Entity animator) const

@@ -9,6 +9,7 @@
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/BlendTasks.h"
+#include "Strata/Animation/Graph/CachedPose.h"
 #include "Strata/Animation/Graph/ClipNode.h"
 #include "Strata/Animation/Graph/ParameterNodes.h"
 #include "Strata/Animation/Graph/StateConditionNodes.h"
@@ -337,7 +338,11 @@ namespace Strata
 	{
 		m_Source = removed.m_Source;
 		m_SourceType = removed.m_SourceType;
+		m_CachedPose = removed.m_CachedPose;
+		m_CachedLayer = removed.m_CachedLayer;
 		removed.m_Source = nullptr;
+		removed.m_SourceType = SourceType::State;
+		removed.m_CachedPose = c_NoCachedPose;
 	}
 
 	void StateMachineTransition::SetSourceState(StateMachineState* state)
@@ -349,6 +354,13 @@ namespace Strata
 	void StateMachineTransition::DropSource()
 	{
 		m_Source = nullptr;
+	}
+
+	bool StateMachineTransition::HasTimedSource() const
+	{
+		if (!m_Source)
+			return false;
+		return m_SourceType != SourceType::State || !static_cast<const StateMachineState*>(m_Source)->IsOffState();
 	}
 
 	bool StateMachineTransition::ShouldMatchSourceTime() const
@@ -388,13 +400,19 @@ namespace Strata
 		return std::isfinite(value) ? value : fallback;
 	}
 
+	float StateMachineTransition::GetStartDuration(GraphContext& context) const
+	{
+		return m_DurationOverride ? std::clamp(ReadFloat(context, m_DurationOverride, m_DurationSetting), 0.0f, c_MaxTransitionDuration) : m_DurationSetting;
+	}
+
 	void StateMachineTransition::InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime)
 	{
 		PoseNode::InitializePoseInternal(context, initialTime);
 		m_Source = nullptr;
 		m_SourceType = SourceType::State;
+		m_CachedPose = c_NoCachedPose;
 		m_SyncEventOffset = 0.0f;
-		m_TransitionDuration = m_DurationOverride ? std::clamp(ReadFloat(context, m_DurationOverride, m_DurationSetting), 0.0f, c_MaxTransitionDuration) : m_DurationSetting;
+		m_TransitionDuration = GetStartDuration(context);
 		m_Progress = 0.0f;
 		m_BlendWeight = 0.0f;
 		m_StartWeight = 0.0f;
@@ -418,6 +436,10 @@ namespace Strata
 			m_Source->Shutdown(context);
 			m_Source = nullptr;
 		}
+		if (m_CachedPose != c_NoCachedPose && context.CachedPoses)
+			context.CachedPoses->Destroy(m_CachedPose);
+		m_CachedPose = c_NoCachedPose;
+		m_SourceType = SourceType::State;
 		PoseNode::ShutdownInternal(context);
 	}
 
@@ -471,7 +493,7 @@ namespace Strata
 		PoseNodeResult& outResult)
 	{
 		// An instant transition left its source: the target alone.
-		if (!m_Source)
+		if (!m_Source && !IsSourceACachedPose())
 		{
 			outResult.Task = targetResult.Task;
 			outResult.RootMotionDelta = targetResult.RootMotionDelta;
@@ -550,31 +572,56 @@ namespace Strata
 		PoseNodeResult result;
 		PoseNodeResult sourceResult = *options.SourceResult;
 
-		// Leaving the source may emit its exit events (its range grows); an instant transition drops it at once.
+		// Leaving the source may emit its exit events (its range grows). An instant transition drops it at once, with what it
+		// recorded in this update (Esoterica's task rollback); one from a cached pose drops it too, keeping its pose.
 		auto startTransitionOutForSource = [&]()
 		{
 			const bool instant = m_TransitionDuration <= 0.0f;
+			const bool endSource = instant || options.CacheSourcePose;
 			if (m_SourceType == SourceType::State)
-				sourceResult.Events = static_cast<StateMachineState*>(m_Source)->StartTransitionOut(context, instant);
+				sourceResult.Events = static_cast<StateMachineState*>(m_Source)->StartTransitionOut(context, endSource);
 			else
-				sourceResult.Events.End = GetSourceTransition()->m_Target->StartTransitionOut(context, instant).End;
+				sourceResult.Events.End = GetSourceTransition()->m_Target->StartTransitionOut(context, endSource).End;
+			if (!endSource)
+				return;
+			if (IsSourceATransition())
+				EndSourceTransition(context);
+			m_Source->Shutdown(context);
+			m_Source = nullptr;
 			if (instant)
 			{
-				if (IsSourceATransition())
-					EndSourceTransition(context);
-				m_Source->Shutdown(context);
-				m_Source = nullptr;
+				if (options.SourceTasks && context.Tasks)
+					context.Tasks->Rollback(*options.SourceTasks);
+				if (options.SourceProbes && context.Probes)
+					context.Probes->Rollback(*options.SourceProbes);
+				sourceResult.Task = c_NoPoseTask;
+				return;
+			}
+			m_SourceType = SourceType::CachedPose;
+			m_CachedPose = context.CachedPoses ? context.CachedPoses->Create() : c_NoCachedPose;
+			if (m_CachedPose != c_NoCachedPose && sourceResult.HasRegisteredTasks() && context.Tasks)
+			{
+				const PoseTaskIndex written = context.Tasks->Register(GetNodeIndex(), CachedPoseWriteTask { m_CachedPose }, { sourceResult.Task });
+				if (written != c_NoPoseTask)
+					sourceResult.Task = written;
 			}
 		};
 
+		// The target's states change what the layer gave the machine (its connected weights and mask), as the source's did.
 		GraphLayerContext targetLayer;
 		GraphLayerContext* sourceLayer = context.Layer;
 		if (sourceLayer)
+		{
+			if (options.LayerBase)
+				targetLayer = *options.LayerBase;
 			context.Layer = &targetLayer;
+		}
 
 		SyncTrackTimeRange targetRange;
 		PoseNodeResult targetResult;
-		const bool synchronized = IsSynchronized() || options.UpdateRange;
+		// A machine updated synchronized follows its parent's range. Otherwise a synchronized transition starts its target at
+		// the source's phase, except from an off state (no time to follow) or a cached pose (the target starts over).
+		const bool synchronized = options.UpdateRange || (IsSynchronized() && HasTimedSource() && !options.CacheSourcePose);
 		if (synchronized)
 		{
 			// The target takes over the source's update in sync time (offset by whole events): it starts at the source's phase.
@@ -686,15 +733,19 @@ namespace Strata
 		RegisterPoseTasksAndUpdateRootMotion(context, sourceResult, targetResult, result);
 		if (sourceLayer)
 		{
+			// A cached pose keeps the layer's weights and mask as the source left them.
+			if (IsSourceACachedPose())
+				m_CachedLayer = *sourceLayer;
 			UpdateLayerContext(*sourceLayer, targetLayer);
 			context.Layer = sourceLayer;
 		}
 
 		if (!m_Source)
 		{
+			// Instant, or from a cached pose (which has no duration: Esoterica blends from 0 seconds).
 			m_PreviousTime = 0.0f;
 			m_CurrentTime = 0.0f;
-			m_BlendedDuration = m_Target->GetDuration();
+			m_BlendedDuration = IsSourceACachedPose() ? m_Target->GetDuration() * m_BlendWeight : m_Target->GetDuration();
 			m_SyncTrack = m_Target->GetSyncTrack();
 		}
 		else if (synchronized)
@@ -709,9 +760,11 @@ namespace Strata
 		}
 		else
 		{
+			// An off state has no duration of its own (the blend runs at the target's).
+			const float sourceDuration = HasTimedSource() ? m_Source->GetDuration() : 0.0f;
 			m_PreviousTime = 0.0f;
 			m_CurrentTime = 0.0f;
-			m_BlendedDuration = m_Source->GetDuration() + (m_Target->GetDuration() - m_Source->GetDuration()) * m_BlendWeight;
+			m_BlendedDuration = sourceDuration + (m_Target->GetDuration() - sourceDuration) * m_BlendWeight;
 			m_SyncTrack = m_Target->GetSyncTrack();
 		}
 		// The target's duration, so that StateCompleted conditions read the state the machine is in.
@@ -752,7 +805,7 @@ namespace Strata
 			m_BlendedDuration = m_Target->GetDuration();
 			m_SyncTrack = m_Target->GetSyncTrack();
 		}
-		else if (IsSynchronized() || options.UpdateRange)
+		else if (HasTimedSource() && (IsSynchronized() || options.UpdateRange))
 		{
 			// From here on both move through the blended sync track from the source's sync time (the target follows it).
 			const SyncTrack& sourceTrack = m_Source->GetSyncTrack();
@@ -785,7 +838,7 @@ namespace Strata
 			synchronized = true;
 			range = *updateRange;
 		}
-		else if (IsSynchronized() && m_Source)
+		else if (IsSynchronized() && HasTimedSource())
 		{
 			synchronized = true;
 			const float delta = m_BlendedDuration > 0.0f ? context.DeltaTime / m_BlendedDuration : 0.0f;
@@ -795,6 +848,10 @@ namespace Strata
 
 		if (IsSourceATransition() && GetSourceTransition()->IsComplete(context))
 			EndSourceTransition(context);
+		// In a layer, the source's states change the layer's weights and mask; the target's change what the layer gave.
+		GraphLayerContext layerBase;
+		if (context.Layer)
+			layerBase = *context.Layer;
 
 		if (m_TransitionDuration <= 0.0f)
 		{
@@ -815,7 +872,15 @@ namespace Strata
 
 		PoseNodeResult sourceResult;
 		sourceResult.Events = context.GetEmptySampledEventRange();
-		if (m_Source)
+		if (IsSourceACachedPose())
+		{
+			// The pose of what played when the transition started (the rest pose if none was cached); it does not move.
+			if (context.Tasks)
+				sourceResult.Task = context.Tasks->Register(GetNodeIndex(), CachedPoseReadTask { m_CachedPose });
+			if (context.Layer)
+				*context.Layer = m_CachedLayer;
+		}
+		else if (m_Source)
 		{
 			const BranchState branch = context.Branch;
 			context.Branch = BranchState::Inactive;
@@ -843,7 +908,10 @@ namespace Strata
 		GraphLayerContext targetLayer;
 		GraphLayerContext* sourceLayer = context.Layer;
 		if (sourceLayer)
+		{
+			targetLayer = layerBase;
 			context.Layer = &targetLayer;
+		}
 		const PoseNodeResult targetResult = m_Target->Update(context, synchronized ? &range : nullptr);
 		if (sourceLayer)
 		{
@@ -866,7 +934,7 @@ namespace Strata
 		}
 		else
 		{
-			const float sourceDuration = m_Source ? m_Source->GetDuration() : 0.0f;
+			const float sourceDuration = HasTimedSource() ? m_Source->GetDuration() : 0.0f;
 			m_BlendedDuration = sourceDuration + (m_Target->GetDuration() - sourceDuration) * m_BlendWeight;
 			m_PreviousTime = m_CurrentTime;
 			if (m_BlendedDuration > 0.0f)
@@ -1087,6 +1155,8 @@ namespace Strata
 
 	void StateMachineNode::ShutdownInternal(GraphContext& context)
 	{
+		// A request for a machine that stops goes with it (it would apply whenever the machine starts again).
+		m_RequestedState = -1;
 		if (m_ActiveState >= 0)
 		{
 			if (m_ActiveTransition)
@@ -1112,6 +1182,13 @@ namespace Strata
 			return result;
 		}
 
+		// What the update records from here on is what plays: a cut drops it.
+		if (context.Tasks)
+			m_UpdateTasks = context.Tasks->GetMarker();
+		if (context.Probes)
+			m_UpdateProbes = context.Probes->GetMarker();
+		if (context.Layer)
+			m_LayerBase = *context.Layer;
 		// The conditions of the state left in the previous update stay alive until now (Esoterica keeps them for debugging
 		// the update the transition fired in).
 		ShutdownDeferredConditions(context);
@@ -1138,8 +1215,12 @@ namespace Strata
 		if (transition < 0 || static_cast<size_t>(transition) >= m_TransitionTriggers.size())
 			return;
 		const TransitionTriggers& triggers = m_TransitionTriggers[static_cast<size_t>(transition)];
+		// Only triggers that read true in this update helped fire it: one an Or did not need, or that read false, stays.
 		for (const TriggerParameterNode* trigger : triggers.Triggers)
-			trigger->Consume(context);
+		{
+			if (trigger->WasReadTrue(context))
+				trigger->Consume(context);
+		}
 		for (const ParameterConditionsNode* conditions : triggers.Conditions)
 			conditions->ConsumeTriggers(context);
 	}
@@ -1164,9 +1245,19 @@ namespace Strata
 			StateMachineState& target = *m_States[static_cast<size_t>(requested)];
 			if (target.IsInitialized())
 			{
-				// The active state (a cut: there is no cached pose to fade from), or a cut asked for, restarts.
+				// The active state restarts and fades in from a cached pose of what played; a cut asked for (or no room for
+				// the fade) restarts it at once.
 				if (requested == m_ActiveState || fade <= 0.0f)
 				{
+					if (fade > 0.0f)
+					{
+						if (StateMachineTransition* forced = FindFreeForcedTransition())
+						{
+							forced->ConfigureForced(&target, fade);
+							if (StartFromCachedPose(context, *forced, updateRange, result))
+								return;
+						}
+					}
 					RestartInState(context, requested, updateRange, result);
 					return;
 				}
@@ -1182,21 +1273,13 @@ namespace Strata
 				ReenterPlayingState(context, *forced, share, result);
 				return;
 			}
-			// Room for one more transition: the oldest source transition ends when the chain is full, which frees a forced one.
-			if (GetTransitionChainLength() >= c_MaxTransitionChain)
-			{
-				StateMachineTransition* newer = m_ActiveTransition;
-				while (StateMachineTransition* source = newer->GetSourceTransition())
-				{
-					if (!source->IsSourceATransition())
-					{
-						newer->EndSourceTransition(context);
-						break;
-					}
-					newer = source;
-				}
-			}
+			// Every forced transition is in use only in a full chain of them: ending its oldest source transition frees one.
 			StateMachineTransition* forced = FindFreeForcedTransition();
+			if (!forced && GetTransitionChainLength() >= c_MaxTransitionChain)
+			{
+				EndOldestSourceTransition(context);
+				forced = FindFreeForcedTransition();
+			}
 			if (!forced)
 			{
 				RestartInState(context, requested, updateRange, result);
@@ -1219,7 +1302,9 @@ namespace Strata
 			ConsumeTriggers(context, index);
 			if (toSelf)
 			{
-				RestartInState(context, m_ActiveState, updateRange, result);
+				// The state starts over, fading in from a cached pose of what played (instant ones cut).
+				if (!StartFromCachedPose(context, transition, updateRange, result))
+					RestartInState(context, m_ActiveState, updateRange, result);
 			}
 			else if (target->IsInitialized())
 			{
@@ -1238,19 +1323,13 @@ namespace Strata
 
 	void StateMachineNode::StartTransition(GraphContext& context, StateMachineTransition& transition, const SyncTrackTimeRange* updateRange, PoseNodeResult& result)
 	{
-		// Chains of interrupted transitions are bounded: the oldest source transition ends early.
+		// Chains of interrupted transitions are bounded: one more starts from a cached pose of the chain (which freezes and
+		// fades out: the pose stays continuous), or, without room for one, the oldest source transition ends early.
 		if (GetTransitionChainLength() >= c_MaxTransitionChain)
 		{
-			StateMachineTransition* newer = m_ActiveTransition;
-			while (StateMachineTransition* source = newer->GetSourceTransition())
-			{
-				if (!source->IsSourceATransition())
-				{
-					newer->EndSourceTransition(context);
-					break;
-				}
-				newer = source;
-			}
+			if (StartFromCachedPose(context, transition, updateRange, result))
+				return;
+			EndOldestSourceTransition(context);
 		}
 
 		transition.Initialize(context, SyncTrackTime());
@@ -1260,8 +1339,75 @@ namespace Strata
 		options.UpdateRange = updateRange;
 		options.IsSourceATransition = m_ActiveTransition != nullptr;
 		options.Source = m_ActiveTransition ? static_cast<PoseNode*>(m_ActiveTransition) : m_States[static_cast<size_t>(m_ActiveState)].get();
+		options.SourceTasks = context.Tasks ? &m_UpdateTasks : nullptr;
+		options.SourceProbes = context.Probes ? &m_UpdateProbes : nullptr;
+		options.LayerBase = context.Layer ? &m_LayerBase : nullptr;
 		result = transition.Start(context, options);
 		ActivateTransition(context, transition);
+	}
+
+	bool StateMachineNode::CanCachePose(const GraphContext& context) const
+	{
+		return context.CachedPoses && context.CachedPoses->GetInUseCount() < context.CachedPoses->GetCapacity();
+	}
+
+	void StateMachineNode::EndOldestSourceTransition(GraphContext& context)
+	{
+		if (!m_ActiveTransition)
+			return;
+		StateMachineTransition* newer = m_ActiveTransition;
+		while (StateMachineTransition* source = newer->GetSourceTransition())
+		{
+			if (!source->IsSourceATransition())
+			{
+				newer->EndSourceTransition(context);
+				return;
+			}
+			newer = source;
+		}
+	}
+
+	bool StateMachineNode::StartFromCachedPose(GraphContext& context, StateMachineTransition& requested, const SyncTrackTimeRange* updateRange, PoseNodeResult& result)
+	{
+		const float duration = requested.GetStartDuration(context);
+		if (!CanCachePose(context) || duration <= 0.0f)
+			return false;
+		// A transition that plays already (one from any state, firing again into the state it is fading to) is in the chain
+		// this ends: a forced transition of the same length stands in for it.
+		StateMachineTransition* transition = &requested;
+		if (requested.IsInitialized())
+		{
+			transition = FindFreeForcedTransition();
+			if (!transition)
+				return false;
+			transition->ConfigureForced(requested.GetTarget(), duration);
+		}
+		// The transition ends everything playing (the active state among it), so a transition to the active state starts it
+		// over; the machine's bookkeeping then follows the transition's target as for any other.
+		transition->Initialize(context, SyncTrackTime());
+		StateMachineTransition::StartOptions options;
+		const PoseNodeResult sourceResult = result;
+		options.SourceResult = &sourceResult;
+		options.UpdateRange = updateRange;
+		options.IsSourceATransition = m_ActiveTransition != nullptr;
+		options.Source = m_ActiveTransition ? static_cast<PoseNode*>(m_ActiveTransition) : m_States[static_cast<size_t>(m_ActiveState)].get();
+		options.CacheSourcePose = true;
+		options.LayerBase = context.Layer ? &m_LayerBase : nullptr;
+		result = transition->Start(context, options);
+		m_ActiveTransition = nullptr; // Shut down with the chain the transition ended
+		ActivateTransition(context, *transition);
+		return true;
+	}
+
+	void StateMachineNode::RollbackUpdate(GraphContext& context) const
+	{
+		if (context.Tasks)
+			context.Tasks->Rollback(m_UpdateTasks);
+		if (context.Probes)
+			context.Probes->Rollback(m_UpdateProbes);
+		// What the dropped states did to the layer's weights and mask goes too.
+		if (context.Layer)
+			*context.Layer = m_LayerBase;
 	}
 
 	float StateMachineNode::DetachPlayingState(GraphContext& context, StateMachineState& state)
@@ -1328,7 +1474,7 @@ namespace Strata
 		m_DeferredConditionShutdown = m_ActiveState;
 		m_ActiveState = static_cast<int32_t>(transition.GetTarget()->GetIndex());
 		// An instant transition has left its source: it ends now, and its target plays alone from the next update.
-		if (transition.GetSource())
+		if (transition.GetSource() || transition.IsSourceACachedPose())
 		{
 			m_ActiveTransition = &transition;
 		}
@@ -1366,6 +1512,8 @@ namespace Strata
 		ShutdownDeferredConditions(context);
 		ShutdownTransitionConditions(context, m_ActiveState);
 		left.Shutdown(context);
+		// Nothing of what played this update is shown: its tasks and probes go (Esoterica's task rollback).
+		RollbackUpdate(context);
 
 		m_ActiveState = state;
 		StateMachineState& started = *m_States[static_cast<size_t>(state)];
@@ -1417,24 +1565,87 @@ namespace Strata
 
 		}
 
-		StateMachineNode* FindMachine(const AnimationGraphInstance& instance, std::string_view state, int32_t* outState)
+		const char* RequestProblemToString(RequestProblem problem)
 		{
-			int32_t found = -1;
-			StateMachineNode* machine = VisitMachines(instance, [&](StateMachineNode& node)
+			switch (problem)
 			{
-				found = node.FindState(state);
-				return found >= 0;
-			});
-			if (outState)
-				*outState = found;
-			return machine;
+				case RequestProblem::None: return "none";
+				case RequestProblem::UnknownState: return "no state machine of the graph has the state";
+				case RequestProblem::AmbiguousState: return "several state machines have a state of that name (name it '<machine id>/<state>')";
+				case RequestProblem::NotRunning: return "the state's machine does not run";
+				case RequestProblem::InvalidFade: return "the fade is not a finite number of seconds of at least 0";
+			}
+			return "unknown";
 		}
 
-		bool Request(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds)
+		StateMachineNode* FindMachine(const AnimationGraphInstance& instance, std::string_view state, int32_t* outState, bool* outAmbiguous)
 		{
+			int32_t found = -1;
+			StateMachineNode* first = nullptr;
+			bool ambiguous = false;
+			VisitMachines(instance, [&](StateMachineNode& node)
+			{
+				const int32_t index = node.FindState(state);
+				if (index < 0)
+					return false;
+				if (first)
+				{
+					ambiguous = true;
+					return true;
+				}
+				first = &node;
+				found = index;
+				return false;
+			});
+			// A qualified name: "<machine id>/<state>".
+			const size_t slash = state.rfind('/');
+			if (!first && slash != std::string_view::npos)
+			{
+				const std::string_view machineId = state.substr(0, slash);
+				const std::string_view stateName = state.substr(slash + 1);
+				VisitMachines(instance, [&](StateMachineNode& node)
+				{
+					if (node.GetDefinition().Id != machineId)
+						return false;
+					found = node.FindState(stateName);
+					if (found >= 0)
+						first = &node;
+					return true;
+				});
+			}
+			if (outState)
+				*outState = first ? found : -1;
+			if (outAmbiguous)
+				*outAmbiguous = ambiguous;
+			return first;
+		}
+
+		bool Request(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds, RequestProblem* outProblem)
+		{
+			auto fail = [outProblem](RequestProblem problem)
+			{
+				if (outProblem)
+					*outProblem = problem;
+				return false;
+			};
+			if (!std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
+				return fail(RequestProblem::InvalidFade);
 			int32_t index = -1;
-			StateMachineNode* machine = FindMachine(instance, state, &index);
-			return machine && machine->RequestState(index, fadeSeconds);
+			bool ambiguous = false;
+			StateMachineNode* machine = FindMachine(instance, state, &index, &ambiguous);
+			if (!machine)
+				return fail(RequestProblem::UnknownState);
+			if (ambiguous)
+				return fail(RequestProblem::AmbiguousState);
+			// Before the first update no machine runs yet: those the graph starts begin in the state. Later a machine that
+			// does not run would hold the request until it next starts, which may be much later.
+			if (!machine->IsInitialized() && instance.GetUpdateID() != 0)
+				return fail(RequestProblem::NotRunning);
+			if (!machine->RequestState(index, fadeSeconds))
+				return fail(RequestProblem::InvalidFade);
+			if (outProblem)
+				*outProblem = RequestProblem::None;
+			return true;
 		}
 
 		std::optional<Info> GetCurrent(const AnimationGraphInstance& instance)
@@ -1442,6 +1653,16 @@ namespace Strata
 			StateMachineNode* machine = VisitMachines(instance, [](StateMachineNode& node) { return node.GetActiveState() >= 0; });
 			if (!machine)
 				return std::nullopt;
+			// A request not yet applied names the state the machine is going to: from its start, or, fading back to a state that
+			// fades out, from where that state is.
+			if (machine->HasPendingRequest())
+			{
+				const int32_t index = machine->GetRequestedState();
+				const StateMachineState& requested = machine->GetState(static_cast<uint32_t>(index));
+				const bool fades = machine->GetRequestedFade() > 0.0f;
+				const bool keepsTime = fades && index != machine->GetActiveState() && requested.IsInitialized();
+				return Info { requested.GetName(), keepsTime ? requested.GetNormalizedTime() : 0.0, fades };
+			}
 			const StateMachineState& state = *machine->GetActiveStateNode();
 			return Info { state.GetName(), state.GetNormalizedTime(), machine->IsInTransition() };
 		}
@@ -1553,8 +1774,10 @@ namespace Strata
 			{ "StartBoneMask", GraphValueType::BoneMask, false, "Joints that blend to the target first" },
 			{ "TargetSyncID", GraphValueType::ID, false, "The sync event id the sync event id time matches look for in the target" }
 		};
-		// A blend per transition under way, and one for a transition that starts in the update (after the oldest one ended).
-		descriptor.MaxTasksPerUpdate = StateMachineNode::c_MaxTransitionChain + 1;
+		// A blend per transition under way, one for a transition that starts in the update (after the oldest one ended), and a
+		// cached pose's write (the update a fade from it starts) and read (the oldest transition blending from it).
+		descriptor.MaxTasksPerUpdate = StateMachineNode::c_MaxTransitionChain + 3;
+		descriptor.MaxCachedPoses = StateMachineNode::c_MaxCachedPoses;
 		descriptor.Prepare = PrepareStateMachine;
 		std::string error;
 		const bool registered = registry.Register(std::move(descriptor), &error);

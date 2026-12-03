@@ -482,7 +482,9 @@ namespace Strata::Tests
 		const AnimationGraphInstance* clipGraph = animation->FindGraphInstance(RequireEntity(scene, "Clip Rig"));
 		REQUIRE(clipGraph != nullptr);
 		CHECK(GetField<int32_t>(system, RequireEntity(scene, "Clip Rig"), "ClipEventFeatures", "Steps") >= 2);
-		CHECK(animation->GetStats().Graphs == 3);
+		// The states graph, whose states its script forced (AnimationStateFeatures).
+		REQUIRE(animation->FindGraphInstance(RequireEntity(scene, "States Rig")) != nullptr);
+		CHECK(animation->GetStats().Graphs == 4);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)

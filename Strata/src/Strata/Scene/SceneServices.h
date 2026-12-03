@@ -324,7 +324,10 @@ namespace Strata
 		virtual ~IAnimatorControl() = default;
 
 		// Jumps to a state of the animator's controller (or, PlayClip, plays a clip without the controller's transitions until
-		// a state is played again); CrossFade blends to the state over `seconds`.
+		// a state is played again); CrossFade blends to the state over `seconds`. On an animation graph (a version 2
+		// controller) they force a state of its state machines by name ("<machine id>/<state>" for a name several machines
+		// have), from the graph's next update on; a state that plays restarts and fades in from the pose it had, and PlayClip
+		// fails.
 		virtual bool Play(Entity animator, std::string_view state) = 0;
 		virtual bool PlayClip(Entity animator, AssetHandle clip) = 0;
 		virtual bool CrossFade(Entity animator, std::string_view state, float seconds) = 0;

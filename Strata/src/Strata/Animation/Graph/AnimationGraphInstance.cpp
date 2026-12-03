@@ -152,6 +152,8 @@ namespace Strata
 
 	PoseNodeResult AnimationGraphInstance::Update(float deltaTime, const AnimationTransform& worldTransform)
 	{
+		// The last update's tasks have run: what its nodes destroyed is free now.
+		m_CachedPoses.ReleaseDestroyed();
 		m_Tasks.Reset();
 		m_Events.Reset();
 		m_Probes.Reset();

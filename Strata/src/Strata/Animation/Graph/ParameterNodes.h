@@ -59,10 +59,15 @@ namespace Strata
 		int32_t GetParameterIndex() const { return m_Parameter.Get(); }
 		// Resets the trigger: it reads false until it is set again.
 		void Consume(GraphContext& context) const;
+		// Whether it was read in the context's update and read true (a transition consumes only the triggers that helped it
+		// fire).
+		bool WasReadTrue(const GraphContext& context) const { return m_ReadTrue && m_ReadUpdateID == context.UpdateID; }
 	protected:
 		void GetValueInternal(GraphContext& context, void* outValue) override;
 	private:
 		ParameterNodeIndex m_Parameter;
+		uint32_t m_ReadUpdateID = 0; // The update it was last read in, and what it read
+		bool m_ReadTrue = false;
 	};
 
 	class VectorParameterNode : public VectorValueNode

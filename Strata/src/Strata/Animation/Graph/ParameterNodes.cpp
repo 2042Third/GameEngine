@@ -78,7 +78,10 @@ namespace Strata
 	{
 		MarkNodeActive(context);
 		const GraphParameterValue* value = m_Parameter.Find(context);
-		*static_cast<bool*>(outValue) = value ? value->Bool : false;
+		const bool set = value ? value->Bool : false;
+		*static_cast<bool*>(outValue) = set;
+		m_ReadUpdateID = context.UpdateID;
+		m_ReadTrue = set;
 	}
 
 	VectorParameterNode::VectorParameterNode(const AnimationNodeInstantiation& instantiation)

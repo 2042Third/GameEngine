@@ -31,9 +31,8 @@ namespace
 		std::string_view Reason;
 	};
 
-	constexpr std::array<FullJsonHeader, 16> c_FullJsonHeaders = { {
+	constexpr std::array<FullJsonHeader, 15> c_FullJsonHeaders = { {
 		{ "stpch.h", "the precompiled header: each library parses it once" },
-		{ "Strata/Animation/AnimationControllerUpgrade.h", "AnimationControllerUpgrade::Result::Content is a JSON member" },
 		{ "Strata/Animation/Graph/AnimationNodeRegistry.h", "AnimationNodeDescriptor::Schema and PropertiesSchema are JSON members" },
 		{ "Strata/Asset/AssetImporter.h", "ImportContext::Settings is a JSON member" },
 		{ "Strata/Asset/AssetRegistration.h", "AssetMeta::Settings is a JSON member with an initializer" },

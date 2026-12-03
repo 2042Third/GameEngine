@@ -93,12 +93,19 @@ TEST_SUITE("Animation.Graph.CachedPose")
 
 		store.Get(first)->State = PoseState::Pose;
 		store.Destroy(first);
+		// Until the next release the destroyed pose keeps its pose and its place: tasks of the update may still read it.
+		REQUIRE(store.Get(first));
+		CHECK(store.Get(first)->State == PoseState::Pose);
+		CHECK(store.GetInUseCount() == 2);
+		CHECK(store.Create() == c_NoCachedPose);
+		store.ReleaseDestroyed();
 		CHECK(store.Get(first) == nullptr);
 		CHECK(store.GetInUseCount() == 1);
 		// Destroying what is not in use changes nothing.
 		store.Destroy(first);
 		store.Destroy(c_NoCachedPose);
 		store.Destroy(99);
+		store.ReleaseDestroyed();
 		CHECK(store.GetInUseCount() == 1);
 		const CachedPoseID again = store.Create();
 		CHECK(again == first);

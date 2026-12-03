@@ -2816,6 +2816,50 @@
 			},
 			{
 				"Components": {
+					"Animator": {
+						"ApplyRootMotion": false,
+						"Clip": "149C5DE55254DA1F",
+						"Controller": "F7A00000000000A2",
+						"CullingMode": "AlwaysAnimate",
+						"Loop": true,
+						"PlayOnStart": false,
+						"Skeleton": "03B1B955BE45291A",
+						"Speed": 1
+					},
+					"Name": {
+						"Name": "States Rig"
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "AnimationStateFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-10.5,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E0000000000095"
+			},
+			{
+				"Components": {
 					"MeshRenderer": {
 						"CastShadows": true,
 						"Material": "0000000000000000",

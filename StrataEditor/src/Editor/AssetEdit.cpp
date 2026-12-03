@@ -360,6 +360,30 @@ namespace Strata
 				return false;
 			};
 
+			std::string error;
+			const std::optional<std::string> document = BuildControllerDocument(data, &error);
+			if (!document)
+				return fail(fmt::format("Invalid animation controller: {}", error), EditorCommandError::InvalidParameters);
+			Scope<AssetDocumentAction> step = WriteControllerDocument(context, controller, *document, name, mergeKey, outError, outErrorKind);
+			if (!step)
+				return false;
+			if (!step->IsNoOp())
+				context.GetUndoStack().Record(std::move(step));
+			return true;
+		}
+
+		Scope<AssetDocumentAction> WriteControllerDocument(EditorContext& context, AssetHandle controller, std::string_view document, const std::string& name,
+			const std::string& mergeKey, std::string* outError, EditorCommandError* outErrorKind)
+		{
+			auto fail = [outError, outErrorKind](std::string message, EditorCommandError kind) -> Scope<AssetDocumentAction>
+			{
+				if (outError)
+					*outError = std::move(message);
+				if (outErrorKind)
+					*outErrorKind = kind;
+				return nullptr;
+			};
+
 			EditorAssetManager* assets = context.GetAssetManager();
 			if (!assets)
 				return fail("No project is open (project.open or project.create)", EditorCommandError::Failed);
@@ -367,20 +391,16 @@ namespace Strata
 			if (!metadata || metadata->Type != AssetType::AnimationController)
 				return fail(fmt::format("{} is not an animation controller of the project", controller.ToString()), EditorCommandError::InvalidParameters);
 
+			std::vector<uint8_t> after(document.begin(), document.end());
 			std::string error;
-			const std::optional<std::string> document = BuildControllerDocument(data, &error);
-			if (!document)
+			if (!AnimationController::Deserialize(after, &error))
 				return fail(fmt::format("Invalid animation controller: {}", error), EditorCommandError::InvalidParameters);
 			std::vector<uint8_t> before;
 			if (!ReadDocument(*assets, controller, before, &error))
 				return fail(error, EditorCommandError::Failed);
-			std::vector<uint8_t> after(document->begin(), document->end());
-			if (before == after)
-				return true;
-			if (!ApplyDocument(*assets, controller, after, &error))
+			if (before != after && !ApplyDocument(*assets, controller, after, &error))
 				return fail(error, EditorCommandError::Failed);
-			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(*assets, controller, name, std::move(before), std::move(after), mergeKey));
-			return true;
+			return CreateScope<AssetDocumentAction>(*assets, controller, name, std::move(before), std::move(after), mergeKey);
 		}
 
 		std::optional<std::string> BuildGraphDocument(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError)

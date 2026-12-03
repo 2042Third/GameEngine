@@ -137,42 +137,79 @@ TEST_SUITE("Editor.Animation")
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
 	}
 
-	TEST_CASE("animation.upgradeController turns a version 1 controller into a graph in one undo step that undo restores")
+	TEST_CASE("animation.upgradeController turns a version 1 controller into a graph and its states' events into clip setups, in one undo step")
 	{
 		AnimationHarness harness;
 		const nlohmann::json before = harness.Run("animation.info", { { "asset", c_ArmController } });
 		REQUIRE(before.contains("controller"));
 		const size_t history = harness.Context.GetUndoStack().GetHistory().size();
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
 
-		// Two of the arm's states carry events by time, which graphs read from clip documents: without dropEvents the
-		// controller stays as it is (its listeners would go silent).
-		const EditorCommandResult refused = harness.Fail("animation.upgradeController", { { "controller", c_ArmController } });
-		CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
-		CHECK(refused.Error.find("dropEvents") != std::string::npos);
-		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history);
-		CHECK(harness.Run("animation.info", { { "asset", c_ArmController } })["controller"] == before["controller"]);
-
-		const nlohmann::json upgraded = harness.Run("animation.upgradeController", { { "controller", c_ArmController }, { "dropEvents", true } });
+		// Two of the arm's states carry events by time: each gets a clip setup next to the controller, which its Clip node plays.
+		const nlohmann::json upgraded = harness.Run("animation.upgradeController", { { "controller", c_ArmController } });
 		CHECK(upgraded["version"] == AnimationController::c_GraphFormatVersion);
 		CHECK(upgraded["compiles"] == true);
 		CHECK(upgraded["graph"]["Graph"]["Nodes"][0]["Type"] == "StateMachine");
 		REQUIRE(upgraded["notes"].is_array());
-		CHECK(upgraded["notes"].size() == 2);
-		REQUIRE(upgraded["eventsDropped"].size() == 2);
-		CHECK(upgraded["eventsDropped"][0]["count"].get<uint32_t>() > 0);
+		REQUIRE(upgraded["clipSetups"].size() == 2);
+		std::vector<AssetHandle> setups;
+		const std::string graphText = upgraded["graph"].dump();
+		for (const nlohmann::json& setup : upgraded["clipSetups"])
+		{
+			const std::string path = setup["path"].get<std::string>();
+			CHECK(path.starts_with("Animations/"));
+			CHECK(path.ends_with(".stclip"));
+			CHECK(setup["events"].get<uint32_t>() > 0);
+			const AssetHandle handle = *UUIDFromJson(setup["handle"]);
+			REQUIRE(assets.GetMetadata(handle));
+			CHECK(assets.GetMetadata(handle)->Type == AssetType::AnimationClipSetup);
+			CHECK(graphText.find(handle.ToString()) != std::string::npos);
+			const nlohmann::json info = harness.Run("clip.info", { { "clip", handle.ToString() } });
+			CHECK(info.dump().find("Events") != std::string::npos);
+			setups.push_back(handle);
+		}
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
 		Ref<AnimationController> loaded = AssetManager::GetAsset<AnimationController>(*UUIDFromJson(nlohmann::json(c_ArmController)));
 		REQUIRE(loaded);
 		CHECK(loaded->IsGraph());
 		CHECK_FALSE(harness.Context.IsSceneModified());
 
-		// A graph is not upgraded again; other assets are refused; neither records a step.
+		// A graph is not upgraded again; other assets and the old dropEvents are refused; none records a step.
 		CHECK(harness.Fail("animation.upgradeController", { { "controller", c_ArmController } }).ErrorKind == EditorCommandError::InvalidParameters);
 		CHECK(harness.Fail("animation.upgradeController", { { "controller", c_WaveClip } }).ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.upgradeController", { { "controller", c_ArmController }, { "dropEvents", true } }).ErrorKind ==
+			EditorCommandError::InvalidParameters);
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
 
+		// Undo takes the controller back and the setups to the trash; redo brings both back.
 		harness.Run("edit.undo");
 		CHECK(harness.Run("animation.info", { { "asset", c_ArmController } })["controller"] == before["controller"]);
+		for (const AssetHandle setup : setups)
+			CHECK_FALSE(assets.GetMetadata(setup));
+		harness.Run("edit.redo");
+		CHECK(harness.Run("animation.info", { { "asset", c_ArmController } })["version"] == AnimationController::c_GraphFormatVersion);
+		for (const AssetHandle setup : setups)
+			CHECK(assets.GetMetadata(setup));
+	}
+
+	TEST_CASE("The Third-Person sample's Robot controller upgrades with its footsteps in clip setups")
+	{
+		std::string error;
+		const std::filesystem::path project = Tests::CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!project.empty(), error);
+		EditorContext context { EditorContextSpecification { false } };
+		EditorCommandRegistry commands;
+		RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(project) } });
+		const nlohmann::json upgraded = RunCommandToCompletion(context, commands, "animation.upgradeController", { { "controller", "Animations/Robot.stanimator" } });
+		CHECK(upgraded["compiles"] == true);
+		REQUIRE(upgraded["clipSetups"].size() == 2);
+		CHECK(upgraded["clipSetups"][0]["state"] == "Walk");
+		CHECK(upgraded["clipSetups"][0]["path"] == "Animations/Robot.Walk.stclip");
+		CHECK(upgraded["clipSetups"][0]["events"] == 2);
+		CHECK(upgraded["clipSetups"][1]["state"] == "Run");
+		CHECK(upgraded["clipSetups"][1]["events"] == 2);
+		const nlohmann::json walk = RunCommandToCompletion(context, commands, "clip.info", { { "clip", "Animations/Robot.Walk.stclip" } });
+		CHECK(walk.dump().find("Footstep") != std::string::npos);
 	}
 
 	TEST_CASE("animation.info describes models, skeletons, clips, controllers and playing animators")

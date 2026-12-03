@@ -1,4 +1,6 @@
 #include "Editor/AssetEdit.h"
+#include "Editor/AssetFileAction.h"
+#include "Editor/ClipSetupEdit.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -15,14 +17,18 @@
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Core/Log.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -228,6 +234,13 @@ namespace Strata
 				for (const GraphNodeIndex node : graph->GetActiveNodes())
 					nodes.push_back(definition.GetNode(node).Path);
 				result["graph"] = true;
+				// A graph with a state machine reports the state of its outermost machine as version 1 controllers do.
+				if (const std::optional<std::string> state = system->GetCurrentState(entity); state && !state->empty())
+				{
+					result["state"] = *state;
+					result["normalizedTime"] = system->GetNormalizedTime(entity);
+					result["inTransition"] = system->IsInTransition(entity);
+				}
 				result["parameters"] = std::move(parameters);
 				result["activeNodes"] = std::move(nodes);
 				result["events"] = graph->GetSampledEvents().GetCount();
@@ -325,17 +338,13 @@ namespace Strata
 		registry.Register({ "animation.upgradeController",
 			"Turns a version 1 animation controller of the project (a state machine of clips) into a version 2 animation graph: one StateMachine "
 			"node whose states play their clips (Clip nodes) and whose transitions keep their cross-fades, conditions, exit times and trigger "
-			"consumption (ParameterConditions nodes); transitions from any state are tested first, as before. One undo step. Returns the "
-			"controller as animation.info describes it, notes (what the graph plays differently: a state's cross-fade into itself restarts it "
-			"at once, cross-fades are at most 10 s, state events by time are dropped) and eventsDropped (the states whose events, such as "
-			"footsteps scripts and sounds listen for, the graph no longer emits). Refuses controllers that are graphs already, and controllers "
-			"with state events unless dropEvents is true.",
-			{ { "type", "object" },
-				{ "properties",
-					{ { "controller", AssetSchema("The animation controller: handle or path") },
-						{ "dropEvents", { { "type", "boolean" }, { "default", false },
-							{ "description", "Upgrade also when states carry events by time, which the graph drops (listeners stop hearing them)" } } } } },
-				{ "additionalProperties", false }, { "required", { "controller" } } },
+			"consumption (ParameterConditions nodes); transitions from any state are tested first, as before. A state with events by time "
+			"(footsteps scripts and sounds listen for) gets an animation clip setup (.stclip, next to the controller, named <controller>.<state>) "
+			"carrying them as an ID track \"Events\", which its Clip node plays: the graph emits the same events. One undo step (the setups and the "
+			"controller). Returns the controller as animation.info describes it, clipSetups ([{state, path, handle, events}]) and notes (what the "
+			"graph plays differently: a state's cross-fade into itself fades it in over a frozen pose of what played, cross-fades are at most "
+			"10 s, events past the end of their clip never played and are left out). Refuses controllers that are graphs already.",
+			ObjectSchema({ { "controller", AssetSchema("The animation controller: handle or path") } }, { "controller" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				EditorAssetManager* assets = context.GetAssetManager();
@@ -343,50 +352,112 @@ namespace Strata
 					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
 				CommandArguments arguments(parameters);
 				const AssetHandle handle = ResolveAsset(context, arguments, "controller", AssetType::AnimationController);
-				const bool dropEvents = arguments.GetBool("dropEvents", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle);
+				if (!metadata)
+					return EditorCommandResult::InvalidParameters(fmt::format("{} is not an asset of the project", handle.ToString()));
 				Ref<AnimationController> current = AssetManager::LoadAssetSync<AnimationController>(handle);
 				if (!current)
 					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", assets->GetAssetError(handle)));
 				if (current->IsGraph())
 					return EditorCommandResult::InvalidParameters("The controller is an animation graph (version 2) already");
+				const AnimationControllerData& data = current->GetData();
 
-				const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(current->GetData());
-				nlohmann::json eventsDropped = nlohmann::json::array();
-				std::string withEvents;
-				for (const AnimationControllerUpgrade::DroppedEvents& dropped : upgrade.EventsDropped)
-				{
-					eventsDropped.push_back({ { "state", dropped.State }, { "count", dropped.Count } });
-					withEvents += fmt::format("{}{} ({})", withEvents.empty() ? "" : ", ", dropped.State, dropped.Count);
-				}
-				// Footsteps and other state events would go silent: only an explicit request drops them.
-				if (!upgrade.EventsDropped.empty() && !dropEvents)
-				{
-					return EditorCommandResult::InvalidParameters(fmt::format("States carry events by time, which the graph would drop: {}. Pass "
-						"dropEvents: true to upgrade anyway (listeners of these events stop hearing them)", withEvents));
-				}
+				// The clip setups carrying the states' events, holding only what fits their clips (version 1 never reaches events
+				// past a clip's end, and the setups' commands refuse them).
+				std::vector<std::string> notes;
+				std::vector<AnimationControllerUpgrade::StateClipSetup> setups = AnimationControllerUpgrade::PlanClipSetups(data);
 				std::string error;
-				Ref<AnimationController> upgraded = AnimationController::FromJson(AnimationControllerUpgrade::MakeDocument(upgrade.Content),
-					AnimationNodeRegistry::GetProcessRegistry(), &error);
+				EditorCommandError kind = EditorCommandError::Failed;
+				for (AnimationControllerUpgrade::StateClipSetup& setup : setups)
+				{
+					const std::string& state = data.States[setup.State].Name;
+					const std::optional<float> duration = ClipSetupEdit::GetClipDuration(setup.Data.Clip, &error, &kind);
+					if (!duration)
+						return EditorCommandResult::Fail(fmt::format("The clip of state {}: {}", state, error), kind);
+					std::vector<AnimationClipEvent>& events = setup.Data.Tracks.front().Events;
+					const size_t count = events.size();
+					std::erase_if(events, [&](const AnimationClipEvent& event) { return event.StartTime > *duration; });
+					if (events.size() != count)
+					{
+						notes.push_back(fmt::format("{} events of state {} lie past the end of its clip ({} s): version 1 never played them, and the "
+							"clip setup leaves them out", count - events.size(), state, *duration));
+					}
+					if (!ClipSetupEdit::CheckEventTimes(setup.Data, *duration, &error))
+						return EditorCommandResult::Fail(fmt::format("The events of state {}: {}", state, error));
+				}
+
+				// The setups first (the graph names them by handle), next to the controller; any failure takes them back.
+				const std::string folder = metadata->Path.find('/') == std::string::npos ? std::string() : metadata->Path.substr(0, metadata->Path.rfind('/'));
+				const std::string stem = FileSystem::ToUTF8(FileSystem::FromUTF8(metadata->Path).stem());
+				std::vector<AssetHandle> created;
+				std::vector<std::string> paths;
+				auto discard = [&]()
+				{
+					for (const std::string& path : paths)
+					{
+						TrashedAssets trashed;
+						std::string trashError;
+						if (!assets->MoveToTrash(path, trashed, &trashError))
+							ST_WARN("animation.upgradeController: '{}' stays in the project: {}", path, trashError);
+					}
+				};
+				for (const AnimationControllerUpgrade::StateClipSetup& setup : setups)
+				{
+					const std::string& state = data.States[setup.State].Name;
+					const std::optional<std::string> document = ClipSetupEdit::BuildDocument(setup.Data, &error);
+					if (!document)
+					{
+						discard();
+						return EditorCommandResult::Fail(fmt::format("The clip setup of state {}: {}", state, error));
+					}
+					const std::string path = MakeUniqueAssetPath(*assets, folder, fmt::format("{}.{}", stem, state), GetNativeAssetExtension(AssetType::AnimationClipSetup),
+						fmt::format("{}.State{}", stem, setup.State));
+					const AssetHandle setupHandle = assets->CreateNativeAsset(path, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(document->data()), document->size()), &error);
+					if (!setupHandle.IsValid())
+					{
+						discard();
+						return EditorCommandResult::Fail(error);
+					}
+					created.push_back(setupHandle);
+					paths.push_back(path);
+				}
+
+				const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data, created);
+				notes.insert(notes.end(), upgrade.Notes.begin(), upgrade.Notes.end());
+				Ref<AnimationController> upgraded = AnimationController::Deserialize(
+					std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(upgrade.Document.data()), upgrade.Document.size()), &error);
 				if (!upgraded || !upgraded->GetGraph())
+				{
+					discard();
 					return EditorCommandResult::Fail(fmt::format("The controller does not convert to a graph: {}", upgraded ? upgraded->GetGraphProblem() : error));
-				const std::string document = JsonUtils::Dump(upgraded->Serialize(), 1, '\t') + "\n";
-				std::vector<uint8_t> before;
-				if (!AssetEdit::ReadDocument(*assets, handle, before, &error))
-					return EditorCommandResult::Fail(error);
-				std::vector<uint8_t> after(document.begin(), document.end());
-				if (!AssetEdit::ApplyDocument(*assets, handle, after, &error))
-					return EditorCommandResult::Fail(error);
-				const std::string name = fmt::format("Upgrade {}", assets->GetMetadata(handle)->Name);
-				context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(*assets, handle, name, std::move(before), std::move(after)));
+				}
+				const std::string name = fmt::format("Upgrade {}", metadata->Name);
+				Scope<AssetDocumentAction> controllerStep = AssetEdit::WriteControllerDocument(context, handle, upgrade.Document, name, {}, &error, &kind);
+				if (!controllerStep)
+				{
+					discard();
+					return EditorCommandResult::Fail(error, kind);
+				}
+				Scope<EditorActionGroup> step = CreateScope<EditorActionGroup>(name);
+				for (size_t index = 0; index < created.size(); index++)
+					step->Add(CreateScope<AssetCreateAction>(*assets, fmt::format("Create {}", paths[index]), created[index], paths[index]));
+				step->Add(std::move(controllerStep));
+				context.GetUndoStack().Record(std::move(step));
 
 				Ref<AnimationController> controller = AssetManager::LoadAssetSync<AnimationController>(handle);
 				if (!controller)
 					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", assets->GetAssetError(handle)));
 				nlohmann::json result = DescribeController(handle, *controller);
-				result["notes"] = upgrade.Notes;
-				result["eventsDropped"] = std::move(eventsDropped);
+				nlohmann::json clipSetups = nlohmann::json::array();
+				for (size_t index = 0; index < created.size(); index++)
+				{
+					clipSetups.push_back({ { "state", data.States[setups[index].State].Name }, { "path", paths[index] }, { "handle", created[index].ToString() },
+						{ "events", setups[index].Data.Tracks.front().Events.size() } });
+				}
+				result["clipSetups"] = std::move(clipSetups);
+				result["notes"] = std::move(notes);
 				return EditorCommandResult::Ok(std::move(result));
 			} });
 
