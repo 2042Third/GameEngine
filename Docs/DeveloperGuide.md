@@ -3912,11 +3912,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Inspector shows a playing animator's state (a cross-fade as the state it comes from and the state it goes to,
   `AnimationSystem::GetBlendSource`) and, under a heading of their own, its parameters.
 - **Animation graph commands** (`Editor/EditorAnimationGraphCommands.cpp`, MCP toolset `animation`) edit version 2
-  controllers: `animgraph.create {path, parameters?, boneMasks?}`, `animgraph.info {controller?, graph?, nodeTypes?}` (the
-  document, whether it compiles and why not, one graph's nodes with their pins and links and its results, the registry's
-  node types with their pins, properties and categories) and one command per edit of `Editor/AnimationGraphEdit`:
-  `addNode`, `removeNodes`, `setNodeProperties`, `connect`, `disconnect`, `moveNodes`, `addState`, `addTransition`,
-  `setTransition`, `setEntryState`, `setParameters`, `setBoneMask`, `addComment` and `paste`. An edit works on the
+  controllers: `animgraph.create {path, parameters?, boneMasks?}`, `animgraph.info {controller?, graph?, nodeTypes?, nodeType?}`
+  (the document, whether it compiles and why not, one graph's nodes with their pins and links and its results, the
+  registry's node types, or with `nodeType` one of them, with their pins, properties and categories) and one command per
+  edit of `Editor/AnimationGraphEdit`: `addNode`, `removeNodes`, `setNodeProperties`, `connect`, `disconnect`,
+  `moveNodes`, `addState`, `addTransition`, `setTransition`, `setEntryState`, `setParameters`, `setBoneMask`,
+  `renameBoneMask`, `addComment`, `setComment` and `paste`. Names of parameters and bone masks are references: a property
+  of a node, dynamic input, list item, state or transition whose descriptor gives it the role `Parameter` or `BoneMask`
+  names one (`AnimationGraphEdit::FindReferences` lists them). `setParameters {renamed: {old: new}}` and `renameBoneMask`
+  rewrite every property naming the old name in the same edit (each property once, so names may swap), and removing a
+  parameter or mask that properties name is refused unless `clearUses` asks to clear them, which is refused in turn,
+  changing nothing, when one of them must name something (`AllowEmpty` off); the answer counts the properties changed
+  (`changedUses`). An edit works on the
   document's JSON form and is kept only when `AnimationGraphData::FromJson` accepts the result, so the commands refuse
   what the document refuses, with its reason, and change nothing; the type names of their schemas come from the node
   registry. Each edit writes the document through `AssetEdit::SetControllerGraph` (one `AssetDocumentAction`; an edit that
@@ -3928,19 +3935,27 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   one per pair of states (or per target from any state). Removing a state takes its transitions and graph, and a machine
   whose entry state goes enters its first remaining state. `paste` gives every id it defines a new one and keeps only the
   links among the pasted nodes (`AnimationGraphEdit::Copy` makes the fragment).
-- **The graph editor** (`Panels/AnimationGraphPanel`, the panel `AnimationGraph`, closed until opened and then docked
-  beside the views) shows the graph controller the Asset tab inspects on `UI/AnimationGraphCanvas`, a port of Esoterica's
+- **The graph editor** (`Panels/AnimationGraphPanel`, the panel `AnimationGraph` (`AnimationGraphPanels::c_Graph`),
+  closed until opened and then docked beside the views; a double click on a graph controller in the Content Browser and
+  the Asset tab's Edit Graph open it, and the Content Browser's New > Animation Graph makes one with `animgraph.create`)
+  shows the graph controller the Asset tab inspects on `UI/AnimationGraphCanvas`, a port of Esoterica's
   `NodeGraph_View`: a grid drawn with `ImDrawList` that pans (right or middle drag) and zooms around the mouse (the wheel,
   0.2 to 2), nodes laid out from their registry descriptors (title; typed input pins on the left, the output on the
   right; the graph's results as a node of their own), bezier links in their type's color. A left click selects (Ctrl or
   Shift toggles), a drag on empty canvas selects by a box, a drag of a node moves the selection, a drag from a pin draws
   a link that turns green over a pin `AnimationGraphEdit::CheckLink` allows and red elsewhere, Alt and a click breaks the
   link into a pin or under the mouse, Delete removes the selection and a right click opens the node types by category
-  (categories are paths, a menu per level, with a search field) or, on a node, its menu (inputs of dynamic pins, Delete).
+  (categories are paths, a menu per level, with a search field, Paste and Add comment, around the selection when there is
+  one) or, on a node, its menu (inputs of dynamic pins, Delete), kept by the node's id so that a layout rebuilt while it
+  is open cannot point it at another node, and closed when the node goes. Comments (Esoterica's comment nodes) are
+  translucent boxes behind the nodes, their text's first line as a title: the title bar selects and drags them, a drag of
+  a comment moves the nodes wholly inside it in the same `moveNodes`, a box selects them only when it holds them whole,
+  and they copy and delete with the nodes; the Properties panel edits their text and size (`setComment`).
   The canvas never changes the document: it asks for edits, at most one per frame, which the panel runs as the person's
   animgraph commands; a drag moves the nodes on the canvas only and asks for one `moveNodes` when it ends, so it is one
   undo step. Its layout is cached per document version (the panel counts a new loaded controller as one), graph and font
-  size, and a frame draws only the nodes and links in view. `AnimationGraphPanel::SetGraph` shows a state's or
+  size, and a frame draws only the nodes and links in view; the mouse is tested against the links whose curve's box it is near
+  only. `AnimationGraphPanel::SetGraph` shows a state's or
   transition's graph; `AnimationGraphCanvas::GetSelection`, the screen positions of nodes and pins and the drawn counts are
   the seams for the views around it and for tests (`Editor.UI.AnimationGraph` drives it with real input; the edits'
   rules are tested in `Editor.AnimationGraphEdit` with the test node registry, the commands in `Editor.AnimationGraph`).
@@ -3961,20 +3976,23 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
   Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation with the Console,
   so that no node holds more tabs than it shows) share that state and edit only through the animgraph commands, a drag
-  of a value being one edit when it ends: `AnimationGraphParameters` (`setParameters`: add by type, rename, retype,
-  default, group, delete; the preview values are the editor's, kept by name and type across edits, never written: the
+  of a value being one edit when it ends: `AnimationGraphParameters` (`setParameters`: add by type, rename (with
+  `renamed`), retype, default, group, delete, which lists the properties naming the parameter first and clears them with
+  `clearUses` when the person confirms; the preview values are the editor's, kept by name and type across edits, never written: the
   preview the integration hooks up reads them with `GetPreviewValues` and `GetPreviewVersion`),
   `AnimationGraphProperties` (the selected node's, state's or transition's properties from the registry's descriptors,
   greyed with their `InactiveReason`; parameters and bone masks as choices of the document's; lists; dynamic inputs; a
   transition's ends; the entry state), `AnimationGraphValidation` (`Editor/AnimationGraphValidation`: unlinked required
   results and inputs and the compile problem as errors, nodes that feed nothing, states no transition enters and
   parameters no node reads as warnings, at most `c_MaxIssues`; a click shows the item in its graph) and
-  `AnimationBoneMasks` (Esoterica's bone mask editor from `ResourceEditor_Skeleton`: the joints of the chosen skeleton,
+  `AnimationBoneMasks` (Esoterica's bone mask editor from `ResourceEditor_Skeleton`; masks are added, renamed with
+  `renameBoneMask` and deleted, asking first as parameters do: the joints of the chosen skeleton,
   or the selected animator's, as a tree with a weight or Feather per joint, colored by the weight they end with after
   `AnimationGraphBinding::FeatherWeights`; the Scene view colors the selected animator's posed joints the same while the
   panel shows a mask). Views cache what they build per document version (breadcrumbs, issues, joint rows, weights) and
   draw long lists through `ImGuiListClipper`; `Perf.EditorPanels.AnimationGraph500NodesP95` measures a 500-node graph
-  drawn from the cached layout.
+  drawn from the cached layout, and `AnimationGraph500NodesHoveredP95` the same with the mouse moving over it. Views hold
+  the skeleton they built rows for weakly (never by its address, which a new skeleton may take).
 
 ### Stepping a paused game
 

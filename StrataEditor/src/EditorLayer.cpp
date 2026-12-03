@@ -59,6 +59,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <string_view>
 
 namespace Strata
 {
@@ -528,6 +529,8 @@ namespace Strata
 		add(EditorPanels::c_Activity, "Activity", Icons::History, []() { return CreateScope<ActivityPanel>(); }, EditorPanelPlacement::Docked, false);
 		add(EditorPanels::c_ProjectSettings, "Project Settings", Icons::Settings2, [this]() { return CreateScope<ProjectSettingsPanel>(m_SettingsPages); },
 			EditorPanelPlacement::Docked, false);
+		// Panels name the graph by AnimationGraphPanels::c_Graph (the Asset tab's and the Content Browser's Edit Graph).
+		static_assert(std::string_view(EditorPanels::c_AnimationGraph) == AnimationGraphPanels::c_Graph);
 		add(EditorPanels::c_AnimationGraph, "Animation Graph", Icons::Workflow, [this]() { return CreateScope<AnimationGraphPanel>(m_AnimationGraph); },
 			EditorPanelPlacement::Docked, false);
 		// The graph editor's other windows, around the graph as in Esoterica's graph editor (its buttons open them).

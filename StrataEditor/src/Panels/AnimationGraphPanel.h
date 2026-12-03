@@ -20,6 +20,7 @@ namespace Strata
 	namespace AnimationGraphPanels
 	{
 
+		constexpr const char* c_Graph = "AnimationGraph";                // AnimationGraphPanel (EditorPanels::c_AnimationGraph)
 		constexpr const char* c_Parameters = "AnimationGraphParameters"; // AnimationGraphParametersPanel
 		constexpr const char* c_Properties = "AnimationGraphProperties"; // AnimationGraphPropertiesPanel
 		constexpr const char* c_Validation = "AnimationGraphValidation"; // AnimationGraphValidationPanel

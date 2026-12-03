@@ -2,6 +2,7 @@
 // editing: weights per bone, feathering, colors on the skeleton)
 #include "UI/AnimationBoneMaskView.h"
 
+#include "Editor/AnimationGraphEdit.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
@@ -64,8 +65,9 @@ namespace Strata
 		return weights;
 	}
 
-	void AnimationBoneMaskView::BuildRows(const Skeleton& skeleton)
+	void AnimationBoneMaskView::BuildRows(const Ref<const Skeleton>& skeletonRef)
 	{
+		const Skeleton& skeleton = *skeletonRef;
 		// Depth first, so that every joint is drawn under its parent (joints are stored parents first, not as a tree).
 		m_Rows.clear();
 		const uint32_t count = skeleton.GetJointCount();
@@ -91,13 +93,12 @@ namespace Strata
 			for (size_t child = below.size(); child-- > 0;)
 				pending.push_back({ below[child], row.Depth + 1 });
 		}
-		m_RowsSkeleton = &skeleton;
+		m_RowsSkeleton = skeletonRef;
 	}
 
 	void AnimationBoneMaskView::RequestMask(const AnimationGraphBoneMask& mask)
 	{
-		if (!m_Pending)
-			m_Pending = nlohmann::json { { "name", mask.Name }, { "mask", MaskToJson(mask) } };
+		Request("setBoneMask", { { "name", mask.Name }, { "mask", MaskToJson(mask) } });
 	}
 
 	void AnimationBoneMaskView::RequestJoint(const AnimationGraphBoneMask& mask, const std::string& joint, std::optional<float> weight)
@@ -120,8 +121,16 @@ namespace Strata
 		RequestMask(changed);
 	}
 
-	void AnimationBoneMaskView::DrawMasks(AnimationGraphEditorState& state, const AnimationGraphData& data)
+	void AnimationBoneMaskView::Request(std::string action, nlohmann::json parameters)
 	{
+		// One edit per frame: the document it changes is drawn again before the next.
+		if (!m_Pending)
+			m_Pending = PendingEdit { std::move(action), std::move(parameters) };
+	}
+
+	void AnimationBoneMaskView::DrawMasks(AnimationGraphEditorState& state, const AnimationGraphDocument& document)
+	{
+		const AnimationGraphData& data = *document.Data;
 		const int32_t chosen = data.FindBoneMask(state.GetBoneMask());
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextUnformatted("Mask");
@@ -149,9 +158,89 @@ namespace Strata
 			state.SetBoneMask(name);
 		}
 		ImGui::SameLine();
-		if (UI::IconButton("AnimationGraph.BoneMasks.Delete", Icons::Trash2, "Deletes the bone mask (refused while a node uses it)", chosen >= 0) && chosen >= 0
-			&& !m_Pending)
-			m_Pending = nlohmann::json { { "name", state.GetBoneMask() }, { "mask", nullptr } };
+		if (UI::IconButton("AnimationGraph.BoneMasks.Delete", Icons::Trash2, "Deletes the bone mask (asks first when properties name it)", chosen >= 0)
+			&& chosen >= 0)
+		{
+			// Asked only on a click: the uses are looked up then, never per frame.
+			std::vector<AnimationGraphEdit::Reference> uses = document.Registry
+				? AnimationGraphEdit::FindReferences(data, *document.Registry, AnimationPropertyRole::BoneMask, state.GetBoneMask())
+				: std::vector<AnimationGraphEdit::Reference>();
+			if (uses.empty())
+			{
+				Request("setBoneMask", { { "name", state.GetBoneMask() }, { "mask", nullptr } });
+			}
+			else
+			{
+				m_DeleteName = state.GetBoneMask();
+				m_DeleteUses = std::move(uses);
+				m_OpenDeleteQuestion = true;
+			}
+		}
+		DrawDeleteQuestion(state, data);
+
+		// The chosen mask's name: a rename renames the properties that name it too (one renameBoneMask edit).
+		if (chosen >= 0)
+		{
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted("Name");
+			ImGui::SameLine();
+			std::string text;
+			const std::string& name = data.BoneMasks[static_cast<size_t>(chosen)].Name;
+			const bool renamed = m_Name.Draw("##MaskName", "AnimationGraph.BoneMasks.Name", name, text);
+			UI::ItemProbe::Record("AnimationGraph.BoneMasks.Name");
+			if (renamed && !text.empty())
+			{
+				Request("renameBoneMask", { { "name", name }, { "newName", text } });
+				state.SetBoneMask(text);
+			}
+		}
+	}
+
+	void AnimationBoneMaskView::DrawDeleteQuestion(AnimationGraphEditorState& state, const AnimationGraphData& data)
+	{
+		if (m_OpenDeleteQuestion)
+		{
+			ImGui::OpenPopup("##DeleteUsedMask");
+			m_OpenDeleteQuestion = false;
+		}
+		if (!ImGui::BeginPopup("##DeleteUsedMask"))
+			return;
+		if (data.FindBoneMask(m_DeleteName) < 0)
+		{
+			// Gone meanwhile (an undo, an agent's edit): nothing to ask about.
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
+		}
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImGui::TextUnformatted(fmt::format("'{}' is named by {} {}:", m_DeleteName, m_DeleteUses.size(), m_DeleteUses.size() == 1 ? "property" : "properties").c_str());
+		const AnimationGraphEdit::Reference* required = nullptr;
+		constexpr size_t c_ListedUses = 8;
+		for (size_t use = 0; use < m_DeleteUses.size(); use++)
+		{
+			const AnimationGraphEdit::Reference& reference = m_DeleteUses[use];
+			if (reference.Required && !required)
+				required = &reference;
+			if (use < c_ListedUses)
+				ImGui::BulletText("%s: %s%s", reference.Owner.c_str(), reference.Property.c_str(), reference.Required ? " (needs a mask)" : "");
+		}
+		if (m_DeleteUses.size() > c_ListedUses)
+			ImGui::TextColored(colors.TextSecondary, "and %zu more", m_DeleteUses.size() - c_ListedUses);
+		if (required)
+			ImGui::TextColored(colors.Warning, "'%s' needs a bone mask: delete it, or have it name another, first.", required->Owner.c_str());
+		ImGui::Separator();
+		if (UI::ActionButton("AnimationGraph.BoneMasks.DeleteUsed.Confirm", Icons::Trash2, "Delete and clear its uses",
+			"Deletes the mask and clears the properties that name it (one undo step)", UI::ButtonStyle { .Enabled = required == nullptr }))
+		{
+			Request("setBoneMask", { { "name", m_DeleteName }, { "mask", nullptr }, { "clearUses", true } });
+			if (state.GetBoneMask() == m_DeleteName)
+				state.SetBoneMask({});
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (UI::ActionButton("AnimationGraph.BoneMasks.DeleteUsed.Cancel", Icons::X, "Keep it", "Keeps the mask"))
+			ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
 	}
 
 	void AnimationBoneMaskView::DrawJoints(const AnimationGraphBoneMask& mask, const Skeleton& skeleton, Scene& scene)
@@ -239,7 +328,7 @@ namespace Strata
 		ImGui::EndTable();
 	}
 
-	void AnimationBoneMaskView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene, const Skeleton* skeleton)
+	void AnimationBoneMaskView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene, const Ref<const Skeleton>& skeleton)
 	{
 		ST_PROFILE_FUNCTION();
 		if (!document.Data)
@@ -250,7 +339,7 @@ namespace Strata
 		if (data.FindBoneMask(state.GetBoneMask()) < 0)
 			state.SetBoneMask(data.BoneMasks.empty() ? std::string() : data.BoneMasks[0].Name);
 
-		DrawMasks(state, data);
+		DrawMasks(state, document);
 		ImGui::SameLine();
 		UI::ToggleChip("AnimationGraph.BoneMasks.ShowInViewport", Icons::Eye, "Viewport", &m_ShowInViewport,
 			"Colors the selected animator's joints in the Scene view by their weight in the mask");
@@ -305,9 +394,9 @@ namespace Strata
 		else
 		{
 			const AnimationGraphBoneMask& mask = data.BoneMasks[static_cast<size_t>(maskIndex)];
-			if (m_RowsSkeleton != skeleton)
-				BuildRows(*skeleton);
-			if (document.Version != m_WeightsVersion || skeleton != m_WeightsSkeleton || mask.Name != m_WeightsMask)
+			if (m_RowsSkeleton.lock() != skeleton)
+				BuildRows(skeleton);
+			if (document.Version != m_WeightsVersion || skeleton != m_WeightsSkeleton.lock() || mask.Name != m_WeightsMask)
 			{
 				m_Weights = ComputeWeights(mask, *skeleton);
 				m_WeightsVersion = document.Version;
@@ -327,10 +416,10 @@ namespace Strata
 
 		if (m_Pending)
 		{
-			const nlohmann::json parameters = std::move(*m_Pending);
+			PendingEdit pending = std::move(*m_Pending);
 			m_Pending.reset();
 			if (document.Edit)
-				document.Edit("setBoneMask", parameters);
+				document.Edit(pending.Action, pending.Parameters);
 		}
 	}
 

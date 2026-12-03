@@ -350,11 +350,11 @@ namespace Strata
 				if (m_Drag == DragMode::None && rightReleased)
 				{
 					m_OpenMenu = true;
-					m_MenuState = m_HoveredState >= 0 && !m_States[static_cast<size_t>(m_HoveredState)].IsAnyState ? m_HoveredState : -1;
-					m_MenuTransition = m_MenuState < 0 ? m_HoveredTransition : -1;
+					m_MenuState = m_HoveredState >= 0 && !m_States[static_cast<size_t>(m_HoveredState)].IsAnyState ? m_States[static_cast<size_t>(m_HoveredState)].Id
+						: std::string();
+					m_MenuTransition = m_MenuState.empty() && m_HoveredTransition >= 0 ? m_Transitions[static_cast<size_t>(m_HoveredTransition)].Id : std::string();
 					m_MenuPosition = ScreenToCanvas(mouse);
-					const std::string clicked = m_MenuState >= 0 ? m_States[static_cast<size_t>(m_MenuState)].Id
-						: m_MenuTransition >= 0 ? m_Transitions[static_cast<size_t>(m_MenuTransition)].Id : std::string();
+					const std::string clicked = !m_MenuState.empty() ? m_MenuState : m_MenuTransition;
 					if (!clicked.empty() && !IsSelected(clicked))
 						m_Selection = { clicked };
 				}
@@ -601,10 +601,21 @@ namespace Strata
 		if (!ImGui::BeginPopup("##AnimationStateMachineMenu"))
 			return;
 
-		if (m_MenuState >= 0 && static_cast<size_t>(m_MenuState) < m_States.size())
+		// The state or transition clicked, wherever a layout rebuilt since put it; gone, the menu closes.
+		const auto menuState = m_MenuState.empty() ? m_StateIndex.end() : m_StateIndex.find(m_MenuState);
+		const auto menuTransition = std::find_if(m_Transitions.begin(), m_Transitions.end(),
+			[this](const TransitionLayout& transition) { return !m_MenuTransition.empty() && transition.Id == m_MenuTransition; });
+		if ((!m_MenuState.empty() && menuState == m_StateIndex.end()) || (!m_MenuTransition.empty() && menuTransition == m_Transitions.end()))
 		{
-			const StateLayout& state = m_States[static_cast<size_t>(m_MenuState)];
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
+		}
+		if (menuState != m_StateIndex.end())
+		{
+			const StateLayout& state = m_States[menuState->second];
 			ImGui::TextDisabled("%s", state.Name.c_str());
+			UI::ItemProbe::Record("AnimationGraph.StateMenu.Header", true, 0, state.Id);
 			ImGui::Separator();
 			if (ImGui::MenuItem("Open graph"))
 				m_OpenRequest = state.Id;
@@ -620,9 +631,9 @@ namespace Strata
 				DeleteSelection();
 			UI::ItemProbe::Record("AnimationGraph.StateMenu.Delete");
 		}
-		else if (m_MenuTransition >= 0 && static_cast<size_t>(m_MenuTransition) < m_Transitions.size())
+		else if (menuTransition != m_Transitions.end())
 		{
-			const TransitionLayout& transition = m_Transitions[static_cast<size_t>(m_MenuTransition)];
+			const TransitionLayout& transition = *menuTransition;
 			ImGui::TextDisabled("%s -> %s", m_States[transition.From].Name.c_str(), m_States[transition.To].Name.c_str());
 			ImGui::Separator();
 			if (ImGui::MenuItem("Open graph"))

@@ -20,6 +20,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -325,6 +326,96 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		canvas.Input("Blend", "Source2");
 	}
 
+	TEST_CASE("Comments are boxes behind the nodes: the title selects and drags them with the nodes inside, and Delete removes them")
+	{
+		nlohmann::json graph = FlowGraph();
+		graph["Comments"] = { { { "Id", "Group" }, { "Text", "Inputs\nThe clock and a constant" }, { "Position", { -40, -60 } }, { "Size", { 260, 400 } } } };
+		CanvasHarness canvas(graph);
+		CHECK(canvas.Canvas.GetDrawnNodeCount() == 5); // Three nodes, the results and the comment
+
+		// The comment's body is the canvas': a click there selects nothing.
+		canvas.Click(canvas.Canvas.CanvasToScreen(glm::vec2(180.0f, 320.0f)));
+		CHECK(canvas.Canvas.GetSelection().empty());
+		canvas.Click(canvas.Title("Group"));
+		CHECK(canvas.Canvas.GetSelection() == std::vector<std::string> { "Group" });
+
+		// A drag of the title moves the comment and the nodes inside it (Clock, One), in one moveNodes; Offset stays.
+		const float scale = canvas.Canvas.GetZoom() * ImGui::GetFontSize() / AnimationGraphCanvas::c_UnitsPerText;
+		const ImVec2 from = canvas.Title("Group");
+		canvas.Drag(from, ImVec2(from.x + 40.0f * scale, from.y + 20.0f * scale));
+		CHECK(canvas.Edits == std::vector<std::string> { "moveNodes" });
+		REQUIRE(canvas.Data.Graphs[0].Comments.size() == 1);
+		CHECK(canvas.Data.Graphs[0].Comments[0].Position.x == doctest::Approx(0.0f).epsilon(0.05));
+		CHECK(canvas.Data.FindNode("Clock")->Position.x == doctest::Approx(40.0f).epsilon(0.05));
+		CHECK(canvas.Data.FindNode("One")->Position.y == doctest::Approx(180.0f).epsilon(0.05));
+		CHECK(canvas.Data.FindNode("Offset")->Position == glm::vec2(260.0f, 0.0f));
+
+		// A box selects a comment only when it holds the whole comment.
+		canvas.Drag(canvas.Canvas.CanvasToScreen(glm::vec2(-100.0f, -100.0f)), canvas.Canvas.CanvasToScreen(glm::vec2(200.0f, 200.0f)));
+		CHECK(std::find(canvas.Canvas.GetSelection().begin(), canvas.Canvas.GetSelection().end(), "Group") == canvas.Canvas.GetSelection().end());
+		CHECK(std::find(canvas.Canvas.GetSelection().begin(), canvas.Canvas.GetSelection().end(), "Clock") != canvas.Canvas.GetSelection().end());
+
+		canvas.Click(canvas.Title("Group"));
+		canvas.Harness.SetKey(ImGuiKey_Delete, true);
+		canvas.Frames(1);
+		canvas.Harness.SetKey(ImGuiKey_Delete, false);
+		canvas.Frames(2);
+		CHECK(canvas.Data.Graphs[0].Comments.empty());
+		CHECK(canvas.Data.FindNode("Clock") != nullptr);
+	}
+
+	TEST_CASE("The canvas menu adds a comment where it opened, or around the selection")
+	{
+		CanvasHarness canvas(FlowGraph());
+		const glm::vec2 target(-300.0f, 300.0f);
+		canvas.Click(canvas.Canvas.CanvasToScreen(target), ImGuiMouseButton_Right);
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.AddComment").has_value());
+		canvas.Click(UI::ItemProbe::Find("AnimationGraph.Menu.AddComment")->GetCenter());
+		CHECK(canvas.Edits == std::vector<std::string> { "addComment" });
+		REQUIRE(canvas.Data.Graphs[0].Comments.size() == 1);
+		const AnimationGraphComment first = canvas.Data.Graphs[0].Comments[0];
+		CHECK(std::abs(first.Position.x - target.x) <= 1.0f);
+		CHECK(std::abs(first.Position.y - target.y) <= 1.0f);
+		CHECK(canvas.Canvas.GetSelection() == std::vector<std::string> { first.Id });
+
+		// Around Clock: the new comment's box holds the node, so dragging the comment takes it along.
+		canvas.Click(canvas.Title("Clock"));
+		canvas.Click(canvas.Canvas.CanvasToScreen(glm::vec2(-300.0f, -300.0f)), ImGuiMouseButton_Right);
+		canvas.Click(UI::ItemProbe::Find("AnimationGraph.Menu.AddComment")->GetCenter());
+		REQUIRE(canvas.Data.Graphs[0].Comments.size() == 2);
+		const AnimationGraphComment& around = canvas.Data.Graphs[0].Comments[1];
+		const AnimationGraphNode& clock = *canvas.Data.FindNode("Clock");
+		CHECK(around.Position.x < clock.Position.x);
+		CHECK(around.Position.y < clock.Position.y);
+		CHECK(around.Position.x + around.Size.x > clock.Position.x + 100.0f);
+		CHECK(canvas.Canvas.GetSelection() == std::vector<std::string> { around.Id });
+	}
+
+	TEST_CASE("A node's menu stays with its node when edits rebuild the layout and closes when the node goes")
+	{
+		CanvasHarness canvas(FlowGraph());
+		canvas.Click(canvas.Title("One"), ImGuiMouseButton_Right);
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Header").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Menu.Header")->Text == "One");
+
+		// Another client removes the node before it: the layout's indices shift, the menu still belongs to One.
+		auto external = [&](std::string_view action, const nlohmann::json& parameters)
+		{
+			AnimationGraphEdit::Result result = AnimationGraphEdit::Apply(canvas.Data, GetTestNodeRegistry(), action, parameters);
+			REQUIRE_MESSAGE(result.Success, result.Error);
+			canvas.Data = std::move(*result.Data);
+			canvas.Version++;
+			canvas.Frames(2);
+		};
+		external("removeNodes", { { "nodes", { "Clock" } } });
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Header").has_value());
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Menu.Header")->Text == "One");
+		external("removeNodes", { { "nodes", { "One" } } });
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Header").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Menu.Delete").has_value());
+		CHECK(canvas.Edits.empty());
+	}
+
 	TEST_CASE("The Animation Graph panel follows the inspected graph controller and edits it through the commands")
 	{
 		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphPanel"));
@@ -332,7 +423,8 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Layer->GetPanels().Focus(EditorPanels::c_AnimationGraph);
 		AnimationGraphPanel* panel = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
 		REQUIRE(panel != nullptr);
-		REQUIRE(editor.FramesUntil([&]() { return panel->GetCanvas().FindNodeTitle("Rest").has_value() && panel->GetCanvas().GetDrawnNodeCount() == 2; }));
+		// Rest, the results and the comment Note.
+		REQUIRE(editor.FramesUntil([&]() { return panel->GetCanvas().FindNodeTitle("Rest").has_value() && panel->GetCanvas().GetDrawnNodeCount() == 3; }));
 		CHECK(panel->GetController() == c_ArmGraph);
 		editor.Frames(3);
 

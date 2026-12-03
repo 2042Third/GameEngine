@@ -104,6 +104,7 @@
 	"Perf.EditorPanels.Streaming10kAssetsP95": { "Measured": 0.1926, "Budget": 0.2172, "Unit": "ms" },
 	"Perf.EditorPanels.Streaming10kAssetsRefreshFrame": { "Measured": 0.147, "Budget": 0.2205, "Unit": "ms" },
 	"Perf.EditorPanels.AnimationGraph500NodesP95": { "Measured": 0.0762, "Budget": 0.1143, "Unit": "ms" },
+	"Perf.EditorPanels.AnimationGraph500NodesHoveredP95": { "Measured": 0.1219, "Budget": 0.1828, "Unit": "ms" },
 	"Perf.Physics.Boxes30k.StartAnd30Frames": { "Measured": 206.3, "Budget": 309.4, "Unit": "ms" },
 	"Perf.Physics.Boxes30k.DroppedContactWarnings": { "Measured": 0, "Budget": 0, "Unit": "count" },
 	"Perf.Physics.Boxes70k.BodyErrors": { "Measured": 0, "Budget": 0, "Unit": "count" },

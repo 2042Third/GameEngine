@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Strata
 {
@@ -84,6 +85,16 @@ namespace Strata
 		// The nodes and comments of a graph with these ids, and the links among those nodes, in the form animgraph.paste takes
 		// ({"Nodes", "Links", "Comments"}; state machines with their states and transitions). Unknown ids are left out.
 		nlohmann::json Copy(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::span<const std::string> ids);
+		// A property that names a parameter or bone mask (the roles AnimationPropertyRole::Parameter and BoneMask).
+		struct Reference
+		{
+			std::string Owner;    // The id of the node, state or transition
+			std::string Property; // Its path in the owner: "Mask", "Source1/Weight" (a dynamic input's), "Events/0/ID" (a list item's)
+			bool Required = true; // The property needs a name: clearing it is refused (AnimationNodePropertyDescriptor::AllowEmpty)
+		};
+		// The properties of nodes, states and transitions with `role` that name `name`, in document order (what the Parameters
+		// and Bone Masks views ask before a removal; setParameters' clearUses and setBoneMask's clear them).
+		std::vector<Reference> FindReferences(const AnimationGraphData& data, const AnimationNodeRegistry& registry, AnimationPropertyRole role, std::string_view name);
 		// An id no node, state, transition or comment of the document has: `base` with what ids may not hold replaced, and a
 		// number appended when it is taken ("Walk", "Walk2"...).
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base);

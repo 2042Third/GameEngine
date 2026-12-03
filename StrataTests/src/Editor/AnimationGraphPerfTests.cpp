@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -53,7 +54,7 @@ namespace
 
 TEST_SUITE("Perf.EditorPanels")
 {
-	TEST_CASE("The animation graph view draws a 500-node graph from its cached layout within a fraction of the frame")
+	TEST_CASE("The animation graph view draws a 500-node graph from its cached layout within a fraction of the frame, also under the mouse")
 	{
 		ImGuiHarness harness;
 		const AnimationGraphData data = MakeLargeGraph();
@@ -64,12 +65,19 @@ TEST_SUITE("Perf.EditorPanels")
 		document.Registry = &GetTestNodeRegistry();
 		document.Version = 1;
 
-		auto measure = [&](uint32_t frames)
+		auto measure = [&](uint32_t frames, bool hover)
 		{
 			std::vector<double> costs;
 			costs.reserve(frames);
 			for (uint32_t frame = 0; frame < frames; frame++)
 			{
+				// Over the canvas the view hit-tests the mouse every frame (nodes, pins, then the links near it); a small circle
+				// over the middle of the view, where nodes, links and empty canvas alternate.
+				if (hover)
+				{
+					const float angle = static_cast<float>(frame) * 0.1f;
+					harness.MoveMouse(ImVec2(800.0f + 120.0f * std::cos(angle), 450.0f + 80.0f * std::sin(angle)));
+				}
 				double cost = 0.0;
 				harness.Frame([&]()
 				{
@@ -86,15 +94,23 @@ TEST_SUITE("Perf.EditorPanels")
 			return costs;
 		};
 
-		measure(c_WarmupFrames);
+		measure(c_WarmupFrames, false);
 		const uint64_t builds = view.GetCanvas().GetLayoutBuildCount();
 		REQUIRE(view.GetCanvas().GetDrawnNodeCount() > 0);
 		Perf::CheckBudgetConfirmed("Perf.EditorPanels.AnimationGraph500NodesP95", [&]
 		{
-			const std::vector<double> costs = measure(c_MeasuredFrames);
+			const std::vector<double> costs = measure(c_MeasuredFrames, false);
 			const Perf::Measurement stats = Perf::Summarize(costs);
 			MESSAGE("Animation graph view, 500 nodes (", view.GetCanvas().GetDrawnNodeCount(), " drawn, ", view.GetCanvas().GetDrawnLinkCount(),
 				" links): median ", stats.MedianMs, " ms, p95 ", stats.P95Ms, " ms, max ", stats.MaxMs, " ms per frame");
+			return stats.P95Ms;
+		});
+		Perf::CheckBudgetConfirmed("Perf.EditorPanels.AnimationGraph500NodesHoveredP95", [&]
+		{
+			const std::vector<double> costs = measure(c_MeasuredFrames, true);
+			const Perf::Measurement stats = Perf::Summarize(costs);
+			MESSAGE("Animation graph view, 500 nodes, the mouse over the canvas: median ", stats.MedianMs, " ms, p95 ", stats.P95Ms, " ms, max ",
+				stats.MaxMs, " ms per frame");
 			return stats.P95Ms;
 		});
 		// The geometry was built once and only drawn since.

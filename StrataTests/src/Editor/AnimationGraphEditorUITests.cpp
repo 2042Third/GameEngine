@@ -33,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 using namespace Strata;
@@ -127,7 +128,7 @@ namespace
 						case SideView::Parameters: Parameters.Draw(State, Document(), *EditedScene); break;
 						case SideView::Properties: Properties.Draw(State, Document(), *EditedScene); break;
 						case SideView::Validation: Validation.Draw(State, Document()); break;
-						case SideView::BoneMasks: Masks.Draw(State, Document(), *EditedScene, MaskSkeleton.get()); break;
+						case SideView::BoneMasks: Masks.Draw(State, Document(), *EditedScene, MaskSkeleton); break;
 						case SideView::None: break;
 					}
 					ImGui::End();
@@ -691,5 +692,138 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		REQUIRE(parameters->DockNode);
 		CHECK(parameters->DockNode == boneMasks->DockNode);
 		CHECK(static_cast<bool>(parameters->DockTabIsVisible) != static_cast<bool>(boneMasks->DockTabIsVisible));
+	}
+
+	TEST_CASE("The Parameters view renames a parameter with the properties naming it and asks before deleting one in use")
+	{
+		AnimationGraphData data = MakeDocument({ { { "Name", "Speed" }, { "Type", "Float" } }, { { "Name", "Weight" }, { "Type", "Float" } } });
+		Apply(data, "addNode", { { "type", "Test.Parameter" }, { "id", "Param" }, { "properties", { { "Parameter", "Speed" } } } });
+		GraphEditorHarness editor(std::move(data), SideView::Parameters);
+
+		// A rename is one setParameters that renames Param's property too.
+		editor.Type("AnimationGraph.Parameters.Speed.Name", "Pace");
+		CHECK(editor.Edits == std::vector<std::string> { "setParameters" });
+		REQUIRE(editor.Data.Parameters.size() == 2);
+		CHECK(editor.Data.Parameters[0].Name == "Pace");
+		CHECK(std::get<std::string>(editor.Data.FindNode("Param")->Properties[0]) == "Pace");
+
+		// Nothing names Weight: it goes at once.
+		editor.Click("AnimationGraph.Parameters.Weight.Delete");
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Parameters.DeleteUsed.Confirm").has_value());
+		REQUIRE(editor.Data.Parameters.size() == 1);
+
+		// Param needs Pace: the question lists it and cannot clear it; Keep closes it without an edit.
+		const size_t edits = editor.Edits.size();
+		editor.Click("AnimationGraph.Parameters.Pace.Delete");
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Parameters.DeleteUsed.Confirm").has_value());
+		CHECK_FALSE(IsEnabled("AnimationGraph.Parameters.DeleteUsed.Confirm"));
+		editor.Click("AnimationGraph.Parameters.DeleteUsed.Cancel");
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Parameters.DeleteUsed.Confirm").has_value());
+		CHECK(editor.Edits.size() == edits);
+		CHECK(editor.Data.Parameters.size() == 1);
+	}
+
+	TEST_CASE("The Bone Masks view renames a mask with the properties naming it and deletes one in use after asking")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "setBoneMask", { { "name", "Upper" }, { "mask", { { "Default", 1.0 } } } });
+		Apply(data, "addNode", { { "type", "Test.Layers" }, { "id", "Layers" }, { "properties", { { "Mask", "Upper" } } } });
+		GraphEditorHarness editor(std::move(data), SideView::BoneMasks);
+		editor.MaskSkeleton = CreateArmSkeleton();
+		editor.Frames(2);
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Mask") == "Upper");
+
+		editor.Type("AnimationGraph.BoneMasks.Name", "Arms");
+		CHECK(editor.Edits == std::vector<std::string> { "renameBoneMask" });
+		REQUIRE(editor.Data.BoneMasks.size() == 1);
+		CHECK(editor.Data.BoneMasks[0].Name == "Arms");
+		CHECK(std::get<std::string>(editor.Data.FindNode("Layers")->Properties[0]) == "Arms");
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Mask") == "Arms");
+
+		// Layers names it (its mask may be empty): Delete asks, and the confirmation clears the property in the same edit.
+		editor.Click("AnimationGraph.BoneMasks.Delete");
+		CHECK(editor.Data.BoneMasks.size() == 1);
+		REQUIRE(IsEnabled("AnimationGraph.BoneMasks.DeleteUsed.Confirm"));
+		editor.Click("AnimationGraph.BoneMasks.DeleteUsed.Confirm");
+		CHECK(editor.Edits == std::vector<std::string> { "renameBoneMask", "setBoneMask" });
+		CHECK(editor.Data.BoneMasks.empty());
+		CHECK(std::get<std::string>(editor.Data.FindNode("Layers")->Properties[0]).empty());
+	}
+
+	TEST_CASE("The Bone Masks view rebuilds its joint rows for a new skeleton, also one allocated where the old one was")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "setBoneMask", { { "name", "Mask" }, { "mask", { { "Default", 0.0 } } } });
+		GraphEditorHarness editor(std::move(data), SideView::BoneMasks);
+		editor.MaskSkeleton = CreateArmSkeleton();
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Elbow").has_value());
+
+		// The old skeleton goes first, so the new one may well take its address: the rows follow the skeleton, not the address.
+		editor.MaskSkeleton.reset();
+		std::vector<JointPose> rest(2);
+		std::string error;
+		editor.MaskSkeleton = Skeleton::Create({ "Hip", "Knee" }, { c_NoJoint, 0 }, rest, c_NoJoint, &error);
+		REQUIRE_MESSAGE(editor.MaskSkeleton, error);
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Knee").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.BoneMasks.Joint.Elbow").has_value());
+	}
+
+	TEST_CASE("A state's menu follows its state across edits that reorder the machine and closes when the state goes")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		editor.Edit("addState", { { "machine", "Locomotion" }, { "name", "Walk" }, { "id", "Walk" }, { "position", { 0, 300 } } });
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.Frames(2);
+		editor.Click(editor.StateAt("Walk"), ImGuiMouseButton_Right);
+		CHECK(ProbeText("AnimationGraph.StateMenu.Header") == "Walk");
+
+		// Another client removes the state before it: the menu still belongs to Walk.
+		editor.Edit("removeNodes", { { "nodes", { "Run" } } });
+		editor.Frames(2);
+		CHECK(ProbeText("AnimationGraph.StateMenu.Header") == "Walk");
+		editor.Edit("removeNodes", { { "nodes", { "Walk" } } });
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.StateMenu.Header").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.StateMenu.Delete").has_value());
+	}
+
+	TEST_CASE("The Properties view edits a selected comment's text and size through setComment")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addComment", { { "text", "Locomotion" }, { "position", { 0, 0 } } });
+		GraphEditorHarness editor(std::move(data), SideView::Properties);
+		editor.State.SetSelection({ "Comment" });
+		editor.Frames(2);
+
+		// A multiline field: Enter starts a line, leaving the field is one edit.
+		editor.Click("AnimationGraph.Properties.Comment.Text");
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Harness.SetKey(ImGuiKey_A, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_A, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		editor.Harness.TypeText("Upper body");
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Harness.TypeText("Waves");
+		editor.Frames(2);
+		CHECK(editor.Edits.empty());
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		editor.Click(ImVec2(display.x - 20.0f, display.y - 20.0f));
+		CHECK(editor.Edits == std::vector<std::string> { "setComment" });
+		REQUIRE(editor.Data.Graphs[0].Comments.size() == 1);
+		CHECK(editor.Data.Graphs[0].Comments[0].Text == "Upper body\nWaves");
+
+		// The width's drag is one edit when it ends.
+		const std::optional<UI::ItemProbe::Item> width = UI::ItemProbe::Find("AnimationGraph.Properties.Comment.Size.X.Value");
+		REQUIRE(width.has_value());
+		editor.Drag(width->GetCenter(), ImVec2(width->GetCenter().x + 60.0f, width->GetCenter().y));
+		CHECK(editor.Edits == std::vector<std::string> { "setComment", "setComment" });
+		CHECK(editor.Data.Graphs[0].Comments[0].Size.x > 240.0f);
+		CHECK(editor.Data.Graphs[0].Comments[0].Size.y == 120.0f);
 	}
 }

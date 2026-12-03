@@ -12,9 +12,13 @@
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <optional>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Strata
@@ -49,10 +53,16 @@ namespace Strata
 				"graph of its own. Returns the transition's id." },
 			{ "setTransition", "Changes a transition's properties, the state it leaves (or any state) or the state it goes to." },
 			{ "setEntryState", "Makes a state the entry state of its state machine." },
-			{ "setParameters", "Replaces the parameters of an animation graph controller (the values games set: IAnimatorControl and scripts)." },
+			{ "setParameters", "Replaces the parameters of an animation graph controller (the values games set: IAnimatorControl and scripts). "
+				"With renamed, the properties that name a renamed parameter name its new name; with clearUses, those that name a parameter that "
+				"goes are cleared (refused where a property needs a parameter)." },
 			{ "setBoneMask", "Adds, replaces or (mask: null) removes a named bone mask of an animation graph controller: per-joint weights masked "
-				"blends and layers use." },
-			{ "addComment", "Adds a comment box to a graph of an animation graph controller. Returns its id." },
+				"blends and layers use. Removing a mask in use is refused unless clearUses clears the properties that name it." },
+			{ "renameBoneMask", "Renames a bone mask of an animation graph controller, and with it every property of a node, state or transition "
+				"that names it." },
+			{ "addComment", "Adds a comment box to a graph of an animation graph controller (the graph editor draws it behind the nodes; dragging "
+				"it by its title moves the nodes inside). Returns its id." },
+			{ "setComment", "Changes the text or the size of a comment box of an animation graph controller." },
 			{ "paste", "Pastes nodes, links and comments (the form of a graph in the document, as the graph editor copies them) into a graph of an "
 				"animation graph controller, with new ids; links that leave the pasted nodes are left out. Returns the ids it gave them." } };
 
@@ -341,6 +351,67 @@ namespace Strata
 			return fmt::format("comment '{}'", id);
 		}
 
+		// Calls visit(name, descriptor, owner, property) for every string property with `role` of the document's nodes (their
+		// properties, the properties of their dynamic inputs and their lists' fields), states and transitions: the name it holds
+		// (writable when `data` is), its descriptor, the id of the node, state or transition and the property's path in it
+		// ("Mask", "Source1/Parameter", "Events/0/Parameter"). Data is AnimationGraphData or const AnimationGraphData.
+		template<typename Data, typename Visit>
+		void VisitReferences(Data& data, const AnimationNodeRegistry& registry, AnimationPropertyRole role, Visit&& visit)
+		{
+			auto properties = [&](auto& values, std::span<const AnimationNodePropertyDescriptor> descriptors, const std::string& owner, const std::string& prefix)
+			{
+				for (size_t index = 0; index < descriptors.size() && index < values.size(); index++)
+				{
+					if (descriptors[index].Role != role)
+						continue;
+					if (auto* name = std::get_if<std::string>(&values[index]))
+						visit(*name, descriptors[index], owner, prefix + descriptors[index].Info.Name);
+				}
+			};
+			auto lists = [&](auto& values, std::span<const AnimationNodeListDescriptor> descriptors, const std::string& owner)
+			{
+				for (size_t list = 0; list < descriptors.size() && list < values.size(); list++)
+				{
+					for (size_t item = 0; item < values[list].Items.size(); item++)
+						properties(values[list].Items[item], descriptors[list].Fields, owner, fmt::format("{}/{}/", descriptors[list].Name, item));
+				}
+			};
+			for (auto& graph : data.Graphs)
+			{
+				for (auto& node : graph.Nodes)
+				{
+					const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+					if (!descriptor)
+						continue;
+					properties(node.Properties, descriptor->Properties, node.Id, {});
+					if (descriptor->DynamicInputs)
+					{
+						for (size_t input = 0; input < node.DynamicInputProperties.size(); input++)
+							properties(node.DynamicInputProperties[input], descriptor->DynamicInputs->Properties, node.Id,
+								descriptor->DynamicInputs->GetPinName(static_cast<uint32_t>(input)) + "/");
+					}
+					lists(node.Lists, descriptor->Lists, node.Id);
+				}
+			}
+			for (auto& machine : data.StateMachines)
+			{
+				const AnimationGraphNode* holder = data.FindNode(machine.Node);
+				const AnimationNodeDescriptor* descriptor = holder ? registry.Find(holder->Type) : nullptr;
+				if (!descriptor)
+					continue;
+				for (auto& state : machine.States)
+				{
+					properties(state.Properties, descriptor->StateProperties, state.Id, {});
+					lists(state.Lists, descriptor->StateLists, state.Id);
+				}
+				for (auto& transition : machine.Transitions)
+				{
+					properties(transition.Properties, descriptor->TransitionProperties, transition.Id, {});
+					lists(transition.Lists, descriptor->TransitionLists, transition.Id);
+				}
+			}
+		}
+
 		// One edit in progress: the document's JSON form being changed and what the action answers.
 		struct EditContext
 		{
@@ -373,6 +444,18 @@ namespace Strata
 				if (!value->is_string())
 					return Fail(fmt::format("Parameter '{}' must be a string", key));
 				out = value->get<std::string>();
+				return true;
+			}
+
+			// An optional bool parameter (out keeps its value when it is not given).
+			bool ReadBool(std::string_view key, bool& out)
+			{
+				const auto value = Parameters.find(key);
+				if (value == Parameters.end() || value->is_null())
+					return true;
+				if (!value->is_boolean())
+					return Fail(fmt::format("Parameter '{}' must be true or false", key));
+				out = value->get<bool>();
 				return true;
 			}
 
@@ -922,36 +1005,149 @@ namespace Strata
 			return true;
 		}
 
+		// Rewrites the names the document's properties of `role` (Parameter or BoneMask) hold, as Esoterica's graph editor
+		// follows a renamed control parameter: rewrite(name) answers the new name ("" clears the property) or nothing to keep
+		// it. Fails, changing nothing, where a property that needs a name would be cleared. Call it before the action changes
+		// the graphs' JSON (it writes them again from the rewritten document). outCount: the properties changed.
+		bool RewriteReferences(EditContext& edit, AnimationPropertyRole role, const std::function<std::optional<std::string>(const std::string&)>& rewrite,
+			uint32_t& outCount)
+		{
+			const char* kind = role == AnimationPropertyRole::Parameter ? "parameter" : "bone mask";
+			AnimationGraphData copy = edit.Data;
+			outCount = 0;
+			std::string blocked;
+			VisitReferences(copy, edit.Registry, role, [&](std::string& name, const AnimationNodePropertyDescriptor& descriptor, const std::string& owner,
+				const std::string& property)
+			{
+				if (name.empty() || !blocked.empty())
+					return;
+				std::optional<std::string> changed = rewrite(name);
+				if (!changed || *changed == name)
+					return;
+				if (changed->empty() && !descriptor.AllowEmpty)
+				{
+					blocked = fmt::format("'{}' needs the {} '{}' (its property '{}'): delete it, or have it name another {}, first", owner, kind, name,
+						property, kind);
+					return;
+				}
+				name = std::move(*changed);
+				outCount++;
+			});
+			if (!blocked.empty())
+				return edit.Fail(std::move(blocked));
+			if (outCount > 0)
+			{
+				nlohmann::json content = copy.ToJson(edit.Registry);
+				edit.Root = std::move(content["Graph"]);
+			}
+			return true;
+		}
+
+		// How many properties of the document name a parameter or bone mask, and the first of them ("'Blend' (its property
+		// 'Mask')"), for the reason a removal is refused.
+		uint32_t CountReferences(const EditContext& edit, AnimationPropertyRole role, const std::string& name, std::string& outFirst)
+		{
+			uint32_t count = 0;
+			VisitReferences(edit.Data, edit.Registry, role, [&](const std::string& value, const AnimationNodePropertyDescriptor&, const std::string& owner,
+				const std::string& property)
+			{
+				if (value != name)
+					return;
+				if (count++ == 0)
+					outFirst = fmt::format("'{}' (its property '{}')", owner, property);
+			});
+			return count;
+		}
+
 		bool SetParameters(EditContext& edit)
 		{
 			const auto parameters = edit.Parameters.find("parameters");
 			if (parameters == edit.Parameters.end() || !parameters->is_array())
 				return edit.Fail("Parameter 'parameters' must be an array");
+			const nlohmann::json* renamed = nullptr;
+			bool clearUses = false;
+			if (!edit.ReadObject("renamed", renamed) || !edit.ReadBool("clearUses", clearUses))
+				return false;
+			std::unordered_set<std::string> names;
+			for (const nlohmann::json& parameter : *parameters)
+			{
+				if (parameter.is_object() && parameter.contains("Name") && parameter["Name"].is_string())
+					names.insert(parameter["Name"].get<std::string>());
+			}
+			std::unordered_map<std::string, std::string> renames;
+			if (renamed)
+			{
+				for (const auto& item : renamed->items())
+				{
+					if (!item.value().is_string())
+						return edit.Fail("Parameter 'renamed' maps old names to new names (strings)");
+					const std::string& to = item.value().get_ref<const std::string&>();
+					if (edit.Data.FindParameter(item.key()) < 0)
+						return edit.Fail(fmt::format("'renamed' names '{}', which is no parameter of the graph", item.key()));
+					if (!names.contains(to))
+						return edit.Fail(fmt::format("'renamed' renames '{}' to '{}', which the new parameters do not have", item.key(), to));
+					renames.emplace(item.key(), to);
+				}
+			}
+			// Each property is rewritten once, so renames may swap names.
+			uint32_t uses = 0;
+			const bool rewritten = RewriteReferences(edit, AnimationPropertyRole::Parameter, [&](const std::string& name) -> std::optional<std::string>
+			{
+				if (const auto rename = renames.find(name); rename != renames.end())
+					return rename->second;
+				if (clearUses && !names.contains(name))
+					return std::string();
+				return std::nullopt;
+			}, uses);
+			if (!rewritten)
+				return false;
 			edit.Content["Parameters"] = *parameters;
-			edit.Out.Description = "Edit parameters";
+			edit.Out.Value["changedUses"] = uses;
+			edit.Out.Description = renames.size() == 1 ? fmt::format("Rename parameter '{}' to '{}'", renames.begin()->first, renames.begin()->second)
+													   : std::string("Edit parameters");
 			return true;
 		}
 
 		bool SetBoneMask(EditContext& edit)
 		{
 			std::string name;
-			if (!edit.ReadString("name", true, name))
+			bool clearUses = false;
+			if (!edit.ReadString("name", true, name) || !edit.ReadBool("clearUses", clearUses))
 				return false;
 			const auto mask = edit.Parameters.find("mask");
 			if (mask == edit.Parameters.end())
 				return edit.Fail("Missing parameter 'mask' (an object {Default, Weights}, or null to remove the mask)");
+			if (mask->is_null())
+			{
+				if (edit.Data.FindBoneMask(name) < 0)
+					return edit.Fail(fmt::format("No bone mask '{}' in the document", name));
+				std::string first;
+				const uint32_t uses = CountReferences(edit, AnimationPropertyRole::BoneMask, name, first);
+				if (uses > 0 && !clearUses)
+				{
+					return edit.Fail(fmt::format("The bone mask '{}' is in use by {}{}: clearUses clears the properties that name it", name, first,
+						uses > 1 ? fmt::format(" and {} more", uses - 1) : std::string()));
+				}
+				uint32_t cleared = 0;
+				if (!RewriteReferences(edit, AnimationPropertyRole::BoneMask, [&name](const std::string& value) -> std::optional<std::string>
+					{
+						return value == name ? std::optional<std::string>(std::string()) : std::nullopt;
+					}, cleared))
+					return false;
+				nlohmann::json& masks = edit.Content["BoneMasks"];
+				const auto existing = std::find_if(masks.begin(), masks.end(), [&name](const nlohmann::json& item) { return LinkString(item, "Name") == name; });
+				if (existing != masks.end())
+					masks.erase(existing);
+				edit.Out.Value["changedUses"] = cleared;
+				edit.Out.Description = fmt::format("Remove bone mask '{}'", name);
+				return true;
+			}
+			if (clearUses)
+				return edit.Fail("Parameter 'clearUses' goes with mask: null (a removal)");
 			nlohmann::json& masks = edit.Content["BoneMasks"];
 			if (!masks.is_array())
 				masks = nlohmann::json::array();
 			const auto existing = std::find_if(masks.begin(), masks.end(), [&name](const nlohmann::json& item) { return LinkString(item, "Name") == name; });
-			if (mask->is_null())
-			{
-				if (existing == masks.end())
-					return edit.Fail(fmt::format("No bone mask '{}' in the document", name));
-				masks.erase(existing);
-				edit.Out.Description = fmt::format("Remove bone mask '{}'", name);
-				return true;
-			}
 			if (!mask->is_object())
 				return edit.Fail("Parameter 'mask' must be an object {Default, Weights} or null");
 			if (mask->contains("Name"))
@@ -987,6 +1183,57 @@ namespace Strata
 			(*graph)["Comments"].push_back({ { "Id", id }, { "Text", text }, { "Position", position }, { "Size", size } });
 			edit.Out.Value["id"] = id;
 			edit.Out.Description = "Add comment";
+			return true;
+		}
+
+		bool RenameBoneMask(EditContext& edit)
+		{
+			std::string name;
+			std::string newName;
+			if (!edit.ReadString("name", true, name) || !edit.ReadString("newName", true, newName))
+				return false;
+			if (edit.Data.FindBoneMask(name) < 0)
+				return edit.Fail(fmt::format("No bone mask '{}' in the document", name));
+			if (newName == name)
+				return edit.Fail(fmt::format("The bone mask is named '{}' already", name));
+			if (edit.Data.FindBoneMask(newName) >= 0)
+				return edit.Fail(fmt::format("The graph has a bone mask '{}' already: mask names are unique", newName));
+			uint32_t uses = 0;
+			if (!RewriteReferences(edit, AnimationPropertyRole::BoneMask, [&](const std::string& value) -> std::optional<std::string>
+				{
+					return value == name ? std::optional<std::string>(newName) : std::nullopt;
+				}, uses))
+				return false;
+			for (nlohmann::json& mask : edit.Content["BoneMasks"])
+			{
+				if (LinkString(mask, "Name") == name)
+					mask["Name"] = newName;
+			}
+			edit.Out.Value["changedUses"] = uses;
+			edit.Out.Description = fmt::format("Rename bone mask '{}' to '{}'", name, newName);
+			return true;
+		}
+
+		bool SetComment(EditContext& edit)
+		{
+			std::string id;
+			if (!edit.ReadString("comment", true, id))
+				return false;
+			std::optional<ArrayItem> comment = FindCommentJson(edit.Root, id);
+			if (!comment)
+				return edit.Fail(fmt::format("No comment '{}' in the document", id));
+			if (!edit.Has("text") && !edit.Has("size"))
+				return edit.Fail("Give the comment's new text, size or both");
+			nlohmann::json& object = comment->Get();
+			std::string text = LinkString(object, "Text");
+			nlohmann::json size = object.contains("Size") ? object["Size"] : nlohmann::json::array({ 0.0, 0.0 });
+			if (!edit.ReadString("text", false, text) || !edit.ReadPosition("size", size))
+				return false;
+			if (size[0].get<double>() < 0.0 || size[1].get<double>() < 0.0)
+				return edit.Fail("Parameter 'size' must not be negative");
+			object["Text"] = text;
+			object["Size"] = size;
+			edit.Out.Description = "Edit comment";
 			return true;
 		}
 
@@ -1179,7 +1426,8 @@ namespace Strata
 			static const std::pair<std::string_view, ActionFunction> s_Functions[] = { { "addNode", &AddNode }, { "removeNodes", &RemoveNodes },
 				{ "setNodeProperties", &SetNodeProperties }, { "connect", &Connect }, { "disconnect", &Disconnect }, { "moveNodes", &MoveNodes },
 				{ "addState", &AddState }, { "addTransition", &AddTransition }, { "setTransition", &SetTransition }, { "setEntryState", &SetEntryState },
-				{ "setParameters", &SetParameters }, { "setBoneMask", &SetBoneMask }, { "addComment", &AddComment }, { "paste", &Paste } };
+				{ "setParameters", &SetParameters }, { "setBoneMask", &SetBoneMask }, { "renameBoneMask", &RenameBoneMask }, { "addComment", &AddComment },
+				{ "setComment", &SetComment }, { "paste", &Paste } };
 			for (const auto& [name, function] : s_Functions)
 			{
 				if (name == action)
@@ -1279,13 +1527,25 @@ namespace Strata
 			{
 				return MakeObjectSchema({ { "parameters", { { "type", "array" }, { "items", { { "type", "object" } } },
 					{ "description", "Every parameter: [{\"Name\", \"Type\": \"Float\" | \"Bool\" | \"Trigger\" | \"ID\" | \"Vector\" | \"Target\", \"Default\", \"Group\"}]; "
-						"nodes must not name parameters that go" } } } }, { "parameters" });
+						"properties must not name parameters that go (see clearUses)" } } },
+					{ "renamed", { { "type", "object" }, { "additionalProperties", { { "type", "string" } } },
+						{ "description", "Renamed parameters, {\"old name\": \"new name\"}: the properties naming an old name name the new one" } } },
+					{ "clearUses", BoolSchema("Clear the properties that name a parameter that goes (refused where a property needs one)") } },
+					{ "parameters" });
 			}
 			if (action == "setBoneMask")
 			{
 				return MakeObjectSchema({ { "name", StringSchema("The mask's name") },
 					{ "mask", { { "type", { "object", "null" } }, { "description", "{\"Default\": weight of joints not listed, \"Weights\": [{\"Joint\", \"Weight\": 0..1 or -1 "
-						"(feather)}]}, or null to remove the mask" } } } }, { "name", "mask" });
+						"(feather)}]}, or null to remove the mask" } } },
+					{ "clearUses", BoolSchema("With mask: null, clear the properties that name the mask (refused where a property needs one)") } }, { "name", "mask" });
+			}
+			if (action == "renameBoneMask")
+				return MakeObjectSchema({ { "name", StringSchema("The mask's name") }, { "newName", StringSchema("Its new name, free in the graph") } }, { "name", "newName" });
+			if (action == "setComment")
+			{
+				return MakeObjectSchema({ { "comment", StringSchema("The comment's id") }, { "text", StringSchema("The new text") },
+					{ "size", PositionSchema("The new width and height [w, h]") } }, { "comment" });
 			}
 			if (action == "addComment")
 			{
@@ -1531,6 +1791,18 @@ namespace Strata
 				}
 			}
 			return std::nullopt;
+		}
+
+		std::vector<Reference> FindReferences(const AnimationGraphData& data, const AnimationNodeRegistry& registry, AnimationPropertyRole role, std::string_view name)
+		{
+			std::vector<Reference> references;
+			VisitReferences(data, registry, role, [&](const std::string& value, const AnimationNodePropertyDescriptor& descriptor, const std::string& owner,
+				const std::string& property)
+			{
+				if (!name.empty() && value == name)
+					references.push_back({ owner, property, !descriptor.AllowEmpty });
+			});
+			return references;
 		}
 
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base)

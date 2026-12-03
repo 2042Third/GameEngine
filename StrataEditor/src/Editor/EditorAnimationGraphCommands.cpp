@@ -280,20 +280,22 @@ namespace Strata
 
 		registry.Register({ "animgraph.info",
 			"Describes an animation graph controller (its document, whether it compiles and why not; with graph, that graph's nodes, pins, links and "
-			"results) and, with nodeTypes, the node types the graphs may use (pins, properties with defaults and ranges, categories).",
+			"results) and, with nodeTypes, the node types the graphs may use (pins, properties with defaults and ranges, categories), or with nodeType one of them.",
 			ObjectSchema({ { "controller", AssetSchema("An animation graph controller: handle or path") },
 				{ "graph", StringSchema("A graph to describe in detail: \"\" for the root graph, or a state's or transition's id") },
-				{ "nodeTypes", BoolSchema("List the registered node types") } }),
+				{ "nodeTypes", BoolSchema("List the registered node types") },
+				{ "nodeType", StringSchema("Describe only this registered node type (instead of nodeTypes; its pins, properties and category)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
 				const bool nodeTypes = arguments.GetBool("nodeTypes", false);
+				const std::string nodeType = arguments.GetString("nodeType", "");
 				const bool hasGraph = parameters.contains("graph") && !parameters["graph"].is_null();
 				const std::string owner = hasGraph ? arguments.GetString("graph") : std::string();
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (!arguments.Has("controller") && !nodeTypes)
-					return EditorCommandResult::InvalidParameters("Name a controller, or ask for the node types (nodeTypes: true)");
+				if (!arguments.Has("controller") && !nodeTypes && nodeType.empty())
+					return EditorCommandResult::InvalidParameters("Name a controller, or ask for the node types (nodeTypes: true, or nodeType)");
 				const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry();
 				nlohmann::json value = nlohmann::json::object();
 				if (arguments.Has("controller"))
@@ -319,7 +321,14 @@ namespace Strata
 				{
 					return EditorCommandResult::InvalidParameters("Parameter 'graph' needs a controller");
 				}
-				if (nodeTypes)
+				if (!nodeType.empty())
+				{
+					const AnimationNodeDescriptor* descriptor = registry.Find(nodeType);
+					if (!descriptor)
+						return EditorCommandResult::InvalidParameters(fmt::format("No node type '{}' is registered (nodeTypes: true lists them)", nodeType));
+					value["nodeTypes"] = nlohmann::json::array({ DescribeNodeType(*descriptor) });
+				}
+				else if (nodeTypes)
 				{
 					nlohmann::json types = nlohmann::json::array();
 					for (const AnimationNodeDescriptor* descriptor : registry.GetAll())

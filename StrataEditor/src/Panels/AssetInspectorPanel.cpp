@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ThumbnailCache.h"
+#include "Panels/AnimationGraphPanel.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -13,6 +14,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationController.h>
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
@@ -260,6 +262,21 @@ namespace Strata
 					panelContext.Shell->RequestDiscardChanges([open]() { open(true); });
 				else
 					open(false);
+			}
+		}
+		if (metadata.Type == AssetType::AnimationController && context.GetAssetManager())
+		{
+			// A graph controller (version 2) opens in the Animation Graph panel, which shows what the Asset tab inspects.
+			const Ref<AnimationController> controller = context.GetAssetManager()->GetAsset<AnimationController>(metadata.Handle);
+			if (controller && controller->IsGraph())
+			{
+				next();
+				UI::ButtonStyle style;
+				style.Enabled = panelContext.Shell != nullptr;
+				style.Primary = true;
+				if (UI::ToolbarButton("AssetInspector.EditGraph", Icons::Workflow, "Edit Graph", "Open the graph in the Animation Graph panel (nodes, state "
+					"machines, parameters, bone masks)", style) && panelContext.Shell)
+					panelContext.Shell->ShowPanel(AnimationGraphPanels::c_Graph);
 			}
 		}
 		if (metadata.Type == AssetType::World && context.GetAssetManager())

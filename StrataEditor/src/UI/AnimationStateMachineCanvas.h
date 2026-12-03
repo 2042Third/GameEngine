@@ -160,8 +160,9 @@ namespace Strata
 		std::vector<bool> m_Dragged; // Per state: moved by the drag
 
 		bool m_OpenMenu = false;
-		int32_t m_MenuState = -1;
-		int32_t m_MenuTransition = -1;
+		// What the menu opened on, by id (a layout rebuilt while it is open reorders the arrays): a state, or a transition.
+		std::string m_MenuState;
+		std::string m_MenuTransition;
 		glm::vec2 m_MenuPosition = glm::vec2(0.0f);
 
 		std::optional<PendingEdit> m_Pending;

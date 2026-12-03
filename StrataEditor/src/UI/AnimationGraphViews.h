@@ -2,6 +2,7 @@
 // (control parameter editor with preview values, property grid, compilation log)
 #pragma once
 
+#include "Editor/AnimationGraphEdit.h"
 #include "Editor/AnimationGraphValidation.h"
 #include "UI/AnimationGraphEditor.h"
 
@@ -30,8 +31,9 @@ namespace Strata
 	{
 	public:
 		// Draws the field for `value` under `key` (unique among the fields drawn with this object); true once an edit that
-		// changed the text ends, with the text in outText.
-		bool Draw(const char* id, const std::string& key, const std::string& value, std::string& outText);
+		// changed the text ends, with the text in outText. A multiline field (a comment's text) is four lines tall; Enter
+		// starts a new line there, and leaving the field ends the edit.
+		bool Draw(const char* id, const std::string& key, const std::string& value, std::string& outText, bool multiline = false);
 	private:
 		std::string m_Key;
 		std::string m_Buffer;
@@ -40,15 +42,22 @@ namespace Strata
 
 	// The Parameters panel's contents (Esoterica's control parameter editor): the document's parameters in a table (name,
 	// type, default, group; one setParameters edit per finished change) with a preview value per parameter, kept in the
-	// editor state (AnimationGraphEditorState::GetPreviewValues), never in the document.
+	// editor state (AnimationGraphEditorState::GetPreviewValues), never in the document. A rename renames the properties
+	// that name the parameter in the same edit; deleting a parameter that properties name asks first, and clears them.
 	class AnimationGraphParametersView
 	{
 	public:
 		void Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene);
 	private:
-		void Request(std::vector<AnimationGraphParameter> parameters);
+		// Asks for setParameters with these parameters and the options given ("renamed", "clearUses").
+		void Request(std::vector<AnimationGraphParameter> parameters, nlohmann::json options = nlohmann::json::object());
+		void DrawDeleteQuestion(const AnimationGraphData& data);
 	private:
 		AnimationGraphTextEdit m_Text;
+		// The parameter whose deletion is asked about, and the properties that name it.
+		std::string m_DeleteName;
+		std::vector<AnimationGraphEdit::Reference> m_DeleteUses;
+		bool m_OpenDeleteQuestion = false;
 		std::string m_ValueKey; // A default being dragged: its row and the value shown meanwhile
 		PropertyValue m_Value;
 		std::optional<nlohmann::json> m_Pending;

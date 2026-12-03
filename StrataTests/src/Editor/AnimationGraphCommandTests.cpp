@@ -175,6 +175,9 @@ TEST_SUITE("Editor.AnimationGraph")
 		refuse("animgraph.setParameters", With({ { "parameters", { { { "Name", "Speed" }, { "Type", "Colour" } } } } }));
 		refuse("animgraph.setBoneMask", With({ { "name", "Missing" }, { "mask", nullptr } }));
 		refuse("animgraph.addComment", With({ { "text", "x" }, { "graph", "Missing" } }));
+		refuse("animgraph.renameBoneMask", With({ { "name", "Missing" }, { "newName", "Arm" } }));
+		refuse("animgraph.setComment", With({ { "comment", "Note" } }));
+		refuse("animgraph.info", { { "nodeType", "Test.Missing" } });
 		refuse("animgraph.paste", With({ { "data", { { "Nodes", "x" } } } }));
 		refuse("animgraph.info", nlohmann::json::object());
 		refuse("animgraph.info", { { "controller", c_ArmGraph }, { "graph", "Missing" } });
@@ -248,5 +251,28 @@ TEST_SUITE("Editor.AnimationGraph")
 		const nlohmann::json typesOnly = harness.Run("animgraph.info", { { "nodeTypes", true } });
 		CHECK_FALSE(typesOnly.contains("controller"));
 		CHECK(typesOnly["nodeTypes"] == types);
+	}
+
+	TEST_CASE("animgraph.renameBoneMask and setComment are one undo step each; animgraph.info describes one node type")
+	{
+		GraphHarness harness;
+		const std::string original = harness.ReadFile(c_ArmGraph);
+		const size_t history = harness.GetHistory();
+		const nlohmann::json renamed = harness.Run("animgraph.renameBoneMask", With({ { "name", "Forearm" }, { "newName", "Lower arm" } }));
+		CHECK(renamed["changedUses"] == 0);
+		harness.Run("animgraph.setComment", With({ { "comment", "Note" }, { "text", "The arm" }, { "size", { 300, 80 } } }));
+		CHECK(harness.GetHistory() == history + 2);
+		CHECK(harness.Context.GetUndoStack().GetHistory()[history].find("Rename bone mask 'Forearm' to 'Lower arm'") != std::string::npos);
+		const nlohmann::json document = harness.Run("animgraph.info", { { "controller", c_ArmGraph } })["document"];
+		CHECK(document["BoneMasks"][0]["Name"] == "Lower arm");
+		CHECK(document["Graph"]["Comments"][0]["Text"] == "The arm");
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		CHECK(harness.ReadFile(c_ArmGraph) == original);
+
+		const nlohmann::json type = harness.Run("animgraph.info", { { "nodeType", "ReferencePose" } });
+		REQUIRE(type["nodeTypes"].size() == 1);
+		CHECK(type["nodeTypes"][0]["name"] == "ReferencePose");
+		CHECK(type["nodeTypes"][0]["output"] == "Pose");
 	}
 }

@@ -10,8 +10,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 using namespace Strata;
@@ -72,6 +74,92 @@ namespace
 		return std::any_of(links.begin(), links.end(), [&](const AnimationGraphLink& link) { return link.From == from && link.To == to && link.Pin == pin; });
 	}
 
+
+	// The test registry's Test.Parameter, and copies of Test.Layers and Test.StateMachine that name parameters in every place
+	// a property can: Ref.Layers in its dynamic inputs' properties and its list's fields, Ref.Machine in its states' properties
+	// and its transitions' lists.
+	const AnimationNodeRegistry& GetReferenceRegistry()
+	{
+		static AnimationNodeRegistry s_Registry;
+		static const bool s_Registered = []()
+		{
+			const AnimationNodeRegistry& tests = GetTestNodeRegistry();
+			AnimationNodeDescriptor parameter = *tests.Find("Test.Parameter");
+			AnimationNodeDescriptor layers = *tests.Find("Test.Layers");
+			layers.Name = "Ref.Layers";
+			layers.DynamicInputs->Properties.push_back(AnimationNodeProperty::Parameter("WeightParameter", GraphParameterTypeBit(GraphParameterType::Float), true,
+				"A weight parameter"));
+			layers.Lists[0].Fields.push_back(AnimationNodeProperty::Parameter("Parameter", c_AnyGraphParameterType, true, "A parameter"));
+			AnimationNodeDescriptor machine = *tests.Find("Test.StateMachine");
+			machine.Name = "Ref.Machine";
+			machine.StateProperties.push_back(AnimationNodeProperty::Parameter("SpeedParameter", GraphParameterTypeBit(GraphParameterType::Float), true, "A speed"));
+			machine.TransitionLists.push_back(AnimationNodeListDescriptor { "Conditions", "", "Conditions",
+				{ AnimationNodeProperty::Parameter("Parameter", GraphParameterTypeBit(GraphParameterType::Bool), true, "A condition") }, 4 });
+			std::string error;
+			for (AnimationNodeDescriptor* descriptor : { &parameter, &layers, &machine })
+			{
+				if (!s_Registry.Register(*descriptor, &error))
+					FAIL(error);
+			}
+			return true;
+		}();
+		(void)s_Registered;
+		return s_Registry;
+	}
+
+	nlohmann::json EditWith(const AnimationNodeRegistry& registry, AnimationGraphData& data, std::string_view action, const nlohmann::json& parameters)
+	{
+		AnimationGraphEdit::Result result = AnimationGraphEdit::Apply(data, registry, action, parameters);
+		REQUIRE_MESSAGE(result.Success, action, ": ", result.Error);
+		data = std::move(*result.Data);
+		return result.Value;
+	}
+
+	std::string RefuseWith(const AnimationNodeRegistry& registry, const AnimationGraphData& data, std::string_view action, const nlohmann::json& parameters)
+	{
+		const AnimationGraphEdit::Result result = AnimationGraphEdit::Apply(data, registry, action, parameters);
+		REQUIRE_FALSE_MESSAGE(result.Success, action, " succeeded with ", parameters.dump());
+		CHECK_FALSE(result.Data.has_value());
+		return result.Error;
+	}
+
+	// The parameters Speed (Float) and Fast (Bool), named by: Param (a Test.Parameter: needs one), Layers' input Layer0 and
+	// its event 0, the state State of Machine and the transition from State to Run.
+	AnimationGraphData MakeReferenceDocument()
+	{
+		const AnimationNodeRegistry& registry = GetReferenceRegistry();
+		const nlohmann::json content = { { "Parameters", { { { "Name", "Speed" }, { "Type", "Float" } }, { { "Name", "Fast" }, { "Type", "Bool" } } } },
+			{ "BoneMasks", nlohmann::json::array() }, { "Graph", nlohmann::json::object() } };
+		AnimationGraphProblem problem;
+		std::optional<AnimationGraphData> data = AnimationGraphData::FromJson(content, registry, &problem);
+		REQUIRE_MESSAGE(data.has_value(), problem.ToString());
+		EditWith(registry, *data, "addNode", { { "type", "Test.Parameter" }, { "id", "Param" }, { "properties", { { "Parameter", "Speed" } } } });
+		EditWith(registry, *data, "addNode", { { "type", "Ref.Layers" }, { "id", "Layers" }, { "dynamicInputs", nlohmann::json::array({ { { "WeightParameter", "Speed" } } }) },
+			{ "properties", { { "Events", nlohmann::json::array({ { { "ID", "Step" }, { "Time", 0.5 }, { "Parameter", "Speed" } } }) } } } });
+		EditWith(registry, *data, "addNode", { { "type", "Ref.Machine" }, { "id", "Machine" } });
+		EditWith(registry, *data, "setNodeProperties", { { "node", "State" }, { "properties", { { "SpeedParameter", "Speed" } } } });
+		EditWith(registry, *data, "addState", { { "machine", "Machine" }, { "name", "Run" }, { "id", "Run" } });
+		EditWith(registry, *data, "addTransition", { { "machine", "Machine" }, { "from", "State" }, { "to", "Run" }, { "id", "ToRun" },
+			{ "properties", { { "Conditions", nlohmann::json::array({ { { "Parameter", "Fast" } } }) } } } });
+		return std::move(*data);
+	}
+
+	// The names the reference document's properties hold, in the order MakeReferenceDocument lists them.
+	std::vector<std::string> GetReferenceNames(const AnimationGraphData& data)
+	{
+		const AnimationGraphNode* param = data.FindNode("Param");
+		const AnimationGraphNode* layers = data.FindNode("Layers");
+		REQUIRE(param != nullptr);
+		REQUIRE(layers != nullptr);
+		REQUIRE(data.StateMachines.size() == 1);
+		const AnimationStateMachine& machine = data.StateMachines[0];
+		REQUIRE(machine.States[0].Id == "State");
+		REQUIRE(machine.Transitions.size() == 1);
+		// Ref.Layers' input properties: Weight, Joint, WeightParameter; its event fields: ID, Time, Parameter.
+		return { std::get<std::string>(param->Properties[0]), std::get<std::string>(layers->DynamicInputProperties[0][2]),
+			std::get<std::string>(layers->Lists[0].Items[0][2]), std::get<std::string>(machine.States[0].Properties[1]),
+			std::get<std::string>(machine.Transitions[0].Lists[0].Items[0][0]) };
+	}
 	// Clock (pose), Offset (pose: Input, Amount), two constants (float) and an adder (float: A, B).
 	AnimationGraphData MakeFlowDocument()
 	{
@@ -91,7 +179,7 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 	TEST_CASE("Every action has a schema naming its parameters, with the registry's node types")
 	{
 		const AnimationNodeRegistry& registry = GetTestNodeRegistry();
-		CHECK(AnimationGraphEdit::GetActions().size() == 14);
+		CHECK(AnimationGraphEdit::GetActions().size() == 16);
 		for (const AnimationGraphEdit::Action& action : AnimationGraphEdit::GetActions())
 		{
 			CAPTURE(action.Name);
@@ -393,5 +481,126 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		CHECK(AnimationGraphEdit::MakeUniqueId(data, "Run fast!") == "Run_fast_");
 		CHECK(AnimationGraphEdit::MakeUniqueId(data, "") == "Node");
 		CHECK(AnimationGraphEdit::MakeUniqueId(data, std::string(200, 'x')).size() <= AnimationGraphData::c_MaxIdLength);
+	}
+
+	TEST_CASE("FindReferences finds the properties naming a parameter in nodes, dynamic inputs, lists, states and transitions")
+	{
+		const AnimationNodeRegistry& registry = GetReferenceRegistry();
+		const AnimationGraphData data = MakeReferenceDocument();
+		CHECK(GetReferenceNames(data) == std::vector<std::string> { "Speed", "Speed", "Speed", "Speed", "Fast" });
+
+		const std::vector<AnimationGraphEdit::Reference> speed = AnimationGraphEdit::FindReferences(data, registry, AnimationPropertyRole::Parameter, "Speed");
+		REQUIRE(speed.size() == 4);
+		CHECK(speed[0].Owner == "Param");
+		CHECK(speed[0].Property == "Parameter");
+		CHECK(speed[0].Required);
+		CHECK(speed[1].Owner == "Layers");
+		CHECK(speed[1].Property == "Layer0/WeightParameter");
+		CHECK_FALSE(speed[1].Required);
+		CHECK(speed[2].Property == "Events/0/Parameter");
+		CHECK(speed[3].Owner == "State");
+		CHECK(speed[3].Property == "SpeedParameter");
+		const std::vector<AnimationGraphEdit::Reference> fast = AnimationGraphEdit::FindReferences(data, registry, AnimationPropertyRole::Parameter, "Fast");
+		REQUIRE(fast.size() == 1);
+		CHECK(fast[0].Owner == "ToRun");
+		CHECK(fast[0].Property == "Conditions/0/Parameter");
+		CHECK(AnimationGraphEdit::FindReferences(data, registry, AnimationPropertyRole::Parameter, "Missing").empty());
+		CHECK(AnimationGraphEdit::FindReferences(data, registry, AnimationPropertyRole::BoneMask, "Speed").empty());
+	}
+
+	TEST_CASE("setParameters with renamed renames the properties naming a parameter, and clearUses clears those of parameters that go")
+	{
+		const AnimationNodeRegistry& registry = GetReferenceRegistry();
+		AnimationGraphData data = MakeReferenceDocument();
+		const nlohmann::json velocity = { { "Name", "Velocity" }, { "Type", "Float" } };
+		const nlohmann::json fast = { { "Name", "Fast" }, { "Type", "Bool" } };
+		const nlohmann::json running = { { "Name", "Running" }, { "Type", "Bool" } };
+		const nlohmann::json other = { { "Name", "Other" }, { "Type", "Float" } };
+
+		// Without renamed, the properties would name a parameter that went: refused, as before.
+		RefuseWith(registry, data, "setParameters", { { "parameters", { velocity, fast } } });
+		// renamed names parameters the graph has and the new list holds.
+		CHECK(RefuseWith(registry, data, "setParameters", { { "parameters", { velocity, fast } }, { "renamed", { { "Slow", "Velocity" } } } }).find("'Slow'")
+			!= std::string::npos);
+		CHECK(RefuseWith(registry, data, "setParameters", { { "parameters", { velocity, fast } }, { "renamed", { { "Speed", "Pace" } } } }).find("'Pace'")
+			!= std::string::npos);
+		RefuseWith(registry, data, "setParameters", { { "parameters", { velocity, fast } }, { "renamed", { { "Speed", 3 } } } });
+		RefuseWith(registry, data, "setParameters", { { "parameters", { velocity, fast } }, { "clearUses", "yes" } });
+
+		const nlohmann::json renamed = EditWith(registry, data, "setParameters", { { "parameters", { velocity, running } },
+			{ "renamed", { { "Speed", "Velocity" }, { "Fast", "Running" } } } });
+		CHECK(renamed["changedUses"] == 5);
+		CHECK(GetReferenceNames(data) == std::vector<std::string> { "Velocity", "Velocity", "Velocity", "Velocity", "Running" });
+		CHECK(data.Parameters[0].Name == "Velocity");
+
+		// Renames are applied once per property, so two names can swap.
+		EditWith(registry, data, "setParameters", { { "parameters", { velocity, running, other } } });
+		EditWith(registry, data, "setParameters", { { "parameters", { other, running, velocity } }, { "renamed", { { "Velocity", "Other" }, { "Other", "Velocity" } } } });
+		CHECK(GetReferenceNames(data)[0] == "Other");
+
+		// Running goes: clearUses clears the transition's condition (which may be empty).
+		RefuseWith(registry, data, "setParameters", { { "parameters", nlohmann::json::array({ other }) } });
+		const nlohmann::json cleared = EditWith(registry, data, "setParameters", { { "parameters", nlohmann::json::array({ other }) }, { "clearUses", true } });
+		CHECK(cleared["changedUses"] == 1);
+		CHECK(GetReferenceNames(data)[4].empty());
+
+		// Other goes too: Param needs a parameter, so nothing is cleared and the reason names it.
+		const AnimationGraphData before = data;
+		const std::string reason = RefuseWith(registry, data, "setParameters", { { "parameters", nlohmann::json::array() }, { "clearUses", true } });
+		CHECK(reason.find("'Param' needs the parameter 'Other'") != std::string::npos);
+		CHECK(data == before);
+	}
+
+	TEST_CASE("renameBoneMask renames a mask with the properties naming it; removing a mask in use needs clearUses")
+	{
+		AnimationGraphData data = MakeDocument();
+		Edit(data, "setBoneMask", { { "name", "Upper" }, { "mask", { { "Default", 1.0 } } } });
+		Edit(data, "setBoneMask", { { "name", "Lower" }, { "mask", { { "Default", 0.0 } } } });
+		Edit(data, "addNode", { { "type", "Test.Layers" }, { "id", "Layers" }, { "properties", { { "Mask", "Upper" } } } });
+		Edit(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Machine" }, { "properties", { { "Mask", "Upper" } } } });
+		CHECK(AnimationGraphEdit::FindReferences(data, GetTestNodeRegistry(), AnimationPropertyRole::BoneMask, "Upper").size() == 2);
+
+		CHECK(Refuse(data, "renameBoneMask", { { "name", "Middle" }, { "newName", "Arms" } }).find("'Middle'") != std::string::npos);
+		Refuse(data, "renameBoneMask", { { "name", "Upper" }, { "newName", "Upper" } });
+		CHECK(Refuse(data, "renameBoneMask", { { "name", "Upper" }, { "newName", "Lower" } }).find("unique") != std::string::npos);
+		Refuse(data, "renameBoneMask", { { "name", "Upper" }, { "newName", "" } });
+		Refuse(data, "renameBoneMask", { { "name", "Upper" } });
+
+		const nlohmann::json renamed = Edit(data, "renameBoneMask", { { "name", "Upper" }, { "newName", "Arms" } });
+		CHECK(renamed["changedUses"] == 2);
+		CHECK(data.BoneMasks[0].Name == "Arms");
+		CHECK(data.BoneMasks[0].DefaultWeight == doctest::Approx(1.0f));
+		CHECK(std::get<std::string>(data.FindNode("Layers")->Properties[0]) == "Arms");
+		CHECK(std::get<std::string>(data.FindNode("Machine")->Properties[0]) == "Arms");
+
+		// A mask in use goes only with clearUses, which clears what names it; clearUses goes with a removal only.
+		CHECK(Refuse(data, "setBoneMask", { { "name", "Arms" }, { "mask", nullptr } }).find("clearUses") != std::string::npos);
+		Refuse(data, "setBoneMask", { { "name", "Arms" }, { "mask", { { "Default", 0.5 } } }, { "clearUses", true } });
+		const nlohmann::json removed = Edit(data, "setBoneMask", { { "name", "Arms" }, { "mask", nullptr }, { "clearUses", true } });
+		CHECK(removed["changedUses"] == 2);
+		REQUIRE(data.BoneMasks.size() == 1);
+		CHECK(data.BoneMasks[0].Name == "Lower");
+		CHECK(std::get<std::string>(data.FindNode("Layers")->Properties[0]).empty());
+		// A mask nothing names goes without it.
+		Edit(data, "setBoneMask", { { "name", "Lower" }, { "mask", nullptr } });
+		CHECK(data.BoneMasks.empty());
+	}
+
+	TEST_CASE("setComment changes a comment's text and size")
+	{
+		AnimationGraphData data = MakeDocument();
+		const std::string id = Edit(data, "addComment", { { "text", "Locomotion" }, { "position", { 10, 20 } } })["id"].get<std::string>();
+		Edit(data, "setComment", { { "comment", id }, { "text", "Upper body\nWaves and points" } });
+		REQUIRE(data.Graphs[0].Comments.size() == 1);
+		CHECK(data.Graphs[0].Comments[0].Text == "Upper body\nWaves and points");
+		CHECK(data.Graphs[0].Comments[0].Size == glm::vec2(240.0f, 120.0f));
+		Edit(data, "setComment", { { "comment", id }, { "size", { 400, 300 } } });
+		CHECK(data.Graphs[0].Comments[0].Size == glm::vec2(400.0f, 300.0f));
+		CHECK(data.Graphs[0].Comments[0].Position == glm::vec2(10.0f, 20.0f));
+
+		Refuse(data, "setComment", { { "comment", "Missing" }, { "text", "x" } });
+		Refuse(data, "setComment", { { "comment", id } });
+		Refuse(data, "setComment", { { "comment", id }, { "size", { -1, 10 } } });
+		Refuse(data, "setComment", { { "comment", id }, { "text", 5 } });
 	}
 }

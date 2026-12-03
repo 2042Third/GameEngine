@@ -138,7 +138,7 @@ namespace Strata
 
 	}
 
-	bool AnimationGraphTextEdit::Draw(const char* id, const std::string& key, const std::string& value, std::string& outText)
+	bool AnimationGraphTextEdit::Draw(const char* id, const std::string& key, const std::string& value, std::string& outText, bool multiline)
 	{
 		const bool editing = m_Key == key;
 		std::string* buffer = &m_Buffer;
@@ -148,7 +148,10 @@ namespace Strata
 			buffer = &m_Scratch;
 		}
 		ImGui::SetNextItemWidth(-FLT_MIN);
-		ImGui::InputText(id, buffer);
+		if (multiline)
+			ImGui::InputTextMultiline(id, buffer, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.0f + ImGui::GetStyle().FramePadding.y * 2.0f));
+		else
+			ImGui::InputText(id, buffer);
 		if (ImGui::IsItemActivated())
 		{
 			// ImGui writes what is typed into the buffer: from now on the one kept here, until the edit ends.
@@ -171,13 +174,64 @@ namespace Strata
 	// Parameters
 	//////////////////////////////////////////////////////////////////////////
 
-	void AnimationGraphParametersView::Request(std::vector<AnimationGraphParameter> parameters)
+	void AnimationGraphParametersView::Request(std::vector<AnimationGraphParameter> parameters, nlohmann::json options)
 	{
 		nlohmann::json list = nlohmann::json::array();
 		for (const AnimationGraphParameter& parameter : parameters)
 			list.push_back(ParameterToJson(parameter));
-		if (!m_Pending)
-			m_Pending = nlohmann::json { { "parameters", std::move(list) } };
+		if (m_Pending)
+			return;
+		nlohmann::json request = options.is_object() ? std::move(options) : nlohmann::json::object();
+		request["parameters"] = std::move(list);
+		m_Pending = std::move(request);
+	}
+
+	void AnimationGraphParametersView::DrawDeleteQuestion(const AnimationGraphData& data)
+	{
+		if (m_OpenDeleteQuestion)
+		{
+			ImGui::OpenPopup("##DeleteUsedParameter");
+			m_OpenDeleteQuestion = false;
+		}
+		if (!ImGui::BeginPopup("##DeleteUsedParameter"))
+			return;
+		const int32_t index = data.FindParameter(m_DeleteName);
+		if (index < 0)
+		{
+			// Gone meanwhile (an undo, an agent's edit): nothing to ask about.
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
+		}
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImGui::TextUnformatted(fmt::format("'{}' is named by {} {}:", m_DeleteName, m_DeleteUses.size(), m_DeleteUses.size() == 1 ? "property" : "properties").c_str());
+		const AnimationGraphEdit::Reference* required = nullptr;
+		constexpr size_t c_ListedUses = 8;
+		for (size_t use = 0; use < m_DeleteUses.size(); use++)
+		{
+			const AnimationGraphEdit::Reference& reference = m_DeleteUses[use];
+			if (reference.Required && !required)
+				required = &reference;
+			if (use < c_ListedUses)
+				ImGui::BulletText("%s: %s%s", reference.Owner.c_str(), reference.Property.c_str(), reference.Required ? " (needs a parameter)" : "");
+		}
+		if (m_DeleteUses.size() > c_ListedUses)
+			ImGui::TextColored(colors.TextSecondary, "and %zu more", m_DeleteUses.size() - c_ListedUses);
+		if (required)
+			ImGui::TextColored(colors.Warning, "'%s' needs a parameter: delete it, or have it name another, first.", required->Owner.c_str());
+		ImGui::Separator();
+		if (UI::ActionButton("AnimationGraph.Parameters.DeleteUsed.Confirm", Icons::Trash2, "Delete and clear its uses",
+			"Deletes the parameter and clears the properties that name it (one undo step)", UI::ButtonStyle { .Enabled = required == nullptr }))
+		{
+			std::vector<AnimationGraphParameter> parameters = data.Parameters;
+			parameters.erase(parameters.begin() + index);
+			Request(std::move(parameters), { { "clearUses", true } });
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (UI::ActionButton("AnimationGraph.Parameters.DeleteUsed.Cancel", Icons::X, "Keep it", "Keeps the parameter"))
+			ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
 	}
 
 	void AnimationGraphParametersView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
@@ -251,7 +305,8 @@ namespace Strata
 					{
 						std::vector<AnimationGraphParameter> parameters = data.Parameters;
 						parameters[static_cast<size_t>(row)].Name = text;
-						Request(std::move(parameters));
+						// The properties that name it follow it (Esoterica renames a control parameter's references).
+						Request(std::move(parameters), { { "renamed", { { parameter.Name, text } } } });
 					}
 					UI::ItemProbe::Record(key + ".Name");
 
@@ -338,17 +393,31 @@ namespace Strata
 					}
 
 					ImGui::TableNextColumn();
-					if (UI::IconButton((key + ".Delete").c_str(), Icons::Trash2, "Deletes the parameter"))
+					if (UI::IconButton((key + ".Delete").c_str(), Icons::Trash2, "Deletes the parameter (asks first when properties name it)"))
 					{
-						std::vector<AnimationGraphParameter> parameters = data.Parameters;
-						parameters.erase(parameters.begin() + row);
-						Request(std::move(parameters));
+						// Asked only on a click: the uses are looked up then, never per frame.
+						std::vector<AnimationGraphEdit::Reference> uses = document.Registry
+							? AnimationGraphEdit::FindReferences(data, *document.Registry, AnimationPropertyRole::Parameter, parameter.Name)
+							: std::vector<AnimationGraphEdit::Reference>();
+						if (uses.empty())
+						{
+							std::vector<AnimationGraphParameter> parameters = data.Parameters;
+							parameters.erase(parameters.begin() + row);
+							Request(std::move(parameters));
+						}
+						else
+						{
+							m_DeleteName = parameter.Name;
+							m_DeleteUses = std::move(uses);
+							m_OpenDeleteQuestion = true;
+						}
 					}
 					ImGui::PopID();
 				}
 			}
 			ImGui::EndTable();
 		}
+		DrawDeleteQuestion(data);
 
 		if (m_Pending)
 		{
@@ -680,17 +749,44 @@ namespace Strata
 		}
 		if (!drawn)
 		{
-			// A comment: its text (comments are made with their text and moved on the canvas).
+			// A comment: its text and size (the canvas moves it, with the nodes inside, by its title).
 			for (const AnimationFlowGraph& graph : data.Graphs)
 			{
 				for (const AnimationGraphComment& comment : graph.Comments)
 				{
-					if (comment.Id == id)
+					if (comment.Id != id || drawn)
+						continue;
+					drawn = true;
+					UI::Heading("Comment", UI::TextSize::Body);
+					if (!UI::BeginPropertyTable("##Comment"))
+						continue;
+					const std::string key = fmt::format("AnimationGraph.Properties.{}", comment.Id);
+					UI::PropertyLabel("Text", "What the comment box says", key + ".Text");
+					std::string text;
+					if (m_Text.Draw("##Text", key + ".Text", comment.Text, text, true))
+						Request("setComment", { { "comment", comment.Id }, { "text", text } });
+					UI::ItemProbe::Record(key + ".Text");
+					static const PropertyInfo s_Size = { .Name = "Size", .Tooltip = "The box's width and height on the canvas", .Type = PropertyType::Vec2,
+						.Min = 0.0f, .Max = AnimationGraphData::c_MaxCoordinate };
+					UI::PropertyLabel("Size", s_Size.Tooltip, key + ".Size");
+					const std::string sizeKey = key + ".Size";
+					PropertyValue size = m_ValueKey == sizeKey ? m_Value : PropertyValue(comment.Size);
+					const PropertyEditResult result = DrawPropertyWidget(s_Size, size, scene, { .ProbeKey = sizeKey });
+					if (result.Changed && !result.Finished)
 					{
-						UI::Heading("Comment", UI::TextSize::Body);
-						ImGui::TextWrapped("%s", comment.Text.c_str());
-						drawn = true;
+						m_ValueKey = sizeKey;
+						m_Value = size;
 					}
+					if (result.Finished)
+					{
+						m_ValueKey.clear();
+						if (const glm::vec2* value = std::get_if<glm::vec2>(&size); value && *value != comment.Size)
+						{
+							const glm::vec2 clamped = glm::clamp(*value, glm::vec2(0.0f), glm::vec2(AnimationGraphData::c_MaxCoordinate));
+							Request("setComment", { { "comment", comment.Id }, { "size", { clamped.x, clamped.y } } });
+						}
+					}
+					UI::EndPropertyTable();
 				}
 			}
 		}

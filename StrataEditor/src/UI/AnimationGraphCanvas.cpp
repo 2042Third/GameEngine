@@ -40,6 +40,8 @@ namespace Strata
 		constexpr float c_LinkTangent = 50.0f;   // Esoterica's bezier control offsets
 		constexpr float c_LinkHitDistance = 6.0f;
 		constexpr float c_Rounding = 4.0f;
+		constexpr float c_CommentWidth = 240.0f; // A new comment's size (animgraph.addComment's default)
+		constexpr float c_CommentHeight = 120.0f;
 		// Screen pixels the mouse moves before a press becomes a drag (Esoterica's 3).
 		constexpr float c_DragThreshold = 3.0f;
 		constexpr std::string_view c_Result = AnimationGraphData::c_ResultNode;
@@ -252,6 +254,23 @@ namespace Strata
 			node.Size = glm::vec2(width, c_TitleHeight + rows * c_RowHeight + c_Padding * 0.5f);
 		};
 
+		// Comments first: drawn behind the nodes, and hit after them.
+		for (const AnimationGraphComment& comment : flow.Comments)
+		{
+			NodeLayout box;
+			box.Id = comment.Id;
+			box.IsComment = true;
+			box.HasOutput = false;
+			box.Position = comment.Position;
+			box.Size = glm::max(comment.Size, glm::vec2(c_MinNodeWidth, c_TitleHeight));
+			const size_t lineEnd = comment.Text.find('\n');
+			box.Title = comment.Text.substr(0, lineEnd);
+			if (lineEnd != std::string::npos)
+				box.Text = comment.Text.substr(lineEnd + 1);
+			m_NodeIndex.emplace(box.Id, m_Nodes.size());
+			m_Nodes.push_back(std::move(box));
+		}
+
 		for (const AnimationGraphNode& graphNode : flow.Nodes)
 		{
 			NodeLayout node;
@@ -361,8 +380,10 @@ namespace Strata
 		}
 		for (size_t index = m_Nodes.size(); index-- > 0;)
 		{
+			const NodeLayout& node = m_Nodes[index];
 			const ImVec2 min = CanvasToScreen(GetNodePosition(index));
-			const ImVec2 max = CanvasToScreen(GetNodePosition(index) + m_Nodes[index].Size);
+			// A comment is hit by its title bar only: a click or a box inside it is the canvas'.
+			const ImVec2 max = CanvasToScreen(GetNodePosition(index) + (node.IsComment ? glm::vec2(node.Size.x, c_TitleHeight) : node.Size));
 			if (mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y)
 			{
 				m_HoveredNode = static_cast<int32_t>(index);
@@ -370,13 +391,20 @@ namespace Strata
 			}
 		}
 		const float tolerance = ImGui::GetStyle().CurveTessellationTol;
+		const float reach = c_LinkHitDistance * std::max(1.0f, m_Unit);
 		for (size_t index = 0; index < m_Links.size(); index++)
 		{
 			const LinkLayout& link = m_Links[index];
 			ImVec2 points[4];
 			GetLinkCurve(CanvasToScreen(GetOutputPosition(link.From)), CanvasToScreen(GetInputPosition(link.To, link.Pin)), scale, points);
+			// A bezier stays within its control points: links whose box, grown by the reach, misses the mouse are not searched.
+			ImVec2 min;
+			ImVec2 max;
+			GetCurveBounds(points, min, max);
+			if (mouse.x < min.x - reach || mouse.x > max.x + reach || mouse.y < min.y - reach || mouse.y > max.y + reach)
+				continue;
 			const ImVec2 closest = ImBezierCubicClosestPointCasteljau(points[0], points[1], points[2], points[3], mouse, tolerance);
-			if (Distance(closest, mouse) <= c_LinkHitDistance * std::max(1.0f, m_Unit))
+			if (Distance(closest, mouse) <= reach)
 			{
 				m_HoveredLink = static_cast<int32_t>(index);
 				return;
@@ -401,6 +429,31 @@ namespace Strata
 		// One edit per frame: the document it changes is drawn again before the next.
 		if (!m_Pending)
 			m_Pending = PendingEdit { std::move(action), std::move(parameters), selectResult };
+	}
+
+	void AnimationGraphCanvas::AddComment()
+	{
+		// Around the selected items with a margin (Esoterica's comment around the selection), else where the menu opened.
+		glm::vec2 minimum(std::numeric_limits<float>::max());
+		glm::vec2 maximum(std::numeric_limits<float>::lowest());
+		for (const std::string& id : m_Selection)
+		{
+			const auto node = m_NodeIndex.find(id);
+			if (node == m_NodeIndex.end())
+				continue;
+			minimum = glm::min(minimum, m_Nodes[node->second].Position);
+			maximum = glm::max(maximum, m_Nodes[node->second].Position + m_Nodes[node->second].Size);
+		}
+		glm::vec2 position = m_MenuPosition;
+		glm::vec2 size(c_CommentWidth, c_CommentHeight);
+		if (minimum.x <= maximum.x)
+		{
+			position = minimum - glm::vec2(c_Padding * 2.0f, c_TitleHeight + c_Padding * 2.0f);
+			size = maximum - position + glm::vec2(c_Padding * 2.0f);
+		}
+		position = glm::round(position);
+		size = glm::round(size);
+		Request("addComment", { { "graph", m_Owner }, { "text", "Comment" }, { "position", { position.x, position.y } }, { "size", { size.x, size.y } } }, true);
 	}
 
 	void AnimationGraphCanvas::DeleteSelection()
@@ -484,7 +537,7 @@ namespace Strata
 				if (m_Drag == DragMode::None && rightReleased)
 				{
 					m_OpenMenu = true;
-					m_MenuNode = m_HoveredNode;
+					m_MenuNode = m_HoveredNode >= 0 ? m_Nodes[static_cast<size_t>(m_HoveredNode)].Id : std::string();
 					m_MenuPosition = ScreenToCanvas(mouse);
 					m_MenuFilter.clear();
 					// The node clicked joins the selection, as in Esoterica.
@@ -514,8 +567,21 @@ namespace Strata
 					m_DraggedNodes.clear();
 					for (const std::string& id : m_Selection)
 					{
-						if (const auto node = m_NodeIndex.find(id); node != m_NodeIndex.end())
-							m_DraggedNodes.insert(node->second);
+						const auto node = m_NodeIndex.find(id);
+						if (node == m_NodeIndex.end())
+							continue;
+						m_DraggedNodes.insert(node->second);
+						// A comment takes the nodes inside its box along (Esoterica's comment drag).
+						const NodeLayout& comment = m_Nodes[node->second];
+						if (!comment.IsComment)
+							continue;
+						for (size_t index = 0; index < m_Nodes.size(); index++)
+						{
+							const NodeLayout& inside = m_Nodes[index];
+							if (glm::all(glm::greaterThanEqual(inside.Position, comment.Position))
+								&& glm::all(glm::lessThanEqual(inside.Position + inside.Size, comment.Position + comment.Size)))
+								m_DraggedNodes.insert(index);
+						}
 					}
 				}
 				else
@@ -585,7 +651,10 @@ namespace Strata
 						{
 							const ImVec2 min = CanvasToScreen(GetNodePosition(index));
 							const ImVec2 max = CanvasToScreen(GetNodePosition(index) + m_Nodes[index].Size);
-							if (Overlaps(min, max, boxMin, boxMax) && std::find(m_Selection.begin(), m_Selection.end(), m_Nodes[index].Id) == m_Selection.end())
+							// Nodes the box touches; comments only when it holds them whole (a box drawn inside one leaves it).
+							const bool hit = m_Nodes[index].IsComment ? min.x >= boxMin.x && min.y >= boxMin.y && max.x <= boxMax.x && max.y <= boxMax.y
+																	  : Overlaps(min, max, boxMin, boxMax);
+							if (hit && std::find(m_Selection.begin(), m_Selection.end(), m_Nodes[index].Id) == m_Selection.end())
 								m_Selection.push_back(m_Nodes[index].Id);
 						}
 						break;
@@ -718,6 +787,28 @@ namespace Strata
 			const bool hovered = static_cast<int32_t>(index) == m_HoveredNode;
 			const ImVec2 titleMax(max.x, min.y + c_TitleHeight * scale);
 
+			if (node.IsComment)
+			{
+				// A translucent box with its text: the first line in the title bar, the rest wrapped below.
+				drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Accent, 0.06f), rounding);
+				drawList.AddRectFilled(min, titleMax, UI::ToColorU32(colors.Accent, 0.22f), rounding, ImDrawFlags_RoundCornersTop);
+				drawList.AddRect(min, max, UI::ToColorU32(selected ? colors.Accent : hovered ? colors.TextSecondary : colors.Border), rounding,
+					selected ? std::max(1.0f, 2.0f * zoom) : 1.0f);
+				if (drawText)
+				{
+					const ImVec4 clip(min.x, min.y, max.x, max.y);
+					const ImVec2 titleSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, node.Title.c_str());
+					drawList.AddText(font, fontSize, ImVec2(min.x + padding, min.y + (c_TitleHeight * scale - titleSize.y) * 0.5f), UI::ToColorU32(colors.Text),
+						node.Title.c_str(), nullptr, 0.0f, &clip);
+					if (!node.Text.empty())
+					{
+						drawList.AddText(font, fontSize, ImVec2(min.x + padding, titleMax.y + padding * 0.5f), UI::ToColorU32(colors.TextSecondary),
+							node.Text.c_str(), nullptr, std::max(1.0f, max.x - min.x - padding * 2.0f), &clip);
+					}
+				}
+				continue;
+			}
+
 			drawList.AddRectFilled(min, max, UI::ToColorU32(colors.Raised), rounding);
 			const ImVec4 titleColor = node.IsResult ? colors.AccentMuted : GetTitleColor(node.Output);
 			drawList.AddRectFilled(min, titleMax, UI::ToColorU32(titleColor), rounding, ImDrawFlags_RoundCornersTop);
@@ -803,10 +894,19 @@ namespace Strata
 		if (!ImGui::BeginPopup("##AnimationGraphMenu"))
 			return;
 
-		if (m_MenuNode >= 0 && static_cast<size_t>(m_MenuNode) < m_Nodes.size())
+		if (!m_MenuNode.empty())
 		{
-			const NodeLayout& node = m_Nodes[static_cast<size_t>(m_MenuNode)];
-			ImGui::TextDisabled("%s", node.Title.c_str());
+			// The node clicked, wherever a layout rebuilt since (an undo, an agent's edit) put it; gone, the menu closes.
+			const auto found = m_NodeIndex.find(m_MenuNode);
+			if (found == m_NodeIndex.end())
+			{
+				ImGui::CloseCurrentPopup();
+				ImGui::EndPopup();
+				return;
+			}
+			const NodeLayout& node = m_Nodes[found->second];
+			ImGui::TextDisabled("%s", node.IsComment ? "Comment" : node.Title.c_str());
+			UI::ItemProbe::Record("AnimationGraph.Menu.Header", true, 0, node.Id);
 			ImGui::Separator();
 			if (node.HasDynamicInputs)
 			{
@@ -841,6 +941,10 @@ namespace Strata
 		if (ImGui::MenuItem("Paste", "Ctrl+V"))
 			PasteClipboard(m_MenuPosition);
 		UI::ItemProbe::Record("AnimationGraph.Menu.Paste");
+		const bool aroundSelection = std::any_of(m_Selection.begin(), m_Selection.end(), [this](const std::string& id) { return m_NodeIndex.contains(id); });
+		if (ImGui::MenuItem(aroundSelection ? "Add comment around the selection" : "Add comment"))
+			AddComment();
+		UI::ItemProbe::Record("AnimationGraph.Menu.AddComment");
 		ImGui::Separator();
 		// Node types by category, or those whose names hold the search text.
 		if (ImGui::IsWindowAppearing())

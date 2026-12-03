@@ -190,7 +190,7 @@ namespace Strata
 		}
 		AssetManagerBase* manager = scene->GetAssetManager();
 		const Ref<Skeleton> skeleton = skeletonHandle.IsValid() && manager ? manager->GetAsset<Skeleton>(skeletonHandle) : nullptr;
-		m_View.Draw(*m_State, resolved->Document, *scene, skeleton.get());
+		m_View.Draw(*m_State, resolved->Document, *scene, skeleton);
 	}
 
 	void AnimationBoneMasksPanel::OnHidden(EditorPanelContext&)

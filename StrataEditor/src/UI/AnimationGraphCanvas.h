@@ -32,7 +32,9 @@ namespace Strata
 	// (AnimationGraphEdit::CheckLink), Alt and a click removes the link under the mouse or into the pin, Delete removes the
 	// selection, Ctrl+C copies it to the clipboard (a JSON fragment: AnimationGraphEdit::Copy) and Ctrl+V pastes a fragment at
 	// the mouse (the paste action), a double click on a state machine node asks to open it (TakeOpenRequest), and a right click
-	// opens a menu of node types by category (with a search field, and Paste) or of the node clicked (Open states, Copy).
+	// opens a menu of node types by category (with a search field, Paste and Add comment) or of the node clicked (Open states,
+	// Copy). Comments are boxes behind the nodes (Esoterica's comment nodes): their title bar selects and drags them, and a
+	// drag of a comment moves the nodes inside it too; they copy and delete with the nodes.
 	//
 	// The canvas never changes the document: it asks for edits, AnimationGraphEdit actions with their parameters (the
 	// controller left out), through the function it is given, which runs the animgraph.* commands in the editor. A drag
@@ -116,6 +118,8 @@ namespace Strata
 			uint32_t DynamicInputs = 0;
 			bool HasDynamicInputs = false;
 			bool IsStateMachine = false;
+			bool IsComment = false; // A comment box: Title is its text's first line, Text the rest
+			std::string Text;
 			std::vector<PinLayout> Inputs;
 		};
 
@@ -174,6 +178,7 @@ namespace Strata
 		// The link a drag from `start` to `end` would make: from, to and pin; none for two pins of one direction.
 		bool ResolveLink(const PinHit& start, const PinHit& end, std::string& outFrom, std::string& outTo, std::string& outPin) const;
 		void DeleteSelection();
+		void AddComment();
 		// Puts the selected nodes (AnimationGraphEdit::Copy's fragment) on the clipboard, and pastes such a fragment at a canvas
 		// position through animgraph.paste (Esoterica's CopySelectedNodes and PasteNodes).
 		void CopySelection(const AnimationGraphData& data, const AnimationNodeRegistry& registry);
@@ -220,9 +225,10 @@ namespace Strata
 		glm::vec2 m_DragOffset = glm::vec2(0.0f);      // Node drags: how far the dragged nodes moved, in canvas units
 		std::unordered_set<size_t> m_DraggedNodes;
 
-		// The context menu: where it opened and for which node (-1: the canvas).
+		// The context menu: where it opened and for which node (its id, so that a layout rebuilt while it is open cannot point it
+		// at another node; "": the canvas).
 		bool m_OpenMenu = false;
-		int32_t m_MenuNode = -1;
+		std::string m_MenuNode;
 		glm::vec2 m_MenuPosition = glm::vec2(0.0f);
 		std::string m_MenuFilter;
 
