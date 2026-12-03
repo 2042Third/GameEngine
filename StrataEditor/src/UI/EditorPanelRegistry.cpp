@@ -108,10 +108,10 @@ namespace Strata
 
 	void EditorPanelRegistry::ResetOpenStates()
 	{
-		// A panel asked for (Focus) that has not shown yet stays open: the request came after the layout was decided on, e.g.
-		// a command run before the first frame of an editor without a saved layout.
+		// A panel asked for (Focus, ShowTab) that has not shown yet stays open: the request came after the layout was decided
+		// on, e.g. a command run before the first frame of an editor without a saved layout.
 		for (Entry& entry : m_Entries)
-			SetOpen(entry.Descriptor.Id, entry.Descriptor.OpenByDefault || entry.FocusRequested);
+			SetOpen(entry.Descriptor.Id, entry.Descriptor.OpenByDefault || entry.FocusRequested || entry.ShowTabRequested);
 	}
 
 	void EditorPanelRegistry::SetLayoutVersion(int version)
@@ -370,10 +370,10 @@ namespace Strata
 	void EditorPanelRegistry::ReadSetting(std::string_view id, bool open)
 	{
 		m_SavedOpenStates[std::string(id)] = open;
-		// The saved state is read at the context's first frame, which may come after a panel was asked for (Focus): the
-		// request wins.
+		// The saved state is read at the context's first frame, which may come after a panel was asked for (Focus, ShowTab):
+		// the request wins.
 		if (Entry* entry = FindEntry(id))
-			entry->Open = open || entry->FocusRequested;
+			entry->Open = open || entry->FocusRequested || entry->ShowTabRequested;
 	}
 
 	void EditorPanelRegistry::WriteSettings(ImGuiTextBuffer& buffer) const

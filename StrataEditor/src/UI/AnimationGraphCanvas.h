@@ -22,21 +22,25 @@ namespace Strata
 
 	class AnimationGraphDebugView;
 	class AnimationNodeRegistry;
+	struct AnimationNodeDescriptor;
 	struct AnimationGraphData;
 	struct AnimationGraphNodeDebug;
 
 	// The node canvas of the animation graph editor: one flow graph of a document (the root graph, or a state's or
-	// transition's), drawn with ImDrawList as Esoterica's NodeGraph_View draws its flow graphs: a grid that pans (right or
-	// middle drag) and zooms around the mouse (wheel), nodes laid out from their types' registry descriptors (title, typed
-	// input pins on the left, the output on the right; the graph's results as one more node), links as bezier curves in the
-	// color of their type. Left clicks select (Ctrl or Shift toggles), a left drag on empty canvas selects by a box, a drag on
-	// a node moves the selection, a drag from a pin draws a link that turns green over a pin it may join and red otherwise
-	// (AnimationGraphEdit::CheckLink), Alt and a click removes the link under the mouse or into the pin, Delete removes the
-	// selection, Ctrl+C copies it to the clipboard (a JSON fragment: AnimationGraphEdit::Copy) and Ctrl+V pastes a fragment at
-	// the mouse (the paste action), a double click on a state machine node asks to open it (TakeOpenRequest), and a right click
-	// opens a menu of node types by category (with a search field, Paste and Add comment) or of the node clicked (Open states,
-	// Copy). Comments are boxes behind the nodes (Esoterica's comment nodes): their title bar selects and drags them, and a
-	// drag of a comment moves the nodes inside it too; they copy and delete with the nodes.
+	// transition's), drawn with ImDrawList as Esoterica's NodeGraph_View draws its flow graphs: a grid that pans (right
+	// or middle drag) and zooms around the mouse (wheel), nodes laid out from their types' registry descriptors (title,
+	// typed input pins on the left, the output on the right; the graph's results as one more node), links as bezier
+	// curves in the color of their type. Left clicks select (Ctrl or Shift toggles), a left drag on empty canvas
+	// selects by a box, a drag on a node moves the selection, a drag from a pin draws a link that turns green over a
+	// pin it may join and red otherwise (AnimationGraphEdit::CheckLink) and, let go on empty canvas, opens the menu of
+	// the node types with a pin it may join (Esoterica's auto-connect menu: a type picked is added there, linked to the
+	// pin, in one addNode), Alt and a click removes the link under the mouse or into the pin, Delete removes the
+	// selection, F frames the graph (ResetView), Ctrl+C copies the selection to the clipboard (a JSON fragment:
+	// AnimationGraphEdit::Copy) and Ctrl+V pastes a fragment at the mouse (the paste action), a double click on a state
+	// machine node asks to open it (TakeOpenRequest), and a right click opens a menu of node types by category (with a
+	// search field, Paste and Add comment) or of the node clicked (Open states, Copy). Comments are boxes behind the
+	// nodes (Esoterica's comment nodes): their title bar selects and drags them, and a drag of a comment moves the
+	// nodes inside it too; they copy and delete with the nodes.
 	//
 	// The canvas never changes the document: it asks for edits, AnimationGraphEdit actions with their parameters (the
 	// controller left out), through the function it is given, which runs the animgraph.* commands in the editor. A drag
@@ -55,6 +59,7 @@ namespace Strata
 		static constexpr float c_MinZoom = 0.2f;       // Esoterica's range
 		static constexpr float c_MaxZoom = 2.0f;
 		static constexpr float c_ZoomStep = 0.1f;     // Per notch of the mouse wheel
+		static constexpr float c_FitMinZoom = 0.5f;   // A graph is fitted into view zoomed out to at most this
 
 		// Runs an edit: an AnimationGraphEdit action ("addNode", "connect"...) with its parameters. Returns what the edit
 		// answered, or nothing when it was refused.
@@ -74,8 +79,11 @@ namespace Strata
 		// per graph (by its owner's id), so a graph left and shown again keeps its view.
 		float GetZoom() const;
 		glm::vec2 GetViewOffset() const;
-		// Fits the graph's nodes into the canvas at zoom 1 (centered) when it is drawn next.
+		// Fits the graph into the canvas when it is drawn next (FitBox): what a graph shown the first time gets, and Frame all
+		// (the F key on the canvas, the Graph panel's button).
 		void ResetView();
+		// Centers the view on a canvas position at a zoom (within c_MinZoom and c_MaxZoom) when the graph is drawn next.
+		void SetView(const glm::vec2& center, float zoom);
 		// The update debug mode shows (null, or a view that shows nothing: off). The view must outlive the next Draw. Each node
 		// drawn records the probe "AnimationGraph.Debug.Node.<id>" with the text "active <weight>" (pose and layer nodes),
 		// "active <value>" (value nodes) or "inactive".
@@ -87,6 +95,10 @@ namespace Strata
 		std::optional<ImVec2> FindNodeTitle(std::string_view id) const;      // The middle of a node's title bar
 		std::optional<ImVec2> FindInputPin(std::string_view id, std::string_view pin) const; // c_ResultNode: a result
 		std::optional<ImVec2> FindOutputPin(std::string_view id) const;
+		// A node's box (c_ResultNode: the results'), its top-left and bottom-right corners.
+		std::optional<std::pair<ImVec2, ImVec2>> FindNodeRect(std::string_view id) const;
+		// What a node without inputs shows in its row (the parameter it reads; "" for none), or null for no such node.
+		const std::string* FindNodeDetail(std::string_view id) const;
 		// The canvas' rectangle in the latest frame.
 		ImVec2 GetCanvasMin() const { return m_CanvasMin; }
 		ImVec2 GetCanvasMax() const { return m_CanvasMax; }
@@ -101,6 +113,11 @@ namespace Strata
 		std::string TakeOpenRequest() { return std::exchange(m_OpenRequest, std::string()); }
 		// Centers the view on a node (or the results) when the graph is drawn next.
 		void CenterOn(std::string id) { m_CenterOn = std::move(id); }
+
+		// The view that shows the canvas box [min, max] whole and centered in a canvas of `canvasSize` pixels, at `unit` pixels
+		// per canvas unit at zoom 1: its zoom (at most 1, zoomed out to at least c_FitMinZoom: a larger graph opens centered with
+		// its edges out of view) and its offset, the canvas position at the top-left corner. Both canvases fit with it.
+		static void FitBox(const glm::vec2& min, const glm::vec2& max, const glm::vec2& canvasSize, float unit, glm::vec2& outOffset, float& outZoom);
 
 		// The canvas background with Esoterica's grid for a view at `offset` (canvas units
 		// at the top-left corner) and `scale` (screen pixels per canvas unit); the state machine canvas shares it.
@@ -130,6 +147,7 @@ namespace Strata
 			bool IsStateMachine = false;
 			bool IsComment = false; // A comment box: Title is its text's first line, Text the rest
 			std::string Text;
+			std::string Detail; // A node without inputs: the parameter it reads, in its row (shortened to fit)
 			std::vector<PinLayout> Inputs;
 			std::string DebugProbe; // "AnimationGraph.Debug.Node.<id>"
 		};
@@ -147,6 +165,8 @@ namespace Strata
 			glm::vec2 Offset = glm::vec2(0.0f);
 			float Zoom = 1.0f;
 			bool Placed = false; // Fitted to the graph once
+			bool Fitted = false; // Fitted and not moved since: fitted again when the canvas changes size
+			glm::vec2 Size = glm::vec2(0.0f); // The canvas's size when the view was last drawn
 		};
 
 		enum class DragMode : uint8_t
@@ -188,6 +208,14 @@ namespace Strata
 		void DrawNodeDebug(ImDrawList& drawList, size_t node, const ImVec2& min, const ImVec2& max);
 		void DrawDragPreview(ImDrawList& drawList, const AnimationGraphData& data, const AnimationNodeRegistry& registry, const ImVec2& mouse);
 		void DrawContextMenu(const AnimationNodeRegistry& registry);
+		// The menu of the node types a link dropped on empty canvas may join: picking one adds it there, linked (addNode with
+		// connect).
+		void DrawLinkMenu(const AnimationNodeRegistry& registry);
+		void OpenLinkMenu(const PinHit& pin, const ImVec2& mouse);
+		// The node types of the registry as the menu lists them: by category (a menu per level), or those whose names hold the
+		// search text; only those `fits` takes.
+		void DrawNodeTypes(const AnimationNodeRegistry& registry, const std::function<bool(const AnimationNodeDescriptor&)>& fits,
+			const std::function<void(const AnimationNodeDescriptor&)>& item);
 		void Request(std::string action, nlohmann::json parameters, bool selectResult = false);
 		// The link a drag from `start` to `end` would make: from, to and pin; none for two pins of one direction.
 		bool ResolveLink(const PinHit& start, const PinHit& end, std::string& outFrom, std::string& outTo, std::string& outPin) const;
@@ -214,6 +242,7 @@ namespace Strata
 
 		std::unordered_map<std::string, View> m_Views; // By the graph owner's id
 		std::vector<std::string> m_Selection;
+		bool m_SelectionGiven = false; // SetSelection since the last Draw: made for the graph drawn next, its results too
 
 		// The latest frame's canvas.
 		ImVec2 m_CanvasMin = ImVec2(0.0f, 0.0f);
@@ -245,10 +274,18 @@ namespace Strata
 		std::string m_MenuNode;
 		glm::vec2 m_MenuPosition = glm::vec2(0.0f);
 		std::string m_MenuFilter;
+		// A menu opened by a link let go on empty canvas: the pin dragged from (its node's id, its input's name or "" for its
+		// output, its type), and whether the menu showed in the latest frame (the link is drawn to it meanwhile).
+		bool m_MenuForLink = false;
+		std::string m_MenuLinkNode;
+		std::string m_MenuLinkPin;
+		GraphValueType m_MenuLinkType = GraphValueType::Unknown;
+		bool m_LinkMenuShown = false;
 
 		std::optional<PendingEdit> m_Pending;
 		std::string m_OpenRequest;
 		std::string m_CenterOn;
+		std::optional<std::pair<glm::vec2, float>> m_RequestedView; // SetView's center and zoom
 		uint64_t m_LayoutBuilds = 0;
 
 		const AnimationGraphDebugView* m_Debug = nullptr;

@@ -513,6 +513,8 @@ namespace Strata
 			description["ReadOnly"] = true;
 		if (HasFlag(property.Flags, PropertyFlags::PhysicsLayer))
 			description["PhysicsLayer"] = true;
+		if (HasFlag(property.Flags, PropertyFlags::PhysicsLayerMask))
+			description["PhysicsLayerMask"] = true;
 		return description;
 	}
 

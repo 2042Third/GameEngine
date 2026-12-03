@@ -125,7 +125,7 @@ namespace Strata
 		bool IsOpen(std::string_view id) const;
 		void SetOpen(std::string_view id, bool open);
 		// Opens the panels that are open by default and closes the others (with a layout reset), except panels waiting to be
-		// brought to the front (Focus).
+		// brought to the front (Focus, ShowTab).
 		void ResetOpenStates();
 		// Opens the panel if needed and brings its window to the front (selecting its tab) on the next frame, again in the
 		// following frames while its docked tab does not show yet (a layout built in that frame). Until then neither a layout

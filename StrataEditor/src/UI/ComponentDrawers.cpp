@@ -2,7 +2,11 @@
 
 #include "UI/EditorActions.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationComponents.h>
+#include <Strata/Animation/Skeleton.h>
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/GameUI/GameUIComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -14,8 +18,10 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 
 namespace Strata::UI
 {
@@ -43,6 +49,7 @@ namespace Strata::UI
 		{
 			PropertyDrawerMap drawers;
 			drawers[entt::type_id<PostProcessComponent>().hash()]["TAAPreset"] = &DrawTemporalAntiAliasingPreset;
+			drawers[entt::type_id<AttachToJointComponent>().hash()]["Joint"] = &DrawAttachedJoint;
 			return drawers;
 		}
 
@@ -128,10 +135,10 @@ namespace Strata::UI
 		return it == component->second.end() ? nullptr : &it->second;
 	}
 
-	void DrawTemporalAntiAliasingPreset(EditorContext& context, const PropertyDrawContext& row)
+	bool DrawTemporalAntiAliasingPreset(EditorContext& context, const PropertyDrawContext& row)
 	{
 		if (row.Entities.empty())
-			return;
+			return true;
 		PropertyWidgetOptions options;
 		options.Mixed = row.Mixed;
 		options.ProbeKey = row.ProbeKey;
@@ -140,10 +147,41 @@ namespace Strata::UI
 		const PropertyEditResult result = DrawPropertyWidget(row.Property, value, *row.Entities.front().GetScene(), options);
 		ImGui::EndDisabled();
 		if (!result.Changed || !std::holds_alternative<int32_t>(value))
-			return;
+			return true;
 		const auto preset = static_cast<TemporalAntiAliasingPreset>(std::get<int32_t>(value));
 		RunEditorCommand(context, row.Commands, "component.set", { { "entities", EntitiesToJson(row.Entities) }, { "component", row.Info.Name },
 			{ "values", GetTemporalAntiAliasingPresetValues(row.Entities, row.Info, row.Property, preset) } });
+		return true;
+	}
+
+	bool DrawAttachedJoint(EditorContext& context, const PropertyDrawContext& row)
+	{
+		const std::string* joint = std::get_if<std::string>(&row.Value);
+		if (row.Entities.empty() || row.Mixed || row.Disabled || !joint)
+			return false;
+		// The animator every selected entity attaches to, and its skeleton.
+		const UUID animatorId = row.Entities.front().GetComponent<AttachToJointComponent>().Animator;
+		for (const Entity& entity : row.Entities)
+		{
+			if (entity.GetComponent<AttachToJointComponent>().Animator != animatorId)
+				return false;
+		}
+		Scene& scene = *row.Entities.front().GetScene();
+		const Entity animator = animatorId.IsValid() ? scene.GetEntityByUUID(animatorId) : Entity();
+		AssetManagerBase* assets = scene.GetAssetManager();
+		if (!animator || !animator.HasComponent<AnimatorComponent>() || !assets)
+			return false;
+		const Ref<Skeleton> skeleton = assets->GetAsset<Skeleton>(animator.GetComponent<AnimatorComponent>().Skeleton);
+		if (!skeleton)
+			return false;
+		std::string chosen;
+		if (NameCombo(std::string(row.ProbeKey).c_str(), *joint, skeleton->GetJointNames(), chosen, true,
+			"Not a joint of the animator's skeleton: the entity stays where it is until the joint exists"))
+		{
+			RunEditorCommand(context, row.Commands, "component.set", { { "entities", EntitiesToJson(row.Entities) }, { "component", row.Info.Name },
+				{ "values", { { row.Property.Name, chosen } } } });
+		}
+		return true;
 	}
 
 	void ComponentDrawResult::Replace(std::string_view property)

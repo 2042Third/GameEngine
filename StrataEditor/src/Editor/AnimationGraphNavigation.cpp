@@ -151,6 +151,71 @@ namespace Strata
 			return std::nullopt;
 		}
 
+		std::optional<Location> ResolveView(const AnimationGraphData& data, const std::optional<std::string>& graph, const std::optional<std::string>& machine,
+			std::span<const std::string> select, std::string& outError)
+		{
+			Location location;
+			if (graph && machine)
+			{
+				outError = "Name a flow graph (graph) or a state machine's states (machine), not both";
+				return std::nullopt;
+			}
+			if (machine)
+			{
+				if (!AnimationGraphEdit::FindStateMachine(data, *machine))
+				{
+					outError = fmt::format("No state machine node '{}' in the document (machine: the id of a StateMachine node)", *machine);
+					return std::nullopt;
+				}
+				location.Machine = *machine;
+			}
+			else if (graph)
+			{
+				if (!AnimationGraphEdit::FindGraph(data, *graph))
+				{
+					outError = fmt::format("No state or transition '{}' owns a graph (graph: \"\" for the root graph, or a state's or transition's id)", *graph);
+					return std::nullopt;
+				}
+				location.Graph = *graph;
+			}
+			else if (!select.empty() && select[0] != AnimationGraphData::c_ResultNode)
+			{
+				const std::optional<Target> first = FindItem(data, select[0]);
+				if (!first)
+				{
+					outError = fmt::format("No node, comment, state or transition '{}' in the document", select[0]);
+					return std::nullopt;
+				}
+				location = first->Where;
+			}
+			for (const std::string& id : select)
+			{
+				if (id == AnimationGraphData::c_ResultNode)
+				{
+					if (location.IsStateMachine())
+					{
+						outError = "A state machine's view has no results: select them in a flow graph (graph)";
+						return std::nullopt;
+					}
+					continue;
+				}
+				const std::optional<Target> item = FindItem(data, id);
+				if (!item)
+				{
+					outError = fmt::format("No node, comment, state or transition '{}' in the document", id);
+					return std::nullopt;
+				}
+				if (!(item->Where == location))
+				{
+					outError = fmt::format("'{}' is not shown there: it is in {}", id, item->Where.IsStateMachine()
+						? fmt::format("the states of machine '{}' (machine)", item->Where.Machine)
+						: item->Where.Graph.empty() ? std::string("the root graph (graph: \"\")") : fmt::format("the graph of '{}' (graph)", item->Where.Graph));
+					return std::nullopt;
+				}
+			}
+			return location;
+		}
+
 		std::optional<Target> ResolvePath(const AnimationGraphData& data, std::string_view path)
 		{
 			std::vector<std::string_view> segments;

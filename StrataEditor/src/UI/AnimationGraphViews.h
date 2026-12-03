@@ -5,6 +5,7 @@
 #include "Editor/AnimationGraphEdit.h"
 #include "Editor/AnimationGraphValidation.h"
 #include "UI/AnimationGraphEditor.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
@@ -25,21 +26,7 @@ namespace Strata
 {
 
 	class Scene;
-
-	// A text field whose edit is committed once, when it ends (Enter or the field left), so that typing a name is one undo
-	// step: the text being typed is kept here meanwhile.
-	class AnimationGraphTextEdit
-	{
-	public:
-		// Draws the field for `value` under `key` (unique among the fields drawn with this object); true once an edit that
-		// changed the text ends, with the text in outText. A multiline field (a comment's text) is four lines tall; Enter
-		// starts a new line there, and leaving the field ends the edit.
-		bool Draw(const char* id, const std::string& key, const std::string& value, std::string& outText, bool multiline = false);
-	private:
-		std::string m_Key;
-		std::string m_Buffer;
-		std::string m_Scratch;
-	};
+	class Skeleton;
 
 	// The Parameters panel's contents (Esoterica's control parameter editor): the document's parameters in a table (name,
 	// type, default, group; one setParameters edit per finished change) with a preview value per parameter, kept in the
@@ -54,7 +41,7 @@ namespace Strata
 		void Request(std::vector<AnimationGraphParameter> parameters, nlohmann::json options = nlohmann::json::object());
 		void DrawDeleteQuestion(const AnimationGraphData& data);
 	private:
-		AnimationGraphTextEdit m_Text;
+		UI::CommitTextField m_Text;
 		// The parameter whose deletion is asked about, and the properties that name it.
 		std::string m_DeleteName;
 		std::vector<AnimationGraphEdit::Reference> m_DeleteUses;
@@ -74,7 +61,9 @@ namespace Strata
 	class AnimationGraphPropertiesView
 	{
 	public:
-		void Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene);
+		// `skeleton` is the one properties that name a joint pick from (UI::NameCombo of its joints); without one they are
+		// text fields.
+		void Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene, const Ref<const Skeleton>& skeleton = nullptr);
 	private:
 		struct PendingEdit
 		{
@@ -82,6 +71,7 @@ namespace Strata
 			nlohmann::json Parameters;
 		};
 
+		void DrawSelection(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene);
 		void DrawNode(const AnimationGraphDocument& document, const AnimationGraphNode& node, Scene& scene);
 		void DrawState(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphState& state, Scene& scene);
 		void DrawTransition(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphTransition& transition, Scene& scene);
@@ -104,11 +94,12 @@ namespace Strata
 			std::vector<AssetType> Types;
 		};
 
-		AnimationGraphTextEdit m_Text;
+		UI::CommitTextField m_Text;
 		std::string m_ValueKey;
 		PropertyValue m_Value;
 		std::optional<PendingEdit> m_Pending;
 		std::vector<AcceptedAssetTypes> m_AcceptedAssetTypes;
+		const Skeleton* m_Skeleton = nullptr; // The joints offered, during Draw only
 	};
 
 	// The Validation panel's contents (Esoterica's compilation log): what AnimationGraphValidation::Check finds, errors
