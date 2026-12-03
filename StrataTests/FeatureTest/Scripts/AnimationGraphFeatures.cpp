@@ -18,7 +18,7 @@ class AnimationGraphFeatures : public FeatureScript
 {
 public:
 	int32_t Stage = 0;
-	int32_t Frames = 0;
+	float Seconds = 0.0f;
 	int32_t Waves = 0;
 	bool JournaledEvent = false;
 
@@ -27,18 +27,24 @@ public:
 		Journal(*this, "AnimationGraphFeatures", "OnCreate");
 	}
 
-	void OnUpdate(float) override
+	void OnUpdate(float deltaTime) override
 	{
 		if (Completed)
 			return;
 		Animator animator = GetEntity().GetAnimator();
-		Frames++;
+		Seconds += deltaTime;
 		switch (Stage)
 		{
 			case 0:
 				// Set before the graph is loaded (or after): the values wait for it.
 				Expect(animator.SetFloat("Speed", 0.75f), "a graph's Float parameter");
 				Expect(animator.SetBool("Raised", false), "a graph's Bool parameter");
+				// The types only graphs have: a Vector, an ID by name, a Target in the world, on a joint, and unset.
+				Expect(animator.SetVector("Heading", glm::vec3(0.0f, 0.0f, 1.0f)), "a graph's Vector parameter");
+				Expect(animator.SetID("Stance", "Calm"), "a graph's ID parameter");
+				Expect(animator.SetTarget("LookAt", GetEntity().GetTransform().GetWorldPosition() + glm::vec3(0.0f, 2.0f, 1.0f)), "a graph's Target parameter");
+				Expect(animator.SetJointTarget("LookAt", "Wrist", glm::vec3(0.0f, 0.1f, 0.0f)), "a graph's Target parameter on a joint");
+				Expect(animator.ClearTarget("LookAt"), "a graph's Target parameter unset");
 				Stage = 1;
 				break;
 			case 1:
@@ -53,13 +59,13 @@ public:
 				Expect(animator.SetTrigger("Swing"), "a graph's Trigger parameter");
 				Expect(animator.SetBool("Raised", true), "the clip plays backwards");
 				Stage = 2;
-				Frames = 0;
+				Seconds = 0.0f;
 				break;
 			}
 			case 2:
-				if (Frames < 30)
+				if (Seconds < 0.5f)
 					break;
-				// The clip went on playing (backwards, restarted): its event was not received again.
+				// Half a second of the clip played on (backwards, restarted): its event was not received again.
 				Expect(Waves == 1, "a graph event reaches OnAnimationEvent once while it lasts");
 				Expect(animator.ResetTrigger("Swing"), "a graph's trigger is reset");
 				Completed = true;
@@ -87,7 +93,7 @@ ST_SCRIPT_CLASS(AnimationGraphFeatures)
 	ST_SCRIPT_FIELD(Failure);
 	ST_SCRIPT_FIELD(Completed);
 	ST_SCRIPT_FIELD(Stage);
-	ST_SCRIPT_FIELD(Frames);
+	ST_SCRIPT_FIELD(Seconds);
 	ST_SCRIPT_FIELD(Waves);
 	ST_SCRIPT_FIELD(JournaledEvent);
 }

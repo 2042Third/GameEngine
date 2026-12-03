@@ -3421,6 +3421,77 @@ namespace Strata
 		}
 
 		////////////////////////////////////////////////////////////////////////////////
+		// Animation graph parameters (the types only graphs have)
+		////////////////////////////////////////////////////////////////////////////////
+
+		bool HostAnimatorSetVector(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, const float value[3])
+		{
+			return ControlAnimator(context, entity, "AnimatorSetVector", false, [&](ScriptSystem& system, IAnimatorControl& animation, Entity animator)
+			{
+				const std::optional<glm::vec3> vector = ReadVector3(system, value, "value", "AnimatorSetVector");
+				if (!vector)
+					return false;
+				const std::string_view name = ScriptStringView(parameter);
+				if (animation.SetVector(animator, name, *vector))
+					return true;
+				system.ReportProblem("AnimatorSetVector", fmt::format("the animator of '{}' has no vector parameter '{}' (only animation graphs have them)",
+					animator.GetName(), name));
+				return false;
+			});
+		}
+
+		bool HostAnimatorSetID(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, StrataScriptString id)
+		{
+			return SetAnimatorParameter(context, entity, parameter, "AnimatorSetID", "id",
+				[id](IAnimatorControl& animation, Entity animator, std::string_view name) { return animation.SetID(animator, name, ScriptStringView(id)); });
+		}
+
+		bool HostAnimatorSetTarget(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, const float position[3],
+			const float rotation[4])
+		{
+			return ControlAnimator(context, entity, "AnimatorSetTarget", false, [&](ScriptSystem& system, IAnimatorControl& animation, Entity animator)
+			{
+				const std::string_view name = ScriptStringView(parameter);
+				bool set = false;
+				if (!position)
+				{
+					set = animation.ClearTarget(animator, name);
+				}
+				else
+				{
+					const std::optional<glm::vec3> point = ReadVector3(system, position, "position", "AnimatorSetTarget");
+					const std::optional<glm::quat> turn = rotation ? ReadRotation(system, rotation, "AnimatorSetTarget") : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+					if (!point || !turn)
+						return false;
+					set = animation.SetTarget(animator, name, *point, *turn);
+				}
+				if (!set)
+					system.ReportProblem("AnimatorSetTarget", fmt::format("the animator of '{}' has no target parameter '{}' (only animation graphs have them)",
+						animator.GetName(), name));
+				return set;
+			});
+		}
+
+		bool HostAnimatorSetJointTarget(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, StrataScriptString joint,
+			const float offsetPosition[3], const float offsetRotation[4])
+		{
+			return ControlAnimator(context, entity, "AnimatorSetJointTarget", false, [&](ScriptSystem& system, IAnimatorControl& animation, Entity animator)
+			{
+				const std::optional<glm::vec3> offset = offsetPosition ? ReadVector3(system, offsetPosition, "offset", "AnimatorSetJointTarget") : glm::vec3(0.0f);
+				const std::optional<glm::quat> turn = offsetRotation ? ReadRotation(system, offsetRotation, "AnimatorSetJointTarget") : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				if (!offset || !turn)
+					return false;
+				const std::string_view name = ScriptStringView(parameter);
+				const std::string_view jointName = ScriptStringView(joint);
+				if (animation.SetJointTarget(animator, name, jointName, *offset, *turn))
+					return true;
+				system.ReportProblem("AnimatorSetJointTarget", fmt::format("the animator of '{}' has no target parameter '{}' (only animation graphs have them) "
+					"or its skeleton has no joint '{}'", animator.GetName(), name, jointName));
+				return false;
+			});
+		}
+
+		////////////////////////////////////////////////////////////////////////////////
 		// The table
 		////////////////////////////////////////////////////////////////////////////////
 
@@ -3593,7 +3664,11 @@ namespace Strata
 	X(GraphicsSaveOptions) \
 	X(GetStepAlpha) \
 	X(GetDrawnTransform) \
-	X(ResetInterpolation)
+	X(ResetInterpolation) \
+	X(AnimatorSetVector) \
+	X(AnimatorSetID) \
+	X(AnimatorSetTarget) \
+	X(AnimatorSetJointTarget)
 
 		struct HostFunctionEntry
 		{

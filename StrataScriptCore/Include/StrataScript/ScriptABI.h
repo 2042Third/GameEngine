@@ -752,6 +752,23 @@ extern "C"
 		bool (*GetDrawnTransform)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptTransform* outTransform);
 		bool (*ResetInterpolation)(StrataScriptContext* context, StrataScriptEntityID entity);
 
+		/*
+		 * Animator parameters of the types only animation graphs (version 2 controllers) have (added after ResetInterpolation,
+		 * ABI version 1: check ST_SCRIPT_HAS_MEMBER before use). They fail as the animator functions above do, also for version
+		 * 1 controllers (values given while the controller loads wait for it) and for values that are not finite.
+		 * AnimatorSetVector sets a Vector parameter; AnimatorSetID an ID parameter by its name (empty: no id).
+		 * AnimatorSetTarget sets a Target parameter to a position and a rotation (x, y, z, w, normalized; null: the identity) in the
+		 * space the node reading it takes (TwoBoneIK's TargetSpace: Character or World); a null position unsets the target.
+		 * AnimatorSetJointTarget sets it to a joint of the animator's skeleton (one the skeleton lacks fails once the skeleton
+		 * is loaded) moved by an offset in the joint's space (a null position or rotation: none).
+		 */
+		bool (*AnimatorSetVector)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, const float value[3]);
+		bool (*AnimatorSetID)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, StrataScriptString id);
+		bool (*AnimatorSetTarget)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, const float position[3],
+			const float rotation[4]);
+		bool (*AnimatorSetJointTarget)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, StrataScriptString joint,
+			const float offsetPosition[3], const float offsetRotation[4]);
+
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;
 

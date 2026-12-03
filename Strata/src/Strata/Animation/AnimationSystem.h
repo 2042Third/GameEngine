@@ -158,6 +158,12 @@ namespace Strata
 		bool SetBool(Entity animator, std::string_view parameter, bool value) override;
 		bool SetTrigger(Entity animator, std::string_view parameter) override;
 		bool ResetTrigger(Entity animator, std::string_view parameter) override;
+		bool SetVector(Entity animator, std::string_view parameter, const glm::vec3& value) override;
+		bool SetID(Entity animator, std::string_view parameter, std::string_view id) override;
+		bool SetTarget(Entity animator, std::string_view parameter, const glm::vec3& position, const glm::quat& rotation) override;
+		bool SetJointTarget(Entity animator, std::string_view parameter, std::string_view joint, const glm::vec3& offsetPosition,
+			const glm::quat& offsetRotation) override;
+		bool ClearTarget(Entity animator, std::string_view parameter) override;
 		bool SetSpeed(Entity animator, float speed) override;
 		std::optional<std::string> GetCurrentState(Entity animator) override;
 		float GetNormalizedTime(Entity animator) override;

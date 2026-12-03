@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 
 using namespace Strata;
@@ -126,6 +127,9 @@ public:
 		Expect(!animator.Play(AssetHandle()) && !animator.Play(AssetHandle(0x51DE5u)), "clips that do not exist");
 		Expect(!animator.Play(Clip), "an asset that is not an animation clip");
 		Expect(!host->AnimatorGetJointTransform(context, GetEntity().GetID(), Detail::ToABIString("Wrist"), nullptr), "no transform to write");
+		Expect(!animator.SetVector("Speed", glm::vec3(1.0f)) && !animator.SetID("Speed", "Calm") && !animator.SetTarget("Speed", glm::vec3(0.0f))
+			&& !animator.SetJointTarget("Speed", "Wrist") && !animator.ClearTarget("Speed"), "version 1 controllers have no vector, id or target parameters");
+		Expect(!host->AnimatorSetVector(context, GetEntity().GetID(), Detail::ToABIString("Speed"), nullptr), "no vector to read");
 		Expect(!animator.IsInTransition() && animator.GetCurrentState().empty(), "refused commands start nothing");
 	}
 };
@@ -161,7 +165,9 @@ public:
 
 		Animator animator = GetEntity().GetAnimator();
 		const bool commanded = animator.Play("Walk") || animator.Play(Clip) || animator.CrossFade("Walk", 0.1f) || animator.SetFloat("Speed", 1.0f)
-			|| animator.SetBool("Grounded", true) || animator.SetTrigger("Jump") || animator.ResetTrigger("Jump") || animator.SetSpeed(1.0f);
+			|| animator.SetBool("Grounded", true) || animator.SetTrigger("Jump") || animator.ResetTrigger("Jump") || animator.SetSpeed(1.0f)
+			|| animator.SetVector("Heading", glm::vec3(1.0f)) || animator.SetID("Stance", "Calm") || animator.SetTarget("Reach", glm::vec3(0.0f))
+			|| animator.SetJointTarget("Reach", "Wrist") || animator.ClearTarget("Reach");
 		const bool answered = !animator.GetCurrentState().empty() || animator.GetNormalizedTime() != 0.0f || animator.IsInTransition()
 			|| animator.GetJointTransform("Wrist").has_value();
 		Detail::s_Host = engine;
@@ -177,5 +183,60 @@ ST_SCRIPT_CLASS(AnimatorUnavailable)
 	ST_SCRIPT_FIELD(Failure);
 	ST_SCRIPT_FIELD(Clip);
 	ST_SCRIPT_FIELD(Mode);
+	ST_SCRIPT_FIELD(Done);
+}
+
+// Sets the parameters only animation graphs have on "Rig", whose Animator plays the reach graph (StrataTests/src/Scripting/
+// ScriptAnimationTests.cpp: parameters Heading (Vector), Stance (ID) and Reach (Target); a TwoBoneIK solves the arm so that
+// the wrist reaches Reach in world space). Once the IK has blended in, the wrist is at the target.
+class AnimatorGraphAPI : public CheckingScript
+{
+public:
+	float Elapsed = 0.0f;
+	int32_t Stage = 0;
+	bool Done = false;
+
+	void OnUpdate(float deltaTime) override
+	{
+		Animator animator = GetEntity().GetAnimator();
+		const glm::vec3 origin = GetEntity().GetTransform().GetWorldPosition();
+		const glm::vec3 target = origin + glm::vec3(1.0f, 1.0f, 0.0f);
+		Elapsed += deltaTime;
+		if (Stage == 0)
+		{
+			Expect(animator.SetVector("Heading", glm::vec3(1.0f, 2.0f, 3.0f)), "SetVector");
+			Expect(animator.SetID("Stance", "Calm"), "SetID");
+			Expect(animator.SetTarget("Reach", target), "SetTarget in the world");
+			Expect(!animator.SetVector("Stance", glm::vec3(1.0f)) && !animator.SetID("Heading", "Calm") && !animator.SetTarget("Heading", target),
+				"a parameter of another type");
+			Expect(!animator.SetVector("Missing", glm::vec3(1.0f)) && !animator.SetID("Missing", "Calm") && !animator.ClearTarget("Missing"),
+				"a parameter the graph does not have");
+			Expect(!animator.SetVector("Heading", glm::vec3(c_NaN, 0.0f, 0.0f)) && !animator.SetTarget("Reach", glm::vec3(0.0f, c_NaN, 0.0f)),
+				"values that are not finite");
+			Expect(!animator.SetTarget("Reach", target, glm::quat(0.0f, 0.0f, 0.0f, 0.0f)), "a rotation of no length");
+			Expect(!animator.SetJointTarget("Reach", "Tail") && !animator.SetJointTarget("Reach", ""), "a joint the skeleton does not have");
+			Expect(!animator.SetFloat("Heading", 1.0f), "the setters of other types refuse them");
+			Stage = 1;
+			Elapsed = 0.0f;
+		}
+		else if (Stage == 1 && Elapsed >= 0.5f)
+		{
+			// The IK blended in over its 0.2 seconds: the wrist reaches the target where physics left the rig.
+			const std::optional<JointTransform> wrist = animator.GetJointTransform("Wrist");
+			Expect(wrist && Near(wrist->Position, target, 1e-3f), "the IK reaches the script's target");
+			Expect(animator.SetJointTarget("Reach", "Elbow", glm::vec3(0.0f, 0.5f, 0.0f)), "SetJointTarget");
+			Expect(animator.ClearTarget("Reach"), "ClearTarget");
+			Stage = 2;
+			Done = true;
+		}
+	}
+};
+
+ST_SCRIPT_CLASS(AnimatorGraphAPI)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Elapsed);
+	ST_SCRIPT_FIELD(Stage);
 	ST_SCRIPT_FIELD(Done);
 }

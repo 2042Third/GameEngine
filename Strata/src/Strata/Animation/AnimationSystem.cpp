@@ -44,6 +44,44 @@ namespace Strata
 			return std::nullopt;
 		}
 
+		bool IsFinite(const glm::vec3& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+		// Whether a graph parameter value of the type is one the graph takes (graphs never see NaN or infinity).
+		bool IsFiniteGraphValue(GraphParameterType type, const GraphParameterValue& value)
+		{
+			switch (type)
+			{
+				case GraphParameterType::Float: return std::isfinite(value.Float);
+				case GraphParameterType::Vector: return IsFinite(value.Vector);
+				case GraphParameterType::Target:
+				{
+					const glm::quat& rotation = value.Target.Transform.Rotation;
+					return IsFinite(value.Target.Transform.Translation) && std::isfinite(rotation.x) && std::isfinite(rotation.y) && std::isfinite(rotation.z)
+						&& std::isfinite(rotation.w) && std::isfinite(value.Target.Transform.Scale);
+				}
+				case GraphParameterType::Bool:
+				case GraphParameterType::Trigger:
+				case GraphParameterType::ID: return true;
+			}
+			return false;
+		}
+
+		// A target's transform from a position and a rotation (normalized; nothing for a rotation of no length or values that
+		// are not finite).
+		std::optional<AnimationTransform> MakeTargetTransform(const glm::vec3& position, const glm::quat& rotation)
+		{
+			const float lengthSquared = glm::dot(rotation, rotation);
+			if (!IsFinite(position) || !std::isfinite(lengthSquared) || !(lengthSquared > 1.0e-12f))
+				return std::nullopt;
+			AnimationTransform transform;
+			transform.Translation = position;
+			transform.Rotation = rotation / std::sqrt(lengthSquared);
+			return transform;
+		}
+
 		bool SameMatrix(const glm::mat4& a, const glm::mat4& b)
 		{
 			return std::memcmp(&a, &b, sizeof(glm::mat4)) == 0;
@@ -86,11 +124,6 @@ namespace Strata
 				return fmt::format("it is not a {}", AssetTypeToString(expected));
 			const std::string error = manager->GetAssetError(handle);
 			return error.empty() ? std::string("it did not load") : error;
-		}
-
-		bool IsFinite(const glm::vec3& value)
-		{
-			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
 		// The relative difference between an entity's scale factors past which a graph's uniform scale (their mean) is reported.
@@ -777,7 +810,7 @@ namespace Strata
 	bool AnimationSystem::SetGraphParameter(AnimatorRecord& record, const AssetSet& set, std::string_view name, GraphParameterType type, const GraphParameterValue& value)
 	{
 		const int32_t index = set.Graph->FindParameter(name);
-		if (index < 0 || set.Graph->GetParameters()[static_cast<size_t>(index)].Type != type || (type == GraphParameterType::Float && !std::isfinite(value.Float)))
+		if (index < 0 || set.Graph->GetParameters()[static_cast<size_t>(index)].Type != type || !IsFiniteGraphValue(type, value))
 			return false;
 		if (record.Graph && record.Graph->Instance)
 		{
@@ -786,9 +819,17 @@ namespace Strata
 			const int32_t current = instance.FindParameter(name);
 			if (current >= 0 && instance.GetDefinition().GetParameters()[static_cast<size_t>(current)].Type == type)
 			{
-				if (type == GraphParameterType::Float)
-					return instance.SetFloat(static_cast<uint32_t>(current), value.Float);
-				return instance.SetBool(static_cast<uint32_t>(current), value.Bool);
+				const uint32_t parameter = static_cast<uint32_t>(current);
+				switch (type)
+				{
+					case GraphParameterType::Float: return instance.SetFloat(parameter, value.Float);
+					case GraphParameterType::Bool:
+					case GraphParameterType::Trigger: return instance.SetBool(parameter, value.Bool);
+					case GraphParameterType::ID: return instance.SetID(parameter, value.ID);
+					case GraphParameterType::Vector: return instance.SetVector(parameter, value.Vector);
+					case GraphParameterType::Target: return instance.SetTarget(parameter, value.Target);
+				}
+				return false;
 			}
 		}
 		KeepGraphParameter(record, name, type, value);
@@ -1613,6 +1654,67 @@ namespace Strata
 	{
 		return SetControllerParameter(animator, parameter, GraphParameterType::Trigger, GraphParameterValue(),
 			[parameter](AnimatorInstance& instance, const AnimatorAssets& assets) { return instance.SetTrigger(assets, parameter, false); });
+	}
+
+	// Vector, ID and Target parameters exist only in graphs: a version 1 controller refuses them, one that still loads keeps
+	// them for the graph it may turn out to be.
+	bool AnimationSystem::SetVector(Entity animator, std::string_view parameter, const glm::vec3& value)
+	{
+		if (!IsFinite(value))
+			return false;
+		GraphParameterValue graphValue;
+		graphValue.Vector = value;
+		return SetControllerParameter(animator, parameter, GraphParameterType::Vector, graphValue,
+			[](AnimatorInstance&, const AnimatorAssets& assets) { return assets.ControllerLoading; });
+	}
+
+	bool AnimationSystem::SetID(Entity animator, std::string_view parameter, std::string_view id)
+	{
+		GraphParameterValue graphValue;
+		graphValue.ID = MakeAnimationID(id);
+		return SetControllerParameter(animator, parameter, GraphParameterType::ID, graphValue,
+			[](AnimatorInstance&, const AnimatorAssets& assets) { return assets.ControllerLoading; });
+	}
+
+	bool AnimationSystem::SetTarget(Entity animator, std::string_view parameter, const glm::vec3& position, const glm::quat& rotation)
+	{
+		const std::optional<AnimationTransform> transform = MakeTargetTransform(position, rotation);
+		if (!transform)
+			return false;
+		GraphParameterValue graphValue;
+		graphValue.Target.TargetKind = AnimationTarget::Kind::Transform;
+		graphValue.Target.Transform = *transform;
+		return SetControllerParameter(animator, parameter, GraphParameterType::Target, graphValue,
+			[](AnimatorInstance&, const AnimatorAssets& assets) { return assets.ControllerLoading; });
+	}
+
+	bool AnimationSystem::SetJointTarget(Entity animator, std::string_view parameter, std::string_view joint, const glm::vec3& offsetPosition,
+		const glm::quat& offsetRotation)
+	{
+		const std::optional<AnimationTransform> offset = MakeTargetTransform(offsetPosition, offsetRotation);
+		if (!offset || joint.empty())
+			return false;
+		// A joint the skeleton lacks is refused once the skeleton is in (a node would quietly leave the target unresolved).
+		AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
+		if (!record)
+			return false;
+		CommandAssets(*record);
+		if (const AssetSet* set = FindSet(*record); set && set->SkeletonAsset && set->SkeletonAsset->FindJoint(joint) == c_NoJoint)
+			return false;
+		GraphParameterValue graphValue;
+		graphValue.Target.TargetKind = AnimationTarget::Kind::Joint;
+		graphValue.Target.Joint = MakeAnimationID(joint);
+		graphValue.Target.Transform = *offset;
+		graphValue.Target.UseJointOffset = true;
+		graphValue.Target.IsOffsetRelativeToJoint = true;
+		return SetControllerParameter(animator, parameter, GraphParameterType::Target, graphValue,
+			[](AnimatorInstance&, const AnimatorAssets& assets) { return assets.ControllerLoading; });
+	}
+
+	bool AnimationSystem::ClearTarget(Entity animator, std::string_view parameter)
+	{
+		return SetControllerParameter(animator, parameter, GraphParameterType::Target, GraphParameterValue(),
+			[](AnimatorInstance&, const AnimatorAssets& assets) { return assets.ControllerLoading; });
 	}
 
 	bool AnimationSystem::SetSpeed(Entity animator, float speed)

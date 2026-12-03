@@ -28,6 +28,7 @@
 #include <cmath>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace Strata;
@@ -328,6 +329,77 @@ TEST_SUITE("Animation.Graph.System")
 		CHECK(unseen.GetTransform().Translation.z == z);
 		CHECK(heard.size() == 2);
 		CHECK(events->RemoveAnimationEventListener(listener));
+	}
+
+	TEST_CASE("Vector, ID and Target parameters are set by name while the graph loads and after, and version 1 controllers refuse them")
+	{
+		constexpr uint64_t c_ValuesHandle = 0xA303;
+		GraphScene scene(false);
+		Json content = ClipGraphContent(AnimationTestAssets::Wave);
+		content["Parameters"].push_back({ { "Name", "Heading" }, { "Type", "Vector" } });
+		content["Parameters"].push_back({ { "Name", "Stance" }, { "Type", "ID" } });
+		content["Parameters"].push_back({ { "Name", "Reach" }, { "Type", "Target" } });
+		scene.Manager->AddStored(c_ValuesHandle, AssetType::AnimationController, StoreGraph(content), "Arm/ValuesGraph.stanimator");
+		Entity graph = scene.CreateAnimator("Graph", AnimationTestAssets::Wave, c_ValuesHandle);
+		Entity version1 = scene.CreateAnimator("Version1", AnimationTestAssets::Wave, AnimationTestAssets::Controller);
+		scene.Start();
+		IAnimatorControl& control = scene.Control();
+
+		// Not loaded: the values wait for the graph (the joint is checked once the skeleton is in).
+		const glm::quat turn = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(control.SetVector(graph, "Heading", glm::vec3(1.0f, 2.0f, 3.0f)));
+		CHECK(control.SetID(graph, "Stance", "Calm"));
+		CHECK(control.SetTarget(graph, "Reach", glm::vec3(0.5f, 1.0f, 0.0f), turn * 2.0f));
+		for (int attempt = 0; attempt < 4 && !scene.System()->FindGraphInstance(graph); attempt++)
+		{
+			REQUIRE(scene.Manager->WaitForPendingLoads());
+			scene.Update(0.1f);
+		}
+		const AnimationGraphInstance* instance = scene.System()->FindGraphInstance(graph);
+		REQUIRE(instance);
+		auto value = [&](std::string_view name) -> const GraphParameterValue&
+		{
+			const int32_t index = instance->FindParameter(name);
+			REQUIRE(index >= 0);
+			return instance->GetParameters()[static_cast<size_t>(index)];
+		};
+		CHECK(value("Heading").Vector == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK(value("Stance").ID == MakeAnimationID("Calm"));
+		CHECK(value("Reach").Target.TargetKind == AnimationTarget::Kind::Transform);
+		CHECK(value("Reach").Target.Transform.Translation == glm::vec3(0.5f, 1.0f, 0.0f));
+		CHECK(std::abs(glm::dot(value("Reach").Target.Transform.Rotation, turn) - 1.0f) < 1.0e-5f); // Normalized
+
+		// Loaded: on the instance at once; a joint target, a cleared one, an empty id.
+		CHECK(control.SetJointTarget(graph, "Reach", "Elbow", glm::vec3(0.0f, 0.5f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		CHECK(value("Reach").Target.TargetKind == AnimationTarget::Kind::Joint);
+		CHECK(value("Reach").Target.Joint == MakeAnimationID("Elbow"));
+		CHECK(value("Reach").Target.UseJointOffset);
+		CHECK(value("Reach").Target.Transform.Translation == glm::vec3(0.0f, 0.5f, 0.0f));
+		CHECK(control.ClearTarget(graph, "Reach"));
+		CHECK_FALSE(value("Reach").Target.IsSet());
+		CHECK(control.SetID(graph, "Stance", ""));
+		CHECK(value("Stance").ID == c_NoAnimationID);
+
+		// Refused, changing nothing: other types, missing names, values that are not finite, a rotation of no length, a joint
+		// the skeleton lacks, and version 1 controllers.
+		const float nan = std::nanf("");
+		CHECK_FALSE(control.SetVector(graph, "Stance", glm::vec3(1.0f)));
+		CHECK_FALSE(control.SetVector(graph, "Missing", glm::vec3(1.0f)));
+		CHECK_FALSE(control.SetVector(graph, "Heading", glm::vec3(nan, 0.0f, 0.0f)));
+		CHECK_FALSE(control.SetTarget(graph, "Reach", glm::vec3(0.0f), glm::quat(0.0f, 0.0f, 0.0f, 0.0f)));
+		CHECK_FALSE(control.SetTarget(graph, "Reach", glm::vec3(0.0f, nan, 0.0f), turn));
+		CHECK_FALSE(control.SetJointTarget(graph, "Reach", "Tail", glm::vec3(0.0f), turn));
+		CHECK_FALSE(control.SetJointTarget(graph, "Heading", "Elbow", glm::vec3(0.0f), turn));
+		CHECK_FALSE(control.SetID(graph, "Heading", "Calm"));
+		CHECK(value("Heading").Vector == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK_FALSE(value("Reach").Target.IsSet());
+		// The version 1 controller is in (the system looks at the assets once per update): it is known to have no such parameters.
+		REQUIRE(scene.Manager->WaitForPendingLoads());
+		scene.Update(0.1f);
+		CHECK_FALSE(control.SetVector(version1, "Speed", glm::vec3(1.0f)));
+		CHECK_FALSE(control.SetID(version1, "Speed", "Calm"));
+		CHECK_FALSE(control.SetTarget(version1, "Speed", glm::vec3(0.0f), turn));
+		CHECK_FALSE(control.ClearTarget(version1, "Speed"));
 	}
 
 	TEST_CASE("A reloaded graph keeps its parameter values, and values given while the controller loads apply")

@@ -85,6 +85,56 @@ namespace Strata
 			return host && m_Entity.GetID() != 0 && host->AnimatorResetTrigger(Detail::GetContext(), m_Entity.GetID(), Detail::ToABIString(parameter));
 		}
 
+		// Parameters only animation graphs (version 2 controllers) have; version 1 controllers refuse them. A Vector (e.g. a
+		// direction a blend space reads) and an ID by its name (empty: none).
+		bool SetVector(std::string_view parameter, const glm::vec3& value)
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(AnimatorSetVector);
+			float abiValue[3];
+			Detail::ToABIVector3(value, abiValue);
+			return host && m_Entity.GetID() != 0 && host->AnimatorSetVector(Detail::GetContext(), m_Entity.GetID(), Detail::ToABIString(parameter), abiValue);
+		}
+
+		bool SetID(std::string_view parameter, std::string_view id)
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(AnimatorSetID);
+			return host && m_Entity.GetID() != 0
+				&& host->AnimatorSetID(Detail::GetContext(), m_Entity.GetID(), Detail::ToABIString(parameter), Detail::ToABIString(id));
+		}
+
+		// A Target parameter (what IK reaches for, e.g. a TwoBoneIK's Target): a position and rotation in the space the node
+		// reading it takes (TwoBoneIK's TargetSpace: World for a hand on a door handle or a point to aim at).
+		bool SetTarget(std::string_view parameter, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(AnimatorSetTarget);
+			float abiPosition[3];
+			float abiRotation[4];
+			Detail::ToABIVector3(position, abiPosition);
+			Detail::ToABIQuat(rotation, abiRotation);
+			return host && m_Entity.GetID() != 0
+				&& host->AnimatorSetTarget(Detail::GetContext(), m_Entity.GetID(), Detail::ToABIString(parameter), abiPosition, abiRotation);
+		}
+
+		// A Target parameter on a joint of the animator's skeleton, moved by an offset in the joint's space.
+		bool SetJointTarget(std::string_view parameter, std::string_view joint, const glm::vec3& offset = glm::vec3(0.0f),
+			const glm::quat& offsetRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(AnimatorSetJointTarget);
+			float abiOffset[3];
+			float abiRotation[4];
+			Detail::ToABIVector3(offset, abiOffset);
+			Detail::ToABIQuat(offsetRotation, abiRotation);
+			return host && m_Entity.GetID() != 0 && host->AnimatorSetJointTarget(Detail::GetContext(), m_Entity.GetID(), Detail::ToABIString(parameter),
+				Detail::ToABIString(joint), abiOffset, abiRotation);
+		}
+
+		// Unsets a Target parameter (nodes reading it fall back as for an unset target: TwoBoneIK then does nothing).
+		bool ClearTarget(std::string_view parameter)
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(AnimatorSetTarget);
+			return host && m_Entity.GetID() != 0 && host->AnimatorSetTarget(Detail::GetContext(), m_Entity.GetID(), Detail::ToABIString(parameter), nullptr, nullptr);
+		}
+
 		// The playback rate of everything the animator plays (the component's Speed; negative plays backwards, at most 100).
 		bool SetSpeed(float speed)
 		{

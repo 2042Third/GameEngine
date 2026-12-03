@@ -1908,11 +1908,13 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   the calls fail. The master volume belongs to the engine (the engine service `IAudioOutput`), so it works in any scene.
 - Animation: `Animator` (`Entity::GetAnimator`: play and cross-fade states, play clips, parameters, speed, the current
   state, joint transforms; host functions `AnimatorPlay` to `AnimatorGetJointTransform`, appended to ABI version 1 after
-  scene streaming's) goes through the scene's `IAnimatorControl` (the `AnimationSystem`); without it (simulate mode)
-  the calls fail. Events of controller states reach the scripts of the animator's entity as `OnAnimationEvent(name)` (a
-  class descriptor callback taking a `StrataScriptString`): `ScriptSystem` listens to the scene's `IAnimationEventSource`
-  while it runs, and calls only scripts of active entities. Commands a script gives before the controller has loaded
-  apply once it has (`GetCurrentState` reports the waiting state).
+  scene streaming's; the graph parameters `SetVector`, `SetID`, `SetTarget`, `SetJointTarget` and `ClearTarget`, host
+  functions `AnimatorSetVector` to `AnimatorSetJointTarget`, appended after `ResetInterpolation`) goes through the
+  scene's `IAnimatorControl` (the `AnimationSystem`); without it (simulate mode) the calls fail. Events of controller
+  states reach the scripts of the animator's entity as `OnAnimationEvent(name)` (a class descriptor callback taking a
+  `StrataScriptString`): `ScriptSystem` listens to the scene's `IAnimationEventSource` while it runs, and calls only
+  scripts of active entities. Commands a script gives before the controller has loaded apply once it has
+  (`GetCurrentState` reports the waiting state).
 - Game flow: `Game::Quit`, `LoadScene` and `ReloadScene` set `Scene::RequestQuit`/`RequestSceneLoad`, which the scene's owner
   honors after the frame (see [Editor](#editor)); while the next scene loads, `Game::GetSceneLoadProgress` reads the
   progress the owner sets (`Scene::GetSceneLoadProgress`, negative without a switch).
@@ -1975,7 +1977,8 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   world streaming functions (`WorldRequestCellsAround` to `WorldIsLayerEnabled`), then wave 6's input action functions
   (`InputIsActionDown` to `InputSaveBindings`, then the capture's `InputBeginBindingCapture` to
   `InputCancelBindingCapture`), then wave 7's graphics options (`GraphicsGetOptionCount` to `GraphicsSaveOptions`), then
-  wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`).
+  wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`), then wave 9's graph parameters
+  (`AnimatorSetVector` to `AnimatorSetJointTarget`).
 - Drawn poses: `Time::GetStepAlpha`, `TransformComponent::GetDrawnPosition`, `GetDrawnRotation` (between the last two
   fixed poses while the scene interpolates, else the world pose; read them in `OnLateUpdate` to follow a moving body)
   and `ResetInterpolation` (after moving an entity far by setting its transform in `OnFixedUpdate`)
@@ -2558,19 +2561,22 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
   through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
 - **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
-  not set a Trigger here; a Float must be finite). `Play` and `CrossFade` force a state of the graph's state machines
-  through `AnimationGraphStates::Request` (a name, or `<machine node id>/<name>` when machines share it; a fade that is
-  finite and not negative): the machine takes it in its next update, which plays the target at its start as the
-  machine's own transitions do, so a fade lasts its seconds from the update after the call (version 1's fades count the
-  update they are asked before). Asked while the controller loads, the state waits for it (its name is checked then: a
-  state the graph lacks is reported once, as a warning). `PlayClip` refuses graph animators. The state queries answer
-  for the outermost machine that runs (until the next update, with the request); `animation.info` reports them for
-  graphs with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance
-  (tools, `animation.info`). Game code cannot set Vector, ID or Target parameters yet (neither `IAnimatorControl` nor
-  the script ABI has setters for them): graphs read them from their defaults, the preview and tests. The setters are
-  per-frame calls that allocate nothing (`SetControllerParameter` takes its state machine fallback as a template).
-  Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
-  version 1's.
+  not set a Trigger here; a Float must be finite), and so do the setters of the types only graphs have (version 1
+  controllers refuse them): `SetVector` (finite), `SetID` (by name: `MakeAnimationID`, empty for none), `SetTarget` (a
+  position and a rotation, normalized, in the space of the node that reads it: TwoBoneIK's `TargetSpace`, World for
+  gameplay targets such as a door handle or an aim point), `SetJointTarget` (a joint of the skeleton, refused once the
+  skeleton is in when it lacks it, with an offset in the joint's space) and `ClearTarget` (unset: TwoBoneIK turns off).
+  Scripts reach them through the SDK's `Animator` (host functions `AnimatorSetVector` to `AnimatorSetJointTarget`).
+  `Play` and `CrossFade` force a state of the graph's state machines through `AnimationGraphStates::Request` (a name, or
+  `<machine node id>/<name>` when machines share it; a fade that is finite and not negative): the machine takes it in
+  its next update, which plays the target at its start as the machine's own transitions do, so a fade lasts its seconds
+  from the update after the call (version 1's fades count the update they are asked before). Asked while the controller
+  loads, the state waits for it (its name is checked then: a state the graph lacks is reported once, as a warning).
+  `PlayClip` refuses graph animators. The state queries answer for the outermost machine that runs (until the next
+  update, with the request); `animation.info` reports them for graphs with one. `GetParameters` lists the Float, Bool
+  and Trigger parameters; `FindGraphInstance` gives the instance (tools, `animation.info`). The setters are per-frame
+  calls that allocate nothing (`SetControllerParameter` takes its state machine fallback as a template). Graphs play
+  forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
   Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the

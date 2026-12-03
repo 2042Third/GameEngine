@@ -298,6 +298,12 @@ if (Input::IsKeyPressed(Key::Space))
 animator.Play("Wave");                               // Jump to a state; CrossFade("Wave", 0.2f) blends to it
 animator.Play(clip);                                 // A clip asset directly, without the controller's transitions
 animator.SetSpeed(1.5f);
+// Animation graphs (version 2 controllers) also take Vector, ID and Target parameters:
+animator.SetVector("MoveDirection", localDirection);  // A Blend2D's input, for example
+animator.SetID("Stance", "Crouched");
+animator.SetTarget("HandTarget", handle.GetTransform().GetWorldPosition()); // A TwoBoneIK with TargetSpace World reaches it
+animator.SetJointTarget("HandTarget", "Spine2", glm::vec3(0.2f, 0.0f, 0.3f)); // Or a joint plus an offset in its space
+animator.ClearTarget("HandTarget");                  // Unset: the IK is off at once (drive its Enable input to blend out)
 std::string state = animator.GetCurrentState();      // "Walk" (empty while a clip plays directly)
 float progress = animator.GetNormalizedTime();       // 1.5: halfway through the second loop
 if (std::optional<JointTransform> hand = animator.GetJointTransform("Hand_R"))

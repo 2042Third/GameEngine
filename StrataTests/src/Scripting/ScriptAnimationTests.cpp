@@ -1,23 +1,54 @@
 #include <doctest/doctest.h>
 
 #include "Animation/AnimationTestUtils.h"
+#include "Animation/GraphTestHarness.h"
 #include "Scripting/ScriptTestUtils.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/AnimationTypes.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/JsonUtils.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/SceneSystem.h"
 #include "Strata/Scripting/ScriptingComponents.h"
 
+#include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
 
 namespace
 {
+
+	constexpr uint64_t c_ReachGraph = 0xA3E1;
+
+	// A graph with the parameter types only graphs have, Heading (Vector), Stance (ID) and Reach (Target), whose TwoBoneIK
+	// solves the arm in its rest pose so that the wrist reaches Reach in world space.
+	std::vector<uint8_t> StoreReachGraph()
+	{
+		nlohmann::json parameters = nlohmann::json::array();
+		parameters.push_back({ { "Name", "Heading" }, { "Type", "Vector" } });
+		parameters.push_back({ { "Name", "Stance" }, { "Type", "ID" } });
+		parameters.push_back({ { "Name", "Reach" }, { "Type", "Target" } });
+		nlohmann::json nodes = nlohmann::json::array();
+		nodes.push_back(NodeJson("Rest", "ReferencePose"));
+		nodes.push_back(NodeJson("Reach", "TargetParameter", { { "Parameter", "Reach" } }));
+		nodes.push_back(NodeJson("IK", "TwoBoneIK", { { "Effector", "Wrist" }, { "TargetSpace", "World" } }));
+		nlohmann::json links = nlohmann::json::array();
+		links.push_back(LinkJson("Rest", "IK", "Input"));
+		links.push_back(LinkJson("Reach", "IK", "Target"));
+		links.push_back(LinkJson("IK", "$Result", "Pose"));
+		const std::string text = JsonUtils::Dump(GraphControllerJson(GraphContentJson(nodes, links, parameters)));
+		return std::vector<uint8_t>(text.begin(), text.end());
+	}
 
 	// The animation assets of the tests, in the active asset manager while it exists.
 	class AnimationProject
@@ -27,6 +58,8 @@ namespace
 		{
 			AssetManager::SetActive(Manager);
 			AddAnimationTestAssets(*Manager, true);
+			Manager->AddStored(c_ReachGraph, AssetType::AnimationController, StoreReachGraph(), "Arm/Reach.stanimator");
+			REQUIRE(Manager->LoadAssetSync(UUID(c_ReachGraph)));
 		}
 
 		~AnimationProject()
@@ -41,14 +74,15 @@ namespace
 	};
 
 	// The scene the animation test scripts expect (StrataTests/Scripts/API/AnimationScripts.cpp): "Rig" runs `className` with
-	// `clip` in its Clip field; its Animator plays the arm with the locomotion controller. "Plain" has no Animator.
-	Entity CreateAnimationScene(Scene& scene, const std::string& className, uint64_t clip = AnimationTestAssets::Walk)
+	// `clip` in its Clip field; its Animator plays the arm with `controller` (the locomotion controller). "Plain" has no Animator.
+	Entity CreateAnimationScene(Scene& scene, const std::string& className, uint64_t clip = AnimationTestAssets::Walk,
+		uint64_t controller = AnimationTestAssets::Controller)
 	{
 		Entity rig = scene.CreateEntity("Rig");
 		rig.GetComponent<TransformComponent>().Translation = glm::vec3(2.0f, 0.0f, 0.0f);
 		AnimatorComponent& animator = rig.AddComponent<AnimatorComponent>();
 		animator.Skeleton = UUID(AnimationTestAssets::Skeleton);
-		animator.Controller = UUID(AnimationTestAssets::Controller);
+		animator.Controller = UUID(controller);
 		animator.Clip = UUID(AnimationTestAssets::Wave);
 		ScriptEntry& entry = AddScriptEntry(rig, className);
 		AddFieldOverride(entry, "Clip", PropertyType::Asset, PropertyValue(UUID(clip)));
@@ -146,6 +180,35 @@ TEST_SUITE("Scripting.Animation")
 	{
 		// The Clip field names the controller: not an animation clip.
 		RunAnimationScript("AnimatorMisuse", 16, AnimationTestAssets::Controller);
+	}
+
+	TEST_CASE("Scripts set a graph's vector, id and target parameters, and two-bone IK reaches a target in the world they set")
+	{
+		AnimationProject project;
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		Entity rig = CreateAnimationScene(scene, "AnimatorGraphAPI", AnimationTestAssets::Walk, c_ReachGraph);
+		scene.OnRuntimeStart();
+		const ScriptSystem& system = GetScriptSystem(scene);
+		for (int frame = 0; frame < 120 && !GetField<bool>(system, rig, "AnimatorGraphAPI", "Done"); frame++)
+			RunFrames(scene, 1);
+		CHECK(GetField<bool>(system, rig, "AnimatorGraphAPI", "Done"));
+		CheckScriptChecks(system, rig, "AnimatorGraphAPI", 12);
+		CHECK_FALSE(engine->IsFaulted());
+
+		// The graph took the values: the id as its name's hash, the target last set on the elbow, then cleared.
+		AnimationSystem* animation = scene.GetSystem<AnimationSystem>();
+		REQUIRE(animation != nullptr);
+		const AnimationGraphInstance* instance = animation->FindGraphInstance(rig);
+		REQUIRE(instance != nullptr);
+		const int32_t heading = instance->FindParameter("Heading");
+		const int32_t stance = instance->FindParameter("Stance");
+		const int32_t reach = instance->FindParameter("Reach");
+		REQUIRE((heading >= 0 && stance >= 0 && reach >= 0));
+		CHECK(instance->GetParameters()[static_cast<size_t>(heading)].Vector == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK(instance->GetParameters()[static_cast<size_t>(stance)].ID == MakeAnimationID("Calm"));
+		CHECK_FALSE(instance->GetParameters()[static_cast<size_t>(reach)].Target.IsSet());
+		scene.OnRuntimeStop();
 	}
 
 	TEST_CASE("Animator functions do nothing in scenes without animation and on older engines")

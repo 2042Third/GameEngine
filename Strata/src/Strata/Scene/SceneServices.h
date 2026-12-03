@@ -336,6 +336,19 @@ namespace Strata
 		virtual bool SetBool(Entity animator, std::string_view parameter, bool value) = 0;
 		virtual bool SetTrigger(Entity animator, std::string_view parameter) = 0;
 		virtual bool ResetTrigger(Entity animator, std::string_view parameter) = 0;
+		// The parameter types only animation graphs (version 2 controllers) have; version 1 controllers refuse them (values
+		// given while the controller loads wait for it, as the others do). A Vector must be finite; an ID is given by its name
+		// (empty: no id). A Target is a transform (a position and a rotation in the space the node reading it takes:
+		// TwoBoneIK's TargetSpace: Character or World) or, SetJointTarget, a joint of the animator's skeleton moved by an
+		// offset in the joint's space; ClearTarget unsets it (nodes then fall back as they do for an unset target). Values
+		// must be finite and rotations not of zero length (they are normalized); a joint the skeleton does not have is refused
+		// once the skeleton is in.
+		virtual bool SetVector(Entity animator, std::string_view parameter, const glm::vec3& value) = 0;
+		virtual bool SetID(Entity animator, std::string_view parameter, std::string_view id) = 0;
+		virtual bool SetTarget(Entity animator, std::string_view parameter, const glm::vec3& position, const glm::quat& rotation) = 0;
+		virtual bool SetJointTarget(Entity animator, std::string_view parameter, std::string_view joint, const glm::vec3& offsetPosition,
+			const glm::quat& offsetRotation) = 0;
+		virtual bool ClearTarget(Entity animator, std::string_view parameter) = 0;
 		// The animator's speed (AnimatorComponent::Speed, which the call writes).
 		virtual bool SetSpeed(Entity animator, float speed) = 0;
 
