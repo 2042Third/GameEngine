@@ -841,8 +841,6 @@ TEST_SUITE("Animation.Graph.StateMachine")
 	TEST_CASE("Root motion blends as the transition's mode says")
 	{
 		const ClipSet clips;
-		const Ref<Skeleton> skeleton = CreateArmSkeleton();
-		const RootMotionSetup setup = RootMotionSetup::Create(*skeleton);
 		struct Case
 		{
 			const char* Mode;
@@ -854,6 +852,8 @@ TEST_SUITE("Animation.Graph.StateMachine")
 			Json content = MachineContentJson("Walk", Array({ ClipStateJson("Walk", c_WalkHandle), ClipStateJson("Idle", c_IdleHandle) }),
 				Array({ ParameterTransitionJson("Stop", "Walk", "Idle", "Stop", { { "Duration", 0.2 }, { "RootMotionBlend", test.Mode } }) }), BoolParameters({ "Stop" }));
 			MachineRun run(content, clips);
+			// The setup of the run's skeleton (a setup is for the skeleton object it was made from).
+			const RootMotionSetup setup = RootMotionSetup::Create(run.Harness->GetInstance().GetSkeleton());
 			run.Harness->GetInstance().SetRootMotion(&setup);
 			run.Harness->Update(0.1f);
 			const float walkStep = std::abs(run.Harness->Update(0.1f).RootMotionDelta.Translation.z);

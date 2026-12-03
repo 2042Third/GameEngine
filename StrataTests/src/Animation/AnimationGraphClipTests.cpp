@@ -278,12 +278,19 @@ TEST_SUITE("Animation.Graph.Clip")
 			CHECK(std::vector<JointPose>(harness.GetPose().begin(), harness.GetPose().end()) == SampleAt(*skeleton, *clip, 0.25f));
 		}
 
-		// A setup made for another skeleton is ignored.
+		// A setup made for another skeleton is ignored, also one with as many joints (its subtree would be another's).
 		const Ref<Skeleton> other = Skeleton::Create({ "Root" }, { c_NoJoint }, { JointPose() }, c_NoJoint);
 		REQUIRE(other);
 		const RootMotionSetup otherSetup = RootMotionSetup::Create(*other);
 		GraphTestHarness harness(CompileClipGraph(ClipNodeJson(1.0f, true)), skeleton, resources);
 		harness.GetInstance().SetRootMotion(&otherSetup);
+		CHECK(harness.GetInstance().GetRootMotion() == nullptr);
+		const Ref<Skeleton> twin = CreateArmSkeleton();
+		REQUIRE(twin->GetJointCount() == skeleton->GetJointCount());
+		const RootMotionSetup twinSetup = RootMotionSetup::Create(*twin);
+		CHECK_FALSE(twinSetup.IsFor(*skeleton));
+		CHECK(twinSetup.IsFor(*twin));
+		harness.GetInstance().SetRootMotion(&twinSetup);
 		CHECK(harness.GetInstance().GetRootMotion() == nullptr);
 	}
 

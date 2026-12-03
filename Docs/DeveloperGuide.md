@@ -2410,7 +2410,9 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
   `OverlayBlend` (joints the mask leaves at 0 stay bit for bit), `AdditiveBlend` and `ApplyAdditiveToReferencePose`
   (additives add translation and scale differences and turn each joint in its own frame: `base * additive`; the zero pose
   adds nothing) and `ModelSpaceBlend` (masked joints keep the layer's orientation in the model; joints masked out keep the
-  base, roots included: Esoterica left a masked-out root at the layer's). Weights go through `SanitizeWeight` (not finite
+  base's local transform under the result's parent, roots included, so masked joints below a gap in the mask still face
+  where the layer's do: Esoterica left a masked-out root at the layer's and turned joints below a gap against the base's
+  parent). Weights go through `SanitizeWeight` (not finite
   or below 0: 0; within 1e-6 of 1: 1). `BlendRootMotionDeltas` blends, adds or ignores deltas.
 - **Bone mask weights** (`BoneMaskWeights`, `BoneMaskTask.h`): a `BoneMaskTaskList` evaluated per joint on the graph's
   binding (Esoterica's mask generation without the per-task weight arrays), or weights given per joint; the empty list is

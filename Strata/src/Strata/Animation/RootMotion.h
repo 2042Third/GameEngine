@@ -17,15 +17,17 @@ namespace Strata
 	class Skeleton;
 
 	// What the root motion joint's motion is measured in: the model-space transform of its ancestors (from the rest pose)
-	// and which joints lie in its subtree (the joints root motion moves). One per skeleton.
+	// and which joints lie in its subtree (the joints root motion moves). One per skeleton object: whoever makes one keeps
+	// the skeleton it was made from while the setup is used (as an animation set and a graph instance do).
 	struct RootMotionSetup
 	{
 		glm::mat4 AncestorModel = glm::mat4(1.0f);
 		glm::quat AncestorRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		std::vector<uint8_t> InSubtree; // Per joint
+		const Skeleton* MadeFor = nullptr; // Its identity, never read through: another skeleton with as many joints is another
 
 		static RootMotionSetup Create(const Skeleton& skeleton);
-		// Whether the setup was made for a skeleton with this many joints.
+		// Whether the setup was made for this skeleton object (a reloaded skeleton is a new object, with a new setup).
 		bool IsFor(const Skeleton& skeleton) const;
 	};
 

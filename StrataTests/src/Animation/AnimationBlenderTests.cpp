@@ -192,6 +192,30 @@ TEST_SUITE("Animation.Graph.Blend")
 			CheckJoint(result[joint], layer[joint].Translation, layer[joint].Rotation, layer[joint].Scale);
 	}
 
+	TEST_CASE("Model-space blends turn a masked joint below a gap in the mask against the result's parent")
+	{
+		// Shoulder and wrist masked in, the elbow between them out: the elbow keeps the base's local rotation under the
+		// layer's shoulder, and the wrist still faces where the layer's does in the model.
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		std::vector<JointPose> base(3);
+		std::vector<JointPose> layer(3);
+		base[0].Rotation = Turn(30.0f, c_Z);
+		base[1].Rotation = Turn(40.0f, c_X);
+		base[2].Rotation = Turn(10.0f, c_Y);
+		layer[0].Rotation = Turn(-20.0f, c_Y);
+		layer[1].Rotation = Turn(60.0f, c_Z);
+		layer[2].Rotation = Turn(25.0f, c_X);
+		std::vector<JointPose> result(3);
+		std::vector<JointPose> scratch0(3);
+		std::vector<JointPose> scratch1(3);
+		const std::vector<float> weights { 1.0f, 0.0f, 1.0f };
+		const BoneMaskWeights mask(weights);
+		AnimationBlender::ModelSpaceBlend(skeleton->GetParents(), base, layer, 1.0f, &mask, result, scratch0, scratch1);
+		CHECK(SameRotation(result[0].Rotation, layer[0].Rotation));
+		CHECK(result[1] == base[1]);
+		CHECK(SameRotation(result[0].Rotation * result[1].Rotation * result[2].Rotation, layer[0].Rotation * layer[1].Rotation * layer[2].Rotation));
+	}
+
 	TEST_CASE("Root motion deltas blend, add or ignore one side")
 	{
 		const AnimationTransform source;
