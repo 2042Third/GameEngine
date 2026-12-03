@@ -128,33 +128,29 @@ namespace Strata
 		}
 		else
 		{
-			const PoseNodeResult result0 = source0->Update(context, &range);
-			const PoseNodeResult result1 = source1->Update(context, &range);
-			if (result0.HasRegisteredTasks() && result1.HasRegisteredTasks())
-			{
-				result.Task = context.Tasks->Register(GetNodeIndex(), BlendTask::Make(m_Weights.Weight01), { result0.Task, result1.Task });
-				result.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(result0.RootMotionDelta, result1.RootMotionDelta, m_Weights.Weight01);
-			}
-			else
-			{
-				result = result0.HasRegisteredTasks() ? result0 : result1;
-			}
+			// A source without a pose stands as the rest pose (the zero pose in an additive layer), as in Blend1D, so poses
+			// and events keep the same shares.
+			PoseNodeResult result0 = source0->Update(context, &range);
+			PoseNodeResult result1 = source1->Update(context, &range);
+			if (!result0.HasRegisteredTasks())
+				result0.Task = PoseNodeHelpers::RegisterDefaultPose(context, GetNodeIndex());
+			if (!result1.HasRegisteredTasks())
+				result1.Task = PoseNodeHelpers::RegisterDefaultPose(context, GetNodeIndex());
+			result.Task = context.Tasks->Register(GetNodeIndex(), BlendTask::Make(m_Weights.Weight01), { result0.Task, result1.Task });
+			result.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(result0.RootMotionDelta, result1.RootMotionDelta, m_Weights.Weight01);
 			result.Events = PoseNodeHelpers::BlendEventRanges(context, result0.Events, result1.Events, m_Weights.Weight01);
 		}
 
 		if (PoseNode* source2 = GetSource(2))
 		{
-			const PoseNodeResult base = result;
-			const PoseNodeResult result2 = source2->Update(context, &range);
-			if (base.HasRegisteredTasks() && result2.HasRegisteredTasks())
-			{
-				result.Task = context.Tasks->Register(GetNodeIndex(), BlendTask::Make(m_Weights.Weight12), { base.Task, result2.Task });
-				result.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(base.RootMotionDelta, result2.RootMotionDelta, m_Weights.Weight12);
-			}
-			else
-			{
-				result = base.HasRegisteredTasks() ? base : result2;
-			}
+			PoseNodeResult base = result;
+			PoseNodeResult result2 = source2->Update(context, &range);
+			if (!base.HasRegisteredTasks())
+				base.Task = PoseNodeHelpers::RegisterDefaultPose(context, GetNodeIndex());
+			if (!result2.HasRegisteredTasks())
+				result2.Task = PoseNodeHelpers::RegisterDefaultPose(context, GetNodeIndex());
+			result.Task = context.Tasks->Register(GetNodeIndex(), BlendTask::Make(m_Weights.Weight12), { base.Task, result2.Task });
+			result.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(base.RootMotionDelta, result2.RootMotionDelta, m_Weights.Weight12);
 			result.Events = PoseNodeHelpers::BlendEventRanges(context, base.Events, result2.Events, m_Weights.Weight12);
 		}
 
@@ -182,8 +178,8 @@ namespace Strata
 		descriptor.DynamicInputs = std::move(sources);
 		descriptor.Properties.push_back(AnimationNodeProperty::Bool("AllowLooping", true,
 			"Whether the blend starts over at its end when it updates on its own (synchronized by a parent, it follows the parent)"));
-		// Two chained blends.
-		descriptor.MaxTasksPerUpdate = 2;
+		// Three default poses for sources without a pose, and two chained blends.
+		descriptor.MaxTasksPerUpdate = 5;
 		descriptor.Prepare = [](const AnimationNodePreparation& preparation, Ref<const AnimationNodeSharedData>& outShared, std::string& outError)
 		{
 			const AnimationNodeDefinition& node = preparation.Node;

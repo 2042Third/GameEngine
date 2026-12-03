@@ -5,11 +5,13 @@
 #include "Strata/Animation/AnimationBlender.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/BlendTasks.h"
+#include "Strata/Animation/Graph/ClipReferenceNode.h"
 #include "Strata/Animation/Graph/PoseNodeHelpers.h"
 #include "Strata/Core/Assert.h"
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace Strata
 {
@@ -115,6 +117,7 @@ namespace Strata
 		m_Parameter->Initialize(context);
 		for (PoseNode* source : m_Sources)
 			source->Initialize(context, initialTime);
+		OnSourcesInitialized(context);
 		m_EvaluatedUpdateID = 0xFFFFFFFFu;
 		EvaluateBlendSpace(context);
 		m_CurrentTime = m_BlendedSyncTrack.GetPercentageThrough(initialTime);
@@ -204,7 +207,30 @@ namespace Strata
 		return result;
 	}
 
-	void RegisterBlend1DNode(AnimationNodeRegistry& registry)
+	VelocityBlendNode::VelocityBlendNode(const AnimationNodeInstantiation& instantiation)
+		: Blend1DNode(instantiation)
+	{
+		// Prepare checked that every source plays one clip; a registry without that check gets 0 for the others.
+		m_Clips.reserve(m_Sources.size());
+		for (const PoseNode* source : m_Sources)
+			m_Clips.push_back(dynamic_cast<const ClipReferenceNode*>(source));
+	}
+
+	void VelocityBlendNode::OnSourcesInitialized(GraphContext& context)
+	{
+		std::array<float, BlendParameterization::c_MaxSources> speeds {};
+		const size_t count = std::min(m_Clips.size(), speeds.size());
+		for (size_t source = 0; source < count; source++)
+		{
+			const float speed = m_Clips[source] ? m_Clips[source]->GetAverageLinearVelocity(context) : 0.0f;
+			speeds[source] = std::isfinite(speed) ? speed : 0.0f;
+		}
+		// Finite values of 2 to 16 sources (the descriptor's pins): Create cannot refuse them.
+		const bool created = BlendParameterization::Create(std::span<const float>(speeds.data(), count), m_Parameterization);
+		ST_CORE_ASSERT(created, "VelocityBlend with {} sources", count);
+	}
+
+	void RegisterBlend1DNodes(AnimationNodeRegistry& registry)
 	{
 		AnimationNodeDescriptor descriptor = MakeAnimationNodeDescriptor<Blend1DNode>(Blend1DNode::c_TypeName, "Blends", GraphValueType::Pose,
 			"Blends the two sources whose Values bracket the Parameter (clamped to the smallest and largest Value), synchronized: the sources "
@@ -239,7 +265,38 @@ namespace Strata
 			return true;
 		};
 		std::string error;
-		const bool registered = registry.Register(std::move(descriptor), &error);
+		bool registered = registry.Register(std::move(descriptor), &error);
+		ST_CORE_VERIFY(registered, "{}", error);
+
+		AnimationNodeDescriptor velocity = MakeAnimationNodeDescriptor<VelocityBlendNode>(VelocityBlendNode::c_TypeName, "Blends", GraphValueType::Pose,
+			"Blends clips by speed: each Source sits at its clip's average root speed, and the Parameter is the speed to move at (clamped to the "
+			"slowest and fastest); synchronized as Blend1D (a walk and a run keep their feet in step)");
+		velocity.Inputs = { { "Parameter", GraphValueType::Float, true, "The speed to move at (units per second)" } };
+		AnimationDynamicPins clips;
+		clips.Prefix = "Source";
+		clips.Type = GraphValueType::Pose;
+		clips.Min = 2;
+		clips.Max = BlendParameterization::c_MaxSources;
+		clips.Description = "A clip to blend (a Clip node or a clip selector), placed at its average root speed";
+		velocity.DynamicInputs = std::move(clips);
+		velocity.Properties.push_back(AnimationNodeProperty::Bool("AllowLooping", true,
+			"Whether the blend starts over at its end when it updates on its own (synchronized by a parent, it follows the parent)"));
+		// Two default poses for sources without a pose, and the blend.
+		velocity.MaxTasksPerUpdate = 3;
+		velocity.Prepare = [](const AnimationNodePreparation& preparation, Ref<const AnimationNodeSharedData>&, std::string& outError)
+		{
+			const AnimationNodeDefinition& node = preparation.Node;
+			for (uint32_t source = 0; source < node.DynamicInputCount; source++)
+			{
+				if (!PoseNodeHelpers::IsClipReference(preparation.Graph, node.GetInput(Blend1DNode::c_FirstSourceInput + source)))
+				{
+					outError = "Source" + std::to_string(source) + " must play one clip (a Clip node or a clip selector), whose root speed places it";
+					return false;
+				}
+			}
+			return true;
+		};
+		registered = registry.Register(std::move(velocity), &error);
 		ST_CORE_VERIFY(registered, "{}", error);
 	}
 

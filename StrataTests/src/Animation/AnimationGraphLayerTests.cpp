@@ -9,6 +9,7 @@
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/BoneMaskNodes.h"
 #include "Strata/Animation/Graph/BoneMaskTask.h"
+#include "Strata/Animation/Graph/ClipReferenceNode.h"
 #include "Strata/Animation/Graph/LayerNodes.h"
 #include "Strata/Animation/Graph/PoseTask.h"
 #include "Strata/Animation/Graph/SampledEvents.h"
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -117,24 +119,37 @@ namespace
 		return node;
 	}
 
-	// A LayerBlend over Base whose layer is a state machine of one state playing `variant`, with that state's LayerWeight
-	// and the Upper mask set by the machine.
-	Json StateMachineLayerGraph(float stateWeight, Json layerProperties = Json::object(), bool connectWeight = false)
+	struct StateMachineLayerOptions
 	{
-		const Json state = FlowGraphJson(JsonArray({ PoseJson("StatePose", 1, 1.0f, 0, "State"), NodeJson("StateWeight", "FloatParameter", { { "Parameter", "Weight" } }) }),
+		Json LayerProperties = Json::object();
+		float LayerWeight = -1.0f; // The layer's Weight input (the parameter Outer); below 0: unconnected
+		bool Probe = false;        // The state's pose requests a probe
+		bool MachineMask = true;   // The machine gives the Upper mask
+	};
+
+	// A LayerBlend over Base whose layer is a state machine of one state playing variant 1, with that state's LayerWeight
+	// (the parameter Weight) and the Upper mask given by the machine.
+	Json StateMachineLayerGraph(float stateWeight, const StateMachineLayerOptions& options = StateMachineLayerOptions())
+	{
+		Json statePose = PoseJson("StatePose", 1, 1.0f, 0, "State");
+		statePose["Properties"]["Probe"] = options.Probe;
+		const Json state = FlowGraphJson(JsonArray({ std::move(statePose), NodeJson("StateWeight", "FloatParameter", { { "Parameter", "Weight" } }) }),
 			JsonArray({ LinkJson("StatePose", "$Result", "Pose"), LinkJson("StateWeight", "$Result", "LayerWeight") }));
 		const Json machine = { { "EntryState", "Act" }, { "States", JsonArray({ { { "Id", "Act" }, { "Name", "Act" }, { "Graph", state } } }) },
 			{ "Transitions", Json::array() } };
-		Json nodes = JsonArray({ PoseJson("Base", 0, 1.0f, 0, "Base"), WithMachine(NodeJson("Machine", "TestBlends.LayerMachine", { { "Mask", "Upper" } }), machine),
-			NodeJson("Layer", "Layer", std::move(layerProperties)), NodeJson("Blend", "LayerBlend") });
+		const Json machineProperties = options.MachineMask ? Json { { "Mask", "Upper" } } : Json::object();
+		Json nodes = JsonArray({ PoseJson("Base", 0, 1.0f, 0, "Base"), WithMachine(NodeJson("Machine", "TestBlends.LayerMachine", machineProperties), machine),
+			NodeJson("Layer", "Layer", options.LayerProperties), NodeJson("Blend", "LayerBlend") });
 		Json links = JsonArray({ LinkJson("Machine", "Layer", "Input"), LinkJson("Base", "Blend", "Base"), LinkJson("Layer", "Blend", "Layer0"),
 			LinkJson("Blend", "$Result", "Pose") });
-		if (connectWeight)
+		Json parameters = JsonArray({ Parameter("Weight", "Float", stateWeight) });
+		if (options.LayerWeight >= 0.0f)
 		{
-			nodes.push_back(NodeJson("Weight", "FloatParameter", { { "Parameter", "Weight" } }));
-			links.push_back(LinkJson("Weight", "Layer", "Weight"));
+			nodes.push_back(NodeJson("Outer", "FloatParameter", { { "Parameter", "Outer" } }));
+			links.push_back(LinkJson("Outer", "Layer", "Weight"));
+			parameters.push_back(Parameter("Outer", "Float", options.LayerWeight));
 		}
-		return GraphContentJson(std::move(nodes), std::move(links), JsonArray({ Parameter("Weight", "Float", stateWeight) }), UpperMask());
+		return GraphContentJson(std::move(nodes), std::move(links), std::move(parameters), UpperMask());
 	}
 
 }
@@ -231,7 +246,7 @@ TEST_SUITE("Animation.Graph.Layers")
 		}
 	}
 
-	TEST_CASE("A layer at weight 0 does not play; a state machine layer plays and its states set its weight and mask")
+	TEST_CASE("A layer at weight 0 does not play; a state machine layer plays and its states multiply into its weight and mask")
 	{
 		const Ref<Skeleton> skeleton = CreateArmSkeleton();
 		{
@@ -242,20 +257,28 @@ TEST_SUITE("Animation.Graph.Layers")
 			CHECK(FindEvent(harness, "Wave") == nullptr);
 		}
 		{
-			// The machine's state sets weight 0: the layer played (its event is there, ignored) but its tasks are dropped.
-			GraphTestHarness harness(StateMachineLayerGraph(0.0f), skeleton, GetBlendTestNodeRegistry());
+			// The machine's state sets weight 0: the layer played (its event is there, ignored) but its tasks and the probe
+			// its pose requested are dropped.
+			StateMachineLayerOptions options;
+			options.Probe = true;
+			GraphTestHarness harness(StateMachineLayerGraph(0.0f, options), skeleton, GetBlendTestNodeRegistry());
 			harness.Update(0.1f);
 			CHECK(PoseOf(harness) == GetFixedPose(0));
 			CHECK(harness.GetInstance().GetTaskList().GetCount() == 1);
+			CHECK(harness.GetInstance().GetProbeRequests().empty());
+			CHECK(harness.GetInstance().GetProbes().GetRefusedCount() == 0);
 			const SampledEvent* state = FindEvent(harness, "State");
 			REQUIRE(state);
 			CHECK(state->IsIgnored);
 			CHECK(state->Weight == 0.0f);
 		}
 		{
-			// Weight 0.7 and the Upper mask, both from the machine.
-			GraphTestHarness harness(StateMachineLayerGraph(0.7f), skeleton, GetBlendTestNodeRegistry());
+			// Weight 0.7 and the Upper mask, both from the machine; the probe of a layer that plays stays.
+			StateMachineLayerOptions options;
+			options.Probe = true;
+			GraphTestHarness harness(StateMachineLayerGraph(0.7f, options), skeleton, GetBlendTestNodeRegistry());
 			harness.Update(0.1f);
+			CHECK(harness.GetInstance().GetProbeRequests().size() == 1);
 			const BoneMaskTaskList list(BoneMaskTask::MakeMask(0));
 			const BoneMaskWeights mask(list, &harness.GetInstance().GetBinding());
 			CHECK(PoseOf(harness) == Overlay(GetFixedPose(0), GetFixedPose(1), 0.7f, &mask));
@@ -266,31 +289,67 @@ TEST_SUITE("Animation.Graph.Layers")
 			CHECK(state->Weight == doctest::Approx(0.7f));
 			CHECK(FindGraphNode<PoseLayerNode>(harness, "Layer").IsStateMachineLayer());
 		}
-		// The states set the weight: a connected Weight input is refused.
-		const std::string problem = GraphTestHarness::GetProblem(StateMachineLayerGraph(0.5f, Json::object(), true), GetBlendTestNodeRegistry());
-		CHECK(problem.find("leave 'Weight' unconnected") != std::string::npos);
+		{
+			// A connected Weight scales what the states give: 0.5 times the state's 0.7.
+			StateMachineLayerOptions options;
+			options.LayerWeight = 0.5f;
+			GraphTestHarness harness(StateMachineLayerGraph(0.7f, options), skeleton, GetBlendTestNodeRegistry());
+			harness.Update(0.1f);
+			const BoneMaskTaskList list(BoneMaskTask::MakeMask(0));
+			const BoneMaskWeights mask(list, &harness.GetInstance().GetBinding());
+			CHECK(FindGraphNode<LayerBlendNode>(harness, "Blend").GetLayerWeight(0) == doctest::Approx(0.35f));
+			CHECK(PoseOf(harness) == Overlay(GetFixedPose(0), GetFixedPose(1), 0.5f * 0.7f, &mask));
+			// At 0 the machine still plays (its transitions run), and the layer is dropped.
+			harness.SetFloat("Outer", 0.0f);
+			harness.Update(0.1f);
+			CHECK(PoseOf(harness) == GetFixedPose(0));
+			const std::span<const GraphNodeIndex> active = harness.GetInstance().GetActiveNodes();
+			CHECK(std::find(active.begin(), active.end(), harness.GetDefinition().FindNode("Machine")) != active.end());
+		}
 	}
 
-	TEST_CASE("Rolling a task list back drops the tasks registered after the marker, and their post-physics stage")
+	TEST_CASE("Rolling a task list back drops the tasks and refusals after the marker, and their post-physics stage")
 	{
-		PoseTaskList tasks(8);
+		PoseTaskList tasks(3);
 		const PoseTaskIndex base = tasks.Register(0, RollbackAnyTask {});
-		const uint32_t marker = tasks.GetCount();
+		const PoseTaskList::Marker marker = tasks.GetMarker();
 		tasks.Register(1, RollbackAnyTask {});
 		tasks.Register(1, RollbackPostTask {});
+		// Full: refused and counted.
+		CHECK(tasks.Register(1, RollbackAnyTask {}) == c_NoPoseTask);
+		CHECK(tasks.GetRefusedCount() == 1);
 		CHECK(tasks.HasPostPhysicsTasks());
 		tasks.Rollback(marker);
 		CHECK(tasks.GetCount() == 1);
+		CHECK(tasks.GetRefusedCount() == 0);
 		CHECK_FALSE(tasks.HasPostPhysicsTasks());
 		// Tasks registered after the rollback take the freed places and may depend on what was kept.
 		CHECK(tasks.Register(2, RollbackPostTask {}, { base }) == 1);
 		CHECK(tasks.HasPostPhysicsTasks());
 		// A marker at or past the count changes nothing.
-		tasks.Rollback(5);
+		tasks.Rollback(PoseTaskList::Marker { 5, 0 });
 		CHECK(tasks.GetCount() == 2);
 		CHECK(tasks.HasPostPhysicsTasks());
-		tasks.Rollback(0);
+		tasks.Rollback(PoseTaskList::Marker());
 		CHECK(tasks.GetCount() == 0);
+	}
+
+	TEST_CASE("Rolling a probe buffer back drops the requests and refusals after the marker")
+	{
+		GraphProbeBuffer probes(2);
+		CHECK(probes.Request(GraphProbeRequest()) == 0);
+		const GraphProbeBuffer::Marker marker = probes.GetMarker();
+		CHECK(probes.Request(GraphProbeRequest()) == 1);
+		CHECK(probes.Request(GraphProbeRequest()) == c_NoGraphProbe);
+		CHECK(probes.GetRefusedCount() == 1);
+		probes.Rollback(marker);
+		CHECK(probes.GetRequests().size() == 1);
+		CHECK(probes.GetResults().size() == 1);
+		CHECK(probes.GetRefusedCount() == 0);
+		// The freed place is requested again.
+		CHECK(probes.Request(GraphProbeRequest()) == 1);
+		probes.Rollback(GraphProbeBuffer::Marker { 5, 0 });
+		CHECK(probes.GetRequests().size() == 2);
 	}
 
 	TEST_CASE("A synchronized layer follows the base's sync track; an unsynchronized one its own time")
@@ -352,7 +411,7 @@ TEST_SUITE("Animation.Graph.Layers")
 		}
 	}
 
-	TEST_CASE("A model-space layer keeps the masked joints' orientation in the model; without a mask it is an overlay")
+	TEST_CASE("A model-space layer keeps the masked joints' orientation in the model and needs a mask")
 	{
 		const Ref<Skeleton> skeleton = CreateArmSkeleton();
 		{
@@ -367,7 +426,14 @@ TEST_SUITE("Animation.Graph.Layers")
 			CHECK(PoseOf(harness) == expected);
 			CHECK(harness.GetPose()[0] == GetFixedPose(0)[0]);
 		}
-		GraphTestHarness unmasked(LayerGraph({ { "BlendMode", "ModelSpace" } }, false, 0.8f), skeleton, GetBlendTestNodeRegistry());
+		// Without a mask the graph does not compile, but a state machine layer may get its mask from its states: one whose
+		// states give none is an overlay (as Esoterica's falls back).
+		const std::string problem = GraphTestHarness::GetProblem(LayerGraph({ { "BlendMode", "ModelSpace" } }, false, 0.8f), GetBlendTestNodeRegistry());
+		CHECK(problem.find("needs a bone mask") != std::string::npos);
+		StateMachineLayerOptions options;
+		options.LayerProperties = { { "BlendMode", "ModelSpace" } };
+		options.MachineMask = false;
+		GraphTestHarness unmasked(StateMachineLayerGraph(0.8f, options), skeleton, GetBlendTestNodeRegistry());
 		unmasked.Update(0.1f);
 		CHECK(PoseOf(unmasked) == Overlay(GetFixedPose(0), GetFixedPose(1), 0.8f, nullptr));
 	}
@@ -551,12 +617,10 @@ TEST_SUITE("Animation.Graph.SpeedScale")
 			CHECK(scale.GetSpeedMultiplier() == doctest::Approx(desired / 1.5f));
 			CHECK(FindGraphNode<PoseNode>(harness, "Clip").GetCurrentTime() == doctest::Approx(0.2f * desired / 1.5f / 2.0f));
 		}
-		// An input that is not one clip plays at its own speed.
+		// An input that does not play one clip has no root velocity to read: the graph does not compile.
 		const Json content = GraphContentJson(JsonArray({ PoseJson("Input", 1, 2.0f), NodeJson("Scale", "VelocityBasedSpeedScale", { { "DefaultVelocity", 5.0 } }) }),
 			JsonArray({ LinkJson("Input", "Scale", "Input"), LinkJson("Scale", "$Result", "Pose") }));
-		GraphTestHarness harness(content, skeleton, GetBlendTestNodeRegistry());
-		harness.Update(0.2f);
-		CHECK(FindGraphNode<SpeedScaleBaseNode>(harness, "Scale").GetSpeedMultiplier() == 1.0f);
+		CHECK(GraphTestHarness::GetProblem(content, GetBlendTestNodeRegistry()).find("must play one clip") != std::string::npos);
 	}
 }
 
@@ -646,6 +710,85 @@ TEST_SUITE("Animation.Graph.Selectors")
 				const int32_t expected = ignoreInvalid ? (static_cast<int>(pick) % 3 < 2 ? 1 : 2) : (pick == 0.0f ? 0 : pick == 3.0f ? 2 : 1);
 				CHECK(FindGraphNode<ParameterizedSelectorNode>(harness, "Select").GetSelectedOption() == expected);
 			}
+		}
+	}
+
+	TEST_CASE("A clip selector plays the clip its conditions choose and answers for that clip")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		// Walk: 3 units in 2 seconds (1.5 per second); Run: 4 units in 1 second.
+		const std::vector<Ref<Asset>> resources { CreateWaveClip(2.0f, 3.0f, "Walk"), CreateWaveClip(1.0f, 4.0f, "Run") };
+		for (const bool running : { false, true })
+		{
+			CAPTURE(running);
+			// A VelocityBasedSpeedScale moving the root at 6 units per second reads the chosen clip's speed through it.
+			Json selector = NodeJson("Select", "ClipSelector");
+			selector["DynamicInputs"] = 2;
+			const Json content = GraphContentJson(
+				JsonArray({ NodeJson("Walk", "Clip", { { "Clip", "00000000000000C2" } }), NodeJson("Run", "Clip", { { "Clip", "00000000000000C4" } }),
+					NodeJson("Walking", "BoolParameter", { { "Parameter", "Walking" } }), NodeJson("Always", "BoolParameter", { { "Parameter", "Always" } }), selector,
+					NodeJson("Scale", "VelocityBasedSpeedScale", { { "DefaultVelocity", 6.0 } }) }),
+				JsonArray({ LinkJson("Walking", "Select", "Condition0"), LinkJson("Always", "Select", "Condition1"), LinkJson("Walk", "Select", "Option0"),
+					LinkJson("Run", "Select", "Option1"), LinkJson("Select", "Scale", "Input"), LinkJson("Scale", "$Result", "Pose") }),
+				JsonArray({ Parameter("Walking", "Bool", !running), Parameter("Always", "Bool", true) }));
+			GraphTestHarness harness(GraphTestHarness::Compile(content, GetBlendTestNodeRegistry()), skeleton, resources);
+			harness.Update(0.1f);
+			const ClipSelectorNode& select = FindGraphNode<ClipSelectorNode>(harness, "Select");
+			CHECK(select.GetSelectedOption() == (running ? 1 : 0));
+			CHECK(select.HasClip());
+			CHECK(select.GetClip() == FindGraphNode<ClipReferenceNode>(harness, running ? "Run" : "Walk").GetClip());
+			CHECK(select.IsLooping());
+			CHECK(FindGraphNode<SpeedScaleBaseNode>(harness, "Scale").GetSpeedMultiplier() == doctest::Approx(running ? 6.0f / 4.0f : 6.0f / 1.5f));
+			CHECK_FALSE(FindGraphNode<PoseNode>(harness, running ? "Walk" : "Run").IsInitialized());
+		}
+
+		// Its options must play one clip.
+		Json selector = NodeJson("Select", "ClipSelector");
+		selector["DynamicInputs"] = 1;
+		const Json content = GraphContentJson(JsonArray({ PoseJson("A", 0), NodeJson("Always", "BoolParameter", { { "Parameter", "Always" } }), selector }),
+			JsonArray({ LinkJson("Always", "Select", "Condition0"), LinkJson("A", "Select", "Option0"), LinkJson("Select", "$Result", "Pose") }),
+			JsonArray({ Parameter("Always", "Bool", true) }));
+		CHECK(GraphTestHarness::GetProblem(content, GetBlendTestNodeRegistry()).find("Option0 must play one clip") != std::string::npos);
+	}
+
+	TEST_CASE("A parameterized clip selector picks among clips, leaves out options without a clip when asked and lets go of one it chose")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		// Option 0 is a clip node without its clip; option 1 a clip selector choosing Walk (it has a clip only once started).
+		const std::vector<Ref<Asset>> resources { Ref<Asset>(), CreateWaveClip(2.0f, 3.0f, "Walk") };
+		for (const bool ignoreInvalid : { false, true })
+		{
+			CAPTURE(ignoreInvalid);
+			Json inner = NodeJson("Inner", "ClipSelector");
+			inner["DynamicInputs"] = 1;
+			Json picker = NodeJson("Pick", "ParameterizedClipSelector", { { "IgnoreInvalidOptions", ignoreInvalid } });
+			picker["DynamicInputs"] = JsonArray({ { { "Weight", 1 } }, { { "Weight", 1 } } });
+			const Json content = GraphContentJson(
+				JsonArray({ NodeJson("Missing", "Clip", { { "Clip", "00000000000000C3" } }), NodeJson("Walk", "Clip", { { "Clip", "00000000000000C2" } }),
+					NodeJson("Always", "BoolParameter", { { "Parameter", "Always" } }), inner, NodeJson("Choice", "FloatParameter", { { "Parameter", "Choice" } }), picker }),
+				JsonArray({ LinkJson("Always", "Inner", "Condition0"), LinkJson("Walk", "Inner", "Option0"), LinkJson("Choice", "Pick", "Parameter"),
+					LinkJson("Missing", "Pick", "Option0"), LinkJson("Inner", "Pick", "Option1"), LinkJson("Pick", "$Result", "Pose") }),
+				JsonArray({ Parameter("Always", "Bool", true), Parameter("Choice", "Float", 0.0f) }));
+			GraphTestHarness harness(GraphTestHarness::Compile(content, GetBlendTestNodeRegistry()), skeleton, resources);
+			harness.Update(0.1f);
+			const ParameterizedClipSelectorNode& pick = FindGraphNode<ParameterizedClipSelectorNode>(harness, "Pick");
+			if (ignoreInvalid)
+			{
+				// The missing clip is left out: the count lands on the clip selector, started to see that it has a clip.
+				CHECK(pick.GetSelectedOption() == 1);
+				CHECK(pick.HasClip());
+				CHECK(FindGraphNode<ClipSelectorNode>(harness, "Inner").GetSelectedOption() == 0);
+				CHECK(harness.GetInstance().GetTaskList().GetCount() > 0);
+			}
+			else
+			{
+				// The count lands on the missing clip, which the selector lets go: nothing plays.
+				CHECK(pick.GetSelectedOption() == -1);
+				CHECK_FALSE(pick.HasClip());
+				CHECK_FALSE(FindGraphNode<PoseNode>(harness, "Missing").IsInitialized());
+				CHECK(PoseOf(harness) == skeleton->GetRestPose());
+			}
+			CHECK_FALSE(FindGraphNode<PoseNode>(harness, ignoreInvalid ? "Missing" : "Inner").IsInitialized());
 		}
 	}
 }

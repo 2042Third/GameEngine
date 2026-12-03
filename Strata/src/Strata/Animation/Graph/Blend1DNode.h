@@ -48,6 +48,7 @@ namespace Strata
 		Selection Evaluate(float value) const;
 	};
 
+	class ClipReferenceNode;
 	class FloatValueNode;
 
 	// "Blend1D": blends the two sources whose values bracket the Parameter input (Esoterica's Blend1DNode). Each Source pin
@@ -77,19 +78,40 @@ namespace Strata
 	protected:
 		void InitializePoseInternal(GraphContext& context, const SyncTrackTime& initialTime) override;
 		void ShutdownInternal(GraphContext& context) override;
+		// Called when the node starts, after its sources started and before the first evaluation: VelocityBlend places its
+		// sources here.
+		virtual void OnSourcesInitialized(GraphContext&) {}
 	private:
 		void EvaluateBlendSpace(GraphContext& context);
-	private:
-		FloatValueNode* m_Parameter = nullptr;
+	protected:
 		std::vector<PoseNode*> m_Sources;
 		BlendParameterization m_Parameterization;
+	private:
+		FloatValueNode* m_Parameter = nullptr;
 		BlendParameterization::Selection m_Selection;
 		SyncTrack m_BlendedSyncTrack;
 		bool m_AllowLooping = true;
 		uint32_t m_EvaluatedUpdateID = 0xFFFFFFFFu;
 	};
 
-	// Registers the Blend1D node type.
-	void RegisterBlend1DNode(AnimationNodeRegistry& registry);
+	// "VelocityBlend" (Esoterica's VelocityBlendNode): a Blend1D whose sources are clips (Clip nodes or clip selectors)
+	// placed at their clips' average root speeds (ClipReferenceNode::GetAverageLinearVelocity), so the Parameter is the
+	// speed the character moves at (a walk, a jog and a run blended by speed without placing them by hand). The speeds are
+	// measured each time the node starts (a clip selector chooses its clip then); sources without a clip sit at 0. The
+	// graph does not compile when a source does not play one clip.
+	class VelocityBlendNode : public Blend1DNode
+	{
+	public:
+		static constexpr const char* c_TypeName = "VelocityBlend";
+
+		explicit VelocityBlendNode(const AnimationNodeInstantiation& instantiation);
+	protected:
+		void OnSourcesInitialized(GraphContext& context) override;
+	private:
+		std::vector<const ClipReferenceNode*> m_Clips;
+	};
+
+	// Registers the Blend1D and VelocityBlend node types.
+	void RegisterBlend1DNodes(AnimationNodeRegistry& registry);
 
 }

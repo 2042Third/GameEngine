@@ -26,9 +26,10 @@ namespace Strata::Tests
 	//   TestBlends.Pose          A hand-made pose of the arm skeleton (Variant: GetFixedPose's 0 and 1, 2 additive; -1
 	//                            registers no task) with time: Duration seconds, Markers evenly spaced sync events named
 	//                            L and R in turn, looping; a Generic graph event Event every update (when set) and a root
-	//                            motion of Move along +X per update
-	//   TestBlends.LayerMachine  A state machine playing its entry state's Pose; in a layer it sets the layer's weight to
-	//                            the entry state's LayerWeight and its mask to the node's Mask (when set), as states will
+	//                            motion of Move along +X per update; a probe every update when Probe is set
+	//   TestBlends.LayerMachine  A state machine playing its entry state's Pose; in a layer it multiplies the entry
+	//                            state's LayerWeight into the layer's weight and combines the node's Mask (when set) with
+	//                            the layer's mask, as states do
 	//   TestBlends.MaskSink      Passes its Input through and keeps the bone mask its Mask input gives each update
 	AnimationNodeRegistry& GetBlendTestNodeRegistry();
 

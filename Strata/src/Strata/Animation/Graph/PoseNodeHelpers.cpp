@@ -3,6 +3,8 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/PoseNodeHelpers.h"
 
+#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
+#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/ReferencePoseNode.h"
 #include "Strata/Animation/Graph/ZeroPoseNode.h"
 
@@ -53,6 +55,14 @@ namespace Strata
 				return wrapped < 1.0f ? wrapped : 0.0f;
 			}
 			return std::clamp(value, 0.0f, 1.0f);
+		}
+
+		bool IsClipReference(const AnimationGraphDefinition& graph, GraphNodeIndex index)
+		{
+			if (index < 0 || static_cast<size_t>(index) >= graph.GetNodes().size())
+				return false;
+			const AnimationNodeDescriptor* descriptor = graph.GetNode(index).Descriptor;
+			return descriptor && descriptor->IsClipReference;
 		}
 
 	}

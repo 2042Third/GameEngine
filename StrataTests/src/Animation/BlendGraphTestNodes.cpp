@@ -55,7 +55,8 @@ namespace Strata::Tests
 		public:
 			explicit BlendTestPoseNode(const AnimationNodeInstantiation& instantiation)
 				: PoseNode(instantiation), m_Variant(instantiation.Node.GetInt(0)), m_Seconds(instantiation.Node.GetFloat(1)),
-				  m_SyncTrack(MakeMarkerTrack(instantiation.Node.GetInt(2))), m_EventName(instantiation.Node.GetString(3)), m_Move(instantiation.Node.GetFloat(4))
+				  m_SyncTrack(MakeMarkerTrack(instantiation.Node.GetInt(2))), m_EventName(instantiation.Node.GetString(3)), m_Move(instantiation.Node.GetFloat(4)),
+				  m_Probe(instantiation.Node.GetBool(5))
 			{
 			}
 
@@ -79,6 +80,8 @@ namespace Strata::Tests
 				if (m_Variant >= 0)
 					result.Task = context.Tasks->Register(GetNodeIndex(), BlendTestPoseTask { m_Variant });
 				result.RootMotionDelta.Translation = glm::vec3(m_Move, 0.0f, 0.0f);
+				if (m_Probe)
+					context.RequestProbe(GraphProbeRequest { glm::vec3(0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 1.0f, 0xFFFFFFFFu, GetNodeIndex() });
 				if (!m_EventName.empty() && context.Events)
 				{
 					SampledEvent event;
@@ -105,10 +108,11 @@ namespace Strata::Tests
 			SyncTrack m_SyncTrack;
 			std::string m_EventName;
 			float m_Move = 0.0f;
+			bool m_Probe = false;
 		};
 
-		// Plays its entry state; in a layer it sets the layer's weight from the state's LayerWeight result and its mask from
-		// the node's Mask, as a state machine's states will.
+		// Plays its entry state; in a layer it multiplies the state's LayerWeight result into the layer's weight and combines
+		// the node's Mask with the layer's mask, as a state machine's states do (A2's StateMachineState::UpdateLayerContext).
 		class BlendTestLayerMachineNode : public PoseNode
 		{
 		public:
@@ -128,9 +132,15 @@ namespace Strata::Tests
 				if (context.Layer)
 				{
 					if (m_Weight)
-						context.Layer->LayerWeight = m_Weight->GetValue<float>(context);
+						context.Layer->LayerWeight *= m_Weight->GetValue<float>(context);
 					if (m_Mask >= 0)
-						context.Layer->LayerMaskTaskList = BoneMaskTaskList(BoneMaskTask::MakeMask(static_cast<uint8_t>(m_Mask)));
+					{
+						const BoneMaskTaskList mask(BoneMaskTask::MakeMask(static_cast<uint8_t>(m_Mask)));
+						if (context.Layer->LayerMaskTaskList.HasTasks())
+							CHECK(context.Layer->LayerMaskTaskList.CombineWith(mask));
+						else
+							context.Layer->LayerMaskTaskList.CopyFrom(mask);
+					}
 				}
 				const PoseNodeResult result = m_Entry->Update(context, updateRange);
 				m_Duration = m_Entry->GetDuration();
@@ -242,11 +252,13 @@ namespace Strata::Tests
 			pose.Properties.push_back(AnimationNodeProperty::Int("Markers", 0, 0, 8, "Evenly spaced sync markers (0: the default track)"));
 			pose.Properties.push_back(AnimationNodeProperty::EventID("Event", "A graph event every update"));
 			pose.Properties.push_back(AnimationNodeProperty::Float("Move", 0.0f, -100.0f, 100.0f, "Root motion along +X per update"));
+			pose.Properties.push_back(AnimationNodeProperty::Bool("Probe", false, "Requests a probe every update"));
 			pose.MaxTasksPerUpdate = 1;
+			pose.MaxProbesPerUpdate = 1;
 			RegisterOrFail(s_Registry, std::move(pose));
 
 			AnimationNodeDescriptor machine = MakeAnimationNodeDescriptor<BlendTestLayerMachineNode>("TestBlends.LayerMachine", "Test/Pose", GraphValueType::Pose,
-				"Plays its entry state and sets the layer's weight and mask");
+				"Plays its entry state and multiplies its weight and mask into the layer's");
 			machine.IsStateMachine = true;
 			machine.Properties.push_back(AnimationNodeProperty::BoneMask("Mask", true, "The layer's mask"));
 			machine.StateResults = { { "Pose", GraphValueType::Pose, true, "" }, { "LayerWeight", GraphValueType::Float, false, "" } };

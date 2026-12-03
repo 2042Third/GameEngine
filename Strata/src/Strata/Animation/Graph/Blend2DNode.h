@@ -28,8 +28,9 @@ namespace Strata
 	// Bowyer-Watson: at most 32 points, none two at one place). A point inside a triangle blends its three corners by their
 	// barycentric weights; a point outside every triangle blends the two ends of the closest hull edge (it is projected onto
 	// the hull). Synchronized as Blend1D is: the chosen sources move through one blended sync track (of the first two, then
-	// of that and the third), and the duration blends as theirs do. Sources that register no pose are left out of the
-	// blend (as Esoterica's).
+	// of that and the third), and the duration blends as theirs do. Sources that register no pose stand as the rest pose
+	// (the zero pose in an additive layer), as in Blend1D, so the pose and the events keep the same shares (Esoterica's
+	// gives the other source the whole share of the pose but not of the events).
 	class Blend2DNode : public PoseNode
 	{
 	public:

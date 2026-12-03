@@ -84,7 +84,8 @@ namespace Strata
 	}
 
 	FixedWeightBoneMaskNode::FixedWeightBoneMaskNode(const AnimationNodeInstantiation& instantiation)
-		: BoneMaskValueNode(instantiation), m_List(BoneMaskTask::MakeGenerated(AnimationBlender::SanitizeWeight(instantiation.Node.GetFloat(c_WeightProperty))))
+		: BoneMaskValueNode(instantiation),
+		  m_List(BoneMaskTask::MakeGenerated(AnimationBlender::SanitizeWeight(instantiation.Node.GetFloat(c_WeightProperty))))
 	{
 	}
 
@@ -96,8 +97,10 @@ namespace Strata
 	}
 
 	BoneMaskBlendNode::BoneMaskBlendNode(const AnimationNodeInstantiation& instantiation)
-		: BoneMaskValueNode(instantiation), m_Source(instantiation.GetInput<BoneMaskValueNode>(0)), m_Target(instantiation.GetInput<BoneMaskValueNode>(1)),
-		  m_Weight(instantiation.GetInput<FloatValueNode>(2))
+		: BoneMaskValueNode(instantiation),
+		  m_Source(instantiation.GetInput<BoneMaskValueNode>(c_SourcePin)),
+		  m_Target(instantiation.GetInput<BoneMaskValueNode>(c_TargetPin)),
+		  m_Weight(instantiation.GetInput<FloatValueNode>(c_WeightPin))
 	{
 	}
 
@@ -134,18 +137,21 @@ namespace Strata
 	}
 
 	BoneMaskSelectorNode::BoneMaskSelectorNode(const AnimationNodeInstantiation& instantiation)
-		: BoneMaskValueNode(instantiation), m_Parameter(instantiation.GetInput<IDValueNode>(0)), m_Default(instantiation.GetInput<BoneMaskValueNode>(1))
+		: BoneMaskValueNode(instantiation),
+		  m_Parameter(instantiation.GetInput<IDValueNode>(c_ParameterPin)),
+		  m_Default(instantiation.GetInput<BoneMaskValueNode>(c_DefaultPin))
 	{
 		const AnimationNodeDefinition& node = instantiation.Node;
 		m_SwitchDynamically = node.GetBool(c_SwitchDynamicallyProperty);
 		m_BlendTime = node.GetFloat(c_BlendTimeProperty);
 		if (!std::isfinite(m_BlendTime) || m_BlendTime < 0.0f)
 			m_BlendTime = 0.0f;
-		m_Options.reserve(node.DynamicInputCount);
-		m_OptionIDs.reserve(node.DynamicInputCount);
-		for (uint32_t option = 0; option < node.DynamicInputCount; option++)
+		const uint32_t count = std::min(node.DynamicInputCount, c_MaxOptions);
+		m_Options.reserve(count);
+		m_OptionIDs.reserve(count);
+		for (uint32_t option = 0; option < count; option++)
 		{
-			m_Options.push_back(instantiation.GetInput<BoneMaskValueNode>(2 + option));
+			m_Options.push_back(instantiation.GetInput<BoneMaskValueNode>(c_FirstOptionPin + option));
 			const std::string& id = node.GetDynamicInputProperties(option).GetString(c_OptionIDProperty);
 			m_OptionIDs.push_back(id.empty() ? c_NoAnimationID : MakeAnimationID(id));
 		}
@@ -245,8 +251,10 @@ namespace Strata
 	}
 
 	BoneMaskSwitchNode::BoneMaskSwitchNode(const AnimationNodeInstantiation& instantiation)
-		: BoneMaskValueNode(instantiation), m_Switch(instantiation.GetInput<BoolValueNode>(0)), m_True(instantiation.GetInput<BoneMaskValueNode>(1)),
-		  m_False(instantiation.GetInput<BoneMaskValueNode>(2))
+		: BoneMaskValueNode(instantiation),
+		  m_Switch(instantiation.GetInput<BoolValueNode>(c_SwitchPin)),
+		  m_True(instantiation.GetInput<BoneMaskValueNode>(c_TruePin)),
+		  m_False(instantiation.GetInput<BoneMaskValueNode>(c_FalsePin))
 	{
 		m_SwitchDynamically = instantiation.Node.GetBool(c_SwitchDynamicallyProperty);
 		m_BlendTime = instantiation.Node.GetFloat(c_BlendTimeProperty);
@@ -345,7 +353,7 @@ namespace Strata
 		options.Prefix = "Option";
 		options.Type = GraphValueType::BoneMask;
 		options.Min = 1;
-		options.Max = 16;
+		options.Max = BoneMaskSelectorNode::c_MaxOptions;
 		options.Description = "A mask to choose, with the ID that chooses it";
 		options.Properties.push_back(AnimationNodeProperty::EventID("ID", "The Parameter value that chooses this mask"));
 		selector.DynamicInputs = std::move(options);

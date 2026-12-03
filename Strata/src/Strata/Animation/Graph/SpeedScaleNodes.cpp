@@ -6,6 +6,7 @@
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #include "Strata/Animation/Graph/ClipReferenceNode.h"
+#include "Strata/Animation/Graph/PoseNodeHelpers.h"
 #include "Strata/Core/Assert.h"
 
 #include <cmath>
@@ -26,13 +27,14 @@ namespace Strata
 
 		template<typename Node>
 		void RegisterSpeedScaleNode(AnimationNodeRegistry& registry, const char* valuePin, const char* valueDescription, const char* defaultName,
-			float defaultValue, float maximum, const char* description)
+			float defaultValue, float maximum, const char* description, AnimationNodePrepareFunction prepare = nullptr)
 		{
 			AnimationNodeDescriptor descriptor = MakeAnimationNodeDescriptor<Node>(Node::c_TypeName, "Time", GraphValueType::Pose, description);
 			descriptor.Inputs = { { "Input", GraphValueType::Pose, true, "The pose to play faster or slower" },
 				{ valuePin, GraphValueType::Float, false, valueDescription } };
 			descriptor.Properties.push_back(AnimationNodeProperty::Float(defaultName, defaultValue, 0.0f, maximum,
 				std::string("The value while the ") + valuePin + " input is unconnected"));
+			descriptor.Prepare = prepare;
 			std::string error;
 			const bool registered = registry.Register(std::move(descriptor), &error);
 			ST_CORE_VERIFY(registered, "{}", error);
@@ -41,7 +43,9 @@ namespace Strata
 	}
 
 	SpeedScaleBaseNode::SpeedScaleBaseNode(const AnimationNodeInstantiation& instantiation)
-		: PoseNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(c_InputPin)), m_Value(instantiation.GetInput<FloatValueNode>(c_ValuePin)),
+		: PoseNode(instantiation),
+		  m_Input(instantiation.GetInput<PoseNode>(c_InputPin)),
+		  m_Value(instantiation.GetInput<FloatValueNode>(c_ValuePin)),
 		  m_DefaultValue(NonNegative(instantiation.Node.GetFloat(c_DefaultValueProperty)))
 	{
 	}
@@ -110,15 +114,21 @@ namespace Strata
 		return desiredDuration <= c_NearZero ? 0.0f : inputDuration / desiredDuration;
 	}
 
+	VelocityBasedSpeedScaleNode::VelocityBasedSpeedScaleNode(const AnimationNodeInstantiation& instantiation)
+		: SpeedScaleBaseNode(instantiation),
+		  m_Clip(dynamic_cast<const ClipReferenceNode*>(m_Input))
+	{
+	}
+
 	float VelocityBasedSpeedScaleNode::CalculateSpeedMultiplier(GraphContext& context) const
 	{
-		const ClipReferenceNode* clip = dynamic_cast<const ClipReferenceNode*>(m_Input);
-		if (!clip)
+		// Prepare refuses other inputs; a registry without that check (a test's) gets the input's own speed.
+		if (!m_Clip)
 			return 1.0f;
 		const float desiredVelocity = ReadValue(context);
 		if (desiredVelocity <= c_NearZero)
 			return 0.0f;
-		const float averageVelocity = clip->GetAverageLinearVelocity(context);
+		const float averageVelocity = m_Clip->GetAverageLinearVelocity(context);
 		return averageVelocity <= c_NearZero ? 0.0f : desiredVelocity / averageVelocity;
 	}
 
@@ -129,7 +139,15 @@ namespace Strata
 		RegisterSpeedScaleNode<DurationScaleNode>(registry, "Duration", "The seconds the input should last", "DefaultDuration", 1.0f, 3600.0f,
 			"Plays its input so that it lasts the Duration input's seconds");
 		RegisterSpeedScaleNode<VelocityBasedSpeedScaleNode>(registry, "DesiredVelocity", "The speed the clip's root should move at (units per second)",
-			"DefaultVelocity", 1.0f, 100.0f, "Plays a clip at the rate that moves its root at the DesiredVelocity input (its input plays one clip: a Clip node)");
+			"DefaultVelocity", 1.0f, 100.0f,
+			"Plays a clip at the rate that moves its root at the DesiredVelocity input (its input plays one clip: a Clip node or a clip selector)",
+			[](const AnimationNodePreparation& preparation, Ref<const AnimationNodeSharedData>&, std::string& outError)
+			{
+				if (PoseNodeHelpers::IsClipReference(preparation.Graph, preparation.Node.GetInput(SpeedScaleBaseNode::c_InputPin)))
+					return true;
+				outError = "its Input must play one clip (a Clip node or a clip selector), whose root velocity it reads";
+				return false;
+			});
 	}
 
 }

@@ -47,6 +47,9 @@ namespace Strata
 	{
 	public:
 		static constexpr const char* c_TypeName = "BoneMaskBlend";
+		static constexpr uint32_t c_SourcePin = 0;
+		static constexpr uint32_t c_TargetPin = 1;
+		static constexpr uint32_t c_WeightPin = 2;
 		explicit BoneMaskBlendNode(const AnimationNodeInstantiation& instantiation);
 	protected:
 		void InitializeInternal(GraphContext& context) override;
@@ -66,6 +69,10 @@ namespace Strata
 	{
 	public:
 		static constexpr const char* c_TypeName = "BoneMaskSelector";
+		static constexpr uint32_t c_MaxOptions = 16;
+		static constexpr uint32_t c_ParameterPin = 0;
+		static constexpr uint32_t c_DefaultPin = 1;
+		static constexpr uint32_t c_FirstOptionPin = 2;
 		explicit BoneMaskSelectorNode(const AnimationNodeInstantiation& instantiation);
 		// The option in use (-1: the default) and, while blending, the one being blended to.
 		int32_t GetSelectedOption() const { return m_Selected; }
@@ -97,6 +104,9 @@ namespace Strata
 	{
 	public:
 		static constexpr const char* c_TypeName = "BoneMaskSwitch";
+		static constexpr uint32_t c_SwitchPin = 0;
+		static constexpr uint32_t c_TruePin = 1;
+		static constexpr uint32_t c_FalsePin = 2;
 		explicit BoneMaskSwitchNode(const AnimationNodeInstantiation& instantiation);
 		bool IsBlending() const { return m_IsBlending; }
 	protected:

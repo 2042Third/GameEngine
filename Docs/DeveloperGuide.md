@@ -886,8 +886,10 @@ exercised by it.
   - a feature script fails a check or does not complete, a script class never runs, or the run logs a warning or error
     other than the messages the scripts log on purpose (`c_ExpectedLogMessages` in `FeatureTestUtils.cpp`);
   - an asset type has no asset in the project, an asset imports with warnings, or importing rewrites a `.meta` file;
-  - a registered animation graph node type is in no version 2 controller (`.stanimator`) of the project, or one of them
-    does not run in `Tests::GraphTestHarness` on the project's skeleton (Animation, "Animation graphs");
+  - a registered animation graph node type is in no version 2 controller (`.stanimator`) of the project, a type whose
+    output is a pose, layer or bone mask never runs there (is never among the instance's active nodes in 30 updates; a
+    value type may wait for a node that reads it), or a controller does not run in `Tests::GraphTestHarness` on the
+    project's skeleton (Animation, "Animation graphs");
   - a registered project settings section is not set in `FeatureTest.stproj`, or set to its default.
 - **Extending the feature test:** a new component gets an entity (or joins one) in `Feature.stscene` with a non-default
   value for every property; edit the JSON, or open a copy of the project in the editor, edit and save, and copy the
@@ -2435,6 +2437,11 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   its track by the time step over its duration (`PoseNodeHelpers::AdvancePercentage`: it loops when `AllowLooping` is
   set, else stops at 1). A source without a pose stands as the rest pose, or as the zero pose inside an additive layer
   (`PoseNodeHelpers::RegisterDefaultPose`); events are weighted by the shares, root motion is blended.
+- **`VelocityBlend`** (`Graph/Blend1DNode.h`): a `Blend1D` whose 2 to 16 sources must each play one clip (a Clip node or a
+  clip selector: the descriptor's `IsClipReference`, which `MakeAnimationNodeDescriptor` sets for `ClipReferenceNode`
+  classes and `PoseNodeHelpers::IsClipReference` checks in `Prepare`). Each source sits at its clip's average root speed
+  (`GetAverageLinearVelocity`), measured each time the node starts (after its sources started, so a clip selector has
+  chosen), so its `Parameter` is the speed to move at.
 - **`Blend2D`** (`Graph/Blend2DNode.h`, `Graph/BlendSpace2D.h`): `X`, `Y` and 2 to 32 `Source` pins with per-pin `X` and
   `Y`. `Prepare` triangulates the points once (`BlendSpace2D::Triangulate`: Bowyer-Watson in double precision with the
   hull's dents filled, so the triangles cover the convex hull; Esoterica's delabella is not used) and refuses no points,
@@ -2442,22 +2449,29 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   of the extent of one line make no triangles and blend along the line. `CalculateWeights` gives the barycentric weights
   of the triangle holding the point (one source within 1e-4 of a vertex) or, outside, those of its projection onto the
   nearest hull edge; `BlendSpaceWeights` chains them as two blends (`Weight01`, `Weight12`; the shares sum to 1). The
-  three sources are synchronized through the blend of their tracks.
+  three sources are synchronized through the blend of their tracks. A source without a pose stands as the rest (or zero)
+  pose as in `Blend1D`, so the pose and the events keep the same shares (Esoterica's gives the other source the pose's
+  share but not the events').
 - **`Layer` and `LayerBlend`** (`Graph/LayerNodes.h`): a `Layer` node (output type Layer) is one layer: `Input`, the
   optional `Weight`, `RootMotionWeight` (unconnected: 1) and `BoneMask` (unconnected: every joint), `BlendMode` (Overlay,
   Additive, ModelSpace), `IsSynchronized` (the input updates through the base's range) and `IgnoreEvents`. `LayerBlend`
   updates its `Base`, then each `Layer` in order in a `GraphLayerContext` of its own (the mask list a blend task points at
-  lives in the node). A layer of weight above 1e-4 that registered a pose is laid over the result (ModelSpace without a
-  mask falls back to Overlay); joints its mask leaves at 0 keep what is below bit for bit. A layer that ends at weight 0
-  drops the tasks it registered (`PoseTaskList::Rollback`, Esoterica's task marker) and its events are marked ignored.
+  lives in the node). A layer of weight above 1e-4 that registered a pose is laid over the result; joints its mask leaves
+  at 0 keep what is below bit for bit. `Prepare` refuses a ModelSpace layer without a `BoneMask` (only a state machine
+  layer whose states give no mask falls back to Overlay, as Esoterica's does). A layer that ends at weight 0, or posed
+  nothing, drops what it registered: its tasks and refusals (`PoseTaskList::GetMarker` and `Rollback`, Esoterica's task
+  marker) and its probes (`GraphProbeBuffer::GetMarker` and `Rollback`, so no ray is cast for a task that will not run);
+  the events of a layer that posed something are marked ignored.
   Events are weighted by the layer's weight; root motion is the base's unless `OnlySampleBaseRootMotion` is off (then each
   layer's blends in by its weight times its root motion weight, added for Additive layers). A layer blend inside a layer
   gives the outer layer its context back.
 - **State machine layers:** a `Layer` whose `Input` is a state machine (its descriptor's `IsStateMachine`) updates every
-  update, also at weight 0, and its states set its weight, root motion weight and mask by writing `GraphContext::Layer`
-  (`LayerWeight`, `RootMotionLayerWeight`, `LayerMaskTaskList`); `Prepare` refuses a connected `Weight`,
-  `RootMotionWeight` or `BoneMask` on such a layer. The state machine node does that writing (the tests'
-  `TestBlends.LayerMachine` shows how).
+  update, also at weight 0 (its transitions run). The layer sets `GraphContext::Layer` (`LayerWeight`,
+  `RootMotionLayerWeight`, `LayerMaskTaskList`) from its inputs first, as for any layer; the states then multiply their
+  weights into it and combine their masks with it, and transitions blend the settings of the states they leave and enter
+  (the state machine's work, Esoterica's `StateNode` and `TransitionNode`; the tests' `TestBlends.LayerMachine` does the
+  same). A connected `Weight` therefore scales what every state gives (Esoterica ignores these inputs on state machine
+  layers). Upper-body actions over locomotion are such layers: a state of weight 0 leaves the body to the base.
 - **Bone mask nodes** (`Graph/BoneMaskNodes.h`, output BoneMask; the value is a `const BoneMaskTaskList*` to a list in
   the node): `BoneMask` (a mask of the document, feathered by the binding), `FixedWeightBoneMask`, `BoneMaskBlend`
   (Source to Target by Weight; a blend too long for one list keeps the side of the larger weight), `BoneMaskSelector`
@@ -2465,18 +2479,24 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   False by a Bool). The selector and the switch choose when they start; with `SwitchDynamically` they follow their input,
   blending over `BlendTime`.
 - **Time scale nodes** (`Graph/SpeedScaleNodes.h`): `SpeedScale` (a rate), `DurationScale` (the seconds the input should
-  last) and `VelocityBasedSpeedScale` (the rate that moves a clip's root at a speed: its input must be a
-  `ClipReferenceNode`, another plays at rate 1). Unsynchronized, the input updates with the time step times the rate (0
-  holds it); the node's duration is the input's over the rate. The value pin is optional (a `Default*` property).
+  last) and `VelocityBasedSpeedScale` (the rate that moves a clip's root at a speed: `Prepare` refuses an input that does
+  not play one clip, a Clip node or a clip selector). Unsynchronized, the input updates with the time step times the rate
+  (0 holds it); the node's duration is the input's over the rate. The value pin is optional (a `Default*` property).
 - **Selectors** (`Graph/SelectorNodes.h`): `Selector` plays the first `Option` whose `Condition` (ConditionN for OptionN;
   `Prepare` requires exactly one per option) is true when it starts; `ParameterizedSelector` plays the option its
   `Parameter` picks (the floor of its absolute value counted through the options by their `Weight`: `PickOption`),
-  leaving out Clip options without a clip when `IgnoreInvalidOptions` is set. Both choose only when they start and never
-  start the other options.
+  leaving out clip options without a clip when `IgnoreInvalidOptions` is set. Both choose only when they start and never
+  start the other options. `ClipSelector` and `ParameterizedClipSelector` (Esoterica's clip selectors) choose the same
+  ways among options that each play one clip (`Prepare` checks) and are `ClipReferenceNode`s themselves, answering for
+  the chosen clip, so a velocity-scaled random walk variant is a `VelocityBasedSpeedScale` over a
+  `ParameterizedClipSelector`; a chosen option without a clip is let go and the node plays nothing.
+- **Not ported:** Esoterica's `ScaleNode` (a masked bone scale), `IDBasedSelector` and `IDBasedAnimationClipSelector`
+  (an option per ID value; a `Selector` with ID comparisons does the same once value nodes compare IDs).
 - **Tests:** `Animation.Graph.Blend1D`, `.Blend2D`, `.Layers`, `.BoneMasks`, `.SpeedScale` and `.Selectors`, with the
   node types of `BlendGraphTestNodes.h` (`Tests::GetBlendTestNodeRegistry`: timed hand-made poses with sync markers,
-  events and root motion, a state machine for layers and a mask sink; `TestSyncClipSource` is a clip with sync markers);
-  the feature project's `ArmBlends.stanimator` runs every node type of the family.
+  events, root motion and probes, a state machine for layers and a mask sink; `TestSyncClipSource` is a clip with sync
+  markers); the feature project's `ArmBlends.stanimator` runs every node type of the family, and its run sets `Hold` and
+  `Stance` so the mask switch and selector blend.
 
 ## Physics
 

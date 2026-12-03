@@ -22,7 +22,7 @@ namespace Strata
 		RegisterZeroPoseNode(registry);
 		RegisterClipNode(registry);
 		RegisterParameterNodes(registry);
-		RegisterBlend1DNode(registry);
+		RegisterBlend1DNodes(registry);
 		RegisterBlend2DNode(registry);
 		RegisterLayerNodes(registry);
 		RegisterBoneMaskNodes(registry);

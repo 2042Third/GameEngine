@@ -20,6 +20,7 @@
 namespace Strata
 {
 
+	class ClipReferenceNode;
 	class GraphNode;
 	struct AnimationNodeInstantiation;
 	struct AnimationNodePreparation;
@@ -167,6 +168,10 @@ namespace Strata
 
 		// Initialized when the instance is made and shut down with it, whether the graph reaches it or not (parameters).
 		bool Persistent = false;
+		// Set by MakeAnimationNodeDescriptor for node classes deriving from ClipReferenceNode (they play one clip at a time):
+		// nodes that need a clip behind an input (VelocityBasedSpeedScale, VelocityBlend, clip selectors) check it when the
+		// graph compiles (PoseNodeHelpers::IsClipReference).
+		bool IsClipReference = false;
 		// The pose tasks a node of the type registers per update at most (sizes the instance's task list), and the probes
 		// it requests (GraphContext::RequestProbe; sizes the instance's probe buffer).
 		uint32_t MaxTasksPerUpdate = 0;
@@ -212,6 +217,8 @@ namespace Strata
 		descriptor.Description = std::move(description);
 		descriptor.InstanceSize = static_cast<uint32_t>(sizeof(T));
 		descriptor.InstanceAlignment = static_cast<uint32_t>(alignof(T));
+		// ClipReferenceNode may be incomplete here; a class deriving from it is complete only where its base is.
+		descriptor.IsClipReference = std::is_base_of_v<ClipReferenceNode, T>;
 		descriptor.Instantiate = [](void* memory, const AnimationNodeInstantiation& instantiation) -> GraphNode* { return new (memory) T(instantiation); };
 		return descriptor;
 	}

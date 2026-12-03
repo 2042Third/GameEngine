@@ -33,8 +33,11 @@ namespace Strata
 	}
 
 	PoseLayerNode::PoseLayerNode(const AnimationNodeInstantiation& instantiation)
-		: LayerNode(instantiation), m_Input(instantiation.GetInput<PoseNode>(c_InputPin)), m_Weight(instantiation.GetInput<FloatValueNode>(c_WeightPin)),
-		  m_RootMotionWeight(instantiation.GetInput<FloatValueNode>(c_RootMotionWeightPin)), m_BoneMask(instantiation.GetInput<BoneMaskValueNode>(c_BoneMaskPin))
+		: LayerNode(instantiation),
+		  m_Input(instantiation.GetInput<PoseNode>(c_InputPin)),
+		  m_Weight(instantiation.GetInput<FloatValueNode>(c_WeightPin)),
+		  m_RootMotionWeight(instantiation.GetInput<FloatValueNode>(c_RootMotionWeightPin)),
+		  m_BoneMask(instantiation.GetInput<BoneMaskValueNode>(c_BoneMaskPin))
 	{
 		const AnimationNodeDefinition& node = instantiation.Node;
 		const int32_t mode = node.GetInt(c_BlendModeProperty);
@@ -66,8 +69,9 @@ namespace Strata
 		LayerNode::ShutdownInternal(context);
 	}
 
-	void PoseLayerNode::ReadLayerSettings(GraphContext& context, GraphLayerContext& layer) const
+	void PoseLayerNode::BeginUpdate(GraphContext& context, GraphLayerContext& layer)
 	{
+		MarkNodeActive(context);
 		if (m_Weight)
 			layer.LayerWeight = AnimationBlender::SanitizeWeight(m_Weight->GetValue<float>(context));
 		if (m_RootMotionWeight)
@@ -83,7 +87,8 @@ namespace Strata
 	}
 
 	LayerBlendNode::LayerBlendNode(const AnimationNodeInstantiation& instantiation)
-		: PoseNode(instantiation), m_Base(instantiation.GetInput<PoseNode>(c_BasePin))
+		: PoseNode(instantiation),
+		  m_Base(instantiation.GetInput<PoseNode>(c_BasePin))
 	{
 		const AnimationNodeDefinition& node = instantiation.Node;
 		m_OnlySampleBaseRootMotion = node.GetBool(c_OnlySampleBaseRootMotionProperty);
@@ -160,57 +165,58 @@ namespace Strata
 			layer.Weight = 0.0f;
 			if (!layer.Node)
 				continue;
-			const PoseLayerNode& node = *layer.Node;
+			PoseLayerNode& node = *layer.Node;
 			layer.Context.Reset();
 			layer.Context.IsAdditive = node.GetBlendMode() == LayerBlendMode::Additive;
 			context.Layer = &layer.Context;
-			const uint32_t taskMarker = context.Tasks->GetCount();
+			const PoseTaskList::Marker taskMarker = context.Tasks->GetMarker();
+			const GraphProbeBuffer::Marker probeMarker = context.Probes ? context.Probes->GetMarker() : GraphProbeBuffer::Marker();
 
-			if (!node.IsStateMachineLayer())
-				node.ReadLayerSettings(context, layer.Context);
+			node.BeginUpdate(context, layer.Context);
 
-			// State machine layers always update (their transitions run, and their states set the layer's weight).
+			// State machine layers always update (their transitions run, and their states change the layer's weight).
 			PoseNodeResult layerResult;
 			layerResult.Events = context.GetEmptySampledEventRange();
 			if (node.IsStateMachineLayer() || layer.Context.LayerWeight > 0.0f)
 				layerResult = node.IsSynchronized() ? node.GetInput()->Update(context, &layerRange) : node.GetInput()->Update(context);
 			layer.Weight = AnimationBlender::SanitizeWeight(layer.Context.LayerWeight);
 
-			if (layerResult.HasRegisteredTasks())
+			if (layerResult.HasRegisteredTasks() && layer.Weight > c_LayerWeightEpsilon)
 			{
-				if (layer.Weight > c_LayerWeightEpsilon)
+				const BoneMaskTaskList* mask = layer.Context.LayerMaskTaskList.HasTasks() ? &layer.Context.LayerMaskTaskList : nullptr;
+				LayerBlendMode mode = node.GetBlendMode();
+				// A model-space blend needs a mask: only a state machine layer whose states gave none gets here (Prepare
+				// refuses the others), and it falls back as Esoterica's does.
+				if (mode == LayerBlendMode::ModelSpace && !mask)
+					mode = LayerBlendMode::Overlay;
+				switch (mode)
 				{
-					const BoneMaskTaskList* mask = layer.Context.LayerMaskTaskList.HasTasks() ? &layer.Context.LayerMaskTaskList : nullptr;
-					LayerBlendMode mode = node.GetBlendMode();
-					// A model-space blend needs a mask (Esoterica falls back the same way).
-					if (mode == LayerBlendMode::ModelSpace && !mask)
-						mode = LayerBlendMode::Overlay;
-					switch (mode)
-					{
-						case LayerBlendMode::Overlay:
-							result.Task = context.Tasks->Register(GetNodeIndex(), OverlayBlendTask::Make(layer.Weight, mask), { result.Task, layerResult.Task });
-							break;
-						case LayerBlendMode::Additive:
-							result.Task = context.Tasks->Register(GetNodeIndex(), AdditiveBlendTask::Make(layer.Weight, mask), { result.Task, layerResult.Task });
-							break;
-						case LayerBlendMode::ModelSpace:
-							result.Task = context.Tasks->Register(GetNodeIndex(), ModelSpaceBlendTask::Make(layer.Weight, mask), { result.Task, layerResult.Task });
-							break;
-					}
-					if (!m_OnlySampleBaseRootMotion)
-					{
-						const RootMotionBlendMode rootMotionMode = mode == LayerBlendMode::Additive ? RootMotionBlendMode::Additive : RootMotionBlendMode::Blend;
-						result.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(result.RootMotionDelta, layerResult.RootMotionDelta,
-							layer.Weight * layer.Context.RootMotionLayerWeight, rootMotionMode);
-					}
+					case LayerBlendMode::Overlay:
+						result.Task = context.Tasks->Register(GetNodeIndex(), OverlayBlendTask::Make(layer.Weight, mask), { result.Task, layerResult.Task });
+						break;
+					case LayerBlendMode::Additive:
+						result.Task = context.Tasks->Register(GetNodeIndex(), AdditiveBlendTask::Make(layer.Weight, mask), { result.Task, layerResult.Task });
+						break;
+					case LayerBlendMode::ModelSpace:
+						result.Task = context.Tasks->Register(GetNodeIndex(), ModelSpaceBlendTask::Make(layer.Weight, mask), { result.Task, layerResult.Task });
+						break;
 				}
-				else
+				if (!m_OnlySampleBaseRootMotion)
 				{
-					// The layer turned out to be off: its tasks go, its events stay but are ignored.
-					if (context.Events)
-						context.Events->MarkIgnored(layerResult.Events);
-					context.Tasks->Rollback(taskMarker);
+					const RootMotionBlendMode rootMotionMode = mode == LayerBlendMode::Additive ? RootMotionBlendMode::Additive : RootMotionBlendMode::Blend;
+					result.RootMotionDelta = AnimationBlender::BlendRootMotionDeltas(result.RootMotionDelta, layerResult.RootMotionDelta,
+						layer.Weight * layer.Context.RootMotionLayerWeight, rootMotionMode);
 				}
+			}
+			else
+			{
+				// The layer turned out to be off (or posed nothing): whatever it registered goes, tasks and probes, so no ray
+				// is cast for a task that will not run. The events of a layer that posed something stay but are ignored.
+				if (layerResult.HasRegisteredTasks() && context.Events)
+					context.Events->MarkIgnored(layerResult.Events);
+				context.Tasks->Rollback(taskMarker);
+				if (context.Probes)
+					context.Probes->Rollback(probeMarker);
 			}
 
 			if (!layerResult.Events.IsEmpty() && context.Events)
@@ -228,8 +234,8 @@ namespace Strata
 	void RegisterLayerNodes(AnimationNodeRegistry& registry)
 	{
 		AnimationNodeDescriptor layer = MakeAnimationNodeDescriptor<PoseLayerNode>(PoseLayerNode::c_TypeName, "Blends", GraphValueType::Layer,
-			"One layer of a LayerBlend: a pose laid over the poses below it by weight and bone mask (a state machine as its input decides "
-			"weight and mask in its states)");
+			"One layer of a LayerBlend: a pose laid over the poses below it by weight and bone mask (a state machine as its input multiplies "
+			"its states' weights and masks into the layer's)");
 		layer.Inputs = { { "Input", GraphValueType::Pose, true, "The layer's pose" },
 			{ "Weight", GraphValueType::Float, false, "How much of the layer shows, 0 to 1 (unconnected: 1)" },
 			{ "RootMotionWeight", GraphValueType::Float, false, "How much of the layer's root motion is blended in, times its weight (unconnected: 1)" },
@@ -242,17 +248,14 @@ namespace Strata
 		layer.Properties.push_back(AnimationNodeProperty::Bool("IgnoreEvents", false, "Whether the layer's events are marked ignored"));
 		layer.Prepare = [](const AnimationNodePreparation& preparation, Ref<const AnimationNodeSharedData>&, std::string& outError)
 		{
+			// A model-space blend keeps the masked joints' orientation: without a mask it would quietly be an overlay (state
+			// machine layers may get their mask from their states).
 			const AnimationNodeDefinition& node = preparation.Node;
-			if (!IsStateMachineInput(preparation.Graph, node))
-				return true;
-			for (const uint32_t pin : { PoseLayerNode::c_WeightPin, PoseLayerNode::c_RootMotionWeightPin, PoseLayerNode::c_BoneMaskPin })
+			const bool modelSpace = node.GetInt(PoseLayerNode::c_BlendModeProperty) == static_cast<int32_t>(LayerBlendMode::ModelSpace);
+			if (modelSpace && node.GetInput(PoseLayerNode::c_BoneMaskPin) == c_NoGraphNode && !IsStateMachineInput(preparation.Graph, node))
 			{
-				if (node.GetInput(pin) != c_NoGraphNode)
-				{
-					outError = "the layer's input is a state machine, whose states set its weight, root motion weight and bone mask: leave '"
-						+ node.Descriptor->GetInputName(pin) + "' unconnected";
-					return false;
-				}
+				outError = "a ModelSpace layer needs a bone mask: connect 'BoneMask' (or use Overlay)";
+				return false;
 			}
 			return true;
 		};

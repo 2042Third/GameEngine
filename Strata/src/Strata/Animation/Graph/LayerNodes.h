@@ -16,12 +16,14 @@ namespace Strata
 	// Input, how it is laid over the poses below it (BlendMode: Overlay, Additive, ModelSpace), its Weight (0 to 1), the
 	// RootMotionWeight its root motion is blended with (times its weight), a BoneMask limiting it to some joints, whether
 	// it is synchronized with the base (its input then updates through the base's sync range) and whether its events are
-	// ignored. Unconnected, Weight and RootMotionWeight are 1 and the mask covers every joint.
+	// ignored. Unconnected, Weight and RootMotionWeight are 1 and the mask covers every joint. A ModelSpace layer needs a
+	// BoneMask (the graph does not compile without one), except a state machine layer, whose states may give it one.
 	//
-	// A layer whose Input is a state machine is a state machine layer: its states decide its weight, root motion weight and
-	// mask (they write the GraphLayerContext the blend sets up for the layer, GraphContext::Layer), so the Weight,
-	// RootMotionWeight and BoneMask inputs must stay unconnected; it updates every update, also at weight 0, so its
-	// transitions run.
+	// A layer whose Input is a state machine is a state machine layer: its states change its weight, root motion weight and
+	// mask (they multiply theirs into the GraphLayerContext the blend sets up for the layer from these inputs,
+	// GraphContext::Layer, and transitions blend those of the states they leave and enter: A2's StateMachine), so a
+	// connected Weight scales what every state gives; it updates every update, also at weight 0, so its transitions run.
+	// Esoterica ignores these inputs on state machine layers; Strata multiplies them in.
 	class PoseLayerNode : public LayerNode
 	{
 	public:
@@ -42,9 +44,9 @@ namespace Strata
 		bool IgnoresEvents() const { return m_IgnoreEvents; }
 		bool IsStateMachineLayer() const { return m_IsStateMachineLayer; }
 
-		// Sets the layer context's weight, root motion weight and mask from the inputs (not for state machine layers, whose
-		// states set them).
-		void ReadLayerSettings(GraphContext& context, GraphLayerContext& layer) const;
+		// Starts the layer's update: marks it active and sets the layer context's weight, root motion weight and mask from the
+		// inputs (a state machine input then multiplies its states' into them).
+		void BeginUpdate(GraphContext& context, GraphLayerContext& layer);
 	protected:
 		// The value inputs; the layer blend starts and stops the pose input (at the time the layer's synchronization asks).
 		void InitializeInternal(GraphContext& context) override;
@@ -65,11 +67,12 @@ namespace Strata
 	// track; each layer then updates in a GraphLayerContext of its own (synchronized layers through the range the base
 	// moved), and a layer of weight above 1e-4 that registered a pose is blended over the result: Overlay (masked joints
 	// towards the layer's), Additive (its additive pose added by weight and mask) or ModelSpace (masked chains keep the
-	// layer's orientation in the model; without a mask it falls back to Overlay). Joints a mask leaves at 0 keep what was
-	// below bit for bit. A layer that ends at weight 0 (a state machine layer's state can do that) drops the tasks it
-	// registered and its events are marked ignored. Layer events are weighted by the layer's weight and marked ignored when
-	// the layer ignores events. Root motion is the base's unless OnlySampleBaseRootMotion is off: then each blended layer's
-	// is blended in (added for Additive layers) by its weight times its root motion weight.
+	// layer's orientation in the model; a state machine layer whose states give no mask falls back to Overlay). Joints a
+	// mask leaves at 0 keep what was below bit for bit. A layer that ends at weight 0 (a state machine layer's state can
+	// do that) or poses nothing drops the tasks it registered and the probes it requested, and the events of a layer that
+	// posed something are marked ignored. Layer events are weighted by the layer's weight and marked ignored when the
+	// layer ignores events. Root motion is the base's unless OnlySampleBaseRootMotion is off: then each blended layer's is
+	// blended in (added for Additive layers) by its weight times its root motion weight.
 	class LayerBlendNode : public PoseNode
 	{
 	public:

@@ -10,6 +10,7 @@ namespace Strata
 {
 
 	class AnimationNodeRegistry;
+	class ClipReferenceNode;
 
 	// The speed scale nodes (Esoterica's SpeedScaleBaseNode family): each passes its Input through, playing it faster or
 	// slower by a multiplier it computes every update. Unsynchronized, the input updates with the time step times the
@@ -67,14 +68,17 @@ namespace Strata
 	// "VelocityBasedSpeedScale": plays a clip at the speed that moves its root at the DesiredVelocity input (or
 	// DefaultVelocity, units per second): the multiplier is the desired velocity over the clip's average linear velocity
 	// (ClipReferenceNode::GetAverageLinearVelocity; 0 for a clip that does not move or a desired velocity of 0). Its input
-	// must play one clip at a time (a Clip node, a clip selector); another input plays at its own speed.
+	// must play one clip at a time (a Clip node, a ClipSelector or ParameterizedClipSelector): the graph does not compile
+	// otherwise.
 	class VelocityBasedSpeedScaleNode : public SpeedScaleBaseNode
 	{
 	public:
 		static constexpr const char* c_TypeName = "VelocityBasedSpeedScale";
-		using SpeedScaleBaseNode::SpeedScaleBaseNode;
+		explicit VelocityBasedSpeedScaleNode(const AnimationNodeInstantiation& instantiation);
 	protected:
 		float CalculateSpeedMultiplier(GraphContext& context) const override;
+	private:
+		const ClipReferenceNode* m_Clip = nullptr;
 	};
 
 	// Registers the SpeedScale, DurationScale and VelocityBasedSpeedScale node types.

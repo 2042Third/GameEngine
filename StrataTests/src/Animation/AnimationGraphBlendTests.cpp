@@ -447,6 +447,49 @@ TEST_SUITE("Animation.Graph.Blend1D")
 			CHECK(blend.GetCurrentTime() == doctest::Approx(expected).epsilon(1.0e-3));
 		}
 	}
+
+	TEST_CASE("VelocityBlend places its clips at their average root speeds and blends them by the speed asked for")
+	{
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		// Run: 4 units in 1 second; Walk: 3 units in 2 seconds (1.5 per second). Run comes first: the sources are sorted.
+		const Ref<AnimationClip> run = CreateWaveClip(1.0f, 4.0f, "Run");
+		const Ref<AnimationClip> walk = CreateWaveClip(2.0f, 3.0f, "Walk");
+		const std::vector<Ref<Asset>> resources { run, walk };
+		struct Case
+		{
+			float Speed;
+			int16_t Source0;
+			int16_t Source1;
+			float Weight;
+		};
+		for (const Case& test : { Case { 2.75f, 1, 0, 0.5f }, Case { 1.0f, 1, -1, 0.0f }, Case { 9.0f, 0, -1, 0.0f } })
+		{
+			CAPTURE(test.Speed);
+			const Json content = GraphContentJson(
+				JsonArray({ NodeJson("Run", "Clip", { { "Clip", "00000000000000C4" } }), NodeJson("Walk", "Clip", { { "Clip", "00000000000000C2" } }),
+					NodeJson("Speed", "FloatParameter", { { "Parameter", "Speed" } }), { { "Id", "Blend" }, { "Type", "VelocityBlend" }, { "DynamicInputs", 2 } } }),
+				JsonArray({ LinkJson("Speed", "Blend", "Parameter"), LinkJson("Run", "Blend", "Source0"), LinkJson("Walk", "Blend", "Source1"),
+					LinkJson("Blend", "$Result", "Pose") }),
+				JsonArray({ FloatParameterJson("Speed", test.Speed) }));
+			GraphTestHarness harness(GraphTestHarness::Compile(content, GetBlendTestNodeRegistry()), skeleton, resources);
+			harness.Update(0.1f);
+			const VelocityBlendNode& blend = FindGraphNode<VelocityBlendNode>(harness, "Blend");
+			CHECK(blend.GetParameterization().Min == doctest::Approx(1.5f));
+			CHECK(blend.GetParameterization().Max == doctest::Approx(4.0f));
+			CHECK(blend.GetSelection().Source0 == test.Source0);
+			CHECK(blend.GetSelection().Source1 == test.Source1);
+			CHECK(blend.GetSelection().Weight == doctest::Approx(test.Weight));
+		}
+
+		// Its sources must play one clip.
+		const Json content = GraphContentJson(
+			JsonArray({ PoseJson("A", 0, 1.0f, 0), NodeJson("Walk", "Clip", { { "Clip", "00000000000000C2" } }), NodeJson("Speed", "FloatParameter", { { "Parameter", "Speed" } }),
+				{ { "Id", "Blend" }, { "Type", "VelocityBlend" }, { "DynamicInputs", 2 } } }),
+			JsonArray({ LinkJson("Speed", "Blend", "Parameter"), LinkJson("A", "Blend", "Source0"), LinkJson("Walk", "Blend", "Source1"),
+				LinkJson("Blend", "$Result", "Pose") }),
+			JsonArray({ FloatParameterJson("Speed", 1.0f) }));
+		CHECK(GraphTestHarness::GetProblem(content, GetBlendTestNodeRegistry()).find("Source0 must play one clip") != std::string::npos);
+	}
 }
 
 TEST_SUITE("Animation.Graph.Blend2D")
@@ -676,6 +719,24 @@ TEST_SUITE("Animation.Graph.Blend2D")
 		harness.Update(0.1f);
 		CHECK(harness.GetPose()[0].Translation.x == 2.0f);
 		CHECK(harness.GetInstance().GetTaskList().GetCount() == 1);
+	}
+
+	TEST_CASE("A Blend2D source without a pose stands as the rest pose, with the same share as its events")
+	{
+		// A and C pose variant 1 (shoulder at 2), B registers no pose: the rest pose (shoulder at 0) takes its share.
+		const Json sources = JsonArray({ { { "X", 0.0 }, { "Y", 0.0 } }, { { "X", 1.0 }, { "Y", 0.0 } }, { { "X", 0.0 }, { "Y", 1.0 } } });
+		const Json content = GraphContentJson(
+			JsonArray({ PoseJson("A", 1, 1.0f, 0, "A"), PoseJson("B", -1, 1.0f, 0, "B"), PoseJson("C", 1, 1.0f, 0, "C"),
+				NodeJson("X", "FloatParameter", { { "Parameter", "X" } }), NodeJson("Y", "FloatParameter", { { "Parameter", "Y" } }),
+				{ { "Id", "Blend" }, { "Type", "Blend2D" }, { "DynamicInputs", sources } } }),
+			JsonArray({ LinkJson("X", "Blend", "X"), LinkJson("Y", "Blend", "Y"), LinkJson("A", "Blend", "Source0"), LinkJson("B", "Blend", "Source1"),
+				LinkJson("C", "Blend", "Source2"), LinkJson("Blend", "$Result", "Pose") }),
+			JsonArray({ FloatParameterJson("X", 0.25f), FloatParameterJson("Y", 0.25f) }));
+		GraphTestHarness harness(content, CreateArmSkeleton(), GetBlendTestNodeRegistry());
+		harness.Update(0.1f);
+		CHECK(harness.GetPose()[0].Translation.x == doctest::Approx(0.5f * 2.0f + 0.25f * 0.0f + 0.25f * 2.0f));
+		for (const SampledEvent& event : harness.GetInstance().GetSampledEvents().GetEvents())
+			CHECK(event.Weight == doctest::Approx(event.Name == "A" ? 0.5f : 0.25f));
 	}
 
 	TEST_CASE("A Blend2D whose points cannot be triangulated does not compile")

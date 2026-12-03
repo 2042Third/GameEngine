@@ -21,36 +21,21 @@
 				{
 					"Id": "Note",
 					"Position": [
-						-960.0,
-						-100.0
+						-1440.0,
+						-140.0
 					],
 					"Size": [
-						480.0,
-						60.0
+						720.0,
+						100.0
 					],
-					"Text": "The blends, layers, masks, time scales and selectors (stream A3): a selector picks a Blend1D walk while Raised; three layers lay a blend space, an additive pose and a model-space hold over it"
+					"Text": "The blends, layers, masks, time scales and selectors (stream A3): a selector picks a Blend1D walk while Raised; five layers lay a blend space, an additive pose, a model-space hold, a velocity-scaled clip variant and a velocity blend over it. The feature run sets Hold and Stance, so the mask switch and the mask selector blend"
 				}
 			],
 			"Links": [
 				{
-					"From": "FastClip",
+					"From": "SlowClip",
 					"Pin": "Input",
 					"To": "Fast"
-				},
-				{
-					"From": "Speed",
-					"Pin": "Parameter",
-					"To": "Walk"
-				},
-				{
-					"From": "SlowClip",
-					"Pin": "Source0",
-					"To": "Walk"
-				},
-				{
-					"From": "Fast",
-					"Pin": "Source1",
-					"To": "Walk"
 				},
 				{
 					"From": "LongClip",
@@ -58,29 +43,19 @@
 					"To": "Long"
 				},
 				{
-					"From": "PacedClip",
-					"Pin": "Input",
-					"To": "Paced"
-				},
-				{
-					"From": "Speed",
-					"Pin": "DesiredVelocity",
-					"To": "Paced"
-				},
-				{
 					"From": "Speed",
 					"Pin": "Parameter",
-					"To": "Pick"
+					"To": "Walk"
+				},
+				{
+					"From": "Fast",
+					"Pin": "Source0",
+					"To": "Walk"
 				},
 				{
 					"From": "Long",
-					"Pin": "Option0",
-					"To": "Pick"
-				},
-				{
-					"From": "Paced",
-					"Pin": "Option1",
-					"To": "Pick"
+					"Pin": "Source1",
+					"To": "Walk"
 				},
 				{
 					"From": "Raised",
@@ -98,7 +73,7 @@
 					"To": "Choose"
 				},
 				{
-					"From": "Pick",
+					"From": "Idle",
 					"Pin": "Option1",
 					"To": "Choose"
 				},
@@ -183,7 +158,7 @@
 					"To": "BreathLayer"
 				},
 				{
-					"From": "Raised",
+					"From": "Hold",
 					"Pin": "Switch",
 					"To": "HoldMask"
 				},
@@ -218,6 +193,106 @@
 					"To": "HoldLayer"
 				},
 				{
+					"From": "Variant",
+					"Pin": "Parameter",
+					"To": "PacePick"
+				},
+				{
+					"From": "PaceA",
+					"Pin": "Option0",
+					"To": "PacePick"
+				},
+				{
+					"From": "PaceB",
+					"Pin": "Option1",
+					"To": "PacePick"
+				},
+				{
+					"From": "PacePick",
+					"Pin": "Input",
+					"To": "Paced"
+				},
+				{
+					"From": "Speed",
+					"Pin": "DesiredVelocity",
+					"To": "Paced"
+				},
+				{
+					"From": "Paced",
+					"Pin": "Input",
+					"To": "PaceLayer"
+				},
+				{
+					"From": "Lean",
+					"Pin": "Weight",
+					"To": "PaceLayer"
+				},
+				{
+					"From": "Raised",
+					"Pin": "Condition0",
+					"To": "StrideChoice"
+				},
+				{
+					"From": "Always",
+					"Pin": "Condition1",
+					"To": "StrideChoice"
+				},
+				{
+					"From": "StrideA",
+					"Pin": "Option0",
+					"To": "StrideChoice"
+				},
+				{
+					"From": "StrideB",
+					"Pin": "Option1",
+					"To": "StrideChoice"
+				},
+				{
+					"From": "Speed",
+					"Pin": "Parameter",
+					"To": "Stride"
+				},
+				{
+					"From": "StrideChoice",
+					"Pin": "Source0",
+					"To": "Stride"
+				},
+				{
+					"From": "StrideC",
+					"Pin": "Source1",
+					"To": "Stride"
+				},
+				{
+					"From": "Variant",
+					"Pin": "Parameter",
+					"To": "Pick"
+				},
+				{
+					"From": "StrideRest",
+					"Pin": "Option0",
+					"To": "Pick"
+				},
+				{
+					"From": "Stride",
+					"Pin": "Option1",
+					"To": "Pick"
+				},
+				{
+					"From": "Pick",
+					"Pin": "Input",
+					"To": "StrideLayer"
+				},
+				{
+					"From": "Lean",
+					"Pin": "Weight",
+					"To": "StrideLayer"
+				},
+				{
+					"From": "ForearmD",
+					"Pin": "BoneMask",
+					"To": "StrideLayer"
+				},
+				{
 					"From": "Choose",
 					"Pin": "Base",
 					"To": "Layers"
@@ -238,6 +313,16 @@
 					"To": "Layers"
 				},
 				{
+					"From": "PaceLayer",
+					"Pin": "Layer3",
+					"To": "Layers"
+				},
+				{
+					"From": "StrideLayer",
+					"Pin": "Layer4",
+					"To": "Layers"
+				},
+				{
 					"From": "Layers",
 					"Pin": "Pose",
 					"To": "$Result"
@@ -248,7 +333,7 @@
 					"Id": "Speed",
 					"Name": "Speed",
 					"Position": [
-						-960.0,
+						-1440.0,
 						0.0
 					],
 					"Properties": {
@@ -260,7 +345,7 @@
 					"Id": "Lean",
 					"Name": "Lean",
 					"Position": [
-						-960.0,
+						-1440.0,
 						80.0
 					],
 					"Properties": {
@@ -272,7 +357,7 @@
 					"Id": "Raised",
 					"Name": "Raised",
 					"Position": [
-						-960.0,
+						-1440.0,
 						160.0
 					],
 					"Properties": {
@@ -284,7 +369,7 @@
 					"Id": "Always",
 					"Name": "Always",
 					"Position": [
-						-960.0,
+						-1440.0,
 						240.0
 					],
 					"Properties": {
@@ -296,7 +381,7 @@
 					"Id": "Stance",
 					"Name": "Stance",
 					"Position": [
-						-960.0,
+						-1440.0,
 						320.0
 					],
 					"Properties": {
@@ -305,10 +390,34 @@
 					"Type": "IDParameter"
 				},
 				{
+					"Id": "Hold",
+					"Name": "Hold",
+					"Position": [
+						-1440.0,
+						400.0
+					],
+					"Properties": {
+						"Parameter": "Hold"
+					},
+					"Type": "BoolParameter"
+				},
+				{
+					"Id": "Variant",
+					"Name": "Variant",
+					"Position": [
+						-1440.0,
+						480.0
+					],
+					"Properties": {
+						"Parameter": "Variant"
+					},
+					"Type": "FloatParameter"
+				},
+				{
 					"Id": "SlowClip",
 					"Name": "SlowClip",
 					"Position": [
-						-720.0,
+						-960.0,
 						0.0
 					],
 					"Properties": {
@@ -318,10 +427,22 @@
 					"Type": "Clip"
 				},
 				{
-					"Id": "FastClip",
-					"Name": "FastClip",
+					"Id": "Fast",
+					"Name": "Fast",
 					"Position": [
 						-720.0,
+						0.0
+					],
+					"Properties": {
+						"DefaultScale": 1.5
+					},
+					"Type": "SpeedScale"
+				},
+				{
+					"Id": "LongClip",
+					"Name": "LongClip",
+					"Position": [
+						-960.0,
 						80.0
 					],
 					"Properties": {
@@ -331,16 +452,16 @@
 					"Type": "Clip"
 				},
 				{
-					"Id": "Fast",
-					"Name": "Fast",
+					"Id": "Long",
+					"Name": "Long",
 					"Position": [
-						-480.0,
+						-720.0,
 						80.0
 					],
 					"Properties": {
-						"DefaultScale": 1.5
+						"DefaultDuration": 2.0
 					},
-					"Type": "SpeedScale"
+					"Type": "DurationScale"
 				},
 				{
 					"DynamicInputs": [
@@ -354,7 +475,7 @@
 					"Id": "Walk",
 					"Name": "Walk",
 					"Position": [
-						-240.0,
+						-480.0,
 						0.0
 					],
 					"Properties": {
@@ -363,81 +484,21 @@
 					"Type": "Blend1D"
 				},
 				{
-					"Id": "LongClip",
-					"Name": "LongClip",
-					"Position": [
-						-720.0,
-						240.0
-					],
-					"Properties": {
-						"Clip": "149C5DE55254DA1F",
-						"Speed": 1.0
-					},
-					"Type": "Clip"
-				},
-				{
-					"Id": "Long",
-					"Name": "Long",
+					"Id": "Idle",
+					"Name": "Idle",
 					"Position": [
 						-480.0,
-						240.0
+						160.0
 					],
-					"Properties": {
-						"DefaultDuration": 2.0
-					},
-					"Type": "DurationScale"
-				},
-				{
-					"Id": "PacedClip",
-					"Name": "PacedClip",
-					"Position": [
-						-720.0,
-						320.0
-					],
-					"Properties": {
-						"Clip": "149C5DE55254DA1F",
-						"Speed": 1.0
-					},
-					"Type": "Clip"
-				},
-				{
-					"Id": "Paced",
-					"Name": "Paced",
-					"Position": [
-						-480.0,
-						320.0
-					],
-					"Properties": {
-						"DefaultVelocity": 0.5
-					},
-					"Type": "VelocityBasedSpeedScale"
-				},
-				{
-					"DynamicInputs": [
-						{
-							"Weight": 1
-						},
-						{
-							"Weight": 2
-						}
-					],
-					"Id": "Pick",
-					"Name": "Pick",
-					"Position": [
-						-240.0,
-						240.0
-					],
-					"Properties": {
-						"IgnoreInvalidOptions": true
-					},
-					"Type": "ParameterizedSelector"
+					"Properties": {},
+					"Type": "ReferencePose"
 				},
 				{
 					"DynamicInputs": 2,
 					"Id": "Choose",
 					"Name": "Choose",
 					"Position": [
-						0.0,
+						-240.0,
 						0.0
 					],
 					"Properties": {},
@@ -447,8 +508,8 @@
 					"Id": "AimLow",
 					"Name": "AimLow",
 					"Position": [
-						-720.0,
-						480.0
+						-960.0,
+						320.0
 					],
 					"Properties": {
 						"Clip": "149C5DE55254DA1F",
@@ -460,8 +521,8 @@
 					"Id": "AimRest",
 					"Name": "AimRest",
 					"Position": [
-						-720.0,
-						560.0
+						-960.0,
+						400.0
 					],
 					"Properties": {},
 					"Type": "ReferencePose"
@@ -470,8 +531,8 @@
 					"Id": "AimHigh",
 					"Name": "AimHigh",
 					"Position": [
-						-720.0,
-						640.0
+						-960.0,
+						480.0
 					],
 					"Properties": {
 						"Clip": "149C5DE55254DA1F",
@@ -497,8 +558,8 @@
 					"Id": "Aim",
 					"Name": "Aim",
 					"Position": [
-						-480.0,
-						560.0
+						-720.0,
+						400.0
 					],
 					"Properties": {},
 					"Type": "Blend2D"
@@ -507,8 +568,8 @@
 					"Id": "ForearmA",
 					"Name": "ForearmA",
 					"Position": [
-						-720.0,
-						720.0
+						-960.0,
+						560.0
 					],
 					"Properties": {
 						"Mask": "Forearm"
@@ -519,8 +580,8 @@
 					"Id": "HalfA",
 					"Name": "HalfA",
 					"Position": [
-						-720.0,
-						800.0
+						-960.0,
+						640.0
 					],
 					"Properties": {
 						"Weight": 0.5
@@ -531,8 +592,8 @@
 					"Id": "AimMask",
 					"Name": "AimMask",
 					"Position": [
-						-480.0,
-						760.0
+						-720.0,
+						600.0
 					],
 					"Properties": {},
 					"Type": "BoneMaskBlend"
@@ -542,7 +603,7 @@
 					"Name": "AimLayer",
 					"Position": [
 						-240.0,
-						560.0
+						400.0
 					],
 					"Properties": {
 						"IgnoreEvents": true,
@@ -554,8 +615,8 @@
 					"Id": "Breath",
 					"Name": "Breath",
 					"Position": [
-						-480.0,
-						880.0
+						-720.0,
+						720.0
 					],
 					"Properties": {},
 					"Type": "ZeroPose"
@@ -564,8 +625,8 @@
 					"Id": "Calm",
 					"Name": "Calm",
 					"Position": [
-						-720.0,
-						960.0
+						-960.0,
+						800.0
 					],
 					"Properties": {
 						"Weight": 0.25
@@ -576,8 +637,8 @@
 					"Id": "ForearmB",
 					"Name": "ForearmB",
 					"Position": [
-						-720.0,
-						1040.0
+						-960.0,
+						880.0
 					],
 					"Properties": {
 						"Mask": "Forearm"
@@ -593,8 +654,8 @@
 					"Id": "StanceMask",
 					"Name": "StanceMask",
 					"Position": [
-						-480.0,
-						960.0
+						-720.0,
+						840.0
 					],
 					"Properties": {
 						"BlendTime": 0.25,
@@ -607,7 +668,7 @@
 					"Name": "BreathLayer",
 					"Position": [
 						-240.0,
-						880.0
+						720.0
 					],
 					"Properties": {
 						"BlendMode": "Additive"
@@ -618,8 +679,8 @@
 					"Id": "HoldClip",
 					"Name": "HoldClip",
 					"Position": [
-						-480.0,
-						1120.0
+						-720.0,
+						960.0
 					],
 					"Properties": {
 						"Clip": "149C5DE55254DA1F",
@@ -631,8 +692,8 @@
 					"Id": "ForearmC",
 					"Name": "ForearmC",
 					"Position": [
-						-720.0,
-						1200.0
+						-960.0,
+						1040.0
 					],
 					"Properties": {
 						"Mask": "Forearm"
@@ -643,8 +704,8 @@
 					"Id": "Whole",
 					"Name": "Whole",
 					"Position": [
-						-720.0,
-						1280.0
+						-960.0,
+						1120.0
 					],
 					"Properties": {},
 					"Type": "FixedWeightBoneMask"
@@ -653,8 +714,8 @@
 					"Id": "HoldMask",
 					"Name": "HoldMask",
 					"Position": [
-						-480.0,
-						1200.0
+						-720.0,
+						1080.0
 					],
 					"Properties": {
 						"BlendTime": 0.2,
@@ -667,7 +728,7 @@
 					"Name": "HoldLayer",
 					"Position": [
 						-240.0,
-						1120.0
+						1040.0
 					],
 					"Properties": {
 						"BlendMode": "ModelSpace"
@@ -675,11 +736,192 @@
 					"Type": "Layer"
 				},
 				{
-					"DynamicInputs": 3,
+					"Id": "PaceA",
+					"Name": "PaceA",
+					"Position": [
+						-960.0,
+						1200.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F",
+						"Speed": 1.0
+					},
+					"Type": "Clip"
+				},
+				{
+					"Id": "PaceB",
+					"Name": "PaceB",
+					"Position": [
+						-960.0,
+						1280.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F",
+						"Speed": 0.8
+					},
+					"Type": "Clip"
+				},
+				{
+					"DynamicInputs": [
+						{
+							"Weight": 1
+						},
+						{
+							"Weight": 1
+						}
+					],
+					"Id": "PacePick",
+					"Name": "PacePick",
+					"Position": [
+						-720.0,
+						1240.0
+					],
+					"Properties": {
+						"IgnoreInvalidOptions": true
+					},
+					"Type": "ParameterizedClipSelector"
+				},
+				{
+					"Id": "Paced",
+					"Name": "Paced",
+					"Position": [
+						-480.0,
+						1240.0
+					],
+					"Properties": {
+						"DefaultVelocity": 0.5
+					},
+					"Type": "VelocityBasedSpeedScale"
+				},
+				{
+					"Id": "PaceLayer",
+					"Name": "PaceLayer",
+					"Position": [
+						-240.0,
+						1240.0
+					],
+					"Properties": {},
+					"Type": "Layer"
+				},
+				{
+					"Id": "StrideA",
+					"Name": "StrideA",
+					"Position": [
+						-1200.0,
+						1440.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F",
+						"Speed": 1.0
+					},
+					"Type": "Clip"
+				},
+				{
+					"Id": "StrideB",
+					"Name": "StrideB",
+					"Position": [
+						-1200.0,
+						1520.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F",
+						"Speed": 1.2
+					},
+					"Type": "Clip"
+				},
+				{
+					"DynamicInputs": 2,
+					"Id": "StrideChoice",
+					"Name": "StrideChoice",
+					"Position": [
+						-960.0,
+						1480.0
+					],
+					"Properties": {},
+					"Type": "ClipSelector"
+				},
+				{
+					"Id": "StrideC",
+					"Name": "StrideC",
+					"Position": [
+						-960.0,
+						1600.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F",
+						"Speed": 1.5
+					},
+					"Type": "Clip"
+				},
+				{
+					"DynamicInputs": 2,
+					"Id": "Stride",
+					"Name": "Stride",
+					"Position": [
+						-720.0,
+						1520.0
+					],
+					"Properties": {},
+					"Type": "VelocityBlend"
+				},
+				{
+					"Id": "StrideRest",
+					"Name": "StrideRest",
+					"Position": [
+						-720.0,
+						1640.0
+					],
+					"Properties": {},
+					"Type": "ReferencePose"
+				},
+				{
+					"DynamicInputs": [
+						{
+							"Weight": 1
+						},
+						{
+							"Weight": 1
+						}
+					],
+					"Id": "Pick",
+					"Name": "Pick",
+					"Position": [
+						-480.0,
+						1560.0
+					],
+					"Properties": {
+						"IgnoreInvalidOptions": true
+					},
+					"Type": "ParameterizedSelector"
+				},
+				{
+					"Id": "ForearmD",
+					"Name": "ForearmD",
+					"Position": [
+						-480.0,
+						1680.0
+					],
+					"Properties": {
+						"Mask": "Forearm"
+					},
+					"Type": "BoneMask"
+				},
+				{
+					"Id": "StrideLayer",
+					"Name": "StrideLayer",
+					"Position": [
+						-240.0,
+						1560.0
+					],
+					"Properties": {},
+					"Type": "Layer"
+				},
+				{
+					"DynamicInputs": 5,
 					"Id": "Layers",
 					"Name": "Layers",
 					"Position": [
-						240.0,
+						0.0,
 						0.0
 					],
 					"Properties": {
@@ -689,7 +931,7 @@
 				}
 			],
 			"ResultPosition": [
-				480.0,
+				240.0,
 				0.0
 			]
 		},
@@ -723,6 +965,18 @@
 				"Group": "",
 				"Name": "Stance",
 				"Type": "ID"
+			},
+			{
+				"Default": false,
+				"Group": "",
+				"Name": "Hold",
+				"Type": "Bool"
+			},
+			{
+				"Default": 1.0,
+				"Group": "Motion",
+				"Name": "Variant",
+				"Type": "Float"
 			}
 		]
 	},

@@ -158,11 +158,13 @@ namespace Strata
 		m_Finished = false;
 	}
 
-	void PoseTaskList::Rollback(uint32_t count)
+	void PoseTaskList::Rollback(const Marker& marker)
 	{
-		if (count >= m_Count)
+		if (marker.Refused < m_Refused)
+			m_Refused = marker.Refused;
+		if (marker.Count >= m_Count)
 			return;
-		m_Count = count;
+		m_Count = marker.Count;
 		m_HasPostPhysics = false;
 		for (uint32_t index = 0; index < m_Count; index++)
 		{

@@ -7,6 +7,8 @@
 namespace Strata
 {
 
+	class AnimationGraphDefinition;
+
 	// What blend nodes share (Esoterica's inline steps of its blend and layer nodes).
 	namespace PoseNodeHelpers
 	{
@@ -26,6 +28,10 @@ namespace Strata
 		// A fraction of a node's duration moved on by `delta` (Esoterica's Percentage::Clamp): wrapped into [0, 1) when the
 		// node loops, clamped to [0, 1] otherwise; 0 for values that are not finite.
 		float AdvancePercentage(float current, float delta, bool loop);
+
+		// Whether the node at `index` of a compiled graph plays one clip at a time (its type's IsClipReference): what a Prepare
+		// function checks of an input that must be a clip.
+		bool IsClipReference(const AnimationGraphDefinition& graph, GraphNodeIndex index);
 
 	}
 
