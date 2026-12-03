@@ -446,8 +446,10 @@ namespace Strata
 	};
 
 	// The state machines of a running graph as IAnimatorControl addresses them: by state name, in the root graph's machines
-	// first (then those nested in states), in the definition's order. A name several machines have is ambiguous: it is
-	// qualified by the StateMachine node's id, "<machine id>/<state>". Main thread, between the instance's updates.
+	// first (then those nested in states), in the definition's order. That order follows the result's inputs depth first in
+	// pin order, so a LayerBlend's Base machine comes before its layers' machines, whatever order the document lists the
+	// nodes in. A name several machines have is ambiguous: it is qualified by the StateMachine node's id,
+	// "<machine id>/<state>". Main thread, between the instance's updates.
 	namespace AnimationGraphStates
 	{
 
@@ -474,7 +476,8 @@ namespace Strata
 			double NormalizedTime = 0.0;  // Its loops plus the fraction through it
 			bool IsInTransition = false;
 		};
-		// The first root-graph machine that has started (else any that has), or none. A state requested of it and not yet
+		// The first root-graph machine that has started (else any that has), or none: with a machine in the base and one in a
+		// layer, the base's (a gesture layer's machine is never reported beside it). A state requested of it and not yet
 		// applied is the one it is in, at time 0, in transition when it fades (as version 1's Play and CrossFade answer).
 		std::optional<Info> GetCurrent(const AnimationGraphInstance& instance);
 
