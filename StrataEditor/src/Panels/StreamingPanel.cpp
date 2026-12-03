@@ -261,6 +261,8 @@ namespace Strata
 			return "Controller";
 		if (type == AssetType::ColorLookup)
 			return "Lookup";
+		if (type == AssetType::AnimationClipSetup)
+			return "Clip";
 		return AssetTypeToString(type);
 	}
 

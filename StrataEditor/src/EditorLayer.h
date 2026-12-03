@@ -104,6 +104,7 @@ namespace Strata
 		constexpr const char* c_Problems = "Problems";       // ProblemsPanel: script build diagnostics and crashes
 		constexpr const char* c_Activity = "Activity";       // ActivityPanel, opened from the viewport's agent chip or the View menu
 		constexpr const char* c_ProjectSettings = "ProjectSettings"; // ProjectSettingsPanel, opened from File > Project Settings...
+		constexpr const char* c_ClipTimeline = "ClipTimeline"; // ClipTimelinePanel: a clip setup's events, from the Content Browser or Asset tab
 		constexpr const char* c_Welcome = "Welcome"; // The launcher (WelcomePanel)
 	}
 

@@ -56,6 +56,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
 - [Audio](#audio)
 - [Animation](#animation)
   - [Animation graphs](#animation-graphs)
+  - [Animation clip setups](#animation-clip-setups)
 - [Physics](#physics)
   - [Contact recycling](#contact-recycling)
   - [Physics instruments](#physics-instruments)
@@ -2704,6 +2705,72 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   markers); the feature project's `ArmBlends.stanimator` runs every node type of the family, and its run sets `Hold` and
   `Stance` so the mask switch and selector blend.
 
+### Animation clip setups
+
+Imported clips (glTF sub-assets) carry no events. A **clip setup** (`.stclip`, `AssetType::AnimationClipSetup`,
+`Animation/AnimationClipSetup.h`) is Esoterica's clip descriptor without its resource compiler: it names an imported
+`AnimationClip` (its one reference, recorded by `AssetDependencies`), holds typed **event tracks** and says whether
+graphs may loop the clip and sample its root motion. Graphs play a setup in place of the bare clip; version 1
+controllers and an Animator's own `Clip` play clips without setups, so their events never come from one.
+
+- **Tracks** have a unique name, a type (`ID`: a named moment or span, such as a footstep sound; `Foot`: a foot phase,
+  `FootPhase`; `Transition`: a window with a `TransitionRule` and an optional marker id) and a kind (`Immediate` events
+  have no length, `Duration` events last longer than 0 seconds; Foot and Transition tracks hold durations, as
+  Esoterica's do). Times are seconds of the source clip; events are kept sorted by start. At most one track is the **sync
+  track**: one sync event per event, from its start to the next one's (the last wraps to the first), named by the
+  event's id (foot events by their phase's name, `LeftFootDown`...). Its events may not start within
+  `c_SyncStartTolerance` of each other; without a sync track the clip has the default track of one event.
+- **The document** (`AnimationClipSetup.h` has the form): `DataFromJson` refuses unknown members and members a track's
+  type or kind does not use, every limit (64 tracks, 1,024 events per track, 64 sync events, times up to an hour) and
+  every rule above, with the track and event in the message; `DataToJson` writes the canonical form. Its loader never
+  asserts (`Animation.ClipSetup.Sweep` loads truncated and flipped documents).
+- **The clip source** (the seam of `Animation/AnimationClipSource.h`, which a Clip node finds with `dynamic_cast` on its
+  resource): a setup is one once it is **bound** to its loaded clip. The loader makes it unbound (no clip to play, the
+  default sync track, no events: a Clip node given it plays nothing), so whoever makes graph instances loads a setup's
+  clip (`GetClip`) with it, waits until both are in and hands instances `GetBound(clip)`: the setup bound to that clip
+  object (`Bind`, made once and shared; made again when a re-import replaces the clip). The bound form holds events as
+  fractions of the clip (those starting past its end are left out and counted, those ending past it end at it), each
+  with text of its own (the Clip node removes an event sampled on both sides of a loop boundary by the address of its
+  name, so two events of one foot phase must not share it), and the sync track (`SyncTrack::FromMarkers`). A Clip node
+  loops a setup and samples its root motion when both its own `Loop` and `SampleRootMotion` and the setup's `Loop` and
+  `RootMotion` allow it.
+- **Event sampling** (`SampleEvents(AnimationClipEventQuery)`, Esoterica's `GetEventsForRange`): the Clip node asks for
+  one stretch per update, or two across a loop boundary (to the end, then from the start), and keeps the wrapping and
+  its duplicates to itself. In playing time (mirrored in reverse) a stretch runs from where the playhead was to where it
+  is: immediate events are sampled from where it was (included) to where it is (excluded), plus at the trailing edge
+  (the clip's end, its start in reverse) in a stretch that reaches it; duration events in every stretch that overlaps
+  them and while the playhead stands inside them, `PercentageThrough` saying how far through them it is now (1 in the
+  stretch that leaves them). Two of Esoterica's edges are fixed and tested: a clip held at its end (the node asks for
+  `[1, 1]`) no longer repeats its last frame's events, and a stretch starting exactly at a duration event's end no
+  longer samples it again. Events carry the type, foot phase, rule and length in seconds. Sampling never allocates.
+- **Edits** go through the `clip.*` commands (Animation commands) and `Editor/ClipSetupEdit` (one `AssetDocumentAction`
+  per edit, merged by key for timeline drags, `PreviewData` for the live state of a drag). Commands read the setup from
+  its file (`GetData`), never from the loaded asset a drag may be previewing. Tests: `Animation.ClipSetup` (document,
+  binding, sampling asked as the Clip node asks: each of 100,000 updates of up to a loop, of random sizes and
+  directions, samples each passed event once, in order), `Editor.Clip` (commands) and the feature project's
+  `Animations/Swing.stclip`, which must use every event type and kind, a sync track and a non-default option
+  (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
+- **A node property naming a clip** may accept several asset types (`AnimationNodeProperty::Asset` with a list of types,
+  `AnimationNodePropertyDescriptor::AcceptsAssetType`): the Clip node's `Clip` takes an `AnimationClip` or an
+  `AnimationClipSetup`; its schema names both, and the definition records such a resource with `AssetType::None` (the
+  loaded asset says which it is).
+- **The Clip Timeline** (`Panels/ClipTimelinePanel`, closed by default, docked with the Console) edits the clip setup
+  the Asset tab inspected last: a double click on a `.stclip` in the Content Browser, the Asset tab's Edit Events, or a
+  clip's Set Up Events (`clip.create` beside the clip's file) opens it. It draws `UI::Timeline` (`UI/Timeline.h`, a
+  port of Esoterica's `TimelineEditor`: playback controls, a ruler that scrubs, a lane per track with a sync flag button,
+  Ctrl and the wheel to zoom, Shift and the wheel to pan, Space, the arrows and Delete while focused). Times snap to,
+  and the arrows and the readout count, the clip's own frames (`AnimationClip::EstimateFrameRate`, from its shortest key
+  step; 30 a second when the keys do not tell). The widget changes no data: it reports drags, adds, deletes and flag
+  clicks, and the panel runs a `clip.*` command for each, one undo step. A drag (on the timeline or in the Start and
+  Duration fields) shows the dragged event through `ClipSetupEdit::PreviewData` and keeps its index while it lasts (the
+  shown copy is not sorted again); on release the panel restores the saved setup first and then runs `clip.moveEvent`
+  with the index the event had; Escape restores the setup. When something else replaces the loaded setup during a drag
+  (an agent's command, an undo, a reload) the drag ends without writing or restoring anything. While the scene is edited
+  the playhead poses the selected animator with the setup's clip (`AnimationPreview`, the panel's own request: it ends
+  only that one); the toolbar says why nothing is posed (no animator selected, a skeleton without the clip's joints, a
+  failed preview). Tests: `Editor.UI.ClipTimeline` (real input on the panel, checking the loaded setup, the file and
+  the undo history).
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the
@@ -3905,8 +3972,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   than wanted in the warning color). Where the table is narrow it drops Pins, CPU MB, Last used and then Mip before the
   asset's name gets less than 14 text heights, and the overview stacks above the table where beside it the table would be
   too narrow even then. Its Type column is as wide as the longest type it names (`StreamingPanel::GetTypeLabel`: the
-  animation clip and controller go by "Animation" and "Controller"; the row's tooltip names the type in full), so keep new
-  types' labels about as short, or the laptop layouts change.
+  animation clip, controller and clip setup go by "Animation", "Controller" and "Clip"; the row's tooltip names the type
+  in full), so keep new types' labels about as short, or the laptop layouts change.
 - **`world.cook`** (`Editor/EditorWorldCommands.cpp`, deferred: it reads cells off the frame) measures a world's cells into
   its index (entities, bodies, bounds, closure bytes, `MaxBodiesInRadius`), re-reading only cells whose files changed; it
   waits for saves in flight (`AfterSaves`, and again before it writes) and starts again when the World document was
@@ -4263,6 +4330,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   edit, whose fields never get narrower than their content needs: a narrow tab scrolls the table sideways); the
   Inspector shows a playing animator's state (a cross-fade as the state it comes from and the state it goes to,
   `AnimationSystem::GetBlendSource`) and, under a heading of their own, its parameters.
+
+- **Clip commands** (`Editor/Commands/ClipCommands.cpp`, toolset `animation`): `clip.create {path, source, loop?,
+  rootMotion?, tracks?}` makes a `.stclip` of an imported clip; `clip.setEvents {clip, tracks}` replaces every track;
+  `clip.setOptions {clip, source?, loop?, rootMotion?}`; `clip.addEvent {clip, track, start, duration?, id?, foot?,
+  rule?, trackType?}` (a track that does not exist is made: its type from `trackType`, immediate without a duration);
+  `clip.moveEvent {clip, track, event, start?, duration?, toTrack?}` (events by index in their track, by start time;
+  another track of the same type and kind); `clip.removeEvent {clip, track, event}`; `clip.setSyncTrack {clip, track |
+  null, fillGaps?}` (`fillGaps` stretches a duration track's events to tile the clip, Esoterica's
+  `FillGapsForDurationItems`) and `clip.info {clip}` (the content, the source clip's name and duration, the sync track
+  it makes in fractions, `droppedEvents`). Tracks and events take the document's form; every edit is checked against
+  the source clip's duration (events may not end after it) and is one undo step through `ClipSetupEdit::SetData`; edits
+  answer as `clip.info` does, `addEvent` and `moveEvent` with the event's track and new index.
 
 ### Stepping a paused game
 

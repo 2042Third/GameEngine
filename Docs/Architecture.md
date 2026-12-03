@@ -290,8 +290,8 @@ reference), `AssetImporter` with the built-in importers
 (`AssetImporters.cpp`, `GltfImporter`, `TextureImporter`), `AssetLoaderRegistry` (the loaders, registered by the
 modules that own the types) and `BuiltinAssets` (fixed handles; the owning module provides each object through a
 factory). The asset types are Scene, Prefab, Model, Mesh, Material, Texture, AudioClip, Font, Skeleton, AnimationClip,
-AnimationController and World (`AssetTypes.h`; the animation types belong to the Animation module, World to the World
-module). See
+AnimationController, World, ColorLookup and AnimationClipSetup (`AssetTypes.h`; the animation types belong to the
+Animation module, World to the World module). See
 [Asset pipeline](#asset-pipeline) and [Streaming and residency](#streaming-and-residency).
 
 **Renderer** (`Renderer/`). `GraphicsDevice` is the device interface (NVRHI on Vulkan, implemented in
@@ -493,8 +493,10 @@ the module registers the engine service `IAudioOutput` (master volume). Details:
 **Animation** (`Animation/`). Skeletal animation: the assets `Skeleton` (joint names, parents in topological order, rest
 pose; the cooked `STSK` form), `AnimationClip` (per-joint translation, rotation and scale channels with step, linear and
 cubic spline interpolation, bound to skeletons by joint name; the cooked `STAC` form; `ReduceKeys` is the importer's
-keyframe reduction) and `AnimationController` (the `.stanimator` document: parameters, states, transitions, events);
-`AnimatorInstance` (one animator's playback: state machine, cross-fades, events, root motion, poses) and
+keyframe reduction), `AnimationController` (the `.stanimator` document: parameters, states, transitions, events) and
+`AnimationClipSetup` (the `.stclip` document: a clip's typed event tracks, sync track, looping and root motion; bound
+to its loaded clip, the `AnimationClipSource` graphs' Clip nodes play); `AnimatorInstance` (one animator's playback: state machine, cross-fades,
+events, root motion, poses) and
 `AnimationSystem`, the "Animation" scene system (Play only), which offers the scene services `ISkinningPoses`,
 `IAnimatorControl` and `IAnimationEventSource`. `AnimationTypes.h` has the joint pose and its math. See
 [Animation](#animation).
@@ -644,7 +646,8 @@ RegisterPhysicsModule      Physics/PhysicsRegistration.cpp     its components (P
 RegisterAudioModule        Audio/AudioRegistration.cpp         its components (AudioComponents.cpp); AudioClip loader, "Audio"
                                                                system
 RegisterAnimationModule    Animation/AnimationRegistration.cpp its components (AnimationComponents.cpp: Skin, Animator,
-                                                               AttachToJoint); Skeleton, AnimationClip, AnimationController loaders,
+                                                               AttachToJoint); Skeleton, AnimationClip, AnimationController,
+                                                               AnimationClipSetup loaders,
                                                                "Animation" system
 RegisterScriptingModule    Scripting/ScriptingRegistration.cpp the Script component (ScriptingComponents.cpp); "Scripting" system
 RegisterWorldModule        World/WorldRegistration.cpp         its components (WorldComponents.h: World, StreamingSource); World

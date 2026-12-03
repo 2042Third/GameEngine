@@ -268,7 +268,8 @@ namespace Strata
 				const AnimationNodePropertyDescriptor& descriptor = descriptors[index];
 				if (const UUID* handle = std::get_if<UUID>(&values[index]); handle && handle->IsValid())
 				{
-					resolved.References[index] = AddResource(*handle, descriptor.Info.AssetFilter);
+					// A property accepting several types records none: the loaded asset says which it is.
+					resolved.References[index] = AddResource(*handle, descriptor.AssetTypes.size() > 1 ? AssetType::None : descriptor.Info.AssetFilter);
 					continue;
 				}
 				const std::string* name = std::get_if<std::string>(&values[index]);

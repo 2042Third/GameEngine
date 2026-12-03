@@ -1,6 +1,7 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 
+#include "Strata/Core/Assert.h"
 #include "Strata/Reflection/PropertyJson.h"
 
 #include <algorithm>
@@ -241,8 +242,15 @@ namespace Strata
 
 		AnimationNodePropertyDescriptor Asset(std::string name, AssetType type, std::string tooltip)
 		{
+			return Asset(std::move(name), std::vector<AssetType> { type }, std::move(tooltip));
+		}
+
+		AnimationNodePropertyDescriptor Asset(std::string name, std::vector<AssetType> types, std::string tooltip)
+		{
+			ST_CORE_ASSERT(!types.empty(), "Asset property '{}' accepts no asset type", name);
 			AnimationNodePropertyDescriptor property = MakeProperty(std::move(name), PropertyType::Asset, UUID::Null(), std::move(tooltip));
-			property.Info.AssetFilter = type;
+			property.Info.AssetFilter = types.empty() ? AssetType::None : types.front();
+			property.AssetTypes = std::move(types);
 			return property;
 		}
 
@@ -284,6 +292,15 @@ namespace Strata
 			return property;
 		}
 
+	}
+
+	bool AnimationNodePropertyDescriptor::AcceptsAssetType(AssetType type) const
+	{
+		if (Info.Type != PropertyType::Asset || type == AssetType::None)
+			return false;
+		if (AssetTypes.empty())
+			return Info.AssetFilter == AssetType::None || Info.AssetFilter == type;
+		return std::find(AssetTypes.begin(), AssetTypes.end(), type) != AssetTypes.end();
 	}
 
 	const PropertyValue* AnimationNodePropertyView::Find(std::string_view name) const
@@ -609,12 +626,31 @@ namespace Strata
 			case PropertyType::Asset:
 			{
 				schema = { { "type", nlohmann::json::array({ "string", "null" }) } };
+				// The types the property lists itself (AnimationNodeProperty::Asset with several types), or its filter with the
+				// types the registry accepts for it (AcceptAssetType): "an AnimationClip or AnimationClipSetup".
+				std::vector<AssetType> accepted = property.AssetTypes;
+				if (accepted.empty() && info.AssetFilter != AssetType::None)
+					accepted.push_back(info.AssetFilter);
+				if (registry && info.AssetFilter != AssetType::None)
+				{
+					for (const AssetType type : registry->GetAcceptedAssetTypes(info.AssetFilter))
+					{
+						if (std::find(accepted.begin(), accepted.end(), type) == accepted.end())
+							accepted.push_back(type);
+					}
+				}
 				std::string types;
-				const std::vector<AssetType> accepted = registry ? registry->GetAcceptedAssetTypes(info.AssetFilter) : std::vector<AssetType> { info.AssetFilter };
 				for (size_t index = 0; index < accepted.size(); index++)
 					types += fmt::format("{}{}", index == 0 ? "" : index + 1 == accepted.size() ? " or " : ", ", AssetTypeToString(accepted[index]));
-				description += fmt::format("{}An asset handle (16 hexadecimal digits) of {}, or null", description.empty() ? "" : ". ",
-					info.AssetFilter == AssetType::None ? std::string("any asset") : fmt::format("an asset of type {}", types));
+				if (types.empty())
+					types = "any asset";
+				else
+				{
+					const char first = types.front();
+					const bool vowel = first == 'A' || first == 'E' || first == 'I' || first == 'O' || first == 'U';
+					types = fmt::format("a{} {}", vowel ? "n" : "", types);
+				}
+				description += fmt::format("{}An asset handle (16 hexadecimal digits) of {}, or null", description.empty() ? "" : ". ", types);
 				break;
 			}
 			case PropertyType::Entity: schema = { { "type", "null" } }; break;

@@ -6,6 +6,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/ThumbnailCache.h"
+#include "Panels/ClipTimelinePanel.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
@@ -323,9 +324,12 @@ namespace Strata
 				RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "scene.open", { { "scene", UUIDToJson(item.Handle) } });
 			return;
 		}
-		// Anything else in the Asset tab (inspecting it again brings the tab forward).
+		// Anything else in the Asset tab (inspecting it again brings the tab forward); a clip setup's events also in the Clip
+		// Timeline, which shows the clip setup inspected last.
 		m_InspectedFromHere = item.Handle;
 		context.SetInspectedAsset(item.Handle);
+		if (item.Type == AssetType::AnimationClipSetup && panelContext.Shell)
+			panelContext.Shell->ShowPanel(ClipTimelinePanel::c_PanelId);
 	}
 
 	void ContentBrowserPanel::BeginRename(const AssetBrowserItem& item)

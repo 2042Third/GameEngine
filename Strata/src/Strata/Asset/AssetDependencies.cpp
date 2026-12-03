@@ -11,6 +11,7 @@
 #include "Strata/World/WorldAsset.h"
 
 #if ST_WITH_ANIMATION
+	#include "Strata/Animation/AnimationClipSetup.h"
 	#include "Strata/Animation/AnimationController.h"
 #endif
 
@@ -55,6 +56,7 @@ namespace Strata
 				case AssetType::Material:            return "Material";
 				case AssetType::AnimationController: return "AnimationController";
 				case AssetType::World:               return "World";
+				case AssetType::AnimationClipSetup:  return "AnimationClipSetup";
 				default:                             return {};
 			}
 		}
@@ -211,6 +213,21 @@ namespace Strata
 #else
 			if (outError)
 				*outError = "animation controllers cannot be read: the engine has no animation module";
+			return false;
+#endif
+		}
+		else if (type == AssetType::AnimationClipSetup)
+		{
+#if ST_WITH_ANIMATION
+			// The clip it sets up.
+			std::vector<AssetHandle> setupReferences;
+			if (!AnimationClipSetup::CollectReferences(document, setupReferences, outError))
+				return false;
+			for (AssetHandle handle : setupReferences)
+				references.Add(handle);
+#else
+			if (outError)
+				*outError = "animation clip setups cannot be read: the engine has no animation module";
 			return false;
 #endif
 		}
