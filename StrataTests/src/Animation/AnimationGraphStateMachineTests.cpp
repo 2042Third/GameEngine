@@ -1038,18 +1038,41 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		data.Transitions.push_back(again);
 		REQUIRE(AnimationController::Create(data));
 
-		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data);
-		// Walk's events (by time) are dropped, the long cross-fade shortened, and the cross-fade into itself cut.
-		REQUIRE(upgrade.EventsDropped.size() == 1);
-		CHECK(upgrade.EventsDropped[0].State == "Walk");
-		CHECK(upgrade.EventsDropped[0].Count == 2);
-		REQUIRE(upgrade.Notes.size() == 3);
-		CHECK(upgrade.Notes[0].find("Walk") != std::string::npos);
-		CHECK(upgrade.Notes[1].find("at most") != std::string::npos);
-		CHECK(upgrade.Notes[2].find("restarts") != std::string::npos);
-
-		const Json document = AnimationControllerUpgrade::MakeDocument(upgrade.Content);
+		// Walk's events (by time) go to a clip setup of its clip: one ID track of an event per version 1 event.
+		const std::vector<AnimationControllerUpgrade::StateClipSetup> setups = AnimationControllerUpgrade::PlanClipSetups(data);
+		REQUIRE(setups.size() == 1);
+		CHECK(setups[0].State == 1);
+		CHECK(setups[0].Data.Clip == UUID(c_WalkHandle));
+		CHECK(setups[0].Data.Loop);
+		REQUIRE(setups[0].Data.Tracks.size() == 1);
+		const AnimationEventTrack& track = setups[0].Data.Tracks[0];
+		CHECK(track.Name == AnimationControllerUpgrade::c_EventTrackName);
+		CHECK(track.Type == AnimationEventType::ID);
+		CHECK(track.Kind == AnimationEventTrackKind::Immediate);
+		REQUIRE(track.Events.size() == data.States[1].Events.size());
+		for (size_t index = 0; index < track.Events.size(); index++)
+		{
+			CHECK(track.Events[index].ID == data.States[1].Events[index].Name);
+			CHECK(track.Events[index].StartTime == data.States[1].Events[index].Time);
+		}
 		std::string error;
+		CHECK_MESSAGE(AnimationClipSetup::Validate(setups[0].Data, &error), error);
+
+		// Without the setup's handle Walk plays its bare clip and its events are dropped; with it, its Clip node plays the
+		// setup. The long cross-fade is shortened, and the cross-fade into itself fades from a frozen pose.
+		const AnimationControllerUpgrade::Result bare = AnimationControllerUpgrade::Upgrade(data, {});
+		REQUIRE(bare.Notes.size() == 3);
+		CHECK(bare.Notes[0].find("Walk") != std::string::npos);
+		CHECK(bare.Notes[0].find("dropped") != std::string::npos);
+		const AssetHandle setupHandle = UUID(0x5E7);
+		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data, std::span<const AssetHandle>(&setupHandle, 1));
+		REQUIRE(upgrade.Notes.size() == 2);
+		CHECK(upgrade.Notes[0].find("at most") != std::string::npos);
+		CHECK(upgrade.Notes[1].find("frozen pose") != std::string::npos);
+		const Json document = Json::parse(upgrade.Document);
+		CHECK(Json::parse(bare.Document).dump().find(UUID(c_WalkHandle).ToString()) != std::string::npos);
+		CHECK(document.dump().find(setupHandle.ToString()) != std::string::npos);
+		CHECK(document.dump().find(UUID(c_WalkHandle).ToString()) == std::string::npos);
 		const Ref<AnimationController> controller = AnimationController::FromJson(document, GetCoreTestNodeRegistry(), &error);
 		REQUIRE_MESSAGE(controller, error);
 		REQUIRE(controller->IsGraph());
@@ -1303,9 +1326,9 @@ TEST_SUITE("Animation.Graph.StateMachine")
 		std::vector<AnimatorFiredEvent> fired;
 		animator.Start();
 
-		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data);
+		const AnimationControllerUpgrade::Result upgrade = AnimationControllerUpgrade::Upgrade(data, {});
 		std::string error;
-		const Ref<AnimationController> controller = AnimationController::FromJson(AnimationControllerUpgrade::MakeDocument(upgrade.Content), GetCoreTestNodeRegistry(), &error);
+		const Ref<AnimationController> controller = AnimationController::FromJson(Json::parse(upgrade.Document), GetCoreTestNodeRegistry(), &error);
 		REQUIRE_MESSAGE(controller, error);
 		REQUIRE_MESSAGE(controller->GetGraph(), controller->GetGraphProblem());
 		std::vector<Ref<Asset>> resources;

@@ -15,12 +15,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
 {
 
 	class AnimationNodeRegistry;
+	class AssetDocumentAction;
 	class AssetManagerBase;
 	class EditorAssetManager;
 	class EditorContext;
@@ -107,6 +109,14 @@ namespace Strata
 		// non-empty merge key are one step. Fails, changing nothing, without a project, for assets that are not controllers of
 		// the project (InvalidParameters) and for invalid content (InvalidParameters, with the reason).
 		bool SetControllerData(EditorContext& context, AssetHandle controller, const AnimationControllerData& data, const std::string& name,
+			const std::string& mergeKey = {}, std::string* outError = nullptr, EditorCommandError* outErrorKind = nullptr);
+		// Writes a whole animation controller document (".stanimator", either version) over a controller of the open project
+		// and publishes it, as SetControllerData does, and returns its undo step named `name` unrecorded, for the caller to
+		// record alone or in a group (animation.upgradeController records it with the clip setups it creates); a document
+		// equal to the file is not written and gives a step that changes nothing (IsNoOp). Fails (null), changing nothing,
+		// without a project (Failed), for assets that are not controllers of the project and documents the loader refuses
+		// (InvalidParameters, with the reason), and when the file cannot be read or written (Failed).
+		Scope<AssetDocumentAction> WriteControllerDocument(EditorContext& context, AssetHandle controller, std::string_view document, const std::string& name,
 			const std::string& mergeKey = {}, std::string* outError = nullptr, EditorCommandError* outErrorKind = nullptr);
 		// An animation graph controller document (".stanimator" version 2) with `data` as its graph, validated against the registry
 		// (AnimationController::CreateGraph: data that does not compile is kept) and written in the canonical form.

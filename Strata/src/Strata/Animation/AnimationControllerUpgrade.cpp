@@ -2,8 +2,12 @@
 #include "Strata/Animation/AnimationControllerUpgrade.h"
 
 #include "Strata/Animation/Graph/StateMachineNode.h"
+#include "Strata/Core/JsonUtils.h"
+
+#include <nlohmann/json.hpp>
 
 #include <string>
+#include <utility>
 
 namespace Strata
 {
@@ -34,14 +38,15 @@ namespace Strata
 				return json;
 			}
 
-			nlohmann::json StateJson(const AnimationState& state, uint32_t index)
+			// `clip`: what the state's Clip node plays (its clip, or the setup carrying its events).
+			nlohmann::json StateJson(const AnimationState& state, uint32_t index, AssetHandle clip)
 			{
 				const std::string id = StateId(index);
 				nlohmann::json node;
 				if (state.Clip.IsValid())
 				{
 					node = { { "Id", id + "Clip" }, { "Type", "Clip" },
-						{ "Properties", { { "Clip", state.Clip.ToString() }, { "Speed", state.Speed }, { "Loop", state.Loop } } } };
+						{ "Properties", { { "Clip", clip.ToString() }, { "Speed", state.Speed }, { "Loop", state.Loop } } } };
 				}
 				else
 				{
@@ -80,7 +85,10 @@ namespace Strata
 				}
 				const bool toSelf = fromAny ? transition.CanTransitionToSelf : transition.From == transition.To;
 				if (toSelf && duration > 0.0f)
-					notes.push_back(fmt::format("The transition from {} to {} restarts {} at once (version 1 cross-fades a state into itself)", from, to, to));
+				{
+					notes.push_back(fmt::format("The transition from {} to {} restarts {} and fades it in over a frozen pose of what played (version 1 keeps "
+						"the old copy moving while it fades out)", from, to, to));
+				}
 
 				// Version 1 starts a state at its start and moves it from the next update on.
 				nlohmann::json transitionProperties = { { "Duration", duration }, { "TimeMatch", "OffsetTimeInSeconds" }, { "TimeOffset", 0.0f } };
@@ -97,23 +105,69 @@ namespace Strata
 
 		}
 
-		Result Upgrade(const AnimationControllerData& data)
+		std::vector<StateClipSetup> PlanClipSetups(const AnimationControllerData& data)
+		{
+			std::vector<StateClipSetup> setups;
+			for (uint32_t index = 0; index < data.States.size(); index++)
+			{
+				const AnimationState& state = data.States[index];
+				if (state.Events.empty() || !state.Clip.IsValid())
+					continue;
+				StateClipSetup setup;
+				setup.State = index;
+				setup.Data.Clip = state.Clip;
+				setup.Data.Loop = state.Loop;
+				AnimationEventTrack track;
+				track.Name = c_EventTrackName;
+				track.Type = AnimationEventType::ID;
+				track.Kind = AnimationEventTrackKind::Immediate;
+				for (const AnimationEvent& event : state.Events)
+				{
+					AnimationClipEvent clipEvent;
+					clipEvent.StartTime = event.Time;
+					clipEvent.ID = event.Name;
+					track.Events.push_back(std::move(clipEvent));
+				}
+				setup.Data.Tracks.push_back(std::move(track));
+				setups.push_back(std::move(setup));
+			}
+			return setups;
+		}
+
+		Result Upgrade(const AnimationControllerData& data, std::span<const AssetHandle> clipSetups)
 		{
 			Result result;
 			nlohmann::json parameters = nlohmann::json::array();
 			for (const AnimationParameter& parameter : data.Parameters)
 				parameters.push_back(ParameterJson(parameter));
 
+			// What each state's Clip node plays: the setup carrying its events where it has one.
+			std::vector<AssetHandle> stateClips(data.States.size());
+			for (uint32_t index = 0; index < data.States.size(); index++)
+				stateClips[index] = data.States[index].Clip;
+			const std::vector<StateClipSetup> planned = PlanClipSetups(data);
+			for (size_t setup = 0; setup < planned.size(); setup++)
+			{
+				if (setup < clipSetups.size() && clipSetups[setup].IsValid())
+					stateClips[planned[setup].State] = clipSetups[setup];
+			}
+
 			nlohmann::json states = nlohmann::json::array();
 			for (uint32_t index = 0; index < data.States.size(); index++)
 			{
 				const AnimationState& state = data.States[index];
-				states.push_back(StateJson(state, index));
-				if (!state.Events.empty())
+				states.push_back(StateJson(state, index, stateClips[index]));
+				if (state.Events.empty())
+					continue;
+				if (!state.Clip.IsValid())
 				{
-					result.EventsDropped.push_back(DroppedEvents { state.Name, static_cast<uint32_t>(state.Events.size()) });
-					result.Notes.push_back(fmt::format("The {} events of state {} are dropped: graphs read events from clip documents (sync and "
-						"animation events), not from controllers", state.Events.size(), state.Name));
+					result.Notes.push_back(fmt::format("The {} events of state {} are dropped: the state has no clip, and graphs read events from clip "
+						"setups", state.Events.size(), state.Name));
+				}
+				else if (stateClips[index] == state.Clip)
+				{
+					result.Notes.push_back(fmt::format("The {} events of state {} are dropped: no clip setup carries them (graphs read events from clip "
+						"setups, not from controllers)", state.Events.size(), state.Name));
 				}
 			}
 			nlohmann::json transitions = nlohmann::json::array();
@@ -124,15 +178,12 @@ namespace Strata
 			nlohmann::json machine = { { "Id", "StateMachine" }, { "Type", StateMachineNode::c_TypeName }, { "Properties", { { "GlobalTransitionsFirst", true } } },
 				{ "StateMachine", { { "EntryState", StateId(entry) }, { "States", std::move(states) }, { "Transitions", std::move(transitions) } } } };
 			const nlohmann::json link = { { "From", "StateMachine" }, { "To", "$Result" }, { "Pin", "Pose" } };
-			result.Content = { { "Parameters", std::move(parameters) },
+			nlohmann::json content = { { "Parameters", std::move(parameters) },
 				{ "Graph", { { "Nodes", nlohmann::json::array({ std::move(machine) }) }, { "Links", nlohmann::json::array({ link }) } } } };
-			return result;
-		}
-
-		nlohmann::json MakeDocument(nlohmann::json content)
-		{
-			return { { "Strata", { { "Format", "AnimationController" }, { "Version", AnimationController::c_GraphFormatVersion } } },
+			const nlohmann::json document = { { "Strata", { { "Format", "AnimationController" }, { "Version", AnimationController::c_GraphFormatVersion } } },
 				{ "AnimationController", std::move(content) } };
+			result.Document = JsonUtils::Dump(document, 1, '\t') + "\n";
+			return result;
 		}
 
 	}

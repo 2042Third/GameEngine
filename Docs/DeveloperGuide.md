@@ -2632,15 +2632,21 @@ condition nodes and the tools compiler's transition order (files named in `Third
   allow, conditionally allow or block transitions) and `FootEventCondition` (foot phases).
 - **Version 1 controllers upgrade** (`AnimationControllerUpgrade.h`, command `animation.upgradeController`): one
   `StateMachine` (`GlobalTransitionsFirst`), a `Clip` (or `ReferencePose`) per state, a `ParameterConditions` per
-  transition starting its target as version 1 does (`OffsetTimeInSeconds` 0); the notes name what plays differently
-  (state events by time, which clip documents carry; cross-fades of a state into itself, which restart it; cross-fades
-  longer than 10 s). The command refuses controllers with state events unless `dropEvents` is true (footsteps would go
-  silent) and lists them in `eventsDropped`. An upgraded controller follows `AnimatorInstance`'s states, fades,
-  triggers and exit times update for update (states entered afresh keep its normalized times; see reversals).
+  transition starting its target as version 1 does (`OffsetTimeInSeconds` 0). A state with events by time gets a clip
+  setup of its clip (`PlanClipSetups`: one immediate ID track, `Events`, an event per version 1 event), which its `Clip`
+  node plays (`Upgrade(data, setupHandles)`; the document is JSON text). The command writes the setups next to the
+  controller (`<controller>.<state>.stclip`, leaving out events past their clip's end, which version 1 never reached)
+  and records them with the controller's new document (`AssetEdit::WriteControllerDocument`) as one undo step; undo
+  takes the setups to the trash. The notes name what plays differently (cross-fades of a state into itself, which fade
+  in over a frozen pose; cross-fades longer than 10 s). An upgraded controller follows `AnimatorInstance`'s states,
+  fades, triggers and exit times update for update (states entered afresh keep its normalized times; see reversals) and
+  emits its events (`AnimationControllerUpgradeTests.cpp`, with setups bound by hand until the Clip node takes setups).
 - **Tests:** `Animation.Graph.StateMachine` (synchronized feet, every time match and override, clamped durations,
-  interruptions, reversals and chain bounds, global transitions, markers, state events, conditions, layers and off
-  states, root motion and bone mask starts, forced states, the converter against `AnimatorInstance`) and
-  `Editor.Animation`; the feature project's `ArmStates.stanimator` uses every node type.
+  interruptions, reversals, chain bounds and cached-pose freezes, rollbacks, triggers read, global transitions, markers,
+  state events, conditions, layers and off states, root motion and bone mask starts, forced states and ambiguous names,
+  the converter against `AnimatorInstance` with its events), `Animation.Graph.Layers` (a real `StateMachine` as a
+  layer's input: `AnimationGraphStateMachineLayerTests.cpp`) and `Editor.Animation` (the Third-Person robot upgrades);
+  the feature project's `ArmStates.stanimator` uses every node type, and its "States Rig" is forced by script.
 
 ### Blends, layers and masks
 
@@ -4372,9 +4378,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
   | entity}` (a model's skeleton and clips, a skeleton's joints, a clip's channels, a controller's graph; an animator's
   assets and, while playing, its state and parameters; a graph's every parameter, the nodes its latest update ran and
-  its event count), `animation.upgradeController {controller, dropEvents?}` (a version 1 controller becomes a version 2
-  graph, `AnimationControllerUpgrade`: one undo step, the answer's `notes` saying what plays differently and
-  `eventsDropped` the states whose events it drops; graphs, and controllers with state events unless `dropEvents`, are
+  its event count; for a graph with a state machine its state too), `animation.upgradeController {controller}` (a
+  version 1 controller becomes a version 2 graph, `AnimationControllerUpgrade`, and its states' events clip setups next
+  to it: one undo step, the answer's `clipSetups` naming them and `notes` saying what plays differently; graphs are
   refused) and `animation.preview {entity, state?, clip?, time?, parameters?, live?, stop?}` (`parameters`: a graph's
   values by name; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
