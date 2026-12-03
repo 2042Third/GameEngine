@@ -1,7 +1,8 @@
 # Installs the build into a fresh prefix (the layout of a release archive, CMake/StrataPackaging.cmake) and makes a game with
 # the installed editor alone, the way a person who downloaded Strata does:
 #   1. `cmake --install` into <WORK_DIR>/Strata; the layout holds what a release promises and nothing else;
-#   2. the installed editor reports the version, offers the installed samples and creates a project from the basic3d template;
+#   2. the installed editor and runtime report the version; the editor offers the installed samples and creates a project
+#      from the basic3d template;
 #   3. a script is written into the project's Scripts folder; the editor builds it with the installed SDK (the build's
 #      STRATA_ENGINE_DIR must be the installation, never the source tree the editor was built from), attaches it, plays and
 #      exports the game;
@@ -105,6 +106,10 @@ set(editor "${prefix}/StrataEditor${EXECUTABLE_SUFFIX}")
 execute_process(COMMAND "${editor}" --version OUTPUT_VARIABLE output ERROR_VARIABLE output RESULT_VARIABLE result)
 if(NOT result EQUAL 0 OR NOT output MATCHES "Strata Editor ${VERSION}")
 	fail("the installed editor's --version printed '${output}' (${result}), expected 'Strata Editor ${VERSION}'")
+endif()
+execute_process(COMMAND "${prefix}/StrataRuntime${EXECUTABLE_SUFFIX}" --version OUTPUT_VARIABLE output ERROR_VARIABLE output RESULT_VARIABLE result)
+if(NOT result EQUAL 0 OR NOT output MATCHES "Strata Runtime ${VERSION} \\(")
+	fail("the installed runtime's --version printed '${output}' (${result}), expected 'Strata Runtime ${VERSION} (<commit>)'")
 endif()
 
 # Runs the installed editor with a command script, from outside the build and source trees; the output must contain every
