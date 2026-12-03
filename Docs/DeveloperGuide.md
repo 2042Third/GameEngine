@@ -821,8 +821,11 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   for the external code editor (it writes its arguments to the file), `broad-phase-churn` adds and removes bodies again and
   again, which must not grow box3d's trees without end, `run-with-environment NAME=VALUE... -- <program>` runs a program with an
   environment of its own (a test never changes its process's environment for one child, e.g. a Vulkan loader without
-  drivers for `GPU.Startup`) and, on Windows, `console-output [--interrupt-when <text>] <program>` runs a program as a
-  terminal does, pressing Ctrl+C once the console shows the text (`Tests::RunInConsole`). With
+  drivers for `GPU.Startup`, or `STRATA_ERROR_DIALOG_FILE` for the runtime's dialogs) and gives it its own streams, a
+  windowed program's too (`ProcessOutputMode::Inherit` passes a pipe, a file or the null device explicitly on Windows,
+  which starts a windowed program without standard handles otherwise), and, on Windows,
+  `console-output [--interrupt-when <text>] <program>` runs a program as a terminal does, pressing Ctrl+C once
+  the console shows the text (`Tests::RunInConsole`). With
   `STRATA_TEST_FAKE_CMAKE=succeed` it also stands in for CMake in script
   builds (`ScriptBuildSettings::CMake`), building nothing and printing the step it ran (`-- Fake CMake: -S` or
   `--build`); with `fail` it fails the build with an MSVC error and a warning in its output (diagnostics, the Problems
