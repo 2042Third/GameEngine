@@ -59,7 +59,7 @@ namespace Strata::CLI::McpToolsets
 			{ "assets", "Assets, materials, imports, projects and exports" },
 			{ "play", "Play mode, stepping, simulated input and sound" },
 			{ "scripts", "Script classes, builds, fields and the external code editor" },
-			{ "animation", "Animation controllers, graphs, clip setups (events, sync tracks) and previews" },
+			{ "animation", "Animation controllers, graphs, clip setups (events, sync tracks), previews and the graph debugger (live parameters, recordings)" },
 			{ "viewport", "The editor camera, view settings and captures" },
 			{ "streaming", "Asset residency statistics and budgets" },
 			{ "perf", "Where frames go: the frame profiler" },

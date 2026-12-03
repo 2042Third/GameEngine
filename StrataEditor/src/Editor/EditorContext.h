@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/DocumentSaver.h"
+#include "Editor/AnimationDebugger.h"
 #include "Editor/AssetBounds.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/EditorGameWindow.h"
@@ -309,6 +310,9 @@ namespace Strata
 		AnimationPreview* FindAnimationPreview() const { return m_AnimationPreview.get(); }
 		// What assets draw around their origin (asset.info's bounds), cached per content stamp.
 		AssetBounds& GetAssetBounds() { return m_AssetBounds; }
+		// The animation graph debugger: the animator the graph editor debugs while the game runs, and the recordings of
+		// animators' updates (animation.record), kept for review until the project closes. Update keeps it current.
+		AnimationDebugger& GetAnimationDebugger() { return m_AnimationDebugger; }
 		// The scene edits apply to: the running copy while playing, otherwise the edited scene.
 		const Ref<Scene>& GetActiveScene() const { return m_RuntimeScene ? m_RuntimeScene : m_EditScene; }
 
@@ -822,6 +826,7 @@ namespace Strata
 		Ref<Scene> m_EditScene;
 		Scope<AnimationPreview> m_AnimationPreview; // Of m_EditScene: declared after it, so it goes first
 		AssetBounds m_AssetBounds;
+		AnimationDebugger m_AnimationDebugger;
 		uint64_t m_PlaySession = 0;
 		uint64_t m_ReplacedFixedSteps = 0; // Fixed steps of the scenes a game switch replaced in this play session
 		uint64_t m_FrozenInputFrames = 0;  // Frames of this play session the game updated at time scale 0 without a fixed step

@@ -55,6 +55,7 @@ namespace Strata
 		RegisterInputCommands(*this);
 		RegisterStreamingCommands(*this);
 		RegisterAnimationCommands(*this);
+		RegisterAnimationDebugCommands(*this);
 		RegisterClipCommands(*this);
 		RegisterAnimationGraphCommands(*this);
 		RegisterWorldCommands(*this);

@@ -1,3 +1,4 @@
+#include "Editor/AnimationDebugger.h"
 #include "Editor/AssetEdit.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
@@ -137,31 +138,6 @@ namespace Strata
 				{ "clips", std::move(clips) } };
 		}
 
-		// A graph parameter's value as JSON: a number, a bool, an id (its hash, as text: ids keep no names at run time), a vector
-		// [x, y, z], or a target (null while unset).
-		nlohmann::json DescribeGraphParameter(GraphParameterType type, const GraphParameterValue& value)
-		{
-			switch (type)
-			{
-				case GraphParameterType::Float: return value.Float;
-				case GraphParameterType::Bool:
-				case GraphParameterType::Trigger: return value.Bool;
-				case GraphParameterType::ID: return value.ID == c_NoAnimationID ? nlohmann::json(nullptr) : nlohmann::json(fmt::format("{:016X}", value.ID));
-				case GraphParameterType::Vector: return nlohmann::json::array({ value.Vector.x, value.Vector.y, value.Vector.z });
-				case GraphParameterType::Target:
-				{
-					if (!value.Target.IsSet())
-						return nullptr;
-					const glm::vec3& position = value.Target.Transform.Translation;
-					nlohmann::json target = { { "position", { position.x, position.y, position.z } } };
-					if (value.Target.TargetKind == AnimationTarget::Kind::Joint)
-						target["joint"] = fmt::format("{:016X}", value.Target.Joint);
-					return target;
-				}
-			}
-			return nullptr;
-		}
-
 		// A preview's graph parameter values from a command's object {name: value}: numbers are Float, booleans Bool (also
 		// for triggers), strings ID and [x, y, z] arrays Vector parameters. False with the reason for other values.
 		bool ReadPreviewParameters(const nlohmann::json& values, std::vector<AnimationPreviewParameter>& outParameters, std::string& outError)
@@ -222,7 +198,7 @@ namespace Strata
 				const AnimationGraphDefinition& definition = graph->GetDefinition();
 				nlohmann::json parameters = nlohmann::json::object();
 				for (size_t index = 0; index < definition.GetParameters().size(); index++)
-					parameters[definition.GetParameters()[index].Name] = DescribeGraphParameter(definition.GetParameters()[index].Type, graph->GetParameters()[index]);
+					parameters[definition.GetParameters()[index].Name] = DescribeGraphValue(definition.GetParameters()[index].Type, graph->GetParameters()[index]);
 				nlohmann::json nodes = nlohmann::json::array();
 				for (const GraphNodeIndex node : graph->GetActiveNodes())
 					nodes.push_back(definition.GetNode(node).Path);

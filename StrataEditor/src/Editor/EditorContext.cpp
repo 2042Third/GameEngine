@@ -610,6 +610,8 @@ namespace Strata
 		// Saves in flight are written and published before anything of the project goes: closing never loses one. Through
 		// commands and the UI the project closes only once they ended, so this blocks only when the editor goes away.
 		m_DocumentSaver.FinishAll();
+		// Recordings of the project's animators are of no other project.
+		m_AnimationDebugger.Clear();
 		// So is a write of the project file: the only path that may write it on the main thread (a write that has not started
 		// runs here), reached by commands only once nothing was in flight, otherwise only when the editor goes away.
 		if (m_ProjectFileWriter)
@@ -2790,6 +2792,8 @@ namespace Strata
 			m_AnimationPreview->SetEditPose(m_Viewport.GetSettings().EditPose);
 			m_AnimationPreview->Update(timestep);
 		}
+		// The animator the graph editor debugs is snapshotted from the running game's next update on.
+		m_AnimationDebugger.Update(m_RuntimeScene.get());
 		// After the game's update and before the next input frame: taps whose frames passed let go, and input frames stop
 		// while the game is paused (a step was used up, or play mode stopped).
 		// An input sequence counts the step the game ran and gives the next one its events (taps it made end below).
