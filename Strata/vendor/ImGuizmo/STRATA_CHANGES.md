@@ -46,3 +46,6 @@ code").
    times the radius. A ring seen edge-on shows a little more than its front half, the arc grows as the ring turns
    toward the camera, and within about 6 degrees of facing it the whole ring shows and answers. Drawing uses a fixed
    array instead of `alloca`.
+7. **Whether a handle is under the mouse in this frame.** `IsOverNow()` answers from this frame's `Manipulate` calls so
+   far, where `IsOver()` answers from the previous frame's: the editor drops a click that pressed on a handle in the
+   press's own frame, also when the gizmo could not take it.

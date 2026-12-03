@@ -40,7 +40,6 @@
 #include <Strata/Scene/Components.h>
 
 #include <imgui.h>
-#include <ImGuizmo.h>
 #include <stb_image.h>
 
 #include <algorithm>
@@ -3117,9 +3116,11 @@ TEST_SUITE("GPU.Editor.Viewport")
 				gpu.GetDevice().EndFrame();
 			}
 		};
+		// By the clock, as HarnessEditor::FramesUntil waits (the picks read back the entity-ID buffer frames later).
 		const auto framesUntil = [&](const std::function<bool()>& condition)
 		{
-			for (int frame = 0; frame < 600; frame++)
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (std::chrono::steady_clock::now() < deadline)
 			{
 				if (condition())
 					return true;

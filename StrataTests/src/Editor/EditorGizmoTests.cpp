@@ -8,6 +8,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/ViewportPanel.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
 #include "UI/Theme.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
@@ -830,8 +831,20 @@ TEST_SUITE("Editor.UI.Gizmo")
 		release();
 		CHECK(rig.GetSelected() == rig.GetEntityID());
 
-		// Inside the circle, between the rings: the panel behind the gizmo, picked when the button is released.
+		// Also when the press comes in the frame the mouse arrives on the handle, which no earlier frame saw hovered.
 		const glm::vec2 inside = center + glm::vec2(0.35f, -0.35f) * ringRadius;
+		editor.Harness.MoveMouse(ImVec2(inside.x, inside.y));
+		editor.Frames(2);
+		const glm::vec2 otherOnRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[48]);
+		editor.Harness.MoveMouse(ImVec2(otherOnRing.x, otherOnRing.y));
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		CHECK(ImGuizmo::IsUsing());
+		release();
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees < 0.01f);
+
+		// Inside the circle, between the rings: the panel behind the gizmo, picked when the button is released.
 		press(inside);
 		CHECK_FALSE(ImGuizmo::IsUsing());
 		CHECK(rig.GetSelected() == rig.GetEntityID());
@@ -1132,4 +1145,102 @@ TEST_SUITE("Editor.UI.Gizmo")
 		}
 	}
 
+	TEST_CASE("While a field of another panel is being edited, the Scene view takes the wheel, and its first click picks")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Context().GetViewport().GetSettings().ShowGameUI = true;
+		// A panel of the game's UI under the gizmo, which a click there picks without a GPU.
+		const nlohmann::json canvas = editor.Run("ui.create", { { "type", "canvas" } });
+		const nlohmann::json panel = editor.Run("ui.create", { { "type", "panel" }, { "parent", canvas["entity"] }, { "size", { 800, 600 } } });
+		const UUID panelID = *UUIDFromJson(panel["entity"]);
+		rig.SetView(0.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		rig.Select(UUIDToJson(rig.GetEntityID()));
+		EditorCamera& camera = editor.Context().GetViewport().GetCamera();
+		const auto isEditingName = []() { return ImGui::GetActiveID() != 0; };
+
+		// The Inspector's name field, typed into and not confirmed: the wheel over the view still dollies the camera.
+		REQUIRE(editor.ReplaceText("Inspector.Name", "Renamed"));
+		REQUIRE(isEditingName());
+		const ViewportImageArea& image = rig.GetPanel().GetImageArea();
+		const glm::vec2 corner = image.Min + image.Size * 0.15f;
+		editor.Harness.MoveMouse(ImVec2(corner.x, corner.y));
+		editor.Frames(1);
+		const float distance = camera.GetDistance();
+		editor.Harness.ScrollMouse(1.0f);
+		editor.Frames(1);
+		CHECK(camera.GetDistance() < distance);
+		CHECK(isEditingName());
+
+		// A press on a handle ends the edit (the name is taken) and picks nothing on its release; the gizmo, which starts no
+		// drag while another panel's item is active in the press's frame, turns nothing.
+		GizmoGeometry geometry = rig.GetGeometry();
+		glm::vec2 center = geometry.GetScreenCenter();
+		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
+		editor.Harness.MoveMouse(ImVec2(onRing.x, onRing.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(isEditingName());
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+		CHECK(rig.GetEntity().GetName() == "Renamed");
+
+		// Typed into again: the first click in the view, inside the gizmo's circle off its handles, picks the panel behind it
+		// and takes the name.
+		REQUIRE(editor.ReplaceText("Inspector.Name", "Renamed again"));
+		REQUIRE(isEditingName());
+		geometry = rig.GetGeometry();
+		center = geometry.GetScreenCenter();
+		const float ringRadius = glm::length(geometry.ToScreen(GetFrontHalf(geometry, 0)[0]) - center);
+		const glm::vec2 inside = center + glm::vec2(0.35f, -0.35f) * ringRadius;
+		editor.Harness.MoveMouse(ImVec2(inside.x, inside.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(rig.GetSelected() == panelID);
+		CHECK(rig.GetEntity().GetName() == "Renamed again");
+	}
+
+	TEST_CASE("While one of the view's own chips is held, presses in the image are the chip's: a right press flies nowhere")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		const EditorCamera& camera = editor.Context().GetViewport().GetCamera();
+		const bool grid = editor.Context().GetViewport().GetSettings().ShowGrid;
+		const std::optional<UI::ItemProbe::Item> chip = UI::ItemProbe::Find("Viewport.Grid");
+		REQUIRE(chip.has_value());
+		editor.Harness.MoveMouse(chip->GetCenter());
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		REQUIRE(ImGui::GetActiveID() != 0);
+
+		// Into the image with the chip held, then a right press and a drag there.
+		const ViewportImageArea& image = rig.GetPanel().GetImageArea();
+		const glm::vec2 corner = image.Min + image.Size * 0.15f;
+		editor.Harness.MoveMouse(ImVec2(corner.x, corner.y));
+		editor.Frames(1);
+		const float yaw = camera.GetYaw();
+		const float pitch = camera.GetPitch();
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 3; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(corner.x + 20.0f * static_cast<float>(step), corner.y + 10.0f * static_cast<float>(step)));
+			editor.Frames(1);
+		}
+		CHECK(camera.GetYaw() == yaw);
+		CHECK(camera.GetPitch() == pitch);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		// Released away from the chip: no toggle, and nothing picked.
+		CHECK(editor.Context().GetViewport().GetSettings().ShowGrid == grid);
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+	}
 }

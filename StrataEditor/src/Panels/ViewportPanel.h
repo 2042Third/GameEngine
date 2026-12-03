@@ -31,21 +31,22 @@ namespace Strata
 	struct ViewportView;
 
 	// The Scene view (panel id "Viewport", titled "Scene"): renders the active scene through the editor camera
-	// (EditorViewport) into a texture the size of the panel, shows it, and handles the view's input while it is hovered or
-	// focused: the editor camera (Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies with WASD/QE,
-	// Shift faster and the wheel setting the speed), clicks that select entities on their release (Ctrl toggles, Shift adds),
-	// the transform gizmo (W/E/R/Q; snapping per the toolbar's snap toggle, inverted while Ctrl is held; Esc or a right click
-	// cancels a drag), F to frame the selection and Home to frame everything. It stays an editor view while the game plays: the camera, picking, gizmos and outline work on
-	// the running scene (edits apply to its running copy), and the Game view (GameViewPanel) shows the game as it is; with
-	// "Game camera" (F8, ViewportSettings::PilotGameCamera) it looks through the scene's primary camera with the editor's
-	// overlays. A toolbar strip above the image (ViewportToolbar) holds the chips: the camera settings, the overlay toggles
-	// (grid, selection outline, scene gizmos, stats), the editor-view settings, the debug view and the game camera; its
-	// bottom border takes the play state's color while the scene runs. An asset dragged over the image shows where it would
-	// land (PlacementPreview: a box ghost, quieter where nothing is under the pointer, a label saying what a drop would do or
-	// why it cannot) and the release runs asset.place with that request; Escape cancels the drag (UI::CancelDragDropOnEscape).
-	// Agents show here too: a chip at the toolbar's right
-	// names the latest mutating command of an automation client ("Agent: entity.create · 3 s ago"; a click shows it in the
-	// Activity panel), and for c_AgentFlashSeconds the entities it changed are outlined in the accent, fading out.
+	// (EditorViewport) into a texture the size of the panel, shows it, and handles the view's input while it is hovered
+	// or focused: the editor camera (Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies with
+	// WASD/QE, Shift faster and the wheel setting the speed), clicks that select entities on their release (Ctrl
+	// toggles, Shift adds), the transform gizmo (W/E/R/Q; snapping per the toolbar's snap toggle, inverted while Ctrl
+	// is held; Esc or a right click cancels a drag), F to frame the selection and Home to frame everything. It stays an
+	// editor view while the game plays: the camera, picking, gizmos and outline work on the running scene (edits apply
+	// to its running copy), and the Game view (GameViewPanel) shows the game as it is; with "Game camera" (F8,
+	// ViewportSettings::PilotGameCamera) it looks through the scene's primary camera with the editor's overlays. A
+	// toolbar strip above the image (ViewportToolbar) holds the chips: the camera settings, the overlay toggles (grid,
+	// selection outline, scene gizmos, stats), the editor-view settings, the debug view and the game camera; its bottom
+	// border takes the play state's color while the scene runs. An asset dragged over the image shows where it would
+	// land (PlacementPreview: a box ghost, quieter where nothing is under the pointer, a label saying what a drop would
+	// do or why it cannot) and the release runs asset.place with that request; Escape cancels the drag
+	// (UI::CancelDragDropOnEscape). Agents show here too: a chip at the toolbar's right names the latest mutating
+	// command of an automation client ("Agent: entity.create · 3 s ago"; a click shows it in the Activity panel), and
+	// for c_AgentFlashSeconds the entities it changed are outlined in the accent, fading out.
 	class ViewportPanel : public EditorPanel
 	{
 	public:
@@ -115,7 +116,8 @@ namespace Strata
 		// A left click in the image picks on its release, at the press, unless the mouse moved past the drag threshold or the
 		// gizmo took the press: `imagePress` says whether a press of this frame belongs to the image.
 		void UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress);
-		void UpdateGizmo(EditorContext& context, const ViewportView& view);
+		// Draws the gizmo of the selection and applies its drag; true when a handle is under the mouse this frame.
+		bool UpdateGizmo(EditorContext& context, const ViewportView& view);
 		void DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame);
 		// While a scene is being opened (EditorContext::IsSceneLoading): a card in the middle of the image naming the scene, with
 		// the load's progress. The edited scene stays visible (and read-only) behind it.

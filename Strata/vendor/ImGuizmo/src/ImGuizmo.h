@@ -136,6 +136,10 @@ namespace IMGUIZMO_NAMESPACE
    // return true if mouse cursor is over any gizmo control (axis, plan or screen component)
    IMGUI_API bool IsOver();
 
+   // Strata: whether the mouse is over a handle of a gizmo drawn by this frame's Manipulate calls so far (IsOver answers
+   // for the previous frame), so that a press can be known as the gizmo's in its own frame.
+   IMGUI_API bool IsOverNow();
+
    // return true if mouse IsOver or if the gizmo is in moving state
    IMGUI_API bool IsUsing();
 

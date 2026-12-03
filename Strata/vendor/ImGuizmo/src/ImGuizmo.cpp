@@ -1138,6 +1138,11 @@ namespace IMGUIZMO_NAMESPACE
       return gContext.mbOverGizmoHotspotLastFrame || IsUsingAny();
    }
 
+   bool IsOverNow()
+   {
+      return gContext.mbOverGizmoHotspot;
+   }
+
    bool IsOver(OPERATION op)
    {
       if(IsUsing())

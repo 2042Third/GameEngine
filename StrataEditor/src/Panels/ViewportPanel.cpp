@@ -67,12 +67,18 @@ namespace Strata
 		constexpr float c_AgentFlashThicknessInFontSizes = 1.0f / 7.0f;
 		constexpr size_t c_MaxAgentFlashEntities = 64;
 
-		// Whether an ImGui item is hovered or active (a toolbar chip, a field being edited elsewhere): a press in the image
-		// then belongs to it, not to the view. The window's own move id (set by ImGui while a press in it is held) is no item.
+		// Whether an ImGui item of the Scene view's window is hovered or active (a chip being pressed): a press in the image
+		// then belongs to it, not to the view. Items of other panels never keep the view from its presses: a field still
+		// being edited in the Inspector or a search box ends its edit when the view is clicked (ImGui deactivates it later in
+		// the frame), and that click picks, orbits or flies at once, as the wheel turns the camera while the field is active.
+		// The window's own move id (set by ImGui while a press on it is held) is no item.
 		bool IsAnotherItemInUse()
 		{
 			const ImGuiContext& g = *ImGui::GetCurrentContext();
-			return ImGui::IsAnyItemHovered() || (g.ActiveId != 0 && g.ActiveId != ImGui::GetCurrentWindow()->MoveId);
+			const ImGuiWindow* window = ImGui::GetCurrentWindow();
+			const bool activeHere = g.ActiveId != 0 && g.ActiveId != window->MoveId && g.ActiveIdWindow
+				&& g.ActiveIdWindow->RootWindow == window->RootWindow;
+			return ImGui::IsAnyItemHovered() || activeHere;
 		}
 
 		// A length of shadow texels for people: millimeters, centimeters or meters.
@@ -305,10 +311,11 @@ namespace Strata
 
 		if (view)
 			DrawAgentFlash(context, *view);
-		if (view && !canvasMode)
-			UpdateGizmo(context, *view);
-		// A press the gizmo took is a drag of its handle, never a pick (also one ImGuizmo::IsOver did not see coming).
-		if (ImGuizmo::IsUsing())
+		const bool overGizmoHandle = view && !canvasMode && UpdateGizmo(context, *view);
+		// A press on a handle is never a pick: the gizmo takes it as a drag of the handle (ImGuizmo starts drags only in the
+		// press's frame, and a handle it drags is under the mouse), or cannot take it while an item of another panel is still
+		// active in that frame.
+		if (m_Click && overGizmoHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 			m_Click.reset();
 
 		// The chips, in the toolbar from its left; the agent's at its right. The last chips that do not fit with their labels
@@ -919,11 +926,12 @@ namespace Strata
 	void ViewportPanel::UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress)
 	{
 		// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
-		// game plays), as in Blender: on the release, so that a press on a handle (which the gizmo takes) or a drag never
-		// changes the selection; a press beside the gizmo's handles picks what is behind them.
+		// game plays), as in Blender: on the release, so that a press on a handle or a drag never changes the selection; a
+		// press beside the gizmo's handles picks what is behind them. Whether the press is on a handle is known only once
+		// the gizmo saw it this frame (ImGuizmo::IsOver is the last frame's), so OnImGuiRender drops the click after
+		// UpdateGizmo when it was.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !ImGuizmo::IsOver()
-			&& !ImGuizmo::IsUsing())
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !ImGuizmo::IsUsing())
 		{
 			const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
 			m_Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y), mode };
@@ -1026,7 +1034,7 @@ namespace Strata
 	// Gizmo
 	////////////////////////////////////////////////////////////////////////////////
 
-	void ViewportPanel::UpdateGizmo(EditorContext& context, const ViewportView& view)
+	bool ViewportPanel::UpdateGizmo(EditorContext& context, const ViewportView& view)
 	{
 		const ViewportSettings& settings = context.GetViewport().GetSettings();
 		Entity primary = context.GetPrimarySelection();
@@ -1035,7 +1043,7 @@ namespace Strata
 		if (!primary || settings.Gizmo == GizmoOperation::None || readOnly)
 		{
 			EndGizmoDrag(context);
-			return;
+			return false;
 		}
 
 		// A selection changed under a drag (a late pick, automation) ends it: the gizmo now belongs to another entity.
@@ -1065,6 +1073,8 @@ namespace Strata
 		const ImGuizmo::MODE mode = settings.Space == GizmoSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
 		const bool changed = ImGuizmo::Manipulate(&view.Camera.View[0][0], &view.Camera.Projection[0][0], ToImGuizmo(settings.Gizmo), mode, &world[0][0], nullptr,
 			snapping ? snap : nullptr);
+		// This frame's: a gizmo behind the camera (not drawn) has none.
+		const bool overHandle = ImGuizmo::IsOverNow();
 
 		// The frame the mouse is released still carries the last movement (and snap step): apply it, then end the drag.
 		const bool dragging = ImGuizmo::IsUsing();
@@ -1075,10 +1085,11 @@ namespace Strata
 		{
 			ST_WARN("Transform gizmo: {}", error);
 			EndGizmoDrag(context);
-			return;
+			return overHandle;
 		}
 		if (!dragging)
 			EndGizmoDrag(context);
+		return overHandle;
 	}
 
 	void ViewportPanel::CancelGizmoDrag(EditorContext& context)
