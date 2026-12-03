@@ -127,7 +127,8 @@ namespace Strata
 		}
 
 		// The transform gizmo in the theme's axis colors, its lines as thick and its handles as easy to grab (relative to the
-		// text) at every UI scale.
+		// text) at every UI scale; the handle under the mouse in the accent, opaque and thicker, so it is clear what a press
+		// would take.
 		void ApplyGizmoStyle()
 		{
 			const UI::ThemeColors& colors = UI::GetThemeColors();
@@ -149,7 +150,8 @@ namespace Strata
 			style.Colors[ImGuizmo::PLANE_X] = UI::WithAlpha(colors.AxisX, defaults.Colors[ImGuizmo::PLANE_X].w);
 			style.Colors[ImGuizmo::PLANE_Y] = UI::WithAlpha(colors.AxisY, defaults.Colors[ImGuizmo::PLANE_Y].w);
 			style.Colors[ImGuizmo::PLANE_Z] = UI::WithAlpha(colors.AxisZ, defaults.Colors[ImGuizmo::PLANE_Z].w);
-			style.Colors[ImGuizmo::SELECTION] = UI::WithAlpha(colors.AccentHover, defaults.Colors[ImGuizmo::SELECTION].w);
+			style.Colors[ImGuizmo::SELECTION] = UI::WithAlpha(colors.Accent, 1.0f);
+			style.HoveredLineThicknessScale = ViewportPanel::c_GizmoHoveredLineScale;
 		}
 
 	}

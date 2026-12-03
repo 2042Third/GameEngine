@@ -643,6 +643,7 @@ namespace IMGUIZMO_NAMESPACE
       HatchedAxisLineThickness   = 6.0f;
       CenterCircleSize           = 6.0f;
       PickDistanceScale          = 1.0f;
+      HoveredLineThicknessScale  = 1.0f;
 
       // initialize default colors
       Colors[DIRECTION_X]           = ImVec4(0.666f, 0.000f, 0.000f, 1.000f);
@@ -857,6 +858,12 @@ namespace IMGUIZMO_NAMESPACE
    {
       IM_ASSERT(idx < COLOR::COUNT);
       return ImGui::ColorConvertFloat4ToU32(gContext.mStyle.Colors[idx]);
+   }
+
+   // Strata: a size of a handle's lines or markers, larger for the handle under the mouse or being dragged.
+   static float GetHandleSize(float size, bool hovered)
+   {
+      return hovered ? size * gContext.mStyle.HoveredLineThicknessScale : size;
    }
 
    static ImVec2 worldToPos(const vec_t& worldPos, const matrix_t& mat, ImVec2 position = ImVec2(gContext.mX, gContext.mY), ImVec2 size = ImVec2(gContext.mWidth, gContext.mHeight))
@@ -1490,16 +1497,19 @@ namespace IMGUIZMO_NAMESPACE
          ComputeRotationRingScreen(axis, circleMul, viewDirNormalized, circlePos);
          if (!gContext.mbUsing || usingAxis)
          {
+            // Strata: the hovered ring thicker (GetHandleSize).
+            const float thickness = GetHandleSize(gContext.mStyle.RotationLineThickness, type == MT_ROTATE_Z - axis);
 #if IMGUI_VERSION_NUM < 19276
-            drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], 0, gContext.mStyle.RotationLineThickness );
+            drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], 0, thickness );
 #else
-            drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], gContext.mStyle.RotationLineThickness, 0 );
+            drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], thickness, 0 );
 #endif
          }
       }
       if(hasRSC && (!gContext.mbUsing || type == MT_ROTATE_SCREEN) && (!isMultipleAxesMasked && isNoAxesMasked))
       {
-         drawList->AddCircle(worldToPos(gContext.mModel.v.position, gContext.mViewProjection), gContext.mRadiusSquareCenter, colors[0], 64, gContext.mStyle.RotationOuterLineThickness);
+         drawList->AddCircle(worldToPos(gContext.mModel.v.position, gContext.mViewProjection), gContext.mRadiusSquareCenter, colors[0], 64,
+            GetHandleSize(gContext.mStyle.RotationOuterLineThickness, type == MT_ROTATE_SCREEN)); // Strata: thicker when hovered
       }
 
       if (gContext.mbUsing && (gContext.GetCurrentID() == gContext.mEditingID) && IsRotateType(type))
@@ -1597,11 +1607,13 @@ namespace IMGUIZMO_NAMESPACE
                   drawList->AddCircleFilled(worldDirSSpaceNoScale, gContext.mStyle.ScaleLineCircleSize, scaleLineColor);
                }
 
+               // Strata: the hovered axis thicker (GetHandleSize).
+               const bool hovered = type == MT_SCALE_X + i;
                if (!hasTranslateOnAxis || gContext.mbUsing)
                {
-                  drawList->AddLine(baseSSpace, worldDirSSpace, colors[i + 1], gContext.mStyle.ScaleLineThickness);
+                  drawList->AddLine(baseSSpace, worldDirSSpace, colors[i + 1], GetHandleSize(gContext.mStyle.ScaleLineThickness, hovered));
                }
-               drawList->AddCircleFilled(worldDirSSpace, gContext.mStyle.ScaleLineCircleSize, colors[i + 1]);
+               drawList->AddCircleFilled(worldDirSSpace, GetHandleSize(gContext.mStyle.ScaleLineCircleSize, hovered), colors[i + 1]);
 
                if (gContext.GetTripodState().mAxisFactor[i] < 0.f)
                {
@@ -1754,14 +1766,16 @@ namespace IMGUIZMO_NAMESPACE
                ImVec2 baseSSpace = worldToPos(dirAxis * 0.1f * gContext.mScreenFactor, gContext.mMVP);
                ImVec2 worldDirSSpace = worldToPos(dirAxis * gContext.mScreenFactor, gContext.mMVP);
 
-               drawList->AddLine(baseSSpace, worldDirSSpace, colors[i + 1], gContext.mStyle.TranslationLineThickness);
+               // Strata: the hovered axis thicker (GetHandleSize).
+               const bool hovered = type == MT_MOVE_X + i;
+               drawList->AddLine(baseSSpace, worldDirSSpace, colors[i + 1], GetHandleSize(gContext.mStyle.TranslationLineThickness, hovered));
 
                // Arrow head begin
                ImVec2 dir(origin - worldDirSSpace);
 
                float d = sqrtf(ImLengthSqr(dir));
                dir /= d; // Normalize
-               dir *= gContext.mStyle.TranslationLineArrowSize;
+               dir *= GetHandleSize(gContext.mStyle.TranslationLineArrowSize, hovered);
 
                ImVec2 ortogonalDir(dir.y, -dir.x); // Perpendicular vector
                ImVec2 a(worldDirSSpace + dir);

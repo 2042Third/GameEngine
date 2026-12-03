@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -552,6 +553,79 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(wide == doctest::Approx(c_RingFactor * ViewportPanel::c_GizmoPixels).epsilon(0.02));
 		CHECK(narrow == doctest::Approx(wide).epsilon(0.02));
 		CHECK(large == doctest::Approx(2.0f * wide).epsilon(0.02));
+	}
+
+	TEST_CASE("The ring under the mouse is drawn opaque in the accent and thicker than the others")
+	{
+		EditorRig rig;
+		// From the side at eye level the X ring faces the camera (a circle) and the Y ring is seen edge-on (a level line).
+		rig.SetView(90.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		const UI::ThemeColors& theme = UI::GetThemeColors();
+		const ImU32 accent = ImGui::ColorConvertFloat4ToU32(UI::WithAlpha(theme.Accent, 1.0f));
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float reach = 2.0f * c_ViewRingFactor * c_RingFactor * ViewportPanel::c_GizmoPixels;
+		// How wide a ring's line is drawn, up to what ImGui adds for anti-aliasing (the same for every line): the spread of
+		// its vertices across the line.
+		const auto measureX = [&](const ImVec4& color)
+		{
+			const std::vector<ImDrawVert> vertices = rig.FindGizmoVertices(color, reach);
+			REQUIRE(vertices.size() > 64);
+			float inner = std::numeric_limits<float>::max();
+			float outer = 0.0f;
+			for (const ImDrawVert& vertex : vertices)
+			{
+				const float radius = glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center);
+				inner = std::min(inner, radius);
+				outer = std::max(outer, radius);
+			}
+			return outer - inner;
+		};
+		const auto measureY = [&]()
+		{
+			const std::vector<ImDrawVert> vertices = rig.FindGizmoVertices(theme.AxisY, reach);
+			REQUIRE(vertices.size() > 64);
+			float top = std::numeric_limits<float>::max();
+			float bottom = -std::numeric_limits<float>::max();
+			for (const ImDrawVert& vertex : vertices)
+			{
+				top = std::min(top, vertex.pos.y);
+				bottom = std::max(bottom, vertex.pos.y);
+			}
+			return bottom - top;
+		};
+		const auto hasOpaqueAccent = [&]()
+		{
+			for (const ImDrawVert& vertex : rig.FindGizmoVertices(theme.Accent, reach))
+			{
+				if (vertex.col == accent)
+					return true;
+			}
+			return false;
+		};
+		const float lineThickness = ImGuizmo::GetStyle().RotationLineThickness;
+		REQUIRE(lineThickness > 0.0f);
+
+		// The mouse on the X ring (away from where the other rings cross it).
+		const glm::vec2 onRing = geometry.ToScreen(GetDrawnRing(geometry, 2)[16]);
+		rig.GetHarness().MoveMouse(ImVec2(onRing.x, onRing.y));
+		rig.Frames(2);
+		REQUIRE(ImGuizmo::IsOver());
+		CHECK(hasOpaqueAccent());
+		CHECK(rig.FindGizmoVertices(theme.AxisX, reach).empty());
+		float difference = measureX(theme.Accent) - measureY();
+		INFO("the hovered X ring is drawn ", difference, " pixels wider than the Y ring, its lines ", lineThickness, " thick");
+		CHECK(difference == doctest::Approx((ViewportPanel::c_GizmoHoveredLineScale - 1.0f) * lineThickness).epsilon(0.1));
+
+		// Away from the gizmo: the X ring in its axis color, as thick as the others.
+		rig.GetHarness().MoveMouse(ImVec2(geometry.Min.x + 4.0f, geometry.Min.y + geometry.Size.y - 4.0f));
+		rig.Frames(2);
+		CHECK_FALSE(ImGuizmo::IsOver());
+		CHECK_FALSE(hasOpaqueAccent());
+		difference = measureX(theme.AxisX) - measureY();
+		INFO("the X ring is drawn ", difference, " pixels wider than the Y ring");
+		CHECK(std::abs(difference) < 0.1f * lineThickness);
 	}
 
 	TEST_CASE("At UI scale 2 handles are grabbed as far off as the UI is larger, and the front views' rings and scale handles work")

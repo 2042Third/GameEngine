@@ -63,6 +63,8 @@ namespace Strata
 		// The length of the transform gizmo's axes on screen, in UI units at UI scale 1, in a view of every size (Blender's
 		// gizmos are about as large).
 		static constexpr float c_GizmoPixels = 75.0f;
+		// The handle under the mouse is drawn in the theme's accent and its lines this many times as thick.
+		static constexpr float c_GizmoHoveredLineScale = 1.5f;
 		// ImGuizmo's size of the gizmo (in clip space across the image's longer side, as ImGuizmo measures it) that draws its
 		// axes c_GizmoPixels long at the UI scale, in an image of `imageSize` UI units.
 		static float GetGizmoClipSize(const glm::vec2& imageSize, float uiScale);

@@ -31,3 +31,7 @@ code").
 4. **Pick distances follow the UI scale.** `Style::PickDistanceScale` (1 by default) scales every distance in pixels
    within which a press grabs a handle: the rings' and the view ring's (8), the axes' (12), the center square's (10 each
    way) and the universal scale's band (17 to 23). The editor sets it to the UI scale with the line widths.
+5. **The handle under the mouse stands out.** `Style::HoveredLineThicknessScale` (1 by default) makes the lines of the
+   hovered or dragged handle (a ring, the view ring, a translation or scale axis) that many times as thick, and its arrow
+   head or scale knob as much larger (`GetHandleSize`). The editor sets it to 1.5 and the selection color to its accent,
+   opaque.

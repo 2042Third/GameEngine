@@ -343,6 +343,9 @@ namespace IMGUIZMO_NAMESPACE
       // Strata: scales every distance in pixels within which a press grabs a handle (set with the UI's scale, so that
       // handles are as easy to grab at every display scale).
       float PickDistanceScale;
+      // Strata: the lines of the handle under the mouse (or being dragged) are this many times as thick, and its markers
+      // (arrow heads, scale knobs) as large.
+      float HoveredLineThicknessScale;
 
       ImVec4 Colors[COLOR::COUNT];
    };
