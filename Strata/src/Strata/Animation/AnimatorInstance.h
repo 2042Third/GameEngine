@@ -174,6 +174,8 @@ namespace Strata
 		std::span<const Playing> GetPlaying() const { return std::span<const Playing>(m_Entries.data(), m_Count); }
 		// A state Play or CrossFade named while the controller was loading, which plays once it is loaded.
 		const std::optional<std::string>& GetPendingState() const { return m_PendingState; }
+		// The cross-fade the pending state asked for (0 for Play).
+		float GetPendingFade() const { return m_PendingFade; }
 		// The parameters' values by controller parameter index (floats; bools and triggers are 0 or 1), once a controller was
 		// bound.
 		std::span<const float> GetParameterValues() const { return m_Parameters; }

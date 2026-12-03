@@ -108,8 +108,10 @@ namespace Strata
 	// for the game to go on). The reach of a
 	// graph animator is the union of the reaches of the clips its graph names. PlayOnStart, Loop and Clip are version 1's:
 	// a graph runs while its animator is active. IAnimatorControl sets a graph's Float, Bool and Trigger parameters by name;
-	// Play, CrossFade and PlayClip refuse graphs (states belong to state machines), and the state queries answer as for an
-	// animator that plays no state.
+	// Play and CrossFade force a state of its state machines by name (AnimationGraphStates::Request: the graph's next
+	// update starts the fade, Play cuts; a state several machines have is named "<machine id>/<state>"), also while the
+	// graph loads (the request waits for its instance); PlayClip refuses graphs. The state queries answer for the graph's
+	// first running root-graph state machine (AnimationGraphStates::GetCurrent), or as for an animator that plays no state.
 	class AnimationSystem final : public SceneSystem, public ISkinningPoses, public IAnimatorControl, public IAnimationEventSource
 	{
 	public:
@@ -327,6 +329,9 @@ namespace Strata
 			// before that.
 			Scope<GraphPlayback> Graph;
 			std::vector<GraphParameterSetting> PendingGraphParameters;
+			// A state Play or CrossFade forced before the graph instance was made (applied when it is).
+			std::optional<std::string> PendingGraphState;
+			float PendingGraphFade = 0.0f;
 		};
 
 		// What an attachment was last given: the local transform aimed at and the values written for it.
@@ -403,6 +408,9 @@ namespace Strata
 		bool SetGraphParameter(AnimatorRecord& record, const AssetSet& set, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
 		// Keeps a value for the graph instance the record will have (replacing an earlier one for the name).
 		void KeepGraphParameter(AnimatorRecord& record, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
+		// Play and CrossFade on a graph: forces the state on the instance, or keeps the request until it is made. False for a
+		// state no state machine of the graph has (or several, unqualified), one whose machine does not run, or a bad fade.
+		bool RequestGraphState(AnimatorRecord& record, const AssetSet& set, std::string_view state, float fadeSeconds);
 		// IAnimatorControl's parameter setters: a graph's parameter of the type, else the state machine's (the function).
 		bool SetControllerParameter(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value,
 			const std::function<bool(AnimatorInstance&, const AnimatorAssets&)>& setStateMachineParameter);

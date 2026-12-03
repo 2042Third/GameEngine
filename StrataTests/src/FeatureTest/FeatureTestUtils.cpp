@@ -478,7 +478,9 @@ namespace Strata::Tests
 		const AnimationGraphInstance* valuesGraph = animation->FindGraphInstance(RequireEntity(scene, "Values Rig"));
 		REQUIRE(valuesGraph != nullptr);
 		CHECK(valuesGraph->GetActiveNodes().size() > 10);
-		CHECK(animation->GetStats().Graphs == 2);
+		// The states graph, whose states its script forced (AnimationStateFeatures), is the third.
+		REQUIRE(animation->FindGraphInstance(RequireEntity(scene, "States Rig")) != nullptr);
+		CHECK(animation->GetStats().Graphs == 3);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)

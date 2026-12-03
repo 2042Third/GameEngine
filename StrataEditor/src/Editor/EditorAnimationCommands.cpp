@@ -233,6 +233,13 @@ namespace Strata
 				for (const GraphNodeIndex node : graph->GetActiveNodes())
 					nodes.push_back(definition.GetNode(node).Path);
 				result["graph"] = true;
+				// A graph with a state machine reports the state of its outermost machine as version 1 controllers do.
+				if (const std::optional<std::string> state = system->GetCurrentState(entity); state && !state->empty())
+				{
+					result["state"] = *state;
+					result["normalizedTime"] = system->GetNormalizedTime(entity);
+					result["inTransition"] = system->IsInTransition(entity);
+				}
 				result["parameters"] = std::move(parameters);
 				result["activeNodes"] = std::move(nodes);
 				result["events"] = graph->GetSampledEvents().GetCount();

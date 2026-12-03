@@ -2530,10 +2530,15 @@ the stages). A graph that does not compile plays the animator's clip and is repo
   counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
   through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
 - **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
-  not set a Trigger here; a Float must be finite). States belong to state machines: `Play`, `CrossFade` and `PlayClip`
-  refuse graph animators (they reach graph state machines once those land), and the state queries answer as for no
-  state. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
-  `animation.info`). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
+  not set a Trigger here; a Float must be finite). `Play` and `CrossFade` force a state of the graph's state machines
+  through `AnimationGraphStates::Request` (a name, or `<machine node id>/<name>` when machines share it; a fade that is
+  finite and not negative): the machine takes it in its next update, which plays the target at its start as the
+  machine's own transitions do, so a fade lasts its seconds from the update after the call (version 1's fades count the
+  update they are asked before). Asked while the controller loads, the state waits for it (its name is checked then: a
+  state the graph lacks is reported once, as a warning). `PlayClip` refuses graph animators. The state queries answer
+  for the outermost machine that runs (until the next update, with the request); `animation.info` reports them for
+  graphs with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance
+  (tools, `animation.info`). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
   version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
@@ -2548,9 +2553,10 @@ the stages). A graph that does not compile plays the animator's clip and is repo
 - **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
   (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
   loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
-  paused frames that update nothing), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
-  are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three
-  times `Evaluate1000`'s measurement); the feature scene's "Graph Rig" and "Values Rig".
+  paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones),
+  `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents are refused, or load, save again and run),
+  `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three times `Evaluate1000`'s measurement); the
+  feature scene's "Graph Rig", "Values Rig" and "States Rig" (`AnimationStateFeatures` forces its states).
 
 ### State machines
 
