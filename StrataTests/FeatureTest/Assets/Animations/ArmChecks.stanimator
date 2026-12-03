@@ -1,0 +1,411 @@
+{
+	"AnimationController": {
+		"BoneMasks": [],
+		"Graph": {
+			"Comments": [
+				{
+					"Id": "Note",
+					"Position": [
+						0.0,
+						-200.0
+					],
+					"Size": [
+						320.0,
+						60.0
+					],
+					"Text": "Values no other feature graph reads: Vector and Target parameters, ConstVector, ConstBool, VectorInfo, and the event conditions of the entry state's transitions"
+				}
+			],
+			"Links": [
+				{
+					"From": "Machine",
+					"Pin": "Input",
+					"To": "Hand"
+				},
+				{
+					"From": "Reach",
+					"Pin": "Target",
+					"To": "Hand"
+				},
+				{
+					"From": "On",
+					"Pin": "Enable",
+					"To": "Hand"
+				},
+				{
+					"From": "Hand",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Machine",
+					"Name": "Machine",
+					"Position": [
+						0.0,
+						0.0
+					],
+					"Properties": {
+						"GlobalTransitionsFirst": false
+					},
+					"StateMachine": {
+						"EntryState": "Idle",
+						"States": [
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "IdleClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "IdleClip",
+											"Name": "IdleClip",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Clip": "149C5DE55254DA1F"
+											},
+											"Type": "Clip"
+										}
+									]
+								},
+								"Id": "Idle",
+								"Name": "Idle",
+								"Position": [
+									0.0,
+									0.0
+								],
+								"Properties": {}
+							},
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "StepPose",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "StepPose",
+											"Name": "StepPose",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {},
+											"Type": "ReferencePose"
+										}
+									]
+								},
+								"Id": "Step",
+								"Name": "Step",
+								"Position": [
+									300.0,
+									-120.0
+								],
+								"Properties": {}
+							},
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "CuePose",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "CuePose",
+											"Name": "CuePose",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {},
+											"Type": "ReferencePose"
+										}
+									]
+								},
+								"Id": "Cue",
+								"Name": "Cue",
+								"Position": [
+									300.0,
+									0.0
+								],
+								"Properties": {}
+							},
+							{
+								"Graph": {
+									"Links": [
+										{
+											"From": "FarPose",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "FarPose",
+											"Name": "FarPose",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {},
+											"Type": "ReferencePose"
+										}
+									]
+								},
+								"Id": "Far",
+								"Name": "Far",
+								"Position": [
+									300.0,
+									120.0
+								],
+								"Properties": {}
+							}
+						],
+						"Transitions": [
+							{
+								"From": "Idle",
+								"Graph": {
+									"Links": [
+										{
+											"From": "LeftStep",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "LeftStep",
+											"Name": "LeftStep",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"IgnoreInactiveEvents": true,
+												"Phase": "LeftFootDown"
+											},
+											"Type": "FootEventCondition"
+										}
+									]
+								},
+								"Id": "IdleToStep",
+								"Properties": {
+									"Duration": 0.2
+								},
+								"To": "Step"
+							},
+							{
+								"From": "Idle",
+								"Graph": {
+									"Links": [
+										{
+											"From": "Blocked",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "Blocked",
+											"Name": "Blocked",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"LimitSearchToSourceState": true,
+												"Rule": "Blocked"
+											},
+											"Type": "TransitionEventCondition"
+										}
+									]
+								},
+								"Id": "IdleToCue",
+								"Properties": {
+									"Duration": 0.2
+								},
+								"To": "Cue"
+							},
+							{
+								"From": "Idle",
+								"Graph": {
+									"Links": [
+										{
+											"From": "Heading",
+											"Pin": "Vector",
+											"To": "HeadingLength"
+										},
+										{
+											"From": "Limit",
+											"Pin": "Vector",
+											"To": "LimitZ"
+										},
+										{
+											"From": "HeadingLength",
+											"Pin": "Input",
+											"To": "TooFar"
+										},
+										{
+											"From": "LimitZ",
+											"Pin": "Comparand",
+											"To": "TooFar"
+										},
+										{
+											"From": "TooFar",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "Heading",
+											"Name": "Heading",
+											"Position": [
+												-480.0,
+												0.0
+											],
+											"Properties": {
+												"Parameter": "Heading"
+											},
+											"Type": "VectorParameter"
+										},
+										{
+											"Id": "HeadingLength",
+											"Name": "HeadingLength",
+											"Position": [
+												-240.0,
+												0.0
+											],
+											"Properties": {
+												"Info": "Length"
+											},
+											"Type": "VectorInfo"
+										},
+										{
+											"Id": "Limit",
+											"Name": "Limit",
+											"Position": [
+												-480.0,
+												120.0
+											],
+											"Properties": {
+												"Value": [
+													0.0,
+													0.0,
+													100.0
+												]
+											},
+											"Type": "ConstVector"
+										},
+										{
+											"Id": "LimitZ",
+											"Name": "LimitZ",
+											"Position": [
+												-240.0,
+												120.0
+											],
+											"Properties": {
+												"Info": "Z"
+											},
+											"Type": "VectorInfo"
+										},
+										{
+											"Id": "TooFar",
+											"Name": "TooFar",
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Properties": {
+												"Comparison": "Greater"
+											},
+											"Type": "FloatCompare"
+										}
+									]
+								},
+								"Id": "IdleToFar",
+								"Properties": {
+									"Duration": 0.2
+								},
+								"To": "Far"
+							}
+						]
+					},
+					"Type": "StateMachine"
+				},
+				{
+					"Id": "Reach",
+					"Name": "Reach",
+					"Position": [
+						0.0,
+						160.0
+					],
+					"Properties": {
+						"Parameter": "Reach"
+					},
+					"Type": "TargetParameter"
+				},
+				{
+					"Id": "On",
+					"Name": "On",
+					"Position": [
+						0.0,
+						280.0
+					],
+					"Properties": {
+						"Value": true
+					},
+					"Type": "ConstBool"
+				},
+				{
+					"Id": "Hand",
+					"Name": "Hand",
+					"Position": [
+						260.0,
+						0.0
+					],
+					"Properties": {
+						"Effector": "Wrist",
+						"EffectorRotation": "Animated"
+					},
+					"Type": "TwoBoneIK"
+				}
+			]
+		},
+		"Parameters": [
+			{
+				"Default": [
+					0.0,
+					1.0,
+					0.0
+				],
+				"Group": "",
+				"Name": "Heading",
+				"Type": "Vector"
+			},
+			{
+				"Group": "",
+				"Name": "Reach",
+				"Type": "Target"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}
