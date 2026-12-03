@@ -605,32 +605,32 @@ namespace Strata
 		// The selection outline carries the accent, like selected rows; the streaming view colors loading and failed assets as
 		// the Streaming panel does (GetAssetStateColor), and the LOD and Mip views tell the levels of detail and the mip levels
 		// textures lack apart from success to error.
-		ViewportSettings& viewportSettings = m_Context.GetViewport().GetSettings();
+		ViewportToolSettings& toolSettings = m_Context.GetViewport().GetToolSettings();
 		const UI::ThemeColors& themeColors = UI::GetThemeColors();
-		viewportSettings.SelectionColor = ToVec4(themeColors.Accent);
+		toolSettings.SelectionColor = ToVec4(themeColors.Accent);
 		// The placement ghost: the accent where an asset lands on a surface, a quieter color where it is a guess.
-		viewportSettings.Placement.Hit = ToVec4(themeColors.Accent);
-		viewportSettings.Placement.Guess = ToVec4(UI::WithAlpha(themeColors.TextSecondary, c_PlacementGuessAlpha));
-		viewportSettings.Placement.Tint = ToVec4(UI::WithAlpha(themeColors.Accent, c_DebugTintAlpha));
-		viewportSettings.DebugColors.Pending = ToVec4(UI::WithAlpha(GetAssetStateColor(AssetState::Loading), c_DebugTintAlpha));
-		viewportSettings.DebugColors.Failed = ToVec4(UI::WithAlpha(GetAssetStateColor(AssetState::Failed), c_DebugTintAlpha));
+		toolSettings.Placement.Hit = ToVec4(themeColors.Accent);
+		toolSettings.Placement.Guess = ToVec4(UI::WithAlpha(themeColors.TextSecondary, c_PlacementGuessAlpha));
+		toolSettings.Placement.Tint = ToVec4(UI::WithAlpha(themeColors.Accent, c_DebugTintAlpha));
+		toolSettings.DebugColors.Pending = ToVec4(UI::WithAlpha(GetAssetStateColor(AssetState::Loading), c_DebugTintAlpha));
+		toolSettings.DebugColors.Failed = ToVec4(UI::WithAlpha(GetAssetStateColor(AssetState::Failed), c_DebugTintAlpha));
 		const ImVec4* lodColors[] = { &themeColors.Success, &themeColors.Info, &themeColors.Warning, &themeColors.Error };
-		for (size_t level = 0; level < viewportSettings.DebugColors.LOD.size(); level++)
-			viewportSettings.DebugColors.LOD[level] = ToVec4(UI::WithAlpha(*lodColors[level], c_DebugTintAlpha));
-		for (size_t level = 0; level < viewportSettings.DebugColors.Mip.size(); level++)
-			viewportSettings.DebugColors.Mip[level] = ToVec4(UI::WithAlpha(*lodColors[level], c_DebugTintAlpha));
+		for (size_t level = 0; level < toolSettings.DebugColors.LOD.size(); level++)
+			toolSettings.DebugColors.LOD[level] = ToVec4(UI::WithAlpha(*lodColors[level], c_DebugTintAlpha));
+		for (size_t level = 0; level < toolSettings.DebugColors.Mip.size(); level++)
+			toolSettings.DebugColors.Mip[level] = ToVec4(UI::WithAlpha(*lodColors[level], c_DebugTintAlpha));
 		// The shadows view's ramp, from fine (success) to coarse (error) shadow texels.
 		const ImVec4* shadowColors[] = { &themeColors.Success, &themeColors.Warning, &themeColors.Error };
-		for (size_t step = 0; step < viewportSettings.DebugColors.ShadowRatio.size(); step++)
-			viewportSettings.DebugColors.ShadowRatio[step] = ToVec4(*shadowColors[step]);
+		for (size_t step = 0; step < toolSettings.DebugColors.ShadowRatio.size(); step++)
+			toolSettings.DebugColors.ShadowRatio[step] = ToVec4(*shadowColors[step]);
 		// The cell bounds in the cell map's colors: loading Sulfur, loaded Ochre, unloading the secondary text.
-		viewportSettings.DebugColors.CellLoading = ToVec4(themeColors.Warning);
-		viewportSettings.DebugColors.CellLoaded = ToVec4(themeColors.Accent);
-		viewportSettings.DebugColors.CellUnloading = ToVec4(themeColors.TextSecondary);
+		toolSettings.DebugColors.CellLoading = ToVec4(themeColors.Warning);
+		toolSettings.DebugColors.CellLoaded = ToVec4(themeColors.Accent);
+		toolSettings.DebugColors.CellUnloading = ToVec4(themeColors.TextSecondary);
 		// The luminance bands ramp evenly from the chrome's dark through Azurite, Malachite and Sulfur to the text's light; the
 		// albedo marks are Azurite (too dark) and Cinnabar (too bright), over the disabled text's gray where nothing is drawn.
 		const ImVec4* rampColors[] = { &themeColors.Chrome, &themeColors.Info, &themeColors.Success, &themeColors.Warning, &themeColors.Text };
-		LightingViewColors& lightingColors = viewportSettings.DebugColors.Lighting;
+		LightingViewColors& lightingColors = toolSettings.DebugColors.Lighting;
 		const size_t bands = lightingColors.Luminance.size();
 		for (size_t band = 0; band < bands; band++)
 		{
@@ -643,8 +643,8 @@ namespace Strata
 		lightingColors.AlbedoHigh = ToVec4(themeColors.Error);
 		// The wireframe in the text's light over the image; the culled boxes warn (too small) and err (hidden), as the LOD view's
 		// highest levels do.
-		viewportSettings.DebugColors.Wireframe = ToVec4(UI::WithAlpha(themeColors.Text, c_WireframeAlpha));
-		viewportSettings.DebugColors.Culled = { ToVec4(themeColors.Warning), ToVec4(themeColors.Error) };
+		toolSettings.DebugColors.Wireframe = ToVec4(UI::WithAlpha(themeColors.Text, c_WireframeAlpha));
+		toolSettings.DebugColors.Culled = { ToVec4(themeColors.Warning), ToVec4(themeColors.Error) };
 		lightingColors.Background = ToVec4(themeColors.TextDisabled);
 		lightingColors.TwoSided = ToVec4(themeColors.Error);
 		// Startup counts as activity: the layout settles at the full rate.
@@ -2040,7 +2040,7 @@ namespace Strata
 
 	void EditorLayer::DrawGizmoControls()
 	{
-		ViewportSettings& settings = m_Context.GetViewport().GetSettings();
+		ViewportToolSettings& settings = m_Context.GetViewport().GetToolSettings();
 		auto gizmoButton = [&settings](const char* id, const char* icon, GizmoOperation operation, const char* tooltip)
 		{
 			UI::ButtonStyle style;
@@ -2074,11 +2074,11 @@ namespace Strata
 		{
 			const float fieldWidth = ImGui::GetFontSize() * c_SnapFieldWidthInFontSizes;
 			ImGui::SetNextItemWidth(fieldWidth);
-			ImGui::DragFloat("Move (units)", &settings.TranslateSnap, 0.05f, 0.001f, ViewportSettings::c_MaxTranslateSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::DragFloat("Move (units)", &settings.TranslateSnap, 0.05f, 0.001f, ViewportToolSettings::c_MaxTranslateSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SetNextItemWidth(fieldWidth);
-			ImGui::DragFloat("Rotate (degrees)", &settings.RotateSnap, 0.5f, 0.1f, ViewportSettings::c_MaxRotateSnap, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::DragFloat("Rotate (degrees)", &settings.RotateSnap, 0.5f, 0.1f, ViewportToolSettings::c_MaxRotateSnap, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SetNextItemWidth(fieldWidth);
-			ImGui::DragFloat("Scale (factor)", &settings.ScaleSnap, 0.01f, 0.001f, ViewportSettings::c_MaxScaleSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::DragFloat("Scale (factor)", &settings.ScaleSnap, 0.01f, 0.001f, ViewportToolSettings::c_MaxScaleSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::EndPopup();
 		}
 	}

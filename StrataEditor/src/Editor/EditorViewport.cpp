@@ -41,16 +41,8 @@ namespace Strata
 			{ "PreviewLighting", PreviewLighting },
 			{ "ShowGameUI", ShowGameUI },
 			{ "CanvasMode", CanvasMode },
-			{ "Gizmo", GizmoOperationToString(Gizmo) },
-			{ "Space", GizmoSpaceToString(Space) },
-			{ "Snap", Snap },
-			{ "TranslateSnap", TranslateSnap },
-			{ "RotateSnap", RotateSnap },
-			{ "ScaleSnap", ScaleSnap },
 			{ "DebugView", ViewportDebugViewToString(DebugView) },
-			{ "GameView", { { "Mode", GameViewModeToString(GameView.Mode) }, { "Width", GameView.Width }, { "Height", GameView.Height } } },
 			{ "PilotGameCamera", PilotGameCamera },
-			{ "EditPose", AnimationEditPoseToString(EditPose) },
 			{ "CellBounds", CellBounds },
 			{ "Quality", ViewportQualityToString(Quality) }
 		};
@@ -58,6 +50,7 @@ namespace Strata
 
 	bool ViewportSettings::FromJson(const nlohmann::json& json, std::string* outError)
 	{
+		// The tools' keys of the same object are ViewportToolSettings', which reads them itself.
 		auto fail = [outError](std::string message)
 		{
 			if (outError)
@@ -71,7 +64,7 @@ namespace Strata
 		for (const auto& [key, flag] : { std::pair<const char*, bool*> { "ShowGrid", &result.ShowGrid }, { "ShowSelectionOutline", &result.ShowSelectionOutline },
 			{ "ShowSceneGizmos", &result.ShowSceneGizmos }, { "AllColliders", &result.AllColliders }, { "ShowStats", &result.ShowStats },
 			{ "PreviewLighting", &result.PreviewLighting },
-			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "Snap", &result.Snap }, { "PilotGameCamera", &result.PilotGameCamera },
+			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "PilotGameCamera", &result.PilotGameCamera },
 			{ "CellBounds", &result.CellBounds } })
 		{
 			if (const auto it = json.find(key); it != json.end())
@@ -81,20 +74,6 @@ namespace Strata
 				*flag = it->get<bool>();
 			}
 		}
-		if (const auto it = json.find("Gizmo"); it != json.end())
-		{
-			const std::optional<GizmoOperation> operation = it->is_string() ? GizmoOperationFromString(it->get<std::string>()) : std::nullopt;
-			if (!operation)
-				return fail("'Gizmo' must be \"None\", \"Translate\", \"Rotate\" or \"Scale\"");
-			result.Gizmo = *operation;
-		}
-		if (const auto it = json.find("Space"); it != json.end())
-		{
-			const std::optional<GizmoSpace> space = it->is_string() ? GizmoSpaceFromString(it->get<std::string>()) : std::nullopt;
-			if (!space)
-				return fail("'Space' must be \"Local\" or \"World\"");
-			result.Space = *space;
-		}
 		if (const auto it = json.find("DebugView"); it != json.end())
 		{
 			const std::optional<ViewportDebugView> view = it->is_string() ? ViewportDebugViewFromString(it->get<std::string>()) : std::nullopt;
@@ -103,57 +82,12 @@ namespace Strata
 					"\"luminance\" or \"albedo\"");
 			result.DebugView = *view;
 		}
-		if (const auto it = json.find("GameView"); it != json.end())
-		{
-			if (!it->is_object())
-				return fail("'GameView' must be an object {Mode, Width, Height}");
-			if (const auto mode = it->find("Mode"); mode != it->end())
-			{
-				const std::optional<GameViewMode> parsed = mode->is_string() ? GameViewModeFromString(mode->get<std::string>()) : std::nullopt;
-				if (!parsed)
-					return fail("'GameView.Mode' must be \"free\", \"16:9\", \"16:10\", \"4:3\", \"21:9\", \"1920x1080\", \"1280x720\", \"custom\" or \"game\"");
-				result.GameView.Mode = *parsed;
-			}
-			for (const auto& [key, value] : { std::pair<const char*, uint32_t*> { "Width", &result.GameView.Width }, { "Height", &result.GameView.Height } })
-			{
-				if (const auto size = it->find(key); size != it->end())
-				{
-					if (!size->is_number_integer() || size->get<int64_t>() < GameViewSettings::c_MinSize || size->get<int64_t>() > GameViewSettings::c_MaxSize)
-						return fail(fmt::format("'GameView.{}' must be an integer from {} to {}", key, GameViewSettings::c_MinSize, GameViewSettings::c_MaxSize));
-					*value = static_cast<uint32_t>(size->get<int64_t>());
-				}
-			}
-			for (const auto& [key, unused] : it->items())
-			{
-				if (key != "Mode" && key != "Width" && key != "Height")
-					return fail(fmt::format("'GameView' has no '{}' (Mode, Width, Height)", key));
-			}
-		}
-		if (const auto it = json.find("EditPose"); it != json.end())
-		{
-			const std::optional<AnimationEditPose> pose = it->is_string() ? AnimationEditPoseFromString(it->get<std::string>()) : std::nullopt;
-			if (!pose)
-				return fail("'EditPose' must be \"rest\" or \"clipStart\"");
-			result.EditPose = *pose;
-		}
 		if (const auto it = json.find("Quality"); it != json.end())
 		{
 			const std::optional<ViewportQuality> quality = it->is_string() ? ViewportQualityFromString(it->get<std::string>()) : std::nullopt;
 			if (!quality)
 				return fail("'Quality' must be \"project\", \"low\", \"medium\", \"high\" or \"ultra\"");
 			result.Quality = *quality;
-		}
-		for (const auto& [key, value, maximum] : { std::tuple<const char*, float*, float> { "TranslateSnap", &result.TranslateSnap, c_MaxTranslateSnap },
-			{ "RotateSnap", &result.RotateSnap, c_MaxRotateSnap }, { "ScaleSnap", &result.ScaleSnap, c_MaxScaleSnap } })
-		{
-			if (const auto it = json.find(key); it != json.end())
-			{
-				// Read as double: converting a number beyond the float range to float is undefined.
-				const double number = it->is_number() ? it->get<double>() : -1.0;
-				if (!std::isfinite(number) || !(number > 0.0) || number > maximum)
-					return fail(fmt::format("'{}' must be a number above 0 and at most {}", key, maximum));
-				*value = static_cast<float>(number);
-			}
 		}
 		*this = result;
 		return true;
@@ -162,56 +96,6 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 	// Game view
 	////////////////////////////////////////////////////////////////////////////////
-
-	namespace
-	{
-
-		constexpr std::pair<GameViewMode, const char*> c_GameViewModeNames[] = {
-			{ GameViewMode::Free, "free" },
-			{ GameViewMode::Aspect16x9, "16:9" },
-			{ GameViewMode::Aspect16x10, "16:10" },
-			{ GameViewMode::Aspect4x3, "4:3" },
-			{ GameViewMode::Aspect21x9, "21:9" },
-			{ GameViewMode::Fixed1920x1080, "1920x1080" },
-			{ GameViewMode::Fixed1280x720, "1280x720" },
-			{ GameViewMode::Custom, "custom" },
-			{ GameViewMode::GameRequest, "game" } };
-
-	}
-
-	const char* GameViewModeToString(GameViewMode mode)
-	{
-		for (const auto& [value, name] : c_GameViewModeNames)
-		{
-			if (value == mode)
-				return name;
-		}
-		return "free";
-	}
-
-	std::optional<GameViewMode> GameViewModeFromString(std::string_view text)
-	{
-		for (const auto& [value, name] : c_GameViewModeNames)
-		{
-			if (text == name)
-				return value;
-		}
-		return std::nullopt;
-	}
-
-	const char* AnimationEditPoseToString(AnimationEditPose pose)
-	{
-		return pose == AnimationEditPose::ClipStart ? "clipStart" : "rest";
-	}
-
-	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text)
-	{
-		if (text == "rest")
-			return AnimationEditPose::Rest;
-		if (text == "clipStart")
-			return AnimationEditPose::ClipStart;
-		return std::nullopt;
-	}
 
 	std::optional<glm::uvec2> GetGameViewFixedSize(const GameViewSettings& settings, const std::optional<glm::uvec2>& gameRequest)
 	{
@@ -503,8 +387,15 @@ namespace Strata
 			{ "Strata", { { "Format", c_StateFormat }, { "Version", c_StateVersion } } },
 			{ "Camera", m_Camera.ToJson() },
 			{ "Cameras", std::move(cameras) },
-			{ "Settings", m_Settings.ToJson() }
+			{ "Settings", GetSettingsJson() }
 		};
+	}
+
+	nlohmann::json EditorViewport::GetSettingsJson() const
+	{
+		nlohmann::json settings = m_Settings.ToJson();
+		m_ToolSettings.WriteJson(settings);
+		return settings;
 	}
 
 	bool EditorViewport::FromJson(const nlohmann::json& json, std::string* outError)
@@ -525,11 +416,15 @@ namespace Strata
 		// Every part is validated before anything changes.
 		EditorCamera camera = m_Camera;
 		ViewportSettings settings = m_Settings;
+		ViewportToolSettings toolSettings = m_ToolSettings;
 		std::string error;
 		if (const nlohmann::json* cameraJson = JsonUtils::Find(json, "Camera"); cameraJson && !camera.FromJson(*cameraJson, &error))
 			return fail(fmt::format("camera: {}", error));
-		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"); settingsJson && !settings.FromJson(*settingsJson, &error))
+		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"); settingsJson
+			&& (!settings.FromJson(*settingsJson, &error) || !toolSettings.ReadJson(*settingsJson, &error)))
+		{
 			return fail(fmt::format("settings: {}", error));
+		}
 		const nlohmann::json* camerasJson = JsonUtils::Find(json, "Cameras");
 		std::map<AssetHandle, EditorCamera> sceneCameras;
 		if (camerasJson)
@@ -550,6 +445,7 @@ namespace Strata
 		}
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ToolSettings = toolSettings;
 		m_SceneCameras = std::move(sceneCameras);
 		// Files from before per-scene cameras only know the camera of the scene that was open.
 		if (camerasJson)
@@ -601,12 +497,13 @@ namespace Strata
 		m_Camera.Reset();
 		m_SceneCameras.clear();
 		m_UnassignedCamera.reset();
-		// The selection and placement colors belong to the editor's theme, not to a project.
-		const glm::vec4 selectionColor = m_Settings.SelectionColor;
-		const PlacementColors placementColors = m_Settings.Placement;
+		// The colors belong to the editor's theme, not to a project.
+		const ViewportToolSettings theme = m_ToolSettings;
 		m_Settings = ViewportSettings();
-		m_Settings.SelectionColor = selectionColor;
-		m_Settings.Placement = placementColors;
+		m_ToolSettings = ViewportToolSettings();
+		m_ToolSettings.SelectionColor = theme.SelectionColor;
+		m_ToolSettings.Placement = theme.Placement;
+		m_ToolSettings.DebugColors = theme.DebugColors;
 		m_Pick.reset();
 		m_PlacementPreview.Clear();
 	}

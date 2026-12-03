@@ -269,7 +269,7 @@ namespace
 			m_Editor.Run("selection.set", { { "entities", { m_EntityJson } } });
 			m_Panel = m_Editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
 			REQUIRE(m_Panel);
-			m_Editor.Context().GetViewport().GetSettings().Snap = false;
+			m_Editor.Context().GetViewport().GetToolSettings().Snap = false;
 			m_Editor.Frames(2);
 		}
 
@@ -293,7 +293,7 @@ namespace
 
 		void SetOperation(GizmoOperation operation) override
 		{
-			m_Editor.Context().GetViewport().GetSettings().Gizmo = operation;
+			m_Editor.Context().GetViewport().GetToolSettings().Gizmo = operation;
 			m_Editor.Frames(1);
 		}
 
@@ -646,7 +646,7 @@ namespace
 
 		void SetOperation(GizmoOperation operation) override
 		{
-			m_Rig.GetEditor().Context().GetViewport().GetSettings().Gizmo = operation;
+			m_Rig.GetEditor().Context().GetViewport().GetToolSettings().Gizmo = operation;
 			Frames(1);
 		}
 
@@ -1272,9 +1272,9 @@ TEST_SUITE("Editor.UI.Gizmo")
 	TEST_CASE("Snapped turns are whole steps, also past half a turn, on rings seen edge-on and face-on")
 	{
 		EditorRig rig;
-		ViewportSettings& settings = rig.GetEditor().Context().GetViewport().GetSettings();
-		settings.Snap = true;
-		const float step = settings.RotateSnap;
+		ViewportToolSettings& toolSettings = rig.GetEditor().Context().GetViewport().GetToolSettings();
+		toolSettings.Snap = true;
+		const float step = toolSettings.RotateSnap;
 		REQUIRE(step > 1.0f);
 		struct Case
 		{

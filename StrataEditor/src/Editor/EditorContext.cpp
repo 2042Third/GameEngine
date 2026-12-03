@@ -2789,7 +2789,7 @@ namespace Strata
 		// once).
 		if (m_AnimationPreview)
 		{
-			m_AnimationPreview->SetEditPose(m_Viewport.GetSettings().EditPose);
+			m_AnimationPreview->SetEditPose(m_Viewport.GetToolSettings().EditPose);
 			m_AnimationPreview->Update(timestep);
 		}
 		// The animator the graph editor debugs is snapshotted from the running game's next update on.

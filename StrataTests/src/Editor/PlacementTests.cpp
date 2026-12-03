@@ -1005,7 +1005,7 @@ TEST_SUITE("Editor.UI.Placement")
 		CHECK(label->Color == ImGui::GetColorU32(UI::GetThemeColors().TextSecondary));
 
 		// A guess draws one box on top in the quieter color, and nothing tested.
-		const PlacementColors& colors = editor.Context().GetViewport().GetSettings().Placement;
+		const PlacementColors& colors = editor.Context().GetViewport().GetToolSettings().Placement;
 		DebugDraw guess;
 		setup.GetPreview().Draw(guess, colors);
 		CHECK(guess.GetLines(DebugDrawDepth::Tested).empty());
@@ -1154,9 +1154,9 @@ TEST_SUITE("Editor.UI.Placement")
 		CrateEditor setup("PlacementUISnap");
 		HarnessEditor& editor = setup.Editor;
 		EditorContext& context = editor.Context();
-		ViewportSettings& settings = context.GetViewport().GetSettings();
-		settings.Snap = true;
-		settings.TranslateSnap = 1.0f;
+		ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
+		toolSettings.Snap = true;
+		toolSettings.TranslateSnap = 1.0f;
 		const ImVec2 from = setup.ShowTile(setup.Crate, "Prefabs");
 		DragAsset(editor, from, setup.ImagePoint(0.37f, 0.63f), 6);
 		REQUIRE(setup.GetPreview().GetPlacement());

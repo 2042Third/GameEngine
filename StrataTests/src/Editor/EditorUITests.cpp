@@ -1339,28 +1339,29 @@ TEST_SUITE("Editor.UI")
 		HarnessEditor editor({}, WithFeatureProject("EditorUIToolbar"));
 		editor.Frames(2);
 		ViewportSettings& settings = editor.Context().GetViewport().GetSettings();
+		ViewportToolSettings& toolSettings = editor.Context().GetViewport().GetToolSettings();
 		// The selection outline carries the theme's accent, like selected rows.
 		const ImVec4& accent = UI::GetThemeColors().Accent;
-		CHECK(settings.SelectionColor == glm::vec4(accent.x, accent.y, accent.z, accent.w));
+		CHECK(toolSettings.SelectionColor == glm::vec4(accent.x, accent.y, accent.z, accent.w));
 
 		REQUIRE(editor.Click("Toolbar.Rotate"));
-		CHECK(settings.Gizmo == GizmoOperation::Rotate);
+		CHECK(toolSettings.Gizmo == GizmoOperation::Rotate);
 		REQUIRE(editor.Click("Toolbar.Scale"));
-		CHECK(settings.Gizmo == GizmoOperation::Scale);
+		CHECK(toolSettings.Gizmo == GizmoOperation::Scale);
 		REQUIRE(editor.Click("Toolbar.Select"));
-		CHECK(settings.Gizmo == GizmoOperation::None);
+		CHECK(toolSettings.Gizmo == GizmoOperation::None);
 		REQUIRE(editor.Click("Toolbar.Move"));
-		CHECK(settings.Gizmo == GizmoOperation::Translate);
-		const GizmoSpace space = settings.Space;
+		CHECK(toolSettings.Gizmo == GizmoOperation::Translate);
+		const GizmoSpace space = toolSettings.Space;
 		REQUIRE(editor.Click("Toolbar.Space"));
-		CHECK(settings.Space != space);
+		CHECK(toolSettings.Space != space);
 		REQUIRE(editor.Click("Toolbar.Space"));
-		CHECK(settings.Space == space);
-		REQUIRE_FALSE(settings.Snap);
+		CHECK(toolSettings.Space == space);
+		REQUIRE_FALSE(toolSettings.Snap);
 		REQUIRE(editor.Click("Toolbar.Snap"));
-		CHECK(settings.Snap);
+		CHECK(toolSettings.Snap);
 		REQUIRE(editor.Click("Toolbar.Snap"));
-		CHECK_FALSE(settings.Snap);
+		CHECK_FALSE(toolSettings.Snap);
 
 		const auto toggles = [&](const char* chip, bool& value)
 		{
@@ -1378,13 +1379,13 @@ TEST_SUITE("Editor.UI")
 		// The camera chip opens the camera settings, which choose what skinned characters show while the scene is edited.
 		REQUIRE(editor.Click("Viewport.Camera"));
 		CHECK(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
-		CHECK(settings.EditPose == AnimationEditPose::Rest);
+		CHECK(toolSettings.EditPose == AnimationEditPose::Rest);
 		REQUIRE(editor.Click("Viewport.EditPose.ClipStart"));
-		CHECK(settings.EditPose == AnimationEditPose::ClipStart);
+		CHECK(toolSettings.EditPose == AnimationEditPose::ClipStart);
 		CHECK_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
 		REQUIRE(editor.Click("Viewport.Camera"));
 		REQUIRE(editor.Click("Viewport.EditPose.Rest"));
-		CHECK(settings.EditPose == AnimationEditPose::Rest);
+		CHECK(toolSettings.EditPose == AnimationEditPose::Rest);
 	}
 
 	TEST_CASE("The quality chip shows the preset in effect and its popup sets the Scene view's quality")
@@ -1438,7 +1439,7 @@ TEST_SUITE("Editor.UI")
 		CHECK(UI::ItemProbe::Find("Viewport.DebugView")->Text == "LOD");
 
 		// The streaming view colors loading and failed assets as the Streaming panel does: a warning and an error.
-		const ViewportDebugColors& debugColors = editor.Context().GetViewport().GetSettings().DebugColors;
+		const ViewportDebugColors& debugColors = editor.Context().GetViewport().GetToolSettings().DebugColors;
 		CHECK(ToColor(ImVec4(debugColors.Pending.r, debugColors.Pending.g, debugColors.Pending.b, 1.0f)) == ToColor(GetAssetStateColor(AssetState::Loading)));
 		CHECK(ToColor(ImVec4(debugColors.Failed.r, debugColors.Failed.g, debugColors.Failed.b, 1.0f)) == ToColor(GetAssetStateColor(AssetState::Failed)));
 		CHECK(ToColor(ImVec4(debugColors.Pending.r, debugColors.Pending.g, debugColors.Pending.b, 1.0f)) == ToColor(colors.Warning));
@@ -1864,9 +1865,9 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(viewport);
 		const ViewportImageArea& image = viewport->GetImageArea();
 		const ImVec2 center(image.Min.x + image.Size.x * 0.5f, image.Min.y + image.Size.y * 0.5f);
-		const ViewportSettings& settings = editor.Context().GetViewport().GetSettings();
-		REQUIRE(settings.Gizmo == GizmoOperation::Translate);
-		const float step = settings.TranslateSnap;
+		ViewportToolSettings& toolSettings = editor.Context().GetViewport().GetToolSettings();
+		REQUIRE(toolSettings.Gizmo == GizmoOperation::Translate);
+		const float step = toolSettings.TranslateSnap;
 
 		// Drags the center handle across a good part of the image (with Ctrl held or not) and returns how far the entity
 		// went; the drag is undone afterwards, so the entity is back under the image's center.
@@ -1923,7 +1924,7 @@ TEST_SUITE("Editor.UI")
 		CHECK(snapped(moved));
 		// Snapping on: snapped drags; Ctrl frees them.
 		REQUIRE(editor.Click("Toolbar.Snap"));
-		REQUIRE(settings.Snap);
+		REQUIRE(toolSettings.Snap);
 		moved = drag(false);
 		CHECK(glm::length(moved) > step);
 		CHECK(snapped(moved));

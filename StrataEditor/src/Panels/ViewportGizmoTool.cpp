@@ -95,7 +95,7 @@ namespace Strata
 	{
 		EditorContext& context = toolContext.GetEditor();
 		m_Slot = toolContext.Slot;
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
+		const ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
 		Entity primary = context.GetPrimarySelection();
 		// No gizmo over a scene that is being replaced (a scene is being opened): it is read-only.
 		const bool readOnly = context.IsSceneLoading() && !context.IsPlaying();

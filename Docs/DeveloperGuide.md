@@ -4386,10 +4386,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Viewport state** lives in the core: `EditorContext::GetViewport()` (`EditorViewport`) holds the editor camera
   (`EditorCamera`: a target that is also the orbit pivot, distance, yaw/pitch in degrees, FOV, clip planes, fly speed),
   the `ViewportSettings` (grid, selection outline, light/camera/collider shapes and whether colliders show for every
-  entity, stats, preview lighting, game UI, gizmo mode and space, snap steps) and two `ViewportRenderer`s (the panel's
-  and the captures'), created on first use and only with a GPU. Settings and the editor camera of every scene asset
-  the project showed (`"Cameras": {"<scene handle>": ...}`) are saved per project in
-  `<project>/.strata/EditorViewport.json` when it closes and restored when it opens;
+  entity, stats, preview lighting, game UI, debug view, quality), the `ViewportToolSettings` of the tools every view
+  shares (`Editor/ViewportToolSettings`: gizmo mode and space, snapping and its steps, the edit pose, the Game view's
+  size, and the theme's colors, which are not saved) and two `ViewportRenderer`s (the panel's and the captures'),
+  created on first use and only with a GPU. Both settings and the editor camera of every scene asset the project
+  showed (`"Cameras": {"<scene handle>": ...}`) are saved per project in `<project>/.strata/EditorViewport.json` when
+  it closes and restored when it opens, the settings as one flat `"Settings"` object of which each struct reads and
+  writes its own keys (`ViewportToolSettings::ReadJson`/`WriteJson`); `viewport.getSettings` and `setSettings` hand
+  the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
   restores the scene's camera, or frames a scene shown for the first time (`EditorViewport::FrameScene`: along the
   scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds`), again once meshes that were still
@@ -4472,7 +4476,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   included) and the snap (the toolbar's Snap, inverted by Ctrl), and the Scene view's renderer, only there, draws its
   ghost as `DebugDraw` lines over the finished image (`ViewportRenderer::Render`'s `placement`; captures never get it):
   for a prefab, model or mesh on a surface its box tested, the box's hidden edges faint on top and a ring where it
-  touches; for a guess (`Grid`, `InFront`) only a box on top in the quieter color (`ViewportSettings::Placement`, from
+  touches; for a guess (`Grid`, `InFront`) only a box on top in the quieter color (`ViewportToolSettings::Placement`, from
   the theme); a marker while its size loads; for a material, the target mesh's box and a tint first in `EntityTints`.
   A label at the pointer says what a drop would do, or why it cannot ("Cannot place a Texture here", "Drop a material
   onto a mesh"): unsupported drops log nothing. Hovering writes nothing (no entity, undo step, selection or version) and
@@ -4491,7 +4495,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   takes `Scene` too) is the editor camera's view, also while the game plays (it then edits the running copy); the Game
   view (`Panels/GameViewPanel`, id `Game`, a tab beside it) is the primary camera as the game shows it, with its HUD and
   without overlays, picking or gizmos, rendered by `EditorViewport::GetGameRenderer` (its targets freed while it is
-  hidden). Its resolution menu (`ViewportSettings::GameView`: free, 16:9, 16:10, 4:3, 21:9, 1920 x 1080, 1280 x 720,
+  hidden). Its resolution menu (`ViewportToolSettings::GameView`: free, 16:9, 16:10, 4:3, 21:9, 1920 x 1080, 1280 x 720,
   custom, the game's request; `viewport.setSettings {gameView: {mode, width, height}}`) letterboxes aspect ratios in the
   panel and renders fixed sizes at their pixels, scaled to fit; `viewport.capture {camera: "scene"}` takes that size.
   Play from the UI brings the Game view's tab forward (and the keyboard: the game gets its input), Stop the Scene view's
@@ -4500,7 +4504,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
   down/up, Shift faster, wheel = speed), F frames the selection, Home everything, W/E/R/Q pick the gizmo (as do the main
-  toolbar's tool buttons, next to the gizmo space and the snap toggle, `ViewportSettings::Snap`; holding Ctrl inverts
+  toolbar's tool buttons, next to the gizmo space and the snap toggle, `ViewportToolSettings::Snap`; holding Ctrl inverts
   snapping). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
   canvases): the camera settings, the overlay toggles (grid, outline, gizmos, stats), the editor-view settings (preview
   lighting, game UI) and the debug view (named after the view, "Lit" without one, and lit while one colors the image; a
@@ -4512,7 +4516,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   toolbar's bottom border takes the play state's color while the scene runs. A debug view shows a legend at the image's
   bottom left (`UI::Legend`: its colors with the number of entities in view per color, counts aligned in a column, and
   the placeholder boxes). The
-  selection outline is the theme's accent and the debug views use its meanings (`ViewportSettings::SelectionColor` and
+  selection outline is the theme's accent and the debug views use its meanings (`ViewportToolSettings::SelectionColor` and
   `DebugColors`, set by the UI, not saved).
   Clicks pick without blocking (`EditorViewport::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
   Shift adds, empty space clears), as in Blender on the release of a press that did not move past ImGui's drag

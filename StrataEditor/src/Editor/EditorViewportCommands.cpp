@@ -114,7 +114,7 @@ namespace Strata
 			return { { "type", "number" }, { "description", std::move(description) }, { "minimum", minimum }, { "maximum", maximum } };
 		}
 
-		// viewport.setSettings parameters and the ViewportSettings keys they set.
+		// viewport.setSettings parameters and the ViewportSettings keys they set (the tools' are ViewportToolSettings').
 		constexpr std::pair<const char*, const char*> c_ViewportSettingNames[] = {
 			{ "grid", "ShowGrid" },
 			{ "selectionOutline", "ShowSelectionOutline" },
@@ -124,15 +124,8 @@ namespace Strata
 			{ "previewLighting", "PreviewLighting" },
 			{ "gameUI", "ShowGameUI" },
 			{ "canvasMode", "CanvasMode" },
-			{ "gizmo", "Gizmo" },
-			{ "space", "Space" },
-			{ "snap", "Snap" },
-			{ "translateSnap", "TranslateSnap" },
-			{ "rotateSnap", "RotateSnap" },
-			{ "scaleSnap", "ScaleSnap" },
 			{ "debugView", "DebugView" },
 			{ "pilotGameCamera", "PilotGameCamera" },
-			{ "editPose", "EditPose" },
 			{ "cellBounds", "CellBounds" },
 			{ "quality", "Quality" }
 		};
@@ -278,15 +271,26 @@ namespace Strata
 			return result;
 		}
 
-		nlohmann::json DescribeViewportSettings(const ViewportSettings& settings)
+		nlohmann::json DescribeViewportSettings(const ViewportSettings& settings, const ViewportToolSettings& toolSettings)
 		{
 			const nlohmann::json values = settings.ToJson();
 			nlohmann::json result = nlohmann::json::object();
 			for (const auto& [parameter, key] : c_ViewportSettingNames)
 				result[parameter] = values[key];
-			result["gameView"] = { { "mode", GameViewModeToString(settings.GameView.Mode) }, { "width", settings.GameView.Width },
-				{ "height", settings.GameView.Height } };
+			toolSettings.DescribeForCommand(result);
 			return result;
+		}
+
+		nlohmann::json DescribeViewportSettings(const EditorViewport& viewport)
+		{
+			return DescribeViewportSettings(viewport.GetSettings(), viewport.GetToolSettings());
+		}
+
+		// viewport.setSettings' parameters: the view settings', and the tools' (ViewportToolSettings).
+		nlohmann::json SetViewportSettingsSchema(nlohmann::json schema)
+		{
+			ViewportToolSettings::AddCommandSchema(schema["properties"]);
+			return schema;
 		}
 
 		// An optional number parameter within [minimum, maximum]; problems are recorded in `arguments`.
@@ -1112,14 +1116,14 @@ namespace Strata
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
-				return EditorCommandResult::Ok(DescribeViewportSettings(context.GetViewport().GetSettings()));
+				return EditorCommandResult::Ok(DescribeViewportSettings(context.GetViewport()));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 
 		registry.Register({ "viewport.setSettings",
 			"Changes view settings of the viewport (a view change: no undo step, the scene is unchanged) and returns all of them like viewport.getSettings. "
 			"Editor views are the Scene view's editor camera (also while the game plays); the Game view and the scene's camera always show the scene as "
 			"the game does.",
-			ObjectSchema({
+			SetViewportSettingsSchema(ObjectSchema({
 				{ "grid", BoolSchema("Draw the ground grid") },
 				{ "selectionOutline", BoolSchema("Outline the selected entities") },
 				{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
@@ -1131,12 +1135,6 @@ namespace Strata
 					"a UI element; off by default so the HUD does not cover the scene") },
 				{ "canvasMode", BoolSchema("The 2D canvas mode (edit mode): the viewport shows the selection's UI canvas (else the first) at its reference "
 					"aspect ratio through the scene's camera with the game UI, with handles to move and resize UI elements") },
-				{ "gizmo", { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale" } }, { "description", "Transform gizmo of the viewport" } } },
-				{ "space", { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } } },
-				{ "snap", BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)") },
-				{ "translateSnap", RangeSchema("Move snapping step in world units", 0.0, ViewportSettings::c_MaxTranslateSnap) },
-				{ "rotateSnap", RangeSchema("Rotation snapping step in degrees", 0.0, ViewportSettings::c_MaxRotateSnap) },
-				{ "scaleSnap", RangeSchema("Scale snapping step", 0.0, ViewportSettings::c_MaxScaleSnap) },
 				{ "debugView", DebugViewSchema("Color every view of the viewport: \"streaming\" tints entities whose mesh, material or textures are still "
 					"loading (Sulfur; failed ones Cinnabar; entities whose mesh is not there are drawn as boxes), \"lod\" tints entities by the level of "
 					"detail they are drawn at (0 to 3+), \"mip\" tints entities with textures by the mip levels their worst texture lacks against what "
@@ -1156,24 +1154,12 @@ namespace Strata
 					"on screen (grown to about 6 pixels across), Cinnabar those hidden behind what is drawn (occlusion culling, on the GPU-driven "
 					"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, \"none\" "
 					"shows the image as rendered") },
-				{ "gameView", ObjectSchema({
-					{ "mode", { { "type", "string" }, { "enum", { "free", "16:9", "16:10", "4:3", "21:9", "1920x1080", "1280x720", "custom", "game" } },
-						{ "description", "The Game view's image: free fills the panel, an aspect ratio is the largest image of it inside the panel "
-							"(letterboxed), a size renders at exactly those pixels scaled to fit, custom uses width and height, game the resolution the "
-							"running game asked for (free without a request)" } } },
-					{ "width", IntegerSchema("Width of the custom size", GameViewSettings::c_MinSize, GameViewSettings::c_MaxSize) },
-					{ "height", IntegerSchema("Height of the custom size", GameViewSettings::c_MinSize, GameViewSettings::c_MaxSize) } }) },
 				{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
-				{ "editPose", { { "type", "string" }, { "enum", { "rest", "clipStart" } },
-					{ "description", "What skinned characters of the edited scene show while it does not play: \"rest\" (the default) their "
-						"skeleton's rest pose, \"clipStart\" the first frame of what they play on start (the controller's default state's clip, "
-						"else the Animator's Clip; the rest pose without either). animation.preview requests win over both, and play mode is "
-						"unchanged" } } },
 				{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
 					"and unloading (gray) around the camera") },
 				{ "quality", QualitySchema("What the Scene view draws with: the project's Graphics Quality (Renderer.Quality, the default) or a preset "
 					"of this editor's for the view (a view setting, saved with the editor's state, no undo step); the Game view and the scene's camera "
-					"always draw at the game's: the project's, and while playing the players' options over it") } }),
+					"always draw at the game's: the project's, and while playing the players' options over it") } })),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				nlohmann::json changes = nlohmann::json::object();
@@ -1181,19 +1167,6 @@ namespace Strata
 				{
 					if (const auto it = parameters.find(parameter); it != parameters.end())
 						changes[key] = *it;
-				}
-				if (const auto gameView = parameters.find("gameView"); gameView != parameters.end())
-				{
-					if (!gameView->is_object())
-						return EditorCommandResult::InvalidParameters("Parameter 'gameView' must be an object {mode, width, height}");
-					nlohmann::json values = nlohmann::json::object();
-					for (const auto& [name, value] : gameView->items())
-					{
-						if (name != "mode" && name != "width" && name != "height")
-							return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'gameView' has no '{}' (mode, width, height)", name));
-						values[name == "mode" ? "Mode" : (name == "width" ? "Width" : "Height")] = value;
-					}
-					changes["GameView"] = std::move(values);
 				}
 				// Applied to a copy, so an invalid value changes nothing.
 				ViewportSettings settings = context.GetViewport().GetSettings();
@@ -1207,16 +1180,14 @@ namespace Strata
 						if (const size_t position = error.find(quoted); position != std::string::npos)
 							error.replace(position, quoted.size(), fmt::format("Parameter '{}'", parameter));
 					}
-					for (const auto& [saved, parameter] : { std::pair<const char*, const char*> { "'GameView.Mode'", "Parameter 'gameView.mode'" },
-						{ "'GameView.Width'", "Parameter 'gameView.width'" }, { "'GameView.Height'", "Parameter 'gameView.height'" } })
-					{
-						if (const size_t position = error.find(saved); position != std::string::npos)
-							error.replace(position, std::string_view(saved).size(), parameter);
-					}
 					return EditorCommandResult::InvalidParameters(error);
 				}
+				ViewportToolSettings toolSettings = context.GetViewport().GetToolSettings();
+				if (!toolSettings.ApplyCommandParameters(parameters, &error))
+					return EditorCommandResult::InvalidParameters(error);
 				context.GetViewport().GetSettings() = settings;
-				return EditorCommandResult::Ok(DescribeViewportSettings(settings));
+				context.GetViewport().GetToolSettings() = toolSettings;
+				return EditorCommandResult::Ok(DescribeViewportSettings(settings, toolSettings));
 			}, EditorCommandKind::Session });
 
 		////////////////////////////////////////////////////////////////////////////////
@@ -1391,7 +1362,7 @@ namespace Strata
 				glm::uvec2 viewportSize = context.GetViewport().GetSize();
 				if (request.Camera == ViewportCameraSource::Scene)
 				{
-					const GameViewSettings& gameView = context.GetViewport().GetSettings().GameView;
+					const GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;
 					const std::optional<glm::uvec2> gameRequest = context.GetGameWindow().GetRequestedResolution();
 					if (const std::optional<float> gameAspect = GetGameViewAspectRatio(gameView, gameRequest))
 					{

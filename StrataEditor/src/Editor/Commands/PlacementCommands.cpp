@@ -481,7 +481,7 @@ namespace Strata
 				{ "rotation", Vec3Schema("Euler angles in degrees over the asset's own rotation (default [0, 0, 0])") },
 				{ "scale", PositiveNumberSchema("Uniform scale over the asset's own (default 1)", c_MaxPlaceScale) },
 				{ "snap", PositiveNumberSchema("Grid step in meters: the point snaps to it along the surface, and the height is found there",
-					ViewportSettings::c_MaxTranslateSnap) },
+					ViewportToolSettings::c_MaxTranslateSnap) },
 				{ "maxDistance", PositiveNumberSchema("With ray or viewport: how far the ray looks for a surface, in meters (default: unlimited, or the view's far plane)") },
 				{ "fallbackDistance", std::move(fallbackDistance) },
 				{ "requireSurface", BoolSchema("Fail instead of falling back to the grid or the ray when nothing is hit (default false)") } }, { "asset" }),
@@ -525,7 +525,7 @@ namespace Strata
 					|| !ReadNumber(parameters, "fallbackDistance", EditorPlacement::c_MinFallbackDistance, false, EditorPlacement::c_GridFallbackDistance,
 						fallbackDistance, &error)
 					|| !ReadNumber(parameters, "scale", 0.0, true, c_MaxPlaceScale, scale, &error)
-					|| !ReadNumber(parameters, "snap", 0.0, true, ViewportSettings::c_MaxTranslateSnap, snap, &error))
+					|| !ReadNumber(parameters, "snap", 0.0, true, ViewportToolSettings::c_MaxTranslateSnap, snap, &error))
 				{
 					return EditorCommandResult::InvalidParameters(error);
 				}

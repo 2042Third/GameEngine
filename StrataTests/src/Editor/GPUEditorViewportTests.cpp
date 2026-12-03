@@ -1052,9 +1052,10 @@ TEST_SUITE("GPU.Editor.Viewport")
 		ViewportRenderer* renderer = viewport.GetRenderer();
 		REQUIRE(renderer);
 		ViewportSettings& settings = viewport.GetSettings();
+		ViewportToolSettings& toolSettings = viewport.GetToolSettings();
 		settings.ShowGrid = false;
 		settings.ShowSceneGizmos = false;
-		settings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+		toolSettings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
 		const glm::uvec2 size(64, 64);
 		auto render = [&]()
 		{
@@ -1153,7 +1154,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 
 		// A fixed 1280 x 720 Game view renders exactly that, whatever the panel's size.
 		harness.Run("viewport.setSettings", { { "gameView", { { "mode", "1280x720" } } } });
-		const GameViewFrame frame = ComputeGameViewFrame(viewport.GetSettings().GameView, glm::vec2(500.0f, 400.0f), glm::vec2(1.0f), std::nullopt);
+		const GameViewFrame frame = ComputeGameViewFrame(viewport.GetToolSettings().GameView, glm::vec2(500.0f, 400.0f), glm::vec2(1.0f), std::nullopt);
 		REQUIRE(frame.RenderSize == glm::uvec2(1280, 720));
 		const std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Scene, 1280.0f / 720.0f);
 		REQUIRE(view);
@@ -1405,9 +1406,10 @@ TEST_SUITE("GPU.Editor.Viewport")
 		cube.MarkModified<TransformComponent>();
 		context.Select(cube.GetUUID());
 		ViewportSettings settings = context.GetViewport().GetSettings();
+		ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
 		settings.ShowGrid = false;
 		settings.ShowSceneGizmos = false;
-		settings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+		toolSettings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
 		ViewportRenderer* renderer = context.GetViewport().GetRenderer();
 		REQUIRE(renderer);
 		const std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Automatic, 1.0f);
@@ -1936,7 +1938,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 
 		// The clusters: without point or spot lights every surface lists none; a lamp beside the cube puts it in the clusters
 		// it reaches. The bands are the luminance view's colors.
-		const LightingViewColors& colors = harness.Context.GetViewport().GetSettings().DebugColors.Lighting;
+		const LightingViewColors& colors = harness.Context.GetViewport().GetToolSettings().DebugColors.Lighting;
 		const auto code = [](const glm::vec4& color) { return glm::ivec3(glm::round(glm::clamp(glm::vec3(color), 0.0f, 1.0f) * 255.0f)); };
 		const auto countColor = [](const DecodedImage& image, const glm::ivec3& color)
 		{
@@ -1979,7 +1981,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 				parameters["renderer"]["GPUDriven"] = false;
 			return harness.Capture(parameters, outResult);
 		};
-		const ViewportDebugColors& colors = harness.Context.GetViewport().GetSettings().DebugColors;
+		const ViewportDebugColors& colors = harness.Context.GetViewport().GetToolSettings().DebugColors;
 		const auto countNear = [](const DecodedImage& image, const glm::vec4& color)
 		{
 			const glm::ivec3 code = glm::ivec3(glm::round(glm::clamp(glm::vec3(color), 0.0f, 1.0f) * 255.0f));
@@ -2135,6 +2137,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.Context.Select(cube.GetUUID());
 		// The outline is the only overlay.
 		ViewportSettings& settings = harness.Context.GetViewport().GetSettings();
+		ViewportToolSettings& toolSettings = harness.Context.GetViewport().GetToolSettings();
 		settings.ShowGrid = false;
 		settings.ShowSceneGizmos = false;
 		REQUIRE(settings.ShowSelectionOutline);
@@ -2152,9 +2155,9 @@ TEST_SUITE("GPU.Editor.Viewport")
 		};
 		const glm::ivec3 magenta(255, 0, 255);
 		const glm::ivec3 cyan(0, 255, 255);
-		settings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+		toolSettings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
 		const DecodedImage first = harness.Capture({ { "width", 64 }, { "height", 64 }, { "overlays", true } });
-		settings.SelectionColor = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f);
+		toolSettings.SelectionColor = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f);
 		const DecodedImage second = harness.Capture({ { "width", 64 }, { "height", 64 }, { "overlays", true } });
 		CHECK(countPixels(first, magenta) > 20);
 		CHECK(countPixels(first, cyan) == 0);
@@ -2279,7 +2282,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(result["debugView"]["tintedEntities"] == 0);
 
 		// The cube (a built-in mesh with one level of detail) is drawn at level 0: tinted in that level's color.
-		ViewportDebugColors& colors = harness.Context.GetViewport().GetSettings().DebugColors;
+		ViewportDebugColors& colors = harness.Context.GetViewport().GetToolSettings().DebugColors;
 		colors.LOD[0] = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
 		const DecodedImage lod = harness.Capture(withView("lod"), &result);
 		CHECK(result["debugView"]["view"] == "lod");
@@ -3149,7 +3152,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
 			{ "Transform", { { "Translation", { center.x, center.y, center.z } } } } } } })["id"];
 		EditorViewport& viewport = editor.Context().GetViewport();
-		viewport.GetSettings().Gizmo = GizmoOperation::Rotate;
+		viewport.GetToolSettings().Gizmo = GizmoOperation::Rotate;
 		EditorCamera& camera = viewport.GetCamera();
 		camera.SetTarget(center);
 		camera.SetOrientation(0.0f, 35.0f);
@@ -3328,7 +3331,7 @@ TEST_SUITE("GPU.Editor.GameGraphics")
 		EditorContext& context = harness.Context;
 		EditorViewport& viewport = context.GetViewport();
 		// Pure magenta: no pixel of the scene has it.
-		viewport.GetSettings().Placement.Hit = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+		viewport.GetToolSettings().Placement.Hit = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
 
 		// A cube placed on the cube's top, from a ray straight down onto it.
 		PlacementPreview& preview = viewport.GetPlacementPreview();

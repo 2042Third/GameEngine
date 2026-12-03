@@ -5,6 +5,7 @@
 #include "Editor/StreamingView.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportRenderer.h"
+#include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Animation/AnimationEditPose.h>
 #include <Strata/Asset/AssetTypes.h>
@@ -33,38 +34,6 @@ namespace Strata
 	class EditorContext;
 	class Scene;
 
-	// The image size of the Game view (GameViewPanel): the panel's, an aspect ratio, a fixed size, or what the game asked
-	// for (IGameWindow::SetResolution).
-	enum class GameViewMode : uint8_t
-	{
-		Free = 0,       // Fills the panel
-		Aspect16x9,     // The largest image of that aspect inside the panel, letterboxed
-		Aspect16x10,
-		Aspect4x3,
-		Aspect21x9,
-		Fixed1920x1080, // Renders at exactly those pixels, scaled to fit the panel
-		Fixed1280x720,  // The export's default window
-		Custom,         // GameViewSettings::Width x Height, scaled to fit
-		GameRequest     // The resolution the running game asked for (Free while it asked for none)
-	};
-	// "free", "16:9", "16:10", "4:3", "21:9", "1920x1080", "1280x720", "custom", "game".
-	const char* GameViewModeToString(GameViewMode mode);
-	std::optional<GameViewMode> GameViewModeFromString(std::string_view text);
-
-	// The edit pose as viewport settings and commands name it: "rest" or "clipStart".
-	const char* AnimationEditPoseToString(AnimationEditPose pose);
-	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text);
-
-	struct GameViewSettings
-	{
-		static constexpr uint32_t c_MinSize = 16;
-		static constexpr uint32_t c_MaxSize = 8192;
-
-		GameViewMode Mode = GameViewMode::Free;
-		uint32_t Width = 1280;  // GameViewMode::Custom
-		uint32_t Height = 720;
-	};
-
 	// Where the Game view shows its image inside its area (UI units, relative to the area) and the pixels it renders.
 	// An empty RenderSize: nothing to render (an empty area).
 	struct GameViewFrame
@@ -84,13 +53,9 @@ namespace Strata
 	// The fixed pixel size of the mode (fixed sizes, Custom, GameRequest with a request), or nothing.
 	std::optional<glm::uvec2> GetGameViewFixedSize(const GameViewSettings& settings, const std::optional<glm::uvec2>& gameRequest);
 
-	// Viewport options saved with the project's editor state.
+	// Viewport options saved with the project's editor state (with ViewportToolSettings, in one flat object).
 	struct ViewportSettings
 	{
-		static constexpr float c_MaxTranslateSnap = 10000.0f;
-		static constexpr float c_MaxRotateSnap = 360.0f;
-		static constexpr float c_MaxScaleSnap = 100.0f;
-
 		bool ShowGrid = true;
 		bool ShowSelectionOutline = true;
 		bool ShowSceneGizmos = true; // Light, camera and collider shapes
@@ -107,35 +72,15 @@ namespace Strata
 		// The 2D canvas mode (edit mode): the viewport shows a game UI canvas at its reference aspect ratio, through the
 		// scene's camera with its UI, to place and size UI elements with handles (Panels/CanvasModeView).
 		bool CanvasMode = false;
-		GizmoOperation Gizmo = GizmoOperation::Translate;
-		GizmoSpace Space = GizmoSpace::World;
-		// Gizmo drags snap to the steps below while this is on; holding Ctrl inverts it for a drag.
-		bool Snap = false;
-		// Snapping steps: world units, degrees and scale factor.
-		float TranslateSnap = 0.5f;
-		float RotateSnap = 15.0f;
-		float ScaleSnap = 0.1f;
-		// The selection outline's display color. Not saved: the editor's theme sets it (its accent).
-		glm::vec4 SelectionColor = SceneRenderOptions().SelectionColor;
-		// The colors of the ghost of an asset dragged over the Scene view (PlacementPreview). Not saved: the editor's theme sets
-		// them.
-		PlacementColors Placement = PlacementColors::Default();
 		// Colors the image by streaming state or level of detail (StreamingView), in every view of the viewport, the game
 		// view too.
 		ViewportDebugView DebugView = ViewportDebugView::None;
-		// The debug views' colors. Not saved: the editor's theme sets them.
-		ViewportDebugColors DebugColors;
 		// While the edited scene is a world (or the game streams one): the squares of the cells loading, loaded and unloading
 		// around the camera, colored by state (CellBoundsOverlay).
 		bool CellBounds = false;
-		// The Game view's image size.
-		GameViewSettings GameView;
 		// The Scene view looks through the scene's primary camera (with the editor's overlays) instead of the editor camera
 		// ("Game camera", F8).
 		bool PilotGameCamera = false;
-		// What skinned characters of the edited scene show while it does not play (AnimationPreview::SetEditPose): their
-		// skeleton's rest pose, or the first frame of what they play on start. Every view of the edited scene follows it.
-		AnimationEditPose EditPose = AnimationEditPose::Rest;
 		// What the Scene view draws the editor camera with (ResolveViewportQuality): the project's Graphics Quality, or a
 		// preset of this editor's for the view, the person's machine apart from the project's choice. The Game view and the
 		// scene's camera always draw at the game's quality (EditorContext::GetGameQuality: the project's, with the players'
@@ -194,6 +139,9 @@ namespace Strata
 		const EditorCamera& GetCamera() const { return m_Camera; }
 		ViewportSettings& GetSettings() { return m_Settings; }
 		const ViewportSettings& GetSettings() const { return m_Settings; }
+		// The tools' settings (the gizmo, the edit pose, the Game view's size, the theme's colors), shared by every view.
+		ViewportToolSettings& GetToolSettings() { return m_ToolSettings; }
+		const ViewportToolSettings& GetToolSettings() const { return m_ToolSettings; }
 
 		// Pixel size of the image the viewport panel shows (zero while it is hidden). Captures default to it.
 		void SetSize(const glm::uvec2& size) { m_Size = size; }
@@ -253,11 +201,13 @@ namespace Strata
 		static void ApplyPick(EditorContext& context, Entity entity, ViewportPickMode mode);
 
 		// Editor state saved per project: {"Strata": {"Format": "EditorViewport", ...}, "Camera": {...},
-		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}}. "Camera" is the current camera (all that files written
+		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}} (ViewportSettings and ViewportToolSettings, flat). "Camera" is the current camera (all that files written
 		// before per-scene cameras hold); loading a file without "Cameras" keeps it for the first scene that opens without
 		// a camera of its own.
 		nlohmann::json ToJson() const;
 		bool FromJson(const nlohmann::json& json, std::string* outError = nullptr);
+		// The "Settings" object: the view settings and the tools' settings, in one flat object.
+		nlohmann::json GetSettingsJson() const;
 		bool Save(const std::filesystem::path& path, std::string* outError = nullptr) const;
 		bool Load(const std::filesystem::path& path, std::string* outError = nullptr);
 		// Default camera and settings, no scene cameras (another project is opened).
@@ -281,6 +231,7 @@ namespace Strata
 		// The camera of a state file without per-scene cameras, for the first scene that opens without one.
 		std::optional<EditorCamera> m_UnassignedCamera;
 		ViewportSettings m_Settings;
+		ViewportToolSettings m_ToolSettings;
 		glm::uvec2 m_Size = { 0, 0 };
 		glm::uvec2 m_GameViewSize = { 0, 0 };
 		Scope<ViewportRenderer> m_Renderer;

@@ -381,14 +381,15 @@ namespace Strata
 				viewport.Focus(context, {});
 			if (ImGui::MenuItem("Reset View"))
 				camera.Reset();
-			// What skinned characters of the edited scene show while it does not play (ViewportSettings::EditPose).
+			// What skinned characters of the edited scene show while it does not play (ViewportToolSettings::EditPose).
 			ImGui::SeparatorText("Characters while editing");
-			if (ImGui::MenuItem("Rest pose", nullptr, settings.EditPose == AnimationEditPose::Rest))
-				settings.EditPose = AnimationEditPose::Rest;
+			AnimationEditPose& editPose = viewport.GetToolSettings().EditPose;
+			if (ImGui::MenuItem("Rest pose", nullptr, editPose == AnimationEditPose::Rest))
+				editPose = AnimationEditPose::Rest;
 			UI::ItemProbe::Record("Viewport.EditPose.Rest");
 			ImGui::SetItemTooltip("Skinned characters stand in their skeleton's rest pose");
-			if (ImGui::MenuItem("First frame of their animation", nullptr, settings.EditPose == AnimationEditPose::ClipStart))
-				settings.EditPose = AnimationEditPose::ClipStart;
+			if (ImGui::MenuItem("First frame of their animation", nullptr, editPose == AnimationEditPose::ClipStart))
+				editPose = AnimationEditPose::ClipStart;
 			UI::ItemProbe::Record("Viewport.EditPose.ClipStart");
 			ImGui::SetItemTooltip("Skinned characters show what they play on start at its first frame (their controller's default state, else "
 				"their Animator's clip), as the game shows them before its first update");
@@ -733,20 +734,21 @@ namespace Strata
 		if (!renderer)
 			return;
 		const ViewportSettings& settings = context.GetViewport().GetSettings();
+		const ViewportDebugColors& debugColors = context.GetViewport().GetToolSettings().DebugColors;
 		const StreamingViewStats& stats = renderer->GetDebugViewStats();
 		const auto toColor = [](const glm::vec4& color) { return ImVec4(color.r, color.g, color.b, color.a); };
 		std::vector<UI::LegendLine> lines;
 		if (settings.DebugView == ViewportDebugView::Streaming)
 		{
-			lines.push_back({ toColor(settings.DebugColors.Pending), "Loading", std::to_string(stats.PendingEntities) });
-			lines.push_back({ toColor(settings.DebugColors.Failed), "Failed", std::to_string(stats.FailedEntities) });
+			lines.push_back({ toColor(debugColors.Pending), "Loading", std::to_string(stats.PendingEntities) });
+			lines.push_back({ toColor(debugColors.Failed), "Failed", std::to_string(stats.FailedEntities) });
 		}
 		else if (settings.DebugView == ViewportDebugView::LOD)
 		{
-			for (size_t level = 0; level < settings.DebugColors.LOD.size(); level++)
+			for (size_t level = 0; level < debugColors.LOD.size(); level++)
 			{
-				const bool last = level + 1 == settings.DebugColors.LOD.size();
-				lines.push_back({ toColor(settings.DebugColors.LOD[level]), GetLODLegendName(level, last, stats.MaxErrorPixelsPerLOD[level]),
+				const bool last = level + 1 == debugColors.LOD.size();
+				lines.push_back({ toColor(debugColors.LOD[level]), GetLODLegendName(level, last, stats.MaxErrorPixelsPerLOD[level]),
 					std::to_string(stats.EntitiesPerLOD[level]) });
 			}
 		}
@@ -755,20 +757,20 @@ namespace Strata
 			// Entities by the mip levels their worst texture lacks against what the view needs.
 			constexpr std::array<const char*, 4> names = { "Mips as needed", "1 level short", "2 levels short", "3+ short, loading" };
 			static_assert(names.size() == std::tuple_size_v<decltype(ViewportDebugColors::Mip)>);
-			for (size_t shortfall = 0; shortfall < settings.DebugColors.Mip.size(); shortfall++)
-				lines.push_back({ toColor(settings.DebugColors.Mip[shortfall]), names[shortfall], std::to_string(stats.EntitiesPerMipShortfall[shortfall]) });
+			for (size_t shortfall = 0; shortfall < debugColors.Mip.size(); shortfall++)
+				lines.push_back({ toColor(debugColors.Mip[shortfall]), names[shortfall], std::to_string(stats.EntitiesPerMipShortfall[shortfall]) });
 		}
 		else if (settings.DebugView == ViewportDebugView::Shadows)
-			AddShadowViewLegend(renderer->GetShadowViewStats(), settings.DebugColors.ShadowRatio, lines);
+			AddShadowViewLegend(renderer->GetShadowViewStats(), debugColors.ShadowRatio, lines);
 		else if (settings.DebugView == ViewportDebugView::Culled)
 		{
 			// The frame's counts of what its culling left out (occlusion culling only on the GPU-driven path).
 			const SceneRendererStats frameStats = AddGPUCounts(renderer->GetSceneRenderer().GetStats(), renderer->GetSceneRenderer().GetGPUStats());
-			lines.push_back({ toColor(settings.DebugColors.Culled[0]), "Too small", std::to_string(frameStats.SizeCulledProxies) });
-			lines.push_back({ toColor(settings.DebugColors.Culled[1]), "Occluded", std::to_string(frameStats.OccludedProxies) });
+			lines.push_back({ toColor(debugColors.Culled[0]), "Too small", std::to_string(frameStats.SizeCulledProxies) });
+			lines.push_back({ toColor(debugColors.Culled[1]), "Occluded", std::to_string(frameStats.OccludedProxies) });
 		}
 		const std::optional<LightingViewStats>& lighting = renderer->GetLightingViewStats();
-		const LightingViewColors& lightingColors = settings.DebugColors.Lighting;
+		const LightingViewColors& lightingColors = debugColors.Lighting;
 		const auto formatShare = [](float share) { return fmt::format("{:.1f}%", share * 100.0f); };
 		if (settings.DebugView == ViewportDebugView::Luminance)
 		{
@@ -858,14 +860,15 @@ namespace Strata
 		}
 
 		ViewportSettings& settings = context.GetViewport().GetSettings();
+		ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
 		if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
-			settings.Gizmo = GizmoOperation::None;
+			toolSettings.Gizmo = GizmoOperation::None;
 		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
-			settings.Gizmo = GizmoOperation::Translate;
+			toolSettings.Gizmo = GizmoOperation::Translate;
 		if (ImGui::IsKeyPressed(ImGuiKey_E, false))
-			settings.Gizmo = GizmoOperation::Rotate;
+			toolSettings.Gizmo = GizmoOperation::Rotate;
 		if (ImGui::IsKeyPressed(ImGuiKey_R, false))
-			settings.Gizmo = GizmoOperation::Scale;
+			toolSettings.Gizmo = GizmoOperation::Scale;
 		if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyShift)
 		{
 			std::vector<Entity> selection;
@@ -1222,7 +1225,7 @@ namespace Strata
 		}
 		// The pointer's ray through the camera the view shows (the scene's with Game camera), snapping as the gizmo does: the
 		// toolbar's Snap, inverted while Ctrl is held.
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
+		const ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
 		const ImGuiIO& io = ImGui::GetIO();
 		const glm::vec2 ndc((io.MousePos.x - m_Image.Min.x) / m_Image.Size.x * 2.0f - 1.0f, 1.0f - (io.MousePos.y - m_Image.Min.y) / m_Image.Size.y * 2.0f);
 		PlacementPointer pointer;
@@ -1230,8 +1233,8 @@ namespace Strata
 		pointer.PointerRay = EditorPlacement::MakeViewRay(view->Camera, ndc);
 		pointer.MaxDistance = view->Camera.Far;
 		pointer.FallbackDistance = EditorPlacement::GetFallbackDistance(view->FromScene ? nullptr : &context.GetViewport().GetCamera());
-		if (settings.Snap != io.KeyCtrl)
-			pointer.Snap = settings.TranslateSnap;
+		if (toolSettings.Snap != io.KeyCtrl)
+			pointer.Snap = toolSettings.TranslateSnap;
 		pointer.CanvasMode = canvasMode;
 		preview.Update(context, pointer);
 		if (!m_Drag->Delivered)

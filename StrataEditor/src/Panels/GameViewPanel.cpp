@@ -76,7 +76,7 @@ namespace Strata
 		const glm::vec2 pixelScale = ViewportImageArea::ChoosePixelScale(
 			glm::vec2(ImGui::GetWindowViewport()->FramebufferScale.x, ImGui::GetWindowViewport()->FramebufferScale.y),
 			glm::vec2(ImGui::GetIO().DisplayFramebufferScale.x, ImGui::GetIO().DisplayFramebufferScale.y));
-		const GameViewFrame frame = ComputeGameViewFrame(settings.GameView, glm::vec2(layout.ImageSize.x, layout.ImageSize.y), pixelScale, gameRequest);
+		const GameViewFrame frame = ComputeGameViewFrame(viewport.GetToolSettings().GameView, glm::vec2(layout.ImageSize.x, layout.ImageSize.y), pixelScale, gameRequest);
 		// Fixed sizes beyond what the device can render shrink to it, keeping their shape.
 		glm::uvec2 renderSize = frame.RenderSize;
 		if (Renderer::IsInitialized())
@@ -183,7 +183,7 @@ namespace Strata
 
 	void GameViewPanel::DrawResolutionChip(EditorContext& context)
 	{
-		GameViewSettings& gameView = context.GetViewport().GetSettings().GameView;
+		GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;
 		const std::optional<glm::uvec2> gameRequest = context.GetGameWindow().GetRequestedResolution();
 		const std::string label = DescribeMode(gameView, gameRequest);
 		if (UI::Chip("GameView.Resolution", Icons::Monitor, label.c_str(), "The game view's image: the panel's size, an aspect ratio or a fixed resolution"))

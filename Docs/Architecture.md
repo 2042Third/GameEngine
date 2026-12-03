@@ -2760,7 +2760,7 @@ controllers games have and upgrades on request (`animation.upgradeController`).
   (`GetPosesVersion` unchanged, so `RenderScene::UpdateSkinnedPoses` returns at its version check; `GetStats` counts the
   work for tests). Pose versions are a provider's own: when the scene's `ISkinningPoses` is another object (the play
   copy's animation system after the preview's rest poses, which its render scene's clone kept), every palette is
-  computed again whatever the versions say. The edit pose (`AnimationEditPose`, `SetEditPose`; the editor's `ViewportSettings::EditPose`) can
+  computed again whatever the versions say. The edit pose (`AnimationEditPose`, `SetEditPose`; the editor's `ViewportToolSettings::EditPose`) can
   instead be `ClipStart`: the first frame of what each animator plays on start (its controller's default state's clip,
   else its `Clip`, through `AnimatorInstance` at time 0 as play mode shows it before its first update; without either,
   or while that clip does not load, the rest pose). Those poses are cached the same way, keyed by skeleton, controller,
@@ -3968,7 +3968,7 @@ is the `strata-scripting` skill. The layers:
   gizmos and overlays work on the running copy while playing; with Game UI shown, a click selects a UI element first),
   or `Scene` with "Game camera" (F8); the Game view (`GameViewPanel`) passes `Scene`, the primary camera as the game shows
   it (`ResolveGameView`: without one, a scene with screen-space UI shows that UI over black, as `GameRenderer` does), at
-  the size of `ViewportSettings::GameView` (`ComputeGameViewFrame`: the panel's, an aspect ratio letterboxed, a
+  the size of `ViewportToolSettings::GameView` (`ComputeGameViewFrame`: the panel's, an aspect ratio letterboxed, a
   fixed size rendered at its pixels and scaled to fit, or what the game asked for), and feeds `Input` while it is focused
   in play mode. In every play frame it shows it sets the game's screen (`Input::SetViewport` with its render resolution,
   so positions reach scripts in the game's pixels and `Input::GetViewportSize`, which `EditorGameWindow::GetState` and UI
@@ -3999,7 +3999,7 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   the mip levels its worst texture lacks: the finest level resident against the finest one its views want
   (`Asset::GetDetailLevels`, which the texture streamer sets from what the renderers reported), none (Malachite), 1
   (Azurite), 2 (Sulfur), 3 or more or a material or texture still loading (Cinnabar); entities without textures stay
-  untinted (`StreamingViewStats::EntitiesPerMipShortfall`). The colors are `ViewportSettings::DebugColors`, which the UI
+  untinted (`StreamingViewStats::EntitiesPerMipShortfall`). The colors are `ViewportToolSettings::DebugColors`, which the UI
   sets from the theme (not saved).
   Picking reads one pixel of the entity-ID buffer asynchronously and completes in `EditorContext::Update`.
   `viewport.capture` renders on the next frame (with its own `debugView` if given, and through a camera of its own, a

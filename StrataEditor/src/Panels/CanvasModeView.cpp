@@ -128,7 +128,7 @@ namespace Strata
 		{
 			if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
 			{
-				const bool snap = context.GetViewport().GetSettings().Snap != io.KeyCtrl;
+				const bool snap = context.GetViewport().GetToolSettings().Snap != io.KeyCtrl;
 				std::string error;
 				if (!m_Drag->Update(context, pointer, snap, &error))
 				{
