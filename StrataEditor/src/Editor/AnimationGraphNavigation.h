@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,6 +61,12 @@ namespace Strata
 		// ending in "$Result" names the results of the graph before it), or none when it names no item ("Parameters/Speed",
 		// "BoneMasks/Upper").
 		std::optional<Target> ResolvePath(const AnimationGraphData& data, std::string_view path);
+		// What animgraph.show asks to look at: a flow graph (`graph`: "" the root graph, else the id of the state or transition
+		// that owns it), a state machine's states (`machine`: the node that holds it; not with graph), or neither: where the
+		// first of `select` is (the root graph without a selection). The ids of `select` must be items of that location
+		// (AnimationGraphData::c_ResultNode: a flow graph's results). The location, or nothing with the reason in outError.
+		std::optional<Location> ResolveView(const AnimationGraphData& data, const std::optional<std::string>& graph, const std::optional<std::string>& machine,
+			std::span<const std::string> select, std::string& outError);
 		// The flow graph a location shows (index into AnimationGraphData::Graphs), or none for a state machine's view or a
 		// location that does not exist.
 		std::optional<uint32_t> GetFlowGraph(const AnimationGraphData& data, const Location& location);

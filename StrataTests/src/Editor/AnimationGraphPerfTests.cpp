@@ -8,6 +8,7 @@
 
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 
+#include <glm/glm.hpp>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
@@ -94,7 +95,11 @@ TEST_SUITE("Perf.EditorPanels")
 			return costs;
 		};
 
+		// The view the budgets were measured with: zoom 1 on the middle of the grid, a part of the graph in view (a graph shown
+		// the first time is fitted, zoomed out, which a person sees once; the frames that follow are measured here).
+		view.GetCanvas().SetView(glm::vec2(3960.0f, 1925.0f), 1.0f);
 		measure(c_WarmupFrames, false);
+		CHECK(view.GetCanvas().GetZoom() == 1.0f);
 		const uint64_t builds = view.GetCanvas().GetLayoutBuildCount();
 		REQUIRE(view.GetCanvas().GetDrawnNodeCount() > 0);
 		Perf::CheckBudgetConfirmed("Perf.EditorPanels.AnimationGraph500NodesP95", [&]
