@@ -2821,28 +2821,46 @@ What a graph did in an update, ported from Esoterica's graph recorder and debug 
 `DebugView_Animation.cpp`, the graph editor's debugger in `ResourceEditor_AnimationGraph.cpp`):
 
 - **Snapshots** (`Animation/Graph/AnimationGraphDebug.h`): an `AnimationGraphSnapshot` is one update of one animator in
-  plain copies: the update's index and delta time, the parameters, every node's activity, weight (the share of the pose
-  it gives the result: 1 at the root, passed on to inputs by each node's rule; a blend's by its selection or weights, a
-  layer's by its weight, a state machine's to its states by the transition chain), times and duration (pose nodes) or
-  value (value nodes, read again after the update without running anything new), each state machine's active state and
-  transitions under way (progress, weight, duration), the pose tasks with their stages and microseconds, and the sampled
-  events with their status (entered, continued, exited: `SampledEventTracker`). `Prepare` sizes it for a definition once;
-  `Capture` then allocates nothing.
+  plain copies: the update's index and delta time, the parameters as the update began, every node's activity, weight
+  (the share of the pose it gives the result: 1 at the root, passed on to inputs by each node's rule; a blend's by its
+  selection or weights, a layer's by its weight, a state machine's to its states by the transition chain), times and
+  duration (pose nodes) or value (value nodes, read again after the update without running anything new), each state
+  machine's active state and transitions under way (progress, weight, duration), the root motion, the pose tasks with
+  their stages and microseconds, and the sampled events with their status (entered, continued, exited:
+  `SampledEventTracker`). `Prepare` sizes it for a definition once; `Capture` then allocates nothing.
+- **Triggers as the update saw them:** a debugged instance (`AnimationGraphInstance::SetDebugging`) copies its parameters
+  at the start of each update (`GetUpdateParameters`), and `ReadNodeValue` reads nodes that cache nothing (parameter and
+  condition nodes) against that copy. So on the update a trigger fires a transition, the snapshot shows it set, its node's
+  value true, and `ConsumedTriggers` marks it (set as the update began, reset by it); without this a consumed trigger
+  would read false exactly when it mattered. An instance nobody debugs keeps no copy (`CaptureGraphSnapshot` of it shows
+  the current values and no consumption).
 - **The service is `AnimationSystem`'s:** `SetGraphDebugging(entity, true)` asks for an animator's snapshot at the end of
   each of its updates (`FindGraphSnapshot`; a graph whose tasks run after physics completes its snapshot in the late
-  update), and times its pose tasks (`PoseTaskList::SetTimed`). Nothing is spent for an animator no one asks about: one
-  test of a null pointer per update, untimed tasks (`Perf.Animation.Graph1000`, which debugs nothing, keeps its budget).
+  update; null while the animator is inactive or plays no graph), and times its pose tasks (`PoseTaskList::SetTimed`).
+  For an animator no one asks about the update tests one null pointer, and its untimed task list one flag per task;
+  `Perf.Animation.Graph1000` (which debugs nothing) is measured against its budget when the debugger lands on main.
   `CaptureGraphSnapshot` copies the latest state of any animator once. A snapshot is prepared on the main thread
   (`PrepareGraph`), captured by the animator's job, read on the main thread.
 - **Recordings:** `StartGraphRecording(entity, capacity)` keeps the last `capacity` snapshots (at most
-  `AnimationGraphRecording::c_MaxCapacity`) in a ring whose slots are prepared when it starts, oldest first through
-  `Get`; it is shared (`Ref`), so it outlives play mode, and ends with the animator (or a graph of another definition:
-  it starts again). `SetGraphParameterValue` sets a parameter of any type by name (what the debugger's live values use).
+  `AnimationGraphRecording::c_MaxCapacity`, and at most `c_MaxBytes` of slots: a snapshot costs about 120 bytes per node
+  and 32 per pose task plus 6 KiB of event records, so a 300-node graph keeps about 1,300 updates) in a ring whose slots
+  are prepared when it starts, oldest first through `Get`; it is shared (`Ref`), so it outlives play mode, and ends with the animator or when
+  its controller stops being a graph (a graph of another definition starts it again). Updates are added only inside the
+  system's jobs, each recording by its own animator's (`CopyFrom` reuses the slot's storage and leaves the definition's
+  reference count alone); everything else, reading included, happens on the main thread between updates.
+  `SetGraphParameterValue` sets a parameter of any type by name (what the debugger's live values use; non-finite vectors
+  and targets are refused).
 - **The editor's debugger** (`Editor/AnimationDebugger`, one per `EditorContext`): the animator the graph editor shows is
   debugged while a panel names it every frame (`SetTarget`; let go a frame after none does), and recordings are kept per
-  animator (at most `c_MaxRecordings`) until the project closes. Tests: `Animation.Graph.Debug` (snapshots against the
-  instance across a scripted run, the ring, the setters), `Editor.Animation.Debug` (the commands) and
-  `Editor.UI.AnimationGraph.Debugger` (the canvas's debug mode with real input).
+  animator until the project closes, with the animator's name and controller, so that a recording of an animator the
+  game spawned stays readable after it is gone (by its id in `animation.debug` and `animation.record` stop; chosen in the
+  Graph Debugger panel's recordings list). At most `c_MaxRecordings`, within `c_MaxBytes`: a new recording drops stopped
+  ones, oldest first, and is refused while recordings under way leave no room. The panel's live parameters show the
+  game's current values (a paused game included); drags are sent once, when they end. Debug mode covers the running game
+  and recordings, not the graph editor's edit-mode preview (`animation.preview`). Tests: `Animation.Graph.Debug`
+  (snapshots against the instance across a scripted run, consumed triggers, Blend2D and layer weights, the ring and its
+  memory bound, the setters), `Editor.Animation.Debug` (the commands, spawned animators, the budget) and
+  `Editor.UI.AnimationGraph.Debugger` (the canvas's debug mode and the panel with real input).
 
 ## Physics
 
@@ -4408,11 +4426,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Animation debugger commands** (`Editor/EditorAnimationDebugCommands.cpp`; [Animation
   debugging](#animation-debugging)): `animation.setParameter {entity, parameter, value}` (Session, play only: a graph's
   parameter of any type, the type from the graph, a Target as `{position}` or null; a version 1 controller's through
-  `IAnimatorControl`), `animation.record {entity, action: start | stop, updates?}` (Session: start needs play and a graph,
-  up to 3600 updates; stop also answers for a recording play mode ended) and `animation.debug {entity, update?}` (Query:
-  without `update` the running animator's latest update, with it a recorded one, negative counting from the newest; the
-  nodes that ran with their weights, times and values, state machines, pose tasks with microseconds, events with their
-  status, and `recording {index, count, active}`).
+  `IAnimatorControl`; numbers that are not finite are refused), `animation.record {entity, action: start | stop,
+  updates?}` (Session: start needs play and a graph, up to 3600 updates and 64 MiB, answering `capacity`, `bytes` and
+  `allRecordingsBytes`; refused while eight recordings under way leave no room; stop also answers for a recording play
+  mode ended, also of an animator that is gone) and `animation.debug {entity, update?}` (Query: without `update` the
+  running animator's latest update with `currentUpdate`, with it a recorded one, negative counting from the newest, also
+  of an animator the game spawned and that is gone; the parameters as the update began with `consumedTriggers`, the nodes
+  that ran with their `id`, weights, times, sync times and values, state machines, pose tasks with microseconds, events
+  with their status, `rootMotion`, `worldTransform`, and `recording {index, count, active}`).
 - **Animation graph commands** (`Editor/EditorAnimationGraphCommands.cpp`, MCP toolset `animation`) edit version 2
   controllers: `animgraph.create {path, parameters?, boneMasks?}`, `animgraph.info {controller?, graph?, nodeTypes?, nodeType?}`
   (the document, whether it compiles and why not, one graph's nodes with their pins and links and its results, the
@@ -4503,9 +4524,11 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (its weight above, its time through the loop below), outlines states blending out and shows transitions under way with
   their progress. Probes `AnimationGraph.Debug.Node.<id>`, `.State.<id>` and `.Transition.<id>` say what they show. The
   Debugger panel (`AnimationGraphPanels::c_Debugger`, with the Console; `UI/AnimationGraphDebuggerView`) records and stops
-  through `animation.record`, steps and scrubs the recording, edits the live parameters through `animation.setParameter`
-  (recorded ones are shown, not set), and lists the pose tasks with their times, the update's events and a log of the
-  events that entered and exited.
+  through `animation.record`, steps and scrubs the recording, chooses among the recordings of animators that played the
+  graph (gone ones the game spawned included), shows the update's root motion, edits the live parameters through
+  `animation.setParameter` (the game's current values, also while paused; drags are sent when they end; recorded ones are
+  shown, not set, as the update began, consumed triggers marked), and lists the pose tasks with their times, the
+  update's events and a log of the events that entered and exited.
 
 - **Clip commands** (`Editor/Commands/ClipCommands.cpp`, toolset `animation`): `clip.create {path, source, loop?,
   rootMotion?, tracks?}` makes a `.stclip` of an imported clip; `clip.setEvents {clip, tracks}` replaces every track;
