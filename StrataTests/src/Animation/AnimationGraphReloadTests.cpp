@@ -7,6 +7,7 @@
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimationControllerUpgrade.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/Graph/AnimationGraphDebug.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/JsonUtils.h"
@@ -37,6 +38,7 @@ namespace
 	constexpr uint64_t c_ReloadedGraph = 0xA3D1;  // Reloaded during the tests
 	constexpr uint64_t c_ReferenceGraph = 0xA3D2; // Never reloaded: what the reloaded one must keep doing
 	constexpr uint64_t c_ForcedGraph = 0xA3D3;    // An upgraded version 1 controller (one state machine)
+	constexpr uint64_t c_SteppedGraph = 0xA3D4;   // The same, its Walk emitting the graph event Stride
 	constexpr uint64_t c_LateWave = 0xA1D1;       // The wave clip again, loaded only when a reloaded graph asks for it
 
 	// A Clip node playing `clip` that emits the graph event Footfall while it plays; `extra` adds a Float parameter.
@@ -61,14 +63,45 @@ namespace
 		return std::vector<uint8_t>(text.begin(), text.end());
 	}
 
-	// Idle (2 s), Walk (1 s) and Jump (0.5 s), without transitions: what plays changes only when asked.
-	std::vector<uint8_t> StoreForced()
+	// Adds the graph event `event` to the Clip node of every state named `state` under `json` (an upgraded document).
+	void AddStateGraphEvent(Json& json, const std::string& state, const std::string& event)
+	{
+		if (json.is_object())
+		{
+			if (json.contains("Name") && json["Name"] == state && json.contains("Graph"))
+			{
+				for (Json& node : json["Graph"]["Nodes"])
+				{
+					if (node["Type"] == "Clip")
+						node["Properties"]["GraphEvents"] = Json::array({ Json { { "EventID", event } } });
+				}
+			}
+			for (auto& [key, value] : json.items())
+				AddStateGraphEvent(value, state, event);
+		}
+		else if (json.is_array())
+		{
+			for (Json& value : json)
+				AddStateGraphEvent(value, state, event);
+		}
+	}
+
+	// Idle (2 s, or the clip `idle`), Walk (1 s) and Jump (0.5 s), without transitions: what plays changes only when asked.
+	// With `stride`, Walk emits the graph event Stride while it plays.
+	std::vector<uint8_t> StoreForced(uint64_t idle = AnimationTestAssets::Idle, bool stride = false)
 	{
 		using namespace AnimationTestAssets;
 		AnimationControllerData data;
-		data.States = { AnimationState { "Idle", UUID(Idle), 1.0f, true, {} }, AnimationState { "Walk", UUID(Walk), 1.0f, true, {} },
+		data.States = { AnimationState { "Idle", UUID(idle), 1.0f, true, {} }, AnimationState { "Walk", UUID(Walk), 1.0f, true, {} },
 			AnimationState { "Jump", UUID(Jump), 1.0f, false, {} } };
-		const std::string document = AnimationControllerUpgrade::Upgrade(data, {}).Document;
+		std::string document = AnimationControllerUpgrade::Upgrade(data, {}).Document;
+		if (stride)
+		{
+			std::optional<Json> json = JsonUtils::Parse(document);
+			REQUIRE(json);
+			AddStateGraphEvent(*json, "Walk", "Stride");
+			document = JsonUtils::Dump(*json);
+		}
 		return std::vector<uint8_t>(document.begin(), document.end());
 	}
 
@@ -83,7 +116,8 @@ namespace
 			Manager->AddStored(c_ReloadedGraph, AssetType::AnimationController, Store(ClipGraph(AnimationTestAssets::Wave, false)), "Arm/Reloaded.stanimator");
 			Manager->AddStored(c_ReferenceGraph, AssetType::AnimationController, Store(ClipGraph(AnimationTestAssets::Wave, false)), "Arm/Reference.stanimator");
 			Manager->AddStored(c_ForcedGraph, AssetType::AnimationController, StoreForced(), "Arm/Forced.stanimator");
-			for (const uint64_t handle : { c_ReloadedGraph, c_ReferenceGraph, c_ForcedGraph })
+			Manager->AddStored(c_SteppedGraph, AssetType::AnimationController, StoreForced(AnimationTestAssets::Idle, true), "Arm/Stepped.stanimator");
+			for (const uint64_t handle : { c_ReloadedGraph, c_ReferenceGraph, c_ForcedGraph, c_SteppedGraph })
 				REQUIRE(Manager->LoadAssetSync(UUID(handle)));
 		}
 
@@ -166,6 +200,21 @@ namespace
 		}
 		FAIL("no parameter ", name);
 		return 0.0f;
+	}
+
+	// The events of a snapshot: each must be Stride (names are copied from what the instance's tracker held), and how many.
+	uint32_t CheckStrideEvents(const AnimationGraphSnapshot& snapshot, AnimationEventDebugStatus status)
+	{
+		uint32_t strides = 0;
+		for (uint32_t index = 0; index < snapshot.EventCount; index++)
+		{
+			const AnimationGraphEventDebug& event = snapshot.Events[index];
+			CAPTURE(index);
+			CHECK(event.GetName() == "Stride");
+			CHECK(event.IsGraphEvent);
+			strides += event.Status == status ? 1u : 0u;
+		}
+		return strides;
 	}
 
 }
@@ -272,5 +321,93 @@ TEST_SUITE("Animation.Graph.System")
 		CHECK(system.FindGraphInstance(animator)->GetUpdateID() == 1);
 		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Jump"));
 		CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.2f).epsilon(1.0e-3)); // 0.1 s of Jump's 0.5 s
+	}
+
+	TEST_CASE("A state machine graph debugged and recorded plays states asked for while its reload loads, and goes on after it with its events")
+	{
+		ScopedJobSystem jobs(2, 1);
+		ReloadScene scene;
+		Entity animator = scene.CreateAnimator("Stepped", c_SteppedGraph);
+		scene.Start();
+		IAnimationEventSource* events = scene.SceneRef->GetService<IAnimationEventSource>();
+		REQUIRE(events);
+		uint32_t strides = 0;
+		const AnimationEventListenerID listener = events->AddAnimationEventListener([&](const AnimationEventInfo& info)
+		{
+			if (info.Name == "Stride" && info.AnimatorID == animator.GetUUID())
+				strides++;
+		});
+		AnimationSystem& system = *scene.System();
+		IAnimatorControl& control = scene.Control();
+		REQUIRE(system.SetGraphDebugging(animator, true));
+		scene.Update(0.1f);
+		const Ref<AnimationGraphRecording> recording = system.StartGraphRecording(animator); // Of the instance made
+		REQUIRE(recording);
+		CHECK(control.Play(animator, "Walk"));
+		scene.Update(0.3f);
+		CHECK(strides == 1);
+		const AnimationGraphInstance* before = system.FindGraphInstance(animator);
+		REQUIRE(before);
+
+		// The new version's Idle plays a clip held at the gate: the instance the animator has plays on, takes the states
+		// asked for meanwhile at once (Jump, then Walk again from its start) and is debugged and recorded as before.
+		scene.ReloadHoldingClips(c_SteppedGraph, StoreForced(c_LateWave, true));
+		scene.Update(0.1f);
+		CHECK(system.FindGraphInstance(animator) == before);
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Walk"));
+		CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.4f).epsilon(1.0e-3));
+		CHECK(control.Play(animator, "Jump"));
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Jump"));
+		scene.Update(0.1f);
+		CHECK(system.FindGraphInstance(animator) == before);
+		CHECK(system.GetStats().Waiting == 0);
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Jump"));
+		CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.2f).epsilon(1.0e-3)); // 0.1 s of Jump's 0.5 s
+		// The cut's update still samples Walk's last stretch (Stride from the inactive branch); the next one has no Stride.
+		scene.Update(0.1f);
+		CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.4f).epsilon(1.0e-3));
+		CHECK(CheckStrideEvents(*system.FindGraphSnapshot(animator), AnimationEventDebugStatus::Exited) == 1);
+		CHECK(control.Play(animator, "Walk"));
+		scene.Update(0.2f);
+		CHECK(system.FindGraphInstance(animator) == before);
+		CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Walk"));
+		CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.2f).epsilon(1.0e-3));
+		CHECK(strides == 2); // Walk entered again
+		const AnimationGraphSnapshot* snapshot = system.FindGraphSnapshot(animator);
+		REQUIRE(snapshot);
+		CHECK(snapshot->Definition == before->GetSharedDefinition());
+		CHECK(CheckStrideEvents(*snapshot, AnimationEventDebugStatus::Entered) == 1);
+		CHECK(recording->GetRestartCount() == 0);
+		CHECK(recording->GetRecordedCount() == 5);
+
+		// The clip comes: the new graph takes over in Walk where it was. The debugger and the recording follow it, and Stride,
+		// which the old instance was emitting, goes on in the updates after the swap (while the replaced instance is kept)
+		// without being heard again.
+		scene.Manager->OpenGate();
+		REQUIRE(scene.Manager->WaitForPendingLoads());
+		for (uint32_t update = 0; update < 3; update++)
+		{
+			CAPTURE(update);
+			scene.Update(0.1f);
+			const AnimationGraphInstance* after = system.FindGraphInstance(animator);
+			REQUIRE(after);
+			CHECK(after != before);
+			CHECK(after->GetUpdateID() == update + 1);
+			CHECK(control.GetCurrentState(animator) == std::optional<std::string>("Walk"));
+			CHECK(control.GetNormalizedTime(animator) == doctest::Approx(0.3f + 0.1f * static_cast<float>(update)).epsilon(1.0e-3));
+			snapshot = system.FindGraphSnapshot(animator);
+			REQUIRE(snapshot);
+			CHECK(snapshot->Update == system.GetUpdateIndex());
+			CHECK(snapshot->GraphUpdateID == update + 1);
+			CHECK(snapshot->Definition == after->GetSharedDefinition());
+			CHECK(CheckStrideEvents(*snapshot, AnimationEventDebugStatus::Continued) == 1);
+			CHECK(recording->IsActive());
+			CHECK(recording->GetRestartCount() == 1);
+			REQUIRE(recording->GetCount() == update + 1);
+			CHECK(CheckStrideEvents(recording->Get(update), AnimationEventDebugStatus::Continued) == 1);
+		}
+		CHECK(strides == 2);
+		CHECK(system.StopGraphRecording(animator) == recording);
+		CHECK(events->RemoveAnimationEventListener(listener));
 	}
 }

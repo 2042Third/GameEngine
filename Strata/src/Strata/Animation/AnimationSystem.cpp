@@ -1705,9 +1705,8 @@ namespace Strata
 			return false;
 		if (record.Graph && record.Graph->Instance && record.Graph->Version == set.GraphVersion)
 			return AnimationGraphStates::Request(*record.Graph->Instance, state, fadeSeconds);
-		// The instance waits for the graph's resources, or is of an older version (a re-import or reload resolved, the
-		// instance not yet made again: it would take the request with it): the request waits for the new instance, for a
-		// state the graph has (the instance checks the rest when it applies it).
+		// No instance yet, or one of an older version (a reload or re-import whose new instance waits for its resources): a
+		// state the new graph has.
 		bool known = false;
 		const size_t slash = state.rfind('/');
 		const std::string_view unqualified = slash != std::string_view::npos ? state.substr(slash + 1) : state;
@@ -1718,6 +1717,19 @@ namespace Strata
 		}
 		if (!known)
 			return false;
+		// The older instance plays on until the new one is made: it plays the state now if it has it (the character reacts
+		// during the load), and the new instance takes it over where it is (GetHeldStates), as it does parameters. A state
+		// forced earlier and still waiting is replaced by this one.
+		if (record.Graph && record.Graph->Instance && AnimationGraphStates::Request(*record.Graph->Instance, state, fadeSeconds))
+		{
+			if (record.Extras)
+			{
+				record.Extras->PendingGraphState.reset();
+				DropEmptyExtras(record);
+			}
+			return true;
+		}
+		// Else the request waits for the new instance (which checks the rest when it applies it).
 		RecordExtras& extras = GetExtras(record);
 		extras.PendingGraphState = std::string(state);
 		extras.PendingGraphFade = fadeSeconds;

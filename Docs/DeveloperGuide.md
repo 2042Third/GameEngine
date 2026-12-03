@@ -2952,19 +2952,21 @@ reported once.
   `Play` and `CrossFade` force a state of the graph's state machines through `AnimationGraphStates::Request` (a name, or
   `<machine node id>/<name>` when machines share it; a fade that is finite and not negative): the machine takes it in
   its next update, which plays the target at its start as the machine's own transitions do, so a fade lasts its seconds
-  from the update after the call (version 1's fades count the update they are asked before). Asked while the controller
-  loads, or while the animator's instance is of an older version of the graph (a re-imported clip or edited clip setup
-  that loaded, a hot reload, not yet made again), the state waits for the new instance (its name is checked then: a
-  state the graph lacks is reported once, as a warning). An instance made again starts each machine that ran in the
-  state the old one was in, as far through it, or in the state it was asked for (with its fade), from that state's start,
-  so a reload never sends a character back to its entry state. A request made before the graph's first update applies
-  only to machines that start in that update; others drop it. `PlayClip` refuses graph animators. The state queries
-  answer for the outermost machine that runs, the first in the order the result's inputs reach them depth first (a
-  `LayerBlend`'s Base before its layers, whatever order the document lists the machines in), until the next update, with
-  the request; `animation.info` reports them for graphs with one. `GetParameters` lists the Float, Bool and Trigger
-  parameters; `FindGraphInstance` gives the instance (tools, `animation.info`). The setters are per-frame calls that
-  allocate nothing (`SetControllerParameter` takes its state machine fallback as a template). Graphs play forwards: a
-  negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are version 1's.
+  from the update after the call (version 1's fades count the update they are asked before). Asked while the animator's
+  instance is of an older version of the graph (a re-imported clip or edited clip setup that loaded, a hot reload, not
+  yet made again), a state the new graph has is played by the instance that plays on, at once, if it has it too (a jump
+  pressed during the load happens), and the new instance takes it over where it is; otherwise, and while the controller
+  loads, the state waits for the new instance (its name is checked then: a state the graph lacks is reported once, as a
+  warning). An instance made again starts each machine that ran in the state the old one was in, as far through it, or
+  in the state it was asked for (with its fade), from that state's start, so a reload never sends a character back to
+  its entry state. A request made before the graph's first update applies only to machines that start in that update;
+  others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine that runs, the
+  first in the order the result's inputs reach them depth first (a `LayerBlend`'s Base before its layers, whatever order
+  the document lists the machines in), until the next update, with the request; `animation.info` reports them for graphs
+  with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
+  `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter` takes its state
+  machine fallback as a template). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop`
+  and `Clip` are version 1's.
 - **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
   `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
   Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
@@ -2990,7 +2992,8 @@ reported once.
   loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
   paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones,
   FootIK on box3d steps, slopes and drops at scales 1 and 0.5 and on a body moved under a foot, hot reloads that play on
-  while the new graph's clips load and continue where they were), `Animation.StateMachine`'s thread test (graph animators
+  while the new graph's clips load and continue where they were, states played meanwhile by the instance playing on, with
+  the debugger and a recording following across the swap), `Animation.StateMachine`'s thread test (graph animators
   give the same poses, motion and events with 1 and 7 threads), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
   version 2 documents are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000`
   (provisional, target three times `Evaluate1000`'s measurement) and `Perf.Animation.FootIK100` (provisional: 100 legs
