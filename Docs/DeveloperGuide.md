@@ -4504,7 +4504,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
   down/up, Shift faster, wheel = speed), F frames the selection, Home everything, W/E/R/Q pick the gizmo (as do the main
-  toolbar's tool buttons, next to the gizmo space and the snap toggle, `ViewportToolSettings::Snap`; holding Ctrl inverts
+  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space and the snap toggle,
+  `ViewportToolSettings::Snap`; holding Ctrl inverts
   snapping). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
   canvases): the camera settings, the overlay toggles (grid, outline, gizmos, stats), the editor-view settings (preview
   lighting, game UI) and the debug view (named after the view, "Lit" without one, and lit while one colors the image; a

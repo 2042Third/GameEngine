@@ -213,7 +213,6 @@ namespace Strata
 		void DrawRecentMenu();
 		void DrawSampleMenu();
 		void DrawToolbar();
-		void DrawGizmoControls();
 		void DrawPlayControls();
 		void DrawBuildControls();
 		void DrawStatusBar();
