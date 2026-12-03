@@ -1,6 +1,7 @@
 #include "Panels/ViewportGizmoTool.h"
 
 #include "Editor/EditorContext.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
@@ -80,9 +81,20 @@ namespace Strata
 		return longerSide > 0.0f ? 2.0f * c_GizmoPixels * uiScale / longerSide : 0.0f;
 	}
 
-	bool ViewportGizmoTool::Update(EditorContext& context, const ViewportGizmoView& view)
+	ViewportToolInput ViewportGizmoTool::HandleInput(const ViewportToolContext& context)
 	{
-		m_Slot = view.Slot;
+		// Esc or a right click cancels a drag, as in Blender. Both are the drag's: the view starts no fly mode on the right
+		// click, and the press is over before the gizmo is free again.
+		if (!m_Drag || context.MouseClaimed || (!ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
+			return {};
+		Cancel(context.GetEditor());
+		return { true, true };
+	}
+
+	bool ViewportGizmoTool::Draw(const ViewportToolContext& toolContext)
+	{
+		EditorContext& context = toolContext.GetEditor();
+		m_Slot = toolContext.Slot;
 		const ViewportSettings& settings = context.GetViewport().GetSettings();
 		Entity primary = context.GetPrimarySelection();
 		// No gizmo over a scene that is being replaced (a scene is being opened): it is read-only.
@@ -97,11 +109,6 @@ namespace Strata
 		if (m_Drag && !m_Drag->IsForSelection(context))
 			End(context);
 
-		// Esc or a right click cancels a drag, as in Blender. The right click is the drag's: the view starts no fly mode while
-		// the gizmo drags, and the press is over before the gizmo is free again.
-		if (m_Drag && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
-			Cancel(context);
-
 		const float snapStep = settings.Gizmo == GizmoOperation::Translate ? settings.TranslateSnap
 			: (settings.Gizmo == GizmoOperation::Rotate ? settings.RotateSnap : settings.ScaleSnap);
 		const float snap[3] = { snapStep, snapStep, snapStep };
@@ -113,21 +120,22 @@ namespace Strata
 		bool overHandle = false;
 		bool dragging = false;
 		{
-			const GizmoID id(view.Slot);
+			const GizmoID id(toolContext.Slot);
 			ApplyGizmoStyle();
 			// As large on screen in views of every size (ImGuizmo's default is a fraction of the view).
-			ImGuizmo::SetGizmoSizeClipSpace(GetGizmoClipSize(view.Image.Size, ImGui::GetStyle().FontScaleDpi));
-			// Shown but inert in a disabled view (a camera drag runs, or the mouse is over another view).
-			ImGuizmo::Enable(view.Enabled);
-			ImGuizmo::SetOrthographic(view.View.Camera.Orthographic);
-			ImGuizmo::SetDrawlist();
+			ImGuizmo::SetGizmoSizeClipSpace(GetGizmoClipSize(toolContext.ImageRect.Size, ImGui::GetStyle().FontScaleDpi));
+			// Shown but inert in a disabled view (a camera drag runs, a tool claimed the mouse, or the mouse is over another view).
+			ImGuizmo::Enable(toolContext.GizmoEnabled);
+			ImGuizmo::SetOrthographic(toolContext.IsOrthographic());
+			ImGuizmo::SetDrawlist(toolContext.DrawList);
 			// Manipulate clips its drawing to this rectangle.
-			ImGuizmo::SetRect(view.Image.Min.x, view.Image.Min.y, view.Image.Size.x, view.Image.Size.y);
+			const ViewportImageArea& image = toolContext.ImageRect;
+			ImGuizmo::SetRect(image.Min.x, image.Min.y, image.Size.x, image.Size.y);
 			// ImGuizmo's hover flag gathers every gizmo of the frame, and a handle of an earlier gizmo under the mouse keeps the
 			// later ones from taking it: this view's handle is under the mouse when the flag turned on in its own Manipulate. A
 			// gizmo behind the camera (not drawn) has none.
 			const bool overBefore = ImGuizmo::IsOverNow();
-			changed = ImGuizmo::Manipulate(&view.View.Camera.View[0][0], &view.View.Camera.Projection[0][0], ToImGuizmo(settings.Gizmo), mode,
+			changed = ImGuizmo::Manipulate(&toolContext.GetViewMatrix()[0][0], &toolContext.GetProjection()[0][0], ToImGuizmo(settings.Gizmo), mode,
 				&world[0][0], nullptr, snapping ? snap : nullptr);
 			overHandle = !overBefore && ImGuizmo::IsOverNow();
 			dragging = ImGuizmo::IsUsing();

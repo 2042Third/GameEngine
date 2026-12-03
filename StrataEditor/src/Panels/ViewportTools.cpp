@@ -1,0 +1,34 @@
+#include "Panels/ViewportTool.h"
+
+#include "Editor/EditorPlacement.h"
+#include "Panels/ViewportGizmoTool.h"
+#include "UI/EditorPanelRegistry.h"
+
+namespace Strata
+{
+
+	EditorContext& ViewportToolContext::GetEditor() const
+	{
+		return Panel.Context;
+	}
+
+	Ray ViewportToolContext::GetRay(const glm::vec2& screenPosition) const
+	{
+		glm::vec2 ndc(0.0f);
+		if (ImageRect.Size.x > 0.0f && ImageRect.Size.y > 0.0f)
+		{
+			const glm::vec2 uv = (screenPosition - ImageRect.Min) / ImageRect.Size;
+			ndc = glm::vec2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+		}
+		return EditorPlacement::MakeViewRay(View.Camera, ndc);
+	}
+
+	std::vector<Scope<ViewportTool>> CreateViewportTools()
+	{
+		// The order they run in: a tool sees what the ones before it claimed. One line per tool.
+		std::vector<Scope<ViewportTool>> tools;
+		tools.push_back(CreateScope<ViewportGizmoTool>());
+		return tools;
+	}
+
+}

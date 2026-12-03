@@ -8,6 +8,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportPanel.h"
+#include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -277,6 +278,7 @@ namespace
 		const glm::vec3& GetCenter() const { return m_Center; }
 		Entity GetEntity() { return m_Editor.Context().GetActiveScene()->GetEntityByUUID(m_Entity); }
 		const ViewportPanel& GetPanel() const { return *m_Panel; }
+		ViewportPanel& GetPanel() { return *m_Panel; }
 
 		void SetView(float yaw, float pitch)
 		{
@@ -356,7 +358,7 @@ namespace
 		}
 	private:
 		HarnessEditor m_Editor;
-		const ViewportPanel* m_Panel = nullptr;
+		ViewportPanel* m_Panel = nullptr;
 		glm::vec3 m_Center { 0.0f };
 		UUID m_Entity;
 		nlohmann::json m_EntityJson;
@@ -676,11 +678,22 @@ namespace
 			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 			ImGui::SetNextWindowSize(display);
 			ImGui::Begin("TwoViews", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-			m_OverA = m_ToolA.Update(context, ViewportGizmoView { 2, m_AreaA, m_ViewA, m_EnabledA });
-			m_OverB = m_ToolB.Update(context, ViewportGizmoView { 3, m_AreaB, m_ViewB, m_EnabledB });
-			m_DraggedA = m_DraggedA || m_ToolA.IsDragging();
-			m_DraggedB = m_DraggedB || m_ToolB.IsDragging();
+			EditorPanelContext panelContext { context, m_Rig.GetEditor().Layer->GetCommands(), m_Rig.GetEditor().Layer->GetCommandRunner() };
+			m_OverA = RunView(panelContext, m_ToolA, 2, m_AreaA, m_ViewA, m_EnabledA);
+			m_OverB = RunView(panelContext, m_ToolB, 3, m_AreaB, m_ViewB, m_EnabledB);
+			m_DraggedA = m_DraggedA || m_ToolA.IsActive();
+			m_DraggedB = m_DraggedB || m_ToolB.IsActive();
 			ImGui::End();
+		}
+
+		static bool RunView(EditorPanelContext& panelContext, ViewportGizmoTool& tool, uint32_t slot, const ViewportImageArea& area,
+			const ViewportView& view, bool enabled)
+		{
+			const ViewportToolContext toolContext { .Panel = panelContext, .Slot = slot, .ImageRect = area, .View = view,
+				.Hovered = ImGui::IsMouseHoveringRect(ImVec2(area.Min.x, area.Min.y), ImVec2(area.Min.x + area.Size.x, area.Min.y + area.Size.y)),
+				.GizmoEnabled = enabled, .DrawList = ImGui::GetWindowDrawList() };
+			tool.HandleInput(toolContext);
+			return tool.Draw(toolContext);
 		}
 	private:
 		EditorRig& m_Rig;
@@ -696,6 +709,51 @@ namespace
 		bool m_OverB = false;
 		bool m_DraggedA = false;
 		bool m_DraggedB = false;
+	};
+
+	// A tool of the Scene view that records its calls into a shared log and, when asked to, claims left presses on the image
+	// and their drags.
+	class RecordingTool : public ViewportTool
+	{
+	public:
+		RecordingTool(std::string name, std::vector<std::string>& log, bool claimPresses = false)
+			: m_Name(std::move(name)), m_Log(log), m_ClaimPresses(claimPresses)
+		{
+		}
+
+		ViewportToolInput HandleInput(const ViewportToolContext& context) override
+		{
+			m_Log.push_back(m_Name + ".HandleInput");
+			m_SawMouseClaimed = m_SawMouseClaimed || context.MouseClaimed;
+			if (!m_ClaimPresses)
+				return {};
+			if (context.Hovered && !context.MouseClaimed && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+				m_Holding = true;
+			if (m_Holding && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+				m_Holding = false;
+			return { m_Holding, false };
+		}
+
+		bool Draw(const ViewportToolContext& context) override
+		{
+			m_Log.push_back(m_Name + ".Draw");
+			m_GizmoDisabled = m_GizmoDisabled || !context.GizmoEnabled;
+			return false;
+		}
+
+		bool IsActive() const override { return false; }
+		void Reset(EditorContext&) override { m_Holding = false; }
+
+		// Whether a tool before this one claimed the mouse, and whether the gizmo was disabled, in a frame since the last call.
+		bool TakeSawMouseClaimed() { return std::exchange(m_SawMouseClaimed, false); }
+		bool TakeGizmoDisabled() { return std::exchange(m_GizmoDisabled, false); }
+	private:
+		std::string m_Name;
+		std::vector<std::string>& m_Log;
+		bool m_ClaimPresses = false;
+		bool m_Holding = false;
+		bool m_SawMouseClaimed = false;
+		bool m_GizmoDisabled = false;
 	};
 }
 
@@ -1357,6 +1415,137 @@ TEST_SUITE("Editor.UI.Gizmo")
 		// Released away from the chip: no toggle, and nothing picked.
 		CHECK(editor.Context().GetViewport().GetSettings().ShowGrid == grid);
 		CHECK(rig.GetSelected() == rig.GetEntityID());
+	}
+
+	TEST_CASE("The Scene view's tools run in registration order, the gizmo first, each seeing what the ones before it claimed")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		std::vector<Scope<ViewportTool>>& tools = rig.GetPanel().GetTools();
+		// The registration list (CreateViewportTools) starts with the transform gizmo, and the panel's tools are that list.
+		const std::vector<Scope<ViewportTool>> registered = CreateViewportTools();
+		REQUIRE_FALSE(registered.empty());
+		CHECK(dynamic_cast<const ViewportGizmoTool*>(registered.front().get()) != nullptr);
+		REQUIRE(tools.size() == registered.size());
+		CHECK(dynamic_cast<const ViewportGizmoTool*>(tools.front().get()) != nullptr);
+
+		std::vector<std::string> log;
+		tools.push_back(CreateScope<RecordingTool>("First", log, true));
+		tools.push_back(CreateScope<RecordingTool>("Second", log));
+		RecordingTool& second = static_cast<RecordingTool&>(*tools.back());
+		const ViewportImageArea& image = rig.GetPanel().GetImageArea();
+		const glm::vec2 corner = image.Min + image.Size * 0.15f;
+		editor.Harness.MoveMouse(ImVec2(corner.x, corner.y));
+		editor.Frames(1);
+		log.clear();
+		editor.Frames(1);
+		CHECK(log == std::vector<std::string> { "First.HandleInput", "Second.HandleInput", "First.Draw", "Second.Draw" });
+		CHECK_FALSE(second.TakeSawMouseClaimed());
+
+		// The first claims a press: the second sees it claimed, and the gizmo is disabled while it lasts.
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		CHECK(second.TakeSawMouseClaimed());
+		CHECK(second.TakeGizmoDisabled());
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		second.TakeSawMouseClaimed();
+		second.TakeGizmoDisabled();
+		editor.Frames(1);
+		CHECK_FALSE(second.TakeSawMouseClaimed());
+		CHECK_FALSE(second.TakeGizmoDisabled());
+		tools.resize(registered.size());
+	}
+
+	TEST_CASE("A tool that claims a press keeps it from the pick, the gizmo and the camera")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Context().GetViewport().GetSettings().ShowGameUI = true;
+		// A panel of the game's UI under the gizmo, which a click there picks (without a GPU).
+		const nlohmann::json canvas = editor.Run("ui.create", { { "type", "canvas" } });
+		const nlohmann::json panel = editor.Run("ui.create", { { "type", "panel" }, { "parent", canvas["entity"] }, { "size", { 800, 600 } } });
+		const UUID panelID = *UUIDFromJson(panel["entity"]);
+		const nlohmann::json target = UUIDToJson(rig.GetEntityID());
+		rig.SetView(0.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		rig.Select(target);
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.GetScreenCenter();
+		const float ringRadius = glm::length(geometry.ToScreen(GetFrontHalf(geometry, 0)[0]) - center);
+		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
+		const glm::vec2 inside = center + glm::vec2(0.35f, -0.35f) * ringRadius;
+
+		std::vector<std::string> log;
+		std::vector<Scope<ViewportTool>>& tools = rig.GetPanel().GetTools();
+		const size_t registered = tools.size();
+		tools.insert(tools.begin(), CreateScope<RecordingTool>("Claimer", log, true));
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const EditorCamera& camera = editor.Context().GetViewport().GetCamera();
+		const auto drag = [&](const glm::vec2& from, ImGuiMouseButton button)
+		{
+			editor.Harness.MoveMouse(ImVec2(from.x, from.y));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(button, true);
+			editor.Frames(1);
+			for (int step = 1; step <= 3; step++)
+			{
+				editor.Harness.MoveMouse(ImVec2(from.x + 12.0f * static_cast<float>(step), from.y + 8.0f * static_cast<float>(step)));
+				editor.Frames(1);
+			}
+		};
+
+		// A press and a drag on the gizmo's ring: the tool's, so the gizmo never drags.
+		drag(onRing, ImGuiMouseButton_Left);
+		CHECK_FALSE(ImGuizmo::IsUsingAny());
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees < 0.01f);
+		CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+
+		// A click on the panel behind the gizmo: the tool's, so nothing is picked.
+		editor.Harness.MoveMouse(ImVec2(inside.x, inside.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(rig.GetSelected() == rig.GetEntityID());
+
+		// An Alt+left drag (orbit) moves no camera.
+		rig.Select(target);
+		const float yaw = camera.GetYaw();
+		editor.Harness.SetKey(ImGuiMod_Alt, true);
+		drag(inside, ImGuiMouseButton_Left);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Harness.SetKey(ImGuiMod_Alt, false);
+		editor.Frames(2);
+		CHECK(camera.GetYaw() == yaw);
+
+		// Without the tool the same click picks the panel, and the same press on the ring turns the entity.
+		tools.erase(tools.begin());
+		REQUIRE(tools.size() == registered);
+		editor.Harness.MoveMouse(ImVec2(inside.x, inside.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(rig.GetSelected() == panelID);
+		rig.Select(target);
+		editor.Harness.SetKey(ImGuiMod_Alt, true);
+		drag(inside, ImGuiMouseButton_Left);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Harness.SetKey(ImGuiMod_Alt, false);
+		editor.Frames(2);
+		CHECK(camera.GetYaw() != yaw);
+		rig.SetView(0.0f, 0.0f);
+		drag(onRing, ImGuiMouseButton_Left);
+		CHECK(ImGuizmo::IsUsingAny());
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees > 1.0f);
 	}
 
 	TEST_CASE("Two views in one window: a drag belongs to the view it started in, hover is per view, and a disabled view takes nothing")

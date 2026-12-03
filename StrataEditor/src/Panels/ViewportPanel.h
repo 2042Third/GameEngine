@@ -2,7 +2,7 @@
 
 #include "Editor/EditorViewport.h"
 #include "Panels/CanvasModeView.h"
-#include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportTool.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/Widgets.h"
@@ -71,7 +71,10 @@ namespace Strata
 		// after the command) and c_AgentFlashSeconds have not passed since it finished.
 		bool IsFlashing(std::chrono::steady_clock::time_point now) const;
 
-		// Ends interactions that hold state (camera drags, gizmo drags, a locked cursor). Uses no ImGui functions, so it
+		// The view's tools (ViewportTool), in the order they run: CreateViewportTools' list. Tests add tools of their own.
+		std::vector<Scope<ViewportTool>>& GetTools() { return m_Tools; }
+
+		// Ends interactions that hold state (camera drags, the tools' operations, a locked cursor). Uses no ImGui functions, so it
 		// also works after the ImGui context is gone.
 		void Reset(EditorContext& context);
 		// Where the image was drawn last (screen coordinates), e.g. for layout tests.
@@ -132,6 +135,15 @@ namespace Strata
 		// The preview's label at the pointer.
 		void DrawPlacementLabel(EditorContext& context, const ImVec2& imageMin, const ImVec2& imageMax);
 		void EndCameraDrag();
+		// The tools' parameters for this frame through `view` (the slot: 1, the Scene panel's one view).
+		ViewportToolContext MakeToolContext(EditorPanelContext& panelContext, const ViewportView& view);
+		// Each tool's HandleInput, in order: what they claimed of the frame's input (m_ToolClaims).
+		ViewportToolInput HandleToolInput(EditorPanelContext& panelContext, const ViewportView& view);
+		// Each tool's Draw, in order: whether a handle of a tool is under the mouse.
+		bool DrawTools(EditorPanelContext& panelContext, const ViewportView& view);
+		// An operation of a tool runs (a gizmo drag).
+		bool IsToolActive() const;
+		void ResetTools(EditorContext& context);
 	private:
 		bool m_Focused = false;
 		bool m_Hovered = false;    // The mouse is over the image (and no other window)
@@ -157,7 +169,10 @@ namespace Strata
 		std::vector<std::string> m_PlacementLabel;
 		uint64_t m_PlacementLabelVersion = 0;
 		bool m_CursorLocked = false; // By fly mode
-		ViewportGizmoTool m_Gizmo; // The transform gizmo (ViewportGizmoTool)
+		// The view's tools, the transform gizmo first (CreateViewportTools).
+		std::vector<Scope<ViewportTool>> m_Tools = CreateViewportTools();
+		ViewportToolInput m_ToolClaims;   // What the tools claimed of this frame's input
+		bool m_OverToolHandle = false;    // A handle of a tool was under the mouse in the last frame drawn
 		// The agent chip's text for the activity and age (in whole seconds) it was made for.
 		// The toolbar's chips across frames: the last ones that do not fit with their labels are drawn as icons, those that
 		// do not fit even so on more rows.

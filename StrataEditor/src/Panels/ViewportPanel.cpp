@@ -41,7 +41,6 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <ImGuizmo.h>
 
 #include <algorithm>
 #include <array>
@@ -208,7 +207,8 @@ namespace Strata
 			m_Piloting = false;
 			m_Click.reset();
 			EndCameraDrag();
-			m_Gizmo.End(context);
+			ResetTools(context);
+			m_ToolClaims = {};
 			if (!m_CanvasMode.IsDragging())
 				HandleSelectionShortcuts(panelContext);
 		}
@@ -216,12 +216,18 @@ namespace Strata
 		{
 			view = ResolveSceneView(context, aspectRatio);
 			m_Piloting = view && view->FromScene;
-			HandleShortcuts(panelContext);
+			// The view's tools first: what they claim of the frame's input is theirs, never a shortcut, camera drag or pick.
+			const ViewportToolInput claims = view ? HandleToolInput(panelContext, *view) : ViewportToolInput {};
+			m_ToolClaims = claims;
+			if (claims.Mouse)
+				m_Click.reset();
+			if (!claims.Keys)
+				HandleShortcuts(panelContext);
 			if (!m_Piloting)
-				UpdateCamera(context, imagePress);
+				UpdateCamera(context, imagePress && !claims.Mouse);
 			else
 				EndCameraDrag();
-			UpdateClickPick(context, view, imagePress);
+			UpdateClickPick(context, view, imagePress && !claims.Mouse);
 			// The camera may have moved this frame.
 			view = ResolveSceneView(context, aspectRatio);
 		}
@@ -261,12 +267,13 @@ namespace Strata
 
 		if (view)
 			DrawAgentFlash(context, *view);
-		// The view's gizmo, enabled while no camera drag runs (the only view: slot 1).
-		const bool overGizmoHandle = view && !canvasMode && m_Gizmo.Update(context, ViewportGizmoView { 1, m_Image, *view, m_CameraDrag == CameraDrag::None });
+		// The tools draw over the image through the view's final camera: the gizmo first.
+		const bool overToolHandle = view && !canvasMode && DrawTools(panelContext, *view);
+		m_OverToolHandle = overToolHandle;
 		// A press on a handle is never a pick: the gizmo takes it as a drag of the handle (ImGuizmo starts drags only in the
 		// press's frame, and a handle it drags is under the mouse), or cannot take it while an item of another panel is still
 		// active in that frame.
-		if (m_Click && overGizmoHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		if (m_Click && overToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 			m_Click.reset();
 
 		// The chips, in the toolbar from its left; the agent's at its right. The last chips that do not fit with their labels
@@ -305,7 +312,7 @@ namespace Strata
 
 	bool ViewportPanel::IsAnimating() const
 	{
-		return m_CameraDrag != CameraDrag::None || m_Gizmo.IsDragging() || m_CanvasMode.IsDragging() || (!m_FlashBounds.empty() && IsFlashing(Now()));
+		return m_CameraDrag != CameraDrag::None || IsToolActive() || m_CanvasMode.IsDragging() || (!m_FlashBounds.empty() && IsFlashing(Now()));
 	}
 
 	bool ViewportPanel::IsFlashing(std::chrono::steady_clock::time_point now) const
@@ -322,7 +329,9 @@ namespace Strata
 		m_Click.reset();
 		m_FlashBounds.clear();
 		EndCameraDrag();
-		m_Gizmo.End(context);
+		ResetTools(context);
+		m_ToolClaims = {};
+		m_OverToolHandle = false;
 		m_CanvasMode.Reset(context);
 		m_Drag.reset();
 		context.GetViewport().GetPlacementPreview().Clear();
@@ -837,12 +846,12 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		const ImGuiIO& io = ImGui::GetIO();
 		// The selection's shortcuts while the viewport has the keyboard focus, never during a camera fly or a gizmo drag.
-		if (m_CameraDrag != CameraDrag::Fly && !m_Gizmo.IsDragging())
+		if (m_CameraDrag != CameraDrag::Fly && !IsToolActive())
 			HandleSelectionShortcuts(panelContext);
 
 		// Only while the viewport is the target of the keyboard, never while typing or flying (WASD/QE move the camera).
 		// Nor during a gizmo drag, whose operation must not change under it.
-		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || m_Gizmo.IsDragging() || io.KeyCtrl || io.KeyAlt
+		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || IsToolActive() || io.KeyCtrl || io.KeyAlt
 			|| io.KeySuper)
 		{
 			return;
@@ -879,10 +888,10 @@ namespace Strata
 		// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
 		// game plays), as in Blender: on the release, so that a press on a handle or a drag never changes the selection; a
 		// press beside the gizmo's handles picks what is behind them. Whether the press is on a handle is known only once
-		// the gizmo saw it this frame (ImGuizmo::IsOver is the last frame's), so OnImGuiRender drops the click after the
-		// gizmo's update when it was.
+		// the tools drew this frame (ImGuizmo::IsOver is the last frame's), so OnImGuiRender drops the click after their
+		// Draw when it was.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !m_Gizmo.IsDragging())
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !IsToolActive())
 		{
 			const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
 			m_Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y), mode };
@@ -919,14 +928,14 @@ namespace Strata
 	void ViewportPanel::UpdateCamera(EditorContext& context, bool hovered)
 	{
 		const ImGuiIO& io = ImGui::GetIO();
-		// Drags start on the image (not on the gizmo) and continue wherever the mouse goes until the button is released.
-		if (m_CameraDrag == CameraDrag::None && hovered && !m_Gizmo.IsDragging())
+		// Drags start on the image (not on a tool's handle) and continue wherever the mouse goes until the button is released.
+		if (m_CameraDrag == CameraDrag::None && hovered && !IsToolActive())
 		{
 			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
 				m_CameraDrag = CameraDrag::Fly;
 			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
 				m_CameraDrag = CameraDrag::Pan;
-			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt && !ImGuizmo::IsOver())
+			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt && !m_OverToolHandle)
 				m_CameraDrag = CameraDrag::Orbit;
 			if (m_CameraDrag != CameraDrag::None)
 				ImGui::SetWindowFocus();
@@ -979,6 +988,60 @@ namespace Strata
 			Input::SetCursorMode(CursorMode::Normal);
 			m_CursorLocked = false;
 		}
+	}
+
+	////////////////////////////////////////////////////////////////////////////////
+	// Tools
+	////////////////////////////////////////////////////////////////////////////////
+
+	ViewportToolContext ViewportPanel::MakeToolContext(EditorPanelContext& panelContext, const ViewportView& view)
+	{
+		// The only view's gizmo takes the mouse unless a camera drag runs or a tool claimed it.
+		return ViewportToolContext {
+			.Panel = panelContext,
+			.Slot = 1,
+			.ImageRect = m_Image,
+			.View = view,
+			.Hovered = m_Hovered,
+			.GizmoEnabled = m_CameraDrag == CameraDrag::None && !m_ToolClaims.Mouse,
+			.MouseClaimed = m_ToolClaims.Mouse,
+			.KeysClaimed = m_ToolClaims.Keys,
+			.DrawList = ImGui::GetWindowDrawList()
+		};
+	}
+
+	ViewportToolInput ViewportPanel::HandleToolInput(EditorPanelContext& panelContext, const ViewportView& view)
+	{
+		m_ToolClaims = {};
+		for (const Scope<ViewportTool>& tool : m_Tools)
+		{
+			// Each tool sees what the ones before it claimed.
+			const ViewportToolContext toolContext = MakeToolContext(panelContext, view);
+			const ViewportToolInput claim = tool->HandleInput(toolContext);
+			m_ToolClaims.Mouse = m_ToolClaims.Mouse || claim.Mouse;
+			m_ToolClaims.Keys = m_ToolClaims.Keys || claim.Keys;
+		}
+		return m_ToolClaims;
+	}
+
+	bool ViewportPanel::DrawTools(EditorPanelContext& panelContext, const ViewportView& view)
+	{
+		const ViewportToolContext toolContext = MakeToolContext(panelContext, view);
+		bool overHandle = false;
+		for (const Scope<ViewportTool>& tool : m_Tools)
+			overHandle = tool->Draw(toolContext) || overHandle;
+		return overHandle;
+	}
+
+	bool ViewportPanel::IsToolActive() const
+	{
+		return std::any_of(m_Tools.begin(), m_Tools.end(), [](const Scope<ViewportTool>& tool) { return tool->IsActive(); });
+	}
+
+	void ViewportPanel::ResetTools(EditorContext& context)
+	{
+		for (const Scope<ViewportTool>& tool : m_Tools)
+			tool->Reset(context);
 	}
 
 	////////////////////////////////////////////////////////////////////////////////

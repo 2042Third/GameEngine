@@ -1,0 +1,87 @@
+#pragma once
+
+#include "Editor/EditorViewport.h"
+#include "Editor/ViewportRenderer.h"
+
+#include <Strata/Core/Base.h>
+#include <Strata/Math/Ray.h>
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <vector>
+
+struct ImDrawList;
+
+namespace Strata
+{
+
+	class EditorContext;
+	struct EditorPanelContext;
+
+	// What a Scene view gives its tools for one frame. A view builds it every frame; its fields are this frame's.
+	struct ViewportToolContext
+	{
+		// The editor (Panel.Context), its commands and runner, and the shell.
+		EditorPanelContext& Panel;
+		// The view's slot (1 to 4; 1 is the Scene panel's first view). A tool's ImGuizmo state and per-view data go by it.
+		uint32_t Slot = 1;
+		// Where the view's image is, in UI units, and its framebuffer pixels per unit. Tools draw clipped to it.
+		ViewportImageArea ImageRect;
+		// The camera the view shows this frame (the editor camera, or the scene's with "Game camera").
+		const ViewportView& View;
+		// The mouse is over the view's image (and over no other window).
+		bool Hovered = false;
+		// Whether the view's gizmo takes the mouse: only one view's at a time (the hovered one, or the one a drag started in),
+		// never during a camera drag, and never once a tool claimed the mouse this frame.
+		bool GizmoEnabled = true;
+		// What tools before this one claimed this frame (ViewportToolInput): a tool leaves claimed input alone.
+		bool MouseClaimed = false;
+		bool KeysClaimed = false;
+		// The view's window draw list.
+		ImDrawList* DrawList = nullptr;
+
+		EditorContext& GetEditor() const;
+		const glm::mat4& GetViewMatrix() const { return View.Camera.View; }
+		const glm::mat4& GetProjection() const { return View.Camera.Projection; }
+		bool IsOrthographic() const { return View.Camera.Orthographic; }
+		// The world ray under a point of the screen (UI units), through the view's camera; under the image's center for an
+		// empty image.
+		Ray GetRay(const glm::vec2& screenPosition) const;
+	};
+
+	// What a tool claims of a frame's input in HandleInput: claimed mouse presses and drags are the tool's (no pick, no camera
+	// drag, no gizmo, nothing for the tools after it), claimed keys too (no shortcut of the view).
+	struct ViewportToolInput
+	{
+		bool Mouse = false;
+		bool Keys = false;
+	};
+
+	// A tool of the Scene view: the transform gizmo, and whatever else works on the scene in the view through the mouse and
+	// keys (handles, modal operations, menus). Each view has its own tools (CreateViewportTools), so a tool's state is its
+	// view's; the view calls them in registration order. Tools change the scene only through commands or a TransformDrag
+	// (one undo step each). Main thread only.
+	class ViewportTool
+	{
+	public:
+		virtual ~ViewportTool() = default;
+
+		// Every frame the view is shown, before its gizmo, picking and camera navigation: the tool reads the input it acts on
+		// and claims what it takes.
+		virtual ViewportToolInput HandleInput(const ViewportToolContext&) { return {}; }
+		// After the view's image is drawn (the gizmo tool draws the gizmo and applies its drag here; tools after it draw over
+		// the gizmo). True when a handle of the tool is under the mouse: a press there is the tool's, never a pick.
+		virtual bool Draw(const ViewportToolContext&) { return false; }
+		// An operation of the tool runs (a drag): the view keeps drawing at full rate and its shortcuts wait.
+		virtual bool IsActive() const = 0;
+		// Ends what the tool holds (the view is hidden, its canvas mode shows): a running operation stays as it is. Uses no
+		// ImGui function, so it also works after the ImGui context is gone.
+		virtual void Reset(EditorContext& context) = 0;
+	};
+
+	// The tools of one Scene view, in the order they run: the registration list of Panels/ViewportTools.cpp, where each tool
+	// adds its line.
+	std::vector<Scope<ViewportTool>> CreateViewportTools();
+
+}

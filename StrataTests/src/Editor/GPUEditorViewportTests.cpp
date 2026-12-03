@@ -14,6 +14,7 @@
 #include "FeatureTest/FeatureTestUtils.h"
 #include "Panels/GameViewPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/MeshTestUtils.h"

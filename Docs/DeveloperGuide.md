@@ -4517,7 +4517,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Clicks pick without blocking (`EditorViewport::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
   Shift adds, empty space clears), as in Blender on the release of a press that did not move past ImGui's drag
   threshold, at the press (`ViewportPanel::UpdateClickPick`): a press on a handle (known once the gizmo saw it in the
-  press's frame: `ViewportGizmoTool::Update` says whether a handle of the view's own gizmo is, from
+  press's frame: `ViewportGizmoTool::Draw` says whether a handle of the view's own gizmo is, from
   `ImGuizmo::IsOverNow()` around its `Manipulate`, as `IsOver()` is the last frame's) or a drag never
   changes the selection, and a press beside the handles, inside the gizmo's circle too, picks what is behind them. The
   image is no ImGui item, because ImGuizmo starts a drag only while no item is hovered or active and an item there would
@@ -4538,7 +4538,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   belongs to the view it started in; `EditorLayer` calls `ImGuizmo::BeginFrame` once a frame, before the panels.
   ImGuizmo hit-tests handles against the whole window and clips only their drawing to the view's rectangle, so a view
   whose gizmo must not take the mouse (a camera drag runs, or the mouse is over another view) draws it disabled
-  (`ViewportGizmoView::Enabled`). Its axes are
+  (`ViewportToolContext::GizmoEnabled`). Its axes are
   `ViewportGizmoTool::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
   grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the
   mouse sweeps around the gizmo's center, as Blender's do, so rings seen edge-on still turn; each ring shows (and
@@ -4547,6 +4547,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the axis rings (1.2 times their largest radius, in UI units in views of every height) and the ring nearest the mouse
   wins. The handle under the mouse is drawn in the theme's accent, opaque, its lines `c_GizmoHoveredLineScale` (1.5)
   times as thick (`Style::HoveredLineThicknessScale`).
+- **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
+  (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
+  the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
+  operations, the gizmo, resize handles, the 3D cursor, menus), so a tool's state is its view's. Every frame the view
+  calls each tool's `HandleInput` before its shortcuts, camera navigation and picking, in that order: a tool claims the
+  mouse or the keys it takes (`ViewportToolInput`), and claimed input is no shortcut, camera drag, pick or gizmo press,
+  and claimed for the tools after it (`ViewportToolContext::MouseClaimed`). After the image is drawn the view calls each
+  tool's `Draw` through its final camera; one returning true has a handle under the mouse, so a press there is no
+  pick. While a tool `IsActive` (an operation runs) the view draws at full rate and starts no camera drag or pick;
+  `Reset` ends what a tool holds when the view is hidden. `ViewportToolContext` carries the editor, the view's slot (1
+  to 4), the image's rectangle (draw clipped to it), the camera (`GetRay` for a point of the screen), whether the view
+  is hovered, `GizmoEnabled` and the draw list. Tools change the scene only through commands or a `TransformDrag`.
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
   in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
   renderResolution)`: `Input::GetViewportSize` is then the rendered resolution, which mouse positions, the game's window
