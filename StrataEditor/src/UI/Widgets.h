@@ -174,6 +174,35 @@ namespace Strata::UI
 	// field is ImGui::IsItemDeactivatedAfterEdit or IsKeyPressed after it. The probe records the field.
 	bool TextField(const char* id, std::string_view label, std::string& value, const char* hint = nullptr, float width = -1.0f);
 
+	// A text field whose edit is committed once, when it ends (Enter, or the field left), so that typing a name is one undo
+	// step: what is typed meanwhile is kept here, and the field shows the value it is given otherwise. `id` is the field's ImGui
+	// id scope and its probe key: give each item edited its own (a node's name: "AnimationGraph.Properties.<node>.Name"), so a
+	// field that starts showing another item (the selection changed while typing) is a new field, and what was typed for
+	// the item before is dropped instead of landing on the new one. One object serves many fields: a field left for another
+	// (also one drawn before it) still commits. Draw returns true once an edit that changed the text ends, with the text in
+	// outText. A multiline field is `lines` lines tall; Enter starts a new line there, and leaving the field ends the edit.
+	// The width is the available width when negative.
+	class CommitTextField
+	{
+	public:
+		bool Draw(const char* id, std::string_view value, std::string& outText, float width = -1.0f, uint32_t lines = 1);
+	private:
+		std::string m_Key;    // The field being typed in, and its text
+		std::string m_Buffer;
+		std::string m_EndedKey; // A field left for another before it was drawn again in that frame, and its text
+		std::string m_EndedBuffer;
+		std::string m_Scratch; // The shown value of a field not being typed in
+	};
+
+	// A combo that picks a name of a list (a skeleton's joints), with a search field over it (focused when it opens) and the
+	// names that hold the search text below (case ignored, drawn through a clipper). With `allowNone` a "None" item picks "".
+	// Search text no name equals is offered as typed ("Use '<text>'"), so a name the list lacks can still be set; a value the
+	// list lacks is shown in the warning color, with `missingTooltip`. Returns true when a name other than `value` was picked,
+	// in outName. The width is the available width. The probe records the combo under `id` (its text: the value), the search
+	// field as "<id>.Search", None as "<id>.None", the typed text's item as "<id>.Use" and each name drawn as "<id>.Item.<name>".
+	bool NameCombo(const char* id, std::string_view value, std::span<const std::string> names, std::string& outName, bool allowNone = false,
+		const char* missingTooltip = nullptr);
+
 	// Code to copy, e.g. a command line: monospaced text on a recessed surface with a copy button at its right end, which
 	// copies the code to the clipboard and shows a check mark for a moment. The text wraps at the available width.
 	// Returns true when it was copied. The probe records the copy button under "<id>.Copy".

@@ -3650,7 +3650,11 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     pasted through a Latin-1 tool shows as "A circumflex, dot"): `Editor.UI.Source` scans every editor source for it.
   - Controls come from the widget kit (`UI/Widgets.h`: toolbar, icon and action buttons, links, chips, status pills,
     section headers, headings, cards and entry cards, text fields, copyable code, the brand mark, modal dialogs); every kit
-    widget records its rectangle in `UI::ItemProbe` under its id.
+    widget records its rectangle in `UI::ItemProbe` under its id. A field whose text becomes an edit when it ends (a name:
+    one undo step) is a `UI::CommitTextField`, drawn under an id of the item it edits (`PushID`): a field that starts
+    showing another item is another field, so what was typed for the first is dropped, never given to the second, and a
+    field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`: search
+    field, clipped list, the typed name when the list lacks it.
   - UI tests draw the real `EditorLayer` without a window or GPU through `StrataTests/src/Editor/ImGuiHarness.h` (a fake
     `EditorHost`, ImGui's texture requests honored without a renderer, injected input and typed text, a clipboard of its
     own, `ClickItem` by probe key) and `HarnessEditor.h` (an editor on that harness, `ReplaceText` for kit text fields,
@@ -4242,11 +4246,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   tunables say which preset sets them and to what ("The Sharp preset sets it (0.0625): choose Custom to tune it"), and
   the screen-space reflections' intensity and maximum roughness that the reflections are off (whether they need TAA is the
   renderer's `Reflections` quality, which a component cannot know: "Reflections"). A
-  property whose edit means more than setting it draws its value through `UI::PropertyDrawers` (by component type and
-  property name; `InspectorPanel::DrawProperties` calls it in place of the generic widget, after the same label, override
-  mark and menu): `TAAPreset`'s drawer runs one `component.set` per choice, Sharp and Original setting the preset alone
+  property whose edit means more than setting it, or whose value is better chosen than typed, draws its value through
+  `UI::PropertyDrawers` (by component type and property name; `InspectorPanel::DrawProperties` calls it in place of the
+  generic widget, after the same label, override mark and menu; a drawer that returns false leaves the row to the
+  generic widget): `TAAPreset`'s drawer runs one `component.set` per choice, Sharp and Original setting the preset alone
   and Custom also where it starts from (`GetTemporalAntiAliasingCustomStart`: the preset in effect while the tunables
-  hold a table, else the tuning), unless the selected entities would start from different values. It shows the scene's
+  hold a table, else the tuning), unless the selected entities would start from different values; `AttachToJoint`'s
+  `Joint` is a `UI::NameCombo` of the joints of its animator's skeleton (one `component.set` per choice), typed while
+  there is none (no animator, not loaded, entities attached to different animators or naming different joints). It shows the scene's
   settings (gravity, the fixed step, the physics world's capacities, how many collision layers the project names with a
   link to their page, the project's Graphics Quality preset with a link to its page (`Inspector.GraphicsQuality`), bodies
   and controllers choosing their layer among layer 0 and the named ones; how many entities
@@ -4697,7 +4704,9 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   registry's node types, or with `nodeType` one of them, with their pins, properties and categories) and one command per
   edit of `Editor/AnimationGraphEdit`: `addNode`, `removeNodes`, `setNodeProperties`, `connect`, `disconnect`,
   `moveNodes`, `addState`, `addTransition`, `setTransition`, `setEntryState`, `setParameters`, `setBoneMask`,
-  `renameBoneMask`, `addComment`, `setComment` and `paste`. Names of parameters and bone masks are references: a property
+  `renameBoneMask`, `addComment`, `setComment` and `paste`. `addNode {connect: {from, pin?} | {to, pin}}` links the node
+  it makes in the same edit (one undo step): from an output into the new node's input (`pin`, else its first input of
+  the type; a dynamic one is added), or from the new node's output into an input or result. Names of parameters and bone masks are references: a property
   of a node, dynamic input, list item, state or transition whose descriptor gives it the role `Parameter` or `BoneMask`
   names one (`AnimationGraphEdit::FindReferences` lists them). `setParameters {renamed: {old: new}}` and `renameBoneMask`
   rewrite every property naming the old name in the same edit (each property once, so names may swap), and removing a
@@ -4723,8 +4732,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   0.2 to 2), nodes laid out from their registry descriptors (title; typed input pins on the left, the output on the
   right; the graph's results as a node of their own), bezier links in their type's color. A left click selects (Ctrl or
   Shift toggles), a drag on empty canvas selects by a box, a drag of a node moves the selection, a drag from a pin draws
-  a link that turns green over a pin `AnimationGraphEdit::CheckLink` allows and red elsewhere, Alt and a click breaks the
-  link into a pin or under the mouse, Delete removes the selection and a right click opens the node types by category
+  a link that turns green over a pin `AnimationGraphEdit::CheckLink` allows and red elsewhere (let go on empty canvas, it
+  opens the node types that have a pin of its type, `AnimationGraphEdit::FindCompatibleInput` for a dragged output, as
+  Esoterica's `NodeGraph_View` does: the type picked is added at the drop point, its pin there, and linked in the same
+  `addNode {connect}`), Alt and a click breaks the link into a pin or under the mouse, Delete removes the selection and a right click opens the node types by category
   (categories are paths, a menu per level, with a search field, Paste and Add comment, around the selection when there is
   one) or, on a node, its menu (inputs of dynamic pins, Delete), kept by the node's id so that a layout rebuilt while it
   is open cannot point it at another node, and closed when the node goes. Comments (Esoterica's comment nodes) are
@@ -4762,15 +4773,18 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   graph editor's preview ([Graphs in the Animation system](#graphs-in-the-animation-system)) reads them with
   `GetPreviewValues` and `GetPreviewVersion`),
   `AnimationGraphProperties` (the selected node's, state's or transition's properties from the registry's descriptors,
-  greyed with their `InactiveReason`; parameters and bone masks as choices of the document's; lists; dynamic inputs; a
-  transition's ends; the entry state), `AnimationGraphValidation` (`Editor/AnimationGraphValidation`: unlinked required
+  greyed with their `InactiveReason`; parameters and bone masks as choices of the document's; joints (the role `Joint`)
+  as a searchable `UI::NameCombo` of the skeleton the Bone Masks panel shows, or the selected animator's, which still
+  takes a typed name the skeleton lacks (warning-colored), and as text fields without a skeleton; lists; dynamic inputs; a
+  transition's ends; the entry state; names and texts through `UI::CommitTextField`), `AnimationGraphValidation` (`Editor/AnimationGraphValidation`: unlinked required
   results and inputs and the compile problem as errors, nodes that feed nothing, states no transition enters and
   parameters no node reads as warnings, at most `c_MaxIssues`; a click shows the item in its graph) and
   `AnimationBoneMasks` (Esoterica's bone mask editor from `ResourceEditor_Skeleton`; masks are added, renamed with
   `renameBoneMask` and deleted, asking first as parameters do: the joints of the chosen skeleton,
   or the selected animator's, as a tree with a weight or Feather per joint, colored by the weight they end with after
   `AnimationGraphBinding::FeatherWeights`; the Scene view colors the selected animator's posed joints the same while the
-  panel shows a mask). Views cache what they build per document version (breadcrumbs, issues, joint rows, weights) and
+  panel shows a mask, its skeleton's rest pose while nothing poses it (edit mode without a preview), and a line under
+  the mask says which, or to select an animator). Views cache what they build per document version (breadcrumbs, issues, joint rows, weights) and
   draw long lists through `ImGuiListClipper`; `Perf.EditorPanels.AnimationGraph500NodesP95` measures a 500-node graph
   drawn from the cached layout, and `AnimationGraph500NodesHoveredP95` the same with the mouse moving over it. Views hold
   the skeleton they built rows for weakly (never by its address, which a new skeleton may take).

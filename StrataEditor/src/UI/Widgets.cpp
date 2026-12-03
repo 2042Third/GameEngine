@@ -13,9 +13,12 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace Strata::UI
 {
@@ -765,6 +768,169 @@ namespace Strata::UI
 		ImGui::PopID();
 		ItemProbe::Record(id);
 		return changed;
+	}
+
+	bool CommitTextField::Draw(const char* id, std::string_view value, std::string& outText, float width, uint32_t lines)
+	{
+		ImGui::PushID(id);
+		const ImGuiID field = ImGui::GetID("##Text");
+		const ImGuiContext& context = *ImGui::GetCurrentContext();
+		// The field typed in went (its item is no longer drawn, so ImGui dropped it): what was typed is dropped too, not shown
+		// when the item is drawn again.
+		if (m_Key == id && context.ActiveId != field && context.ActiveIdPreviousFrame != field)
+			m_Key.clear();
+		const bool editing = m_Key == id;
+		std::string* buffer = &m_Buffer;
+		if (!editing)
+		{
+			m_Scratch.assign(value.data(), value.size());
+			buffer = &m_Scratch;
+		}
+		ImGui::SetNextItemWidth(width < 0.0f ? -FLT_MIN : width);
+		if (lines > 1)
+			ImGui::InputTextMultiline("##Text", buffer, ImVec2(width < 0.0f ? -FLT_MIN : width, ImGui::GetTextLineHeight() * static_cast<float>(lines)
+				+ ImGui::GetStyle().FramePadding.y * 2.0f));
+		else
+			ImGui::InputText("##Text", buffer);
+		bool committed = false;
+		if (ImGui::IsItemActivated())
+		{
+			// Another field of this object is left for this one; drawn after it, it still ends its edit this frame.
+			if (!m_Key.empty() && m_Key != id)
+			{
+				m_EndedKey = std::move(m_Key);
+				m_EndedBuffer = std::move(m_Buffer);
+			}
+			// ImGui writes what is typed into the buffer: from now on the one kept here, until the edit ends.
+			m_Buffer = *buffer;
+			m_Key = id;
+		}
+		else if (ImGui::IsItemDeactivated())
+		{
+			std::string* text = nullptr;
+			if (m_Key == id)
+			{
+				m_Key.clear();
+				text = &m_Buffer;
+			}
+			else if (m_EndedKey == id)
+			{
+				m_EndedKey.clear();
+				text = &m_EndedBuffer;
+			}
+			if (text && ImGui::IsItemDeactivatedAfterEdit() && *text != value)
+			{
+				outText = std::move(*text);
+				committed = true;
+			}
+		}
+		ImGui::PopID();
+		ItemProbe::Record(id);
+		return committed;
+	}
+
+	bool NameCombo(const char* id, std::string_view value, std::span<const std::string> names, std::string& outName, bool allowNone,
+		const char* missingTooltip)
+	{
+		// One combo is open at a time: its search text, and the names that match it (kept while the text and list stay).
+		static std::string s_Filter;
+		static std::string s_MatchedFilter;
+		static const std::string* s_MatchedNames = nullptr;
+		static size_t s_MatchedCount = 0;
+		static std::vector<uint32_t> s_Matches;
+		const ThemeColors& colors = GetThemeColors();
+		const bool known = value.empty() || std::find(names.begin(), names.end(), value) != names.end();
+		const std::string preview = value.empty() ? std::string("None") : std::string(value);
+		bool picked = false;
+		ImGui::PushID(id);
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		if (!known)
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
+		const bool open = ImGui::BeginCombo("##Combo", preview.c_str(), ImGuiComboFlags_HeightLarge);
+		if (!known)
+			ImGui::PopStyleColor();
+		// Recorded before the popup's items, which become the last items while it is open.
+		ItemProbe::Record(id, true, 0, preview);
+		if (!known && missingTooltip)
+			ShowTooltip(missingTooltip);
+		if (open)
+		{
+			if (ImGui::IsWindowAppearing())
+			{
+				s_Filter.clear();
+				s_MatchedNames = nullptr;
+				ImGui::SetKeyboardFocusHere();
+			}
+			const std::string searchId = std::string(id) + ".Search";
+			SearchField(searchId.c_str(), s_Filter, "Search");
+			auto lower = [](std::string_view text)
+			{
+				std::string result(text);
+				std::transform(result.begin(), result.end(), result.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+				return result;
+			};
+			if (s_MatchedNames != names.data() || s_MatchedCount != names.size() || s_MatchedFilter != s_Filter)
+			{
+				s_MatchedNames = names.data();
+				s_MatchedCount = names.size();
+				s_MatchedFilter = s_Filter;
+				s_Matches.clear();
+				const std::string filter = lower(s_Filter);
+				for (size_t index = 0; index < names.size(); index++)
+				{
+					if (filter.empty() || lower(names[index]).find(filter) != std::string::npos)
+						s_Matches.push_back(static_cast<uint32_t>(index));
+				}
+			}
+			if (allowNone && s_Filter.empty())
+			{
+				if (ImGui::Selectable("None", value.empty()))
+				{
+					outName.clear();
+					picked = true;
+				}
+				ItemProbe::Record(fmt::format("{}.None", id));
+			}
+			if (!s_Filter.empty() && std::find(names.begin(), names.end(), s_Filter) == names.end())
+			{
+				const std::string use = fmt::format("Use '{}'", s_Filter);
+				if (ImGui::Selectable(use.c_str()))
+				{
+					outName = s_Filter;
+					picked = true;
+				}
+				ItemProbe::Record(fmt::format("{}.Use", id));
+			}
+			if (s_Matches.empty())
+			{
+				ImGui::TextDisabled("%s", names.empty() ? "No names" : "No name matches");
+			}
+			else
+			{
+				ImGuiListClipper clipper;
+				clipper.Begin(static_cast<int>(s_Matches.size()));
+				while (clipper.Step())
+				{
+					for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+					{
+						const std::string& name = names[s_Matches[static_cast<size_t>(row)]];
+						ImGui::PushID(row);
+						if (ImGui::Selectable(name.c_str(), name == value))
+						{
+							outName = name;
+							picked = true;
+						}
+						ItemProbe::Record(fmt::format("{}.Item.{}", id, name));
+						ImGui::PopID();
+					}
+				}
+			}
+			if (picked)
+				ImGui::CloseCurrentPopup();
+			ImGui::EndCombo();
+		}
+		ImGui::PopID();
+		return picked && outName != value;
 	}
 
 	bool CopyableCode(const char* id, std::string_view code)

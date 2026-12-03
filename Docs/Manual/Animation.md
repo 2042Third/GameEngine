@@ -36,14 +36,18 @@ while it does not; the character then plays its Animator's clip instead.
 - **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer.
 - **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
   comment** draws a box (around the selection, when there is one) that moves the nodes inside it when you drag its
-  title.
+  title. Or drag a link from a pin and let go on empty canvas: the menu lists only the node types that can take it, and
+  the one you pick is placed there, already linked.
 - **Linking:** drag from a pin to another. The link turns green over a pin that takes it and red elsewhere; types must
   match (a pose into a pose input, a number into a number). **Alt**-click a link, or the pin it goes into, to break
   it. The graph's result (the final pose) is the node on the right; nothing plays until a pose reaches it.
 - **Selecting and editing:** click to select (**Ctrl** or **Shift** adds), drag a box on empty canvas, drag nodes to
   move them, **Delete** to remove, **Ctrl+C** and **Ctrl+V** to copy and paste (also between graphs). Right-click a node
   with a variable number of inputs (blends, layers) to add or remove one. **Properties** edits the selection; values a
-  property cannot take are refused, and properties another one turns off are greyed with the reason.
+  property cannot take are refused, and properties another one turns off are greyed with the reason. Properties that
+  name a joint (IK nodes and the like) list the joints of the skeleton the **Bone masks** panel shows, or of the
+  selected character; type in the list to find one. A name the skeleton lacks can still be used (another character's
+  skeleton may have it): it shows in the warning color.
 - **Undo:** every change is one undo step (**Ctrl+Z**); a drag is one step when it ends.
 
 **Validation** lists what keeps the graph from compiling (an input that must be linked and is not, a result nothing
@@ -165,7 +169,8 @@ and its
 **Bone masks** are defined in the **Bone masks** panel: add a mask, choose a skeleton (or select the character), and
 give joints a weight from 0 (untouched) to 1 (fully the layer's), or **Feather** to blend from their parent to their
 children. Joints are colored by the weight they end with, and the Scene view colors the selected character the same
-while the panel shows a mask. A `BoneMask` node then names the mask in the graph.
+while the panel shows a mask: on its rest pose while nothing animates it, on the moving pose while the game plays or
+the graph is previewed from **Parameters** (a line under the mask says which). A `BoneMask` node then names the mask in the graph.
 
 A layer whose input is a state machine with an off state is the usual way to play actions over locomotion: while the
 machine is in its off state the layer weighs nothing, and its other states fade in and out with their transitions. The
