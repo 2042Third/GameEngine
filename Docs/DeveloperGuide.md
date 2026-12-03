@@ -2815,6 +2815,35 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   graph path); tests inject results with `GraphTestHarness::SetProbeResult`. Suites: `Animation.Graph.IK.Solver` (the
   solver) and `Animation.Graph.IK` (the nodes on the harness); the feature project's `ArmIK.stanimator` uses both nodes.
 
+### Animation debugging
+
+What a graph did in an update, ported from Esoterica's graph recorder and debug views (`Animation_RuntimeGraph_Recording.*`,
+`DebugView_Animation.cpp`, the graph editor's debugger in `ResourceEditor_AnimationGraph.cpp`):
+
+- **Snapshots** (`Animation/Graph/AnimationGraphDebug.h`): an `AnimationGraphSnapshot` is one update of one animator in
+  plain copies: the update's index and delta time, the parameters, every node's activity, weight (the share of the pose
+  it gives the result: 1 at the root, passed on to inputs by each node's rule; a blend's by its selection or weights, a
+  layer's by its weight, a state machine's to its states by the transition chain), times and duration (pose nodes) or
+  value (value nodes, read again after the update without running anything new), each state machine's active state and
+  transitions under way (progress, weight, duration), the pose tasks with their stages and microseconds, and the sampled
+  events with their status (entered, continued, exited: `SampledEventTracker`). `Prepare` sizes it for a definition once;
+  `Capture` then allocates nothing.
+- **The service is `AnimationSystem`'s:** `SetGraphDebugging(entity, true)` asks for an animator's snapshot at the end of
+  each of its updates (`FindGraphSnapshot`; a graph whose tasks run after physics completes its snapshot in the late
+  update), and times its pose tasks (`PoseTaskList::SetTimed`). Nothing is spent for an animator no one asks about: one
+  test of a null pointer per update, untimed tasks (`Perf.Animation.Graph1000`, which debugs nothing, keeps its budget).
+  `CaptureGraphSnapshot` copies the latest state of any animator once. A snapshot is prepared on the main thread
+  (`PrepareGraph`), captured by the animator's job, read on the main thread.
+- **Recordings:** `StartGraphRecording(entity, capacity)` keeps the last `capacity` snapshots (at most
+  `AnimationGraphRecording::c_MaxCapacity`) in a ring whose slots are prepared when it starts, oldest first through
+  `Get`; it is shared (`Ref`), so it outlives play mode, and ends with the animator (or a graph of another definition:
+  it starts again). `SetGraphParameterValue` sets a parameter of any type by name (what the debugger's live values use).
+- **The editor's debugger** (`Editor/AnimationDebugger`, one per `EditorContext`): the animator the graph editor shows is
+  debugged while a panel names it every frame (`SetTarget`; let go a frame after none does), and recordings are kept per
+  animator (at most `c_MaxRecordings`) until the project closes. Tests: `Animation.Graph.Debug` (snapshots against the
+  instance across a scripted run, the ring, the setters), `Editor.Animation.Debug` (the commands) and
+  `Editor.UI.AnimationGraph.Debugger` (the canvas's debug mode with real input).
+
 ## Physics
 
 `Strata/src/Strata/Physics/` holds the "Physics" scene system (`PhysicsSystem`), its world on box3d (`PhysicsWorld`), the
@@ -4376,6 +4405,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   edit, whose fields never get narrower than their content needs: a narrow tab scrolls the table sideways); the
   Inspector shows a playing animator's state (a cross-fade as the state it comes from and the state it goes to,
   `AnimationSystem::GetBlendSource`) and, under a heading of their own, its parameters.
+- **Animation debugger commands** (`Editor/EditorAnimationDebugCommands.cpp`; [Animation
+  debugging](#animation-debugging)): `animation.setParameter {entity, parameter, value}` (Session, play only: a graph's
+  parameter of any type, the type from the graph, a Target as `{position}` or null; a version 1 controller's through
+  `IAnimatorControl`), `animation.record {entity, action: start | stop, updates?}` (Session: start needs play and a graph,
+  up to 3600 updates; stop also answers for a recording play mode ended) and `animation.debug {entity, update?}` (Query:
+  without `update` the running animator's latest update, with it a recorded one, negative counting from the newest; the
+  nodes that ran with their weights, times and values, state machines, pose tasks with microseconds, events with their
+  status, and `recording {index, count, active}`).
 - **Animation graph commands** (`Editor/EditorAnimationGraphCommands.cpp`, MCP toolset `animation`) edit version 2
   controllers: `animgraph.create {path, parameters?, boneMasks?}`, `animgraph.info {controller?, graph?, nodeTypes?, nodeType?}`
   (the document, whether it compiles and why not, one graph's nodes with their pins and links and its results, the
@@ -4439,7 +4476,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   states), and the menus add states, set the entry state, add a transition from any state and delete. A location that
   goes away (undo, another client) shows the root graph.
 - **The graph editor's other panels** (closed until opened from the Graph panel's toolbar; docked around the graph as in
-  Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation with the Console,
+  Esoterica: parameters and bone masks with the Hierarchy, properties with the Inspector, validation and the debugger with the Console,
   so that no node holds more tabs than it shows) share that state and edit only through the animgraph commands, a drag
   of a value being one edit when it ends: `AnimationGraphParameters` (`setParameters`: add by type, rename (with
   `renamed`), retype, default, group, delete, which lists the properties naming the parameter first and clears them with
@@ -4458,6 +4495,17 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   draw long lists through `ImGuiListClipper`; `Perf.EditorPanels.AnimationGraph500NodesP95` measures a 500-node graph
   drawn from the cached layout, and `AnimationGraph500NodesHoveredP95` the same with the mouse moving over it. Views hold
   the skeleton they built rows for weakly (never by its address, which a new skeleton may take).
+- **Debug mode** (Esoterica's graph debugger): while the game plays, the animator selected (or the last one selected) that
+  plays the shown controller is debugged (`AnimationDebugger::SetTarget`, every frame from the graph panels) and
+  `AnimationGraphEditorState::GetDebugView` holds the update shown: the live one, a recorded one under review
+  (`SetReviewIndex`), or after play the newest recorded. The flow canvas lights the nodes that ran (others dimmed), labels
+  links with their weight or value and draws a time bar under pose nodes; the state machine canvas lights the active state
+  (its weight above, its time through the loop below), outlines states blending out and shows transitions under way with
+  their progress. Probes `AnimationGraph.Debug.Node.<id>`, `.State.<id>` and `.Transition.<id>` say what they show. The
+  Debugger panel (`AnimationGraphPanels::c_Debugger`, with the Console; `UI/AnimationGraphDebuggerView`) records and stops
+  through `animation.record`, steps and scrubs the recording, edits the live parameters through `animation.setParameter`
+  (recorded ones are shown, not set), and lists the pose tasks with their times, the update's events and a log of the
+  events that entered and exited.
 
 - **Clip commands** (`Editor/Commands/ClipCommands.cpp`, toolset `animation`): `clip.create {path, source, loop?,
   rootMotion?, tracks?}` makes a `.stclip` of an imported clip; `clip.setEvents {clip, tracks}` replaces every track;

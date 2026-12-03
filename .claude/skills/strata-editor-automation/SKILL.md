@@ -518,6 +518,12 @@ animation.preview {"entity": "<root id>", "state": "Run", "time": 0.25}
                   (edit mode: the viewport and captures show the pose, attached parts included;
                    answers once this pose shows)
 animation.preview {"stop": true}
+animation.debug {"entity": "<root id>"}       (play: the graph's latest update: active nodes with weights, times and
+                                               values, state machines, pose tasks with microseconds, events)
+animation.setParameter {"entity": "<root id>", "parameter": "Speed", "value": 2}   (play: any parameter type)
+animation.record {"entity": "<root id>", "action": "start", "updates": 120}
+animation.record {"entity": "<root id>", "action": "stop"}
+animation.debug {"entity": "<root id>", "update": -1}   (a recorded update: 0 the oldest, -1 the newest; after play too)
 animation.upgradeController {"controller": "Animations/Hero.stanimator"}
                   (into an animation graph of one state machine; one undo step; "notes" say what plays differently;
                    refused when states carry events, which the graph drops, unless "dropEvents": true)
