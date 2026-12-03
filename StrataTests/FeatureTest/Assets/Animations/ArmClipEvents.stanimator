@@ -1,0 +1,51 @@
+{
+	"AnimationController": {
+		"BoneMasks": [],
+		"Graph": {
+			"Comments": [
+				{
+					"Id": "Note",
+					"Position": [
+						0.0,
+						-80.0
+					],
+					"Size": [
+						360.0,
+						60.0
+					],
+					"Text": "The Clip node plays the clip setup Swing.stclip: its Foot, ID and duration events reach the script's OnAnimationEvent"
+				}
+			],
+			"Links": [
+				{
+					"From": "Swing",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Swing",
+					"Name": "Swing",
+					"Position": [
+						0.0,
+						0.0
+					],
+					"Properties": {
+						"Clip": "F7A0000000000014"
+					},
+					"Type": "Clip"
+				}
+			],
+			"ResultPosition": [
+				240.0,
+				0.0
+			]
+		},
+		"Parameters": []
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}

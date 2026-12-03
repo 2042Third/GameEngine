@@ -478,7 +478,11 @@ namespace Strata::Tests
 		const AnimationGraphInstance* valuesGraph = animation->FindGraphInstance(RequireEntity(scene, "Values Rig"));
 		REQUIRE(valuesGraph != nullptr);
 		CHECK(valuesGraph->GetActiveNodes().size() > 10);
-		CHECK(animation->GetStats().Graphs == 2);
+		// The clip rig's graph plays the clip setup Swing.stclip (its script heard the setup's events).
+		const AnimationGraphInstance* clipGraph = animation->FindGraphInstance(RequireEntity(scene, "Clip Rig"));
+		REQUIRE(clipGraph != nullptr);
+		CHECK(GetField<int32_t>(system, RequireEntity(scene, "Clip Rig"), "ClipEventFeatures", "Steps") >= 2);
+		CHECK(animation->GetStats().Graphs == 3);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)
