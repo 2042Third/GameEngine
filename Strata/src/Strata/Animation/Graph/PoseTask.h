@@ -233,6 +233,15 @@ namespace Strata
 		void Rollback(const Marker& marker);
 		const PoseTask& GetTask(PoseTaskIndex index) const { return m_Tasks[static_cast<size_t>(index)]; }
 		bool HasPostPhysicsTasks() const { return m_HasPostPhysics; }
+		// Whether Execute measures how long each task takes: for debuggers (Esoterica's task execution times), off by
+		// default, so that lists nobody watches read no clock. Turning it on allocates the times once.
+		void SetTimed(bool timed);
+		bool IsTimed() const { return m_Timed; }
+		// How long a task's Execute took in its stage, in microseconds (0 while not timed, or for a task that did not run).
+		float GetTaskMicroseconds(PoseTaskIndex index) const
+		{
+			return m_Timed && index >= 0 && static_cast<size_t>(index) < m_Microseconds.size() ? m_Microseconds[static_cast<size_t>(index)] : 0.0f;
+		}
 
 		// Runs the tasks the stage may run, in order, with buffers from `pool` (prepared for the skeleton). PrePhysics runs
 		// every task of stage Any or PrePhysics whose dependencies are complete; PostPhysics runs the rest. When the last
@@ -249,9 +258,11 @@ namespace Strata
 	private:
 		friend class PoseTaskExecution;
 		std::vector<PoseTask> m_Tasks;
+		std::vector<float> m_Microseconds; // Per task, while timed
 		uint32_t m_Count = 0;
 		uint32_t m_Refused = 0;
 		bool m_HasPostPhysics = false;
+		bool m_Timed = false;
 		bool m_Finished = false;
 		PoseTaskStatus m_FinishedStatus = PoseTaskStatus::Complete;
 	};

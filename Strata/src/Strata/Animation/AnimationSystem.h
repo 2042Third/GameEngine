@@ -4,6 +4,7 @@
 #include "Strata/Animation/AnimationController.h"
 #include "Strata/Animation/AnimatorInstance.h"
 #include "Strata/Animation/Graph/AnimationGraphBinding.h"
+#include "Strata/Animation/Graph/AnimationGraphDebug.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/PoseTask.h"
@@ -194,6 +195,34 @@ namespace Strata
 		// and Trigger parameters (FindGraphInstance has every type).
 		std::vector<AnimatorParameterValue> GetParameters(Entity animator) const;
 		AnimationSystemStats GetStats() const;
+		// Updates since the scene started (what snapshots record as their update).
+		uint64_t GetUpdateIndex() const { return m_UpdateIndex; }
+
+		//////////////////////////////////////////////////////////////////////////
+		// Graph debugging (the editor's graph debugger, animation.debug and animation.record; main thread)
+		//////////////////////////////////////////////////////////////////////////
+
+		// Whether a graph animator is snapshotted at the end of each update (AnimationGraphSnapshot: in the update's job, or
+		// after the post-physics stage when its tasks wait for physics; paused frames add none) and its tasks timed. Off by
+		// default: animators nobody debugs or records cost nothing more. False for entities without an animator.
+		bool SetGraphDebugging(Entity animator, bool debugging);
+		bool IsGraphDebugging(Entity animator) const;
+		// The snapshot of the latest update of an animator debugged or recorded (null before its first update since).
+		const AnimationGraphSnapshot* FindGraphSnapshot(Entity animator) const;
+		// Snapshots what a graph animator's latest update left, now (between updates): for questions asked once. Task times
+		// are 0 unless the animator is debugged. False for animators without a running graph.
+		bool CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot);
+		// Records a graph animator's updates into a ring of `capacity` (AnimationGraphRecording; restarted when its graph is
+		// made again, a hot reload). An animator recording already starts a new recording. Null for animators without a graph
+		// (or whose graph is still loading). The recording is shared: it stays readable after it stops and after the scene.
+		Ref<AnimationGraphRecording> StartGraphRecording(Entity animator, uint32_t capacity = AnimationGraphRecording::c_DefaultCapacity);
+		// Stops an animator's recording and returns it (null when it was not recording).
+		Ref<AnimationGraphRecording> StopGraphRecording(Entity animator);
+		Ref<AnimationGraphRecording> FindGraphRecording(Entity animator) const;
+		// Sets a graph parameter of any type by name (the debugger's live values; IAnimatorControl covers Float, Bool and
+		// Trigger). False for animators without a graph controller, a parameter the graph lacks or of another type, and values
+		// the type refuses; kept, like IAnimatorControl's, while the graph instance is being made.
+		bool SetGraphParameterValue(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
 	private:
 		static constexpr uint32_t c_NoSet = ~0u;
 
@@ -264,6 +293,23 @@ namespace Strata
 			bool ScaleReported = false;      // A non-uniform scale was reported (once)
 		};
 
+		// An animator's debugging (SetGraphDebugging, StartGraphRecording), made when asked for and dropped when neither is on.
+		struct GraphDebugState
+		{
+			// A recording ends with its animator (removed, or the scene stopped): whoever holds it sees it is no longer active.
+			~GraphDebugState()
+			{
+				if (Recording)
+					Recording->SetActive(false);
+			}
+
+			bool Debugging = false;
+			Ref<AnimationGraphRecording> Recording; // While recording
+			AnimationGraphSnapshot Snapshot;        // Of the latest update (HasSnapshot)
+			bool HasSnapshot = false;
+			bool PostPhysicsPending = false;        // The snapshot waits for the post-physics stage to be complete
+		};
+
 		// What evaluation jobs use per worker.
 		struct EvaluationScratch
 		{
@@ -327,6 +373,7 @@ namespace Strata
 			// before that.
 			Scope<GraphPlayback> Graph;
 			std::vector<GraphParameterSetting> PendingGraphParameters;
+			Scope<GraphDebugState> Debug; // While debugged or recorded
 		};
 
 		// What an attachment was last given: the local transform aimed at and the values written for it.
@@ -393,6 +440,13 @@ namespace Strata
 		void StepRecord(AnimatorRecord& record, float deltaTime, EvaluationScratch& scratch) const;
 		// StepRecord for a graph: updates it and runs its pre-physics tasks (when it poses).
 		void StepGraph(AnimatorRecord& record, float deltaTime, EvaluationScratch& scratch) const;
+		// The debugged record's snapshot of the update just done, added to its recording unless the post-physics stage is
+		// still to run (thread-safe across records).
+		void CaptureDebugSnapshot(AnimatorRecord& record, float deltaTime, bool posed) const;
+		// Adds the snapshot to the record's recording once the update is complete.
+		void FinishDebugSnapshot(AnimatorRecord& record) const;
+		// Times the record's graph tasks while it is debugged or recorded; drops the state when neither is on.
+		void UpdateDebugState(AnimatorRecord& record);
 		bool IsReady(const AnimatorRecord& record) const;
 		// Resolves a set's graph: its resources, binding and reaches (ResolveSet; main thread). True when any of them changed.
 		bool ResolveGraph(AssetSet& set, bool rebuild, std::vector<std::string>& failures);

@@ -47,6 +47,7 @@ namespace Strata
 		// updates register no tasks).
 		bool IsValid() const { return m_Valid; }
 		const AnimationGraphDefinition& GetDefinition() const { return *m_Definition; }
+		const Ref<const AnimationGraphDefinition>& GetSharedDefinition() const { return m_Definition; }
 		const Skeleton& GetSkeleton() const { return *m_Skeleton; }
 		const AnimationGraphBinding& GetBinding() const { return *m_Binding; }
 
@@ -97,6 +98,15 @@ namespace Strata
 		// The nodes the last update updated, in order.
 		std::span<const GraphNodeIndex> GetActiveNodes() const { return m_ActiveNodes; }
 		GraphNode* GetNode(GraphNodeIndex index) const;
+
+		// Debugging (AnimationGraphSnapshot): the value of a value node the latest update used, written to the member of its
+		// type (bools and triggers: Bool): what it cached in the update, or for nodes that cache nothing (parameters, parameter
+		// and event conditions) what they compute from what the update left (a trigger it consumed reads false). False for
+		// nodes that are no value nodes (pose, layer and bone mask outputs) or that the update did not use: reading those would
+		// update them now. Reading changes nothing the next update sees.
+		bool ReadNodeValue(GraphNodeIndex index, GraphParameterValue& outValue);
+		// Whether the tasks' execution times are measured (PoseTaskList::SetTimed), for debuggers; off by default.
+		void SetTaskTiming(bool timed) { m_Tasks.SetTimed(timed); }
 	private:
 		void DestroyNodes();
 		PoseTaskStageContext MakeStageContext(const AnimationTransform& worldTransform);
