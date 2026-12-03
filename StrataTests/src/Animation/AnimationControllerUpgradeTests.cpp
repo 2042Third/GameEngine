@@ -28,16 +28,14 @@ using namespace Strata::Tests;
 namespace
 {
 
-	// The engine's node types, with clip setups accepted where clips are (as the clip seam lets the process registry).
+	// The engine's node types, whose Clip node accepts clip setups where clips are (RegisterClipNode).
 	const AnimationNodeRegistry& GetSetupRegistry()
 	{
 		static AnimationNodeRegistry s_Registry;
 		static const bool s_Filled = []()
 		{
 			RegisterAnimationGraphNodes(s_Registry);
-			std::string error;
-			const bool accepted = s_Registry.AcceptAssetType(AssetType::AnimationClip, AssetType::AnimationClipSetup, &error);
-			REQUIRE_MESSAGE(accepted, error);
+			REQUIRE(s_Registry.AcceptsAssetType(AssetType::AnimationClip, AssetType::AnimationClipSetup));
 			s_Registry.Freeze();
 			return true;
 		}();

@@ -2688,7 +2688,8 @@ condition nodes and the tools compiler's transition order (files named in `Third
   takes the setups to the trash. The notes name what plays differently (cross-fades of a state into itself, which fade
   in over a frozen pose; cross-fades longer than 10 s). An upgraded controller follows `AnimatorInstance`'s states,
   fades, triggers and exit times update for update (states entered afresh keep its normalized times; see reversals) and
-  emits its events (`AnimationControllerUpgradeTests.cpp`, with setups bound by hand until the Clip node takes setups).
+  emits its events (`AnimationControllerUpgradeTests.cpp`, on the harness with setups bound as `AnimationGraphResources`
+  binds them).
 - **Tests:** `Animation.Graph.StateMachine` (synchronized feet, every time match and override, clamped durations,
   interruptions, reversals, chain bounds and cached-pose freezes, rollbacks, triggers read, global transitions, markers,
   state events, conditions, layers and off states, root motion and bone mask starts, forced states and ambiguous names,
