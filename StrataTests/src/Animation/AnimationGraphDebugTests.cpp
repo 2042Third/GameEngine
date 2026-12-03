@@ -74,8 +74,46 @@ namespace
 		const Json machine = { { "Id", "Machine" }, { "Type", "StateMachine" }, { "Properties", Json::object() },
 			{ "StateMachine", { { "EntryState", "Idle" }, { "States", Array({ idle, move }) }, { "Transitions", Array({ go }) } } } };
 		const Json parameters = Array({ { { "Name", "Go" }, { "Type", "Bool" } }, { { "Name", "Speed" }, { "Type", "Float" } },
-			{ { "Name", "Tag" }, { "Type", "ID" } }, { { "Name", "Aim" }, { "Type", "Vector" } } });
+			{ { "Name", "Tag" }, { "Type", "ID" } }, { { "Name", "Aim" }, { "Type", "Vector" } }, { { "Name", "Look" }, { "Type", "Target" } } });
 		return GraphContentJson(Array({ machine }), Array({ LinkJson("Machine", "$Result", "Pose") }), parameters);
+	}
+
+	// A state machine that leaves Stand for Leap when the trigger Jump is set (the transition consumes it).
+	Json TriggerGraphContent()
+	{
+		const Json stand = { { "Id", "Stand" }, { "Name", "Stand" }, { "Properties", Json::object() },
+			{ "Graph", FlowGraphJson(Array({ NodeJson("StandClip", "Clip", { { "Clip", HandleText(AnimationTestAssets::Wave) }, { "Loop", true } }) }),
+						   Array({ LinkJson("StandClip", "$Result", "Pose") })) } };
+		const Json leap = { { "Id", "Leap" }, { "Name", "Leap" }, { "Properties", Json::object() },
+			{ "Graph", FlowGraphJson(Array({ NodeJson("LeapClip", "Clip", { { "Clip", HandleText(AnimationTestAssets::Walk) }, { "Loop", true } }) }),
+						   Array({ LinkJson("LeapClip", "$Result", "Pose") })) } };
+		const Json jump = { { "Id", "Jump" }, { "From", "Stand" }, { "To", "Leap" }, { "Properties", { { "Duration", 0.3 } } },
+			{ "Graph", FlowGraphJson(Array({ NodeJson("JumpTrigger", "TriggerParameter", { { "Parameter", "Jump" } }) }),
+						   Array({ LinkJson("JumpTrigger", "$Result", "Condition") })) } };
+		const Json machine = { { "Id", "Machine" }, { "Type", "StateMachine" }, { "Properties", Json::object() },
+			{ "StateMachine", { { "EntryState", "Stand" }, { "States", Array({ stand, leap }) }, { "Transitions", Array({ jump }) } } } };
+		return GraphContentJson(Array({ machine }), Array({ LinkJson("Machine", "$Result", "Pose") }), Array({ { { "Name", "Jump" }, { "Type", "Trigger" } } }));
+	}
+
+	// A layer of the walk (by LayerWeight) over a Blend2D of three clips at (X, Y): the triangle (0, 0), (1, 0), (0, 1).
+	Json LayeredBlendGraphContent()
+	{
+		const Json sources = Array({ { { "X", 0.0 }, { "Y", 0.0 } }, { { "X", 1.0 }, { "Y", 0.0 } }, { { "X", 0.0 }, { "Y", 1.0 } } });
+		const Json nodes = Array({ NodeJson("CornerA", "Clip", { { "Clip", HandleText(AnimationTestAssets::Wave) }, { "Loop", true } }),
+			NodeJson("CornerB", "Clip", { { "Clip", HandleText(AnimationTestAssets::Walk) }, { "Loop", true } }),
+			NodeJson("CornerC", "Clip", { { "Clip", HandleText(AnimationTestAssets::Wave) }, { "Loop", true } }),
+			NodeJson("X", "FloatParameter", { { "Parameter", "X" } }), NodeJson("Y", "FloatParameter", { { "Parameter", "Y" } }),
+			{ { "Id", "Space" }, { "Type", "Blend2D" }, { "DynamicInputs", sources } },
+			NodeJson("Over", "Clip", { { "Clip", HandleText(AnimationTestAssets::Walk) }, { "Loop", true } }),
+			NodeJson("LayerWeight", "FloatParameter", { { "Parameter", "LayerWeight" } }),
+			NodeJson("Layer", "Layer", { { "BlendMode", "Overlay" } }), NodeJson("Layers", "LayerBlend") });
+		const Json links = Array({ LinkJson("X", "Space", "X"), LinkJson("Y", "Space", "Y"), LinkJson("CornerA", "Space", "Source0"),
+			LinkJson("CornerB", "Space", "Source1"), LinkJson("CornerC", "Space", "Source2"), LinkJson("Over", "Layer", "Input"),
+			LinkJson("LayerWeight", "Layer", "Weight"), LinkJson("Space", "Layers", "Base"), LinkJson("Layer", "Layers", "Layer0"),
+			LinkJson("Layers", "$Result", "Pose") });
+		const Json parameters = Array({ { { "Name", "X" }, { "Type", "Float" }, { "Default", 0.25 } }, { { "Name", "Y" }, { "Type", "Float" }, { "Default", 0.25 } },
+			{ { "Name", "LayerWeight" }, { "Type", "Float" }, { "Default", 0.4 } } });
+		return GraphContentJson(nodes, links, parameters);
 	}
 
 	std::vector<uint8_t> StoreGraph(const Json& content)
@@ -105,6 +143,12 @@ namespace
 
 		DebugScene(const DebugScene&) = delete;
 		DebugScene& operator=(const DebugScene&) = delete;
+
+		void AddGraph(uint64_t handle, const Json& content, const std::string& path)
+		{
+			Manager->AddStored(handle, AssetType::AnimationController, StoreGraph(content), path);
+			REQUIRE(Manager->LoadAssetSync(UUID(handle)));
+		}
 
 		Entity CreateAnimator(const std::string& name, uint64_t controller = c_DebugGraph)
 		{
@@ -471,15 +515,182 @@ TEST_SUITE("Animation.Graph.Debug")
 		CHECK_FALSE(system.SetGraphParameterValue(graph, "Aim", GraphParameterType::Vector, aim));
 		CHECK(parameter("Aim").Vector == glm::vec3(1.0f, 2.0f, 3.0f));
 		CHECK_FALSE(system.SetGraphParameterValue(stateMachine, "Speed", GraphParameterType::Float, FloatValue(1.0f)));
+
+		// Targets: a position, unset again; never one that is not finite (IK nodes would aim at it).
+		GraphParameterValue look;
+		look.Target.TargetKind = AnimationTarget::Kind::Transform;
+		look.Target.Transform.Translation = glm::vec3(0.0f, 1.0f, 2.0f);
+		CHECK(system.SetGraphParameterValue(graph, "Look", GraphParameterType::Target, look));
+		CHECK(parameter("Look").Target.Transform.Translation == glm::vec3(0.0f, 1.0f, 2.0f));
+		look.Target.Transform.Translation.z = std::numeric_limits<float>::infinity();
+		CHECK_FALSE(system.SetGraphParameterValue(graph, "Look", GraphParameterType::Target, look));
+		look.Target.Transform.Translation.z = std::nanf("");
+		CHECK_FALSE(system.SetGraphParameterValue(graph, "Look", GraphParameterType::Target, look));
+		CHECK(parameter("Look").Target.Transform.Translation == glm::vec3(0.0f, 1.0f, 2.0f));
+		CHECK(system.SetGraphParameterValue(graph, "Look", GraphParameterType::Target, GraphParameterValue()));
+		CHECK_FALSE(parameter("Look").Target.IsSet());
+	}
+
+	TEST_CASE("A snapshot shows a trigger as the update that consumed it saw it, and marks it consumed")
+	{
+		constexpr uint64_t c_TriggerGraph = 0xA3D3;
+		DebugScene scene;
+		scene.AddGraph(c_TriggerGraph, TriggerGraphContent(), "Arm/DebugTrigger.stanimator");
+		Entity animator = scene.CreateAnimator("Jumper", c_TriggerGraph);
+		scene.Start();
+		AnimationSystem& system = scene.System();
+		scene.Update(0.1f);
+		REQUIRE(system.SetGraphDebugging(animator, true));
+		scene.Update(0.1f);
+		const AnimationGraphSnapshot* snapshot = system.FindGraphSnapshot(animator);
+		REQUIRE(snapshot);
+		const AnimationGraphDefinition& definition = *snapshot->Definition;
+		const size_t jump = static_cast<size_t>(definition.FindParameter("Jump"));
+		REQUIRE(jump < snapshot->Parameters.size());
+		CHECK_FALSE(snapshot->Parameters[jump].Bool);
+		CHECK(snapshot->ConsumedTriggers[jump] == 0);
+		CHECK(snapshot->Machines[0].TransitionCount == 0);
+
+		// Set, then consumed by the transition it starts in the next update: the snapshot shows it set, consumed, and the
+		// trigger's node read it set.
+		REQUIRE(system.SetGraphParameterValue(animator, "Jump", GraphParameterType::Trigger, BoolValue(true)));
+		scene.Update(0.1f);
+		snapshot = system.FindGraphSnapshot(animator);
+		REQUIRE(snapshot);
+		CHECK_FALSE(system.FindGraphInstance(animator)->GetParameters()[jump].Bool);
+		CHECK(snapshot->Parameters[jump].Bool);
+		CHECK(snapshot->ConsumedTriggers[jump] == 1);
+		REQUIRE(snapshot->Machines[0].TransitionCount == 1);
+		CHECK(snapshot->Machines[0].Transitions[0].Target == 1);
+		const AnimationGraphNodeDebug& trigger = snapshot->Nodes[static_cast<size_t>(RequireNode(definition, "JumpTrigger"))];
+		CHECK(trigger.Active);
+		CHECK(trigger.HasValue);
+		CHECK(trigger.Value.Bool);
+
+		// The update after began without it.
+		scene.Update(0.1f);
+		snapshot = system.FindGraphSnapshot(animator);
+		REQUIRE(snapshot);
+		CHECK_FALSE(snapshot->Parameters[jump].Bool);
+		CHECK(snapshot->ConsumedTriggers[jump] == 0);
+
+		// Not debugged, the instance keeps no update's parameters: a snapshot asked once shows the current values.
+		REQUIRE(system.SetGraphDebugging(animator, false));
+		CHECK_FALSE(system.FindGraphInstance(animator)->IsDebugging());
+		REQUIRE(system.SetGraphParameterValue(animator, "Jump", GraphParameterType::Trigger, BoolValue(true)));
+		AnimationGraphSnapshot captured;
+		REQUIRE(system.CaptureGraphSnapshot(animator, captured));
+		CHECK(captured.Parameters[jump].Bool);
+		CHECK(captured.ConsumedTriggers[jump] == 0);
+	}
+
+	TEST_CASE("Snapshot weights follow a Blend2D's triangle and a LayerBlend's layers")
+	{
+		constexpr uint64_t c_LayeredGraph = 0xA3D4;
+		DebugScene scene;
+		scene.AddGraph(c_LayeredGraph, LayeredBlendGraphContent(), "Arm/DebugLayers.stanimator");
+		Entity animator = scene.CreateAnimator("Layered", c_LayeredGraph);
+		scene.Start();
+		AnimationSystem& system = scene.System();
+		REQUIRE(system.SetGraphDebugging(animator, true));
+		for (int update = 0; update < 3; update++)
+		{
+			scene.Update(0.1f);
+			const AnimationGraphSnapshot* snapshot = system.FindGraphSnapshot(animator);
+			REQUIRE(snapshot);
+			// The base keeps its whole share under the layers; the layer adds its weight's share.
+			CHECK(NodeWeight(*snapshot, "Layers") == doctest::Approx(1.0f));
+			CHECK(NodeWeight(*snapshot, "Space") == doctest::Approx(1.0f));
+			CHECK(NodeWeight(*snapshot, "Layer") == doctest::Approx(0.4f));
+			CHECK(NodeWeight(*snapshot, "Over") == doctest::Approx(0.4f));
+			// At (0.25, 0.25) the triangle's corners share the blend's weight: a half and two quarters.
+			const float a = NodeWeight(*snapshot, "CornerA");
+			const float b = NodeWeight(*snapshot, "CornerB");
+			const float c = NodeWeight(*snapshot, "CornerC");
+			CHECK(a == doctest::Approx(0.5f));
+			CHECK(b == doctest::Approx(0.25f));
+			CHECK(c == doctest::Approx(0.25f));
+			CHECK(a + b + c == doctest::Approx(NodeWeight(*snapshot, "Space")));
+			// Value nodes carry no share.
+			CHECK(NodeWeight(*snapshot, "LayerWeight") == 0.0f);
+		}
+
+		// Weighted the layer out, it adds nothing.
+		REQUIRE(system.SetGraphParameterValue(animator, "LayerWeight", GraphParameterType::Float, FloatValue(0.0f)));
+		scene.Update(0.1f);
+		const AnimationGraphSnapshot* snapshot = system.FindGraphSnapshot(animator);
+		REQUIRE(snapshot);
+		CHECK(NodeWeight(*snapshot, "Over") == 0.0f);
+		CHECK(NodeWeight(*snapshot, "Space") == doctest::Approx(1.0f));
+	}
+
+	TEST_CASE("A controller that stops being a graph ends its animator's snapshots and recording")
+	{
+		DebugScene scene;
+		Entity animator = scene.CreateAnimator("Swapped");
+		scene.Start();
+		AnimationSystem& system = scene.System();
+		scene.Update(0.1f);
+		REQUIRE(system.SetGraphDebugging(animator, true));
+		const Ref<AnimationGraphRecording> recording = system.StartGraphRecording(animator, 8);
+		REQUIRE(recording);
+		scene.Update(0.1f);
+		REQUIRE(system.FindGraphSnapshot(animator));
+		CHECK(recording->GetCount() == 1);
+
+		// A state machine of version 1 now: no snapshot of the graph it left, the recording ends with what it has.
+		animator.GetComponent<AnimatorComponent>().Controller = UUID(AnimationTestAssets::Controller);
+		scene.Update(0.1f);
+		scene.Update(0.1f);
+		CHECK_FALSE(system.FindGraphInstance(animator));
+		CHECK_FALSE(system.FindGraphSnapshot(animator));
+		CHECK_FALSE(recording->IsActive());
+		CHECK_FALSE(system.FindGraphRecording(animator));
+		CHECK(recording->GetCount() == 1);
+
+		// An inactive animator has no latest update either.
+		animator.GetComponent<AnimatorComponent>().Controller = UUID(c_DebugGraph);
+		scene.Update(0.1f);
+		scene.Update(0.1f);
+		REQUIRE(system.FindGraphSnapshot(animator));
+		animator.SetActive(false);
+		scene.Update(0.1f);
+		CHECK_FALSE(system.FindGraphSnapshot(animator));
+	}
+
+	TEST_CASE("Recordings keep fewer updates of graphs whose updates take much memory")
+	{
+		DebugScene scene;
+		Entity animator = scene.CreateAnimator("Measured");
+		scene.Start();
+		AnimationSystem& system = scene.System();
+		scene.Update(0.1f);
+		const Ref<const AnimationGraphDefinition> definition = system.FindGraphInstance(animator)->GetSharedDefinition();
+		const size_t slot = AnimationGraphRecording::GetSlotBytes(definition);
+		CHECK(slot > definition->GetNodes().size() * sizeof(AnimationGraphNodeDebug));
+		CHECK(AnimationGraphRecording::GetCapacityFor(definition, 0) == 1);
+		CHECK(AnimationGraphRecording::GetCapacityFor(definition, 10) == 10);
+		const uint32_t most = AnimationGraphRecording::GetCapacityFor(definition, AnimationGraphRecording::c_MaxCapacity);
+		CHECK(most == std::min<size_t>(AnimationGraphRecording::c_MaxCapacity, AnimationGraphRecording::c_MaxBytes / slot));
+		CHECK(most * slot <= AnimationGraphRecording::c_MaxBytes);
+		const AnimationGraphRecording recording(definition, 10);
+		CHECK(recording.GetMemoryBytes() >= 10 * slot);
+		CHECK(recording.GetMemoryBytes() < 11 * slot);
 	}
 
 #if ST_WITH_PHYSICS
 	TEST_CASE("The snapshot of a graph whose tasks wait for physics is complete after the post-physics stage")
 	{
-		// Loads controllers against the test node registry (Test.Probe) while it lives.
+		// Loads controllers against the test node registry (Test.Probe) while it lives; the guard puts the engine's loader
+		// back however the test ends.
 		const AssetLoadFunction* previous = AssetLoaderRegistry::Find(AssetType::AnimationController);
 		REQUIRE(previous);
-		const AssetLoadFunction restore = *previous;
+		struct RestoreLoader
+		{
+			AssetLoadFunction Loader;
+			~RestoreLoader() { AssetLoaderRegistry::Register(AssetType::AnimationController, Loader); }
+		};
+		const RestoreLoader restore { *previous };
 		AssetLoaderRegistry::Register(AssetType::AnimationController, [](const AssetMetadata&, std::span<const uint8_t> data, std::string* outError) -> Ref<Asset>
 		{
 			const std::optional<Json> json = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), outError);
@@ -520,7 +731,6 @@ TEST_SUITE("Animation.Graph.Debug")
 			CHECK(recorded.Posed);
 			CheckMatchesInstance(recorded, *system.FindGraphInstance(animator));
 		}
-		AssetLoaderRegistry::Register(AssetType::AnimationController, restore);
 	}
 #endif
 

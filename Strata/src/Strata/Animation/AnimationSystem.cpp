@@ -674,6 +674,19 @@ namespace Strata
 			// The controller is not (or no longer) a graph: values given while it loaded were the state machine's.
 			record.Graph.reset();
 			record.PendingGraphParameters.clear();
+			if (record.Debug)
+			{
+				// Nothing of a graph to show any more: the snapshot goes, and a recording ends with what it has (whoever holds it
+				// reads it as stopped).
+				record.Debug->HasSnapshot = false;
+				record.Debug->PostPhysicsPending = false;
+				if (record.Debug->Recording)
+				{
+					record.Debug->Recording->SetActive(false);
+					record.Debug->Recording.reset();
+				}
+				UpdateDebugState(record);
+			}
 			return;
 		}
 		if (record.Graph && record.Graph->Instance && record.Graph->Version == set.GraphVersion)
@@ -737,7 +750,8 @@ namespace Strata
 	{
 		const int32_t index = set.Graph->FindParameter(name);
 		if (index < 0 || set.Graph->GetParameters()[static_cast<size_t>(index)].Type != type || (type == GraphParameterType::Float && !std::isfinite(value.Float))
-			|| (type == GraphParameterType::Vector && !IsFinite(value.Vector)))
+			|| (type == GraphParameterType::Vector && !IsFinite(value.Vector))
+			|| (type == GraphParameterType::Target && value.Target.IsSet() && !IsFinite(value.Target.Transform.Translation)))
 			return false;
 		if (record.Graph && record.Graph->Instance)
 		{
@@ -1705,7 +1719,7 @@ namespace Strata
 			return;
 		const bool watched = record.Debug->Debugging || record.Debug->Recording;
 		if (record.Graph && record.Graph->Instance)
-			record.Graph->Instance->SetTaskTiming(watched);
+			record.Graph->Instance->SetDebugging(watched);
 		if (!watched)
 		{
 			record.Debug.reset();
@@ -1741,7 +1755,8 @@ namespace Strata
 	const AnimationGraphSnapshot* AnimationSystem::FindGraphSnapshot(Entity animator) const
 	{
 		const AnimatorRecord* record = animator.GetScene() == &m_Scene ? FindRecord(animator.GetHandle()) : nullptr;
-		return record && record->Debug && record->Debug->HasSnapshot ? &record->Debug->Snapshot : nullptr;
+		// An inactive animator's last snapshot, or one of a graph it no longer plays, is no latest update.
+		return record && record->Active && record->Graph && record->Debug && record->Debug->HasSnapshot ? &record->Debug->Snapshot : nullptr;
 	}
 
 	bool AnimationSystem::CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot)

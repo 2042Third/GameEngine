@@ -59,6 +59,7 @@ namespace Strata
 		if (!definition)
 		{
 			Parameters.clear();
+			ConsumedTriggers.clear();
 			Nodes.clear();
 			Machines.clear();
 			StateWeights.clear();
@@ -67,6 +68,7 @@ namespace Strata
 			return;
 		}
 		Parameters.assign(definition->GetParameters().size(), GraphParameterValue());
+		ConsumedTriggers.assign(Parameters.size(), 0);
 		Nodes.assign(definition->GetNodes().size(), AnimationGraphNodeDebug());
 		// Sized here so that resolving the rules in the first capture (in an update's job) allocates nothing either.
 		m_Rules.assign(Nodes.size(), WeightRule::Inputs);
@@ -126,8 +128,16 @@ namespace Strata
 		GraphUpdateID = instance.GetUpdateID();
 		RootMotion = instance.GetLastResult().RootMotionDelta;
 
-		const std::span<const GraphParameterValue> parameters = instance.GetParameters();
-		std::copy_n(parameters.begin(), std::min(parameters.size(), Parameters.size()), Parameters.begin());
+		// What the update saw, and which triggers it consumed (set as it began, no longer).
+		const std::span<const GraphParameterValue> began = instance.GetUpdateParameters();
+		const std::span<const GraphParameterValue> current = instance.GetParameters();
+		const std::span<const AnimationParameterDefinition> definitions = definition.GetParameters();
+		const size_t parameterCount = std::min({ began.size(), current.size(), Parameters.size(), definitions.size() });
+		for (size_t index = 0; index < parameterCount; index++)
+		{
+			Parameters[index] = began[index];
+			ConsumedTriggers[index] = definitions[index].Type == GraphParameterType::Trigger && began[index].Bool && !current[index].Bool ? 1 : 0;
+		}
 
 		const uint32_t updateID = instance.GetUpdateID();
 		for (size_t index = 0; index < Nodes.size(); index++)
@@ -371,11 +381,68 @@ namespace Strata
 			add(event, AnimationEventDebugStatus::Exited);
 	}
 
+	void AnimationGraphSnapshot::CopyFrom(const AnimationGraphSnapshot& other)
+	{
+		// Same pointer, same reference: assigning it anyway would count it up and down (atomically) for every update copied.
+		if (Definition != other.Definition)
+			Definition = other.Definition;
+		Update = other.Update;
+		GraphUpdateID = other.GraphUpdateID;
+		DeltaTime = other.DeltaTime;
+		Posed = other.Posed;
+		WorldTransform = other.WorldTransform;
+		RootMotion = other.RootMotion;
+		// Sized alike for the definition: these reuse the storage they have.
+		Parameters = other.Parameters;
+		ConsumedTriggers = other.ConsumedTriggers;
+		Nodes = other.Nodes;
+		Machines = other.Machines;
+		StateWeights = other.StateWeights;
+		Tasks = other.Tasks;
+		TaskCount = other.TaskCount;
+		TaskMicroseconds = other.TaskMicroseconds;
+		Events = other.Events;
+		EventCount = other.EventCount;
+		DroppedEvents = other.DroppedEvents;
+		m_Rules = other.m_Rules;
+		m_RulesResolved = other.m_RulesResolved;
+	}
+
+	size_t AnimationGraphSnapshot::GetMemoryBytes() const
+	{
+		return sizeof(AnimationGraphSnapshot) + Parameters.capacity() * sizeof(GraphParameterValue) + ConsumedTriggers.capacity()
+			+ Nodes.capacity() * sizeof(AnimationGraphNodeDebug) + Machines.capacity() * sizeof(AnimationGraphMachineDebug)
+			+ StateWeights.capacity() * sizeof(float) + Tasks.capacity() * sizeof(AnimationGraphTaskDebug)
+			+ Events.capacity() * sizeof(AnimationGraphEventDebug) + m_Rules.capacity() * sizeof(WeightRule);
+	}
+
+	size_t AnimationGraphRecording::GetSlotBytes(const Ref<const AnimationGraphDefinition>& definition)
+	{
+		AnimationGraphSnapshot slot;
+		slot.Prepare(definition);
+		return slot.GetMemoryBytes();
+	}
+
+	uint32_t AnimationGraphRecording::GetCapacityFor(const Ref<const AnimationGraphDefinition>& definition, uint32_t capacity)
+	{
+		const size_t slotBytes = std::max<size_t>(GetSlotBytes(definition), 1);
+		const size_t fitting = std::max<size_t>(c_MaxBytes / slotBytes, 1);
+		return static_cast<uint32_t>(std::min<size_t>(std::clamp<uint32_t>(capacity, 1u, c_MaxCapacity), fitting));
+	}
+
 	AnimationGraphRecording::AnimationGraphRecording(const Ref<const AnimationGraphDefinition>& definition, uint32_t capacity)
-		: m_Slots(std::clamp<uint32_t>(capacity, 1u, c_MaxCapacity))
+		: m_Slots(GetCapacityFor(definition, capacity))
 	{
 		Restart(definition);
 		m_Restarts = 0;
+	}
+
+	size_t AnimationGraphRecording::GetMemoryBytes() const
+	{
+		size_t bytes = sizeof(AnimationGraphRecording);
+		for (const AnimationGraphSnapshot& slot : m_Slots)
+			bytes += slot.GetMemoryBytes();
+		return bytes;
 	}
 
 	void AnimationGraphRecording::Restart(const Ref<const AnimationGraphDefinition>& definition)
@@ -394,7 +461,7 @@ namespace Strata
 		if (!m_Definition || !snapshot.IsPreparedFor(*m_Definition))
 			return false;
 		// Slots and snapshots are sized alike for the definition: the copy reuses the slot's storage.
-		m_Slots[m_Next] = snapshot;
+		m_Slots[m_Next].CopyFrom(snapshot);
 		m_Next = (m_Next + 1) % static_cast<uint32_t>(m_Slots.size());
 		m_Count = std::min<uint32_t>(m_Count + 1, static_cast<uint32_t>(m_Slots.size()));
 		m_Recorded++;

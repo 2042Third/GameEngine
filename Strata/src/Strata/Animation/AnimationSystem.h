@@ -207,14 +207,17 @@ namespace Strata
 		// default: animators nobody debugs or records cost nothing more. False for entities without an animator.
 		bool SetGraphDebugging(Entity animator, bool debugging);
 		bool IsGraphDebugging(Entity animator) const;
-		// The snapshot of the latest update of an animator debugged or recorded (null before its first update since).
+		// The snapshot of the latest update of an animator debugged or recorded (null before its first update since, and while
+		// the animator is inactive or plays no graph).
 		const AnimationGraphSnapshot* FindGraphSnapshot(Entity animator) const;
 		// Snapshots what a graph animator's latest update left, now (between updates): for questions asked once. Task times
 		// are 0 unless the animator is debugged. False for animators without a running graph.
 		bool CaptureGraphSnapshot(Entity animator, AnimationGraphSnapshot& outSnapshot);
-		// Records a graph animator's updates into a ring of `capacity` (AnimationGraphRecording; restarted when its graph is
-		// made again, a hot reload). An animator recording already starts a new recording. Null for animators without a graph
-		// (or whose graph is still loading). The recording is shared: it stays readable after it stops and after the scene.
+		// Records a graph animator's updates into a ring of `capacity` (AnimationGraphRecording; fewer for graphs whose updates
+		// would take more than its c_MaxBytes; restarted when its graph is made again, a hot reload; stopped when the
+		// controller no longer is a graph). An animator recording already starts a new recording. Null for animators without
+		// a graph (or whose graph is still loading). The recording is shared: it stays readable after it stops and after the
+		// scene.
 		Ref<AnimationGraphRecording> StartGraphRecording(Entity animator, uint32_t capacity = AnimationGraphRecording::c_DefaultCapacity);
 		// Stops an animator's recording and returns it (null when it was not recording).
 		Ref<AnimationGraphRecording> StopGraphRecording(Entity animator);

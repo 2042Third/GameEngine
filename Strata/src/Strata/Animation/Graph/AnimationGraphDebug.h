@@ -12,6 +12,7 @@
 #include "Strata/Core/Base.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -139,7 +140,12 @@ namespace Strata
 		bool Posed = false;
 		AnimationTransform WorldTransform;
 		AnimationTransform RootMotion; // The root's root motion of the update
-		std::vector<GraphParameterValue> Parameters;    // The definition's, in its order
+		// The definition's parameters, in its order, as the update began (AnimationGraphInstance::GetUpdateParameters: what
+		// the update saw; a Trigger it consumed is still set here).
+		std::vector<GraphParameterValue> Parameters;
+		// Per parameter: 1 for a Trigger that was set as the update began and is no longer (a transition or a clip's reset
+		// consumed it), else 0. Known only for instances that keep their update's parameters (debugged ones).
+		std::vector<uint8_t> ConsumedTriggers;
 		std::vector<AnimationGraphNodeDebug> Nodes;     // The definition's, in its order
 		std::vector<AnimationGraphMachineDebug> Machines; // The definition's state machines, in its order
 		std::vector<float> StateWeights;
@@ -158,6 +164,11 @@ namespace Strata
 		void Capture(AnimationGraphInstance& instance, const SampledEventTracker& tracker, const UpdateInfo& info);
 		// Copies the task list again (after the post-physics stage ran the rest of it).
 		void CaptureTasks(const AnimationGraphInstance& instance);
+		// Copies another snapshot of the definition this one is prepared for into its storage without allocating, and
+		// without touching the definition's reference count (recordings copy every update).
+		void CopyFrom(const AnimationGraphSnapshot& other);
+		// The bytes the snapshot holds (what a recording's slot of its definition costs).
+		size_t GetMemoryBytes() const;
 
 		std::span<const AnimationGraphTaskDebug> GetTasks() const { return std::span<const AnimationGraphTaskDebug>(Tasks.data(), TaskCount); }
 		std::span<const AnimationGraphEventDebug> GetEvents() const { return std::span<const AnimationGraphEventDebug>(Events.data(), EventCount); }
@@ -185,16 +196,24 @@ namespace Strata
 
 	// The recorder's ring of snapshots of one animator (Esoterica's GraphRecording, without the node states its replay
 	// restores): the last GetCapacity updates, oldest first, which a debugger scrubs and steps through. Every slot is
-	// prepared for the definition when the recording (re)starts, so adding an update copies without allocating. The
-	// animation system adds updates while it is active; whoever holds it (the editor, after the game stopped) reads it on the
-	// main thread between updates.
+	// prepared for the definition when the recording (re)starts, so adding an update copies without allocating.
+	// Threads: the animation system adds updates only inside its update's jobs (each recording belongs to one animator,
+	// whose job alone writes it); everything else (Restart, SetActive, reading) happens on the main thread between the
+	// system's updates, which is when the editor reads it, also after the game stopped.
 	class AnimationGraphRecording
 	{
 	public:
 		static constexpr uint32_t c_DefaultCapacity = 600; // Ten seconds at 60 updates per second
 		static constexpr uint32_t c_MaxCapacity = 3600;
+		// The most memory one recording's slots take: large graphs keep fewer updates (GetCapacityFor).
+		static constexpr size_t c_MaxBytes = size_t(64) << 20;
 
-		// A recording of `capacity` updates (1 to c_MaxCapacity) for a definition.
+		// The capacity a recording of `capacity` updates of a definition gets: 1 to c_MaxCapacity, and within c_MaxBytes.
+		static uint32_t GetCapacityFor(const Ref<const AnimationGraphDefinition>& definition, uint32_t capacity);
+		// What one update of a definition takes in a recording (a prepared snapshot's GetMemoryBytes).
+		static size_t GetSlotBytes(const Ref<const AnimationGraphDefinition>& definition);
+
+		// A recording of a definition's updates, GetCapacityFor(definition, capacity) of them.
 		AnimationGraphRecording(const Ref<const AnimationGraphDefinition>& definition, uint32_t capacity);
 
 		AnimationGraphRecording(const AnimationGraphRecording&) = delete;
@@ -207,6 +226,8 @@ namespace Strata
 
 		const Ref<const AnimationGraphDefinition>& GetDefinition() const { return m_Definition; }
 		uint32_t GetCapacity() const { return static_cast<uint32_t>(m_Slots.size()); }
+		// The memory its slots hold.
+		size_t GetMemoryBytes() const;
 		uint32_t GetCount() const { return m_Count; }
 		// Updates added since it (re)started, the ones the ring dropped included.
 		uint64_t GetRecordedCount() const { return m_Recorded; }

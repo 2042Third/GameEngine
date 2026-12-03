@@ -99,14 +99,23 @@ namespace Strata
 		std::span<const GraphNodeIndex> GetActiveNodes() const { return m_ActiveNodes; }
 		GraphNode* GetNode(GraphNodeIndex index) const;
 
-		// Debugging (AnimationGraphSnapshot): the value of a value node the latest update used, written to the member of its
-		// type (bools and triggers: Bool): what it cached in the update, or for nodes that cache nothing (parameters, parameter
-		// and event conditions) what they compute from what the update left (a trigger it consumed reads false). False for
-		// nodes that are no value nodes (pose, layer and bone mask outputs) or that the update did not use: reading those would
-		// update them now. Reading changes nothing the next update sees.
+		// Debugging (AnimationGraphSnapshot): whether the instance keeps what debuggers read (off by default; set between
+		// updates): the tasks' execution times (PoseTaskList::SetTimed) and the parameters as each update began
+		// (GetUpdateParameters), copied at the start of Update into storage sized here.
+		void SetDebugging(bool debugging);
+		bool IsDebugging() const { return m_Debugging; }
+		// The parameters as the latest update began while debugging (the current ones otherwise): a Trigger the update
+		// consumed is still set here, so that a debugger shows what the update saw.
+		std::span<const GraphParameterValue> GetUpdateParameters() const
+		{
+			return m_Debugging ? std::span<const GraphParameterValue>(m_UpdateParameters) : GetParameters();
+		}
+		// The value of a value node the latest update used, written to the member of its type (bools and triggers: Bool):
+		// what it cached in the update, or for nodes that cache nothing (parameters, parameter and event conditions) what they
+		// compute from the parameters GetUpdateParameters gives (while debugging, a trigger the update consumed reads set).
+		// False for nodes that are no value nodes (pose, layer and bone mask outputs) or that the update did not use: reading
+		// those would update them now. Reading changes nothing the next update sees.
 		bool ReadNodeValue(GraphNodeIndex index, GraphParameterValue& outValue);
-		// Whether the tasks' execution times are measured (PoseTaskList::SetTimed), for debuggers; off by default.
-		void SetTaskTiming(bool timed) { m_Tasks.SetTimed(timed); }
 	private:
 		void DestroyNodes();
 		PoseTaskStageContext MakeStageContext(const AnimationTransform& worldTransform);
@@ -118,6 +127,8 @@ namespace Strata
 		std::byte* m_Memory = nullptr;
 		std::vector<GraphNode*> m_Nodes;
 		std::vector<GraphParameterValue> m_Parameters;
+		std::vector<GraphParameterValue> m_UpdateParameters; // While debugging: m_Parameters as the latest update began
+		bool m_Debugging = false;
 		PoseTaskList m_Tasks;
 		SampledEventBuffer m_Events;
 		GraphProbeBuffer m_Probes;
