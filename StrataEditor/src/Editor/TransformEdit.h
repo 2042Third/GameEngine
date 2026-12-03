@@ -77,6 +77,10 @@ namespace Strata
 		bool Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError = nullptr);
 		// Ends the drag: the next edit starts a new undo step.
 		void End(EditorContext& context);
+		// Puts every dragged entity back exactly as it was when the drag started and ends the drag. The drag's undo step,
+		// back at its start, changes nothing and is dropped, so the undo stack is as before the drag. Fails (changing
+		// nothing, the drag still ended) where Update would.
+		bool Cancel(EditorContext& context, std::string* outError = nullptr);
 	private:
 		struct DraggedEntity
 		{

@@ -273,4 +273,12 @@ namespace Strata
 		context.GetUndoStack().BreakMerge();
 	}
 
+	bool TransformDrag::Cancel(EditorContext& context, std::string* outError)
+	{
+		// Update at the start writes the start transforms exactly (no matrix round trip) into the drag's own step.
+		const bool restored = Update(context, m_PrimaryStart, outError);
+		End(context);
+		return restored;
+	}
+
 }

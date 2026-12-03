@@ -33,9 +33,9 @@ namespace Strata
 	// The Scene view (panel id "Viewport", titled "Scene"): renders the active scene through the editor camera
 	// (EditorViewport) into a texture the size of the panel, shows it, and handles the view's input while it is hovered or
 	// focused: the editor camera (Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies with WASD/QE,
-	// Shift faster and the wheel setting the speed), clicks that select entities (Ctrl toggles, Shift adds), the transform
-	// gizmo (W/E/R/Q; snapping per the toolbar's snap toggle, inverted while Ctrl is held), F to frame the selection and Home
-	// to frame everything. It stays an editor view while the game plays: the camera, picking, gizmos and outline work on
+	// Shift faster and the wheel setting the speed), clicks that select entities on their release (Ctrl toggles, Shift adds),
+	// the transform gizmo (W/E/R/Q; snapping per the toolbar's snap toggle, inverted while Ctrl is held; Esc or a right click
+	// cancels a drag), F to frame the selection and Home to frame everything. It stays an editor view while the game plays: the camera, picking, gizmos and outline work on
 	// the running scene (edits apply to its running copy), and the Game view (GameViewPanel) shows the game as it is; with
 	// "Game camera" (F8, ViewportSettings::PilotGameCamera) it looks through the scene's primary camera with the editor's
 	// overlays. A toolbar strip above the image (ViewportToolbar) holds the chips: the camera settings, the overlay toggles
@@ -141,6 +141,8 @@ namespace Strata
 		void DrawPlacementLabel(EditorContext& context, const ImVec2& imageMin, const ImVec2& imageMax);
 		void EndCameraDrag();
 		void EndGizmoDrag(EditorContext& context);
+		// Esc or a right click during a gizmo drag: the entities go back where the drag started, with no undo step.
+		void CancelGizmoDrag(EditorContext& context);
 	private:
 		bool m_Focused = false;
 		bool m_Hovered = false;    // The mouse is over the image (and no other window)

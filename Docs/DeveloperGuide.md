@@ -4523,7 +4523,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   it (`BgClickFlags`), and assets are dropped on the image's rectangle (`BeginDragDropTargetCustom`). Gizmo drags go
   through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor follow the primary
   one, local transforms are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the transform's
-  update signal so physics follows, and a drag is one undo step (while playing: the running scene, no undo). The gizmo is
+  update signal so physics follows, and a drag is one undo step (while playing: the running scene, no undo); Esc or a
+  right click during a drag cancels it, as in Blender (`TransformDrag::Cancel`: the entities go back exactly, the drag's
+  step, back at its start, is dropped, and the right click starts no fly mode). The gizmo is
   Strata's copy of ImGuizmo (`Strata/vendor/ImGuizmo/STRATA_CHANGES.md`, suite `Editor.UI.Gizmo`): its axes are
   `ViewportPanel::c_GizmoPixels` (75) UI units long in views of every size (`GetGizmoClipSize`) and its pick distances
   grow with the UI scale (`Style::PickDistanceScale`); rings are picked where they are drawn and turn by the angle the

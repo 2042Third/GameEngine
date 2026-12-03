@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -759,6 +760,79 @@ TEST_SUITE("Editor.UI.Gizmo")
 		REQUIRE(placed);
 		CHECK(placed.GetUUID() != rig.GetEntityID());
 		CHECK(placed.GetName().rfind("Crate", 0) == 0); // "Crate (1)" beside the scene's own crate
+	}
+
+	TEST_CASE("Esc or a right click during a gizmo drag puts the entity back with no undo step, and the right click flies nowhere")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(0.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const EditorCamera& camera = editor.Context().GetViewport().GetCamera();
+		const float yaw = camera.GetYaw();
+		const float pitch = camera.GetPitch();
+
+		// Turns the Z ring 40 degrees, holding the button, then cancels with `cancel` (which presses and releases its input).
+		const auto dragAndCancel = [&](const std::function<void()>& cancel)
+		{
+			const GizmoGeometry geometry = rig.GetGeometry();
+			const glm::vec2 center = geometry.GetScreenCenter();
+			const glm::vec2 grab = geometry.ToScreen(GetDrawnRing(geometry, 0)[16]);
+			const float radius = glm::length(grab - center);
+			const float start = AngleAround(grab, center);
+			editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+			REQUIRE(ImGuizmo::IsUsing());
+			for (int step = 1; step <= 4; step++)
+			{
+				const float angle = start + glm::radians(10.0f * static_cast<float>(step));
+				editor.Harness.MoveMouse(ImVec2(center.x + radius * std::cos(angle), center.y - radius * std::sin(angle)));
+				editor.Frames(1);
+			}
+			REQUIRE(GetTurn(rig.GetPose().Rotation).Degrees > 30.0f);
+			cancel();
+			// Back exactly, no step, the gizmo free; moving on with the left button held turns nothing.
+			CHECK(rig.GetPose().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+			CHECK_FALSE(ImGuizmo::IsUsing());
+			editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+			editor.Frames(2);
+			CHECK(rig.GetPose().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(2);
+			CHECK(rig.GetPose().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+			CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+			CHECK(rig.GetSelected() == rig.GetEntityID());
+		};
+
+		dragAndCancel([&]()
+		{
+			editor.Harness.SetKey(ImGuiKey_Escape, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Escape, false);
+			editor.Frames(1);
+		});
+		dragAndCancel([&]()
+		{
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			editor.Frames(1);
+			// Held and moved, the right button does not fly the camera.
+			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			for (int step = 1; step <= 3; step++)
+			{
+				editor.Harness.MoveMouse(ImVec2(mouse.x + 15.0f * static_cast<float>(step), mouse.y + 5.0f * static_cast<float>(step)));
+				editor.Frames(1);
+			}
+			CHECK(camera.GetYaw() == yaw);
+			CHECK(camera.GetPitch() == pitch);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			editor.Frames(1);
+		});
+		// A drag that is not cancelled is one undo step.
+		CheckRing(rig, 0, { 2 });
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history.size() + 1);
 	}
 
 	TEST_CASE("At UI scale 2 handles are grabbed as far off as the UI is larger, and the front views' rings and scale handles work")

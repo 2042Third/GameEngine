@@ -1042,6 +1042,11 @@ namespace Strata
 		if (m_GizmoDrag && !m_GizmoDrag->IsForSelection(context))
 			EndGizmoDrag(context);
 
+		// Esc or a right click cancels a drag, as in Blender. The right click is the drag's: UpdateCamera starts no fly mode
+		// while the gizmo is in use, and the press is over before the gizmo is free again.
+		if (m_GizmoDrag && ImGuizmo::IsUsing() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
+			CancelGizmoDrag(context);
+
 		// Shown but inert while the camera is being dragged.
 		ApplyGizmoStyle();
 		// As large on screen in views of every size (ImGuizmo's default is a fraction of the view).
@@ -1074,6 +1079,19 @@ namespace Strata
 		}
 		if (!dragging)
 			EndGizmoDrag(context);
+	}
+
+	void ViewportPanel::CancelGizmoDrag(EditorContext& context)
+	{
+		// ImGuizmo forgets its drag (it is enabled again before its next Manipulate); the left button, still held, starts no
+		// other one.
+		ImGuizmo::Enable(false);
+		if (!m_GizmoDrag)
+			return;
+		std::string error;
+		if (!m_GizmoDrag->Cancel(context, &error))
+			ST_WARN("Transform gizmo: the drag could not be cancelled: {}", error);
+		m_GizmoDrag.reset();
 	}
 
 	void ViewportPanel::EndGizmoDrag(EditorContext& context)

@@ -12,6 +12,10 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <optional>
+#include <string>
+#include <vector>
+
 using namespace Strata;
 
 namespace
@@ -185,6 +189,68 @@ TEST_SUITE("Editor.TransformEdit")
 		REQUIRE(drag->Update(context, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * drag->GetStartTransform()));
 		drag->End(context);
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+	}
+
+	TEST_CASE("Cancelling a drag puts every dragged entity back exactly and leaves the undo stack as it was")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity parent = CreateEntity(scene, "Parent", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(10.0f, 70.0f, -20.0f), glm::vec3(2.0f, 1.5f, 1.0f));
+		Entity child = CreateEntity(scene, "Child", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 30.0f), glm::vec3(1.0f, -0.5f, 1.0f), parent);
+		Entity other = CreateEntity(scene, "Other", glm::vec3(-3.0f, 0.5f, 2.0f), glm::vec3(5.0f, 0.0f, 45.0f), glm::vec3(0.3f));
+		// An earlier step, which the cancelled drags must neither change nor merge with.
+		context.Select(other.GetUUID());
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * drag->GetStartTransform()));
+		drag->End(context);
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+
+		const nlohmann::json before = Snapshot(context);
+		const TransformComponent childStart = child.GetComponent<TransformComponent>();
+		const TransformComponent otherStart = other.GetComponent<TransformComponent>();
+		context.SetSelection({ child.GetUUID(), other.GetUUID() });
+		for (const GizmoOperation operation : { GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale })
+		{
+			INFO("operation ", static_cast<int>(operation));
+			drag = TransformDrag::Begin(context, operation);
+			REQUIRE(drag);
+			for (int frame = 1; frame <= 3; frame++)
+			{
+				const float t = static_cast<float>(frame) / 3.0f;
+				const glm::mat4 gizmo = Compose(glm::vec3(0.5f, -1.0f, 2.0f) * t, glm::vec3(20.0f, 33.0f, -7.0f) * t, glm::mix(glm::vec3(1.0f), glm::vec3(1.3f, 0.8f, 1.1f), t))
+					* drag->GetStartTransform();
+				REQUIRE(drag->Update(context, gizmo));
+			}
+			REQUIRE(Snapshot(context) != before);
+			std::string error;
+			CHECK_MESSAGE(drag->Cancel(context, &error), error);
+			// Exactly as before (no matrix round trip), with the same undo and redo steps.
+			const TransformComponent& childNow = child.GetComponent<TransformComponent>();
+			const TransformComponent& otherNow = other.GetComponent<TransformComponent>();
+			CHECK(childNow.Translation == childStart.Translation);
+			CHECK(childNow.Rotation == childStart.Rotation);
+			CHECK(childNow.Scale == childStart.Scale);
+			CHECK(otherNow.Translation == otherStart.Translation);
+			CHECK(otherNow.Rotation == otherStart.Rotation);
+			CHECK(otherNow.Scale == otherStart.Scale);
+			CHECK(Snapshot(context) == before);
+			CHECK(context.GetUndoStack().GetHistory() == history);
+		}
+
+		// A drag cancelled before it changed anything records nothing either.
+		drag = TransformDrag::Begin(context, GizmoOperation::Rotate);
+		REQUIRE(drag);
+		CHECK(drag->Cancel(context));
+		CHECK(Snapshot(context) == before);
+		CHECK(context.GetUndoStack().GetHistory() == history);
+
+		// Undo still takes back the earlier step, and only it.
+		REQUIRE(context.Undo());
+		CHECK(other.GetComponent<TransformComponent>().Translation == otherStart.Translation - glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(child.GetComponent<TransformComponent>().Translation == childStart.Translation);
+		CHECK_FALSE(context.GetUndoStack().CanUndo());
 	}
 
 	TEST_CASE("Selected entities follow the primary one; selected descendants are not moved twice")
