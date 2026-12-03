@@ -10,7 +10,9 @@ code").
 ## Changes
 
 1. **Only what the editor builds.** The copy keeps `src/ImGuizmo.h`, `src/ImGuizmo.cpp` and `LICENSE`; upstream's other
-   widgets (sequencer, curve and graph editors), examples, documentation and build files are left out.
+   widgets (sequencer, curve and graph editors), examples, documentation and build files are left out. The folder's
+   `.editorconfig` and `.clang-format` (Strata's) keep upstream's formatting (3 spaces, no reformatting), so that the
+   repository's settings never reformat the copy and these changes stay small.
 2. **Every rotation and scale handle answers at every view angle** (the gizmo study: rings seen edge-on and scale axes
    seen from the front were dead or could not be grabbed where they are drawn).
    - `GetRotateType` picks the ring nearest the mouse on screen, measured against the polyline `DrawRotationGizmo` draws
@@ -20,7 +22,7 @@ code").
      Blender's rotate does (`mRotationMouseLast`, `mRotationAccumulated`): counterclockwise on screen is a right-handed
      turn about an axis that points at the viewer (`mRotationScreenSign`). Snapping applies to the accumulated angle.
    - `GetScaleType` measures the mouse itself against the drawn axis, as `GetMoveType` does, instead of the mouse ray's
-     point on a plane.
+     point on a plane (whose lines are removed).
    - A single-axis scale drags on the plane through the axis that faces the camera most.
 3. **The view ring lies outside the axis rings.** Its radius is `viewRingFactor` (1.2) times the largest shown axis
    ring's (`ComputeViewRingRadius`), where upstream drew it at the axis rings' radius, through their ends, so a press on

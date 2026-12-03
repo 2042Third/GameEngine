@@ -2192,17 +2192,12 @@ namespace IMGUIZMO_NAMESPACE
          dirPlaneX.TransformVector(gContext.mModelLocal);
          dirPlaneY.TransformVector(gContext.mModelLocal);
 
-         const float len = IntersectRayPlane(gContext.mRayOrigin, gContext.mRayVector, BuildPlan(gContext.mModelLocal.v.position, dirAxis));
-         vec_t posOnPlan = gContext.mRayOrigin + gContext.mRayVector * len;
-
          const float startOffset = Contains(op, static_cast<OPERATION>(TRANSLATE_X << i)) ? 1.0f : 0.1f;
          const float endOffset = Contains(op, static_cast<OPERATION>(TRANSLATE_X << i)) ? 1.4f : 1.0f;
-         const ImVec2 posOnPlanScreen = worldToPos(posOnPlan, gContext.mViewProjection);
          const ImVec2 axisStartOnScreen = worldToPos(gContext.mModelLocal.v.position + dirAxis * gContext.mScreenFactor * startOffset, gContext.mViewProjection);
          const ImVec2 axisEndOnScreen = worldToPos(gContext.mModelLocal.v.position + dirAxis * gContext.mScreenFactor * endOffset, gContext.mViewProjection);
 
-         // Strata: the mouse itself, as GetMoveType does.
-         (void)posOnPlanScreen;
+         // Strata: the mouse itself, as GetMoveType does (upstream: the mouse ray's point on the plane through the axis).
          vec_t closestPointOnAxis = PointOnSegment(makeVect(io.MousePos), makeVect(axisStartOnScreen), makeVect(axisEndOnScreen));
 
          if ((closestPointOnAxis - makeVect(io.MousePos)).Length() < 12.f * gContext.mStyle.PickDistanceScale) // pixel size (Strata: scaled)
