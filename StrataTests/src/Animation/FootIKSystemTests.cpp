@@ -1,0 +1,248 @@
+#include <doctest/doctest.h>
+
+#include "Animation/AnimationTestUtils.h"
+#include "Animation/GraphTestHarness.h"
+#include "Animation/IKTestUtils.h"
+#include "Asset/AssetTestUtils.h"
+#include "Strata/Animation/AnimationComponents.h"
+#include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Asset/AssetManager.h"
+#include "Strata/Core/JsonUtils.h"
+#include "Strata/Scene/Components.h"
+#include "Strata/Scene/Entity.h"
+#include "Strata/Scene/Scene.h"
+#include "Strata/Scene/SceneServices.h"
+#include "TestHelpers.h"
+
+#if ST_WITH_PHYSICS
+	#include "Strata/Physics/PhysicsComponents.h"
+#endif
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+// Foot IK as games run it: the Animation system casts the FootIK node's probes into box3d colliders after physics and
+// runs its post-physics task, for animators of any uniform scale, with the node turned on by a real Bool parameter node.
+#if ST_WITH_PHYSICS
+namespace
+{
+
+	using Json = nlohmann::json;
+
+	constexpr uint64_t c_LegsSkeleton = 0xF001;
+	constexpr uint64_t c_FootIKGraph = 0xF002;
+	constexpr JointIndex c_Pelvis = 1;
+	constexpr JointIndex c_LeftFoot = 4;
+	constexpr JointIndex c_RightFoot = 7;
+	// The legs' ankles stand this high above the character's origin (CreateLegsSkeleton).
+	constexpr float c_AnkleHeight = 0.1f;
+	constexpr float c_SlopeDegrees = 20.0f;
+
+	// Rest -> FootIK -> result, FootIK's Enable from the Bool parameter Grounded (off by default), blending over half a
+	// second, the pelvis moving at once.
+	Json FootIKGraphContent()
+	{
+		Json nodes = Json::array();
+		nodes.push_back(NodeJson("Rest", "ReferencePose"));
+		nodes.push_back(NodeJson("Grounded", "BoolParameter", { { "Parameter", "Grounded" } }));
+		nodes.push_back(NodeJson("Feet", "FootIK", { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" }, { "Pelvis", "Pelvis" }, { "MaxStepDown", 0.5 },
+			{ "MaxPelvisDrop", 0.4 }, { "PelvisSpeed", 0.0 }, { "BlendInTime", 0.5 }, { "BlendOutTime", 0.5 } }));
+		Json links = Json::array();
+		links.push_back(LinkJson("Rest", "Feet", "Input"));
+		links.push_back(LinkJson("Grounded", "Feet", "Enable"));
+		links.push_back(LinkJson("Feet", "$Result", "Pose"));
+		Json parameters = Json::array();
+		parameters.push_back({ { "Name", "Grounded" }, { "Type", "Bool" }, { "Default", false } });
+		return GraphContentJson(nodes, links, parameters);
+	}
+
+	// A playing scene of static box colliders and animators of the legs, at a uniform scale: every length of the ground
+	// below is scaled with the animators, so their poses (in their model space) are the same at any scale.
+	class FootIKScene
+	{
+	public:
+		explicit FootIKScene(float scale)
+			: m_Scale(scale)
+		{
+			AssetManager::SetActive(Manager);
+			Manager->AddStored(c_LegsSkeleton, AssetType::Skeleton, CreateLegsSkeleton()->Serialize(), "Legs/Skeleton");
+			const std::string text = JsonUtils::Dump(GraphControllerJson(FootIKGraphContent()));
+			Manager->AddStored(c_FootIKGraph, AssetType::AnimationController, std::vector<uint8_t>(text.begin(), text.end()), "Legs/FootIK.stanimator");
+			REQUIRE(Manager->LoadAssetSync(UUID(c_LegsSkeleton)));
+			REQUIRE(Manager->LoadAssetSync(UUID(c_FootIKGraph)));
+		}
+
+		~FootIKScene()
+		{
+			if (SceneRef->IsRunning())
+				SceneRef->OnRuntimeStop();
+			AssetManager::SetActive(nullptr);
+		}
+
+		FootIKScene(const FootIKScene&) = delete;
+		FootIKScene& operator=(const FootIKScene&) = delete;
+
+		// A static box whose top face's center is at `top` (world), turned about Z by `angle`.
+		void AddGround(const glm::vec3& top, const glm::vec3& halfExtents, float angle = 0.0f)
+		{
+			Entity box = SceneRef->CreateEntity("Ground");
+			const glm::quat rotation = glm::angleAxis(angle, glm::vec3(0.0f, 0.0f, 1.0f));
+			box.GetTransform().Translation = top - rotation * glm::vec3(0.0f, halfExtents.y, 0.0f);
+			box.GetTransform().Rotation = rotation;
+			box.MarkModified<TransformComponent>();
+			box.AddComponent<BoxColliderComponent>().HalfExtents = halfExtents;
+		}
+
+		Entity AddLegs(const std::string& name, const glm::vec3& position, AnimatorCullingMode culling = AnimatorCullingMode::AlwaysAnimate)
+		{
+			Entity entity = SceneRef->CreateEntity(name);
+			entity.GetTransform().Translation = position;
+			entity.GetTransform().Scale = glm::vec3(m_Scale);
+			entity.MarkModified<TransformComponent>();
+			AnimatorComponent& animator = entity.AddComponent<AnimatorComponent>();
+			animator.Skeleton = UUID(c_LegsSkeleton);
+			animator.Controller = UUID(c_FootIKGraph);
+			animator.CullingMode = culling;
+			return entity;
+		}
+
+		void Start()
+		{
+			SceneRef->OnRuntimeStart(SceneRuntimeMode::Play);
+			REQUIRE(SceneRef->GetSystem<AnimationSystem>());
+		}
+
+		void Update(float seconds) { SceneRef->OnUpdateRuntime(seconds); }
+		AnimationSystemStats GetStats() const { return SceneRef->GetSystem<AnimationSystem>()->GetStats(); }
+
+		void SetGrounded(Entity legs, bool grounded)
+		{
+			IAnimatorControl* control = SceneRef->GetService<IAnimatorControl>();
+			REQUIRE(control);
+			REQUIRE(control->SetBool(legs, "Grounded", grounded));
+		}
+
+		// A joint in the animator's model space, as the frame draws it.
+		glm::mat4 GetModelJoint(Entity legs, JointIndex joint) const
+		{
+			const ISkinningPoses* poses = SceneRef->GetService<ISkinningPoses>();
+			REQUIRE(poses);
+			SkeletonPose pose;
+			REQUIRE(poses->GetPose(legs.GetHandle(), pose));
+			REQUIRE(joint < pose.Joints.size());
+			return pose.Joints[joint];
+		}
+
+		glm::vec3 GetModelPosition(Entity legs, JointIndex joint) const { return glm::vec3(GetModelJoint(legs, joint)[3]); }
+
+		// Where the joint is drawn in the world.
+		glm::vec3 GetWorldPosition(Entity legs, JointIndex joint) const
+		{
+			return glm::vec3(SceneRef->GetDrawnTransform(legs) * GetModelJoint(legs, joint)[3]);
+		}
+
+		float Scaled(float length) const { return length * m_Scale; }
+
+		Ref<FakeAssetManager> Manager = CreateRef<FakeAssetManager>();
+		Ref<Scene> SceneRef = CreateRef<Scene>("Foot IK");
+	private:
+		float m_Scale = 1.0f;
+	};
+
+	// Where the legs' joints are in their model space with the foot IK at `weight`, over ground at `left` and `right` model
+	// heights (a step up, or down by at most the pelvis drop); the feet keep the rest pose's place in X and Z.
+	void CheckLegs(const FootIKScene& scene, Entity legs, float left, float right, float weight)
+	{
+		const float pelvisDrop = std::max(std::min(std::min(left, right), 0.0f), -0.4f) * weight;
+		CheckNear(scene.GetModelPosition(legs, c_Pelvis), glm::vec3(0.0f, 1.0f + pelvisDrop, 0.0f), 1.0e-4f);
+		CheckNear(scene.GetModelPosition(legs, c_LeftFoot), glm::vec3(0.1f, c_AnkleHeight + left * weight, 0.0f), 1.0e-3f);
+		CheckNear(scene.GetModelPosition(legs, c_RightFoot), glm::vec3(-0.1f, c_AnkleHeight + right * weight, 0.0f), 1.0e-3f);
+	}
+
+}
+
+TEST_SUITE("Animation.Graph.System")
+{
+	TEST_CASE("FootIK stands legs of any scale on box3d steps and slopes through the system's probes after physics")
+	{
+		for (const float scale : { 1.0f, 0.5f })
+		{
+			CAPTURE(scale);
+			FootIKScene scene(scale);
+			// A floor with a 0.2 m step (scaled with the legs) over x > 0.02, deep enough in Z for two of them.
+			scene.AddGround(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(4.0f, 0.5f, 6.0f));
+			scene.AddGround(glm::vec3(1.02f, scene.Scaled(0.2f), 0.0f), glm::vec3(1.0f, scene.Scaled(0.1f), 6.0f));
+			// The left foot over the step (it climbs it); then the legs standing on the step with the right foot over the
+			// floor (the pelvis drops for it).
+			Entity climber = scene.AddLegs("Climber", glm::vec3(0.0f, 0.0f, -3.0f));
+			Entity stander = scene.AddLegs("Stander", glm::vec3(0.0f, scene.Scaled(0.2f), 3.0f));
+			// A 20 degree slope through (20, 0, 0) rising along +X.
+			scene.AddGround(glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(4.0f, 0.5f, 4.0f), glm::radians(c_SlopeDegrees));
+			Entity climbing = scene.AddLegs("Slope", glm::vec3(20.0f, 0.0f, 0.0f));
+			// The right foot over a drop deeper than MaxStepDown (0.6 > 0.5, scaled): its probe reaches no ground, so the foot
+			// keeps the animation's place (the probe's length is the world's: its reach scales with the legs).
+			scene.AddGround(glm::vec3(40.0f, scene.Scaled(-0.6f), 0.0f), glm::vec3(4.0f, 0.5f, 4.0f));
+			scene.AddGround(glm::vec3(41.02f, 0.0f, 0.0f), glm::vec3(1.0f, 0.5f, 4.0f));
+			Entity edge = scene.AddLegs("Edge", glm::vec3(40.0f, 0.0f, 0.0f));
+			// Legs nobody sees: they cast nothing.
+			Entity unseen = scene.AddLegs("Unseen", glm::vec3(0.0f, 0.0f, 0.0f), AnimatorCullingMode::WhenVisible);
+			const std::vector<Entity> seen = { climber, stander, climbing, edge };
+			scene.Start();
+
+			// Off: no probes, the rest pose.
+			scene.Update(0.25f);
+			CHECK(scene.GetStats().Probes == 0);
+			CheckLegs(scene, climber, 0.2f, 0.0f, 0.0f);
+			// On (the Grounded parameter, read by a BoolParameter node): it blends in over half a second, two probes per
+			// animator that is seen.
+			for (const Entity legs : seen)
+				scene.SetGrounded(legs, true);
+			scene.SetGrounded(unseen, true);
+			scene.Update(0.25f);
+			CHECK(scene.GetStats().Probes == 2 * seen.size());
+			CheckLegs(scene, climber, 0.2f, 0.0f, 0.5f);
+			scene.Update(0.25f);
+			CHECK(scene.GetStats().Probes == 2 * seen.size());
+			CHECK(scene.GetStats().PostPhysics == seen.size());
+
+			CheckLegs(scene, climber, 0.2f, 0.0f, 1.0f);
+			CheckLegs(scene, stander, 0.0f, -0.2f, 1.0f);
+			CheckLegs(scene, edge, 0.0f, 0.0f, 1.0f);
+			const float rise = std::tan(glm::radians(c_SlopeDegrees)) * 0.1f;
+			CheckLegs(scene, climbing, rise, -rise, 1.0f);
+			// The feet stand on the colliders in the world: an ankle's height above the ground under it.
+			const auto checkOnGround = [&](Entity legs, JointIndex foot, auto groundAt)
+			{
+				const glm::vec3 position = scene.GetWorldPosition(legs, foot);
+				CHECK(position.y == doctest::Approx(groundAt(position.x) + scene.Scaled(c_AnkleHeight)).epsilon(1.0e-3));
+			};
+			checkOnGround(climber, c_LeftFoot, [&](float) { return scene.Scaled(0.2f); });
+			checkOnGround(climber, c_RightFoot, [](float) { return 0.0f; });
+			checkOnGround(stander, c_LeftFoot, [&](float) { return scene.Scaled(0.2f); });
+			checkOnGround(stander, c_RightFoot, [](float) { return 0.0f; });
+			for (const JointIndex foot : { c_LeftFoot, c_RightFoot })
+			{
+				checkOnGround(climbing, foot, [](float x) { return std::tan(glm::radians(c_SlopeDegrees)) * (x - 20.0f); });
+				// Turned to the slope.
+				const glm::vec3 up = glm::normalize(glm::vec3(scene.GetModelJoint(climbing, foot)[1]));
+				CHECK(glm::degrees(std::acos(std::clamp(up.y, -1.0f, 1.0f))) == doctest::Approx(20.0f).epsilon(1.0e-3));
+			}
+
+			// Off again: it blends out over half a second.
+			scene.SetGrounded(climber, false);
+			scene.Update(0.25f);
+			CheckLegs(scene, climber, 0.2f, 0.0f, 0.5f);
+		}
+	}
+}
+#endif

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -131,7 +132,8 @@ namespace Strata
 			return false;
 		const AnimationTransform& world = execution.GetWorldTransform();
 		const AnimationTransform& worldInverse = execution.GetWorldTransformInverse();
-		const float deltaTime = std::max(execution.GetDeltaTime(), 0.0f);
+		// A non-finite time step (NaN passes std::max) would poison the pelvis offset and the lock weights for good.
+		const float deltaTime = std::isfinite(execution.GetDeltaTime()) ? std::max(execution.GetDeltaTime(), 0.0f) : 0.0f;
 		const float weight = std::clamp(task.Weight, 0.0f, 1.0f);
 
 		// The animated feet (before IK), remembered for the next probes, and the ground under them.
@@ -354,7 +356,8 @@ namespace Strata
 			GraphProbeRequest request;
 			request.Origin = context.WorldTransform.TransformPoint(glm::vec3(leg.LastFoot.x, height, leg.LastFoot.z));
 			request.Direction = context.WorldTransform.TransformDirection(-c_Up);
-			request.MaxDistance = height + m_Runtime.MaxStepDown;
+			// The distance is the world's: the character's units times the animator's scale.
+			request.MaxDistance = (height + m_Runtime.MaxStepDown) * context.WorldTransform.Scale;
 			request.LayerMask = m_Runtime.LayerMask;
 			request.Node = GetNodeIndex();
 			task.Probes[side] = context.RequestProbe(request);
@@ -413,6 +416,7 @@ namespace Strata
 		descriptor.Properties.push_back(AnimationNodeProperty::Vector("KneeDirection", glm::vec3(0.0f, 0.0f, 1.0f),
 			"Where knees bend when a leg is straight (character space; glTF characters face +Z)"));
 		descriptor.MaxTasksPerUpdate = 1;
+		descriptor.ExtendsReach = true;
 		descriptor.MaxProbesPerUpdate = 2;
 		std::string error;
 		const bool registered = registry.Register(std::move(descriptor), &error);
