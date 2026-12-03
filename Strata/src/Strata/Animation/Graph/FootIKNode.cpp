@@ -197,11 +197,11 @@ namespace Strata
 		if (runtime.Pelvis != c_NoJoint && runtime.Pelvis < skeleton.GetJointCount() && pelvisOffset != 0.0f)
 		{
 			MoveJoint(skeleton, pose, runtime.Pelvis, c_Up * pelvisOffset);
-			// Feet that are IK controls do not hang from the pelvis: they go down with it, so that each still ends its leg (a
-			// detached effector's lower bone is its distance to the knee as the pose has it).
+			// Feet that are IK controls outside the pelvis do not hang from it: they go down with it, so that each still ends its
+			// leg (a detached effector's lower bone is its distance to the knee as the pose has it).
 			for (const FootIKLeg& leg : runtime.Legs)
 			{
-				if (leg.Chain.IsValid() && leg.Chain.DetachedEffector)
+				if (leg.Chain.IsValid() && leg.FollowsPelvis)
 					MoveJoint(skeleton, pose, leg.Chain.Effector, c_Up * pelvisOffset);
 			}
 		}
@@ -267,15 +267,19 @@ namespace Strata
 		const AnimationNodeDefinition& node = instantiation.Node;
 		const std::array<JointIndex, 2> feet = { instantiation.GetJoint(c_LeftFootProperty), instantiation.GetJoint(c_RightFootProperty) };
 		const std::array<JointIndex, 2> knees = { instantiation.GetJoint(c_LeftKneeProperty), instantiation.GetJoint(c_RightKneeProperty) };
+		m_Runtime.Pelvis = instantiation.GetJoint(c_PelvisProperty);
 		for (size_t side = 0; side < feet.size(); side++)
 		{
-			if (const std::optional<TwoBoneIKChain> chain = FindLegChain(instantiation.AnimatedSkeleton, feet[side], knees[side]))
-			{
-				m_Runtime.Legs[side].Chain = *chain;
-				m_Runtime.Legs[side].RestHinge = TwoBoneIK::ComputeRestHinge(instantiation.AnimatedSkeleton, *chain);
-			}
+			const std::optional<TwoBoneIKChain> chain = FindLegChain(instantiation.AnimatedSkeleton, feet[side], knees[side]);
+			if (!chain)
+				continue;
+			FootIKLeg& leg = m_Runtime.Legs[side];
+			leg.Chain = *chain;
+			leg.RestHinge = TwoBoneIK::ComputeRestHinge(instantiation.AnimatedSkeleton, *chain);
+			const bool movedByLeft = side > 0 && m_Runtime.Legs[0].FollowsPelvis && m_Runtime.Legs[0].Chain.Effector == chain->Effector;
+			leg.FollowsPelvis = chain->DetachedEffector && m_Runtime.Pelvis != c_NoJoint && chain->Effector != m_Runtime.Pelvis
+				&& !TwoBoneIK::IsBelow(instantiation.AnimatedSkeleton, chain->Effector, m_Runtime.Pelvis) && !movedByLeft;
 		}
-		m_Runtime.Pelvis = instantiation.GetJoint(c_PelvisProperty);
 		if (c_LayerMaskProperty < node.Properties.Values.size())
 		{
 			if (const uint32_t* mask = std::get_if<uint32_t>(&node.Properties.Values[c_LayerMaskProperty]))
@@ -450,18 +454,29 @@ namespace Strata
 			"RightFoot's parent is the knee"));
 		descriptor.MaxTasksPerUpdate = 1;
 		// The pelvis lowers by MaxPelvisDrop at most, moving everything below it, and each leg turns about its hip: its joints
-		// stay within the chain below the hip.
+		// stay within the chain below the hip. A foot that is an IK control is no child of the knee, so its leg adds the
+		// knee-to-foot bone (in the rest pose) and what hangs below the foot.
 		descriptor.ExtendReach = [](const AnimationNodeDefinition& node, const Skeleton& skeleton) -> std::optional<float>
 		{
 			float legs = 0.0f;
 			const std::array<std::pair<uint32_t, uint32_t>, 2> sides = { std::pair<uint32_t, uint32_t> { c_LeftFootProperty, c_LeftKneeProperty },
 				std::pair<uint32_t, uint32_t> { c_RightFootProperty, c_RightKneeProperty } };
+			const std::span<const JointPose> rest = skeleton.GetRestPose();
 			for (const auto& [footProperty, kneeProperty] : sides)
 			{
 				const JointIndex foot = FindNamedJoint(skeleton, node.GetString(footProperty));
 				const JointIndex knee = FindNamedJoint(skeleton, node.GetString(kneeProperty));
-				if (const std::optional<TwoBoneIKChain> chain = FindLegChain(skeleton, foot, knee))
-					legs = std::max(legs, skeleton.GetChainLengthBelow(chain->Root));
+				const std::optional<TwoBoneIKChain> chain = FindLegChain(skeleton, foot, knee);
+				if (!chain)
+					continue;
+				legs = std::max(legs, skeleton.GetChainLengthBelow(chain->Root));
+				if (chain->DetachedEffector)
+				{
+					const glm::vec3 hip = TwoBoneIK::ComputeFrame(skeleton, rest, chain->Root).Position;
+					const glm::vec3 middle = TwoBoneIK::ComputeFrame(skeleton, rest, chain->Middle).Position;
+					const glm::vec3 effector = TwoBoneIK::ComputeFrame(skeleton, rest, chain->Effector).Position;
+					legs = std::max(legs, glm::distance(hip, middle) + glm::distance(middle, effector) + skeleton.GetChainLengthBelow(chain->Effector));
+				}
 			}
 			return std::max(node.GetFloat(c_MaxPelvisDropProperty), 0.0f) + legs;
 		};

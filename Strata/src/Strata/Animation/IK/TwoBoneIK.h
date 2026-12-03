@@ -110,8 +110,11 @@ namespace Strata
 		std::optional<TwoBoneIKChain> FindChain(const Skeleton& skeleton, JointIndex effector);
 		// The chain of `middle` and its parent whose tip follows the control joint `effector` (a detached effector), or none
 		// when a joint does not exist, the middle joint has no parent, or the effector is the middle joint or one of its
-		// parents (turning the chain would move it).
+		// parents (turning the chain would move it). An effector that is the middle joint's child makes the ordinary chain
+		// (FindChain's: DetachedEffector false), as a rig whose foot hangs from its shin gives it with the knee named.
 		std::optional<TwoBoneIKChain> FindDetachedChain(const Skeleton& skeleton, JointIndex effector, JointIndex middle);
+		// Whether `ancestor` is one of `joint`'s parents (false for the joint itself and for joints that do not exist).
+		bool IsBelow(const Skeleton& skeleton, JointIndex joint, JointIndex ancestor);
 		// The joint whose name hashes to `id` (MakeAnimationID), or c_NoJoint.
 		JointIndex FindJoint(const Skeleton& skeleton, AnimationID id);
 

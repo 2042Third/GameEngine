@@ -408,6 +408,11 @@ TEST_SUITE("Animation.Graph.IK.Solver")
 		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, 0, 3));
 		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, foot, 0));
 		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, 9, 3));
+		CHECK(TwoBoneIK::IsBelow(*skeleton, foot, 0));
+		CHECK(TwoBoneIK::IsBelow(*skeleton, foot, 4));
+		CHECK_FALSE(TwoBoneIK::IsBelow(*skeleton, foot, 1));
+		CHECK_FALSE(TwoBoneIK::IsBelow(*skeleton, foot, foot));
+		CHECK_FALSE(TwoBoneIK::IsBelow(*skeleton, 9, 0));
 		// The foot is not the shin's child: as an attached chain it is refused.
 		std::vector<JointPose> attached = rest;
 		CHECK_FALSE(TwoBoneIK::SolvePose(*skeleton, attached, TwoBoneIKChain { 2, 3, foot },
@@ -448,6 +453,22 @@ TEST_SUITE("Animation.Graph.IK.Solver")
 		const std::vector<JointPose> before = flat;
 		CHECK_FALSE(TwoBoneIK::SolvePose(*skeleton, flat, *chain, AnimationTransform { targetPosition, targetRotation }, TwoBoneIKSettings {}));
 		CHECK(flat == before);
+	}
+
+	TEST_CASE("An effector named with its own parent as the middle joint makes the ordinary chain")
+	{
+		// The legs' feet hang from their shins: naming a shin as the knee of its own foot is no detached chain.
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		const std::optional<TwoBoneIKChain> chain = TwoBoneIK::FindDetachedChain(*skeleton, 4, 3);
+		REQUIRE(chain);
+		CHECK(chain->Root == 2);
+		CHECK(chain->Middle == 3);
+		CHECK(chain->Effector == 4);
+		CHECK_FALSE(chain->DetachedEffector);
+		// A joint further below the middle joint (the foot, with the thigh named as the knee) stays a control the solve places.
+		const std::optional<TwoBoneIKChain> deeper = TwoBoneIK::FindDetachedChain(*skeleton, 4, 2);
+		REQUIRE(deeper);
+		CHECK(deeper->DetachedEffector);
 	}
 
 	TEST_CASE("IK weights blend in and out over their times")

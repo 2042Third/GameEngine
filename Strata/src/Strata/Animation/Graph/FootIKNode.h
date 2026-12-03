@@ -22,6 +22,10 @@ namespace Strata
 	{
 		TwoBoneIKChain Chain;
 		glm::vec3 RestHinge = glm::vec3(0.0f);
+		// A foot that is an IK control hanging outside the pelvis (from the root, as Blender exports leg IK): the pelvis drop
+		// moves it explicitly, once (a control below the pelvis moves with it already; a foot named for both legs moves for
+		// the left one only).
+		bool FollowsPelvis = false;
 		// The animated foot and hip height (character space, before IK) of the last update, where the next probe starts.
 		glm::vec3 LastFoot = glm::vec3(0.0f);
 		float LastHipHeight = 0.0f;

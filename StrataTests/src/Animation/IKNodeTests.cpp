@@ -545,6 +545,89 @@ TEST_SUITE("Animation.Graph.IK")
 		CHECK(FindNode<FootIKNode>(refused, "IK")->GetRuntime().Legs[1].Chain.DetachedEffector);
 	}
 
+	TEST_CASE("FootIK keeps control feet's legs whole as the pelvis drops, wherever the controls hang, and counts them in its reach")
+	{
+		// The legs of the test above with the feet as IK controls, hanging from the root or (rigged otherwise) from the pelvis:
+		// either way the pelvis drop moves each foot once, so that its shin still ends at it with its rest length.
+		const float shinLength = std::sqrt(0.45f * 0.45f + 0.15f * 0.15f);
+		for (const JointIndex controlParent : { JointIndex(0), c_Pelvis })
+		{
+			INFO("Controls under joint ", controlParent);
+			std::vector<JointPose> rest(8);
+			rest[1].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+			for (const size_t side : { size_t(0), size_t(1) })
+			{
+				const size_t hip = 2 + side * 2;
+				rest[hip].Translation = glm::vec3(side == 0 ? 0.1f : -0.1f, 0.0f, 0.0f);
+				rest[hip + 1].Translation = glm::vec3(0.0f, -0.45f, 0.15f);
+				rest[6 + side].Translation = glm::vec3(side == 0 ? 0.1f : -0.1f, controlParent == 0 ? 0.1f : -0.9f, 0.0f);
+			}
+			std::string error;
+			const Ref<Skeleton> skeleton = Skeleton::Create({ "Root", "Pelvis", "UpperLeg.L", "LowerLeg.L", "UpperLeg.R", "LowerLeg.R", "Foot.L", "Foot.R" },
+				{ c_NoJoint, 0, 1, 2, 1, 4, controlParent, controlParent }, rest, c_NoJoint, &error);
+			REQUIRE_MESSAGE(skeleton, error);
+			constexpr std::array<JointIndex, 2> shins = { 3, 5 };
+			constexpr std::array<JointIndex, 2> feet = { 6, 7 };
+
+			GraphTestHarness harness(FootIKContent({ { "LeftKnee", "LowerLeg.L" }, { "RightKnee", "LowerLeg.R" } }), skeleton, GetIKTestRegistry());
+			const FootIKRuntime& runtime = FindNode<FootIKNode>(harness, "IK")->GetRuntime();
+			REQUIRE(runtime.Legs[0].Chain.DetachedEffector);
+			CHECK(runtime.Legs[0].FollowsPelvis == (controlParent == 0));
+			// On a step, the right foot over the floor 0.2 m below: the pelvis drops 0.2 m.
+			harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.0f, 0.0f)));
+			harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, -0.2f, 0.0f)));
+			harness.Update(1.0f / 60.0f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 0.8f, 0.0f), 1.0e-5f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), feet[0]), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+			CheckNear(ModelPosition(*skeleton, harness.GetPose(), feet[1]), glm::vec3(-0.1f, -0.1f, 0.0f), 1.0e-4f);
+			for (size_t side = 0; side < 2; side++)
+			{
+				const IKFrame shin = TwoBoneIK::ComputeFrame(*skeleton, harness.GetPose(), shins[side]);
+				CheckNear(shin.Position + shin.Linear * glm::vec3(0.0f, -0.45f, -0.15f), ModelPosition(*skeleton, harness.GetPose(), feet[side]), 1.0e-4f);
+				CHECK(glm::distance(shin.Position, ModelPosition(*skeleton, harness.GetPose(), feet[side])) == doctest::Approx(shinLength).epsilon(1.0e-4));
+			}
+
+			// The reach: the pelvis drop (0.4 m) and the longest leg from its hip to its foot, the control's bone included.
+			const AnimationNodeDefinition& node = harness.GetDefinition().GetNode(harness.GetDefinition().FindNode("IK"));
+			REQUIRE(node.Descriptor->ExtendReach);
+			const std::optional<float> reach = node.Descriptor->ExtendReach(node, *skeleton);
+			REQUIRE(reach);
+			CHECK(*reach == doctest::Approx(0.4f + 2.0f * shinLength));
+
+			// A control foot named for both legs follows the pelvis once.
+			if (controlParent == 0)
+			{
+				GraphTestHarness shared(FootIKContent({ { "RightFoot", "Foot.L" }, { "LeftKnee", "LowerLeg.L" }, { "RightKnee", "LowerLeg.L" } }), skeleton,
+					GetIKTestRegistry());
+				CHECK(FindNode<FootIKNode>(shared, "IK")->GetRuntime().Legs[0].FollowsPelvis);
+				CHECK(FindNode<FootIKNode>(shared, "IK")->GetRuntime().Legs[1].Chain.DetachedEffector);
+				CHECK_FALSE(FindNode<FootIKNode>(shared, "IK")->GetRuntime().Legs[1].FollowsPelvis);
+			}
+		}
+	}
+
+	TEST_CASE("FootIK takes a knee named for a foot that hangs from it as the ordinary leg")
+	{
+		// The feet hang from their shins, and the knees are named anyway (the property invites it): the legs are the ordinary
+		// chains, and the pelvis drop carries the feet once.
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		GraphTestHarness harness(FootIKContent({ { "LeftKnee", "LowerLeg.L" }, { "RightKnee", "LowerLeg.R" } }), skeleton, GetIKTestRegistry());
+		for (const FootIKLeg& leg : FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs)
+		{
+			CHECK_FALSE(leg.Chain.DetachedEffector);
+			CHECK_FALSE(leg.FollowsPelvis);
+		}
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.0f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, -0.2f, 0.0f)));
+		harness.Update(1.0f / 60.0f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 0.8f, 0.0f), 1.0e-5f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_RightFoot), glm::vec3(-0.1f, -0.1f, 0.0f), 1.0e-4f);
+		// The shins keep their bones: the feet's translations are the rest pose's.
+		CHECK(harness.GetPose()[c_LeftFoot].Translation == skeleton->GetRestPose()[c_LeftFoot].Translation);
+		CHECK(harness.GetPose()[c_RightFoot].Translation == skeleton->GetRestPose()[c_RightFoot].Translation);
+	}
+
 	TEST_CASE("FootIK's pelvis drop is limited and follows the ground at its speed")
 	{
 		const Ref<Skeleton> skeleton = CreateLegsSkeleton();

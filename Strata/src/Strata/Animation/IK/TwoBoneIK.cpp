@@ -115,17 +115,28 @@ namespace Strata
 			if (effector >= jointCount || middle >= jointCount)
 				return std::nullopt;
 			const JointIndex root = skeleton.GetParent(middle);
-			if (root == c_NoJoint)
+			if (root == c_NoJoint || effector == middle || IsBelow(skeleton, middle, effector))
 				return std::nullopt;
-			// The bound keeps a malformed hierarchy from looping.
-			JointIndex joint = middle;
-			for (uint32_t step = 0; joint != c_NoJoint && joint < jointCount && step <= jointCount; step++)
-			{
-				if (joint == effector)
-					return std::nullopt;
-				joint = skeleton.GetParent(joint);
-			}
+			// The middle joint's own child is an ordinary chain's effector: nothing to place, the turns carry it.
+			if (skeleton.GetParent(effector) == middle)
+				return TwoBoneIKChain { root, middle, effector, false };
 			return TwoBoneIKChain { root, middle, effector, true };
+		}
+
+		bool IsBelow(const Skeleton& skeleton, JointIndex joint, JointIndex ancestor)
+		{
+			const uint32_t jointCount = skeleton.GetJointCount();
+			if (joint >= jointCount || ancestor >= jointCount)
+				return false;
+			// The bound keeps a malformed hierarchy from looping.
+			JointIndex parent = skeleton.GetParent(joint);
+			for (uint32_t step = 0; parent != c_NoJoint && parent < jointCount && step <= jointCount; step++)
+			{
+				if (parent == ancestor)
+					return true;
+				parent = skeleton.GetParent(parent);
+			}
+			return false;
 		}
 
 		JointIndex FindJoint(const Skeleton& skeleton, AnimationID id)
