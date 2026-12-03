@@ -12,6 +12,8 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Project/Project.h>
 
+#include <spdlog/fmt/fmt.h>
+
 #include <atomic>
 #include <chrono>
 #include <optional>
@@ -212,12 +214,22 @@ TEST_SUITE("Editor.ExportDialog")
 		// An export an agent starts while the dialog is open is followed to its end.
 		REQUIRE(exportTo("Exported"));
 		std::vector<std::string> labels;
-		REQUIRE(editor.FramesUntil([&]()
+		const bool followed = editor.FramesUntil([&]()
 		{
 			if (const std::optional<UI::ItemProbe::Item> bar = UI::ItemProbe::Find("Export.Progress"))
 				labels.push_back(bar->Text);
 			return UI::ItemProbe::Find("Export.OpenFolder").has_value();
-		}));
+		});
+		if (!followed)
+		{
+			// Where the export and the dialog stood: one macOS CI run timed out here, which no other run reproduced.
+			const Ref<GameExport>& latest = editor.Context().GetGameExport();
+			MESSAGE(fmt::format("export: {}, stage '{}', error '{}'; command results: {} (last error '{}'); progress labels seen: {}; "
+				"Back shown: {}", latest ? GameExportStateToString(latest->GetState()) : "none", latest ? latest->GetStage() : std::string(),
+				latest ? latest->GetError() : std::string(), results.size(), results.empty() ? std::string() : results.back().Error,
+				labels.size(), UI::ItemProbe::Find("Export.Back").has_value()));
+		}
+		REQUIRE(followed);
 		REQUIRE(results.size() == 2);
 		CHECK(results[1].Success);
 		REQUIRE_FALSE(labels.empty());
