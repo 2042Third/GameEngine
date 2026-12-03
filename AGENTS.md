@@ -80,13 +80,12 @@ on pull requests and on pushes to branches named `ci/<name>`. Older compilers an
 that the local ones accept, so push a branch that lands many changes (a wave's integration) as `ci/<name>` and wait for
 green CI before it moves `main`.
 
-**Windows subsystem:** `StrataEditor` and `StrataRuntime` (and exported games) are GUI-subsystem programs on Windows;
-output, headless and scripted runs are *Console* runs (`GetProgramRun`), and fatal startup failures go through
-`Application::ReportFatalError` ([Windows subsystem](Docs/DeveloperGuide.md#windows-subsystem): how PowerShell waits).
+**Windows subsystem:** the editor, the runtime and exported games are GUI-subsystem programs; fatal startup failures go
+through `Application::ReportFatalError` ([Windows subsystem](Docs/DeveloperGuide.md#windows-subsystem): console runs,
+how PowerShell waits).
 
-**Packages and releases:** a file releases must ship gets an install rule (`CMake/StrataPackaging.cmake`) and an entry
-in the layout `StrataEditor.Install` checks. A release, cut at the end of every wave, first runs
-`ctest --preset <platform>-dist -LE "gpu|perf"` and a dry run with the tag `v<version>-rc1`
+**Packages and releases:** a file releases ship gets an install rule and an entry in `StrataEditor.Install`'s layout; a
+release (at every wave's end) first runs the Dist tests and an `-rc1` dry run
 ([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)).
 
 ## Testing
@@ -486,13 +485,8 @@ Before every commit, review the complete diff (`git diff --staged`) and confirm:
 
 ## Working with third-party code
 
-All dependencies are pinned shallow submodules in `Strata/vendor/`, wrapped by
-`Strata/vendor/CMakeLists.txt` (vendor code builds with warnings disabled and is consumed as SYSTEM
-includes). To upgrade: check out the new tag in the submodule, rebuild, run all tests, update
-`ThirdPartyNotices.md`, commit the submodule bump separately. Slang is no submodule:
-`CMake/StrataSlang.cmake` pins its release archives by SHA-256, fetched once into a per-user cache (offline:
-`STRATA_SLANG_ROOT`); bump it in its own commit.
-
-The editor's fonts (Inter, JetBrains Mono, Lucide) are committed release files, not submodules: an upgrade replaces
-them, updates `ThirdPartyNotices.md` and, for Lucide, regenerates `UI/Icons.h`
+Dependencies are pinned shallow submodules in `Strata/vendor/`, built by `Strata/vendor/CMakeLists.txt` without
+warnings as SYSTEM includes. An upgrade (the new tag, all tests, `ThirdPartyNotices.md`) is a commit of its own, as is a
+Slang bump (`CMake/StrataSlang.cmake` pins its archives by SHA-256). Committed copies, not submodules: the editor's
+fonts (release files) and ImGuizmo, modified (an upgrade re-applies `Strata/vendor/ImGuizmo/STRATA_CHANGES.md`)
 ([Third-party code](Docs/DeveloperGuide.md#working-with-third-party-code)).

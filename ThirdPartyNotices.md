@@ -1,8 +1,8 @@
 # Third-Party Notices
 
-Strata includes the following third-party software as pinned git submodules under `Strata/vendor/`.
-Each project's full license text is in its submodule directory. Exported games ship this file
-alongside the executable. Slang, the shader compiler the build runs, is not a submodule:
+Strata includes the following third-party software as pinned git submodules under `Strata/vendor/`
+(ImGuizmo as a committed, modified copy there). Each project's full license text is in its directory.
+Exported games ship this file alongside the executable. Slang, the shader compiler the build runs, is not a submodule:
 `CMake/StrataSlang.cmake` fetches a pinned release archive at configure time; it is not shipped.
 
 | Library | Version | License | Shipped in games | Purpose |
@@ -17,7 +17,7 @@ alongside the executable. Slang, the shader compiler the build runs, is not a su
 | [spdlog](https://github.com/gabime/spdlog) (bundles [fmt](https://github.com/fmtlib/fmt)) | 1.17.0 | MIT | Yes | Logging |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | MIT | Yes | JSON serialization |
 | [Dear ImGui](https://github.com/ocornut/imgui) (docking) | 1.92.9 | MIT | Yes | Immediate-mode UI |
-| [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | 18cef5e | MIT | Editor only | Transform gizmos |
+| [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | 18cef5e, modified | MIT | Editor only | Transform gizmos (a committed copy with Strata's changes, listed in `Strata/vendor/ImGuizmo/STRATA_CHANGES.md`) |
 | [stb](https://github.com/nothings/stb) | 2c980bb | MIT or public domain | Yes | Image decoding/encoding, mip filtering, block compression (editor), font rasterization |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 | MIT | Editor only | glTF import |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | Editor only | Mesh optimization and LOD generation |

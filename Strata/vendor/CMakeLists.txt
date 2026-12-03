@@ -100,6 +100,7 @@ target_include_directories(imgui SYSTEM PUBLIC "${IMGUI_DIR}" "${IMGUI_DIR}/misc
 target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 
 # --- ImGuizmo -------------------------------------------------------------------------------------
+# A committed copy with Strata's changes, not a submodule: ImGuizmo/STRATA_CHANGES.md lists them.
 add_library(ImGuizmo STATIC EXCLUDE_FROM_ALL "${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo/src/ImGuizmo.cpp")
 target_include_directories(ImGuizmo SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ImGuizmo/src")
 target_link_libraries(ImGuizmo PUBLIC imgui)

@@ -8197,9 +8197,16 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
 
 ## Working with third-party code
 
-AGENTS.md, [Working with third-party code](../AGENTS.md#working-with-third-party-code), says how submodules are
-upgraded and states the rule for the editor's fonts in short, and its golden rule 1 the rule for code from other
+AGENTS.md, [Working with third-party code](../AGENTS.md#working-with-third-party-code), states the rules for
+submodules, Slang, the editor's fonts and ImGuizmo in short, and its golden rule 1 the rule for code from other
 projects. In full:
+
+**Submodules:** every dependency except the committed copies below is a pinned shallow submodule in `Strata/vendor/`,
+built by `Strata/vendor/CMakeLists.txt` (vendor code builds with warnings disabled and is consumed as SYSTEM includes).
+To upgrade one: check out the new tag in the submodule, rebuild, run all tests, update `ThirdPartyNotices.md`, and
+commit the submodule bump separately. Slang is no submodule: `CMake/StrataSlang.cmake` pins its release archives by
+SHA-256, fetched once into a per-user cache (offline: `STRATA_SLANG_ROOT`; [Shaders](#shaders), the pin); a bump is a
+commit of its own.
 
 **Code from other projects** (golden rule 1; the owner's ruling of 2026-11-01): nothing is read or used from other folders
 of the machine an agent works on (other checkouts, other projects, personal files); this repository, the open-source
@@ -8220,6 +8227,14 @@ The editor's fonts are not submodules: the release files of Inter, JetBrains Mon
 map) and their licenses are committed in `StrataEditor/Resources/Fonts/` and compiled in (`strata_embed_file`). To
 upgrade one, replace its files with those of the new release, update `ThirdPartyNotices.md` and, for Lucide, run
 `StrataEditor/Tools/GenerateIconHeader.py --version <release>` and commit the regenerated `UI/Icons.h` with it.
+
+ImGuizmo, the editor's transform gizmo, is a committed copy too, because Strata changes it: `Strata/vendor/ImGuizmo/`
+holds upstream's `src/ImGuizmo.h`, `src/ImGuizmo.cpp` and `LICENSE` (MIT) of the commit its `STRATA_CHANGES.md` names,
+with the changes that file lists, each marked `// Strata:` in the code; `ThirdPartyNotices.md` names the copy as
+modified. A change to the copy adds its entry to `STRATA_CHANGES.md` in the same commit. To upgrade: take the new
+upstream files, re-apply every listed change (dropping those upstream made its own), update the commit in
+`STRATA_CHANGES.md` and `ThirdPartyNotices.md`, and run the gizmo tests (`Editor.UI.Gizmo`) with the editor's other UI
+tests.
 
 box3d, the physics library, is built by `Strata/vendor/CMakeLists.txt` from its sources (not through its own CMake,
 which adds install rules, `/W4` and a cache entry inside the source tree): C17 with extensions, `-ffp-contract=off` on
