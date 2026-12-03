@@ -38,6 +38,8 @@ namespace
 	// ImGuizmo's default size of the gizmo in clip space, and the ring's size relative to the axes (rotationDisplayFactor).
 	constexpr float c_DefaultGizmoSize = 0.1f;
 	constexpr float c_RingFactor = 1.2f;
+	// The view ring's radius relative to the largest axis ring's (STRATA_CHANGES.md).
+	constexpr float c_ViewRingFactor = 1.2f;
 	// A dial gesture turns by this much around the gizmo's center on screen; the entity turns by about as much.
 	constexpr float c_DialDegrees = 40.0f;
 
@@ -117,10 +119,10 @@ namespace
 	// The radius of the view ring ImGuizmo draws around the rings (mRadiusSquareCenter).
 	float GetViewRingRadius(const GizmoGeometry& geometry)
 	{
-		float radius = 0.06f * geometry.Size.y;
+		float ringRadius = 0.0f;
 		for (int loop = 0; loop < 3; loop++)
-			radius = std::max(radius, glm::length(geometry.ToScreen(GetDrawnRing(geometry, loop)[0]) - geometry.GetScreenCenter()));
-		return radius;
+			ringRadius = std::max(ringRadius, glm::length(geometry.ToScreen(GetDrawnRing(geometry, loop)[0]) - geometry.GetScreenCenter()));
+		return std::max(0.06f * geometry.Size.y, c_ViewRingFactor * ringRadius);
 	}
 
 	// Counterclockwise as the viewer sees it (screen y points down).
@@ -485,6 +487,17 @@ TEST_SUITE("Editor.UI.Gizmo")
 		// From the front at eye level the Z ring faces the camera.
 		rig.SetView(0.0f, 0.0f);
 		CheckRing(rig, 0, { 2, 3, 6 });
+	}
+
+	TEST_CASE("Presses on a ring's ends turn about that ring's axis, not the view ring's")
+	{
+		// The ends of each half ring lie where the ring looks widest: before the view ring lay outside the axis rings, it ran
+		// through them there.
+		EditorRig rig;
+		rig.SetView(45.0f, -30.0f);
+		for (int loop = 0; loop < 3; loop++)
+			CheckRing(rig, loop, { 0, 8 });
+		CheckViewRing(rig);
 	}
 
 	TEST_CASE("The X and Z scale handles scale from the front")

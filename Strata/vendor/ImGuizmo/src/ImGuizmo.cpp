@@ -50,6 +50,10 @@ namespace IMGUIZMO_NAMESPACE
    const float screenRotateSize = 0.06f;
    // scale a bit so translate axis do not touch when in universal
    const float rotationDisplayFactor = 1.2f;
+   // Strata: the view ring lies outside the axis rings by this factor, so it never runs through their ends (as Blender's).
+   const float viewRingFactor = 1.2f;
+   // Strata: how far from a ring, in pixels, a press still grabs it (the nearest ring wins).
+   const float ringPickDistance = 8.f;
 
    static OPERATION operator&(OPERATION lhs, OPERATION rhs)
    {
@@ -1417,6 +1421,39 @@ namespace IMGUIZMO_NAMESPACE
       return count;
    }
 
+   // Strata: whether DrawRotationGizmo draws the ring of its loop index (the operation has it and no mask hides it).
+   static bool IsRotationRingShown(OPERATION op, int axis)
+   {
+      if (!Intersects(op, static_cast<OPERATION>(ROTATE_Z >> axis)))
+      {
+         return false;
+      }
+      const bool isNoAxesMasked = !gContext.mAxisMask;
+      const bool isMultipleAxesMasked = (gContext.mAxisMask & (gContext.mAxisMask - 1)) != 0;
+      const bool isAxisMasked = ((1 << (2 - axis)) & gContext.mAxisMask) != 0;
+      return !((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked);
+   }
+
+   // Strata: the view ring's radius on screen, viewRingFactor times the largest shown axis ring's, and at least
+   // screenRotateSize of the height. Drawing and picking both compute it for the frame (picking used to read the radius
+   // the previous frame drew, which equalled the axis rings' and so lay on their ends).
+   static float ComputeViewRingRadius(OPERATION op, const vec_t& viewDirNormalized)
+   {
+      const ImVec2 center = worldToPos(gContext.mModel.v.position, gContext.mViewProjection);
+      float axisRadius = 0.f;
+      for (int axis = 0; axis < 3; axis++)
+      {
+         if (!IsRotationRingShown(op, axis))
+         {
+            continue;
+         }
+         ImVec2 circlePos[halfCircleSegmentCount + 1];
+         ComputeRotationRingScreen(axis, 1, viewDirNormalized, circlePos);
+         axisRadius = ImMax(axisRadius, sqrtf(ImLengthSqr(circlePos[0] - center)));
+      }
+      return ImMax(screenRotateSize * gContext.mHeight, viewRingFactor * axisRadius);
+   }
+
    static void DrawRotationGizmo(OPERATION op, MOVETYPE type)
    {
       if(!Intersects(op, ROTATE))
@@ -1432,38 +1469,14 @@ namespace IMGUIZMO_NAMESPACE
       ImU32 colors[7];
       ComputeColors(colors, type, ROTATE);
 
-      vec_t viewDirNormalized;
-      matrix_t viewInverse;
-      if (gContext.mIsOrthographic)
-      {
-         viewInverse.Inverse(*(matrix_t*)&gContext.mViewMat);
-         viewDirNormalized = -viewInverse.v.dir;
-      }
-      else
-      {
-         // In left-handed view matrices, mCameraDir points toward the scene instead of
-         // toward the camera; negate it so we always get the "toward camera" direction,
-         // which selects the correct front-facing half of each rotation ring.
-         viewInverse.Inverse(*(matrix_t*)&gContext.mViewMat);
-         const float handSign = (Dot(Cross(viewInverse.v.right, viewInverse.v.up), viewInverse.v.dir) >= 0.f) ? 1.f : -1.f;
-         viewDirNormalized = Normalized(gContext.mCameraDir) * handSign;
-      }
-
-      viewDirNormalized.TransformVector(gContext.mModelInverse);
-
-      gContext.mRadiusSquareCenter = screenRotateSize * gContext.mHeight;
+      // Strata: the view direction, the rings and the view ring's radius come from the helpers picking uses.
+      const vec_t viewDirNormalized = ComputeRotationViewDirection();
+      gContext.mRadiusSquareCenter = ComputeViewRingRadius(op, viewDirNormalized);
 
       bool hasRSC = Intersects(op, ROTATE_SCREEN);
       for (int axis = 0; axis < 3; axis++)
       {
-         if(!Intersects(op, static_cast<OPERATION>(ROTATE_Z >> axis)))
-         {
-            continue;
-         }
-
-         bool isAxisMasked = ((1 << (2 - axis)) & gContext.mAxisMask) != 0;
-
-         if ((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked)
+         if (!IsRotationRingShown(op, axis))
          {
             continue;
          }
@@ -1471,16 +1484,7 @@ namespace IMGUIZMO_NAMESPACE
          const int circleMul = (hasRSC && !usingAxis) ? 1 : 2;
 
          ImVec2* circlePos = (ImVec2*)alloca(sizeof(ImVec2) * (circleMul * halfCircleSegmentCount + 1));
-         const bool rightHanded = gContext.mProjectionMat.m[2][3] < 0.f;
-         float angleStart = atan2f(viewDirNormalized[(4 - axis) % 3], viewDirNormalized[(3 - axis) % 3]) + (gContext.mIsOrthographic ? ZPI : -ZPI) * 0.5f + (rightHanded ? 0.f : ZPI);
-
-         for (int i = 0; i < circleMul * halfCircleSegmentCount + 1; i++)
-         {
-            float ng = angleStart + (float)circleMul * ZPI * ((float)i / (float)(circleMul * halfCircleSegmentCount));
-            vec_t axisPos = makeVect(cosf(ng), sinf(ng), 0.f);
-            vec_t pos = makeVect(axisPos[axis], axisPos[(axis + 1) % 3], axisPos[(axis + 2) % 3]) * gContext.mScreenFactor * rotationDisplayFactor;
-            circlePos[i] = worldToPos(pos, gContext.mMVP);
-         }
+         ComputeRotationRingScreen(axis, circleMul, viewDirNormalized, circlePos);
          if (!gContext.mbUsing || usingAxis)
          {
 #if IMGUI_VERSION_NUM < 19276
@@ -1488,12 +1492,6 @@ namespace IMGUIZMO_NAMESPACE
 #else
             drawList->AddPolyline(circlePos, circleMul* halfCircleSegmentCount + 1, colors[3 - axis], gContext.mStyle.RotationLineThickness, 0 );
 #endif
-         }
-
-         float radiusAxis = sqrtf((ImLengthSqr(worldToPos(gContext.mModel.v.position, gContext.mViewProjection) - circlePos[0])));
-         if (radiusAxis > gContext.mRadiusSquareCenter)
-         {
-            gContext.mRadiusSquareCenter = radiusAxis;
          }
       }
       if(hasRSC && (!gContext.mbUsing || type == MT_ROTATE_SCREEN) && (!isMultipleAxesMasked && isNoAxesMasked))
@@ -2244,39 +2242,35 @@ namespace IMGUIZMO_NAMESPACE
       }
 
       bool isNoAxesMasked = !gContext.mAxisMask;
-      bool isMultipleAxesMasked = (gContext.mAxisMask & (gContext.mAxisMask - 1)) != 0;
 
       ImGuiIO& io = ImGui::GetIO();
       MOVETYPE type = MT_NONE;
       // Strata: the ring nearest the mouse on screen, measured against what is drawn. The plane intersection this
       // replaces maps a ring seen edge-on to a point at its middle, so such rings could not be grabbed where they show.
-      float bestDistance = 8.f; // pixel size
+      float bestDistance = ringPickDistance;
 
+      // Strata: the view ring as this frame draws it, picked within the same distance as the axis rings.
+      const vec_t viewDirNormalized = ComputeRotationViewDirection();
+      const float viewRingRadius = ComputeViewRingRadius(op, viewDirNormalized);
       vec_t deltaScreen = { io.MousePos.x - gContext.mScreenSquareCenter.x, io.MousePos.y - gContext.mScreenSquareCenter.y, 0.f, 0.f };
       float dist = deltaScreen.Length();
-      if (Intersects(op, ROTATE_SCREEN) && dist >= (gContext.mRadiusSquareCenter - 4.0f) && dist < (gContext.mRadiusSquareCenter + 4.0f))
+      if (Intersects(op, ROTATE_SCREEN) && fabsf(dist - viewRingRadius) < bestDistance)
       {
          if (!isNoAxesMasked)
             return MT_NONE;
          type = MT_ROTATE_SCREEN;
-         bestDistance = fabsf(dist - gContext.mRadiusSquareCenter);
+         bestDistance = fabsf(dist - viewRingRadius);
       }
 
-      const vec_t viewDirNormalized = ComputeRotationViewDirection();
       const bool hasRSC = Intersects(op, ROTATE_SCREEN);
       for (int axis = 0; axis < 3; axis++)
       {
-         if (!Intersects(op, static_cast<OPERATION>(ROTATE_Z >> axis)))
-         {
-            continue;
-         }
-         const bool isAxisMasked = ((1 << (2 - axis)) & gContext.mAxisMask) != 0;
-         if ((!isAxisMasked || isMultipleAxesMasked) && !isNoAxesMasked)
+         if (!IsRotationRingShown(op, axis))
          {
             continue;
          }
          const int circleMul = hasRSC ? 1 : 2;
-         ImVec2* circlePos = (ImVec2*)alloca(sizeof(ImVec2) * (circleMul * halfCircleSegmentCount + 1));
+         ImVec2 circlePos[2 * halfCircleSegmentCount + 1];
          const int count = ComputeRotationRingScreen(axis, circleMul, viewDirNormalized, circlePos);
          for (int i = 0; i + 1 < count; i++)
          {

@@ -22,3 +22,9 @@ code").
    - `GetScaleType` measures the mouse itself against the drawn axis, as `GetMoveType` does, instead of the mouse ray's
      point on a plane.
    - A single-axis scale drags on the plane through the axis that faces the camera most.
+3. **The view ring lies outside the axis rings.** Its radius is `viewRingFactor` (1.2) times the largest shown axis
+   ring's (`ComputeViewRingRadius`), where upstream drew it at the axis rings' radius, through their ends, so a press on
+   a ring's end turned about the view axis. Drawing and picking compute it for the frame (picking read the radius the
+   previous frame drew). The view ring is picked within `ringPickDistance`, as the axis rings are (upstream: 4 pixels),
+   and the ring nearest the mouse wins. `DrawRotationGizmo` draws the rings through the helpers picking uses
+   (`ComputeRotationViewDirection`, `ComputeRotationRingScreen`, `IsRotationRingShown`).
