@@ -482,6 +482,69 @@ TEST_SUITE("Animation.Graph.IK")
 		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().PelvisOffset == doctest::Approx(-0.2f));
 	}
 
+	TEST_CASE("FootIK grounds feet that are IK controls and solves the legs named by their knees to end at them")
+	{
+		// CreateLegsSkeleton's legs with the feet as IK controls under the root, where the shins end (as the Third-Person
+		// robot's rig exports them from Blender).
+		std::vector<JointPose> rest(8);
+		rest[1].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+		for (const size_t side : { size_t(0), size_t(1) })
+		{
+			const size_t hip = 2 + side * 2;
+			rest[hip].Translation = glm::vec3(side == 0 ? 0.1f : -0.1f, 0.0f, 0.0f);
+			rest[hip + 1].Translation = glm::vec3(0.0f, -0.45f, 0.15f);
+			rest[6 + side].Translation = glm::vec3(side == 0 ? 0.1f : -0.1f, 0.1f, 0.0f);
+		}
+		std::string error;
+		const Ref<Skeleton> skeleton = Skeleton::Create({ "Root", "Pelvis", "UpperLeg.L", "LowerLeg.L", "UpperLeg.R", "LowerLeg.R", "Foot.L", "Foot.R" },
+			{ c_NoJoint, 0, 1, 2, 1, 4, 0, 0 }, rest, c_NoJoint, &error);
+		REQUIRE_MESSAGE(skeleton, error);
+		constexpr std::array<JointIndex, 2> shins = { 3, 5 };
+		constexpr std::array<JointIndex, 2> feet = { 6, 7 };
+		// Where a shin ends: its rest bone (0.45 down, 0.15 back) in its frame.
+		auto shinTip = [&](std::span<const JointPose> pose, size_t side)
+		{
+			const IKFrame frame = TwoBoneIK::ComputeFrame(*skeleton, pose, shins[side]);
+			return frame.Position + frame.Linear * glm::vec3(0.0f, -0.45f, -0.15f);
+		};
+
+		// Without the knees the feet have no legs: the node passes its input through.
+		{
+			GraphTestHarness harness(FootIKContent(), skeleton, GetIKTestRegistry());
+			CHECK_FALSE(FindNode<FootIKNode>(harness, "IK")->IsValidSetup());
+		}
+
+		GraphTestHarness harness(FootIKContent({ { "LeftKnee", "LowerLeg.L" }, { "RightKnee", "LowerLeg.R" } }), skeleton, GetIKTestRegistry());
+		REQUIRE(FindNode<FootIKNode>(harness, "IK")->IsValidSetup());
+		CHECK(FindNode<FootIKNode>(harness, "IK")->GetRuntime().Legs[0].Chain.Root == 2);
+		// A 0.2 m step under the left foot: it rises onto it, its shin ends at it, the pelvis stays.
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.2f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
+		harness.Update(1.0f / 60.0f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), feet[0]), glm::vec3(0.1f, 0.3f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), feet[1]), glm::vec3(-0.1f, 0.1f, 0.0f), 1.0e-4f);
+		for (size_t side = 0; side < 2; side++)
+			CheckNear(shinTip(harness.GetPose(), side), ModelPosition(*skeleton, harness.GetPose(), feet[side]), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-6f);
+		CHECK(ModelPosition(*skeleton, harness.GetPose(), shins[0]).z > 0.15f);
+
+		// On the step, the right foot over the floor 0.2 m below: the pelvis drops, and each control still lands on its ground.
+		harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, 0.0f, 0.0f)));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, -0.2f, 0.0f)));
+		harness.Update(1.0f / 60.0f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), c_Pelvis), glm::vec3(0.0f, 0.8f, 0.0f), 1.0e-5f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), feet[0]), glm::vec3(0.1f, 0.1f, 0.0f), 1.0e-4f);
+		CheckNear(ModelPosition(*skeleton, harness.GetPose(), feet[1]), glm::vec3(-0.1f, -0.1f, 0.0f), 1.0e-4f);
+		for (size_t side = 0; side < 2; side++)
+			CheckNear(shinTip(harness.GetPose(), side), ModelPosition(*skeleton, harness.GetPose(), feet[side]), 1.0e-4f);
+
+		// A knee whose leg cannot end at the foot (the foot above it) leaves that leg out.
+		GraphTestHarness refused(FootIKContent({ { "LeftFoot", "UpperLeg.L" }, { "LeftKnee", "LowerLeg.L" }, { "RightKnee", "LowerLeg.R" } }), skeleton,
+			GetIKTestRegistry());
+		CHECK_FALSE(FindNode<FootIKNode>(refused, "IK")->GetRuntime().Legs[0].Chain.IsValid());
+		CHECK(FindNode<FootIKNode>(refused, "IK")->GetRuntime().Legs[1].Chain.DetachedEffector);
+	}
+
 	TEST_CASE("FootIK's pelvis drop is limited and follows the ground at its speed")
 	{
 		const Ref<Skeleton> skeleton = CreateLegsSkeleton();

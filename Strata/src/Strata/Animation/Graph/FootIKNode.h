@@ -83,7 +83,9 @@ namespace Strata
 	// during RightFootDown and LeftFootPassing, as Esoterica's phase groups) that foot stays where it was in the world, until
 	// it is let go or drifts MaxLockDistance away; it then returns over UnlockTime. The optional Enable input turns it
 	// on and off over BlendInTime and BlendOutTime. Time, sync track, root motion and events are its input's. Feet the
-	// skeleton cannot solve (no such joint, fewer than two parents) are left as they are.
+	// skeleton cannot solve (no such joint, fewer than two parents) are left as they are. A rig whose feet are IK controls
+	// (no children of the legs) names the knees too (LeftKnee, RightKnee): the legs are then the knees and their parents,
+	// solved so that they end at the grounded feet (TwoBoneIK's detached effectors).
 	class FootIKNode : public PoseNode
 	{
 	public:
