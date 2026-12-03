@@ -24,6 +24,8 @@ namespace Strata
 	class GraphNode;
 	struct AnimationNodeInstantiation;
 	struct AnimationNodePreparation;
+	struct AnimationNodeDefinition;
+	class Skeleton;
 
 	// A pin of a node type: an input links connect a node's output to, or a result of a graph (a state's pose).
 	struct AnimationPinDescriptor
@@ -143,6 +145,8 @@ namespace Strata
 	// Validates a compiled node beyond its descriptor's rules and computes its shared data (may leave it null); false with
 	// the reason refuses the document.
 	using AnimationNodePrepareFunction = bool (*)(const AnimationNodePreparation& preparation, Ref<const AnimationNodeSharedData>& outShared, std::string& outError);
+	// How far a node may move joints beyond where the graph's clips take them (AnimationNodeDescriptor::ExtendReach).
+	using AnimationNodeReachFunction = std::optional<float> (*)(const AnimationNodeDefinition& node, const Skeleton& skeleton);
 
 	// A node type: what documents, commands, the graph editor, validation and the runtime know about it. Node families
 	// register theirs in the process registry from RegisterAnimationModule; nothing else needs to name them.
@@ -174,9 +178,12 @@ namespace Strata
 		// nodes that need a clip behind an input (VelocityBasedSpeedScale, VelocityBlend, clip selectors) check it when the
 		// graph compiles (PoseNodeHelpers::IsClipReference).
 		bool IsClipReference = false;
-		// Whether a node of the type may move joints beyond where the graph's clips take them (IK, additive and model-space
-		// layers): an animator whose graph has one has no reach from its clips (no culling bound, as for a clip without one).
-		bool ExtendsReach = false;
+		// For node types that may move joints beyond where the graph's clips take them (IK, additive and model-space layers):
+		// how far a node of the type moves them at most, in the character's space, for its definition on the skeleton. The
+		// graph's reach (the culling bound of a WhenVisible animator) grows by the largest; nothing (std::nullopt) when the
+		// distance has no bound, which leaves the graph without a reach (never culled, as for a clip without one). Null for
+		// types that move no joint beyond their inputs.
+		AnimationNodeReachFunction ExtendReach = nullptr;
 		// The pose tasks a node of the type registers per update at most (sizes the instance's task list), and the probes
 		// it requests (GraphContext::RequestProbe; sizes the instance's probe buffer).
 		uint32_t MaxTasksPerUpdate = 0;

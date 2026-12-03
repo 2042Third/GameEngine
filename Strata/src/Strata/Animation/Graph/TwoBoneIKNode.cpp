@@ -8,6 +8,7 @@
 #include "Strata/Animation/Skeleton.h"
 #include "Strata/Core/Assert.h"
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -258,7 +259,14 @@ namespace Strata
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("BlendInTime", 0.2f, 0.0f, 10.0f, "Seconds the IK takes to turn fully on"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("BlendOutTime", 0.2f, 0.0f, 10.0f, "Seconds the IK takes to turn fully off"));
 		descriptor.MaxTasksPerUpdate = 1;
-		descriptor.ExtendsReach = true;
+		// The chain turns about its root joint: what it moves stays within the chain below the root.
+		descriptor.ExtendReach = [](const AnimationNodeDefinition& node, const Skeleton& skeleton) -> std::optional<float>
+		{
+			const std::string& name = node.GetString(c_EffectorProperty);
+			const JointIndex effector = name.empty() ? c_NoJoint : skeleton.FindJoint(name);
+			const std::optional<TwoBoneIKChain> chain = effector != c_NoJoint ? TwoBoneIK::FindChain(skeleton, effector) : std::nullopt;
+			return chain ? skeleton.GetChainLengthBelow(chain->Root) : 0.0f;
+		};
 		std::string error;
 		const bool registered = registry.Register(std::move(descriptor), &error);
 		ST_CORE_VERIFY(registered, "{}", error);

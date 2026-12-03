@@ -64,6 +64,10 @@ namespace Strata
 		// Model-space transforms (relative to the animator's entity) of a pose of this skeleton's joints: each joint's
 		// parent's transform times its own. `local` and `outModel` have one entry per joint.
 		void ComputeModelTransforms(std::span<const JointPose> local, std::span<glm::mat4> outModel) const;
+		// The longest chain of bones from `joint` down to a joint below it, the bones measured in the rest pose's model space:
+		// how far any joint under it can be from it while only the joints' rotations change (IK turning a limb). 0 for a
+		// joint without children or out of range.
+		float GetChainLengthBelow(JointIndex joint) const;
 	private:
 		Skeleton() = default;
 	private:

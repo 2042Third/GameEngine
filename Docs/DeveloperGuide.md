@@ -2510,17 +2510,19 @@ Esoterica's `EntitySystem_Animation.cpp`, `Component_AnimationGraph.cpp` and `Re
 the stages). A graph that does not compile plays the animator's clip and is reported once, as before.
 
 - **Assets through the set:** the asset set of a graph controller loads the graph's resources by handle
-  (`AnimationGraphDefinition::GetResources`) through **`AnimationGraphResources::Resolve`** (`AnimationGraphResources.h`,
-  which previews and tools use too): a clip setup is loaded with its clip and handed to instances bound to it, and bound
-  again when a re-import replaces the clip. A resource of a type the controller's registry does not accept for the
-  property (`AnimationNodeRegistry::AcceptsAssetType`), one that fails to load or a setup whose clip does is missing: its
-  node plays nothing and the set reports it once, naming the setup and its clip. The set makes the
-  `AnimationGraphBinding` once for the skeleton and computes the reach: the union of the clips' reaches
-  (`AnimationReach::Compute` per clip source), with and without root motion. A graph with a node type that moves joints
-  beyond its clips (`AnimationNodeDescriptor::ExtendsReach`: TwoBoneIK, FootIK, LayerBlend's additive and model-space
-  layers) or a clip without a reach has none (no culling bound, as version 1 has for such a clip), so a `WhenVisible`
-  animator is never culled while part of it shows. Animators wait while a resource loads. Each change gives the set a
-  new `GraphVersion`.
+  (`AnimationGraphDefinition::GetResources`) through **`AnimationGraphResources::Resolve`**
+  (`AnimationGraphResources.h`, which previews and tools use too): a clip setup is loaded with its clip and handed to
+  instances bound to it, and bound again when a re-import replaces the clip. A resource of a type the controller's
+  registry does not accept for the property (`AnimationNodeRegistry::AcceptsAssetType`), one that fails to load, or a
+  clip setup whose clip does not load, is missing: its node plays nothing and the set reports it once, naming the setup
+  and its clip. The set makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of the
+  clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. Nodes that move joints
+  beyond their clips grow it (`AnimationNodeDescriptor::ExtendReach`, the largest distance over the graph's nodes, times
+  the clips' largest scale when above 1): TwoBoneIK by the chain below its root joint (`Skeleton::GetChainLengthBelow`,
+  measured in the rest pose), FootIK by its legs' chains plus `MaxPelvisDrop`, an overlay Layer by nothing. A graph with
+  a node whose distance has no bound (additive and model-space Layers) or a clip without a reach has none (no culling
+  bound, as version 1 has for such a clip), so a `WhenVisible` animator is never culled while part of it shows.
+  Animators wait while a resource loads. Each change gives the set a new `GraphVersion`.
 - **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
   `AnimationGraphInstance`, its event tracker and its local pose; it is made (again) in the synchronization step when the
   set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type;

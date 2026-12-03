@@ -416,7 +416,22 @@ namespace Strata
 		descriptor.Properties.push_back(AnimationNodeProperty::Vector("KneeDirection", glm::vec3(0.0f, 0.0f, 1.0f),
 			"Where knees bend when a leg is straight (character space; glTF characters face +Z)"));
 		descriptor.MaxTasksPerUpdate = 1;
-		descriptor.ExtendsReach = true;
+		// The pelvis lowers by MaxPelvisDrop at most, moving everything below it, and each leg turns about its hip: its joints
+		// stay within the chain below the hip.
+		descriptor.ExtendReach = [](const AnimationNodeDefinition& node, const Skeleton& skeleton) -> std::optional<float>
+		{
+			float legs = 0.0f;
+			for (const uint32_t property : { static_cast<uint32_t>(c_LeftFootProperty), static_cast<uint32_t>(c_RightFootProperty) })
+			{
+				const std::string& name = node.GetString(property);
+				const JointIndex foot = name.empty() ? c_NoJoint : skeleton.FindJoint(name);
+				if (foot == c_NoJoint)
+					continue;
+				if (const std::optional<TwoBoneIKChain> chain = TwoBoneIK::FindChain(skeleton, foot))
+					legs = std::max(legs, skeleton.GetChainLengthBelow(chain->Root));
+			}
+			return std::max(node.GetFloat(c_MaxPelvisDropProperty), 0.0f) + legs;
+		};
 		descriptor.MaxProbesPerUpdate = 2;
 		std::string error;
 		const bool registered = registry.Register(std::move(descriptor), &error);

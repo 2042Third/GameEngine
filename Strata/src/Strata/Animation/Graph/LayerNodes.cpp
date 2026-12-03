@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace Strata
 {
@@ -259,6 +260,14 @@ namespace Strata
 			}
 			return true;
 		};
+		// Additive and model-space layers move joints beyond any one clip's reach, by as much as the additive pose or the kept
+		// orientations take them: no bound. An overlay blends between poses whose clips the reach already holds.
+		layer.ExtendReach = [](const AnimationNodeDefinition& node, const Skeleton&) -> std::optional<float>
+		{
+			if (node.GetInt(PoseLayerNode::c_BlendModeProperty) == static_cast<int32_t>(LayerBlendMode::Overlay))
+				return 0.0f;
+			return std::nullopt;
+		};
 		std::string error;
 		bool registered = registry.Register(std::move(layer), &error);
 		ST_CORE_VERIFY(registered, "{}", error);
@@ -277,8 +286,6 @@ namespace Strata
 			"Whether the root motion is the base's alone (else the layers' blends in by their weights and root motion weights)"));
 		// The base's default pose and a blend per layer.
 		blend.MaxTasksPerUpdate = 1 + LayerBlendNode::c_MaxLayers;
-		// Additive and model-space layers move joints beyond any one clip's reach.
-		blend.ExtendsReach = true;
 		registered = registry.Register(std::move(blend), &error);
 		ST_CORE_VERIFY(registered, "{}", error);
 	}

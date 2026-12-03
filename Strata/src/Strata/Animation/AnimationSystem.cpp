@@ -704,13 +704,19 @@ namespace Strata
 		set.GraphBinding = AnimationGraphBinding::Create(*set.Graph, set.SkeletonAsset);
 		for (const std::string& problem : set.GraphBinding->GetProblems())
 			failures.push_back(fmt::format("the animation graph {} on the skeleton {}: {}", DescribeAsset(set.ControllerHandle), DescribeAsset(set.SkeletonHandle), problem));
-		// Where the graph's clips take the joints, whatever plays. A graph with nodes that move joints beyond their clips (IK,
-		// additive and model-space layers), or with a clip that has no reach, has none (no culling bound, as version 1 has for
-		// a clip without one): an animator the bound would cull while part of it shows would stay frozen.
+		// Where the graph's clips take the joints, whatever plays, grown by how far its nodes may move joints beyond their clips
+		// (IK by its chains, foot IK also by its pelvis drop). A graph with a node whose reach has no bound (additive and
+		// model-space layers), or with a clip that has no reach, has none (no culling bound, as version 1 has for a clip
+		// without one): an animator the bound would cull while part of it shows would stay frozen.
+		float extension = 0.0f;
 		for (const AnimationNodeDefinition& node : set.Graph->GetNodes())
 		{
-			if (node.Descriptor && node.Descriptor->ExtendsReach)
+			if (!node.Descriptor || !node.Descriptor->ExtendReach)
+				continue;
+			const std::optional<float> distance = node.Descriptor->ExtendReach(node, *set.SkeletonAsset);
+			if (!distance || !std::isfinite(*distance))
 				return true;
+			extension = std::max(extension, *distance);
 		}
 		for (const Ref<Asset>& asset : set.GraphResources)
 		{
@@ -730,6 +736,14 @@ namespace Strata
 			set.GraphRootMotionReach.Bounds.Expand(reach.RootMotionBounds);
 			set.GraphReach.Scale = std::max(set.GraphReach.Scale, reach.MaxScale);
 			set.GraphRootMotionReach.Scale = set.GraphReach.Scale;
+		}
+		if (extension > 0.0f && set.GraphReach.Bounds.IsValid())
+		{
+			// Chains are measured in the rest pose: joints the clips scale up stretch them as much.
+			const glm::vec3 grow(extension * std::max(set.GraphReach.Scale, 1.0f));
+			set.GraphReach.Bounds = AABB(set.GraphReach.Bounds.Min - grow, set.GraphReach.Bounds.Max + grow);
+			if (set.GraphRootMotionReach.Bounds.IsValid())
+				set.GraphRootMotionReach.Bounds = AABB(set.GraphRootMotionReach.Bounds.Min - grow, set.GraphRootMotionReach.Bounds.Max + grow);
 		}
 		return true;
 	}

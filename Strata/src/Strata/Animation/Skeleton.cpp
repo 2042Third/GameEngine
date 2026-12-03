@@ -3,6 +3,11 @@
 
 #include "Strata/Core/BinaryStream.h"
 
+#include <glm/glm.hpp>
+
+#include <algorithm>
+#include <vector>
+
 namespace Strata
 {
 
@@ -184,6 +189,28 @@ namespace Strata
 			const JointIndex parent = m_Parents[joint];
 			outModel[joint] = parent == c_NoJoint ? matrix : AnimationMath::MultiplyAffine(outModel[parent], matrix);
 		}
+	}
+
+	float Skeleton::GetChainLengthBelow(JointIndex joint) const
+	{
+		const size_t count = m_Parents.size();
+		if (joint >= count)
+			return 0.0f;
+		std::vector<glm::mat4> model(count);
+		ComputeModelTransforms(m_RestPose, model);
+		// Parents come before their children: one pass sums each joint's path from `joint` (negative: not below it).
+		std::vector<float> below(count, -1.0f);
+		below[joint] = 0.0f;
+		float longest = 0.0f;
+		for (size_t index = static_cast<size_t>(joint) + 1; index < count; index++)
+		{
+			const JointIndex parent = m_Parents[index];
+			if (parent == c_NoJoint || below[parent] < 0.0f)
+				continue;
+			below[index] = below[parent] + glm::length(glm::vec3(model[index][3]) - glm::vec3(model[parent][3]));
+			longest = std::max(longest, below[index]);
+		}
+		return longest;
 	}
 
 }
