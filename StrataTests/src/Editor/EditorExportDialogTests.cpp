@@ -240,6 +240,60 @@ TEST_SUITE("Editor.ExportDialog")
 		CHECK_FALSE(editor.Layer->GetExportDialog().IsOpen());
 	}
 
+	TEST_CASE("The Export dialog shows the outcome of an agent's export that started and ended between two of its frames")
+	{
+		// A small export can start and end before the dialog draws again (one macOS CI run did): the dialog then never saw it
+		// running, and must still show how it ended rather than what it showed before.
+		ScopedJobSystem jobs(2, 1);
+		HarnessEditor editor;
+		const std::filesystem::path directory = CreateTemporaryDirectory("EditorExportDialogQuick");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Quick Game" } });
+		editor.Run("entity.create", { { "name", "Box" }, { "components", { { "MeshRenderer", { { "Mesh", "0000000000000001" } } } } } });
+		editor.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		editor.Run("project.setStartScene", { { "scene", "Scenes/Main.stscene" } });
+		editor.Frames(3);
+		REQUIRE(editor.Click("Toolbar.Export"));
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Export.Directory").has_value());
+
+		std::vector<EditorCommandResult> results;
+		REQUIRE(editor.Layer->GetCommandRunner().Run(editor.Context(), editor.Layer->GetCommands(), "project.export",
+			{ { "directory", FileSystem::ToUTF8(directory / "Exported") }, { "includeRuntime", false } },
+			[&results](const EditorCommandResult& result) { results.push_back(result); }));
+		const Ref<GameExport> exporter = editor.Context().GetGameExport();
+		REQUIRE(exporter);
+
+		// The export runs to its end with no frame drawn: the main thread's steps (Update) until it writes, then its I/O job.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while ((exporter->GetState() == GameExportState::WaitingForImports || exporter->GetState() == GameExportState::CookingWorlds) &&
+			!exporter->IsFinished() && std::chrono::steady_clock::now() < deadline)
+		{
+			exporter->Update();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		exporter->Wait();
+		REQUIRE(exporter->IsFinished());
+		REQUIRE(exporter->GetState() == GameExportState::Succeeded);
+
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> bar = UI::ItemProbe::Find("Export.Progress");
+		REQUIRE(bar.has_value());
+		CHECK(bar->Text == "Done");
+		CHECK(UI::ItemProbe::Find("Export.OpenFolder").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Export.Directory").has_value());
+		REQUIRE(editor.FramesUntil([&]() { return !results.empty(); }));
+		CHECK(results[0].Success);
+
+		// Once closed and opened again, the dialog shows its form: an export that ended before it opened is not followed.
+		REQUIRE(editor.Click("Export.Close"));
+		editor.Frames(2);
+		REQUIRE_FALSE(editor.Layer->GetExportDialog().IsOpen());
+		REQUIRE(editor.Click("Toolbar.Export"));
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Export.Directory").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Export.OpenFolder").has_value());
+	}
+
 	TEST_CASE("The Export dialog checks its directory when the text changes or it opens and not every frame")
 	{
 		HarnessEditor editor;

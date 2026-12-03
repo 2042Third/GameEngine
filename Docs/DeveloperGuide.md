@@ -3968,7 +3968,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   start scene loads (saved in the project file; not the start scene, which the game would start twice: refused, and
   `project.setStartScene` of the loading scene clears it), and closing the project cancels a running export. The UI is the Export
   dialog (`UI/ExportDialog`: File > Export Game..., the toolbar's Export button), which also picks the loading scene and
-  shows and cancels exports that commands and agents started. CTest exports a small game
+  shows and cancels exports that commands and agents started (one that started while it was showing is followed even when
+  it ended before the dialog's next frame: a small export can). CTest exports a small game
   (`StrataEditor --no-gpu`) and runs it headless; `StrataEditor.Tetris` also exports Tetris pruned and runs it.
 - **The game's identity** (`ProjectGameInfo`, set with `project.setGameInfo`: [Project settings](#project-settings))
   travels in the version-5 manifest (`Title`, the project's name when it has none, `Version`, `Company`, `Copyright`,
