@@ -2,6 +2,10 @@
 
 #include "Strata/Animation/AnimationEditPose.h"
 #include "Strata/Animation/AnimatorInstance.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
+#include "Strata/Animation/Graph/GraphContext.h"
+#include "Strata/Animation/Graph/PoseTask.h"
+#include "Strata/Animation/RootMotion.h"
 #include "Strata/Asset/AssetTypes.h"
 #include "Strata/Core/Base.h"
 #include "Strata/Scene/Entity.h"
@@ -41,21 +45,36 @@ namespace Strata
 		AnimationEditPose EditPose = AnimationEditPose::Rest;
 	};
 
+	// A value a preview gives a parameter of an animator's graph (version 2 controllers): its name, the type the caller means
+	// (the graph's parameter must have it; Bool also sets a Trigger) and the value (the field of that type).
+	struct AnimationPreviewParameter
+	{
+		std::string Name;
+		GraphParameterType Type = GraphParameterType::Float;
+		GraphParameterValue Value;
+	};
+
 	// What the edit poses cost (tests check that idle updates add nothing).
 	struct AnimationPreviewStats
 	{
 		uint64_t RestPosesComputed = 0; // Edit poses: once per skeleton (and clip), again when a source changed (a reimport)
 		uint64_t AssetRequests = 0;     // Skeletons, controllers and clips requested for edit poses
 		uint64_t AnimatorsExamined = 0; // Animators looked at for edit poses: added, removed or their component signaled
+		uint64_t GraphUpdates = 0;      // Updates of graphs previews ran (a pose at a time counts one per step)
 	};
 
 	// Poses of animators in a scene that does not play (the editor's edited scene, thumbnails), for viewports and captures:
 	// the scene service ISkinningPoses of that scene while the preview exists, so its skinned meshes show the poses asked
 	// for, and its attachments (AttachToJointComponent) and the meshes under them are drawn at their joints
 	// (GetRenderTransforms). A pose is a state of the animator's controller, a clip, or what the animator plays on start,
-	// at a time; with AnimationPreviewSpecification::RestPoses the other animators show their edit pose: their skeleton's
-	// rest pose, or the first frame of what they play on start (AnimationEditPose). Nothing in the scene changes (no
-	// transforms move, no root motion, no events). Main thread only.
+	// at a time. An animator whose controller is an animation graph that compiles plays the graph from its start for the
+	// time (in steps of c_GraphStep, at most c_MaxGraphSteps of them, both task stages; probes miss), with the request's
+	// parameter values (Request::Parameters) and the others at their defaults; a clip still shows the clip. A live request
+	// (Request::Live: the graph editor's) then keeps the graph running by the time Update is given, and SetParameters
+	// changes the values of the running graph without starting it over, so transitions, blends and eases answer a change as
+	// they do in play; SetPaused holds it and Step advances it by a time. With AnimationPreviewSpecification::RestPoses the other
+	// animators show their edit pose: their skeleton's rest pose, or the first frame of what they play on start
+	// (AnimationEditPose). Nothing in the scene changes (no transforms move, no root motion, no events). Main thread only.
 	//
 	// Edit poses cost nothing while nothing changes: one per skeleton (and controller and clip), shared by its animators,
 	// computed again only when one of their assets' sources changes (a reimport; an eviction keeps the matrices). Animators
@@ -64,11 +83,24 @@ namespace Strata
 	class AnimationPreview final : public ISkinningPoses
 	{
 	public:
+		// The time step a graph is played by, and the most updates a pose takes (longer times take longer steps).
+		static constexpr float c_GraphStep = 1.0f / 60.0f;
+		static constexpr uint32_t c_MaxGraphSteps = 1200;
+		// The most time one Update or Step advances a live graph by (a frame that took longer, a debugger's pause).
+		static constexpr float c_MaxLiveStep = 0.25f;
+
 		struct Request
 		{
 			std::string State;                // A state of the animator's controller; empty: Clip, or what it plays on start
 			AssetHandle Clip = UUID::Null();  // An animation clip, when no state is named
 			float Time = 0.0f;                // Seconds into the state or clip (loops follow the state or the component)
+			// Graph controllers: parameter values (each name once); the others keep their defaults. A request with values
+			// fails for an animator whose controller is no graph.
+			std::vector<AnimationPreviewParameter> Parameters;
+			// Graph controllers: after the pose at Time, the graph goes on playing by the time each Update is given, and
+			// SetParameters changes the running graph's values (those no longer given go back to their defaults) instead of
+			// playing it from the start again. Ignored for animators whose controller is no graph.
+			bool Live = false;
 		};
 
 		enum class Status : uint8_t
@@ -92,6 +124,18 @@ namespace Strata
 		// Poses the animator on `animator` as asked (replacing an earlier request for it) from the next Update on. False, with
 		// the reason, for an entity without an AnimatorComponent and for a negative or non-finite time.
 		bool Set(Entity animator, const Request& request, std::string* outError = nullptr);
+		// Whether the values are finite and each name given once (what Set checks of them); the reason when not.
+		static bool CheckParameters(const std::vector<AnimationPreviewParameter>& parameters, std::string* outError = nullptr);
+		// Replaces the parameter values of the animator's request (an animator without one gets a request for what it plays on
+		// start), which is posed again: what the graph editor's Parameters panel calls. A live request's graph takes the values
+		// that changed at the next Update and goes on from where it is. False, with the reason, as Set.
+		bool SetParameters(Entity animator, std::vector<AnimationPreviewParameter> parameters, std::string* outError = nullptr);
+		// Holds a live request's graph where it is (Update gives it no time) or lets it go on. False without a live request.
+		bool SetPaused(Entity animator, bool paused);
+		bool IsPaused(Entity animator) const;
+		// Advances a live request's graph by `seconds` (more than 0, at most c_MaxLiveStep) at the next Update, paused or not.
+		// False, with the reason, without a live request or for another time.
+		bool Step(Entity animator, float seconds, std::string* outError = nullptr);
 		bool Clear(Entity animator);
 		void ClearAll();
 		size_t GetCount() const { return m_Entries.size(); }
@@ -101,8 +145,9 @@ namespace Strata
 
 		// Requests the assets of every preview and computes the poses whose assets arrived, again when the request, the
 		// component's assets or an asset object (a reload) changed, then where the attachments are drawn; with rest poses,
-		// also the rest poses of skeletons that arrived or changed. Once per frame, before rendering.
-		void Update();
+		// also the rest poses of skeletons that arrived or changed. Live graphs that are not paused advance by `deltaTime`
+		// (the frame's time; at most c_MaxLiveStep). Once per frame, before rendering.
+		void Update(float deltaTime = 0.0f);
 		// What animators without a request show (with RestPoses): their skeleton's rest pose, or the first frame of what they
 		// play on start. A change looks at every animator again, once; poses already computed for the other choice are let go
 		// as their animators leave them.
@@ -126,6 +171,18 @@ namespace Strata
 		std::span<const RenderTransform> GetRenderTransforms() const override { return m_RenderTransforms; }
 		uint64_t GetRenderTransformsVersion() const override { return m_RenderTransformsVersion; }
 	private:
+		// A live request's running graph.
+		struct LiveGraph
+		{
+			Scope<AnimationGraphInstance> Instance;
+			RootMotionSetup RootMotion; // The instance reads it while the animator applies root motion
+			bool AppliesRootMotion = false;
+			std::vector<JointPose> Local;
+			// The values the instance was given (the request's, as of the latest pose; triggers as the graph left them, so one
+			// given again after the graph consumed it fires again).
+			std::vector<AnimationPreviewParameter> Applied;
+		};
+
 		struct Entry
 		{
 			Request Asked;
@@ -133,6 +190,11 @@ namespace Strata
 			std::string Error;
 			bool RequestInvalid = false; // The failure is the request's (GetStatus)
 			bool Dirty = true;
+			// A live request plays from its time again (a new request, other component settings); SetParameters keeps it going.
+			bool Restart = true;
+			bool Paused = false;
+			float PendingTime = 0.0f; // Live: Update's and Step's time not played yet
+			Scope<LiveGraph> Live;
 			// What the pose was computed from: the component's assets and settings, and the asset objects.
 			AssetHandle Skeleton = UUID::Null();
 			AssetHandle Controller = UUID::Null();
@@ -191,6 +253,13 @@ namespace Strata
 		void FailRestPose(RestPose& pose, std::vector<std::pair<AssetHandle, uint64_t>> sources);
 		void ReleaseRestPose(const EditPoseKey& key);
 		void UpdateEntry(AssetManagerBase* manager, entt::entity handle, Entry& entry);
+		// UpdateEntry for an animator whose controller is a graph that compiles (`objects`: the skeleton and the controller).
+		void UpdateGraphEntry(AssetManagerBase& manager, const AnimatorComponent& component, Entry& entry, const Ref<const Skeleton>& skeleton,
+			const AnimationController& controller, std::vector<std::weak_ptr<const Asset>> objects);
+		// Plays a new (valid) instance from its start for the request's time in c_GraphStep steps, with the request's values.
+		void PlayGraphFromStart(AnimationGraphInstance& instance, const Entry& entry, std::vector<JointPose>& local);
+		// Updates the instance by `deltaTime` and runs both task stages into `local` (probes miss).
+		void StepGraph(AnimationGraphInstance& instance, float deltaTime, std::vector<JointPose>& local);
 		void Fail(Entry& entry, std::string error, bool requestInvalid = false);
 		// Where an attachment is drawn: its animator's world transform times its joint's pose, while the animator is posed.
 		std::optional<glm::mat4> GetAttachmentWorld(Entity entity, const AttachToJointComponent& attachment) const;
@@ -205,6 +274,7 @@ namespace Strata
 		uint64_t m_PosesVersion = 1;
 		uint64_t m_NextVersion = 1;
 		std::vector<JointPose> m_Scratch;
+		PoseBufferPool m_GraphPool;
 		std::vector<RenderTransform> m_RenderTransforms;
 		uint64_t m_RenderTransformsVersion = 1;
 		// What the render transforms were computed from (UpdateRenderTransforms).

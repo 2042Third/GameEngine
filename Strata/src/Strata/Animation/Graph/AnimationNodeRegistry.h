@@ -171,6 +171,8 @@ namespace Strata
 		// it requests (GraphContext::RequestProbe; sizes the instance's probe buffer).
 		uint32_t MaxTasksPerUpdate = 0;
 		uint32_t MaxProbesPerUpdate = 0;
+		// The cached poses a node of the type holds at once at most (CachedPoseStore; sizes the instance's store).
+		uint32_t MaxCachedPoses = 0;
 
 		uint32_t InstanceSize = 0;
 		uint32_t InstanceAlignment = 0;
@@ -228,6 +230,7 @@ namespace Strata
 		static constexpr uint32_t c_MaxInstanceAlignment = 64;
 		static constexpr uint32_t c_MaxTasksPerNode = 16;
 		static constexpr uint32_t c_MaxProbesPerNode = 8;
+		static constexpr uint32_t c_MaxCachedPosesPerNode = 4;
 
 		static AnimationNodeRegistry& GetProcessRegistry();
 

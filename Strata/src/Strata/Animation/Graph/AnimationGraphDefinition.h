@@ -164,6 +164,8 @@ namespace Strata
 		// needs at most.
 		uint32_t GetTaskCapacity() const { return m_TaskCapacity; }
 		uint32_t GetProbeCapacity() const { return m_ProbeCapacity; }
+		// The cached poses an instance holds at once at most (CachedPoseStore).
+		uint32_t GetCachedPoseCapacity() const { return m_CachedPoseCapacity; }
 		uint32_t GetPoseBufferCount() const { return m_PoseBufferCount; }
 		uint64_t GetMemoryUsage() const;
 	private:
@@ -181,6 +183,7 @@ namespace Strata
 		uint32_t m_InstanceAlignment = 1;
 		uint32_t m_TaskCapacity = 1;
 		uint32_t m_ProbeCapacity = 0;
+		uint32_t m_CachedPoseCapacity = 0;
 		uint32_t m_PoseBufferCount = 2;
 	};
 

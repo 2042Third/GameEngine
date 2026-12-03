@@ -3,6 +3,7 @@
 #include "stpch.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 
+#include "Strata/Animation/Graph/CachedPose.h"
 #include "Strata/Animation/Graph/PoseTask.h"
 #include "Strata/Animation/Skeleton.h"
 
@@ -81,6 +82,7 @@ namespace Strata
 			uint32_t alignment = 1;
 			uint32_t tasks = 0;
 			uint32_t probes = 0;
+			uint32_t cachedPoses = 0;
 			uint32_t poses = 0;
 			for (AnimationNodeDefinition& node : m_Definition.m_Nodes)
 			{
@@ -93,6 +95,7 @@ namespace Strata
 				alignment = std::max(alignment, nodeAlignment);
 				tasks += node.Descriptor->MaxTasksPerUpdate;
 				probes += node.Descriptor->MaxProbesPerUpdate;
+				cachedPoses += node.Descriptor->MaxCachedPoses;
 				if (node.Descriptor->Output == GraphValueType::Pose)
 					poses++;
 				if (node.Descriptor->Persistent)
@@ -103,6 +106,9 @@ namespace Strata
 			m_Definition.m_TaskCapacity = std::clamp(tasks, 1u, PoseTaskList::c_MaxTasks);
 			// Probe indices are 16 bits wide.
 			m_Definition.m_ProbeCapacity = std::min<uint32_t>(probes, INT16_MAX);
+			if (cachedPoses > CachedPoseStore::c_MaxCachedPoses)
+				return Fail(m_Definition.m_Nodes.back().Path, fmt::format("the graph's nodes hold more than {} cached poses", CachedPoseStore::c_MaxCachedPoses));
+			m_Definition.m_CachedPoseCapacity = cachedPoses;
 			// Every pose node's result may be held at once (a pose tree executes depth first), plus a task's temporaries.
 			m_Definition.m_PoseBufferCount = std::clamp(poses + 2, 2u, PoseBufferPool::c_MaxBuffers);
 

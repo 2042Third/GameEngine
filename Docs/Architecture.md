@@ -966,7 +966,7 @@ are, in update order:
 | --- | --- | --- | --- | --- |
 | UI | `GameUISystem` | Play | Before Scripting (soft) | The game UI's input: hit tests, pointer capture, focus, navigation and widget events (see [Game UI](#game-ui)). |
 | Scripting | `ScriptSystem` | Play | | Script instances of the active `ScriptEngine` (null engine: no scripts). |
-| Animation | `AnimationSystem` | Play | After Scripting, Before Physics (soft) | Animators in `OnUpdate`: poses, root motion, attachments, events (see [Animation](#animation)). |
+| Animation | `AnimationSystem` | Play | After Scripting, Before Physics (soft) | Animators in `OnUpdate`: poses, root motion, attachments, events; graphs whose tasks wait for physics in `OnLateUpdate` (see [Animation](#animation)). |
 | World | `WorldStreamingSystem` | Play, Simulate | After Scripting, Before Physics and Audio (soft) | Streams the cells of the scene's world in `OnUpdate` (see [World partition](#world-partition)). |
 | Physics | `PhysicsSystem` | Play, Simulate | After Scripting (soft) | box3d world; steps in `OnFixedUpdate`, then dispatches contacts. |
 | Audio | `AudioSystem` | Play | After Scripting, Animation, Physics (soft) | Sources and listener, in `OnLateUpdate` after everything that moves them. |
@@ -995,8 +995,8 @@ are, in update order:
 - **Per-frame calls.** A frame calls `OnUpdate`, `OnFixedUpdate` and `OnLateUpdate` only on the systems whose descriptor
   asks for them (`SceneSystemDescriptor::CallsUpdate`, `CallsFixedUpdate`, `CallsLateUpdate`; all three for a descriptor
   built by hand). `MakeSceneSystemDescriptor<T>` sets them from the callbacks `T` overrides, told apart at compile time by
-  the type of `&T::OnUpdate`, so the built-ins cost an idle play frame nine calls (UI `OnUpdate`, Scripting all three,
-  Animation and World `OnUpdate`, Physics `OnUpdate` and `OnFixedUpdate`, Audio `OnLateUpdate`) and a new system adds
+  the type of `&T::OnUpdate`, so the built-ins cost an idle play frame ten calls (UI `OnUpdate`, Scripting all three,
+  Animation `OnUpdate` and `OnLateUpdate`, World `OnUpdate`, Physics `OnUpdate` and `OnFixedUpdate`, Audio `OnLateUpdate`) and a new system adds
   only the phases it uses (`Perf.Scene.IdlePlayFrame1M`). `OnUpdateRuntime` walks one list of systems per phase, built
   when the scene starts. A
   paused frame (no step due) calls `OnPausedUpdate` instead (`CallsPausedUpdate`; of the built-ins only Animation's), for
@@ -2667,6 +2667,16 @@ system, not to entities: a character's joints add no entities and no transform c
   record is flagged and leaves at the next compaction (`CompactRecords`, one pass at the start and end of an update), so
   the others keep their order. Without animators an update ends right after resetting its stats, so scenes that do not
   animate pay only for the system's calls.
+- **Graphs.** An animator whose controller is an animation graph (version 2) that compiles plays it through the same
+  steps (Docs/DeveloperGuide.md, "Graphs in the Animation system"): its asset set also loads the graph's resources and
+  binds the graph to the skeleton; its `AnimationGraphInstance` is made on the main thread (again after a reload, keeping
+  parameter values by name and type); its job updates the graph and runs the pre-physics tasks. A graph whose tasks wait
+  for physics is finished in `OnLateUpdate`, after the fixed steps, at the transform the frame draws the entity at
+  (`Scene::GetDrawnTransform`, with its uniform scale): its probes are carried there and cast on the main thread in one
+  batch (`IPhysicsQueries::Raycast`), the post-physics tasks run on the job system, then its pose is published and the
+  attachments placed, all before the frame is drawn. Events from the active branch reach the
+  listeners once; the root's delta goes through `ApplyRootMotion`; unseen `WhenVisible` graphs update but run no task and
+  cast no probe.
 - **Root motion.** With `ApplyRootMotion` the root motion joint's horizontal travel and turn about +Y during the update
   are taken out of the pose and move the entity: measured per pass through the clip, split where the playhead crossed the
   loop boundary (`AdvanceEntry` counts the crossings, forward and backward, whole loops included), weighted by the

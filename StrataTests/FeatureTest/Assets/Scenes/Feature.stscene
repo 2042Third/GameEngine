@@ -2692,6 +2692,86 @@
 			},
 			{
 				"Components": {
+					"Animator": {
+						"ApplyRootMotion": false,
+						"Clip": "149C5DE55254DA1F",
+						"Controller": "F7A0000000000013",
+						"CullingMode": "AlwaysAnimate",
+						"Loop": true,
+						"PlayOnStart": false,
+						"Skeleton": "03B1B955BE45291A",
+						"Speed": 1
+					},
+					"Name": {
+						"Name": "Graph Rig"
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "AnimationGraphFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-6,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E0000000000093"
+			},
+			{
+				"Components": {
+					"Animator": {
+						"ApplyRootMotion": false,
+						"Clip": "149C5DE55254DA1F",
+						"Controller": "F7A0A10000000001",
+						"CullingMode": "AlwaysAnimate",
+						"Loop": true,
+						"PlayOnStart": false,
+						"Skeleton": "03B1B955BE45291A",
+						"Speed": 1
+					},
+					"Name": {
+						"Name": "Values Rig"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-7.5,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E0000000000094"
+			},
+			{
+				"Components": {
 					"MeshRenderer": {
 						"CastShadows": true,
 						"Material": "0000000000000000",

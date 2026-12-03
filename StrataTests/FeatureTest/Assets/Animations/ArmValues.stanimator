@@ -1,0 +1,426 @@
+{
+	"AnimationController": {
+		"BoneMasks": [],
+		"Graph": {
+			"Comments": [
+				{
+					"Id": "Note",
+					"Position": [
+						-960.0,
+						-160.0
+					],
+					"Size": [
+						480.0,
+						60.0
+					],
+					"Text": "Every value node type: the clip plays reversed while Raised, not crouched and Speed eases to the threshold; it restarts never (Walk is no crouch); Aim waits for a node that reads vectors"
+				}
+			],
+			"Links": [
+				{
+					"From": "ReadSpeed",
+					"Pin": "A",
+					"To": "Scaled"
+				},
+				{
+					"From": "Scaled",
+					"Pin": "Input",
+					"To": "Eased"
+				},
+				{
+					"From": "Eased",
+					"Pin": "Input",
+					"To": "Remapped"
+				},
+				{
+					"From": "Remapped",
+					"Pin": "Input",
+					"To": "Clamped"
+				},
+				{
+					"From": "Clamped",
+					"Pin": "Input",
+					"To": "Fast"
+				},
+				{
+					"From": "Clamped",
+					"Pin": "Input",
+					"To": "InBand"
+				},
+				{
+					"From": "InBand",
+					"Pin": "Switch",
+					"To": "Chosen"
+				},
+				{
+					"From": "Threshold",
+					"Pin": "True",
+					"To": "Chosen"
+				},
+				{
+					"From": "Chosen",
+					"Pin": "Input",
+					"To": "AtThreshold"
+				},
+				{
+					"From": "Threshold",
+					"Pin": "Comparand",
+					"To": "AtThreshold"
+				},
+				{
+					"From": "Fast",
+					"Pin": "Input0",
+					"To": "Either"
+				},
+				{
+					"From": "AtThreshold",
+					"Pin": "Input1",
+					"To": "Either"
+				},
+				{
+					"From": "Never",
+					"Pin": "Input2",
+					"To": "Either"
+				},
+				{
+					"From": "ReadStance",
+					"Pin": "Input",
+					"To": "Crouched"
+				},
+				{
+					"From": "Crouched",
+					"Pin": "Input",
+					"To": "Standing"
+				},
+				{
+					"From": "ReadRaised",
+					"Pin": "Input0",
+					"To": "Reverse"
+				},
+				{
+					"From": "Standing",
+					"Pin": "Input1",
+					"To": "Reverse"
+				},
+				{
+					"From": "Either",
+					"Pin": "Input2",
+					"To": "Reverse"
+				},
+				{
+					"From": "Gait",
+					"Pin": "Input",
+					"To": "Restart"
+				},
+				{
+					"From": "Reverse",
+					"Pin": "PlayInReverse",
+					"To": "Clip"
+				},
+				{
+					"From": "Restart",
+					"Pin": "ResetTime",
+					"To": "Clip"
+				},
+				{
+					"From": "Clip",
+					"Pin": "Pose",
+					"To": "$Result"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Clip",
+					"Name": "Clip",
+					"Position": [
+						480.0,
+						0.0
+					],
+					"Properties": {
+						"Clip": "149C5DE55254DA1F"
+					},
+					"Type": "Clip"
+				},
+				{
+					"Id": "ReadSpeed",
+					"Name": "ReadSpeed",
+					"Position": [
+						-960.0,
+						0.0
+					],
+					"Properties": {
+						"Parameter": "Speed"
+					},
+					"Type": "FloatParameter"
+				},
+				{
+					"Id": "ReadRaised",
+					"Name": "ReadRaised",
+					"Position": [
+						-960.0,
+						240.0
+					],
+					"Properties": {
+						"Parameter": "Raised"
+					},
+					"Type": "BoolParameter"
+				},
+				{
+					"Id": "ReadStance",
+					"Name": "ReadStance",
+					"Position": [
+						-960.0,
+						320.0
+					],
+					"Properties": {
+						"Parameter": "Stance"
+					},
+					"Type": "IDParameter"
+				},
+				{
+					"Id": "Scaled",
+					"Name": "Scaled",
+					"Position": [
+						-800.0,
+						0.0
+					],
+					"Properties": {
+						"Operator": "Multiply",
+						"ValueB": 2.0
+					},
+					"Type": "FloatMath"
+				},
+				{
+					"Id": "Eased",
+					"Name": "Eased",
+					"Position": [
+						-640.0,
+						0.0
+					],
+					"Properties": {
+						"EaseTime": 0.25,
+						"Easing": "InOutQuad"
+					},
+					"Type": "FloatEase"
+				},
+				{
+					"Id": "Remapped",
+					"Name": "Remapped",
+					"Position": [
+						-480.0,
+						0.0
+					],
+					"Properties": {
+						"InputEnd": 2.0
+					},
+					"Type": "FloatRemap"
+				},
+				{
+					"Id": "Clamped",
+					"Name": "Clamped",
+					"Position": [
+						-320.0,
+						0.0
+					],
+					"Properties": {
+						"Max": 0.9,
+						"Min": 0.1
+					},
+					"Type": "FloatClamp"
+				},
+				{
+					"Id": "Fast",
+					"Name": "Fast",
+					"Position": [
+						-160.0,
+						-80.0
+					],
+					"Properties": {
+						"Comparison": "Greater",
+						"Value": 0.8
+					},
+					"Type": "FloatCompare"
+				},
+				{
+					"Id": "InBand",
+					"Name": "InBand",
+					"Position": [
+						-160.0,
+						0.0
+					],
+					"Properties": {
+						"Max": 0.6,
+						"Min": 0.2
+					},
+					"Type": "FloatRangeCompare"
+				},
+				{
+					"Id": "Threshold",
+					"Name": "Threshold",
+					"Position": [
+						-320.0,
+						80.0
+					],
+					"Properties": {
+						"Value": 0.4
+					},
+					"Type": "ConstFloat"
+				},
+				{
+					"Id": "Chosen",
+					"Name": "Chosen",
+					"Position": [
+						-160.0,
+						80.0
+					],
+					"Properties": {
+						"FalseValue": 0.0
+					},
+					"Type": "FloatSwitch"
+				},
+				{
+					"Id": "AtThreshold",
+					"Name": "AtThreshold",
+					"Position": [
+						0.0,
+						80.0
+					],
+					"Properties": {
+						"Comparison": "NearEqual",
+						"Epsilon": 0.01
+					},
+					"Type": "FloatCompare"
+				},
+				{
+					"Id": "Never",
+					"Name": "Never",
+					"Position": [
+						0.0,
+						160.0
+					],
+					"Properties": {},
+					"Type": "ConstBool"
+				},
+				{
+					"DynamicInputs": 3,
+					"Id": "Either",
+					"Name": "Fast or at threshold",
+					"Position": [
+						160.0,
+						0.0
+					],
+					"Properties": {},
+					"Type": "Or"
+				},
+				{
+					"Id": "Crouched",
+					"Name": "Crouched",
+					"Position": [
+						-800.0,
+						320.0
+					],
+					"Properties": {
+						"IDs": [
+							{
+								"ID": "Crouch"
+							}
+						]
+					},
+					"Type": "IDCompare"
+				},
+				{
+					"Id": "Standing",
+					"Name": "Standing",
+					"Position": [
+						-640.0,
+						320.0
+					],
+					"Properties": {},
+					"Type": "Not"
+				},
+				{
+					"DynamicInputs": 3,
+					"Id": "Reverse",
+					"Name": "Reverse",
+					"Position": [
+						320.0,
+						0.0
+					],
+					"Properties": {},
+					"Type": "And"
+				},
+				{
+					"Id": "Gait",
+					"Name": "Gait",
+					"Position": [
+						-800.0,
+						400.0
+					],
+					"Properties": {
+						"Value": "Walk"
+					},
+					"Type": "ConstID"
+				},
+				{
+					"Id": "Restart",
+					"Name": "Restart",
+					"Position": [
+						-640.0,
+						400.0
+					],
+					"Properties": {
+						"IDs": [
+							{
+								"ID": "Crouch"
+							}
+						]
+					},
+					"Type": "IDCompare"
+				},
+				{
+					"Id": "Aim",
+					"Name": "Aim",
+					"Position": [
+						-960.0,
+						480.0
+					],
+					"Properties": {
+						"Value": [
+							0.0,
+							0.0,
+							1.0
+						]
+					},
+					"Type": "ConstVector"
+				}
+			],
+			"ResultPosition": [
+				640.0,
+				0.0
+			]
+		},
+		"Parameters": [
+			{
+				"Default": 0.5,
+				"Group": "Motion",
+				"Name": "Speed",
+				"Type": "Float"
+			},
+			{
+				"Default": true,
+				"Group": "",
+				"Name": "Raised",
+				"Type": "Bool"
+			},
+			{
+				"Group": "",
+				"Name": "Stance",
+				"Type": "ID"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationController",
+		"Version": 2
+	}
+}

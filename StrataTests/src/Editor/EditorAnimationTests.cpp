@@ -18,7 +18,9 @@
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/SceneServices.h>
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -34,6 +36,8 @@ namespace
 	constexpr const char* c_SwingClip = "B24808E5B27B99CD";
 	constexpr const char* c_ArmSkeleton = "03B1B955BE45291A";
 	constexpr const char* c_ArmRig = "F7E0000000000060";
+	// The feature scene's animator of the ArmGraph controller (an animation graph).
+	constexpr const char* c_GraphRig = "F7E0000000000093";
 
 	// An editor with a copy of the feature project open and its scene loaded.
 	struct AnimationHarness
@@ -173,6 +177,59 @@ TEST_SUITE("Editor.Animation")
 		CHECK(playing["playing"] == true);
 		CHECK(playing["parameters"]["Raised"] == false);
 		CHECK(playing["parameters"].contains("Speed"));
+		harness.Run("play.stop");
+	}
+
+	TEST_CASE("animation.info and animation.preview describe and pose animators of animation graphs")
+	{
+		AnimationHarness harness;
+		LoadAllAssets(*harness.Context.GetAssetManager());
+		const nlohmann::json editing = harness.Run("animation.info", { { "entity", c_GraphRig } });
+		CHECK(editing["playing"] == false);
+
+		// The preview plays the graph with the values given (the others at their defaults); values that do not fit the
+		// graph's parameters, and states (a graph has none), are refused.
+		const nlohmann::json posed = harness.Run("animation.preview", { { "entity", c_GraphRig }, { "time", 0.5 }, { "parameters", { { "Raised", false }, { "Speed", 2.0 } } } });
+		CHECK(posed["posed"] == true);
+		const EditorCommandResult wrongType = harness.Fail("animation.preview", { { "entity", c_GraphRig }, { "parameters", { { "Raised", 1.0 } } } });
+		CHECK(wrongType.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(wrongType.Error.find("'Raised' is a Bool, not a Float") != std::string::npos);
+		const EditorCommandResult unknown = harness.Fail("animation.preview", { { "entity", c_GraphRig }, { "parameters", { { "Nothing", true } } } });
+		CHECK(unknown.Error.find("no parameter 'Nothing'") != std::string::npos);
+		CHECK(harness.Fail("animation.preview", { { "entity", c_GraphRig }, { "parameters", nlohmann::json::array({ 1 }) } }).ErrorKind
+			== EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.preview", { { "entity", c_GraphRig }, { "parameters", { { "Speed", { { "x", 1 } } } } } }).ErrorKind
+			== EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.preview", { { "entity", c_GraphRig }, { "state", "Wave" } }).ErrorKind == EditorCommandError::InvalidParameters);
+		// Parameter values are for graphs.
+		CHECK(harness.Fail("animation.preview", { { "entity", c_ArmRig }, { "parameters", { { "Speed", 1.0 } } } }).ErrorKind
+			== EditorCommandError::InvalidParameters);
+		// live: the graph goes on playing after its pose, by the time the editor's updates give it.
+		const nlohmann::json live = harness.Run("animation.preview", { { "entity", c_GraphRig }, { "live", true } });
+		CHECK(live["posed"] == true);
+		AnimationPreview& preview = harness.Context.GetAnimationPreview();
+		const std::vector<std::pair<entt::entity, AnimationPreview::Request>> requests = preview.GetRequests();
+		CHECK(std::count_if(requests.begin(), requests.end(), [](const auto& request) { return request.second.Live; }) == 1);
+		const uint64_t updates = preview.GetStats().GraphUpdates;
+		preview.Update(0.05f);
+		CHECK(preview.GetStats().GraphUpdates == updates + 1);
+		harness.Run("animation.preview", { { "stop", true } });
+
+		// While playing: every parameter's value, and the nodes that ran.
+		harness.Run("play.start");
+		harness.Run("editor.wait", { { "frames", 3 } });
+		const nlohmann::json playing = harness.Run("animation.info", { { "entity", c_GraphRig } });
+		CHECK(playing["playing"] == true);
+		CHECK(playing["graph"] == true);
+		const nlohmann::json& parameters = playing["parameters"];
+		CHECK(parameters["Speed"].is_number());
+		CHECK(parameters["Raised"].is_boolean());
+		CHECK(parameters["Swing"].is_boolean());
+		CHECK(parameters["Heading"] == nlohmann::json::array({ 0.0, 0.0, 0.0 }));
+		CHECK(parameters["Stance"].is_null());
+		CHECK(parameters["LookAt"].is_null());
+		CHECK(std::find(playing["activeNodes"].begin(), playing["activeNodes"].end(), "Clip") != playing["activeNodes"].end());
+		CHECK_FALSE(playing.contains("state"));
 		harness.Run("play.stop");
 	}
 

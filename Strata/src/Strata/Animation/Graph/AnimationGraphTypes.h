@@ -54,22 +54,32 @@ namespace Strata
 	constexpr uint32_t GraphParameterTypeBit(GraphParameterType type) { return 1u << static_cast<uint32_t>(type); }
 	constexpr uint32_t c_AnyGraphParameterType = 0x3F;
 
-	// A rigid transform without scale: root motion deltas and world transforms of the graph.
+	// A translation, rotation and uniform scale (Esoterica's Transform): the graph's world transforms (the animator's entity,
+	// whose scale scales the model space poses are in) and root motion deltas (whose scale stays 1). With a scale of 1 every
+	// function gives what a rigid transform gives, bit for bit.
 	struct AnimationTransform
 	{
 		glm::vec3 Translation = glm::vec3(0.0f);
 		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		float Scale = 1.0f; // Uniform; positive and finite
 
-		glm::vec3 TransformPoint(const glm::vec3& point) const { return Translation + Rotation * point; }
+		glm::vec3 TransformPoint(const glm::vec3& point) const { return Translation + Rotation * (point * Scale); }
+		// Turns a direction (unit length stays unit length: the scale does not apply).
 		glm::vec3 TransformDirection(const glm::vec3& direction) const { return Rotation * direction; }
+		// An offset (a length in the space): rotated and scaled.
+		glm::vec3 TransformVector(const glm::vec3& vector) const { return Rotation * (vector * Scale); }
 		// The transform that undoes this one (world to character space for a world transform).
 		AnimationTransform GetInverse() const
 		{
 			const glm::quat inverse = glm::conjugate(Rotation);
-			return AnimationTransform { inverse * -Translation, inverse };
+			const float scale = 1.0f / Scale;
+			return AnimationTransform { inverse * (-Translation * scale), inverse, scale };
 		}
 		// This transform applied after `inner` (a child's transform relative to this one, made absolute).
-		AnimationTransform Compose(const AnimationTransform& inner) const { return AnimationTransform { TransformPoint(inner.Translation), Rotation * inner.Rotation }; }
+		AnimationTransform Compose(const AnimationTransform& inner) const
+		{
+			return AnimationTransform { TransformPoint(inner.Translation), Rotation * inner.Rotation, Scale * inner.Scale };
+		}
 
 		bool operator==(const AnimationTransform&) const = default;
 	};

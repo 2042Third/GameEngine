@@ -2252,8 +2252,8 @@ and `AudioSystem`, the built-in "Audio" scene system.
 An animation controller of version 2 (`.stanimator`, the same `AssetType::AnimationController`) holds an animation graph,
 Strata's port of Esoterica's (commit c99a946; MIT, `ThirdPartyNotices.md`): nodes compute values and poses, pose nodes
 record **pose tasks** that run afterwards, and **sync tracks** keep blended animations in phase. Version 1 controllers keep
-`AnimatorInstance` (their documents and `Perf.Animation.Evaluate1000` do not change); until the graph runtime plays graphs
-in `AnimationSystem`, an animator with a graph controller plays its clip and says so once. The parts, in
+`AnimatorInstance` (their documents and `Perf.Animation.Evaluate1000` do not change); `AnimationSystem` runs graphs beside
+them ([Graphs in the Animation system](#graphs-in-the-animation-system)). The parts, in
 `Strata/src/Strata/Animation/` and its `Graph/` folder:
 
 - **Sync tracks** (`SyncTrack`, `SyncTrackTime`, `SyncTrackTimeRange`): events that tile one loop (markers become events
@@ -2419,6 +2419,135 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
 - **Tests:** `Animation.Graph.Clip`, `.Parameters` and `.Blend`, with the test node types of `CoreGraphTestNodes.h`
   (`Tests::GetCoreTestNodeRegistry`: hand-made poses, a blend driver, a sync driver and a value sink); the feature
   project's `ArmGraph.stanimator` plays its clip through them.
+
+### Value nodes, cached poses, events and root motion
+
+The graph runtime's value nodes, cached poses, event semantics and root motion through blends (A1, part 1), ported from
+Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nodes (files named in
+`ThirdPartyNotices.md`):
+
+- **Value nodes** (category `Values/...`; one file per family, each with a `Register<Family>Nodes` line in
+  `RegisterAnimationGraphNodes`). They compute once per update (`WasUpdated`), read only the inputs their result needs,
+  register no tasks and never allocate after instantiation. Outputs are always finite.
+  - `Graph/ConstValueNodes.h`: `ConstBool`, `ConstFloat`, `ConstID` (an `EventID` string, hashed; empty is
+    `c_NoAnimationID`) and `ConstVector` output their `Value`.
+  - `Graph/BoolNodes.h`: `And` and `Or` take 2 to 16 dynamic `Input<N>` pins and stop at the first input that decides;
+    `Not` (unconnected: true).
+  - `Graph/FloatNodes.h`: `FloatCompare` (`Input` against `Comparand`, or the `Value` property unconnected;
+    `GreaterOrEqual`, `LessOrEqual`, `NearEqual` within `Epsilon`, `Greater`, `Less`), `FloatRangeCompare` (`Min`..`Max`,
+    `Inclusive`), `FloatMath` (`A` op `B` or `ValueB`; unary operators never read `B`; division and modulo by a divisor
+    within 1e-6 of 0 give 0; `ReturnAbsolute`, `ReturnNegated`; the static `Compute`), `FloatRemap` (clamped, either way
+    round; an input range of no length is a step at its start; the static `Remap`), `FloatClamp` (`Min` and `Max` in either
+    order), `FloatEase` (eases from where it is to its input over `EaseTime` seconds along `Easing`, starting over when
+    the input changes and snapping within 0.01; `EaseTime` 0 follows at once; `UseStartValue` starts from `StartValue`
+    instead of the first input) and `FloatSwitch` (the `True` or `False` input, or the `TrueValue` and `FalseValue`
+    properties, chosen by the Bool `Switch`; only the chosen input is read).
+  - `Graph/IDNodes.h`: `IDCompare` tests whether `Input` `Matches` (or `DoesNotMatch`) one of its `IDs` list; an empty
+    list matches no id (`c_NoAnimationID`).
+  - `Graph/Easing.h`: Esoterica's curves (`Linear`, then `In`, `Out`, `InOut` of Quad, Cubic, Quart, Quint, Sine, Expo,
+    Circ); `Easing::Evaluate(operation, t)` clamps `t` to [0, 1] (NaN is 0).
+  - Cut for now: `FloatSpring`, `FloatCurve`, the cached value nodes, angle math and vector nodes.
+- **Cached poses** (`Graph/CachedPose.h`): the instance owns a `CachedPoseStore` sized when it is made, never pooled
+  memory a worker lends, so a pose written in one update is there in the next on any thread. A node type declares how
+  many it holds (`AnimationNodeDescriptor::MaxCachedPoses`, at most `c_MaxCachedPosesPerNode`, pose nodes only); the
+  definition sums them (`GetCachedPoseCapacity`; a graph whose nodes hold more than `CachedPoseStore::c_MaxCachedPoses`
+  fails to compile). Nodes `Create` their poses when they initialize (`GraphContext::CachedPoses`; `c_NoCachedPose` when
+  the store is full, counted by `GetRefusedCount`) and `Destroy` them when they shut down. `CachedPoseWriteTask` passes
+  its dependency on and copies it into the cache; `CachedPoseReadTask` gives the cached pose (no pose, the rest pose,
+  while nothing was written). Tasks reach the store through `PoseTaskExecution::GetCachedPose`. A node whose update is
+  skipped (`WhenVisible`) writes nothing: what it read last stays.
+- **Events** (`SampledEvents.h`): every sample carries its weight, whether it came from the active branch and whether it
+  is ignored. A node that blends two results calls `SampledEventBuffer::BlendEventRanges(source, target, weight)` (the
+  ranges must be neighbors, source first: update source then target; weights scale by `1 - weight` and `weight` and
+  nested blends multiply), a branch being left updates with `GraphContext::Branch` Inactive and marks its range with
+  `MarkInactiveBranch`, and events that must not count are `MarkIgnoredAndClearWeights`. Queries (`ContainsGraphEvent`,
+  `ContainsSpecificGraphEvent`, `ContainsAnimationEvent`, whole buffer or range, optionally active branch only) skip
+  ignored events. `SampledEventTracker` (fixed capacity, reserved once) turns each update's samples into new,
+  continuing and ended events: samples of one event (`SampledEvent::IsSameEvent`: node, source event, id and kind) keep
+  the most relevant (`IsLessRelevant`: not ignored, active branch, heavier); immediate events are new every update they
+  are sampled; past its capacity events are dropped and counted.
+- **Root motion through the graph** (`Graph/PoseNodeResults.h`): nodes that blend results return
+  `PoseNodeResults::Blend(context, source, target, weight, mode, task)`, which sanitizes the weight, blends the deltas by
+  `RootMotionBlendMode` (`Blend`, `Additive`, `IgnoreSource`, `IgnoreTarget`; `AnimationBlender::BlendRootMotionDeltas`)
+  and the event ranges, so a blend's delta is its inputs' deltas combined as the blender combines poses. The graph's
+  delta at the root (`AnimationGraphInstance::Update`'s result) is what the animator applies:
+  `PoseNodeResults::ToRootMotionDelta` makes the version 1 `RootMotionDelta` (the move in the plane and the yaw) for
+  `AnimationSystem::ApplyRootMotion`.
+- **In the Animation system:** an animator playing a graph runs `AnimationGraphInstance::Update` and its tasks in its
+  job, feeds the root's `PoseNodeResult::Events` range to its own `SampledEventTracker` and converts the root's delta with
+  `ToRootMotionDelta` ([Graphs in the Animation system](#graphs-in-the-animation-system)).
+- **Tests:** `Animation.Graph.Values`, `.CachedPose`, `.Events` and `.Exactness` (a clip driven by every value node type
+  through a cached pose poses bit for bit as a version 1 state; value nodes, caches, events and root motion give the
+  same bits on 1 and 7 worker threads), with the test node types of `RuntimeGraphTestNodes.h`
+  (`Tests::GetRuntimeTestNodeRegistry`: a value recorder, a freeze through a cached pose, a node holding four cached
+  poses, a result blend, and clip sources with events); the feature project's `ArmValues.stanimator` uses every value
+  node type.
+
+### Graphs in the Animation system
+
+`AnimationSystem` runs animators whose controller is a graph that compiles beside version 1 animators (A1, part 2;
+Esoterica's `EntitySystem_Animation.cpp`, `Component_AnimationGraph.cpp` and `ResourceLoader_AnimationGraph.cpp` read for
+the stages). A graph that does not compile plays the animator's clip and is reported once, as before.
+
+- **Assets through the set:** the asset set of a graph controller loads the graph's resources by handle
+  (`AnimationGraphDefinition::GetResources`; a resource of a type the controller's registry does not accept for the
+  property, `AnimationNodeRegistry::AcceptsAssetType`, or one that fails to load, is missing: its node plays nothing and
+  the set reports it once), makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of
+  the clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. Animators wait while a
+  resource loads. Each change gives the set a new `GraphVersion`.
+- **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
+  `AnimationGraphInstance`, its event tracker and its local pose; it is made (again) in the synchronization step when the
+  set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type;
+  values given while the controller loads (`IAnimatorControl::SetFloat`... before it is known to be a graph) are kept
+  and applied once it is. The root motion setup is shared by the set (a `Ref`), so tasks waiting for physics keep a
+  valid pointer.
+- **World transforms:** graphs see the entity's position, rotation and uniform scale (`AnimationTransform::Scale`,
+  Esoterica's uniform-scale `Transform`): poses are in the entity's model space, which its scale scales, so a world-space
+  hit comes into a scaled character (the Third-Person robot's 0.4) through the scale. A non-uniform scale is taken as the
+  mean of its factors, with one warning per instance. Root motion deltas keep a scale of 1.
+- **Two stages:** the update's jobs run `Update` (at the entity's world transform, read on the main thread before the
+  jobs) and the pre-physics tasks; a graph whose tasks wait for physics publishes nothing yet (the pose before shows
+  meanwhile). `OnLateUpdate` (after the fixed steps) runs those graphs' post-physics stage at the transform the frame
+  draws the entity at (`Scene::GetDrawnTransform`: interpolated when the scene interpolates, so joints placed at hits land
+  on them where the skinned mesh is drawn, not up to a fixed step away). Their probes, requested in the world of the
+  update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
+  (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above the
+  animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's entity
+  does not stand on its own capsule), else the animator's body. Then the post-physics tasks run in jobs, and the poses
+  are published and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Graphs
+  without post-physics tasks publish in the update, as version 1 animators do.
+- **Culling:** an unseen `WhenVisible` graph still updates (events, root motion and parameters go on exactly as in a
+  visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time by running the
+  tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated
+  again: an update, even of zero seconds, consumes triggers and may take transitions, which wait for the game to go on.
+- **Events and root motion:** the tracker's new events from the active branch that are not ignored reach the listeners
+  (`IAnimationEventSource`, scripts' `OnAnimationEvent`) once, with no state name and time 0 (an event sampled twice in
+  the update it starts in, on both sides of a loop seam or in a state left and entered again, is new once, with its
+  most relevant sample). The tracker follows `c_GraphEventCapacity` (64) distinct events at once (more are dropped and
+  counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
+  through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
+- **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
+  not set a Trigger here; a Float must be finite). States belong to state machines: `Play`, `CrossFade` and `PlayClip`
+  refuse graph animators (they reach graph state machines once those land), and the state queries answer as for no
+  state. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
+  `animation.info`). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop` and `Clip` are
+  version 1's.
+- **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
+  `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
+  Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
+  start again. A live request (`Request::Live`, `animation.preview {live: true}`; what the graph editor's Parameters panel
+  uses) keeps one instance running after the pose at its time: `Update(deltaTime)` advances it by the frame's time (the
+  editor passes its frame time; at most `c_MaxLiveStep` per update), `SetParameters` gives the running graph the values
+  that changed (those no longer given go back to their defaults; a trigger the graph consumed fires again when given
+  true again) without starting it over, so transitions, blends and eases answer a change as in play, `SetPaused` holds it
+  and `Step` advances it by a time. `AnimationPreviewStats::GraphUpdates` counts the graph updates previews ran. A state
+  asked of a graph, or values asked of an animator without a graph that compiles, is the request's fault.
+- **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
+  (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
+  loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
+  paused frames that update nothing), `Animation.Graph.Preview`, `Animation.Sweep` (damaged version 2 documents
+  are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000` (provisional, target three
+  times `Evaluate1000`'s measurement); the feature scene's "Graph Rig" and "Values Rig".
 
 ## Physics
 
@@ -3961,7 +4090,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   transitions, defaultState}` and `animation.setController {controller, ...}` (the sections given replace the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
   | entity}` (a model's skeleton and clips, a skeleton's joints, a clip's channels, a controller's graph; an animator's
-  assets and, while playing, its state and parameters) and `animation.preview {entity, state?, clip?, time?, stop?}`:
+  assets and, while playing, its state and parameters; a graph's every parameter, the nodes its latest update ran and
+  its event count) and `animation.preview {entity, state?, clip?, time?, parameters?, live?, stop?}` (`parameters`: a
+  graph's values by name; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
   `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show their skeleton's
   rest pose, so skinned characters stand as in play before their first animation, or with `viewport.setSettings

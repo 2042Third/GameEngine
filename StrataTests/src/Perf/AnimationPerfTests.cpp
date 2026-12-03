@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Animation/AnimationTestUtils.h"
+#include "Animation/GraphTestHarness.h"
 #include "Animation/SkinnedMeshTestUtils.h"
 #include "Animation/TestSkinningPoses.h"
 #include "Asset/AssetTestUtils.h"
@@ -11,6 +12,7 @@
 #include "Strata/Animation/AnimationSystem.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/BuiltinAssets.h"
+#include "Strata/Core/JsonUtils.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Scene/Components.h"
@@ -38,6 +40,7 @@ namespace
 	constexpr uint64_t c_SwayHandle = 0xB101;
 	constexpr uint64_t c_NodHandle = 0xB102;
 	constexpr uint64_t c_ControllerHandle = 0xB201;
+	constexpr uint64_t c_GraphHandle = 0xB202;
 
 	// A chain of 60 joints, 0.1 apart.
 	Ref<Skeleton> CreateLongSkeleton()
@@ -108,6 +111,36 @@ namespace
 		return CreateController(std::move(data));
 	}
 
+	// An animation graph (version 2) of value nodes feeding a clip: Sway, played backwards while Speed is below 0 and the
+	// Hold flag is not set (FloatCompare, Not, And), restarted while Speed reaches 10 (never). Its parameters are compared
+	// every update: a graph's fixed costs over the clip's sampling.
+	std::vector<uint8_t> StoreValueGraph()
+	{
+		using Json = nlohmann::json;
+		Json nodes = Json::array();
+		nodes.push_back(NodeJson("Clip", "Clip", { { "Clip", "000000000000B101" } }));
+		nodes.push_back(NodeJson("Speed", "FloatParameter", { { "Parameter", "Speed" } }));
+		nodes.push_back(NodeJson("Hold", "BoolParameter", { { "Parameter", "Hold" } }));
+		nodes.push_back(NodeJson("Backwards", "FloatCompare", { { "Comparison", "Less" }, { "Value", 0.0 } }));
+		nodes.push_back(NodeJson("Free", "Not"));
+		nodes.push_back(NodeJson("Reverse", "And"));
+		nodes.push_back(NodeJson("Restart", "FloatCompare", { { "Comparison", "GreaterOrEqual" }, { "Value", 10.0 } }));
+		Json links = Json::array();
+		links.push_back(LinkJson("Speed", "Backwards", "Input"));
+		links.push_back(LinkJson("Hold", "Free", "Input"));
+		links.push_back(LinkJson("Backwards", "Reverse", "Input0"));
+		links.push_back(LinkJson("Free", "Reverse", "Input1"));
+		links.push_back(LinkJson("Speed", "Restart", "Input"));
+		links.push_back(LinkJson("Reverse", "Clip", "PlayInReverse"));
+		links.push_back(LinkJson("Restart", "Clip", "ResetTime"));
+		links.push_back(LinkJson("Clip", "$Result", "Pose"));
+		Json parameters = Json::array();
+		parameters.push_back({ { "Name", "Speed" }, { "Type", "Float" }, { "Default", 1.0 } });
+		parameters.push_back({ { "Name", "Hold" }, { "Type", "Bool" } });
+		const std::string text = JsonUtils::Dump(GraphControllerJson(GraphContentJson(std::move(nodes), std::move(links), std::move(parameters))));
+		return std::vector<uint8_t>(text.begin(), text.end());
+	}
+
 	// The assets of the animators, loaded, in the active asset manager while it exists.
 	class PerfAnimationAssets
 	{
@@ -119,7 +152,8 @@ namespace
 			m_Manager->AddStored(c_SwayHandle, AssetType::AnimationClip, CreateWholeBodyClip(glm::vec3(0.0f, 0.0f, 1.0f), "Sway")->Serialize(), "Perf/Sway");
 			m_Manager->AddStored(c_NodHandle, AssetType::AnimationClip, CreateWholeBodyClip(glm::vec3(1.0f, 0.0f, 0.0f), "Nod")->Serialize(), "Perf/Nod");
 			m_Manager->AddStored(c_ControllerHandle, AssetType::AnimationController, StoreController(*CreateCrossFadeController()), "Perf/CrossFade.stanimator");
-			for (const uint64_t handle : { c_SkeletonHandle, c_SwayHandle, c_NodHandle, c_ControllerHandle })
+			m_Manager->AddStored(c_GraphHandle, AssetType::AnimationController, StoreValueGraph(), "Perf/Values.stanimator");
+			for (const uint64_t handle : { c_SkeletonHandle, c_SwayHandle, c_NodHandle, c_ControllerHandle, c_GraphHandle })
 				REQUIRE(m_Manager->LoadAssetSync(UUID(handle)));
 		}
 
@@ -134,8 +168,8 @@ namespace
 		Ref<FakeAssetManager> m_Manager = CreateRef<FakeAssetManager>();
 	};
 
-	// `count` animators in a grid, playing the cross-fading controller at slightly different speeds.
-	void CreateAnimators(Scene& scene, uint32_t count, AnimatorCullingMode culling)
+	// `count` animators in a grid, playing the cross-fading controller (or another) at slightly different speeds.
+	void CreateAnimators(Scene& scene, uint32_t count, AnimatorCullingMode culling, uint64_t controller = c_ControllerHandle)
 	{
 		for (uint32_t index = 0; index < count; index++)
 		{
@@ -143,7 +177,7 @@ namespace
 			entity.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(index % 100) * 2.0f, 0.0f, static_cast<float>(index / 100) * 2.0f);
 			AnimatorComponent& animator = entity.AddComponent<AnimatorComponent>();
 			animator.Skeleton = UUID(c_SkeletonHandle);
-			animator.Controller = UUID(c_ControllerHandle);
+			animator.Controller = UUID(controller);
 			animator.Speed = 0.9f + 0.2f * static_cast<float>(index) / static_cast<float>(count);
 			animator.CullingMode = culling;
 		}
@@ -179,6 +213,30 @@ TEST_SUITE("Perf.Animation")
 		for (const auto [handle, component] : scene.GetRegistry().view<AnimatorComponent>().each())
 			blending += system->FindInstance(Entity(handle, &scene))->IsInTransition() ? 1 : 0;
 		CHECK(blending > 900);
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("A frame of 1,000 animators of 60 joints, each running an animation graph of value nodes and a clip")
+	{
+		Perf::ScopedApplicationJobSystem jobs;
+		PerfAnimationAssets assets;
+		Scene scene("Graphs");
+		CreateAnimators(scene, 1'000, AnimatorCullingMode::AlwaysAnimate, c_GraphHandle);
+		scene.OnRuntimeStart();
+		AnimationSystem* system = scene.GetSystem<AnimationSystem>();
+		REQUIRE(system);
+		for (int frame = 0; frame < 40; frame++)
+			scene.OnUpdateRuntime(1.0f / 60.0f);
+		Perf::CheckBudgetConfirmed("Perf.Animation.Graph1000", [&]
+		{
+			const Perf::Measurement frame = Perf::Measure("Perf.Animation.Graph1000", 10, 60, [&]
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+			});
+			CHECK(system->GetStats().Graphs == 1'000);
+			CHECK(system->GetStats().Evaluated == 1'000);
+			return frame.MedianMs;
+		});
 		scene.OnRuntimeStop();
 	}
 

@@ -1,6 +1,9 @@
 #include "FeatureTest/FeatureTestUtils.h"
 
 #include "Scripting/ScriptTestUtils.h"
+#include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
+#include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/GameUI/GameUIScene.h"
 #include "Strata/Input/Input.h"
@@ -462,6 +465,20 @@ namespace Strata::Tests
 
 		// The fragile probe destroyed itself when it landed (inside its OnCollisionEnter).
 		CHECK_FALSE(scene.FindEntityByName("Fragile Probe").IsValid());
+
+		// The animation graphs ran in the Animation system: the arm graph with the values its script gave it, the values graph
+		// with its value nodes updated.
+		const AnimationSystem* animation = scene.GetSystem<AnimationSystem>();
+		REQUIRE(animation != nullptr);
+		const AnimationGraphInstance* armGraph = animation->FindGraphInstance(RequireEntity(scene, "Graph Rig"));
+		REQUIRE(armGraph != nullptr);
+		const int32_t speed = armGraph->FindParameter("Speed");
+		REQUIRE(speed >= 0);
+		CHECK(armGraph->GetParameters()[static_cast<size_t>(speed)].Float == 0.75f);
+		const AnimationGraphInstance* valuesGraph = animation->FindGraphInstance(RequireEntity(scene, "Values Rig"));
+		REQUIRE(valuesGraph != nullptr);
+		CHECK(valuesGraph->GetActiveNodes().size() > 10);
+		CHECK(animation->GetStats().Graphs == 2);
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)
