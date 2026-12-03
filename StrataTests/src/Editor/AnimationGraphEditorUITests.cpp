@@ -429,6 +429,27 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		}
 	}
 
+	TEST_CASE("Copying a node whose name is not valid UTF-8 puts replacement characters on the clipboard instead of throwing")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addNode", { { "type", "Test.Clock" }, { "id", "Clock" } });
+		// A hand-edited document: the name's last byte starts no UTF-8 sequence.
+		data.Graphs[0].Nodes[0].Name = std::string("Clock") + static_cast<char>(0xFF);
+		GraphEditorHarness editor(std::move(data));
+		editor.Frames(2);
+		const AnimationGraphCanvas& canvas = editor.View.GetCanvas();
+		editor.Click(canvas.CanvasToScreen(glm::vec2(-300.0f, 300.0f)));
+		editor.State.SetSelection({ "Clock" });
+		editor.Frames(2);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Harness.SetKey(ImGuiKey_C, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_C, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		CHECK(editor.Harness.GetClipboard().find("Clock\xEF\xBF\xBD") != std::string::npos); // U+FFFD, the replacement character
+	}
+
 	TEST_CASE("The Parameters view adds, renames and retypes parameters through setParameters; preview values stay in the editor")
 	{
 		GraphEditorHarness editor(MakeDocument(), SideView::Parameters);
