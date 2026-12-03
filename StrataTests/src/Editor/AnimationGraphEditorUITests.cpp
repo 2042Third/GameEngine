@@ -972,12 +972,23 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.MaskSkeleton = CreateArmSkeleton();
 		editor.MaskPose = AnimationBoneMaskPose::None;
 		editor.Frames(2);
-		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint").starts_with("Select an entity with an Animator"));
+		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint") == "Select an animator to see the mask");
 
-		// An animator that stands still while the scene is edited.
+		// An animator that stands still while the scene is edited: one short line, the joints keep the panel.
 		editor.MaskPose = AnimationBoneMaskPose::Still;
 		editor.Frames(2);
-		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint").find("preview the graph from Parameters") != std::string::npos);
+		const std::string still = ProbeText("AnimationGraph.BoneMasks.ViewportHint");
+		CHECK(still.find("play or preview") != std::string::npos);
+		const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("AnimationGraph.BoneMasks.ViewportHint");
+		CHECK(hint->Max.y - hint->Min.y <= ImGui::GetTextLineHeightWithSpacing());
+
+		// No skeleton chosen: the field names the one the joints come from, the selected animator's (dimmed; this one has no
+		// asset name), never "None".
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Skeleton") == "Selected animator's");
+		editor.State.SetMaskSkeleton(UUID(0xF7A00000000000FFull));
+		editor.Frames(2);
+		CHECK(ProbeText("AnimationGraph.BoneMasks.Skeleton") != "Selected animator's");
+		editor.State.SetMaskSkeleton(UUID::Null());
 
 		// Moving: the Scene view shows what is wanted, nothing to say.
 		editor.MaskPose = AnimationBoneMaskPose::Moving;
@@ -1005,7 +1016,6 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.MaskSkeleton = skeleton;
 		editor.Frames(3);
 
-		const float fontSize = ImGui::GetFontSize();
 		const float right = ImGui::GetIO().DisplaySize.x;
 		for (const std::string& name : names)
 		{
@@ -1015,8 +1025,8 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 			const std::optional<UI::ItemProbe::Item> weight = UI::ItemProbe::Find(key + ".Weight");
 			REQUIRE(label.has_value());
 			REQUIRE(weight.has_value());
-			// Room for at least four characters of the name before the weight.
-			CHECK(label->Min.x + 2.0f * fontSize <= weight->Min.x);
+			// Room for at least ten characters of the name before the weight.
+			CHECK(label->Min.x + ImGui::CalcTextSize("LongJointN").x <= weight->Min.x);
 			CHECK(weight->Max.x <= right);
 		}
 		const std::optional<UI::ItemProbe::Item> toggle = UI::ItemProbe::Find("AnimationGraph.BoneMasks.ShowInViewport");
@@ -1027,5 +1037,84 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		// It still turns the Scene view's colors off.
 		editor.Click("AnimationGraph.BoneMasks.ShowInViewport");
 		CHECK_FALSE(editor.State.GetBoneMaskOverlay().Enabled);
+	}
+
+	TEST_CASE("Enter in a joint picker's search picks the name typed, else the only match, else the text as typed")
+	{
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addNode", { { "type", "Test.Offset" }, { "id", "Offset" } });
+		GraphEditorHarness editor(std::move(data), SideView::Properties);
+		editor.State.SetSelection({ "Offset" });
+		Ref<Skeleton> skeleton = CreateArmSkeleton();
+		editor.PropertiesSkeleton = skeleton;
+		editor.Frames(2);
+		auto pickByEnter = [&editor](std::string_view text)
+		{
+			editor.Click("AnimationGraph.Properties.Offset.Joint");
+			editor.Harness.TypeText(text);
+			editor.Frames(2);
+			editor.Harness.SetKey(ImGuiKey_Enter, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Enter, false);
+			editor.Frames(2);
+			// The list closed.
+			CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Properties.Offset.Joint.Search").has_value());
+			return std::get<std::string>(editor.Data.FindNode("Offset")->Properties[2]);
+		};
+		CHECK(pickByEnter("wrist") == "Wrist"); // The name, case ignored
+		CHECK(pickByEnter("lbo") == "Elbow");   // The only match
+		CHECK(pickByEnter("Toe") == "Toe");     // No match: as typed
+		CHECK(editor.Edits.size() == 3);
+
+		// The view keeps no skeleton between frames: once its owner lets go of it, it is gone.
+		const WeakRef<Skeleton> weak = skeleton;
+		skeleton.reset();
+		editor.PropertiesSkeleton.reset();
+		editor.Frames(1);
+		CHECK(weak.expired());
+	}
+
+	TEST_CASE("Frame all fits the graph into the view again, from the bar's button and with F, in a flow graph and a state machine")
+	{
+		GraphEditorHarness editor(MakeMachineDocument());
+		editor.Frames(2);
+		AnimationGraphCanvas& canvas = editor.View.GetCanvas();
+		const ImVec2 fitted = canvas.FindNodeTitle("Locomotion").value();
+		const ImVec2 middle((canvas.GetCanvasMin().x + canvas.GetCanvasMax().x) * 0.5f, (canvas.GetCanvasMin().y + canvas.GetCanvasMax().y) * 0.5f);
+		const ImVec2 panned(middle.x + 500.0f, middle.y + 250.0f);
+		editor.Drag(middle, panned, ImGuiMouseButton_Right);
+		REQUIRE(canvas.FindNodeTitle("Locomotion")->x > fitted.x + 400.0f);
+		editor.Click("AnimationGraph.FrameAll");
+		CHECK(canvas.FindNodeTitle("Locomotion")->x == doctest::Approx(fitted.x));
+		CHECK(canvas.FindNodeTitle("Locomotion")->y == doctest::Approx(fitted.y));
+
+		// F, with the canvas focused (a click on empty canvas).
+		editor.Drag(middle, panned, ImGuiMouseButton_Right);
+		editor.Click(ImVec2(canvas.GetCanvasMin().x + 10.0f, canvas.GetCanvasMax().y - 10.0f));
+		REQUIRE(canvas.FindNodeTitle("Locomotion")->x > fitted.x + 400.0f);
+		editor.Harness.SetKey(ImGuiKey_F, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_F, false);
+		editor.Frames(2);
+		CHECK(canvas.FindNodeTitle("Locomotion")->x == doctest::Approx(fitted.x));
+
+		// The machine's states.
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.Frames(3);
+		const ImVec2 run = editor.StateAt("Run");
+		AnimationStateMachineCanvas& machine = editor.View.GetStateMachineCanvas();
+		const ImVec2 machineMiddle((machine.GetCanvasMin().x + machine.GetCanvasMax().x) * 0.5f, (machine.GetCanvasMin().y + machine.GetCanvasMax().y) * 0.5f);
+		editor.Drag(machineMiddle, ImVec2(machineMiddle.x - 400.0f, machineMiddle.y + 200.0f), ImGuiMouseButton_Right);
+		REQUIRE(editor.StateAt("Run").x < run.x - 300.0f);
+		editor.Click("AnimationGraph.FrameAll");
+		CHECK(editor.StateAt("Run").x == doctest::Approx(run.x));
+		editor.Drag(machineMiddle, ImVec2(machineMiddle.x - 400.0f, machineMiddle.y + 200.0f), ImGuiMouseButton_Right);
+		editor.Click(ImVec2(machine.GetCanvasMax().x - 10.0f, machine.GetCanvasMin().y + 10.0f));
+		editor.Harness.SetKey(ImGuiKey_F, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_F, false);
+		editor.Frames(2);
+		CHECK(editor.StateAt("Run").x == doctest::Approx(run.x));
+		CHECK(editor.Edits.empty());
 	}
 }

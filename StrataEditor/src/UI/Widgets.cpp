@@ -16,6 +16,7 @@
 #include <cctype>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -832,11 +833,14 @@ namespace Strata::UI
 	bool NameCombo(const char* id, std::string_view value, std::span<const std::string> names, std::string& outName, bool allowNone,
 		const char* missingTooltip)
 	{
-		// One combo is open at a time: its search text, and the names that match it (kept while the text and list stay).
+		// One combo is open at a time: its search text, and the names that match it (kept while the text and the names stay:
+		// the names are compared by their contents, since a list rebuilt at the same address, a skeleton reimported, may hold
+		// others).
 		static std::string s_Filter;
 		static std::string s_MatchedFilter;
-		static const std::string* s_MatchedNames = nullptr;
-		static size_t s_MatchedCount = 0;
+		static uint64_t s_MatchedNames = 0;
+		static size_t s_MatchedCount = 0; // With the hash: the matches index into a list of this size
+		static bool s_Matched = false;
 		static std::vector<uint32_t> s_Matches;
 		const ThemeColors& colors = GetThemeColors();
 		const bool known = value.empty() || std::find(names.begin(), names.end(), value) != names.end();
@@ -858,20 +862,35 @@ namespace Strata::UI
 			if (ImGui::IsWindowAppearing())
 			{
 				s_Filter.clear();
-				s_MatchedNames = nullptr;
+				s_Matched = false;
 				ImGui::SetKeyboardFocusHere();
 			}
 			const std::string searchId = std::string(id) + ".Search";
+			// Enter in the search field picks (the field was typed in up to this frame: Enter ends its edit).
+			ImGui::PushID(searchId.c_str());
+			const ImGuiID searchField = ImGui::GetID("##Search");
+			ImGui::PopID();
+			const bool searching = ImGui::GetActiveID() == searchField;
 			SearchField(searchId.c_str(), s_Filter, "Search");
+			const bool enter = searching && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 			auto lower = [](std::string_view text)
 			{
 				std::string result(text);
 				std::transform(result.begin(), result.end(), result.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
 				return result;
 			};
-			if (s_MatchedNames != names.data() || s_MatchedCount != names.size() || s_MatchedFilter != s_Filter)
+			// FNV-1a over the names and their ends: a few hundred joints cost microseconds while the combo is open.
+			uint64_t namesHash = 14695981039346656037ull;
+			for (const std::string& name : names)
 			{
-				s_MatchedNames = names.data();
+				for (const char character : name)
+					namesHash = (namesHash ^ static_cast<unsigned char>(character)) * 1099511628211ull;
+				namesHash = (namesHash ^ 0xFFu) * 1099511628211ull;
+			}
+			if (!s_Matched || s_MatchedNames != namesHash || s_MatchedCount != names.size() || s_MatchedFilter != s_Filter)
+			{
+				s_Matched = true;
+				s_MatchedNames = namesHash;
 				s_MatchedCount = names.size();
 				s_MatchedFilter = s_Filter;
 				s_Matches.clear();
@@ -881,6 +900,19 @@ namespace Strata::UI
 					if (filter.empty() || lower(names[index]).find(filter) != std::string::npos)
 						s_Matches.push_back(static_cast<uint32_t>(index));
 				}
+			}
+			if (enter && !s_Filter.empty())
+			{
+				// The name typed exactly (case ignored), else the only match, else the text as typed.
+				const std::string filter = lower(s_Filter);
+				const auto exact = std::find_if(s_Matches.begin(), s_Matches.end(), [&](uint32_t index) { return lower(names[index]) == filter; });
+				if (exact != s_Matches.end())
+					outName = names[*exact];
+				else if (s_Matches.size() == 1)
+					outName = names[s_Matches[0]];
+				else
+					outName = s_Filter;
+				picked = true;
 			}
 			if (allowNone && s_Filter.empty())
 			{

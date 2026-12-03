@@ -11,6 +11,7 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/PhysicsLayerSettings.h>
 #include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
@@ -18,6 +19,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -273,6 +275,85 @@ namespace Strata
 					UI::ItemProbe::Record(ProbeKey(options.ProbeKey, "Hint"), false, 0, c_Hint);
 				ImGui::EndCombo();
 			}
+			return result;
+		}
+
+		// A mask of collision layers (PropertyFlags::PhysicsLayerMask), a bit per layer, chosen by the names the project gives its
+		// layers: Everything, Nothing, then a check box per layer: the default layer 0, the named ones, and the unnamed ones the
+		// mask treats unlike most unnamed layers (a script set them; Everything lists no unnamed layer, a mask of one unnamed
+		// layer lists it). Its preview names up to two layers, else counts them. The
+		// probe records Everything and Nothing under "<key>.Everything" and "<key>.Nothing", each layer's box under
+		// "<key>.<index>" and the hint under "<key>.Hint".
+		PropertyEditResult DrawPhysicsLayerMask(uint32_t& value, const Scene& scene, const PropertyWidgetOptions& options)
+		{
+			PropertyEditResult result;
+			const PhysicsLayerSettings& layers = scene.GetPhysicsLayers();
+			std::string preview;
+			if (options.Mixed)
+				preview = c_MixedText;
+			else if (value == PhysicsLayerSettings::c_AllLayersMask)
+				preview = "Everything";
+			else if (value == 0)
+				preview = "Nothing";
+			else
+			{
+				const int count = std::popcount(value);
+				if (count > 2)
+					preview = fmt::format("{} layers", count);
+				else
+				{
+					for (uint32_t layer = 0; layer < c_PhysicsLayerCount; layer++)
+					{
+						if ((value & (1u << layer)) != 0)
+							preview += preview.empty() ? layers.GetDisplayName(layer) : ", " + layers.GetDisplayName(layer);
+					}
+				}
+			}
+			if (!BeginChoice(preview, options.ProbeKey))
+				return result;
+			const auto probe = [&options](std::string_view name) { return options.ProbeKey.empty() ? std::string() : ProbeKey(options.ProbeKey, name); };
+			const auto set = [&](uint32_t mask)
+			{
+				result.Changed = mask != value || options.Mixed;
+				value = mask;
+			};
+			if (Choice("Everything", value == PhysicsLayerSettings::c_AllLayersMask && !options.Mixed, -1, probe("Everything")))
+				set(PhysicsLayerSettings::c_AllLayersMask);
+			if (Choice("Nothing", value == 0 && !options.Mixed, -2, probe("Nothing")))
+				set(0);
+			ImGui::Separator();
+			uint32_t unnamed = 0;
+			uint32_t unnamedSet = 0;
+			for (uint32_t layer = 1; layer < c_PhysicsLayerCount; layer++)
+			{
+				if (layers.Names[layer].empty())
+				{
+					unnamed++;
+					unnamedSet += (value >> layer) & 1u;
+				}
+			}
+			const bool mostUnnamedSet = unnamedSet * 2 > unnamed;
+			for (uint32_t layer = 0; layer < c_PhysicsLayerCount; layer++)
+			{
+				const uint32_t bit = 1u << layer;
+				if (layer != 0 && layers.Names[layer].empty() && (((value & bit) != 0) == mostUnnamedSet || options.Mixed))
+					continue;
+				bool checked = (value & bit) != 0 && !options.Mixed;
+				const std::string label = layers.GetDisplayName(layer);
+				ImGui::PushID(static_cast<int>(layer));
+				// A check box keeps the list open: layers are toggled one after another.
+				if (ImGui::Checkbox(label.c_str(), &checked))
+					set(options.Mixed ? (checked ? bit : 0u) : (checked ? value | bit : value & ~bit));
+				ImGui::PopID();
+				if (!options.ProbeKey.empty())
+					UI::ItemProbe::Record(probe(std::to_string(layer)), true, 0, label);
+			}
+			constexpr const char* c_Hint = "Name more layers in Project Settings > Collision Layers";
+			ImGui::Separator();
+			ImGui::TextDisabled("%s", c_Hint);
+			if (!options.ProbeKey.empty())
+				UI::ItemProbe::Record(probe("Hint"), false, 0, c_Hint);
+			ImGui::EndCombo();
 			return result;
 		}
 
@@ -690,7 +771,7 @@ namespace Strata
 				ImGui::GetColorU32(hasValue || mixed ? colors.Text : colors.TextSecondary), text.c_str());
 			drawList->PopClipRect();
 			if (!probeKey.empty())
-				UI::ItemProbe::Record(probeKey);
+				UI::ItemProbe::Record(probeKey, true, 0, text);
 			return clicked;
 		}
 
@@ -717,11 +798,18 @@ namespace Strata
 			PropertyEditResult result;
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const AssetType type = handle.IsValid() ? AssetManager::GetAssetType(handle) : property.AssetFilter;
-			const std::string label = GetAssetLabel(handle);
+			const std::string label = !handle.IsValid() && !options.NoneLabel.empty() ? std::string(options.NoneLabel) : GetAssetLabel(handle);
 			if (ReferenceButton(UI::GetAssetTypeIcon(type), label, options.Mixed, handle.IsValid(), options.ProbeKey))
 				ImGui::OpenPopup("AssetPicker");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", handle.IsValid() ? label.c_str() : "Click to choose an asset, or drag one here from the Content Browser");
+			{
+				if (handle.IsValid())
+					ImGui::SetTooltip("%s", label.c_str());
+				else if (!options.NoneLabel.empty())
+					ImGui::SetTooltip("None is chosen: %s is used in its place. Click to choose an asset, or drag one here from the Content Browser", label.c_str());
+				else
+					ImGui::SetTooltip("Click to choose an asset, or drag one here from the Content Browser");
+			}
 			if (ImGui::BeginDragDropTarget())
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::c_Asset); payload && payload->DataSize == static_cast<int>(sizeof(AssetHandle)))
@@ -950,6 +1038,11 @@ namespace Strata
 				if (HasFlag(property.Flags, PropertyFlags::PhysicsLayer))
 				{
 					result = DrawPhysicsLayer(number, scene, options);
+					break;
+				}
+				if (HasFlag(property.Flags, PropertyFlags::PhysicsLayerMask))
+				{
+					result = DrawPhysicsLayerMask(number, scene, options);
 					break;
 				}
 				const uint32_t min = property.HasRange() ? static_cast<uint32_t>(std::max(property.Min, 0.0f)) : 0u;

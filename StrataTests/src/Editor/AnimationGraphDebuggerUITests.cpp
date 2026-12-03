@@ -21,6 +21,7 @@
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <optional>
 #include <string>
@@ -111,6 +112,20 @@ TEST_SUITE("Editor.UI.AnimationGraph.Debugger")
 		CHECK(ProbeText("AnimationGraph.Debugger.Mode") == "Live");
 		CHECK(ProbeText("AnimationGraph.Debugger.Parameter.Raised") == "true");
 		CHECK(ProbeText("AnimationGraph.Debugger.Task.0") != "<not drawn>");
+		// In the bottom dock (beside the Console) the stages fit their column, and the node column shows each node's own id
+		// whole (a long path loses its start).
+		for (size_t task = 0; UI::ItemProbe::Find(fmt::format("AnimationGraph.Debugger.Stage.{}", task)).has_value(); task++)
+		{
+			const UI::ItemProbe::Item stage = *UI::ItemProbe::Find(fmt::format("AnimationGraph.Debugger.Stage.{}", task));
+			CAPTURE(stage.Text);
+			CHECK(ImGui::CalcTextSize(stage.Text.c_str()).x <= stage.Max.x - stage.Min.x + 0.5f);
+			const std::string node = ProbeText(fmt::format("AnimationGraph.Debugger.Node.{}", task));
+			CAPTURE(node);
+			CHECK(node != "<not drawn>");
+			const size_t slash = node.rfind('/');
+			CHECK(node.substr(slash == std::string::npos ? 0 : slash + 1).find("â¦") == std::string::npos);
+		}
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Debugger.Stage.0").has_value());
 		CHECK(IsRaised(editor));
 
 		// Record a few updates raised, then lowered through the panel.

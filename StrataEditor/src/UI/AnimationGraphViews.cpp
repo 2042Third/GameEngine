@@ -689,9 +689,17 @@ namespace Strata
 		const Ref<const Skeleton>& skeleton)
 	{
 		ST_PROFILE_FUNCTION();
+		// The skeleton lives for this frame only: the view keeps no asset between frames (the manager may let it go, or a
+		// reimport replace it).
+		m_Skeleton = skeleton.get();
+		DrawSelection(state, document, scene);
+		m_Skeleton = nullptr;
+	}
+
+	void AnimationGraphPropertiesView::DrawSelection(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
+	{
 		if (!document.Data || !document.Registry)
 			return;
-		m_Skeleton = skeleton;
 		const AnimationGraphData& data = *document.Data;
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const std::vector<std::string>& selection = state.GetSelection();

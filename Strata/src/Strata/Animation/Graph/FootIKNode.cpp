@@ -415,6 +415,7 @@ namespace Strata
 		AnimationNodePropertyDescriptor layerMask;
 		layerMask.Info.Name = "LayerMask";
 		layerMask.Info.Type = PropertyType::UInt;
+		layerMask.Info.Flags = PropertyFlags::PhysicsLayerMask;
 		layerMask.Info.Tooltip = "The collision layers the ground probes hit (a bit per layer of the project's collision layers)";
 		layerMask.Default = 0xFFFFFFFFu;
 		descriptor.Properties.push_back(std::move(layerMask));

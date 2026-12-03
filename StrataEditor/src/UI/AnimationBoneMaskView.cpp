@@ -12,13 +12,17 @@
 #include <Strata/Animation/Graph/AnimationGraphBinding.h>
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Skeleton.h>
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Scene.h>
 
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cfloat>
+#include <optional>
+#include <string>
 
 namespace Strata
 {
@@ -258,13 +262,18 @@ namespace Strata
 	{
 		if (!m_ShowInViewport || pose == AnimationBoneMaskPose::Moving)
 			return;
-		const char* hint = pose == AnimationBoneMaskPose::None ? "Select an entity with an Animator to see the mask on its joints in the Scene view"
-			: "The Scene view shows the mask on the pose the character stands in while the scene is edited (the rest pose, or the first frame: "
-			  "the Scene view's Animation menu). Play, or preview the graph from Parameters, to see it on a moving pose";
+		// One short line, so that the joints keep the panel; the rest in its tooltip.
+		const bool none = pose == AnimationBoneMaskPose::None;
+		const char* hint = none ? "Select an animator to see the mask" : "Still pose: play or preview to see it move";
+		const char* details = none ? "The Scene view colors the joints of the selected entity's Animator by their weight in the mask"
+			: "While the scene is edited, the Scene view shows the mask on the pose the character stands in (the rest pose, or the first "
+			  "frame: the Scene view's Animation menu). Play, or preview the graph from Parameters, to see it on a moving pose";
 		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
 		ImGui::TextWrapped("%s %s", Icons::Info, hint);
 		ImGui::PopStyleColor();
 		UI::ItemProbe::Record("AnimationGraph.BoneMasks.ViewportHint", true, 0, hint);
+		if (UI::IsTooltipDue() && ImGui::IsItemHovered())
+			ImGui::SetTooltip("%s", details);
 	}
 
 	void AnimationBoneMaskView::DrawJoints(const AnimationGraphBoneMask& mask, const Skeleton& skeleton, Scene& scene)
@@ -273,13 +282,23 @@ namespace Strata
 		if (!ImGui::BeginTable("##Joints", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV))
 			return;
 		ImGui::TableSetupScrollFreeze(0, 1);
-		// The names take what the weight, its check box and reset button leave: a narrow panel still shows them.
+		// The names take what the weight, its check box and reset button leave: compact columns (the feather column headed by an
+		// icon) keep the names readable in a panel docked beside the Hierarchy.
 		const float fontSize = ImGui::GetFontSize();
 		ImGui::TableSetupColumn("Joint", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, fontSize * 3.5f);
-		ImGui::TableSetupColumn("Feather", ImGuiTableColumnFlags_WidthFixed, std::max(ImGui::CalcTextSize("Feather").x, ImGui::GetFrameHeight()));
+		ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, std::max(ImGui::CalcTextSize("0.000").x + ImGui::GetStyle().FramePadding.x * 2.0f,
+			ImGui::CalcTextSize("Weight").x));
+		ImGui::TableSetupColumn(Icons::Waves, ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
 		ImGui::TableSetupColumn("##Reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
-		ImGui::TableHeadersRow();
+		ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+		for (int column = 0; column < 4; column++)
+		{
+			if (!ImGui::TableSetColumnIndex(column))
+				continue;
+			ImGui::TableHeader(ImGui::TableGetColumnName(column));
+			if (column == 2 && UI::IsTooltipDue() && ImGui::IsItemHovered())
+				ImGui::SetTooltip("Feather: the weight interpolated along the chain between the weighted joints around it");
+		}
 		const PropertyInfo& weightInfo = GetWeightInfo();
 		static const PropertyInfo s_Feather = { .Name = "Feather", .Tooltip = "Interpolates the weight along the chain between the weighted joints around it",
 			.Type = PropertyType::Bool };
@@ -300,8 +319,8 @@ namespace Strata
 				ImGui::TableNextRow();
 
 				ImGui::TableNextColumn();
-				// Indented by depth, at most a third of the column: deep chains (fingers) keep their names readable.
-				const float indent = std::min(static_cast<float>(joint.Depth) * ImGui::GetStyle().IndentSpacing * 0.5f, ImGui::GetContentRegionAvail().x / 3.0f);
+				// Indented by depth, at most a tenth of the column: deep chains (fingers) keep their names readable.
+				const float indent = std::min(static_cast<float>(joint.Depth) * fontSize * 0.5f, ImGui::GetContentRegionAvail().x / 10.0f);
 				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
 				// The joint's effective weight as the viewport colors it.
 				const float swatch = ImGui::GetFontSize() * 0.6f;
@@ -310,7 +329,7 @@ namespace Strata
 				ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(cursor.x, top), ImVec2(cursor.x + swatch, top + swatch), UI::ToColorU32(GetWeightColor(effective)),
 					swatch * 0.25f);
 				ImGui::Dummy(ImVec2(swatch, ImGui::GetFrameHeight()));
-				ImGui::SameLine();
+				ImGui::SameLine(0.0f, swatch * 0.4f);
 				ImGui::AlignTextToFramePadding();
 				ImGui::TextColored(listed ? colors.Text : colors.TextSecondary, "%s", name.c_str());
 				UI::ItemProbe::Record(key, true, UI::ToColorU32(GetWeightColor(effective)), fmt::format("{:.3f}", effective));
@@ -377,7 +396,16 @@ namespace Strata
 				"works on every skeleton with those names)", .Type = PropertyType::Asset, .AssetFilter = AssetType::Skeleton };
 			UI::PropertyLabel("Skeleton", s_Skeleton.Tooltip, "AnimationGraph.BoneMasks.Skeleton");
 			PropertyValue chosen = state.GetMaskSkeleton();
-			if (DrawPropertyWidget(s_Skeleton, chosen, scene, { .ProbeKey = "AnimationGraph.BoneMasks.Skeleton" }).Changed)
+			// None chosen: the field names the selected animator's skeleton the joints come from.
+			std::string used;
+			if (!state.GetMaskSkeleton().IsValid() && skeleton)
+			{
+				const AssetManagerBase* manager = scene.GetAssetManager();
+				const std::optional<AssetMetadata> metadata = manager && skeleton->Handle.IsValid() ? manager->GetMetadata(skeleton->Handle) : std::nullopt;
+				// The name alone, dimmed (a narrow panel shows little more); the tooltip says it stands in.
+				used = metadata && !metadata->Name.empty() ? metadata->Name : std::string("Selected animator's");
+			}
+			if (DrawPropertyWidget(s_Skeleton, chosen, scene, { .ProbeKey = "AnimationGraph.BoneMasks.Skeleton", .NoneLabel = used }).Changed)
 				state.SetMaskSkeleton(std::get<UUID>(chosen));
 			const int32_t maskIndex = data.FindBoneMask(state.GetBoneMask());
 			if (maskIndex >= 0)

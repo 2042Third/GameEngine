@@ -111,7 +111,7 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		// how to see them move.
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.BoneMask").has_value()
 			&& UI::ItemProbe::Find("Viewport.BoneMask")->Text.starts_with("Upper "); }));
-		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint").find("preview the graph from Parameters") != std::string::npos);
+		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint").starts_with("Still pose: play or preview"));
 
 		// A preview poses it: the hint goes.
 		editor.RunToCompletion("animation.preview", { { "entity", rig }, { "state", "Wave" }, { "time", 0.5 } });
@@ -124,6 +124,6 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 			.GetComponent<AnimatorComponent>().Skeleton);
 		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.BoneMasks.ViewportHint").has_value(); }));
-		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint").starts_with("Select an entity with an Animator"));
+		CHECK(ProbeText("AnimationGraph.BoneMasks.ViewportHint").starts_with("Select an animator"));
 	}
 }

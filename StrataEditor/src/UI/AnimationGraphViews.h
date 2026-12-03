@@ -71,6 +71,7 @@ namespace Strata
 			nlohmann::json Parameters;
 		};
 
+		void DrawSelection(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene);
 		void DrawNode(const AnimationGraphDocument& document, const AnimationGraphNode& node, Scene& scene);
 		void DrawState(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphState& state, Scene& scene);
 		void DrawTransition(const AnimationGraphDocument& document, const AnimationStateMachine& machine, const AnimationGraphTransition& transition, Scene& scene);
@@ -98,7 +99,7 @@ namespace Strata
 		PropertyValue m_Value;
 		std::optional<PendingEdit> m_Pending;
 		std::vector<AcceptedAssetTypes> m_AcceptedAssetTypes;
-		Ref<const Skeleton> m_Skeleton; // The joints shown while drawing
+		const Skeleton* m_Skeleton = nullptr; // The joints offered, during Draw only
 	};
 
 	// The Validation panel's contents (Esoterica's compilation log): what AnimationGraphValidation::Check finds, errors
