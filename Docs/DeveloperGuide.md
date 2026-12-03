@@ -2536,19 +2536,20 @@ the stages). A graph that does not compile plays the animator's clip and is repo
 - **Two stages:** the update's jobs run `Update` (at the entity's world transform, read on the main thread before the
   jobs) and the pre-physics tasks; a graph whose tasks wait for physics publishes nothing yet (the pose before shows
   meanwhile). `OnLateUpdate` (after the fixed steps) runs those graphs' post-physics stage at the transform the frame
-  draws the entity at (`Scene::GetDrawnTransform`: interpolated when the scene interpolates, so joints placed at hits land
-  on them where the skinned mesh is drawn, not up to a fixed step away). Their probes, requested in the world of the
-  update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
-  (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above the
-  animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's entity
-  does not stand on its own capsule), else the animator's body. A probe's `MaxDistance` is the world's (a node scales its
-  character-space reach by `WorldTransform.Scale`). Then the post-physics tasks run in jobs, and the poses are published
-  and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Attachments of such a graph
-  are placed once, by `OnLateUpdate` (`AttachmentPass::PostPhysics`), never in the update with the pose before; bodies
-  they carry are where the pose put them for the next frame's physics (a frame behind, as for any pose). Graphs without
-  post-physics tasks publish in the update, as version 1 animators do. The Scripting system's `OnLateUpdate` runs before
-  Animation's: a script that reads `GetJointTransform` in its late update (a camera following a hand, aiming) sees the
-  previous frame's pose of a graph that finishes after physics, and this frame's of one that does not.
+  draws the entity at (`Scene::GetDrawnTransform`: interpolated when the scene interpolates, so joints placed at hits
+  land on them where the skinned mesh is drawn, not up to a fixed step away). Their probes, requested in the world of
+  the update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
+  (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above
+  the animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's
+  entity does not stand on its own capsule), else the animator's body. A probe's `MaxDistance` is the world's (a node
+  scales its character-space reach by `WorldTransform.Scale`). Then the post-physics tasks run in jobs, and the poses
+  are published and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Attachments of
+  such a graph are placed once, by `OnLateUpdate` (`AttachmentPass::PostPhysics`, which walks only the attachments the
+  update's pass left for it: `m_LateAttachments`), never in the update with the pose before; bodies they carry are where
+  the pose put them for the next frame's physics (a frame behind, as for any pose). Graphs without post-physics tasks
+  publish in the update, as version 1 animators do. The Scripting system's `OnLateUpdate` runs before Animation's: a
+  script that reads `GetJointTransform` in its late update (a camera following a hand, aiming) sees the previous frame's
+  pose of a graph that finishes after physics, and this frame's of one that does not.
 - **Culling:** an unseen `WhenVisible` graph still updates (events, root motion and parameters go on exactly as in a
   visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time by running the
   tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated

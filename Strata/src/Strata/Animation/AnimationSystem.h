@@ -34,6 +34,7 @@ namespace Strata
 	class Scene;
 	class Skeleton;
 	struct AnimatorComponent;
+	struct AttachToJointComponent;
 
 	// A parameter of an animator's controller and its value (bools and triggers: 0 or 1).
 	struct AnimatorParameterValue
@@ -428,13 +429,17 @@ namespace Strata
 		// The set of a record, or null.
 		const AssetSet* FindSet(const AnimatorRecord& record) const { return record.Set != c_NoSet ? &m_Sets[record.Set] : nullptr; }
 		// Which animators' attachments a PlaceAttachments call places: all whose pose is final (OnUpdate leaves those whose
-		// pose waits for the post-physics stage), or only those whose pose the post-physics stage just finished.
+		// pose waits for the post-physics stage, listing them in m_LateAttachments), or only those the Posed pass left whose
+		// pose the post-physics stage just finished.
 		enum class AttachmentPass : uint8_t
 		{
 			Posed = 0,
 			PostPhysics
 		};
 		void PlaceAttachments(AttachmentPass pass = AttachmentPass::Posed);
+		// Puts an attachment at its joint (Posed: unless its animator's pose waits for the post-physics stage; then it is
+		// listed for the PostPhysics pass instead).
+		void PlaceAttachment(entt::entity handle, const AttachToJointComponent& attachment, AttachmentPass pass);
 		void DispatchEvents();
 	private:
 		Scene& m_Scene;
@@ -453,6 +458,8 @@ namespace Strata
 		std::vector<uint32_t> m_SyncQueue; // Records the update's jobs left to the main thread
 		std::vector<uint32_t> m_Work;      // Records stepped after the main thread synchronized them
 		std::unordered_map<entt::entity, AttachmentState> m_Attachments;
+		// The attachments the latest Posed pass left for the post-physics stage (the PostPhysics pass walks only these).
+		std::vector<entt::entity> m_LateAttachments;
 		// The animators SkinComponents name, while the scene runs: per skin entity the animator it counts for, per animator
 		// how many name it.
 		std::unordered_map<entt::entity, UUID> m_SkinAnimators;

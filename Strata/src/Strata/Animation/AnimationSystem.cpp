@@ -233,6 +233,7 @@ namespace Strata
 		m_FreeSets.clear();
 		m_SetIndices.clear();
 		m_Attachments.clear();
+		m_LateAttachments.clear();
 		m_SkinAnimators.clear();
 		m_SkinUsers.clear();
 		m_PendingSkins.clear();
@@ -1388,69 +1389,88 @@ namespace Strata
 	void AnimationSystem::PlaceAttachments(AttachmentPass pass)
 	{
 		entt::registry& registry = m_Scene.GetRegistry();
-		for (const auto [handle, attachment] : registry.view<AttachToJointComponent>().each())
+		if (pass == AttachmentPass::PostPhysics)
 		{
-			Entity entity(handle, &m_Scene);
-			if (!m_Scene.IsActiveInHierarchy(entity))
-				continue;
-			const Entity animator = m_Scene.GetEntityByUUID(attachment.Animator);
-			if (!animator || animator == entity)
-				continue;
-			AnimatorRecord* record = FindRecord(animator.GetHandle());
-			if (!record)
-				continue;
-			record->AttachedUpdate = m_UpdateIndex; // It places parts: posed every update even when WhenVisible (PrepareStep)
-			if (!record->Active || record->PoseVersion == 0 || record->Set == c_NoSet)
-				continue;
-			// A pose that waits for the post-physics stage is placed once it is final (the previous one would be placed in
-			// vain); the post-physics pass places only what that stage finished.
-			const bool finishedLate = record->Graph && record->Graph->PostPhysicsUpdate == m_UpdateIndex;
-			if (pass == AttachmentPass::Posed && record->Graph && record->Graph->PostPhysicsPending)
-				continue;
-			if (pass == AttachmentPass::PostPhysics && !finishedLate)
-				continue;
-			const Skeleton* skeleton = m_Sets[record->Set].SkeletonAsset.get();
-			if (!skeleton)
-				continue;
-			const JointIndex joint = skeleton->FindJoint(attachment.Joint);
-			if (joint == c_NoJoint || joint >= record->Pose.size())
-				continue;
-			// An entity above its animator would move it along: the transforms would chase each other.
-			if (m_Scene.IsDescendantOf(animator, entity))
-				continue;
-			// The local transform that puts the entity at the joint: the pose itself under the animator (the usual case, which
-			// then does not change when the animator moves), else through the parent's world transform.
-			glm::mat4 local = record->Pose[joint];
-			const Entity parent = entity.GetParent();
-			if (parent != animator)
+			// Only what the Posed pass left: the stage runs for a few animators, the scene may hold many attachments. The list
+			// is taken first (a placement never adds to it, but it is not walked while it may change).
+			const std::vector<entt::entity> late = std::move(m_LateAttachments);
+			m_LateAttachments.clear();
+			for (const entt::entity handle : late)
 			{
-				const glm::mat4 parentWorld = parent ? m_Scene.GetWorldTransform(parent) : glm::mat4(1.0f);
-				if (!(std::abs(glm::determinant(glm::mat3(parentWorld))) > Scene::c_MinInvertibleDeterminant))
-					continue;
-				local = glm::inverse(parentWorld) * m_Scene.GetWorldTransform(animator) * local;
+				if (const AttachToJointComponent* attachment = registry.valid(handle) ? registry.try_get<AttachToJointComponent>(handle) : nullptr)
+					PlaceAttachment(handle, *attachment, pass);
 			}
-			TransformComponent& transform = entity.GetTransform();
-			AttachmentState& state = m_Attachments[handle];
-			// The same placement as last time, and nobody moved the entity since: nothing to write, no transform to update.
-			if (state.Valid && SameMatrix(local, state.Local) && transform.Translation == state.Translation && transform.Rotation == state.Rotation
-				&& transform.Scale == state.Scale)
-				continue;
-			glm::vec3 translation;
-			glm::quat rotation;
-			glm::vec3 scale;
-			if (!Math::DecomposeTransform(local, translation, rotation, scale))
-				continue;
-			transform.Translation = translation;
-			transform.Rotation = rotation;
-			transform.Scale = scale;
-			entity.MarkModified<TransformComponent>();
-			state.Valid = true;
-			state.Local = local;
-			state.Translation = translation;
-			state.Rotation = rotation;
-			state.Scale = scale;
-			m_Stats.Attachments++;
+			return;
 		}
+		m_LateAttachments.clear();
+		for (const auto [handle, attachment] : registry.view<AttachToJointComponent>().each())
+			PlaceAttachment(handle, attachment, pass);
+	}
+
+	void AnimationSystem::PlaceAttachment(entt::entity handle, const AttachToJointComponent& attachment, AttachmentPass pass)
+	{
+		Entity entity(handle, &m_Scene);
+		if (!m_Scene.IsActiveInHierarchy(entity))
+			return;
+		const Entity animator = m_Scene.GetEntityByUUID(attachment.Animator);
+		if (!animator || animator == entity)
+			return;
+		AnimatorRecord* record = FindRecord(animator.GetHandle());
+		if (!record)
+			return;
+		record->AttachedUpdate = m_UpdateIndex; // It places parts: posed every update even when WhenVisible (PrepareStep)
+		if (!record->Active || record->PoseVersion == 0 || record->Set == c_NoSet)
+			return;
+		// A pose that waits for the post-physics stage is placed once it is final (the previous one would be placed in vain);
+		// the post-physics pass places only what that stage finished.
+		if (pass == AttachmentPass::Posed && record->Graph && record->Graph->PostPhysicsPending)
+		{
+			m_LateAttachments.push_back(handle);
+			return;
+		}
+		if (pass == AttachmentPass::PostPhysics && !(record->Graph && record->Graph->PostPhysicsUpdate == m_UpdateIndex))
+			return;
+		const Skeleton* skeleton = m_Sets[record->Set].SkeletonAsset.get();
+		if (!skeleton)
+			return;
+		const JointIndex joint = skeleton->FindJoint(attachment.Joint);
+		if (joint == c_NoJoint || joint >= record->Pose.size())
+			return;
+		// An entity above its animator would move it along: the transforms would chase each other.
+		if (m_Scene.IsDescendantOf(animator, entity))
+			return;
+		// The local transform that puts the entity at the joint: the pose itself under the animator (the usual case, which then
+		// does not change when the animator moves), else through the parent's world transform.
+		glm::mat4 local = record->Pose[joint];
+		const Entity parent = entity.GetParent();
+		if (parent != animator)
+		{
+			const glm::mat4 parentWorld = parent ? m_Scene.GetWorldTransform(parent) : glm::mat4(1.0f);
+			if (!(std::abs(glm::determinant(glm::mat3(parentWorld))) > Scene::c_MinInvertibleDeterminant))
+				return;
+			local = glm::inverse(parentWorld) * m_Scene.GetWorldTransform(animator) * local;
+		}
+		TransformComponent& transform = entity.GetTransform();
+		AttachmentState& state = m_Attachments[handle];
+		// The same placement as last time, and nobody moved the entity since: nothing to write, no transform to update.
+		if (state.Valid && SameMatrix(local, state.Local) && transform.Translation == state.Translation && transform.Rotation == state.Rotation
+			&& transform.Scale == state.Scale)
+			return;
+		glm::vec3 translation;
+		glm::quat rotation;
+		glm::vec3 scale;
+		if (!Math::DecomposeTransform(local, translation, rotation, scale))
+			return;
+		transform.Translation = translation;
+		transform.Rotation = rotation;
+		transform.Scale = scale;
+		entity.MarkModified<TransformComponent>();
+		state.Valid = true;
+		state.Local = local;
+		state.Translation = translation;
+		state.Rotation = rotation;
+		state.Scale = scale;
+		m_Stats.Attachments++;
 	}
 
 	void AnimationSystem::DispatchEvents()
