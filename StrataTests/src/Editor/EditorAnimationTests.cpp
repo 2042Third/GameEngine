@@ -137,6 +137,44 @@ TEST_SUITE("Editor.Animation")
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
 	}
 
+	TEST_CASE("animation.upgradeController turns a version 1 controller into a graph in one undo step that undo restores")
+	{
+		AnimationHarness harness;
+		const nlohmann::json before = harness.Run("animation.info", { { "asset", c_ArmController } });
+		REQUIRE(before.contains("controller"));
+		const size_t history = harness.Context.GetUndoStack().GetHistory().size();
+
+		// Two of the arm's states carry events by time, which graphs read from clip documents: without dropEvents the
+		// controller stays as it is (its listeners would go silent).
+		const EditorCommandResult refused = harness.Fail("animation.upgradeController", { { "controller", c_ArmController } });
+		CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(refused.Error.find("dropEvents") != std::string::npos);
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history);
+		CHECK(harness.Run("animation.info", { { "asset", c_ArmController } })["controller"] == before["controller"]);
+
+		const nlohmann::json upgraded = harness.Run("animation.upgradeController", { { "controller", c_ArmController }, { "dropEvents", true } });
+		CHECK(upgraded["version"] == AnimationController::c_GraphFormatVersion);
+		CHECK(upgraded["compiles"] == true);
+		CHECK(upgraded["graph"]["Graph"]["Nodes"][0]["Type"] == "StateMachine");
+		REQUIRE(upgraded["notes"].is_array());
+		CHECK(upgraded["notes"].size() == 2);
+		REQUIRE(upgraded["eventsDropped"].size() == 2);
+		CHECK(upgraded["eventsDropped"][0]["count"].get<uint32_t>() > 0);
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
+		Ref<AnimationController> loaded = AssetManager::GetAsset<AnimationController>(*UUIDFromJson(nlohmann::json(c_ArmController)));
+		REQUIRE(loaded);
+		CHECK(loaded->IsGraph());
+		CHECK_FALSE(harness.Context.IsSceneModified());
+
+		// A graph is not upgraded again; other assets are refused; neither records a step.
+		CHECK(harness.Fail("animation.upgradeController", { { "controller", c_ArmController } }).ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.upgradeController", { { "controller", c_WaveClip } }).ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history + 1);
+
+		harness.Run("edit.undo");
+		CHECK(harness.Run("animation.info", { { "asset", c_ArmController } })["controller"] == before["controller"]);
+	}
+
 	TEST_CASE("animation.info describes models, skeletons, clips, controllers and playing animators")
 	{
 		AnimationHarness harness;

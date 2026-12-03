@@ -100,7 +100,7 @@ namespace
 	// the editor's session (Session). A command left unmarked counts as an edit, so these lists make each new command's kind
 	// a decision. The three commands of the editor's window (EditorLayer) are checked in Editor.UI.Dialogs.
 	constexpr std::string_view c_EditCommands[] = {
-		"animation.createController", "animation.setController",
+		"animation.createController", "animation.setController", "animation.upgradeController",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
 		"component.add", "component.remove", "component.set",
