@@ -304,6 +304,85 @@ namespace Strata
 			});
 		}
 
+		// Placement of items asked for without a position (canvas units): a gap kept free around an item placed, and the room
+		// between a node and the one it links to, for the link.
+		constexpr float c_PlacementGap = 40.0f;
+		constexpr float c_LinkGap = 80.0f;
+		// A generous width of a character of the editor's font at a line of text of AnimationGraphCanvas::c_UnitsPerText.
+		constexpr float c_EstimatedCharacterWidth = 9.5f;
+
+		struct PlacedBox
+		{
+			glm::vec2 Min = glm::vec2(0.0f);
+			glm::vec2 Max = glm::vec2(0.0f);
+		};
+
+		glm::vec2 ReadPositionOf(const nlohmann::json& object)
+		{
+			const auto position = object.find("Position");
+			if (position == object.end() || !IsPosition(*position))
+				return glm::vec2(0.0f);
+			return glm::vec2((*position)[0].get<float>(), (*position)[1].get<float>());
+		}
+
+		// The boxes of a flow graph's nodes (none for `skip`) and, last, of its results.
+		std::vector<PlacedBox> GetGraphBoxes(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::string_view skip = {})
+		{
+			std::vector<PlacedBox> boxes;
+			const AnimationFlowGraph& flow = data.Graphs[graph];
+			std::vector<std::string> inputs;
+			for (const AnimationGraphNode& node : flow.Nodes)
+			{
+				if (node.Id == skip)
+					continue;
+				inputs.clear();
+				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+				if (descriptor)
+				{
+					for (uint32_t input = 0; input < descriptor->GetInputCount(node.DynamicInputs); input++)
+						inputs.push_back(descriptor->GetInputName(input));
+				}
+				const std::string& title = !node.Name.empty() ? node.Name : descriptor ? descriptor->DisplayName : node.Type;
+				boxes.push_back({ node.Position, node.Position + AnimationGraphEdit::EstimateNodeSize(title, inputs) });
+			}
+			inputs.clear();
+			for (const AnimationPinDescriptor& result : AnimationGraphEdit::GetGraphResults(data, registry, graph))
+				inputs.push_back(result.Name);
+			boxes.push_back({ flow.ResultPosition, flow.ResultPosition + AnimationGraphEdit::EstimateNodeSize("Result", inputs) });
+			return boxes;
+		}
+
+		// Whether a box of `size` at `at`, with the placement gap around it, overlaps `box` (touching is no overlap).
+		bool OverlapsPlaced(const PlacedBox& box, const glm::vec2& at, const glm::vec2& size)
+		{
+			const glm::vec2 min = at - glm::vec2(c_PlacementGap);
+			const glm::vec2 max = at + size + glm::vec2(c_PlacementGap);
+			return min.x < box.Max.x && max.x > box.Min.x && min.y < box.Max.y && max.y > box.Min.y;
+		}
+
+		// The first spot at or below `at` where a box of `size` keeps the gap to every box taken. Each step moves below a box it
+		// overlapped, which it never meets again, so the search ends. Whole numbers, within the document's coordinates (where
+		// nothing fits, `at` itself).
+		glm::vec2 FindFreeSpot(std::span<const PlacedBox> taken, glm::vec2 at, const glm::vec2& size)
+		{
+			at = glm::round(at);
+			const glm::vec2 preferred = at;
+			for (size_t step = 0; step <= taken.size(); step++)
+			{
+				float below = std::numeric_limits<float>::lowest();
+				for (const PlacedBox& box : taken)
+				{
+					if (OverlapsPlaced(box, at, size))
+						below = std::max(below, box.Max.y);
+				}
+				if (below == std::numeric_limits<float>::lowest())
+					break;
+				at.y = std::ceil(below + c_PlacementGap);
+			}
+			const float limit = AnimationGraphData::c_MaxCoordinate;
+			return glm::clamp(std::abs(at.y) <= limit ? at : preferred, glm::vec2(-limit), glm::vec2(limit));
+		}
+
 		void EraseLinks(nlohmann::json& graph, const std::function<bool(const nlohmann::json& link)>& predicate, nlohmann::json* outRemoved = nullptr)
 		{
 			const auto links = graph.find("Links");
@@ -638,6 +717,67 @@ namespace Strata
 
 		bool Connect(EditContext& edit); // addNode links the node it makes through it
 
+		// Where addNode puts a node asked for without a position, clear of the graph's nodes and results: right of the node
+		// that feeds it, left of the node (or results) it feeds, left of the results in a graph without nodes, else below the
+		// graph's nodes (agents build graphs through commands, mostly without positions).
+		nlohmann::json PlaceNode(const EditContext& edit, std::string_view owner, const AnimationNodeDescriptor& descriptor, const nlohmann::json& node,
+			const nlohmann::json& link)
+		{
+			const std::optional<uint32_t> graph = AnimationGraphEdit::FindGraph(edit.Data, owner);
+			if (!graph)
+				return nlohmann::json::array({ 0.0, 0.0 });
+			uint32_t dynamicInputs = descriptor.DynamicInputs ? descriptor.DynamicInputs->Min : 0;
+			if (const auto value = node.find("DynamicInputs"); value != node.end())
+			{
+				if (value->is_number_unsigned())
+					dynamicInputs = value->get<uint32_t>();
+				else if (value->is_array())
+					dynamicInputs = static_cast<uint32_t>(value->size());
+			}
+			std::vector<std::string> inputs;
+			for (uint32_t input = 0; input < descriptor.GetInputCount(dynamicInputs); input++)
+				inputs.push_back(descriptor.GetInputName(input));
+			const auto name = node.find("Name");
+			const glm::vec2 size = AnimationGraphEdit::EstimateNodeSize(name != node.end() && name->is_string() ? name->get<std::string>() : descriptor.DisplayName, inputs);
+
+			const std::vector<PlacedBox> boxes = GetGraphBoxes(edit.Data, edit.Registry, *graph);
+			const AnimationFlowGraph& flow = edit.Data.Graphs[*graph];
+			auto findBox = [&](const std::string& id) -> const PlacedBox*
+			{
+				if (id == c_Result)
+					return &boxes.back();
+				for (size_t index = 0; index < flow.Nodes.size(); index++)
+				{
+					if (flow.Nodes[index].Id == id)
+						return &boxes[index];
+				}
+				return nullptr; // Not of this graph: the link is refused anyway
+			};
+			const std::string newId = LinkString(node, "Id");
+			glm::vec2 at = glm::vec2(0.0f);
+			const PlacedBox* feeding = link.is_object() && LinkString(link, "to") == newId ? findBox(LinkString(link, "from")) : nullptr;
+			const PlacedBox* fed = link.is_object() && LinkString(link, "from") == newId ? findBox(LinkString(link, "to")) : nullptr;
+			if (feeding)
+				at = glm::vec2(feeding->Max.x + c_LinkGap, feeding->Min.y);
+			else if (fed)
+				at = glm::vec2(fed->Min.x - c_LinkGap - size.x, fed->Min.y);
+			else if (flow.Nodes.empty())
+				at = glm::vec2(boxes.back().Min.x - c_LinkGap - size.x, boxes.back().Min.y);
+			else
+			{
+				float left = std::numeric_limits<float>::max();
+				float bottom = std::numeric_limits<float>::lowest();
+				for (size_t index = 0; index + 1 < boxes.size(); index++)
+				{
+					left = std::min(left, boxes[index].Min.x);
+					bottom = std::max(bottom, boxes[index].Max.y);
+				}
+				at = glm::vec2(left, bottom + c_PlacementGap);
+			}
+			const glm::vec2 placed = FindFreeSpot(boxes, at, size);
+			return nlohmann::json::array({ placed.x, placed.y });
+		}
+
 		bool AddNode(EditContext& edit)
 		{
 			nlohmann::json* graph = nullptr;
@@ -720,6 +860,8 @@ namespace Strata
 					link = { { "from", from }, { "to", id }, { "pin", std::move(pin) } };
 				}
 			}
+			if (!edit.Has("position"))
+				node["Position"] = PlaceNode(edit, owner, *descriptor, node, link);
 			if (descriptor->IsStateMachine)
 			{
 				// A machine has at least one state: it starts with its entry state.
@@ -874,6 +1016,34 @@ namespace Strata
 			return true;
 		}
 
+		// The first link into a graph's results moves them right of the node it comes from when they lie under a node or not right
+		// of that node (a graph built through commands starts its results at the origin, where nodes added without a position
+		// may go or pass), so the flow reads left to right.
+		void MoveResultsClear(EditContext& edit, nlohmann::json& graph, uint32_t graphIndex, std::string_view from)
+		{
+			const auto links = graph.find("Links");
+			if (links != graph.end() && links->is_array()
+				&& std::any_of(links->begin(), links->end(), [](const nlohmann::json& item) { return LinkString(item, "To") == c_Result; }))
+				return;
+			std::vector<PlacedBox> nodes = GetGraphBoxes(edit.Data, edit.Registry, graphIndex);
+			const PlacedBox results = nodes.back();
+			nodes.pop_back();
+			const bool covered = std::any_of(nodes.begin(), nodes.end(), [&results](const PlacedBox& box)
+			{
+				return box.Min.x < results.Max.x && box.Max.x > results.Min.x && box.Min.y < results.Max.y && box.Max.y > results.Min.y;
+			});
+			const AnimationFlowGraph& flow = edit.Data.Graphs[graphIndex];
+			const auto source = std::find_if(flow.Nodes.begin(), flow.Nodes.end(), [from](const AnimationGraphNode& node) { return node.Id == from; });
+			if (source == flow.Nodes.end())
+				return;
+			const PlacedBox& box = nodes[static_cast<size_t>(source - flow.Nodes.begin())];
+			if (!covered && results.Min.x >= box.Max.x)
+				return;
+			const glm::vec2 placed = FindFreeSpot(nodes, glm::vec2(box.Max.x + c_LinkGap, box.Min.y), results.Max - results.Min);
+			graph["ResultPosition"] = { placed.x, placed.y };
+			edit.Out.Value["resultPosition"] = { placed.x, placed.y };
+		}
+
 		bool Connect(EditContext& edit)
 		{
 			std::string from;
@@ -894,6 +1064,8 @@ namespace Strata
 			edit.Out.Value["link"] = link;
 			nlohmann::json replaced = nlohmann::json::array();
 			const bool exists = graph.contains("Links") && std::any_of(graph["Links"].begin(), graph["Links"].end(), [&link](const nlohmann::json& item) { return item == link; });
+			if (!exists && to == c_Result)
+				MoveResultsClear(edit, graph, graphIndex, from);
 			if (!exists)
 			{
 				EraseLinks(graph, [&](const nlohmann::json& item) { return LinkString(item, "To") == to && LinkString(item, "Pin") == pin; }, &replaced);
@@ -985,6 +1157,26 @@ namespace Strata
 			nlohmann::json position = nlohmann::json::array({ 0.0, 0.0 });
 			if (!edit.ReadPosition("position", position))
 				return false;
+			if (!edit.Has("position"))
+			{
+				// Right of the machine's states, in the row of the rightmost one, clear of them all.
+				std::vector<PlacedBox> boxes;
+				glm::vec2 at = glm::vec2(0.0f);
+				float right = std::numeric_limits<float>::lowest();
+				const auto states = machine->find("States");
+				for (const nlohmann::json& existing : states != machine->end() && states->is_array() ? *states : nlohmann::json::array())
+				{
+					const glm::vec2 corner = ReadPositionOf(existing);
+					boxes.push_back({ corner, corner + AnimationGraphEdit::EstimateStateSize(LinkString(existing, "Name")) });
+					if (boxes.back().Max.x > right)
+					{
+						right = boxes.back().Max.x;
+						at = glm::vec2(right + c_LinkGap, corner.y);
+					}
+				}
+				const glm::vec2 placed = FindFreeSpot(boxes, at, AnimationGraphEdit::EstimateStateSize(name));
+				position = { placed.x, placed.y };
+			}
 			nlohmann::json state = { { "Id", id }, { "Name", name }, { "Position", position }, { "Graph", nlohmann::json::object() } };
 			if (!MergeProperties(edit, state))
 				return false;
@@ -1875,6 +2067,27 @@ namespace Strata
 					references.push_back({ owner, property, !descriptor.AllowEmpty });
 			});
 			return references;
+		}
+
+		float GetNodeWidth(float titleWidth, float labelsWidth)
+		{
+			return std::max({ c_MinNodeWidth, titleWidth + c_NodePadding * 3.0f, labelsWidth + c_NodePadding * 4.0f });
+		}
+
+		glm::vec2 EstimateNodeSize(std::string_view title, std::span<const std::string> inputs)
+		{
+			size_t longest = 0;
+			for (const std::string& input : inputs)
+				longest = std::max(longest, input.size());
+			const float width = GetNodeWidth(static_cast<float>(title.size()) * c_EstimatedCharacterWidth, static_cast<float>(longest) * c_EstimatedCharacterWidth);
+			const float rows = static_cast<float>(std::max<size_t>(1, inputs.size()));
+			return glm::vec2(width, c_NodeTitleHeight + rows * c_NodeRowHeight + c_NodePadding * 0.5f);
+		}
+
+		glm::vec2 EstimateStateSize(std::string_view name)
+		{
+			const float width = static_cast<float>(name.size()) * c_EstimatedCharacterWidth + c_StatePadding * 2.0f + c_EntryStripWidth;
+			return glm::vec2(std::max(c_MinStateWidth, width), c_StateHeight);
 		}
 
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base)
