@@ -134,6 +134,74 @@ namespace Strata
 				{ "clips", std::move(clips) } };
 		}
 
+		// A graph parameter's value as JSON: a number, a bool, an id (its hash, as text: ids keep no names at run time), a vector
+		// [x, y, z], or a target (null while unset).
+		nlohmann::json DescribeGraphParameter(GraphParameterType type, const GraphParameterValue& value)
+		{
+			switch (type)
+			{
+				case GraphParameterType::Float: return value.Float;
+				case GraphParameterType::Bool:
+				case GraphParameterType::Trigger: return value.Bool;
+				case GraphParameterType::ID: return value.ID == c_NoAnimationID ? nlohmann::json(nullptr) : nlohmann::json(fmt::format("{:016X}", value.ID));
+				case GraphParameterType::Vector: return nlohmann::json::array({ value.Vector.x, value.Vector.y, value.Vector.z });
+				case GraphParameterType::Target:
+				{
+					if (!value.Target.IsSet())
+						return nullptr;
+					const glm::vec3& position = value.Target.Transform.Translation;
+					nlohmann::json target = { { "position", { position.x, position.y, position.z } } };
+					if (value.Target.TargetKind == AnimationTarget::Kind::Joint)
+						target["joint"] = fmt::format("{:016X}", value.Target.Joint);
+					return target;
+				}
+			}
+			return nullptr;
+		}
+
+		// A preview's graph parameter values from a command's object {name: value}: numbers are Float, booleans Bool (also
+		// for triggers), strings ID and [x, y, z] arrays Vector parameters. False with the reason for other values.
+		bool ReadPreviewParameters(const nlohmann::json& values, std::vector<AnimationPreviewParameter>& outParameters, std::string& outError)
+		{
+			if (!values.is_object())
+			{
+				outError = "Parameter 'parameters' must be an object of parameter names and values";
+				return false;
+			}
+			for (const auto& [name, value] : values.items())
+			{
+				AnimationPreviewParameter parameter;
+				parameter.Name = name;
+				if (value.is_boolean())
+				{
+					parameter.Type = GraphParameterType::Bool;
+					parameter.Value.Bool = value.get<bool>();
+				}
+				else if (value.is_number())
+				{
+					parameter.Type = GraphParameterType::Float;
+					parameter.Value.Float = value.get<float>();
+				}
+				else if (value.is_string())
+				{
+					parameter.Type = GraphParameterType::ID;
+					parameter.Value.ID = MakeAnimationID(value.get<std::string>());
+				}
+				else if (value.is_array() && value.size() == 3 && value[0].is_number() && value[1].is_number() && value[2].is_number())
+				{
+					parameter.Type = GraphParameterType::Vector;
+					parameter.Value.Vector = glm::vec3(value[0].get<float>(), value[1].get<float>(), value[2].get<float>());
+				}
+				else
+				{
+					outError = fmt::format("Parameter 'parameters': '{}' must be a number, a boolean, an id (text) or a vector [x, y, z]", name);
+					return false;
+				}
+				outParameters.push_back(std::move(parameter));
+			}
+			return true;
+		}
+
 		// An entity's Animator: its assets and, while the scene plays, what it plays.
 		nlohmann::json DescribeAnimator(EditorContext& context, Entity entity)
 		{
@@ -144,11 +212,27 @@ namespace Strata
 			AnimationSystem* system = context.GetActiveScene()->GetSystem<AnimationSystem>();
 			if (!system || !system->FindInstance(entity))
 				return result;
+			result["playing"] = true;
+			if (const AnimationGraphInstance* graph = system->FindGraphInstance(entity))
+			{
+				// A graph: every parameter with its value, and the nodes its latest update ran (by document id, in order).
+				const AnimationGraphDefinition& definition = graph->GetDefinition();
+				nlohmann::json parameters = nlohmann::json::object();
+				for (size_t index = 0; index < definition.GetParameters().size(); index++)
+					parameters[definition.GetParameters()[index].Name] = DescribeGraphParameter(definition.GetParameters()[index].Type, graph->GetParameters()[index]);
+				nlohmann::json nodes = nlohmann::json::array();
+				for (const GraphNodeIndex node : graph->GetActiveNodes())
+					nodes.push_back(definition.GetNode(node).Path);
+				result["graph"] = true;
+				result["parameters"] = std::move(parameters);
+				result["activeNodes"] = std::move(nodes);
+				result["events"] = graph->GetSampledEvents().GetCount();
+				return result;
+			}
 			const std::optional<std::string> state = system->GetCurrentState(entity);
 			nlohmann::json parameters = nlohmann::json::object();
 			for (const AnimatorParameterValue& parameter : system->GetParameters(entity))
 				parameters[parameter.Name] = parameter.Type == AnimationParameterType::Float ? nlohmann::json(parameter.Value) : nlohmann::json(parameter.Value != 0.0f);
-			result["playing"] = true;
 			result["state"] = state.value_or(std::string());
 			result["normalizedTime"] = system->GetNormalizedTime(entity);
 			result["inTransition"] = system->IsInTransition(entity);
@@ -233,7 +317,8 @@ namespace Strata
 			"Describes animation data. asset: a model (its skeleton and animation clips with names, durations and joints), a skeleton (its joints and "
 			"parents), an animation clip (duration and channels) or an animation controller (parameters, states with their clips, transitions). "
 			"entity: an entity's Animator (its assets and, while the scene plays, the current state, normalized time, whether it blends and the "
-			"parameter values).",
+			"parameter values; for an animation graph controller: graph true, every parameter's value, the nodes its latest update ran (activeNodes, "
+			"by node path) and how many events it sampled).",
 			ObjectSchema({ { "asset", AssetSchema("A model, skeleton, animation clip or animation controller: handle or path") },
 				{ "entity", EntitySchema("An entity with an Animator component (instead of asset)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -300,12 +385,17 @@ namespace Strata
 		registry.Register(MayDefer({ "animation.preview",
 			"Shows an animator of the edited scene posed while the scene does not play (the viewport and viewport.capture show it, skinned meshes "
 			"and the parts attached to joints alike), without changing the scene: a state of its controller, a clip, or what it plays on start, at a "
-			"time in seconds. Answers once this request's pose is shown (its assets loaded). stop: true ends the entity's preview (or every preview "
-			"without an entity).",
+			"time in seconds. An animator whose controller is an animation graph plays the graph from its start for the time, with the parameter "
+			"values given (the others at their defaults). Answers once this request's pose is shown (its assets loaded). stop: true ends the "
+			"entity's preview (or every preview without an entity).",
 			ObjectSchema({ { "entity", EntitySchema("An entity with an Animator component") },
 				{ "state", StringSchema("A state of the animator's controller (default: what it plays on start)") },
 				{ "clip", AssetSchema("An animation clip to show instead of a state") },
 				{ "time", NumberSchema("Seconds into the state or clip (default 0)") },
+				{ "parameters", { { "type", "object" },
+					{ "description", "Animation graph controllers: parameter values by name (numbers for Float, booleans for Bool and Trigger, text for "
+						"ID, [x, y, z] for Vector parameters)" },
+					{ "additionalProperties", { { "type", { "number", "boolean", "string", "array" } }, { "items", { { "type", "number" } } } } } } },
 				{ "stop", BoolSchema("End the preview instead") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -326,6 +416,12 @@ namespace Strata
 				request.State = arguments.GetString("state", std::string());
 				if (arguments.Has("clip"))
 					request.Clip = ResolveAsset(context, arguments, "clip", AssetType::AnimationClip);
+				if (const auto values = parameters.find("parameters"); values != parameters.end())
+				{
+					std::string error;
+					if (!ReadPreviewParameters(*values, request.Parameters, error))
+						arguments.SetError(error);
+				}
 				double time = 0.0;
 				if (const auto value = parameters.find("time"); value != parameters.end())
 				{
@@ -347,7 +443,7 @@ namespace Strata
 				if (!std::isfinite(time) || time < 0.0)
 					return EditorCommandResult::InvalidParameters("time must be finite and not negative");
 				// A state the loaded controller lacks is refused before the preview changes (one still loading is checked once
-				// it is in, below).
+				// it is in, below, as are graphs, which take no state).
 				if (!request.State.empty())
 				{
 					const AnimatorComponent& component = entity.GetComponent<AnimatorComponent>();
@@ -356,7 +452,7 @@ namespace Strata
 					if (loaded && loaded->GetType() == AssetType::AnimationController)
 					{
 						const AnimationController& controller = static_cast<const AnimationController&>(*loaded);
-						if (controller.FindState(request.State) == ~0u)
+						if (!controller.IsGraph() && controller.FindState(request.State) == ~0u)
 						{
 							return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'state': the controller has no state '{}' (its states: {})",
 								request.State, AnimationPreview::DescribeStates(controller)));
