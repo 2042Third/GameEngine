@@ -194,8 +194,8 @@ The threading model, frame loop and pipelines these rules protect are described 
 - **Shaders:** HLSL-syntax Slang in `Strata/shaders`, compiled to SPIR-V by the pinned slangc and embedded; every
   entry is listed in `strata_add_shaders` in `Strata/CMakeLists.txt` (re-run configure after adding one). Bindings are
   `register(tN|sN|bN|uN, spaceS)`; push constants share the `b` registers with constant buffers: give them a slot no
-  constant buffer of the pipeline's other layouts uses. HLSL only, by the guide's rules in full
-  ([Shaders](Docs/DeveloperGuide.md#shaders)).
+  constant buffer of the pipeline's other layouts uses. HLSL only: `mul` only with a matrix, `all()`/`any()` on vector
+  comparisons, rows in matrix constructors, `SampleLevel` in compute ([more](Docs/DeveloperGuide.md#shaders)).
 - **NVRHI pitfalls:** never take the address of a handle (`&m_Pipeline`); dispatches through one binding set that read
   each other's UAV writes need explicit barriers; drop render targets through `Renderer::ReleaseDeferred`.
 - **Assets:** referenced by `AssetHandle` (UUID), never by path at runtime; code handles "not loaded yet" every frame
@@ -225,8 +225,8 @@ The threading model, frame loop and pipelines these rules protect are described 
 - **Collision layers** are the project's (`Scene.CollisionLayers`); `Scene::GetPhysicsLayers` is a working copy applied
   on the main thread ([details](Docs/DeveloperGuide.md#collision-layers)).
 - **Physics tuning** is the project's `Physics.Simulation` section, applied by `PhysicsSystem` on the main thread;
-  characters and kinematic bodies never recycle contacts; code reads the fixed step through `Scene::GetFixedTimestep`
-  and `GetMaxFixedSteps` ([Physics](Docs/DeveloperGuide.md#physics)).
+  character presence bodies and kinematic bodies never recycle contacts, per-frame reports stay constant time; code
+  reads the fixed step through `Scene::GetFixedTimestep` and `GetMaxFixedSteps` ([Physics](Docs/DeveloperGuide.md#physics)).
 
 These rules in full: [Architecture rules](Docs/DeveloperGuide.md#architecture-rules).
 
