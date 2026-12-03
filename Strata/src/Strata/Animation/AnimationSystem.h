@@ -21,7 +21,6 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <array>
-#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -261,6 +260,7 @@ namespace Strata
 			// The latest update's new events for the listeners (their names view the instance's assets; reserved once).
 			std::vector<SampledEvent> NewEvents;
 			bool PostPhysicsPending = false; // The latest update's tasks wait for OnLateUpdate
+			uint64_t PostPhysicsUpdate = 0;  // The update whose pose OnLateUpdate finished last
 			bool ScaleReported = false;      // A non-uniform scale was reported (once)
 		};
 
@@ -403,14 +403,24 @@ namespace Strata
 		bool SetGraphParameter(AnimatorRecord& record, const AssetSet& set, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
 		// Keeps a value for the graph instance the record will have (replacing an earlier one for the name).
 		void KeepGraphParameter(AnimatorRecord& record, std::string_view name, GraphParameterType type, const GraphParameterValue& value);
-		// IAnimatorControl's parameter setters: a graph's parameter of the type, else the state machine's (the function).
+		// IAnimatorControl's parameter setters: a graph's parameter of the type, else the state machine's (the callable, taking
+		// the AnimatorInstance and its AnimatorAssets). A template, not a std::function: scripts set parameters every frame,
+		// and a lambda with its captures would not fit libstdc++'s and libc++'s small buffer (a heap allocation per call).
+		template<typename SetStateMachineParameter>
 		bool SetControllerParameter(Entity animator, std::string_view name, GraphParameterType type, const GraphParameterValue& value,
-			const std::function<bool(AnimatorInstance&, const AnimatorAssets&)>& setStateMachineParameter);
+			const SetStateMachineParameter& setStateMachineParameter);
 		// Casts the probes the record's graph asked for (main thread) and returns how many.
 		uint32_t CastProbes(AnimatorRecord& record, IPhysicsQueries* physics);
 		// The set of a record, or null.
 		const AssetSet* FindSet(const AnimatorRecord& record) const { return record.Set != c_NoSet ? &m_Sets[record.Set] : nullptr; }
-		void PlaceAttachments();
+		// Which animators' attachments a PlaceAttachments call places: all whose pose is final (OnUpdate leaves those whose
+		// pose waits for the post-physics stage), or only those whose pose the post-physics stage just finished.
+		enum class AttachmentPass : uint8_t
+		{
+			Posed = 0,
+			PostPhysics
+		};
+		void PlaceAttachments(AttachmentPass pass = AttachmentPass::Posed);
 		void DispatchEvents();
 	private:
 		Scene& m_Scene;
