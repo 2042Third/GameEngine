@@ -306,6 +306,14 @@ namespace Strata
 		return it != m_Entries.end() && it->second.Asked.Live && it->second.Paused;
 	}
 
+	const std::vector<AnimationPreviewParameter>* AnimationPreview::GetLiveValues(Entity animator) const
+	{
+		auto it = m_Entries.find(animator.GetHandle());
+		if (it == m_Entries.end() || !it->second.Asked.Live || !it->second.Live || it->second.Dirty)
+			return nullptr;
+		return &it->second.Live->Applied;
+	}
+
 	bool AnimationPreview::Step(Entity animator, float seconds, std::string* outError)
 	{
 		auto it = m_Entries.find(animator.GetHandle());

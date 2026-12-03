@@ -2,6 +2,7 @@
 
 #include "UI/AnimationBoneMaskView.h"
 #include "UI/AnimationGraphEditor.h"
+#include "UI/AnimationGraphPreview.h"
 #include "UI/AnimationGraphViews.h"
 #include "UI/EditorPanelRegistry.h"
 
@@ -54,15 +55,20 @@ namespace Strata
 		AnimationGraphView m_View;
 	};
 
-	// The parameters with their preview values (panel id AnimationGraphPanels::c_Parameters).
+	// The parameters with their preview values (panel id AnimationGraphPanels::c_Parameters), and the preview that runs the
+	// graph with them on the selected animator while the panel shows (AnimationGraphPreviewLink).
 	class AnimationGraphParametersPanel : public EditorPanel
 	{
 	public:
 		explicit AnimationGraphParametersPanel(Ref<AnimationGraphEditorState> state) : m_State(std::move(state)) {}
 		void OnImGuiRender(EditorPanelContext& context) override;
+		// Closed, the panel ends its preview (behind another tab the graph goes on running).
+		void OnClosed(EditorPanelContext& context) override;
+		AnimationGraphPreviewLink& GetPreview() { return m_Preview; }
 	private:
 		Ref<AnimationGraphEditorState> m_State;
 		AnimationGraphParametersView m_View;
+		AnimationGraphPreviewLink m_Preview;
 	};
 
 	// The selected node's, state's or transition's properties (panel id AnimationGraphPanels::c_Properties).

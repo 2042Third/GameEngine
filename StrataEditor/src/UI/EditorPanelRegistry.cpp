@@ -173,6 +173,8 @@ namespace Strata
 			if (!entry.Open || entry.Descriptor.Placement != EditorPanelPlacement::Docked)
 			{
 				entry.Panel->OnHidden(context);
+				if (!entry.Open)
+					entry.Panel->OnClosed(context);
 				continue;
 			}
 
@@ -248,6 +250,7 @@ namespace Strata
 			{
 				SetOpen(entry.Descriptor.Id, false);
 				entry.Panel->OnHidden(context);
+				entry.Panel->OnClosed(context);
 			}
 		}
 	}
