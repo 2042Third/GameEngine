@@ -622,16 +622,6 @@ namespace Strata
 			return true;
 		}
 
-		uint32_t CountDynamicInputs(const nlohmann::json& node)
-		{
-			const auto inputs = node.find("DynamicInputs");
-			if (inputs == node.end())
-				return 0;
-			if (inputs->is_array())
-				return static_cast<uint32_t>(inputs->size());
-			return inputs->is_number_unsigned() || inputs->is_number_integer() ? static_cast<uint32_t>(std::max<int64_t>(0, inputs->get<int64_t>())) : 0;
-		}
-
 		// The index of a dynamic pin's name ("Source3": 3), or none.
 		std::optional<uint32_t> ParseDynamicPin(std::string_view pin, std::string_view prefix)
 		{
