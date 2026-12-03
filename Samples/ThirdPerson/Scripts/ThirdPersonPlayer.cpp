@@ -109,17 +109,29 @@ void ThirdPersonPlayer::OnUpdate(float deltaTime)
 		if (jumpPressed && !m_Jumping && m_JumpCooldown <= 0.0f && (Grounded || m_AirSeconds <= CoyoteSeconds))
 			StartJump(JumpSpeed, position, true);
 		const bool standing = Grounded && groundSpeed < 0.1f && glm::length(move) < 0.05f;
-		if (standing && Robot.IsValid())
+		if (Robot.IsValid())
 		{
-			if (Input::IsActionPressed("Gameplay/Wave"))
+			// Gestures play on the upper body over whatever the legs do; a dance lasts until the robot moves or jumps.
+			if (Grounded && Input::IsActionPressed("Gameplay/Wave"))
 			{
 				animator.SetTrigger("Wave");
+				Gestures++;
 				Log::Info("ThirdPerson: wave");
 			}
-			if (Input::IsActionPressed("Gameplay/Dance"))
+			if (Grounded && Input::IsActionPressed("Gameplay/ThumbsUp"))
 			{
-				animator.SetTrigger("Dance");
+				animator.SetTrigger("ThumbsUp");
+				Gestures++;
+				Log::Info("ThirdPerson: thumbs up");
+			}
+			if (standing && !m_Dancing && Input::IsActionPressed("Gameplay/Dance"))
+			{
+				SetDancing(animator, true);
 				Log::Info("ThirdPerson: dance");
+			}
+			else if (m_Dancing && (!standing || m_Jumping))
+			{
+				SetDancing(animator, false);
 			}
 		}
 		if (Input::IsActionPressed("Gameplay/Respawn"))
@@ -134,6 +146,12 @@ void ThirdPersonPlayer::OnUpdate(float deltaTime)
 	UpdateCheckpoints(position);
 	if (position.y < FallHeight)
 		Respawn();
+}
+
+void ThirdPersonPlayer::SetDancing(Animator& animator, bool dancing)
+{
+	m_Dancing = dancing;
+	animator.SetBool("Dance", dancing);
 }
 
 void ThirdPersonPlayer::Launch(float speed)
@@ -251,6 +269,7 @@ ST_SCRIPT_CLASS(ThirdPersonPlayer)
 	ST_SCRIPT_FIELD(JumpSound);
 	ST_SCRIPT_FIELD(LandSound);
 	ST_SCRIPT_FIELD(AnimatorState);
+	ST_SCRIPT_FIELD(Gestures);
 	ST_SCRIPT_FIELD(DistanceWalkedForward);
 	ST_SCRIPT_FIELD(MaxJumpHeight);
 	ST_SCRIPT_FIELD(Grounded);

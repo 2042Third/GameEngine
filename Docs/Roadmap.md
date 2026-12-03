@@ -1107,6 +1107,35 @@ Open items and deferrals later waves own:
   - The main checkout's untracked `Strata/vendor/glslang` and `.git/modules/Strata/vendor/glslang` stay until 0.8.0
     ships (`.worktrees/wave8-base` and commits before glslang's removal build with them), then go with that worktree.
 
+**Wave 9 (under way): Esoterica's animation system.** The owner asked on 2026-12-01 for Esoterica's animation system
+and its tooling first, usable for real characters in the games started the week after. The plan ported Esoterica
+(commit c99a946, MIT, `ThirdPartyNotices.md`) in streams on one contract, which land on main in two steps: the
+runtime, state machines, blends, clip setups, IK and the graph editor with their seams (`ci/wave9-anim`), then the
+graph debugger and the proof on the Third-Person robot with these docs (`ci/wave9-anim-2`). What it adds
+(Docs/DeveloperGuide.md, "Animation"; for people, `Docs/Manual/Animation.md`):
+
+- **The animation graph:** `.stanimator` version 2 documents validated against a node registry and compiled at load;
+  pose tasks recorded in the update and executed after it into pooled buffers (pre-physics in the update's jobs,
+  post-physics in `OnLateUpdate`), with no allocation per update and bit-identical results on any thread count; sync
+  tracks with six fixes to Esoterica's; Clip nodes that pose bit for bit as version 1 states; parameters of six types;
+  value nodes; cached poses; typed events to scripts; root motion through every blend.
+- **Node families:** state machines (time matches, interruptions and reversals, cached-pose forced transitions,
+  `Play` and `CrossFade` from scripts), `Blend1D`, `VelocityBlend`, `Blend2D` (Strata's own triangulation), layers
+  (overlay, additive, model space) with bone masks, speed scales and selectors, `TwoBoneIK` and `FootIK` (ground probes
+  cast after physics, pelvis drop, slope alignment, foot locks by Foot events, knees for IK-control feet).
+- **Clip setups** (`.stclip`): ID, Foot and Transition event tracks and the sync track on imported clips, edited on the
+  Clip Timeline.
+- **Tooling:** the Animation Graph panel (flow and state machine canvases, Parameters with a live preview,
+  Properties, Validation, Bone masks), every edit an `animgraph.*` or `clip.*` command and one undo step;
+  `animation.upgradeController` turns version 1 controllers into graphs, their events into clip setups.
+- **Proof:** the Third-Person robot is a graph made through editor commands (a synchronized idle-walk-run blend,
+  standing and running jumps landing in step, waves and thumbs up on a layer masked per gesture while it moves, foot IK
+  on its slopes and a new step), checked by `StrataEditor.ThirdPerson`; `Animation.Graph.Blend2D` proves directional
+  locomotion with feet in phase on a test character.
+- Open: `Perf.Animation.Graph1000` stays provisional until measured on the reference machine; foot sliding is tuned by
+  eye; ragdolls (after physics joints), warps, referenced graphs, float curves, skeleton LOD, compressed clips and
+  moving version 1 controllers onto the graph path wait (the Later list).
+
 ## Waves
 
 Workstreams of a wave run in parallel in separate branches and merge in the listed order. A wave starts when
@@ -1659,8 +1688,9 @@ engine has (like unreal) is completely the opposite of what this engine is plann
 Strata never renders below native resolution: no render scaling below 1, no dynamic resolution, no TAA or other temporal
 upscaling, and nothing may need temporal accumulation to look right (TAA stays one anti-aliasing choice).
 
-- **Wave 9, recorded in wave 8's step 0** (`Docs/Plans/Wave8/plan.md`, section 11). These stand whatever happens to
-  `animation-graph`:
+- **Wave 9, recorded in wave 8's step 0** (`Docs/Plans/Wave8/plan.md`, section 11). Wave 9's animation work (Status)
+  lands the canvas, the clip timeline, the mask editor, live debugging, Blend2D, selectors, typed clip events, both
+  IKs and forced transitions; the rest of these items waits:
   - **`animation-tools`:** the node canvas through `EditorPanelRegistry` with every edit a command, live debugging and a
     task view, a clip timeline for events and sync markers, a mask editor, recording.
   - **`animation-runtime-2`:** Blend2D with Strata's own triangulation, selectors, referenced and external graphs,

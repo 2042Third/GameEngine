@@ -53,12 +53,16 @@ namespace Strata
 	};
 
 	// The three joints of a two-bone chain: the effector (a hand, a foot), its parent (the middle joint: elbow, knee) and
-	// that one's parent (the root: shoulder, hip).
+	// that one's parent (the root: shoulder, hip). A detached effector is no child of the middle joint but a control joint
+	// the lower bone's tip follows, as rigs exported with IK controls have them (Blender's: the foot hangs from the root
+	// and the lower leg ends where it is): the middle joint's distance to it in the pose being solved is the lower bone (so
+	// whatever moves the chain before a solve moves the control with it), and a solve places it where the chain's tip went.
 	struct TwoBoneIKChain
 	{
 		JointIndex Root = c_NoJoint;
 		JointIndex Middle = c_NoJoint;
 		JointIndex Effector = c_NoJoint;
+		bool DetachedEffector = false;
 
 		bool IsValid() const { return Effector != c_NoJoint; }
 	};
@@ -104,6 +108,13 @@ namespace Strata
 
 		// The chain ending at `effector`, or none when the effector does not exist or has fewer than two parents.
 		std::optional<TwoBoneIKChain> FindChain(const Skeleton& skeleton, JointIndex effector);
+		// The chain of `middle` and its parent whose tip follows the control joint `effector` (a detached effector), or none
+		// when a joint does not exist, the middle joint has no parent, or the effector is the middle joint or one of its
+		// parents (turning the chain would move it). An effector that is the middle joint's child makes the ordinary chain
+		// (FindChain's: DetachedEffector false), as a rig whose foot hangs from its shin gives it with the knee named.
+		std::optional<TwoBoneIKChain> FindDetachedChain(const Skeleton& skeleton, JointIndex effector, JointIndex middle);
+		// Whether `ancestor` is one of `joint`'s parents (false for the joint itself and for joints that do not exist).
+		bool IsBelow(const Skeleton& skeleton, JointIndex joint, JointIndex ancestor);
 		// The joint whose name hashes to `id` (MakeAnimationID), or c_NoJoint.
 		JointIndex FindJoint(const Skeleton& skeleton, AnimationID id);
 
@@ -124,9 +135,11 @@ namespace Strata
 		bool Solve(std::array<AnimationTransform, 3>& chain, const AnimationTransform& target, const TwoBoneIKSettings& settings);
 
 		// Solves the chain in a pose of the skeleton (joint transforms relative to their parents) for a character-space
-		// target, writing the three joints' rotations, weighted by settings.Weight as settings.BlendMode says. False, with
-		// the pose unchanged, for an invalid chain, a weight of 0 or a bone without length. Exact for chains whose root's
-		// parents and root have uniform scale (the middle joint and effector may have any).
+		// target, writing the three joints' rotations (a detached effector's translation too: it goes where the chain's tip
+		// went), weighted by settings.Weight as settings.BlendMode says. False, with the pose unchanged, for an invalid
+		// chain, a weight of 0 or a bone without length (or a detached effector whose parent's scale is 0). Exact for chains
+		// whose root's parents and root have uniform scale (the middle joint and effector may have any), and for detached
+		// effectors whose parents scale uniformly.
 		bool SolvePose(const Skeleton& skeleton, std::span<JointPose> pose, const TwoBoneIKChain& chain, const AnimationTransform& target, const TwoBoneIKSettings& settings);
 
 		// The shortest rotation turning direction `from` onto `to` (identity when either has no length; a half turn about an

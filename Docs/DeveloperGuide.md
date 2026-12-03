@@ -56,7 +56,14 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
 - [Audio](#audio)
 - [Animation](#animation)
   - [Animation graphs](#animation-graphs)
+  - [Clips, parameters and blends](#clips-parameters-and-blends)
+  - [Value nodes, cached poses, events and root motion](#value-nodes-cached-poses-events-and-root-motion)
+  - [State machines](#state-machines)
+  - [Blends, layers and masks](#blends-layers-and-masks)
   - [Animation clip setups](#animation-clip-setups)
+  - [Animation IK](#animation-ik)
+  - [Graphs in the Animation system](#graphs-in-the-animation-system)
+  - [A character's graph: the Third-Person robot](#a-characters-graph-the-third-person-robot)
 - [Physics](#physics)
   - [Contact recycling](#contact-recycling)
   - [Physics instruments](#physics-instruments)
@@ -2226,9 +2233,26 @@ and `AudioSystem`, the built-in "Audio" scene system.
 
 ## Animation
 
-`Strata/src/Strata/Animation/` holds the assets `Skeleton`, `AnimationClip` and `AnimationController` (`.stanimator`),
-`AnimatorInstance` (one animator's playback, no scene) and `AnimationSystem`, the built-in "Animation" scene system
-(Play only, after Scripting and before Physics). How it all works: Docs/Architecture.md, "Animation".
+`Strata/src/Strata/Animation/` holds the assets `Skeleton`, `AnimationClip`, `AnimationClipSetup` (`.stclip`) and
+`AnimationController` (`.stanimator`), `AnimatorInstance` (one animator's playback of a version 1 controller, no scene),
+the animation graph (`Graph/`, `IK/`: version 2 controllers) and `AnimationSystem`, the built-in "Animation" scene
+system (Play only, after Scripting and before Physics). How it all works: Docs/Architecture.md, "Animation"; how people
+build a character's graph in the editor: [Manual/Animation.md](Manual/Animation.md).
+
+A controller is one of two kinds. **Version 1** is a table of states (a clip each), parameters and transitions, played by
+`AnimatorInstance`; it stays for the controllers games already have, and `animation.upgradeController` turns one into a
+graph. **Version 2** is an animation graph, Strata's port of Esoterica's: everything a character needs (blends, layers,
+masks, state machines, synchronized feet, events from clip setups, IK) is a graph, and new characters use one. The
+subsections below go from the inside out: the document and the runtime contract ([Animation
+graphs](#animation-graphs)), then the node families ([Clips, parameters and blends](#clips-parameters-and-blends),
+[Value nodes, cached poses, events and root motion](#value-nodes-cached-poses-events-and-root-motion), [State
+machines](#state-machines), [Blends, layers and masks](#blends-layers-and-masks)), the clips' events and sync tracks
+([Animation clip setups](#animation-clip-setups)), IK after physics ([Animation IK](#animation-ik)), how the scene system
+runs graphs, scripts drive them and the editor previews them ([Graphs in the Animation
+system](#graphs-in-the-animation-system)),
+and a whole character built through commands ([A character's graph: the Third-Person
+robot](#a-characters-graph-the-third-person-robot)). The commands and the graph editor are in the Editor section's
+[Animation commands](#animation-commands). The rules every part keeps:
 
 - **Poses are not entities.** An `AnimatorComponent` (skeleton, controller or clip, speed, loop, play on start, root
   motion, culling mode) owns a pose in the system; meshes follow it through a `SkinComponent` naming the animator, other
@@ -2253,7 +2277,6 @@ and `AudioSystem`, the built-in "Audio" scene system.
   `SceneRendererStats::StalePoses`), and the system poses such an animator for the next frame, also while the scene is
   paused (`SceneSystem::OnPausedUpdate`, which paused frames call instead of the updates): `viewport.capture` renders
   again until it shows the pose of the moment.
-
 
 ### Animation graphs
 
@@ -2297,7 +2320,8 @@ them ([Graphs in the Animation system](#graphs-in-the-animation-system)). The pa
   world transform and inverse, probe results). The pre-physics stage borrows a worker's `PoseBufferPool`, free again when
   it returns: results the waiting tasks read move into the instance's own pool (`MovePendingResults`), so one worker serves
   any number of animators that wait for physics. Nodes that need the world after physics (foot IK) request **probes**
-  (`GraphContext::RequestProbe`, at most `MaxProbesPerUpdate` per node type) in their update; the animation system casts
+  (`GraphContext::RequestProbe`, at most `MaxProbesPerUpdate` per node type) in their update, never casting rays or
+  reading the scene themselves, and finish in post-physics tasks; the animation system casts
   them after physics and writes the results (`AnimationGraphInstance::GetProbeResults`) before the post-physics stage,
   which `ExecutePostPhysicsTasks` runs at the world transform physics left. `AnimationGraphDefinition` lays the nodes the
   root reaches out in dependency order in one aligned block (inputs before readers, the root last), bounds the tasks,
@@ -2438,7 +2462,7 @@ parameter nodes and `AnimationBlender` (files named in `ThirdPartyNotices.md`):
 
 ### Value nodes, cached poses, events and root motion
 
-The graph runtime's value nodes, cached poses, event semantics and root motion through blends (A1, part 1), ported from
+The graph runtime's value nodes, cached poses, event semantics and root motion through blends, ported from
 Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nodes (files named in
 `ThirdPartyNotices.md`):
 
@@ -2503,120 +2527,9 @@ Esoterica's value nodes, `CachedPose` tasks, `SampledEventsBuffer` and blend nod
   poses, a result blend, and clip sources with events); the feature project's `ArmValues.stanimator` uses every value
   node type.
 
-### Graphs in the Animation system
-
-`AnimationSystem` runs animators whose controller is a graph that compiles beside version 1 animators (A1, part 2;
-Esoterica's `EntitySystem_Animation.cpp`, `Component_AnimationGraph.cpp` and `ResourceLoader_AnimationGraph.cpp` read for
-the stages). A graph that does not compile plays the animator's clip and is reported once, as before.
-
-- **Assets through the set:** the asset set of a graph controller loads the graph's resources by handle
-  (`AnimationGraphDefinition::GetResources`) through **`AnimationGraphResources::Resolve`**
-  (`AnimationGraphResources.h`, which previews and tools use too): a clip setup is loaded with its clip and handed to
-  instances bound to it, and bound again when a re-import replaces the clip. A resource of a type the controller's
-  registry does not accept for the property (`AnimationNodeRegistry::AcceptsAssetType`), one that fails to load, or a
-  clip setup whose clip does not load, is missing: its node plays nothing and the set reports it once, naming the setup
-  and its clip. The set makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of the
-  clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. Nodes that move joints
-  beyond their clips grow it (`AnimationNodeDescriptor::ExtendReach`, the largest distance over the graph's nodes, times
-  the clips' largest scale when above 1): TwoBoneIK by the chain below its root joint (`Skeleton::GetChainLengthBelow`,
-  measured in the rest pose), FootIK by its legs' chains plus `MaxPelvisDrop`, an overlay Layer by nothing. A graph with
-  a node whose distance has no bound (additive and model-space Layers) or a clip without a reach has none (no culling
-  bound, as version 1 has for such a clip), so a `WhenVisible` animator is never culled while part of it shows.
-  Animators wait while a resource loads. Each change gives the set a new `GraphVersion`.
-- **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
-  `AnimationGraphInstance`, its event tracker and its local pose; it is made (again) in the synchronization step when the
-  set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type;
-  values given while the controller loads (`IAnimatorControl::SetFloat`... before it is known to be a graph) are kept
-  and applied once it is. The root motion setup is shared by the set (a `Ref`), so tasks waiting for physics keep a
-  valid pointer.
-- **World transforms:** graphs see the entity's position, rotation and uniform scale (`AnimationTransform::Scale`,
-  Esoterica's uniform-scale `Transform`): poses are in the entity's model space, which its scale scales, so a world-space
-  hit comes into a scaled character (the Third-Person robot's 0.4) through the scale. A non-uniform scale is taken as the
-  mean of its factors, with one warning per instance. Root motion deltas keep a scale of 1.
-- **Two stages:** the update's jobs run `Update` (at the entity's world transform, read on the main thread before the
-  jobs) and the pre-physics tasks; a graph whose tasks wait for physics publishes nothing yet (the pose before shows
-  meanwhile). `OnLateUpdate` (after the fixed steps) runs those graphs' post-physics stage at the transform the frame
-  draws the entity at (`Scene::GetDrawnTransform`: interpolated when the scene interpolates, so joints placed at hits
-  land on them where the skinned mesh is drawn, not up to a fixed step away). Their probes, requested in the world of
-  the update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
-  (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above
-  the animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's
-  entity does not stand on its own capsule), else the animator's body. A probe's `MaxDistance` is the world's (a node
-  scales its character-space reach by `WorldTransform.Scale`). Then the post-physics tasks run in jobs, and the poses
-  are published and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Attachments of
-  such a graph are placed once, by `OnLateUpdate` (`AttachmentPass::PostPhysics`, which walks only the attachments the
-  update's pass left for it: `m_LateAttachments`), never in the update with the pose before; bodies they carry are where
-  the pose put them for the next frame's physics (a frame behind, as for any pose). Graphs without post-physics tasks
-  publish in the update, as version 1 animators do. The Scripting system's `OnLateUpdate` runs before Animation's: a
-  script that reads `GetJointTransform` in its late update (a camera following a hand, aiming) sees the previous frame's
-  pose of a graph that finishes after physics, and this frame's of one that does not.
-- **Culling:** an unseen `WhenVisible` graph still updates (events, root motion and parameters go on exactly as in a
-  visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time by running the
-  tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated
-  again: an update, even of zero seconds, consumes triggers and may take transitions, which wait for the game to go on.
-- **Events and root motion:** the tracker's new events from the active branch that are not ignored reach the listeners
-  (`IAnimationEventSource`, scripts' `OnAnimationEvent`: a clip setup's ID events by their id, its Foot events by their
-  phase's name; nameless ones, transition windows without an id, are left out) once, when they start, with no state
-  name and time 0 (unlike version 1, whose state events carry their state and time; a duration event is reported at its
-  start only; an event sampled twice in
-  the update it starts in, on both sides of a loop seam or in a state left and entered again, is new once, with its
-  most relevant sample). The tracker follows `c_GraphEventCapacity` (64) distinct events at once (more are dropped and
-  counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the root's delta goes
-  through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
-- **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
-  not set a Trigger here; a Float must be finite), and so do the setters of the types only graphs have (version 1
-  controllers refuse them): `SetVector` (finite), `SetID` (by name: `MakeAnimationID`, empty for none), `SetTarget` (a
-  position and a rotation, normalized, in the space of the node that reads it: TwoBoneIK's `TargetSpace`, World for
-  gameplay targets such as a door handle or an aim point), `SetJointTarget` (a joint of the skeleton, refused once the
-  skeleton is in when it lacks it, with an offset in the joint's space) and `ClearTarget` (unset: TwoBoneIK turns off).
-  Scripts reach them through the SDK's `Animator` (host functions `AnimatorSetVector` to `AnimatorSetJointTarget`).
-  `Play` and `CrossFade` force a state of the graph's state machines through `AnimationGraphStates::Request` (a name, or
-  `<machine node id>/<name>` when machines share it; a fade that is finite and not negative): the machine takes it in
-  its next update, which plays the target at its start as the machine's own transitions do, so a fade lasts its seconds
-  from the update after the call (version 1's fades count the update they are asked before). Asked while the controller
-  loads, or while the animator's instance is of an older version of the graph (a re-imported clip or edited clip setup
-  that loaded, a hot reload, not yet made again), the state waits for the new instance (its name is checked then: a
-  state the graph lacks is reported once, as a warning). An instance made again starts each machine that ran in the
-  state the old one was in (or was asked for, with its fade), from the state's start, so a reload never sends a
-  character back to its entry state. A request made before the graph's first update applies only to machines that start
-  in that update; others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine
-  that runs (until the next update, with the request); `animation.info` reports them for graphs with one.
-  `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the instance (tools,
-  `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter` takes its state
-  machine fallback as a template). Graphs play forwards: a negative component speed holds them. `PlayOnStart`, `Loop`
-  and `Clip` are version 1's.
-- **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
-  `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
-  Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
-  start again. A live request (`Request::Live`, `animation.preview {live: true}`; what the graph editor's Parameters panel
-  uses) keeps one instance running after the pose at its time: `Update(deltaTime)` advances it by the frame's time (the
-  editor passes its frame time; at most `c_MaxLiveStep` per update), `SetParameters` gives the running graph the values
-  that changed (those no longer given go back to their defaults; a trigger the graph consumed fires again when given
-  true again) without starting it over, so transitions, blends and eases answer a change as in play, `SetPaused` holds it
-  and `Step` advances it by a time. `GetLiveValues` gives the values the running graph was given, its triggers as it left
-  them. `AnimationPreviewStats::GraphUpdates` counts the graph updates previews ran. A state asked of a graph, or values
-  asked of an animator without a graph that compiles, is the request's fault.
-- **The graph editor's preview** (`UI/AnimationGraphPreview.h`, `AnimationGraphPreviewLink`, drawn and driven by the
-  Parameters panel): while the scene is edited, the selected animator whose controller is the edited graph runs it live
-  with the panel's preview values (`AnimationGraphEditorState::GetPreviewValues`, compared by `GetPreviewVersion` and the
-  document version; a Target value is a character-space point). Changed values reach the running graph without starting
-  it over; an edit of the graph starts it over (the controller is replaced); a fired trigger shows "Set" until the graph
-  consumed it. Pause, Step (1/60 s) and Restart sit beside the Preview toggle, with a note saying why nothing runs (no
-  such animator selected, the game playing, another preview posing the animator: an `animation.preview` request or the
-  Clip Timeline's is left alone until Restart). Closing the panel ends its request (`EditorPanel::OnClosed`); behind
-  another tab the graph goes on. Test: `Editor.UI.AnimationGraphPreview`.
-- **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
-  (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
-  loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
-  paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones,
-  FootIK on box3d steps, slopes and drops at scales 1 and 0.5), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
-  version 2 documents are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000`
-  (provisional, target three times `Evaluate1000`'s measurement); the feature scene's "Graph Rig", "Values Rig", "Clip
-  Rig" (`ClipEventFeatures` hears `Swing.stclip`'s events) and "States Rig" (`AnimationStateFeatures` forces its states).
-
 ### State machines
 
-Esoterica's state machines (A2), ported from its `StateMachine`, `State`, `Transition`, state condition and event
+Esoterica's state machines, ported from its `StateMachine`, `State`, `Transition`, state condition and event
 condition nodes and the tools compiler's transition order (files named in `ThirdPartyNotices.md`):
 
 - **`StateMachine`** (`Graph/StateMachineNode.h`): states and transitions are the node's document parts, not nodes; the
@@ -2708,8 +2621,9 @@ condition nodes and the tools compiler's transition order (files named in `Third
   interruptions, reversals, chain bounds and cached-pose freezes, rollbacks, triggers read, global transitions, markers,
   state events, conditions, layers and off states, root motion and bone mask starts, forced states and ambiguous names,
   the converter against `AnimatorInstance` with its events), `Animation.Graph.Layers` (a real `StateMachine` as a
-  layer's input: `AnimationGraphStateMachineLayerTests.cpp`) and `Editor.Animation` (the Third-Person robot upgrades);
-  the feature project's `ArmStates.stanimator` uses every node type, and its "States Rig" is forced by script.
+  layer's input: `AnimationGraphStateMachineLayerTests.cpp`) and `Editor.Animation` (the Third-Person robot's version
+  1 controller, kept as a fixture, upgrades with its footsteps in clip setups); the feature project's
+  `ArmStates.stanimator` uses every node type, and its "States Rig" is forced by script.
 
 ### Blends, layers and masks
 
@@ -2786,6 +2700,15 @@ of Strata's own) build on the blend tasks above; each family registers from its 
   events, root motion and probes, a state machine for layers and a mask sink; `TestSyncClipSource` is a clip with sync
   markers); the feature project's `ArmBlends.stanimator` runs every node type of the family, and its run sets `Hold` and
   `Stance` so the mask switch and selector blend.
+- **Directional locomotion** (the Blend2D proof, `DirectionalLocomotionTests.cpp` in `Animation.Graph.Blend2D`): five
+  synthetic clips on the test arm (idle at the origin, forward, back and two strafes at the edges, each of its own
+  length, the shoulder carrying root motion) in clip setups whose Foot sync tracks put the left foot down for the first
+  half of a cycle and the right for the second, under a Blend2D over `Strafe` and `Forward`. The stick turns a full
+  circle at full and half deflection in uneven time steps, and every update checks that the sources with a share are at
+  the same foot and as far through it, that root motion is the blend of the clips' travel (where the stick points, at
+  the blended speed) and that the Foot events' weights are the shares; at rest the character stands still, and at a
+  source's point one clip plays alone. Synthetic clips give exact expectations: a character's own directional clips need
+  the same Foot tracks in their setups, and nothing else, to blend in step.
 
 ### Animation clip setups
 
@@ -2827,16 +2750,18 @@ controllers and an Animator's own `Clip` play clips without setups, so their eve
   stretch that leaves them). Two of Esoterica's edges are fixed and tested: a clip held at its end (the node asks for
   `[1, 1]`) no longer repeats its last frame's events, and a stretch starting exactly at a duration event's end no
   longer samples it again. Events carry the type, foot phase, rule and length in seconds. Sampling never allocates.
-- **Edits** go through the `clip.*` commands (Animation commands) and `Editor/ClipSetupEdit` (one `AssetDocumentAction`
-  per edit, merged by key for timeline drags, `PreviewData` for the live state of a drag). Commands read the setup from
-  its file (`GetData`), never from the loaded asset a drag may be previewing. Tests: `Animation.ClipSetup` (document,
+- **Edits** go through the `clip.*` commands ([Animation commands](#animation-commands)) and `Editor/ClipSetupEdit`
+  (one `AssetDocumentAction` per edit, merged by key for timeline drags, `PreviewData` for the live state of a drag).
+  Commands read the setup from its file (`GetData`), never from the loaded asset a drag may be previewing. Tests:
+  `Animation.ClipSetup` (document,
   binding, sampling asked as the Clip node asks: each of 100,000 updates of up to a loop, of random sizes and
   directions, samples each passed event once, in order), `Editor.Clip` (commands) and the feature project's
   `Animations/Swing.stclip`, which must use every event type and kind, a sync track and a non-default option
   (`FeatureTest`, `ClipSetupFeatureTests.cpp`).
 - **A node property naming a clip** takes setups through the registry (`AcceptAssetType(AssetType::AnimationClip,
-  AssetType::AnimationClipSetup)`, in `RegisterClipNode`; see "Clips, parameters and blends"): the Clip node's `Clip`
-  takes an `AnimationClip` or an `AnimationClipSetup`, its schema names both, and the definition records the resource
+  AssetType::AnimationClipSetup)`, in `RegisterClipNode`; see [Clips, parameters and
+  blends](#clips-parameters-and-blends)): the Clip node's `Clip` takes an `AnimationClip` or an `AnimationClipSetup`,
+  its schema names both, and the definition records the resource
   with the filter, `AnimationClip` (the loaded asset says which it is). Tests: `Animation.Graph.ClipSetup` (a scene
   playing setups: events to listeners, waiting for the clip, re-imports, missing clips, the options),
   `Animation.Graph.IK` (FootIK locks feet by a setup's Foot events) and the feature project's "Clip Rig", whose script
@@ -2877,6 +2802,16 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   `ComputeFrame`, which follows scales), applying a weight by moving the target from the effector or by blending the
   three rotations (`IKBlendMode`); it is exact while the root's parents and the root scale uniformly. `IKWeight` turns
   an IK node on and off over a time each way.
+- **Detached effectors** (rigs whose hands or feet are IK controls: Blender's leg IK exported to glTF hangs the feet
+  from the root, not from the shins): `TwoBoneIK::FindChain(skeleton, effector)` takes the effector's parent and
+  grandparent as the middle joint and root; `FindDetachedChain(skeleton, effector, middle)` makes a chain of a named
+  middle joint (the knee), its parent (the hip) and an effector that is no child of the leg
+  (`TwoBoneIKChain::DetachedEffector`). It refuses joints that do not exist, a middle joint without a parent and an
+  effector that is the middle joint or one of its parents (turning the chain would move it); an effector that is the
+  middle joint's child makes the ordinary chain (a knee named for a foot that hangs from it). `SolvePose` takes the lower
+  bone as the middle joint's distance to the control in the pose being solved, turns the root and middle joint, and
+  writes the control's translation and rotation where the chain's tip ends, in the control's parent's space; it refuses
+  (returns false, the pose unchanged) when that parent's frame has a scale of 0.
 - **TwoBoneIK** (node type, category IK): Input pose, optional Target (a transform in `TargetSpace`, Character or World,
   or a joint with an offset in its or the character's space), optional Pole and optional Enable; without a Target input
   the `TargetJoint` property and `TargetOffset` (in that joint's space) are the target. An unset target, a joint the
@@ -2893,13 +2828,24 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   world). After physics its task reads the hits in character space (the hit's plane at the
   foot, since the character moved after the probe was aimed), lowers the pelvis by the lower foot's ground (at most
   `MaxPelvisDrop`, at `PelvisSpeed`), moves each foot by its ground's height, turns it to the ground's normal (at most
-  `MaxFootAngle`) and solves the legs, straight legs bending towards `KneeDirection`. While the input's Foot events (a
-  clip setup's Foot track, played by a Clip node) say a foot is down (as Esoterica's phase groups: the left foot during `LeftFootDown` and `RightFootPassing`, the right one
-  during `RightFootDown` and `LeftFootPassing`, with weights summing to at least 0.5) it stays where it went down in the
-  world, until the event ends or it drifts `MaxLockDistance` from where the animation puts it (then it waits for the
-  event to end); a foot let go returns over `UnlockTime`, and one that locks while returning locks where it is. The weight
-  (Enable, `BlendInTime`, `BlendOutTime`) scales every offset, turn and lock's pull; at 0 nothing is requested and locks
-  are dropped.
+  `MaxFootAngle`; `AlignToGround` off keeps the animation's turn) and solves the legs, straight legs bending towards
+  `KneeDirection`. With `LockFeet` (the default), while the input's Foot events (a clip setup's Foot track, played by a
+  Clip node) say a foot is down (as Esoterica's phase groups: the left foot during `LeftFootDown` and
+  `RightFootPassing`, the right one during `RightFootDown` and `LeftFootPassing`, with weights summing to at least 0.5)
+  it stays where it went down in the world, until the event ends or it drifts `MaxLockDistance` from where the
+  animation puts it (then it waits for the event to end); a foot let go returns over `UnlockTime`, and one that locks
+  while returning locks where it is. Lock feet only where the character moves as its clips do (root motion): a
+  character a script moves at its own speed drags locked feet until they let go. The weight (Enable, `BlendInTime`,
+  `BlendOutTime`) scales every offset, turn and lock's pull; at 0 nothing is requested and locks are dropped.
+- **FootIK on IK-control feet:** the optional `LeftKnee` and `RightKnee` properties name the knees of a rig whose feet
+  are controls (the Third-Person robot's `Foot.L` and `Foot.R` hang from `Bone`, not from the shins): with a knee named,
+  that leg is a detached chain (`FindDetachedChain(skeleton, foot, knee)`; the knee's parent is the hip) and the foot
+  goes where the solved leg ends; without one, the foot's parent is the knee, as before. Controls outside the pelvis
+  (hanging from the root) do not move with it, so when the pelvis drops they move down with it before the legs are
+  solved (`FootIKLeg::FollowsPelvis`; once, when both feet name the same control): each still ends its leg with its
+  length, and the lower foot reaches its ground through the drop. Controls below the pelvis move with it already and
+  are left alone. The reach a culled animator publishes (`ExtendReach`) counts such a leg from its hip to the knee, the
+  knee to the control (rest pose) and what hangs below the control.
 - **State between updates:** the foot IK task keeps its feet, pelvis offset and locks in its node (`FootIKRuntime`,
   reached through the task's pointer); only this animator's update and stages touch it, so evaluation stays parallel and
   deterministic (`Animation.Graph.IK` compares runs with 1 and 7 threads bit for bit).
@@ -2911,7 +2857,200 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   Animation system](#graphs-in-the-animation-system)); tests inject results with `GraphTestHarness::SetProbeResult`.
   Suites: `Animation.Graph.IK.Solver` (the solver), `Animation.Graph.IK` (the nodes on the harness) and
   `Animation.Graph.System` (FootIK through the system's probes on box3d colliders); the feature project's
-  `ArmIK.stanimator` uses both nodes.
+  `ArmIK.stanimator` uses both nodes, and `ArmGrip.stanimator` grounds the arm's `Grip` control (a joint under the
+  shoulder where the wrist rests) through FootIK's knees, checked by the feature test.
+
+### Graphs in the Animation system
+
+`AnimationSystem` runs animators whose controller is a graph that compiles beside version 1 animators, with every node
+family above (Esoterica's `EntitySystem_Animation.cpp`, `Component_AnimationGraph.cpp` and
+`ResourceLoader_AnimationGraph.cpp` read for the stages). A graph that does not compile plays the animator's clip and is
+reported once.
+
+- **Assets through the set:** the asset set of a graph controller loads the graph's resources by handle
+  (`AnimationGraphDefinition::GetResources`) through **`AnimationGraphResources::Resolve`**
+  (`AnimationGraphResources.h`, which previews and tools use too): a clip setup is loaded with its clip and handed to
+  instances bound to it, and bound again when a re-import replaces the clip. A resource of a type the controller's
+  registry does not accept for the property (`AnimationNodeRegistry::AcceptsAssetType`), one that fails to load, or a
+  clip setup whose clip does not load, is missing: its node plays nothing and the set reports it once, naming the setup
+  and its clip. The set makes the `AnimationGraphBinding` once for the skeleton and computes the reach: the union of the
+  clips' reaches (`AnimationReach::Compute` per clip source), with and without root motion. Nodes that move joints
+  beyond their clips grow it (`AnimationNodeDescriptor::ExtendReach`, the largest distance over the graph's nodes, times
+  the clips' largest scale when above 1): TwoBoneIK by the chain below its root joint (`Skeleton::GetChainLengthBelow`,
+  measured in the rest pose), FootIK by its legs' chains plus `MaxPelvisDrop`, an overlay Layer by nothing. A graph with
+  a node whose distance has no bound (additive and model-space Layers) or a clip without a reach has none (no culling
+  bound, as version 1 has for such a clip), so a `WhenVisible` animator is never culled while part of it shows.
+  Animators wait while a resource loads. Each change gives the set a new `GraphVersion`.
+- **Instances on the main thread:** an animator's `GraphPlayback` (`AnimationSystem.h`) holds its
+  `AnimationGraphInstance`, its event tracker and its local pose; it is made (again) in the synchronization step when the
+  set's version changes. A hot reload keeps the values of the parameters the new graph has with the same name and type;
+  values given while the controller loads (`IAnimatorControl::SetFloat`... before it is known to be a graph) are kept
+  and applied once it is. The root motion setup is shared by the set (a `Ref`), so tasks waiting for physics keep a
+  valid pointer.
+- **World transforms:** graphs see the entity's position, rotation and uniform scale (`AnimationTransform::Scale`,
+  Esoterica's uniform-scale `Transform`): poses are in the entity's model space, which its scale scales, so a world-space
+  hit comes into a scaled character (the Third-Person robot's 0.4) through the scale. A non-uniform scale is taken as the
+  mean of its factors, with one warning per instance. Root motion deltas keep a scale of 1.
+- **Two stages:** the update's jobs run `Update` (at the entity's world transform, read on the main thread before the
+  jobs) and the pre-physics tasks; a graph whose tasks wait for physics publishes nothing yet (the pose before shows
+  meanwhile). `OnLateUpdate` (after the fixed steps) runs those graphs' post-physics stage at the transform the frame
+  draws the entity at (`Scene::GetDrawnTransform`: interpolated when the scene interpolates, so joints placed at hits
+  land on them where the skinned mesh is drawn, not up to a fixed step away). Their probes, requested in the world of
+  the update's transform, are carried along with the entity to that transform and cast on the main thread in one batch
+  (`IPhysicsQueries::Raycast`, no triggers; rays that are no ray miss uncast), ignoring the nearest entity at or above
+  the animator with a character controller (`ICharacterControl::HasCharacterController`: a mesh under a character's
+  entity does not stand on its own capsule), else the animator's body. A probe's `MaxDistance` is the world's (a node
+  scales its character-space reach by `WorldTransform.Scale`). Then the post-physics tasks run in jobs, and the poses
+  are published and the attachments placed before anything is drawn: a frame never draws an unposed mesh. Attachments of
+  such a graph are placed once, by `OnLateUpdate` (`AttachmentPass::PostPhysics`, which walks only the attachments the
+  update's pass left for it: `m_LateAttachments`), never in the update with the pose before; bodies they carry are where
+  the pose put them for the next frame's physics (a frame behind, as for any pose). Graphs without post-physics tasks
+  publish in the update, as version 1 animators do. The Scripting system's `OnLateUpdate` runs before Animation's: a
+  script that reads `GetJointTransform` in its late update (a camera following a hand, aiming) sees the previous frame's
+  pose of a graph that finishes after physics, and this frame's of one that does not.
+- **Culling:** an unseen `WhenVisible` graph still updates (events, root motion and parameters go on exactly as in a
+  visible run) but runs no task and casts no probe; a paused frame poses a reported graph at its time by running the
+  tasks its latest update recorded and did not run (both stages, probes cast where it is drawn). It is not updated
+  again: an update, even of zero seconds, consumes triggers and may take transitions, which wait for the game to go on.
+- **Events and root motion:** the tracker's new events from the active branch that are not ignored reach the listeners
+  (`IAnimationEventSource`, scripts' `OnAnimationEvent`: a clip setup's ID events by their id, its Foot events by their
+  phase's name; nameless ones, transition windows without an id, are left out) once, when they start, with no state
+  name and time 0 (unlike version 1, whose state events carry their state and time; a duration event is reported at its
+  start only; an event sampled twice in
+  the update it starts in, on both sides of a loop seam or in a state left and entered again, is new once, with its
+  most relevant sample). The tracker follows `c_GraphEventCapacity` (64) distinct events at once (more are dropped and
+  counted), so a graph animator holds a few kilobytes of event lists, not the instance buffer's 256 per list; the
+  root's delta goes
+  through `ApplyRootMotion` while the component applies root motion (else the pose keeps it).
+- **Control:** `SetFloat`, `SetBool`, `SetTrigger` and `ResetTrigger` set graph parameters by name and type (Bool does
+  not set a Trigger here; a Float must be finite), and so do the setters of the types only graphs have (version 1
+  controllers refuse them): `SetVector` (finite), `SetID` (by name: `MakeAnimationID`, empty for none), `SetTarget` (a
+  position and a rotation, normalized, in the space of the node that reads it: TwoBoneIK's `TargetSpace`, World for
+  gameplay targets such as a door handle or an aim point), `SetJointTarget` (a joint of the skeleton, refused once the
+  skeleton is in when it lacks it, with an offset in the joint's space) and `ClearTarget` (unset: TwoBoneIK turns off).
+  Scripts reach them through the SDK's `Animator` (host functions `AnimatorSetVector` to `AnimatorSetJointTarget`).
+  `Play` and `CrossFade` force a state of the graph's state machines through `AnimationGraphStates::Request` (a name, or
+  `<machine node id>/<name>` when machines share it; a fade that is finite and not negative): the machine takes it in
+  its next update, which plays the target at its start as the machine's own transitions do, so a fade lasts its seconds
+  from the update after the call (version 1's fades count the update they are asked before). Asked while the controller
+  loads, or while the animator's instance is of an older version of the graph (a re-imported clip or edited clip setup
+  that loaded, a hot reload, not yet made again), the state waits for the new instance (its name is checked then: a
+  state the graph lacks is reported once, as a warning). An instance made again starts each machine that ran in the
+  state the old one was in (or was asked for, with its fade), from the state's start, so a reload never sends a
+  character back to its entry state. A request made before the graph's first update applies only to machines that start
+  in that update; others drop it. `PlayClip` refuses graph animators. The state queries answer for the outermost machine
+  that runs, the first in the order the result's inputs reach them depth first (a `LayerBlend`'s Base before its layers,
+  whatever order the document lists the machines in), until the next update, with the request; `animation.info` reports
+  them for graphs with one. `GetParameters` lists the Float, Bool and Trigger parameters; `FindGraphInstance` gives the
+  instance (tools, `animation.info`). The setters are per-frame calls that allocate nothing (`SetControllerParameter`
+  takes its state machine fallback as a template). Graphs play forwards: a negative component speed holds them.
+  `PlayOnStart`, `Loop` and `Clip` are version 1's.
+- **Preview:** `AnimationPreview` plays a graph from its start to the asked time in steps of `c_GraphStep` (at most
+  `c_MaxGraphSteps`; probes miss) with `Request::Parameters` (each name once, of the parameter's type; Bool also sets a
+  Trigger); `SetParameters` replaces them. That is for poses at a time (captures, agents): every change plays from the
+  start again. A live request (`Request::Live`, `animation.preview {live: true}`; what the graph editor's Parameters panel
+  uses) keeps one instance running after the pose at its time: `Update(deltaTime)` advances it by the frame's time (the
+  editor passes its frame time; at most `c_MaxLiveStep` per update), `SetParameters` gives the running graph the values
+  that changed (those no longer given go back to their defaults; a trigger the graph consumed fires again when given
+  true again) without starting it over, so transitions, blends and eases answer a change as in play, `SetPaused` holds it
+  and `Step` advances it by a time. `GetLiveValues` gives the values the running graph was given, its triggers as it left
+  them. `AnimationPreviewStats::GraphUpdates` counts the graph updates previews ran. A state asked of a graph, or values
+  asked of an animator without a graph that compiles, is the request's fault.
+- **The graph editor's preview** (`UI/AnimationGraphPreview.h`, `AnimationGraphPreviewLink`, drawn and driven by the
+  Parameters panel): while the scene is edited, the selected animator whose controller is the edited graph runs it live
+  with the panel's preview values (`AnimationGraphEditorState::GetPreviewValues`, compared by `GetPreviewVersion` and the
+  document version; a Target value is a character-space point). Changed values reach the running graph without starting
+  it over; an edit of the graph starts it over (the controller is replaced); a fired trigger shows "Set" until the graph
+  consumed it. Pause, Step (1/60 s) and Restart sit beside the Preview toggle, with a note saying why nothing runs (no
+  such animator selected, the game playing, another preview posing the animator: an `animation.preview` request or the
+  Clip Timeline's is left alone until Restart). Closing the panel ends its request (`EditorPanel::OnClosed`); behind
+  another tab the graph goes on. Test: `Editor.UI.AnimationGraphPreview`.
+- **Stats and tests:** `AnimationSystemStats::Graphs`, `PostPhysics` and `Probes`. Tests: `Animation.Graph.System`
+  (poses and root motion equal a version 1 animator's, events once, culled graphs keep events and motion, reloads and
+  loading keep values, probes after physics, probes and IK in drawn space on an interpolated, scaled character's mesh,
+  paused frames that update nothing, `Play` and `CrossFade` on graphs, upgraded controllers beside version 1 ones,
+  FootIK on box3d steps, slopes and drops at scales 1 and 0.5), `Animation.Graph.Preview`, `Animation.Sweep` (damaged
+  version 2 documents are refused, or load, save again and run), `Editor.Animation`; `Perf.Animation.Graph1000`
+  (provisional, target three times `Evaluate1000`'s measurement); the feature scene's "Graph Rig", "Values Rig", "Clip
+  Rig" (`ClipEventFeatures` hears `Swing.stclip`'s events) and "States Rig" (`AnimationStateFeatures` forces its states).
+
+### A character's graph: the Third-Person robot
+
+`Samples/ThirdPerson/Assets/Animations/Robot.stanimator` is the reference for a game character's graph: a version 2
+graph made in the editor through commands, as agents make one (people do the same in the graph editor:
+[Manual/Animation.md](Manual/Animation.md)). Copy its shape for a new character and change the clips, speeds and joints.
+The command sequence that made it was not kept; the same recipe on the feature arm (clip setup with a Foot sync track,
+Move blend, jump, masked gesture layer with a restarting any-state transition, FootIK with knees) is a command script
+that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `StrataEditor.AnimationGraphCommands`).
+
+- **How it was made.** `animation.upgradeController {controller}` turned the version 1 controller (states Idle, Walk,
+  Run, Jump, Wave and Dance; Walk and Run with `Footstep` events) into one state machine and wrote the footsteps into
+  `Robot.Walk.stclip` and `Robot.Run.stclip`. `clip.setEvents` then gave both setups a sync track `Feet` (Type Foot,
+  Kind Duration, `Sync`: `LeftFootDown`, `RightFootPassing`, `RightFootDown`, `LeftFootPassing`, their times read off
+  the keys of the clips' foot joints: where each foot reaches the ground and where it passes the other) beside the
+  `Footsteps` ID track (immediate `Footstep` events at the contacts); `clip.create` made `Robot.WalkJump.stclip` (the
+  running jump, no loop) with a `Feet` track of its own (`LeftFootPassing` in the air, `LeftFootDown` at the landing).
+  `animgraph.setParameters` (`Dance` from a Trigger to a Bool, `ThumbsUp` added), `animgraph.setBoneMask`, then
+  `addNode`, `connect`, `addState`, `addTransition`, `setTransition`, `setNodeProperties` and `removeNodes` reshaped
+  the graph, `animgraph.info {controller, graph}` and the answers'
+  `compiles` checked each step, and `animation.info {entity}` while playing checked the result. Every step is one undo
+  step. A later pass replaced the shared `UpperBody` mask with a mask per gesture (`setBoneMask`, `BoneMask` nodes into
+  the states' `LayerBoneMask`) and the gestures' transitions between states with any-state ones (`removeNodes`,
+  `addTransition {anyState}`, `setTransition`).
+- **Parameters:** `Speed` (Float, the ground speed in m/s), `Grounded` (Bool, default true), `Jump`, `Wave` and
+  `ThumbsUp` (Triggers), `Dance` (Bool). Bone masks `WaveArm` (`Head`, `Shoulder.R`, the right arm and fingers) and
+  `ThumbsUpArm` (`Head`, the right arm and fingers, `LowerArm.L`), weight 0 by default: a gesture takes only the joints
+  its clip moves, since a joint the clip does not animate plays its rest pose and would pull the walking arm and torso
+  out of the cycle.
+- **Root graph:** a `LayerBlend` (`OnlySampleBaseRootMotion`) whose Base is the `Locomotion` machine and whose one layer
+  (`Layer`, Overlay, no mask of its own: each gesture state gives its `LayerBoneMask`) is the `Gestures` machine, under
+  a `FootIK` whose Enable is a `BoolParameter` of `Grounded`.
+- **Locomotion** (the machine `IAnimatorControl` and `animation.info` report: the Base comes before the layer). State
+  `Move` plays a `Blend1D` of three Clip nodes, Idle (0), Walking (3) and Running (6.5), over a `FloatEase` of `Speed`
+  (`EaseTime` 0.25 s, `InOutSine`), so walking and running blend by speed and their feet stay in step: the Blend1D moves
+  both clips through the blend of their `Feet` tracks. The Walking and Running Clips play at `Speed` 2 and 2.4 (the
+  robot's clips are slow for the controller's 3 and 6.5 m/s), and Running's `StartSyncEventOffset` is 1 so that its
+  cycle starts on the same foot as Walking's. `Jump` and `WalkJump` are entered from any state when the `Jump` trigger
+  is set, with `Speed` below or above 0.1 (`ParameterConditions`), `OffsetTimeInSeconds` 0.12 and 0.1 s in (past the
+  crouch: the controller leaves the ground as the trigger is set), and left for `Move` once `Grounded` holds after
+  `ExitTime` 0.4. `WalkJump` lands into `Move` with `TimeMatch` `MatchSyncEventIDAndPercentage`: the walk or run cycle
+  starts at the sync event of the name the jump is in (`LeftFootPassing` in the air, `LeftFootDown` on landing) and as
+  far through it, so the feet go on where the jump left them. `Dance` is entered while the `Dance` Bool holds and
+  `Speed` is below 0.1, and left when it clears.
+- **Foot sliding** is measured, not judged by eye: the ground speed a clip shows is the speed of a planted foot in the
+  clip (the foot joint's world position over the frames where it stays lowest, from the model's keys), times the
+  model's scale (the robot: entity 0.4 times its armature's 100) and the Clip's `Speed`. At `Speed` 2 the walk's planted
+  feet move at about 2.8 (left) and 3.2 m/s (right) against the controller's 3; at 2.4 the run's at about 5.8 and 7.0
+  m/s against 6.5 (its contacts are short). The left and right feet differ in the clips themselves, so no one `Speed`
+  removes all sliding; `LockFeet` would, for a character moved by root motion.
+- **Gestures** (the masked layer): an off state `None` (`IsOffState`, a `ReferencePose`) and `Wave` and `ThumbsUp`
+  (Clips without loop, each with its mask), entered from any state on their triggers (`AnyToWave`, `AnyToThumbsUp`:
+  `CanTransitionToSelf`, 0.2 s, masks blended in over 0.33 s) and left for `None` by a `StateCompletedCondition` over
+  0.3 s. A gesture interrupts the other, and a second press during a gesture restarts it: the trigger is used up at
+  once, so no press waits to fire after the gesture ends. The layer's weight is the states' (0 in `None`), so the legs
+  walk, run and jump below a wave.
+- **FootIK** (`Pelvis` `Body`, feet `Foot.L` and `Foot.R` with knees `LowerLeg.L` and `LowerLeg.R`: the robot's feet
+  are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
+  0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
+  the controller at its own speed, not by root motion, and locked feet would be dragged.
+- **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` sets `Speed` and `Grounded` every update, sets `Jump`
+  when it jumps, `Wave` and `ThumbsUp` on the input actions `Gameplay/Wave` and `Gameplay/ThumbsUp` while grounded (also
+  while walking or running; the field `Gestures` counts them) and holds `Dance` from the `Gameplay/Dance` action while
+  standing until a move or a jump clears it; its field `AnimatorState` is the index of `GetCurrentState()` in
+  `ThirdPerson::c_AnimatorStates` (`Move`, `Jump`, `WalkJump`, `Dance`). `Footsteps` plays a step on each `Footstep`
+  event, once within `MinInterval` (0.12 s): while walking and running blend, both clips emit their steps in step.
+  `MenuRobot` dances with the `Dance` Bool and waves with the `Wave` trigger.
+- **Tests:** `StrataEditor.ThirdPerson` plays `StrataTests/Editor/ThirdPersonCommands.json.in` and reads the graph
+  through `animation.info` (`/graph`, `/state`, `/parameters/<name>`): walking in `Move` at a `Speed` of at least 2.9, a
+  wave while walking (`Wave` consumed, still `Move`), a thumbs up and a running jump into `WalkJump` (both triggers
+  consumed), the standing jump into `Jump`, a dance that a move ends, and standing on the 22 cm `Step` of Island B
+  (`Course.stscene`) with `Grounded` true and its feet at two heights (markers `AttachToJoint` on `Foot.L` and `Foot.R`:
+  the left on the floor about 0.5 below the right, in the robot's space), and a second wave while one plays (the trigger
+  consumed at once, not kept for later). A check that waits for a value earlier steps may already have reached passes
+  before what it waits for happens: `MaxJumpHeight` keeps the last jump's height until the next jump starts, so the old
+  jump check sets it to 0 before pressing Space, as every such check must reset what it reads. `Editor.Animation`
+  upgrades the sample's version 1 controller, kept as `StrataTests/Editor/Fixtures/ThirdPersonRobotV1.stanimator`, and
+  checks its footsteps in clip setups.
 
 ### Animation debugging
 
@@ -4502,6 +4641,15 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 
 ### Animation commands
 
+How the engine side works is in [Animation](#animation). Every animation edit is a command of the MCP toolset
+`animation` and one undo step: `animation.*` for animators, version 1 controllers, upgrades and previews, `animgraph.*`
+for graphs, `clip.*` for clip setups; the graph editor and the Clip Timeline run the same commands. A character's whole
+graph made through them, step by step: [A character's graph: the Third-Person
+robot](#a-characters-graph-the-third-person-robot). The usual order for a new character: import its model, make a clip
+setup per clip that needs events or a sync track (`clip.create`, Foot tracks with `Sync` on locomotion clips),
+`animgraph.create` with the parameters and bone masks, then nodes, states and transitions, checking `compiles` in each
+answer; set the graph as the Animator's `Controller`, look at it with `animation.preview {live: true}`, and play.
+
 - **Animation commands** (`Editor/EditorAnimationCommands.cpp`): `animation.createController {path, parameters, states,
   transitions, defaultState}` and `animation.setController {controller, ...}` (the sections given replace the
   controller's; one undo step through `AssetEdit::SetControllerData`, an `AssetDocumentAction`), `animation.info {asset
@@ -4606,7 +4754,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   of a value being one edit when it ends: `AnimationGraphParameters` (`setParameters`: add by type, rename (with
   `renamed`), retype, default, group, delete, which lists the properties naming the parameter first and clears them with
   `clearUses` when the person confirms; the preview values are the editor's, kept by name and type across edits, never written: the
-  preview the integration hooks up reads them with `GetPreviewValues` and `GetPreviewVersion`),
+  graph editor's preview ([Graphs in the Animation system](#graphs-in-the-animation-system)) reads them with
+  `GetPreviewValues` and `GetPreviewVersion`),
   `AnimationGraphProperties` (the selected node's, state's or transition's properties from the registry's descriptors,
   greyed with their `InactiveReason`; parameters and bone masks as choices of the document's; lists; dynamic inputs; a
   transition's ends; the entry state), `AnimationGraphValidation` (`Editor/AnimationGraphValidation`: unlinked required

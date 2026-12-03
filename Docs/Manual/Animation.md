@@ -1,0 +1,261 @@
+# Animation graphs
+
+A character's animation is an *animation graph*: a controller asset (`.stanimator`) that the model's **Animator**
+component plays. Its nodes pick clips, blend them by speed or direction, run state machines (idle, jump, dance), lay an
+upper-body gesture over the legs through a mask, keep the feet on uneven ground with IK, and send events (footsteps) to
+scripts. You build it in the editor's **Animation Graph** panel, and a script sets its parameters while the game plays.
+This guide follows the Third-Person sample's robot (`Samples/ThirdPerson`, `Animations/Robot.stanimator`), which was
+made this way; open the sample beside it. [Architecture.md](../Architecture.md) ("Animation") explains how graphs run,
+and the [Developer Guide](../DeveloperGuide.md#animation) has every node and rule.
+
+Graphs are Strata's port of the [Esoterica](https://github.com/BobbyAnguelov/Esoterica) engine's animation graphs.
+Older projects may have controllers of the first kind (a table of states, edited in the Asset tab): they keep playing,
+and the command `animation.upgradeController` turns one into a graph with the same states, transitions and events (an
+agent runs it, or you through StrataCLI). Nodes are named below by their type, as the panel's search finds them.
+
+## Before you start
+
+1. **Import the character** (a skinned `.glb` or `.gltf`). It brings a skeleton and its animations as clips, which the
+   model's Asset tab lists. Drag the model into the scene: its root entity carries the Animator, and its meshes follow
+   it.
+2. **Set up the clips that need events or a phase.** Locomotion clips (walk, run, strafes) need their feet marked, so
+   that blends keep them in step; clips that play sounds need their moments marked. See [Clips and their
+   events](#clips-and-their-events).
+3. **Make the graph:** in the Content Browser, **New > Animation Graph** (or right-click a folder, **New Animation
+   Graph**). Double-click it, or press **Edit Graph** in its Asset tab, to open it in the Animation Graph panel.
+4. **Give it to the character:** select the model's root and set the Animator's **Controller** to the graph.
+
+## The Animation Graph panel
+
+The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that
+holds it. Its toolbar opens the panels the graph editor docks around it: **Parameters**, **Properties** (of the
+selected node, state or transition), **Validation** and **Bone masks**. A banner says why the graph does not compile
+while it does not; the character then plays its Animator's clip instead.
+
+- **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer.
+- **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
+  comment** draws a box (around the selection, when there is one) that moves the nodes inside it when you drag its
+  title.
+- **Linking:** drag from a pin to another. The link turns green over a pin that takes it and red elsewhere; types must
+  match (a pose into a pose input, a number into a number). **Alt**-click a link, or the pin it goes into, to break
+  it. The graph's result (the final pose) is the node on the right; nothing plays until a pose reaches it.
+- **Selecting and editing:** click to select (**Ctrl** or **Shift** adds), drag a box on empty canvas, drag nodes to
+  move them, **Delete** to remove, **Ctrl+C** and **Ctrl+V** to copy and paste (also between graphs). Right-click a node
+  with a variable number of inputs (blends, layers) to add or remove one. **Properties** edits the selection; values a
+  property cannot take are refused, and properties another one turns off are greyed with the reason.
+- **Undo:** every change is one undo step (**Ctrl+Z**); a drag is one step when it ends.
+
+**Validation** lists what keeps the graph from compiling (an input that must be linked and is not, a result nothing
+reaches) and what is probably a mistake (nodes that feed nothing, states no transition enters, parameters no node
+reads). Click an item to go to it.
+
+## Parameters
+
+Parameters are the values a game sets on a character: its speed, whether it is on the ground, that it should jump. The
+**Parameters** panel adds them by type, renames them (every node naming one follows), sets their defaults and groups,
+and deletes them (it lists the nodes that use one first). The types:
+
+| Type | Holds | Typical use |
+| --- | --- | --- |
+| Float | a number | speed, aim angle |
+| Bool | true or false, until changed | grounded, crouching, dancing |
+| Trigger | true until something acts on it | jump, wave, attack |
+| Vector | three numbers | a direction for a 2D blend |
+| ID | a name | a stance, a weapon kind |
+| Target | a position and rotation, or a joint | where a hand reaches |
+
+A **trigger** stays set until the transition that tests it fires (or a clip it restarts): set it once, when the thing
+happens, and the graph uses it once. Link parameter nodes (category Parameters: `FloatParameter` and so on) wherever their
+value is needed.
+
+The robot's parameters are `Speed` (Float), `Grounded` (Bool), `Jump`, `Wave` and `ThumbsUp` (Triggers) and `Dance`
+(Bool).
+
+## Clips and their events
+
+An imported clip has keyframes and nothing else. A **clip setup** (`.stclip`) names a clip and adds **event tracks**:
+
+- **ID events** mark moments (a `Footstep` at each contact) or spans; scripts on the character hear them.
+- **Foot phases** say where the feet are: `LeftFootDown`, `RightFootPassing` (the right foot swings past the left),
+  `RightFootDown`, `LeftFootPassing`. They keep blended locomotion in step and tell foot IK when a foot is planted.
+- **Transition windows** allow, conditionally allow or block a state machine's transitions during a span (an attack
+  that can only be cancelled after its hit).
+
+To make one, open a clip's Asset tab (click it under its model) and press **Set Up Events**: the setup is made beside
+the model and opens in the **Clip Timeline** (docked with the Console). The timeline shows the clip's ruler and a lane
+per track:
+
+- **Add Track** adds a track: ID Events (moments), ID Spans, Foot Phases or Transition Windows.
+- **Double-click** a lane to add an event there; drag events to move them and their ends to resize spans. Times snap to
+  the clip's own frames (turn **Snap** off for free times). The fields under the timeline edit the selected event.
+- The ruler scrubs: while the scene is edited, the character you have selected takes the pose of that frame, so you can
+  see where a foot touches the ground. **Space** plays and stops, the arrow keys step a frame, **Ctrl** and the wheel
+  zoom, **Shift** and the wheel pan.
+- A lane's menu (right-click) makes it the **sync track**, or **Fill the Gaps and Use as the Sync Track**, which
+  stretches its spans to cover the whole clip.
+
+**The sync track** divides one loop of the clip into events. Clips with sync tracks of the same event names blend and
+switch in phase: a walk and a run whose `Feet` tracks both say left foot down, right foot passing, right foot down,
+left foot passing put down the same foot at the same moment while they blend, whatever their lengths. Mark the phases
+where you see them: a foot is *down* from the frame it reaches the ground until it starts to lift, and *passing* while
+it swings forward past the other. Only the order and names must match between clips; their lengths may differ.
+
+A clip setup also says whether graphs may loop the clip and use its root motion (the **Loop** and **Root Motion** chips
+on the Clip Timeline's toolbar). In the graph, a `Clip` node plays either a clip or a clip setup; pick the setup to get
+its events.
+
+The robot's walk and run each have a `Feet` sync track and a `Footsteps` track of `Footstep` moments, and its running
+jump a `Feet` track whose `LeftFootDown` is the landing.
+
+## State machines
+
+A `StateMachine` node plays one *state* at a time and blends to another when a *transition*'s condition holds.
+Double-click the node (or choose **Open states**) to see its states as boxes:
+
+- **Add state** (right-click empty space) makes a state with an empty graph of its own; double-click the state to build
+  what it plays (often one Clip node into the result, or a blend). **Make entry state** chooses where the machine starts
+  (a strip of the accent color marks it).
+- **Alt**-drag from one state to another adds a transition; drag from the **Any state** box for a transition from
+  whatever state plays (a jump, a hit reaction). Double-click a transition's arrow to build its condition: a Bool into
+  its `Condition` result. `ParameterConditions` tests parameters in one node (Speed greater than 0.1, Jump set) and
+  an exit time; `StateCompletedCondition` holds as the state's clip ends; `TimeCondition` compares how far the state
+  is; event conditions test the events the clips emitted (a foot down, a transition window).
+- A transition's **Properties**: **Duration** of the blend, its **Easing**, and **Time Match**, which says where the new
+  state starts. `None` starts it at its beginning; `Synchronized` keeps both in phase through their sync tracks (walk to
+  run); `MatchSyncEventIDAndPercentage` starts the target at the event of the same name and as far through it (a
+  landing that goes on with the foot it lands on); `OffsetTimeInSeconds` starts it later (past a jump's crouch).
+- Triggers a transition tests are used up when it fires. A transition can fire while another blends (an interruption):
+  the blends chain and nothing snaps. A trigger no transition can use yet stays set until one fires; for an action that
+  a second press should restart, give it a transition from **any state** with **Can Transition To Self**, so the press
+  is used at once instead of firing after the action ends.
+- An **off state** (**Is Off State** in its properties) plays nothing: in a layer it leaves the body to what is below.
+
+The robot's `Locomotion` machine has four states. `Move` blends idle, walk and run by speed. `Jump` and `WalkJump` are
+entered from any state on the `Jump` trigger (standing or moving), start about 0.1 s in, past the crouch, and go back
+to `Move` once `Grounded` holds after 40% of the jump; the running jump lands with `MatchSyncEventIDAndPercentage`, so
+the walk goes on with its feet where the jump left them. `Dance` plays while the `Dance` Bool is true and the robot stands.
+
+## Blends
+
+- `Blend1D` blends its sources by one number: give each source input a **Value** (right-click the node to add
+  inputs) and link the number to **Parameter**. The robot's `Move` state has Idle at 0, Walking at 3 and Running at 6.5,
+  driven by `Speed` in metres per second, so the clips blend as the robot speeds up. Its sources move through the blend
+  of their sync tracks: give walk and run clip setups the same foot phases and their feet stay together.
+- `VelocityBlend` is a `Blend1D` that places each clip at its own root speed, so its parameter is the speed to move at.
+- `Blend2D` blends by two numbers (a direction: strafe and forward), each source at a point (**X**, **Y**). The
+  points are joined into triangles, and the three clips around the parameters' point blend in phase. Idle at the centre
+  and walks in four directions around it is the usual set.
+- `FloatEase` smooths a number before a blend reads it (the robot eases `Speed` over a quarter second), `SpeedScale`
+  and `DurationScale` change how fast their input plays, and the selector nodes (`Selector`, `ParameterizedSelector`,
+  `ClipSelector`) pick one of several inputs when they start (an idle variant chosen by a parameter).
+
+A `Clip` node's **Speed** plays its clip faster or slower; the robot's walk and run play at 2 and 2.4 so that their feet
+roughly match the ground the controller covers. **Start Sync Event Offset** starts a clip at a later event of its sync
+track (the robot's run starts one event in, on the same foot as the walk).
+
+## Layers and masks
+
+A `LayerBlend` node lays poses over a base: link the base pose to **Base** and each layer (a `Layer` node) to a
+**Layer** input. A layer's **Blend Mode** is Overlay (replace what the mask covers), Additive (add a clip made as a
+difference) or ModelSpace (keep the layer's orientation in the character's space, for aiming); its **Weight** fades it,
+and its
+**Bone Mask** limits it to part of the body.
+
+**Bone masks** are defined in the **Bone masks** panel: add a mask, choose a skeleton (or select the character), and
+give joints a weight from 0 (untouched) to 1 (fully the layer's), or **Feather** to blend from their parent to their
+children. Joints are colored by the weight they end with, and the Scene view colors the selected character the same
+while the panel shows a mask. A `BoneMask` node then names the mask in the graph.
+
+A layer whose input is a state machine with an off state is the usual way to play actions over locomotion: while the
+machine is in its off state the layer weighs nothing, and its other states fade in and out with their transitions. The
+robot's `Gestures` machine (`None`, `Wave`, `ThumbsUp`, each entered from any state, so a gesture interrupts the other
+and a second press restarts it) is an Overlay layer, so it waves while it walks or runs. A state can give the layer its
+own mask (its **Layer Bone Mask** result): the robot's `Wave` takes only the head and right arm (`WaveArm`), `ThumbsUp`
+the head and both forearms it moves (`ThumbsUpArm`). Mask only the joints the gesture's clip animates: a joint a clip
+does not animate plays its rest pose, so a broad mask (the whole upper body) holds the free arm and torso still and
+stops them swinging with the walk.
+
+## Feet on the ground and hands on targets
+
+`FootIK` keeps the feet on the ground the character stands on. Put it last, just before the result, and name the
+**Left Foot**, **Right Foot** (ankles) and **Pelvis** joints. After physics it casts a ray under each foot, lowers the
+pelvis so the lower foot reaches its ground (at most **Max Pelvis Drop**), lifts or lowers each foot to its ground and
+turns it to the slope (**Align To Ground**, at most **Max Foot Angle**). Link a Bool to **Enable** (the robot uses
+`Grounded`) so that it lets go in the air and takes hold again on landing, over **Blend In Time** and **Blend Out Time**.
+
+- Some rigs have IK controls for feet, which do not hang from the shins (Blender's leg IK exported to glTF; the robot's
+  `Foot.L` and `Foot.R`). For those, name the knees too (**Left Knee**, **Right Knee**: the robot's `LowerLeg.L` and
+  `LowerLeg.R`); the feet then go where the legs end.
+- **Lock Feet** keeps a planted foot (by its clip's foot phases) in place in the world. Use it only when the character
+  moves by root motion; a character that a script moves at its own speed drags locked feet (the robot leaves it off).
+- **Max Step Down** is how far below the character the rays look for ground; **Knee Direction** is where straight
+  legs bend.
+
+`TwoBoneIK` bends a limb (shoulder, elbow, hand) to reach a target: a **Target** parameter the script sets (a door
+handle in the world: **Target Space** World), or a joint and an offset. **Pole** says which way the elbow or knee
+points; **Effector Rotation** keeps the hand's animated rotation (Animated), takes the target's (Target: a grip) or
+turns it with the arm (Chain).
+
+## Preview while you build
+
+Select the character in the scene, open **Parameters** and turn on **Preview**: the graph runs on that character in the
+Scene view while the scene is edited, with the values in the panel's preview column. Change a value and the graph
+answers as in play (blends move, transitions fire); a trigger shows *Set* until the graph uses it. **Pause**, **Step**
+(one frame) and **Restart** sit beside the toggle, and a note says why nothing runs (no character with this graph
+selected, the game playing). Preview values are the editor's: they are never saved in the graph. Editing the graph
+starts the preview over. The Clip Timeline's scrubbing and the preview take turns: **Restart** takes the character back.
+
+## Driving the graph from scripts
+
+A script on the character (or one that holds its entity) sets parameters every update:
+
+```cpp
+Animator animator = GetEntity().GetAnimator();
+animator.SetFloat("Speed", groundSpeed);
+animator.SetBool("Grounded", grounded);
+if (Input::IsActionPressed("Gameplay/Jump"))
+	animator.SetTrigger("Jump");
+animator.CrossFade("Dance", 0.25f);          // Force a state, blending over 0.25 s ("Locomotion/Dance" if names repeat)
+std::string state = animator.GetCurrentState();
+
+void OnAnimationEvent(std::string_view name) override  // "Footstep", or a foot phase's name
+{
+	if (name == "Footstep")
+		Audio::PlayOneShotAt(step, GetTransform().GetWorldPosition());
+}
+```
+
+`Play` and `CrossFade` force a state of a state machine by its name (qualify it with the machine node's id when two
+machines have states of that name); the state machine's own transitions take over after it. Vector, ID and Target
+parameters have `SetVector`, `SetID`, `SetTarget`, `SetJointTarget` and `ClearTarget`. The robot's scripts are in
+`Samples/ThirdPerson/Scripts`: `ThirdPersonPlayer` sets the parameters, `Footsteps` plays the steps (once within 0.12 s,
+since walk and run both step while they blend) and `MenuRobot` makes the menu's robot dance and wave.
+[Scripting](Scripting.md) covers scripts; the `strata-scripting` skill lists the whole animator API.
+
+## Checking it in play
+
+Press Play. Select the character: the Inspector shows its state (of the outermost state machine; with layers, the base's
+machine comes before a layer's) and its Float, Bool
+and Trigger parameters as the game sets them. Agents read the
+same with `animation.info {"entity": ...}` (the state, every parameter, the nodes that ran). When the character does
+something unexpected, check in this order: the parameter values (is the script setting what the graph reads?), the
+transition's condition and its triggers, then the clip setups' tracks (a sync track missing on one of two blended
+clips leaves it out of step).
+
+## Building graphs through commands
+
+Everything above is a command an agent (or a script of commands) can run: `animgraph.create`, `animgraph.addNode`,
+`animgraph.connect`, `animgraph.addState`, `animgraph.addTransition` and the other `animgraph.*` commands for the graph,
+`clip.create` and the other `clip.*` commands for clip setups. The robot was built that way; the Developer Guide's [A
+character's graph: the Third-Person robot](../DeveloperGuide.md#a-characters-graph-the-third-person-robot) lists the
+steps, and the `strata-editor-automation` skill shows the commands (its character recipe runs as a test on the feature
+project's arm).
+
+## Limits
+
+- Graphs play forwards: a negative Animator **Speed** holds them (a Clip node's own **Speed** may be negative).
+- Not yet: ragdolls, aim and orientation warps, graphs that reference other graphs, float curves in clips, and
+  retargeting clips between skeletons.
+- Foot sliding is matched by measurement, not removed: the ground speed a clip shows is its planted foot's speed in the
+  clip times the model's scale and the Clip node's **Speed**; set **Speed** so that it meets the character's. Clips whose
+  left and right steps differ still slide a little on one foot. Lock Feet removes sliding but needs root motion.

@@ -377,6 +377,100 @@ TEST_SUITE("Animation.Graph.IK.Solver")
 		CHECK(glm::distance(ModelPosition(*skeleton, poseBlend, 2), target.Translation) > 0.1f);
 	}
 
+	TEST_CASE("A detached effector (an IK control) is followed by the lower bone's tip and placed where the chain ends")
+	{
+		// A leg exported with IK controls: the foot hangs from a control joint under the root (scaled by 2 and turned), and
+		// the shin ends at it.
+		std::vector<JointPose> rest(6);
+		rest[0].Scale = glm::vec3(2.0f);
+		rest[0].Rotation = glm::angleAxis(0.3f, glm::vec3(0.0f, 1.0f, 0.0f));
+		rest[1].Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+		rest[2].Translation = glm::vec3(0.1f, 0.0f, 0.0f);
+		rest[3].Translation = glm::vec3(0.0f, -0.45f, 0.15f);
+		rest[5].Translation = glm::vec3(0.1f, 0.1f, 0.0f);
+		std::string error;
+		const Ref<Skeleton> skeleton = Skeleton::Create({ "Root", "Pelvis", "Thigh", "Shin", "Controls", "Foot" }, { c_NoJoint, 0, 1, 2, 0, 4 }, rest,
+			c_NoJoint, &error);
+		REQUIRE_MESSAGE(skeleton, error);
+		constexpr JointIndex foot = 5;
+		const float shinLength = glm::distance(ModelPosition(*skeleton, rest, 3), ModelPosition(*skeleton, rest, foot));
+		const float thighLength = glm::distance(ModelPosition(*skeleton, rest, 2), ModelPosition(*skeleton, rest, 3));
+
+		const std::optional<TwoBoneIKChain> chain = TwoBoneIK::FindDetachedChain(*skeleton, foot, 3);
+		REQUIRE(chain);
+		CHECK(chain->Root == 2);
+		CHECK(chain->Middle == 3);
+		CHECK(chain->Effector == foot);
+		CHECK(chain->DetachedEffector);
+		// The effector may not be the middle joint or above it, and the middle joint needs a parent.
+		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, 3, 3));
+		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, 2, 3));
+		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, 0, 3));
+		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, foot, 0));
+		CHECK_FALSE(TwoBoneIK::FindDetachedChain(*skeleton, 9, 3));
+		CHECK(TwoBoneIK::IsBelow(*skeleton, foot, 0));
+		CHECK(TwoBoneIK::IsBelow(*skeleton, foot, 4));
+		CHECK_FALSE(TwoBoneIK::IsBelow(*skeleton, foot, 1));
+		CHECK_FALSE(TwoBoneIK::IsBelow(*skeleton, foot, foot));
+		CHECK_FALSE(TwoBoneIK::IsBelow(*skeleton, 9, 0));
+		// The foot is not the shin's child: as an attached chain it is refused.
+		std::vector<JointPose> attached = rest;
+		CHECK_FALSE(TwoBoneIK::SolvePose(*skeleton, attached, TwoBoneIKChain { 2, 3, foot },
+			AnimationTransform { glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f) }, TwoBoneIKSettings {}));
+
+		const glm::vec3 hip = ModelPosition(*skeleton, rest, 2);
+		const glm::vec3 targetPosition = hip + glm::vec3(0.1f, -1.0f, 0.4f);
+		const glm::quat targetRotation = glm::angleAxis(0.5f, glm::vec3(1.0f, 0.0f, 0.0f));
+		std::vector<JointPose> pose = rest;
+		REQUIRE(TwoBoneIK::SolvePose(*skeleton, pose, *chain, AnimationTransform { targetPosition, targetRotation }, TwoBoneIKSettings {}));
+		// The foot is at the target with its rotation; the shin keeps its length to it, the thigh its own; the hip stays.
+		CheckNear(ModelPosition(*skeleton, pose, foot), targetPosition, 1.0e-4f);
+		const glm::vec3 shin = ModelPosition(*skeleton, pose, 3);
+		CHECK(glm::distance(shin, ModelPosition(*skeleton, pose, foot)) == doctest::Approx(shinLength).epsilon(1.0e-4));
+		CHECK(glm::distance(shin, hip) == doctest::Approx(thighLength).epsilon(1.0e-4));
+		CheckNear(ModelPosition(*skeleton, pose, 2), hip, 1.0e-6f);
+		CHECK(std::abs(glm::dot(TwoBoneIK::ComputeFrame(*skeleton, pose, foot).Rotation, targetRotation)) == doctest::Approx(1.0f));
+		for (const JointIndex joint : { JointIndex(0), JointIndex(1), JointIndex(4) })
+			CHECK(pose[joint] == rest[joint]);
+
+		// Out of reach: the leg stretches towards the target and the foot hangs at its end.
+		std::vector<JointPose> stretched = rest;
+		const glm::vec3 far = hip + glm::vec3(0.0f, -5.0f, 0.0f);
+		REQUIRE(TwoBoneIK::SolvePose(*skeleton, stretched, *chain, AnimationTransform { far, targetRotation }, TwoBoneIKSettings {}));
+		CheckNear(ModelPosition(*skeleton, stretched, foot), hip + glm::vec3(0.0f, -(thighLength + shinLength), 0.0f), 1.0e-3f);
+
+		// Pose blends move the foot halfway between where it was and where it went.
+		TwoBoneIKSettings half;
+		half.BlendMode = IKBlendMode::Pose;
+		half.Weight = 0.5f;
+		std::vector<JointPose> blended = rest;
+		REQUIRE(TwoBoneIK::SolvePose(*skeleton, blended, *chain, AnimationTransform { targetPosition, targetRotation }, half));
+		CheckNear(blended[foot].Translation, (rest[foot].Translation + pose[foot].Translation) * 0.5f, 1.0e-5f);
+
+		// A control under a parent of scale 0 has no space to be placed in: refused, the pose unchanged.
+		std::vector<JointPose> flat = rest;
+		flat[4].Scale = glm::vec3(0.0f);
+		const std::vector<JointPose> before = flat;
+		CHECK_FALSE(TwoBoneIK::SolvePose(*skeleton, flat, *chain, AnimationTransform { targetPosition, targetRotation }, TwoBoneIKSettings {}));
+		CHECK(flat == before);
+	}
+
+	TEST_CASE("An effector named with its own parent as the middle joint makes the ordinary chain")
+	{
+		// The legs' feet hang from their shins: naming a shin as the knee of its own foot is no detached chain.
+		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
+		const std::optional<TwoBoneIKChain> chain = TwoBoneIK::FindDetachedChain(*skeleton, 4, 3);
+		REQUIRE(chain);
+		CHECK(chain->Root == 2);
+		CHECK(chain->Middle == 3);
+		CHECK(chain->Effector == 4);
+		CHECK_FALSE(chain->DetachedEffector);
+		// A joint further below the middle joint (the foot, with the thigh named as the knee) stays a control the solve places.
+		const std::optional<TwoBoneIKChain> deeper = TwoBoneIK::FindDetachedChain(*skeleton, 4, 2);
+		REQUIRE(deeper);
+		CHECK(deeper->DetachedEffector);
+	}
+
 	TEST_CASE("IK weights blend in and out over their times")
 	{
 		IKWeight weight;

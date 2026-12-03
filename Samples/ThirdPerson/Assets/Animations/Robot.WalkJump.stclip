@@ -1,0 +1,31 @@
+{
+	"AnimationClipSetup": {
+		"Clip": "94DC8A3AC80795AB",
+		"Loop": false,
+		"RootMotion": false,
+		"Tracks": [
+			{
+				"Events": [
+					{
+						"Duration": 0.646,
+						"Foot": "LeftFootPassing",
+						"Start": 0
+					},
+					{
+						"Duration": 0.187,
+						"Foot": "LeftFootDown",
+						"Start": 0.646
+					}
+				],
+				"Kind": "Duration",
+				"Name": "Feet",
+				"Sync": true,
+				"Type": "Foot"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationClipSetup",
+		"Version": 1
+	}
+}

@@ -82,17 +82,23 @@ Design the code for verification before writing it:
   from scripts: `Assets::Find("Builtin/Cube")`).
 - Animated characters: import a skinned `.glb`/`.gltf` (`asset.import`), then `animation.info {"asset": "<model>"}` for
   its clips (handles, names, durations). `prefab.instantiate` the model: the root is the animator, already playing the
-  first clip on start. For more than one animation make a controller (`animation.createController`: states per clip,
-  parameters, transitions; the editor automation skill has an example), set it as the root's `Animator.Controller`, and
-  drive it from a script on the root (`GetEntity().GetAnimator().SetFloat("Speed", speed)`, `SetTrigger("Jump")`, events
-  in `OnAnimationEvent`). Walk cycles that move the root use `ApplyRootMotion` so the feet do not slide (with a
-  `CharacterController` on the root, the controller walks the root motion and collides as it walks); otherwise move
-  the entity from the script and keep the clips in place. Check poses in edit mode with `animation.preview` and a
-  `viewport.capture`; while playing, `animation.info {"entity": "<root>"}` reports the state and parameters. Blends,
-  layers, masks and IK (feet on uneven ground: `FootIK`; a hand on a target: `TwoBoneIK`) need an animation graph
-  (`animgraph.create` and the other `animgraph.*` commands, one node, state or transition per command; the editor
-  automation skill's "Animation graphs" builds a state machine of clips); scripts drive its Float, Bool and Trigger
-  parameters the same way.
+  first clip on start. For more than one animation give it an **animation graph** (`animgraph.create` and the other
+  `animgraph.*` commands, one node, state or transition per command, each answering whether the graph `compiles`; the
+  editor automation skill's "A game character's graph" builds one): a state machine whose locomotion state is a
+  `Blend1D` of idle, walk and run by `Speed`, jump states entered on a trigger, gestures as an upper-body layer under a
+  bone mask, `FootIK` last for uneven ground (`TwoBoneIK` for a hand on a target). Make a clip setup per locomotion
+  clip first (`clip.create` with a `Foot` sync track: the same phase names on every clip keep the feet in step while
+  they blend, and a landing can resume the cycle on its foot) and an ID track for sounds (`Footstep` moments, heard in
+  `OnAnimationEvent`). Set the graph as the root's `Animator.Controller` and drive it from a script on the player
+  (`GetAnimator().SetFloat("Speed", speed)`, `SetBool("Grounded", grounded)`, `SetTrigger("Jump")` once per jump).
+  `Samples/ThirdPerson`'s robot is the reference (Docs/DeveloperGuide.md, "A character's graph: the Third-Person
+  robot"); `animation.createController` (version 1 tables) is only for controllers games already have. Walk cycles
+  that move the root use `ApplyRootMotion` so the feet do not slide (with a `CharacterController` on the root, the
+  controller walks the root motion and collides as it walks); otherwise move the entity from the script, keep the
+  clips in place and match each Clip node's `Speed` to the ground speed. Check poses in edit mode with
+  `animation.preview` (a graph: `{"entity", "parameters": {...}, "live": true}`) and a `viewport.capture`; while
+  playing, `animation.info {"entity": "<root>"}` reports the state and parameters; leave those checks in the game's
+  command script.
 - **Models, before you place them:**
   - Size: `asset.info {"asset": "<model>"}` gives `bounds` (`size` in meters, as placed; skinned models in their rest
     pose), and `entity.get {"entity", "world": true}` an instance's world transform and bounds. Characters are about 1.8
@@ -508,9 +514,11 @@ is each one's regression:
   cells and wait for the ground (`World::IsLoadedAround` plus a raycast); a day-night script driving the sun and the
   procedural sky's colors; a camera tour; the export's loading scene with a progress bar.
 - **ThirdPerson**: a character controller whose child is a skinned model (scaled from `asset.info` bounds, turned 180
-  degrees: glTF faces +Z) with an animation controller (`animation.createController`: float, bool and trigger parameters,
-  cross-fades, `Footstep` events at times read off the clip's foot keys; the events reach scripts on the animator's
-  entity); camera-relative movement with coyote time; a follow camera whose arm a raycast shortens; triggers that collect
+  degrees: glTF faces +Z) with an animation graph made through commands (upgraded from its first version 1 controller,
+  then `clip.*` and `animgraph.*`: idle, walk and run in a synchronized `Blend1D` over the eased speed, standing and
+  running jumps, the running one landing in step, waves and thumbs up on an upper-body layer while it moves, `FootIK`
+  with knees for its IK-control feet, `Footstep` events from clip setups reaching scripts on the animator's entity);
+  camera-relative movement with coyote time; a follow camera whose arm a raycast shortens; triggers that collect
   and launch; a crate the controller pushes; a main menu scene that loads the course (`Game::LoadScene`, the scene as an
   asset field so pruned exports keep it); settings in a save file applied with `Audio::SetMasterVolume`,
   `Game::SetWindowMode` and `Game::SetVSync`, and a Graphics row (Low to Ultra toggles in one group: `Graphics::SetPreset`,

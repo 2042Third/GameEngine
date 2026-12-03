@@ -1,5 +1,5 @@
-// The robot of the main menu, on the model with the Animator: it dances, waves (holding the flag that follows its hand
-// through an AttachToJoint component), and dances again, through its controller's Dance and Wave triggers.
+// The robot of the main menu, on the model with the Animator: it dances, stops and waves (holding the flag that follows its
+// hand through an AttachToJoint component), and dances again, through its graph's Dance parameter and Wave trigger.
 
 #include "StrataScript/StrataScript.h"
 
@@ -9,13 +9,13 @@ class MenuRobot : public Script
 {
 public:
 	float DanceSeconds = 6.5f;
-	float WaveSeconds = 2.4f;        // The wave clip, and the blend back to idle
+	float WaveSeconds = 2.4f;        // The wave clip, and the blend back
 
 	void OnCreate() override
 	{
 		m_Time = 0.0f;
 		m_Waving = false;
-		GetEntity().GetAnimator().SetTrigger("Dance");
+		GetEntity().GetAnimator().SetBool("Dance", true);
 	}
 
 	void OnUpdate(float deltaTime) override
@@ -26,13 +26,14 @@ public:
 		{
 			m_Waving = true;
 			m_Time = 0.0f;
+			animator.SetBool("Dance", false);
 			animator.SetTrigger("Wave");
 		}
 		else if (m_Waving && m_Time >= WaveSeconds)
 		{
 			m_Waving = false;
 			m_Time = 0.0f;
-			animator.SetTrigger("Dance");
+			animator.SetBool("Dance", true);
 		}
 	}
 private:

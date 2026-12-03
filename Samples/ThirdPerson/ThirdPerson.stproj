@@ -148,6 +148,15 @@
 							},
 							{
 								"Bindings": [
+									"Key/D3",
+									"Gamepad/LeftBumper"
+								],
+								"DeadZone": 0.15,
+								"Kind": "Button",
+								"Name": "ThumbsUp"
+							},
+							{
+								"Bindings": [
 									"Key/R"
 								],
 								"DeadZone": 0.15,

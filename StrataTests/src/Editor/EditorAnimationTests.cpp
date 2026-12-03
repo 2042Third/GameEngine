@@ -19,6 +19,7 @@
 #include <Strata/Scene/SceneServices.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -192,11 +193,23 @@ TEST_SUITE("Editor.Animation")
 			CHECK(assets.GetMetadata(setup));
 	}
 
-	TEST_CASE("The Third-Person sample's Robot controller upgrades with its footsteps in clip setups")
+	TEST_CASE("The Third-Person sample's version 1 Robot controller upgrades with its footsteps in clip setups")
 	{
 		std::string error;
 		const std::filesystem::path project = Tests::CopySampleProject("ThirdPerson", &error);
 		REQUIRE_MESSAGE(!project.empty(), error);
+		// The sample's robot plays a graph since its upgrade; the controller it had before (kept as a fixture) still upgrades
+		// as it did, into clip setups of the names the sample's own graph now uses.
+		const std::filesystem::path animations = project / "Assets" / "Animations";
+		std::error_code fileError;
+		std::filesystem::copy_file(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "StrataTests" / "Editor" / "Fixtures" / "ThirdPersonRobotV1.stanimator",
+			animations / "Robot.stanimator", std::filesystem::copy_options::overwrite_existing, fileError);
+		REQUIRE_MESSAGE(!fileError, fileError.message());
+		for (const char* setup : { "Robot.Walk.stclip", "Robot.Run.stclip" })
+		{
+			REQUIRE(std::filesystem::remove(animations / setup, fileError));
+			REQUIRE(std::filesystem::remove(animations / (std::string(setup) + ".meta"), fileError));
+		}
 		EditorContext context { EditorContextSpecification { false } };
 		EditorCommandRegistry commands;
 		RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(project) } });
@@ -218,7 +231,7 @@ TEST_SUITE("Editor.Animation")
 		const nlohmann::json model = harness.Run("animation.info", { { "asset", c_ArmModel } });
 		CHECK(model["type"] == "Model");
 		REQUIRE(model["skeletons"].size() == 1);
-		CHECK(model["skeletons"][0]["jointCount"] == 4);
+		CHECK(model["skeletons"][0]["jointCount"] == 5);
 		CHECK(model["skeletons"][0]["rootMotionJoint"] == "Shoulder");
 		REQUIRE(model["clips"].size() == 2);
 		std::vector<std::string> names;
@@ -228,7 +241,7 @@ TEST_SUITE("Editor.Animation")
 		CHECK(names == std::vector<std::string> { "Swing", "Wave" });
 
 		const nlohmann::json skeleton = harness.Run("animation.info", { { "asset", c_ArmSkeleton } });
-		REQUIRE(skeleton["joints"].size() == 4);
+		REQUIRE(skeleton["joints"].size() == 5);
 		CHECK(skeleton["joints"][0]["parent"].is_null());
 		CHECK(skeleton["joints"][2]["parent"] == skeleton["joints"][1]["name"]);
 
@@ -328,7 +341,7 @@ TEST_SUITE("Editor.Animation")
 		CHECK(scene->GetService<ISkinningPoses>() == poses);
 		REQUIRE(poses->GetPose(rig.GetHandle(), pose));
 		CHECK(pose.Version != restPose);
-		REQUIRE(pose.Joints.size() == 4);
+		REQUIRE(pose.Joints.size() == 5);
 		// Half a second into the wave the elbow is bent 90 degrees: the wrist is beside it.
 		const glm::vec3 wrist = glm::vec3(pose.Joints[3][3]);
 		CHECK(wrist.x == doctest::Approx(-0.5f).epsilon(1e-3));

@@ -26,9 +26,11 @@ only files whose content changed on purpose; the .meta files keep the handles ei
                                    two materials (one textured with Checker.png and clear-coated, the Beacon's glass:
                                    transmission, volume and index of refraction), buffers embedded as a data URI
     Assets/Models/Arm.gltf         glTF 2.0 skinned model: a 104-vertex tube skinned to a three-joint arm (Shoulder,
-                                   Elbow, Wrist below an "Armature" node) with two animations, "Wave" (linear, baked at
-                                   30 keys per second) and "Swing" (linear root travel, a cubic spline turn, a step
-                                   scale); its quaternions come from math.sin and math.cos, like Blip.wav's samples
+                                   Elbow, Wrist below an "Armature" node), with a "Grip" joint under the shoulder where the
+                                   wrist rests (an IK control, as rigs exported with IK have them; no vertex follows it), and
+                                   two animations, "Wave" (linear, baked at 30 keys per second) and "Swing" (linear root
+                                   travel, a cubic spline turn, a step scale); its quaternions come from math.sin and
+                                   math.cos, like Blip.wav's samples
     Assets/Lighting/Feature/Warm.cube 17x17x17 3D color lookup (Cube LUT text): a warm grade that lifts the reds' mid-tones
                                    and lowers the blues', with a title, a comment and the default domain
 
@@ -489,11 +491,12 @@ def make_arm_gltf():
         "WEIGHTS_0": add(b"".join(struct.pack("<4B", *w) for w in weights), len(weights), "VEC4", 5121, normalized=True),
     }
     index_accessor = add(struct.pack(f"<{len(indices)}H", *indices), len(indices), "SCALAR", 5123)
-    # Inverse bind matrices (column-major): the joints are bound where they rest, 0, 0.5 and 1 up the arm.
+    # Inverse bind matrices (column-major): the joints are bound where they rest, 0, 0.5 and 1 up the arm, and the grip at
+    # the wrist.
     inverse_bind = []
-    for height in (0.0, 0.5, 1.0):
+    for height in (0.0, 0.5, 1.0, 1.0):
         inverse_bind.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -height, 0, 1])
-    inverse_bind_accessor = add(floats(inverse_bind), 3, "MAT4", 5126)
+    inverse_bind_accessor = add(floats(inverse_bind), 4, "MAT4", 5126)
 
     # Wave: the elbow bends 0 -> 90 -> 0 degrees about +Z in one second, baked at 30 keys per second (linear; the importer
     # reduces it to its three corners).
@@ -524,16 +527,17 @@ def make_arm_gltf():
         "nodes": [
             {"name": "Arm", "mesh": 0, "skin": 0},
             {"name": "Armature", "children": [2]},
-            {"name": "Shoulder", "children": [3]},
+            {"name": "Shoulder", "children": [3, 5]},
             {"name": "Elbow", "translation": [0.0, 0.5, 0.0], "children": [4]},
             {"name": "Wrist", "translation": [0.0, 0.5, 0.0]},
+            {"name": "Grip", "translation": [0.0, 1.0, 0.0]},
         ],
         "meshes": [{"name": "Arm", "primitives": [{"attributes": attributes, "indices": index_accessor, "material": 0}]}],
         "materials": [{
             "name": "ArmMaterial",
             "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.45, 0.15, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.6},
         }],
-        "skins": [{"name": "ArmSkin", "joints": [2, 3, 4], "skeleton": 2, "inverseBindMatrices": inverse_bind_accessor}],
+        "skins": [{"name": "ArmSkin", "joints": [2, 3, 4, 5], "skeleton": 2, "inverseBindMatrices": inverse_bind_accessor}],
         "animations": [
             {
                 "name": "Wave",

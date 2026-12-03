@@ -1,277 +1,1318 @@
 {
 	"AnimationController": {
-		"DefaultState": "Idle",
+		"BoneMasks": [
+			{
+				"Default": 0,
+				"Name": "WaveArm",
+				"Weights": [
+					{
+						"Joint": "Head",
+						"Weight": 1
+					},
+					{
+						"Joint": "Shoulder.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "UpperArm.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "LowerArm.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm3.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Index.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Index2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Middle1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Middle2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Ring1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Ring2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb2.R",
+						"Weight": 1
+					}
+				]
+			},
+			{
+				"Default": 0,
+				"Name": "ThumbsUpArm",
+				"Weights": [
+					{
+						"Joint": "Head",
+						"Weight": 1
+					},
+					{
+						"Joint": "UpperArm.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "LowerArm.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "LowerArm.L",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Palm3.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Index.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Index2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Middle1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Middle2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Ring1.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Ring2.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb.R",
+						"Weight": 1
+					},
+					{
+						"Joint": "Thumb2.R",
+						"Weight": 1
+					}
+				]
+			}
+		],
+		"Graph": {
+			"Comments": [],
+			"Links": [
+				{
+					"From": "Gestures",
+					"Pin": "Input",
+					"To": "GestureLayer"
+				},
+				{
+					"From": "GestureLayer",
+					"Pin": "Layer0",
+					"To": "Layers"
+				},
+				{
+					"From": "GroundedValue",
+					"Pin": "Enable",
+					"To": "FeetOnGround"
+				},
+				{
+					"From": "Locomotion",
+					"Pin": "Base",
+					"To": "Layers"
+				},
+				{
+					"From": "FeetOnGround",
+					"Pin": "Pose",
+					"To": "$Result"
+				},
+				{
+					"From": "Layers",
+					"Pin": "Input",
+					"To": "FeetOnGround"
+				}
+			],
+			"Nodes": [
+				{
+					"Id": "Locomotion",
+					"Name": "Locomotion",
+					"Position": [
+						-600,
+						0
+					],
+					"Properties": {
+						"GlobalTransitionsFirst": false
+					},
+					"StateMachine": {
+						"EntryState": "Move",
+						"States": [
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "WalkClip",
+											"Pin": "Source1",
+											"To": "MoveBlend"
+										},
+										{
+											"From": "RunClip",
+											"Pin": "Source2",
+											"To": "MoveBlend"
+										},
+										{
+											"From": "SpeedValue",
+											"Pin": "Input",
+											"To": "SpeedEase"
+										},
+										{
+											"From": "SpeedEase",
+											"Pin": "Parameter",
+											"To": "MoveBlend"
+										},
+										{
+											"From": "MoveBlend",
+											"Pin": "Pose",
+											"To": "$Result"
+										},
+										{
+											"From": "IdleClip",
+											"Pin": "Source0",
+											"To": "MoveBlend"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "SpeedValue",
+											"Name": "",
+											"Position": [
+												-500,
+												-120
+											],
+											"Properties": {
+												"Parameter": "Speed"
+											},
+											"Type": "FloatParameter"
+										},
+										{
+											"Id": "IdleClip",
+											"Name": "",
+											"Position": [
+												-500,
+												0
+											],
+											"Properties": {
+												"Clip": "E9C1D4AC112447DE",
+												"GraphEvents": [],
+												"Loop": true,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "WalkClip",
+											"Name": "",
+											"Position": [
+												-500,
+												120
+											],
+											"Properties": {
+												"Clip": "E186C001D180A70B",
+												"GraphEvents": [],
+												"Loop": true,
+												"SampleRootMotion": false,
+												"Speed": 2,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "RunClip",
+											"Name": "",
+											"Position": [
+												-500,
+												240
+											],
+											"Properties": {
+												"Clip": "29613B61DEC126F0",
+												"GraphEvents": [],
+												"Loop": true,
+												"SampleRootMotion": false,
+												"Speed": 2.4,
+												"StartSyncEventOffset": 1
+											},
+											"Type": "Clip"
+										},
+										{
+											"DynamicInputs": [
+												{
+													"Value": 0
+												},
+												{
+													"Value": 3
+												},
+												{
+													"Value": 6.5
+												}
+											],
+											"Id": "MoveBlend",
+											"Name": "Idle, walk, run",
+											"Position": [
+												-220,
+												0
+											],
+											"Properties": {
+												"AllowLooping": true
+											},
+											"Type": "Blend1D"
+										},
+										{
+											"Id": "SpeedEase",
+											"Name": "",
+											"Position": [
+												-360,
+												-120
+											],
+											"Properties": {
+												"EaseTime": 0.25,
+												"Easing": "InOutSine",
+												"StartValue": 0,
+												"UseStartValue": false
+											},
+											"Type": "FloatEase"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "Move",
+								"Name": "Move",
+								"Position": [
+									0,
+									0
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							},
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "JumpClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "JumpClip",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Clip": "5C84360EC5B352B3",
+												"GraphEvents": [],
+												"Loop": false,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "Jump",
+								"Name": "Jump",
+								"Position": [
+									300,
+									-150
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							},
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "WalkJumpClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "WalkJumpClip",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Clip": "E92E64E2FEF9596E",
+												"GraphEvents": [],
+												"Loop": false,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "WalkJump",
+								"Name": "WalkJump",
+								"Position": [
+									300,
+									0
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							},
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "DanceClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "DanceClip",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Clip": "D2261DDA1C78AC15",
+												"GraphEvents": [],
+												"Loop": true,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "Dance",
+								"Name": "Dance",
+								"Position": [
+									300,
+									150
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							}
+						],
+						"Transitions": [
+							{
+								"AnyState": true,
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "ToJumpConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "ToJumpConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Set",
+														"Parameter": "Jump",
+														"Threshold": 0
+													},
+													{
+														"Mode": "Less",
+														"Parameter": "Speed",
+														"Threshold": 0.1
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "ToJump",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": true,
+									"ClampDuration": false,
+									"Duration": 0.1,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "OffsetTimeInSeconds",
+									"TimeOffset": 0.12
+								},
+								"To": "Jump"
+							},
+							{
+								"AnyState": true,
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "ToWalkJumpConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "ToWalkJumpConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Set",
+														"Parameter": "Jump",
+														"Threshold": 0
+													},
+													{
+														"Mode": "Greater",
+														"Parameter": "Speed",
+														"Threshold": 0.1
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "ToWalkJump",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": true,
+									"ClampDuration": false,
+									"Duration": 0.1,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "OffsetTimeInSeconds",
+									"TimeOffset": 0.1
+								},
+								"To": "WalkJump"
+							},
+							{
+								"From": "Jump",
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "JumpToMoveConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "JumpToMoveConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "True",
+														"Parameter": "Grounded",
+														"Threshold": 0
+													}
+												],
+												"ExitTime": 0.4,
+												"UseExitTime": true
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "JumpToMove",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": false,
+									"ClampDuration": false,
+									"Duration": 0.15,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "Move"
+							},
+							{
+								"From": "WalkJump",
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "WalkJumpToMoveConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "WalkJumpToMoveConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "True",
+														"Parameter": "Grounded",
+														"Threshold": 0
+													}
+												],
+												"ExitTime": 0.4,
+												"UseExitTime": true
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "WalkJumpToMove",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": false,
+									"ClampDuration": false,
+									"Duration": 0.15,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "MatchSyncEventIDAndPercentage",
+									"TimeOffset": 0
+								},
+								"To": "Move"
+							},
+							{
+								"From": "Move",
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "MoveToDanceConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "MoveToDanceConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "True",
+														"Parameter": "Dance",
+														"Threshold": 0
+													},
+													{
+														"Mode": "Less",
+														"Parameter": "Speed",
+														"Threshold": 0.1
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "MoveToDance",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": false,
+									"ClampDuration": false,
+									"Duration": 0.25,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "Dance"
+							},
+							{
+								"From": "Dance",
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "DanceToMoveConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "DanceToMoveConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "False",
+														"Parameter": "Dance",
+														"Threshold": 0
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "DanceToMove",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": false,
+									"ClampDuration": false,
+									"Duration": 0.2,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "Move"
+							}
+						]
+					},
+					"Type": "StateMachine"
+				},
+				{
+					"Id": "Gestures",
+					"Name": "Gestures",
+					"Position": [
+						-600,
+						200
+					],
+					"Properties": {
+						"GlobalTransitionsFirst": false
+					},
+					"StateMachine": {
+						"EntryState": "NoGesture",
+						"States": [
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "NoGesturePose",
+											"Pin": "Pose",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "NoGesturePose",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {},
+											"Type": "ReferencePose"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "NoGesture",
+								"Name": "None",
+								"Position": [
+									0,
+									0
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": true,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							},
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "WaveClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										},
+										{
+											"From": "WaveArmMask",
+											"Pin": "LayerBoneMask",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "WaveClip",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Clip": "72385BA5BEF187AA",
+												"GraphEvents": [],
+												"Loop": false,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "WaveArmMask",
+											"Name": "",
+											"Position": [
+												-250,
+												150
+											],
+											"Properties": {
+												"Mask": "WaveArm"
+											},
+											"Type": "BoneMask"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "Wave",
+								"Name": "Wave",
+								"Position": [
+									300,
+									-100
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							},
+							{
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "ThumbsUpClip",
+											"Pin": "Pose",
+											"To": "$Result"
+										},
+										{
+											"From": "ThumbsUpArmMask",
+											"Pin": "LayerBoneMask",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "ThumbsUpClip",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Clip": "A1093728F6BEC206",
+												"GraphEvents": [],
+												"Loop": false,
+												"SampleRootMotion": false,
+												"Speed": 1,
+												"StartSyncEventOffset": 0
+											},
+											"Type": "Clip"
+										},
+										{
+											"Id": "ThumbsUpArmMask",
+											"Name": "",
+											"Position": [
+												-250,
+												150
+											],
+											"Properties": {
+												"Mask": "ThumbsUpArm"
+											},
+											"Type": "BoneMask"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "ThumbsUp",
+								"Name": "ThumbsUp",
+								"Position": [
+									300,
+									100
+								],
+								"Properties": {
+									"EntryEvents": [],
+									"ExecuteEvents": [],
+									"ExitEvents": [],
+									"IsOffState": false,
+									"TimedElapsedEvents": [],
+									"TimedRemainingEvents": [],
+									"UseElapsedTimeForTimedEvents": false
+								}
+							}
+						],
+						"Transitions": [
+							{
+								"From": "Wave",
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "EndWaveDone",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "EndWaveDone",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {},
+											"Type": "StateCompletedCondition"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "EndWave",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": false,
+									"ClampDuration": false,
+									"Duration": 0.3,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "NoGesture"
+							},
+							{
+								"From": "ThumbsUp",
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "EndThumbsUpDone",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "EndThumbsUpDone",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {},
+											"Type": "StateCompletedCondition"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "EndThumbsUp",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": false,
+									"ClampDuration": false,
+									"Duration": 0.3,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "NoGesture"
+							},
+							{
+								"AnyState": true,
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "AnyToWaveConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "AnyToWaveConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Set",
+														"Parameter": "Wave",
+														"Threshold": 0
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "AnyToWave",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": true,
+									"ClampDuration": false,
+									"Duration": 0.2,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "Wave"
+							},
+							{
+								"AnyState": true,
+								"Graph": {
+									"Comments": [],
+									"Links": [
+										{
+											"From": "AnyToThumbsUpConditions",
+											"Pin": "Condition",
+											"To": "$Result"
+										}
+									],
+									"Nodes": [
+										{
+											"Id": "AnyToThumbsUpConditions",
+											"Name": "",
+											"Position": [
+												-250,
+												0
+											],
+											"Properties": {
+												"Conditions": [
+													{
+														"Mode": "Set",
+														"Parameter": "ThumbsUp",
+														"Threshold": 0
+													}
+												],
+												"ExitTime": 1,
+												"UseExitTime": false
+											},
+											"Type": "ParameterConditions"
+										}
+									],
+									"ResultPosition": [
+										0,
+										0
+									]
+								},
+								"Id": "AnyToThumbsUp",
+								"Properties": {
+									"BoneMaskBlendInTime": 0.33,
+									"CanTransitionToSelf": true,
+									"ClampDuration": false,
+									"Duration": 0.2,
+									"Easing": "Linear",
+									"RootMotionBlend": "Blend",
+									"TimeMatch": "None",
+									"TimeOffset": 0
+								},
+								"To": "ThumbsUp"
+							}
+						]
+					},
+					"Type": "StateMachine"
+				},
+				{
+					"Id": "GestureLayer",
+					"Name": "Upper body gestures",
+					"Position": [
+						-360,
+						220
+					],
+					"Properties": {
+						"BlendMode": "Overlay",
+						"IgnoreEvents": false,
+						"IsSynchronized": false
+					},
+					"Type": "Layer"
+				},
+				{
+					"DynamicInputs": 1,
+					"Id": "Layers",
+					"Name": "",
+					"Position": [
+						-150,
+						0
+					],
+					"Properties": {
+						"OnlySampleBaseRootMotion": true
+					},
+					"Type": "LayerBlend"
+				},
+				{
+					"Id": "GroundedValue",
+					"Name": "",
+					"Position": [
+						-150,
+						160
+					],
+					"Properties": {
+						"Parameter": "Grounded"
+					},
+					"Type": "BoolParameter"
+				},
+				{
+					"Id": "FeetOnGround",
+					"Name": "Feet on the ground",
+					"Position": [
+						80,
+						0
+					],
+					"Properties": {
+						"AlignToGround": true,
+						"BlendInTime": 0.15,
+						"BlendOutTime": 0.1,
+						"KneeDirection": [
+							0,
+							0,
+							1
+						],
+						"LayerMask": 4294967295,
+						"LeftFoot": "Foot.L",
+						"LeftKnee": "LowerLeg.L",
+						"LockFeet": false,
+						"MaxFootAngle": 30,
+						"MaxLockDistance": 0.3,
+						"MaxPelvisDrop": 0.6,
+						"MaxStepDown": 1,
+						"Pelvis": "Body",
+						"PelvisSpeed": 2,
+						"RightFoot": "Foot.R",
+						"RightKnee": "LowerLeg.R",
+						"UnlockTime": 0.2
+					},
+					"Type": "FootIK"
+				}
+			],
+			"ResultPosition": [
+				0,
+				0
+			]
+		},
 		"Parameters": [
 			{
-				"Default": 0.0,
+				"Default": 0,
+				"Group": "Locomotion",
 				"Name": "Speed",
 				"Type": "Float"
 			},
 			{
 				"Default": true,
+				"Group": "Locomotion",
 				"Name": "Grounded",
 				"Type": "Bool"
 			},
 			{
+				"Group": "Locomotion",
 				"Name": "Jump",
 				"Type": "Trigger"
 			},
 			{
+				"Default": false,
+				"Group": "Locomotion",
+				"Name": "Dance",
+				"Type": "Bool"
+			},
+			{
+				"Group": "Gestures",
 				"Name": "Wave",
 				"Type": "Trigger"
 			},
 			{
-				"Name": "Dance",
+				"Group": "Gestures",
+				"Name": "ThumbsUp",
 				"Type": "Trigger"
-			}
-		],
-		"States": [
-			{
-				"Clip": "E9C1D4AC112447DE",
-				"Events": [],
-				"Loop": true,
-				"Name": "Idle",
-				"Speed": 1.0
-			},
-			{
-				"Clip": "57D5825B3AB8DCFD",
-				"Events": [
-					{
-						"Name": "Footstep",
-						"Time": 0.019999999552965164
-					},
-					{
-						"Name": "Footstep",
-						"Time": 0.5
-					}
-				],
-				"Loop": true,
-				"Name": "Walk",
-				"Speed": 1.0
-			},
-			{
-				"Clip": "76CC7E24795F51DA",
-				"Events": [
-					{
-						"Name": "Footstep",
-						"Time": 0.2800000011920929
-					},
-					{
-						"Name": "Footstep",
-						"Time": 0.7599999904632568
-					}
-				],
-				"Loop": true,
-				"Name": "Run",
-				"Speed": 1.0
-			},
-			{
-				"Clip": "5C84360EC5B352B3",
-				"Events": [],
-				"Loop": false,
-				"Name": "Jump",
-				"Speed": 1.0
-			},
-			{
-				"Clip": "72385BA5BEF187AA",
-				"Events": [],
-				"Loop": false,
-				"Name": "Wave",
-				"Speed": 1.0
-			},
-			{
-				"Clip": "D2261DDA1C78AC15",
-				"Events": [],
-				"Loop": true,
-				"Name": "Dance",
-				"Speed": 1.0
-			}
-		],
-		"Transitions": [
-			{
-				"AnyState": true,
-				"CanTransitionToSelf": true,
-				"Conditions": [
-					{
-						"Mode": "Set",
-						"Parameter": "Jump"
-					}
-				],
-				"Duration": 0.10000000149011612,
-				"ExitTime": null,
-				"To": "Jump"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Greater",
-						"Parameter": "Speed",
-						"Threshold": 0.10000000149011612
-					}
-				],
-				"Duration": 0.15000000596046448,
-				"ExitTime": null,
-				"From": "Idle",
-				"To": "Walk"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Set",
-						"Parameter": "Wave"
-					}
-				],
-				"Duration": 0.20000000298023224,
-				"ExitTime": null,
-				"From": "Idle",
-				"To": "Wave"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Set",
-						"Parameter": "Dance"
-					}
-				],
-				"Duration": 0.25,
-				"ExitTime": null,
-				"From": "Idle",
-				"To": "Dance"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Greater",
-						"Parameter": "Speed",
-						"Threshold": 4.5
-					}
-				],
-				"Duration": 0.20000000298023224,
-				"ExitTime": null,
-				"From": "Walk",
-				"To": "Run"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Less",
-						"Parameter": "Speed",
-						"Threshold": 0.10000000149011612
-					}
-				],
-				"Duration": 0.20000000298023224,
-				"ExitTime": null,
-				"From": "Walk",
-				"To": "Idle"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Less",
-						"Parameter": "Speed",
-						"Threshold": 4.5
-					}
-				],
-				"Duration": 0.20000000298023224,
-				"ExitTime": null,
-				"From": "Run",
-				"To": "Walk"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "True",
-						"Parameter": "Grounded"
-					},
-					{
-						"Mode": "Greater",
-						"Parameter": "Speed",
-						"Threshold": 0.10000000149011612
-					}
-				],
-				"Duration": 0.15000000596046448,
-				"ExitTime": 0.4000000059604645,
-				"From": "Jump",
-				"To": "Walk"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "True",
-						"Parameter": "Grounded"
-					},
-					{
-						"Mode": "Less",
-						"Parameter": "Speed",
-						"Threshold": 0.10000000149011612
-					}
-				],
-				"Duration": 0.20000000298023224,
-				"ExitTime": 0.4000000059604645,
-				"From": "Jump",
-				"To": "Idle"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Greater",
-						"Parameter": "Speed",
-						"Threshold": 0.10000000149011612
-					}
-				],
-				"Duration": 0.15000000596046448,
-				"ExitTime": null,
-				"From": "Wave",
-				"To": "Walk"
-			},
-			{
-				"Conditions": [],
-				"Duration": 0.25,
-				"ExitTime": 0.9200000166893005,
-				"From": "Wave",
-				"To": "Idle"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Set",
-						"Parameter": "Dance"
-					}
-				],
-				"Duration": 0.25,
-				"ExitTime": null,
-				"From": "Wave",
-				"To": "Dance"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Greater",
-						"Parameter": "Speed",
-						"Threshold": 0.10000000149011612
-					}
-				],
-				"Duration": 0.15000000596046448,
-				"ExitTime": null,
-				"From": "Dance",
-				"To": "Walk"
-			},
-			{
-				"Conditions": [
-					{
-						"Mode": "Set",
-						"Parameter": "Wave"
-					}
-				],
-				"Duration": 0.25,
-				"ExitTime": null,
-				"From": "Dance",
-				"To": "Wave"
 			}
 		]
 	},
 	"Strata": {
 		"Format": "AnimationController",
-		"Version": 1
+		"Version": 2
 	}
 }

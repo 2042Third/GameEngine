@@ -109,6 +109,36 @@ namespace Strata
 			return TwoBoneIKChain { root, middle, effector };
 		}
 
+		std::optional<TwoBoneIKChain> FindDetachedChain(const Skeleton& skeleton, JointIndex effector, JointIndex middle)
+		{
+			const uint32_t jointCount = skeleton.GetJointCount();
+			if (effector >= jointCount || middle >= jointCount)
+				return std::nullopt;
+			const JointIndex root = skeleton.GetParent(middle);
+			if (root == c_NoJoint || effector == middle || IsBelow(skeleton, middle, effector))
+				return std::nullopt;
+			// The middle joint's own child is an ordinary chain's effector: nothing to place, the turns carry it.
+			if (skeleton.GetParent(effector) == middle)
+				return TwoBoneIKChain { root, middle, effector, false };
+			return TwoBoneIKChain { root, middle, effector, true };
+		}
+
+		bool IsBelow(const Skeleton& skeleton, JointIndex joint, JointIndex ancestor)
+		{
+			const uint32_t jointCount = skeleton.GetJointCount();
+			if (joint >= jointCount || ancestor >= jointCount)
+				return false;
+			// The bound keeps a malformed hierarchy from looping.
+			JointIndex parent = skeleton.GetParent(joint);
+			for (uint32_t step = 0; parent != c_NoJoint && parent < jointCount && step <= jointCount; step++)
+			{
+				if (parent == ancestor)
+					return true;
+				parent = skeleton.GetParent(parent);
+			}
+			return false;
+		}
+
 		JointIndex FindJoint(const Skeleton& skeleton, AnimationID id)
 		{
 			if (id == c_NoAnimationID)
@@ -267,8 +297,10 @@ namespace Strata
 		bool SolvePose(const Skeleton& skeleton, std::span<JointPose> pose, const TwoBoneIKChain& chain, const AnimationTransform& target, const TwoBoneIKSettings& settings)
 		{
 			const uint32_t jointCount = skeleton.GetJointCount();
-			if (pose.size() < jointCount || chain.Effector >= jointCount || skeleton.GetParent(chain.Effector) != chain.Middle || chain.Middle == c_NoJoint
-				|| skeleton.GetParent(chain.Middle) != chain.Root || chain.Root == c_NoJoint)
+			if (pose.size() < jointCount || chain.Effector >= jointCount || chain.Middle >= jointCount || chain.Root >= jointCount
+				|| skeleton.GetParent(chain.Middle) != chain.Root)
+				return false;
+			if (chain.DetachedEffector ? !FindDetachedChain(skeleton, chain.Effector, chain.Middle) : skeleton.GetParent(chain.Effector) != chain.Middle)
 				return false;
 			const float weight = std::isfinite(settings.Weight) ? std::clamp(settings.Weight, 0.0f, 1.0f) : 0.0f;
 			if (weight <= 0.0f)
@@ -277,7 +309,11 @@ namespace Strata
 			const IKFrame parent = ComputeFrame(skeleton, pose, skeleton.GetParent(chain.Root));
 			const IKFrame root = parent.Child(pose[chain.Root]);
 			const IKFrame middle = root.Child(pose[chain.Middle]);
-			const IKFrame effector = middle.Child(pose[chain.Effector]);
+			const IKFrame effector = chain.DetachedEffector ? ComputeFrame(skeleton, pose, chain.Effector) : middle.Child(pose[chain.Effector]);
+			// A detached effector is placed in its parent's space; turns keep that space's scale, so it is checked now.
+			const JointIndex effectorParent = skeleton.GetParent(chain.Effector);
+			if (chain.DetachedEffector && !(std::abs(glm::determinant(ComputeFrame(skeleton, pose, effectorParent).Linear)) > 1.0e-12f))
+				return false;
 			std::array<AnimationTransform, 3> transforms = { root.ToTransform(), middle.ToTransform(), effector.ToTransform() };
 
 			AnimationTransform goal = target;
@@ -292,18 +328,40 @@ namespace Strata
 				return false;
 
 			// Back to rotations relative to the parents (the solve turned the joints; their translations stay).
+			const bool blendPose = settings.BlendMode == IKBlendMode::Pose && weight < 1.0f;
 			glm::quat rootRotation = AnimationMath::Normalize(glm::conjugate(parent.Rotation) * transforms[0].Rotation);
 			glm::quat middleRotation = AnimationMath::Normalize(glm::conjugate(transforms[0].Rotation) * transforms[1].Rotation);
-			glm::quat effectorRotation = AnimationMath::Normalize(glm::conjugate(transforms[1].Rotation) * transforms[2].Rotation);
-			if (settings.BlendMode == IKBlendMode::Pose && weight < 1.0f)
+			if (blendPose)
 			{
 				rootRotation = AnimationMath::Slerp(pose[chain.Root].Rotation, rootRotation, weight);
 				middleRotation = AnimationMath::Slerp(pose[chain.Middle].Rotation, middleRotation, weight);
-				effectorRotation = AnimationMath::Slerp(pose[chain.Effector].Rotation, effectorRotation, weight);
 			}
 			pose[chain.Root].Rotation = rootRotation;
 			pose[chain.Middle].Rotation = middleRotation;
-			pose[chain.Effector].Rotation = effectorRotation;
+			if (!chain.DetachedEffector)
+			{
+				glm::quat effectorRotation = AnimationMath::Normalize(glm::conjugate(transforms[1].Rotation) * transforms[2].Rotation);
+				if (blendPose)
+					effectorRotation = AnimationMath::Slerp(pose[chain.Effector].Rotation, effectorRotation, weight);
+				pose[chain.Effector].Rotation = effectorRotation;
+				return true;
+			}
+
+			// The detached effector goes where the chain's tip went, in its parent's space as the turns left it (its parent may
+			// hang below the root).
+			const IKFrame placed = ComputeFrame(skeleton, pose, effectorParent);
+			glm::vec3 translation = glm::inverse(placed.Linear) * (transforms[2].Translation - placed.Position);
+			glm::quat rotation = AnimationMath::Normalize(glm::conjugate(placed.Rotation) * transforms[2].Rotation);
+			if (blendPose)
+			{
+				translation = pose[chain.Effector].Translation + (translation - pose[chain.Effector].Translation) * weight;
+				rotation = AnimationMath::Slerp(pose[chain.Effector].Rotation, rotation, weight);
+			}
+			if (IsFinite(translation) && IsFinite(rotation))
+			{
+				pose[chain.Effector].Translation = translation;
+				pose[chain.Effector].Rotation = rotation;
+			}
 			return true;
 		}
 

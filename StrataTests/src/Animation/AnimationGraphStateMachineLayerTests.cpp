@@ -5,6 +5,7 @@
 #include "Animation/CoreGraphTestNodes.h"
 #include "Animation/GraphTestHarness.h"
 #include "Strata/Animation/AnimationBlender.h"
+#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/BoneMaskTask.h"
 #include "Strata/Animation/Graph/LayerNodes.h"
@@ -16,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -200,6 +202,42 @@ TEST_SUITE("Animation.Graph.Layers")
 		CHECK_FALSE(MachineOf(harness).IsInTransition());
 		CHECK(FindGraphNode<LayerBlendNode>(harness, "Blend").GetLayerWeight(0) == doctest::Approx(c_OuterWeight * c_WeightA));
 		CHECK(LargestDifference(harness.GetPose(), Expected(harness, c_OuterWeight * c_WeightA, Combined(0, 1))) < 1.0e-5f);
+	}
+
+	TEST_CASE("The state queries answer for the base's machine before a layer's, whatever order the document lists them in")
+	{
+		// The layer graph with a machine of one state, Walk, as the blend's base, listed after the layer's machine.
+		Json content = MachineLayerGraph(c_WeightA);
+		Json& nodes = content["Graph"]["Nodes"];
+		nodes.erase(std::remove_if(nodes.begin(), nodes.end(), [](const Json& node) { return node["Id"] == "Base"; }), nodes.end());
+		const Json walk = { { "Id", "Walk" }, { "Name", "Walk" },
+			{ "Graph", FlowGraphJson(JsonArray({ NodeJson("WalkPose", "TestBlends.Pose", { { "Variant", 0 } }) }), JsonArray({ LinkJson("WalkPose", "$Result", "Pose") })) } };
+		Json baseMachine = NodeJson("BaseMachine", "StateMachine");
+		baseMachine["StateMachine"] = { { "EntryState", "Walk" }, { "States", JsonArray({ walk }) }, { "Transitions", Json::array() } };
+		nodes.push_back(std::move(baseMachine));
+		for (Json& link : content["Graph"]["Links"])
+		{
+			if (link["From"] == "Base")
+				link["From"] = "BaseMachine";
+		}
+
+		const Ref<Skeleton> skeleton = CreateArmSkeleton();
+		GraphTestHarness harness(content, skeleton, GetBlendTestNodeRegistry());
+		harness.Update(c_Step);
+		REQUIRE(MachineOf(harness).GetActiveState() >= 0);
+		// The compiled machines follow the result's inputs in pin order: the blend's Base before its layers.
+		const AnimationGraphDefinition& definition = harness.GetDefinition();
+		REQUIRE(definition.GetStateMachines().size() == 2);
+		CHECK(definition.GetNode(definition.GetStateMachines()[0].Node).Id == "BaseMachine");
+		const std::optional<AnimationGraphStates::Info> current = AnimationGraphStates::GetCurrent(harness.GetInstance());
+		REQUIRE(current);
+		CHECK(current->State == "Walk");
+		// The layer's machine answers by its qualified names and in the held states.
+		CHECK(AnimationGraphStates::FindMachine(harness.GetInstance(), "Machine/A", nullptr, nullptr) == &MachineOf(harness));
+		const std::vector<AnimationGraphStates::HeldState> held = AnimationGraphStates::GetHeldStates(harness.GetInstance());
+		REQUIRE(held.size() == 2);
+		CHECK(held[0].State == "BaseMachine/Walk");
+		CHECK(held[1].State == "Machine/A");
 	}
 
 	TEST_CASE("A state machine layer whose state gives weight 0 drops the layer's tasks and probes")
