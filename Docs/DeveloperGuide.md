@@ -5594,6 +5594,10 @@ lights, Post Process and the sky), and never a resolution below the output's.
   all four palette entries). A poses provider that may not change the scene (the editor's pose preview) draws
   attachments at their joints through render transforms (`ISkinningPoses::GetRenderTransforms`), never by writing
   transforms.
+- **Every pass handles every kind of instance:** skinned ones as above, mirrored ones (`c_InstanceMirrored`) with
+  clockwise pipelines and flipped tangents ([Lights, shadows and HDR](#lights-shadows-and-hdr)), and draw list entries'
+  level-of-detail fade codes: an opaque pass masks the instance out where `IsLODFadeDrawn` says so
+  ([Batching](#batching)). Shaders derive normals with `TransformNormal`.
 
 ### Lights, shadows and HDR
 

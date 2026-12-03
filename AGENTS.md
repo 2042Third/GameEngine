@@ -118,10 +118,9 @@ Every runner, suite and helper: [Testing](Docs/DeveloperGuide.md#testing).
   by the clock or a condition, never frames ([Test rules](Docs/DeveloperGuide.md#test-rules-and-helper-processes)).
   Check that a new regression test fails without its fix.
 - Expectations that differ in Dist say so with `#if defined(ST_DIST)` ([Releases](Docs/DeveloperGuide.md#releases)).
-- The **feature test** (golden rule 6, `StrataTests/FeatureTest/`) fails when something registered (a component, a
-  property's non-default value, a settings section, a script field type, callback, host function or SDK name, an asset
-  type, an animation graph node type) goes unexercised, a feature script fails, or the run logs a warning or error it
-  does not expect ([Feature test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
+- The **feature test** (golden rule 6, `StrataTests/FeatureTest/`) fails when something registered goes unexercised, a
+  feature script fails, or the run logs a warning or error it does not expect ([Feature
+  test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
 - Package tests (label `package`) need CMake and a compiler, `StrataTools.*` tests Python 3; a change to a sample must
   keep its `Editor/<Sample>Commands.json.in` passing.
 
@@ -195,9 +194,7 @@ The threading model, frame loop and pipelines these rules protect are described 
 - **Shaders:** HLSL-syntax Slang in `Strata/shaders`, compiled to SPIR-V by the pinned slangc and embedded; every
   entry is listed in `strata_add_shaders` in `Strata/CMakeLists.txt` (re-run configure after adding one). Bindings are
   `register(tN|sN|bN|uN, spaceS)`; push constants share the `b` registers with constant buffers: give them a slot no
-  constant buffer of the pipeline's other layouts uses. HLSL only: no generics, `__target_switch` or `spirv_asm` outside
-  `Include/Common.slang`; `mul` only with a matrix; vector comparisons through `all()`/`any()`; matrix constructors take
-  rows; `SampleLevel` in compute. A lighting bug in unchanged code may be a conversion slip
+  constant buffer of the pipeline's other layouts uses. HLSL only, by the guide's rules in full
   ([Shaders](Docs/DeveloperGuide.md#shaders)).
 - **NVRHI pitfalls:** never take the address of a handle (`&m_Pipeline`); dispatches through one binding set that read
   each other's UAV writes need explicit barriers; drop render targets through `Renderer::ReleaseDeferred`.
@@ -228,9 +225,8 @@ The threading model, frame loop and pipelines these rules protect are described 
 - **Collision layers** are the project's (`Scene.CollisionLayers`); `Scene::GetPhysicsLayers` is a working copy applied
   on the main thread ([details](Docs/DeveloperGuide.md#collision-layers)).
 - **Physics tuning** is the project's `Physics.Simulation` section, applied by `PhysicsSystem` on the main thread;
-  character presence bodies and kinematic bodies never recycle contacts, and what physics reports every frame stays
-  constant time (`IPhysicsDiagnostics`); code reads the fixed step through `Scene::GetFixedTimestep` and
-  `GetMaxFixedSteps` (the project's `Scene.Timing` wins) ([Physics](Docs/DeveloperGuide.md#physics)).
+  characters and kinematic bodies never recycle contacts; code reads the fixed step through `Scene::GetFixedTimestep`
+  and `GetMaxFixedSteps` ([Physics](Docs/DeveloperGuide.md#physics)).
 
 These rules in full: [Architecture rules](Docs/DeveloperGuide.md#architecture-rules).
 
@@ -360,10 +356,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
   ([No silent data loss](Docs/DeveloperGuide.md#no-silent-data-loss)).
 - Asset deletes go to the trash and refuse while something uses the asset; steps that change files check them first
   and fail with the reason when they no longer fit (never overwriting), and asset steps never mark the scene unsaved.
-- A scene being opened is read-only (`EditorContext::CheckSceneEditable` guards edits outside `CommitEdit`); code that
-  writes a prefab, syncs its instances or records scene undo steps keeps them exact (`PrefabSync::SetBaseline`,
-  `PrefabInstances::MarkSynced`, `GetSceneChange`, `UpdatePrefabOverrides`: [Prefab
-  instances](Docs/DeveloperGuide.md#prefab-instances)).
+- A scene being opened is read-only (`EditorContext::CheckSceneEditable`); code that writes a prefab, syncs its
+  instances or records scene undo steps keeps them exact ([Prefab instances](Docs/DeveloperGuide.md#prefab-instances)).
 - Projects never choose what runs: the external editor is the user's setting (or `STRATA_EXTERNAL_EDITOR`), started
   without a shell, and `script.open` opens only code, CMake and text files of the project or engine.
 - Commands never block a frame: one that waits returns `EditorCommandResult::Defer(poll)`, whose poll owns its data and
@@ -394,10 +388,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
   `SubmitBatch`); code that renders into the back buffer calls `Renderer::PrepareBackBuffer()` first.
 - Never resolve assets per entity: go through the proxies and the frame's `AssetResolveCache`, whose references end
   with the frame; loaded materials are never changed in place (`ReplaceLoadedAsset`).
-- Every pass draws skinned instances with the `ST_SKINNED` variants (prepass and forward pass agree to the bit;
-  unskinned scenes pay nothing: `HasSkinProxies`) and mirrored ones (`c_InstanceMirrored`) with clockwise pipelines and
-  flipped tangents; shaders derive normals with `TransformNormal`. Draw list entries carry a fade code: mask the
-  instance out; opaque passes test `IsLODFadeDrawn`.
+- Every pass draws skinned (`ST_SKINNED`), mirrored (`c_InstanceMirrored`) and fading (`IsLODFadeDrawn`) instances
+  ([Skinned meshes](Docs/DeveloperGuide.md#skinned-meshes)); shaders derive normals with `TransformNormal`.
 - Costly knobs are rows of `RendererQualitySettings` and fields of the `Renderer.Quality` section (a row per line, its four
   presets on it); Medium keeps 0.6.0's costs ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
 - Shaders writing HDR targets clamp with `SanitizeHDR`; normal maps are read as X and Y with Z reconstructed.
@@ -407,10 +399,8 @@ reaches the application only through `EditorHost`. Every command family, panel a
 - Light keeps its energy and needs no history: specular is compensated for multiple scattering (`GetSpecularEnergy`)
   and screen-space lighting denoises within the frame; check lighting changes with the debug views and the white-furnace
   test ([Lighting](Docs/DeveloperGuide.md#lighting)).
-- Rect lights are records (`c_LightRect`, faces in `u_LightShapes`); `AreaLights::Shade` is their shading's contract:
-  change it with `Include/AreaLights.slang` and `GPU.SceneRenderer.AreaLights`. A mesh showing a rect light's face carries
-  `LightSurface` (SSR, probe captures and area shadows leave it out); make panels lights with `lighting.makeAreaLight`
-  ([Area lights](Docs/DeveloperGuide.md#area-lights)).
+- `AreaLights::Shade` is the rect lights' shading contract: change it with `Include/AreaLights.slang` and
+  `GPU.SceneRenderer.AreaLights` ([Area lights](Docs/DeveloperGuide.md#area-lights)).
 - Global illumination (experimental) traces world data only, never the screen; a frame without it (not asked, the row Off,
   pending) keeps the indirect light's old expression, bit for bit ([GI](Docs/DeveloperGuide.md#global-illumination)).
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
@@ -430,16 +420,13 @@ reaches the application only through `EditorHost`. Every command family, panel a
   (`RecordInstanceChanges`, `RecordProxyChange`) so its GPU copy follows ([Render scene](Docs/DeveloperGuide.md#render-scene)).
 - Scene shaders work in camera-relative space (`TransformPositionRelative`; rotation-only view matrices): upload anything
   positioned relative to the camera, subtracting in double ([Camera-relative space](Docs/DeveloperGuide.md#camera-relative-space)).
-- The sun's shadow reaches opaque surfaces through the screen-space mask (SRV 28) and transparent ones through
-  `SampleDirectionalShadow`: change both; the sun's filters use fixed noise, never `TemporalParams.z`, and cascade layouts
-  come only from `ShadowCascades::GetLayout`, the view's alone: nothing read back ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows)).
-- Point and spot shadows never blink: slots go by importance with hysteresis, fades go by time, resized lights sample
-  old tiles until new ones are drawn, filters use fixed noise
+- The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
+  `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows): fixed noise, view-only cascades).
+- Point and spot shadows never blink: slots keep hysteresis, fades go by time, resizes sample the old tiles
   ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
-- A new input of how casters are drawn changes a version the shadow caches compare (`PrepareShadowCache`,
-  `FindLocalShadowCasters`). What is drawn and requested is decided by the CPU path and `Cull.comp`: change both, keep
-  shading independent of draw order (derivatives only of the primitive's own interpolants and textures) and
-  `GPU.SceneRenderer.GPUDriven` and `.Feedback` passing ([GPU-driven path](Docs/DeveloperGuide.md#gpu-driven-path)).
+- A new input of how casters are drawn changes a version the shadow caches compare. What is drawn and requested is
+  decided by the CPU path and `Cull.comp`: change both; shading never depends on draw order
+  ([GPU-driven path](Docs/DeveloperGuide.md#gpu-driven-path)).
 
 ## Automation (editor RPC + MCP)
 
