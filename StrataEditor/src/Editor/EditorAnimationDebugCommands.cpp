@@ -16,6 +16,8 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace Strata
@@ -40,6 +42,37 @@ namespace Strata
 			return entity;
 		}
 
+		// An animator whose recording is read: one of the active scene, or one that is gone (spawned by the game, which
+		// stopped since, or destroyed) with a recording the debugger kept.
+		struct RecordedAnimator
+		{
+			Entity Animator; // Null once it is gone
+			UUID ID = UUID::Null();
+			std::string Name;
+		};
+
+		RecordedAnimator ReadRecordedAnimator(EditorContext& context, CommandArguments& arguments, std::string& outError)
+		{
+			RecordedAnimator result;
+			result.ID = arguments.GetUUID("entity");
+			if (!arguments.IsValid() || !result.ID.IsValid())
+				return result;
+			if (context.GetActiveScene()->GetEntityByUUID(result.ID))
+			{
+				result.Animator = ReadAnimator(context, arguments, outError);
+				result.Name = result.Animator ? result.Animator.GetName() : std::string();
+				return result;
+			}
+			const AnimationDebugger::Recording* recording = context.GetAnimationDebugger().FindRecordingEntry(result.ID);
+			if (!recording)
+			{
+				arguments.SetError(fmt::format("Parameter 'entity': no entity {} in the scene, and no recording of one", result.ID.ToString()));
+				return result;
+			}
+			result.Name = recording->Name;
+			return result;
+		}
+
 		AnimationSystem* FindRunningAnimation(EditorContext& context)
 		{
 			return context.IsPlaying() ? context.GetActiveScene()->GetSystem<AnimationSystem>() : nullptr;
@@ -54,7 +87,8 @@ namespace Strata
 				if (!array.is_array() || array.size() != 3 || !array[0].is_number() || !array[1].is_number() || !array[2].is_number())
 					return false;
 				outVector = glm::vec3(array[0].get<float>(), array[1].get<float>(), array[2].get<float>());
-				return true;
+				// Numbers beyond a float's range (1e39) become infinite.
+				return std::isfinite(outVector.x) && std::isfinite(outVector.y) && std::isfinite(outVector.z);
 			};
 			switch (type)
 			{
@@ -62,7 +96,7 @@ namespace Strata
 					if (!json.is_number())
 						return false;
 					outValue.Float = json.get<float>();
-					return true;
+					return std::isfinite(outValue.Float);
 				case GraphParameterType::Bool:
 				case GraphParameterType::Trigger:
 					if (!json.is_boolean())
@@ -115,7 +149,7 @@ namespace Strata
 			switch (parameter->Type)
 			{
 				case AnimationParameterType::Float:
-					if (!value.is_number())
+					if (!value.is_number() || !std::isfinite(value.get<float>()))
 						return EditorCommandResult::InvalidParameters(fmt::format("Parameter '{}' is a Float: give a number", name));
 					set = system.SetFloat(entity, name, value.get<float>());
 					break;
@@ -197,10 +231,14 @@ namespace Strata
 			}, EditorCommandKind::Session });
 
 		registry.Register({ "animation.record",
-			"Records the updates of an animator's animation graph in the running game (the graph debugger's recorder): action start keeps "
-			"the last `updates` updates (each: the nodes that ran with their weights and times, the state machines, the parameters, the pose "
-			"tasks with their times and the events), replacing an earlier recording of the animator; stop ends it. A recording stays after "
-			"play stops, until the project closes: animation.debug reads its updates, and the Animation Graph Debugger panel scrubs them.",
+			fmt::format("Records the updates of an animator's animation graph in the running game (the graph debugger's recorder): action start "
+				"keeps the last `updates` updates (each: the nodes that ran with their weights and times, the state machines, the parameters, the "
+				"pose tasks with their times and the events), replacing an earlier recording of the animator; stop ends it. Large graphs keep "
+				"fewer updates (a recording takes at most {} MiB: the answer's capacity and bytes say what it got); up to {} recordings are kept, "
+				"within {} MiB, stopped ones dropped oldest first, and start fails while recordings under way leave no room. A recording stays "
+				"after play stops, until the project closes, also of an animator the game spawned: animation.debug reads its updates by the "
+				"entity's id, and the Graph Debugger panel scrubs them.", AnimationGraphRecording::c_MaxBytes >> 20, AnimationDebugger::c_MaxRecordings,
+				AnimationDebugger::c_MaxBytes >> 20),
 			ObjectSchema({ { "entity", EntitySchema("An entity with an Animator component whose controller is an animation graph") },
 							   { "action", { { "type", "string" }, { "enum", nlohmann::json::array({ "start", "stop" }) },
 											   { "description", "start or stop recording" } } },
@@ -211,44 +249,55 @@ namespace Strata
 			{
 				CommandArguments arguments(parameters);
 				std::string error;
-				const Entity entity = ReadAnimator(context, arguments, error);
 				const std::string action = arguments.GetString("action");
 				const int64_t updates = arguments.GetInt("updates", AnimationGraphRecording::c_DefaultCapacity, 1, AnimationGraphRecording::c_MaxCapacity);
 				if (arguments.IsValid() && action != "start" && action != "stop")
 					arguments.SetError(fmt::format("Parameter 'action' must be \"start\" or \"stop\", not \"{}\"", action));
+				// Stopping also reaches animators that are gone (spawned by the game) through their recordings.
+				RecordedAnimator animator;
+				if (arguments.IsValid() && action == "stop")
+					animator = ReadRecordedAnimator(context, arguments, error);
+				else
+					animator.Animator = ReadAnimator(context, arguments, error);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (!error.empty())
 					return EditorCommandResult::InvalidParameters(std::move(error));
 				AnimationDebugger& debugger = context.GetAnimationDebugger();
-				const nlohmann::json id = UUIDToJson(entity.GetUUID());
 				if (action == "start")
 				{
+					const Entity entity = animator.Animator;
 					if (!FindRunningAnimation(context))
 						return EditorCommandResult::Fail("The scene is not playing: animators are recorded in the running game (play.start first)");
 					const Ref<AnimationGraphRecording> recording = debugger.StartRecording(*context.GetActiveScene(), entity, static_cast<uint32_t>(updates), error);
 					if (!recording)
 						return EditorCommandResult::Fail(std::move(error));
-					return EditorCommandResult::Ok({ { "entity", id }, { "recording", true }, { "capacity", recording->GetCapacity() } });
+					return EditorCommandResult::Ok({ { "entity", UUIDToJson(entity.GetUUID()) }, { "recording", true }, { "capacity", recording->GetCapacity() },
+						{ "bytes", recording->GetMemoryBytes() }, { "allRecordingsBytes", debugger.GetMemoryBytes() } });
 				}
-				// Stopped by play.stop already, the recording is kept: stopping answers what it has.
-				Ref<AnimationGraphRecording> recording = FindRunningAnimation(context) ? debugger.StopRecording(*context.GetActiveScene(), entity) : nullptr;
+				// Stopped by play.stop already (or with its animator), the recording is kept: stopping answers what it has.
+				Ref<AnimationGraphRecording> recording = animator.Animator && FindRunningAnimation(context)
+					? debugger.StopRecording(*context.GetActiveScene(), animator.Animator) : nullptr;
 				if (!recording)
-					recording = debugger.FindRecording(entity.GetUUID());
+					recording = debugger.FindRecording(animator.ID);
 				if (!recording)
-					return EditorCommandResult::Fail(fmt::format("'{}' is not being recorded (animation.record with action start first)", entity.GetName()));
+					return EditorCommandResult::Fail(fmt::format("'{}' is not being recorded (animation.record with action start first)", animator.Name));
 				recording->SetActive(false);
-				return EditorCommandResult::Ok({ { "entity", id }, { "recording", false }, { "updates", recording->GetCount() },
+				return EditorCommandResult::Ok({ { "entity", UUIDToJson(animator.ID) }, { "recording", false }, { "updates", recording->GetCount() },
 					{ "recorded", recording->GetRecordedCount() }, { "capacity", recording->GetCapacity() } });
 			}, EditorCommandKind::Session });
 
 		registry.Register({ "animation.debug",
-			"What an animator's animation graph did in an update (the graph debugger's view): the parameters, the nodes that ran (path, "
-			"type, weight: their share of the pose, time and duration for pose nodes, value for value nodes), the state machines (active "
-			"state, time in it, the states' weights, transitions under way with progress), the pose tasks with their times and the events "
-			"(status Entered, Continued or Exited). Without update: the running game's latest update (play mode). With update: an update "
-			"of the animator's recording (animation.record), also after play stopped: 0 the oldest kept, -1 the newest.",
-			ObjectSchema({ { "entity", EntitySchema("An entity with an Animator component whose controller is an animation graph") },
+			"What an animator's animation graph did in an update (the graph debugger's view): the parameters as the update began, with "
+			"consumedTriggers naming the Triggers it consumed (set as it began, reset by a transition or a clip's reset), the nodes that ran "
+			"(id as animgraph.* takes it, path, type, weight: their share of the pose, time, duration and syncTime {event, percent} for pose "
+			"nodes, value for value nodes), the state machines (active state, time in it, the states' weights, transitions under way with "
+			"progress), the pose tasks with their times, the events (status Entered, Continued or Exited), rootMotion and worldTransform "
+			"(translation, rotation as a quaternion [x, y, z, w]). Without update: the running game's latest update (play mode; "
+			"currentUpdate is the animation system's, to compare with the snapshot's update). With update: an update of the animator's "
+			"recording (animation.record), also after play stopped and of an animator the game spawned: 0 the oldest kept, -1 the newest.",
+			ObjectSchema({ { "entity", EntitySchema("An entity with an Animator component whose controller is an animation graph (with update: also "
+								"the id of one that is gone, recorded while the game ran)") },
 				{ "update", IntegerSchema("An update of the animator's recording: 0 the oldest kept, negative counts from the newest (-1)", -static_cast<int64_t>(AnimationGraphRecording::c_MaxCapacity),
 								static_cast<int64_t>(AnimationGraphRecording::c_MaxCapacity) - 1) } },
 				{ "entity" }),
@@ -256,21 +305,31 @@ namespace Strata
 			{
 				CommandArguments arguments(parameters);
 				std::string error;
-				const Entity entity = ReadAnimator(context, arguments, error);
 				const bool recorded = arguments.Has("update");
 				const int64_t update = arguments.GetInt("update", -1, -static_cast<int64_t>(AnimationGraphRecording::c_MaxCapacity),
 					static_cast<int64_t>(AnimationGraphRecording::c_MaxCapacity) - 1);
+				// A recorded update is also read of an animator that is gone (spawned by the game).
+				RecordedAnimator animator;
+				if (recorded)
+					animator = ReadRecordedAnimator(context, arguments, error);
+				else
+				{
+					animator.Animator = ReadAnimator(context, arguments, error);
+					animator.ID = animator.Animator ? animator.Animator.GetUUID() : UUID::Null();
+					animator.Name = animator.Animator ? animator.Animator.GetName() : std::string();
+				}
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (!error.empty())
 					return EditorCommandResult::InvalidParameters(std::move(error));
-				const nlohmann::json id = UUIDToJson(entity.GetUUID());
+				const Entity entity = animator.Animator;
+				const nlohmann::json id = UUIDToJson(animator.ID);
 				if (recorded)
 				{
-					const Ref<AnimationGraphRecording> recording = context.GetAnimationDebugger().FindRecording(entity.GetUUID());
+					const Ref<AnimationGraphRecording> recording = context.GetAnimationDebugger().FindRecording(animator.ID);
 					if (!recording || recording->GetCount() == 0)
 						return EditorCommandResult::InvalidParameters(fmt::format("'{}' has no recorded updates (animation.record with action start, then let the "
-							"game run)", entity.GetName()));
+							"game run)", animator.Name));
 					const int64_t count = recording->GetCount();
 					const int64_t index = update < 0 ? count + update : update;
 					if (index < 0 || index >= count)
@@ -298,6 +357,8 @@ namespace Strata
 							"graph is still loading)", entity.GetName()));
 					result = DescribeGraphSnapshot(captured);
 				}
+				// The animation system's latest update, for agents to compare with the snapshot's own ("update").
+				result["currentUpdate"] = system->GetUpdateIndex();
 				result["entity"] = id;
 				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });

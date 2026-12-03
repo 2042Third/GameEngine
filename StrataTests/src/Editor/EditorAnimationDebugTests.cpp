@@ -8,6 +8,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphInstance.h>
 #include <Strata/Asset/EditorAssetManager.h>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -64,6 +66,17 @@ namespace
 			Run("editor.wait", { { "frames", 3 } });
 		}
 	};
+
+	// An animator the game makes while it runs (as a script spawning a character would): a copy of the graph rig's.
+	nlohmann::json Spawn(DebugHarness& harness, const std::string& name)
+	{
+		Scene& scene = *harness.Context.GetActiveScene();
+		const Entity rig = scene.GetEntityByUUID(*UUIDFromJson(nlohmann::json(c_GraphRig)));
+		REQUIRE(rig);
+		Entity spawned = scene.CreateEntity(name);
+		spawned.AddComponent<AnimatorComponent>(rig.GetComponent<AnimatorComponent>());
+		return UUIDToJson(spawned.GetUUID());
+	}
 
 	bool HasNode(const nlohmann::json& snapshot, std::string_view path)
 	{
@@ -144,6 +157,18 @@ TEST_SUITE("Editor.Animation.Debug")
 		CHECK(wrong.Error.find("'Speed' is a Float: give a number") != std::string::npos);
 		CHECK(harness.Fail("animation.setParameter", { { "entity", c_GraphRig }, { "parameter", "Heading" }, { "value", { 1.0, 2.0 } } }).ErrorKind
 			== EditorCommandError::InvalidParameters);
+		// Numbers beyond a float's range would arrive infinite: refused, the values kept.
+		const EditorCommandResult infinite = harness.Fail("animation.setParameter",
+			{ { "entity", c_GraphRig }, { "parameter", "LookAt" }, { "value", { { "position", { 0.0, 1e39, 2.0 } } } } });
+		CHECK(infinite.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(infinite.Error.find("give a target") != std::string::npos);
+		CHECK(harness.Fail("animation.setParameter", { { "entity", c_GraphRig }, { "parameter", "Heading" }, { "value", { 1e39, 2.0, 3.0 } } }).ErrorKind
+			== EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.setParameter", { { "entity", c_GraphRig }, { "parameter", "Speed" }, { "value", -1e39 } }).ErrorKind
+			== EditorCommandError::InvalidParameters);
+		const nlohmann::json kept = harness.Run("animation.info", { { "entity", c_GraphRig } });
+		CHECK(kept["parameters"]["Speed"] == 0.25);
+		CHECK(kept["parameters"]["Heading"] == nlohmann::json::array({ 1.0, 2.0, 3.0 }));
 		CHECK(harness.Fail("animation.setParameter", { { "entity", c_GraphRig }, { "parameter", "Missing" }, { "value", 1.0 } }).Error.find("no parameter 'Missing'")
 			!= std::string::npos);
 		CHECK(harness.Fail("animation.setParameter", { { "entity", c_GraphRig }, { "parameter", "Speed" } }).ErrorKind == EditorCommandError::InvalidParameters);
@@ -156,6 +181,8 @@ TEST_SUITE("Editor.Animation.Debug")
 		CHECK(harness.Run("animation.setParameter", { { "entity", c_ArmRig }, { "parameter", "Raised" }, { "value", true } })["value"] == true);
 		CHECK(harness.Run("animation.info", { { "entity", c_ArmRig } })["parameters"]["Raised"] == true);
 		CHECK(harness.Fail("animation.setParameter", { { "entity", c_ArmRig }, { "parameter", "Raised" }, { "value", 1.0 } }).ErrorKind
+			== EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.setParameter", { { "entity", c_ArmRig }, { "parameter", "Speed" }, { "value", 1e39 } }).ErrorKind
 			== EditorCommandError::InvalidParameters);
 		harness.Run("play.stop");
 	}
@@ -174,6 +201,13 @@ TEST_SUITE("Editor.Animation.Debug")
 		CHECK(live["update"].get<uint64_t>() > 0);
 		CHECK(FindNode(live, "Clip")["weight"] == 1.0);
 		CHECK(FindNode(live, "Clip")["duration"].get<double>() > 0.0);
+		CHECK(FindNode(live, "Clip")["id"] == "Clip");
+		CHECK(FindNode(live, "Clip")["syncTime"].contains("percent"));
+		CHECK(live["rootMotion"]["translation"].size() == 3);
+		CHECK(live["rootMotion"]["rotation"].size() == 4);
+		CHECK(live["worldTransform"]["translation"].size() == 3);
+		CHECK(live["consumedTriggers"].is_array());
+		CHECK(live["currentUpdate"].get<uint64_t>() >= live["update"].get<uint64_t>());
 		CHECK(FindNode(live, "Raised")["value"] == true);
 		CHECK_FALSE(HasNode(live, "Rest"));
 		CHECK(live["parameters"]["Raised"] == true);
@@ -249,6 +283,57 @@ TEST_SUITE("Editor.Animation.Debug")
 		CHECK(debugger.GetTarget() == UUID::Null());
 		CHECK_FALSE(system->IsGraphDebugging(entity));
 		CHECK_FALSE(system->FindGraphSnapshot(entity));
+		harness.Run("play.stop");
+	}
+
+	TEST_CASE("Recordings of animators the game spawned stay readable after play stops, and recordings share a budget")
+	{
+		DebugHarness harness;
+		AnimationDebugger& debugger = harness.Context.GetAnimationDebugger();
+		harness.Play();
+		const nlohmann::json spawned = Spawn(harness, "Spawned");
+		harness.Run("editor.wait", { { "frames", 3 } });
+		const nlohmann::json started = harness.Run("animation.record", { { "entity", spawned }, { "action", "start" }, { "updates", 5 } });
+		CHECK(started["capacity"] == 5);
+		CHECK(started["bytes"].get<uint64_t>() > 0);
+		CHECK(started["allRecordingsBytes"].get<uint64_t>() >= started["bytes"].get<uint64_t>());
+		harness.Run("editor.wait", { { "frames", 4 } });
+		harness.Run("play.stop");
+
+		// Gone with the game: its recording is read by its id.
+		CHECK_FALSE(harness.Context.GetActiveScene()->GetEntityByUUID(*UUIDFromJson(spawned)));
+		const nlohmann::json newest = harness.Run("animation.debug", { { "entity", spawned }, { "update", -1 } });
+		CHECK(newest["entity"] == spawned);
+		CHECK(newest["recording"]["active"] == false);
+		CHECK(newest["recording"]["count"].get<uint32_t>() > 0);
+		CHECK(HasNode(newest, "Clip"));
+		CHECK(harness.Run("animation.debug", { { "entity", spawned }, { "update", 0 } })["recording"]["index"] == 0);
+		CHECK(harness.Run("animation.record", { { "entity", spawned }, { "action", "stop" } })["updates"] == newest["recording"]["count"]);
+		// Only recorded updates are read of it, and only of animators with a recording.
+		CHECK(harness.Fail("animation.debug", { { "entity", spawned } }).ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(harness.Fail("animation.debug", { { "entity", "00000000000000AB" }, { "update", -1 } }).ErrorKind == EditorCommandError::InvalidParameters);
+
+		// Eight recordings under way at once: a ninth is refused until one stops, and a stopped one makes room.
+		harness.Play();
+		std::vector<nlohmann::json> rigs;
+		for (int rig = 0; rig < 9; rig++)
+			rigs.push_back(Spawn(harness, fmt::format("Rig {}", rig)));
+		harness.Run("editor.wait", { { "frames", 3 } });
+		for (size_t rig = 0; rig < AnimationDebugger::c_MaxRecordings; rig++)
+			harness.Run("animation.record", { { "entity", rigs[rig] }, { "action", "start" }, { "updates", 2 } });
+		// The first play's recording was stopped: it went for the eighth.
+		CHECK_FALSE(debugger.FindRecording(*UUIDFromJson(spawned)));
+		CHECK(debugger.GetRecordings().size() == AnimationDebugger::c_MaxRecordings);
+		const EditorCommandResult refused = harness.Fail("animation.record", { { "entity", rigs[8] }, { "action", "start" } });
+		CHECK(refused.ErrorKind == EditorCommandError::Failed);
+		CHECK(refused.Error.find("being recorded") != std::string::npos);
+		harness.Run("animation.record", { { "entity", rigs[0] }, { "action", "stop" } });
+		harness.Run("animation.record", { { "entity", rigs[8] }, { "action", "start" }, { "updates", 2 } });
+		CHECK_FALSE(debugger.FindRecording(*UUIDFromJson(rigs[0])));
+		CHECK(debugger.FindRecording(*UUIDFromJson(rigs[1])));
+		CHECK(debugger.FindRecording(*UUIDFromJson(rigs[8])));
+		CHECK(debugger.GetRecordings().size() == AnimationDebugger::c_MaxRecordings);
+		CHECK(debugger.GetMemoryBytes() <= AnimationDebugger::c_MaxBytes);
 		harness.Run("play.stop");
 	}
 }

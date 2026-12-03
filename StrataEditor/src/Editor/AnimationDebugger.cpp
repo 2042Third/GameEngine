@@ -2,8 +2,10 @@
 // Code/EngineTools/Animation/ToolsGraph/Animation_ToolsGraph_UserContext.h, Code/Engine/Animation/Debug/DebugView_Animation.cpp
 #include "Editor/AnimationDebugger.h"
 
+#include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
+#include <Strata/Animation/Graph/AnimationGraphInstance.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Scene/Entity.h>
@@ -253,19 +255,72 @@ namespace Strata
 			outError = "The scene runs no animation system";
 			return nullptr;
 		}
-		Ref<AnimationGraphRecording> recording = system->StartGraphRecording(animator, capacity);
-		if (!recording)
+		const AnimationGraphInstance* instance = system->FindGraphInstance(animator);
+		if (!instance)
 		{
 			outError = fmt::format("'{}' plays no animation graph (its Animator has no graph controller, is inactive, or its graph is still loading)",
 				animator.GetName());
 			return nullptr;
 		}
+
+		// Room for it: the animator's earlier recording goes, then stopped ones, the oldest first. Recordings under way stay.
+		const Ref<const AnimationGraphDefinition>& definition = instance->GetSharedDefinition();
+		const size_t bytes = AnimationGraphRecording::GetCapacityFor(definition, capacity) * AnimationGraphRecording::GetSlotBytes(definition);
 		const UUID id = animator.GetUUID();
-		std::erase_if(m_Recordings, [id](const std::pair<UUID, Ref<AnimationGraphRecording>>& entry) { return entry.first == id; });
-		if (m_Recordings.size() >= c_MaxRecordings)
-			m_Recordings.erase(m_Recordings.begin());
-		m_Recordings.emplace_back(id, recording);
-		return recording;
+		std::vector<Recording> kept = m_Recordings;
+		std::erase_if(kept, [id](const Recording& entry) { return entry.Entity == id; });
+		const auto used = [&kept]()
+		{
+			size_t total = 0;
+			for (const Recording& entry : kept)
+				total += entry.Updates->GetMemoryBytes();
+			return total;
+		};
+		while (!kept.empty() && (kept.size() >= c_MaxRecordings || used() + bytes > c_MaxBytes))
+		{
+			const auto stopped = std::find_if(kept.begin(), kept.end(), [](const Recording& entry) { return !entry.Updates->IsActive(); });
+			if (stopped == kept.end())
+			{
+				outError = fmt::format("{} animators are being recorded ({} MiB): stop one (animation.record with action stop) before recording '{}'",
+					kept.size(), used() >> 20, animator.GetName());
+				return nullptr;
+			}
+			kept.erase(stopped);
+		}
+		static_assert(AnimationGraphRecording::c_MaxBytes <= c_MaxBytes, "One recording always fits once the others are dropped");
+
+		Ref<AnimationGraphRecording> updates = system->StartGraphRecording(animator, capacity);
+		if (!updates)
+		{
+			outError = fmt::format("'{}' plays no animation graph (its Animator has no graph controller, is inactive, or its graph is still loading)",
+				animator.GetName());
+			return nullptr;
+		}
+		m_Recordings = std::move(kept);
+		Recording& entry = m_Recordings.emplace_back();
+		entry.Entity = id;
+		entry.Name = animator.GetName();
+		entry.Controller = animator.HasComponent<AnimatorComponent>() ? animator.GetComponent<AnimatorComponent>().Controller : UUID::Null();
+		entry.Updates = std::move(updates);
+		return entry.Updates;
+	}
+
+	size_t AnimationDebugger::GetMemoryBytes() const
+	{
+		size_t bytes = 0;
+		for (const Recording& entry : m_Recordings)
+			bytes += entry.Updates->GetMemoryBytes();
+		return bytes;
+	}
+
+	const AnimationDebugger::Recording* AnimationDebugger::FindRecordingEntry(UUID entity) const
+	{
+		for (const Recording& entry : m_Recordings)
+		{
+			if (entry.Entity == entity)
+				return &entry;
+		}
+		return nullptr;
 	}
 
 	Ref<AnimationGraphRecording> AnimationDebugger::StopRecording(Scene& scene, Entity animator)
@@ -276,12 +331,8 @@ namespace Strata
 
 	Ref<AnimationGraphRecording> AnimationDebugger::FindRecording(UUID entity) const
 	{
-		for (const auto& [id, recording] : m_Recordings)
-		{
-			if (id == entity)
-				return recording;
-		}
-		return nullptr;
+		const Recording* entry = FindRecordingEntry(entity);
+		return entry ? entry->Updates : nullptr;
 	}
 
 	void AnimationDebugger::Clear()
@@ -303,10 +354,26 @@ namespace Strata
 			return result;
 		const AnimationGraphDefinition& definition = *snapshot.Definition;
 
+		const auto describeTransform = [](const AnimationTransform& transform)
+		{
+			return nlohmann::json { { "translation", { transform.Translation.x, transform.Translation.y, transform.Translation.z } },
+				{ "rotation", { transform.Rotation.x, transform.Rotation.y, transform.Rotation.z, transform.Rotation.w } } };
+		};
+		result["rootMotion"] = describeTransform(snapshot.RootMotion);
+		result["worldTransform"] = describeTransform(snapshot.WorldTransform);
+
+		// The parameters as the update began; the triggers it consumed are set there and listed.
 		nlohmann::json parameters = nlohmann::json::object();
+		nlohmann::json consumed = nlohmann::json::array();
 		for (size_t index = 0; index < definition.GetParameters().size() && index < snapshot.Parameters.size(); index++)
-			parameters[definition.GetParameters()[index].Name] = DescribeGraphValue(definition.GetParameters()[index].Type, snapshot.Parameters[index]);
+		{
+			const AnimationParameterDefinition& parameter = definition.GetParameters()[index];
+			parameters[parameter.Name] = DescribeGraphValue(parameter.Type, snapshot.Parameters[index]);
+			if (index < snapshot.ConsumedTriggers.size() && snapshot.ConsumedTriggers[index] != 0)
+				consumed.push_back(parameter.Name);
+		}
 		result["parameters"] = std::move(parameters);
+		result["consumedTriggers"] = std::move(consumed);
 
 		// The nodes the update ran, in the definition's order (inputs before the nodes that read them).
 		nlohmann::json nodes = nlohmann::json::array();
@@ -316,7 +383,7 @@ namespace Strata
 			if (!debug.Active)
 				continue;
 			const AnimationNodeDefinition& node = definition.GetNode(static_cast<GraphNodeIndex>(index));
-			nlohmann::json entry = { { "path", node.Path }, { "type", node.Descriptor ? node.Descriptor->Name : std::string() } };
+			nlohmann::json entry = { { "id", node.Id }, { "path", node.Path }, { "type", node.Descriptor ? node.Descriptor->Name : std::string() } };
 			const GraphValueType output = node.Descriptor ? node.Descriptor->Output : GraphValueType::Unknown;
 			if (output == GraphValueType::Pose || output == GraphValueType::Layer)
 				entry["weight"] = debug.Weight;
@@ -324,6 +391,7 @@ namespace Strata
 			{
 				entry["time"] = debug.CurrentTime;
 				entry["duration"] = debug.Duration;
+				entry["syncTime"] = { { "event", debug.SyncTime.EventIndex }, { "percent", debug.SyncTime.PercentageThrough } };
 			}
 			if (debug.HasValue)
 			{

@@ -6,6 +6,7 @@
 #include <Strata/Animation/Graph/AnimationGraphDebug.h>
 #include <Strata/Animation/Graph/AnimationGraphTypes.h>
 #include <Strata/Animation/Graph/GraphContext.h>
+#include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/UUID.h>
 
@@ -17,7 +18,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace Strata
@@ -89,8 +89,21 @@ namespace Strata
 	class AnimationDebugger
 	{
 	public:
-		// The recordings kept, the newest ones: each holds up to AnimationGraphRecording::c_MaxCapacity snapshots.
+		// The recordings kept: each holds up to AnimationGraphRecording::c_MaxCapacity snapshots and c_MaxBytes.
 		static constexpr size_t c_MaxRecordings = 8;
+		// The memory all recordings kept may take together. A new recording drops stopped ones (the oldest first) to fit;
+		// recordings under way are never dropped: when they leave no room, a new one is refused.
+		static constexpr size_t c_MaxBytes = size_t(256) << 20;
+
+		// A recording kept, with what it recorded: the animator, its name and its controller when the recording started (the
+		// animator may be gone since: one a script spawned, after play stopped).
+		struct Recording
+		{
+			UUID Entity = UUID::Null();
+			std::string Name;
+			AssetHandle Controller = UUID::Null();
+			Ref<AnimationGraphRecording> Updates;
+		};
 
 		// The animator the graph editor shows (Null: none). Views set it every frame they show it: one not set again for a
 		// frame is let go, so animators of closed views are not snapshotted.
@@ -101,12 +114,18 @@ namespace Strata
 		void Update(Scene* runtimeScene);
 
 		// Starts recording an animator of the running scene (a new recording replaces its earlier one). Null with the reason
-		// for animators without a running graph.
+		// for animators without a running graph, and when recordings under way leave no room (c_MaxRecordings, c_MaxBytes).
 		Ref<AnimationGraphRecording> StartRecording(Scene& scene, Entity animator, uint32_t capacity, std::string& outError);
 		// Stops it; the recording stays (FindRecording). Null when it was not recording.
 		Ref<AnimationGraphRecording> StopRecording(Scene& scene, Entity animator);
-		// An animator's latest recording of this session (null for none).
+		// An animator's latest recording of this session (null for none), found by its entity's id: also once the entity is
+		// gone.
 		Ref<AnimationGraphRecording> FindRecording(UUID entity) const;
+		const Recording* FindRecordingEntry(UUID entity) const;
+		// The recordings kept, oldest first.
+		std::span<const Recording> GetRecordings() const { return m_Recordings; }
+		// The memory the recordings kept take.
+		size_t GetMemoryBytes() const;
 		// Drops every recording (another project).
 		void Clear();
 	private:
@@ -115,7 +134,7 @@ namespace Strata
 		uint64_t m_TargetFrame = 0;
 		Scene* m_DebuggedScene = nullptr;
 		UUID m_Debugged = UUID::Null();
-		std::vector<std::pair<UUID, Ref<AnimationGraphRecording>>> m_Recordings; // Oldest first
+		std::vector<Recording> m_Recordings; // Oldest first
 	};
 
 	// An update of a graph animator for agents (animation.debug): parameters, the active nodes with their weights, times
