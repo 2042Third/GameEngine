@@ -71,6 +71,8 @@ namespace Strata
 		constexpr float c_InitialLabelColumnShare = 0.42f;
 		constexpr float c_MinLabelColumnInFontSizes = 4.0f;
 		constexpr float c_MaxLabelColumnShare = 0.5f;
+		// Pixels the table's inner border and rounding take from its columns.
+		constexpr float c_TableBorderAllowance = 2.0f;
 		// The smallest size limit a PowerOfTwoLimit property offers, in pixels.
 		constexpr uint32_t c_SmallestSizeLimit = 32;
 
@@ -142,12 +144,14 @@ namespace Strata
 			return std::string(text.substr(0, length)) + c_Ellipsis;
 		}
 
-		// A number as wide as `width` allows: its decimals are dropped one by one (rounding) until it fits, never its integer
-		// part, which shows whole even where it does not fit ("12.4" for 12.375 in a narrow field, "1235" for 1234.5 in one
-		// narrower still).
-		std::string FitNumber(float value, float width)
+		// A number as wide as `width` allows: `full` (FormatNumber's) when it fits, else with its decimals dropped one by one
+		// (rounding) until it fits, never its integer part, which shows whole even where it does not fit ("12.4" for 12.375 in
+		// a narrow field, "1235" for 1234.5 in one narrower still). Only numbers that do not fit are formatted again.
+		std::string FitNumber(float value, const std::string& full, float width)
 		{
-			for (int decimals = 3; decimals > 0; decimals--)
+			if (ImGui::CalcTextSize(full.c_str()).x <= width)
+				return full;
+			for (int decimals = 2; decimals > 0; decimals--)
 			{
 				std::string text = FormatNumber(value, decimals);
 				if (ImGui::CalcTextSize(text.c_str()).x <= width)
@@ -331,7 +335,7 @@ namespace Strata
 			const std::string full = mixed && !changed ? std::string(c_MixedText) : FormatNumber(value);
 			const float room = std::max(itemMax.x - itemMin.x - style.FramePadding.x, 1.0f);
 			const bool showsMixed = mixed && !changed;
-			const std::string text = showsMixed ? FitWidth(full, room) : FitNumber(value, room);
+			const std::string text = showsMixed ? FitWidth(full, room) : FitNumber(value, full, room);
 			const ImVec2 size = ImGui::CalcTextSize(text.c_str());
 			// An integer part wider than the field starts at its left edge, clipped at its right one.
 			const float left = size.x <= room ? itemMin.x + (itemMax.x - itemMin.x - size.x) * 0.5f : itemMin.x + style.FramePadding.x * 0.5f;
@@ -1432,8 +1436,15 @@ namespace Strata
 					return;
 				const ImGuiStyle& style = ImGui::GetStyle();
 				const float wanted = std::ceil(widest + style.CellPadding.x * 2.0f + style.ItemInnerSpacing.x);
+				// A long label never makes the values stack: the value column keeps room for a vector's three fields of five
+				// digits side by side (DrawAxisFields), so a transform looks the same whatever else the selection shows. Labels
+				// longer than that are cut, naming themselves in their tooltips.
+				const float digits = ImGui::CalcTextSize(c_FiveDigits).x;
+				const float vectorRow = 3.0f * (digits + style.FramePadding.x * 2.0f + GetAxisLabelWidth()) + 2.0f * style.ItemInnerSpacing.x;
+				const float valueRoom = vectorRow + style.CellPadding.x * 4.0f + c_TableBorderAllowance;
+				const float largest = std::min(available * c_MaxLabelColumnShare, available - valueRoom);
 				const float width = std::clamp(wanted, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes,
-					std::max(available * c_MaxLabelColumnShare, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes));
+					std::max(largest, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes));
 				ImGui::TableSetColumnWidth(0, width);
 			}
 

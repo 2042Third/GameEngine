@@ -155,17 +155,71 @@ TEST_SUITE("Editor.UI.Daily.Numbers")
 		CHECK(z.Text == "-3.25");
 	}
 
-	TEST_CASE("A long label gets the label column it needs, up to half the Inspector, and a cut one names itself in its tooltip")
+	TEST_CASE("Axes stand side by side where five digits fit each and stack where they do not")
 	{
-		InspectorEditor editor({ ImVec2(1280.0f, 720.0f), 1.0f });
+		const auto layout = [](const ImVec2& display)
+		{
+			InspectorEditor editor({ display, 1.0f });
+			const UUID id = editor.Create("Plank", PlankComponents());
+			editor.Context().Select(id);
+			editor.Frames(4);
+			const UI::ItemProbe::Item x = editor.Probe("Inspector.Transform.Translation.X.Value");
+			const UI::ItemProbe::Item y = editor.Probe("Inspector.Transform.Translation.Y.Value");
+			// Stacked: Y under X.
+			return y.Min.y > x.Max.y - 1.0f;
+		};
+		CHECK_FALSE(layout(ImVec2(2560.0f, 1440.0f)));
+		CHECK(layout(ImVec2(800.0f, 720.0f)));
+	}
+
+	TEST_CASE("Transforms of entities with long labels below (a sun, a post process volume) stay side by side at 1920")
+	{
+		InspectorEditor editor({ ImVec2(1920.0f, 1080.0f), 1.0f });
+		for (const char* component : { "DirectionalLight", "PostProcess" })
+		{
+			CAPTURE(component);
+			const UUID id = editor.Create(component, { { "components", { { component, nlohmann::json::object() } } } });
+			editor.Context().Select(id);
+			editor.Frames(4);
+			const UI::ItemProbe::Item x = editor.Probe("Inspector.Transform.Translation.X.Value");
+			const UI::ItemProbe::Item y = editor.Probe("Inspector.Transform.Translation.Y.Value");
+			CHECK(y.Min.y < x.Max.y - 1.0f);
+		}
+	}
+
+	TEST_CASE("A long label gets the label column it needs while the values keep their room, and a cut one names itself in its tooltip")
+	{
+		{
+			// Where there is room the rigid body's longest label shows whole beside its value.
+			InspectorEditor editor({ ImVec2(1920.0f, 1080.0f), 1.0f });
+			const UUID id = editor.Create("Body", { { "components", { { "RigidBody", nlohmann::json::object() } } } });
+			editor.Context().Select(id);
+			editor.Frames(4);
+			CHECK(editor.Probe("Inspector.RigidBody.ContinuousCollision.Label").Text == "Continuous Collision");
+			const UI::ItemProbe::Item label = editor.Probe("Inspector.RigidBody.ContinuousCollision.Label");
+			const UI::ItemProbe::Item value = editor.Probe("Inspector.RigidBody.ContinuousCollision");
+			CHECK(label.Max.x <= value.Min.x);
+		}
+		// In a narrow Inspector the column leaves the transform's three fields their five digits: the label is cut and its
+		// tooltip names it (a tall window: the rigid body's rows in view, under the mouse).
+		InspectorEditor editor({ ImVec2(1280.0f, 1400.0f), 1.0f });
 		const UUID id = editor.Create("Body", { { "components", { { "RigidBody", nlohmann::json::object() } } } });
 		editor.Context().Select(id);
 		editor.Frames(4);
-		// The rigid body's longest label shows whole beside its value.
-		CHECK(editor.Probe("Inspector.RigidBody.ContinuousCollision.Label").Text == "Continuous Collision");
 		const UI::ItemProbe::Item label = editor.Probe("Inspector.RigidBody.ContinuousCollision.Label");
 		const UI::ItemProbe::Item value = editor.Probe("Inspector.RigidBody.ContinuousCollision");
 		CHECK(label.Max.x <= value.Min.x);
+		const std::string shown = label.Text;
+		REQUIRE(shown != "Continuous Collision");
+		REQUIRE(shown.size() > std::string_view(c_Ellipsis).size());
+		CHECK(shown.ends_with(c_Ellipsis));
+		CHECK(std::string("Continuous Collision").starts_with(shown.substr(0, shown.size() - std::string_view(c_Ellipsis).size())));
+		editor.Harness.MoveMouse(label.GetCenter());
+		CHECK(editor.FramesUntil([]()
+		{
+			const ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+			return tooltip && tooltip->Active;
+		}));
 	}
 }
 
