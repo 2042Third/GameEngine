@@ -1,0 +1,407 @@
+#include <doctest/doctest.h>
+
+#include "Editor/BoxResize.h"
+#include "Editor/EditorContext.h"
+
+#include <Strata/Asset/BuiltinAssets.h>
+#include <Strata/Math/Math.h>
+#include <Strata/Physics/PhysicsComponents.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneSerializer.h>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cmath>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+
+namespace
+{
+
+	constexpr float c_Epsilon = 1e-5f;
+
+	bool Near(const glm::vec3& a, const glm::vec3& b, float epsilon = c_Epsilon)
+	{
+		return Math::IsNearlyEqual(a, b, epsilon);
+	}
+
+	bool Near(const glm::mat4& a, const glm::mat4& b, float epsilon = c_Epsilon)
+	{
+		for (int column = 0; column < 4; column++)
+		{
+			for (int row = 0; row < 4; row++)
+			{
+				if (std::abs(a[column][row] - b[column][row]) > epsilon)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	Entity CreateEntity(Scene& scene, const std::string& name, const glm::vec3& translation, const glm::vec3& eulerDegrees = glm::vec3(0.0f),
+		const glm::vec3& scale = glm::vec3(1.0f), Entity parent = {})
+	{
+		Entity entity = parent ? scene.CreateChildEntity(parent, name) : scene.CreateEntity(name);
+		TransformComponent& transform = entity.GetComponent<TransformComponent>();
+		transform.Translation = translation;
+		transform.Rotation = Math::EulerDegreesToQuat(eulerDegrees);
+		transform.Scale = scale;
+		entity.MarkModified<TransformComponent>();
+		return entity;
+	}
+
+	// A box collider (its bounds what a resize measures, off the origin to show the opposite face stays and not the origin).
+	Entity CreateBox(Scene& scene, const std::string& name, const glm::vec3& translation, const glm::vec3& eulerDegrees = glm::vec3(0.0f),
+		const glm::vec3& scale = glm::vec3(1.0f), Entity parent = {}, const glm::vec3& halfExtents = glm::vec3(0.5f), const glm::vec3& offset = glm::vec3(0.0f))
+	{
+		Entity entity = CreateEntity(scene, name, translation, eulerDegrees, scale, parent);
+		BoxColliderComponent& box = entity.AddComponent<BoxColliderComponent>();
+		box.HalfExtents = halfExtents;
+		box.Offset = offset;
+		return entity;
+	}
+
+	// The world center of a face of the entity's box collider.
+	glm::vec3 FaceCenter(const Scene& scene, Entity entity, int axis, float sign)
+	{
+		const BoxColliderComponent& box = entity.GetComponent<BoxColliderComponent>();
+		glm::vec3 local = box.Offset;
+		local[axis] += sign * box.HalfExtents[axis];
+		return glm::vec3(scene.GetWorldTransform(entity) * glm::vec4(local, 1.0f));
+	}
+
+	float WorldSize(const Scene& scene, Entity entity, int axis)
+	{
+		return glm::length(FaceCenter(scene, entity, axis, 1.0f) - FaceCenter(scene, entity, axis, -1.0f));
+	}
+
+	std::vector<UUID> Ids(std::initializer_list<Entity> entities)
+	{
+		std::vector<UUID> ids;
+		for (const Entity entity : entities)
+			ids.push_back(entity.GetUUID());
+		return ids;
+	}
+
+	BoxResize::Layout Measure(const Scene& scene, std::initializer_list<Entity> entities, const BoxResize::Options& options = {})
+	{
+		const std::vector<UUID> ids = Ids(entities);
+		std::string error;
+		std::optional<BoxResize::Layout> layout = BoxResize::Layout::Measure(scene, ids, options, &error);
+		REQUIRE_MESSAGE(layout, error);
+		return std::move(*layout);
+	}
+
+	void Resize(Scene& scene, const BoxResize::Layout& layout, int axis, BoxResize::Side side, const BoxResize::Target& target)
+	{
+		std::vector<BoxResize::Write> writes;
+		std::string error;
+		REQUIRE_MESSAGE(layout.Compute(axis, side, target, writes, &error), error);
+		BoxResize::Apply(scene, writes);
+	}
+
+	nlohmann::json Snapshot(const EditorContext& context)
+	{
+		return SceneSerializer::Serialize(*context.GetEditScene())["Scene"]["Entities"];
+	}
+
+}
+
+TEST_SUITE("Editor.Shaping.BoxResize")
+{
+	TEST_CASE("One face moves and the opposite one stays, for turned, mirrored and parented entities")
+	{
+		Scene scene;
+		Entity parent = CreateEntity(scene, "Parent", glm::vec3(2.0f, -1.0f, 4.0f), glm::vec3(20.0f, -35.0f, 10.0f), glm::vec3(1.5f, 0.75f, 2.0f));
+		Entity cases[] = {
+			CreateBox(scene, "Turned", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(4.0f, 0.5f, 0.5f), {}, glm::vec3(0.5f), glm::vec3(0.25f, 0.0f, -0.1f)),
+			CreateBox(scene, "Mirrored", glm::vec3(-3.0f, 0.0f, 1.0f), glm::vec3(10.0f, 0.0f, 45.0f), glm::vec3(-2.0f, 1.0f, 1.5f)),
+			// Under a turned parent scaled unevenly, turned itself: its world transform shears, its local resize stays exact.
+			CreateBox(scene, "Child", glm::vec3(0.5f, 1.0f, -0.5f), glm::vec3(15.0f, 40.0f, -25.0f), glm::vec3(1.0f, 2.0f, 0.5f), parent, glm::vec3(0.4f, 0.3f, 0.6f),
+				glm::vec3(0.0f, 0.3f, 0.0f)),
+		};
+		for (Entity entity : cases)
+		{
+			for (int axis = 0; axis < 3; axis++)
+			{
+				for (const BoxResize::Side side : { BoxResize::Side::Max, BoxResize::Side::Min, BoxResize::Side::Both })
+				{
+					CAPTURE(entity.GetName());
+					CAPTURE(axis);
+					CAPTURE(BoxResize::SideToString(side));
+					const TransformComponent start = entity.GetComponent<TransformComponent>();
+					const glm::vec3 minFace = FaceCenter(scene, entity, axis, -1.0f);
+					const glm::vec3 maxFace = FaceCenter(scene, entity, axis, 1.0f);
+					const float size = WorldSize(scene, entity, axis);
+
+					const BoxResize::Layout layout = Measure(scene, { entity });
+					CHECK(layout.GetBoxCount() == 1);
+					CHECK(layout.GetSpace() == BoxResize::Space::Local);
+					CHECK(std::abs(layout.GetSize(0, axis) - size) < c_Epsilon);
+					Resize(scene, layout, axis, side, BoxResize::Target { std::nullopt, 1.25f });
+
+					CHECK(std::abs(WorldSize(scene, entity, axis) - (size + 1.25f)) < c_Epsilon * 10.0f);
+					if (side == BoxResize::Side::Max)
+						CHECK(Near(FaceCenter(scene, entity, axis, -1.0f), minFace));
+					else if (side == BoxResize::Side::Min)
+						CHECK(Near(FaceCenter(scene, entity, axis, 1.0f), maxFace));
+					else
+						CHECK(Near(FaceCenter(scene, entity, axis, 1.0f) + FaceCenter(scene, entity, axis, -1.0f), minFace + maxFace));
+					// Only the axis's scale and the position change; the rotation stays exactly.
+					const TransformComponent& resized = entity.GetComponent<TransformComponent>();
+					CHECK(resized.Rotation == start.Rotation);
+					for (int other = 0; other < 3; other++)
+					{
+						if (other != axis)
+							CHECK(resized.Scale[other] == start.Scale[other]);
+					}
+
+					entity.GetComponent<TransformComponent>() = start;
+					entity.MarkModified<TransformComponent>();
+				}
+			}
+		}
+	}
+
+	TEST_CASE("A size may be given; a face never passes the opposite one; an entity without a size cannot be resized alone")
+	{
+		Scene scene;
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(4.0f, 0.5f, 0.5f));
+		BoxResize::Layout layout = Measure(scene, { beam });
+		CHECK(layout.GetSize(0, 0) == doctest::Approx(4.0f));
+		Resize(scene, layout, 0, BoxResize::Side::Max, BoxResize::Target { 6.0f, 0.0f });
+		CHECK(WorldSize(scene, beam, 0) == doctest::Approx(6.0f));
+		CHECK(Near(FaceCenter(scene, beam, 0, -1.0f), glm::vec3(-2.0f, 0.0f, 0.0f)));
+
+		std::vector<BoxResize::Write> writes;
+		std::string error;
+		layout = Measure(scene, { beam });
+		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { 0.0005f, 0.0f }, writes, &error));
+		CHECK(error.find("at least") != std::string::npos);
+		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { std::nullopt, -6.0f }, writes, &error));
+		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { std::nanf(""), 0.0f }, writes, &error));
+		CHECK_FALSE(layout.Compute(3, BoxResize::Side::Max, BoxResize::Target { 2.0f, 0.0f }, writes, &error));
+		// A drag far past the opposite face stops at the smallest size.
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, -100.0f, {}) == BoxResize::c_MinSize);
+
+		// Nothing to measure: an empty, and a box flat along an axis.
+		Entity empty = CreateEntity(scene, "Empty", glm::vec3(1.0f));
+		const std::vector<UUID> emptyIds = Ids({ empty });
+		CHECK_FALSE(BoxResize::Layout::Measure(scene, emptyIds, {}, &error));
+		CHECK(error.find("no size") != std::string::npos);
+		Entity flat = CreateBox(scene, "Flat", glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f), {}, glm::vec3(0.5f, 0.0f, 0.5f));
+		layout = Measure(scene, { flat });
+		CHECK_FALSE(layout.Compute(1, BoxResize::Side::Max, BoxResize::Target { 2.0f, 0.0f }, writes, &error));
+		CHECK(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { 2.0f, 0.0f }, writes, &error));
+		const std::vector<UUID> unknown = { UUID() };
+		CHECK_FALSE(BoxResize::Layout::Measure(scene, unknown, {}, &error));
+	}
+
+	TEST_CASE("A built-in mesh is measured by its bounds")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity cube = CreateEntity(scene, "Cube", glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.0f), glm::vec3(2.0f, 1.0f, 1.0f));
+		cube.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		const AABB bounds = BoxResize::GetLocalBounds(scene, cube);
+		REQUIRE(bounds.IsValid());
+		CHECK(Near(bounds.GetSize(), glm::vec3(1.0f)));
+		const std::vector<UUID> ids = Ids({ cube });
+		std::optional<BoxResize::Layout> layout = BoxResize::Layout::Measure(scene, ids, {});
+		REQUIRE(layout);
+		CHECK(layout->GetSize(0, 0) == doctest::Approx(2.0f));
+		CHECK(Near(layout->GetFaceCenter(0, 1, BoxResize::Side::Min), glm::vec3(0.0f)));
+	}
+
+	TEST_CASE("Several entities resize as one box: those along the axis stretch, the others only move")
+	{
+		Scene scene;
+		// Two walls turned alike share their box along their own axes.
+		Entity left = CreateBox(scene, "Left", glm::vec3(0.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(2.0f, 1.0f, 0.2f));
+		Entity right = CreateBox(scene, "Right", glm::vec3(0.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(2.0f, 1.0f, 0.2f));
+		right.GetComponent<TransformComponent>().Translation = glm::vec3(left.GetComponent<TransformComponent>().Rotation * glm::vec3(3.0f, 0.0f, 0.0f));
+		right.MarkModified<TransformComponent>();
+		BoxResize::Layout layout = Measure(scene, { left, right });
+		CHECK(layout.GetSpace() == BoxResize::Space::Local);
+		CHECK(layout.GetSize(0, 0) == doctest::Approx(5.0f));
+		const glm::vec3 leftMin = FaceCenter(scene, left, 0, -1.0f);
+		Resize(scene, layout, 0, BoxResize::Side::Max, BoxResize::Target { 10.0f, 0.0f });
+		// The group's -X face stays; each wall doubles along it, and their gap too.
+		CHECK(Near(FaceCenter(scene, left, 0, -1.0f), leftMin));
+		CHECK(WorldSize(scene, left, 0) == doctest::Approx(4.0f));
+		CHECK(WorldSize(scene, right, 0) == doctest::Approx(4.0f));
+		CHECK(glm::length(FaceCenter(scene, right, 0, 1.0f) - leftMin) == doctest::Approx(10.0f));
+
+		// Turned differently, they fall back to the world's axes: a post turned off the X axis only moves.
+		Scene other;
+		Entity floor = CreateBox(other, "Floor", glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(4.0f, 0.2f, 4.0f));
+		Entity post = CreateBox(other, "Post", glm::vec3(1.5f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 30.0f), glm::vec3(0.2f, 2.0f, 0.2f));
+		Entity marker = CreateEntity(other, "Marker", glm::vec3(-1.0f, 0.0f, 0.0f));
+		const TransformComponent postStart = post.GetComponent<TransformComponent>();
+		const float postWidth = WorldSize(other, post, 0);
+		layout = Measure(other, { floor, post, marker });
+		CHECK(layout.GetSpace() == BoxResize::Space::World);
+		CHECK(layout.GetResizedEntities(0) == Ids({ floor }));
+		CHECK(layout.GetMovedEntities(0) == Ids({ post, marker }));
+		const float minX = layout.GetFaceCenter(0, 0, BoxResize::Side::Min).x;
+		const float size = layout.GetSize(0, 0);
+		Resize(other, layout, 0, BoxResize::Side::Max, BoxResize::Target { size * 2.0f, 0.0f });
+		CHECK(WorldSize(other, floor, 0) == doctest::Approx(8.0f));
+		// The post keeps its shape exactly, its center stretched with the box; the empty's origin likewise.
+		CHECK(post.GetComponent<TransformComponent>().Rotation == postStart.Rotation);
+		CHECK(post.GetComponent<TransformComponent>().Scale == postStart.Scale);
+		CHECK(WorldSize(other, post, 0) == doctest::Approx(postWidth));
+		CHECK(post.GetComponent<TransformComponent>().Translation.x == doctest::Approx(minX + (1.5f - minX) * 2.0f));
+		CHECK(marker.GetComponent<TransformComponent>().Translation.x == doctest::Approx(minX + (-1.0f - minX) * 2.0f));
+
+		// World space for one turned entity: its box is the world's around it, and it only moves.
+		BoxResize::Options world;
+		world.BoxSpace = BoxResize::Space::World;
+		layout = Measure(other, { post }, world);
+		CHECK(layout.GetMovedEntities(0) == Ids({ post }));
+
+		// Individually: a box per entity, each given the size.
+		BoxResize::Options individually;
+		individually.Individually = true;
+		layout = Measure(scene, { left, right }, individually);
+		CHECK(layout.GetBoxCount() == 2);
+		Resize(scene, layout, 1, BoxResize::Side::Max, BoxResize::Target { 3.0f, 0.0f });
+		CHECK(WorldSize(scene, left, 1) == doctest::Approx(3.0f));
+		CHECK(WorldSize(scene, right, 1) == doctest::Approx(3.0f));
+	}
+
+	TEST_CASE("Children keep their place in the world by default, and follow the parent when asked")
+	{
+		Scene scene;
+		Entity parent = CreateEntity(scene, "Root", glm::vec3(1.0f, 0.0f, 2.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(0.5f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(3.0f, 0.5f, 0.5f), parent);
+		// Turned about the resized axis (X): it keeps its world matrix exactly.
+		Entity lamp = CreateEntity(scene, "Lamp", glm::vec3(0.4f, 0.6f, 0.0f), glm::vec3(35.0f, 0.0f, 0.0f), glm::vec3(0.3f, 0.2f, 0.25f), beam);
+		// Turned freely: its position stays exactly, and its shape as closely as a transform without shear can.
+		Entity sign = CreateEntity(scene, "Sign", glm::vec3(-0.3f, 0.2f, 0.1f), glm::vec3(20.0f, 50.0f, -10.0f), glm::vec3(0.2f), beam);
+		Entity grandchild = CreateEntity(scene, "Bulb", glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f), lamp);
+		const glm::mat4 lampWorld = scene.GetWorldTransform(lamp);
+		const glm::mat4 signWorld = scene.GetWorldTransform(sign);
+		const glm::mat4 bulbWorld = scene.GetWorldTransform(grandchild);
+		const TransformComponent beamStart = beam.GetComponent<TransformComponent>();
+		const TransformComponent lampStart = lamp.GetComponent<TransformComponent>();
+
+		BoxResize::Layout layout = Measure(scene, { beam });
+		CHECK(layout.GetKeptChildren() == Ids({ lamp, sign }));
+		Resize(scene, layout, 0, BoxResize::Side::Max, BoxResize::Target { std::nullopt, 2.0f });
+		CHECK(Near(scene.GetWorldTransform(lamp), lampWorld));
+		CHECK(Near(scene.GetWorldTransform(grandchild), bulbWorld));
+		CHECK(lamp.GetComponent<TransformComponent>().Rotation == lampStart.Rotation);
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(sign)[3]), glm::vec3(signWorld[3])));
+
+		// Following: the children keep their local transforms and stretch with the beam.
+		beam.GetComponent<TransformComponent>() = beamStart;
+		beam.MarkModified<TransformComponent>();
+		lamp.GetComponent<TransformComponent>() = lampStart;
+		lamp.MarkModified<TransformComponent>();
+		BoxResize::Options follow;
+		follow.ChildrenMode = BoxResize::Children::Follow;
+		layout = Measure(scene, { beam, lamp }, follow);
+		CHECK(layout.GetEntities() == Ids({ beam }));
+		CHECK(layout.GetKeptChildren().empty());
+		Resize(scene, layout, 0, BoxResize::Side::Max, BoxResize::Target { std::nullopt, 2.0f });
+		CHECK(lamp.GetComponent<TransformComponent>().Translation == lampStart.Translation);
+		CHECK(Near(scene.GetWorldTransform(lamp), scene.GetWorldTransform(beam) * lampStart.GetTransform()));
+		CHECK_FALSE(Near(scene.GetWorldTransform(lamp), lampWorld));
+	}
+
+	TEST_CASE("A dragged face snaps to the grid's absolute positions, or the size to whole steps, or to a surface")
+	{
+		Scene scene;
+		// From x = -0.5 to 0.5: the +X face at 0.5.
+		Entity cube = CreateBox(scene, "Cube", glm::vec3(0.0f));
+		BoxResize::Layout layout = Measure(scene, { cube });
+		BoxResize::Snap grid;
+		grid.GridStep = 0.5f;
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.37f, {}) == doctest::Approx(1.37f));
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.37f, grid) == doctest::Approx(1.5f));
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.6f, grid) == doctest::Approx(1.5f));
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.8f, grid) == doctest::Approx(2.0f));
+		// The -X face (at -0.5) moving out snaps to -1.0.
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Min, 0.3f, grid) == doctest::Approx(1.5f));
+		BoxResize::Snap surface;
+		surface.SurfacePoint = glm::vec3(3.0f, 7.0f, -2.0f);
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.1f, surface) == doctest::Approx(3.5f));
+		surface.GridStep = 0.5f;
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.1f, surface) == doctest::Approx(3.5f));
+
+		// Off the world's axes there are no grid positions: the size takes whole steps.
+		Entity turned = CreateBox(scene, "Turned", glm::vec3(0.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(1.3f, 1.0f, 1.0f));
+		layout = Measure(scene, { turned });
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 0.5f, grid) == doctest::Approx(2.0f));
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, -5.0f, grid) == doctest::Approx(0.5f));
+	}
+
+	TEST_CASE("A drag is one undo step, a drag back to the start records none, and a cancelled drag restores exactly")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(1.0f, 0.25f, -2.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(4.0f, 0.5f, 0.5f));
+		Entity bolt = CreateEntity(scene, "Bolt", glm::vec3(0.3f, 0.5f, 0.0f), glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(0.1f), beam);
+		const glm::mat4 boltWorld = scene.GetWorldTransform(bolt);
+		const nlohmann::json before = Snapshot(context);
+		const std::vector<UUID> ids = Ids({ beam });
+
+		std::string error;
+		CHECK_FALSE(BoxResizeDrag::Begin(context, ids, 5, BoxResize::Side::Max, {}, &error));
+		std::optional<BoxResizeDrag> drag = BoxResizeDrag::Begin(context, ids, 0, BoxResize::Side::Max, {}, &error);
+		REQUIRE_MESSAGE(drag, error);
+		CHECK(drag->GetStartSize() == doctest::Approx(4.0f));
+		for (int frame = 1; frame <= 5; frame++)
+			REQUIRE(drag->Update(context, 4.0f + 0.5f * static_cast<float>(frame), &error));
+		drag->End(context);
+		CHECK(WorldSize(scene, beam, 0) == doctest::Approx(6.5f));
+		CHECK(Near(scene.GetWorldTransform(bolt), boltWorld));
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+		CHECK(history[0] == "Resize 'Beam'");
+		const nlohmann::json after = Snapshot(context);
+		REQUIRE(context.Undo());
+		CHECK(Snapshot(context) == before);
+		REQUIRE(context.Redo());
+		CHECK(Snapshot(context) == after);
+
+		// Back to the start: exactly as before, and no step.
+		drag = BoxResizeDrag::Begin(context, ids, 0, BoxResize::Side::Min, {}, &error);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, 9.0f));
+		REQUIRE(drag->Update(context, drag->GetStartSize()));
+		drag->End(context);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+		CHECK(Snapshot(context) == after);
+
+		// Cancelled: exactly as before, the stack as it was; a size below the smallest clamps.
+		drag = BoxResizeDrag::Begin(context, ids, 2, BoxResize::Side::Max, {}, &error);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, 0.0f));
+		CHECK(drag->GetSize() == BoxResize::c_MinSize);
+		CHECK(WorldSize(scene, beam, 2) == doctest::Approx(BoxResize::c_MinSize));
+		REQUIRE(drag->Cancel(context, &error));
+		CHECK(Snapshot(context) == after);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+	}
+
+	TEST_CASE("A box collider's extents in the world follow the resize")
+	{
+		Scene scene;
+		Entity wall = CreateBox(scene, "Wall", glm::vec3(0.0f), glm::vec3(0.0f, 45.0f, 0.0f), glm::vec3(2.0f, 3.0f, 0.25f), {}, glm::vec3(0.5f, 0.5f, 0.5f),
+			glm::vec3(0.0f, 0.5f, 0.0f));
+		const BoxResize::Layout layout = Measure(scene, { wall });
+		Resize(scene, layout, 1, BoxResize::Side::Max, BoxResize::Target { 5.0f, 0.0f });
+		// Physics sizes a box collider as its half extents times the scale's magnitude.
+		const TransformComponent& transform = wall.GetComponent<TransformComponent>();
+		const BoxColliderComponent& box = wall.GetComponent<BoxColliderComponent>();
+		CHECK(box.HalfExtents.y * std::abs(transform.Scale.y) * 2.0f == doctest::Approx(5.0f));
+		// The bottom stayed at the origin's height.
+		CHECK(FaceCenter(scene, wall, 1, -1.0f).y == doctest::Approx(0.0f).epsilon(1e-5));
+	}
+}

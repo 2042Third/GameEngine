@@ -23,9 +23,10 @@
 		{ "Name": "Renderer", "Suites": [ "Renderer*", "ImGui*", "Runtime*", "GameUI*" ] },
 		{ "Name": "Network", "Suites": [ "Network*", "CLI*" ] },
 		{ "Name": "Samples", "Suites": [ "Samples*" ] },
-		{ "Name": "EditorUI", "Suites": [ "Editor.UI*", "Editor.Theme*" ], "Exclude": [ "Editor.UI.Gizmo*", "Editor.UI.Keymap*" ] },
+		{ "Name": "EditorUI", "Suites": [ "Editor.UI*", "Editor.Theme*" ], "Exclude": [ "Editor.UI.Gizmo*", "Editor.UI.Keymap*", "Editor.UI.Shaping*" ] },
 		{ "Name": "EditorGizmo", "Suites": [ "Editor.UI.Gizmo*" ] },
 		{ "Name": "EditorKeymap", "Suites": [ "Editor.Keymap*", "Editor.UI.Keymap*" ] },
+		{ "Name": "EditorShaping", "Suites": [ "Editor.Shaping*", "Editor.UI.Shaping*" ] },
 		{
 			"Name": "EditorData",
 			"Suites": [ "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*", "Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*" ]
@@ -33,7 +34,7 @@
 		{
 			"Name": "Editor",
 			"Suites": [ "Editor*" ],
-			"Exclude": [ "Editor.UI*", "Editor.Theme*", "Editor.Keymap*", "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*", "Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*", "Editor.FeatureTest" ]
+			"Exclude": [ "Editor.UI*", "Editor.Theme*", "Editor.Keymap*", "Editor.Shaping*", "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*", "Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*", "Editor.FeatureTest" ]
 		}
 	]
 }
