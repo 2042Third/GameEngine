@@ -33,9 +33,11 @@ namespace Strata
 		// The mouse is over the view's image (and over no other window).
 		bool Hovered = false;
 		// Whether the view's gizmo takes the mouse: only one view's at a time (the hovered one, or the one a drag started in),
-		// never during a camera drag, and never once a tool claimed the mouse this frame.
+		// never during a camera drag, never once a tool claimed the mouse this frame, and never while another tool's
+		// operation runs.
 		bool GizmoEnabled = true;
-		// What tools before this one claimed this frame (ViewportToolInput): a tool leaves claimed input alone.
+		// What tools before this one claimed this frame (ViewportToolInput), or all of it while another tool's operation
+		// runs (IsActive: a gizmo drag owns the mouse and keys until it ends): a tool leaves claimed input alone.
 		bool MouseClaimed = false;
 		bool KeysClaimed = false;
 		// The view's window draw list.
@@ -51,7 +53,9 @@ namespace Strata
 	};
 
 	// What a tool claims of a frame's input in HandleInput: claimed mouse presses and drags are the tool's (no pick, no camera
-	// drag, no gizmo, nothing for the tools after it), claimed keys too (no shortcut of the view).
+	// drag, no gizmo, nothing for the tools after it), claimed keys too (no shortcut of the view: its gizmo, framing and
+	// selection keys). The editor's global shortcuts (EditorLayer: undo, save, play) are no view's and stay. A tool whose
+	// operation runs (IsActive) need not claim: the view waits for it, and the other tools see everything claimed.
 	struct ViewportToolInput
 	{
 		bool Mouse = false;

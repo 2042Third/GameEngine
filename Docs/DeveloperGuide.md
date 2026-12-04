@@ -4601,11 +4601,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
   operations, the gizmo, resize handles, the 3D cursor, menus), so a tool's state is its view's. Every frame the view
   calls each tool's `HandleInput` before its shortcuts, camera navigation and picking, in that order: a tool claims the
-  mouse or the keys it takes (`ViewportToolInput`), and claimed input is no shortcut, camera drag, pick or gizmo press,
-  and claimed for the tools after it (`ViewportToolContext::MouseClaimed`). After the image is drawn the view calls each
-  tool's `Draw` through its final camera; one returning true has a handle under the mouse, so a press there is no
-  pick. While a tool `IsActive` (an operation runs) the view draws at full rate and starts no camera drag or pick;
-  `Reset` ends what a tool holds when the view is hidden. `ViewportToolContext` carries the editor, the view's slot (1
+  mouse or the keys it takes (`ViewportToolInput`), and claimed input is no shortcut of the view (its gizmo, framing and
+  selection keys; the editor's global ones, such as undo, save and play, stay), camera drag, pick or gizmo press, and
+  claimed for the tools after it (`ViewportToolContext::MouseClaimed`, `KeysClaimed`). After the image is drawn the
+  view calls each tool's `Draw` through its final camera; one returning true has a handle under the mouse, so a press
+  there is no pick. While a tool `IsActive` (an operation runs) the view draws at full rate and starts no shortcut,
+  camera drag or pick, and every other tool sees the mouse and keys claimed and the gizmo disabled for the whole
+  operation (`Editor.UI.Gizmo`); `Reset` ends what a tool holds when the view is hidden. `ViewportToolContext` carries the editor, the view's slot (1
   to 4), the image's rectangle (draw clipped to it), the camera (`GetRay` for a point of the screen), whether the view
   is hovered, `GizmoEnabled` and the draw list. Tools change the scene only through commands or a `TransformDrag`.
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);

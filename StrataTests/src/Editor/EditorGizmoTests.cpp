@@ -743,13 +743,14 @@ namespace
 		{
 			m_Log.push_back(m_Name + ".HandleInput");
 			m_SawMouseClaimed = m_SawMouseClaimed || context.MouseClaimed;
+			m_SawKeysClaimed = m_SawKeysClaimed || context.KeysClaimed;
 			if (!m_ClaimPresses)
-				return {};
+				return { false, m_ClaimKeys };
 			if (context.Hovered && !context.MouseClaimed && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 				m_Holding = true;
 			if (m_Holding && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 				m_Holding = false;
-			return { m_Holding, false };
+			return { m_Holding, m_ClaimKeys };
 		}
 
 		bool Draw(const ViewportToolContext& context) override
@@ -762,15 +763,22 @@ namespace
 		bool IsActive() const override { return false; }
 		void Reset(EditorContext&) override { m_Holding = false; }
 
-		// Whether a tool before this one claimed the mouse, and whether the gizmo was disabled, in a frame since the last call.
+		// Claims the keys in every frame from now on.
+		void SetClaimKeys(bool claim) { m_ClaimKeys = claim; }
+
+		// Whether the mouse or the keys were claimed for this tool (by a tool before it, or by another tool's running
+		// operation), and whether the gizmo was disabled, in a frame since the last call.
 		bool TakeSawMouseClaimed() { return std::exchange(m_SawMouseClaimed, false); }
+		bool TakeSawKeysClaimed() { return std::exchange(m_SawKeysClaimed, false); }
 		bool TakeGizmoDisabled() { return std::exchange(m_GizmoDisabled, false); }
 	private:
 		std::string m_Name;
 		std::vector<std::string>& m_Log;
 		bool m_ClaimPresses = false;
+		bool m_ClaimKeys = false;
 		bool m_Holding = false;
 		bool m_SawMouseClaimed = false;
+		bool m_SawKeysClaimed = false;
 		bool m_GizmoDisabled = false;
 	};
 }
@@ -1473,6 +1481,113 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK_FALSE(second.TakeSawMouseClaimed());
 		CHECK_FALSE(second.TakeGizmoDisabled());
 		tools.resize(registered.size());
+	}
+
+	TEST_CASE("A tool that claims the keys keeps the view's shortcuts from them, never the editor's")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		EditorContext& context = editor.Context();
+		std::vector<Scope<ViewportTool>>& tools = rig.GetPanel().GetTools();
+		const size_t registered = tools.size();
+		std::vector<std::string> log;
+		tools.push_back(CreateScope<RecordingTool>("Keys", log));
+		RecordingTool& claimer = static_cast<RecordingTool&>(*tools.back());
+		claimer.SetClaimKeys(true);
+		const auto tap = [&editor](ImGuiKey key, ImGuiKey modifier = ImGuiKey_None)
+		{
+			if (modifier != ImGuiKey_None)
+				editor.Harness.SetKey(modifier, true);
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			if (modifier != ImGuiKey_None)
+				editor.Harness.SetKey(modifier, false);
+			editor.Frames(2);
+		};
+		// The view hovered and focused (a middle click there pans by nothing and picks nothing), the entity selected.
+		const ViewportImageArea& image = rig.GetPanel().GetImageArea();
+		const glm::vec2 corner = image.Min + image.Size * 0.15f;
+		editor.Harness.MoveMouse(ImVec2(corner.x, corner.y));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, false);
+		editor.Frames(1);
+		rig.Select(UUIDToJson(rig.GetEntityID()));
+		rig.SetOperation(GizmoOperation::Translate);
+
+		// The view's keys: neither the gizmo's E nor the selection's Delete.
+		tap(ImGuiKey_E);
+		CHECK(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Translate);
+		tap(ImGuiKey_Delete);
+		CHECK(rig.GetEntity());
+		// The editor's own shortcuts stay: Ctrl+Z undoes the entity's creation.
+		REQUIRE(context.GetUndoStack().CanUndo());
+		CHECK_FALSE(context.GetUndoStack().CanRedo());
+		tap(ImGuiKey_Z, ImGuiMod_Ctrl);
+		CHECK(context.GetUndoStack().CanRedo());
+		CHECK_FALSE(rig.GetEntity());
+		tap(ImGuiKey_Y, ImGuiMod_Ctrl);
+		REQUIRE(rig.GetEntity());
+
+		// Without the claim the same keys reach the view.
+		claimer.SetClaimKeys(false);
+		rig.Select(UUIDToJson(rig.GetEntityID()));
+		tap(ImGuiKey_E);
+		CHECK(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Rotate);
+		tap(ImGuiKey_Delete);
+		CHECK_FALSE(rig.GetEntity());
+		tools.resize(registered);
+	}
+
+	TEST_CASE("While the gizmo drags, the tools after it see the mouse and the keys claimed")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(0.0f, 0.0f);
+		rig.SetOperation(GizmoOperation::Rotate);
+		rig.Select(UUIDToJson(rig.GetEntityID()));
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 onRing = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
+		std::vector<Scope<ViewportTool>>& tools = rig.GetPanel().GetTools();
+		const size_t registered = tools.size();
+		std::vector<std::string> log;
+		tools.push_back(CreateScope<RecordingTool>("After", log));
+		RecordingTool& after = static_cast<RecordingTool&>(*tools.back());
+
+		editor.Harness.MoveMouse(ImVec2(onRing.x, onRing.y));
+		editor.Frames(2);
+		after.TakeSawMouseClaimed();
+		after.TakeSawKeysClaimed();
+		after.TakeGizmoDisabled();
+		// The press's frame starts the drag; from the next frame on the drag runs, and the claims last for all of it, not
+		// only for frames in which the gizmo claims something.
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		REQUIRE(ImGuizmo::IsUsingAny());
+		after.TakeSawMouseClaimed();
+		after.TakeSawKeysClaimed();
+		after.TakeGizmoDisabled();
+		for (int step = 1; step <= 3; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(onRing.x + 10.0f * static_cast<float>(step), onRing.y + 6.0f * static_cast<float>(step)));
+			editor.Frames(1);
+			CHECK(after.TakeSawMouseClaimed());
+			CHECK(after.TakeSawKeysClaimed());
+			CHECK(after.TakeGizmoDisabled());
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(rig.GetPanel().GetTools().front()->IsActive());
+		after.TakeSawMouseClaimed();
+		after.TakeSawKeysClaimed();
+		after.TakeGizmoDisabled();
+		editor.Frames(1);
+		CHECK_FALSE(after.TakeSawMouseClaimed());
+		CHECK_FALSE(after.TakeSawKeysClaimed());
+		CHECK_FALSE(after.TakeGizmoDisabled());
+		tools.resize(registered);
 	}
 
 	TEST_CASE("A tool that claims a press keeps it from the pick, the gizmo and the camera")

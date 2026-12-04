@@ -1015,18 +1015,24 @@ namespace Strata
 	// Tools
 	////////////////////////////////////////////////////////////////////////////////
 
-	ViewportToolContext ViewportPanel::MakeToolContext(EditorPanelContext& panelContext, const ViewportView& view)
+	ViewportToolContext ViewportPanel::MakeToolContext(EditorPanelContext& panelContext, const ViewportView& view, const ViewportTool& tool) const
 	{
-		// The only view's gizmo takes the mouse unless a camera drag runs or a tool claimed it.
+		// While another tool's operation runs (a gizmo drag), the mouse and keys are that operation's: the tool sees them
+		// claimed for the whole operation, not only in the frames its owner claims something.
+		const bool otherOperation = std::any_of(m_Tools.begin(), m_Tools.end(), [&tool](const Scope<ViewportTool>& other)
+		{
+			return other.get() != &tool && other->IsActive();
+		});
+		// The only view's gizmo takes the mouse unless a camera drag runs, a tool claimed it or another tool's operation runs.
 		return ViewportToolContext {
 			.Panel = panelContext,
 			.Slot = 1,
 			.ImageRect = m_Image,
 			.View = view,
 			.Hovered = m_Hovered,
-			.GizmoEnabled = m_CameraDrag == CameraDrag::None && !m_ToolClaims.Mouse,
-			.MouseClaimed = m_ToolClaims.Mouse,
-			.KeysClaimed = m_ToolClaims.Keys,
+			.GizmoEnabled = m_CameraDrag == CameraDrag::None && !m_ToolClaims.Mouse && !otherOperation,
+			.MouseClaimed = m_ToolClaims.Mouse || otherOperation,
+			.KeysClaimed = m_ToolClaims.Keys || otherOperation,
 			.DrawList = ImGui::GetWindowDrawList()
 		};
 	}
@@ -1037,7 +1043,7 @@ namespace Strata
 		for (const Scope<ViewportTool>& tool : m_Tools)
 		{
 			// Each tool sees what the ones before it claimed.
-			const ViewportToolContext toolContext = MakeToolContext(panelContext, view);
+			const ViewportToolContext toolContext = MakeToolContext(panelContext, view, *tool);
 			const ViewportToolInput claim = tool->HandleInput(toolContext);
 			m_ToolClaims.Mouse = m_ToolClaims.Mouse || claim.Mouse;
 			m_ToolClaims.Keys = m_ToolClaims.Keys || claim.Keys;
@@ -1047,10 +1053,9 @@ namespace Strata
 
 	bool ViewportPanel::DrawTools(EditorPanelContext& panelContext, const ViewportView& view)
 	{
-		const ViewportToolContext toolContext = MakeToolContext(panelContext, view);
 		bool overHandle = false;
 		for (const Scope<ViewportTool>& tool : m_Tools)
-			overHandle = tool->Draw(toolContext) || overHandle;
+			overHandle = tool->Draw(MakeToolContext(panelContext, view, *tool)) || overHandle;
 		return overHandle;
 	}
 
