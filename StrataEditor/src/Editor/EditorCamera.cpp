@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace Strata
 {
@@ -29,6 +30,76 @@ namespace Strata
 			return (wrapped < 0.0f ? wrapped + 360.0f : wrapped) - 180.0f;
 		}
 
+		struct AxisInfo
+		{
+			SceneViewAxis Axis;
+			const char* Id;
+			const char* Name;
+			float Yaw;
+			float Pitch;
+			SceneViewAxis Opposite;
+		};
+
+		// Yaw 0 looks along -Z, 90 along -X; the Top view's screen up is -Z, as in Blender.
+		constexpr AxisInfo c_Axes[] = {
+			{ SceneViewAxis::Free, "free", "Free", 0.0f, 0.0f, SceneViewAxis::Free },
+			{ SceneViewAxis::Top, "top", "Top", 0.0f, -EditorCamera::c_AxisPitch, SceneViewAxis::Bottom },
+			{ SceneViewAxis::Bottom, "bottom", "Bottom", 0.0f, EditorCamera::c_AxisPitch, SceneViewAxis::Top },
+			{ SceneViewAxis::Front, "front", "Front", 0.0f, 0.0f, SceneViewAxis::Back },
+			{ SceneViewAxis::Back, "back", "Back", -180.0f, 0.0f, SceneViewAxis::Front },
+			{ SceneViewAxis::Right, "right", "Right", 90.0f, 0.0f, SceneViewAxis::Left },
+			{ SceneViewAxis::Left, "left", "Left", -90.0f, 0.0f, SceneViewAxis::Right }
+		};
+
+		const AxisInfo& GetAxisInfo(SceneViewAxis axis)
+		{
+			for (const AxisInfo& info : c_Axes)
+			{
+				if (info.Axis == axis)
+					return info;
+			}
+			return c_Axes[0];
+		}
+
+	}
+
+	const char* CameraProjectionToString(CameraProjection projection)
+	{
+		return projection == CameraProjection::Orthographic ? "orthographic" : "perspective";
+	}
+
+	std::optional<CameraProjection> CameraProjectionFromString(std::string_view text)
+	{
+		if (text == "perspective")
+			return CameraProjection::Perspective;
+		if (text == "orthographic")
+			return CameraProjection::Orthographic;
+		return std::nullopt;
+	}
+
+	const char* SceneViewAxisToString(SceneViewAxis axis)
+	{
+		return GetAxisInfo(axis).Id;
+	}
+
+	std::optional<SceneViewAxis> SceneViewAxisFromString(std::string_view text)
+	{
+		for (const AxisInfo& info : c_Axes)
+		{
+			if (text == info.Id)
+				return info.Axis;
+		}
+		return std::nullopt;
+	}
+
+	const char* GetSceneViewAxisName(SceneViewAxis axis)
+	{
+		return GetAxisInfo(axis).Name;
+	}
+
+	SceneViewAxis GetOppositeAxis(SceneViewAxis axis)
+	{
+		return GetAxisInfo(axis).Opposite;
 	}
 
 	void EditorCamera::Reset()
@@ -72,12 +143,43 @@ namespace Strata
 	void EditorCamera::Orbit(const glm::vec2& deltaPixels)
 	{
 		// Dragging right turns the view to the right around the target, so the scene follows the mouse.
-		SetOrientation(m_Yaw - deltaPixels.x * c_RotationPerPixel, m_Pitch - deltaPixels.y * c_RotationPerPixel);
+		OrbitStep(-deltaPixels.x * c_RotationPerPixel, -deltaPixels.y * c_RotationPerPixel);
+	}
+
+	void EditorCamera::OrbitStep(float yawDegrees, float pitchDegrees)
+	{
+		if (!std::isfinite(yawDegrees) || !std::isfinite(pitchDegrees))
+			return;
+		LeaveAxis();
+		SetOrientation(m_Yaw + yawDegrees, m_Pitch + pitchDegrees);
+	}
+
+	void EditorCamera::ShowOppositeSide()
+	{
+		if (m_Axis != SceneViewAxis::Free)
+		{
+			// The projection stays as the axis view had it (an orthographic one Auto Perspective made still returns later).
+			SetAxisView(GetOppositeAxis(m_Axis), false);
+			return;
+		}
+		SetOrientation(m_Yaw + 180.0f, -m_Pitch);
+	}
+
+	void EditorCamera::LeaveAxis()
+	{
+		if (m_Axis == SceneViewAxis::Free)
+			return;
+		if (m_AxisMadeOrthographic)
+			m_Projection = CameraProjection::Perspective;
+		m_AxisMadeOrthographic = false;
+		m_Axis = SceneViewAxis::Free;
 	}
 
 	void EditorCamera::Look(const glm::vec2& deltaPixels)
 	{
-		const glm::vec3 position = GetPosition();
+		LeaveAxis();
+		// Turns about the pivot's eye, which is the eye in perspective: an orthographic eye set back behind it turns the same.
+		const glm::vec3 position = GetPivotPosition();
 		m_Yaw = WrapDegrees(m_Yaw - deltaPixels.x * c_RotationPerPixel);
 		m_Pitch = std::clamp(m_Pitch - deltaPixels.y * c_RotationPerPixel, -c_MaxPitch, c_MaxPitch);
 		m_Target = position + GetForward() * m_Distance;
@@ -127,9 +229,12 @@ namespace Strata
 		const float halfHorizontal = std::atan(std::tan(halfVertical) * aspect);
 		const float halfAngle = std::min(halfVertical, halfHorizontal);
 		SetTarget(bounds.GetCenter());
-		SetDistance(radius * c_FocusMargin / std::sin(halfAngle));
+		// An orthographic view's height does not shrink with distance: the sphere fits where the view is as high as it.
+		SetDistance(radius * c_FocusMargin / (IsOrthographic() ? std::tan(halfAngle) : std::sin(halfAngle)));
+		// The orthographic eye stays in front of the whole sphere.
+		SetOrthographicDepth(radius * c_FocusMargin + m_Near * 2.0f);
 		// Large bounds would end beyond the far plane: it moves out so everything framed stays visible.
-		const float farthest = m_Distance + radius;
+		const float farthest = GetEyeDistance() + radius;
 		if (farthest > m_Far)
 			m_Far = std::min(farthest * c_FocusMargin, c_MaxFar);
 		return true;
@@ -150,8 +255,12 @@ namespace Strata
 		// A corner at (x, y) across the view and z along it (from the center) is inside the view, with the margin, once
 		// the camera is far enough from the center: |x| <= tanHorizontal * (distance + z) / margin, likewise for y. It must
 		// also stay beyond the near plane.
+		// Orthographic views: the view's height at the target is what shows at every depth, so only x and y count, and the eye
+		// sits behind the nearest corner instead.
+		const bool orthographic = IsOrthographic();
 		float distance = c_MinFocusRadius * c_FocusMargin / std::min(tanVertical, tanHorizontal);
 		float farthest = 0.0f;
+		float nearest = 0.0f; // How far the nearest corner lies in front of the center, toward the camera
 		for (int corner = 0; corner < 8; corner++)
 		{
 			const glm::vec3 point((corner & 1) ? bounds.Max.x : bounds.Min.x, (corner & 2) ? bounds.Max.y : bounds.Min.y, (corner & 4) ? bounds.Max.z : bounds.Min.z);
@@ -159,15 +268,20 @@ namespace Strata
 			const float x = std::abs(glm::dot(offset, right));
 			const float y = std::abs(glm::dot(offset, up));
 			const float z = glm::dot(offset, forward);
-			distance = std::max({ distance, c_FocusMargin * x / tanHorizontal - z, c_FocusMargin * y / tanVertical - z, m_Near * 2.0f - z });
+			if (orthographic)
+				distance = std::max({ distance, c_FocusMargin * x / tanHorizontal, c_FocusMargin * y / tanVertical });
+			else
+				distance = std::max({ distance, c_FocusMargin * x / tanHorizontal - z, c_FocusMargin * y / tanVertical - z, m_Near * 2.0f - z });
 			farthest = std::max(farthest, z);
+			nearest = std::max(nearest, -z);
 		}
-		if (!std::isfinite(distance))
+		if (!std::isfinite(distance) || !std::isfinite(nearest))
 			return false;
 		SetTarget(center);
 		SetDistance(distance);
-		if (m_Distance + farthest > m_Far)
-			m_Far = std::min((m_Distance + farthest) * c_FocusMargin, c_MaxFar);
+		SetOrthographicDepth(nearest * c_FocusMargin + m_Near * 2.0f);
+		if (GetEyeDistance() + farthest > m_Far)
+			m_Far = std::min((GetEyeDistance() + farthest) * c_FocusMargin, c_MaxFar);
 		return true;
 	}
 
@@ -179,6 +293,8 @@ namespace Strata
 			return false;
 		m_Yaw = WrapDegrees(glm::degrees(std::atan2(-direction.x, -direction.z)));
 		m_Pitch = std::clamp(glm::degrees(std::asin(std::clamp(direction.y / distance, -1.0f, 1.0f))), -c_MaxPitch, c_MaxPitch);
+		m_Axis = SceneViewAxis::Free;
+		m_AxisMadeOrthographic = false;
 		m_Target = glm::clamp(target, glm::vec3(-c_MaxCoordinate), glm::vec3(c_MaxCoordinate));
 		SetDistance(distance);
 		return true;
@@ -193,7 +309,7 @@ namespace Strata
 	void EditorCamera::SetPosition(const glm::vec3& position)
 	{
 		if (IsFinite(position))
-			SetTarget(position + GetForward() * m_Distance);
+			SetTarget(position + GetForward() * GetEyeDistance());
 	}
 
 	void EditorCamera::SetOrientation(float yawDegrees, float pitchDegrees)
@@ -202,6 +318,56 @@ namespace Strata
 			return;
 		m_Yaw = WrapDegrees(yawDegrees);
 		m_Pitch = std::clamp(pitchDegrees, -c_MaxPitch, c_MaxPitch);
+		m_Axis = SceneViewAxis::Free;
+		m_AxisMadeOrthographic = false;
+	}
+
+	void EditorCamera::SetProjection(CameraProjection projection)
+	{
+		m_Projection = projection;
+		m_AxisMadeOrthographic = false;
+	}
+
+	void EditorCamera::ToggleProjection()
+	{
+		SetProjection(IsOrthographic() ? CameraProjection::Perspective : CameraProjection::Orthographic);
+	}
+
+	void EditorCamera::SetAxisView(SceneViewAxis axis, bool autoPerspective)
+	{
+		if (axis == SceneViewAxis::Free)
+		{
+			m_Axis = SceneViewAxis::Free;
+			m_AxisMadeOrthographic = false;
+			// Only the Top and Bottom views look straight down or up.
+			m_Pitch = std::clamp(m_Pitch, -c_MaxPitch, c_MaxPitch);
+			return;
+		}
+		const AxisInfo& info = GetAxisInfo(axis);
+		m_Yaw = WrapDegrees(info.Yaw);
+		m_Pitch = info.Pitch;
+		m_Axis = axis;
+		if (autoPerspective && !IsOrthographic())
+		{
+			m_Projection = CameraProjection::Orthographic;
+			m_AxisMadeOrthographic = true;
+		}
+	}
+
+	float EditorCamera::GetOrthographicHeight() const
+	{
+		return 2.0f * m_Distance * std::tan(glm::radians(m_FOV) * 0.5f);
+	}
+
+	void EditorCamera::SetOrthographicDepth(float depth)
+	{
+		if (std::isfinite(depth))
+			m_OrthographicDepth = std::clamp(depth, 0.0f, c_MaxDistance);
+	}
+
+	float EditorCamera::GetEyeDistance() const
+	{
+		return IsOrthographic() ? std::max(m_Distance, m_OrthographicDepth) : m_Distance;
 	}
 
 	void EditorCamera::SetDistance(float distance)
@@ -257,6 +423,11 @@ namespace Strata
 
 	glm::vec3 EditorCamera::GetPosition() const
 	{
+		return m_Target - GetForward() * GetEyeDistance();
+	}
+
+	glm::vec3 EditorCamera::GetPivotPosition() const
+	{
 		return m_Target - GetForward() * m_Distance;
 	}
 
@@ -269,6 +440,12 @@ namespace Strata
 	glm::mat4 EditorCamera::GetProjectionMatrix(float aspectRatio) const
 	{
 		const float aspect = aspectRatio > 0.0f && std::isfinite(aspectRatio) ? aspectRatio : 1.0f;
+		if (IsOrthographic())
+		{
+			const float halfHeight = GetOrthographicHeight() * 0.5f;
+			const float halfWidth = halfHeight * aspect;
+			return Math::OrthographicReverseZ(-halfWidth, halfWidth, -halfHeight, halfHeight, m_Near, m_Far);
+		}
 		return Math::PerspectiveReverseZ(glm::radians(m_FOV), aspect, m_Near, m_Far);
 	}
 
@@ -280,8 +457,9 @@ namespace Strata
 		camera.Position = GetPosition();
 		camera.Near = m_Near;
 		camera.Far = m_Far;
-		camera.VerticalFOV = glm::radians(m_FOV);
-		camera.Orthographic = false;
+		// SceneCamera's VerticalFOV is the orthographic view's height in world units.
+		camera.VerticalFOV = IsOrthographic() ? GetOrthographicHeight() : glm::radians(m_FOV);
+		camera.Orthographic = IsOrthographic();
 		return camera;
 	}
 
@@ -299,7 +477,12 @@ namespace Strata
 			{ "FOV", m_FOV },
 			{ "Near", m_Near },
 			{ "Far", m_Far },
-			{ "FlySpeed", m_FlySpeed }
+			{ "FlySpeed", m_FlySpeed },
+			{ "Projection", CameraProjectionToString(m_Projection) },
+			{ "Axis", SceneViewAxisToString(m_Axis) },
+			{ "AxisMadeOrthographic", m_AxisMadeOrthographic },
+			{ "OrthographicDepth", m_OrthographicDepth },
+			{ "Locked", m_RotationLocked }
 		};
 	}
 
@@ -349,16 +532,57 @@ namespace Strata
 		float farClip = result.m_Far;
 		if (!readNumber("Distance", c_MinDistance, c_MaxDistance, result.m_Distance, problem)
 			|| !readNumber("Yaw", -1.0e6f, 1.0e6f, result.m_Yaw, problem)
-			|| !readNumber("Pitch", -c_MaxPitch, c_MaxPitch, result.m_Pitch, problem)
+			|| !readNumber("Pitch", -c_AxisPitch, c_AxisPitch, result.m_Pitch, problem)
 			|| !readNumber("FOV", c_MinFOV, c_MaxFOV, result.m_FOV, problem)
 			|| !readNumber("Near", c_MinNear, c_MaxFar, nearClip, problem)
 			|| !readNumber("Far", c_MinNear, c_MaxFar, farClip, problem)
-			|| !readNumber("FlySpeed", c_MinFlySpeed, c_MaxFlySpeed, result.m_FlySpeed, problem))
+			|| !readNumber("FlySpeed", c_MinFlySpeed, c_MaxFlySpeed, result.m_FlySpeed, problem)
+			|| !readNumber("OrthographicDepth", 0.0f, c_MaxDistance, result.m_OrthographicDepth, problem))
 		{
 			return fail(problem);
 		}
 		if (!result.SetClipPlanes(nearClip, farClip))
 			return fail(fmt::format("'Near' ({}) must be below 'Far' ({})", nearClip, farClip));
+		for (const auto& [key, flag] : { std::pair<const char*, bool*> { "AxisMadeOrthographic", &result.m_AxisMadeOrthographic },
+			{ "Locked", &result.m_RotationLocked } })
+		{
+			if (const auto it = json.find(key); it != json.end())
+			{
+				if (!it->is_boolean())
+					return fail(fmt::format("'{}' must be true or false", key));
+				*flag = it->get<bool>();
+			}
+		}
+		if (const auto it = json.find("Projection"); it != json.end())
+		{
+			const std::optional<CameraProjection> projection = it->is_string() ? CameraProjectionFromString(it->get<std::string>()) : std::nullopt;
+			if (!projection)
+				return fail("'Projection' must be \"perspective\" or \"orthographic\"");
+			result.m_Projection = *projection;
+		}
+		if (const auto it = json.find("Axis"); it != json.end())
+		{
+			const std::optional<SceneViewAxis> axis = it->is_string() ? SceneViewAxisFromString(it->get<std::string>()) : std::nullopt;
+			if (!axis)
+				return fail("'Axis' must be \"free\", \"top\", \"bottom\", \"front\", \"back\", \"right\" or \"left\"");
+			result.m_Axis = *axis;
+		}
+		// Only the Top and Bottom views look straight down or up; an axis view looks along its axis.
+		if (result.m_Axis == SceneViewAxis::Free)
+		{
+			if (std::abs(result.m_Pitch) > c_MaxPitch)
+				return fail(fmt::format("'Pitch' must be between {} and {} outside the top and bottom views", -c_MaxPitch, c_MaxPitch));
+			result.m_AxisMadeOrthographic = false;
+		}
+		else
+		{
+			const AxisInfo& info = GetAxisInfo(result.m_Axis);
+			result.m_Yaw = info.Yaw;
+			result.m_Pitch = info.Pitch;
+		}
+		// Auto Perspective only ever turned a view orthographic.
+		if (!result.IsOrthographic())
+			result.m_AxisMadeOrthographic = false;
 		result.m_Yaw = WrapDegrees(result.m_Yaw);
 		*this = result;
 		return true;

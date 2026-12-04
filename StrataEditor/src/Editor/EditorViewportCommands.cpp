@@ -95,8 +95,22 @@ namespace Strata
 				{ "fov", camera.GetFOV() },
 				{ "near", camera.GetNear() },
 				{ "far", camera.GetFar() },
-				{ "flySpeed", camera.GetFlySpeed() }
+				{ "flySpeed", camera.GetFlySpeed() },
+				{ "projection", CameraProjectionToString(camera.GetProjection()) },
+				{ "orthographicHeight", camera.GetOrthographicHeight() },
+				{ "axis", SceneViewAxisToString(camera.GetAxis()) },
+				{ "locked", camera.IsRotationLocked() }
 			};
+		}
+
+		nlohmann::json ProjectionSchema(std::string description)
+		{
+			return { { "type", "string" }, { "enum", { "perspective", "orthographic" } }, { "description", std::move(description) } };
+		}
+
+		nlohmann::json AxisSchema(std::string description)
+		{
+			return { { "type", "string" }, { "enum", { "free", "top", "bottom", "front", "back", "right", "left" } }, { "description", std::move(description) } };
 		}
 
 		// Where a capture looked from: position, forward direction and vertical field of view in degrees (null for orthographic
@@ -1005,7 +1019,10 @@ namespace Strata
 		////////////////////////////////////////////////////////////////////////////////
 
 		registry.Register({ "camera.get",
-			"The editor camera: position, target (orbit pivot), forward direction, yaw and pitch in degrees, distance to the target, vertical field of view, clip planes and fly speed.",
+			"The editor camera: position, target (orbit pivot), forward direction, yaw and pitch in degrees, distance to the target, vertical field of view, clip planes, "
+			"fly speed, projection (\"perspective\" or \"orthographic\"; orthographicHeight: the height in world units an orthographic view shows, "
+			"2 * distance * tan(fov / 2)), axis (\"free\", or the world axis an axis view looks along: \"top\", \"bottom\", \"front\", \"back\", "
+			"\"right\", \"left\") and locked (orbit and fly drags pan instead).",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
@@ -1015,6 +1032,9 @@ namespace Strata
 		registry.Register({ "camera.set",
 			"Moves or configures the editor camera (a view change: no undo step, the scene is unchanged). position + target looks from one point at the other; "
 			"otherwise yaw/pitch orbit around the target, distance sets how far the camera is from it, and position or target moves the camera keeping its orientation. "
+			"axis looks along a world axis around the target (Blender's numpad views: top looks down from +Y, front along -Z from +Z, right along -X from +X), "
+			"turning a perspective view orthographic unless projection is given (orbiting away returns it to perspective); projection sets how the view "
+			"projects (an orthographic view shows what the perspective one shows at the target, so switching keeps the framing). "
 			"Returns the camera like camera.get.",
 			ObjectSchema({
 				{ "position", Vec3Schema("Camera position in world space") },
@@ -1025,7 +1045,11 @@ namespace Strata
 				{ "fov", NumberRangeSchema("Vertical field of view in degrees", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
 				{ "near", NumberRangeSchema("Near clip plane distance", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
 				{ "far", NumberRangeSchema("Far clip plane distance (above near)", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
-				{ "flySpeed", NumberRangeSchema("Fly mode speed in units per second", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed) } }),
+				{ "flySpeed", NumberRangeSchema("Fly mode speed in units per second", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed) },
+				{ "projection", ProjectionSchema("\"perspective\" or \"orthographic\"") },
+				{ "axis", AxisSchema("Look along a world axis (conflicts with yaw, pitch and position + target), or \"free\" to leave the axis view "
+					"keeping the orientation") },
+				{ "locked", BoolSchema("Lock the view's rotation: orbit and fly drags pan instead (the quad view's axis views are locked)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
@@ -1038,10 +1062,27 @@ namespace Strata
 				const std::optional<float> nearClip = ReadNumber(parameters, arguments, "near", EditorCamera::c_MinNear, EditorCamera::c_MaxFar);
 				const std::optional<float> farClip = ReadNumber(parameters, arguments, "far", EditorCamera::c_MinNear, EditorCamera::c_MaxFar);
 				const std::optional<float> flySpeed = ReadNumber(parameters, arguments, "flySpeed", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed);
+				std::optional<CameraProjection> projection;
+				if (arguments.Has("projection"))
+				{
+					projection = CameraProjectionFromString(arguments.GetString("projection"));
+					if (!projection && arguments.IsValid())
+						return EditorCommandResult::InvalidParameters("Parameter 'projection' must be \"perspective\" or \"orthographic\"");
+				}
+				std::optional<SceneViewAxis> axis;
+				if (arguments.Has("axis"))
+				{
+					axis = SceneViewAxisFromString(arguments.GetString("axis"));
+					if (!axis && arguments.IsValid())
+						return EditorCommandResult::InvalidParameters("Parameter 'axis' must be \"free\", \"top\", \"bottom\", \"front\", \"back\", \"right\" or \"left\"");
+				}
+				const std::optional<bool> locked = arguments.Has("locked") ? std::optional<bool>(arguments.GetBool("locked", false)) : std::nullopt;
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (position && target && (yaw || pitch || distance))
 					return EditorCommandResult::Fail("position and target define the orientation and distance: give either them or yaw, pitch and distance");
+				if (axis && *axis != SceneViewAxis::Free && (yaw || pitch || (position && target)))
+					return EditorCommandResult::Fail("axis sets the orientation: give either it or yaw, pitch and position + target");
 
 				// Applied to a copy, so a rejected combination changes nothing.
 				EditorCamera camera = context.GetViewport().GetCamera();
@@ -1073,6 +1114,13 @@ namespace Strata
 					else if (target)
 						camera.SetTarget(*target);
 				}
+				// The axis after the orientation: a free axis keeps what was set; a projection given decides it instead of Auto Perspective.
+				if (axis)
+					camera.SetAxisView(*axis, !projection);
+				if (projection)
+					camera.SetProjection(*projection);
+				if (locked)
+					camera.SetRotationLocked(*locked);
 				context.GetViewport().GetCamera() = camera;
 				return EditorCommandResult::Ok(DescribeCamera(camera));
 			}, EditorCommandKind::Session });

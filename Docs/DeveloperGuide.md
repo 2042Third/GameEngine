@@ -4492,6 +4492,19 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky, and the
   game's screen-space text is hidden unless `ShowGameUI` is on (`GetViewportRenderOptions`). Without a project the
   context keeps an asset manager with only the built-in assets active, so built-in meshes render.
+- **Projections and axis views** (`EditorCamera`): the editor camera projects in perspective or orthographically
+  (`CameraProjection`). An orthographic view is `2 * distance * tan(fov / 2)` high (`GetOrthographicHeight`: what the
+  perspective view shows at the target), so switching keeps the framing and the wheel zooms it; its eye sits at least
+  `GetOrthographicDepth` behind the target (set by `Focus` and `FitBounds` from the framed bounds, so nothing framed lies
+  behind the near plane and the eye stays near the content, as the sun's cascades split by depth from it). Axis views
+  (`SceneViewAxis`, `SetAxisView`) look along a world axis as Blender's numpad views do: Front along -Z from +Z, Right
+  along -X from +X, Top down from +Y with -Z up the screen; only Top and Bottom reach a pitch of 90 degrees (free views
+  stay within `c_MaxPitch`, and `FromJson` refuses more). With Auto Perspective an axis view turns a perspective view
+  orthographic (`IsAxisMadeOrthographic`), and orbiting or flying away (`Orbit`, `OrbitStep`, `Look`) returns it to
+  perspective; a projection the person chose (`SetProjection`, `ToggleProjection`) stays. `SetOrientation` and `LookAt`
+  leave an axis view keeping the projection. A view can lock its rotation (`IsRotationLocked`: its orbit and fly drags
+  pan, which the panel decides). The camera's JSON adds `Projection`, `Axis`, `AxisMadeOrthographic`,
+  `OrthographicDepth` and `Locked`; documents without them load as perspective free views.
 
 ### Templates and recent projects
 
@@ -4683,8 +4696,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   its own with rest poses, cached per content stamp), deferring (at most 300 frames, then `boundsPending`) while what they
   draw loads; `bounds: false` answers at once.
 - **View commands** change no scene data and record no undo: `camera.get`, `camera.set {position, target, yaw, pitch,
-  distance, fov, near, far, flySpeed}` (position + target looks from one at the other) and `camera.focus {entities?}`
-  (frames them, or the whole scene). `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
+  distance, fov, near, far, flySpeed, projection, axis, locked}` (position + target looks from one at the other; `axis`
+  looks along a world axis and conflicts with yaw, pitch and position + target, turning the view orthographic unless
+  `projection` is given; `camera.get` adds `projection`, `orthographicHeight`, `axis` and `locked`) and `camera.focus
+  {entities?}` (frames them, or the whole scene). `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
   fov?, overlays?, debugView?: "none" | "streaming" | "lod" | "mip" | "motion" | "shadows" | "lighting" | "ao" | "indirect" |
   "luminance" | "albedo" | "voxels" | "gi" | "open" | "probes" (global illumination's voxels, its bounce light on white
   surfaces, the share of the sky surfaces see and its probes, with `debugView.globalIllumination` and a wait for the

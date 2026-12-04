@@ -233,6 +233,38 @@ TEST_SUITE("Editor.Viewport")
 		CHECK_FALSE(harness.Context.GetUndoStack().CanRedo());
 	}
 
+	TEST_CASE("camera.set takes axis views, the projection and the rotation lock")
+	{
+		ViewportHarness harness;
+		nlohmann::json camera = harness.Run("camera.get");
+		CHECK(camera["projection"] == "perspective");
+		CHECK(camera["axis"] == "free");
+		CHECK(camera["locked"] == false);
+
+		// An axis view looks along its axis around the target and turns the view orthographic (Auto Perspective).
+		camera = harness.Run("camera.set", { { "target", { 1, 0, 0 } }, { "axis", "top" } });
+		CHECK(camera["axis"] == "top");
+		CHECK(camera["projection"] == "orthographic");
+		CHECK(Near(ToVec3(camera["forward"]), glm::vec3(0.0f, -1.0f, 0.0f)));
+		CHECK(camera["pitch"] == -90.0);
+		CHECK(camera["orthographicHeight"].get<float>() == doctest::Approx(2.0f * camera["distance"].get<float>() * std::tan(glm::radians(30.0f))));
+		// A projection given decides instead.
+		camera = harness.Run("camera.set", { { "axis", "front" }, { "projection", "perspective" }, { "locked", true } });
+		CHECK(camera["axis"] == "front");
+		CHECK(camera["projection"] == "perspective");
+		CHECK(camera["locked"] == true);
+		// Yaw and pitch leave the axis view.
+		camera = harness.Run("camera.set", { { "yaw", 30 }, { "pitch", -10 } });
+		CHECK(camera["axis"] == "free");
+
+		const nlohmann::json before = harness.Run("camera.get");
+		CHECK(harness.Error("camera.set", { { "axis", "top" }, { "yaw", 10 } }).find("axis") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "axis", "diagonal" } }).find("'axis'") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "projection", "fisheye" }, { "fov", 30 } }).find("'projection'") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "locked", "yes" } }).find("'locked'") != std::string::npos);
+		CHECK(harness.Run("camera.get") == before);
+	}
+
 	TEST_CASE("camera.focus frames entities or the whole scene")
 	{
 		ViewportHarness harness;
