@@ -127,6 +127,10 @@ TEST_SUITE("Editor.Keymap.Commands")
 		CHECK(blender["actions"][0]["keys"] == nlohmann::json({ "Shift+Tab" }));
 		CHECK(blender["actions"][0]["scope"] == "viewport");
 		CHECK(editor.Run("editor.shortcuts", { { "search", "Shift+Tab" } })["actions"].empty());
+		CHECK_FALSE(blender.contains("markdown"));
+		// markdown adds the manual's table of the whole preset.
+		const nlohmann::json table = editor.Run("editor.shortcuts", { { "preset", EditorKeymap::c_BlenderPreset }, { "markdown", true } });
+		CHECK(table["markdown"] == EditorKeymapSettings::FormatMarkdownTable(keymap, EditorKeymap::c_BlenderPreset));
 
 		// A preference set just before is the active preset.
 		ChoosePreset(editor, EditorKeymap::c_BlenderPreset);

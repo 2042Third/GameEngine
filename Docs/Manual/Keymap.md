@@ -1,0 +1,210 @@
+# Keymap
+
+Every shortcut, camera drag and selection click of the editor comes from its keymap, in one of two presets:
+
+- **Strata** (the default) is close to Unity's and Godot's keys: W, E and R pick the gizmo, Alt + left drag orbits, the
+  right drag flies, Ctrl+D duplicates.
+- **Blender** is for hands that know Blender: the middle button navigates (a middle drag orbits, Shift + middle pans,
+  Ctrl + middle zooms; Alt + left drag orbits too, as Blender's "Emulate 3 Button Mouse"), G, R and S move, turn and scale
+  from where the pointer is, Shift+D duplicates and moves the copy, X or Delete deletes, A selects all.
+
+The launcher asks which one your hands know the first time (Blender, or Unity and Godot for Strata). Change it any time
+under **File > Preferences... > Keymap**, which also lists the active keys and would show any conflict. **Help >
+Keyboard Shortcuts** lists every action with its keys and a search field. While you work, the right of the status bar
+shows the keys of the panel under the pointer, and those of a move, turn or scale while one runs.
+
+Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it, the Hierarchy's
+over the Hierarchy (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the camera's
+drags, the wheel and the keys that must work whatever else is held, such as X, Y and Z during a move, turn or scale.
+
+## Move, rotate and scale as in Blender
+
+With the Blender preset and the pointer over the Scene view, press **G** (move), **R** (rotate) or **S** (scale): the
+selection follows the pointer from where it is, and a strip at the top of the view says what happens ("Move X: 2.5 m").
+
+- **X**, **Y** or **Z** constrains it to that world axis, the same key again to the entity's own axis, a third time
+  frees it; **Shift+X**, **Shift+Y** or **Shift+Z** keeps it in the plane without that axis. A colored line shows the
+  axis.
+- Type an amount instead of moving the pointer: digits, a decimal point and a minus (metres, degrees or a factor),
+  **Backspace** to take one back. G X 2 Enter moves two metres along X; R Z 90 Enter turns a quarter about Z; S 0.5
+  Enter halves the size.
+- **Ctrl** inverts snapping while held; **Shift** makes the pointer ten times slower from where it is.
+- **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
+- While moving, the pointer wraps around the view's edges, so a long move never runs out of screen.
+- **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made.
+- **Alt+G**, **Alt+R** and **Alt+S** clear the position, rotation and scale.
+
+## Pivot and snapping
+
+What the selection turns and scales around is the **pivot**: the toolbar's pivot button, or the period key over the
+Scene view with the Blender preset, chooses the **Median Point** of the selected entities (the default), the **Bounding
+Box Center** around them, the **Active Element** (the entity selected last) or **Individual Origins** (each entity turns
+and scales where it is). The gizmo sits at the pivot. Scaling a selection moves the entities away from the pivot, as
+Blender does, except with Individual Origins.
+
+The toolbar's magnet turns snapping on (**Shift+Tab** over the Scene view with the Blender preset). Its arrow opens the
+steps and **Snap moves to**: **Increment** moves by whole steps, **Grid** puts the moved position on the grid's lines
+(an entity at x = 0.37 moved along X lands on 0.5, then 1.0). Rotation and scale always snap in steps. While a snapped
+drag runs, the step shows next to the amount.
+
+## The keys
+
+These tables are made from the editor's keymap (the documentation's tests compare them); `editor.shortcuts
+{"preset": "Blender", "markdown": true}` answers them too. "Unbound" marks an action the preset leaves without keys on
+purpose: its other keys do that work.
+
+### Strata
+
+<!-- keymap-table: Strata -->
+| Action | Where | Keys |
+| --- | --- | --- |
+| Play / Stop | Everywhere | Ctrl+P |
+| Undo | Everywhere | Ctrl+Z |
+| Redo | Everywhere | Ctrl+Y, Ctrl+Shift+Z |
+| Save Scene | Everywhere | Ctrl+S |
+| Save Scene As | Everywhere | Ctrl+Shift+S |
+| Open Scene | Everywhere | Ctrl+O |
+| Build Scripts | Everywhere | Ctrl+B |
+| Delete | Scene view and Hierarchy | Delete |
+| Duplicate | Scene view and Hierarchy | Ctrl+D |
+| Copy | Scene view and Hierarchy | Ctrl+C |
+| Cut | Scene view and Hierarchy | Ctrl+X |
+| Paste | Scene view and Hierarchy | Ctrl+V |
+| Select All | Scene view and Hierarchy | Ctrl+A |
+| Drop to Ground | Scene view and Hierarchy | End |
+| Rename | Scene view and Hierarchy | F2 |
+| Select (No Gizmo) | Scene view | Q |
+| Move | Scene view | W |
+| Rotate | Scene view | E |
+| Scale | Scene view | R |
+| Frame Selection | Scene view | F |
+| Frame All | Scene view | Home |
+| Game Camera | Scene view | F8 |
+| Orbit | Scene view | Alt+Left drag |
+| Pan | Scene view | Middle drag |
+| Fly | Scene view | Right drag |
+| Zoom (Drag) | Scene view | Alt+Right drag |
+| Dolly (Fly Speed While Flying) | Scene view | Mouse wheel |
+| Select | Scene view | Left click |
+| Add to the Selection | Scene view | Shift+Left click |
+| Toggle in the Selection | Scene view | Ctrl+Left click |
+| Invert Snapping (Hold) | Scene view | Ctrl |
+| Toggle Snapping | Scene view | unbound |
+| Tool Menu | Scene view | unbound |
+| Pivot Menu | Scene view | unbound |
+| Move (Modal) | Scene view | unbound |
+| Rotate (Modal) | Scene view | unbound |
+| Scale (Modal) | Scene view | unbound |
+| Duplicate and Move | Scene view | unbound |
+| Clear Position | Scene view | unbound |
+| Clear Rotation | Scene view | unbound |
+| Clear Scale | Scene view | unbound |
+| Fly Forward | Scene view, while flying | W |
+| Fly Backward | Scene view, while flying | S |
+| Fly Left | Scene view, while flying | A |
+| Fly Right | Scene view, while flying | D |
+| Fly Up | Scene view, while flying | E |
+| Fly Down | Scene view, while flying | Q |
+| Fly Faster (Hold) | Scene view, while flying | Shift |
+| Cancel the Operation | Scene view, while transforming | Escape, Right button |
+| Confirm the Operation | Scene view, while transforming | Enter, Numpad Enter, Left button |
+| Constrain to X | Scene view, while transforming | X |
+| Constrain to Y | Scene view, while transforming | Y |
+| Constrain to Z | Scene view, while transforming | Z |
+| Constrain to the YZ Plane | Scene view, while transforming | Shift+X |
+| Constrain to the XZ Plane | Scene view, while transforming | Shift+Y |
+| Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
+| Erase a Typed Character | Scene view, while transforming | Backspace |
+| Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Leave the Game View | Game view | Shift+F1 |
+| Play / Pause | Timelines | Space |
+| Previous Frame | Timelines | Left arrow |
+| Next Frame | Timelines | Right arrow |
+| Delete | Timelines | Delete |
+| Parent Folder | Content Browser | Backspace |
+| Delete | Content Browser | Delete |
+| Rename | Content Browser | F2 |
+| Delete | Animation graph | Delete |
+| Copy | Animation graph | Ctrl+C |
+| Paste | Animation graph | Ctrl+V |
+| Frame All | Animation graph | F |
+| Pause / Resume | Performance panel | Space |
+<!-- end keymap-table -->
+
+### Blender
+
+<!-- keymap-table: Blender -->
+| Action | Where | Keys |
+| --- | --- | --- |
+| Play / Stop | Everywhere | F5 |
+| Undo | Everywhere | Ctrl+Z |
+| Redo | Everywhere | Ctrl+Shift+Z, Ctrl+Y |
+| Save Scene | Everywhere | Ctrl+S |
+| Save Scene As | Everywhere | Ctrl+Shift+S |
+| Open Scene | Everywhere | Ctrl+O |
+| Build Scripts | Everywhere | Ctrl+B |
+| Delete | Scene view and Hierarchy | Delete, X |
+| Duplicate | Scene view and Hierarchy | unbound |
+| Copy | Scene view and Hierarchy | Ctrl+C |
+| Cut | Scene view and Hierarchy | Ctrl+X |
+| Paste | Scene view and Hierarchy | Ctrl+V |
+| Select All | Scene view and Hierarchy | A |
+| Drop to Ground | Scene view and Hierarchy | End |
+| Rename | Scene view and Hierarchy | F2 |
+| Select (No Gizmo) | Scene view | unbound |
+| Move | Scene view | unbound |
+| Rotate | Scene view | unbound |
+| Scale | Scene view | unbound |
+| Frame Selection | Scene view | F |
+| Frame All | Scene view | Home |
+| Game Camera | Scene view | F8 |
+| Orbit | Scene view | Middle drag, Alt+Left drag |
+| Pan | Scene view | Shift+Middle drag |
+| Fly | Scene view | Right drag |
+| Zoom (Drag) | Scene view | Ctrl+Middle drag |
+| Dolly (Fly Speed While Flying) | Scene view | Mouse wheel |
+| Select | Scene view | Left click |
+| Add to the Selection | Scene view | unbound |
+| Toggle in the Selection | Scene view | Shift+Left click |
+| Invert Snapping (Hold) | Scene view | Ctrl |
+| Toggle Snapping | Scene view | Shift+Tab |
+| Tool Menu | Scene view | Shift+Space |
+| Pivot Menu | Scene view | Period |
+| Move (Modal) | Scene view | G |
+| Rotate (Modal) | Scene view | R |
+| Scale (Modal) | Scene view | S |
+| Duplicate and Move | Scene view | Shift+D |
+| Clear Position | Scene view | Alt+G |
+| Clear Rotation | Scene view | Alt+R |
+| Clear Scale | Scene view | Alt+S |
+| Fly Forward | Scene view, while flying | W |
+| Fly Backward | Scene view, while flying | S |
+| Fly Left | Scene view, while flying | A |
+| Fly Right | Scene view, while flying | D |
+| Fly Up | Scene view, while flying | E |
+| Fly Down | Scene view, while flying | Q |
+| Fly Faster (Hold) | Scene view, while flying | Shift |
+| Cancel the Operation | Scene view, while transforming | Escape, Right button |
+| Confirm the Operation | Scene view, while transforming | Enter, Numpad Enter, Left button |
+| Constrain to X | Scene view, while transforming | X |
+| Constrain to Y | Scene view, while transforming | Y |
+| Constrain to Z | Scene view, while transforming | Z |
+| Constrain to the YZ Plane | Scene view, while transforming | Shift+X |
+| Constrain to the XZ Plane | Scene view, while transforming | Shift+Y |
+| Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
+| Erase a Typed Character | Scene view, while transforming | Backspace |
+| Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Leave the Game View | Game view | Shift+F1 |
+| Play / Pause | Timelines | Space |
+| Previous Frame | Timelines | Left arrow |
+| Next Frame | Timelines | Right arrow |
+| Delete | Timelines | Delete |
+| Parent Folder | Content Browser | Backspace |
+| Delete | Content Browser | Delete |
+| Rename | Content Browser | F2 |
+| Delete | Animation graph | Delete |
+| Copy | Animation graph | Ctrl+C |
+| Paste | Animation graph | Ctrl+V |
+| Frame All | Animation graph | F |
+| Pause / Resume | Performance panel | Space |
+<!-- end keymap-table -->

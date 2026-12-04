@@ -26,11 +26,13 @@ namespace Strata
 			"\"Any+MiddleDrag\" (Any: whatever else is held), \"RightClick\", \"Shift\" (held)) in the active preset or in `preset`; an action "
 			"without chords is unbound there on purpose. presets lists the built-in presets, active the one in use (the person's Editor.Keymap "
 			"preference, which preferences.set changes), conflicts any input two actions would both take (none in the built-in presets). "
-			"search narrows actions to those whose id, name or chords contain it (case ignored).",
+			"search narrows actions to those whose id, name or chords contain it (case ignored); markdown adds the whole preset as the Markdown "
+			"table Docs/Manual/Keymap.md holds.",
 			ObjectSchema({
 				{ "preset", { { "type", "string" }, { "enum", { EditorKeymap::c_StrataPreset, EditorKeymap::c_BlenderPreset } },
 					{ "description", "The preset to list (default: the active one)" } } },
-				{ "search", StringSchema("Only actions whose id, name or chords contain this text (case ignored)") } }),
+				{ "search", StringSchema("Only actions whose id, name or chords contain this text (case ignored)") },
+				{ "markdown", BoolSchema("Add 'markdown': the preset's every action as a Markdown table (Action, Where, Keys)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
 				CommandArguments arguments(parameters);
@@ -39,6 +41,7 @@ namespace Strata
 				EditorKeymapSettings::ApplyPreset(context.GetPreferences(), keymap);
 				const std::string preset = arguments.GetString("preset", keymap.GetPreset());
 				const std::string search = StringUtils::ToLower(arguments.GetString("search", ""));
+				const bool markdown = arguments.GetBool("markdown", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				const std::vector<std::string>& presets = keymap.GetPresets();
@@ -65,8 +68,11 @@ namespace Strata
 					if (conflict.Preset == preset)
 						conflicts.push_back(keymap.DescribeConflict(conflict));
 				}
-				return EditorCommandResult::Ok({ { "preset", preset }, { "active", keymap.GetPreset() }, { "presets", presets },
-					{ "actions", std::move(actions) }, { "conflicts", std::move(conflicts) } });
+				nlohmann::json result = { { "preset", preset }, { "active", keymap.GetPreset() }, { "presets", presets },
+					{ "actions", std::move(actions) }, { "conflicts", std::move(conflicts) } };
+				if (markdown)
+					result["markdown"] = EditorKeymapSettings::FormatMarkdownTable(keymap, preset);
+				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 	}
 

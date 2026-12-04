@@ -4360,8 +4360,12 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   conflicts and its map) list the active preset's actions through one cached table (`KeymapTable`, rebuilt on the
   keymap's version and the search), and their preset choice runs `preferences.set`. `editor.shortcuts {preset?, search?}`
   lists the same rows for agents (`EditorKeymapSettings::ListBindings`: id, name, scope, area, the chords as shown and as
-  `Parse` reads them) with the presets, the active one and its conflicts. The Scene view's Shift+Tab and Shift+Space are
-  read by `Panels/ViewportToolKeys`, a view tool, only while the mouse is over the view.
+  `Parse` reads them) with the presets, the active one and its conflicts; `markdown: true` adds the preset as the Markdown
+  table (`EditorKeymapSettings::FormatMarkdownTable`) that [Manual/Keymap.md](Manual/Keymap.md) holds between its
+  `keymap-table` markers, which `Docs.Manual.Keymap` compares with the keymap (a change of a chord, a name or an action
+  updates the manual's tables; the failing test prints the keymap's table). The Scene view's
+  Shift+Tab, Shift+Space and period are read by `Panels/ViewportToolKeys`, a view tool, only while the mouse is over the
+  view.
 - **Modal transform:** Blender's G, R and S (`viewport.modalMove`, `modalRotate`, `modalScale`; bound only in the Blender
   preset) start `Editor/ModalTransform` (no ImGui: tested with matrices and screen points) through
   `Panels/ViewportModalTool`, a view tool after the gizmo. It moves, turns or scales the selection from where the mouse

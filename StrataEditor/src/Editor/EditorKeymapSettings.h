@@ -49,6 +49,10 @@ namespace Strata
 
 		// Every action of the keymap with its chords in `preset`, in registration order; nothing for an unknown preset.
 		std::vector<Binding> ListBindings(const EditorKeymap& keymap, std::string_view preset);
+		// The bindings of `preset` as a Markdown table (Action, Where, Keys; "unbound" for an action the preset leaves without
+		// chords), one row per action in registration order, each line ending in a line break: the tables of
+		// Docs/Manual/Keymap.md, which Docs.Manual.Keymap compares with it. Empty for an unknown preset.
+		std::string FormatMarkdownTable(const EditorKeymap& keymap, std::string_view preset);
 		// Where a scope's actions work, as a person reads it: "Everywhere", "Scene view", "Scene view, while flying"...
 		const char* GetScopeTitle(KeymapScope scope);
 

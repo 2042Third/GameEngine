@@ -6,8 +6,10 @@
 #include <Strata/Core/JsonUtils.h>
 
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 namespace Strata::EditorKeymapSettings
@@ -84,6 +86,26 @@ namespace Strata::EditorKeymapSettings
 			bindings.push_back(std::move(binding));
 		}
 		return bindings;
+	}
+
+	std::string FormatMarkdownTable(const EditorKeymap& keymap, std::string_view preset)
+	{
+		const std::vector<Binding> bindings = ListBindings(keymap, preset);
+		if (bindings.empty())
+			return std::string();
+		std::string table = "| Action | Where | Keys |\n| --- | --- | --- |\n";
+		for (const Binding& binding : bindings)
+		{
+			std::string keys;
+			for (const std::string& chord : binding.Chords)
+			{
+				if (!keys.empty())
+					keys += ", ";
+				keys += chord;
+			}
+			table += fmt::format("| {} | {} | {} |\n", binding.Name, binding.Area, keys.empty() ? "unbound" : keys);
+		}
+		return table;
 	}
 
 	const char* GetScopeTitle(KeymapScope scope)
