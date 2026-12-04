@@ -1,5 +1,6 @@
 #include "UI/PropertyWidgets.h"
 
+#include "Editor/NumericExpression.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -155,35 +156,175 @@ namespace Strata
 			return FormatNumber(value, 0);
 		}
 
+		// Typing into a number field (one field at a time, as one has the keyboard): a click without movement on a field, or
+		// Tab from the field before it, replaces its drag with a text field whose text is evaluated as an expression
+		// (NumericExpression: "2*3", "+0.5" from the current value, "150cm") when it is confirmed: Enter, Tab (which then types
+		// into the next field of its row) or a click elsewhere. Escape, or a text that is no expression, leaves the value.
+		struct NumberTyping
+		{
+			ImGuiID Field = 0;   // The field typed into; 0: none
+			ImGuiID Pending = 0; // A field that types from the next frame it draws on (Tab moved there)
+			std::string Text;
+			std::string Initial;
+			int StartFrame = 0;
+			bool Activated = false;
+		};
+		NumberTyping s_Typing;
+
+		// How many frames a field may take to receive the keyboard focus it asked for before it stops typing (something else
+		// took the focus in between).
+		constexpr int c_TypingFocusFrames = 3;
+
+		struct TypingResult
+		{
+			bool Typing = false;          // The field showed its text field this frame
+			std::optional<double> Value;  // The value confirmed this frame, when it changed
+			bool Ended = false;           // Typing ended this frame (confirmed, Escape or a text that is no expression)
+			bool Tab = false;             // It ended on Tab: the next field of the row types next
+		};
+
+		std::string FormatTypedNumber(double value, bool integer)
+		{
+			return integer ? fmt::format("{}", static_cast<int64_t>(value)) : FormatNumber(static_cast<float>(value));
+		}
+
+		void StartTyping(ImGuiID field, double current, bool integer, bool mixed)
+		{
+			s_Typing.Field = field;
+			s_Typing.Pending = 0;
+			s_Typing.Text = mixed ? std::string() : FormatTypedNumber(current, integer);
+			s_Typing.Initial = s_Typing.Text;
+			s_Typing.StartFrame = ImGui::GetFrameCount();
+			s_Typing.Activated = false;
+		}
+
+		int OnTypingCallback(ImGuiInputTextCallbackData* data)
+		{
+			// ImGuiInputTextFlags_CallbackCompletion: Tab was pressed in the field (the field owns Tab, so it moves no focus).
+			if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion)
+				*static_cast<bool*>(data->UserData) = true;
+			return 0;
+		}
+
+		// The value a confirmed text gives: the expression's, within [min, max] (whole for integers); nothing when it is no
+		// expression or beyond what the field's type holds.
+		std::optional<double> EvaluateTyped(std::string_view text, double current, bool integer, double min, double max)
+		{
+			std::optional<double> value = NumericExpression::Evaluate(text, current);
+			if (!value)
+				return std::nullopt;
+			const double limit = integer ? static_cast<double>(std::numeric_limits<int64_t>::max()) : static_cast<double>(FLT_MAX);
+			if (std::abs(*value) > limit)
+				return std::nullopt;
+			if (integer)
+				*value = std::round(*value);
+			return std::clamp(*value, min, max);
+		}
+
+		// Draws the text field of the number field `field` (id `id`, `width` wide) while it types, and ends typing as it is
+		// confirmed or cancelled.
+		TypingResult DrawTyping(ImGuiID field, const char* id, double current, bool integer, double min, double max, bool mixed, float width)
+		{
+			TypingResult result;
+			if (s_Typing.Pending == field)
+				StartTyping(field, current, integer, mixed);
+			if (s_Typing.Field != field)
+				return result;
+			result.Typing = true;
+			const bool focus = !s_Typing.Activated;
+			if (focus)
+				ImGui::SetKeyboardFocusHere();
+			ImGui::SetNextItemWidth(width);
+			bool tab = false;
+			ImGui::InputText(id, &s_Typing.Text, ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackCompletion, OnTypingCallback, &tab);
+			if (ImGui::IsItemActive())
+			{
+				s_Typing.Activated = true;
+				if (!tab)
+					return result;
+			}
+			else if (!s_Typing.Activated)
+			{
+				// Still waiting for the focus asked for, unless something else took it.
+				if (ImGui::GetFrameCount() - s_Typing.StartFrame <= c_TypingFocusFrames)
+					return result;
+				s_Typing.Field = 0;
+				result.Ended = true;
+				return result;
+			}
+			// Ended: by Tab, or the field let go of the keyboard (Enter, Escape, a click elsewhere).
+			const bool cancelled = !tab && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+			if (!cancelled && s_Typing.Text != s_Typing.Initial)
+			{
+				result.Value = EvaluateTyped(s_Typing.Text, current, integer, min, max);
+				if (result.Value && *result.Value == current && !mixed)
+					result.Value.reset();
+			}
+			s_Typing.Field = 0;
+			result.Ended = true;
+			result.Tab = tab;
+			if (tab)
+				ImGui::ClearActiveID();
+			return result;
+		}
+
+		// After a field's drag: a click on it that did not move (released within the drag threshold, nothing changed) starts
+		// typing into it from the next frame on.
+		void TypeOnClick(ImGuiID field, double current, bool integer, bool mixed)
+		{
+			const ImGuiIO& io = ImGui::GetIO();
+			if (ImGui::IsItemDeactivated() && !ImGui::IsItemDeactivatedAfterEdit() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)
+				&& io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold)
+			{
+				StartTyping(field, current, integer, mixed);
+			}
+		}
+
+		// The field after this one in its row (DrawAxisFields' fields are "##Value" under the ID of their index) types next.
+		void TypeNextAxis(int axis)
+		{
+			ImGui::PushID(axis);
+			s_Typing.Pending = ImGui::GetID("##Value");
+			ImGui::PopID();
+		}
+
 		// A drag field of a float that shows its value as FormatNumber writes it, centered, or "--" when the selected entities'
-		// values differ; a value too wide for the field loses decimals (FitNumber) and shows whole in the field's tooltip. Typing
-		// in it (Ctrl+click, double click) shows three decimals. ImGui's own text of the field is drawn transparent (it cannot
-		// be formatted this way) except while typing. The probe records the field and the text it shows. Returns true when
-		// the value changed; `outFinished` tells when an edit ended.
+		// values differ; a value too wide for the field loses decimals (FitNumber) and shows whole in the field's tooltip.
+		// A click without movement types into it (NumberTyping). ImGui's own text of the field is drawn transparent (it cannot
+		// be formatted this way). The probe records the field and the text it shows. Returns true when the value changed;
+		// `outFinished` tells when an edit ended, `outTab` (when given) that typing ended on Tab.
 		bool DragFloatField(const char* id, float& value, float speed, float min, float max, bool mixed, float width, std::string_view probeKey,
-			bool& outFinished)
+			bool& outFinished, bool* outTab = nullptr)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const ImGuiID itemId = ImGui::GetID(id);
-			const bool typing = ImGui::TempInputIsActive(itemId);
+			outFinished = false;
+			const TypingResult typing = DrawTyping(itemId, id, value, false, min, max, mixed, width);
+			if (typing.Typing)
+			{
+				// The text field shows what is typed.
+				if (!probeKey.empty())
+					UI::ItemProbe::Record(probeKey);
+				if (outTab)
+					*outTab = typing.Tab;
+				if (!typing.Value)
+					return false;
+				value = static_cast<float>(*typing.Value);
+				outFinished = true;
+				return true;
+			}
+
 			ImGui::SetNextItemWidth(width);
 			float shown = ToShown(value);
-			if (!typing)
-				ImGui::PushStyleColor(ImGuiCol_Text, UI::WithAlpha(colors.Text, 0.0f));
-			const bool changed = ImGui::DragScalar(id, ImGuiDataType_Float, &shown, speed, &min, &max, c_FloatFormat);
-			if (!typing)
-				ImGui::PopStyleColor();
+			ImGui::PushStyleColor(ImGuiCol_Text, UI::WithAlpha(colors.Text, 0.0f));
+			// Typing is the field's own (NumberTyping), not ImGui's Ctrl+click.
+			const bool changed = ImGui::DragScalar(id, ImGuiDataType_Float, &shown, speed, &min, &max, c_FloatFormat, ImGuiSliderFlags_NoInput);
+			ImGui::PopStyleColor();
 			if (changed)
 				value = shown;
 			outFinished = ImGui::IsItemDeactivatedAfterEdit();
-			if (ImGui::TempInputIsActive(itemId))
-			{
-				// ImGui's text field shows what is typed.
-				if (!probeKey.empty())
-					UI::ItemProbe::Record(probeKey);
-				return changed;
-			}
+			TypeOnClick(itemId, value, false, mixed);
 
 			const ImVec2 itemMin = ImGui::GetItemRectMin();
 			const ImVec2 itemMax = ImGui::GetItemRectMax();
@@ -202,6 +343,30 @@ namespace Strata
 				ImGui::SetTooltip("%s", full.c_str());
 			if (!probeKey.empty())
 				UI::ItemProbe::Record(probeKey, true, 0, text);
+			return changed;
+		}
+
+		// A drag field of a whole number (ImGuiDataType_S32 or U32) as wide as its cell, showing `format` (a value's or a
+		// choice's text), typed into like a float's (NumberTyping). Returns true when the value changed.
+		template<typename T>
+		bool DragIntegerField(ImGuiDataType type, T& value, float speed, T min, T max, const char* format, bool mixed, bool& outFinished)
+		{
+			const ImGuiID itemId = ImGui::GetID("##Value");
+			outFinished = false;
+			const TypingResult typing = DrawTyping(itemId, "##Value", static_cast<double>(value), true, static_cast<double>(min), static_cast<double>(max), mixed,
+				-FLT_MIN);
+			if (typing.Typing)
+			{
+				if (!typing.Value)
+					return false;
+				value = static_cast<T>(*typing.Value);
+				outFinished = true;
+				return true;
+			}
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			const bool changed = ImGui::DragScalar("##Value", type, &value, speed, &min, &max, format, ImGuiSliderFlags_NoInput);
+			outFinished = ImGui::IsItemDeactivatedAfterEdit();
+			TypeOnClick(itemId, static_cast<double>(value), true, mixed);
 			return changed;
 		}
 
@@ -459,7 +624,8 @@ namespace Strata
 				ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 				const std::string probe = options.ProbeKey.empty() ? std::string() : ProbeKey(ProbeKey(options.ProbeKey, names[axis]), "Value");
 				bool finished = false;
-				if (DragFloatField("##Value", values[axis], speed, min, max, mixed, std::max(slot - labelWidth, 1.0f), probe, finished))
+				bool tab = false;
+				if (DragFloatField("##Value", values[axis], speed, min, max, mixed, std::max(slot - labelWidth, 1.0f), probe, finished, &tab))
 				{
 					result.Changed = true;
 					result.ChangedComponents[static_cast<size_t>(axis)] = true;
@@ -467,6 +633,8 @@ namespace Strata
 				ImGui::PopStyleVar();
 				result.Finished |= finished;
 				ImGui::PopID();
+				if (tab && axis + 1 < count)
+					TypeNextAxis(axis + 1);
 			}
 			if (stacked)
 				ImGui::PopStyleVar();
@@ -1058,9 +1226,8 @@ namespace Strata
 				int32_t& number = std::get<int32_t>(value);
 				const int32_t min = property.HasRange() ? static_cast<int32_t>(property.Min) : std::numeric_limits<int32_t>::min();
 				const int32_t max = property.HasRange() ? static_cast<int32_t>(property.Max) : std::numeric_limits<int32_t>::max();
-				ImGui::SetNextItemWidth(-FLT_MIN);
-				result.Changed = ImGui::DragScalar("##Value", ImGuiDataType_S32, &number, GetSpeed(property, 0.2f), &min, &max, options.Mixed ? c_MixedText : "%d");
-				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
+				result.Changed = DragIntegerField(ImGuiDataType_S32, number, GetSpeed(property, 0.2f), min, max, options.Mixed ? c_MixedText : "%d", options.Mixed,
+					result.Finished);
 				if (!options.ProbeKey.empty())
 					UI::ItemProbe::Record(options.ProbeKey);
 				continuous = true;
@@ -1093,10 +1260,8 @@ namespace Strata
 					for (const char character : options.ZeroLabel)
 						zeroLabel += character == '%' ? std::string("%%") : std::string(1, character);
 				}
-				ImGui::SetNextItemWidth(-FLT_MIN);
-				result.Changed = ImGui::DragScalar("##Value", ImGuiDataType_U32, &number, GetSpeed(property, 0.2f), &min, &max,
-					options.Mixed ? c_MixedText : (zeroLabel.empty() ? "%u" : zeroLabel.c_str()));
-				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
+				result.Changed = DragIntegerField(ImGuiDataType_U32, number, GetSpeed(property, 0.2f), min, max,
+					options.Mixed ? c_MixedText : (zeroLabel.empty() ? "%u" : zeroLabel.c_str()), options.Mixed, result.Finished);
 				if (!options.ProbeKey.empty())
 				{
 					const std::string shown = options.Mixed ? std::string(c_MixedText) : (zeroLabel.empty() ? std::to_string(number) : std::string(options.ZeroLabel));

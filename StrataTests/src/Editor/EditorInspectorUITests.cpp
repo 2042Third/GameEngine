@@ -158,3 +158,141 @@ TEST_SUITE("Editor.UI.Daily.Numbers")
 		CHECK(label.Max.x <= value.Min.x);
 	}
 }
+
+namespace
+{
+
+	// Types into a number field the way a person does: a click without movement, the text (it replaces what the field held),
+	// then a key that confirms (Enter or Tab) or Escape.
+	void TypeInto(InspectorEditor& editor, std::string_view probeKey, std::string_view text, ImGuiKey confirm = ImGuiKey_Enter)
+	{
+		editor.ClickAt(editor.Probe(probeKey).GetCenter());
+		editor.Frames(2);
+		editor.Harness.TypeText(text);
+		editor.Frames(1);
+		editor.Harness.SetKey(confirm, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(confirm, false);
+		editor.Frames(2);
+	}
+
+	glm::vec3 Translation(InspectorEditor& editor, UUID id)
+	{
+		return editor.Get(id).GetComponent<TransformComponent>().Translation;
+	}
+
+}
+
+TEST_SUITE("Editor.UI.Daily.Typing")
+{
+	TEST_CASE("A click without movement types into a number field; expressions are evaluated and each confirmed value is one undo step")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+
+		// The click alone changes nothing and shows a text field (the probe then records no shown text).
+		editor.ClickAt(editor.Probe("Inspector.Transform.Translation.X.Value").GetCenter());
+		editor.Frames(3);
+		CHECK(editor.Probe("Inspector.Transform.Translation.X.Value").Text.empty());
+		CHECK(ImGui::GetIO().WantTextInput);
+		CHECK(Translation(editor, id) == glm::vec3(1.0f, 2.0f, 3.0f));
+		editor.Harness.TypeText("2*3");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		CHECK(Translation(editor, id) == glm::vec3(6.0f, 2.0f, 3.0f));
+		CHECK(editor.Probe("Inspector.Transform.Translation.X.Value").Text == "6");
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+
+		// Relative to the value, and with units.
+		TypeInto(editor, "Inspector.Transform.Translation.Y.Value", "+0.5");
+		CHECK(Translation(editor, id).y == doctest::Approx(2.5f));
+		TypeInto(editor, "Inspector.Transform.Translation.Z.Value", "150cm");
+		CHECK(Translation(editor, id).z == doctest::Approx(1.5f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 3);
+
+		// Garbage and Escape leave the value and the history as they were.
+		TypeInto(editor, "Inspector.Transform.Translation.X.Value", "2+*");
+		TypeInto(editor, "Inspector.Transform.Translation.X.Value", "1/0");
+		TypeInto(editor, "Inspector.Transform.Translation.X.Value", "42", ImGuiKey_Escape);
+		CHECK(Translation(editor, id).x == 6.0f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 3);
+		CHECK_FALSE(ImGui::GetIO().WantTextInput);
+
+		// Rotations take degrees.
+		TypeInto(editor, "Inspector.Transform.Rotation.Y.Value", "90/2");
+		CHECK(editor.Probe("Inspector.Transform.Rotation.Y.Value").Text == "45");
+	}
+
+	TEST_CASE("Tab confirms a field and types into the next axis")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		TypeInto(editor, "Inspector.Transform.Translation.X.Value", "4", ImGuiKey_Tab);
+		CHECK(Translation(editor, id).x == 4.0f);
+		// Y types now: its text replaced by what comes next.
+		CHECK(ImGui::GetIO().WantTextInput);
+		CHECK(editor.Probe("Inspector.Transform.Translation.Y.Value").Text.empty());
+		editor.Harness.TypeText("5");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Tab, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Tab, false);
+		editor.Frames(2);
+		editor.Harness.TypeText("6");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		CHECK(Translation(editor, id) == glm::vec3(4.0f, 5.0f, 6.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 3);
+		CHECK_FALSE(ImGui::GetIO().WantTextInput);
+	}
+
+	TEST_CASE("A drag still drags, and types nothing")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		const ImVec2 start = editor.Probe("Inspector.Transform.Translation.X.Value").GetCenter();
+		editor.Harness.MoveMouse(start);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 4; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + 10.0f * static_cast<float>(step), start.y));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(Translation(editor, id).x > 1.5f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		CHECK_FALSE(ImGui::GetIO().WantTextInput);
+		CHECK_FALSE(editor.Probe("Inspector.Transform.Translation.X.Value").Text.empty());
+	}
+
+	TEST_CASE("Whole-number fields type expressions too, rounded")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Probe", { { "components", { { "ReflectionProbe", { { "Priority", 2 } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(3);
+		TypeInto(editor, "Inspector.ReflectionProbe.Priority", "2*3+0.4");
+		const nlohmann::json values = editor.Run("component.get", { { "entity", UUIDToJson(id) }, { "component", "ReflectionProbe" } });
+		CHECK(values["values"]["Priority"] == 6);
+		TypeInto(editor, "Inspector.ReflectionProbe.Priority", "-1");
+		CHECK(editor.Run("component.get", { { "entity", UUIDToJson(id) }, { "component", "ReflectionProbe" } })["values"]["Priority"] == -1);
+	}
+}

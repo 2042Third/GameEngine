@@ -2133,7 +2133,7 @@ TEST_SUITE("Editor.UI.Inspector")
 		harness.Frame(draw);
 		const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Test.Zero");
 		REQUIRE(field);
-		// The field's text, as Ctrl+click shows it for typing, copied to the harness's clipboard.
+		// The field's text, as a click (Ctrl+click too) shows it for typing, copied to the harness's clipboard.
 		const auto press = [&](ImGuiKey key, bool down)
 		{
 			harness.SetKey(key, down);
@@ -2146,12 +2146,15 @@ TEST_SUITE("Editor.UI.Inspector")
 		harness.Frame(draw);
 		harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		harness.Frame(draw);
+		// The click types into the field, which takes the keyboard in the frames after it.
+		harness.Frame(draw);
+		harness.Frame(draw);
 		press(ImGuiKey_A, true);
 		press(ImGuiKey_A, false);
 		press(ImGuiKey_C, true);
 		press(ImGuiKey_C, false);
 		press(ImGuiMod_Ctrl, false);
-		CHECK(harness.GetClipboard() == "0.000");
+		CHECK(harness.GetClipboard() == "0");
 		// The field stays in the probe while it is typed in.
 		CHECK(UI::ItemProbe::Find("Test.Zero").has_value());
 		// Showing it changed nothing.
