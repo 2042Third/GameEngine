@@ -8119,7 +8119,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 ### Overlays
 
 - Overlays (`SceneRenderOptions`, all off by default) are drawn after post-processing with exact display
-  colors into the output texture (then copied into an external target): the infinite ground grid, the
+  colors into the output texture (then copied into an external target): the infinite grid (on the ground, or on the
+  plane x = 0 or z = 0 that an axis view faces: `SceneRenderOptions::GridPlane`, carried in `GridParameters::Plane`; its
+  levels go by `GridMajorEvery`, each faded in as the one below grows denser than a few pixels, so some level shows at
+  any zoom, and `GridFadeDistance` 0 never fades; the editor fades perspective views at `max(100 m, 10 * orbit
+  distance)` and orthographic ones not at all: `ViewportView::SetEditorGrid`), the
   selection outline (from the entity-ID buffer, so alpha-blended surfaces get none; glass writes its ids and is
   outlined) and `DebugDraw` line
   lists, depth-tested against the scene or always on top. Fill a `DebugDraw` each frame (gameplay

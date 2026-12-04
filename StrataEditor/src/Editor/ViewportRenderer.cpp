@@ -1,5 +1,6 @@
 #include "Editor/ViewportRenderer.h"
 
+#include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/EditorViewport.h"
@@ -46,11 +47,37 @@ namespace Strata
 			view.Notice = "The scene has no primary camera: showing the editor camera";
 		}
 		view.Camera = context.GetViewport().GetCamera().GetSceneCamera(aspectRatio);
+		view.SetEditorGrid(context.GetViewport().GetCamera());
 		view.EditorOverlays = true;
 		// The editor camera asked for by name is always a view for working on the scene (the Scene view while the game
 		// plays); the automatic choice's fallback while playing shows the running game as it is.
 		view.EditorView = source == ViewportCameraSource::Editor || context.GetSceneState() != SceneState::Play;
 		return view;
+	}
+
+	void ViewportView::SetEditorGrid(const EditorCamera& camera)
+	{
+		GridPlane = SceneGridPlane::XZ;
+		if (camera.IsOrthographic())
+		{
+			// An axis view faces its plane; free orthographic views keep the ground.
+			switch (camera.GetAxis())
+			{
+				case SceneViewAxis::Front:
+				case SceneViewAxis::Back:
+					GridPlane = SceneGridPlane::XY;
+					break;
+				case SceneViewAxis::Right:
+				case SceneViewAxis::Left:
+					GridPlane = SceneGridPlane::YZ;
+					break;
+				default:
+					break;
+			}
+			GridFadeDistance = 0.0f;
+			return;
+		}
+		GridFadeDistance = std::max(c_MinGridFadeDistance, c_GridFadePerDistance * camera.GetDistance());
 	}
 
 	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio)
@@ -389,6 +416,8 @@ namespace Strata
 		if (overlays)
 		{
 			options.ShowGrid = settings.ShowGrid;
+			options.GridPlane = view.GridPlane;
+			options.GridFadeDistance = view.GridFadeDistance;
 			// The selection's subtrees: outlined, and the entities whose colliders and light ranges are drawn.
 			if (settings.ShowSelectionOutline || settings.ShowSceneGizmos)
 				UpdateSelectionSubtrees(context, scene);

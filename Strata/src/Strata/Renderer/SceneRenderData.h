@@ -558,12 +558,12 @@ namespace Strata
 		{
 			glm::vec4 MinorColor;
 			glm::vec4 MajorColor;
-			glm::vec4 AxisXColor;
-			glm::vec4 AxisZColor;
+			glm::vec4 AxisUColor; // The plane's first axis (SceneGridPlane)
+			glm::vec4 AxisVColor; // Its second axis
 			float Spacing;
 			float MajorEvery;
-			float FadeDistance;
-			float Padding;
+			float FadeDistance; // 0: no fade with distance
+			float Plane;        // SceneGridPlane as a float: 0 XZ, 1 XY, 2 YZ
 		};
 		static_assert(sizeof(GridParameters) == 80);
 

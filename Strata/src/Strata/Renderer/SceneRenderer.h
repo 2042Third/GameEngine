@@ -81,6 +81,15 @@ namespace Strata
 		static SceneCamera FromEntity(const Scene& scene, Entity entity, float aspectRatio);
 	};
 
+	// The world plane through the origin the editor grid lies on (SceneRenderOptions::GridPlane): the ground, or the plane
+	// an orthographic front or side view faces.
+	enum class SceneGridPlane : uint8_t
+	{
+		XZ = 0, // The ground, y = 0
+		XY,     // The front plane, z = 0
+		YZ      // The side plane, x = 0
+	};
+
 	// A camera's lens, for depth of field (SceneRenderOptions::Lens). It stays out of SceneCamera, whose whole value is the
 	// shadow cascades' cache key, so focusing never redraws shadows.
 	struct CameraLens
@@ -478,16 +487,20 @@ namespace Strata
 		// The overlays below are drawn over the finished image (after tone mapping and anti-aliasing) with exact display
 		// colors; all of them are off by default.
 
-		// Infinite ground grid on the y = 0 plane, hidden behind scene geometry: minor lines every GridSpacing world units,
-		// a major line every GridMajorEvery lines, the X axis in GridAxisXColor and the Z axis in GridAxisZColor. It fades out
-		// between half the fade distance and the fade distance from the camera.
+		// Infinite grid on a world plane through the origin (GridPlane: the ground, y = 0, by default), hidden behind scene
+		// geometry: minor lines every GridSpacing world units, a major line every GridMajorEvery lines, the axes in their
+		// colors (GridAxisXColor, GridAxisYColor, GridAxisZColor). Where lines get denser than the pixels, the next coarser
+		// level (GridMajorEvery times the spacing) takes over, so some level always shows. It fades out between half the fade
+		// distance and the fade distance from the camera; 0 never fades (orthographic views, whose distance means nothing).
 		bool ShowGrid = false;
+		SceneGridPlane GridPlane = SceneGridPlane::XZ;
 		float GridSpacing = 1.0f;
 		uint32_t GridMajorEvery = 10;
 		float GridFadeDistance = 100.0f;
 		glm::vec4 GridMinorColor = { 0.5f, 0.5f, 0.5f, 0.35f };
 		glm::vec4 GridMajorColor = { 0.6f, 0.6f, 0.6f, 0.6f };
 		glm::vec4 GridAxisXColor = { 0.9f, 0.2f, 0.2f, 1.0f };
+		glm::vec4 GridAxisYColor = { 0.3f, 0.8f, 0.25f, 1.0f };
 		glm::vec4 GridAxisZColor = { 0.2f, 0.35f, 0.95f, 1.0f };
 
 		// Entities outlined as selected: OutlineWidth pixels around their visible silhouette. The outline follows the
