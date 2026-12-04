@@ -5123,7 +5123,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes) | 17 MiB | 17 MiB | 68 MiB | 68 MiB |
-| Global illumination per view (scenes that ask for it; Low's layout 27.3 MiB) | none | none | 175.4 MiB | 175.4 MiB |
+| Global illumination per view (scenes that ask for it; Low's layout 28.1 MiB) | none | none | 186.0 MiB | 186.0 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
@@ -6391,7 +6391,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 Global illumination is world-space radiance cascades over a voxel clipmap of the geometry pool: probes in the world trace
 rays through a voxel copy of the scene around the camera, lit by the sun, the sky and glowing surfaces every frame, whatever
 the screen shows. No light comes from the screen (no depth-buffer tracing, no previous frame's image). The field keeps a
-**history in probe space** (wave 9, History below): every frame the rays turn and the coarser probe lattices move, and each
+**history in probe space** (wave 9, History below): every frame the rays turn (a cycle of 32 rotations), and each
 probe of the field blends what it saw into what it holds, so the blotches one set of directions leaves average away; the
 same frames give the same field, bit for bit, and the history depends on the world and the renderer's frame count, never on
 the screen or the clock. The camera inputs are continuous: the voxel levels' blends and the field's fade by distance, the probes' moves
@@ -6421,10 +6421,10 @@ probe-field levels and local lights follow.
 - **Layout** (`R/GlobalIlluminationLayout.h`, `Renderer.GlobalIlluminationLayout`): per quality level the voxel levels
   (High four of 128 x 64 x 128 voxels from 10 cm, Low three of 64 x 32 x 64 from 20 cm, each level twice the voxel size of
   the one before) and the probe cascades (High four from 0.5 m, 16 to 1,024 directions; Low three from 1 m). Memory per view
-  that runs GI (`GetMemory`, the same at every output size, the frame's work and region lists included): 175.4 MiB at High,
-  27.3 MiB at Low (the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
-  of moving objects 3.1 and 1.5, the field's history 19.7 and 2.5: cascade 0's state, its frame's faces and the running
-  means, 224 bytes a probe, and the mover regions);
+  that runs GI (`GetMemory`, the same at every output size, the frame's work and region lists included): 186.0 MiB at High,
+  28.1 MiB at Low (the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
+  of moving objects 3.1 and 1.5, the field's history 30.2 and 3.3: cascade 0's state and its running means in single
+  precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions);
   `SceneRenderer::GetGlobalIlluminationMemoryBytes` adds the
   scene's material table (4 KiB for 256 materials, doubling as it grows). A frame that wants none releases everything
   (`ReleaseGlobalIllumination`), and so do the render targets' release and a `SetQuality` that changes the row.
@@ -6774,53 +6774,89 @@ probe-field levels and local lights follow.
   in the one and 4.08 to 4.51 in the other, the frame's time following by 0.17 ms at most. Compare builds only by
   interleaved runs, and judge the stage by the medians of several. Without GI nothing of it runs, and the forward
   shaders hold none of it (the join).
-- **History** (wave 9, G1; `GI/FieldReduce.comp`, `SceneRendererGlobalIllumination.cpp`'s `SetFrameTurn` and
-  `SettleGlobalIllumination`; the rule: Lighting, History). One set of ray directions and one place of the coarser
-  lattices leave the field's error in fixed places: clouds on walls a probe spacing wide, which no filter of one frame
-  removes. So every frame turns every cascade's rays by the frame's rotation (`GlobalIllumination::GetFrameRotation`, an
-  R3 sequence of rotations from the renderer's frame count, never the clock; `RotateFrameDirection`, the sky's lookup
-  too) and, at High (`GlobalIlluminationLayout::OffsetsLattices`), moves the lattices of cascades 1 and up by the frame's
-  offset (`GetFrameLatticeOffset`: a centered R-sequence, consecutive frames at least 0.35 of a cell apart; the merge's
-  parents follow, `GetParentCoordinate`). Low keeps its lattices: its 1 m probes moved into the sealed room's walls and
-  leaked up to 5.6% of the open room's light. Cascade 0's probes stay where their history holds them, and each blends:
-  - **two running means in a row.** The first (`FieldMean`, `FieldIrradianceMean`) takes the frame's faces and
-    harmonics with the weight 1 / n, n the frames the probe accumulated, at most `c_GIHistoryFrames` (32); the second,
-    what is drawn (`Field`, `FieldIrradiance`), follows the first with twice that weight (at most a third). Two means
-    leave about as much of each frame's error as one, but a frame moves the drawn field by about the square of its
-    weight, so a still or strafing view does not shimmer as the rays turn (one mean of 32 frames: the fence's strafe
-    flickered ten times its bound). The depth moments blend once. Re-injection reads the frame's faces alone
-    (`FrameField`).
+- **History** (wave 9, G1; `GI/FieldReduce.comp`, `SceneRendererGlobalIllumination.cpp`'s `SetFieldHistory` and
+  `SettleGlobalIllumination`; the rule: Lighting, History). One set of ray directions leaves the field's error in fixed
+  places: clouds on walls a probe spacing wide, which no filter of one frame removes. So every frame turns every cascade's
+  rays by the frame's rotation (`GlobalIllumination::GetFrameRotation` of the history's frame count, never the clock: an
+  R3 sequence of rotations that repeats every `c_GIHistoryTurns` (32) frames, its turn 0 the identity;
+  `RotateFrameDirection`, the sky's lookup too). The probes stay where they are: moving the coarser cascades' lattices
+  too (an experiment of the first round, removed) took light off surfaces their probes came near in some frames (the
+  white furnace's sphere 0.958 of today's at its center, a glowing closed box 8-14% low), and Low's 1 m probes leaked
+  into the sealed room. Cascade 0's probes blend:
+  - **two running means in a row.** The first (`FieldMean`, `FieldIrradianceMean`, RGBA32F) takes the frame's faces and
+    harmonics with the weight 1 / n, n the frames the probe accumulated, at most the frame's longest
+    (`GlobalIlluminationConstants::HistoryLimits.x`, `c_GIHistoryFrames`: 256); the second, what is drawn (`Field`,
+    `FieldIrradiance`, RGBA16F), follows the first with twice that weight (at most a third). Two means leave about as much
+    of each frame's error as one, but a frame moves the drawn field by about the square of its weight, so a still or
+    strafing view does not shimmer as the rays turn. A still view's means average the cycle of turns over and over, so
+    what is drawn comes to rest: the means are single precision (in half precision a step under half a unit in the last
+    place of the value never arrived, and a mean of 256 frames stood a few percent off), and the drawn field moves by at
+    least a unit in its last place toward the mean while it differs (`BlendDrawn`). The depth moments blend once.
+    Re-injection reads the frame's faces alone (`FrameField`, kept only by layouts that bounce: `HistoryLimits.y`).
   - **Where the light changed the history is short** (`UpdateHistory`, per face, in the face's own noise, learned from
     consecutive frames): two frames running further than `c_GIHistoryChange.x` noises on one side (a light switched, a
     door opened), or a running mean of the distances further than `c_GIHistoryDrift.x` (a light that keeps moving), cut
-    n down to the frame alone. One frame alone never does: the Cornell box's probes beside the panel catch it with one
-    ray in some turns, and those frames are the light the history must average.
+    n down to the frame alone. The drift's mean takes only frames within `c_GIHistoryDriftClamp` noises (a further one
+    counts as 0): the Cornell box's probes beside the panel catch it with one ray in some turns, eight turns of the cycle
+    running, and those frames are the light the history must average, not a drift. One frame alone never cuts n.
   - **Movers** (`GIHistoryRegion`, t61, at most `c_GIMaxHistoryRegions`): around the bounds of a mover that moved since
     the frame before, here and where it was, n is at most as long as the probe's own noise needs, (r /
     `c_GIHistoryMoverNoise`)^2 for a face's frame-to-frame spread r over its light, at least `c_GIHistoryMoverFrames`
-    (3), rising to the full length from 2 to 6 spacings away (`c_GIHistoryMoverReach`). A mover that waits or stands still
-    is no region. A probe that relocated (`c_GIHistoryMove`) starts its mean again, and what is drawn still eases there
-    over `c_GIHistoryOutputFrames` frames (the closed room's box pushing the floor's probes: a second difference of 58%
-    without that, 12.8% with it, 19.1% before the history).
-  - **Restarts:** a cut, another render scene, a probe that scrolled in or was dead start again; a light jump (the sun
-    turning more than `c_GIHistorySunJumpRadians` in a frame, appearing or going; the sun's color, the ambient light or the
-    environment's parameters changing by more than `c_GIHistoryLightJump`; another cube) restarts the whole history
-    (`SetFieldHistory(false)`). While the bounces build after a restart (`GISettleFrames`) the rays stand still (the
-    identity turn, n 1: each bounce takes the frame before's settled field), then the history takes in the settled light:
-    `GlobalIlluminationSettled` waits `c_GIHistorySettleFrames` (48) more and `GIHistoryFrames` and the inputs' stable
-    frames at least as many (`c_GIMaxSettleFrames` 86; captures wait at most 102 frames).
-  Measured (High, 1920 x 1080, look-dev's gi shots against `research/gi/before-high`, `blotch.py`'s residual): the
-  Cornell box 5.90% to 4.96%, the sun room 4.70% to 3.69%, with the sun high 4.92% to 4.30%, its red floor 4.04% to
-  3.22%, its lit picture 5.01% to 3.99%; the lattices' move gives 0.7, 0.2 and 0.3 points of those (5.65%, 3.86% and
-  4.58% without it). Motion (`captures/gi/g1/motion-*`, 960 x 540 gi views): the light switched on is within 1% of its
-  settled image in the mean of the 32 px blocks 4 frames later (the largest block within 2.7% after 15, the bounces'
-  climb); a mover's shade at rest within 4% for every block 3 frames after it stopped; after a sun that moved 0.5 degrees
-  a frame (a jump every frame: the field of the identity turn) the history takes the clouds away over 12 to 30 frames
-  (2.6% in the mean); a 3 m strafe's last frame is a fresh renderer's settled there within 3.3% for a block and 0.76% for
-  their mean. Settled still frames wander: blocks of the Cornell box move up to 3% in a second and 5.7% in two (0.3% in
-  the mean). Cost: `GPU.RadianceCascades` 4.17 to 4.45 ms in the sun room at 1920 x 1080 (+0.2 to 0.5 ms over the
-  look-dev shots), 4.55 and 4.51 ms at 3840 x 2160 in the sun room and the yard (`PerfGPU.Renderer`'s "Global
-  illumination's cost at 3840x2160", one run: 4.24 and 4.28 ms before); memory 19.7 MiB more at High, 2.5 MiB at Low.
+    (3), rising to the frame's longest from 2 to 6 spacings away (`c_GIHistoryMoverReach`). A mover keeps its region for
+    `c_GIHistoryMoverRestFrames` (8) frames after it stopped (a running mean forgets as 1 / n: a history that grew while
+    the shade came would keep a share of the approach for as long again), and so does a mover handed over to the static
+    layer at the end of its rest, while any fade runs and 8 frames after (the static voxels' light about it is not the
+    movers' layer's: a third more or less on the floor beside the Cornell box's prop). A probe that relocated
+    (`c_GIHistoryMove`) starts its mean again, and what is drawn still eases there over `c_GIHistoryOutputFrames` frames.
+  - **Light that changes** (`SettleGlobalIllumination`, `GlobalIllumination::GetLightChange`, in jumps: the sun's turn
+    over `c_GIHistorySunJumpRadians`, its color's and the ambient light's change over `c_GIHistoryLightJump` of their
+    largest component, the environment's intensity over `c_GIHistoryLightJump` of itself and its rotation over
+    `c_GIHistorySunJumpRadians`; infinite where the sun appeared or went or the cube changed). A frame whose light changed
+    by more than a jump (`LightJumped`), and the first frame of a history (a cut, another render scene, a pending frame, a
+    frame after one without the field), hold that frame alone, and while the bounces build up after it (`GISettleFrames`)
+    the history is at most a frame more each frame, up to `c_GIHistoryJumpFrames` (4): every probe follows the new light
+    at once, the rays turning from its first frame, nothing is wiped, and the history then grows a frame at a time. Light
+    that changes by less keeps at most `c_GIHistoryJumpFrames` jumps of its change (the longest is 4 / change frames): a
+    sun on its course trails by about two jumps whatever its speed.
+  - **Settled:** `GlobalIlluminationSettled` waits for the bounces (`GISettleFrames`) and then `c_GIHistorySettleFrames`
+    (48) frames of history with the light's inputs unchanged; from then on no 32 px block of a still gi view changes by
+    more than `c_GISettleChange` (0.25%) a frame in the sun room, the yard and a glowing closed box (0.07-0.11%), 0.27% in
+    the Cornell box (its probes beside the panel), and 64 frames later every block is within 0.45% of what it showed
+    (1.26% in the Cornell box). One bounce settles with its voxels, as before the history.
+  Measured (High, 1920 x 1080, look-dev's gi shots, `blotch.py`'s residual of a quadratic fit over flat regions; main's
+  binary against this one's, the same day): the Cornell box 5.90% to 5.57%, the sun room 4.70% to 3.86%, with the sun
+  high 4.92% to 4.69%, with no sun 4.08% to 3.50%, its red floor 4.04% to 3.47%, its lit picture 5.01% to 4.17%; at Low
+  (the row set to Low in the project) 8.77% to 7.29%, 28.8% to 24.3%, 46.6% to 24.7%, 17.1% to 9.7% with no sun and
+  30.3% to 19.2% (its 1 m probes leave whole cells; in the sun-high shot its floor and side walls read brighter than
+  with the fixed rays, which left the floor black). `GPU.SceneRenderer.GlobalIlluminationBounce`'s "The field's history
+  takes the blotches away" measures the regions' residual over 8 frames at 960 x 540: the sun room 3.72-3.74% (4.56%
+  with every frame's rays unturned, the field before the history), the Cornell box 7.12-7.15% (7.84%); what stays is not
+  the rays' (the probes' places, the gather's weights, the walls' colors bleeding). Motion (`captures/gi/g1/motion-*`,
+  960 x 540 gi views of the tests' rooms, 32 px blocks): a light switched on is within 1% of its settled image in the
+  blocks' mean 23 frames later (main's field 7), an emissive panel 36 (5); a 3 m strafe's last frame is a fresh
+  renderer's settled there within 0.52% for a block and 0.11% for their mean; a mover's rest ends within 2.23% and 0.39%
+  of a fresh renderer's (the hand-over's light arrives over 20 frames where main's took 4-8); a sun at 0.05 degrees a
+  frame steps no block by more than 14% a frame where main's fixed rays stepped them by up to 89%, and trails: 16-26%
+  for a block and 3.7-7.4% in their mean from a renderer settled at its sun, every 30 frames (main's 0.2-0.6% and
+  0.1-0.3%; two settled renderers of one sun differ by up to 2% and 0.3%). "A slowly turning sun's bounce follows it
+  without popping" reads 7.4% and 1.75% at its end, its largest step 2.7%. Amortized marches (two points measured,
+  neither kept): one sub-ray instead of 2 x 2 in cascades 1 and 2 cut `GPU.RadianceCascades` from 4.34 to 3.71 ms
+  (median, the Cornell box) and from 4.98 to 3.18 ms (the sun room) but left the Cornell box's still blocks stepping
+  17.5% a frame (the sub-rays' aliasing turns with the rays); half of cascade 0's probes a frame (by parity, where the
+  history goes on) kept convergence and blotch (3.75% and 7.14%) and read 4.73 and 5.72 ms, nothing saved within these
+  runs' spread of a millisecond or more; both together read 2.48 and 4.39 ms, with the sub-rays' steps. Cost (main's
+  Release binary against this one's, three interleaved rounds under `PerfLock`, medians): at 1920 x 1080 (look-dev's gi
+  shots, High, no AA) `GPU.RadianceCascades` 0.12-0.69 ms more (the Cornell box 3.98 to 4.47 ms, the sun room 4.23 to
+  4.35, the yard 4.10 to 4.79), `GPU.Opaque` 0.01 ms more (0.31 to 0.33 ms in the sun room) and the frame's GPU time
+  0.13-0.71 ms more (the sun room 4.82 to 4.95 ms, the yard 4.86 to 5.57); at 3840 x 2160 (`PerfGPU.Renderer`'s "Global
+  illumination's cost at 3840x2160") the stage 4.13 to 4.64 ms in the sun room and 4.12 to 4.65 ms in the yard,
+  `GPU.Opaque` 1.10 to 1.13 ms in the sun room (the yard read 1.09 against 0.88 ms, one of `GPU.Opaque`'s two readings,
+  above), the frame 8.69 to 9.23 ms and 8.21 to 8.68 ms; the moving objects' case 4.16 to 4.72 ms moving and 4.13 to
+  4.72 ms at rest. The history costs about half a millisecond of the stage at either size. One block of 60 frames of the
+  moving objects' case read 5.6-6.8 ms in every run of either binary (the fifth or the sixth, resting or moving: main's
+  6.25, 6.26 and 6.35 ms): a block holds the same work as its neighbours (the warm-up takes the rest and the fades), so
+  it is the slow reading of "Two modes" (above), not the boxes' work. Memory: 30.2 MiB more at High than without the
+  history, 3.3 MiB at Low (Layout, above).
 - **The join** (`Scene/Forward.frag.slang`'s `ShadeLitSurface`, `Include/IndirectLight.slang`'s `GatherIndirectField`):
   where the scene asked and the frame's field is used (ran, not pending), `FrameConstants::ReflectionParams.y` is 1 and `.z`
   the intensity (clamped to [0, 4], non-finite 1). Every variant (opaque, alpha-blended, glass: no screen data is read)
@@ -6968,22 +7004,28 @@ probe-field levels and local lights follow.
   `GPU.SceneRenderer.GlobalIllumination`'s "The fence and grass strafes on the gi view" (Gate W's flicker bounds: fence
   blocks 0.10%, their 99th percentile 0.88%, grass 0.19%, without and with TAA) and `GlobalIlluminationRoom`'s "A strafe's gi
   view is the same in every run, and a settled renderer's at its camera within bounds" (6.5% for a block, 0.4% for their
-  mean: 4.5% and 0.27%) and "A still camera's field is the same in every run" (the faces, the harmonics and the depth
+  mean: 3.8% and 0.09%) and "A still camera's field is the same in every run" (the faces, the harmonics and the depth
   moments of twelve frames of two renderers, to the byte); the field's history: `Renderer.GlobalIlluminationLayout`'s
-  "The frame's rotation of the field's directions", "The coarser cascades' lattices move every frame", "High moves its
-  upper lattices, Low keeps them on the grid" and "The field's toroidal texels follow its world probes";
+  "The frame's rotation of the field's directions" (a cycle of `c_GIHistoryTurns`), "The light jumps where it changes at
+  once" (`GetLightChange` in jumps, the environment's intensity against itself) and "The field's toroidal texels follow
+  its world probes", and `GlobalIlluminationBounce`'s "The field's history takes the blotches away" (the walls' residual
+  after a quadratic fit, over 8 frames, under bounds the unturned field fails), "A slowly turning sun's bounce follows
+  it without popping" (0.05 and 0.2 degrees a frame: within 11% and 20% of a renderer settled at the end's sun for a
+  block, 2.7% and 3.6% for their mean, no step over 4% and 6.3%) and "An emissive panel switched off and on" (dark when
+  off, within 4.5% and 0.8% of a settled renderer 60 frames after it came on);
   `GPU.SceneRenderer.GlobalIlluminationBounce` (the owner's Cornell box, `Tests::BuildCornellBox`, which look-dev's
   `Cornell` scene and `lookdev.cornell` mirror: what the bounces add to the ceiling is at least half of the floor's light
   integrated from the panel, the floor and the sphere take the colored walls' tints; a glowing closed box converges to
-  Le / (1 - rho) within 4% of the series its one-bounce field's own error predicts (3.1%; that error is 8-14% low at High,
-  6-9% without the lattices' move); the
+  Le / (1 - rho) within 4% of the series its one-bounce field's own error predicts (0.7%; that error is 5-9% low at
+  High); the
   same box at 65,000 nits and an albedo of 0.95 keeps every texel of its harmonics finite and its largest band 0 within
   0.9-1.25 times the light of the wall ahead (1.16; stored as the coefficient it read 65,504, the format's largest value,
   2.8 times that light as the texel is read now and 22% under it as the coefficient); the sun
   room's points take at least their one-bounce light, the ceiling over the patch 10% more, and what the bounces add stays
   within the series' bound; settling after a cut, also at the albedo clamp, at least `c_GISettleMarginFrames` after the
-  image, the history's `c_GIHistorySettleFrames` after the bounces, and within 18% for a block and 2.2% for their mean of
-  the image 64 frames later (the history's wander: 13.5% and 1.6% in the Cornell box, 5.5% and 1.2% in the sun room); a
+  image, the history's `c_GIHistorySettleFrames` after the bounces, no frame after it changing a block by more than
+  `c_GISettleChange` (0.4% in the Cornell box: 0.27%), and within 0.7% for a block and 0.14% for their mean of the image
+  64 frames later (0.45% and 0.09% measured; the Cornell box 1.9% and 0.36%: 1.26% and 0.24%); a
   2 m move in one frame, whose next frame matches a renderer settled there; the same frames give the same image; a panel in the dark
   sealed room; strafes through the yard and the sun room flicker at most half again as much as with one bounce; Low's gain
   1 gives one bounce's light), `GlobalIlluminationRoom`'s "A sealed room stays dark" with the gain 1 at High and Low,
@@ -7006,27 +7048,26 @@ probe-field levels and local lights follow.
   that moves, pauses until it has rested and moves on while its voxels still fade, all while the camera walks and the
   levels' windows scroll under its bricks, leaves the voxel textures of a prop that stood still, to the byte, at High
   and at Low, its points' light within 1% of the still prop's; in the Cornell box with every bounce a 0.7 m box that
-  stops takes at least 55% of the light a resting box takes from twelve points around it in that frame (82.1%; 69.1%
-  without the history), while it waits no frame steps a point by more than 8% (6.5%: the history catching up with its
-  shade), through the handover no frame steps a point by more than 32% (9.3%; 27.6% without the history) nor does a
-  point leave the range between the two forms' by more than 18% of its light (5.3%), faded it is a fresh renderer's
-  within 0.6% (0.39%), and while it moves steadily the points' largest second difference stays under 16% (12.8%; 19.1%
-  without the history, before its leading face: a bound on a known fault, What it cannot do)),
+  stops takes at least 55% of the light a resting box takes from twelve points around it in that frame (87.9%; 69.1%
+  without the history), while it waits no frame steps a point by more than 3% (2.3%), through the handover no frame
+  steps a point by more than 32% (8.5%; 27.6% without the history) nor does a point leave the range between the two
+  forms' by more than 18% of its light (14.9%), faded it is a fresh renderer's within 0.67% (0.45%: the turns' weights
+  in histories of other lengths), and while it moves steadily the points' largest second difference stays under 6.4%
+  (4.3%; 19.1% without the history, before its leading face: a bound on a known fault, What it cannot do)),
   `GlobalIllumination`'s "A moved object leaves no trace", `Renderer.VoxelClipmap`'s "A moving proxy is listed for the
   dynamic layer, and nothing is while nothing moves", "A proxy that rested stays in the dynamic layer until its regions
   are taken", "Movers past the
   dynamic layer's bricks or boxes are left out", "Where a proxy starts to move or rests, the bricks around it fade by the
   clock" and "Movers come before fades in the dynamic layer's slots", and `PerfGPU.Renderer`'s "Global illumination's
   moving objects' cost at 3840x2160".
-- **What it cannot do** (so far): the history (above) takes 10-22% off the clouds by `blotch.py`'s
-  measure: what is left is the probes' own interpolation, 0.5 m apart. The lattices' move costs light where the
-  coarser probes come near surfaces in some frames and lose the rays that skim them: the white furnace's sphere reads
-  0.958 at its center (0.971 without the move, 0.979 before the history), a glowing closed box 8-14% low with one bounce
-  (6-9% without it); the tests hold what is measured, 3% is the goal. Settled frames wander where a few rays catch a
-  small bright source in some turns (the Cornell box: a block up to 13.5% over 64 frames). A sun that turns faster than
-  `c_GIHistorySunJumpRadians` a frame restarts the history every frame and shows the clouds of the fixed directions
-  until it rests. The stage costs 0.2-0.3 ms more and nothing of the rays was cut for it yet (a frame could trace a
-  share of cascade 0's directions and let the history gather the rest).
+- **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is
+  left is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads
+  0.975 at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing closed box 5-9% low with
+  one bounce; the tests hold what is measured, 3% is the goal. The Cornell box's probes beside the panel catch it with
+  one ray in some turns: its settled blocks step up to 0.27% a frame (0.25% elsewhere). Light that changes keeps a
+  history of a few jumps of its change: a slow sun's bounce trails it by about two jumps (half a degree), and a mover
+  handed over to the static layer takes about 20 frames to show the static voxels' light. Neither amortization measured
+  (half of cascade 0's probes a frame, one sub-ray in the middle cascades) was kept: History, above.
   The field resolves no more than its probes, 0.5 m apart at High and 1 m at Low. In the
   Cornell box at High a row of small hard-edged black notches (the voxels' edges) remains where the sphere meets the floor,
   with soft lighter streaks at its left, and the floor in the gap between the tall box's back-left corner and the red wall
