@@ -6,17 +6,16 @@
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
+#include "Panels/InspectorPanel.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportResizeTool.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
-#include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/TransformDimensions.h"
 
 #include <Strata/Asset/BuiltinAssets.h>
-#include <Strata/Core/Timestep.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -227,19 +226,21 @@ namespace
 		UUID m_Entity;
 	};
 
-	// The Inspector's Dimensions rows in a window of their own over the editor, drawn every frame of the editor.
+	// The Inspector's Dimensions rows under the Transform of the editor's Inspector.
 	class DimensionsRig
 	{
 	public:
 		DimensionsRig()
 			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("EditorDimensions"))
 		{
+			m_Inspector = m_Editor.Layer->GetPanels().Get<InspectorPanel>(EditorPanels::c_Inspector);
+			REQUIRE(m_Inspector);
 			Frames(2);
 		}
 
 		HarnessEditor& GetEditor() { return m_Editor; }
 		EditorContext& GetContext() { return m_Editor.Context(); }
-		TransformDimensions& GetDimensions() { return m_Dimensions; }
+		TransformDimensions& GetDimensions() { return m_Inspector->GetDimensions(); }
 
 		// A box collider 1 m across, scaled and turned.
 		UUID CreateBox(const std::string& name, const glm::vec3& translation, const glm::vec3& scale, float yawDegrees = 0.0f)
@@ -261,20 +262,7 @@ namespace
 			Frames(2);
 		}
 
-		void Frames(int count)
-		{
-			for (int frame = 0; frame < count; frame++)
-			{
-				m_Editor.Host->Time += ImGuiHarness::c_DeltaTime;
-				m_Editor.Layer->OnUpdate(Timestep(ImGuiHarness::c_DeltaTime));
-				m_Editor.Harness.Frame([this]()
-				{
-					m_Editor.Layer->OnImGuiRender();
-					DrawWindow();
-				});
-				m_Editor.Host->FrameCount++;
-			}
-		}
+		void Frames(int count) { m_Editor.Frames(count); }
 
 		ImVec2 ProbeCenter(std::string_view key)
 		{
@@ -330,24 +318,8 @@ namespace
 
 		float GetSize(UUID id, int axis) { return glm::length(GetFace(id, axis, 1.0f) - GetFace(id, axis, -1.0f)); }
 	private:
-		void DrawWindow()
-		{
-			ImGui::SetNextWindowPos(ImVec2(200.0f, 200.0f));
-			ImGui::SetNextWindowSize(ImVec2(700.0f, 200.0f));
-			ImGui::SetNextWindowFocus();
-			if (ImGui::Begin("Dimensions", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking))
-			{
-				EditorPanelContext panelContext { m_Editor.Context(), m_Editor.Layer->GetCommands(), m_Editor.Layer->GetCommandRunner() };
-				if (UI::BeginPropertyTable("Transform"))
-				{
-					m_Dimensions.Draw(panelContext);
-					UI::EndPropertyTable();
-				}
-			}
-			ImGui::End();
-		}
-	private:
 		HarnessEditor m_Editor;
+		InspectorPanel* m_Inspector = nullptr;
 		TransformDimensions m_Dimensions;
 	};
 

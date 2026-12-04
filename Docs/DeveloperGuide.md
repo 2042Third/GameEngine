@@ -4821,11 +4821,12 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   size (a sign: a change), `transform.erase` erases, `viewport.confirmOperation` or a drag's release ends it. The
   read-out is `GetReadout` ("| grid" or "| surface" after it while the face snaps); without a drag the image's bottom
   left shows `c_Hint`, or why nothing can be resized.
-- **Dimensions** (`UI/TransformDimensions`): two rows the Inspector's Transform draws into its property table (the call
-  is the integration's seam): the sizes of `Layout::Measure` with `Individually` (mixed where they differ by more than
-  1e-5 relative), and per axis an anchor chip (the face that stays, cycling center, min, max; its text "-X", "X", "+X"
-  and Lucide's alignment icons along the axis). An edit runs `entity.resize {individually: true}` when it finishes, as
-  the UI's command; the cache is keyed like the tool's, with the same pending retry and play throttle.
+- **Dimensions** (`UI/TransformDimensions`): two rows the Inspector draws under the Transform's properties, in a
+  property table of their own (`InspectorPanel::GetDimensions`): the sizes of `Layout::Measure` with `Individually`
+  (mixed where they differ by more than 1e-5 relative), and per axis an anchor chip (the face that stays, cycling
+  center, min, max; its text "-X", "X", "+X" and Lucide's alignment icons along the axis). An edit runs `entity.resize
+  {individually: true}` when it finishes, as the UI's command; the cache is keyed like the tool's, with the same pending
+  retry and play throttle.
 - **The 3D cursor** (`Editor/SceneCursor`; `EditorContext::GetSceneCursor` is `EditorViewport::GetCursor`, the edited
   scene's): a position, a rotation and whether it is shown, with `ToJson`/`FromJson`. Each scene keeps its own:
   `EditorViewport::StoreSceneCamera` keeps a shown one (a hidden one is the default and is dropped),

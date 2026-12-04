@@ -803,6 +803,13 @@ namespace Strata
 				UI::ComponentDrawers::Draw(context, entities, info, overrides ? &*overrides : nullptr, drawn);
 				DrawProperties(context, commands, entities, info, prefab, &drawn);
 			}
+			// The selection's sizes in the world under its Transform (UI/TransformDimensions), in a table of their own that shares
+			// the property tables' label width.
+			if (info.TypeId == entt::type_id<TransformComponent>().hash() && UI::BeginPropertyTable("Properties.Section"))
+			{
+				m_Dimensions.Draw(panelContext);
+				UI::EndPropertyTable();
+			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)

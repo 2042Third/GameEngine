@@ -4,6 +4,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/TransformDimensions.h"
 
 #include <Strata/Core/UUID.h>
 #include <Strata/Reflection/Property.h>
@@ -53,6 +54,8 @@ namespace Strata
 		void OnHidden(EditorPanelContext& context) override;
 		// How often the Overrides menu walked an instance for its rows (tests): once per list, not per frame.
 		uint64_t GetOverrideRowsBuildCount() const { return m_OverrideRowsBuilds; }
+		// The Dimensions rows under the Transform (their anchors and measured sizes: tests).
+		TransformDimensions& GetDimensions() { return m_Dimensions; }
 	private:
 		// The selected entities' components, or the scene's settings with nothing selected.
 		// A single selected entity of a prefab instance: its prefab entity id, its instance's overrides and whether the prefab is
@@ -236,6 +239,8 @@ namespace Strata
 		};
 		ReflectionsLine m_ReflectionsLine;
 		MaterialEditor m_MaterialEditor;
+		// The Dimensions and Anchor rows under the Transform.
+		TransformDimensions m_Dimensions;
 		// The rotation of several entities being edited, until the widget reports the edit finished.
 		std::optional<RotationAnglesEdit> m_RotationEdit;
 		struct PendingCommand
