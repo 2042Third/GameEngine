@@ -54,7 +54,8 @@ namespace Strata
 				case GizmoOperation::Translate: return plural ? "Move Entities" : "Move Entity";
 				case GizmoOperation::Rotate:    return plural ? "Rotate Entities" : "Rotate Entity";
 				case GizmoOperation::Scale:     return plural ? "Scale Entities" : "Scale Entity";
-				case GizmoOperation::None:      break;
+				case GizmoOperation::None:
+				case GizmoOperation::Resize:    break;
 			}
 			return "Transform Entity";
 		}
@@ -69,13 +70,14 @@ namespace Strata
 			case GizmoOperation::Translate: return "Translate";
 			case GizmoOperation::Rotate:    return "Rotate";
 			case GizmoOperation::Scale:     return "Scale";
+			case GizmoOperation::Resize:    return "Resize";
 		}
 		return "None";
 	}
 
 	std::optional<GizmoOperation> GizmoOperationFromString(std::string_view name)
 	{
-		for (GizmoOperation operation : { GizmoOperation::None, GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale })
+		for (GizmoOperation operation : { GizmoOperation::None, GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale, GizmoOperation::Resize })
 		{
 			if (name == GizmoOperationToString(operation))
 				return operation;
@@ -236,7 +238,8 @@ namespace Strata
 	std::optional<TransformDrag> TransformDrag::Begin(EditorContext& context, GizmoOperation operation, TransformPivot pivot,
 		const std::optional<glm::vec3>& point)
 	{
-		if (operation == GizmoOperation::None)
+		// Resize is a tool of its own (BoxResizeDrag), no transform drag.
+		if (operation == GizmoOperation::None || operation == GizmoOperation::Resize)
 			return std::nullopt;
 		const Ref<Scene>& scene = context.GetActiveScene();
 		Entity primary = context.GetPrimarySelection();
@@ -314,7 +317,8 @@ namespace Strata
 				delta.Scale = scale / startScale;
 				delta.ScaleFrame = startRotation;
 				break;
-			case GizmoOperation::None:      break;
+			case GizmoOperation::None:
+			case GizmoOperation::Resize:    break;
 		}
 		return Apply(context, delta, outError);
 	}

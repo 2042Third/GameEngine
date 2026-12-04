@@ -20,13 +20,15 @@ namespace Strata
 	class EditorContext;
 	class Scene;
 
-	// What the viewport's transform gizmo does.
+	// What the Scene view's transform tool does: the gizmo's operation, or the Resize tool's face handles
+	// (Panels/ViewportResizeTool), which show instead of a gizmo. Drags (TransformDrag) only translate, rotate or scale.
 	enum class GizmoOperation : uint8_t
 	{
 		None = 0,
 		Translate,
 		Rotate,
-		Scale
+		Scale,
+		Resize
 	};
 
 	// The axes the gizmo shows: the entity's own (local) or the world's. Scaling always uses the entity's axes.

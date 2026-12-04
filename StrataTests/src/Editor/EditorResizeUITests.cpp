@@ -371,7 +371,7 @@ TEST_SUITE("Editor.UI.Shaping")
 		{
 			CAPTURE(euler);
 			ResizeRig rig(euler);
-			CHECK(rig.GetContext().GetViewport().GetToolSettings().Gizmo == GizmoOperation::None);
+			CHECK(rig.GetContext().GetViewport().GetToolSettings().Gizmo == GizmoOperation::Resize);
 			REQUIRE(rig.GetTool().GetHandles().size() == 6);
 			// The handles sit on the faces' axes, outside the faces, about c_HandleOffset font sizes from where the faces' centers
 			// are drawn (so the four handles of a thin beam's long faces do not pile up in its middle).
@@ -538,11 +538,54 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(rig.GetSize(2) <= 1.0e6f);
 	}
 
+	TEST_CASE("Resize is a tool setting: the toolbar's button, the command and T choose it, and a face drag through it is one undo step")
+	{
+		ResizeRig rig;
+		ViewportToolSettings& settings = rig.GetContext().GetViewport().GetToolSettings();
+		// T chose it: the toolbar shows it chosen, and the gizmo draws no handles of its own.
+		REQUIRE(settings.Gizmo == GizmoOperation::Resize);
+		const std::optional<UI::ItemProbe::Item> resizeButton = UI::ItemProbe::Find("Toolbar.Resize");
+		REQUIRE(resizeButton);
+		CHECK(rig.GetEditor().Run("viewport.getSettings")["gizmo"] == "Resize");
+
+		// The toolbar's Move leaves it, its Resize comes back to it (viewport.setSettings, one command each).
+		REQUIRE(rig.GetEditor().Click("Toolbar.Move"));
+		rig.GetEditor().Frames(2);
+		CHECK(settings.Gizmo == GizmoOperation::Translate);
+		CHECK_FALSE(rig.GetTool().IsEnabled());
+		CHECK(rig.GetTool().GetHandles().empty());
+		REQUIRE(rig.GetEditor().Click("Toolbar.Resize"));
+		rig.GetEditor().Frames(2);
+		CHECK(settings.Gizmo == GizmoOperation::Resize);
+		REQUIRE(rig.GetTool().IsEnabled());
+		REQUIRE(rig.GetTool().GetHandles().size() == 6);
+
+		// A drag of the +Z face's handle moves that face only, as one undo step.
+		rig.GetContext().GetUndoStack().Clear();
+		const glm::vec3 minFace = rig.GetFace(2, -1.0f);
+		const float startSize = rig.GetSize(2);
+		rig.PressAndDrag(2, BoxResize::Side::Max, rig.GetScreenAxis(2, BoxResize::Side::Max) * 60.0f);
+		rig.Release();
+		CHECK(rig.GetSize(2) > startSize + 0.1f);
+		CHECK(Near(rig.GetFace(2, -1.0f), minFace));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+
+		// An agent chooses it as the toolbar does; T then goes back to the operation T left (Rotate here).
+		rig.GetEditor().Run("viewport.setSettings", { { "gizmo", "Rotate" } });
+		rig.Tap(ImGuiKey_T);
+		CHECK(settings.Gizmo == GizmoOperation::Resize);
+		rig.Tap(ImGuiKey_T);
+		CHECK(settings.Gizmo == GizmoOperation::Rotate);
+		rig.GetEditor().Run("viewport.setSettings", { { "gizmo", "Resize" } });
+		rig.GetEditor().Frames(2);
+		CHECK(rig.GetTool().IsEnabled());
+	}
+
 	TEST_CASE("Another gizmo operation leaves the tool, and T brings back the one it had")
 	{
 		ResizeRig rig;
 		ViewportToolSettings& settings = rig.GetContext().GetViewport().GetToolSettings();
-		// Q (no gizmo) leaves it too: the tool shows no gizmo already, so the key would otherwise change nothing.
+		// Q (no gizmo) leaves it too: Resize is an operation of the tool setting as the gizmo's are.
 		rig.Tap(ImGuiKey_Q);
 		CHECK_FALSE(rig.GetTool().IsEnabled());
 		CHECK(settings.Gizmo == GizmoOperation::None);
@@ -578,18 +621,19 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.GetEditor().Frames(2);
 		CHECK(rig.GetTool().GetProblem().find("Select a mesh") != std::string::npos);
 
-		// Hidden behind another tab (Reset), the gizmo gets its operation back, so the saved tool settings never keep the
-		// tool's "none"; back in view the tool takes it again.
+		// Hidden behind another tab (Reset), the tool keeps its setting: Resize is what the tool settings save, and the view
+		// shows the handles again when it comes back.
 		rig.Tap(ImGuiKey_T);
 		rig.Tap(ImGuiKey_T);
 		REQUIRE(rig.GetTool().IsEnabled());
-		REQUIRE(settings.Gizmo == GizmoOperation::None);
+		REQUIRE(settings.Gizmo == GizmoOperation::Resize);
 		rig.GetTool().Reset(rig.GetContext());
-		CHECK(settings.Gizmo == GizmoOperation::Rotate);
-		CHECK(rig.GetTool().IsEnabled());
+		CHECK(settings.Gizmo == GizmoOperation::Resize);
 		rig.GetEditor().Frames(2);
 		CHECK(rig.GetTool().IsEnabled());
-		CHECK(settings.Gizmo == GizmoOperation::None);
+		nlohmann::json saved = nlohmann::json::object();
+		settings.WriteJson(saved);
+		CHECK(saved["Gizmo"] == "Resize");
 	}
 
 	TEST_CASE("A clicked handle leaves the face on the mouse until a left press or Enter; a typed size works without a held button")

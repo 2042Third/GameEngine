@@ -4795,11 +4795,11 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   input (a `size` outside 1 mm to 1000 km among it) and entities with nothing to measure fail without a change; a
   `delta` whose result falls outside that range fails too. Result: `{space, boxes: [{entities, before, after}],
   resized, moved, keptChildren}`. The feature commands script resizes and moves a beam through it.
-- **The Resize tool** (`Panels/ViewportResizeTool`, after the gizmo in `CreateViewportTools`): `viewport.resizeTool` (T)
-  turns it on in the view, setting the gizmo to None and giving the previous operation back when it turns off; another
-  operation chosen turns it off, and so does `viewport.gizmoNone` (Q), which would change nothing otherwise (the
-  integration makes it a `GizmoOperation`). `Reset` (the view hidden or detached) gives the gizmo its operation back while
-  the tool stays on, so the saved tool settings never keep the tool's None; the next `HandleInput` takes it again. Its
+- **The Resize tool** (`Panels/ViewportResizeTool`, after the gizmo in `CreateViewportTools`) is the transform tool
+  setting `GizmoOperation::Resize` (saved with the tool settings; the toolbar's Resize button, the tool menu,
+  `viewport.setSettings {"gizmo": "Resize"}`), on in every view while it is chosen; the gizmo draws nothing then and
+  `TransformDrag` refuses it. `viewport.resizeTool` (T) chooses it, and pressed again gives back the operation it replaced
+  (`ViewportToolSettings::ResizeReturn`, not saved); any other operation chosen turns it off. Its
   keys, and the cursor tool's, wait while `viewport.fly`'s button is held (Shift and the fly keys move the camera). Its
   layout is cached by the scene, the selection version, the undo stack's version, the asset manager's content version
   and the transforms version (while playing, a moved transform is measured at most every 0.1 s), measured again every

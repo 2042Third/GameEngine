@@ -19,7 +19,8 @@ namespace Strata
 	class EditorContext;
 	class Scene;
 
-	// The Resize tool of a Scene view (viewport.resizeTool, T): six handles beside the faces of the selection's box (one entity's
+	// The Resize tool of a Scene view (GizmoOperation::Resize, the tool setting every view shares: T, the toolbar's Resize
+	// button, the tool menu or viewport.setSettings {gizmo: "Resize"} choose it): six handles beside the faces of the selection's box (one entity's
 	// own box, or one around several: BoxResize::Layout), and a drag of one moves that face while the opposite face stays
 	// (a BoxResizeDrag: one undo step). The dragged face follows the point of its axis nearest the mouse's ray; it lands on
 	// the grid's absolute positions while snapping is on (Ctrl inverts it, viewport.snapInvert) and on the surface under the
@@ -29,8 +30,8 @@ namespace Strata
 	// or the release of a drag applies, and Esc or a right click (viewport.cancelOperation) puts everything back. Handles of
 	// faces seen head-on (their normal within c_DisabledDegrees of the view direction) cannot be dragged; those of faces
 	// turned away are drawn smaller, and not at all where a handle of a face toward the camera covers them. Choosing another
-	// gizmo operation (Q, W, E, R, the toolbar's Move, Rotate and Scale) leaves the tool; its keys wait while the camera
-	// flies. Main thread only.
+	// gizmo operation (Q, W, E, R, the toolbar's Select, Move, Rotate and Scale) leaves the tool, and T again goes back to
+	// the operation T left (ViewportToolSettings::ResizeReturn); its keys wait while the camera flies. Main thread only.
 	class ViewportResizeTool : public ViewportTool
 	{
 	public:
@@ -80,12 +81,10 @@ namespace Strata
 		ViewportToolInput HandleInput(const ViewportToolContext& context) override;
 		bool Draw(const ViewportToolContext& context) override;
 		bool IsActive() const override { return m_Drag.has_value(); }
-		// Ends a drag (it stays as it is, one undo step). The view is hidden or goes away: the gizmo gets back the operation it
-		// had (so that the tool settings never keep the "none" the tool chose), and the tool takes it again when the view comes
-		// back.
+		// Ends a drag (it stays as it is, one undo step): the view is hidden or goes away.
 		void Reset(EditorContext& context) override;
 
-		// The tool is on in this view (T turns it on and off).
+		// The tool was on (GizmoOperation::Resize) when the view last ran it.
 		bool IsEnabled() const { return m_Enabled; }
 		// The handles of the last Draw (none while the tool is off or nothing can be resized), the one under the mouse or
 		// dragged (-1 for none), and why nothing can be resized (empty when something can).
@@ -101,7 +100,9 @@ namespace Strata
 		// How often the selection was measured (tests: only when something changed).
 		uint64_t GetMeasureCount() const { return m_MeasureCount; }
 	private:
-		void SetEnabled(EditorContext& context, bool enabled);
+		// T: the Resize tool, or back to the operation T left.
+		static void Toggle(EditorContext& context);
+		void SetEnabled(bool enabled);
 		// The box of the selection, measured again when the selection, the scene, a transform, an undo step or an asset's
 		// content changed (while playing, at most every c_PlayRemeasureSeconds for moved transforms), and now and then while
 		// a mesh it needs is still loading.
@@ -120,10 +121,6 @@ namespace Strata
 		void DrawHint(const ViewportToolContext& context, const std::string& text) const;
 	private:
 		bool m_Enabled = false;
-		// The operation the gizmo had before the tool turned on; it gets it back when the tool turns off.
-		GizmoOperation m_PreviousGizmo = GizmoOperation::Translate;
-		// Reset gave the gizmo its operation back while the tool stayed on: the next input takes it again.
-		bool m_Suspended = false;
 
 		std::optional<BoxResize::Layout> m_Layout;
 		std::string m_Problem;

@@ -73,6 +73,8 @@ namespace Strata::UI
 		gizmoButton("Toolbar.Move", Icons::Move3d, GizmoOperation::Translate, "Move the selection", KeymapActions::c_GizmoMove);
 		gizmoButton("Toolbar.Rotate", Icons::Rotate3d, GizmoOperation::Rotate, "Rotate the selection", KeymapActions::c_GizmoRotate);
 		gizmoButton("Toolbar.Scale", Icons::Scale3d, GizmoOperation::Scale, "Scale the selection", KeymapActions::c_GizmoScale);
+		gizmoButton("Toolbar.Resize", Icons::SquareDimensions, GizmoOperation::Resize, "Resize from one side: drag a face, the opposite one stays",
+			KeymapActions::c_ResizeTool);
 
 		const ImGuiStyle& style = ImGui::GetStyle();
 		ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);

@@ -72,6 +72,8 @@ namespace Strata
 		static constexpr float c_MaxScaleSnap = 100.0f;
 
 		GizmoOperation Gizmo = GizmoOperation::Translate;
+		// The operation T goes back to from the Resize tool: the one T left. Not saved.
+		GizmoOperation ResizeReturn = GizmoOperation::Translate;
 		GizmoSpace Space = GizmoSpace::World;
 		// What the gizmo and the modal transform turn and scale the selection around; the gizmo is drawn there.
 		TransformPivot Pivot = TransformPivot::Median;

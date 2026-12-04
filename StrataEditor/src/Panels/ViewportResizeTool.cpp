@@ -81,17 +81,7 @@ namespace Strata
 	ViewportToolInput ViewportResizeTool::HandleInput(const ViewportToolContext& toolContext)
 	{
 		EditorContext& context = toolContext.GetEditor();
-		ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
-		if (m_Suspended)
-		{
-			// The view is back after Reset gave the gizmo its operation: the tool takes it again, unless another one was chosen
-			// meanwhile (a command), which ends the tool as a key would.
-			m_Suspended = false;
-			if (m_Enabled && settings.Gizmo == m_PreviousGizmo)
-				settings.Gizmo = GizmoOperation::None;
-			else
-				m_Enabled = false;
-		}
+		const ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
 		if (m_Drag)
 		{
 			// viewport.cancelOperation (Esc or a right press) puts the box back, as in Blender; both are the drag's.
@@ -104,9 +94,8 @@ namespace Strata
 			return { true, true };
 		}
 
-		// Another gizmo operation chosen (its key, the toolbar) ends the tool.
-		if (m_Enabled && settings.Gizmo != GizmoOperation::None)
-			m_Enabled = false;
+		// Another operation chosen (its key, the toolbar, a command) ends the tool.
+		SetEnabled(settings.Gizmo == GizmoOperation::Resize);
 
 		ViewportToolInput claimed;
 		// The view's keys: while the mouse is over the view or it has the keyboard focus, never while typing, and never while
@@ -115,15 +104,9 @@ namespace Strata
 			&& (toolContext.Hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
 		if (keysForView && KeymapInput::IsPressed(KeymapActions::c_ResizeTool, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 		{
-			SetEnabled(context, !m_Enabled);
+			Toggle(context);
+			SetEnabled(settings.Gizmo == GizmoOperation::Resize);
 			claimed.Keys = true;
-		}
-		else if (keysForView && m_Enabled
-			&& KeymapInput::IsPressed(KeymapActions::c_GizmoNone, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
-		{
-			// The tool already shows no gizmo, so the view's own key would change nothing: it leaves the tool, and the view then
-			// chooses no gizmo as it asks (the key stays unclaimed).
-			SetEnabled(context, false);
 		}
 
 		// A press on a handle takes it, as a press on the gizmo's handles does: a handle is a widget under the mouse, read as
@@ -141,33 +124,31 @@ namespace Strata
 		return claimed;
 	}
 
-	void ViewportResizeTool::SetEnabled(EditorContext& context, bool enabled)
+	void ViewportResizeTool::Toggle(EditorContext& context)
 	{
+		// The tool setting, shared by every view, as Q, W, E and R set it.
 		ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
-		if (enabled && !m_Enabled)
+		if (settings.Gizmo == GizmoOperation::Resize)
 		{
-			// The gizmo's handles would sit among the faces' handles: it rests while the tool is on.
-			m_PreviousGizmo = settings.Gizmo != GizmoOperation::None ? settings.Gizmo : m_PreviousGizmo;
-			settings.Gizmo = GizmoOperation::None;
+			settings.Gizmo = settings.ResizeReturn;
 		}
-		else if (!enabled && m_Enabled && settings.Gizmo == GizmoOperation::None)
+		else
 		{
-			settings.Gizmo = m_PreviousGizmo;
+			settings.ResizeReturn = settings.Gizmo;
+			settings.Gizmo = GizmoOperation::Resize;
 		}
+	}
+
+	void ViewportResizeTool::SetEnabled(bool enabled)
+	{
+		if (enabled != m_Enabled)
+			m_LayoutValid = false;
 		m_Enabled = enabled;
-		m_Suspended = false;
-		m_LayoutValid = false;
 	}
 
 	void ViewportResizeTool::Reset(EditorContext& context)
 	{
 		End(context);
-		ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
-		if (m_Enabled && !m_Suspended && settings.Gizmo == GizmoOperation::None)
-		{
-			settings.Gizmo = m_PreviousGizmo;
-			m_Suspended = true;
-		}
 	}
 
 	const BoxResize::Layout* ViewportResizeTool::RefreshLayout(EditorContext& context)
@@ -470,6 +451,8 @@ namespace Strata
 	bool ViewportResizeTool::Draw(const ViewportToolContext& toolContext)
 	{
 		EditorContext& context = toolContext.GetEditor();
+		// The toolbar or a command may have chosen another operation since the input.
+		SetEnabled(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Resize);
 		// Nothing to resize in a scene that is being replaced (it is read-only).
 		const bool readOnly = context.IsSceneLoading() && !context.IsPlaying();
 		if (!m_Enabled || readOnly)

@@ -9,7 +9,7 @@ namespace Strata
 
 	// The keys of the Scene view's tool settings that open menus or flip a setting, as Blender has them: Shift+Tab toggles
 	// snapping (viewport.toggleSnap), Shift+Space opens the tool menu at the mouse (viewport.toolMenu: no gizmo, Move, Rotate,
-	// Scale), the period key the pivot menu (viewport.pivotMenu: ViewportToolSettings::Pivot). They are the Blender preset's; Strata's toolbar holds the same choices. Read while the mouse is over the view and
+	// Scale, Resize), the period key the pivot menu (viewport.pivotMenu: ViewportToolSettings::Pivot). They are the Blender preset's; Strata's toolbar holds the same choices. Read while the mouse is over the view and
 	// nothing claimed the keys; a key it takes is claimed. Main thread only.
 	class ViewportToolKeys : public ViewportTool
 	{

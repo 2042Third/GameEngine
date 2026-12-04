@@ -20,8 +20,8 @@ large as its longest axis. Change the collider's radius or height instead when i
 
 ## The Resize tool
 
-Press **T** in the Scene view to turn on the Resize tool (press it again, or **Q**, **W**, **E** or **R**, to go back to
-the gizmo). A line at the bottom left of the view says that the tool is on, or why the selection cannot be resized. The
+Press **T** in the Scene view, or choose **Resize** on the toolbar next to Move, Rotate and Scale, to turn on the Resize
+tool in every view (press T again to go back to the tool you had, or choose another one). A line at the bottom left of the view says that the tool is on, or why the selection cannot be resized. The
 selection's box shows its edges in the accent color and a round handle just outside the middle of each of its six
 faces, joined to its face by a short stem, in the color of the face's axis (red X, green Y, blue Z). Handles of faces
 turned away from you are smaller and fainter, and hidden where a nearer handle covers them; a face you look at head-on

@@ -59,7 +59,7 @@ namespace Strata
 	class ModalTransform
 	{
 	public:
-		// Starts on the context's selection: nullopt without a primary selection or for GizmoOperation::None. Nothing moves
+		// Starts on the context's selection: nullopt without a primary selection or for GizmoOperation::None and Resize. Nothing moves
 		// until Update.
 		static std::optional<ModalTransform> Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
 			const glm::vec2& mouse, const ModalTransformSteps& steps = {}, TransformPivot pivot = TransformPivot::ActiveElement,

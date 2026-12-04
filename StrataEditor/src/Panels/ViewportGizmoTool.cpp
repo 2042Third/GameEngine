@@ -30,7 +30,8 @@ namespace Strata
 				case GizmoOperation::Rotate: return ImGuizmo::ROTATE;
 				case GizmoOperation::Scale:  return ImGuizmo::SCALE;
 				case GizmoOperation::Translate:
-				case GizmoOperation::None:   break;
+				case GizmoOperation::None:
+				case GizmoOperation::Resize: break;
 			}
 			return ImGuizmo::TRANSLATE;
 		}
@@ -121,7 +122,8 @@ namespace Strata
 		Entity primary = context.GetPrimarySelection();
 		// No gizmo over a scene that is being replaced (a scene is being opened): it is read-only.
 		const bool readOnly = context.IsSceneLoading() && !context.IsPlaying();
-		if (!primary || settings.Gizmo == GizmoOperation::None || readOnly)
+		// The Resize tool shows its face handles instead of a gizmo.
+		if (!primary || settings.Gizmo == GizmoOperation::None || settings.Gizmo == GizmoOperation::Resize || readOnly)
 		{
 			End(context);
 			return false;

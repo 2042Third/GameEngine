@@ -207,7 +207,9 @@ namespace Strata
 
 	void ViewportToolSettings::AddCommandSchema(nlohmann::json& properties)
 	{
-		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale" } }, { "description", "Transform gizmo of the viewport" } };
+		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale", "Resize" } },
+			{ "description", "The Scene view's transform tool: no gizmo, the move, rotate or scale gizmo, or \"Resize\", the Resize tool's face "
+				"handles (a face moves while the opposite one stays, as entity.resize does)" } };
 		properties["space"] = { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } };
 		properties["pivot"] = { { "type", "string" }, { "enum", { "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins" } },
 			{ "description", "What the gizmo and the modal transform turn and scale the selection around (the gizmo is drawn there): the mean of "
@@ -238,7 +240,8 @@ namespace Strata
 	{
 		switch (operation)
 		{
-			case GizmoOperation::Translate: return TranslateSnap;
+			case GizmoOperation::Translate:
+			case GizmoOperation::Resize:    return TranslateSnap;
 			case GizmoOperation::Rotate:    return RotateSnap;
 			case GizmoOperation::Scale:     return ScaleSnap;
 			case GizmoOperation::None:      break;
@@ -264,6 +267,8 @@ namespace Strata
 				return fmt::format("{}{} m", SnapTo == SnapTarget::Grid ? "Grid " : "", format(TranslateSnap));
 			case GizmoOperation::Rotate: return fmt::format("{}\xc2\xb0", format(RotateSnap));
 			case GizmoOperation::Scale:  return format(ScaleSnap);
+			// The Resize tool lands faces on the grid's absolute positions.
+			case GizmoOperation::Resize: return fmt::format("Grid {} m", format(TranslateSnap));
 			case GizmoOperation::None:   break;
 		}
 		return std::string();

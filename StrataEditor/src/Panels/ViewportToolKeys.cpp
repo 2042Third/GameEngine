@@ -82,7 +82,8 @@ namespace Strata
 			{ "Viewport.ToolMenu.Select", "Select (No Gizmo)", GizmoOperation::None, KeymapActions::c_GizmoNone },
 			{ "Viewport.ToolMenu.Move", "Move", GizmoOperation::Translate, KeymapActions::c_GizmoMove },
 			{ "Viewport.ToolMenu.Rotate", "Rotate", GizmoOperation::Rotate, KeymapActions::c_GizmoRotate },
-			{ "Viewport.ToolMenu.Scale", "Scale", GizmoOperation::Scale, KeymapActions::c_GizmoScale } };
+			{ "Viewport.ToolMenu.Scale", "Scale", GizmoOperation::Scale, KeymapActions::c_GizmoScale },
+			{ "Viewport.ToolMenu.Resize", "Resize", GizmoOperation::Resize, KeymapActions::c_ResizeTool } };
 		for (const Item& item : items)
 		{
 			if (ImGui::MenuItem(item.Label, KeymapInput::GetShortcutText(item.Action), settings.Gizmo == item.Operation))
