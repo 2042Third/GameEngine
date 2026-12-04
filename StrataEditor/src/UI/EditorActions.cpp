@@ -8,6 +8,7 @@
 #include "Editor/HierarchyView.h"
 #include "Editor/PropertyEdit.h"
 #include "UI/Icons.h"
+#include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -22,13 +23,17 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneHierarchy.h>
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <optional>
+#include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace Strata
 {
@@ -135,6 +140,14 @@ namespace Strata
 			{
 				nlohmann::json ids = nlohmann::json::array();
 				for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(*context.GetActiveScene(), context.GetSelection()))
+					ids.push_back(UUIDToJson(id));
+				return ids;
+			}
+
+			nlohmann::json ToJson(std::span<const UUID> entities)
+			{
+				nlohmann::json ids = nlohmann::json::array();
+				for (const UUID id : entities)
 					ids.push_back(UUIDToJson(id));
 				return ids;
 			}
@@ -256,6 +269,158 @@ namespace Strata
 			context.SetSelection(std::move(all));
 		}
 
+		void DeselectAll(EditorContext& context)
+		{
+			context.ClearSelection();
+		}
+
+		void SelectChildren(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> children;
+			for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()))
+			{
+				for (const Entity child : scene.GetEntityByUUID(id).GetChildren())
+					children.push_back(child.GetUUID());
+			}
+			if (!children.empty())
+				context.SetSelection(std::move(children));
+		}
+
+		void SelectHierarchy(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> all;
+			// Depth first, each subtree in its children's order: the Hierarchy's order.
+			std::vector<Entity> stack;
+			for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()))
+			{
+				stack.push_back(scene.GetEntityByUUID(id));
+				while (!stack.empty())
+				{
+					const Entity entity = stack.back();
+					stack.pop_back();
+					all.push_back(entity.GetUUID());
+					const std::vector<Entity> children = entity.GetChildren();
+					stack.insert(stack.end(), children.rbegin(), children.rend());
+				}
+			}
+			if (!all.empty())
+				context.SetSelection(std::move(all));
+		}
+
+		void SelectParent(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> parents;
+			std::unordered_set<UUID> seen;
+			for (const UUID id : context.GetSelection())
+			{
+				const Entity entity = scene.GetEntityByUUID(id);
+				if (!entity)
+					continue;
+				const Entity parent = entity.GetParent();
+				const UUID chosen = parent ? parent.GetUUID() : id;
+				if (seen.insert(chosen).second)
+					parents.push_back(chosen);
+			}
+			if (!parents.empty())
+				context.SetSelection(std::move(parents));
+		}
+
+		bool SelectionHasChildren(const EditorContext& context)
+		{
+			const Scene& scene = *context.GetActiveScene();
+			for (const UUID id : context.GetSelection())
+			{
+				const Entity entity = scene.GetEntityByUUID(id);
+				if (entity && scene.GetRegistry().get<HierarchyComponent>(entity).ChildCount > 0)
+					return true;
+			}
+			return false;
+		}
+
+		bool SelectionHasParent(const EditorContext& context)
+		{
+			const Scene& scene = *context.GetActiveScene();
+			for (const UUID id : context.GetSelection())
+			{
+				const Entity entity = scene.GetEntityByUUID(id);
+				if (entity && entity.GetParent())
+					return true;
+			}
+			return false;
+		}
+
+		void CreateEmptyChild(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			const Entity primary = context.GetPrimarySelection();
+			if (!primary)
+				return;
+			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", { { "name", "Entity" }, { "parent", UUIDToJson(primary.GetUUID()) } });
+			if (const std::optional<UUID> id = created.is_object() ? UUIDFromJson(created["id"]) : std::nullopt)
+				context.Select(*id);
+		}
+
+		void ParentToActive(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			const Entity primary = context.GetPrimarySelection();
+			if (!primary)
+				return;
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> others;
+			for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()))
+			{
+				if (id != primary.GetUUID())
+					others.push_back(id);
+			}
+			if (others.empty())
+				return;
+			RunEditorCommand(context, commands, "entity.setParent", { { "entities", ToJson(others) }, { "parent", UUIDToJson(primary.GetUUID()) } });
+		}
+
+		void ClearParent(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			if (!SelectionHasParent(context))
+				return;
+			RunEditorCommand(context, commands, "entity.setParent", { { "entities", GetTopmostSelection(context) }, { "parent", nullptr } });
+		}
+
+		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			if (context.GetSelection().empty())
+				return;
+			const nlohmann::json grouped = RunEditorCommand(context, commands, "entity.group", { { "entities", ToJson(context.GetSelection()) } });
+			if (const std::optional<UUID> id = grouped.is_object() ? UUIDFromJson(grouped["id"]) : std::nullopt)
+				context.Select(*id);
+		}
+
+		void DrawSelectionMenuItems(EditorContext& context, const EditorCommandRegistry& commands, bool editable)
+		{
+			const auto item = [](const char* label, const char* action, const char* probe, bool enabled)
+			{
+				const bool chosen = ImGui::MenuItem(label, action ? KeymapInput::GetShortcutText(action) : nullptr, false, enabled);
+				UI::ItemProbe::Record(probe, enabled);
+				return chosen;
+			};
+			const bool selected = !context.GetSelection().empty();
+			if (item("Deselect All", KeymapActions::c_DeselectAll, "Menu.Edit.DeselectAll", selected))
+				DeselectAll(context);
+			if (item("Select Children", nullptr, "Menu.Edit.SelectChildren", selected && SelectionHasChildren(context)))
+				SelectChildren(context);
+			if (item("Select Hierarchy", nullptr, "Menu.Edit.SelectHierarchy", selected))
+				SelectHierarchy(context);
+			if (item("Select Parent", nullptr, "Menu.Edit.SelectParent", selected && SelectionHasParent(context)))
+				SelectParent(context);
+			ImGui::Separator();
+			if (item("Group", nullptr, "Menu.Edit.Group", selected && editable))
+				GroupSelection(context, commands);
+			if (item("Parent to Active", KeymapActions::c_ParentToActive, "Menu.Edit.ParentToActive", context.GetSelection().size() > 1 && editable))
+				ParentToActive(context, commands);
+			if (item("Clear Parent", KeymapActions::c_ClearParent, "Menu.Edit.ClearParent", selected && editable && SelectionHasParent(context)))
+				ClearParent(context, commands);
+		}
+
 		void CopyPropertyValue(const PropertyInfo& property, const PropertyValue& value)
 		{
 			const nlohmann::json document = {
@@ -368,6 +533,12 @@ namespace Strata
 				DropSelectionToGround(context, commands);
 			if (selectAll && KeymapInput::IsPressed(c_SelectAll, c_Focused))
 				SelectAll(context);
+			if (KeymapInput::IsPressed(c_DeselectAll, c_Focused))
+				DeselectAll(context);
+			if (KeymapInput::IsPressed(c_ParentToActive, c_Focused))
+				ParentToActive(context, commands);
+			if (KeymapInput::IsPressed(c_ClearParent, c_Focused))
+				ClearParent(context, commands);
 		}
 
 	}

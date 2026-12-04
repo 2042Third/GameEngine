@@ -5,9 +5,13 @@
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
+#include "Panels/SceneHierarchyPanel.h"
 #include "TestHelpers.h"
+#include "UI/EditorActions.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -26,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // The Inspector's daily use through the harness, with real input: numbers shown whole at the widths people's windows give
 // it.
@@ -439,5 +444,207 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		CHECK(preview.Max.y <= values.Min.y);
 		// A material is its own document: importing it again would read what is loaded.
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Reimport").has_value());
+	}
+}
+
+namespace
+{
+
+	// A point of the Scene view's image away from its center (where a selected entity's gizmo would be).
+	ImVec2 ViewPoint(InspectorEditor& editor, float u = 0.25f, float v = 0.7f)
+	{
+		const UI::ItemProbe::Item image = editor.Probe("Viewport.Image");
+		return ImVec2(image.Min.x + (image.Max.x - image.Min.x) * u, image.Min.y + (image.Max.y - image.Min.y) * v);
+	}
+
+	void RightClickAt(InspectorEditor& editor, const ImVec2& point)
+	{
+		editor.Harness.MoveMouse(point);
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+	}
+
+	size_t CountEntities(InspectorEditor& editor)
+	{
+		return editor.Context().GetActiveScene()->GetEntitiesInHierarchyOrder().size();
+	}
+
+	nlohmann::json CubeComponents(float x)
+	{
+		return { { "components", { { "Transform", { { "Translation", { x, 0.5, 0 } } } },
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } };
+	}
+
+}
+
+TEST_SUITE("Editor.UI.Daily.ViewMenus")
+{
+	TEST_CASE("A right click on the Scene view opens the selection's menu, whose Duplicate is one undo step; a right drag opens nothing")
+	{
+		InspectorEditor editor;
+		const UUID cube = editor.Create("Cube", CubeComponents(0.0f));
+		editor.Context().Select(cube);
+		editor.Frames(5);
+		const size_t entities = CountEntities(editor);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+
+		RightClickAt(editor, ViewPoint(editor));
+		REQUIRE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
+		CHECK(UI::ItemProbe::Find("ViewportMenu.Group").has_value());
+		REQUIRE(editor.Click("ViewportMenu.Duplicate"));
+		editor.Frames(2);
+		CHECK(CountEntities(editor) == entities + 1);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
+
+		// A right drag flies: no menu opens on its release.
+		const ImVec2 start = ViewPoint(editor);
+		editor.Harness.MoveMouse(start);
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 6; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + step * 8.0f, start.y));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Create.Cube").has_value());
+	}
+
+	TEST_CASE("Shift+A over the Scene view opens the Create menu at the mouse, and its Cube rests on the ground under it")
+	{
+		InspectorEditor editor;
+		editor.Frames(3);
+		editor.Harness.MoveMouse(ViewPoint(editor, 0.5f, 0.75f));
+		editor.Frames(2);
+		editor.Harness.SetKey(ImGuiMod_Shift, true);
+		editor.Harness.SetKey(ImGuiKey_LeftShift, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_A, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_A, false);
+		editor.Harness.SetKey(ImGuiKey_LeftShift, false);
+		editor.Harness.SetKey(ImGuiMod_Shift, false);
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Create.Cube").has_value());
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		REQUIRE(editor.Click("Create.Cube"));
+		editor.Frames(2);
+		const Entity created = editor.Context().GetPrimarySelection();
+		REQUIRE(created);
+		CHECK(created.GetName() == "Cube");
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		// On the grid below the view's center line (the empty scene's ground), its bottom on it.
+		CHECK(created.GetComponent<TransformComponent>().Translation.y == doctest::Approx(0.5f).epsilon(1e-3));
+
+		// With nothing selected, a right click opens the Create menu too.
+		editor.Context().ClearSelection();
+		editor.Frames(2);
+		RightClickAt(editor, ViewPoint(editor, 0.75f, 0.75f));
+		CHECK(UI::ItemProbe::Find("Create.Cube").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
+	}
+}
+
+TEST_SUITE("Editor.UI.Daily.Grouping")
+{
+	TEST_CASE("Select Children, Hierarchy and Parent, Deselect All, Create Empty Child, Parent to Active and Clear Parent from the Edit menu and the row menu")
+	{
+		InspectorEditor editor;
+		const UUID parent = editor.Create("Parent", CubeComponents(0.0f));
+		const UUID child = editor.Create("Child", { { "parent", UUIDToJson(parent) } });
+		const UUID grandchild = editor.Create("Grandchild", { { "parent", UUIDToJson(child) } });
+		const UUID other = editor.Create("Other", CubeComponents(3.0f));
+		EditorContext& context = editor.Context();
+
+		context.SetSelection({ parent });
+		EditorActions::SelectChildren(context);
+		CHECK(context.GetSelection() == std::vector<UUID> { child });
+		EditorActions::SelectParent(context);
+		CHECK(context.GetSelection() == std::vector<UUID> { parent });
+		EditorActions::SelectHierarchy(context);
+		CHECK(context.GetSelection() == std::vector<UUID> { parent, child, grandchild });
+		EditorActions::DeselectAll(context);
+		CHECK(context.GetSelection().empty());
+
+		// Parent to Active: the others go under the primary (the last selected), keeping where they are.
+		const glm::vec3 before = glm::vec3(context.GetActiveScene()->GetWorldTransform(editor.Get(other))[3]);
+		context.SetSelection({ other, child });
+		size_t position = context.GetUndoStack().GetPosition();
+		EditorActions::ParentToActive(context, editor.Layer->GetCommands());
+		CHECK(editor.Get(other).GetParent().GetUUID() == child);
+		CHECK(glm::vec3(context.GetActiveScene()->GetWorldTransform(editor.Get(other))[3]) == before);
+		CHECK(context.GetUndoStack().GetPosition() == position + 1);
+		context.SetSelection({ other });
+		EditorActions::ClearParent(context, editor.Layer->GetCommands());
+		CHECK_FALSE(editor.Get(other).GetParent());
+		CHECK(glm::vec3(context.GetActiveScene()->GetWorldTransform(editor.Get(other))[3]) == before);
+
+		// The row menu's items, with real clicks: its Select submenu, and Create Empty Child.
+		SceneHierarchyPanel* hierarchy = editor.Layer->GetPanels().Get<SceneHierarchyPanel>(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		const auto rightClickRow = [&](UUID id)
+		{
+			editor.Frames(3);
+			const std::optional<SceneHierarchyPanel::RowRect> row = hierarchy->FindRowRect(id);
+			REQUIRE(row.has_value());
+			RightClickAt(editor, ImVec2((row->Min.x + row->Max.x) * 0.5f, (row->Min.y + row->Max.y) * 0.5f));
+		};
+		context.SetSelection({ parent });
+		rightClickRow(parent);
+		REQUIRE(editor.Click("Hierarchy.Select"));
+		REQUIRE(editor.Click("Hierarchy.SelectChildren"));
+		CHECK(context.GetSelection() == std::vector<UUID> { child });
+
+		context.SetSelection({ other });
+		rightClickRow(other);
+		position = context.GetUndoStack().GetPosition();
+		REQUIRE(editor.Click("Hierarchy.CreateEmptyChild"));
+		editor.Frames(2);
+		CHECK(context.GetUndoStack().GetPosition() == position + 1);
+		REQUIRE(context.GetPrimarySelection());
+		CHECK(context.GetPrimarySelection().GetParent().GetUUID() == other);
+	}
+
+	TEST_CASE("entity.group puts the entities under a new entity at their bounds' center, keeping their world placement, in one undo step")
+	{
+		InspectorEditor editor;
+		const UUID left = editor.Create("Left", CubeComponents(-2.0f));
+		const UUID right = editor.Create("Right", CubeComponents(4.0f));
+		const UUID stays = editor.Create("Stays");
+		EditorContext& context = editor.Context();
+		Scene& scene = *context.GetActiveScene();
+		const size_t position = context.GetUndoStack().GetPosition();
+
+		context.SetSelection({ right, left });
+		EditorActions::GroupSelection(context, editor.Layer->GetCommands());
+		const Entity group = context.GetPrimarySelection();
+		REQUIRE(group);
+		CHECK(group.GetName() == "Group");
+		CHECK(context.GetUndoStack().GetPosition() == position + 1);
+		// Bounds from x = -2.5 to 4.5, y from 0 to 1.
+		CHECK(glm::vec3(scene.GetWorldTransform(group)[3]) == glm::vec3(1.0f, 0.5f, 0.0f));
+		const std::vector<Entity> children = group.GetChildren();
+		REQUIRE(children.size() == 2);
+		CHECK(children[0].GetUUID() == left); // The Hierarchy's order, not the selection's
+		CHECK(children[1].GetUUID() == right);
+		CHECK(glm::vec3(scene.GetWorldTransform(editor.Get(left))[3]) == glm::vec3(-2.0f, 0.5f, 0.0f));
+		CHECK(glm::vec3(scene.GetWorldTransform(editor.Get(right))[3]) == glm::vec3(4.0f, 0.5f, 0.0f));
+		// Where the first of them was: before the entity that was not grouped.
+		CHECK(scene.GetSiblingIndex(group) < scene.GetSiblingIndex(editor.Get(stays)));
+
+		REQUIRE(context.Undo());
+		CHECK_FALSE(editor.Get(left).GetParent());
+		CHECK(CountEntities(editor) == 3);
+		const EditorCommandResult empty = editor.Layer->GetCommands().Execute(context, "entity.group", { { "entities", nlohmann::json::array() } });
+		CHECK_FALSE(empty.Success);
+		CHECK_FALSE(empty.Error.empty());
+		CHECK(context.GetUndoStack().GetPosition() == position);
 	}
 }

@@ -1983,6 +1983,7 @@ namespace Strata
 			ImGui::Separator();
 			if (ImGui::MenuItem("Select All", KeymapInput::GetShortcutText(KeymapActions::c_SelectAll)))
 				EditorActions::SelectAll(m_Context);
+			EditorActions::DrawSelectionMenuItems(m_Context, m_Commands, editable);
 			ImGui::EndMenu();
 		}
 

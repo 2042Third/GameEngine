@@ -72,6 +72,32 @@ namespace Strata
 		void Paste(EditorContext& context, const EditorCommandRegistry& commands);
 		// Selects every entity of the active scene, in hierarchy order.
 		void SelectAll(EditorContext& context);
+		// Selection and grouping (the Hierarchy's row menu, the Scene view's context menu and the Edit menu). The selecting ones
+		// change only the selection (no undo step); the others run one command each (one undo step).
+		// Clears the selection.
+		void DeselectAll(EditorContext& context);
+		// The direct children of the selected entities become the selection (nothing changes when they have none).
+		void SelectChildren(EditorContext& context);
+		// The selected entities and every entity below them, in hierarchy order.
+		void SelectHierarchy(EditorContext& context);
+		// The parents of the selected entities (a top-level one stays selected) become the selection.
+		void SelectParent(EditorContext& context);
+		// Whether the selection has children, a parent, or several entities: the menus' enabled states (constant time per
+		// selected entity, while a menu is open).
+		bool SelectionHasChildren(const EditorContext& context);
+		bool SelectionHasParent(const EditorContext& context);
+		// entity.create of an empty entity under the primary selection, which becomes the selection.
+		void CreateEmptyChild(EditorContext& context, const EditorCommandRegistry& commands);
+		// entity.setParent of the other selected entities under the primary (active) one, keeping their world placement
+		// (Blender's Ctrl+P, Object).
+		void ParentToActive(EditorContext& context, const EditorCommandRegistry& commands);
+		// entity.setParent of the selected entities to the top level, keeping their world placement (Blender's Alt+P).
+		void ClearParent(EditorContext& context, const EditorCommandRegistry& commands);
+		// entity.group of the selected entities; the group becomes the selection.
+		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands);
+		// The Edit menu's selection and grouping items (Deselect All, Select Children, Select Hierarchy, Select Parent, Group,
+		// Parent to Active, Clear Parent), recorded as "Menu.Edit.<Item>". `editable`: the scene takes edits now.
+		void DrawSelectionMenuItems(EditorContext& context, const EditorCommandRegistry& commands, bool editable);
 		// entity.dropToGround of the selected entities (those below another selected one move with it).
 		void DropSelectionToGround(EditorContext& context, const EditorCommandRegistry& commands);
 		// prefab.instantiate of a prefab or model, its first root selected: under a parent where the prefab puts it, or at the
@@ -99,7 +125,8 @@ namespace Strata
 		std::optional<nlohmann::json> ReadComponentValues(const ComponentInfo& component);
 
 		// The selection shortcuts for the current window (call between its Begin and End): Delete, Ctrl+D, Ctrl+C, Ctrl+X,
-		// Ctrl+V, End (drop to the ground) and, with selectAll, Ctrl+A. They are routed to the window only while it has the keyboard focus
+		// Ctrl+V, End (drop to the ground), Deselect All (Esc; Blender: Alt+A), Parent to Active and Clear Parent (Blender: Ctrl+P
+		// and Alt+P) and, with selectAll, Ctrl+A. They are routed to the window only while it has the keyboard focus
 		// (ImGuiInputFlags_RouteFocused), and an active text field keeps its keys, so a key pressed in another panel (Delete
 		// in the Content Browser) or while typing never edits the scene. Nothing happens behind a modal dialog or while the
 		// running game has the input (EditorContext::AcceptsEditShortcuts).

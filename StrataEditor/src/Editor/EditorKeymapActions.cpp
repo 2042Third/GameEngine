@@ -70,6 +70,15 @@ namespace Strata
 			Add(keymap, c_SelectAll, "Select All", KeymapScope::Selection, { KeyChord::FromKey(Key::A, c_Ctrl) });
 			Add(keymap, c_DropToGround, "Drop to Ground", KeymapScope::Selection, { KeyChord::FromKey(Key::End) });
 			Add(keymap, c_Rename, "Rename", KeymapScope::Selection, { KeyChord::FromKey(Key::F2) });
+			// Blender's own: Alt+A deselects, Ctrl+P parents to the active object, Alt+P clears the parent. Strata's Esc
+			// deselects (as Unity's does not, but as the Scene view's tools cancel), and parenting has no key there (Ctrl+P plays).
+			Add(keymap, c_DeselectAll, "Deselect All", KeymapScope::Selection, {});
+			BindPreset(keymap, c_DeselectAll, EditorKeymap::c_StrataPreset, { KeyChord::FromKey(Key::Escape) });
+			BindPreset(keymap, c_DeselectAll, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::A, c_Alt) });
+			Add(keymap, c_ParentToActive, "Parent to Active", KeymapScope::Selection, {});
+			BindPreset(keymap, c_ParentToActive, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::P, c_Ctrl) });
+			Add(keymap, c_ClearParent, "Clear Parent", KeymapScope::Selection, {});
+			BindPreset(keymap, c_ClearParent, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::P, c_Alt) });
 		}
 
 		void RegisterViewportActions(EditorKeymap& keymap)
@@ -95,6 +104,10 @@ namespace Strata
 			Add(keymap, c_SelectToggle, "Toggle in the Selection", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Ctrl) });
 			BindPreset(keymap, c_SelectToggle, EditorKeymap::c_BlenderPreset, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Shift) });
 			Add(keymap, c_SnapInvert, "Invert Snapping (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Ctrl) });
+			// A right click that did not move opens the menu of what is selected (a right drag flies); Shift+A the Create
+			// menu at the mouse, as in Blender.
+			Add(keymap, c_ContextMenu, "Context Menu", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight) });
+			Add(keymap, c_AddMenu, "Add (Create Menu)", KeymapScope::Viewport, { KeyChord::FromKey(Key::A, c_Shift) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });
@@ -136,6 +149,7 @@ namespace Strata
 			Add(keymap, c_GraphCopy, "Copy", KeymapScope::Graph, { KeyChord::FromKey(Key::C, c_Ctrl) });
 			Add(keymap, c_GraphPaste, "Paste", KeymapScope::Graph, { KeyChord::FromKey(Key::V, c_Ctrl) });
 			Add(keymap, c_GraphFrameAll, "Frame All", KeymapScope::Graph, { KeyChord::FromKey(Key::F) });
+			Add(keymap, c_GraphAddNode, "Add Node", KeymapScope::Graph, { KeyChord::FromKey(Key::A, c_Shift) });
 		}
 
 		void RegisterPerformanceActions(EditorKeymap& keymap)

@@ -28,6 +28,9 @@ namespace Strata
 		constexpr const char* c_SelectAll = "selection.selectAll";
 		constexpr const char* c_DropToGround = "selection.dropToGround";
 		constexpr const char* c_Rename = "selection.rename";
+		constexpr const char* c_DeselectAll = "selection.deselectAll";
+		constexpr const char* c_ParentToActive = "selection.parentToActive";
+		constexpr const char* c_ClearParent = "selection.clearParent";
 
 		// The Scene view
 		constexpr const char* c_GizmoNone = "viewport.gizmoNone";
@@ -46,6 +49,8 @@ namespace Strata
 		constexpr const char* c_SelectExtend = "viewport.selectExtend";
 		constexpr const char* c_SelectToggle = "viewport.selectToggle";
 		constexpr const char* c_SnapInvert = "viewport.snapInvert";
+		constexpr const char* c_ContextMenu = "viewport.contextMenu";
+		constexpr const char* c_AddMenu = "viewport.addMenu";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";
@@ -78,6 +83,7 @@ namespace Strata
 		constexpr const char* c_GraphCopy = "graph.copy";
 		constexpr const char* c_GraphPaste = "graph.paste";
 		constexpr const char* c_GraphFrameAll = "graph.frameAll";
+		constexpr const char* c_GraphAddNode = "graph.addNode";
 
 		// The Performance panel
 		constexpr const char* c_PerformancePause = "performance.pause";

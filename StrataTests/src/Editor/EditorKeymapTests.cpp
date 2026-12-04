@@ -7,6 +7,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
+#include "Panels/ViewportMenuTools.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
@@ -447,22 +448,26 @@ TEST_SUITE("Editor.Keymap")
 			{ "file.saveSceneAs", "Ctrl+Shift+S" }, { "file.openScene", "Ctrl+O" }, { "scripts.build", "Ctrl+B" },
 			{ "selection.delete", "Delete" }, { "selection.duplicate", "Ctrl+D" }, { "selection.copy", "Ctrl+C" }, { "selection.cut", "Ctrl+X" },
 			{ "selection.paste", "Ctrl+V" }, { "selection.selectAll", "Ctrl+A" }, { "selection.dropToGround", "End" }, { "selection.rename", "F2" },
+			{ "selection.deselectAll", "Escape" }, { "selection.parentToActive", "" }, { "selection.clearParent", "" },
 			{ "viewport.gizmoNone", "Q" }, { "viewport.gizmoMove", "W" }, { "viewport.gizmoRotate", "E" }, { "viewport.gizmoScale", "R" },
 			{ "viewport.frameSelection", "F" }, { "viewport.frameAll", "Home" }, { "viewport.gameCamera", "F8" },
 			{ "viewport.orbit", "Any+Alt+LeftDrag" }, { "viewport.pan", "Any+MiddleDrag" }, { "viewport.fly", "Any+RightDrag" },
 			{ "viewport.zoomDrag", "Any+Alt+RightDrag" }, { "viewport.dolly", "Any+Wheel" }, { "viewport.select", "LeftClick" },
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
+			{ "viewport.contextMenu", "RightClick" }, { "viewport.addMenu", "Shift+A" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
 			{ "viewport.cancelOperation", "Escape, RightPress" }, { "gameView.releaseInput", "Any+Shift+F1" },
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
-			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" },
+			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" }, { "graph.addNode", "Shift+A" },
 			{ "performance.pause", "Space" } };
-		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles.
+		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, Alt+A
+		// deselects, Ctrl+P and Alt+P parent and clear the parent.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
-			{ "viewport.selectToggle", "Shift+LeftClick" } };
+			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" },
+			{ "selection.clearParent", "Alt+P" } };
 		CHECK(keymap.GetActions().size() == strata.size());
 		for (const KeymapAction& action : keymap.GetActions())
 		{
@@ -614,6 +619,9 @@ TEST_SUITE("Editor.UI.Keymap")
 		REQUIRE(keymap.AddAction("test.cursor", "Cursor", KeymapScope::Viewport));
 		REQUIRE(keymap.Bind("test.cursor", KeyChord::FromMouseClick(Mouse::ButtonRight, KeyModifier::Shift)));
 		std::vector<Scope<ViewportTool>>& tools = view.GetPanel().GetTools();
+		// The view's own menu (viewport.contextMenu) would open on the click and take the next press, as a menu does: this
+		// test is about where the chords go (the menu itself: Editor.UI.Daily.ViewMenus).
+		std::erase_if(tools, [](const Scope<ViewportTool>& tool) { return dynamic_cast<const ViewportContextMenuTool*>(tool.get()) != nullptr; });
 		tools.push_back(CreateScope<ProbeTool>(std::vector<std::string> { "test.menu", "test.cursor" }));
 		ProbeTool& probe = static_cast<ProbeTool&>(*tools.back());
 		EditorCamera& camera = view.GetCamera();
