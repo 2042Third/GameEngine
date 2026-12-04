@@ -165,6 +165,17 @@ TEST_SUITE("Editor.ModalTransform")
 		grab->ConstrainAxis(1);
 		grab->ConstrainAxis(1);
 		CHECK(grab->GetConstraint() == ModalConstraint::None);
+		// "5." reads as 5 and ".5" as 0.5, whatever the C locale's decimal point.
+		TypeText(*grab, "5.");
+		Update(context, *grab, c_Center);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(8.0f, 2.0f, 1.0f)));
+		CHECK(grab->Backspace());
+		CHECK(grab->Backspace());
+		TypeText(*grab, ".5");
+		Update(context, *grab, c_Center);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(3.5f, 2.0f, 1.0f)));
+		CHECK(grab->Backspace());
+		CHECK(grab->Backspace());
 		TypeText(*grab, "-1.5");
 		Update(context, *grab, c_Center);
 		CHECK(grab->GetHeader() == "Move X: -1.5 m");
@@ -211,7 +222,8 @@ TEST_SUITE("Editor.ModalTransform")
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
 
 		// Typing: digits and one decimal point; a minus negates (also before the digits); Backspace takes them back, the minus
-		// last; nothing typed, the mouse counts again.
+		// last; nothing typed, the mouse counts again. Y is the world's: the quarter turn put the box's own X along it, so its
+		// own X scales.
 		scale = ModalTransform::Begin(context, GizmoOperation::Scale, view, c_Center + glm::vec2(40.0f, 0.0f));
 		REQUIRE(scale);
 		scale->ConstrainAxis(1);
@@ -224,31 +236,114 @@ TEST_SUITE("Editor.ModalTransform")
 		CHECK_FALSE(scale->Type('x'));
 		CHECK(scale->Type('5'));
 		Update(context, *scale, c_Center + glm::vec2(40.0f, 0.0f));
-		CHECK(scale->GetHeader() == "Scale Y: -1.5");
-		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(1.0f, -0.75f, 2.0f)));
+		CHECK(scale->GetHeader() == "Scale Y (up): -1.5");
+		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(-1.5f, 0.5f, 2.0f)));
 		CHECK(scale->Backspace());
 		CHECK(scale->Backspace());
 		CHECK(scale->Backspace());
 		CHECK(scale->IsTyping());
+		// A lone minus mirrors: before a digit, a typed scale is 1.
+		Update(context, *scale, c_Center + glm::vec2(40.0f, 0.0f));
+		CHECK(scale->GetHeader() == "Scale Y (up): -1");
+		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(-1.0f, 0.5f, 2.0f)));
 		CHECK(scale->Backspace());
 		CHECK_FALSE(scale->IsTyping());
 		CHECK_FALSE(scale->Backspace());
-		// Back to the mouse: twice as far from the pivot doubles Y.
+		// "." and "0" (on the way to ".5" or "0.5") never flatten the entity: a typed 0 scales by the smallest factor.
+		CHECK(scale->Type('.'));
+		Update(context, *scale, c_Center + glm::vec2(40.0f, 0.0f));
+		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(1.0f, 0.5f, 2.0f)));
+		CHECK(scale->Type('0'));
+		Update(context, *scale, c_Center + glm::vec2(40.0f, 0.0f));
+		CHECK(scale->GetHeader() == "Scale Y (up): .0");
+		CHECK(entity.GetComponent<TransformComponent>().Scale.x == doctest::Approx(0.0001f));
+		CHECK(entity.GetComponent<TransformComponent>().Scale.x > 0.0f);
+		CHECK(scale->Type('5'));
+		Update(context, *scale, c_Center + glm::vec2(40.0f, 0.0f));
+		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(0.05f, 0.5f, 2.0f)));
+		CHECK(scale->Backspace());
+		CHECK(scale->Backspace());
+		CHECK(scale->Backspace());
+		CHECK_FALSE(scale->IsTyping());
+		// Back to the mouse: twice as far from the pivot doubles what lies along world Y.
 		REQUIRE(scale->Cancel(context));
 		const glm::vec2 pivot = ToScreen(view, WorldPosition(scene, entity));
 		scale = ModalTransform::Begin(context, GizmoOperation::Scale, view, pivot + glm::vec2(40.0f, 0.0f));
 		REQUIRE(scale);
 		scale->ConstrainAxis(1);
 		Update(context, *scale, pivot + glm::vec2(80.0f, 0.0f));
-		CHECK(scale->GetHeader() == "Scale Y: 2");
-		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(1.0f, 1.0f, 2.0f)));
+		CHECK(scale->GetHeader() == "Scale Y (up): 2");
+		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(2.0f, 0.5f, 2.0f)));
 		// Past the pivot it mirrors.
 		Update(context, *scale, pivot - glm::vec2(20.0f, 0.0f));
-		CHECK(scale->GetHeader() == "Scale Y: -0.5");
-		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(1.0f, -0.25f, 2.0f)));
+		CHECK(scale->GetHeader() == "Scale Y (up): -0.5");
+		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(-0.5f, 0.5f, 2.0f)));
 		REQUIRE(scale->Cancel(context));
 		CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(1.0f, 0.5f, 2.0f)));
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+	}
+
+	TEST_CASE("S X stretches a turned wall along world X; S X X along its own X")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		// A wall 4 long and 0.2 thick, turned a quarter about the up axis: its length lies along world Z, its thickness along X.
+		Entity wall = CreateEntity(scene, "Wall", glm::vec3(1.0f, 0.0f, 2.0f), glm::vec3(0.0f, 90.0f, 0.0f), glm::vec3(4.0f, 1.0f, 0.2f));
+		context.Select(wall.GetUUID());
+		const ModalTransformView view = Perspective(glm::vec3(6.0f, 8.0f, 14.0f));
+		auto worldExtent = [&scene, wall](int worldAxis)
+		{
+			// The box's world size along a world axis: the sum of its own axes' reach along it.
+			const glm::mat4 world = scene.GetWorldTransform(wall);
+			float extent = 0.0f;
+			for (int axis = 0; axis < 3; axis++)
+				extent += std::abs(world[axis][worldAxis]);
+			return extent;
+		};
+		REQUIRE(worldExtent(0) == doctest::Approx(0.2f));
+		REQUIRE(worldExtent(2) == doctest::Approx(4.0f));
+
+		std::optional<ModalTransform> scale = ModalTransform::Begin(context, GizmoOperation::Scale, view, c_Center);
+		REQUIRE(scale);
+		scale->ConstrainAxis(0);
+		TypeText(*scale, "2");
+		Update(context, *scale, c_Center);
+		scale->Confirm(context);
+		CHECK(worldExtent(0) == doctest::Approx(0.4f));
+		CHECK(worldExtent(1) == doctest::Approx(1.0f));
+		CHECK(worldExtent(2) == doctest::Approx(4.0f));
+		CHECK(Near(wall.GetComponent<TransformComponent>().Scale, glm::vec3(4.0f, 1.0f, 0.4f)));
+		CHECK(Near(WorldPosition(scene, wall), glm::vec3(1.0f, 0.0f, 2.0f)));
+
+		// X twice: the wall's own X, its length.
+		scale = ModalTransform::Begin(context, GizmoOperation::Scale, view, c_Center);
+		REQUIRE(scale);
+		scale->ConstrainAxis(0);
+		scale->ConstrainAxis(0);
+		REQUIRE(scale->IsLocal());
+		TypeText(*scale, "2");
+		Update(context, *scale, c_Center);
+		scale->Confirm(context);
+		CHECK(worldExtent(0) == doctest::Approx(0.4f));
+		CHECK(worldExtent(2) == doctest::Approx(8.0f));
+		CHECK(Near(wall.GetComponent<TransformComponent>().Scale, glm::vec3(8.0f, 1.0f, 0.4f)));
+
+		// A mirror along world X turns the wall's own Z around; Shift+Y (the ground plane) scales its X and Z.
+		scale = ModalTransform::Begin(context, GizmoOperation::Scale, view, c_Center);
+		REQUIRE(scale);
+		scale->ConstrainAxis(0);
+		TypeText(*scale, "-1");
+		Update(context, *scale, c_Center);
+		CHECK(Near(wall.GetComponent<TransformComponent>().Scale, glm::vec3(8.0f, 1.0f, -0.4f)));
+		REQUIRE(scale->Cancel(context));
+		scale = ModalTransform::Begin(context, GizmoOperation::Scale, view, c_Center);
+		REQUIRE(scale);
+		scale->ConstrainPlane(1);
+		TypeText(*scale, "0.5");
+		Update(context, *scale, c_Center);
+		scale->Confirm(context);
+		CHECK(Near(wall.GetComponent<TransformComponent>().Scale, glm::vec3(4.0f, 1.0f, 0.2f)));
+		CHECK(context.GetUndoStack().GetHistory().size() == 3);
 	}
 
 	TEST_CASE("Shift+Z keeps a move in the XY plane, also seen at an angle")

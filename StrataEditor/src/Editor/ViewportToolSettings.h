@@ -98,6 +98,8 @@ namespace Strata
 
 		// The snapping step of an operation as a drag shows it next to its amount: "0.5 m", "Grid 0.5 m", "15°", "0.1".
 		std::string GetSnapStepText(GizmoOperation operation) const;
+		// The snapping step of an operation: TranslateSnap, RotateSnap or ScaleSnap (0 for None).
+		float GetSnapStep(GizmoOperation operation) const;
 
 		// Adds its saved keys to a "Settings" object: Gizmo, Space, Pivot, Snap, SnapTo, TranslateSnap, RotateSnap, ScaleSnap, GameView
 		// ({Mode, Width, Height}) and EditPose.

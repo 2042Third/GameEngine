@@ -99,15 +99,27 @@ namespace Strata
 	// A change a TransformDrag applies to what it drags, relative to where the drag started: a world offset, a world rotation
 	// around the drag's pivot, and a scale factor along each entity's own axes, which also moves the entities' positions away
 	// from the pivot (not for TransformPivot::IndividualOrigins) along the axes of ScaleFrame (a world rotation: the world's
-	// axes, or the primary entity's). Identity: no change.
+	// axes, or the primary entity's). With ScaleAlongFrame, the factors are along ScaleFrame's axes for the entities too: each
+	// entity's own axis scales by how much that scaling stretches it (Blender's S X in the Global orientation stretches a
+	// turned wall along world X, whichever of its own axes lies there; exact where the axes line up, without shear between).
+	// Identity: no change.
 	struct TransformDelta
 	{
 		glm::vec3 Translation = glm::vec3(0.0f);
 		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		glm::vec3 Scale = glm::vec3(1.0f);
 		glm::quat ScaleFrame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		bool ScaleAlongFrame = false;
 
 		bool IsIdentity() const { return Translation == glm::vec3(0.0f) && Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f) && Scale == glm::vec3(1.0f); }
+		// The same change: both identity, or the same values.
+		bool IsSameChange(const TransformDelta& other) const
+		{
+			if (IsIdentity() && other.IsIdentity())
+				return true;
+			return Translation == other.Translation && Rotation == other.Rotation && Scale == other.Scale && ScaleFrame == other.ScaleFrame
+				&& ScaleAlongFrame == other.ScaleAlongFrame;
+		}
 	};
 
 	// One drag of the viewport's transform gizmo. The gizmo sits at the pivot with the primary selected entity's axes; the
@@ -153,6 +165,9 @@ namespace Strata
 		// the offset, turn around the drag's center and scale along their own axes. An identity delta puts them back exactly.
 		// Fails where Update does, also on a delta that is not finite.
 		bool Apply(EditorContext& context, const TransformDelta& delta, std::string* outError = nullptr);
+		// Whether Apply could write now (the scene, the primary entity and the selection are the drag's): false with the reason
+		// where Apply would fail whatever the delta.
+		bool CanApply(const EditorContext& context, std::string* outError = nullptr) const;
 		// Where rotations turn and scaling scales around: the pivot at the start.
 		glm::vec3 GetCenter() const { return glm::vec3(m_GizmoStart[3]); }
 		// Ends the drag: the next edit starts a new undo step.

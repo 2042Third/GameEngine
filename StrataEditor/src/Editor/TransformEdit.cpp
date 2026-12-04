@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -140,17 +141,24 @@ namespace Strata
 			if (!scene)
 				return moved;
 			std::vector<Entity> selected;
+			std::unordered_set<entt::entity> selectedHandles;
+			selected.reserve(context.GetSelection().size());
+			selectedHandles.reserve(context.GetSelection().size());
 			for (UUID id : context.GetSelection())
 			{
 				if (Entity entity = scene->GetEntityByUUID(id))
+				{
 					selected.push_back(entity);
+					selectedHandles.insert(entity.GetHandle());
+				}
 			}
-			// Descendants of moved entities move with them; writing them too would apply the change twice.
+			// Descendants of moved entities move with them; writing them too would apply the change twice. One walk up each
+			// entity's ancestors: linear in the selection (Select All selects whole scenes).
 			for (Entity entity : selected)
 			{
 				bool hasSelectedAncestor = false;
-				for (Entity other : selected)
-					hasSelectedAncestor |= other != entity && scene->IsDescendantOf(entity, other);
+				for (Entity parent = entity.GetParent(); parent && !hasSelectedAncestor; parent = parent.GetParent())
+					hasSelectedAncestor = selectedHandles.contains(parent.GetHandle());
 				if (!hasSelectedAncestor)
 					moved.push_back(entity);
 			}
@@ -311,7 +319,7 @@ namespace Strata
 		return Apply(context, delta, outError);
 	}
 
-	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	bool TransformDrag::CanApply(const EditorContext& context, std::string* outError) const
 	{
 		auto fail = [outError](std::string message)
 		{
@@ -331,6 +339,21 @@ namespace Strata
 		// The gizmo's matrix belongs to the primary selection; applying it to the drag's entities would make them jump.
 		if (!IsForSelection(context))
 			return fail("The selection changed during the drag");
+		return true;
+	}
+
+	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	{
+		auto fail = [outError](std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		};
+
+		if (!CanApply(context, outError))
+			return false;
+		const Ref<Scene>& scene = context.GetActiveScene();
 		if (!IsFinite(delta.Translation) || !IsFinite(delta.Scale) || !IsFinite(delta.Rotation) || !IsFinite(delta.ScaleFrame))
 		{
 			return fail("The transform change is not finite");
@@ -387,7 +410,24 @@ namespace Strata
 			}
 			if (scales)
 			{
-				local.Scale = dragged.StartLocal.Scale * delta.Scale;
+				glm::vec3 factors = delta.Scale;
+				if (delta.ScaleAlongFrame)
+				{
+					// Each own axis (in the world, where the frame's scaling applies) scales by the length the scaling gives it,
+					// negative where it turns the axis around (a mirror along it).
+					for (int axis = 0; axis < 3; axis++)
+					{
+						const glm::vec3 column(dragged.StartWorld[axis]);
+						const float length = glm::length(column);
+						if (!(length > 1e-8f) || !std::isfinite(length))
+							continue; // A flattened axis stays as it is
+						const glm::vec3 direction = column / length;
+						const glm::vec3 scaled = positionScale * direction;
+						const float factor = glm::length(scaled);
+						factors[axis] = glm::dot(scaled, direction) < 0.0f ? -factor : factor;
+					}
+				}
+				local.Scale = dragged.StartLocal.Scale * factors;
 				// Away from the pivot (or toward it), as Blender scales a selection; around its own origin it stays.
 				if (!individual && origin != center)
 				{

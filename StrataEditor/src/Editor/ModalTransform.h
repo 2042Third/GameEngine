@@ -51,10 +51,11 @@ namespace Strata
 	// a decimal point and a minus give the amount instead of the mouse (metres, degrees or a factor; Backspace takes them back;
 	// without a constraint a typed move is along X). Snapping rounds the amount to the steps, precision makes the mouse ten
 	// times slower from where it is. Rotation follows the mouse's signed angle around the pivot on the screen (whole turns
-	// add up); scaling, the ratio of its distance from the pivot to the start's (negative past the pivot), along each entity's
-	// own axes, moving positions from the pivot along the constraint's axes. The change is applied through a TransformDrag:
-	// one undo step, cancelled exactly. The pivot (TransformPivot, or a given point) is read once, at the start. Main thread
-	// only.
+	// add up); scaling, the ratio of its distance from the pivot to the start's (negative past the pivot), along the
+	// constraint's axes: the world's (a turned entity stretches along the world axis; TransformDelta::ScaleAlongFrame) or,
+	// constrained locally, each entity's own; positions move from the pivot along them. The change is applied through a
+	// TransformDrag: one undo step, cancelled exactly. The pivot (TransformPivot, or a given point) is read once, at the start.
+	// Main thread only.
 	class ModalTransform
 	{
 	public:
@@ -70,13 +71,15 @@ namespace Strata
 		// Shift+X, Shift+Y or Shift+Z: the plane without that axis, cycled as ConstrainAxis cycles.
 		void ConstrainPlane(uint32_t axis);
 		// A typed character: a digit or a decimal point adds to the amount, a minus negates it. False for other characters (and
-		// a second decimal point), which change nothing.
+		// a second decimal point), which change nothing. Before a digit, a typed scale is 1 (so a lone minus mirrors); a typed
+		// scale of 0 scales by 0.0001 instead, as Blender's does.
 		bool Type(char character);
 		// Takes back the last typed character (then the minus); false when nothing was typed.
 		bool Backspace();
 
 		// Applies the amount for the mouse at `mouse` (or the typed one), rounded to the steps while `snap`; `precise` makes
-		// the mouse's movement since the last Update count a tenth. Fails (changing nothing) where TransformDrag::Apply does.
+		// the mouse's movement since the last Update count a tenth. Writes nothing when the change is the one applied last.
+		// Fails (changing nothing) where TransformDrag::Apply does, also when nothing changed (TransformDrag::CanApply).
 		bool Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError = nullptr);
 		// Keeps what was applied: one undo step.
 		void Confirm(EditorContext& context);
@@ -95,8 +98,12 @@ namespace Strata
 		const glm::vec3& GetPivot() const { return m_Pivot; }
 		// Something was typed: the amount is the typed one, not the mouse's.
 		bool IsTyping() const { return !m_Typed.empty() || m_Negative; }
-		// The header a person reads while it runs, e.g. "Move X: 2.5 m", "Rotate Local Z: 90°", "Scale XY: 0.5".
+		// The header a person reads while it runs, e.g. "Move X: 2.5 m", "Rotate Local Z: 90°", "Scale XY: 0.5"; the world's
+		// Y axis is named "Y (up)" (Strata is Y-up, Blender Z-up).
 		std::string GetHeader() const;
+		// Changes whenever what GetHeader shows may have changed (the constraint, the typed text, the amount): a header is
+		// built again only then.
+		uint64_t GetVersion() const { return m_Version; }
 		// The change it applied last.
 		const TransformDelta& GetDelta() const { return m_Delta; }
 		const TransformDrag& GetDrag() const { return m_Drag; }
@@ -137,6 +144,7 @@ namespace Strata
 		float m_Amount = 0.0f;
 		glm::vec2 m_PlaneAmounts = glm::vec2(0.0f);
 		TransformDelta m_Delta;
+		uint64_t m_Version = 0;
 	};
 
 }

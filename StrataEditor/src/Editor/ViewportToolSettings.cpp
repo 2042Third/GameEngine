@@ -234,6 +234,18 @@ namespace Strata
 				"unchanged" } };
 	}
 
+	float ViewportToolSettings::GetSnapStep(GizmoOperation operation) const
+	{
+		switch (operation)
+		{
+			case GizmoOperation::Translate: return TranslateSnap;
+			case GizmoOperation::Rotate:    return RotateSnap;
+			case GizmoOperation::Scale:     return ScaleSnap;
+			case GizmoOperation::None:      break;
+		}
+		return 0.0f;
+	}
+
 	std::string ViewportToolSettings::GetSnapStepText(GizmoOperation operation) const
 	{
 		// At most three decimals, without trailing zeros.

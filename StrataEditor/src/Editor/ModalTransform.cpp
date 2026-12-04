@@ -8,8 +8,9 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
+#include <locale>
+#include <sstream>
 #include <utility>
 
 namespace Strata
@@ -24,6 +25,8 @@ namespace Strata
 		constexpr float c_MinPivotDistance = 1.0f;
 		// More typed characters than this are refused (no amount needs them).
 		constexpr size_t c_MaxTypedLength = 24;
+		// A typed scale of 0 scales by this much instead.
+		constexpr double c_MinTypedScale = 0.0001;
 
 		constexpr const char* c_AxisNames = "XYZ";
 
@@ -114,6 +117,7 @@ namespace Strata
 	{
 		if (axis > 2)
 			return;
+		m_Version++;
 		if (m_Constraint == constraint && m_Axis == axis)
 		{
 			// World, then the entity's own axes, then free again.
@@ -148,18 +152,15 @@ namespace Strata
 		if (character == '-')
 		{
 			m_Negative = !m_Negative;
+			m_Version++;
 			return true;
 		}
 		if (m_Typed.size() >= c_MaxTypedLength)
 			return false;
-		if (character >= '0' && character <= '9')
+		if ((character >= '0' && character <= '9') || (character == '.' && m_Typed.find('.') == std::string::npos))
 		{
 			m_Typed.push_back(character);
-			return true;
-		}
-		if (character == '.' && m_Typed.find('.') == std::string::npos)
-		{
-			m_Typed.push_back(character);
+			m_Version++;
 			return true;
 		}
 		return false;
@@ -170,11 +171,13 @@ namespace Strata
 		if (!m_Typed.empty())
 		{
 			m_Typed.pop_back();
+			m_Version++;
 			return true;
 		}
 		if (m_Negative)
 		{
 			m_Negative = false;
+			m_Version++;
 			return true;
 		}
 		return false;
@@ -184,14 +187,24 @@ namespace Strata
 	{
 		if (m_Typed.empty() && !m_Negative)
 			return std::nullopt;
-		// "." alone (or only a minus) is a zero still being typed.
-		double value = 0.0;
-		if (!m_Typed.empty() && m_Typed != ".")
+		// Without a digit yet (only a minus, or "."), a move or a turn is 0 and a scale 1, so a lone minus mirrors (Blender's
+		// numeric input does the same).
+		const bool scale = m_Operation == GizmoOperation::Scale;
+		double value = scale ? 1.0 : 0.0;
+		if (m_Typed.find_first_of("0123456789") != std::string::npos)
 		{
-			const std::from_chars_result result = std::from_chars(m_Typed.data(), m_Typed.data() + m_Typed.size(), value);
-			if (result.ec != std::errc() || !std::isfinite(value))
-				value = 0.0;
+			// Apple Clang 15's libc++ has no std::from_chars for floating point; a stream with the classic locale reads the
+			// digits and the decimal point independent of the C locale ("5." and ".5" included).
+			std::istringstream stream(m_Typed);
+			stream.imbue(std::locale::classic());
+			double parsed = 0.0;
+			stream >> parsed;
+			if (!stream.fail() && std::isfinite(parsed))
+				value = parsed;
 		}
+		// A zero factor would flatten the selection beyond what scaling can bring back: the smallest factor instead.
+		if (scale && value == 0.0)
+			value = c_MinTypedScale;
 		return m_Negative ? -value : value;
 	}
 
@@ -358,7 +371,10 @@ namespace Strata
 				break;
 			}
 			case GizmoOperation::Scale:
-				// Positions move from the pivot along the constraint's axes: the entity's own when constrained locally.
+				// Positions move from the pivot along the constraint's axes: the entity's own when constrained locally, each
+				// entity then scaling along its own axes. Along the world's axes, a turned entity stretches along the world axis
+				// too, whichever of its own axes lies along it.
+				delta.ScaleAlongFrame = !m_Local;
 				if (m_Local)
 				{
 					// A mirrored entity's axes are a reflection, no rotation: the same lines with one axis turned around are.
@@ -416,12 +432,21 @@ namespace Strata
 			}
 		}
 
+		const glm::vec3 offset = m_Offset;
+		const float amount = m_Amount;
+		const glm::vec2 planeAmounts = m_PlaneAmounts;
 		if (const std::optional<double> typed = GetTypedValue())
 			MeasureTyped(*typed);
 		else
 			MeasureMouse(snap);
+		if (m_Offset != offset || m_Amount != amount || m_PlaneAmounts != planeAmounts)
+			m_Version++;
 
+		// A frame that changes nothing (the mouse still, nothing typed) writes nothing: no scene edit, no transform change the
+		// views and physics would follow. The drag is still checked, so a selection changed under it ends it at once.
 		const TransformDelta delta = MakeDelta();
+		if (delta.IsSameChange(m_Delta))
+			return m_Drag.CanApply(context, outError);
 		if (!m_Drag.Apply(context, delta, outError))
 			return false;
 		m_Delta = delta;
@@ -464,6 +489,9 @@ namespace Strata
 				break;
 			case ModalConstraint::Axis:
 				label = std::string(space) + c_AxisNames[m_Axis];
+				// Strata's up is Y (Blender's is Z): the header says so where hands used to Blender's G Z would look for it.
+				if (!m_Local && m_Axis == 1)
+					label += " (up)";
 				break;
 			case ModalConstraint::Plane:
 			{
@@ -475,7 +503,7 @@ namespace Strata
 
 		std::string value;
 		if (IsTyping())
-			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string("0") : m_Typed);
+			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string(m_Operation == GizmoOperation::Scale ? "1" : "0") : m_Typed);
 		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::None)
 			value = fmt::format("{}, {}, {}", FormatAmount(m_Offset.x), FormatAmount(m_Offset.y), FormatAmount(m_Offset.z));
 		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::Plane)
