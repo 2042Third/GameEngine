@@ -1733,6 +1733,17 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(scene);
 		ViewportSettings& settings = editor.Context().GetViewport().GetSettings();
 		CHECK_FALSE(scene->IsPiloting());
+		// The toolbar's chips settle a frame after the layout gives the view its width (the last ones become icons in a view
+		// narrowed by the side panels): the click goes where the chip stays.
+		bool settled = false;
+		for (int frame = 0; frame < 10 && !settled; frame++)
+		{
+			const std::optional<UI::ItemProbe::Item> before = UI::ItemProbe::Find("Viewport.GameCamera");
+			editor.Frames(1);
+			const std::optional<UI::ItemProbe::Item> after = UI::ItemProbe::Find("Viewport.GameCamera");
+			settled = before && after && before->Min.x == after->Min.x && before->Max.x == after->Max.x && before->Min.y == after->Min.y;
+		}
+		REQUIRE(settled);
 		REQUIRE(editor.Click("Viewport.GameCamera"));
 		editor.Frames(1);
 		CHECK(settings.PilotGameCamera);
