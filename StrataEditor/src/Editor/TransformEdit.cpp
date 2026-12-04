@@ -170,6 +170,36 @@ namespace Strata
 
 	bool TransformDrag::Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError)
 	{
+		// Back at the start, everything returns exactly to where it was (so a drag back to its start records no step).
+		if (primaryWorld == m_PrimaryStart)
+			return Apply(context, TransformDelta(), outError);
+
+		glm::vec3 startTranslation;
+		glm::quat startRotation;
+		glm::vec3 startScale;
+		glm::vec3 translation;
+		glm::quat rotation;
+		glm::vec3 scale;
+		if (!Math::DecomposeTransform(m_PrimaryStart, startTranslation, startRotation, startScale) || !Math::DecomposeTransform(primaryWorld, translation, rotation, scale))
+		{
+			if (outError)
+				*outError = "The gizmo transform is degenerate";
+			return false;
+		}
+		// The gizmo's operation is the only change it makes: the others' small differences of the decomposition are dropped.
+		TransformDelta delta;
+		switch (m_Operation)
+		{
+			case GizmoOperation::Translate: delta.Translation = translation - startTranslation; break;
+			case GizmoOperation::Rotate:    delta.Rotation = rotation * glm::inverse(startRotation); break;
+			case GizmoOperation::Scale:     delta.Scale = scale / startScale; break;
+			case GizmoOperation::None:      break;
+		}
+		return Apply(context, delta, outError);
+	}
+
+	bool TransformDrag::Apply(EditorContext& context, const TransformDelta& delta, std::string* outError)
+	{
 		auto fail = [outError](std::string message)
 		{
 			if (outError)
@@ -188,18 +218,17 @@ namespace Strata
 		// The gizmo's matrix belongs to the primary selection; applying it to the drag's entities would make them jump.
 		if (!IsForSelection(context))
 			return fail("The selection changed during the drag");
+		if (!IsFinite(delta.Translation) || !IsFinite(delta.Scale) || !std::isfinite(delta.Rotation.w) || !std::isfinite(delta.Rotation.x)
+			|| !std::isfinite(delta.Rotation.y) || !std::isfinite(delta.Rotation.z))
+		{
+			return fail("The transform change is not finite");
+		}
 
-		glm::vec3 startTranslation;
-		glm::quat startRotation;
-		glm::vec3 startScale;
-		glm::vec3 translation;
-		glm::quat rotation;
-		glm::vec3 scale;
-		if (!Math::DecomposeTransform(m_PrimaryStart, startTranslation, startRotation, startScale) || !Math::DecomposeTransform(primaryWorld, translation, rotation, scale))
-			return fail("The gizmo transform is degenerate");
-
-		// Back at the start, everything returns exactly to where it was (so a drag back to its start records no step).
-		const bool atStart = primaryWorld == m_PrimaryStart;
+		const bool turns = delta.Rotation != glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		const bool scales = delta.Scale != glm::vec3(1.0f);
+		const bool moves = delta.Translation != glm::vec3(0.0f);
+		const glm::vec3 center = GetCenter();
+		const glm::mat4 turn = glm::translate(glm::mat4(1.0f), center) * glm::mat4_cast(glm::normalize(delta.Rotation)) * glm::translate(glm::mat4(1.0f), -center);
 
 		// Computed for every entity before anything is written, so a failure changes nothing.
 		std::vector<std::pair<Entity, TransformComponent>> results;
@@ -211,43 +240,33 @@ namespace Strata
 			Entity parent = entity.GetParent();
 			const glm::mat4 parentWorld = parent ? scene->GetWorldTransform(parent) : glm::mat4(1.0f);
 
+			// What does not change stays exactly as it was: an identity delta writes the start values.
 			TransformComponent local = dragged.StartLocal;
-			switch (atStart ? GizmoOperation::None : m_Operation)
+			if (turns)
 			{
-				case GizmoOperation::Translate:
-				{
-					// Only the position changes, so rotation and scale stay exactly as they were. The world offset is
-					// converted into the parent's space (a direction: the parent's translation does not apply).
-					if (!(std::abs(glm::determinant(parentWorld)) > Scene::c_MinInvertibleDeterminant))
-						return fail(fmt::format("'{}' cannot move: its parent's transform is singular", entity.GetName()));
-					local.Translation = dragged.StartLocal.Translation + glm::vec3(glm::inverse(parentWorld) * glm::vec4(translation - startTranslation, 0.0f));
-					break;
-				}
-				case GizmoOperation::Rotate:
-				{
-					// Turned around the gizmo's origin; the local scale is kept exactly.
-					const glm::mat4 turn = glm::translate(glm::mat4(1.0f), startTranslation) * glm::mat4_cast(rotation * glm::inverse(startRotation))
-						* glm::translate(glm::mat4(1.0f), -startTranslation);
-					std::optional<TransformComponent> turned = TransformEdit::WorldToLocal(parentWorld, turn * dragged.StartWorld);
-					if (!turned)
-						return fail(fmt::format("'{}' cannot rotate: its transform cannot be represented", entity.GetName()));
-					local.Translation = turned->Translation;
-					// The decomposition puts any reflection on X and makes the other scale axes positive. With the start
-					// scale's signs kept, the rotation absorbs the difference: the axes whose signs differ (none or two, as
-					// the reflection is the same) turn by 180 degrees, a diagonal matrix of the sign products.
-					const glm::vec3 flip = glm::sign(turned->Scale) * glm::sign(dragged.StartLocal.Scale);
-					glm::mat3 flipMatrix(1.0f);
-					flipMatrix[0][0] = flip.x;
-					flipMatrix[1][1] = flip.y;
-					flipMatrix[2][2] = flip.z;
-					local.Rotation = glm::normalize(turned->Rotation * glm::quat_cast(flipMatrix));
-					break;
-				}
-				case GizmoOperation::Scale:
-					local.Scale = dragged.StartLocal.Scale * (scale / startScale);
-					break;
-				case GizmoOperation::None:
-					break; // At the start
+				// Turned around the drag's center; the local scale is kept exactly.
+				std::optional<TransformComponent> turned = TransformEdit::WorldToLocal(parentWorld, turn * dragged.StartWorld);
+				if (!turned)
+					return fail(fmt::format("'{}' cannot rotate: its transform cannot be represented", entity.GetName()));
+				local.Translation = turned->Translation;
+				// The decomposition puts any reflection on X and makes the other scale axes positive. With the start
+				// scale's signs kept, the rotation absorbs the difference: the axes whose signs differ (none or two, as
+				// the reflection is the same) turn by 180 degrees, a diagonal matrix of the sign products.
+				const glm::vec3 flip = glm::sign(turned->Scale) * glm::sign(dragged.StartLocal.Scale);
+				glm::mat3 flipMatrix(1.0f);
+				flipMatrix[0][0] = flip.x;
+				flipMatrix[1][1] = flip.y;
+				flipMatrix[2][2] = flip.z;
+				local.Rotation = glm::normalize(turned->Rotation * glm::quat_cast(flipMatrix));
+			}
+			if (scales)
+				local.Scale = dragged.StartLocal.Scale * delta.Scale;
+			if (moves)
+			{
+				// The world offset is converted into the parent's space (a direction: the parent's translation does not apply).
+				if (!(std::abs(glm::determinant(parentWorld)) > Scene::c_MinInvertibleDeterminant))
+					return fail(fmt::format("'{}' cannot move: its parent's transform is singular", entity.GetName()));
+				local.Translation += glm::vec3(glm::inverse(parentWorld) * glm::vec4(delta.Translation, 0.0f));
 			}
 			if (!IsFinite(local.Translation) || !IsFinite(local.Scale) || !std::isfinite(local.Rotation.w))
 				return fail(fmt::format("'{}': the transform is not finite", entity.GetName()));
@@ -275,8 +294,8 @@ namespace Strata
 
 	bool TransformDrag::Cancel(EditorContext& context, std::string* outError)
 	{
-		// Update at the start writes the start transforms exactly (no matrix round trip) into the drag's own step.
-		const bool restored = Update(context, m_PrimaryStart, outError);
+		// An identity change writes the start transforms exactly (no matrix round trip) into the drag's own step.
+		const bool restored = Apply(context, TransformDelta(), outError);
 		End(context);
 		return restored;
 	}

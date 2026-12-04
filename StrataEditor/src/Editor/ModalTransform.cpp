@@ -1,0 +1,465 @@
+#include "Editor/ModalTransform.h"
+
+#include "Editor/EditorContext.h"
+
+#include <Strata/Math/Ray.h>
+
+#include <glm/gtc/quaternion.hpp>
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <utility>
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		// Precision makes the mouse count this much of its movement.
+		constexpr float c_PreciseMouseScale = 0.1f;
+		// Closer to the pivot than this (screen units), the mouse gives no direction: rotation waits, scaling measures from here.
+		constexpr float c_MinPivotDistance = 1.0f;
+		// More typed characters than this are refused (no amount needs them).
+		constexpr size_t c_MaxTypedLength = 24;
+
+		constexpr const char* c_AxisNames = "XYZ";
+
+		glm::vec3 GetWorldAxis(uint32_t axis)
+		{
+			glm::vec3 direction(0.0f);
+			direction[static_cast<int>(axis)] = 1.0f;
+			return direction;
+		}
+
+		// The two axes of the plane that excludes `axis`, in order.
+		std::pair<uint32_t, uint32_t> GetPlaneAxes(uint32_t axis)
+		{
+			switch (axis)
+			{
+				case 0:  return { 1, 2 };
+				case 1:  return { 0, 2 };
+				default: return { 0, 1 };
+			}
+		}
+
+		float RoundToStep(float value, float step)
+		{
+			if (!(step > 0.0f))
+				return value;
+			return std::round(value / step) * step;
+		}
+
+		// An amount as the header shows it: at most three decimals, without trailing zeros.
+		std::string FormatAmount(float value)
+		{
+			std::string text = fmt::format("{:.3f}", value);
+			while (!text.empty() && text.back() == '0')
+				text.pop_back();
+			if (!text.empty() && text.back() == '.')
+				text.pop_back();
+			if (text == "-0" || text.empty())
+				text = "0";
+			return text;
+		}
+
+		// Where a ray meets the plane through `point` with normal `normal`; nothing when it runs along the plane or away.
+		std::optional<glm::vec3> IntersectPlane(const Ray& ray, const glm::vec3& point, const glm::vec3& normal)
+		{
+			const float facing = glm::dot(ray.Direction, normal);
+			if (std::abs(facing) < 1e-6f)
+				return std::nullopt;
+			const float distance = glm::dot(point - ray.Origin, normal) / facing;
+			if (!std::isfinite(distance))
+				return std::nullopt;
+			return ray.GetPoint(distance);
+		}
+
+	}
+
+	ModalTransform::ModalTransform(TransformDrag drag)
+		: m_Drag(std::move(drag))
+	{
+	}
+
+	std::optional<ModalTransform> ModalTransform::Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
+		const glm::vec2& mouse, const ModalTransformSteps& steps)
+	{
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, operation);
+		if (!drag)
+			return std::nullopt;
+		ModalTransform transform(std::move(*drag));
+		transform.m_Operation = operation;
+		transform.m_View = view;
+		transform.m_Steps = steps;
+		transform.m_Pivot = transform.m_Drag.GetCenter();
+		const glm::mat4& start = transform.m_Drag.GetStartTransform();
+		for (uint32_t axis = 0; axis < 3; axis++)
+		{
+			const glm::vec3 column(start[static_cast<int>(axis)]);
+			const float length = glm::length(column);
+			transform.m_LocalAxes[static_cast<int>(axis)] = length > 1e-8f && std::isfinite(length) ? column / length : GetWorldAxis(axis);
+		}
+		transform.m_StartMouse = mouse;
+		transform.m_LastMouse = mouse;
+		transform.m_Mouse = mouse;
+		transform.m_AngleMouse = mouse;
+		transform.m_Amount = operation == GizmoOperation::Scale ? 1.0f : 0.0f;
+		return transform;
+	}
+
+	void ModalTransform::Cycle(ModalConstraint constraint, uint32_t axis)
+	{
+		if (axis > 2)
+			return;
+		if (m_Constraint == constraint && m_Axis == axis)
+		{
+			// World, then the entity's own axes, then free again.
+			if (!m_Local)
+			{
+				m_Local = true;
+			}
+			else
+			{
+				m_Constraint = ModalConstraint::None;
+				m_Local = false;
+			}
+			return;
+		}
+		m_Constraint = constraint;
+		m_Axis = axis;
+		m_Local = false;
+	}
+
+	void ModalTransform::ConstrainAxis(uint32_t axis)
+	{
+		Cycle(ModalConstraint::Axis, axis);
+	}
+
+	void ModalTransform::ConstrainPlane(uint32_t axis)
+	{
+		Cycle(ModalConstraint::Plane, axis);
+	}
+
+	bool ModalTransform::Type(char character)
+	{
+		if (character == '-')
+		{
+			m_Negative = !m_Negative;
+			return true;
+		}
+		if (m_Typed.size() >= c_MaxTypedLength)
+			return false;
+		if (character >= '0' && character <= '9')
+		{
+			m_Typed.push_back(character);
+			return true;
+		}
+		if (character == '.' && m_Typed.find('.') == std::string::npos)
+		{
+			m_Typed.push_back(character);
+			return true;
+		}
+		return false;
+	}
+
+	bool ModalTransform::Backspace()
+	{
+		if (!m_Typed.empty())
+		{
+			m_Typed.pop_back();
+			return true;
+		}
+		if (m_Negative)
+		{
+			m_Negative = false;
+			return true;
+		}
+		return false;
+	}
+
+	std::optional<double> ModalTransform::GetTypedValue() const
+	{
+		if (m_Typed.empty() && !m_Negative)
+			return std::nullopt;
+		// "." alone (or only a minus) is a zero still being typed.
+		double value = 0.0;
+		if (!m_Typed.empty() && m_Typed != ".")
+		{
+			const std::from_chars_result result = std::from_chars(m_Typed.data(), m_Typed.data() + m_Typed.size(), value);
+			if (result.ec != std::errc() || !std::isfinite(value))
+				value = 0.0;
+		}
+		return m_Negative ? -value : value;
+	}
+
+	glm::vec3 ModalTransform::GetAxisDirection(uint32_t axis) const
+	{
+		if (axis > 2)
+			return glm::vec3(0.0f);
+		return m_Local ? m_LocalAxes[static_cast<int>(axis)] : GetWorldAxis(axis);
+	}
+
+	std::optional<glm::vec2> ModalTransform::ToScreen(const glm::vec3& world) const
+	{
+		const glm::vec4 clip = m_View.Projection * m_View.View * glm::vec4(world, 1.0f);
+		if (!(clip.w > 1e-6f))
+			return std::nullopt;
+		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+		return m_View.ImageMin + glm::vec2((ndc.x * 0.5f + 0.5f) * m_View.ImageSize.x, (0.5f - ndc.y * 0.5f) * m_View.ImageSize.y);
+	}
+
+	glm::vec3 ModalTransform::GetTowardCamera() const
+	{
+		const glm::mat4 cameraWorld = glm::inverse(m_View.View);
+		const glm::vec3 backward = glm::normalize(glm::vec3(cameraWorld[2]));
+		if (m_View.Orthographic)
+			return backward;
+		const glm::vec3 toCamera = glm::vec3(cameraWorld[3]) - m_Pivot;
+		const float length = glm::length(toCamera);
+		return length > 1e-6f ? toCamera / length : backward;
+	}
+
+	void ModalTransform::MeasureMouse(bool snap)
+	{
+		const glm::mat4 inverseViewProjection = glm::inverse(m_View.Projection * m_View.View);
+		auto rayAt = [this, &inverseViewProjection](const glm::vec2& screen)
+		{
+			const glm::vec2 size = glm::max(m_View.ImageSize, glm::vec2(1.0f));
+			const glm::vec2 ndc((screen.x - m_View.ImageMin.x) / size.x * 2.0f - 1.0f, 1.0f - (screen.y - m_View.ImageMin.y) / size.y * 2.0f);
+			return Ray::FromNDC(ndc, inverseViewProjection);
+		};
+
+		switch (m_Operation)
+		{
+			case GizmoOperation::Translate:
+			{
+				if (m_Constraint == ModalConstraint::Axis)
+				{
+					// Along the axis as far as the mouse moved along the axis's line on the screen, per unit at the pivot.
+					const glm::vec3 axis = GetAxisDirection(m_Axis);
+					const std::optional<glm::vec2> origin = ToScreen(m_Pivot);
+					const std::optional<glm::vec2> tip = ToScreen(m_Pivot + axis);
+					float amount = 0.0f;
+					if (origin && tip)
+					{
+						const glm::vec2 unit = *tip - *origin;
+						const float unitSquared = glm::dot(unit, unit);
+						if (unitSquared > 1e-6f)
+							amount = glm::dot(m_Mouse - m_StartMouse, unit) / unitSquared;
+					}
+					m_Amount = snap ? RoundToStep(amount, m_Steps.Translate) : amount;
+					m_Offset = axis * m_Amount;
+					break;
+				}
+				// In the view's plane through the pivot, or the constraint's plane: where the mouse's ray meets it, from where the
+				// start's met it. A plane seen edge-on keeps the last offset.
+				const glm::vec3 normal = m_Constraint == ModalConstraint::Plane ? GetAxisDirection(m_Axis) : GetTowardCamera();
+				const std::optional<glm::vec3> from = IntersectPlane(rayAt(m_StartMouse), m_Pivot, normal);
+				const std::optional<glm::vec3> to = IntersectPlane(rayAt(m_Mouse), m_Pivot, normal);
+				if (!from || !to)
+					break;
+				glm::vec3 offset = *to - *from;
+				if (m_Constraint == ModalConstraint::Plane)
+				{
+					const auto [first, second] = GetPlaneAxes(m_Axis);
+					m_PlaneAmounts = glm::vec2(glm::dot(offset, GetAxisDirection(first)), glm::dot(offset, GetAxisDirection(second)));
+					if (snap)
+						m_PlaneAmounts = glm::vec2(RoundToStep(m_PlaneAmounts.x, m_Steps.Translate), RoundToStep(m_PlaneAmounts.y, m_Steps.Translate));
+					offset = GetAxisDirection(first) * m_PlaneAmounts.x + GetAxisDirection(second) * m_PlaneAmounts.y;
+				}
+				else if (snap)
+				{
+					offset = glm::vec3(RoundToStep(offset.x, m_Steps.Translate), RoundToStep(offset.y, m_Steps.Translate), RoundToStep(offset.z, m_Steps.Translate));
+				}
+				m_Offset = offset;
+				break;
+			}
+			case GizmoOperation::Rotate:
+			{
+				// The mouse's angle around the pivot turns the entities as it turns on the screen: around the view's axis, or
+				// around the constraint's axis in the direction that matches the screen (the axis may point away).
+				float degrees = glm::degrees(m_ScreenAngle);
+				if (m_Constraint != ModalConstraint::None && glm::dot(GetAxisDirection(m_Axis), GetTowardCamera()) < 0.0f)
+					degrees = -degrees;
+				m_Amount = snap ? RoundToStep(degrees, m_Steps.Rotate) : degrees;
+				break;
+			}
+			case GizmoOperation::Scale:
+			{
+				const std::optional<glm::vec2> pivot = ToScreen(m_Pivot);
+				if (!pivot)
+					break;
+				const glm::vec2 start = m_StartMouse - *pivot;
+				const glm::vec2 now = m_Mouse - *pivot;
+				float factor = glm::length(now) / std::max(glm::length(start), c_MinPivotDistance);
+				// Past the pivot, the scale turns negative (a mirror), as Blender's does.
+				if (glm::dot(start, now) < 0.0f)
+					factor = -factor;
+				m_Amount = snap ? RoundToStep(factor, m_Steps.Scale) : factor;
+				break;
+			}
+			case GizmoOperation::None:
+				break;
+		}
+	}
+
+	void ModalTransform::MeasureTyped(double value)
+	{
+		const float amount = static_cast<float>(value);
+		m_Amount = amount;
+		if (m_Operation != GizmoOperation::Translate)
+			return;
+		switch (m_Constraint)
+		{
+			case ModalConstraint::None:
+				// Blender types a free move's amount along X.
+				m_Offset = GetWorldAxis(0) * amount;
+				break;
+			case ModalConstraint::Axis:
+				m_Offset = GetAxisDirection(m_Axis) * amount;
+				break;
+			case ModalConstraint::Plane:
+				m_PlaneAmounts = glm::vec2(amount, 0.0f);
+				m_Offset = GetAxisDirection(GetPlaneAxes(m_Axis).first) * amount;
+				break;
+		}
+	}
+
+	TransformDelta ModalTransform::MakeDelta() const
+	{
+		TransformDelta delta;
+		switch (m_Operation)
+		{
+			case GizmoOperation::Translate:
+				delta.Translation = m_Offset;
+				break;
+			case GizmoOperation::Rotate:
+			{
+				const glm::vec3 axis = m_Constraint == ModalConstraint::None ? GetTowardCamera() : GetAxisDirection(m_Axis);
+				if (m_Amount != 0.0f)
+					delta.Rotation = glm::angleAxis(glm::radians(m_Amount), axis);
+				break;
+			}
+			case GizmoOperation::Scale:
+				switch (m_Constraint)
+				{
+					case ModalConstraint::None:
+						delta.Scale = glm::vec3(m_Amount);
+						break;
+					case ModalConstraint::Axis:
+						delta.Scale[static_cast<int>(m_Axis)] = m_Amount;
+						break;
+					case ModalConstraint::Plane:
+					{
+						const auto [first, second] = GetPlaneAxes(m_Axis);
+						delta.Scale[static_cast<int>(first)] = m_Amount;
+						delta.Scale[static_cast<int>(second)] = m_Amount;
+						break;
+					}
+				}
+				break;
+			case GizmoOperation::None:
+				break;
+		}
+		return delta;
+	}
+
+	bool ModalTransform::Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError)
+	{
+		m_Mouse += (mouse - m_LastMouse) * (precise ? c_PreciseMouseScale : 1.0f);
+		m_LastMouse = mouse;
+
+		// The angle adds up every update, also while typing, so whole turns count and a later return to the mouse does not jump.
+		if (m_Operation == GizmoOperation::Rotate)
+		{
+			if (const std::optional<glm::vec2> pivot = ToScreen(m_Pivot))
+			{
+				const glm::vec2 from = m_AngleMouse - *pivot;
+				const glm::vec2 to = m_Mouse - *pivot;
+				if (glm::length(to) >= c_MinPivotDistance)
+				{
+					if (glm::length(from) >= c_MinPivotDistance)
+					{
+						// Counter-clockwise on the screen is positive: the screen's Y points down.
+						const glm::vec2 a(from.x, -from.y);
+						const glm::vec2 b(to.x, -to.y);
+						m_ScreenAngle += std::atan2(a.x * b.y - a.y * b.x, glm::dot(a, b));
+					}
+					m_AngleMouse = m_Mouse;
+				}
+			}
+		}
+
+		if (const std::optional<double> typed = GetTypedValue())
+			MeasureTyped(*typed);
+		else
+			MeasureMouse(snap);
+
+		const TransformDelta delta = MakeDelta();
+		if (!m_Drag.Apply(context, delta, outError))
+			return false;
+		m_Delta = delta;
+		return true;
+	}
+
+	void ModalTransform::Confirm(EditorContext& context)
+	{
+		m_Drag.End(context);
+	}
+
+	bool ModalTransform::Cancel(EditorContext& context, std::string* outError)
+	{
+		return m_Drag.Cancel(context, outError);
+	}
+
+	std::string ModalTransform::GetHeader() const
+	{
+		const char* name = "Move";
+		const char* unit = " m";
+		if (m_Operation == GizmoOperation::Rotate)
+		{
+			name = "Rotate";
+			unit = "\xc2\xb0"; // Degree sign
+		}
+		else if (m_Operation == GizmoOperation::Scale)
+		{
+			name = "Scale";
+			unit = "";
+		}
+
+		std::string label;
+		const char* space = m_Local ? " Local " : " ";
+		switch (m_Constraint)
+		{
+			case ModalConstraint::None:
+				// A typed free move goes along X.
+				if (IsTyping() && m_Operation == GizmoOperation::Translate)
+					label = " X";
+				break;
+			case ModalConstraint::Axis:
+				label = std::string(space) + c_AxisNames[m_Axis];
+				break;
+			case ModalConstraint::Plane:
+			{
+				const auto [first, second] = GetPlaneAxes(m_Axis);
+				label = std::string(space) + c_AxisNames[first] + c_AxisNames[second];
+				break;
+			}
+		}
+
+		std::string value;
+		if (IsTyping())
+			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string("0") : m_Typed);
+		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::None)
+			value = fmt::format("{}, {}, {}", FormatAmount(m_Offset.x), FormatAmount(m_Offset.y), FormatAmount(m_Offset.z));
+		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::Plane)
+			value = fmt::format("{}, {}", FormatAmount(m_PlaneAmounts.x), FormatAmount(m_PlaneAmounts.y));
+		else
+			value = FormatAmount(m_Amount);
+		return fmt::format("{}{}: {}{}", name, label, value, unit);
+	}
+
+}

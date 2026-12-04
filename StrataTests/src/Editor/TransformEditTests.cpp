@@ -12,6 +12,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -189,6 +190,43 @@ TEST_SUITE("Editor.TransformEdit")
 		REQUIRE(drag->Update(context, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * drag->GetStartTransform()));
 		drag->End(context);
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+	}
+
+	TEST_CASE("A change relative to the start moves, turns and scales together, and one that is not finite changes nothing")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Box", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f), glm::vec3(2.0f));
+		context.Select(entity.GetUUID());
+		const nlohmann::json before = Snapshot(context);
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		CHECK(Near(drag->GetCenter(), glm::vec3(1.0f, 2.0f, 3.0f)));
+
+		TransformDelta delta;
+		delta.Translation = glm::vec3(0.0f, 0.0f, -1.0f);
+		delta.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+		delta.Scale = glm::vec3(0.5f, 1.0f, 1.0f);
+		CHECK_FALSE(delta.IsIdentity());
+		std::string error;
+		REQUIRE_MESSAGE(drag->Apply(context, delta, &error), error);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.0f, 2.0f, 2.0f)));
+		const TransformComponent& transform = entity.GetComponent<TransformComponent>();
+		CHECK(Near(transform.Scale, glm::vec3(1.0f, 2.0f, 2.0f)));
+		CHECK(Near(transform.Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+
+		const nlohmann::json moved = Snapshot(context);
+		delta.Translation.x = std::numeric_limits<float>::quiet_NaN();
+		CHECK_FALSE(drag->Apply(context, delta, &error));
+		CHECK(error == "The transform change is not finite");
+		CHECK(Snapshot(context) == moved);
+
+		// An identity change is the start, exactly.
+		CHECK(TransformDelta().IsIdentity());
+		REQUIRE(drag->Apply(context, TransformDelta()));
+		drag->End(context);
+		CHECK(Snapshot(context) == before);
+		CHECK(context.GetUndoStack().GetHistory().empty());
 	}
 
 	TEST_CASE("Cancelling a drag puts every dragged entity back exactly and leaves the undo stack as it was")

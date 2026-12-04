@@ -4,6 +4,7 @@
 #include <Strata/Scene/Components.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -50,6 +51,17 @@ namespace Strata
 
 	}
 
+	// A change a TransformDrag applies to what it drags, relative to where the drag started: a world offset, a world rotation
+	// around the drag's center, and a scale factor along each entity's own axes. Identity: no change.
+	struct TransformDelta
+	{
+		glm::vec3 Translation = glm::vec3(0.0f);
+		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		glm::vec3 Scale = glm::vec3(1.0f);
+
+		bool IsIdentity() const { return Translation == glm::vec3(0.0f) && Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f) && Scale == glm::vec3(1.0f); }
+	};
+
 	// One drag of the viewport's transform gizmo. The gizmo sits on the primary selected entity; the drag moves the
 	// selected entities that have no selected ancestor (descendants follow their parents): translation moves them by the
 	// gizmo's offset, rotation turns them around the gizmo's origin and scaling multiplies their scale by the gizmo's
@@ -75,6 +87,12 @@ namespace Strata
 		// replaced since Begin (play mode started or stopped), the primary selection changed, the primary entity is gone
 		// or the matrix is degenerate. Entities deleted meanwhile are skipped.
 		bool Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError = nullptr);
+		// Applies a change relative to the start (the modal transform's typed and mouse-driven values): the entities move by
+		// the offset, turn around the drag's center and scale along their own axes. An identity delta puts them back exactly.
+		// Fails where Update does, also on a delta that is not finite.
+		bool Apply(EditorContext& context, const TransformDelta& delta, std::string* outError = nullptr);
+		// Where rotations turn around: the primary entity's position at the start.
+		glm::vec3 GetCenter() const { return glm::vec3(m_PrimaryStart[3]); }
 		// Ends the drag: the next edit starts a new undo step.
 		void End(EditorContext& context);
 		// Puts every dragged entity back exactly as it was when the drag started and ends the drag. The drag's undo step,
