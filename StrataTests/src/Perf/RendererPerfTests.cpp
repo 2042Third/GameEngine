@@ -713,15 +713,15 @@ TEST_SUITE("PerfGPU.Renderer")
 	TEST_CASE("Global illumination's cost at 3840x2160")
 	{
 		// Experimental, asked at High: the GI's own stage and the forward pass with the field's gather, in the sun room and the
-		// yard (provisional: the reference machine sets the budgets).
+		// yard (measured on the reference machine, 2026-12-04: 4.40 and 1.13 ms in the sun room, 4.37 and 0.875 ms in the yard).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoom", false);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYard", true);
 	}
 
 	TEST_CASE("Ultra global illumination's cost at 3840x2160")
 	{
-		// The High preset with Ultra's global illumination (High's and the near probes) in the sun room (provisional: the reference
-		// machine sets the budget).
+		// The High preset with Ultra's global illumination (High's and the near probes) in the sun room (measured on the reference
+		// machine, 2026-12-04: 7.16 ms, the forward pass 2.10 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
 	}
 
