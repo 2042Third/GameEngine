@@ -1279,6 +1279,10 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters(error);
 				context.GetViewport().GetView(slot).GetSettings() = settings;
 				context.GetViewport().GetToolSettings() = toolSettings;
+				// Choosing the 3D cursor as the pivot shows it (where it is: the origin in a scene that never had one), so what turns
+				// and scales does so around a point the view draws.
+				if (parameters.contains("pivot") && toolSettings.Pivot == TransformPivot::Cursor)
+					context.GetSceneCursor().Visible = true;
 				nlohmann::json result = DescribeViewportSettings(settings, toolSettings);
 				result["view"] = slot;
 				return EditorCommandResult::Ok(std::move(result));

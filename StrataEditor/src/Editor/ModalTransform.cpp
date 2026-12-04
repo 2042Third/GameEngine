@@ -97,7 +97,9 @@ namespace Strata
 		transform.m_Operation = operation;
 		transform.m_View = view;
 		transform.m_Steps = steps;
-		transform.m_Pivot = transform.m_Drag.GetCenter();
+		// A grab follows the mouse over the selection and snaps the selection, whatever the pivot (the cursor only turns and
+		// scales).
+		transform.m_Pivot = operation == GizmoOperation::Translate ? transform.m_Drag.GetMoveBase() : transform.m_Drag.GetCenter();
 		const glm::mat4& start = transform.m_Drag.GetStartTransform();
 		for (uint32_t axis = 0; axis < 3; axis++)
 		{

@@ -3,10 +3,13 @@
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/SceneCursor.h"
+#include "Editor/ViewportToolSettings.h"
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ViewportCursorTool.h"
 #include "Panels/ViewportPanel.h"
@@ -29,6 +32,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <vector>
@@ -167,6 +171,7 @@ TEST_SUITE("Editor.Shaping.Cursor")
 		context.Select(beam.GetUUID());
 		// The cursor on the beam's -X end: scaling X by 2 there keeps that end and doubles the beam toward +X.
 		context.GetSceneCursor().Position = glm::vec3(-2.0f, 0.0f, 0.0f);
+		context.GetSceneCursor().Visible = true;
 		REQUIRE(TransformPivotFromString("Cursor") == TransformPivot::Cursor);
 		PivotCache cache;
 		REQUIRE(cache.Get(context, TransformPivot::Cursor) == glm::vec3(-2.0f, 0.0f, 0.0f));
@@ -189,9 +194,59 @@ TEST_SUITE("Editor.Shaping.Cursor")
 		CHECK(Math::IsNearlyEqual(minEnd, glm::vec3(-2.0f, 0.0f, 0.0f), 1e-4f));
 		CHECK(Math::IsNearlyEqual(maxEnd, glm::vec3(6.0f, 0.0f, 0.0f), 1e-4f));
 		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+		// A hidden cursor shows nowhere to turn around: the pivot is the selection's median meanwhile.
+		context.GetSceneCursor().Visible = false;
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::Cursor), glm::vec3(scene.GetWorldTransform(beam)[3])));
 		// Nothing selected, no pivot.
 		context.ClearSelection();
 		CHECK_FALSE(TransformEdit::ComputePivot(context, TransformPivot::Cursor));
+	}
+
+	TEST_CASE("Around the 3D cursor the gizmo moves the selection onto the grid, not the cursor")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity beam = CreateEntity(scene, "Beam", glm::vec3(0.37f, 0.0f, 0.0f));
+		context.Select(beam.GetUUID());
+		context.GetSceneCursor().Position = glm::vec3(3.27f, 0.0f, 0.0f);
+		context.GetSceneCursor().Visible = true;
+		// As the gizmo tool starts it: at the pivot it shows, the cursor.
+		PivotCache cache;
+		const std::optional<glm::vec3> pivot = cache.Get(context, TransformPivot::Cursor);
+		REQUIRE(pivot);
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate, TransformPivot::Cursor, pivot);
+		REQUIRE(drag);
+		CHECK(glm::vec3(drag->GetGizmoStart()[3]) == glm::vec3(3.27f, 0.0f, 0.0f));
+		CHECK(Near(drag->GetMoveBase(), glm::vec3(0.37f, 0.0f, 0.0f)));
+		drag->SetGridStep(0.5f);
+		// The gizmo moved 0.6 along X: the beam lands on 1.0 (the cursor's remainder would put it on 1.1).
+		glm::mat4 moved = drag->GetGizmoStart();
+		moved[3] += glm::vec4(0.6f, 0.0f, 0.0f, 0.0f);
+		std::string error;
+		REQUIRE_MESSAGE(drag->Update(context, moved, &error), error);
+		CHECK(beam.GetComponent<TransformComponent>().Translation.x == doctest::Approx(1.0f));
+		CHECK(beam.GetComponent<TransformComponent>().Translation.y == 0.0f);
+		drag->End(context);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+	}
+
+	TEST_CASE("viewport.setSettings with the Cursor pivot shows the cursor where it is; other settings leave it hidden")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		REQUIRE_FALSE(context.GetSceneCursor().Visible);
+		REQUIRE(commands.Execute(context, "viewport.setSettings", { { "snap", true } }).Success);
+		CHECK_FALSE(context.GetSceneCursor().Visible);
+		const EditorCommandResult chosen = commands.Execute(context, "viewport.setSettings", { { "pivot", "Cursor" } });
+		REQUIRE_MESSAGE(chosen.Success, chosen.Error);
+		CHECK(chosen.Value["pivot"] == "Cursor");
+		CHECK(context.GetSceneCursor().Visible);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
+		CHECK(context.GetUndoStack().GetHistory().empty());
+		// Hidden again (a scene that never had one): choosing it again shows it again.
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "visible", false } }).Success);
+		REQUIRE(commands.Execute(context, "viewport.setSettings", { { "pivot", "Cursor" } }).Success);
+		CHECK(context.GetSceneCursor().Visible);
 	}
 
 	TEST_CASE("viewport.setCursor places the cursor at a point, the selection, the active entity or the origin, never as an undo step")
@@ -397,6 +452,25 @@ namespace
 			m_Editor.Frames(1);
 			m_Editor.Harness.SetKey(ImGuiMod_Shift, false);
 			m_Editor.Frames(2);
+		}
+
+		void Tap(ImGuiKey key, std::initializer_list<ImGuiKey> modifiers = {})
+		{
+			for (ImGuiKey modifier : modifiers)
+				m_Editor.Harness.SetKey(modifier, true);
+			m_Editor.Harness.SetKey(key, true);
+			m_Editor.Frames(1);
+			m_Editor.Harness.SetKey(key, false);
+			for (ImGuiKey modifier : modifiers)
+				m_Editor.Harness.SetKey(modifier, false);
+			m_Editor.Frames(2);
+		}
+
+		TransformComponent GetCubeTransform()
+		{
+			Entity cube = m_Editor.Context().GetActiveScene()->GetEntityByUUID(m_Cube);
+			REQUIRE(cube);
+			return cube.GetComponent<TransformComponent>();
 		}
 
 		void OpenMenu()
@@ -617,5 +691,70 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected")->Enabled);
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.SelectionToCursor")->Enabled);
 		CHECK(UI::ItemProbe::Find("Viewport.CursorMenu.ToOrigin")->Enabled);
+	}
+
+	TEST_CASE("The toolbar's 3D Cursor pivot: S X 2 Enter doubles the cube along X around the cursor a Shift+right click placed")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+			{ "value", { { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset } } } });
+		editor.Run("selection.set", { { "entities", { UUIDToJson(rig.GetCube()) } } });
+		const glm::vec3 target = rig.GetTarget();
+
+		// The cursor on the cube's top face, off its middle along X.
+		rig.ShiftRightClick(rig.ToScreen(target + glm::vec3(0.6f, 1.0f, 0.2f)));
+		REQUIRE(context.GetSceneCursor().Visible);
+		const glm::vec3 cursor = context.GetSceneCursor().Position;
+		REQUIRE(std::abs(cursor.x - target.x) > 0.3f);
+
+		REQUIRE(editor.Click("Toolbar.Pivot"));
+		REQUIRE(editor.Click("Toolbar.Pivot.Cursor"));
+		editor.Frames(2);
+		CHECK(context.GetViewport().GetToolSettings().Pivot == TransformPivot::Cursor);
+		CHECK(editor.Run("viewport.getSettings")["pivot"] == "Cursor");
+
+		context.GetUndoStack().Clear();
+		rig.MoveMouse(rig.ToScreen(target + glm::vec3(3.0f, 0.0f, 0.0f)));
+		rig.Tap(ImGuiKey_S);
+		rig.Tap(ImGuiKey_X);
+		editor.Harness.TypeText("2");
+		editor.Frames(2);
+		rig.Tap(ImGuiKey_Enter);
+		// The cube's point at the cursor's X stays: its middle goes twice as far from the cursor along X, and only X grows.
+		const TransformComponent scaled = rig.GetCubeTransform();
+		CHECK(scaled.Translation.x == doctest::Approx(cursor.x + 2.0f * (target.x - cursor.x)).epsilon(1e-4));
+		CHECK(scaled.Translation.y == doctest::Approx(target.y));
+		CHECK(scaled.Translation.z == doctest::Approx(target.z));
+		CHECK(Near(scaled.Scale, glm::vec3(4.0f, 2.0f, 2.0f)));
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+	}
+
+	TEST_CASE("Each scene gets its own cursor back when it opens again; a new scene starts with it hidden")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Run("scene.open", { { "scene", "Scenes/Feature.stscene" }, { "force", true } });
+		editor.Frames(2);
+		editor.Run("viewport.setCursor", { { "position", { 1.0, 2.0, 3.0 } } });
+
+		editor.Run("scene.new", { { "force", true } });
+		editor.Frames(2);
+		CHECK_FALSE(context.GetSceneCursor().Visible);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
+		editor.Run("viewport.setCursor", { { "position", { 5.0, 0.0, -4.0 } } });
+		editor.Run("scene.saveAs", { { "path", "Scenes/Second.stscene" } });
+
+		editor.Run("scene.open", { { "scene", "Scenes/Feature.stscene" }, { "force", true } });
+		editor.Frames(2);
+		REQUIRE(context.GetSceneCursor().Visible);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(1.0f, 2.0f, 3.0f));
+		editor.Run("scene.open", { { "scene", "Scenes/Second.stscene" }, { "force", true } });
+		editor.Frames(2);
+		REQUIRE(context.GetSceneCursor().Visible);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(5.0f, 0.0f, -4.0f));
+	}
 	}
 }

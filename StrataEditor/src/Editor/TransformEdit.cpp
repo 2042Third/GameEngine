@@ -192,9 +192,11 @@ namespace Strata
 				const Entity primary = context.GetPrimarySelection();
 				if (!primary)
 					return std::nullopt;
-				if (pivot == TransformPivot::Cursor)
+				if (pivot == TransformPivot::Cursor && context.GetSceneCursor().Visible)
 					return context.GetSceneCursor().Position;
-				return glm::vec3(scene->GetWorldTransform(primary)[3]);
+				if (pivot == TransformPivot::ActiveElement)
+					return glm::vec3(scene->GetWorldTransform(primary)[3]);
+				// A hidden cursor: the median, below.
 			}
 			const std::vector<Entity> moved = GetMovedEntities(context);
 			if (moved.empty())
@@ -265,6 +267,9 @@ namespace Strata
 		const glm::vec3 center = point ? *point : TransformEdit::ComputePivot(context, pivot).value_or(glm::vec3(drag.m_PrimaryStart[3]));
 		drag.m_GizmoStart = drag.m_PrimaryStart;
 		drag.m_GizmoStart[3] = glm::vec4(center, 1.0f);
+		// The cursor is where things turn and scale, never where a move starts from.
+		drag.m_MoveBase = pivot == TransformPivot::Cursor
+			? TransformEdit::ComputePivot(context, TransformPivot::Median).value_or(glm::vec3(drag.m_PrimaryStart[3])) : center;
 
 		drag.m_Name = GetActionName(operation, drag.m_Entities.size());
 		// Unique per drag: consecutive drags of the same entities never merge into one undo step.
@@ -316,7 +321,7 @@ namespace Strata
 		switch (m_Operation)
 		{
 			case GizmoOperation::Translate:
-				delta.Translation = TransformEdit::SnapOffsetToGrid(startTranslation, translation - startTranslation, m_GridStep);
+				delta.Translation = TransformEdit::SnapOffsetToGrid(m_MoveBase, translation - startTranslation, m_GridStep);
 				break;
 			case GizmoOperation::Rotate:    delta.Rotation = rotation * glm::inverse(startRotation); break;
 			case GizmoOperation::Scale:

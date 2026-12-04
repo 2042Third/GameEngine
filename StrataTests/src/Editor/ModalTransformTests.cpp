@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/ModalTransform.h"
+#include "Editor/SceneCursor.h"
 
 #include <Strata/Math/Math.h>
 #include <Strata/Scene/Components.h>
@@ -604,5 +605,49 @@ TEST_SUITE("Editor.ModalTransform")
 		Update(context, *grab, c_Center + glm::vec2(13.0f, 0.0f), false);
 		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.67f, 0.12f, 0.0f)));
 		grab->Confirm(context);
+	}
+
+	TEST_CASE("Around the 3D cursor a move still follows and snaps the selection; turns and scales go around the shown cursor only")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Gridded", glm::vec3(0.37f, 0.12f, 0.0f));
+		context.Select(entity.GetUUID());
+		SceneCursor& cursor = context.GetSceneCursor();
+		cursor.Position = glm::vec3(3.27f, 1.9f, 0.0f);
+		cursor.Visible = true;
+		const ModalTransformView front = Orthographic(glm::vec3(0.0f, 0.0f, 10.0f));
+		ModalTransformSteps grid;
+		grid.Grid = true;
+
+		// The move is measured from the entity, not the cursor: on the grid, the entity lands on 0.5 and 1.0, not on the
+		// cursor's remainder (0.6 and 1.1).
+		std::optional<ModalTransform> grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center, grid, TransformPivot::Cursor);
+		REQUIRE(grab);
+		CHECK(Near(grab->GetPivot(), glm::vec3(0.37f, 0.12f, 0.0f)));
+		grab->ConstrainAxis(0);
+		Update(context, *grab, c_Center + glm::vec2(1.0f, 0.0f), true);
+		CHECK(WorldPosition(scene, entity).x == doctest::Approx(0.5f));
+		Update(context, *grab, c_Center + glm::vec2(7.0f, 0.0f), true);
+		CHECK(WorldPosition(scene, entity).x == doctest::Approx(1.0f));
+		REQUIRE(grab->Cancel(context));
+
+		// A turn goes around the cursor while it shows.
+		std::optional<ModalTransform> rotate = ModalTransform::Begin(context, GizmoOperation::Rotate, front, c_Center, {}, TransformPivot::Cursor);
+		REQUIRE(rotate);
+		CHECK(Near(rotate->GetPivot(), cursor.Position));
+		rotate->ConstrainAxis(2);
+		TypeText(*rotate, "90");
+		Update(context, *rotate, c_Center);
+		// (0.37, 0.12) turned a quarter about Z around (3.27, 1.9): the offset (-2.9, -1.78) becomes (1.78, -2.9).
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(3.27f + 1.78f, 1.9f - 2.9f, 0.0f)));
+		REQUIRE(rotate->Cancel(context));
+
+		// A hidden cursor shows nowhere: the selection turns around its own median instead.
+		cursor.Visible = false;
+		rotate = ModalTransform::Begin(context, GizmoOperation::Rotate, front, c_Center, {}, TransformPivot::Cursor);
+		REQUIRE(rotate);
+		CHECK(Near(rotate->GetPivot(), glm::vec3(0.37f, 0.12f, 0.0f)));
+		REQUIRE(rotate->Cancel(context));
 	}
 }

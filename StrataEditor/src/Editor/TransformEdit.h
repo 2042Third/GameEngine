@@ -40,8 +40,9 @@ namespace Strata
 
 	// What the selection turns and scales around (Blender's Transform Pivot Point): the mean of the moved entities' origins,
 	// the center of the box around them, the primary (active) entity's origin, each entity's own origin (which also keeps
-	// their positions when scaling), or the Scene view's 3D cursor (EditorContext::GetSceneCursor, wherever it is, shown or
-	// not). The moved entities are the selected ones without a selected ancestor.
+	// their positions when scaling), or the Scene view's 3D cursor (EditorContext::GetSceneCursor) while it shows (the median
+	// while it is hidden: nothing would show where the selection turns). Moves are measured and snapped from the selection
+	// whatever the pivot (TransformDrag::GetMoveBase). The moved entities are the selected ones without a selected ancestor.
 	enum class TransformPivot : uint8_t
 	{
 		Median = 0,
@@ -157,12 +158,12 @@ namespace Strata
 		bool IsForSelection(const EditorContext& context) const;
 
 		// Applies the gizmo's world transform (GetGizmoStart, moved, turned or scaled), a move rounded to the grid while
-		// SetGridStep set one. Fails (changing nothing) when the active scene was replaced since Begin (play mode started or
-		// stopped), the primary selection changed, the primary entity is gone or the matrix is degenerate. Entities deleted
-		// meanwhile are skipped.
+		// SetGridStep set one (GetMoveBase on the grid). Fails (changing nothing) when the active scene was replaced since
+		// Begin (play mode started or stopped), the primary selection changed, the primary entity is gone or the matrix is
+		// degenerate. Entities deleted meanwhile are skipped.
 		bool Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError = nullptr);
-		// Absolute grid snapping of moves (0: none): Update puts the gizmo's position on multiples of `step` along the axes it
-		// moved along (the others keep their start), instead of moving it by multiples of a step.
+		// Absolute grid snapping of moves (0: none): Update puts the move base (GetMoveBase) on multiples of `step` along the
+		// axes it moved along (the others keep their start), instead of moving it by multiples of a step.
 		void SetGridStep(float step) { m_GridStep = step; }
 		// The change applied last (identity before the first).
 		const TransformDelta& GetLastDelta() const { return m_LastDelta; }
@@ -175,6 +176,10 @@ namespace Strata
 		bool CanApply(const EditorContext& context, std::string* outError = nullptr) const;
 		// Where rotations turn and scaling scales around: the pivot at the start.
 		glm::vec3 GetCenter() const { return glm::vec3(m_GizmoStart[3]); }
+		// What a move is measured and snapped from (Blender's snap base): the center, except around the 3D cursor, which only
+		// turns and scales, where it is the moved entities' median. Grid snapping then puts the entities on the
+		// grid, and the mouse moves them as much as it moves over them.
+		const glm::vec3& GetMoveBase() const { return m_MoveBase; }
 		// Ends the drag: the next edit starts a new undo step.
 		void End(EditorContext& context);
 		// Puts every dragged entity back exactly as it was when the drag started and ends the drag. The drag's undo step,
@@ -198,6 +203,7 @@ namespace Strata
 		UUID m_Primary = UUID::Null();
 		glm::mat4 m_PrimaryStart = glm::mat4(1.0f);
 		glm::mat4 m_GizmoStart = glm::mat4(1.0f);
+		glm::vec3 m_MoveBase = glm::vec3(0.0f);
 		TransformPivot m_Pivot = TransformPivot::ActiveElement;
 		float m_GridStep = 0.0f;
 		TransformDelta m_LastDelta;

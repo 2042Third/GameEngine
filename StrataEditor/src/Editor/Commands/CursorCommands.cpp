@@ -54,8 +54,10 @@ namespace Strata
 			"Places the Scene view's 3D cursor, a point and orientation in the world where things go (as Blender's): give its position and "
 			"rotation (Euler angles in degrees), or `at` the selection (the mean of the selected entities' origins), the active entity (the "
 			"selection's primary one: its origin and rotation) or the world's origin (rotation reset). Placing it shows it; `visible` false "
-			"hides it. A view change: no undo step, and it belongs to the session (another scene puts it back at the origin, hidden). Returns "
-			"the cursor {position, rotation, visible} like viewport.getCursor.",
+			"hides it. A view change: no undo step; each scene keeps its own cursor, saved with the editor's viewport state of the project and "
+			"back when the scene opens again (a scene that never had one starts with it hidden at the origin). viewport.setSettings {pivot: "
+			"\"Cursor\"} turns and scales the selection around it (and shows it). Returns the cursor {position, rotation, visible} like "
+			"viewport.getCursor.",
 			ObjectSchema({
 				{ "position", Vec3Schema("Where the cursor goes, in the world [x, y, z]") },
 				{ "rotation", Vec3Schema("The cursor's orientation as Euler angles in degrees [x, y, z]") },
