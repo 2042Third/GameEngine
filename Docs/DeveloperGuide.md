@@ -4357,7 +4357,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (Blender Alt+P); Group from an entity menu starts renaming the group. The Scene view's fly drag locks the cursor only
   once the right button moved past the drag threshold, so a right click leaves the cursor where its menu opens. An
   animation graph with nothing but its Result draws "Right-click or Shift+A to add a node" (`graph.addNode` opens the
-  node menu), and its banner reads "Connect a pose to Result".
+  node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to Result", and "Start from
+  the model's clips" pastes a state machine with a state playing each clip of the model whose skeleton the graph is shown
+  on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`: one undo step; paste keeps a
+  pasted node's links into the graph's results, replacing the result's link).
 
 ### Shortcuts and editor status
 

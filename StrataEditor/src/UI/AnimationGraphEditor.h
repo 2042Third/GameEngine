@@ -29,6 +29,10 @@ namespace Strata
 	class AnimationNodeRegistry;
 	struct AnimationGraphData;
 
+	// Whether no link reaches the root graph's Result yet (a new graph): it is unfinished rather than broken, and the editor
+	// says what to do next ("Connect a pose to Result") instead of why it does not compile.
+	bool IsAwaitingRootPose(const AnimationGraphData& data);
+
 	// The document the graph editor's views draw this frame: the data, the node types, a version that changes whenever the
 	// document does, and the function that runs an edit (an AnimationGraphEdit action; the editor runs animgraph.* commands,
 	// tests apply the action to their own document).

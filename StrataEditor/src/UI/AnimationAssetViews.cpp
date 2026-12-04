@@ -2,6 +2,7 @@
 
 #include "Editor/AssetEdit.h"
 #include "Editor/EditorContext.h"
+#include "UI/AnimationGraphEditor.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -417,7 +418,12 @@ namespace Strata
 		{
 			// Graphs (version 2) have no tables of states and transitions to edit here.
 			const AnimationGraphData& graph = *controller->GetGraphData();
-			if (!controller->GetGraphProblem().empty())
+			// A new graph is unfinished, not broken: the graph editor's own words.
+			if (!controller->GetGraphProblem().empty() && IsAwaitingRootPose(graph))
+			{
+				UI::Banner("AssetInspector.Controller.GraphProblem", Icons::Info, "Connect a pose to Result", colors.Info);
+			}
+			else if (!controller->GetGraphProblem().empty())
 			{
 				UI::Banner("AssetInspector.Controller.GraphProblem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", controller->GetGraphProblem()),
 					colors.Warning);
