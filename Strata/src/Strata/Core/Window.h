@@ -120,6 +120,11 @@ namespace Strata
 		// The cursor's shape over the window while its mode is Normal; a shape the system has no cursor for shows as the
 		// arrow. A call into the system when the shape changes: set it when it changes, not every frame.
 		virtual void SetCursorShape(CursorShape shape) = 0;
+		// Whether SetCursorPosition can move the cursor: not on Wayland, which lets no program place the pointer.
+		virtual bool CanSetCursorPosition() const = 0;
+		// Moves the cursor to `position` (window coordinates, the mouse events' units); the move then comes back as a mouse
+		// event. Nothing where CanSetCursorPosition is false. For tools that wrap the cursor around a view's edges.
+		virtual void SetCursorPosition(const glm::vec2& position) = 0;
 		// The text on the system's clipboard (UTF-8), empty when it holds no text; and putting text there.
 		virtual std::string GetClipboardText() const = 0;
 		virtual void SetClipboardText(const std::string& text) = 0;

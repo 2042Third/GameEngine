@@ -58,8 +58,8 @@ namespace Strata
 		// entity.delete of the selected entities (with their descendants).
 		void DeleteSelection(EditorContext& context, const EditorCommandRegistry& commands);
 		// entity.duplicate of the selected entities (those below another selected one are copied with it); the copies become
-		// the selection.
-		void DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands);
+		// the selection. False, the selection unchanged, when nothing was selected or the duplicate failed.
+		bool DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands);
 		// entity.copy of the selected entities into the clipboard. False when nothing is selected or the copy failed.
 		bool CopySelection(EditorContext& context, const EditorCommandRegistry& commands);
 		// Copies the selected entities, then deletes them (one undo step: copying changes nothing).

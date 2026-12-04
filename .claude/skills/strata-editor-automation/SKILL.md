@@ -249,7 +249,7 @@ editor started with `--no-gpu` (use `--headless`):
   hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a click then selects a UI
   element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
   `viewport.getSettings` / `viewport.setSettings {previewLighting?, gameUI?, grid?, selectionOutline?, sceneGizmos?,
-  allColliders?, stats?, gizmo?, space?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
+  allColliders?, stats?, gizmo?, space?, pivot?, snapTo?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
   saved with the project's editor state). `quality` is the Scene view's Graphics Quality: "project" (the default) or a
   preset of this editor's ("low" to "ultra"; the person sets it with the Scene view's quality chip); the Game view and the
   scene's camera draw at the game's: the project's (the `Renderer.Quality` section: `project.setSettings {"section":
@@ -717,7 +717,7 @@ person at the editor sees the same in the Performance panel (click the frame pil
 (it fails while no project is open: the editor then shows its launcher instead of panels); `{"panel": "ContentBrowser",
 "scripts": true}` shows the browser's Scripts root, the script files you wrote with their classes; `{"panel":
 "ProjectSettings"}` the project's settings, page by page. `editor.showDialog {"dialog": "export" | "newProject" |
-"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "about"}` opens a dialog of the window the same
+"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
 way ("recovery" lets the person choose what to recover or discard, instead of you choosing for them; "newScript" and
 "externalEditor" let them name a script class or pick the program that opens scripts; "preferences" takes a `section`).
 `editor.screenshot {path?, overwrite?, panel?}` takes a picture of the whole editor window as the person sees it (UI,

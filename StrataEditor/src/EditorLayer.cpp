@@ -4,6 +4,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
@@ -24,6 +25,8 @@
 #include "Panels/ProblemsPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "Panels/StreamingPanel.h"
+#include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/WelcomePanel.h"
 #include "UI/BindingCapture.h"
@@ -93,10 +96,11 @@ namespace Strata
 		constexpr float c_HierarchyWidth = 0.15f;
 		constexpr float c_InspectorWidth = 0.20f;
 		constexpr float c_BottomHeight = 0.22f;
-		// At large UI scales (a 1600 x 900 window at 200%) the side panels keep room for their rows: at least this many text
-		// heights wide (a Hierarchy row's name about eighteen characters), each at most c_MaxSideWidth of the width.
+		// The side panels keep room for their rows: at least this many text heights wide (a Hierarchy row's name about eighteen
+		// characters; an Inspector row's label and three numbers of eight characters whole, "-123.375", which a fifth of a
+		// 1920 x 1080 window at 100% cuts), each at most c_MaxSideWidth of the width.
 		constexpr float c_MinHierarchyFontSizes = 16.0f;
-		constexpr float c_MinInspectorFontSizes = 18.0f;
+		constexpr float c_MinInspectorFontSizes = 30.0f;
 		constexpr float c_MaxSideWidth = 0.3f;
 		// The status bar's pills grow back from their compact texts once the full ones fit with this margin, in font sizes, so
 		// that a frame time's digits cannot make them flicker between the two.
@@ -241,6 +245,11 @@ namespace Strata
 		m_SettingsPages.Register(InputActionSet::c_SectionId, [](EditorContext&, const SettingsSection&, SettingsWindowKind)
 		{
 			return CreateScope<InputActionsPage>();
+		});
+		// A simple section with a page of its own: the preset with the whole keymap it chooses.
+		m_SettingsPages.Register(EditorKeymapSettings::c_SettingsSection, [](EditorContext&, const SettingsSection&, SettingsWindowKind)
+		{
+			return CreateScope<KeymapSettingsPage>();
 		});
 		// A simple section with a page of its own: the presets side by side with each row's costs.
 		m_SettingsPages.Register(std::string(RendererQuality::c_SectionId), [](EditorContext&, const SettingsSection& section, SettingsWindowKind)
@@ -484,13 +493,14 @@ namespace Strata
 			"scene.recoveryStatus lists, for the person to recover or discard; needs a project, and closes by itself when nothing applies), "
 			"newScript (New Script: a script class for the project's script directory, as script.create writes; needs a project), "
 			"preferences (Preferences: the person's preferences that preferences.get lists, at section's page; works without a project), "
-			"externalEditor (Preferences at its External Editor page: the program that opens script files, as script.setExternalEditor sets) or "
-			"about (About Strata). The project dialogs ask about unsaved scene changes first. Changes no scene data and records no undo; fails "
-			"in an editor without a window (--no-gpu or headless). Returns {dialog} and, for openSample, the sample it offers (sample), for "
-			"preferences and externalEditor the page it shows (section).",
+			"externalEditor (Preferences at its External Editor page: the program that opens script files, as script.setExternalEditor sets), "
+			"shortcuts (Help > Keyboard Shortcuts: the active keymap, as editor.shortcuts lists it) or about (About Strata). The project "
+			"dialogs ask about unsaved scene changes first. Changes no scene data and records no undo; fails in an editor without a window "
+			"(--no-gpu or headless). Returns {dialog} and, for openSample, the sample it offers (sample), for preferences and externalEditor "
+			"the page it shows (section).",
 			CommandUtils::ObjectSchema({
 				{ "dialog", { { "type", "string" }, { "enum", { "export", "newProject", "openSample", "recovery", "newScript", "preferences", "externalEditor",
-					"about" } }, { "description", "The dialog to open" } } },
+					"shortcuts", "about" } }, { "description", "The dialog to open" } } },
 				{ "template", CommandUtils::StringSchema("newProject: the template to preselect (project.templates; default basic3d)") },
 				{ "sample", CommandUtils::StringSchema("openSample: the sample to copy (project.samples; default: the first one)") },
 				{ "section", CommandUtils::StringSchema("preferences: the preference section to show (preferences.get; default: the page shown last)") } },
@@ -505,10 +515,10 @@ namespace Strata
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (dialog != "export" && dialog != "newProject" && dialog != "openSample" && dialog != "recovery" && dialog != "newScript"
-					&& dialog != "preferences" && dialog != "externalEditor" && dialog != "about")
+					&& dialog != "preferences" && dialog != "externalEditor" && dialog != "shortcuts" && dialog != "about")
 				{
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'dialog': the editor has no dialog '{}' (export, newProject, "
-						"openSample, recovery, newScript, preferences, externalEditor, about)", dialog));
+						"openSample, recovery, newScript, preferences, externalEditor, shortcuts, about)", dialog));
 				}
 				if (!section.empty() && dialog != "preferences")
 					return EditorCommandResult::InvalidParameters("Parameter 'section': only the preferences dialog shows a section");
@@ -567,6 +577,10 @@ namespace Strata
 				else if (dialog == "preferences" || dialog == "externalEditor")
 				{
 					ShowPreferencesDialog(section);
+				}
+				else if (dialog == "shortcuts")
+				{
+					m_KeymapWindow.Open();
 				}
 				else
 				{
@@ -1028,6 +1042,8 @@ namespace Strata
 			m_AppliedPreferencesVersion = version;
 			m_Host->SetUIScaleFactor(EditorInterface::GetScaleFactor(m_Context.GetPreferences()));
 			m_FrameRatePolicy = EditorFrameRate::GetPolicy(m_Context.GetPreferences());
+			// The keymap preset the person's hands know (Editor.Keymap): every chord the UI reads from now on is the preset's.
+			EditorKeymapSettings::ApplyPreset(m_Context.GetPreferences(), m_Context.GetKeymap());
 		}
 		// The game's content scale in play mode is the display's as the editor's UI takes it (UI scaled to a physical size
 		// matches the editor's UI at Automatic), without the person's interface scale: that sizes the editor, not the game.
@@ -1149,6 +1165,15 @@ namespace Strata
 				m_ShownInspectionVersion = m_Context.GetInspectionVersion();
 				m_Panels.ShowTab(m_Context.GetInspectionTarget() == InspectionTarget::Asset ? EditorPanels::c_AssetInspector : EditorPanels::c_Inspector);
 			}
+			// A new selection brings the Inspector back from an Asset tab that shows no asset (its tab was clicked, or its asset
+			// went away), so that the selection's components show, without taking the keyboard focus. An Asset tab that shows an
+			// asset stays: the person is reading it.
+			if (m_Context.GetSelectionVersion() != m_ShownSelectionVersion)
+			{
+				m_ShownSelectionVersion = m_Context.GetSelectionVersion();
+				if (!m_Context.GetInspectedAsset().IsValid() && m_Panels.GetShownWindowRect(EditorPanels::c_AssetInspector))
+					m_Panels.ShowTab(EditorPanels::c_Inspector);
+			}
 			// A play whose script build failed shows its errors.
 			if (m_Context.GetProblemsPanelRequests() != m_ShownProblemsRequests)
 			{
@@ -1162,6 +1187,7 @@ namespace Strata
 		m_ExportDialog.Draw(panelContext);
 		m_NewScriptDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
+		m_KeymapWindow.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
 		// Closed with changes still on offer ("Later"): a toast says where they are.
 		const bool recoveryOpen = m_RecoveryDialog.IsOpen();
@@ -1371,8 +1397,10 @@ namespace Strata
 			else
 				StartPlay();
 		}
-		// Keys the running game receives (e.g. Delete, or Ctrl+D with Ctrl to crouch) must not edit the scene.
-		if (!m_Context.AcceptsEditShortcuts())
+		// Keys the running game receives (e.g. Delete, or Ctrl+D with Ctrl to crouch) must not edit the scene. Nor do the keys
+		// of a Scene view's running operation (Ctrl+Z constrains a modal transform to Z while Ctrl snaps): an undo, a save or
+		// another scene under it would act on its half-done change.
+		if (!m_Context.AcceptsEditShortcuts() || IsViewOperationRunning())
 			return;
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them.
 		if (KeymapInput::IsPressed(c_Undo, c_Global) && m_Context.GetUndoStack().CanUndo() && !m_Context.IsPlaying())
@@ -1942,8 +1970,13 @@ namespace Strata
 
 		if (launcher)
 		{
-			if (ImGui::BeginMenu("Help"))
+			const bool helpMenu = ImGui::BeginMenu("Help");
+			UI::ItemProbe::Record("Menu.Help");
+			if (helpMenu)
 			{
+				if (ImGui::MenuItem("Keyboard Shortcuts"))
+					m_KeymapWindow.Open();
+				UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
 				if (ImGui::MenuItem("About Strata"))
 					ShowAboutDialog();
 				if (m_Options.ShowImGuiDemo)
@@ -2032,8 +2065,13 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Help"))
+		const bool helpMenu = ImGui::BeginMenu("Help");
+		UI::ItemProbe::Record("Menu.Help");
+		if (helpMenu)
 		{
+			if (ImGui::MenuItem("Keyboard Shortcuts"))
+				m_KeymapWindow.Open();
+			UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
 			if (ImGui::MenuItem("About Strata"))
 				ShowAboutDialog();
 			// ImGui's demo is a reference for UI work, not part of the product: only with --imgui-demo.
@@ -2109,7 +2147,10 @@ namespace Strata
 		ImGui::PopStyleVar();
 
 		// Transform tools at the left, play controls in the center, the script build at the right.
-		UI::DrawTransformToolbar(m_Context.GetViewport().GetToolSettings());
+		// Its choices go through viewport.setSettings, as the person's (the activity journal shows them, replays repeat them).
+		const nlohmann::json toolChange = UI::DrawTransformToolbar(m_Context.GetViewport().GetToolSettings());
+		if (!toolChange.empty())
+			RunEditorCommand(m_Context, m_Commands, "viewport.setSettings", toolChange);
 		const float buttonSize = ImGui::GetFrameHeight();
 		const float playWidth = buttonSize * 5.0f + style.ItemSpacing.x * 4.0f;
 		ImGui::SameLine();
@@ -2307,6 +2348,110 @@ namespace Strata
 		}
 		if (showConsole)
 			m_Panels.Focus(EditorPanels::c_Console);
+
+		DrawKeyHints();
+	}
+
+	bool EditorLayer::IsViewOperationRunning()
+	{
+		for (size_t index = 0; index < m_Panels.GetCount(); index++)
+		{
+			ViewportPanel* view = dynamic_cast<ViewportPanel*>(m_Panels.Find(m_Panels.GetDescriptor(index).Id));
+			if (!view)
+				continue;
+			for (const Scope<ViewportTool>& tool : view->GetTools())
+			{
+				if (tool->IsActive())
+					return true;
+			}
+		}
+		return false;
+	}
+
+	KeymapHintArea EditorLayer::FindKeymapHintArea()
+	{
+		// A tool's operation takes the view's keys until it ends: its keys, wherever the mouse went.
+		for (size_t index = 0; index < m_Panels.GetCount(); index++)
+		{
+			ViewportPanel* view = dynamic_cast<ViewportPanel*>(m_Panels.Find(m_Panels.GetDescriptor(index).Id));
+			if (!view)
+				continue;
+			for (const Scope<ViewportTool>& tool : view->GetTools())
+			{
+				if (!tool->IsActive())
+					continue;
+				if (dynamic_cast<const ViewportModalTool*>(tool.get()))
+					return KeymapHintArea::ModalTransform;
+				if (dynamic_cast<const ViewportGizmoTool*>(tool.get()))
+					return KeymapHintArea::GizmoDrag;
+			}
+		}
+
+		// The panel whose window is under the mouse (its children included): the id after "###" in its window's name.
+		const ImGuiContext& imgui = *ImGui::GetCurrentContext();
+		const ImGuiWindow* hovered = imgui.HoveredWindow ? imgui.HoveredWindow->RootWindow : nullptr;
+		if (!hovered || !hovered->Name)
+			return KeymapHintArea::None;
+		const std::string_view name = hovered->Name;
+		const size_t marker = name.rfind("###");
+		if (marker == std::string_view::npos)
+			return KeymapHintArea::None;
+		const std::string_view id = name.substr(marker + 3);
+		if (id == EditorPanels::c_Viewport)
+			return KeymapInput::IsDragging(KeymapActions::c_Fly) ? KeymapHintArea::SceneViewFlying : KeymapHintArea::SceneView;
+		if (id == EditorPanels::c_Game)
+			return KeymapHintArea::GameView;
+		if (id == EditorPanels::c_Hierarchy)
+			return KeymapHintArea::Hierarchy;
+		if (id == EditorPanels::c_ContentBrowser)
+			return KeymapHintArea::ContentBrowser;
+		if (id == EditorPanels::c_ClipTimeline)
+			return KeymapHintArea::Timeline;
+		if (id == EditorPanels::c_AnimationGraph)
+			return KeymapHintArea::Graph;
+		if (id == EditorPanels::c_Performance)
+			return KeymapHintArea::Performance;
+		return KeymapHintArea::None;
+	}
+
+	void EditorLayer::DrawKeyHints()
+	{
+		const KeymapHintArea area = FindKeymapHintArea();
+		const EditorKeymap& keymap = m_Context.GetKeymap();
+		const std::string& text = m_KeyHints.GetText(keymap, area);
+		if (text.empty())
+			return;
+		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 4.0f);
+		const std::vector<size_t>& ends = m_KeyHints.GetEntryEnds(keymap, area);
+		if (area != m_KeyHintWidthsArea || keymap.GetVersion() != m_KeyHintWidthsVersion || ImGui::GetFontSize() != m_KeyHintWidthsFontSize
+			|| m_KeyHintWidths.size() != ends.size())
+		{
+			m_KeyHintWidths.clear();
+			for (size_t end : ends)
+				m_KeyHintWidths.push_back(ImGui::CalcTextSize(text.data(), text.data() + end).x);
+			m_KeyHintWidthsArea = area;
+			m_KeyHintWidthsVersion = keymap.GetVersion();
+			m_KeyHintWidthsFontSize = ImGui::GetFontSize();
+		}
+		// As many entries as fit, at the right: in a narrow window the pills come first.
+		const float available = ImGui::GetContentRegionAvail().x;
+		size_t shown = 0;
+		float width = 0.0f;
+		for (size_t index = 0; index < ends.size(); index++)
+		{
+			if (m_KeyHintWidths[index] > available)
+				break;
+			shown = ends[index];
+			width = m_KeyHintWidths[index];
+		}
+		if (shown == 0)
+			return;
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + available - width);
+		ImGui::AlignTextToFramePadding();
+		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+		ImGui::TextUnformatted(text.data(), text.data() + shown);
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("Status.KeyHints", true, 0, std::string_view(text.data(), shown));
 	}
 
 	std::string_view EditorLayer::StatusPillText(const char* icon, std::string_view text, std::string_view compact)

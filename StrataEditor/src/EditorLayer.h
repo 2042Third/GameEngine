@@ -5,12 +5,14 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorFrameRate.h"
+#include "Editor/KeymapHints.h"
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/ExportDialog.h"
+#include "UI/KeymapWindow.h"
 #include "UI/PreferencesDialog.h"
 #include "UI/ProjectDialogs.h"
 #include "UI/RecoveryDialog.h"
@@ -132,8 +134,9 @@ namespace Strata
 		static constexpr double c_AutomationActivitySeconds = 1.0;
 		// Version of the default layout: a saved layout of another version is replaced by the default one. Bump it when the
 		// default layout gains a docked panel that is open by default (4: the Problems panel, and Activity beside it; 5: the
-		// Game view beside the Scene view, a wider Hierarchy), which an older layout would show floating over the viewport.
-		static constexpr int c_LayoutVersion = 5;
+		// Game view beside the Scene view, a wider Hierarchy; 6: a wider Inspector), which an older layout would show floating
+		// over the viewport.
+		static constexpr int c_LayoutVersion = 6;
 
 		EditorLayer(const EditorOptions& options, Scope<EditorHost> host);
 		~EditorLayer() override = default;
@@ -169,6 +172,12 @@ namespace Strata
 		const ExportDialog& GetExportDialog() const { return m_ExportDialog; }
 		NewScriptDialog& GetNewScriptDialog() { return m_NewScriptDialog; }
 		PreferencesDialog& GetPreferencesDialog() { return m_PreferencesDialog; }
+		KeymapWindow& GetKeymapWindow() { return m_KeymapWindow; }
+		// Where the status bar's line of keys is for: the operation a Scene view's tool runs (its keys wherever the mouse
+		// is), else the panel under the mouse (KeymapHintArea::None over anything else).
+		KeymapHintArea FindKeymapHintArea();
+		// Whether a tool of a Scene view runs an operation (a gizmo drag, a modal transform): the editor's shortcuts wait.
+		bool IsViewOperationRunning();
 		// The custom pages of the settings windows (EditorSettingsPageRegistry).
 		const EditorSettingsPageRegistry& GetSettingsPages() const { return m_SettingsPages; }
 		const RecoveryDialog& GetRecoveryDialog() const { return m_RecoveryDialog; }
@@ -216,6 +225,8 @@ namespace Strata
 		void DrawPlayControls();
 		void DrawBuildControls();
 		void DrawStatusBar();
+		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.
+		void DrawKeyHints();
 		// The status bar's pills of the frame time and of assets; clicking them opens the Performance and Streaming panels.
 		void DrawFramePill();
 		void DrawAssetsPill();
@@ -317,6 +328,13 @@ namespace Strata
 		ExportDialog m_ExportDialog;
 		NewScriptDialog m_NewScriptDialog;
 		PreferencesDialog m_PreferencesDialog;
+		KeymapWindow m_KeymapWindow;
+		KeymapHints m_KeyHints;
+		// The widths of the key line up to the end of each entry, measured again only when the line or the font changed.
+		std::vector<float> m_KeyHintWidths;
+		KeymapHintArea m_KeyHintWidthsArea = KeymapHintArea::None;
+		uint64_t m_KeyHintWidthsVersion = 0;
+		float m_KeyHintWidthsFontSize = 0.0f;
 		// The context's requests for the Problems panel this layer has shown (EditorContext::GetProblemsPanelRequests).
 		uint64_t m_ShownProblemsRequests = 0;
 		// Like the Export dialog, its completions refer to it.
@@ -359,6 +377,7 @@ namespace Strata
 		bool m_UIDrawn = false; // OnImGuiRender ran at least once
 		// The inspection target the inspector tabs show (EditorContext::GetInspectionVersion): a new one brings its tab forward.
 		uint64_t m_ShownInspectionVersion = 0;
+		uint64_t m_ShownSelectionVersion = 0;
 		// The preferences' version whose interface scale the host has (EditorPreferences::GetVersion never returns 0).
 		uint64_t m_AppliedPreferencesVersion = 0;
 		std::string m_WindowTitle;

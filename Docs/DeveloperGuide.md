@@ -3675,7 +3675,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   - Sizes are relative to the font (multiples of `ImGui::GetFontSize()` or `GetFrameHeight()`, or the style's sizes),
     never fixed pixels above 16, so the UI follows the UI scale (the window's content scale less what window coordinates
     in points apply already, `ImGuiLayer::ToUIScale`, times the person's `Editor.Interface` scale, or `--ui-scale`). The default layout gives the side panels at least
-    16 (Hierarchy) and 18 (Inspector) text heights at large UI scales, each at most 30% of the width. The scan
+    16 (Hierarchy) and 24 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width
+    (`EditorLayer::c_LayoutVersion` 6 replaces older saved layouts), and a new selection brings the Inspector back from
+    an Asset tab that shows no asset, without taking the keyboard focus. The scan
     judges every value passed to size-taking calls by the product it is part of, and follows names that hold sizes
     (`const float width = 200.0f` used later is found too). `UI::ApplyTheme` sets every size ImGui scales to an even
     base (hairlines stay one pixel), so 150% and 200% give exact multiples.
@@ -3757,7 +3759,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     closed. Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
     (`UI::IsTooltipDue`). `editor.showPanel {panel, scripts?, search?}` (registered by
     `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "recovery" | "newScript" |
-    "preferences" | "externalEditor" | "about", section?}`, the commands of the window itself) opens a docked panel and
+    "preferences" | "externalEditor" | "shortcuts" | "about", section?}`, the commands of the window itself) opens a docked panel and
     brings it to the front, so agents can show the person what they look at (`scripts`: the Content Browser's Scripts
     root or its asset folders; `search`: the Hierarchy's search text, as if typed, e.g. a world's `l:Props`;
     `UI::SearchField`'s `reload` makes a field being typed in show it); it fails while the launcher shows. A panel asked for (`EditorPanelRegistry::Focus`)
@@ -4337,8 +4339,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   button's drag; a click is a release that never passed ImGui's drag threshold, another input: a right click (a menu)
   and a right drag (fly) never conflict. A preset is a whole keymap; an action's chords are the same in every preset or
   chosen per preset (`Bind` with a preset; `Unbind` leaves an action without chords there on purpose). "Strata" (the
-  default) has the chords below; "Blender" is Strata's with Play on F5 (Blender's Ctrl+P parents), Redo shown as
-  Ctrl+Shift+Z, and Shift+click toggling the selection (no extend chord), not offered in the UI yet. Each area registers
+  default) has the chords below; "Blender" differs where Blender's hands expect it: Play on F5 (Blender's Ctrl+P
+  parents), Redo shown as Ctrl+Shift+Z, Shift+click toggling the selection (no extend chord), X or Delete deleting, A
+  selecting all, the middle button navigating (a middle drag orbits, also Alt+left drag as Blender's "Emulate 3 Button
+  Mouse", Shift+middle pans, Ctrl+middle zooms; the right drag still flies), Shift+Tab toggling snapping
+  (`viewport.toggleSnap`) and Shift+Space opening the tool menu (`viewport.toolMenu`), and no chords for the gizmo picks
+  (Q, W, E, R) and Ctrl+D, whose keys move, turn and scale at once and duplicate and grab there. An action a preset leaves
+  without chords is listed as unbound on purpose by `Editor.Keymap`; every other action is bound in both. Each area registers
   its actions in `Editor/EditorKeymapActions.cpp` (`Register<Area>Actions`, `BindPreset` for per-preset chords);
   `FindConflicts` reports two chords that would take one input with the same specificity in scopes read together (a
   scope with itself, Global with every scope, Selection with the Viewport and the Hierarchy; ViewportFly and
@@ -4353,12 +4360,65 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `KeySuper` reads outside it and an allowlist of files whose modifiers are list conventions (range and toggle selection
   in lists, graph canvases and timelines; `c_ModifierReadsAllowed`, each with its reason). A new shortcut is a new action
   with a line in its area's function.
+- **Choosing the preset:** the person's preset is the `Editor.Keymap` preference (`Editor/EditorKeymapSettings.h`:
+  `Preset`, Strata until set; `IsChosen`), which `EditorLayer::OnUpdate` applies to the keymap when the preferences change
+  (`EditorKeymapSettings::ApplyPreset`), so a choice holds from the next frame on. The launcher asks once, in its sidebar,
+  "Which editor are your hands used to?" (Blender chooses Blender's keys, Unity and Godot Strata's, which are close to
+  theirs) until the preference is stored. Help > Keyboard Shortcuts (`UI/KeymapWindow`, also `editor.showDialog
+  {dialog: "shortcuts"}`) and the Keymap page of the Preferences (`KeymapSettingsPage`: the preset, the active preset's
+  conflicts and its map) list the active preset's actions through one cached table (`KeymapTable`, rebuilt on the
+  keymap's version and the search), and their preset choice runs `preferences.set`. `editor.shortcuts {preset?, search?}`
+  lists the same rows for agents (`EditorKeymapSettings::ListBindings`: id, name, scope, area, the chords as shown and as
+  `Parse` reads them) with the presets, the active one (the preference's, which the next frame applies; the query
+  changes nothing) and its conflicts; `markdown: true` adds the preset as the Markdown
+  table (`EditorKeymapSettings::FormatMarkdownTable`) that [Manual/Keymap.md](Manual/Keymap.md) holds between its
+  `keymap-table` markers, which `Docs.Manual.Keymap` compares with the keymap (a change of a chord, a name or an action
+  updates the manual's tables; the failing test prints the keymap's table). The Scene view's
+  Shift+Tab, Shift+Space and period are read by `Panels/ViewportToolKeys`, a view tool, only while the mouse is over the
+  view.
+- **Modal transform:** Blender's G, R and S (`viewport.modalMove`, `modalRotate`, `modalScale`; bound only in the Blender
+  preset) start `Editor/ModalTransform` (no ImGui: tested with matrices and screen points) through
+  `Panels/ViewportModalTool`, the first view tool (before the gizmo, so its keys and mouse come first while it runs, and
+  another operation's keys keep G, R and S from starting one). It moves, turns or scales the selection from where the mouse
+  is: X, Y or Z constrains it to the world axis, the same key again to the primary entity's own axis, a third time frees
+  it (`transform.axisX`...; with any modifiers, so Ctrl snaps meanwhile), Shift+X, Y or Z to the plane without the axis
+  (`transform.plane*`); the header names the world's Y "Y (up)" (Strata is Y-up, Blender Z-up: the keys name Strata's
+  axes, as the Inspector does). Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
+  instead of the mouse (metres, degrees or a factor, read in the classic locale: "5." and ".5" are numbers; without a
+  constraint a typed move goes along X; a typed scale is 1 before a digit, so a lone minus mirrors, and 0 scales by
+  0.0001; Backspace: `transform.erase`);
+  Ctrl inverts snapping to the tool settings' steps, Shift makes the mouse ten times slower from where it is
+  (`transform.precise`). Rotation follows the mouse's signed angle around the projected pivot (whole turns add up; about
+  a constraint axis that points away from the camera, in the direction the screen shows); scaling, the ratio of the
+  mouse's distances from the pivot (negative past it), along the constraint's axes: a world axis scales along the world
+  (`TransformDelta::ScaleAlongFrame`: each own axis by how much it lies along the scaled one, so S X on a wall turned a
+  quarter stretches it along world X), a local one or none along each entity's own axes. An update whose change is the one
+  applied last writes nothing (`TransformDelta::IsSameChange`; `TransformDrag::CanApply` still checks the selection), and
+  the header is rebuilt only when `ModalTransform::GetVersion` or the snap step changes. The change goes through
+  `TransformDrag::Apply` (`TransformDelta`: offset, rotation around the pivot, the gizmo's, scale), so a run is one undo step
+  and Esc or a right press (`viewport.cancelOperation`) puts everything back exactly; Enter or a left press
+  (`viewport.confirmOperation`) keeps it, and the press picks nothing. While it runs the tool owns the view's mouse and
+  keys (`EditorKeymap::Takes` gives a running operation's chords their keys before more specific chords of other scopes,
+  so Ctrl+Z constrains to Z, and `EditorLayer::HandleShortcuts` skips the global shortcuts while
+  `IsViewOperationRunning`), focuses the view's window (X deletes in a focused Hierarchy), wraps the mouse around the
+  image's edges during a move where the platform can place the cursor (`ImGuiBackendFlags_HasSetMousePos`, which
+  `ImGuiPlatform` sets from `Window::CanSetCursorPosition`, false on Wayland, and honours in its `NewFrame` through
+  `Window::SetCursorPosition`; `ImGui::TeleportMousePos` asks for it), telling the positions from before the system moved
+  the cursor (nearer where it was than where it was sent) from those after, so neither counts as a jump, holds the
+  mouse's last position while the window has none (the
+  pointer left it: ImGui's -FLT_MAX is no movement), draws the constraint's line in its axis color and a header strip
+  across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
+  `entity.duplicate` (`EditorActions::DuplicateSelection`) and, only when that made copies, moves them (Esc leaves them
+  where they were made); Alt+G, Alt+R and Alt+S clear the
+  selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
-  `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene. The Edit menu runs the same actions.
+  `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene; with the Blender preset the Scene
+  view reads them only while hovered (its X deletes, as G, R and S start, where the pointer is). Ctrl+D duplicates in
+  both presets (Blender's Shift+D duplicates and moves). The Edit menu runs the same actions.
   The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F and Numpad . , Home (framing, also in its 2D canvas
   mode) and F8 and Numpad 0 (the game camera). Blender's numpad views are the same in every preset
   (`Editor/SceneViewActions.h`, registered by `RegisterSceneViewActions`, a line of `RegisterEditorKeymapActions`):
@@ -4374,6 +4434,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
   up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
   Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+- **Status bar hints:** as Blender's status bar does, the right of the status bar lists the keys of where the mouse is
+  (`Editor/KeymapHints`, drawn by `EditorLayer::DrawKeyHints`, probe `Status.KeyHints`): `EditorLayer::FindKeymapHintArea`
+  picks the operation a Scene view's tool runs (the modal transform's keys, or a gizmo drag's) wherever the mouse is, else
+  the panel whose window is under the mouse (Scene view, flying or not, Game view, Hierarchy, Content Browser, timeline,
+  animation graph, Performance), and `KeymapHints::Build` writes each chosen action's first chord in the active preset with
+  a short label ("G/R/S Move/Rotate/Scale", "Alt+Left drag Orbit"), leaving out what the preset leaves unbound, so the
+  line follows the preset. The line is cached per keymap version and area; as many entries as fit after the pills show.
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals
@@ -4659,9 +4726,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
   down/up, Shift faster, wheel = speed), F frames the selection, Home everything, W/E/R/Q pick the gizmo (as do the main
-  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space and the snap toggle,
-  `ViewportToolSettings::Snap`; holding Ctrl inverts
-  snapping). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
+  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space, the pivot (its button cycles, its chevron
+  opens the choices) and the snap toggle; the toolbar, Shift+Tab and the tool and pivot menus change them through
+  `viewport.setSettings` with the UI origin (`DrawTransformToolbar` returns the parameters),
+  `ViewportToolSettings::Snap`; holding Ctrl inverts snapping; the snap popup holds the steps and Blender's Snap To,
+  `SnapTo`: `Increment` moves by multiples of the step, `Grid` puts the moved position on multiples of it along the axes it
+  moves along, `TransformEdit::SnapOffsetToGrid`, which `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid`
+  apply, rotation and scale always snapping in increments; while a snapped drag runs, the gizmo writes its step under its
+  amount, "Snap: Grid 0.5 m", probe `Viewport.GizmoSnap`, and the modal transform's header strip after its own). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
   canvases): the camera settings, the overlay toggles (grid, outline, gizmos, stats), the editor-view settings (preview
   lighting, game UI) and the debug view (named after the view, "Lit" without one, and lit while one colors the image; a
   click offers every view of `ViewportDebugView`) from its left, the agent chip at its right (a strip narrower than the chips
@@ -4691,8 +4763,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   clicked, and that first click picks, orbits or flies, as the wheel dollies while the field stays active (ImGuizmo
   itself starts no drag in that frame, so a press on a handle then only ends the edit). The window's background never
   moves it (`BgClickFlags`), and assets are dropped on the image's rectangle (`BeginDragDropTargetCustom`). Gizmo drags
-  go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor follow the
-  primary one, local transforms are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the
+  go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor
+  (`TransformEdit::GetMovedEntities`) follow the gizmo, which sits at the pivot (`ViewportToolSettings::Pivot`, Blender's
+  Transform Pivot Point: `Median` of their origins, the default, `BoundingBoxCenter`, `ActiveElement` (the primary
+  entity's origin) or `IndividualOrigins`; the toolbar's dropdown, Blender's period key `viewport.pivotMenu`,
+  `viewport.setSettings {"pivot"}`) with the primary entity's axes: a turn is T(pivot)·R·T(-pivot) for each of them (each
+  around its own origin for `IndividualOrigins`), a scale multiplies their scales along their own axes and moves their
+  origins away from the pivot along the gizmo's axes (not for `IndividualOrigins`). The idle pivot is cached
+  (`PivotCache`: the selection version, the scene's transforms version, the setting), a drag reads it once at its start,
+  and `TransformDrag::Begin` takes a point instead (a 3D cursor). Local transforms are recomputed under their parent
+  (`TransformEdit::WorldToLocal`), writes emit the
   transform's update signal so physics follows, and a drag is one undo step (while playing: the running scene, no undo);
   Esc or a right click during a drag cancels it, as in Blender (`TransformDrag::Cancel`: the entities go back exactly,
   the drag's step, back at its start, is dropped; when its merging ended during the drag, because another step was
@@ -4870,7 +4950,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
   `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
-  snap, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
+  pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
   collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at

@@ -31,7 +31,9 @@ namespace Strata
 		constexpr std::pair<const char*, const char*> c_ParameterNames[] = {
 			{ "gizmo", "Gizmo" },
 			{ "space", "Space" },
+			{ "pivot", "Pivot" },
 			{ "snap", "Snap" },
+			{ "snapTo", "SnapTo" },
 			{ "translateSnap", "TranslateSnap" },
 			{ "rotateSnap", "RotateSnap" },
 			{ "scaleSnap", "ScaleSnap" },
@@ -44,6 +46,20 @@ namespace Strata
 			{ "height", "Height" }
 		};
 
+	}
+
+	const char* SnapTargetToString(SnapTarget target)
+	{
+		return target == SnapTarget::Grid ? "Grid" : "Increment";
+	}
+
+	std::optional<SnapTarget> SnapTargetFromString(std::string_view text)
+	{
+		if (text == "Increment")
+			return SnapTarget::Increment;
+		if (text == "Grid")
+			return SnapTarget::Grid;
+		return std::nullopt;
 	}
 
 	const char* GameViewModeToString(GameViewMode mode)
@@ -84,7 +100,9 @@ namespace Strata
 	{
 		settings["Gizmo"] = GizmoOperationToString(Gizmo);
 		settings["Space"] = GizmoSpaceToString(Space);
+		settings["Pivot"] = TransformPivotToString(Pivot);
 		settings["Snap"] = Snap;
+		settings["SnapTo"] = SnapTargetToString(SnapTo);
 		settings["TranslateSnap"] = TranslateSnap;
 		settings["RotateSnap"] = RotateSnap;
 		settings["ScaleSnap"] = ScaleSnap;
@@ -110,6 +128,13 @@ namespace Strata
 				return fail("'Snap' must be true or false");
 			result.Snap = it->get<bool>();
 		}
+		if (const auto it = json.find("SnapTo"); it != json.end())
+		{
+			const std::optional<SnapTarget> target = it->is_string() ? SnapTargetFromString(it->get<std::string>()) : std::nullopt;
+			if (!target)
+				return fail("'SnapTo' must be \"Increment\" or \"Grid\"");
+			result.SnapTo = *target;
+		}
 		if (const auto it = json.find("Gizmo"); it != json.end())
 		{
 			const std::optional<GizmoOperation> operation = it->is_string() ? GizmoOperationFromString(it->get<std::string>()) : std::nullopt;
@@ -123,6 +148,13 @@ namespace Strata
 			if (!space)
 				return fail("'Space' must be \"Local\" or \"World\"");
 			result.Space = *space;
+		}
+		if (const auto it = json.find("Pivot"); it != json.end())
+		{
+			const std::optional<TransformPivot> pivot = it->is_string() ? TransformPivotFromString(it->get<std::string>()) : std::nullopt;
+			if (!pivot)
+				return fail("'Pivot' must be \"Median\", \"BoundingBoxCenter\", \"ActiveElement\" or \"IndividualOrigins\"");
+			result.Pivot = *pivot;
 		}
 		if (const auto it = json.find("GameView"); it != json.end())
 		{
@@ -177,7 +209,14 @@ namespace Strata
 	{
 		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale" } }, { "description", "Transform gizmo of the viewport" } };
 		properties["space"] = { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } };
+		properties["pivot"] = { { "type", "string" }, { "enum", { "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins" } },
+			{ "description", "What the gizmo and the modal transform turn and scale the selection around (the gizmo is drawn there): the mean of "
+				"the selected entities' origins (the default), the center of the box around them, the primary entity's origin, or each "
+				"entity's own origin (positions then stay when scaling)" } };
 		properties["snap"] = CommandUtils::BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)");
+		properties["snapTo"] = { { "type", "string" }, { "enum", { "Increment", "Grid" } },
+			{ "description", "What snapped moves snap to: \"Increment\" (the default) moves by multiples of translateSnap, \"Grid\" puts the "
+				"moved position on multiples of it along the axes it moves along (rotation and scale always snap in increments)" } };
 		properties["translateSnap"] = CommandUtils::NumberRangeSchema("Move snapping step in world units", 0.0, c_MaxTranslateSnap);
 		properties["rotateSnap"] = CommandUtils::NumberRangeSchema("Rotation snapping step in degrees", 0.0, c_MaxRotateSnap);
 		properties["scaleSnap"] = CommandUtils::NumberRangeSchema("Scale snapping step", 0.0, c_MaxScaleSnap);
@@ -193,6 +232,41 @@ namespace Strata
 				"skeleton's rest pose, \"clipStart\" the first frame of what they play on start (the controller's default state's clip, "
 				"else the Animator's Clip; the rest pose without either). animation.preview requests win over both, and play mode is "
 				"unchanged" } };
+	}
+
+	float ViewportToolSettings::GetSnapStep(GizmoOperation operation) const
+	{
+		switch (operation)
+		{
+			case GizmoOperation::Translate: return TranslateSnap;
+			case GizmoOperation::Rotate:    return RotateSnap;
+			case GizmoOperation::Scale:     return ScaleSnap;
+			case GizmoOperation::None:      break;
+		}
+		return 0.0f;
+	}
+
+	std::string ViewportToolSettings::GetSnapStepText(GizmoOperation operation) const
+	{
+		// At most three decimals, without trailing zeros.
+		const auto format = [](float value)
+		{
+			std::string text = fmt::format("{:.3f}", value);
+			while (!text.empty() && text.back() == '0')
+				text.pop_back();
+			if (!text.empty() && text.back() == '.')
+				text.pop_back();
+			return text;
+		};
+		switch (operation)
+		{
+			case GizmoOperation::Translate:
+				return fmt::format("{}{} m", SnapTo == SnapTarget::Grid ? "Grid " : "", format(TranslateSnap));
+			case GizmoOperation::Rotate: return fmt::format("{}\xc2\xb0", format(RotateSnap));
+			case GizmoOperation::Scale:  return format(ScaleSnap);
+			case GizmoOperation::None:   break;
+		}
+		return std::string();
 	}
 
 	void ViewportToolSettings::DescribeForCommand(nlohmann::json& result) const

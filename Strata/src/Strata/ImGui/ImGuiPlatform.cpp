@@ -74,6 +74,9 @@ namespace Strata
 		io.BackendPlatformName = "Strata";
 		io.BackendPlatformUserData = this;
 		io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;
+		// ImGui::TeleportMousePos (a tool wrapping the cursor around a view) moves the system's cursor where it can.
+		if (window.CanSetCursorPosition())
+			io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;
 		ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
 		platformIO.Platform_GetClipboardTextFn = &ImGuiPlatform::GetClipboardText;
 		platformIO.Platform_SetClipboardTextFn = &ImGuiPlatform::SetClipboardText;
@@ -90,7 +93,7 @@ namespace Strata
 			ImGuiIO& io = ImGui::GetIO();
 			io.BackendPlatformName = nullptr;
 			io.BackendPlatformUserData = nullptr;
-			io.BackendFlags &= ~ImGuiBackendFlags_HasMouseCursors;
+			io.BackendFlags &= ~(ImGuiBackendFlags_HasMouseCursors | ImGuiBackendFlags_HasSetMousePos);
 			ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
 			platformIO.Platform_GetClipboardTextFn = nullptr;
 			platformIO.Platform_SetClipboardTextFn = nullptr;
@@ -201,6 +204,15 @@ namespace Strata
 		io.DeltaTime = static_cast<float>(m_Time > 0.0 ? std::max(now - m_Time, c_MinFrameSeconds) : c_FirstFrameSeconds);
 		m_Time = now;
 		UpdateCursorShape();
+
+		// A position ImGui was asked to move the mouse to in the last frame (ImGui::TeleportMousePos) moves the system's cursor,
+		// before ImGui::NewFrame clears the request; ImGui drops the mouse events queued meanwhile. A game that locked or hid
+		// the cursor owns it.
+		if (io.WantSetMousePos && (io.BackendFlags & ImGuiBackendFlags_HasSetMousePos) && ImGui::IsMousePosValid(&io.MousePos)
+			&& m_Window->GetCursorMode() == CursorMode::Normal)
+		{
+			m_Window->SetCursorPosition(glm::vec2(io.MousePos.x, io.MousePos.y));
+		}
 	}
 
 	void ImGuiPlatform::UpdateCursorShape()

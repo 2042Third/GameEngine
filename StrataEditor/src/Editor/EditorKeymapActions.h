@@ -46,6 +46,17 @@ namespace Strata
 		constexpr const char* c_SelectExtend = "viewport.selectExtend";
 		constexpr const char* c_SelectToggle = "viewport.selectToggle";
 		constexpr const char* c_SnapInvert = "viewport.snapInvert";
+		constexpr const char* c_ToggleSnap = "viewport.toggleSnap";
+		constexpr const char* c_ToolMenu = "viewport.toolMenu";
+		constexpr const char* c_PivotMenu = "viewport.pivotMenu";
+		// Blender's modal transform (Panels/ViewportModalTool), and its clearing keys
+		constexpr const char* c_ModalMove = "viewport.modalMove";
+		constexpr const char* c_ModalRotate = "viewport.modalRotate";
+		constexpr const char* c_ModalScale = "viewport.modalScale";
+		constexpr const char* c_DuplicateMove = "viewport.duplicateMove";
+		constexpr const char* c_ClearTranslation = "viewport.clearTranslation";
+		constexpr const char* c_ClearRotation = "viewport.clearRotation";
+		constexpr const char* c_ClearScale = "viewport.clearScale";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";
@@ -56,8 +67,17 @@ namespace Strata
 		constexpr const char* c_FlyDown = "viewport.flyDown";
 		constexpr const char* c_FlyFast = "viewport.flyFast";
 
-		// The Scene view while a tool's operation runs (a gizmo drag)
+		// The Scene view while a tool's operation runs (a gizmo drag, a modal transform)
 		constexpr const char* c_CancelOperation = "viewport.cancelOperation";
+		constexpr const char* c_ConfirmOperation = "viewport.confirmOperation";
+		constexpr const char* c_TransformAxisX = "transform.axisX";
+		constexpr const char* c_TransformAxisY = "transform.axisY";
+		constexpr const char* c_TransformAxisZ = "transform.axisZ";
+		constexpr const char* c_TransformPlaneX = "transform.planeX";
+		constexpr const char* c_TransformPlaneY = "transform.planeY";
+		constexpr const char* c_TransformPlaneZ = "transform.planeZ";
+		constexpr const char* c_TransformErase = "transform.erase";
+		constexpr const char* c_TransformPrecise = "transform.precise";
 
 		// The Game view
 		constexpr const char* c_ReleaseGameInput = "gameView.releaseInput";

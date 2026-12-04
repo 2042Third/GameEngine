@@ -2,6 +2,7 @@
 
 #include "Editor/EditorFrameRate.h"
 #include "Editor/EditorInterface.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorNavigation.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/SettingsFileWriter.h"
@@ -73,6 +74,7 @@ namespace Strata
 		registry.Register(EditorInterface::MakeSettingsSection());
 		registry.Register(EditorFrameRate::MakeSettingsSection());
 		registry.Register(EditorNavigation::MakeSettingsSection());
+		registry.Register(EditorKeymapSettings::MakeSettingsSection());
 	}
 
 	EditorPreferences::EditorPreferences(const SettingsRegistry& registry, std::filesystem::path file, const std::filesystem::path& importFile,

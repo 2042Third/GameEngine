@@ -46,6 +46,8 @@ Guides for people making games in the editor:
 - [Manual/Settings.md](Manual/Settings.md): the Project Settings panel (the start and loading scenes, the game's title,
   version and icon, what exports keep, collision layers, input actions and the settings the engine and the game define)
   and the Preferences window (the external editor, the size of the interface), undo, saving and moving from 0.5.0.
+- [Manual/Keymap.md](Manual/Keymap.md): the Strata and Blender keymaps and choosing one, Blender's G, R and S with
+  constraints and typed amounts, the pivot, grid snapping, the status bar's keys, and every action's keys in both presets.
 
 ## Releases
 

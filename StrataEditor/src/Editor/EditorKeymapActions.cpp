@@ -63,22 +63,34 @@ namespace Strata
 
 		void RegisterSelectionActions(EditorKeymap& keymap)
 		{
+			// Blender deletes on X as well, and selects all on A; its Ctrl+A applies transforms, which Strata has not.
 			Add(keymap, c_Delete, "Delete", KeymapScope::Selection, { KeyChord::FromKey(Key::Delete) });
+			BindPreset(keymap, c_Delete, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Delete), KeyChord::FromKey(Key::X) });
+			// Blender duplicates with Shift+D and grabs the copy at once (the Scene view's modal transform: viewport.duplicateMove,
+			// over the view only); Ctrl+D, which Blender leaves free, still duplicates where the mouse is not over the view (the
+			// Hierarchy).
 			Add(keymap, c_Duplicate, "Duplicate", KeymapScope::Selection, { KeyChord::FromKey(Key::D, c_Ctrl) });
 			Add(keymap, c_Copy, "Copy", KeymapScope::Selection, { KeyChord::FromKey(Key::C, c_Ctrl) });
 			Add(keymap, c_Cut, "Cut", KeymapScope::Selection, { KeyChord::FromKey(Key::X, c_Ctrl) });
 			Add(keymap, c_Paste, "Paste", KeymapScope::Selection, { KeyChord::FromKey(Key::V, c_Ctrl) });
 			Add(keymap, c_SelectAll, "Select All", KeymapScope::Selection, { KeyChord::FromKey(Key::A, c_Ctrl) });
+			BindPreset(keymap, c_SelectAll, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::A) });
 			Add(keymap, c_DropToGround, "Drop to Ground", KeymapScope::Selection, { KeyChord::FromKey(Key::End) });
 			Add(keymap, c_Rename, "Rename", KeymapScope::Selection, { KeyChord::FromKey(Key::F2) });
 		}
 
 		void RegisterViewportActions(EditorKeymap& keymap)
 		{
+			// Blender has no keys for the gizmos: G, R and S transform at once (the modal transform), and its tool menu
+			// (Shift+Space) picks the gizmo.
 			Add(keymap, c_GizmoNone, "Select (No Gizmo)", KeymapScope::Viewport, { KeyChord::FromKey(Key::Q) });
+			BindPreset(keymap, c_GizmoNone, EditorKeymap::c_BlenderPreset, {});
 			Add(keymap, c_GizmoMove, "Move", KeymapScope::Viewport, { KeyChord::FromKey(Key::W) });
+			BindPreset(keymap, c_GizmoMove, EditorKeymap::c_BlenderPreset, {});
 			Add(keymap, c_GizmoRotate, "Rotate", KeymapScope::Viewport, { KeyChord::FromKey(Key::E) });
+			BindPreset(keymap, c_GizmoRotate, EditorKeymap::c_BlenderPreset, {});
 			Add(keymap, c_GizmoScale, "Scale", KeymapScope::Viewport, { KeyChord::FromKey(Key::R) });
+			BindPreset(keymap, c_GizmoScale, EditorKeymap::c_BlenderPreset, {});
 			Add(keymap, c_FrameSelection, "Frame Selection", KeymapScope::Viewport, { KeyChord::FromKey(Key::F) });
 			Add(keymap, c_FrameAll, "Frame All", KeymapScope::Viewport, { KeyChord::FromKey(Key::Home) });
 			Add(keymap, c_GameCamera, "Game Camera", KeymapScope::Viewport, { KeyChord::FromKey(Key::F8) });
@@ -88,6 +100,13 @@ namespace Strata
 			Add(keymap, c_Pan, "Pan", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonMiddle).WithAnyModifiers() });
 			Add(keymap, c_Fly, "Fly", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonRight).WithAnyModifiers() });
 			Add(keymap, c_ZoomDrag, "Zoom (Drag)", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonRight, c_Alt).WithAnyModifiers() });
+			// Blender's: the middle button orbits, with Shift it pans and with Ctrl it zooms (exactly those, so Ctrl+Shift+middle
+			// orbits rather than tie), and Alt+left orbits as its "Emulate 3 Button Mouse" lets a laptop's touchpad do. The right
+			// drag flies in both (Blender's walk mode has no drag; its right click is a menu, which a click stays).
+			BindPreset(keymap, c_Orbit, EditorKeymap::c_BlenderPreset,
+				{ KeyChord::FromMouseDrag(Mouse::ButtonMiddle).WithAnyModifiers(), KeyChord::FromMouseDrag(Mouse::ButtonLeft, c_Alt).WithAnyModifiers() });
+			BindPreset(keymap, c_Pan, EditorKeymap::c_BlenderPreset, { KeyChord::FromMouseDrag(Mouse::ButtonMiddle, c_Shift) });
+			BindPreset(keymap, c_ZoomDrag, EditorKeymap::c_BlenderPreset, { KeyChord::FromMouseDrag(Mouse::ButtonMiddle, c_Ctrl) });
 			Add(keymap, c_Dolly, "Dolly (Fly Speed While Flying)", KeymapScope::Viewport, { KeyChord::FromWheel().WithAnyModifiers() });
 			// A click picks on its release (a drag never picks); Blender's Shift+click toggles, and it has no adding click.
 			Add(keymap, c_Select, "Select", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonLeft) });
@@ -96,6 +115,30 @@ namespace Strata
 			Add(keymap, c_SelectToggle, "Toggle in the Selection", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Ctrl) });
 			BindPreset(keymap, c_SelectToggle, EditorKeymap::c_BlenderPreset, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Shift) });
 			Add(keymap, c_SnapInvert, "Invert Snapping (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Ctrl) });
+			// Blender's snapping toggle and tool menu; Strata's toolbar has both (the magnet, and the gizmo buttons with their keys).
+			Add(keymap, c_ToggleSnap, "Toggle Snapping", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ToggleSnap, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Tab, c_Shift) });
+			Add(keymap, c_ToolMenu, "Tool Menu", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ToolMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Space, c_Shift) });
+			// Blender's pivot menu (the period key); Strata's toolbar has the pivot's dropdown.
+			Add(keymap, c_PivotMenu, "Pivot Menu", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_PivotMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Period) });
+			// Blender's modal transform: G, R and S move, turn and scale from where the mouse is (Strata's W, E and R pick the
+			// gizmo instead), Shift+D duplicates and moves the copy, Alt+G, Alt+R and Alt+S clear the position, rotation and scale.
+			Add(keymap, c_ModalMove, "Move (Modal)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ModalMove, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::G) });
+			Add(keymap, c_ModalRotate, "Rotate (Modal)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ModalRotate, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::R) });
+			Add(keymap, c_ModalScale, "Scale (Modal)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ModalScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S) });
+			Add(keymap, c_DuplicateMove, "Duplicate and Move", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_DuplicateMove, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::D, c_Shift) });
+			Add(keymap, c_ClearTranslation, "Clear Position", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ClearTranslation, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::G, c_Alt) });
+			Add(keymap, c_ClearRotation, "Clear Rotation", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ClearRotation, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::R, c_Alt) });
+			Add(keymap, c_ClearScale, "Clear Scale", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_ClearScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S, c_Alt) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });
@@ -108,6 +151,19 @@ namespace Strata
 			// A tool's operation (a gizmo drag) ends without a change, as in Blender.
 			Add(keymap, c_CancelOperation, "Cancel the Operation", KeymapScope::ViewportOperation,
 				{ KeyChord::FromKey(Key::Escape), KeyChord::FromMousePress(Mouse::ButtonRight) });
+			// A modal transform ends with what it did on Enter or a left press. Its keys hold with any modifiers (Ctrl snaps
+			// meanwhile), but Shift+X, Shift+Y and Shift+Z, more specific, take the planes.
+			Add(keymap, c_ConfirmOperation, "Confirm the Operation", KeymapScope::ViewportOperation,
+				{ KeyChord::FromKey(Key::Enter).WithAnyModifiers(), KeyChord::FromKey(Key::KPEnter).WithAnyModifiers(),
+					KeyChord::FromMousePress(Mouse::ButtonLeft).WithAnyModifiers() });
+			Add(keymap, c_TransformAxisX, "Constrain to X", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::X).WithAnyModifiers() });
+			Add(keymap, c_TransformAxisY, "Constrain to Y", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Y).WithAnyModifiers() });
+			Add(keymap, c_TransformAxisZ, "Constrain to Z", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Z).WithAnyModifiers() });
+			Add(keymap, c_TransformPlaneX, "Constrain to the YZ Plane", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::X, c_Shift) });
+			Add(keymap, c_TransformPlaneY, "Constrain to the XZ Plane", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Y, c_Shift) });
+			Add(keymap, c_TransformPlaneZ, "Constrain to the XY Plane", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Z, c_Shift) });
+			Add(keymap, c_TransformErase, "Erase a Typed Character", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Backspace).WithAnyModifiers() });
+			Add(keymap, c_TransformPrecise, "Precise Movement (Hold)", KeymapScope::ViewportOperation, { KeyChord::FromModifiers(c_Shift) });
 		}
 
 		void RegisterGameViewActions(EditorKeymap& keymap)

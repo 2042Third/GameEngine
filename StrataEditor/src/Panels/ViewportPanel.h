@@ -78,6 +78,9 @@ namespace Strata
 		// The least room a sub-view keeps across, in text heights (the splitters stop there).
 		static constexpr float c_MinSubViewInFontSizes = 8.0f;
 
+		// Whether a handle of a tool (the gizmo's) of the view in `slot` was under the mouse in the last frame drawn: a left press
+		// there is the tool's.
+		bool IsOverToolHandle(uint32_t slot = 1) const { return GetSubView(slot).OverToolHandle; }
 		// The tools (ViewportTool) of the view in `slot` (1 to 4), in the order they run: CreateViewportTools' list. Tests add
 		// tools of their own.
 		std::vector<Scope<ViewportTool>>& GetTools(uint32_t slot = 1) { return GetSubView(slot).Tools; }

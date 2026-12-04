@@ -2,11 +2,14 @@
 
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/TransformEdit.h"
+#include "Editor/ViewportToolSettings.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
@@ -18,6 +21,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1443,17 +1447,20 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(rig.GetSelected() == rig.GetEntityID());
 	}
 
-	TEST_CASE("The Scene view's tools run in registration order, the gizmo first, each seeing what the ones before it claimed")
+	TEST_CASE("The Scene view's tools run in registration order, the modal transform then the gizmo, each seeing what the ones before it claimed")
 	{
 		EditorRig rig;
 		HarnessEditor& editor = rig.GetEditor();
 		std::vector<Scope<ViewportTool>>& tools = rig.GetPanel().GetTools();
-		// The registration list (CreateViewportTools) starts with the transform gizmo, and the panel's tools are that list.
+		// The registration list (CreateViewportTools) starts with the modal transform and the transform gizmo, and the panel's
+		// tools are that list.
 		const std::vector<Scope<ViewportTool>> registered = CreateViewportTools();
-		REQUIRE_FALSE(registered.empty());
-		CHECK(dynamic_cast<const ViewportGizmoTool*>(registered.front().get()) != nullptr);
+		REQUIRE(registered.size() >= 2);
+		CHECK(dynamic_cast<const ViewportModalTool*>(registered[0].get()) != nullptr);
+		CHECK(dynamic_cast<const ViewportGizmoTool*>(registered[1].get()) != nullptr);
 		REQUIRE(tools.size() == registered.size());
-		CHECK(dynamic_cast<const ViewportGizmoTool*>(tools.front().get()) != nullptr);
+		CHECK(dynamic_cast<const ViewportModalTool*>(tools[0].get()) != nullptr);
+		CHECK(dynamic_cast<const ViewportGizmoTool*>(tools[1].get()) != nullptr);
 
 		std::vector<std::string> log;
 		tools.push_back(CreateScope<RecordingTool>("First", log, true));
@@ -1579,7 +1586,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		}
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		editor.Frames(2);
-		CHECK_FALSE(rig.GetPanel().GetTools().front()->IsActive());
+		CHECK_FALSE(rig.GetPanel().GetTools()[1]->IsActive());
 		after.TakeSawMouseClaimed();
 		after.TakeSawKeysClaimed();
 		after.TakeGizmoDisabled();
@@ -1807,5 +1814,121 @@ TEST_SUITE("Editor.UI.Gizmo")
 			CHECK(clipAfter.z == clipBefore.z);
 			CHECK(clipAfter.w == clipBefore.w);
 		}
+	}
+
+	TEST_CASE("The gizmo sits at the selection's pivot and turns the selection around it, or each entity around its own origin")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(0.0f, 0.0f);
+		const glm::vec3 center = rig.GetCenter();
+		const auto create = [&editor](const char* name, const glm::vec3& position)
+		{
+			return editor.Run("entity.create", { { "name", name },
+				{ "components", { { "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } })["id"];
+		};
+		const nlohmann::json left = create("Left", center - glm::vec3(4.0f, 0.0f, 0.0f));
+		const nlohmann::json right = create("Right", center + glm::vec3(4.0f, 0.0f, 0.0f));
+		// Right is the primary entity: the gizmo was on it before pivots; the median of the three is the rig's center.
+		editor.Run("selection.set", { { "entities", { UUIDToJson(rig.GetEntityID()), left, right } } });
+		REQUIRE(editor.Context().GetPrimarySelection().GetUUID() == *UUIDFromJson(right));
+		CHECK(editor.Context().GetViewport().GetToolSettings().Pivot == TransformPivot::Median);
+		rig.SetOperation(GizmoOperation::Rotate);
+		editor.Frames(2);
+		const auto position = [&editor](const nlohmann::json& id)
+		{
+			const Entity entity = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(id));
+			return glm::vec3(editor.Context().GetActiveScene()->GetWorldTransform(entity)[3]);
+		};
+
+		// Dials the ring facing the viewer 40 degrees around the rig's center, where the gizmo must be.
+		const auto dial = [&rig]()
+		{
+			const GizmoGeometry geometry = rig.GetGeometry();
+			const glm::vec2 screenCenter = geometry.GetScreenCenter();
+			const glm::vec2 grab = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
+			const float radius = glm::length(grab - screenCenter);
+			const float start = AngleAround(grab, screenCenter);
+			std::vector<glm::vec2> path;
+			for (int step = 1; step <= 8; step++)
+			{
+				const float angle = start + glm::radians(40.0f) * static_cast<float>(step) / 8.0f;
+				path.push_back(screenCenter + radius * glm::vec2(std::cos(angle), -std::sin(angle)));
+			}
+			return rig.Drag(grab, path);
+		};
+		const size_t steps = editor.Context().GetUndoStack().GetHistory().size();
+		REQUIRE(dial());
+		const glm::quat turn = rig.GetPose().Rotation;
+		CHECK(GetTurn(turn).Degrees > 30.0f);
+		CHECK(Math::IsNearlyEqual(position(UUIDToJson(rig.GetEntityID())), center, 1e-3f));
+		CHECK(Math::IsNearlyEqual(position(left), center + turn * glm::vec3(-4.0f, 0.0f, 0.0f), 1e-3f));
+		CHECK(Math::IsNearlyEqual(position(right), center + turn * glm::vec3(4.0f, 0.0f, 0.0f), 1e-3f));
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == steps + 1);
+		REQUIRE(editor.Context().Undo());
+		editor.Frames(2);
+		CHECK(Math::IsNearlyEqual(position(right), center + glm::vec3(4.0f, 0.0f, 0.0f), 1e-5f));
+
+		// Individual origins: the gizmo stays at the median, and everything turns where it is.
+		editor.Run("viewport.setSettings", { { "pivot", "IndividualOrigins" } });
+		editor.Frames(2);
+		REQUIRE(dial());
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees > 30.0f);
+		CHECK(Math::IsNearlyEqual(position(left), center - glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(position(right), center + glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
+		const Entity rightEntity = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(right));
+		CHECK(Math::IsNearlyEqual(rightEntity.GetComponent<TransformComponent>().Rotation, rig.GetPose().Rotation, 1e-4f));
+	}
+
+	TEST_CASE("A snapped gizmo move shows its step next to the gizmo, and on the grid ends on it along the dragged axis")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(0.0f, 0.0f);
+		ViewportToolSettings& tools = editor.Context().GetViewport().GetToolSettings();
+		tools.Snap = true;
+		tools.SnapTo = SnapTarget::Grid;
+		tools.TranslateSnap = 0.5f;
+		rig.SetOperation(GizmoOperation::Translate);
+		// Off the grid along every axis, so that a snapped axis shows.
+		Entity entity = rig.GetEntity();
+		const glm::vec3 start = rig.GetCenter() + glm::vec3(0.0f, 0.13f, 0.0f);
+		entity.GetComponent<TransformComponent>().Translation = start;
+		entity.MarkModified<TransformComponent>();
+		editor.Frames(2);
+
+		// The X axis, from 60% of its length outward, 40 pixels.
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.ToScreen(start);
+		glm::vec3 axis(1.0f, 0.0f, 0.0f);
+		if (glm::length(geometry.ToScreen(start - axis * geometry.ScreenFactor) - center) > glm::length(geometry.ToScreen(start + axis * geometry.ScreenFactor) - center))
+			axis = -axis;
+		const glm::vec2 tip = geometry.ToScreen(start + axis * geometry.ScreenFactor);
+		const glm::vec2 grab = center + (tip - center) * 0.6f;
+		const glm::vec2 direction = glm::normalize(tip - center);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.GizmoSnap").has_value());
+		editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+		editor.Frames(3);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		REQUIRE(ImGuizmo::IsUsingAny());
+		for (int step = 1; step <= 4; step++)
+		{
+			const glm::vec2 point = grab + direction * (10.0f * static_cast<float>(step));
+			editor.Harness.MoveMouse(ImVec2(point.x, point.y));
+			editor.Frames(1);
+		}
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.GizmoSnap");
+		REQUIRE(label.has_value());
+		CHECK(label->Text == "Snap: Grid 0.5 m");
+		const glm::vec3 moved = entity.GetComponent<TransformComponent>().Translation;
+		CHECK(std::abs(moved.x / 0.5f - std::round(moved.x / 0.5f)) < 1e-4f);
+		CHECK(moved.x != start.x);
+		CHECK(moved.y == start.y); // Not dragged along: off the grid as it was
+		CHECK(moved.z == start.z);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.GizmoSnap").has_value());
+		CHECK(entity.GetComponent<TransformComponent>().Translation == moved);
 	}
 }

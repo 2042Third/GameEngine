@@ -1,20 +1,23 @@
 #pragma once
 
 #include "Editor/TransformEdit.h"
+#include "Editor/ViewportToolSettings.h"
 #include "Panels/ViewportTool.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Strata
 {
 
 	class EditorContext;
 
-	// The transform gizmo (Strata's copy of ImGuizmo) on the selection's primary entity, the first tool of a view: it draws the
-	// handles of the toolbar's operation, and a drag of one moves, turns or scales the selection through a TransformDrag (one
+	// The transform gizmo (Strata's copy of ImGuizmo) at the selection's pivot (ViewportToolSettings::Pivot, cached while the
+	// selection and its transforms stay) with the primary entity's axes, the first tool of a view: it draws the handles of the
+	// toolbar's operation, and a drag of one moves, turns or scales the selection through a TransformDrag (one
 	// undo step); Esc or a right click during a drag cancels it (claiming the press and the key). Each view's gizmo has an
 	// ImGuizmo ID of its own (ImGuizmo::PushID with the view's slot), so a drag belongs to the view it started in. ImGuizmo
 	// hit-tests handles against the whole window and clips only their drawing to the view's rectangle: the gizmo takes the
@@ -45,6 +48,13 @@ namespace Strata
 		void Cancel(EditorContext& context);
 	private:
 		std::optional<TransformDrag> m_Drag;
+		glm::mat4 m_GizmoMatrix = glm::mat4(1.0f); // The gizmo's matrix during a drag, as ImGuizmo changed it
+		PivotCache m_Pivot;
+		// The snap label of a snapped drag ("Snap: 0.5 m") and what it was built from.
+		std::string m_SnapText;
+		GizmoOperation m_SnapTextOperation = GizmoOperation::None;
+		float m_SnapTextStep = 0.0f;
+		SnapTarget m_SnapTextTarget = SnapTarget::Increment;
 		uint32_t m_Slot = 1; // The slot of the last Draw: End and Cancel speak to its ImGuizmo ID
 	};
 

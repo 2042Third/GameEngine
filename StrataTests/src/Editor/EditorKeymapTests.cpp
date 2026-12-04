@@ -7,6 +7,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
+#include "Editor/ViewportKeys.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
@@ -58,125 +59,6 @@ namespace
 		CHECK_FALSE(KeyChord::Parse(text, &error).has_value());
 		return error;
 	}
-
-	// The Scene view of an editor at 1920 x 1080 in a new project (whose example script no scene uses, so Play builds
-	// nothing) with an entity at the camera's target, its image hovered away from the entity's gizmo, and keys and drags as a
-	// person gives them.
-	class ViewportKeys
-	{
-	public:
-		ViewportKeys()
-			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f })
-		{
-			m_Editor.Frames(1);
-			const std::filesystem::path directory = CreateTemporaryDirectory("EditorKeymap") / "Keys";
-			m_Editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Keys" }, { "template", "basic3d" } });
-			m_Editor.Frames(2);
-			const glm::vec3 target = GetCamera().GetTarget();
-			const nlohmann::json created = m_Editor.Run("entity.create", { { "name", "KeymapTarget" },
-				{ "components", { { "Transform", { { "Translation", { target.x, target.y, target.z } } } } } } });
-			m_Entity = created["id"];
-			m_Editor.Run("selection.set", { { "entities", nlohmann::json::array({ m_Entity }) } });
-			m_Panel = m_Editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
-			REQUIRE(m_Panel);
-			m_Editor.Frames(2);
-			Hover();
-		}
-
-		HarnessEditor& GetEditor() { return m_Editor; }
-		ViewportPanel& GetPanel() { return *m_Panel; }
-		EditorContext& GetContext() { return m_Editor.Context(); }
-		EditorCamera& GetCamera() { return m_Editor.Context().GetViewport().GetCamera(); }
-		const nlohmann::json& GetEntity() const { return m_Entity; }
-
-		// A point of the image a fifth in from its top left: on the image, off the gizmo at its center.
-		ImVec2 GetPoint() const
-		{
-			const ViewportImageArea& image = m_Panel->GetImageArea();
-			return ImVec2(image.Min.x + image.Size.x * 0.2f, image.Min.y + image.Size.y * 0.2f);
-		}
-
-		void Hover()
-		{
-			m_Editor.Harness.MoveMouse(GetPoint());
-			m_Editor.Frames(2);
-		}
-
-		// Presses and releases a key, with modifiers held around it.
-		void Tap(ImGuiKey key, std::initializer_list<ImGuiKey> modifiers = {})
-		{
-			for (ImGuiKey modifier : modifiers)
-				m_Editor.Harness.SetKey(modifier, true);
-			m_Editor.Harness.SetKey(key, true);
-			m_Editor.Frames(1);
-			m_Editor.Harness.SetKey(key, false);
-			for (ImGuiKey modifier : modifiers)
-				m_Editor.Harness.SetKey(modifier, false);
-			m_Editor.Frames(2);
-		}
-
-		// Presses the button on the image, moves the mouse in three steps and releases it; `during` runs with the button held.
-		void Drag(ImGuiMouseButton button, const std::function<void()>& during = {})
-		{
-			const ImVec2 from = GetPoint();
-			m_Editor.Harness.MoveMouse(from);
-			m_Editor.Frames(1);
-			m_Editor.Harness.SetMouseButton(button, true);
-			m_Editor.Frames(1);
-			for (int step = 1; step <= 3; step++)
-			{
-				m_Editor.Harness.MoveMouse(ImVec2(from.x + 12.0f * static_cast<float>(step), from.y + 8.0f * static_cast<float>(step)));
-				m_Editor.Frames(1);
-			}
-			if (during)
-				during();
-			m_Editor.Harness.SetMouseButton(button, false);
-			m_Editor.Frames(2);
-			Hover();
-		}
-
-		// Holds modifiers around a drag of the button.
-		void DragWith(ImGuiMouseButton button, std::initializer_list<ImGuiKey> modifiers)
-		{
-			for (ImGuiKey modifier : modifiers)
-				m_Editor.Harness.SetKey(modifier, true);
-			Drag(button);
-			for (ImGuiKey modifier : modifiers)
-				m_Editor.Harness.SetKey(modifier, false);
-			m_Editor.Frames(1);
-		}
-
-		// Presses and releases the button on the image without moving, with modifiers held around it.
-		void Click(ImGuiMouseButton button, std::initializer_list<ImGuiKey> modifiers = {})
-		{
-			for (ImGuiKey modifier : modifiers)
-				m_Editor.Harness.SetKey(modifier, true);
-			m_Editor.Harness.MoveMouse(GetPoint());
-			m_Editor.Frames(1);
-			m_Editor.Harness.SetMouseButton(button, true);
-			m_Editor.Frames(1);
-			m_Editor.Harness.SetMouseButton(button, false);
-			m_Editor.Frames(1);
-			for (ImGuiKey modifier : modifiers)
-				m_Editor.Harness.SetKey(modifier, false);
-			m_Editor.Frames(2);
-		}
-
-		bool HasRun(std::string_view command)
-		{
-			const std::deque<CommandJournalEntry>& entries = m_Editor.Context().GetJournal().GetEntries();
-			return std::any_of(entries.begin(), entries.end(), [command](const CommandJournalEntry& entry) { return entry.Command == command; });
-		}
-
-		size_t CountEntities()
-		{
-			return m_Editor.Context().GetActiveScene()->GetAllEntitiesWith<IDComponent>().size();
-		}
-	private:
-		HarnessEditor m_Editor;
-		nlohmann::json m_Entity;
-		ViewportPanel* m_Panel = nullptr;
-	};
 
 	// A tool of the Scene view that counts, per action, the frames in which KeymapInput::IsPressed took it. It claims
 	// nothing.
@@ -403,6 +285,24 @@ TEST_SUITE("Editor.Keymap")
 		CHECK(found == std::vector<std::string> { "pan/twin", "anyCtrl/anyShift" });
 	}
 
+	TEST_CASE("A running operation's chords take their keys from more specific chords of other scopes")
+	{
+		// Ctrl snaps during a modal transform, so Ctrl+Z constrains it to Z: the editor's undo waits until it ends.
+		EditorKeymap keymap;
+		REQUIRE(keymap.AddAction("undo", "Undo", KeymapScope::Global));
+		REQUIRE(keymap.AddAction("axisZ", "Axis Z", KeymapScope::ViewportOperation));
+		REQUIRE(keymap.AddAction("planeZ", "Plane Z", KeymapScope::ViewportOperation));
+		keymap.Bind("undo", KeyChord::FromKey(Key::Z, KeyModifier::Ctrl));
+		keymap.Bind("axisZ", KeyChord::FromKey(Key::Z).WithAnyModifiers());
+		keymap.Bind("planeZ", KeyChord::FromKey(Key::Z, KeyModifier::Shift).WithAnyModifiers());
+		CHECK(keymap.FindConflicts().empty());
+		CHECK(keymap.Takes("axisZ", KeyChord::FromKey(Key::Z, KeyModifier::Ctrl)));
+		CHECK(keymap.Takes("undo", KeyChord::FromKey(Key::Z, KeyModifier::Ctrl)));
+		// Within the operation's scope the most specific chord still wins.
+		CHECK_FALSE(keymap.Takes("axisZ", KeyChord::FromKey(Key::Z, KeyModifier::Shift)));
+		CHECK(keymap.Takes("planeZ", KeyChord::FromKey(Key::Z, KeyModifier::Shift | KeyModifier::Ctrl)));
+	}
+
 	TEST_CASE("A chord bound twice where both actions can be read is a conflict")
 	{
 		CHECK(KeymapScopesOverlap(KeymapScope::Viewport, KeymapScope::Viewport));
@@ -459,17 +359,48 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.orbit", "Any+Alt+LeftDrag" }, { "viewport.pan", "Any+MiddleDrag" }, { "viewport.fly", "Any+RightDrag" },
 			{ "viewport.zoomDrag", "Any+Alt+RightDrag" }, { "viewport.dolly", "Any+Wheel" }, { "viewport.select", "LeftClick" },
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
+			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.pivotMenu", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
+			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.clearTranslation", "" }, { "viewport.clearRotation", "" },
+			{ "viewport.clearScale", "" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
-			{ "viewport.cancelOperation", "Escape, RightPress" }, { "gameView.releaseInput", "Any+Shift+F1" },
+			{ "viewport.cancelOperation", "Escape, RightPress" }, { "viewport.confirmOperation", "Any+Enter, Any+KPEnter, Any+LeftPress" },
+			{ "transform.axisX", "Any+X" }, { "transform.axisY", "Any+Y" }, { "transform.axisZ", "Any+Z" }, { "transform.planeX", "Shift+X" },
+			{ "transform.planeY", "Shift+Y" }, { "transform.planeZ", "Shift+Z" }, { "transform.erase", "Any+Backspace" }, { "transform.precise", "Shift" }, { "gameView.releaseInput", "Any+Shift+F1" },
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
 			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" },
 			{ "performance.pause", "Space" } };
-		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles.
+		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
+		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
+		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
-			{ "viewport.selectToggle", "Shift+LeftClick" } };
+			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
+			{ "selection.selectAll", "A" }, { "viewport.gizmoNone", "" }, { "viewport.gizmoMove", "" }, { "viewport.gizmoRotate", "" },
+			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
+			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
+			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
+			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" } };
+		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
+		// other action is bound in both presets.
+		const std::map<std::string, std::vector<std::string>> unbound = {
+			{ EditorKeymap::c_StrataPreset, { "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove",
+				"viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.toggleSnap", "viewport.toolMenu" } },
+			{ EditorKeymap::c_BlenderPreset, { "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
+				"viewport.gizmoScale", "viewport.selectExtend" } } };
+		for (const auto& [preset, expected] : unbound)
+		{
+			INFO(preset);
+			std::vector<std::string> found;
+			for (const KeymapAction& action : keymap.GetActions())
+			{
+				if (keymap.GetChords(action.Id, preset).empty())
+					found.push_back(action.Id);
+			}
+			std::sort(found.begin(), found.end());
+			CHECK(found == expected);
+		}
 		CHECK(keymap.GetActions().size() == strata.size());
 		for (const KeymapAction& action : keymap.GetActions())
 		{
@@ -653,14 +584,10 @@ TEST_SUITE("Editor.UI.Keymap")
 		tools.pop_back();
 	}
 
-	TEST_CASE("Blender's navigation bound in a preset drives the camera: middle orbits, Shift+middle pans, Ctrl+middle zooms")
+	TEST_CASE("Blender's navigation drives the camera: middle orbits, Shift+middle pans, Ctrl+middle zooms, Alt+left orbits too")
 	{
 		ViewportKeys view;
 		EditorKeymap& keymap = view.GetContext().GetKeymap();
-		using namespace KeymapActions;
-		REQUIRE(keymap.Bind(c_Orbit, KeyChord::FromMouseDrag(Mouse::ButtonMiddle), EditorKeymap::c_BlenderPreset));
-		REQUIRE(keymap.Bind(c_Pan, KeyChord::FromMouseDrag(Mouse::ButtonMiddle, KeyModifier::Shift), EditorKeymap::c_BlenderPreset));
-		REQUIRE(keymap.Bind(c_ZoomDrag, KeyChord::FromMouseDrag(Mouse::ButtonMiddle, KeyModifier::Ctrl), EditorKeymap::c_BlenderPreset));
 		REQUIRE(keymap.SetPreset(EditorKeymap::c_BlenderPreset));
 		for (const EditorKeymap::Conflict& conflict : keymap.FindConflicts())
 			FAIL_CHECK(keymap.DescribeConflict(conflict));
@@ -685,9 +612,37 @@ TEST_SUITE("Editor.UI.Keymap")
 		CHECK(camera.GetYaw() == yaw);
 		CHECK(camera.GetTarget() == target);
 
-		// Alt+left no longer orbits there.
+		// Alt+left orbits as Blender's "Emulate 3 Button Mouse" does; a right drag still flies (the camera turns where it is).
 		view.DragWith(ImGuiMouseButton_Left, { ImGuiMod_Alt });
-		CHECK(camera.GetYaw() == yaw);
+		CHECK(camera.GetYaw() != yaw);
+		CHECK(camera.GetTarget() == target);
+		yaw = camera.GetYaw();
+		const glm::vec3 position = camera.GetPosition();
+		view.Drag(ImGuiMouseButton_Right);
+		CHECK(camera.GetYaw() != yaw);
+		CHECK(glm::length(camera.GetPosition() - position) < 1e-3f);
+
+		// A middle drag that starts on the gizmo (the selected entity moved to the camera's target, at the view's center)
+		// orbits too: the gizmo takes only the left button.
+		const glm::vec3 viewTarget = camera.GetTarget();
+		view.GetEditor().Run("component.set", { { "entity", view.GetEntity() }, { "component", "Transform" },
+			{ "values", { { "Translation", { viewTarget.x, viewTarget.y, viewTarget.z } } } } });
+		const ViewportImageArea& image = view.GetPanel().GetImageArea();
+		const ImVec2 center(image.Min.x + image.Size.x * 0.5f, image.Min.y + image.Size.y * 0.5f);
+		view.GetEditor().Harness.MoveMouse(center);
+		view.GetEditor().Frames(2);
+		REQUIRE(view.GetPanel().IsOverToolHandle());
+		yaw = camera.GetYaw();
+		view.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Middle, true);
+		view.GetEditor().Frames(1);
+		for (int step = 1; step <= 3; step++)
+		{
+			view.GetEditor().Harness.MoveMouse(ImVec2(center.x + 12.0f * static_cast<float>(step), center.y + 8.0f * static_cast<float>(step)));
+			view.GetEditor().Frames(1);
+		}
+		view.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Middle, false);
+		view.GetEditor().Frames(2);
+		CHECK(camera.GetYaw() != yaw);
 		REQUIRE(keymap.SetPreset(EditorKeymap::c_StrataPreset));
 	}
 

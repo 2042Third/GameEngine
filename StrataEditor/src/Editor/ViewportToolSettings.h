@@ -40,6 +40,17 @@ namespace Strata
 	const char* AnimationEditPoseToString(AnimationEditPose pose);
 	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text);
 
+	// What moves snap to (Blender's Snap To): Increment moves by multiples of the step, Grid puts the moved position on
+	// multiples of it (absolute grid snapping). Rotation and scale always snap in increments.
+	enum class SnapTarget : uint8_t
+	{
+		Increment = 0,
+		Grid
+	};
+	// "Increment", "Grid".
+	const char* SnapTargetToString(SnapTarget target);
+	std::optional<SnapTarget> SnapTargetFromString(std::string_view text);
+
 	struct GameViewSettings
 	{
 		static constexpr uint32_t c_MinSize = 16;
@@ -62,8 +73,11 @@ namespace Strata
 
 		GizmoOperation Gizmo = GizmoOperation::Translate;
 		GizmoSpace Space = GizmoSpace::World;
+		// What the gizmo and the modal transform turn and scale the selection around; the gizmo is drawn there.
+		TransformPivot Pivot = TransformPivot::Median;
 		// Gizmo drags snap to the steps below while this is on; holding Ctrl inverts it for a drag.
 		bool Snap = false;
+		SnapTarget SnapTo = SnapTarget::Increment;
 		// Snapping steps: world units, degrees and scale factor.
 		float TranslateSnap = 0.5f;
 		float RotateSnap = 15.0f;
@@ -82,14 +96,19 @@ namespace Strata
 		// The debug views' colors. Not saved: the editor's theme sets them.
 		ViewportDebugColors DebugColors;
 
-		// Adds its saved keys to a "Settings" object: Gizmo, Space, Snap, TranslateSnap, RotateSnap, ScaleSnap, GameView
+		// The snapping step of an operation as a drag shows it next to its amount: "0.5 m", "Grid 0.5 m", "15°", "0.1".
+		std::string GetSnapStepText(GizmoOperation operation) const;
+		// The snapping step of an operation: TranslateSnap, RotateSnap or ScaleSnap (0 for None).
+		float GetSnapStep(GizmoOperation operation) const;
+
+		// Adds its saved keys to a "Settings" object: Gizmo, Space, Pivot, Snap, SnapTo, TranslateSnap, RotateSnap, ScaleSnap, GameView
 		// ({Mode, Width, Height}) and EditPose.
 		void WriteJson(nlohmann::json& settings) const;
 		// Reads its keys of a "Settings" object, whose other keys are not its own and are left alone; absent keys keep their
 		// value. Fails (changing nothing) on an invalid value, naming its key.
 		bool ReadJson(const nlohmann::json& settings, std::string* outError = nullptr);
 
-		// The viewport.setSettings parameters of these settings (gizmo, space, snap, translateSnap, rotateSnap, scaleSnap,
+		// The viewport.setSettings parameters of these settings (gizmo, space, pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap,
 		// gameView, editPose): their JSON Schemas, added to a schema's "properties".
 		static void AddCommandSchema(nlohmann::json& properties);
 		// Their values as viewport.getSettings returns them, added to `result`.

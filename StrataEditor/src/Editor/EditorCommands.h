@@ -199,6 +199,7 @@ namespace Strata
 	void RegisterAssetCommands(EditorCommandRegistry& registry);
 	void RegisterProjectSettingsCommands(EditorCommandRegistry& registry); // project.settings, setSettings, save
 	void RegisterPreferencesCommands(EditorCommandRegistry& registry); // preferences.* (EditorPreferencesCommands.cpp)
+	void RegisterKeymapCommands(EditorCommandRegistry& registry); // editor.shortcuts (EditorKeymapCommands.cpp)
 	void RegisterInputActionsCommands(EditorCommandRegistry& registry); // inputActions.* (EditorInputActionsCommands.cpp)
 	void RegisterGraphicsCommands(EditorCommandRegistry& registry); // graphics.* (EditorGraphicsCommands.cpp)
 	void RegisterEditorStateCommands(EditorCommandRegistry& registry);
