@@ -92,8 +92,10 @@ namespace Strata
 	// Animators whose controller is an animation graph (version 2) that compiles play it beside the others, through the same
 	// steps: their asset set also holds the graph's resources (loaded by handle, of a type the graph's registry accepts) and
 	// its binding to the skeleton, and the animator waits until all of them are in. Each has an AnimationGraphInstance, made
-	// on the main thread and made again when the set's graph, skeleton or resources change (a hot reload), keeping the
-	// parameter values whose name and type the new graph has. In its job it updates the graph by the time step (scaled by
+	// on the main thread and made again when the set's graph, skeleton or resources change (a hot reload): the instance it
+	// has plays on while the new graph's resources load, and the new one takes over its parameter values (those whose name
+	// and type the new graph has), its root's time, its state machines' states and how far through them, and the events it
+	// was receiving. In its job it updates the graph by the time step (scaled by
 	// its speed; graphs do not play backwards), takes the root's root motion and its new events (SampledEventTracker:
 	// immediate events and the start of duration and graph events, from the active branch and not ignored), and runs the
 	// pre-physics tasks with the worker's pose pool. Graphs see the entity's world transform with its uniform scale (a
@@ -293,7 +295,14 @@ namespace Strata
 		{
 			Scope<AnimationGraphInstance> Instance;
 			uint64_t Version = 0; // AssetSet::GraphVersion it was made for
+			// The root motion setup of the skeleton the instance was made with (its set's, shared: tasks waiting for physics keep
+			// a valid pointer, also while a reload makes the set's anew and this instance plays on until its successor is made).
+			Ref<const RootMotionSetup> MotionSetup;
 			SampledEventTracker Tracker { c_GraphEventCapacity };
+			// The instance this one replaced (a hot reload): kept for the two updates after the swap, while the tracker holds
+			// events taken over from it, whose names view its assets (SampledEventTracker::TakeOver).
+			Scope<AnimationGraphInstance> Replaced;
+			uint32_t ReplacedUpdates = 0; // Updates Replaced is still kept for
 			std::vector<JointPose> Local; // The pose the tasks write (parent space, per joint of the skeleton)
 			AnimationTransform WorldTransform; // The entity's at the update (with its uniform scale)
 			AnimationTransform PostPhysicsTransform; // Where the frame draws it after the physics steps (OnLateUpdate)
@@ -320,6 +329,28 @@ namespace Strata
 			AnimationGraphSnapshot Snapshot;        // Of the latest update (HasSnapshot)
 			bool HasSnapshot = false;
 			bool PostPhysicsPending = false;        // The snapshot waits for the post-physics stage to be complete
+		};
+
+		// The rarely used part of an animator's record (AnimatorRecord::Extras): made when one of its fields is given, dropped
+		// when none is left (DropEmptyExtras).
+		struct RecordExtras
+		{
+			// Graph controllers: the parameter values given before the graph instance was made, applied when it is.
+			std::vector<GraphParameterSetting> PendingGraphParameters;
+			// A state Play or CrossFade forced before the graph instance was made (applied when it is).
+			std::optional<std::string> PendingGraphState;
+			float PendingGraphFade = 0.0f;
+			Scope<GraphDebugState> Debug; // While debugged or recorded
+
+			// The clip a script played directly (AnimatorRecord::PlayedClipHandle), once loaded, with its binding to the skeleton
+			// and its reach (bound again when the skeleton object changes). Here, the playback's pointers to them stay valid while
+			// the records move.
+			Ref<AnimationClip> PlayedClip;
+			AnimationClipBinding PlayedBinding;
+			AnimationReach PlayedReach;
+			uint64_t PlayedBindingSkeletonId = 0;
+
+			bool IsEmpty() const { return PendingGraphParameters.empty() && !PendingGraphState && !Debug && !PlayedClip; }
 		};
 
 		// What evaluation jobs use per worker.
@@ -363,12 +394,8 @@ namespace Strata
 			uint32_t ReachPlayRevision = 0; // AnimatorInstance::GetPlayRevision
 			uint32_t ReachSetVersion = 0;   // AssetSet::ReachVersion
 
-			// A clip a script played directly, resolved every update.
+			// A clip a script played directly, resolved every update (the clip, once loaded, is in Extras).
 			AssetHandle PlayedClipHandle = UUID::Null();
-			Ref<AnimationClip> PlayedClip;
-			AnimationClipBinding PlayedBinding;
-			AnimationReach PlayedReach;
-			uint64_t PlayedBindingSkeletonId = 0;
 			bool PlayedClipLoading = false;
 
 			// The update's work (written by the evaluation jobs).
@@ -384,12 +411,10 @@ namespace Strata
 			bool ReachRootMotion = false;
 			std::vector<AnimatorFiredEvent> Events;
 
-			// Graph controllers: the parameter values given before the graph was made (Graph, above).
-			std::vector<GraphParameterSetting> PendingGraphParameters;
-			// A state Play or CrossFade forced before the graph instance was made (applied when it is).
-			std::optional<std::string> PendingGraphState;
-			float PendingGraphFade = 0.0f;
-			Scope<GraphDebugState> Debug; // While debugged or recorded
+			// What few animators have (null while none of it is there: graph values and states waiting for an instance,
+			// debugging, a clip played directly): kept out of the record, which every update walks twice, so that its size stays
+			// what the walks over thousands of unseen animators can afford (Perf.Animation.CulledAnimators10k).
+			Scope<RecordExtras> Extras;
 		};
 
 		// What an attachment was last given: the local transform aimed at and the values written for it.
@@ -463,6 +488,16 @@ namespace Strata
 		void FinishDebugSnapshot(AnimatorRecord& record) const;
 		// Times the record's graph tasks while it is debugged or recorded; drops the state when neither is on.
 		void UpdateDebugState(AnimatorRecord& record);
+		// The record's extras, made when it has none.
+		static RecordExtras& GetExtras(AnimatorRecord& record);
+		// Forgets what waits for a graph instance (parameter values and a state); the extras go when nothing else is left.
+		static void ClearPendingGraph(AnimatorRecord& record);
+		// Forgets the clip played directly (its handle and, in the extras, the clip and its binding).
+		static void ClearPlayedClip(AnimatorRecord& record);
+		static void DropEmptyExtras(AnimatorRecord& record);
+		// Whether a record whose set's graph is being made again (its resources or binding are on their way) keeps stepping
+		// the instance it has meanwhile: one is running, and the set's other assets are in.
+		bool KeepsPlayingGraph(const AnimatorRecord& record) const;
 		bool IsReady(const AnimatorRecord& record) const;
 		// Resolves a set's graph: its resources, binding and reaches (ResolveSet; main thread). True when any of them changed.
 		bool ResolveGraph(AssetSet& set, bool rebuild, std::vector<std::string>& failures);

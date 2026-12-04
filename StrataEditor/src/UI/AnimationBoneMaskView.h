@@ -22,6 +22,15 @@ namespace Strata
 	class Scene;
 	class Skeleton;
 
+	// The pose the Scene view colors by the mask shown: of the selected animator (None: no animator selected), standing still
+	// (the edit pose: the scene is edited and no preview poses it) or moving (the game plays, or a preview poses it).
+	enum class AnimationBoneMaskPose
+	{
+		None,
+		Still,
+		Moving
+	};
+
 	// The Bone Masks panel's contents (Esoterica's bone mask editor, a tab of the graph editor as the research decided): the
 	// document's masks (add, rename with the properties naming them, delete: asked first when properties name it, which are
 	// cleared; choose one), and for the chosen mask a skeleton's joints as a tree with each joint's
@@ -34,8 +43,11 @@ namespace Strata
 	{
 	public:
 		// `skeleton` is the skeleton to show the mask on (null: none chosen or not loaded yet). The rows and weights are cached for
-		// it, held weakly: a skeleton reimported at the same address is another one.
-		void Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene, const Ref<const Skeleton>& skeleton);
+		// it, held weakly: a skeleton reimported at the same address is another one. `pose` is what the Scene view colors: a
+		// line under the mask says to select an animator, or that its pose stands still until the game plays or the graph is
+		// previewed.
+		void Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene, const Ref<const Skeleton>& skeleton,
+			AnimationBoneMaskPose pose = AnimationBoneMaskPose::Moving);
 
 		// The color of a joint's final weight: the disabled text color at 0 to the accent at 1.
 		static ImVec4 GetWeightColor(float weight);
@@ -61,6 +73,7 @@ namespace Strata
 		void DrawDeleteQuestion(AnimationGraphEditorState& state, const AnimationGraphData& data);
 		void Request(std::string action, nlohmann::json parameters);
 		void DrawJoints(const AnimationGraphBoneMask& mask, const Skeleton& skeleton, Scene& scene);
+		void DrawViewportHint(AnimationBoneMaskPose pose);
 		// Asks for the mask with this joint's entry changed (a weight, AnimationGraphBoneMaskWeight::c_Feather, or none: back to
 		// the default).
 		void RequestJoint(const AnimationGraphBoneMask& mask, const std::string& joint, std::optional<float> weight);
@@ -75,7 +88,7 @@ namespace Strata
 		std::string m_ValueKey; // A weight being dragged: its joint and the value shown meanwhile
 		PropertyValue m_Value;
 		std::optional<PendingEdit> m_Pending;
-		AnimationGraphTextEdit m_Name;
+		UI::CommitTextField m_Name;
 		// The mask whose deletion is asked about, and the properties that name it.
 		std::string m_DeleteName;
 		std::vector<AnimationGraphEdit::Reference> m_DeleteUses;

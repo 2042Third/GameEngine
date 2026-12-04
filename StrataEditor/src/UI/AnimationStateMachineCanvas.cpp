@@ -28,10 +28,10 @@ namespace Strata
 	{
 
 		// Canvas units, as the flow canvas measures them (AnimationGraphCanvas::c_UnitsPerText to a line of text).
-		constexpr float c_StateHeight = 40.0f;
-		constexpr float c_StatePadding = 14.0f;
-		constexpr float c_MinStateWidth = 120.0f;
-		constexpr float c_EntryStripWidth = 6.0f;
+		constexpr float c_StateHeight = AnimationGraphEdit::c_StateHeight;
+		constexpr float c_StatePadding = AnimationGraphEdit::c_StatePadding;
+		constexpr float c_MinStateWidth = AnimationGraphEdit::c_MinStateWidth;
+		constexpr float c_EntryStripWidth = AnimationGraphEdit::c_EntryStripWidth;
 		constexpr float c_AnyStateGap = 80.0f;     // Between the "Any state" box and the states below it
 		constexpr float c_ArrowWidth = 3.0f;       // Esoterica's s_transitionArrowWidth
 		constexpr float c_ArrowHeadLength = 10.0f;
@@ -230,11 +230,15 @@ namespace Strata
 		});
 	}
 
+	void AnimationStateMachineCanvas::ResetView()
+	{
+		CurrentView().Placed = false;
+	}
+
 	void AnimationStateMachineCanvas::FitView(View& view, const glm::vec2& canvasSize) const
 	{
-		view.Zoom = 1.0f;
 		view.Placed = true;
-		const glm::vec2 visible = canvasSize / std::max(m_Unit, 0.001f);
+		view.Fitted = true;
 		glm::vec2 minimum(std::numeric_limits<float>::max());
 		glm::vec2 maximum(std::numeric_limits<float>::lowest());
 		for (const StateLayout& state : m_States)
@@ -242,8 +246,9 @@ namespace Strata
 			minimum = glm::min(minimum, state.Position);
 			maximum = glm::max(maximum, state.Position + state.Size);
 		}
-		const glm::vec2 center = m_States.empty() ? glm::vec2(0.0f) : (minimum + maximum) * 0.5f;
-		view.Offset = center - visible * 0.5f;
+		if (m_States.empty())
+			minimum = maximum = glm::vec2(0.0f);
+		AnimationGraphCanvas::FitBox(minimum, maximum, canvasSize, m_Unit, view.Offset, view.Zoom);
 	}
 
 	void AnimationStateMachineCanvas::GetArrow(const TransitionLayout& transition, glm::vec2& outStart, glm::vec2& outEnd) const
@@ -325,6 +330,7 @@ namespace Strata
 			const glm::vec2 anchor = ScreenToCanvas(mouse);
 			view.Zoom = std::clamp(view.Zoom + io.MouseWheel * AnimationGraphCanvas::c_ZoomStep, AnimationGraphCanvas::c_MinZoom, AnimationGraphCanvas::c_MaxZoom);
 			view.Offset = anchor - glm::vec2(mouse.x - m_CanvasMin.x, mouse.y - m_CanvasMin.y) / GetScale();
+			view.Fitted = false;
 		}
 
 		if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -350,7 +356,10 @@ namespace Strata
 			if (m_Drag == DragMode::None && beyondThreshold)
 				m_Drag = DragMode::View;
 			if (m_Drag == DragMode::View)
+			{
 				view.Offset = m_DragStartOffset - moved / GetScale();
+				view.Fitted = false;
+			}
 			const bool rightReleased = ImGui::IsMouseReleased(ImGuiMouseButton_Right);
 			if (rightReleased || ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
 			{
@@ -506,6 +515,9 @@ namespace Strata
 
 		if (m_Focused && m_Drag == DragMode::None && !io.WantTextInput && KeymapInput::IsPressed(KeymapActions::c_GraphDelete))
 			DeleteSelection();
+		// Frame all (Esoterica's and the Scene view's F).
+		if (m_Focused && m_Drag == DragMode::None && !io.WantTextInput && KeymapInput::IsPressed(KeymapActions::c_GraphFrameAll))
+			ResetView();
 	}
 
 	void AnimationStateMachineCanvas::DrawTransitions(ImDrawList& drawList)
@@ -784,6 +796,17 @@ namespace Strata
 		const ImVec2 canvasSize = ImMax(ImGui::GetContentRegionAvail(), ImVec2(1.0f, 1.0f));
 		m_CanvasMax = ImVec2(m_CanvasMin.x + canvasSize.x, m_CanvasMin.y + canvasSize.y);
 		View& view = CurrentView();
+		// A canvas that changes size (a panel docking in grows over its first frames, the person resizes it) fits a fitted view
+		// again and keeps the middle of another where it was.
+		const glm::vec2 viewSize(canvasSize.x, canvasSize.y);
+		if (view.Placed && view.Size != viewSize)
+		{
+			if (view.Fitted)
+				FitView(view, viewSize);
+			else if (view.Size.x > 0.0f && view.Size.y > 0.0f)
+				view.Offset -= (viewSize - view.Size) * 0.5f / GetScale();
+		}
+		view.Size = viewSize;
 		if (!view.Placed)
 			FitView(view, glm::vec2(canvasSize.x, canvasSize.y));
 		if (!m_CenterOn.empty())
@@ -794,6 +817,7 @@ namespace Strata
 				const glm::vec2 center = ScreenToCanvas(*target);
 				view.Offset = center - glm::vec2(canvasSize.x, canvasSize.y) * 0.5f / GetScale();
 				view.Placed = true;
+				view.Fitted = false;
 			}
 			m_CenterOn.clear();
 		}

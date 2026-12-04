@@ -213,6 +213,9 @@ jobs:
           "$root/StrataEditor$suffix" --version | tee version.txt
           grep -q "^Strata Editor ${{ needs.version.outputs.base }}" version.txt \
             || { echo "::error::The packaged editor does not report Strata ${{ needs.version.outputs.base }}"; exit 1; }
+          "$root/StrataRuntime$suffix" --version | tee runtime-version.txt
+          grep -q "^Strata Runtime ${{ needs.version.outputs.base }} (" runtime-version.txt \
+            || { echo "::error::The packaged runtime does not report Strata ${{ needs.version.outputs.base }}"; exit 1; }
           "$root/StrataCLI$suffix" --version
           # Checksums of what is published.
           mkdir -p dist

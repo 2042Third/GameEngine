@@ -7,6 +7,7 @@
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -602,5 +603,178 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		Refuse(data, "setComment", { { "comment", id } });
 		Refuse(data, "setComment", { { "comment", id }, { "size", { -1, 10 } } });
 		Refuse(data, "setComment", { { "comment", id }, { "text", 5 } });
+	}
+
+	TEST_CASE("addNode with connect links the new node in the same edit, as connect would, or refuses without a change")
+	{
+		AnimationGraphData data = MakeFlowDocument();
+		const AnimationNodeRegistry& registry = GetTestNodeRegistry();
+		// The input a dragged output goes into: the first fixed input of its type, else the first dynamic one.
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Offset"), GraphValueType::Float) == "Amount");
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Offset"), GraphValueType::Pose) == "Input");
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Blend"), GraphValueType::Pose) == "Source0");
+		CHECK(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Layers"), GraphValueType::Layer) == "Layer0");
+		CHECK_FALSE(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Clock"), GraphValueType::Pose).has_value());
+		CHECK_FALSE(AnimationGraphEdit::FindCompatibleInput(*registry.Find("Test.Add"), GraphValueType::Unknown).has_value());
+
+		// From a node's output into the new node's first input of its type.
+		nlohmann::json answer = Edit(data, "addNode", { { "type", "Test.Add" }, { "id", "Sum2" }, { "connect", { { "from", "One" } } } });
+		CHECK(answer["id"] == "Sum2");
+		CHECK(answer["link"] == nlohmann::json({ { "From", "One" }, { "To", "Sum2" }, { "Pin", "A" } }));
+		CHECK(HasLink(data, "One", "Sum2", "A"));
+		// Into an input named.
+		Edit(data, "addNode", { { "type", "Test.Add" }, { "id", "Sum3" }, { "connect", { { "from", "Two" }, { "pin", "B" } } } });
+		CHECK(HasLink(data, "Two", "Sum3", "B"));
+		// From the new node into an input, and into the graph's result.
+		Edit(data, "addNode", { { "type", "Test.ConstFloat" }, { "id", "Three" }, { "connect", { { "to", "Offset" }, { "pin", "Amount" } } } });
+		CHECK(HasLink(data, "Three", "Offset", "Amount"));
+		Edit(data, "addNode", { { "type", "Test.Clock" }, { "id", "Clock2" }, { "connect", { { "to", "$Result" }, { "pin", "Pose" } } } });
+		CHECK(HasLink(data, "Clock2", "$Result", "Pose"));
+		// A pose output moves from the input it fed, as connect does: Clock2 now feeds a new Offset instead of the result.
+		Edit(data, "addNode", { { "type", "Test.Offset" }, { "id", "Offset2" }, { "connect", { { "from", "Clock2" } } } });
+		CHECK(HasLink(data, "Clock2", "Offset2", "Input"));
+		CHECK_FALSE(HasLink(data, "Clock2", "$Result", "Pose"));
+
+		// Dynamic inputs: a type that has none to begin with gets the one the link goes into.
+		Edit(data, "addNode", { { "type", "Test.Layer" }, { "id", "Layer" } });
+		Edit(data, "addNode", { { "type", "Test.Layers" }, { "id", "Layers" }, { "connect", { { "from", "Layer" } } } });
+		CHECK(data.FindNode("Layers")->DynamicInputs == 1);
+		CHECK(HasLink(data, "Layer", "Layers", "Layer0"));
+
+		// Refused, with nothing added: both ends or neither, a missing pin, an unknown node, a type without a fitting input, a
+		// wrong type, a node of another graph.
+		const size_t nodes = data.Graphs[0].Nodes.size();
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "One" }, { "to", "Sum" }, { "pin", "A" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", nlohmann::json::object() } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "to", "Sum" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "Missing" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Clock" }, { "connect", { { "from", "One" } } } });
+		CHECK(Refuse(data, "addNode", { { "type", "Test.ConstFloat" }, { "connect", { { "to", "Offset" }, { "pin", "Input" } } } }).find("Float") != std::string::npos);
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "One" }, { "pin", "Missing" } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", "One" }, { "extra", 1 } } } });
+		Refuse(data, "addNode", { { "type", "Test.Add" }, { "connect", { { "from", 1 } } } });
+		CHECK(data.Graphs[0].Nodes.size() == nodes);
+	}
+
+	TEST_CASE("addNode with connect refuses a link to or from a node of another graph, adding nothing to either")
+	{
+		AnimationGraphData data = MakeFlowDocument();
+		Edit(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Machine" } });
+		Edit(data, "addNode", { { "graph", "State" }, { "type", "Test.Clock" }, { "id", "StateClock" } });
+		const uint32_t stateGraph = *AnimationGraphEdit::FindGraph(data, "State");
+		const size_t rootNodes = data.Graphs[0].Nodes.size();
+		const size_t stateNodes = data.Graphs[stateGraph].Nodes.size();
+		// The node the link would come from, or go to, is in the root graph: the new node in the state's graph is not added.
+		CHECK(Refuse(data, "addNode", { { "graph", "State" }, { "type", "Test.Offset" }, { "connect", { { "from", "Clock" } } } }).find("graph") != std::string::npos);
+		Refuse(data, "addNode", { { "graph", "State" }, { "type", "Test.ConstFloat" }, { "connect", { { "to", "Offset" }, { "pin", "Amount" } } } });
+		// And the other way: a root graph node linked with the state's.
+		Refuse(data, "addNode", { { "type", "Test.Offset" }, { "connect", { { "from", "StateClock" } } } });
+		CHECK(data.Graphs[0].Nodes.size() == rootNodes);
+		CHECK(data.Graphs[stateGraph].Nodes.size() == stateNodes);
+	}
+
+	TEST_CASE("Nodes and states added without a position land clear of the others and of the graph's results")
+	{
+		const AnimationNodeRegistry& registry = GetTestNodeRegistry();
+		struct Box
+		{
+			std::string Id;
+			glm::vec2 Min;
+			glm::vec2 Max;
+		};
+		// The boxes of a graph's nodes and results, as placement estimates them.
+		auto boxes = [&registry](const AnimationGraphData& data, uint32_t graph)
+		{
+			std::vector<Box> result;
+			for (const AnimationGraphNode& node : data.Graphs[graph].Nodes)
+			{
+				const AnimationNodeDescriptor* descriptor = registry.Find(node.Type);
+				REQUIRE(descriptor);
+				std::vector<std::string> inputs;
+				for (uint32_t input = 0; input < descriptor->GetInputCount(node.DynamicInputs); input++)
+					inputs.push_back(descriptor->GetInputName(input));
+				result.push_back({ node.Id, node.Position, node.Position + AnimationGraphEdit::EstimateNodeSize(node.Name.empty() ? descriptor->DisplayName : node.Name, inputs) });
+			}
+			std::vector<std::string> results;
+			for (const AnimationPinDescriptor& pin : AnimationGraphEdit::GetGraphResults(data, registry, graph))
+				results.push_back(pin.Name);
+			const glm::vec2 corner = data.Graphs[graph].ResultPosition;
+			result.push_back({ "$Result", corner, corner + AnimationGraphEdit::EstimateNodeSize("Result", results) });
+			return result;
+		};
+		auto checkApart = [](const std::vector<Box>& list)
+		{
+			for (size_t a = 0; a < list.size(); a++)
+			{
+				for (size_t b = a + 1; b < list.size(); b++)
+				{
+					CAPTURE(list[a].Id);
+					CAPTURE(list[b].Id);
+					const bool overlap = list[a].Min.x < list[b].Max.x && list[a].Max.x > list[b].Min.x && list[a].Min.y < list[b].Max.y && list[a].Max.y > list[b].Min.y;
+					CHECK_FALSE(overlap);
+				}
+			}
+		};
+		auto find = [](const std::vector<Box>& list, std::string_view id) { return *std::find_if(list.begin(), list.end(), [id](const Box& box) { return box.Id == id; }); };
+
+		// A graph built as agents build one, without positions: its results start at the origin.
+		AnimationGraphData data = MakeDocument();
+		Edit(data, "addNode", { { "type", "Test.Clock" }, { "id", "Clock" } });
+		Edit(data, "addNode", { { "type", "Test.Offset" }, { "id", "Offset" }, { "connect", { { "from", "Clock" } } } });
+		Edit(data, "connect", { { "from", "Offset" }, { "to", "$Result" }, { "pin", "Pose" } });
+		Edit(data, "addNode", { { "type", "Test.ConstFloat" }, { "id", "Amount" }, { "connect", { { "to", "Offset" }, { "pin", "Amount" } } } });
+		for (const char* id : { "Sum", "Sum2", "Sum3" })
+			Edit(data, "addNode", { { "type", "Test.Add" }, { "id", id } });
+		Edit(data, "addNode", { { "type", "Test.Blend" }, { "id", "Blend" }, { "dynamicInputs", 4 } });
+		std::vector<Box> root = boxes(data, 0);
+		checkApart(root);
+		// The flow reads left to right: what feeds a node is left of it, the results right of what they show.
+		CHECK(find(root, "Clock").Max.x < find(root, "Offset").Min.x);
+		CHECK(find(root, "Amount").Max.x < find(root, "Offset").Min.x);
+		CHECK(find(root, "Offset").Max.x < find(root, "$Result").Min.x);
+
+		// Results under a node when the first link into them is made move right of the node linked; later links leave them.
+		AnimationGraphData covered = MakeDocument();
+		Edit(covered, "addNode", { { "type", "Test.Clock" }, { "id", "Clock" }, { "position", { 0, 0 } } });
+		const nlohmann::json moved = Edit(covered, "connect", { { "from", "Clock" }, { "to", "$Result" }, { "pin", "Pose" } });
+		REQUIRE(moved.contains("resultPosition"));
+		checkApart(boxes(covered, 0));
+		CHECK(find(boxes(covered, 0), "Clock").Max.x < covered.Graphs[0].ResultPosition.x);
+		Edit(covered, "moveNodes", { { "positions", { { "$Result", { 0, 0 } } } } });
+		Edit(covered, "addNode", { { "type", "Test.Clock" }, { "id", "Clock2" }, { "position", { 400, 400 } } });
+		CHECK_FALSE(Edit(covered, "connect", { { "from", "Clock2" }, { "to", "$Result" }, { "pin", "Pose" } }).contains("resultPosition"));
+		CHECK(covered.Graphs[0].ResultPosition == glm::vec2(0.0f));
+		// Given a position, a node goes there, overlapping or not.
+		Edit(covered, "addNode", { { "type", "Test.Clock" }, { "id", "Clock3" }, { "position", { 0, 0 } } });
+		CHECK(covered.FindNode("Clock3")->Position == glm::vec2(0.0f));
+
+		// A state's graph: the node goes left of its results.
+		Edit(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Machine" } });
+		Edit(data, "addNode", { { "graph", "State" }, { "type", "Test.Clock" }, { "id", "StateClock" } });
+		Edit(data, "connect", { { "from", "StateClock" }, { "to", "$Result" }, { "pin", "Pose" } });
+		const uint32_t stateGraph = *AnimationGraphEdit::FindGraph(data, "State");
+		checkApart(boxes(data, stateGraph));
+		checkApart(boxes(data, 0));
+
+		// States: in a row right of the machine's states, none on another.
+		for (const char* name : { "Walk", "Run", "A state with a long name", "Jump" })
+			Edit(data, "addState", { { "machine", "Machine" }, { "name", name } });
+		const AnimationStateMachine& machine = data.StateMachines[*AnimationGraphEdit::FindStateMachine(data, "Machine")];
+		REQUIRE(machine.States.size() == 5);
+		for (size_t a = 0; a < machine.States.size(); a++)
+		{
+			for (size_t b = a + 1; b < machine.States.size(); b++)
+			{
+				const glm::vec2 minA = machine.States[a].Position;
+				const glm::vec2 maxA = minA + AnimationGraphEdit::EstimateStateSize(machine.States[a].Name);
+				const glm::vec2 minB = machine.States[b].Position;
+				const glm::vec2 maxB = minB + AnimationGraphEdit::EstimateStateSize(machine.States[b].Name);
+				CAPTURE(machine.States[a].Name);
+				CAPTURE(machine.States[b].Name);
+				CHECK_FALSE((minA.x < maxB.x && maxA.x > minB.x && minA.y < maxB.y && maxA.y > minB.y));
+			}
+		}
+		CHECK(machine.States[1].Position.x > machine.States[0].Position.x);
+		CHECK(machine.States[1].Position.y == machine.States[0].Position.y);
 	}
 }

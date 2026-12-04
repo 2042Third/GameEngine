@@ -135,6 +135,7 @@ namespace Strata
 			Add(keymap, c_GraphDelete, "Delete", KeymapScope::Graph, { KeyChord::FromKey(Key::Delete) });
 			Add(keymap, c_GraphCopy, "Copy", KeymapScope::Graph, { KeyChord::FromKey(Key::C, c_Ctrl) });
 			Add(keymap, c_GraphPaste, "Paste", KeymapScope::Graph, { KeyChord::FromKey(Key::V, c_Ctrl) });
+			Add(keymap, c_GraphFrameAll, "Frame All", KeymapScope::Graph, { KeyChord::FromKey(Key::F) });
 		}
 
 		void RegisterPerformanceActions(EditorKeymap& keymap)

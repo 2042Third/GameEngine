@@ -1,5 +1,6 @@
 #include "EditorLayer.h"
 
+#include "Editor/AnimationGraphNavigation.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
@@ -41,7 +42,10 @@
 #include "UI/TransformToolbar.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/AnimationController.h>
 #include <Strata/Animation/AnimationPreview.h>
+#include <Strata/Animation/Graph/AnimationGraphData.h>
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/Log.h>
@@ -65,7 +69,9 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace Strata
 {
@@ -335,6 +341,82 @@ namespace Strata
 						hierarchy->SetSearch(*search);
 					result["search"] = *search;
 				}
+				return EditorCommandResult::Ok(std::move(result));
+			}, EditorCommandKind::Session });
+
+		m_Commands.Register({ "animgraph.show",
+			"Shows an animation graph controller in the Animation Graph panel, as the person opens it, and brings the panel to the "
+			"front: the root graph, a state's or transition's graph (graph: its id), or a state machine's states and transitions "
+			"(machine: the StateMachine node's id); select selects nodes, comments, states or transitions there (\"$Result\": a "
+			"graph's results) and centers the view on the first, and the Graph Properties panel shows it, its tab in front (without graph or "
+			"machine, the panel goes where the first of select is). The Asset tab inspects the controller too. Use it to show the "
+			"person a part of a graph, or before editor.screenshot. Changes no data and records no undo; fails for ids the "
+			"controller lacks, in an editor without a window (--no-gpu or headless) and while the launcher shows. Returns "
+			"{controller, graph | machine, selected}.",
+			CommandUtils::ObjectSchema({ { "controller", CommandUtils::AssetSchema("The animation graph controller (version 2): handle or path") },
+				{ "graph", CommandUtils::StringSchema("The flow graph to show: \"\" for the root graph, or the id of the state or transition that owns it") },
+				{ "machine", CommandUtils::StringSchema("Instead of graph: the id of a StateMachine node, to show its states and transitions") },
+				{ "select", { { "type", "array" }, { "items", { { "type", "string" } } }, { "description", "Ids of the items to select there "
+					"(default: none)" } } } },
+				{ "controller" }),
+			[this](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
+			{
+				if (!context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = CommandUtils::ResolveAsset(context, arguments, "controller", AssetType::AnimationController);
+				const std::optional<std::string> graph = arguments.Has("graph") ? std::optional<std::string>(arguments.GetString("graph", "")) : std::nullopt;
+				const std::optional<std::string> machine = arguments.Has("machine") ? std::optional<std::string>(arguments.GetString("machine", "")) : std::nullopt;
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				std::vector<std::string> select;
+				if (const auto list = parameters.find("select"); list != parameters.end())
+				{
+					if (!list->is_array())
+						return EditorCommandResult::InvalidParameters("Parameter 'select' must be an array of ids");
+					for (const nlohmann::json& id : *list)
+					{
+						if (!id.is_string())
+							return EditorCommandResult::InvalidParameters("Parameter 'select' must hold ids (strings)");
+						select.push_back(id.get<std::string>());
+					}
+				}
+				Ref<AnimationController> controller = AssetManager::LoadAssetSync<AnimationController>(handle);
+				if (!controller)
+					return EditorCommandResult::Fail(fmt::format("Loading the controller failed: {}", context.GetAssetManager()->GetAssetError(handle)));
+				if (!controller->IsGraph())
+					return EditorCommandResult::InvalidParameters("The controller is a state machine of version 1, not an animation graph: the Asset tab shows it");
+				std::string error;
+				const std::optional<AnimationGraphNavigation::Location> location = AnimationGraphNavigation::ResolveView(*controller->GetGraphData(), graph, machine,
+					select, error);
+				if (!location)
+					return EditorCommandResult::InvalidParameters(error);
+				if (m_Options.Headless)
+					return EditorCommandResult::Fail("This editor runs without a window: it has no panels to show");
+				if (IsLauncherShown())
+					return EditorCommandResult::Fail("No project is open: the editor shows its launcher instead of the panels. Open or create a project first.");
+				if (!context.SetInspectedAsset(handle))
+					return EditorCommandResult::Fail("The controller cannot be inspected now");
+				// The panels follow the inspector: they follow it to this controller now, not again later.
+				m_AnimationGraph->SetFollowedInspection(handle);
+				m_AnimationGraph->SetController(handle);
+				if (select.empty())
+					m_AnimationGraph->SetLocation(*location);
+				else
+				{
+					m_AnimationGraph->Navigate({ *location, select[0] });
+					m_AnimationGraph->SetSelection(select);
+				}
+				m_Panels.Focus(EditorPanels::c_AnimationGraph);
+				// The Graph Properties panel shows what is selected: its tab comes to the front (the Asset tab, which inspects the
+				// controller now, often shares its dock).
+				if (!select.empty())
+					m_Panels.ShowTab(AnimationGraphPanels::c_Properties);
+				nlohmann::json result = { { "controller", UUIDToJson(handle) }, { "selected", select } };
+				if (location->IsStateMachine())
+					result["machine"] = location->Machine;
+				else
+					result["graph"] = location->Graph;
 				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Session });
 

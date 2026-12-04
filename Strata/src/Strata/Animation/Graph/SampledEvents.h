@@ -201,6 +201,11 @@ namespace Strata
 		void Update(std::span<const SampledEvent> events);
 		// Forgets every event (an animator that restarts).
 		void Reset();
+		// Starts over from what `previous` was receiving (the tracker of an instance this one's instance replaces, a hot
+		// reload): its continuing events and its new events that last count as received in the previous update, so that the
+		// same events (SampledEvent::IsSameEvent) continue in the next update rather than start again, and those that do not
+		// come again end. Their names view the previous instance's assets: it lives until this tracker updated twice.
+		void TakeOver(const SampledEventTracker& previous);
 
 		std::span<const SampledEvent> GetNewEvents() const { return m_New; }
 		std::span<const SampledEvent> GetContinuingEvents() const { return m_Continuing; }

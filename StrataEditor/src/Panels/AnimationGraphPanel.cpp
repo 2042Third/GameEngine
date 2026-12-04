@@ -10,6 +10,7 @@
 
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
@@ -103,6 +104,21 @@ namespace Strata
 		Scene* GetScene(EditorPanelContext& context)
 		{
 			return context.Context.GetActiveScene().get();
+		}
+
+		// The skeleton the graph's joints and masks are shown on: the one chosen in the Bone Masks panel, else the selected
+		// animator's (null: none, or not loaded yet).
+		Ref<Skeleton> FindGraphSkeleton(EditorPanelContext& context, const AnimationGraphEditorState& state, Scene& scene)
+		{
+			AssetHandle skeleton = state.GetMaskSkeleton();
+			if (!skeleton.IsValid())
+			{
+				const Entity selected = context.Context.GetPrimarySelection();
+				if (selected && selected.HasComponent<AnimatorComponent>())
+					skeleton = selected.GetComponent<AnimatorComponent>().Skeleton;
+			}
+			AssetManagerBase* manager = scene.GetAssetManager();
+			return skeleton.IsValid() && manager ? manager->GetAsset<Skeleton>(skeleton) : nullptr;
 		}
 
 		bool PlaysController(const Entity& entity, AssetHandle controller)
@@ -233,7 +249,7 @@ namespace Strata
 		const std::optional<ResolvedDocument> resolved = ResolveDocument(context, *m_State);
 		Scene* scene = GetScene(context);
 		if (resolved && scene)
-			m_View.Draw(*m_State, resolved->Document, *scene);
+			m_View.Draw(*m_State, resolved->Document, *scene, FindGraphSkeleton(context, *m_State, *scene));
 	}
 
 	void AnimationGraphValidationPanel::OnImGuiRender(EditorPanelContext& context)
@@ -259,17 +275,16 @@ namespace Strata
 			m_State->GetBoneMaskOverlay().Enabled = false;
 			return;
 		}
-		// The skeleton chosen in the panel, else the selected animator's.
-		AssetHandle skeletonHandle = m_State->GetMaskSkeleton();
-		if (!skeletonHandle.IsValid())
+		// What the Scene view colors: the selected animator moves while the game plays or a preview poses it.
+		const Entity selected = context.Context.GetPrimarySelection();
+		AnimationBoneMaskPose pose = AnimationBoneMaskPose::None;
+		if (selected && selected.HasComponent<AnimatorComponent>())
 		{
-			const Entity selected = context.Context.GetPrimarySelection();
-			if (selected && selected.HasComponent<AnimatorComponent>())
-				skeletonHandle = selected.GetComponent<AnimatorComponent>().Skeleton;
+			const AnimationPreview* preview = context.Context.FindAnimationPreview();
+			const bool previewed = preview && preview->GetStatus(selected) != AnimationPreview::Status::None;
+			pose = context.Context.IsPlaying() || previewed ? AnimationBoneMaskPose::Moving : AnimationBoneMaskPose::Still;
 		}
-		AssetManagerBase* manager = scene->GetAssetManager();
-		const Ref<Skeleton> skeleton = skeletonHandle.IsValid() && manager ? manager->GetAsset<Skeleton>(skeletonHandle) : nullptr;
-		m_View.Draw(*m_State, resolved->Document, *scene, skeleton);
+		m_View.Draw(*m_State, resolved->Document, *scene, FindGraphSkeleton(context, *m_State, *scene), pose);
 	}
 
 	void AnimationBoneMasksPanel::OnHidden(EditorPanelContext&)

@@ -244,5 +244,45 @@ TEST_SUITE("Animation.Graph.System")
 			CheckLegs(scene, climber, 0.2f, 0.0f, 0.5f);
 		}
 	}
+
+	TEST_CASE("FootIK follows a body moved under a foot in the next update: its probes are cast after the step that moved it")
+	{
+		FootIKScene scene(1.0f);
+		// A floor under the right foot (x < 0) and a kinematic platform under the left foot (x > 0.02), its top 0.05 above the
+		// floor's.
+		scene.AddGround(glm::vec3(-2.0f, 0.0f, 0.0f), glm::vec3(2.0f, 0.5f, 4.0f));
+		Entity platform = scene.SceneRef->CreateEntity("Platform");
+		constexpr glm::vec3 c_PlatformHalfExtents(0.5f, 0.05f, 1.0f);
+		const auto placePlatform = [&](float top)
+		{
+			platform.GetTransform().Translation = glm::vec3(0.52f, top - c_PlatformHalfExtents.y, 0.0f);
+			platform.MarkModified<TransformComponent>();
+		};
+		placePlatform(0.05f);
+		platform.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
+		platform.AddComponent<BoxColliderComponent>().HalfExtents = c_PlatformHalfExtents;
+		Entity legs = scene.AddLegs("Legs", glm::vec3(0.0f));
+		scene.Start();
+		scene.SetGrounded(legs, true);
+		scene.Update(0.25f);
+		scene.Update(0.25f);
+		CheckLegs(scene, legs, 0.05f, 0.0f, 1.0f);
+
+		// The platform rises, sinks, and sinks below the floor (the pelvis drops for the left foot): the left foot stands on it
+		// in the update after each move, whose physics steps moved it.
+		for (const float top : { 0.2f, 0.1f, -0.1f })
+		{
+			CAPTURE(top);
+			placePlatform(top);
+			scene.Update(0.25f);
+			CHECK(scene.GetStats().Probes == 2);
+			// Physics moves a kinematic body to its new transform by a velocity over the step, so it arrives within a tenth of
+			// a millimetre of it: the legs are checked to a millimetre (CheckLegs holds the pelvis to a tenth).
+			const float pelvisDrop = std::max(std::min(top, 0.0f), -0.4f);
+			CheckNear(scene.GetModelPosition(legs, c_Pelvis), glm::vec3(0.0f, 1.0f + pelvisDrop, 0.0f), 1.0e-3f);
+			CheckNear(scene.GetModelPosition(legs, c_LeftFoot), glm::vec3(0.1f, c_AnkleHeight + top, 0.0f), 1.0e-3f);
+			CheckNear(scene.GetModelPosition(legs, c_RightFoot), glm::vec3(-0.1f, c_AnkleHeight, 0.0f), 1.0e-3f);
+		}
+	}
 }
 #endif

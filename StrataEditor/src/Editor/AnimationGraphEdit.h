@@ -8,6 +8,7 @@
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
 
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
@@ -33,6 +34,24 @@ namespace Strata
 	// per target from any state).
 	namespace AnimationGraphEdit
 	{
+
+		// The canvases' geometry in canvas units (AnimationGraphCanvas::c_UnitsPerText to a line of text): a flow graph's node is a
+		// title bar over a row per input, at least c_MinNodeWidth wide; a state is a box of one line.
+		constexpr float c_NodeTitleHeight = 24.0f;
+		constexpr float c_NodeRowHeight = 20.0f;
+		constexpr float c_NodePadding = 10.0f;
+		constexpr float c_MinNodeWidth = 120.0f;
+		constexpr float c_StateHeight = 40.0f;
+		constexpr float c_StatePadding = 14.0f;
+		constexpr float c_MinStateWidth = 120.0f;
+		constexpr float c_EntryStripWidth = 6.0f;
+		// The width of a node whose title and longest input label are this wide (canvas units), as the canvas lays it out.
+		float GetNodeWidth(float titleWidth, float labelsWidth);
+		// The size of a node (or of a graph's results: title "Result" over their pins) and of a state, estimated without
+		// measuring text and a little generously: addNode and addState put an item asked for without a position there, clear of
+		// the others by a gap (agents build graphs through commands; the canvases measure exactly).
+		glm::vec2 EstimateNodeSize(std::string_view title, std::span<const std::string> inputs);
+		glm::vec2 EstimateStateSize(std::string_view name);
 
 		// An edit: its name (the command is "animgraph.<name>") and what it does, for agents.
 		struct Action
@@ -76,6 +95,10 @@ namespace Strata
 		// already may be made again (it changes nothing).
 		std::optional<std::string> CheckLink(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, std::string_view from,
 			std::string_view to, std::string_view pin);
+		// The input a new node of this type takes a link of `type` into (Esoterica's node made from a dragged output): its
+		// first fixed input of the type, else its first dynamic input when those are of the type (addNode gives the node one
+		// then); none when no input takes the type. A new node of a type whose Output is `type` feeds a dragged input.
+		std::optional<std::string> FindCompatibleInput(const AnimationNodeDescriptor& descriptor, GraphValueType type);
 		// The state machine (index into AnimationGraphData::StateMachines) the node with this id holds, or none.
 		std::optional<uint32_t> FindStateMachine(const AnimationGraphData& data, std::string_view node);
 		// Whether a transition from state `from` ("": from any state) to state `to` of a machine may be made: nothing when it

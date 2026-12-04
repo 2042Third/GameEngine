@@ -39,6 +39,7 @@
 #include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/PhysicsLayerSettings.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scripting/ScriptingComponents.h>
 
@@ -2028,6 +2029,83 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(std::get<UUID>(value) == beta);
 		CHECK(last.Changed);
 		CHECK(last.Finished);
+	}
+
+	TEST_CASE("A mask of collision layers is chosen by the project's layer names, Everything or Nothing")
+	{
+		ImGuiHarness harness;
+		Scene scene("Mask");
+		scene.GetPhysicsLayers().Names[2] = "Ground";
+		scene.GetPhysicsLayers().Names[5] = "Water";
+		PropertyInfo property;
+		property.Name = "LayerMask";
+		property.Type = PropertyType::UInt;
+		property.Flags = PropertyFlags::PhysicsLayerMask;
+		PropertyValue value = PhysicsLayerSettings::c_AllLayersMask;
+		PropertyWidgetOptions options;
+		options.ProbeKey = "Test.Mask";
+		int changes = 0;
+		const auto draw = [&]()
+		{
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 20.0f, ImGui::GetFontSize() * 20.0f));
+			ImGui::Begin("Mask");
+			if (DrawPropertyWidget(property, value, scene, options).Changed)
+				changes++;
+			ImGui::End();
+		};
+		const auto click = [&](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item, key);
+			harness.MoveMouse(item->GetCenter());
+			harness.Frame(draw);
+			harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			harness.Frame(draw);
+			harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			harness.Frame(draw);
+			harness.Frame(draw);
+		};
+		const auto text = [](std::string_view key) { const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key); return item ? item->Text : std::string(); };
+		harness.Frame(draw);
+		harness.Frame(draw);
+		CHECK(text("Test.Mask") == "Everything");
+
+		// The list offers the default layer and the named ones, checked as the mask has them.
+		click("Test.Mask");
+		CHECK(text("Test.Mask.2") == "Ground");
+		CHECK(text("Test.Mask.5") == "Water");
+		CHECK(text("Test.Mask.0") == "Layer 0");
+		CHECK_FALSE(UI::ItemProbe::Find("Test.Mask.3").has_value());
+		CHECK(text("Test.Mask.Hint") == "Name more layers in Project Settings > Collision Layers");
+
+		// Nothing, then two layers toggled on, the list staying open between them.
+		click("Test.Mask.Nothing");
+		CHECK(std::get<uint32_t>(value) == 0u);
+		CHECK(text("Test.Mask") == "Nothing");
+		click("Test.Mask");
+		click("Test.Mask.2");
+		CHECK(std::get<uint32_t>(value) == (1u << 2));
+		CHECK(UI::ItemProbe::Find("Test.Mask.5").has_value());
+		click("Test.Mask.5");
+		CHECK(std::get<uint32_t>(value) == ((1u << 2) | (1u << 5)));
+		harness.SetKey(ImGuiKey_Escape, true);
+		harness.Frame(draw);
+		harness.SetKey(ImGuiKey_Escape, false);
+		harness.Frame(draw);
+		CHECK(text("Test.Mask") == "Ground, Water");
+
+		// A layer without a name the mask holds is offered too; more than two are counted.
+		value = (1u << 2) | (1u << 5) | (1u << 9);
+		harness.Frame(draw);
+		CHECK(text("Test.Mask") == "3 layers");
+		click("Test.Mask");
+		CHECK(text("Test.Mask.9") == "Layer 9");
+		click("Test.Mask.9");
+		CHECK(std::get<uint32_t>(value) == ((1u << 2) | (1u << 5)));
+		click("Test.Mask.Everything");
+		CHECK(std::get<uint32_t>(value) == PhysicsLayerSettings::c_AllLayersMask);
+		CHECK(changes == 5);
 	}
 
 	TEST_CASE("A zero that is negative shows as 0")

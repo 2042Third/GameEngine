@@ -552,4 +552,173 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		CHECK(timeline.GetHistorySize() == history);
 	}
 
+	TEST_CASE("The context menu deletes and expands events, adds one, sets the sync track and deletes a track, one undo step each")
+	{
+		TimelineEditor timeline("ClipTimelineMenu");
+		timeline.Show();
+		size_t history = timeline.GetHistorySize();
+		const float length = AssetManager::GetAsset<AnimationClip>(c_SwingClip)->GetDuration();
+		const auto rightClick = [&](const ImVec2& position)
+		{
+			timeline.Editor.Harness.MoveMouse(position);
+			timeline.Editor.Frames(1);
+			timeline.Editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			timeline.Editor.Frames(1);
+			timeline.Editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			timeline.Editor.Frames(2);
+		};
+		const auto choose = [&](std::string_view item)
+		{
+			CAPTURE(item);
+			REQUIRE(timeline.Editor.Click(fmt::format("ClipTimeline.Menu.{}", item)));
+			timeline.Editor.Frames(2);
+			CHECK(timeline.GetHistorySize() == ++history);
+			CHECK_FALSE(UI::ItemProbe::Find(fmt::format("ClipTimeline.Menu.{}", item)).has_value());
+		};
+
+		// On an event: its own items, and a span's Expand.
+		rightClick(timeline.Probe("ClipTimeline.Item.2.0").GetCenter());
+		CHECK(UI::ItemProbe::Find("ClipTimeline.Menu.DeleteEvent").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Menu.AddEvent").has_value());
+		choose("Expand");
+		REQUIRE(timeline.Loaded().FindTrack("Swoosh")->Events.size() == 1);
+		const AnimationClipEvent expanded = timeline.Loaded().FindTrack("Swoosh")->Events[0];
+		CHECK(expanded.StartTime == doctest::Approx(0.3f));
+		CHECK(expanded.StartTime + expanded.Duration == doctest::Approx(length));
+
+		// A moment has nothing to expand.
+		rightClick(timeline.Probe("ClipTimeline.Item.1.0").GetCenter());
+		CHECK(UI::ItemProbe::Find("ClipTimeline.Menu.DeleteEvent").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Menu.Expand").has_value());
+		timeline.PressKey(ImGuiKey_Escape);
+
+		rightClick(timeline.Probe("ClipTimeline.Item.2.0").GetCenter());
+		choose("DeleteEvent");
+		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events.empty());
+
+		// On empty space: an event where it was opened, like the track's others.
+		rightClick(timeline.LanePoint(c_Swoosh, 0.4f));
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Menu.DeleteEvent").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Menu.FillGaps").has_value()); // No events to fill between
+		choose("AddEvent");
+		REQUIRE(timeline.Loaded().FindTrack("Swoosh")->Events.size() == 1);
+		CHECK(timeline.Loaded().FindTrack("Swoosh")->Events[0].StartTime == doctest::Approx(0.4f).epsilon(0.02));
+
+		rightClick(timeline.LanePoint(c_Swoosh, 0.05f));
+		choose("Sync");
+		CHECK(timeline.Loaded().FindSyncTrack() == timeline.Loaded().FindTrack("Swoosh"));
+		rightClick(timeline.LanePoint(c_Swoosh, 0.05f));
+		choose("Sync");
+		CHECK(timeline.Loaded().FindSyncTrack() == nullptr);
+
+		// Fill the gaps of the Windows spans: they tile the clip, and make its sync track.
+		rightClick(timeline.LanePoint(3, length - 0.01f));
+		choose("FillGaps");
+		const AnimationEventTrack* windows = timeline.Loaded().FindTrack("Windows");
+		REQUIRE(windows);
+		CHECK(timeline.Loaded().FindSyncTrack() == windows);
+		REQUIRE(windows->Events.size() >= 2);
+		for (size_t index = 1; index < windows->Events.size(); index++)
+			CHECK(windows->Events[index - 1].StartTime + windows->Events[index - 1].Duration == doctest::Approx(windows->Events[index].StartTime));
+
+		// A track header's menu deletes the track.
+		rightClick(timeline.Probe("ClipTimeline.Header.1").GetCenter());
+		choose("DeleteTrack");
+		CHECK(timeline.Loaded().FindTrack("Steps") == nullptr);
+		CHECK(timeline.Loaded().Tracks.size() == 3);
+	}
+
+	TEST_CASE("The track details rename the track, make it the sync track and delete it; a span's Duration is typed")
+	{
+		TimelineEditor timeline("ClipTimelineTrackDetails");
+		timeline.Show();
+		const size_t history = timeline.GetHistorySize();
+		const float length = AssetManager::GetAsset<AnimationClip>(c_SwingClip)->GetDuration();
+
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Header.2"));
+		timeline.Editor.Frames(2);
+		REQUIRE(timeline.Timeline().GetSelectedTrack() == c_Swoosh);
+		REQUIRE(timeline.Editor.ReplaceText("ClipTimeline.Details.Name", "Whoosh"));
+		timeline.PressKey(ImGuiKey_Enter);
+		CHECK(timeline.GetHistorySize() == history + 1);
+		CHECK(timeline.Loaded().FindTrack("Swoosh") == nullptr);
+		REQUIRE(timeline.Loaded().FindTrack("Whoosh") != nullptr);
+
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Details.Sync"));
+		timeline.Editor.Frames(2);
+		CHECK(timeline.GetHistorySize() == history + 2);
+		CHECK(timeline.Loaded().FindSyncTrack() == timeline.Loaded().FindTrack("Whoosh"));
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Details.Sync"));
+		timeline.Editor.Frames(2);
+		CHECK(timeline.GetHistorySize() == history + 3);
+		CHECK(timeline.Loaded().FindSyncTrack() == nullptr);
+
+		// The span's Duration: typed, and kept within the clip.
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Item.2.0"));
+		timeline.Editor.Frames(1);
+		timeline.TypeNumber("ClipTimeline.Details.Duration", "0.2");
+		CHECK(timeline.GetHistorySize() == history + 4);
+		CHECK(timeline.Loaded().FindTrack("Whoosh")->Events[0].Duration == doctest::Approx(0.2f));
+		timeline.TypeNumber("ClipTimeline.Details.Duration", "50");
+		CHECK(timeline.GetHistorySize() == history + 5);
+		const AnimationClipEvent& span = timeline.Loaded().FindTrack("Whoosh")->Events[0];
+		CHECK(span.StartTime + span.Duration == doctest::Approx(length));
+
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Header.2"));
+		timeline.Editor.Frames(2);
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Details.DeleteTrack"));
+		timeline.Editor.Frames(2);
+		CHECK(timeline.GetHistorySize() == history + 6);
+		CHECK(timeline.Loaded().FindTrack("Whoosh") == nullptr);
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Details.Name").has_value());
+	}
+
+	TEST_CASE("Shift and the wheel pan a zoomed timeline, and the view stays within the clip")
+	{
+		TimelineEditor timeline("ClipTimelinePan");
+		timeline.Show();
+		const float length = AssetManager::GetAsset<AnimationClip>(c_SwingClip)->GetDuration();
+		const ImVec2 point = timeline.LanePoint(c_Swoosh, length * 0.5f);
+		timeline.Editor.Harness.MoveMouse(point);
+		timeline.Editor.Frames(1);
+		const auto wheel = [&](ImGuiKey modifier, float notches)
+		{
+			timeline.Editor.Harness.SetKey(modifier, true);
+			timeline.Editor.Frames(1);
+			timeline.Editor.Harness.ScrollMouse(notches);
+			timeline.Editor.Frames(1);
+			timeline.Editor.Harness.SetKey(modifier, false);
+			timeline.Editor.Frames(1);
+		};
+		// Fitted, the whole clip shows: there is nowhere to pan.
+		const float fitted = timeline.Timeline().GetTimeAt(point.x);
+		wheel(ImGuiMod_Shift, -1.0f);
+		CHECK(timeline.Timeline().GetTimeAt(point.x) == doctest::Approx(fitted));
+
+		wheel(ImGuiMod_Ctrl, 3.0f);
+		const float zoomed = timeline.Timeline().GetTimeAt(point.x);
+		// The wheel down moves the view later in the clip, up earlier; the lanes do not scroll.
+		wheel(ImGuiMod_Shift, -1.0f);
+		const float later = timeline.Timeline().GetTimeAt(point.x);
+		CHECK(later > zoomed);
+		wheel(ImGuiMod_Shift, 1.0f);
+		CHECK(timeline.Timeline().GetTimeAt(point.x) == doctest::Approx(zoomed).epsilon(0.001));
+
+		// Far past the start the view stops with the start in view, and past the end with the end in view.
+		const UI::ItemProbe::Item lane = timeline.Probe("ClipTimeline.Lane.0");
+		for (int notch = 0; notch < 20; notch++)
+			wheel(ImGuiMod_Shift, 1.0f);
+		const float start = timeline.Timeline().GetTimeX(0.0f);
+		CHECK(start >= lane.Min.x);
+		CHECK(timeline.Timeline().GetTimeAt(lane.Min.x) <= 0.0f);
+		wheel(ImGuiMod_Shift, 1.0f);
+		CHECK(timeline.Timeline().GetTimeX(0.0f) == doctest::Approx(start));
+		for (int notch = 0; notch < 40; notch++)
+			wheel(ImGuiMod_Shift, -1.0f);
+		const float end = timeline.Timeline().GetTimeX(length);
+		CHECK(end <= lane.Max.x);
+		CHECK(timeline.Timeline().GetTimeAt(lane.Max.x) >= length);
+		wheel(ImGuiMod_Shift, -1.0f);
+		CHECK(timeline.Timeline().GetTimeX(length) == doctest::Approx(end));
+	}
 }

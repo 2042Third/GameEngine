@@ -77,6 +77,7 @@ namespace Strata
 		constexpr const char* c_GraphDelete = "graph.delete";
 		constexpr const char* c_GraphCopy = "graph.copy";
 		constexpr const char* c_GraphPaste = "graph.paste";
+		constexpr const char* c_GraphFrameAll = "graph.frameAll";
 
 		// The Performance panel
 		constexpr const char* c_PerformancePause = "performance.pause";

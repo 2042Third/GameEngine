@@ -54,6 +54,8 @@ namespace Strata
 		// animation graph's clip properties take clip setups: AnimationNodeRegistry::GetAcceptedAssetTypes). Empty: the
 		// filter alone.
 		std::span<const AssetType> AcceptedAssetTypes;
+		// Asset properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its place.
+		std::string_view NoneLabel;
 	};
 
 	// Draws an editor widget for a reflected property and edits `value` in place, filling the width it is given:

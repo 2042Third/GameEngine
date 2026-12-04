@@ -3,8 +3,10 @@
 #include "UI/AnimationGraphEditor.h"
 
 #include "Editor/AnimationGraphEdit.h"
+#include "Editor/EditorKeymapActions.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -143,6 +145,13 @@ namespace Strata
 			m_CrumbsLocation = state.GetLocation();
 		}
 		DrawBreadcrumbs(state);
+		// Frame all, at the bar's right end.
+		ImGui::SameLine();
+		const float frameAllX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight();
+		if (ImGui::GetCursorPosX() < frameAllX)
+			ImGui::SetCursorPosX(frameAllX);
+		const bool frameAll = UI::IconButton("AnimationGraph.FrameAll", Icons::Scan,
+			KeymapInput::WithShortcut("Frame all: fits the graph into the view", KeymapActions::c_GraphFrameAll));
 
 		const std::string center = state.TakeCenterRequest();
 		std::string open;
@@ -151,6 +160,8 @@ namespace Strata
 			const std::optional<uint32_t> machine = AnimationGraphEdit::FindStateMachine(data, state.GetLocation().Machine);
 			if (m_Machine.GetSelection() != state.GetSelection())
 				m_Machine.SetSelection(state.GetSelection());
+			if (frameAll)
+				m_Machine.ResetView();
 			if (!center.empty())
 				m_Machine.CenterOn(center);
 			m_Machine.SetDebugView(&state.GetDebugView());
@@ -166,6 +177,8 @@ namespace Strata
 			const std::optional<uint32_t> graph = AnimationGraphNavigation::GetFlowGraph(data, state.GetLocation());
 			if (m_Canvas.GetSelection() != state.GetSelection())
 				m_Canvas.SetSelection(state.GetSelection());
+			if (frameAll)
+				m_Canvas.ResetView();
 			if (!center.empty())
 				m_Canvas.CenterOn(center);
 			m_Canvas.SetDebugView(&state.GetDebugView());
