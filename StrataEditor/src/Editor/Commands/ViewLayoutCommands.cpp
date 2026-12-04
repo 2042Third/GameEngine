@@ -149,10 +149,12 @@ namespace Strata
 					if (!layout && arguments.IsValid())
 						return EditorCommandResult::InvalidParameters(c_LayoutError);
 				}
-				const std::optional<int64_t> maximized = arguments.Has("maximized")
-					? std::optional<int64_t>(arguments.GetInt("maximized", 0, 0, EditorViewport::c_MaxViews)) : std::nullopt;
-				const std::optional<int64_t> activeView = arguments.Has("activeView")
-					? std::optional<int64_t>(arguments.GetInt("activeView", 1, 1, EditorViewport::c_MaxViews)) : std::nullopt;
+				// Flags beside plain values, not std::optional<int64_t>: GCC 14 at -O3 calls the optional's checked
+				// payload maybe uninitialized (-Wmaybe-uninitialized), and CI builds with warnings as errors.
+				const bool hasMaximized = arguments.Has("maximized");
+				const int64_t maximized = hasMaximized ? arguments.GetInt("maximized", 0, 0, EditorViewport::c_MaxViews) : 0;
+				const bool hasActiveView = arguments.Has("activeView");
+				const int64_t activeView = hasActiveView ? arguments.GetInt("activeView", 1, 1, EditorViewport::c_MaxViews) : 0;
 				std::optional<glm::vec2> split;
 				if (arguments.Has("split"))
 				{
@@ -173,33 +175,33 @@ namespace Strata
 				// What will show, checked before anything changes: the layout given, else the one a maximized view returns to.
 				const SceneLayout base = layout.value_or(viewport.GetMaximizedFrom().value_or(viewport.GetLayout()));
 				SceneViewSlots shown = EditorViewport::GetLayoutViews(base);
-				if (maximized && *maximized > 0)
+				if (hasMaximized && maximized > 0)
 				{
-					const uint32_t slot = static_cast<uint32_t>(*maximized);
+					const uint32_t slot = static_cast<uint32_t>(maximized);
 					if (base == SceneLayout::Single)
 						return EditorCommandResult::Fail("The single layout shows one view already: there is no view to maximize");
 					if (std::find(shown.begin(), shown.end(), slot) == shown.end())
 						return EditorCommandResult::Fail(fmt::format("View {} does not show in the {} layout, so it cannot be maximized", slot, SceneLayoutToString(base)));
 					shown = SceneViewSlots { slot };
 				}
-				else if (!layout && !maximized)
+				else if (!layout && !hasMaximized)
 				{
 					shown = viewport.GetShownViews();
 				}
-				if (activeView && std::find(shown.begin(), shown.end(), static_cast<uint32_t>(*activeView)) == shown.end())
-					return EditorCommandResult::Fail(fmt::format("View {} does not show, so it cannot be the active view", *activeView));
+				if (hasActiveView && std::find(shown.begin(), shown.end(), static_cast<uint32_t>(activeView)) == shown.end())
+					return EditorCommandResult::Fail(fmt::format("View {} does not show, so it cannot be the active view", activeView));
 
 				if (layout)
 					viewport.SetLayout(*layout);
-				if (maximized)
+				if (hasMaximized)
 				{
 					if (viewport.GetMaximizedFrom())
 						viewport.ToggleMaximized(viewport.GetActiveViewSlot());
-					if (*maximized > 0)
-						viewport.ToggleMaximized(static_cast<uint32_t>(*maximized));
+					if (maximized > 0)
+						viewport.ToggleMaximized(static_cast<uint32_t>(maximized));
 				}
-				if (activeView)
-					viewport.SetActiveView(static_cast<uint32_t>(*activeView));
+				if (hasActiveView)
+					viewport.SetActiveView(static_cast<uint32_t>(activeView));
 				if (split)
 					viewport.SetSplit(*split);
 				return EditorCommandResult::Ok(DescribeSceneLayout(viewport));
