@@ -74,10 +74,10 @@ namespace Strata
 			return vertical ? Icons::AlignStartHorizontal : Icons::AlignEndVertical;
 		}
 
-		// The chip's text: which face stays ("-X", "X" for the center, "+X").
+		// The chip's text: which face stays ("-X", "Mid X" for the center, "+X").
 		const char* GetAnchorLabel(int axis, TransformDimensions::Anchor anchor)
 		{
-			static const char* const s_Labels[3][3] = { { "-X", "X", "+X" }, { "-Y", "Y", "+Y" }, { "-Z", "Z", "+Z" } };
+			static const char* const s_Labels[3][3] = { { "-X", "Mid X", "+X" }, { "-Y", "Mid Y", "+Y" }, { "-Z", "Mid Z", "+Z" } };
 			return s_Labels[axis][static_cast<size_t>(anchor)];
 		}
 
@@ -183,7 +183,7 @@ namespace Strata
 		Refresh(context);
 		const bool known = m_Problem.empty();
 
-		UI::PropertyLabel("Dimensions", known ? "The size in the world along the entity's own axes: what it draws (its mesh, else its colliders)"
+		UI::PropertyLabel("Dimensions", known ? "The size in the world in metres along the entity's own axes: what it draws (its mesh, else its colliders)"
 			: std::string_view(m_Problem), "Inspector.Dimensions");
 		PropertyValue value = m_Sizes;
 		PropertyWidgetOptions options;
@@ -218,7 +218,8 @@ namespace Strata
 			}
 		}
 
-		UI::PropertyLabel("Anchor", "Which face stays where it is when a size changes, per axis", "Inspector.Dimensions.Anchor");
+		UI::PropertyLabel("Anchor", "Which face stays where it is when a size changes, per axis: the -X face, the middle (both faces move) or "
+			"the +X face; a click goes to the next", "Inspector.Dimensions.Anchor");
 		for (int axis = 0; axis < 3; axis++)
 		{
 			if (axis > 0)

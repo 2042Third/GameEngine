@@ -65,7 +65,7 @@ shape as closely as a transform can. Through commands (below) children can follo
 Under the Transform the Inspector shows **Dimensions**: the selection's size in the world along each of its own axes.
 Type a size or drag the field; when you finish, every selected entity gets that size (one undo step). Sizes that differ
 between selected entities show as "--". **Anchor** says, per axis, which face stays when the size changes: the center
-(both faces move; the default, shown as "X"), the minimum face ("-X": the size grows toward +) or the maximum face
+(both faces move; the default, shown as "Mid X"), the minimum face ("-X": the size grows toward +) or the maximum face
 ("+X"). Click an anchor to cycle through them in that order.
 
 ## The 3D cursor
