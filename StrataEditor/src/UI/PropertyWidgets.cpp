@@ -71,6 +71,9 @@ namespace Strata
 		constexpr float c_InitialLabelColumnShare = 0.42f;
 		constexpr float c_MinLabelColumnInFontSizes = 4.0f;
 		constexpr float c_MaxLabelColumnShare = 0.5f;
+		// The label column keeps a vector's fields their room only while it is still this wide (common labels such as "Max
+		// Contacts" show whole); a narrower Inspector stacks its vectors instead of cutting every label.
+		constexpr float c_ReadableLabelColumnInFontSizes = 7.0f;
 		// Pixels the table's inner border and rounding take from its columns.
 		constexpr float c_TableBorderAllowance = 2.0f;
 		// The smallest size limit a PowerOfTwoLimit property offers, in pixels.
@@ -1471,6 +1474,24 @@ namespace Strata
 				storage->SetFloat(keys.Current, std::max(storage->GetFloat(keys.Current, 0.0f), width));
 			}
 
+			// The widest the label column of a table `available` wide becomes. A long label never makes the values stack: where a
+			// vector's three fields of five digits fit side by side beside a readable label column (DrawAxisFields), the value
+			// column keeps their room, so a transform looks the same whatever else the selection shows; labels longer than that
+			// are cut, naming themselves in their tooltips. In a narrower Inspector vectors stack, and labels take up to half the
+			// width and show whole.
+			float GetLargestLabelColumn(float available)
+			{
+				const ImGuiStyle& style = ImGui::GetStyle();
+				const float smallest = ImGui::GetFontSize() * c_MinLabelColumnInFontSizes;
+				const float digits = ImGui::CalcTextSize(c_FiveDigits).x;
+				const float vectorRow = 3.0f * (digits + style.FramePadding.x * 2.0f + GetAxisLabelWidth()) + 2.0f * style.ItemInnerSpacing.x;
+				const float valueRoom = vectorRow + style.CellPadding.x * 4.0f + c_TableBorderAllowance;
+				float largest = available * c_MaxLabelColumnShare;
+				if (available - valueRoom >= ImGui::GetFontSize() * c_ReadableLabelColumnInFontSizes)
+					largest = std::min(largest, available - valueRoom);
+				return std::max(largest, smallest);
+			}
+
 			// Sets the label column to the widest label the window's tables showed in the last complete frame, within its limits,
 			// until the user drags the divider: from then on the column keeps the user's width (for the window's life).
 			void FitLabelColumn(ImGuiID tableId, float available)
@@ -1491,16 +1512,7 @@ namespace Strata
 					return;
 				const ImGuiStyle& style = ImGui::GetStyle();
 				const float wanted = std::ceil(widest + style.CellPadding.x * 2.0f + style.ItemInnerSpacing.x);
-				// A long label never makes the values stack: the value column keeps room for a vector's three fields of five
-				// digits side by side (DrawAxisFields), so a transform looks the same whatever else the selection shows. Labels
-				// longer than that are cut, naming themselves in their tooltips.
-				const float digits = ImGui::CalcTextSize(c_FiveDigits).x;
-				const float vectorRow = 3.0f * (digits + style.FramePadding.x * 2.0f + GetAxisLabelWidth()) + 2.0f * style.ItemInnerSpacing.x;
-				const float valueRoom = vectorRow + style.CellPadding.x * 4.0f + c_TableBorderAllowance;
-				const float largest = std::min(available * c_MaxLabelColumnShare, available - valueRoom);
-				const float width = std::clamp(wanted, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes,
-					std::max(largest, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes));
-				ImGui::TableSetColumnWidth(0, width);
+				ImGui::TableSetColumnWidth(0, std::clamp(wanted, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes, GetLargestLabelColumn(available)));
 			}
 
 		}
@@ -1521,7 +1533,9 @@ namespace Strata
 			const float available = ImGui::GetContentRegionAvail().x;
 			if (!ImGui::BeginTableEx(id, tableId, 2, flags))
 				return false;
-			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, std::round(available * c_InitialLabelColumnShare));
+			// A table's first frame (its labels not measured yet) already keeps the values' room: nothing moves a frame later.
+			const float initial = std::min(available * c_InitialLabelColumnShare, GetLargestLabelColumn(available));
+			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, std::round(initial));
 			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
 			FitLabelColumn(tableId, available);
 			return true;

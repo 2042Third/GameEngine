@@ -4314,8 +4314,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Numbers are never cut.** A number field drops decimals to fit (`FitNumber`: three down to none), never integer
   digits; vector fields stack one row per axis when side by side would not show five digits (`FitsFiveDigits`; colors
   stay on one row); the label column of a property table fits its longest label this frame or the last (window storage,
-  instance 0 of the table; clamped to 4 font sizes, half the width and what leaves three five-digit axis fields beside
-  it), keeps the width a person dragged it to, and a label it still cuts shows whole in its tooltip.
+  instance 0 of the table; clamped to 4 font sizes, half the width and, while that still leaves 7 font sizes for labels,
+  what leaves three five-digit axis fields beside it; a table's first frame starts within these limits, so nothing moves a
+  frame later), keeps the width a person dragged it to, and a label it still cuts shows whole in its tooltip.
   `Editor.UI.Daily.Numbers` checks 1280, 1920 and 2560 wide windows.
 - **Typing a number:** a click without movement (a release under the drag threshold) types into the field, as Ctrl+click
   did; a drag still drags. The text is evaluated by `Editor/NumericExpression` (+ - * /, parentheses, unary minus, a

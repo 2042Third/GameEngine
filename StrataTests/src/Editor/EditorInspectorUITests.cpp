@@ -202,26 +202,38 @@ TEST_SUITE("Editor.UI.Daily.Numbers")
 			const UI::ItemProbe::Item value = editor.Probe("Inspector.RigidBody.ContinuousCollision");
 			CHECK(label.Max.x <= value.Min.x);
 		}
-		// In a narrow Inspector the column leaves the transform's three fields their five digits: the label is cut and its
-		// tooltip names it (a tall window: the rigid body's rows in view, under the mouse).
-		InspectorEditor editor({ ImVec2(1280.0f, 1400.0f), 1.0f });
-		const UUID id = editor.Create("Body", { { "components", { { "RigidBody", nlohmann::json::object() } } } });
-		editor.Context().Select(id);
-		editor.Frames(4);
-		const UI::ItemProbe::Item label = editor.Probe("Inspector.RigidBody.ContinuousCollision.Label");
-		const UI::ItemProbe::Item value = editor.Probe("Inspector.RigidBody.ContinuousCollision");
-		CHECK(label.Max.x <= value.Min.x);
-		const std::string shown = label.Text;
-		REQUIRE(shown != "Continuous Collision");
-		REQUIRE(shown.size() > std::string_view(c_Ellipsis).size());
-		CHECK(shown.ends_with(c_Ellipsis));
-		CHECK(std::string("Continuous Collision").starts_with(shown.substr(0, shown.size() - std::string_view(c_Ellipsis).size())));
-		editor.Harness.MoveMouse(label.GetCenter());
-		CHECK(editor.FramesUntil([]()
+		// Between that and a narrow Inspector (whose vectors stack anyway, labels whole) the column leaves the transform's three
+		// fields their five digits side by side: the label is cut there, and its tooltip names it (a tall window: the rigid
+		// body's rows in view, under the mouse).
+		bool cut = false;
+		for (float width = 1280.0f; width <= 2560.0f && !cut; width += 32.0f)
 		{
-			const ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
-			return tooltip && tooltip->Active;
-		}));
+			CAPTURE(width);
+			InspectorEditor editor({ ImVec2(width, 1400.0f), 1.0f });
+			const UUID id = editor.Create("Body", { { "components", { { "RigidBody", nlohmann::json::object() } } } });
+			editor.Context().Select(id);
+			editor.Frames(4);
+			const UI::ItemProbe::Item label = editor.Probe("Inspector.RigidBody.ContinuousCollision.Label");
+			const UI::ItemProbe::Item value = editor.Probe("Inspector.RigidBody.ContinuousCollision");
+			CHECK(label.Max.x <= value.Min.x);
+			const std::string shown = label.Text;
+			if (shown == "Continuous Collision")
+				continue;
+			cut = true;
+			const UI::ItemProbe::Item x = editor.Probe("Inspector.Transform.Translation.X.Value");
+			const UI::ItemProbe::Item y = editor.Probe("Inspector.Transform.Translation.Y.Value");
+			CHECK(y.Min.y < x.Max.y - 1.0f);
+			REQUIRE(shown.size() > std::string_view(c_Ellipsis).size());
+			CHECK(shown.ends_with(c_Ellipsis));
+			CHECK(std::string("Continuous Collision").starts_with(shown.substr(0, shown.size() - std::string_view(c_Ellipsis).size())));
+			editor.Harness.MoveMouse(label.GetCenter());
+			CHECK(editor.FramesUntil([]()
+			{
+				const ImGuiWindow* tooltip = ImGui::FindWindowByName("##Tooltip_00");
+				return tooltip && tooltip->Active;
+			}));
+		}
+		CHECK(cut);
 	}
 }
 

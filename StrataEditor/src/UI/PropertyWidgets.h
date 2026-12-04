@@ -95,8 +95,9 @@ namespace Strata
 		// A two-column table of properties (labels left, widgets right) as the inspectors show them. Rows come from
 		// PropertyLabel; call EndPropertyTable only when BeginPropertyTable returned true. All property tables of a window
 		// share one label width: the widest label they showed in the frame before (at least 4 text heights, at most half the
-		// width and what leaves a vector's three five-digit fields room; longer labels are cut, naming themselves in their
-		// tooltips), until the user drags the divider between the columns, which then keeps the user's width.
+		// width and, where labels keep 7 text heights, what leaves a vector's three five-digit fields room; longer labels are
+		// cut, naming themselves in their tooltips), until the user drags the divider between the columns, which then keeps the
+		// user's width.
 		bool BeginPropertyTable(const char* id);
 		void EndPropertyTable();
 		// How a property's label shows what is special about its value.
