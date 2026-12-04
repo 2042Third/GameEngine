@@ -97,7 +97,7 @@ void main(uint3 globalID : SV_DispatchThreadID, uint localIndex : SV_GroupIndex)
 	{
 		uint finest;
 		float spacing = u_Pass.Interval.x;
-		float3 position = GetCascadeProbePosition(globalID, spacing, u_Pass.Grid.w);
+		float3 position = GetProbePosition(globalID, spacing);
 		float occupancy = SampleOccupancy(position, u_Pass.MinimumLevel, finest);
 		float3 move = float3(0.0, 0.0, 0.0);
 		if (u_Pass.Grid.w == 0u)

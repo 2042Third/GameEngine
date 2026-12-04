@@ -27,7 +27,7 @@ float4 Merge(uint3 probe, uint2 texel)
 {
 	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
 	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Grid.w)));
+	int3 base = int3(floor((float3(probe) - 0.5) * 0.5));
 	uint parentDirections = u_Pass.ParentGrid.w;
 	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
 	float total = 0.0;
@@ -63,7 +63,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	}
 
 	// From the probe as ProbeValidity.comp moved it off a surface it sat on.
-	float3 origin = GetCascadeProbePosition(probe, u_Pass.Interval.x, u_Pass.Grid.w) + DecodeProbeMove(validity, u_Pass.Interval.x);
+	float3 origin = GetProbePosition(probe, u_Pass.Interval.x) + DecodeProbeMove(validity, u_Pass.Interval.x);
 	float start = u_Pass.Interval.y;
 	float end = u_Pass.Interval.z;
 	bool top = end < 0.0;

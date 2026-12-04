@@ -869,20 +869,23 @@ namespace Strata
 		constexpr float c_GISettleChange = 0.0025f;
 		constexpr uint32_t c_GISettleMarginFrames = 2;
 		// The field's history (GI/FieldReduce.comp's UpdateHistory, Docs/DeveloperGuide.md "Global illumination": History): every
-		// frame the cascades' directions turn by a rotation of a low-discrepancy sequence (GlobalIllumination::GetFrameRotation),
-		// the lattices of cascades 1 and up move by an offset (GetFrameLatticeOffset), and each cascade-0 probe blends its new
-		// faces and harmonics into their running means with the weight 1 / n, n the frames it has accumulated, at most
-		// c_GIHistoryFrames, and fewer where its light changed, and what is drawn follows the means over half as many frames
-		// (two means in a row: about as much of a frame's error stays as in one, and a frame moves what is drawn by about the
-		// square of its weight, so nothing shimmers); its depth moments blend once. Per face (luminance), z is the frame's distance from the history
-		// in its noise: two frames running on one side further than c_GIHistoryChange.x shorten n, by c_GIHistoryChange.y to
-		// the frame alone (a light switched); a running mean of z, each frame's within c_GIHistoryDriftClamp, at
-		// c_GIHistoryDriftRate a frame, further than c_GIHistoryDrift.x from zero shortens it too, by c_GIHistoryDrift.y to the
-		// frame alone (light that keeps moving: a mover's shade, the sun's patch). The noise is half the mean square of
-		// consecutive frames' differences, each taken within c_GIHistoryNoiseClamp noises, over about
-		// c_GIHistoryNoiseFrames frames (a new probe's: c_GIHistoryNoiseInitial of its light; at least c_GIHistoryNoiseFloor of
-		// the probe's brightest face). A probe that moved more than c_GIHistoryMove spacings starts again.
-		constexpr uint32_t c_GIHistoryFrames = 32;
+		// frame the cascades' directions turn by a rotation of a low-discrepancy sequence that repeats every c_GIHistoryTurns
+		// frames (GlobalIllumination::GetFrameRotation), and each cascade-0 probe blends its new faces and harmonics into their
+		// running means with the weight 1 / n, n the frames it has accumulated, at most the frame's longest history
+		// (c_GIHistoryFrames), and fewer where its light changed; what is drawn follows the means over half as many frames (two
+		// means in a row: about as much of a frame's error stays as in one, and a frame moves what is drawn by about the square of
+		// its weight, so nothing shimmers); its depth moments blend once. A still view's means average the turns' cycle over and
+		// over, so what is drawn comes to rest. Per face (luminance), z is the frame's distance from the history in its noise: two
+		// frames running on one side further than c_GIHistoryChange.x shorten n, by c_GIHistoryChange.y to the frame alone (a
+		// light switched); a running mean of z at c_GIHistoryDriftRate a frame, of the frames within c_GIHistoryDriftClamp (a
+		// further one counts as zero: an outlier the history averages, or a step the change test takes), further than
+		// c_GIHistoryDrift.x from zero shortens it too, by c_GIHistoryDrift.y to the frame alone (light that keeps moving: a
+		// mover's shade, the sun's patch). The noise is half the mean square of consecutive frames' differences, each
+		// taken within c_GIHistoryNoiseClamp noises, over about c_GIHistoryNoiseFrames frames (a new probe's:
+		// c_GIHistoryNoiseInitial of its light; at least c_GIHistoryNoiseFloor of the probe's brightest face). A probe that moved
+		// more than c_GIHistoryMove spacings starts again.
+		constexpr uint32_t c_GIHistoryFrames = 256;
+		constexpr uint32_t c_GIHistoryTurns = 32;
 		constexpr glm::vec2 c_GIHistoryChange { 3.0f, 6.0f };
 		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
 		constexpr float c_GIHistoryDriftRate = 0.25f;
@@ -892,26 +895,38 @@ namespace Strata
 		constexpr float c_GIHistoryNoiseInitial = 0.25f;
 		constexpr float c_GIHistoryNoiseFloor = 0.02f;
 		constexpr float c_GIHistoryMove = 0.1f;
-		// The sun turning by more than c_GIHistorySunJumpRadians in a frame, or the sun's color, the ambient light or the
-		// environment's parameters changing by more than c_GIHistoryLightJump of their largest component (or the environment's
-		// cube), starts the field's history again (SceneRenderer::SettleGlobalIllumination).
+		// The sun turning by more than c_GIHistorySunJumpRadians in a frame (or appearing or going), the sun's color or the
+		// ambient light changing by more than c_GIHistoryLightJump of their largest component, the environment's intensity by
+		// more than c_GIHistoryLightJump of itself or its rotation by more than c_GIHistorySunJumpRadians (or another
+		// environment cube): the light jumped (GlobalIllumination::LightJumped). Its frame holds itself alone in the history,
+		// and the bounces' climb after it or after the history started again (GetSettleFrames frames) a frame more each frame,
+		// at most c_GIHistoryJumpFrames: every probe follows the new light at once, its rays still turning, and the history
+		// grows again from there. Light that changes by less in a frame (GlobalIllumination::GetLightChange, in jumps) keeps at
+		// most c_GIHistoryJumpFrames jumps of its change: a sun on its course is never further behind than that.
 		constexpr float c_GIHistorySunJumpRadians = 0.005f;
 		constexpr float c_GIHistoryLightJump = 0.01f;
+		constexpr uint32_t c_GIHistoryJumpFrames = 4;
 		// Where something moves the field's history is short: a probe within c_GIHistoryMoverReach.x cascade-0 spacings of a
-		// moving proxy's bounds (a mover that moved since the frame before, here or where it was: GIHistoryRegion) keeps (r / c_GIHistoryMoverNoise)^2
-		// frames, r its largest face's frame-to-frame spread over its light, at least c_GIHistoryMoverFrames, rising smoothly to
-		// c_GIHistoryFrames at c_GIHistoryMoverReach.y, so a mover's shade and light follow it with no trail where the probe's
-		// frames agree, and noisy probes (beside a small bright source) keep the frames they need not to flicker.
-		// Where a history that went on shortens (that, or a change) or a probe relocated, what is drawn still eases toward the first mean over
-		// c_GIHistoryOutputFrames frames (a weight of at most its inverse), so it never shows one frame's directions alone.
+		// moving proxy's bounds (a mover that moved since the frame before, here or where it was: GIHistoryRegion) keeps
+		// (r / c_GIHistoryMoverNoise)^2 frames, r its largest face's frame-to-frame spread over its light, at least
+		// c_GIHistoryMoverFrames, rising smoothly to the frame's longest at c_GIHistoryMoverReach.y, so a mover's shade and light
+		// follow it with no trail where the probe's frames agree, and noisy probes (beside a small bright source) keep the frames
+		// they need not to flicker. Where a history that went on shortens (that, or a change) or a probe relocated, what is drawn
+		// still eases toward the first mean over c_GIHistoryOutputFrames frames (a weight of at most its inverse), so it never
+		// shows one frame's directions alone.
 		constexpr uint32_t c_GIHistoryMoverFrames = 3;
+		// A mover that stopped keeps its region (short histories about it) for c_GIHistoryMoverRestFrames frames: its probes then
+		// hold the light where it stands before their histories grow again. So does one handed over to the static layer at
+		// the end of its rest, after the fades (SceneRenderer::PrepareGlobalIllumination).
+		constexpr uint32_t c_GIHistoryMoverRestFrames = 8;
 		constexpr glm::vec2 c_GIHistoryMoverReach { 2.0f, 6.0f };
 		constexpr uint32_t c_GIHistoryOutputFrames = 3;
 		constexpr float c_GIHistoryMoverNoise = 0.1f;
 		constexpr uint32_t c_GIMaxHistoryRegions = 2 * c_GIMaxMoverBoxes;
 		constexpr uint32_t c_GIHistoryStateTexels = 7; // RGBA16F texels of history state per probe (GI/FieldReduce.comp)
 		// Frames the field's history accumulates before GlobalIlluminationSettled, after it started again or after the light's
-		// inputs last changed (on top of the bounces' settling).
+		// inputs last changed (on top of the bounces' settling): what is drawn then changes by less than c_GISettleChange a
+		// frame in every 32 px block of the look-dev rooms ("Bounces settle after a cut").
 		constexpr uint32_t c_GIHistorySettleFrames = 48;
 		// The bounces' wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)), and the whole wait with the history's:
 		// what captures allow for.
@@ -1003,15 +1018,20 @@ namespace Strata
 			// xyz: this frame's field minimum less the history's, in probes (probe i held probe i + History.xyz of the history's
 			// grid); w: 1 when the history goes on (0: every probe starts again from this frame).
 			glm::ivec4 History;
-			// xyz: the frame's offset of the lattices of cascades 1 and up, in each one's spacings, within [-0.5, 0.5)
-			// (GlobalIllumination::GetFrameLatticeOffset; cascade 0's probes keep their places: the field's history holds them);
-			// w: the longest history this frame, in frames (c_GIHistoryFrames; 1 while the bounces of a history's first frames
-			// still build up: SceneRenderer::SettleGlobalIllumination).
-			glm::vec4 LatticeOffset;
+			// x: the longest history this frame, in frames (c_GIHistoryFrames; 1 in a frame the light jumped, growing to
+			// c_GIHistoryJumpFrames while the bounces build up after it or after the history started, and c_GIHistoryJumpFrames
+			// jumps of the light's change while it changes: SceneRenderer::SettleGlobalIllumination); y: 1 when the layout
+			// bounces and keeps the frame's faces for re-injection (FrameField), 0 at Low; zw unused.
+			glm::vec4 HistoryLimits;
+			// The history's tuning, as GI/FieldReduce.comp reads it: (c_GIHistoryChange, c_GIHistoryDrift), (c_GIHistoryDriftRate,
+			// c_GIHistoryDriftClamp, c_GIHistoryNoiseFrames, c_GIHistoryNoiseClamp), (c_GIHistoryNoiseInitial,
+			// c_GIHistoryNoiseFloor, c_GIHistoryMove, c_GIHistoryMoverFrames), (c_GIHistoryMoverReach, c_GIHistoryOutputFrames,
+			// c_GIHistoryMoverNoise).
+			glm::vec4 HistoryTuning[4];
 			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
 			glm::uvec4 HistoryRegions;
 		};
-		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 16);
+		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16);
 
 		// A box a mover left or reached since the frame before (a moving proxy's bounds there and here), camera-relative:
 		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp).

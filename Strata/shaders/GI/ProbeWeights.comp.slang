@@ -44,10 +44,9 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		return;
 	float spacing = u_Pass.Interval.x;
 	// Between the probes as ProbeValidity.comp moved them off the surfaces they sat on.
-	uint cascade = u_Pass.Grid.w;
-	float3 child = GetCascadeProbePosition(globalID, spacing, cascade) + DecodeProbeMove(u_Validity.Load(int4(int3(globalID), 0)), spacing);
-	// The child's center in the parent grid's probe coordinates, both lattices as this frame moved them.
-	float3 parentCoordinate = GetParentCoordinate(globalID, cascade);
+	float3 child = GetProbePosition(globalID, spacing) + DecodeProbeMove(u_Validity.Load(int4(int3(globalID), 0)), spacing);
+	// The child's center in the parent grid's probe coordinates: ((i + 0.5) s - 0.5 (2 s)) / (2 s).
+	float3 parentCoordinate = (float3(globalID) - 0.5) * 0.5;
 	int3 base = int3(floor(parentCoordinate));
 	float3 fraction = parentCoordinate - float3(base);
 	float weights[8];
@@ -64,7 +63,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		float weight = trilinear3.x * trilinear3.y * trilinear3.z * parentValidity.r;
 		if (weight <= 0.0)
 			continue;
-		float3 parentPosition = GetCascadeProbePosition(uint3(parent), 2.0 * spacing, cascade + 1u) + DecodeProbeMove(parentValidity, 2.0 * spacing);
+		float3 parentPosition = GetProbePosition(uint3(parent), 2.0 * spacing) + DecodeProbeMove(parentValidity, 2.0 * spacing);
 		weights[corner] = weight * GetTransmittance(child, parentPosition, u_Pass.MinimumLevel);
 	}
 	o_WeightsA[globalID] = float4(weights[0], weights[1], weights[2], weights[3]);

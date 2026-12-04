@@ -13,6 +13,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -230,6 +231,93 @@ namespace
 		return count == 0 ? 0.0f : static_cast<float>(sum / static_cast<double>(count));
 	}
 
+	// The 32 px blocks' means of a fresh renderer's gi view of a scene, c_GIMaxSettleFrames + 64 frames after its cut (settled, its
+	// history long): what a view of the scene's light as it stands shows.
+	std::vector<float> SettledBlockMeans(Scene& scene, const SceneCamera& camera)
+	{
+		std::vector<float> means;
+		{
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 64; frame++)
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+			CHECK(renderer->GetStats().GlobalIlluminationSettled);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+			means = BlockMeans(image);
+		}
+		Renderer::GetDeferredReleases().Collect();
+		return means;
+	}
+
+	// The blotchiness of a flat surface's light in an RGBA16F image: the RMS of the luminance's residual after a least-squares
+	// quadratic fit in the picture's x and y over a rectangle (fractions of the picture: x0, y0, x1, y1), every second pixel,
+	// relative to the rectangle's mean (research/gi/blotch.py's measure). A smooth falloff fits; patches a probe spacing wide do
+	// not.
+	float QuadraticResidual(const ReadbackImage& image, const glm::vec4& rectangle)
+	{
+		const uint32_t x0 = static_cast<uint32_t>(rectangle.x * static_cast<float>(image.Width));
+		const uint32_t y0 = static_cast<uint32_t>(rectangle.y * static_cast<float>(image.Height));
+		const uint32_t x1 = static_cast<uint32_t>(rectangle.z * static_cast<float>(image.Width));
+		const uint32_t y1 = static_cast<uint32_t>(rectangle.w * static_cast<float>(image.Height));
+		REQUIRE(x1 > x0 + 4);
+		REQUIRE(y1 > y0 + 4);
+		std::vector<std::array<double, 6>> bases;
+		std::vector<double> values;
+		for (uint32_t y = y0; y < y1; y += 2)
+		{
+			for (uint32_t x = x0; x < x1; x += 2)
+			{
+				const double u = static_cast<double>(x - x0) / static_cast<double>(x1 - x0) * 2.0 - 1.0;
+				const double v = static_cast<double>(y - y0) / static_cast<double>(y1 - y0) * 2.0 - 1.0;
+				bases.push_back({ 1.0, u, v, u * u, u * v, v * v });
+				values.push_back(static_cast<double>(Luminance(glm::vec3(ReadHalfTexel(image, x, y)))));
+			}
+		}
+		// The normal equations, solved by Gauss-Jordan elimination with partial pivoting.
+		std::array<std::array<double, 7>, 6> system {};
+		for (size_t sample = 0; sample < values.size(); sample++)
+		{
+			for (size_t row = 0; row < 6; row++)
+			{
+				system[row][6] += bases[sample][row] * values[sample];
+				for (size_t column = 0; column < 6; column++)
+					system[row][column] += bases[sample][row] * bases[sample][column];
+			}
+		}
+		for (size_t column = 0; column < 6; column++)
+		{
+			size_t pivot = column;
+			for (size_t row = column + 1; row < 6; row++)
+			{
+				if (std::abs(system[row][column]) > std::abs(system[pivot][column]))
+					pivot = row;
+			}
+			std::swap(system[column], system[pivot]);
+			REQUIRE(std::abs(system[column][column]) > 1e-12);
+			for (size_t row = 0; row < 6; row++)
+			{
+				if (row == column)
+					continue;
+				const double factor = system[row][column] / system[column][column];
+				for (size_t k = column; k < 7; k++)
+					system[row][k] -= factor * system[column][k];
+			}
+		}
+		double squares = 0.0;
+		double total = 0.0;
+		for (size_t sample = 0; sample < values.size(); sample++)
+		{
+			double fit = 0.0;
+			for (size_t index = 0; index < 6; index++)
+				fit += system[index][6] / system[index][index] * bases[sample][index];
+			squares += (values[sample] - fit) * (values[sample] - fit);
+			total += values[sample];
+		}
+		const double count = static_cast<double>(values.size());
+		return static_cast<float>(std::sqrt(squares / count) / std::max(total / count, 1e-9));
+	}
+
 	struct RoomRender
 	{
 		SceneTestAssets Assets;
@@ -442,9 +530,9 @@ namespace
 	// c_MoverSize off the 0.1 m voxel grid on every axis but y's foot, sliding along +x c_MoverStep a frame (a fifth of a voxel)
 	// from c_MoverStart; the points are a row on the ground 0.3 m before its -z face.
 	constexpr float c_MoverFrameSeconds = 1.0f / 60.0f;
-	// Frames a rested mover's probes take to forget its move: their histories, short while it moved, grow to
-	// c_GIHistoryFrames again and weigh the frames as a still prop's do (what remains of the move falls as e^(-frames / 32)).
-	constexpr uint32_t c_HistoryFadeFrames = 2 * RenderData::c_GIHistoryFrames;
+	// Frames a rested mover's probes take to forget its move: their histories, short while it moved, see the light steady
+	// where it stopped and drop what they held of the move (FieldReduce.comp's drift test), then grow again.
+	constexpr uint32_t c_HistoryFadeFrames = 64;
 	const glm::vec3 c_MoverSize(0.5f, 0.55f, 0.5f);
 	constexpr float c_MoverZ = 0.02f;
 	constexpr float c_MoverStart = -0.37f;
@@ -751,11 +839,15 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 
 	TEST_CASE("Moving the sun moves the bounce in the same frame")
 	{
-		// A sun that jumps starts the field's history again in its frame (SettleGlobalIllumination): the frame after a 40 degree
-		// move holds the new sun's light alone, as a renderer whose sun jumped after a shorter history does (the frame of a
-		// history's start is the same whatever came before it), and none of the old one's.
+		// A sun that jumps keeps the field's history going (its turns go on: GIHistoryFrames counts on) but holds the frame
+		// alone in it (SettleGlobalIllumination: a history of one frame, growing to c_GIHistoryJumpFrames while the bounces
+		// build up): the frame after a 40 degree move holds the new sun's first bounce and none of the old sun's light. Its
+		// first bounce is a function of the frame's voxels and turn, so it is the first bounce of a renderer that settled at
+		// the new sun, seen through the same turn, within that renderer's own history's averaging (c_SameTurn), and every
+		// point lies nearer that renderer's light than the old sun's did, where the old and the new differ by more than 10%.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
+		constexpr float c_Nearer = 0.5f;
 		const SunRoomOptions first = DefaultRoom();
 		SunRoomOptions second = first;
 		second.SunDirection = SunRoomDirection(-40.0f, 60.0f);
@@ -764,21 +856,23 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		const std::vector<glm::vec3> before = moving.Measure(RoomCamera(), points, 6);
 		moving.SetSun(second.SunDirection);
 		const std::vector<glm::vec3> after = moving.Measure(RoomCamera(), points, 1);
-		CHECK(moving.Renderer->GetStats().GIHistoryFrames == 1);
-		RoomRender fresh(first, c_RoomSize, RoomSpecification());
-		fresh.Measure(RoomCamera(), {}, 3);
-		fresh.SetSun(second.SunDirection);
-		const std::vector<glm::vec3> expected = fresh.Measure(RoomCamera(), points, 1);
+		CHECK(moving.Renderer->GetStats().GIHistoryFrames == 7);
+		RoomRender settled(second, c_RoomSize, RoomSpecification());
+		const std::vector<glm::vec3> expected = settled.Measure(RoomCamera(), points, RenderData::c_GIMaxSettleFrames);
 		uint32_t changed = 0;
 		for (size_t index = 0; index < points.size(); index++)
 		{
 			INFO(points[index].Name);
 			const float value = Luminance(after[index]);
-			CHECK(std::abs(value - Luminance(expected[index])) <= 0.01f * std::max(Luminance(expected[index]), 1e-3f));
-			if (std::abs(value - Luminance(before[index])) > 0.1f * std::max(Luminance(before[index]), 1e-6f))
-				changed++;
+			const float target = Luminance(expected[index]);
+			const float old = Luminance(before[index]);
+			if (std::abs(target - old) <= 0.1f * std::max(target, 1e-6f))
+				continue;
+			changed++;
+			MESSAGE(points[index].Name << ": the old sun " << old << ", the frame after the jump " << value << ", the new sun settled " << target);
+			CHECK(std::abs(value - target) <= c_Nearer * std::abs(old - target));
 		}
-		MESSAGE("points changed by more than 10%: " << changed);
+		MESSAGE("points the jump changed by more than 10%: " << changed);
 		CHECK(changed >= 3);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -1199,11 +1293,12 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 	{
 		// The move was c_GIProbeMoveVoxels voxels of the finest level holding the probe: a camera risen far enough above the room
 		// that level 1 no longer holds the west wall's probe doubled it, from 0.3 m to 0.6 m (the probe's light and its
-		// children's stepped in one frame). It is that many voxels of the cascade's minimum level from every camera. Each camera
-		// reads its renderer's first frame, whose lattices lie at their grid places (the frames after offset them).
+		// children's stepped in one frame). It is that many voxels of the cascade's minimum level from every camera.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		const std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High);
+		RoomRender render(DefaultRoom(), c_RoomSize, RoomSpecification());
+		render.Measure(RoomCamera(), {});
+		const GlobalIlluminationLayout* layout = render.Renderer->GetGlobalIlluminationLayout();
 		REQUIRE(layout);
 		REQUIRE(layout->Cascades[2].MinimumLevel == 1);
 		const float spacing = layout->Cascades[2].Spacing;
@@ -1216,9 +1311,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		for (const SceneCamera& camera : cameras)
 		{
 			CAPTURE(camera.Position.y);
-			RoomRender render(DefaultRoom(), c_RoomSize, RoomSpecification());
-			render.Measure(camera, {}, 1);
-			REQUIRE(render.Renderer->GetStats().GIHistoryFrames == 1);
+			render.Measure(camera, {});
 			const glm::vec3 relative = probePosition - camera.Position;
 			MESSAGE("level 1's weight at the probe: " << GlobalIllumination::GetLevelWeight(layout->Levels[1], relative));
 			std::vector<uint8_t> validity;
@@ -2268,11 +2361,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// grid (the look-dev's shot of the unit). Here every light is the field's, and what the box's two forms differ by shows
 		// more than under an open sky ("A prop that stops keeps its light to within its two forms' difference"):
 		// - While it moves steadily the light before its leading face is not smooth: the largest second difference over the
-		//   value is c_MoveSecond (12.8% at the floor 0.2 m before the face with the field's history, 19.1% without it, at the
-		//   floor 0.2 to 0.45 m before the face, 8.7% beside its corner, 3.4% on the tall box, under 1.6% elsewhere; under the
-		//   open sky, beside the box's way, 1.1%: "A moving prop occludes the ground beside it"). Without the history the
-		//   floor's light there darkened as the face nears a row of cascade 0's probes (116.6 to 99.7 nits per
-		//   albedo over six frames), rose for the four frames the face takes through the probes' voxel and fell when it
+		//   value is c_MoveSecond, 1.5 times the 4.3% measured at the floor 0.2 m right of the box with the field's history
+		//   (19.1% without it, at the floor 0.2 to 0.45 m before the face, 8.7% beside its corner, 3.4% on the tall box, under
+		//   1.6% elsewhere; under the open sky, beside the box's way, 1.1%: "A moving prop occludes the ground beside it").
+		//   Without the history the floor's light there darkened as the face nears a row of cascade 0's probes (116.6 to 99.7
+		//   nits per albedo over six frames), rose for the four frames the face takes through the probes' voxel and fell when it
 		//   left it (100.4, 101.7, 104.0, 110.5, then 97.1), and stepped on (102.2, 108.7, 106.1, 103.2): pops, above the 2%
 		//   of the flicker measure. The cause is the probes' move, not the voxels (GI/ProbeValidity.comp reads the layer as
 		//   it reads still surfaces: it pushes a probe the box covers along the face's normal, which only the one layer of
@@ -2286,8 +2379,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   whole voxels its triangles make. Written as whole voxels (every voxel the box overlaps full: an experiment,
 		//   2026-11-18, not kept, because whole voxels pop as the box crosses them), the wait's last frame was the resting box's
 		//   within 2.3% of every point's red, where the soft box's is up to 73% off.
-		// - While it waits (c_GIMoverRestSeconds) no frame steps a point by more than c_WaitStep (6.5%: the bounces of its last
-		//   steps, and the field's history, short where the box moved, catching up with its shade; 2.5% without the history).
+		// - While it waits (c_GIMoverRestSeconds) no frame steps a point by more than c_WaitStep (2.25%: the bounces of its last
+		//   steps; 2.5% without the history).
 		// - Through the hand-over (c_GIMoverFadeSeconds) a point's light is not between its two ends all the way: it leaves
 		//   their range by up to c_Excursion of its light (14.8%: the blue on the tall box behind the box rises 11% before it
 		//   falls to 27% under where it began), and one frame steps a point by up to c_HandoverStep (27.6%: the floor 0.3 m
@@ -2298,16 +2391,19 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   frame of the hand-over still stepped a point by 30.7%. Not traced further.
 		//   Docs/DeveloperGuide.md, "Global illumination": What it cannot do.
 		// - Faded, it is a fresh renderer's resting box that drew as many frames (every bounce settles toward it, and what the
-		//   field's history saw of the move fades: within c_Rested, 0.39%, c_HistoryFadeFrames after the fade; the histories
-		//   short where it moved weigh the frames' turns otherwise than the fresh renderer's until then).
+		//   field's history saw of the move fades): within c_Rested c_HistoryFadeFrames after the fade, 1.5 times the 0.45%
+		//   measured. What stays is the turns' weights: the histories that started again where the box moved and was handed
+		//   over hold fewer frames than the fresh renderer's, so the last cycle of turns, a part of one, weighs otherwise in
+		//   them (1.97% while the hand-over was no region of the history, 1.23% while it was one for c_GIHistoryMoverRestFrames
+		//   frames from the fade's start, not to its end).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		constexpr float c_MoveSecond = 0.16f;
+		constexpr float c_MoveSecond = 0.064f;
 		constexpr float c_ShadeLeast = 0.55f;
-		constexpr float c_WaitStep = 0.08f;
+		constexpr float c_WaitStep = 0.03f;
 		constexpr float c_HandoverStep = 0.32f;
 		constexpr float c_Excursion = 0.18f;
-		constexpr float c_Rested = 0.006f;
+		constexpr float c_Rested = 0.0067f;
 		constexpr uint32_t c_Steps = 30;
 		constexpr uint32_t c_LaterFrames = 90 + c_HistoryFadeFrames;
 		const std::vector<RoomPoint> points = GetClosedRoomPoints();
@@ -2622,15 +2718,15 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		// - So the loss depends on where the sphere lies among the probes: moved by offGrid, which puts a probe 8 cm off its
 		//   front, it read 0.902 at its center (0.901 with every bounce) and 0.971 at its rim (0.978) before the field kept a
 		//   history.
-		// - The field's history (the rays turn every frame, the coarser cascades' lattices move: DeveloperGuide, "Global
-		//   illumination", History) averages what every turn and lattice place loses, where fixed rays and lattices read one
-		//   of them: the center reads 0.958 (0.958 with every bounce), the rim 0.949 (0.953), and off the grid 0.877 (0.878) and
-		//   0.957 (0.960). The lattices' move alone costs 1.4% (0.971 at the center without it): the coarser probes come
-		//   nearer the sphere in some frames and lose the rays that skim it, as cascade 0's do. Kept within c_Tolerance,
-		//   c_RimTolerance and c_OffGridTolerance, which hold what is there (3% is the goal: Known issues).
-		constexpr float c_Tolerance = 0.05f;
-		constexpr float c_RimTolerance = 0.06f;
-		constexpr float c_OffGridTolerance = 0.135f;
+		// - The field's history (the rays turn every frame: DeveloperGuide, "Global illumination", History) averages what every
+		//   turn loses, where fixed rays read one turn's loss: the center reads 0.975 (0.977 with every bounce), the rim 0.963
+		//   (0.970), and off the grid 0.892 (0.895) and 0.969 (0.975). Off the grid the probe 8 cm before the sphere loses the
+		//   rays that skim it in every turn; the fixed rays lost a little less of them there (0.902). Kept within c_Tolerance
+		//   and c_RimTolerance (3% is the goal: Known issues) and c_OffGridTolerance, the off-grid center's loss with the
+		//   turns' (0.108) held to a tenth of a percent.
+		constexpr float c_Tolerance = 0.03f;
+		constexpr float c_RimTolerance = 0.04f;
+		constexpr float c_OffGridTolerance = 0.109f;
 		const glm::vec3 offGrid(0.13f, 0.07f, 0.21f);
 		constexpr uint32_t c_Size = 96;
 		constexpr float c_View = 1.2f;
@@ -3338,8 +3434,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		constexpr float c_Luminance = 100.0f;
 		constexpr float c_Albedo = 0.5f;
 		constexpr float c_PreExposure = 1.0f / 256.0f;
-		constexpr float c_OneBounce = 0.16f;
-		constexpr float c_Series = 0.04f;
+		constexpr float c_OneBounce = 0.1f;
+		constexpr float c_Series = 0.03f;
 		const float storedAlbedo = std::round(c_Albedo * 255.0f) / 255.0f;
 		const std::vector<RoomPoint> points = {
 			{ "north wall", { 0.0f, 1.5f, -2.0f }, -c_North },
@@ -3545,22 +3641,230 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The field's history takes the blotches away")
+	{
+		// Flat surfaces of the sun room and the Cornell box in the gi view, settled: each region's light against a quadratic fit
+		// over it (QuadraticResidual), the regions' mean, over the 8 frames after c_LaterFrames more (the history turns through
+		// its cycle in them). One set of ray directions leaves clouds a probe spacing wide on the walls, which the history's
+		// turning rays average away: measured at 960 x 540, High, the sun room's mean residual is 3.72% to 3.74% with the
+		// history and 4.56% with every frame's rays unturned (the identity turn: the field before the history), the Cornell
+		// box's 7.12% to 7.15% and 7.84%. What stays is not the rays' (the probes' places and the gather's weights, and in the
+		// Cornell box the walls' color bleeding, which no quadratic fits). Bounded at c_SunRoom and c_Cornell, between the two:
+		// the unturned field fails both.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_LaterFrames = 32;
+		constexpr float c_SunRoom = 0.04f;
+		constexpr float c_Cornell = 0.075f;
+		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
+		for (uint32_t sceneIndex = 0; sceneIndex < 2; sceneIndex++)
+		{
+			const std::string sceneName = sceneIndex == 0 ? "the sun room" : "the Cornell box";
+			CAPTURE(sceneName);
+			SceneTestAssets assets;
+			Scene scene;
+			SceneCamera camera;
+			std::vector<glm::vec4> regions;
+			if (sceneIndex == 0)
+			{
+				BuildSunRoom(scene, assets, DefaultRoom());
+				camera = RoomCamera();
+				// The left and right walls, the ceiling and the window wall beside the window.
+				regions = { { 0.03f, 0.3f, 0.22f, 0.6f }, { 0.76f, 0.35f, 0.97f, 0.62f }, { 0.3f, 0.03f, 0.7f, 0.17f }, { 0.28f, 0.3f, 0.4f, 0.58f },
+					{ 0.59f, 0.3f, 0.68f, 0.48f } };
+			}
+			else
+			{
+				BuildCornellBox(scene, assets);
+				camera = CornellCamera(aspect);
+				// The back wall above the boxes, the red and green walls and the ceiling beside the panel.
+				regions = { { 0.37f, 0.19f, 0.63f, 0.34f }, { 0.04f, 0.25f, 0.28f, 0.7f }, { 0.7f, 0.25f, 0.95f, 0.7f }, { 0.37f, 0.1f, 0.43f, 0.16f } };
+			}
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			uint32_t firstSettled = 0;
+			std::vector<float> residuals;
+			for (uint32_t frame = 1; frame <= RenderData::c_GIMaxSettleFrames + c_LaterFrames + 8 && residuals.size() < 8; frame++)
+			{
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				if (renderer->GetStats().GlobalIlluminationSettled && firstSettled == 0)
+					firstSettled = frame;
+				if (firstSettled == 0 || frame < firstSettled + c_LaterFrames)
+					continue;
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				float sum = 0.0f;
+				for (const glm::vec4& region : regions)
+					sum += QuadraticResidual(image, region);
+				residuals.push_back(sum / static_cast<float>(regions.size()));
+			}
+			REQUIRE(residuals.size() == 8);
+			const float largest = *std::max_element(residuals.begin(), residuals.end());
+			const float smallest = *std::min_element(residuals.begin(), residuals.end());
+			MESSAGE(sceneName << ": the regions' mean residual " << 100.0f * smallest << "% to " << 100.0f * largest << "% over 8 frames");
+			CHECK(largest <= (sceneIndex == 0 ? c_SunRoom : c_Cornell));
+			renderer.reset();
+			CollectReleases();
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A slowly turning sun's bounce follows it without popping")
+	{
+		// The sun room's sun turns around the vertical at 0.05 and 0.2 degrees a frame (a day's course sped up 10 and 50 times at
+		// 60 frames a second, under GlobalIllumination::GetLightChange's jump), 90 frames each after the view settled. The
+		// history follows it (it keeps at most c_GIHistoryJumpFrames jumps of the light's change: SettleGlobalIllumination):
+		// at the end every block's mean lies within c_Largest, and the blocks' mean within c_Mean, of a fresh renderer settled
+		// at the end's sun; a block never moves by more than c_Step from one frame to the next (the field before the history:
+		// patches popped by up to 640% of a dark block's light as the sun turned, the blocks' steps of these frames measured
+		// below). Measured: 0.05 degrees, the largest block 7.4% and the mean 1.75% against the settled renderer, the largest
+		// step 2.67%; 0.2 degrees 13.5%, 2.34% and 4.18%. What lies between the two renderers is mostly the turns' own spread:
+		// the sun's patch of this room seen through one turn differs from the cycle's mean by up to the whole of a dark block's
+		// light, and a history of a few dozen frames keeps a share of that. Bounded at 1.5 times the measurements.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		for (const float degrees : { 0.05f, 0.2f })
+		{
+			CAPTURE(degrees);
+			const float c_Largest = degrees < 0.1f ? 0.11f : 0.2f;
+			const float c_Mean = degrees < 0.1f ? 0.027f : 0.036f;
+			const float c_Step = degrees < 0.1f ? 0.04f : 0.063f;
+			SceneTestAssets assets;
+			Scene scene;
+			BuildSunRoom(scene, assets, DefaultRoom());
+			const SceneCamera camera = RoomCamera();
+			const auto setSun = [&](float yaw)
+			{
+				for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+				{
+					transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, yaw));
+					scene.GetRegistry().patch<TransformComponent>(entity);
+				}
+			};
+			float yaw = 30.0f;
+			setSun(yaw);
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+			std::vector<float> previous;
+			float largestStep = 0.0f;
+			for (uint32_t frame = 0; frame < 90; frame++)
+			{
+				yaw += degrees;
+				setSun(yaw);
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				std::vector<float> means = BlockMeans(image);
+				if (!previous.empty())
+					largestStep = std::max(largestStep, LargestBlockChange(previous, means));
+				previous = std::move(means);
+			}
+			renderer.reset();
+			CollectReleases();
+			const std::vector<float> settled = SettledBlockMeans(scene, camera);
+			const float largest = LargestBlockChange(settled, previous);
+			const float mean = MeanBlockChange(settled, previous);
+			MESSAGE(degrees << " degrees a frame: against a renderer settled at the end's sun, the largest block " << 100.0f * largest << "%, the mean "
+				<< 100.0f * mean << "%; the largest block's step " << 100.0f * largestStep << "%");
+			CHECK(largest <= c_Largest);
+			CHECK(mean <= c_Mean);
+			CHECK(largestStep <= c_Step);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("An emissive panel switched off and on")
+	{
+		// The Cornell box's panel (its only light) turns black, then glows again, each c_Frames frames after the view settled.
+		// Switched off, the box goes dark with the bounces' tail (each bounce a frame: the light it holds then is below c_Dark
+		// of what it held lit); switched on, the history's change test shortens every probe's history within two frames, and
+		// c_Frames frames later every block lies within c_Largest, and the blocks' mean within c_Mean, of a fresh renderer
+		// settled with the panel on. Measured: 0.0085% of the light stays dark; on, the largest block 2.9% and the mean 0.52%
+		// (the fresh renderer's history and this one's weigh the turns of the cycle differently: "Bounces settle after a cut").
+		// Bounded at 1.5 times the measurements.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_Frames = 60;
+		constexpr float c_Dark = 0.00013f;
+		constexpr float c_Largest = 0.045f;
+		constexpr float c_Mean = 0.008f;
+		SceneTestAssets assets;
+		Scene scene;
+		BuildCornellBox(scene, assets);
+		Entity panel = scene.FindEntityByName("Cornell Panel");
+		REQUIRE(panel);
+		const AssetHandle glowing = panel.GetComponent<MeshRendererComponent>().Material;
+		MaterialProperties black;
+		black.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		const AssetHandle dark = assets.AddMaterial(black);
+		const SceneCamera camera = CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
+		const auto setPanel = [&](AssetHandle material)
+		{
+			panel.GetComponent<MeshRendererComponent>().Material = material;
+			panel.MarkModified<MeshRendererComponent>();
+		};
+		const auto total = [](const std::vector<float>& means)
+		{
+			double sum = 0.0;
+			for (float mean : means)
+				sum += mean;
+			return static_cast<float>(sum);
+		};
+		std::vector<float> lit;
+		std::vector<float> off;
+		std::vector<float> on;
+		{
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			const auto render = [&](uint32_t frames)
+			{
+				for (uint32_t frame = 0; frame < frames; frame++)
+					REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				return BlockMeans(image);
+			};
+			lit = render(RenderData::c_GIMaxSettleFrames);
+			setPanel(dark);
+			off = render(c_Frames);
+			setPanel(glowing);
+			on = render(c_Frames);
+		}
+		CollectReleases();
+		const std::vector<float> settled = SettledBlockMeans(scene, camera);
+		const float darkShare = total(off) / std::max(total(lit), 1e-9f);
+		const float largest = LargestBlockChange(settled, on);
+		const float mean = MeanBlockChange(settled, on);
+		MESSAGE("off: " << 100.0f * darkShare << "% of the lit light; on: the largest block " << 100.0f * largest << "%, the mean " << 100.0f * mean << "%");
+		CHECK(darkShare <= c_Dark);
+		CHECK(largest <= c_Largest);
+		CHECK(mean <= c_Mean);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Bounces settle after a cut")
 	{
 		// 6.4 with the field's history: a still camera's gi view from its first frame (a cut). The GI says it settled
 		// GISettleFrames + c_GIHistorySettleFrames frames after the cut (GlobalIllumination::GetSettleFrames of the scene's
-		// brightest albedo: the bounces' series, then the history taking in the settled light) and stays settled, and its image
-		// then lies within c_Largest (each 32 px block's mean) and c_Mean (the blocks' mean) of the image c_LaterFrames frames
-		// later, when the history has long held all it holds: the history's wander, its running means following the frames'
-		// turns (measured: the sun room 5.5% and 1.2%, the yard 1.6% and 0.21%, the Cornell box 13.5% and 1.6%, where a few
-		// probes beside the panel catch it with one ray in some turns and not in others, the glowing box 2.4% and 1.5%). The
-		// sun room, the yard, the Cornell box and a closed box glowing at the albedo clamp (0.95, kept as 0.9: the slowest
-		// series, c_GIMaxSettleFrames), at High.
+		// brightest albedo: the bounces' series, then the history taking in the settled light) and stays settled. The image has
+		// come to rest by then: the first frame K from which every 32 px block's mean changes by less than c_Change for four
+		// frames comes at least c_GISettleMarginFrames before it, and no frame after it changes a block by more than c_Change
+		// (the turns repeat every c_GIHistoryTurns frames, and the running means average them over and over). Over the
+		// c_LaterFrames after it, what the image settled at stays within c_Largest (each block's mean) and c_Mean (the blocks'
+		// mean) of what it shows then. The sun room, the yard, the Cornell box and a closed box glowing at the albedo clamp (0.95,
+		// kept as 0.9: the slowest series, c_GIMaxSettleFrames), at High. c_Change is c_GISettleChange but in the Cornell box,
+		// whose probes beside the panel catch it with one ray in some turns and not in others: a frame of those turns moves its
+		// blocks by up to 0.27% (the sun room 0.11%, the yard 0.07%, the glowing box 0.08%), and 64 frames move them by up to
+		// 1.26% and 0.24% in the mean (the sun room 0.45% and 0.09%, the yard 0.11% and 0.013%, the glowing box 0.09% and
+		// 0.016%); the bounds are 1.5 times those.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		constexpr uint32_t c_LaterFrames = 2 * RenderData::c_GIHistoryFrames;
-		constexpr float c_Largest = 0.18f;
-		constexpr float c_Mean = 0.022f;
+		constexpr uint32_t c_LaterFrames = 64;
+		constexpr float c_Changes[4] = { RenderData::c_GISettleChange, RenderData::c_GISettleChange, 0.004f, RenderData::c_GISettleChange };
+		constexpr float c_Largests[4] = { 0.007f, 0.0017f, 0.019f, 0.0014f };
+		constexpr float c_Means[4] = { 0.0014f, 0.0002f, 0.0036f, 0.00025f };
 		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
 		for (uint32_t sceneIndex = 0; sceneIndex < 4; sceneIndex++)
 		{
@@ -3594,7 +3898,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 			uint32_t firstSettled = 0;
 			uint32_t settleFrames = 0;
-			std::vector<float> atSettled;
+			std::vector<std::vector<float>> means;
 			for (uint32_t frame = 1; frame <= RenderData::c_GIMaxSettleFrames + 8 + c_LaterFrames; frame++)
 			{
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
@@ -3602,26 +3906,49 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
 				settleFrames = renderer->GetStats().GISettleFrames;
 				if (renderer->GetStats().GlobalIlluminationSettled && firstSettled == 0)
-				{
 					firstSettled = frame;
-					ReadbackImage image;
-					REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
-					atSettled = BlockMeans(image);
-				}
 				if (firstSettled != 0)
 					CHECK(renderer->GetStats().GlobalIlluminationSettled);
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				means.push_back(BlockMeans(image));
 				if (firstSettled != 0 && frame == firstSettled + c_LaterFrames)
 					break;
 			}
 			REQUIRE(firstSettled != 0);
-			ReadbackImage later;
-			REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), later));
-			const std::vector<float> atLater = BlockMeans(later);
-			const float largest = LargestBlockChange(atLater, atSettled);
-			const float mean = MeanBlockChange(atLater, atSettled);
-			MESSAGE(sceneName << ": the GI says settled at frame " << firstSettled << " (GISettleFrames " << settleFrames << "); against "
-				<< c_LaterFrames << " frames later the largest block " << 100.0f * largest << "%, the mean " << 100.0f * mean << "%");
+			REQUIRE(means.size() == firstSettled + c_LaterFrames);
+			// changes[k] is the change from frame k + 1 to frame k + 2 (frames counted from 1).
+			const float c_Change = c_Changes[sceneIndex];
+			const float c_Largest = c_Largests[sceneIndex];
+			const float c_Mean = c_Means[sceneIndex];
+			std::vector<float> changes;
+			for (size_t index = 1; index < means.size(); index++)
+				changes.push_back(LargestBlockChange(means[index - 1], means[index]));
+			uint32_t settledImage = 0;
+			for (uint32_t frame = 1; frame + 4 <= firstSettled + c_LaterFrames && settledImage == 0; frame++)
+			{
+				bool still = true;
+				for (uint32_t step = 0; step < 4; step++)
+					still = still && changes[frame - 1 + step] < c_Change;
+				if (still)
+					settledImage = frame;
+			}
+			float largestAfter = 0.0f;
+			for (size_t index = firstSettled - 1; index < changes.size(); index++)
+				largestAfter = std::max(largestAfter, changes[index]);
+			const float largest = LargestBlockChange(means.back(), means[firstSettled - 1]);
+			const float mean = MeanBlockChange(means.back(), means[firstSettled - 1]);
+			std::string list;
+			for (size_t index = 0; index < changes.size(); index++)
+				list += fmt::format("{}{:.3f}%", index == 0 ? "" : " ", 100.0f * changes[index]);
+			MESSAGE(sceneName << ": the image settles (K) at frame " << settledImage << ", the GI says settled at frame " << firstSettled
+				<< " (GISettleFrames " << settleFrames << "); the largest block change frame to frame after it " << 100.0f * largestAfter
+				<< "%; against " << c_LaterFrames << " frames later the largest block " << 100.0f * largest << "%, the mean " << 100.0f * mean
+				<< "%; the largest block change frame to frame: " << list);
 			CHECK(firstSettled == settleFrames + RenderData::c_GIHistorySettleFrames + 1);
+			CHECK(settledImage > 0);
+			CHECK(settledImage + RenderData::c_GISettleMarginFrames <= firstSettled);
+			CHECK(largestAfter < c_Change);
 			CHECK(largest <= c_Largest);
 			CHECK(mean <= c_Mean);
 			if (sceneIndex == 0)
@@ -4139,10 +4466,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// the trilinear weights blend in linearly: c_MinRatio there is a goal not met yet (DeveloperGuide, "Global
 		// illumination"). Low's 1 m probes are measured and reported: whole cells of them lie in the coarse voxels' solids beside
 		// the box and the sphere. Under the overhang, where the gap is two voxels, the field's history averages the frames' turns,
-		// some of which catch the panel past the sphere from the probes beside it: the darkest point there keeps
-		// c_MinOverhangRatio (0.496 measured; 0.5 is the goal).
+		// some of which catch the panel past the sphere from the probes beside it (light the fixed rays never saw there):
+		// the darkest point keeps c_MinOverhangRatio of its brightest neighbour (0.492 measured; 0.5 is the goal).
 		constexpr float c_MinRatio = 0.5f;
-		constexpr float c_MinOverhangRatio = 0.45f;
+		constexpr float c_MinOverhangRatio = 0.49f;
 		constexpr float c_MinBoxFootRatio = 0.2f;
 		constexpr float c_ContactGap = 0.6f;
 		GPUContext gpu;

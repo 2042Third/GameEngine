@@ -365,13 +365,15 @@ namespace Strata
 		// The probes' history state (FieldReduce.comp): c_GIHistoryStateTexels texels a probe.
 		gi->FieldHistory = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(RenderData::c_GIHistoryStateTexels * firstCascade.Grid.x, firstCascade.Grid.y, firstCascade.Grid.z),
 			name + "FieldHistory");
-		// This frame's faces alone, which the next frame's re-injection reads (FieldReduce.comp).
-		gi->FrameField = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 2 * firstCascade.Grid.y, firstCascade.Grid.z),
-			name + "FrameField");
-		// The history's first running means of the faces and the harmonics, laid out as Field and FieldIrradiance (FieldReduce.comp).
-		gi->FieldMean = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 2 * firstCascade.Grid.y, firstCascade.Grid.z),
+		// This frame's faces alone, which the next frame's re-injection reads (FieldReduce.comp); a layout without bounces
+		// re-injects nothing and keeps a texel to bind.
+		const glm::uvec3 frameFieldSize = gi->Layout.Bounces ? glm::uvec3(3 * firstCascade.Grid.x, 2 * firstCascade.Grid.y, firstCascade.Grid.z) : glm::uvec3(1);
+		gi->FrameField = createTexture(nvrhi::Format::RGBA16_FLOAT, frameFieldSize, name + "FrameField");
+		// The history's first running means of the faces and the harmonics, laid out as Field and FieldIrradiance, in single precision
+		// (FieldReduce.comp).
+		gi->FieldMean = createTexture(nvrhi::Format::RGBA32_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 2 * firstCascade.Grid.y, firstCascade.Grid.z),
 			name + "FieldMean");
-		gi->FieldIrradianceMean = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 3 * firstCascade.Grid.y,
+		gi->FieldIrradianceMean = createTexture(nvrhi::Format::RGBA32_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 3 * firstCascade.Grid.y,
 			firstCascade.Grid.z), name + "FieldIrradianceMean");
 		// Cascade 0's solid angle normalization, the same every frame (its faces' cosine sums turn with the frame's rotation:
 		// PrepareGlobalIllumination).
@@ -622,46 +624,27 @@ namespace Strata
 		m_GIFrame = false;
 	}
 
-	// A history that starts again draws what a fresh renderer's first frame draws (the identity, no offset).
+	// A history that starts again draws what a fresh renderer's first frame draws (the identity).
 	void SceneRenderer::GlobalIlluminationResources::SetFieldHistory(bool goesOn, const glm::i64vec3& shift)
 	{
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		HistoryFrames = goesOn ? HistoryFrames + 1 : 1;
 		constants.History = glm::ivec4(goesOn ? glm::ivec3(shift) : glm::ivec3(0), goesOn ? 1 : 0);
-		SetFrameTurn(HistoryFrames - 1, static_cast<float>(RenderData::c_GIHistoryFrames));
-	}
-
-	void SceneRenderer::GlobalIlluminationResources::SetFrameTurn(uint32_t turn, float longest)
-	{
-		RenderData::GlobalIlluminationConstants& constants = Constants;
-		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn);
+		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(HistoryFrames - 1);
 		for (uint32_t row = 0; row < 3; row++)
 			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
-		constants.LatticeOffset = glm::vec4(Layout.OffsetsLattices ? GlobalIllumination::GetFrameLatticeOffset(turn) : glm::vec3(0.0f), longest);
+		constants.HistoryLimits = glm::vec4(static_cast<float>(RenderData::c_GIHistoryFrames), Layout.Bounces ? 1.0f : 0.0f, 0.0f, 0.0f);
+		// The history's tuning, as FieldReduce.comp reads it (the frame's constants start from zero).
+		constants.HistoryTuning[0] = glm::vec4(RenderData::c_GIHistoryChange, RenderData::c_GIHistoryDrift);
+		constants.HistoryTuning[1] = glm::vec4(RenderData::c_GIHistoryDriftRate, RenderData::c_GIHistoryDriftClamp,
+			static_cast<float>(RenderData::c_GIHistoryNoiseFrames), RenderData::c_GIHistoryNoiseClamp);
+		constants.HistoryTuning[2] = glm::vec4(RenderData::c_GIHistoryNoiseInitial, RenderData::c_GIHistoryNoiseFloor, RenderData::c_GIHistoryMove,
+			static_cast<float>(RenderData::c_GIHistoryMoverFrames));
+		constants.HistoryTuning[3] = glm::vec4(RenderData::c_GIHistoryMoverReach, static_cast<float>(RenderData::c_GIHistoryOutputFrames),
+			RenderData::c_GIHistoryMoverNoise);
 		const uint32_t directionsPerAxis = Layout.Cascades.front().DirectionsPerAxis;
 		for (uint32_t face = 0; face < RenderData::c_GIFieldFaces; face++)
 			constants.FaceWeights[face / 4][face % 4] = 1.0f / GlobalIllumination::GetFaceCosineSum(face, directionsPerAxis, rotation);
-	}
-
-	// Whether the sun or the sky changed at once between two frames (a light switched, a sun dragged or set): the field's
-	// history then starts again in the frame, as the light it held is no longer the world's anywhere. A sun that turns
-	// slowly (a day's course: a hundredth of a degree a frame) keeps it; its probes follow by their own drift (FieldReduce.comp).
-	bool SceneRenderer::GlobalIlluminationResources::LightJumped(const LightInputs& before, const LightInputs& after)
-	{
-		const auto changed = [](const glm::vec4& a, const glm::vec4& b)
-		{
-			const glm::vec3 difference = glm::abs(glm::vec3(a) - glm::vec3(b));
-			const float scale = std::max({ std::abs(a.x), std::abs(a.y), std::abs(a.z), std::abs(b.x), std::abs(b.y), std::abs(b.z), 1e-6f });
-			return std::max({ difference.x, difference.y, difference.z }) > RenderData::c_GIHistoryLightJump * scale || a.w != b.w;
-		};
-		const glm::vec3 sunBefore(before.SunDirection);
-		const glm::vec3 sunAfter(after.SunDirection);
-		const float lengths = glm::length(sunBefore) * glm::length(sunAfter);
-		// A sun that appeared or went (no direction on one side) jumped too.
-		const bool turned = lengths > 0.0f ? glm::dot(sunBefore, sunAfter) < lengths * std::cos(RenderData::c_GIHistorySunJumpRadians)
-			: (glm::length(sunBefore) > 0.0f) != (glm::length(sunAfter) > 0.0f);
-		return turned || changed(before.SunColor, after.SunColor) || changed(before.Ambient, after.Ambient)
-			|| changed(before.Environment, after.Environment) || before.EnvironmentCube != after.EnvironmentCube;
 	}
 
 	void SceneRenderer::PrepareGlobalIllumination(const RenderScene& renderScene, const Ref<AssetManagerBase>& assets, const SceneCamera& camera,
@@ -763,45 +746,68 @@ namespace Strata
 		}
 		gi.PreviousField.VoxelDimensions = field.VoxelDimensions;
 		constants.Bounce = glm::vec4(previousField ? bounceGain : 0.0f, glm::vec3(cameraPosition - gi.LastCamera));
-		// Where something moves, for the field's history: the bounds of the frame's movers that moved since the frame before,
-		// and where they were then (where a mover's shade was), relative to this camera. A mover that waits where it stopped
-		// (c_GIMoverRestSeconds) or stands still between moves is not one: its probes' histories grow long again at once.
+		// Where something moves, for the field's history: the bounds of the frame's movers that moved since the frame before or
+		// stopped c_GIHistoryMoverRestFrames frames ago or less, where they were the frame before (where a mover's shade was)
+		// and where they were handed over to the static layer (below), relative to this camera. A mover's probes keep short histories for those frames after it stopped, so what they took in
+		// of its approach leaves them as fast as the shade came (a history that grew from a few frames would keep a share of it
+		// for as long again as it grew: a running mean forgets as 1 / n); after them a mover that waits where it stopped
+		// (c_GIMoverRestSeconds) or stands still between moves is not one, and its probes' histories grow long again.
 		gi.PreviousMoverBounds.swap(gi.MoverBounds);
 		gi.MoverBounds.clear();
-		const std::vector<std::pair<glm::dvec3, glm::dvec3>>& previousBounds = gi.PreviousMoverBounds;
+		const std::vector<GlobalIlluminationResources::MoverBox>& previousBounds = gi.PreviousMoverBounds;
+		// Camera-relative floats moved back to the world: a still mover's bounds agree to well within a millimetre.
+		constexpr double c_StillDistance = 1e-3;
+		const auto findIn = [](const std::vector<GlobalIlluminationResources::MoverBox>& list, const GlobalIlluminationResources::MoverBox& box)
+			-> const GlobalIlluminationResources::MoverBox*
+		{
+			for (const GlobalIlluminationResources::MoverBox& other : list)
+			{
+				const glm::dvec3 apart = glm::max(glm::abs(other.Minimum - box.Minimum), glm::abs(other.Maximum - box.Maximum));
+				if (glm::max(apart.x, glm::max(apart.y, apart.z)) <= c_StillDistance)
+					return &other;
+			}
+			return nullptr;
+		};
 		for (const RenderData::VoxelMover& mover : work.Movers)
 		{
 			const glm::dvec3 half(glm::abs(glm::vec3(mover.AxisX)) + glm::abs(glm::vec3(mover.AxisY)) + glm::abs(glm::vec3(mover.AxisZ)));
 			const glm::dvec3 center = cameraPosition + glm::dvec3(glm::vec3(mover.Center));
-			gi.MoverBounds.emplace_back(center - half, center + half);
+			GlobalIlluminationResources::MoverBox box { center - half, center + half, 0 };
+			const GlobalIlluminationResources::MoverBox* before = findIn(previousBounds, box);
+			box.StillFrames = before ? std::min(before->StillFrames + 1, RenderData::c_GIHistoryMoverRestFrames + 1) : 0;
+			gi.MoverBounds.push_back(box);
 		}
-		// Camera-relative floats moved back to the world: a still mover's bounds agree to well within a millimetre.
-		constexpr double c_StillDistance = 1e-3;
-		const auto findIn = [](const std::vector<std::pair<glm::dvec3, glm::dvec3>>& list, const std::pair<glm::dvec3, glm::dvec3>& bounds)
-		{
-			for (const auto& other : list)
-			{
-				const glm::dvec3 apart = glm::max(glm::abs(other.first - bounds.first), glm::abs(other.second - bounds.second));
-				if (glm::max(apart.x, glm::max(apart.y, apart.z)) <= c_StillDistance)
-					return true;
-			}
-			return false;
-		};
 		gi.HistoryRegionData.clear();
-		const auto addRegion = [&](const std::pair<glm::dvec3, glm::dvec3>& bounds)
+		const auto addRegion = [&](const GlobalIlluminationResources::MoverBox& box)
 		{
 			if (gi.HistoryRegionData.size() < RenderData::c_GIMaxHistoryRegions)
-				gi.HistoryRegionData.push_back({ glm::vec4(glm::vec3(bounds.first - cameraPosition), 0.0f), glm::vec4(glm::vec3(bounds.second - cameraPosition), 0.0f) });
+				gi.HistoryRegionData.push_back({ glm::vec4(glm::vec3(box.Minimum - cameraPosition), 0.0f), glm::vec4(glm::vec3(box.Maximum - cameraPosition), 0.0f) });
 		};
-		for (const auto& bounds : previousBounds)
+		// Where a mover was, if it moved on from there. A box that stood still the frame before and is gone now ended its rest:
+		// its voxels fade over to the static layer (c_GIMoverFadeSeconds), whose light about it is not the movers' layer's (a
+		// third more or less on the floor beside the Cornell box's prop), so it is a region while voxels fade and
+		// c_GIHistoryMoverRestFrames frames after (the fades are not told apart: a frame with one keeps every hand-over).
+		if (work.MoverFades == 0)
 		{
-			if (!findIn(gi.MoverBounds, bounds))
-				addRegion(bounds);
+			for (GlobalIlluminationResources::MoverBox& box : gi.HandedOverBounds)
+				box.StillFrames++;
 		}
-		for (const auto& bounds : gi.MoverBounds)
+		std::erase_if(gi.HandedOverBounds, [](const GlobalIlluminationResources::MoverBox& box) { return box.StillFrames > RenderData::c_GIHistoryMoverRestFrames; });
+		for (const GlobalIlluminationResources::MoverBox& box : previousBounds)
 		{
-			if (!findIn(previousBounds, bounds))
-				addRegion(bounds);
+			if (findIn(gi.MoverBounds, box))
+				continue;
+			if (box.StillFrames == 0)
+				addRegion(box);
+			else if (gi.HandedOverBounds.size() < RenderData::c_GIMaxHistoryRegions)
+				gi.HandedOverBounds.push_back({ box.Minimum, box.Maximum, 0 });
+		}
+		for (const GlobalIlluminationResources::MoverBox& box : gi.HandedOverBounds)
+			addRegion(box);
+		for (const GlobalIlluminationResources::MoverBox& box : gi.MoverBounds)
+		{
+			if (box.StillFrames <= RenderData::c_GIHistoryMoverRestFrames)
+				addRegion(box);
 		}
 		constants.HistoryRegions = glm::uvec4(static_cast<uint32_t>(gi.HistoryRegionData.size()), 0u, 0u, 0u);
 		gi.LastField = field;
@@ -836,11 +842,11 @@ namespace Strata
 		// bounce last started over (a cut, a frame that read no field of the frame before). One bounce is a function of the
 		// frame's voxels: settled with them.
 		GlobalIlluminationResources::LightInputs inputs;
-		inputs.SunDirection = frame.DirectionalLightDirection;
-		inputs.SunColor = frame.DirectionalLightColor;
-		inputs.Ambient = frame.AmbientColor;
-		inputs.Environment = frame.EnvironmentParams;
-		inputs.EnvironmentCube = GetEnvironmentCube();
+		inputs.Light.SunDirection = frame.DirectionalLightDirection;
+		inputs.Light.SunColor = frame.DirectionalLightColor;
+		inputs.Light.Ambient = frame.AmbientColor;
+		inputs.Light.Environment = frame.EnvironmentParams;
+		inputs.Light.EnvironmentCube = GetEnvironmentCube();
 		inputs.FieldMinimum = gi.FieldMinimum;
 		// The field's history then takes c_GIHistorySettleFrames more to take in the settled light, and as many after it started
 		// again or the light changed. The field's place is no change of the light for it: a scroll keeps each probe's history
@@ -851,24 +857,31 @@ namespace Strata
 		const bool lightChanged = !work.Batches.empty() || work.MaterialsChanged || work.MoversChanged || inputs != placed;
 		const bool inputsChanged = lightChanged || inputs != gi.SettleInputs;
 		const bool changed = gi.Constants.Bounce.x <= 0.0f || inputsChanged;
-		if (gi.Constants.History.w != 0 && GlobalIlluminationResources::LightJumped(gi.SettleInputs, inputs))
-		{
-			gi.SetFieldHistory(false, glm::i64vec3(0));
-			m_Stats.GIHistoryFrames = gi.HistoryFrames;
-		}
+		// The light jumped (a light switched, a sun dragged or set, the sky changed): every probe holds this frame alone (its
+		// turn goes on: the frame's first bounce, as a still view of the new light sees it in that turn), then a frame more each
+		// frame up to c_GIHistoryJumpFrames while the bounces build up, as after the history started again (a cut, a pending
+		// frame, a frame after one without the field), so no frame of the climb stays in it for long; the history then grows
+		// again, a frame at a time (FieldReduce.comp).
+		// Light that changes by less (a sun on its course, a light fading) keeps at most c_GIHistoryJumpFrames jumps of its change
+		// in the history: c_GIHistoryJumpFrames frames at a jump a frame, the whole history at a 64th of one, so the field
+		// follows a slow sun as it follows a fast one, its rays still turning (the history grows again a frame at a time once
+		// the light stands still).
+		const float lightChange = GlobalIllumination::GetLightChange(gi.SettleInputs.Light, inputs.Light);
+		const bool jumped = gi.Constants.History.w == 0 || lightChange > 1.0f;
 		gi.SettleInputs = inputs;
-		// A history starts with the bounces (a cut, a pending frame, a frame after one without the field and a jump of the light
-		// start both): while they build up, one a frame, each frame's field is drawn alone with the first frame's directions and
-		// lattices (what a renderer without history drew: the climb holds still), and the history turns and accumulates from the
-		// frame the series has settled, so no frame of the climb stays in it.
+		gi.ClimbFrames = jumped ? 0 : gi.ClimbFrames + 1;
 		const uint32_t settleFrames = GlobalIllumination::GetSettleFrames(gi.Clipmap->GetBounceAlbedo() * GetBounceGain(m_Specification.GlobalIllumination, gi.Layout));
-		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
-		if (bounces && gi.HistoryFrames <= settleFrames)
-			gi.SetFrameTurn(0, 1.0f);
+		constexpr float c_JumpFrames = static_cast<float>(RenderData::c_GIHistoryJumpFrames);
+		if (gi.ClimbFrames < std::max(settleFrames, 1u))
+			gi.Constants.HistoryLimits.x = std::min(static_cast<float>(gi.ClimbFrames + 1), c_JumpFrames);
+		else if (lightChange * gi.Constants.HistoryLimits.x > c_JumpFrames)
+			gi.Constants.HistoryLimits.x = std::max(c_JumpFrames / lightChange, c_JumpFrames);
 		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
 		gi.StableInputFrames = lightChanged ? 0 : gi.StableInputFrames + 1;
 		m_Stats.GISettleFrames = settleFrames;
-		const bool bouncesSettled = gi.StableFrames >= settleFrames + (bounces ? RenderData::c_GIHistorySettleFrames : 0);
+		// One bounce is a function of the frame's voxels (settled with them, whatever the field read before): only the history waits.
+		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
+		const bool bouncesSettled = !bounces || gi.StableFrames >= settleFrames + RenderData::c_GIHistorySettleFrames;
 		const bool historySettled = gi.HistoryFrames >= RenderData::c_GIHistorySettleFrames && gi.StableInputFrames >= RenderData::c_GIHistorySettleFrames;
 		if (!bouncesSettled || !historySettled)
 			m_Stats.GlobalIlluminationSettled = false;

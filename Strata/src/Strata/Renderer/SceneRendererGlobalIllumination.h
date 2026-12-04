@@ -71,12 +71,22 @@ namespace Strata
 		nvrhi::BufferHandle MoverBoxes;              // RenderData::VoxelMover
 		nvrhi::BufferHandle MoverBricks;             // RenderData::VoxelMoverBrick: twice the layout's bricks
 		nvrhi::BufferHandle MoverBackup;             // Three words per voxel of a brick
-		// Where something moves, for the field's history (RenderData::GIHistoryRegion): the bounds of the movers that moved and where
-		// they were the frame before; MoverBounds keeps the frame's movers' bounds in world space (minimum, maximum).
+		// Where something moves, for the field's history (RenderData::GIHistoryRegion): the bounds of the movers that moved or
+		// stopped c_GIHistoryMoverRestFrames frames ago or less, and where they were the frame before; MoverBounds keeps the
+		// frame's movers' boxes in world space and the frames each has stood where it is (0: it moved since the frame before).
+		struct MoverBox
+		{
+			glm::dvec3 Minimum { 0.0 };
+			glm::dvec3 Maximum { 0.0 };
+			uint32_t StillFrames = 0;
+		};
 		nvrhi::BufferHandle HistoryRegions;
 		std::vector<RenderData::GIHistoryRegion> HistoryRegionData;
-		std::vector<std::pair<glm::dvec3, glm::dvec3>> MoverBounds;
-		std::vector<std::pair<glm::dvec3, glm::dvec3>> PreviousMoverBounds; // The frame before's (kept: no allocation per frame)
+		std::vector<MoverBox> MoverBounds;
+		std::vector<MoverBox> PreviousMoverBounds; // The frame before's (kept: no allocation per frame)
+		// Movers that ended their rest (their voxels fade over to the static layer, whose light differs from the movers'
+		// layer's) while fades run and c_GIHistoryMoverRestFrames frames after: StillFrames counts the frames without a fade.
+		std::vector<MoverBox> HandedOverBounds;
 		nvrhi::BindingLayoutHandle MoverLayout;
 		nvrhi::ComputePipelineHandle MoverPipeline;
 		std::vector<nvrhi::BindingSetHandle> MoverSets;
@@ -97,7 +107,7 @@ namespace Strata
 		nvrhi::TextureHandle FieldDepth; // R32_UINT, two halves: each cascade-0 probe's tile of depth moments (FieldReduce.comp)
 		nvrhi::TextureHandle FieldIrradiance; // RGBA16F: each cascade-0 probe's irradiance as nine harmonics (what scene passes read)
 		nvrhi::TextureHandle FieldHistory;    // RGBA16F: each cascade-0 probe's history state, c_GIHistoryStateTexels texels (FieldReduce.comp)
-		nvrhi::TextureHandle FrameField;      // RGBA16F: the latest frame's faces alone, laid out as Field (what re-injection reads)
+		nvrhi::TextureHandle FrameField;      // RGBA16F: the latest frame's faces alone, laid out as Field (what re-injection reads; a texel where the layout does not bounce)
 		nvrhi::TextureHandle FieldMean;       // RGBA16F: the history's first running mean of the faces, laid out as Field
 		nvrhi::TextureHandle FieldIrradianceMean; // RGBA16F: the history's first running mean of the harmonics, laid out as FieldIrradiance
 		// The field's history (Docs/DeveloperGuide.md, "Global illumination": History). The field's textures are toroidal: probe
@@ -118,29 +128,22 @@ namespace Strata
 		// voxels or the re-injection's source last changed.
 		struct LightInputs
 		{
-			glm::vec4 SunDirection { 0.0f };
-			glm::vec4 SunColor { 0.0f };
-			glm::vec4 Ambient { 0.0f };
-			glm::vec4 Environment { 0.0f };
-			const nvrhi::ITexture* EnvironmentCube = nullptr;
+			GlobalIllumination::LightInputs Light;
 			glm::dvec3 FieldMinimum { 0.0 };
 
 			bool operator==(const LightInputs&) const = default;
 		};
 		LightInputs SettleInputs;
 		// The field's history in the frame's constants (FieldReduce.comp): whether it goes on and by how many probes the field
-		// moved since the frame before, the frame's rotation of the directions and offset of the upper lattices (the identity and
-		// none on a history's first frame), and cascade 0's faces' cosine sums under that rotation.
+		// moved since the frame before, the frame's rotation of the directions (GetFrameRotation of the history's frame: the
+		// identity on its first) and cascade 0's faces' cosine sums under it, and the longest history (c_GIHistoryFrames).
 		void SetFieldHistory(bool goesOn, const glm::i64vec3& shift);
-		// The frame's directions and lattices: those of the history's frame `turn` (GetFrameRotation, GetFrameLatticeOffset; 0
-		// the identity and the grid), and the longest history the frame blends (LatticeOffset.w).
-		void SetFrameTurn(uint32_t turn, float longest);
-		// Whether the sun or the sky changed at once between two frames (RenderData::c_GIHistorySunJumpRadians,
-		// c_GIHistoryLightJump): the field's history then starts again.
-		static bool LightJumped(const LightInputs& before, const LightInputs& after);
 		glm::dvec3 FieldMinimum { 0.0 };             // This frame's field minimum corner (world)
 		uint32_t StableFrames = 0;
 		uint32_t StableInputFrames = 0;           // Frames since the light last changed (voxel work, materials, movers, the sun, the sky; not the field's place)
+		// Frames since the history started again or the light last jumped (GlobalIllumination::LightJumped): while the bounces
+		// build up after either (GetSettleFrames), the history is at most c_GIHistoryJumpFrames long.
+		uint32_t ClimbFrames = 0;
 		glm::vec4 SolidAngleNorms { 0.0f };        // RenderData::GlobalIlluminationConstants::SolidAngleNorms
 		struct Pass
 		{

@@ -8,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace Strata
 {
@@ -81,8 +82,10 @@ namespace Strata
 		constexpr uint64_t c_FieldBytes = 6 * 8;
 		constexpr uint64_t c_FieldDepthBytes = RenderData::c_GIFieldDepthTexels * RenderData::c_GIFieldDepthTexels * 4;
 		constexpr uint64_t c_FieldIrradianceBytes = 9 * 8;
-		// The history's state, the latest frame's faces alone and the first running means of the faces and the harmonics.
-		constexpr uint64_t c_FieldHistoryBytes = RenderData::c_GIHistoryStateTexels * 8 + 6 * 8 + 6 * 8 + 9 * 8;
+		// The history's state and the first running means of the faces and the harmonics (single precision), and where the
+		// layout bounces the latest frame's faces alone (what re-injection reads).
+		constexpr uint64_t c_FieldHistoryBytes = RenderData::c_GIHistoryStateTexels * 8 + 6 * 16 + 9 * 16;
+		constexpr uint64_t c_FrameFieldBytes = 6 * 8;
 		constexpr uint64_t c_MaxTiles = 32768;
 		constexpr uint64_t c_TileBytes = 8;
 		constexpr uint64_t c_MaxWorkItems = 65536;
@@ -106,7 +109,8 @@ namespace Strata
 				memory.Field = probes * c_FieldBytes;
 				memory.FieldDepth = probes * c_FieldDepthBytes;
 				memory.FieldIrradiance = probes * c_FieldIrradianceBytes;
-				memory.FieldHistory = probes * c_FieldHistoryBytes + RenderData::c_GIMaxHistoryRegions * sizeof(RenderData::GIHistoryRegion);
+				memory.FieldHistory = probes * (c_FieldHistoryBytes + (Bounces ? c_FrameFieldBytes : 0)) + (Bounces ? 0 : 8)
+					+ RenderData::c_GIMaxHistoryRegions * sizeof(RenderData::GIHistoryRegion);
 			}
 		}
 		memory.Tiles = c_MaxTiles * c_TileBytes;
@@ -200,7 +204,6 @@ namespace Strata
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
-			layout.OffsetsLattices = high;
 			return layout;
 		}
 
@@ -257,11 +260,12 @@ namespace Strata
 
 		glm::mat3 GetFrameRotation(uint32_t frame)
 		{
-			if (frame == 0)
+			const uint32_t turn = frame % RenderData::c_GIHistoryTurns;
+			if (turn == 0)
 				return glm::mat3(1.0f);
 			// The R-sequence in three dimensions: frac(0.5 + n / phi^k), phi the plastic number (the real root of x^4 = x + 1).
 			constexpr double c_Phi = 1.2207440846057594753616853491;
-			const double n = static_cast<double>(frame);
+			const double n = static_cast<double>(turn);
 			double u[3];
 			double power = c_Phi;
 			for (double& value : u)
@@ -278,25 +282,44 @@ namespace Strata
 			return glm::mat3(glm::mat3_cast(glm::normalize(rotation)));
 		}
 
-		glm::vec3 GetFrameLatticeOffset(uint32_t frame)
+		float GetLightChange(const LightInputs& before, const LightInputs& after)
 		{
-			if (frame == 0)
-				return glm::vec3(0.0f);
-			// The R-sequence in six dimensions, its last three (frac(0.5 + n / phi^k), k 4 to 6, phi the real root of x^7 = x + 1),
-			// centered: consecutive frames lie at least 0.35 apart on every axis (counted around the cell), so neighbouring frames'
-			// merge errors do not lean the same way (FieldReduce.comp's change test reads two frames running on one side as a
-			// change), and the numbers are not the rotation's, which would pair each rotation with one offset.
-			constexpr double c_Phi6 = 1.1127756842787055;
-			const double n = static_cast<double>(frame);
-			glm::vec3 offset(0.0f);
-			double power = c_Phi6 * c_Phi6 * c_Phi6 * c_Phi6;
-			for (uint32_t axis = 0; axis < 3; axis++)
+			constexpr float c_Replaced = std::numeric_limits<float>::infinity();
+			// A color's change in jumps: its largest component's over c_GIHistoryLightJump of the largest component of either.
+			const auto colorChange = [](const glm::vec4& a, const glm::vec4& b)
 			{
-				const double raw = 0.5 + n / power;
-				offset[axis] = static_cast<float>(raw - std::floor(raw) - 0.5);
-				power *= c_Phi6;
+				const glm::vec3 difference = glm::abs(glm::vec3(a) - glm::vec3(b));
+				const float scale = std::max({ std::abs(a.x), std::abs(a.y), std::abs(a.z), std::abs(b.x), std::abs(b.y), std::abs(b.z), 1e-6f });
+				return std::max({ difference.x, difference.y, difference.z }) / (RenderData::c_GIHistoryLightJump * scale);
+			};
+			const glm::dvec3 sunBefore(glm::vec3(before.SunDirection));
+			const glm::dvec3 sunAfter(glm::vec3(after.SunDirection));
+			const double lengthBefore = glm::length(sunBefore);
+			const double lengthAfter = glm::length(sunAfter);
+			// A sun that appeared or went (no direction on one side) jumped. The angle between the directions through atan2 of the
+			// cross and dot products: exact for the small angles a slow sun turns by, where the cosine's is not.
+			float sunTurn = 0.0f;
+			if ((lengthBefore > 0.0) != (lengthAfter > 0.0))
+				return c_Replaced;
+			if (lengthBefore > 0.0)
+			{
+				const double angle = std::atan2(glm::length(glm::cross(sunBefore, sunAfter)), glm::dot(sunBefore, sunAfter));
+				sunTurn = static_cast<float>(angle / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
 			}
-			return offset;
+			// The environment's parameters are of three kinds: its intensity (relative), its rotation (an angle, around the circle) and
+			// its mip count and presence (any change).
+			if (before.Environment.z != after.Environment.z || before.Environment.w != after.Environment.w || before.EnvironmentCube != after.EnvironmentCube)
+				return c_Replaced;
+			const float intensity = std::max({ std::abs(before.Environment.x), std::abs(after.Environment.x), 1e-6f });
+			const float brightened = std::abs(after.Environment.x - before.Environment.x) / (RenderData::c_GIHistoryLightJump * intensity);
+			const double turn = std::remainder(static_cast<double>(after.Environment.y) - static_cast<double>(before.Environment.y), 2.0 * glm::pi<double>());
+			const float rotated = static_cast<float>(std::abs(turn) / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
+			return std::max({ sunTurn, colorChange(before.SunColor, after.SunColor), colorChange(before.Ambient, after.Ambient), brightened, rotated });
+		}
+
+		bool LightJumped(const LightInputs& before, const LightInputs& after)
+		{
+			return GetLightChange(before, after) > 1.0f;
 		}
 
 		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum)

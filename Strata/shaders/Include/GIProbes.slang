@@ -175,28 +175,6 @@ float3 GetProbePosition(uint3 index, float spacing)
 	return u_GI.FieldOrigin.xyz + (float3(index) + 0.5) * spacing;
 }
 
-// The frame's offset of a cascade's probe lattice, in its spacings. Cascade 0 (the field) keeps its probes where its history
-// holds them; the cascades above move theirs by the frame's offset, so that the error of the merge's interpolation over parents
-// metres apart (each parent sees the scene from its own place) changes from frame to frame and the field's history averages
-// it, as it averages the rays' directions.
-float3 GetLatticeOffset(uint cascade)
-{
-	return cascade == 0u ? float3(0.0, 0.0, 0.0) : u_GI.LatticeOffset.xyz;
-}
-
-// A probe's position in its cascade's lattice of this frame (ProbeValidity.comp moves it off a surface from there).
-float3 GetCascadeProbePosition(uint3 index, float spacing, uint cascade)
-{
-	return GetProbePosition(index, spacing) + GetLatticeOffset(cascade) * spacing;
-}
-
-// A cascade's probe in the next cascade's probe coordinates (whose spacing is twice its own): the trilinear parents' base is
-// its floor, their weights its fraction. ((i + 0.5 + o_c) s - (0.5 + o_p) 2 s) / (2 s).
-float3 GetParentCoordinate(uint3 probe, uint cascade)
-{
-	return (float3(probe) - 0.5) * 0.5 + 0.5 * GetLatticeOffset(cascade) - GetLatticeOffset(cascade + 1u);
-}
-
 // What the sky sends along a direction a ray leaves the clipmap by (scaled luminance): the environment cube's level about a
 // top-cascade direction's size times its intensity, or the constant ambient without an environment.
 float3 GetSkyRadiance(float3 direction)

@@ -47,21 +47,29 @@ float GetFieldWeight(float3 position)
 
 // A cascade-0 probe's ambient cube read along a normal: n.x^2 E(+-X) + n.y^2 E(+-Y) + n.z^2 E(+-Z), the faces picked by the
 // normal's signs (rgb irradiance over pi times ST_GI_RADIANCE_SCALE, a the sky share).
-// Where the field's textures hold a probe of the grid (they are toroidal: a scroll of the field keeps every probe's texels).
+// Where the field's textures hold a probe of the grid (they are toroidal: a scroll of the field keeps every probe's texels):
+// probe + FieldTexel less the grid where it passes it (both lie in [0, grid), so one subtraction does).
 int3 GetFieldTexelProbe(int3 probe)
 {
-	return GetFieldStorageProbe(probe, u_GIField.FieldTexel.xyz, int3(u_GIField.FieldSize.xyz));
+	int3 grid = int3(u_GIField.FieldSize.xyz);
+	int3 stored = probe + u_GIField.FieldTexel.xyz;
+	return stored - select(stored >= grid, grid, int3(0, 0, 0));
 }
 
-float4 ReadAmbientCube(int3 gridProbe, float3 normal)
+// `probe` is where the textures hold it (GetFieldTexelProbe).
+float4 ReadStoredAmbientCube(int3 probe, float3 normal)
 {
-	int3 probe = GetFieldTexelProbe(gridProbe);
 	int3 base = int3(probe.x * 3, probe.y * 2, probe.z);
 	float3 squared = normal * normal;
 	float4 x = u_GIFieldCubes.Load(int4(base + (normal.x >= 0.0 ? int3(0, 0, 0) : int3(1, 0, 0)), 0));
 	float4 y = u_GIFieldCubes.Load(int4(base + (normal.y >= 0.0 ? int3(2, 0, 0) : int3(0, 1, 0)), 0));
 	float4 z = u_GIFieldCubes.Load(int4(base + (normal.z >= 0.0 ? int3(1, 1, 0) : int3(2, 1, 0)), 0));
 	return squared.x * x + squared.y * y + squared.z * z;
+}
+
+float4 ReadAmbientCube(int3 gridProbe, float3 normal)
+{
+	return ReadStoredAmbientCube(GetFieldTexelProbe(gridProbe), normal);
 }
 
 // A cascade-0 probe's irradiance for a shading normal (rgb irradiance over pi times ST_GI_RADIANCE_SCALE, a the sky share), never
@@ -75,13 +83,13 @@ float4 ReadAmbientCube(int3 gridProbe, float3 normal)
 // the axes glows around a sun patch on it; never black). The re-injection (GI/VoxelInject.comp) and the probes view read only the
 // cubes, at SRV 35 (they define ST_GI_FIELD_AMBIENT_CUBE): their weights are never negative, so the bounces' series rises to its
 // limit and stays there (the harmonics' negative lobes made it cycle by a rounding step, and still frames differed).
-float4 ReadProbeIrradiance(int3 gridProbe, float3 normal)
+// `probe` is where the textures hold it (GetFieldTexelProbe).
+float4 ReadProbeIrradiance(int3 probe, float3 normal)
 {
-	float4 cube = ReadAmbientCube(gridProbe, normal);
+	float4 cube = ReadStoredAmbientCube(probe, normal);
 #ifdef ST_GI_FIELD_AMBIENT_CUBE
 	return cube;
 #else
-	int3 probe = GetFieldTexelProbe(gridProbe);
 	float basis[9];
 	ProbeSHBasis(normal, basis);
 	// Band 0's texel holds its coefficient times the basis already (FieldReduce.comp: the mean radiance, which fits the format
@@ -156,10 +164,10 @@ float GetFieldTransmittance(SamplerState repeat, float3 from, float3 to)
 
 // Whether a point lies before every ray of a cascade-0 probe around its direction hit anything (FieldReduce.comp's depth moments):
 // nearer than the nearest of the four texels of the probe's tile around the direction's octahedral point, each texel's mean
-// distance less twice its spread (meters). There the guard has nothing to find.
-bool LiesBeforeProbeHits(int3 gridProbe, float3 probePosition, float3 target)
+// distance less twice its spread (meters). There the guard has nothing to find. `probe` is where the textures hold it
+// (GetFieldTexelProbe).
+bool LiesBeforeProbeHits(int3 probe, float3 probePosition, float3 target)
 {
-	int3 probe = GetFieldTexelProbe(gridProbe);
 	float3 toTarget = target - probePosition;
 	float distance = length(toTarget);
 	if (distance <= 1e-5)
@@ -239,11 +247,12 @@ float4 GatherFieldProbes(SamplerState repeat, float3 biased, float3 position, fl
 		if (weight <= 0.0)
 			continue;
 		// The guard marches only where the probe's rays around the point hit something before it.
-		if (!LiesBeforeProbeHits(probe, probePosition, seen))
+		int3 stored = GetFieldTexelProbe(probe);
+		if (!LiesBeforeProbeHits(stored, probePosition, seen))
 			weight *= GetFieldTransmittance(repeat, probePosition, seen);
 		if (weight <= 0.0)
 			continue;
-		sum += weight * ReadProbeIrradiance(probe, shadingNormal);
+		sum += weight * ReadProbeIrradiance(stored, shadingNormal);
 		total += weight;
 	}
 	return sum;

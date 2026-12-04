@@ -148,13 +148,13 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.Field == 4423680);
 		CHECK(high.FieldDepth == 36864000); // 92,160 probes, a 10 x 10 tile of two halves each
 		CHECK(high.FieldIrradiance == 6635520); // Nine RGBA16F harmonics each
-		CHECK(high.FieldHistory == 20647936);   // 28 RGBA16F texels each (state, the frame's faces, the means), and 128 regions
+		CHECK(high.FieldHistory == 31707136);   // 13 RGBA16F texels (state, the frame's faces) and 15 RGBA32F (the means) each, and 128 regions
 		CHECK(high.Tiles == 262144);
 		CHECK(high.WorkItems == 1572864);
 		CHECK(high.Regions == 196640);
 		CHECK(high.Movers == 3200000); // 512 bricks: 512 voxels of 12 bytes and two records of 48 each, and 64 boxes of 80
-		CHECK(high.GetTotal() == 183953008);
-		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 183953008);
+		CHECK(high.GetTotal() == 195012208);
+		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 195012208);
 
 		const GlobalIlluminationMemory low = GetLayout(GlobalIlluminationLevel::Low).GetMemory();
 		CHECK(low.VoxelLevels == 7864320);
@@ -165,12 +165,12 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(low.Field == 552960);
 		CHECK(low.FieldDepth == 4608000);
 		CHECK(low.FieldIrradiance == 829440);
-		CHECK(low.FieldHistory == 2584576);
+		CHECK(low.FieldHistory == 3414024); // No frame faces (Low does not bounce): 7 texels and 15, a texel to bind, 128 regions
 		CHECK(low.Tiles == 262144);
 		CHECK(low.WorkItems == 1572864);
 		CHECK(low.Regions == 196640);
 		CHECK(low.Movers == 1602560); // 256 bricks
-		CHECK(low.GetTotal() == 28675696);
+		CHECK(low.GetTotal() == 29505144);
 	}
 
 	TEST_CASE("Directions and solid angles")
@@ -276,18 +276,23 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 
 	TEST_CASE("The frame's rotation of the field's directions")
 	{
-		// The field's history turns the cascades' directions every frame (GlobalIllumination::GetFrameRotation): the identity in a
-		// history's first frame (a fresh renderer's first frame is the field without history), proper rotations after it, the same
-		// for the same frame, and frames that follow each other turned far apart, their axes spread over the sphere.
-		const glm::mat3 first = GlobalIllumination::GetFrameRotation(0);
-		CHECK(first == glm::mat3(1.0f));
+		// The field's history turns the cascades' directions every frame (GlobalIllumination::GetFrameRotation) through a cycle of
+		// c_GIHistoryTurns rotations: the identity at its start (a fresh renderer's first frame is the field without history),
+		// proper rotations after it, the same for the same frame and for frames a cycle apart (a still view's means average the
+		// cycle over and over and come to rest), and the turns that follow each other within the cycle far apart, their axes
+		// spread over the sphere.
+		constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
+		CHECK(GlobalIllumination::GetFrameRotation(0) == glm::mat3(1.0f));
+		CHECK(GlobalIllumination::GetFrameRotation(c_Turns) == glm::mat3(1.0f));
 		const glm::vec3 probe = glm::normalize(glm::vec3(0.3f, 0.5f, 0.8f));
 		std::vector<glm::vec3> turned;
-		for (uint32_t frame = 1; frame <= 64; frame++)
+		for (uint32_t frame = 0; frame < c_Turns; frame++)
 		{
 			CAPTURE(frame);
 			const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(frame);
 			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame));
+			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame + c_Turns));
+			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame + 37 * c_Turns));
 			CHECK(glm::determinant(rotation) == doctest::Approx(1.0f).epsilon(1e-5));
 			const glm::mat3 product = glm::transpose(rotation) * rotation;
 			for (int column = 0; column < 3; column++)
@@ -297,9 +302,9 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			}
 			turned.push_back(rotation * probe);
 		}
-		// Consecutive frames turn far apart (the rotation between them is more than a radian: about three texels of cascade 0's 8 x 8
-		// tile), and the 64 frames' turned directions cover both halves of every axis.
-		for (uint32_t frame = 2; frame <= 64; frame++)
+		// Turns that follow each other are more than a radian apart (about three texels of cascade 0's 8 x 8 tile; from the cycle's
+		// last turn back to the identity, 0.83), and the cycle's turned directions cover both halves of every axis.
+		for (uint32_t frame = 1; frame < c_Turns; frame++)
 		{
 			CAPTURE(frame);
 			const glm::mat3 between = glm::transpose(GlobalIllumination::GetFrameRotation(frame)) * GlobalIllumination::GetFrameRotation(frame - 1);
@@ -312,8 +317,8 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			uint32_t positive = 0;
 			for (const glm::vec3& direction : turned)
 				positive += direction[axis] > 0.0f ? 1 : 0;
-			CHECK(positive > 20);
-			CHECK(positive < 44);
+			CHECK(positive > c_Turns / 4);
+			CHECK(positive < 3 * c_Turns / 4);
 		}
 		// The faces' cosine sums under a rotation still read a uniform radiance exactly.
 		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(7);
@@ -335,38 +340,85 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		}
 	}
 
-	TEST_CASE("The coarser cascades' lattices move every frame")
+	TEST_CASE("The light jumps where it changes at once")
 	{
-		// The lattices of cascades 1 and up move by GlobalIllumination::GetFrameLatticeOffset each frame of the field's history, in
-		// their spacings: none in a history's first frame, within [-0.5, 0.5) after it, the same for the same frame, consecutive
-		// frames at least a third of a spacing apart on every axis (counted around the cell: an offset of -0.5 puts the lattice
-		// where 0.5 does), and the 64 frames' offsets on both sides of every axis.
-		CHECK(GlobalIllumination::GetFrameLatticeOffset(0) == glm::vec3(0.0f));
-		glm::uvec3 positive(0);
-		for (uint32_t frame = 1; frame <= 64; frame++)
+		// GlobalIllumination::LightJumped: the field's history is short in a frame whose light jumped, and long under light that
+		// changes slowly. Each input just past its threshold jumps, just short of it does not.
+		GlobalIllumination::LightInputs before;
+		before.SunDirection = glm::vec4(glm::normalize(glm::vec3(0.3f, -1.0f, 0.2f)), 0.0f);
+		before.SunColor = glm::vec4(4.0f, 3.5f, 3.0f, 1.0f);
+		before.Ambient = glm::vec4(0.2f, 0.25f, 0.3f, 0.0f);
+		before.Environment = glm::vec4(2.0f, 1.0f, 5.0f, 1.0f);
+		int cube = 0;
+		before.EnvironmentCube = &cube;
+		CHECK_FALSE(GlobalIllumination::LightJumped(before, before));
+		const auto turnSun = [&](float radians)
 		{
-			CAPTURE(frame);
-			const glm::vec3 offset = GlobalIllumination::GetFrameLatticeOffset(frame);
-			CHECK(offset == GlobalIllumination::GetFrameLatticeOffset(frame));
-			for (int axis = 0; axis < 3; axis++)
-			{
-				CAPTURE(axis);
-				CHECK(offset[axis] >= -0.5f);
-				CHECK(offset[axis] < 0.5f);
-				positive[axis] += offset[axis] > 0.0f ? 1 : 0;
-				if (frame >= 2)
-				{
-					const float apart = std::abs(offset[axis] - GlobalIllumination::GetFrameLatticeOffset(frame - 1)[axis]);
-					CHECK(std::min(apart, 1.0f - apart) > 0.33f);
-				}
-			}
-		}
-		for (int axis = 0; axis < 3; axis++)
+			GlobalIllumination::LightInputs after = before;
+			const glm::vec3 axis = glm::normalize(glm::cross(glm::vec3(before.SunDirection), glm::vec3(0.0f, 0.0f, 1.0f)));
+			after.SunDirection = glm::vec4(glm::rotate(glm::mat4(1.0f), radians, axis) * glm::vec4(glm::vec3(before.SunDirection), 0.0f));
+			return GlobalIllumination::LightJumped(before, after);
+		};
+		CHECK_FALSE(turnSun(0.8f * RenderData::c_GIHistorySunJumpRadians));
+		CHECK(turnSun(1.25f * RenderData::c_GIHistorySunJumpRadians));
+		GlobalIllumination::LightInputs dark = before;
+		dark.SunDirection = glm::vec4(0.0f);
+		CHECK(GlobalIllumination::LightJumped(before, dark));
+		CHECK(GlobalIllumination::LightJumped(dark, before));
+		// The sun's color and the ambient light, by their largest component.
+		const float jump = RenderData::c_GIHistoryLightJump;
+		const auto scaled = [&](glm::vec4 GlobalIllumination::LightInputs::*field, float factor)
 		{
-			CAPTURE(axis);
-			CHECK(positive[axis] > 24);
-			CHECK(positive[axis] < 40);
-		}
+			GlobalIllumination::LightInputs after = before;
+			(after.*field).x *= factor;
+			return GlobalIllumination::LightJumped(before, after);
+		};
+		CHECK_FALSE(scaled(&GlobalIllumination::LightInputs::SunColor, 1.0f + 0.8f * jump));
+		CHECK(scaled(&GlobalIllumination::LightInputs::SunColor, 1.0f + 1.25f * jump));
+		// The ambient light's largest component is blue (0.3): a red step of 1.25% of it jumps, 0.8% does not.
+		GlobalIllumination::LightInputs ambient = before;
+		ambient.Ambient.r += 0.8f * jump * 0.3f;
+		CHECK_FALSE(GlobalIllumination::LightJumped(before, ambient));
+		ambient.Ambient.r = before.Ambient.r + 1.25f * jump * 0.3f;
+		CHECK(GlobalIllumination::LightJumped(before, ambient));
+		// The environment's intensity relative to itself (whatever its rotation and mip count), its rotation as an angle around the
+		// circle, any other cube, mip count or presence.
+		CHECK_FALSE(scaled(&GlobalIllumination::LightInputs::Environment, 1.0f + 0.8f * jump));
+		CHECK(scaled(&GlobalIllumination::LightInputs::Environment, 1.0f + 1.25f * jump));
+		const auto rotateSky = [&](float from, float to)
+		{
+			GlobalIllumination::LightInputs first = before;
+			GlobalIllumination::LightInputs second = before;
+			first.Environment.y = from;
+			second.Environment.y = to;
+			return GlobalIllumination::LightJumped(first, second);
+		};
+		CHECK_FALSE(rotateSky(1.0f, 1.0f + 0.8f * RenderData::c_GIHistorySunJumpRadians));
+		CHECK(rotateSky(1.0f, 1.0f + 1.25f * RenderData::c_GIHistorySunJumpRadians));
+		CHECK_FALSE(rotateSky(glm::pi<float>() - 0.001f, -glm::pi<float>() + 0.001f));
+		CHECK(rotateSky(0.0f, 0.1f));
+		GlobalIllumination::LightInputs other = before;
+		int otherCube = 0;
+		other.EnvironmentCube = &otherCube;
+		CHECK(GlobalIllumination::LightJumped(before, other));
+		other = before;
+		other.Environment.w = 0.0f;
+		CHECK(GlobalIllumination::LightJumped(before, other));
+		other = before;
+		other.Environment.z = 4.0f;
+		CHECK(GlobalIllumination::LightJumped(before, other));
+		// GetLightChange measures the change in jumps: none for the same light, a slow sun's turn in proportion (a twentieth of a
+		// jump, a 0.014 degrees), the largest input's, and infinite where something was replaced.
+		CHECK(GlobalIllumination::GetLightChange(before, before) == 0.0f);
+		GlobalIllumination::LightInputs slow = before;
+		const glm::vec3 axis = glm::normalize(glm::cross(glm::vec3(before.SunDirection), glm::vec3(0.0f, 0.0f, 1.0f)));
+		slow.SunDirection = glm::vec4(glm::rotate(glm::mat4(1.0f), 0.05f * RenderData::c_GIHistorySunJumpRadians, axis)
+			* glm::vec4(glm::vec3(before.SunDirection), 0.0f));
+		CHECK(GlobalIllumination::GetLightChange(before, slow) == doctest::Approx(0.05f).epsilon(0.02));
+		slow.SunColor.y *= 1.0f + 0.5f * jump;
+		CHECK(GlobalIllumination::GetLightChange(before, slow) == doctest::Approx(0.5f * 3.5f / 4.0f).epsilon(0.01));
+		CHECK(std::isinf(GlobalIllumination::GetLightChange(before, dark)));
+		CHECK(std::isinf(GlobalIllumination::GetLightChange(before, other)));
 	}
 
 	TEST_CASE("The field's toroidal texels follow its world probes")
@@ -677,13 +729,6 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		// re-injection stays off until Low's light matches High's.
 		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High)->Bounces);
 		CHECK_FALSE(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->Bounces);
-	}
-
-	TEST_CASE("High moves its upper lattices, Low keeps them on the grid")
-	{
-		// Low's coarser voxels let a moved parent's rays through a sealed room's walls ("A sealed room stays dark").
-		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High)->OffsetsLattices);
-		CHECK_FALSE(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->OffsetsLattices);
 	}
 
 	TEST_CASE("Bounces settle by the scene's brightest albedo")

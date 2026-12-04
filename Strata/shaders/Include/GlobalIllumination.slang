@@ -54,20 +54,7 @@
 #define ST_GI_FIELD_DEPTH_TEXELS 10       // c_GIFieldDepthTexels
 #define ST_GI_FIELD_DIRECTIONS 64u        // c_GIFieldDirections
 #define ST_GI_FIELD_DEPTH_SHARPNESS 8.0   // c_GIFieldDepthSharpness (FieldReduce.comp squares three times: change both)
-#define ST_GI_HISTORY_CHANGE float2(3.0, 6.0) // c_GIHistoryChange
 #define ST_GI_HISTORY_STATE_TEXELS 7u     // c_GIHistoryStateTexels
-#define ST_GI_HISTORY_DRIFT float2(1.2, 2.4) // c_GIHistoryDrift
-#define ST_GI_HISTORY_DRIFT_RATE 0.25     // c_GIHistoryDriftRate
-#define ST_GI_HISTORY_DRIFT_CLAMP 3.0     // c_GIHistoryDriftClamp
-#define ST_GI_HISTORY_NOISE_FRAMES 8.0    // c_GIHistoryNoiseFrames
-#define ST_GI_HISTORY_NOISE_CLAMP 4.0     // c_GIHistoryNoiseClamp
-#define ST_GI_HISTORY_NOISE_INITIAL 0.25  // c_GIHistoryNoiseInitial
-#define ST_GI_HISTORY_NOISE_FLOOR 0.02    // c_GIHistoryNoiseFloor
-#define ST_GI_HISTORY_MOVE 0.1            // c_GIHistoryMove
-#define ST_GI_HISTORY_MOVER_FRAMES 3.0    // c_GIHistoryMoverFrames
-#define ST_GI_HISTORY_MOVER_REACH float2(2.0, 6.0) // c_GIHistoryMoverReach
-#define ST_GI_HISTORY_OUTPUT_FRAMES 3.0   // c_GIHistoryOutputFrames
-#define ST_GI_HISTORY_MOVER_NOISE 0.1     // c_GIHistoryMoverNoise
 
 // A probe's move off the surface it sits on (ProbeValidity.comp), stored in its validity texel's gba (RGBA8) as 128 + round(127 o)
 // over 255, o the move over half a spacing (so no move is stored exactly), and read back in meters.
@@ -168,7 +155,8 @@ struct GlobalIlluminationConstants
 	float4 Rotation[3];     // The frame's rotation of the cascades' directions (rows; GlobalIllumination::GetFrameRotation)
 	int4 FieldTexel;        // xyz: the field's textures hold cascade-0 probe i at texel (i + FieldTexel) mod the grid (toroidal)
 	int4 History;           // xyz: probe i held probe i + History.xyz of the history's grid; w: 1 when the history goes on
-	float4 LatticeOffset;   // xyz: the frame's offset of cascades 1 and up's probe lattices, in their spacings (cascade 0: none); w: the longest history, frames
+	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; zw unused
+	float4 HistoryTuning[4]; // The history's tuning, RenderData::c_GIHistory* (GI/FieldReduce.comp names each component)
 	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
 };
 

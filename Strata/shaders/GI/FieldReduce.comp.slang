@@ -21,13 +21,14 @@
 // axes are fixed; the rays are turned by the frame's rotation, and each texel filters whichever rays lie near its axis. A dead
 // probe writes zero (it is never read).
 // The history (Docs/DeveloperGuide.md, "Global illumination": History): the rays of every cascade turn every frame by the
-// frame's rotation (RotateFrameDirection) and the lattices of cascades 1 and up move by the frame's offset (GetLatticeOffset),
-// so each frame sees what the last ones missed and the merge's error moves; the probe blends this frame's faces and harmonics
-// into their running means (o_FieldMean, o_IrradianceMean) with the weight 1 / n, n the frames it has accumulated (at most
-// c_GIHistoryFrames), fewer where its light changed (UpdateHistory), and the means into what is drawn (o_Field,
+// frame's rotation (RotateFrameDirection; a cycle of c_GIHistoryTurns rotations), so each frame sees what the last ones
+// missed; the probe blends this frame's faces and harmonics into their running means (o_FieldMean, o_IrradianceMean) with the
+// weight 1 / n, n the frames it has accumulated (at most the frame's u_GI.HistoryLimits.x: c_GIHistoryFrames, fewer while
+// the light changes), fewer where its own light changed (UpdateHistory), and the means into what is drawn (o_Field,
 // o_Irradiance) over half as many frames (s_OutputWeight): two running means in a row leave about as much of each frame's
 // error as one, but a frame moves the second by about the square of its weight (the first's step, a frame's error over n,
-// over n / 2 again), so a still or strafing view does not shimmer as the rays turn. Near something that moves
+// over n / 2 again), so a still or strafing view does not shimmer as the rays turn, and a still view's means, averaging the
+// same cycle over and over, come to rest (BlendDrawn: to the last unit of the halves drawn). Near something that moves
 // (u_HistoryRegions) n is as short as the probe's noise allows (at least ST_GI_HISTORY_MOVER_FRAMES), rising to the full
 // length from ST_GI_HISTORY_MOVER_REACH.x to .y spacings away, so a mover's shade follows it; where a history that went on
 // shortens, what is drawn still takes at most 1 / ST_GI_HISTORY_OUTPUT_FRAMES of the means. The depth moments blend once,
@@ -70,11 +71,14 @@ Texture3D<float4> u_ParentAtlas : register(t60);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_State : register(u3);
 // This frame's faces alone, laid out as o_Field: what the next frame's re-injection reads (VoxelInject.comp), so the bounces
 // arrive a frame apart as they did without history (read from the blended faces, each bounce would take the history's time).
+// Only layouts that bounce keep it (u_GI.HistoryLimits.y 1; Low's is a single texel nothing writes).
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_FrameField : register(u4);
 // The history's first running means of the faces and of the harmonics, laid out as o_Field and o_Irradiance: what the frame's
 // light is compared with (UpdateHistory) and what the drawn textures blend toward.
-[vk::image_format("rgba16f")] RWTexture3D<float4> o_FieldMean : register(u5);
-[vk::image_format("rgba16f")] RWTexture3D<float4> o_IrradianceMean : register(u6);
+// Single precision: at a weight of 1 / n a half would drop every frame that lies within n / 2 of its units in the last place
+// from it (6% of the light at n = 128), and the mean would stop short of the light it averages.
+[vk::image_format("rgba32f")] RWTexture3D<float4> o_FieldMean : register(u5);
+[vk::image_format("rgba32f")] RWTexture3D<float4> o_IrradianceMean : register(u6);
 // Where a mover went since the frame before (camera-relative boxes, where it was and where it is: u_GI.HistoryRegions.x of
 // them): a probe near one keeps a short history.
 struct GIHistoryRegion
@@ -85,6 +89,21 @@ struct GIHistoryRegion
 StructuredBuffer<GIHistoryRegion> u_HistoryRegions : register(t61);
 
 #define ST_GI_REDUCE_GROUP 64u
+
+// The history's tuning (RenderData::c_GIHistory*, which SceneRenderer passes in GlobalIlluminationConstants::HistoryTuning).
+#define ST_GI_HISTORY_CHANGE u_GI.HistoryTuning[0].xy        // c_GIHistoryChange
+#define ST_GI_HISTORY_DRIFT u_GI.HistoryTuning[0].zw         // c_GIHistoryDrift
+#define ST_GI_HISTORY_DRIFT_RATE u_GI.HistoryTuning[1].x     // c_GIHistoryDriftRate
+#define ST_GI_HISTORY_DRIFT_CLAMP u_GI.HistoryTuning[1].y    // c_GIHistoryDriftClamp
+#define ST_GI_HISTORY_NOISE_FRAMES u_GI.HistoryTuning[1].z   // c_GIHistoryNoiseFrames
+#define ST_GI_HISTORY_NOISE_CLAMP u_GI.HistoryTuning[1].w    // c_GIHistoryNoiseClamp
+#define ST_GI_HISTORY_NOISE_INITIAL u_GI.HistoryTuning[2].x  // c_GIHistoryNoiseInitial
+#define ST_GI_HISTORY_NOISE_FLOOR u_GI.HistoryTuning[2].y    // c_GIHistoryNoiseFloor
+#define ST_GI_HISTORY_MOVE u_GI.HistoryTuning[2].z           // c_GIHistoryMove
+#define ST_GI_HISTORY_MOVER_FRAMES u_GI.HistoryTuning[2].w   // c_GIHistoryMoverFrames
+#define ST_GI_HISTORY_MOVER_REACH u_GI.HistoryTuning[3].xy   // c_GIHistoryMoverReach
+#define ST_GI_HISTORY_OUTPUT_FRAMES u_GI.HistoryTuning[3].z  // c_GIHistoryOutputFrames
+#define ST_GI_HISTORY_MOVER_NOISE u_GI.HistoryTuning[3].w    // c_GIHistoryMoverNoise
 
 groupshared float4 s_Faces[ST_GI_REDUCE_GROUP][6];
 // Each direction's distance moments: its mean and mean square (ST_GI_FIELD_DIRECTIONS directions, the layout's 8 x 8).
@@ -128,8 +147,7 @@ float PreciseSmoothstep(float edge0, float edge1, float x)
 
 // The weight this frame's light takes in a probe's history (1: it starts again), and the history's state updated, per face of
 // the probe (decided on the faces' luminance). `frames` the frames the history accumulated (0: none to go on from; at most
-// `longest`: the frame's u_GI.LatticeOffset.w, c_GIHistoryFrames or 1 while the bounces build up, fewer near something that
-// moves), `noise`
+// `longest`: the frame's u_GI.HistoryLimits.x, fewer near something that moves), `noise`
 // each face's frame-to-frame spread, `lastChange` each face's distance from its history the frame before (in its spreads,
 // signed), `drift` a running mean of those distances, `lastLight` each face's light the frame before, `newLight` and
 // `oldLight` the faces' light this frame and in the history.
@@ -177,7 +195,11 @@ float UpdateHistory(inout float frames, inout float noise[6], inout float lastCh
 		z[face] = distance;
 		if (distance * lastChange[face] > 0.0)
 			change = max(change, PreciseSmoothstep(ST_GI_HISTORY_CHANGE.x, ST_GI_HISTORY_CHANGE.y, min(abs(distance), abs(lastChange[face]))));
-		precise float drifted = drift[face] + (clamp(distance, -ST_GI_HISTORY_DRIFT_CLAMP, ST_GI_HISTORY_DRIFT_CLAMP) - drift[face]) * ST_GI_HISTORY_DRIFT_RATE;
+		// The drift follows what lies within ST_GI_HISTORY_DRIFT_CLAMP spreads: further frames are outliers the history must
+		// average (a probe that catches a small bright source in some of the turns, which come round again every
+		// c_GIHistoryTurns frames and would push the drift past its threshold in each cycle) or a step the change test takes.
+		float drifting = abs(distance) > ST_GI_HISTORY_DRIFT_CLAMP ? 0.0 : distance;
+		precise float drifted = drift[face] + (drifting - drift[face]) * ST_GI_HISTORY_DRIFT_RATE;
 		drift[face] = drifted;
 		change = max(change, PreciseSmoothstep(ST_GI_HISTORY_DRIFT.x, ST_GI_HISTORY_DRIFT.y, abs(drifted)));
 	}
@@ -244,7 +266,7 @@ float4 MergeParents(uint3 probe, uint2 texel, uint a)
 {
 	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
 	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor(GetParentCoordinate(probe, 0u)));
+	int3 base = int3(floor((float3(probe) - 0.5) * 0.5));
 	uint parentDirections = u_Pass.ParentGrid.w;
 	uint children = max(parentDirections / a, 1u);
 	precise float4 sum = float4(0.0, 0.0, 0.0, 0.0);
@@ -267,11 +289,59 @@ float4 MergeParents(uint3 probe, uint2 texel, uint a)
 	return merged;
 }
 
-// A history texel blended toward this frame's value by its weight (1: this frame's alone).
+// A value whose components that are not finite (an overflow, a fault upstream) are zero: a frame's NaN would stay in a history
+// for good (a NaN blends to NaN, and no change test sees it).
+float4 FiniteOrZero(float4 value)
+{
+	return select(isfinite(value), value, float4(0.0, 0.0, 0.0, 0.0));
+}
+
+// A running mean (single precision) blended toward this frame's value by its weight (1, or a history that is not finite: this
+// frame's alone).
 float4 BlendHistory(float4 history, float4 value, float weight)
 {
-	precise float4 blended = weight >= 1.0 ? value : history + (value - history) * weight;
+	if (weight >= 1.0 || !all(isfinite(history)))
+		return value;
+	precise float4 blended = history + (value - history) * weight;
 	return blended;
+}
+
+// A half one step from `from` toward `to` in the halves' order (their bits; they differ).
+uint StepHalf(uint from, uint to)
+{
+	int a = (from & 0x8000u) != 0u ? -int(from & 0x7FFFu) : int(from & 0x7FFFu);
+	int b = (to & 0x8000u) != 0u ? -int(to & 0x7FFFu) : int(to & 0x7FFFu);
+	a += b > a ? 1 : -1;
+	return a < 0 ? (uint(-a) | 0x8000u) : uint(a);
+}
+
+// What is drawn (a half texture) blended toward the running mean by its weight, as the halves it is stored as: where the blend
+// rounds back to what is drawn but the mean's half differs, it steps one unit in the last place toward it, so what is drawn
+// reaches the mean's half instead of stopping as far short of it as the weight's rounding allows (64 units at a weight of
+// 1/128: 3-6% of the light).
+float4 BlendDrawn(float4 drawn, float4 mean, float weight)
+{
+	if (weight >= 1.0 || !all(isfinite(drawn)))
+		return mean;
+	precise float4 blended = drawn + (mean - drawn) * weight;
+	// The halves' bits through PackHalf2x16 (f32tof16 would need 16-bit types, which not every accepted device enables).
+	uint2 olds = uint2(PackHalf2x16(drawn.xy), PackHalf2x16(drawn.zw));
+	uint2 wanteds = uint2(PackHalf2x16(mean.xy), PackHalf2x16(mean.zw));
+	uint2 storeds = uint2(PackHalf2x16(blended.xy), PackHalf2x16(blended.zw));
+	uint2 results = uint2(0u, 0u);
+	[unroll]
+	for (uint component = 0u; component < 4u; component++)
+	{
+		uint shift = (component & 1u) * 16u;
+		uint pair = component >> 1;
+		uint old = (olds[pair] >> shift) & 0xFFFFu;
+		uint wanted = (wanteds[pair] >> shift) & 0xFFFFu;
+		uint stored = (storeds[pair] >> shift) & 0xFFFFu;
+		if (stored == old && wanted != old)
+			stored = StepHalf(old, wanted);
+		results[pair] |= stored << shift;
+	}
+	return float4(UnpackHalf2x16(results.x), UnpackHalf2x16(results.y));
 }
 
 [numthreads(ST_GI_REDUCE_GROUP, 1, 1)]
@@ -359,7 +429,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		for (uint thread = 0u; thread < ST_GI_REDUCE_GROUP; thread++)
 			sum += s_Faces[thread][index];
 		precise float4 face = sum * u_GI.FaceWeights[index >> 2][index & 3u];
-		s_NewFaces[index] = face;
+		s_NewFaces[index] = FiniteOrZero(face);
 		s_OldFaces[index] = inside ? o_FieldMean[faceTexel] : float4(0.0, 0.0, 0.0, 0.0);
 	}
 	// The irradiance's coefficients: a thread each, over every direction (none of a dead probe, whose threads wrote no
@@ -393,7 +463,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		// below holds what the 64 directions' quadrature may add to that: a coefficient at the format's largest value is a
 		// little wrong and finite.
 		float lobe = coefficient == 0u ? 0.282095 : coefficient < 4u ? 2.0 / 3.0 : 0.25;
-		irradiance = clamp(sum * lobe, -65504.0, 65504.0);
+		irradiance = clamp(FiniteOrZero(sum * lobe), -65504.0, 65504.0);
 	}
 	// The depth tile's interior: the rays' a x a (the layout's 8 x 8 directions: a thread a texel, the group's 64), each texel's
 	// moments filtered from the rays around its fixed axis by the cosine between them to ST_GI_FIELD_DEPTH_SHARPNESS (about half
@@ -442,7 +512,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		float weight = 1.0;
 		float outputWeight = 1.0;
-		float longest = u_GI.LatticeOffset.w;
+		float longest = u_GI.HistoryLimits.x;
 		if (inside)
 		{
 			uint3 stateTexel = uint3(stored.x * ST_GI_HISTORY_STATE_TEXELS, stored.y, stored.z);
@@ -453,8 +523,17 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			float4 stateD = o_State[stateTexel + uint3(4u, 0u, 0u)];
 			float4 stateE = o_State[stateTexel + uint3(5u, 0u, 0u)];
 			float4 stateF = o_State[stateTexel + uint3(6u, 0u, 0u)];
-			float frames = continues ? state.x : 0.0;
-			bool relocated = frames > 0.0 && length(move - state.yzw) > ST_GI_HISTORY_MOVE * spacing;
+			// A history that holds anything not finite (a fault) starts again.
+			bool finite = all(isfinite(state)) && all(isfinite(stateA)) && all(isfinite(stateB)) && all(isfinite(stateC)) && all(isfinite(stateD))
+				&& all(isfinite(stateE)) && all(isfinite(stateF));
+			[unroll]
+			for (uint face = 0u; face < 6u; face++)
+				finite = finite && all(isfinite(s_OldFaces[face]));
+			float frames = continues && finite ? state.x : 0.0;
+			precise float3 moved = move - state.yzw;
+			precise float movedSquared = (moved.x * moved.x + moved.y * moved.y) + moved.z * moved.z;
+			precise float reach = ST_GI_HISTORY_MOVE * spacing;
+			bool relocated = frames > 0.0 && movedSquared > reach * reach;
 			if (relocated)
 				frames = 0.0; // Relocated: what it accumulated was seen from elsewhere.
 			float lastChange[6] = { stateA.x, stateA.y, stateA.z, stateA.w, stateB.x, stateB.y };
@@ -524,15 +603,16 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		float4 mean = BlendHistory(s_OldFaces[index], s_NewFaces[index], weight);
 		o_FieldMean[faceTexel] = mean;
-		o_Field[faceTexel] = BlendHistory(o_Field[faceTexel], mean, s_OutputWeight);
-		o_FrameField[faceTexel] = s_NewFaces[index];
+		o_Field[faceTexel] = BlendDrawn(o_Field[faceTexel], mean, s_OutputWeight);
+		if (u_GI.HistoryLimits.y > 0.0)
+			o_FrameField[faceTexel] = s_NewFaces[index];
 	}
 	if (index >= 6u && index < 15u)
 	{
 		uint3 texel = uint3(stored.x * 3u + coefficient % 3u, stored.y * 3u + coefficient / 3u, stored.z);
 		float4 mean = BlendHistory(o_IrradianceMean[texel], irradiance, weight);
 		o_IrradianceMean[texel] = mean;
-		o_Irradiance[texel] = BlendHistory(o_Irradiance[texel], mean, s_OutputWeight);
+		o_Irradiance[texel] = BlendDrawn(o_Irradiance[texel], mean, s_OutputWeight);
 	}
 	// The depth tile's interior blended as moments (the mean and the mean square), then its border: interior texels repeated
 	// across the octahedron's edges, copied from what the group wrote.
@@ -545,7 +625,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			float2 history = UnpackHalf2x16(o_Depth[texel]);
 			float spread = 2.0 * sqrt(history.y) + 0.25 * spacing;
 			float depthWeight = depth.x < history.x - spread ? 1.0 : depth.x > history.x + spread ? max(weight, 0.5) : weight;
-			precise float2 moments = lerp(float2(history.x, history.y + history.x * history.x), float2(depth.x, depth.y + depth.x * depth.x), depthWeight);
+			precise float2 old = float2(history.x, history.y + history.x * history.x);
+			precise float2 fresh = float2(depth.x, depth.y + depth.x * depth.x);
+			precise float2 moments = old + (fresh - old) * depthWeight;
 			blended = float2(moments.x, max(moments.y - moments.x * moments.x, 0.0));
 		}
 		uint halves = PackHalf2x16(blended);
