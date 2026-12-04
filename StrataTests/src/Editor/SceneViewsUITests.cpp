@@ -1026,9 +1026,8 @@ TEST_SUITE("Editor.UI.Views.Tools")
 		REQUIRE(cube);
 		CHECK(cube.GetName() == "Cube");
 		CHECK(context.GetUndoStack().GetHistory().size() == steps + 1);
-		// Its bottom on the cursor, along the cursor's up axis.
-		const glm::vec3 up = glm::normalize(context.GetSceneCursor().Rotation * glm::vec3(0.0f, 1.0f, 0.0f));
-		CHECK(Math::IsNearlyEqual(cube.GetComponent<TransformComponent>().Translation, cursor + up * 0.5f, 1e-3f));
+		// Its bottom on the cursor, aligned to the world.
+		CHECK(Math::IsNearlyEqual(cube.GetComponent<TransformComponent>().Translation, cursor + glm::vec3(0.0f, 0.5f, 0.0f), 1e-3f));
 	}
 
 	TEST_CASE("The status bar's keys follow the view under the mouse: a locked view's drags pan, a resize drag in view 2 shows its keys")

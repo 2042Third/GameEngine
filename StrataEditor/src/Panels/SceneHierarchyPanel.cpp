@@ -119,8 +119,8 @@ namespace Strata
 		}
 
 		// Where a new top-level entity of a preset goes: resting on `at` (its mesh's bounds touching the surface), else on the 3D
-		// cursor while it shows (as Blender adds at its cursor; its up axis the surface's normal), else on the surface under the
-		// view's pivot.
+		// cursor while it shows (as Blender adds at its cursor, aligned to the world: the cursor's rotation, which Shift+right
+		// click never sets, is no surface's), else on the surface under the view's pivot.
 		glm::vec3 PlacePreset(EditorContext& context, const EntityPreset& preset, const std::optional<EditorPlacement::Surface>& at)
 		{
 			const SceneCursor& cursor = context.GetSceneCursor();
@@ -128,7 +128,7 @@ namespace Strata
 			if (at)
 				surface = *at;
 			else if (cursor.Visible)
-				surface = { cursor.Position, glm::normalize(cursor.Rotation * glm::vec3(0.0f, 1.0f, 0.0f)), true };
+				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
 			else
 				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
 			AABB bounds;

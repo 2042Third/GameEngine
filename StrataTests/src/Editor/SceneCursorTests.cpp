@@ -756,5 +756,40 @@ TEST_SUITE("Editor.UI.Shaping")
 		REQUIRE(context.GetSceneCursor().Visible);
 		CHECK(context.GetSceneCursor().Position == glm::vec3(5.0f, 0.0f, -4.0f));
 	}
+
+	TEST_CASE("The Hierarchy's Create menu and the view's right click put a new cube on the shown cursor, upright whatever the cursor's turn")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		// A cursor turned on its side (as Cursor to Active leaves it after a tilted entity).
+		const glm::vec3 cursor(4.0f, 1.0f, -3.0f);
+		editor.Run("viewport.setCursor", { { "position", { cursor.x, cursor.y, cursor.z } }, { "rotation", { 0.0, 0.0, 90.0 } } });
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		context.GetUndoStack().Clear();
+
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		REQUIRE(editor.Click("Create.Cube"));
+		editor.Frames(2);
+		Entity fromHierarchy = context.GetPrimarySelection();
+		REQUIRE(fromHierarchy);
+		CHECK(Near(fromHierarchy.GetComponent<TransformComponent>().Translation, cursor + glm::vec3(0.0f, 0.5f, 0.0f), 1e-3f));
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+
+		// A right click without a move in the view, nothing selected: the Create menu, at the same place.
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, -1.0f, 0.0f)));
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Create.Cube").has_value());
+		REQUIRE(editor.Click("Create.Cube"));
+		editor.Frames(2);
+		Entity fromView = context.GetPrimarySelection();
+		REQUIRE(fromView);
+		CHECK(fromView.GetUUID() != fromHierarchy.GetUUID());
+		CHECK(Near(fromView.GetComponent<TransformComponent>().Translation, cursor + glm::vec3(0.0f, 0.5f, 0.0f), 1e-3f));
+		CHECK(context.GetUndoStack().GetHistory().size() == 2);
 	}
 }
