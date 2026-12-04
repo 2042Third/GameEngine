@@ -233,14 +233,14 @@ namespace Strata
 		return true;
 	}
 
-	std::vector<uint32_t> EditorViewport::GetShownViews() const
+	SceneViewSlots EditorViewport::GetShownViews() const
 	{
 		if (m_MaximizedFrom)
 			return { m_ActiveView };
 		return GetLayoutViews(m_Layout);
 	}
 
-	std::vector<uint32_t> EditorViewport::GetLayoutViews(SceneLayout layout)
+	SceneViewSlots EditorViewport::GetLayoutViews(SceneLayout layout)
 	{
 		switch (layout)
 		{
@@ -256,11 +256,11 @@ namespace Strata
 
 	bool EditorViewport::IsViewShown(uint32_t slot) const
 	{
-		const std::vector<uint32_t> shown = GetShownViews();
+		const SceneViewSlots shown = GetShownViews();
 		return std::find(shown.begin(), shown.end(), slot) != shown.end();
 	}
 
-	void EditorViewport::SetLayout(SceneLayout layout, EditorContext* context)
+	void EditorViewport::SetLayout(SceneLayout layout)
 	{
 		const bool changed = layout != m_Layout || m_MaximizedFrom.has_value();
 		// What Quad returns to when it is left (Ctrl+Alt+Q).
@@ -271,8 +271,8 @@ namespace Strata
 		m_Layout = layout;
 		for (uint32_t slot : GetShownViews())
 		{
-			if (slot != 1 && !GetView(slot).IsPrepared())
-				PrepareView(GetView(slot), layout, context);
+			if (slot != 1 && GetView(slot).GetPreparedLayout() != layout)
+				PrepareView(GetView(slot), layout);
 		}
 		KeepActiveViewShown();
 		if (changed)
@@ -310,7 +310,7 @@ namespace Strata
 		}
 	}
 
-	std::vector<SceneViewRect> EditorViewport::ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize) const
+	SceneViewRects EditorViewport::ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize) const
 	{
 		// Whole units: the sub-views' images sit on pixel boundaries and the gaps between them stay as wide as asked.
 		const glm::vec2 area = glm::max(glm::floor(size), glm::vec2(0.0f));
@@ -355,10 +355,10 @@ namespace Strata
 		}
 	}
 
-	void EditorViewport::PrepareView(SceneView& view, SceneLayout layout, EditorContext* context)
+	void EditorViewport::PrepareView(SceneView& view, SceneLayout layout)
 	{
-		// The axis the view starts with in this layout: Side by Side's second view looks down, Stacked's from the front, and
-		// Quad's three are Blender's Top, Front and Right, their rotation locked.
+		// The axis the view has in this layout: Side by Side's second view looks down, Stacked's from the front, and Quad's
+		// three are Blender's Top, Front and Right, their rotation locked.
 		SceneViewAxis axis = SceneViewAxis::Top;
 		bool locked = false;
 		if (layout == SceneLayout::Stacked)
@@ -368,16 +368,24 @@ namespace Strata
 			axis = view.GetSlot() == 2 ? SceneViewAxis::Top : (view.GetSlot() == 3 ? SceneViewAxis::Front : SceneViewAxis::Right);
 			locked = true;
 		}
-		// From slot 1's view of the scene: its target, distance and lens.
+		// From slot 1's view of the scene: its target, distance and lens, so the view shows what the person works on (an
+		// orthographic view as high as view 1's is at its target), as Blender's quad view starts.
 		EditorCamera camera = GetView(1).GetCamera();
 		camera.SetRotationLocked(false);
 		camera.SetProjection(CameraProjection::Perspective);
 		camera.SetAxisView(axis, true);
 		camera.SetRotationLocked(locked);
 		view.GetCamera() = camera;
-		view.SetPrepared(true);
-		if (context && context->GetActiveScene())
-			view.FrameScene(*context);
+		view.SetPreparedLayout(layout);
+	}
+
+	void EditorViewport::CenterOnFirstView(uint32_t slot)
+	{
+		const EditorCamera& first = GetView(1).GetCamera();
+		EditorCamera& camera = GetView(slot).GetCamera();
+		camera.SetTarget(first.GetTarget());
+		camera.SetDistance(first.GetDistance());
+		camera.SetClipPlanes(first.GetNear(), first.GetFar());
 	}
 
 	void EditorViewport::KeepActiveViewShown()
@@ -438,17 +446,6 @@ namespace Strata
 		}
 	}
 
-	bool EditorViewport::FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes)
-	{
-		const bool framed = GetView(1).FrameScene(context, outPendingMeshes);
-		for (uint32_t slot = 2; slot <= c_MaxViews; slot++)
-		{
-			if (GetView(slot).IsPrepared())
-				GetView(slot).FrameScene(context);
-		}
-		return framed;
-	}
-
 	void EditorViewport::StoreSceneCamera(AssetHandle scene)
 	{
 		for (SceneView& view : m_Views)
@@ -489,11 +486,24 @@ namespace Strata
 	uint32_t EditorViewport::ReleaseHiddenViews()
 	{
 		const SceneView::Clock::time_point now = Now();
+		// The views a maximized view hides count as shown while it shows: Ctrl+Space is meant to come back, often after
+		// minutes, and the layout should return with its history and GI warm (a panel behind another tab still lets all go).
+		const std::optional<SceneView::Clock::time_point> maximizedShown = m_MaximizedFrom ? GetActiveView().GetLastShown() : std::nullopt;
+		if (maximizedShown)
+		{
+			for (uint32_t slot : GetLayoutViews(*m_MaximizedFrom))
+			{
+				SceneView& view = GetView(slot);
+				if (view.FindRenderer() && (!view.GetLastShown() || *view.GetLastShown() < *maximizedShown))
+					view.MarkShown(*maximizedShown);
+			}
+		}
 		uint32_t released = 0;
 		for (SceneView& view : m_Views)
 			released += view.ReleaseIfHiddenSince(now) ? 1 : 0;
 		return released;
 	}
+
 	////////////////////////////////////////////////////////////////////////////////
 	// Persistence
 	////////////////////////////////////////////////////////////////////////////////

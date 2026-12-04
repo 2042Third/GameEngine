@@ -2,19 +2,22 @@
 
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/SceneView.h"
 #include "Editor/SceneViewActions.h"
-#include "Panels/ViewportToolbar.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
+#include <glm/glm.hpp>
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
 
 #include <array>
+#include <initializer_list>
 #include <string>
-#include <vector>
+#include <tuple>
+#include <utility>
 
 namespace Strata
 {
@@ -53,38 +56,74 @@ namespace Strata
 			{ KeymapActions::c_OrbitStepUp, 0.0f, KeymapActions::c_OrbitStepDegrees },
 			{ KeymapActions::c_OrbitStepDown, 0.0f, -KeymapActions::c_OrbitStepDegrees } } };
 
+		struct PanItem
+		{
+			const char* Action;
+			glm::vec2 Direction; // As EditorCamera::Pan's mouse movement (+Y down): the scene follows it, the view moves the other way
+		};
+
+		// The labels' probes, one per view (made once: the label is drawn every frame).
+		constexpr std::array<const char*, 4> c_LabelProbes = { "Viewport.Label.1", "Viewport.Label.2", "Viewport.Label.3", "Viewport.Label.4" };
+
+		// Pan Left moves the view to the left, so the scene moves right with it.
+		const std::array<PanItem, 4> c_PanItems = { {
+			{ KeymapActions::c_PanStepLeft, { 1.0f, 0.0f } },
+			{ KeymapActions::c_PanStepRight, { -1.0f, 0.0f } },
+			{ KeymapActions::c_PanStepUp, { 0.0f, 1.0f } },
+			{ KeymapActions::c_PanStepDown, { 0.0f, -1.0f } } } };
+
 	}
 
-	bool SceneViewMenu::HandleKeys(EditorCamera& camera, bool autoPerspective)
+	SceneViewMenu::KeyResult SceneViewMenu::HandleKeys(EditorCamera& camera, EditorCamera* turned, bool autoPerspective)
 	{
-		bool changed = false;
+		KeyResult result;
+		// Zooming and panning never turn a view: a locked one takes them too.
+		for (const auto& [action, steps] : { std::pair<const char*, float> { KeymapActions::c_ZoomStepIn, 1.0f }, { KeymapActions::c_ZoomStepOut, -1.0f } })
+		{
+			if (KeymapInput::IsPressed(action, KeymapInput::Route::Direct, true))
+			{
+				camera.Dolly(steps);
+				result.Moved = true;
+			}
+		}
+		for (const PanItem& item : c_PanItems)
+		{
+			if (KeymapInput::IsPressed(item.Action, KeymapInput::Route::Direct, true))
+			{
+				// In a view one unit high: the step is its share of the view's height.
+				camera.Pan(item.Direction * KeymapActions::c_PanStepFraction, 1.0f);
+				result.Moved = true;
+			}
+		}
+		if (!turned)
+			return result;
 		for (const AxisItem& item : c_AxisItems)
 		{
 			if (KeymapInput::IsPressed(item.Action))
 			{
-				camera.SetAxisView(item.Axis, autoPerspective);
-				changed = true;
+				turned->SetAxisView(item.Axis, autoPerspective);
+				result.Turned = true;
 			}
 		}
 		if (KeymapInput::IsPressed(KeymapActions::c_ToggleProjection))
 		{
-			camera.ToggleProjection();
-			changed = true;
+			turned->ToggleProjection();
+			result.Turned = true;
 		}
 		for (const StepItem& item : c_StepItems)
 		{
 			if (KeymapInput::IsPressed(item.Action, KeymapInput::Route::Direct, true))
 			{
-				camera.OrbitStep(item.Yaw, item.Pitch);
-				changed = true;
+				turned->OrbitStep(item.Yaw, item.Pitch);
+				result.Turned = true;
 			}
 		}
 		if (KeymapInput::IsPressed(KeymapActions::c_ViewOpposite))
 		{
-			camera.ShowOppositeSide();
-			changed = true;
+			turned->ShowOppositeSide();
+			result.Turned = true;
 		}
-		return changed;
+		return result;
 	}
 
 	const char* SceneViewMenu::GetLabel(const EditorCamera& camera, bool sceneCamera)
@@ -100,25 +139,45 @@ namespace Strata
 	}
 
 	SceneViewRequest SceneViewMenu::DrawLabel(uint32_t slot, const ImVec2& position, EditorCamera& camera, ViewportSettings& settings, bool sceneCamera,
-		bool autoPerspective, bool hasSelection, float& outBottom)
+		bool autoPerspective, bool hasSelection, bool active, std::string& text, float& outBottom)
 	{
 		SceneViewRequest request;
 		ImGui::PushID(static_cast<int>(slot));
-		// A text box as the other overlays are (the image's colors never hide it), with a button under it that opens the menu:
-		// a click on it is the label's, never a pick of what is behind it (ImGui counts the button as the hovered item).
-		const std::vector<std::string> lines = { camera.IsRotationLocked() && !sceneCamera
-			? fmt::format("{} {}", Icons::Lock, GetLabel(camera, sceneCamera)) : std::string(GetLabel(camera, sceneCamera)) };
-		const ImVec2 padding = ImGui::GetStyle().FramePadding;
-		const ImVec2 size(ImGui::CalcTextSize(lines[0].c_str()).x + padding.x * 2.0f, ImGui::GetTextLineHeightWithSpacing() + padding.y * 2.0f);
+		// The name (with the lock of a locked view) and a chevron, in a box as the other overlays are (the image's colors never
+		// hide it), with a button under it that opens the menu: a click on it is the label's, never a pick of what is behind it
+		// (ImGui counts the button as the hovered item).
+		text.clear();
+		if (camera.IsRotationLocked() && !sceneCamera)
+		{
+			text += Icons::Lock;
+			text += ' ';
+		}
+		text += GetLabel(camera, sceneCamera);
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const ImVec2 padding = style.FramePadding;
+		const float textWidth = ImGui::CalcTextSize(text.c_str()).x;
+		const float chevronWidth = ImGui::CalcTextSize(Icons::ChevronDown).x;
+		const ImVec2 size(textWidth + style.ItemInnerSpacing.x + chevronWidth + padding.x * 2.0f, ImGui::GetTextLineHeightWithSpacing() + padding.y * 2.0f);
 		ImGui::SetCursorScreenPos(position);
 		const bool clicked = ImGui::InvisibleButton("ViewLabel", size);
 		const bool hovered = ImGui::IsItemHovered();
 		request.LabelHovered = hovered || ImGui::IsItemActive();
 		const UI::ThemeColors& colors = UI::GetThemeColors();
-		ViewportToolbar::DrawTextBox(ImGui::GetWindowDrawList(), position, lines, hovered ? colors.Text : colors.TextSecondary);
-		UI::ItemProbe::Record(fmt::format("Viewport.Label.{}", slot), true, 0, lines[0]);
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		// Raised like a control while hovered, so it reads as the menu it opens.
+		drawList->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), ImGui::GetColorU32(hovered ? colors.Control : colors.Overlay),
+			style.FrameRounding);
+		const ImVec4& textColor = active ? colors.Accent : (hovered ? colors.Text : colors.TextSecondary);
+		drawList->AddText(ImVec2(position.x + padding.x, position.y + padding.y), ImGui::GetColorU32(textColor), text.c_str());
+		drawList->AddText(ImVec2(position.x + padding.x + textWidth + style.ItemInnerSpacing.x, position.y + padding.y),
+			ImGui::GetColorU32(hovered ? colors.Text : colors.TextSecondary), Icons::ChevronDown);
+		UI::ItemProbe::Record(c_LabelProbes[slot >= 1 && slot <= c_LabelProbes.size() ? slot - 1 : 0], true, ImGui::GetColorU32(textColor), text);
 		if (hovered)
-			ImGui::SetTooltip("The view: perspective or orthographic, the axis views (the numpad keys), the rotation lock, framing and the game camera");
+		{
+			ImGui::SetTooltip("%s", active ? "The active view, whose settings the toolbar's chips change. Click: perspective or orthographic, the axis views "
+				"(the numpad keys), the rotation lock, this view's overlays, framing and the game camera"
+				: "Click: perspective or orthographic, the axis views (the numpad keys), the rotation lock, this view's overlays, framing and the game camera");
+		}
 		if (clicked)
 			ImGui::OpenPopup("ViewMenu");
 		outBottom = position.y + size.y;
@@ -142,8 +201,18 @@ namespace Strata
 			ImGui::Separator();
 			if (ImGui::MenuItem("Lock rotation", nullptr, camera.IsRotationLocked()))
 				camera.SetRotationLocked(!camera.IsRotationLocked());
-			ImGui::SetItemTooltip("Orbit and fly drags pan the view instead");
+			ImGui::SetItemTooltip("Orbit and fly drags pan the view instead; the numpad's turning keys turn the first view that is not locked");
 			UI::ItemProbe::Record(menu + ".Lock");
+			// This view's own overlays, so that a view other than the active one changes without a click into it first.
+			ImGui::SeparatorText("This view shows");
+			for (const auto& [label, value, probe] : { std::tuple<const char*, bool*, const char*> { "Grid", &settings.ShowGrid, ".Grid" },
+				{ "Selection outline", &settings.ShowSelectionOutline, ".Outline" }, { "Gizmos", &settings.ShowSceneGizmos, ".Gizmos" },
+				{ "Stats", &settings.ShowStats, ".Stats" } })
+			{
+				if (ImGui::MenuItem(label, nullptr, *value))
+					*value = !*value;
+				UI::ItemProbe::Record(menu + probe);
+			}
 			ImGui::Separator();
 			if (ImGui::MenuItem("Frame Selection", KeymapInput::GetShortcutText(KeymapActions::c_FrameSelection), false, hasSelection))
 				request.FrameSelection = true;

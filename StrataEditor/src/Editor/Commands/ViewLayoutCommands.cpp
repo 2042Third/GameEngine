@@ -127,8 +127,8 @@ namespace Strata
 
 		registry.Register({ "viewport.setLayout",
 			"Changes the Scene view's layout (a view change: no undo step, the scene is unchanged) and returns it like viewport.getLayout. A view a "
-			"layout shows for the first time looks along its axis and frames the scene (side by side: 2 Top; stacked: 2 Front; quad: 2 Top, 3 "
-			"Front, 4 Right, orthographic with their rotation locked); leaving a layout keeps every view's camera. Applied in order: layout (ends "
+			"layout shows after another layout (or none) showed it takes that layout's role, orthographic at view 1's target and distance (side by "
+			"side: 2 Top; stacked: 2 Front; quad: 2 Top, 3 Front, 4 Right, their rotation locked); every other view keeps its camera. Applied in order: layout (ends "
 			"a maximized view), maximized, activeView, split; invalid input changes nothing.",
 			ObjectSchema({
 				{ "layout", LayoutSchema("\"single\", \"sideBySide\", \"stacked\" or \"quad\" (case ignored)") },
@@ -172,7 +172,7 @@ namespace Strata
 
 				// What will show, checked before anything changes: the layout given, else the one a maximized view returns to.
 				const SceneLayout base = layout.value_or(viewport.GetMaximizedFrom().value_or(viewport.GetLayout()));
-				std::vector<uint32_t> shown = EditorViewport::GetLayoutViews(base);
+				SceneViewSlots shown = EditorViewport::GetLayoutViews(base);
 				if (maximized && *maximized > 0)
 				{
 					const uint32_t slot = static_cast<uint32_t>(*maximized);
@@ -180,7 +180,7 @@ namespace Strata
 						return EditorCommandResult::Fail("The single layout shows one view already: there is no view to maximize");
 					if (std::find(shown.begin(), shown.end(), slot) == shown.end())
 						return EditorCommandResult::Fail(fmt::format("View {} does not show in the {} layout, so it cannot be maximized", slot, SceneLayoutToString(base)));
-					shown = { slot };
+					shown = SceneViewSlots { slot };
 				}
 				else if (!layout && !maximized)
 				{
@@ -190,7 +190,7 @@ namespace Strata
 					return EditorCommandResult::Fail(fmt::format("View {} does not show, so it cannot be the active view", *activeView));
 
 				if (layout)
-					viewport.SetLayout(*layout, &context);
+					viewport.SetLayout(*layout);
 				if (maximized)
 				{
 					if (viewport.GetMaximizedFrom())

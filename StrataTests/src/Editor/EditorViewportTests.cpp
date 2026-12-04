@@ -1259,8 +1259,15 @@ TEST_SUITE("Editor.Viewport")
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory) } });
 			CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(0.0f)));
 			movedCamera = harness.Run("camera.set", { { "position", { 2, 3, 4 } }, { "target", { 0, 0.5f, 0 } } });
+			harness.Run("viewport.setLayout", { { "layout", "quad" } });
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", second } });
 			CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(50.0f, 0.0f, 0.0f)));
+			// The quad's other views start on a scene they never showed where view 1 looks, along their axes.
+			const nlohmann::json front = harness.Run("camera.get", { { "view", 3 } });
+			CHECK(Near(ToVec3(front["target"]), glm::vec3(50.0f, 0.0f, 0.0f)));
+			CHECK(front["axis"] == "front");
+			CHECK(front["locked"] == true);
+			harness.Run("viewport.setLayout", { { "layout", "single" } });
 
 			// Back to the first scene: the view it was left with.
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", first } });

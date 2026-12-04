@@ -236,7 +236,7 @@ namespace Strata
 			{ "Camera", m_Camera.ToJson() },
 			{ "Cameras", std::move(cameras) },
 			{ "Settings", m_Settings.ToJson() },
-			{ "Prepared", m_Prepared }
+			{ "PreparedFor", m_PreparedLayout ? nlohmann::json(SceneLayoutToString(*m_PreparedLayout)) : nlohmann::json(nullptr) }
 		};
 	}
 
@@ -277,18 +277,18 @@ namespace Strata
 				sceneCameras.insert_or_assign(*scene, sceneCamera);
 			}
 		}
-		bool prepared = false;
-		if (const nlohmann::json* preparedJson = JsonUtils::Find(json, "Prepared"))
+		std::optional<SceneLayout> prepared;
+		if (const nlohmann::json* preparedJson = JsonUtils::Find(json, "PreparedFor"); preparedJson && !preparedJson->is_null())
 		{
-			if (!preparedJson->is_boolean())
-				return fail("'Prepared' must be true or false");
-			prepared = preparedJson->get<bool>();
+			prepared = preparedJson->is_string() ? SceneLayoutFromString(preparedJson->get<std::string>()) : std::nullopt;
+			if (!prepared || *prepared == SceneLayout::Single)
+				return fail("'PreparedFor' must be null, \"sideBySide\", \"stacked\" or \"quad\"");
 		}
 		m_Camera = camera;
 		m_Settings = settings;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera.reset();
-		m_Prepared = prepared;
+		m_PreparedLayout = prepared;
 		return true;
 	}
 
@@ -311,7 +311,7 @@ namespace Strata
 		if (m_Slot != 1)
 			m_Settings.Quality = ViewportQuality::Medium;
 		m_Pick.reset();
-		m_Prepared = false;
+		m_PreparedLayout.reset();
 	}
 
 }

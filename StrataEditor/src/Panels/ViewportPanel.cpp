@@ -76,7 +76,37 @@ namespace Strata
 		// active view's outline, in text heights.
 		constexpr float c_SplitterGapInFontSizes = 1.0f / 7.0f;
 		constexpr float c_SplitterGrabInFontSizes = 0.5f;
-		constexpr float c_ActiveOutlineInFontSizes = 1.0f / 14.0f;
+		// The active view's outline (at least two pixels: a hairline does not show at a glance which view the chips change).
+		constexpr float c_ActiveOutlineInFontSizes = 1.0f / 7.0f;
+		constexpr float c_MinActiveOutlinePixels = 2.0f;
+
+		// Per-view ids, made once (the views are drawn every frame).
+		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_ImageProbes = { "Viewport.Image", "Viewport.Image.2", "Viewport.Image.3",
+			"Viewport.Image.4" };
+		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_LegendProbes = { "Viewport.Legend", "Viewport.Legend.2", "Viewport.Legend.3",
+			"Viewport.Legend.4" };
+		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_SceneImageIds = { "SceneImage1", "SceneImage2", "SceneImage3", "SceneImage4" };
+
+		const char* GetSlotId(const std::array<const char*, EditorViewport::c_MaxViews>& ids, uint32_t slot)
+		{
+			return ids[slot >= 1 && slot <= EditorViewport::c_MaxViews ? slot - 1 : 0];
+		}
+
+		// The layout chip's text while one view is maximized: the layout it returns to, and that one view fills the panel.
+		const char* GetMaximizedLayoutName(SceneLayout layout)
+		{
+			switch (layout)
+			{
+				case SceneLayout::SideBySide:
+					return "Side by Side \xC2\xB7 maximized";
+				case SceneLayout::Stacked:
+					return "Stacked \xC2\xB7 maximized";
+				case SceneLayout::Quad:
+					return "Quad \xC2\xB7 maximized";
+				default:
+					return "Single";
+			}
+		}
 
 		float GetSplitterGap()
 		{
@@ -178,9 +208,11 @@ namespace Strata
 		const bool canvasMode = CanvasModeView::IsActive(context);
 		if (canvasMode && viewport.GetActiveViewSlot() != 1)
 		{
+			// Through the layout command, as every layout change the person makes.
+			nlohmann::json parameters = { { "activeView", 1 } };
 			if (viewport.GetMaximizedFrom())
-				viewport.ToggleMaximized(viewport.GetActiveViewSlot());
-			viewport.SetActiveView(1);
+				parameters["maximized"] = 0;
+			RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", parameters);
 		}
 		// A panel with no room under its toolbar (a window shrunk to almost nothing) draws nothing. The cursor moves to the image
 		// area only when it follows: ImGui refuses a window whose cursor was moved past its contents without an item there.
@@ -202,8 +234,8 @@ namespace Strata
 		// The area's background shows in the gaps between the sub-views.
 		drawList->AddRectFilled(m_AreaMin, ImVec2(m_AreaMin.x + m_AreaSize.x, m_AreaMin.y + m_AreaSize.y), ImGui::GetColorU32(colors.Chrome));
 		if (!canvasMode)
-			DrawSplitters(context, m_AreaMin, m_AreaSize);
-		const std::vector<SubView*> shown = LayOutSubViews(context, m_AreaMin, m_AreaSize, canvasMode);
+			DrawSplitters(panelContext, m_AreaMin, m_AreaSize);
+		const SceneViewList<SubView*> shown = LayOutSubViews(panelContext, m_AreaMin, m_AreaSize, canvasMode);
 		UpdateAgentFlash(context);
 		m_Drag.reset();
 		SubView* keyTarget = FindKeyTarget(context, shown);
@@ -251,19 +283,21 @@ namespace Strata
 		return m_SubViews[slot >= 1 && slot <= EditorViewport::c_MaxViews ? slot - 1 : 0];
 	}
 
-	std::vector<ViewportPanel::SubView*> ViewportPanel::LayOutSubViews(EditorContext& context, const ImVec2& areaMin, const ImVec2& areaSize, bool canvasMode)
+	SceneViewList<ViewportPanel::SubView*> ViewportPanel::LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize,
+		bool canvasMode)
 	{
+		EditorContext& context = panelContext.Context;
 		EditorViewport& viewport = context.GetViewport();
 		const float gap = GetSplitterGap();
-		std::vector<SceneViewRect> rects = canvasMode
-			? std::vector<SceneViewRect> { SceneViewRect { 1, glm::vec2(areaMin.x, areaMin.y), glm::floor(glm::vec2(areaSize.x, areaSize.y)) } }
+		const SceneViewRects rects = canvasMode
+			? SceneViewRects { SceneViewRect { 1, glm::vec2(areaMin.x, areaMin.y), glm::floor(glm::vec2(areaSize.x, areaSize.y)) } }
 			: viewport.ComputeViewRects(glm::vec2(areaMin.x, areaMin.y), glm::vec2(areaSize.x, areaSize.y), gap, ImGui::GetFontSize() * c_MinSubViewInFontSizes);
 		const ImVec2 viewportScale = ImGui::GetWindowViewport()->FramebufferScale;
 		const ImVec2 displayScale = ImGui::GetIO().DisplayFramebufferScale;
 		const glm::vec2 pixelScale = ViewportImageArea::ChoosePixelScale(glm::vec2(viewportScale.x, viewportScale.y), glm::vec2(displayScale.x, displayScale.y));
 		const bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
-		std::vector<SubView*> shown;
+		SceneViewList<SubView*> shown;
 		for (SubView& sub : m_SubViews)
 		{
 			const auto rect = std::find_if(rects.begin(), rects.end(), [&sub](const SceneViewRect& candidate) { return candidate.Slot == sub.Slot; });
@@ -281,23 +315,25 @@ namespace Strata
 			const ImVec2 min(rect->Min.x, rect->Min.y);
 			const ImVec2 max(rect->Min.x + rect->Size.x, rect->Min.y + rect->Size.y);
 			sub.Hovered = windowHovered && ImGui::IsMouseHoveringRect(min, max);
-			UI::ItemProbe::RecordRect(sub.Slot == 1 ? std::string("Viewport.Image") : fmt::format("Viewport.Image.{}", sub.Slot), min, max);
-			shown.push_back(&sub);
+			UI::ItemProbe::RecordRect(GetSlotId(c_ImageProbes, sub.Slot), min, max);
+			shown.Add(&sub);
 		}
-		// A press in a view makes it the active one, whose settings the toolbar shows (any button: a camera drag too).
+		// A press in a view makes it the active one, whose settings the toolbar shows (any button: a camera drag too), through
+		// the layout command as every layout change the person makes.
+		const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+			|| ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
 		for (SubView* sub : shown)
 		{
-			const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)
-				|| ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
-			if (sub->Hovered && pressed && !IsAnotherItemInUse())
-				viewport.SetActiveView(sub->Slot);
+			if (sub->Hovered && pressed && !IsAnotherItemInUse() && sub->Slot != viewport.GetActiveViewSlot())
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "activeView", sub->Slot } });
 		}
 		m_Hovered = std::any_of(shown.begin(), shown.end(), [](const SubView* sub) { return sub->Hovered; });
 		return shown;
 	}
 
-	void ViewportPanel::DrawSplitters(EditorContext& context, const ImVec2& areaMin, const ImVec2& areaSize)
+	void ViewportPanel::DrawSplitters(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize)
 	{
+		EditorContext& context = panelContext.Context;
 		EditorViewport& viewport = context.GetViewport();
 		if (viewport.GetMaximizedFrom())
 			return;
@@ -308,7 +344,7 @@ namespace Strata
 			return;
 		// Where the splits fall: the edges of view 1's rectangle that face another view.
 		const float minimum = ImGui::GetFontSize() * c_MinSubViewInFontSizes;
-		const std::vector<SceneViewRect> rects = viewport.ComputeViewRects(glm::vec2(areaMin.x, areaMin.y), glm::vec2(areaSize.x, areaSize.y),
+		const SceneViewRects rects = viewport.ComputeViewRects(glm::vec2(areaMin.x, areaMin.y), glm::vec2(areaSize.x, areaSize.y),
 			GetSplitterGap(), minimum);
 		const auto first = std::find_if(rects.begin(), rects.end(), [](const SceneViewRect& rect) { return rect.Slot == 1; });
 		if (first == rects.end())
@@ -329,6 +365,12 @@ namespace Strata
 			ImGui::InvisibleButton(id, ImVec2(max.x - min.x, max.y - min.y));
 			UI::ItemProbe::Record(id);
 			const bool active = ImGui::IsItemActive();
+			// The drag moved the split as a preview; its release stores it through the layout command, as the person's change.
+			if (ImGui::IsItemDeactivated())
+			{
+				const glm::vec2 split = viewport.GetSplit();
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "split", { split.x, split.y } } });
+			}
 			if (active || ImGui::IsItemHovered())
 			{
 				ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
@@ -354,7 +396,7 @@ namespace Strata
 		ImGui::SetCursorScreenPos(areaMin);
 	}
 
-	ViewportPanel::SubView* ViewportPanel::FindKeyTarget(EditorContext& context, const std::vector<SubView*>& shown)
+	ViewportPanel::SubView* ViewportPanel::FindKeyTarget(EditorContext& context, const SceneViewList<SubView*>& shown)
 	{
 		for (SubView* sub : shown)
 		{
@@ -505,7 +547,7 @@ namespace Strata
 		{
 			float labelBottom = overlayTop;
 			const SceneViewRequest request = SceneViewMenu::DrawLabel(sub.Slot, ImVec2(imageMin.x + margin, imageMin.y + margin), sceneView.GetCamera(),
-				settings, view && view->FromScene, m_Navigation.AutoPerspective, !context.GetSelection().empty(), labelBottom);
+				settings, view && view->FromScene, m_Navigation.AutoPerspective, !context.GetSelection().empty(), outlined, sub.LabelText, labelBottom);
 			overlayTop = labelBottom + margin;
 			if (request.LabelHovered)
 				sub.Click.reset();
@@ -519,8 +561,8 @@ namespace Strata
 		ImGui::PopClipRect();
 		if (outlined)
 		{
-			// The active view's hairline, inside its rectangle so that the splitters stay clear.
-			const float thickness = std::max(1.0f, std::floor(ImGui::GetFontSize() * c_ActiveOutlineInFontSizes));
+			// The active view's outline, inside its rectangle so that the splitters stay clear.
+			const float thickness = std::max(c_MinActiveOutlinePixels, std::floor(ImGui::GetFontSize() * c_ActiveOutlineInFontSizes));
 			drawList->AddRect(ImVec2(areaMin.x + thickness * 0.5f, areaMin.y + thickness * 0.5f), ImVec2(areaMax.x - thickness * 0.5f, areaMax.y - thickness * 0.5f),
 				ImGui::GetColorU32(colors.Accent), 0.0f, thickness);
 		}
@@ -678,6 +720,7 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		const EditorViewport& viewport = context.GetViewport();
 		const SceneLayout current = viewport.GetMaximizedFrom().value_or(viewport.GetLayout());
+		const bool maximized = viewport.GetMaximizedFrom().has_value();
 		struct LayoutItem
 		{
 			SceneLayout Layout;
@@ -685,7 +728,8 @@ namespace Strata
 		};
 		static constexpr std::array<LayoutItem, 4> c_Items = { { { SceneLayout::Single, Icons::Square }, { SceneLayout::SideBySide, Icons::Columns2 },
 			{ SceneLayout::Stacked, Icons::Rows2 }, { SceneLayout::Quad, Icons::Grid2X2 } } };
-		if (UI::Chip("Viewport.Layout", Icons::LayoutGrid, GetSceneLayoutName(current),
+		// A maximized view says so: one view fills the panel, and the chip names the layout it returns to.
+		if (UI::Chip("Viewport.Layout", maximized ? Icons::Maximize : Icons::LayoutGrid, maximized ? GetMaximizedLayoutName(current) : GetSceneLayoutName(current),
 			KeymapInput::WithShortcut("How many views the Scene view shows, and how; Ctrl+Space shows the view under the mouse alone and back",
 				KeymapActions::c_ToggleQuadView)))
 		{
@@ -701,6 +745,19 @@ namespace Strata
 				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "layout", SceneLayoutToString(item.Layout) } });
 			UI::ItemProbe::Record(fmt::format("Viewport.Layout.{}", SceneLayoutToString(item.Layout)));
 		}
+		ImGui::Separator();
+		// Ctrl+Space from the menu: the active view alone, or back to the layout.
+		const char* maximizeShortcut = KeymapInput::GetShortcutText(KeymapActions::c_MaximizeView);
+		if (maximized)
+		{
+			if (ImGui::MenuItem("Show the layout again", maximizeShortcut))
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", 0 } });
+		}
+		else if (ImGui::MenuItem("Maximize the active view", maximizeShortcut, false, current != SceneLayout::Single))
+		{
+			RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", viewport.GetActiveViewSlot() } });
+		}
+		UI::ItemProbe::Record("Viewport.Layout.Maximize", maximized || current != SceneLayout::Single);
 		ImGui::EndPopup();
 	}
 
@@ -1106,8 +1163,8 @@ namespace Strata
 		// At the image's bottom left.
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		const ImGuiStyle& style = ImGui::GetStyle();
-		const std::string id = sub.Slot == 1 ? std::string("Viewport.Legend") : fmt::format("Viewport.Legend.{}", sub.Slot);
-		UI::Legend(id.c_str(), ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note);
+		const char* id = GetSlotId(c_LegendProbes, sub.Slot);
+		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note);
 		ImGui::PopFont();
 	}
 
@@ -1166,8 +1223,26 @@ namespace Strata
 		const bool overOtherWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
 		if (overOtherWindow)
 			return;
-		if (SceneViewMenu::HandleKeys(view.GetCamera(), m_Navigation.AutoPerspective))
+		// A view whose rotation is locked (the quad view's axis views) only zooms and pans: the keys that turn a view turn the
+		// first shown view that is not locked, as in Blender's quad view.
+		SceneView* turned = &view;
+		if (view.GetCamera().IsRotationLocked())
+		{
+			turned = nullptr;
+			for (uint32_t slot : viewport.GetShownViews())
+			{
+				if (!viewport.GetView(slot).GetCamera().IsRotationLocked())
+				{
+					turned = &viewport.GetView(slot);
+					break;
+				}
+			}
+		}
+		const SceneViewMenu::KeyResult keys = SceneViewMenu::HandleKeys(view.GetCamera(), turned ? &turned->GetCamera() : nullptr, m_Navigation.AutoPerspective);
+		if (keys.Moved)
 			settings.PilotGameCamera = false;
+		if (keys.Turned)
+			turned->GetSettings().PilotGameCamera = false;
 		// The layout's keys, as Blender's: Ctrl+Alt+Q toggles the quad view (leaving it returns to the layout it came from), and
 		// Ctrl+Space shows this view alone and back. Both run viewport.setLayout, as the layout chip does. The canvas mode shows
 		// view 1 alone and keeps the layout.
@@ -1372,12 +1447,13 @@ namespace Strata
 		{
 			return other.get() != &tool && other->IsActive();
 		});
-		// One view's gizmo takes the mouse at a time: the one whose operation runs, else the hovered view's (with the mouse over
-		// no view, every gizmo stays as it looks, enabled), unless a camera drag runs, a tool claimed the mouse, or another
-		// tool's operation (here or in another view) runs. A handle of one view that reaches over a neighbour's edge is never
-		// grabbed from the neighbour.
-		const bool otherHovered = std::any_of(m_SubViews.begin(), m_SubViews.end(), [&sub](const SubView& other) { return &other != &sub && other.Hovered; });
-		const bool owner = IsToolActive(sub) || !otherHovered;
+		// One view's gizmo takes the mouse at a time: the one whose operation runs, else the hovered view's, unless a camera drag
+		// runs, a tool claimed the mouse, or another tool's operation (here or in another view) runs. A handle of one view that
+		// reaches over a neighbour's edge is never grabbed from the neighbour. With the mouse over no view the gizmos keep their
+		// colors (a disabled gizmo is drawn gray) except in the frame of a press, the only one in which ImGuizmo starts a drag:
+		// a press on the toolbar's background or another panel never grabs a handle that reaches there.
+		const bool anyHovered = std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& other) { return other.Hovered; });
+		const bool owner = IsToolActive(sub) || sub.Hovered || (!anyHovered && !ImGui::IsMouseClicked(ImGuiMouseButton_Left));
 		return ViewportToolContext {
 			.Panel = panelContext,
 			.Slot = sub.Slot,
@@ -1583,8 +1659,7 @@ namespace Strata
 	{
 		// Over the view's image (the image is no item).
 		const ImRect image(ImVec2(sub.Image.Min.x, sub.Image.Min.y), ImVec2(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y));
-		const std::string id = fmt::format("SceneImage{}", sub.Slot);
-		if (!ImGui::BeginDragDropTargetCustom(image, ImGui::GetID(id.c_str())))
+		if (!ImGui::BeginDragDropTargetCustom(image, ImGui::GetID(GetSlotId(c_SceneImageIds, sub.Slot))))
 			return;
 		// Accepted before the release, so that the view shows where it would land while it hovers: no rectangle around the
 		// whole view, and the view's label at the pointer instead of the source's tooltip. Every asset is accepted, so that a

@@ -45,6 +45,12 @@ namespace Strata
 		AddViewAction(keymap, c_OrbitStepUp, "Orbit Up", { KeyChord::FromKey(Key::KP8) });
 		AddViewAction(keymap, c_OrbitStepDown, "Orbit Down", { KeyChord::FromKey(Key::KP2) });
 		AddViewAction(keymap, c_ViewOpposite, "Opposite Side", { KeyChord::FromKey(Key::KP9) });
+		AddViewAction(keymap, c_ZoomStepIn, "Zoom In", { KeyChord::FromKey(Key::KPAdd) });
+		AddViewAction(keymap, c_ZoomStepOut, "Zoom Out", { KeyChord::FromKey(Key::KPSubtract) });
+		AddViewAction(keymap, c_PanStepLeft, "Pan Left", { KeyChord::FromKey(Key::KP4, c_Ctrl) });
+		AddViewAction(keymap, c_PanStepRight, "Pan Right", { KeyChord::FromKey(Key::KP6, c_Ctrl) });
+		AddViewAction(keymap, c_PanStepUp, "Pan Up", { KeyChord::FromKey(Key::KP8, c_Ctrl) });
+		AddViewAction(keymap, c_PanStepDown, "Pan Down", { KeyChord::FromKey(Key::KP2, c_Ctrl) });
 		AddViewAction(keymap, c_ToggleQuadView, "Toggle Quad View", { KeyChord::FromKey(Key::Q, c_Ctrl | KeyModifier::Alt) });
 		AddViewAction(keymap, c_MaximizeView, "Maximize View", { KeyChord::FromKey(Key::Space, c_Ctrl) });
 

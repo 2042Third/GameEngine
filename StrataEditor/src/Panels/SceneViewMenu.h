@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <string>
 
 namespace Strata
 {
@@ -25,21 +26,33 @@ namespace Strata
 	namespace SceneViewMenu
 	{
 
-		// The numpad's view keys (SceneViewActions: axis views, Numpad 5, orbit steps, the opposite side) on the view's camera,
-		// read as direct key presses: the caller checked that its view takes the keys (hovered, or focused and active).
-		// `autoPerspective`: an axis key turns a perspective view orthographic. True when one changed the camera.
-		bool HandleKeys(EditorCamera& camera, bool autoPerspective);
+		// What HandleKeys changed.
+		struct KeyResult
+		{
+			bool Moved = false;  // A zoom or pan step moved the view's camera
+			bool Turned = false; // An axis, projection, orbit step or opposite side key turned the turned camera
+		};
+
+		// The numpad's view keys (SceneViewActions), read as direct key presses: the caller checked that its view takes the
+		// keys (hovered, or focused and active). Zoom and pan steps move `camera`, the view's. Axis views, Numpad 5, orbit
+		// steps and the opposite side turn `turned`: the view's camera, or for a view whose rotation is locked the first shown
+		// view that is not (Blender's quad view sends them there), or none. `autoPerspective`: an axis key turns a perspective
+		// view orthographic.
+		KeyResult HandleKeys(EditorCamera& camera, EditorCamera* turned, bool autoPerspective);
 
 		// The view's name as Blender shows it in its corner: "Perspective", "Top · Orthographic", "Game camera" while it looks
 		// through the scene's camera. A static string.
 		const char* GetLabel(const EditorCamera& camera, bool sceneCamera);
 
-		// The name label at `position` (the image's top left), a text box whose click opens the view menu: perspective or
-		// orthographic, the six axis views, the rotation lock, framing and the game camera, each with its key, so a keyboard
-		// without a numpad reaches them. Probes: Viewport.Label.<slot> and the menu's items under Viewport.ViewMenu.<slot>. Returns
-		// what the panel does itself; `outBottom` receives the label's bottom edge, so overlays go below it.
+		// The name label at `position` (the image's top left), a box with a chevron whose click opens the view menu: perspective
+		// or orthographic, the six axis views, the rotation lock, the view's own overlays (grid, outline, gizmos, stats), framing
+		// and the game camera, each with its key, so a keyboard without a numpad reaches them. `active`: the view is the active
+		// one of several, whose name shows in the accent (the toolbar's chips act on it). `text` holds the label's text across
+		// frames (assigned, so it allocates only when it grows). Probes: Viewport.Label.<slot> and the menu's items under
+		// Viewport.ViewMenu.<slot>. Returns what the panel does itself; `outBottom` receives the label's bottom edge, so
+		// overlays go below it.
 		SceneViewRequest DrawLabel(uint32_t slot, const ImVec2& position, EditorCamera& camera, ViewportSettings& settings, bool sceneCamera,
-			bool autoPerspective, bool hasSelection, float& outBottom);
+			bool autoPerspective, bool hasSelection, bool active, std::string& text, float& outBottom);
 
 	}
 

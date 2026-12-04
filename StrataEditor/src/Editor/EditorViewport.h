@@ -10,6 +10,7 @@
 
 #include <Strata/Animation/AnimationEditPose.h>
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Core/Assert.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Math/AABB.h>
 #include <Strata/Renderer/TextureReadback.h>
@@ -18,10 +19,12 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -79,7 +82,50 @@ namespace Strata
 		uint32_t Slot = 1;
 		glm::vec2 Min = { 0.0f, 0.0f };
 		glm::vec2 Size = { 0.0f, 0.0f };
+
+		bool operator==(const SceneViewRect&) const = default;
 	};
+
+	// Up to four values, one per view, held in place: the panel asks for the shown views and their rectangles every frame,
+	// which allocates nothing this way. Iterates like a standard container.
+	template<typename T>
+	class SceneViewList
+	{
+	public:
+		static constexpr uint32_t c_Capacity = 4;
+
+		SceneViewList() = default;
+		SceneViewList(std::initializer_list<T> values)
+		{
+			for (const T& value : values)
+				Add(value);
+		}
+
+		// Values past the capacity are a programming error: they assert and are dropped.
+		void Add(const T& value)
+		{
+			ST_ASSERT(m_Count < c_Capacity, "A layout shows at most {} views", c_Capacity);
+			if (m_Count < c_Capacity)
+				m_Values[m_Count++] = value;
+		}
+
+		uint32_t size() const { return m_Count; }
+		bool empty() const { return m_Count == 0; }
+		const T& front() const { return m_Values[0]; }
+		const T& operator[](uint32_t index) const { return m_Values[index]; }
+		T* begin() { return m_Values.data(); }
+		T* end() { return m_Values.data() + m_Count; }
+		const T* begin() const { return m_Values.data(); }
+		const T* end() const { return m_Values.data() + m_Count; }
+
+		bool operator==(const SceneViewList& other) const { return std::equal(begin(), end(), other.begin(), other.end()); }
+	private:
+		std::array<T, c_Capacity> m_Values {};
+		uint32_t m_Count = 0;
+	};
+
+	using SceneViewSlots = SceneViewList<uint32_t>;
+	using SceneViewRects = SceneViewList<SceneViewRect>;
 
 	// The editor's view of its scene, independent of any UI: four views (SceneView: a camera, settings and renderer each) of
 	// which the layout shows one, two or four, the tools' settings they share, the renderers of the Game view and of
@@ -121,12 +167,13 @@ namespace Strata
 		ViewportToolSettings& GetToolSettings() { return m_ToolSettings; }
 		const ViewportToolSettings& GetToolSettings() const { return m_ToolSettings; }
 
-		// The layout and the views it shows. Leaving a layout keeps every view's camera; Quad returns, when left, to the layout
-		// it was entered from. A view shown for the first time (IsPrepared) takes its layout's axis (Side by Side: 2 Top;
-		// Stacked: 2 Front; Quad: 2 Top, 3 Front, 4 Right, locked), orthographic, and frames the active scene when `context`
-		// is given. Ends a maximized view.
+		// The layout and the views it shows. Quad returns, when left, to the layout it was entered from. A view a layout shows
+		// after another layout or none showed it (GetPreparedLayout) takes that layout's role, as Blender's: Side by Side 2 Top;
+		// Stacked 2 Front; Quad 2 Top, 3 Front, 4 Right, their rotation locked; orthographic, at view 1's target and distance,
+		// so it shows what view 1 is working on. Any other view keeps its camera (Quad, Single, Quad again: the quad's views as
+		// they were). Ends a maximized view.
 		SceneLayout GetLayout() const { return m_Layout; }
-		void SetLayout(SceneLayout layout, EditorContext* context = nullptr);
+		void SetLayout(SceneLayout layout);
 		// The layout Quad was entered from (Single when it was not entered).
 		SceneLayout GetLayoutBeforeQuad() const { return m_LayoutBeforeQuad; }
 		// Shows one view alone and back (Blender's Ctrl+Space): a maximized view shows alone until the next call, which returns
@@ -135,9 +182,9 @@ namespace Strata
 		// The layout a maximized view returns to; nothing while no view is maximized.
 		std::optional<SceneLayout> GetMaximizedFrom() const { return m_MaximizedFrom; }
 		// The views shown, in slot order: by the layout, or the maximized view alone.
-		std::vector<uint32_t> GetShownViews() const;
+		SceneViewSlots GetShownViews() const;
 		// The views a layout shows, in slot order.
-		static std::vector<uint32_t> GetLayoutViews(SceneLayout layout);
+		static SceneViewSlots GetLayoutViews(SceneLayout layout);
 		bool IsViewShown(uint32_t slot) const;
 		// The split between the sub-views as fractions of the image area (x: the column, y: the row), each within c_MinSplit
 		// and c_MaxSplit.
@@ -147,7 +194,7 @@ namespace Strata
 		// and the split, whole units.
 		// Each sub-view keeps at least `minViewSize` across while the area has room for two (the split is then moved, not
 		// stored).
-		std::vector<SceneViewRect> ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize = 0.0f) const;
+		SceneViewRects ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize = 0.0f) const;
 		// Changes when the layout, the split, the active or the maximized view change (the panel's and tests' cue).
 		uint64_t GetLayoutVersion() const { return m_LayoutVersion; }
 
@@ -171,9 +218,9 @@ namespace Strata
 		void SetGameViewSize(const glm::uvec2& size) { m_GameViewSize = size; }
 		const glm::uvec2& GetGameViewSize() const { return m_GameViewSize; }
 
-		// The views' first look at the active scene (SceneView::FrameScene): slot 1, and every prepared view. outPendingMeshes
-		// receives slot 1's meshes that were still loading. False (slot 1 unchanged) for a scene without active entities.
-		bool FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes = nullptr);
+		// Moves view `slot`'s camera to view 1's target, distance and clip planes, keeping its axis, projection and lock: how a
+		// view the layout shows starts on a scene it has no camera of.
+		void CenterOnFirstView(uint32_t slot);
 		// Every view's camera of `scene` (SceneView::StoreSceneCamera).
 		void StoreSceneCamera(AssetHandle scene);
 		// Every view takes its camera of `scene`: the slots without one are listed in outFrame (to be framed). True when slot 1
@@ -190,7 +237,8 @@ namespace Strata
 		static void ApplyPick(EditorContext& context, Entity entity, ViewportPickMode mode);
 
 		// Once per frame: views hidden for SceneView::c_HiddenViewReleaseSeconds let their GPU memory go (by the clock, which
-		// tests set: SetClock). The number of views released now.
+		// tests set: SetClock); the views a maximized view hides count as shown while it shows. The number of views released
+		// now.
 		uint32_t ReleaseHiddenViews();
 		// The clock ReleaseHiddenViews reads (steady_clock::now when empty), and the panel's views are shown by.
 		void SetClock(std::function<SceneView::Clock::time_point()> clock) { m_Clock = std::move(clock); }
@@ -217,8 +265,8 @@ namespace Strata
 		PlacementPreview& GetPlacementPreview() { return m_PlacementPreview; }
 		const PlacementPreview& GetPlacementPreview() const { return m_PlacementPreview; }
 	private:
-		// Gives a view shown by `layout` for the first time its axis and frames it.
-		void PrepareView(SceneView& view, SceneLayout layout, EditorContext* context);
+		// Gives a view `layout` shows its role there (axis and lock) at view 1's target.
+		void PrepareView(SceneView& view, SceneLayout layout);
 		// The active view stays a shown one.
 		void KeepActiveViewShown();
 	private:

@@ -130,6 +130,8 @@ namespace Strata
 			bool ToolsDrawn = false;
 			// Where its orbit drag turns around (Orbit Around Selection: the selection's center when the drag started).
 			std::optional<glm::vec3> OrbitPivot;
+			// Its name label's text, kept across frames (SceneViewMenu::DrawLabel).
+			std::string LabelText;
 		};
 
 		SubView& GetSubView(uint32_t slot);
@@ -137,15 +139,15 @@ namespace Strata
 		// Lays the shown views out in the image area under the toolbar (canvas mode: view 1 alone), with the splitters between
 		// them, and finds the view under the mouse; clicks there make it the active view. Views that do not show let go of
 		// what they hold.
-		std::vector<SubView*> LayOutSubViews(EditorContext& context, const ImVec2& areaMin, const ImVec2& areaSize, bool canvasMode);
+		SceneViewList<SubView*> LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize, bool canvasMode);
 		// The splitters between the sub-views (a hairline each, wider to the mouse): dragging one moves the split, each sub-view
-		// keeping c_MinSubViewInFontSizes.
-		void DrawSplitters(EditorContext& context, const ImVec2& areaMin, const ImVec2& areaSize);
+		// keeping c_MinSubViewInFontSizes; the release stores the split through viewport.setLayout.
+		void DrawSplitters(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize);
 		// One view: its tools' input, keys when it takes them, camera, pick, placement, render, image, tools and overlays.
 		void DrawSubView(EditorPanelContext& panelContext, SubView& sub, bool canvasMode, bool takesKeys, bool outlined);
 		// The view keys and the selection's go to: the view a drag runs in, else the one under the mouse, else the active one
 		// while the panel has the focus; null when none.
-		SubView* FindKeyTarget(EditorContext& context, const std::vector<SubView*>& shown);
+		SubView* FindKeyTarget(EditorContext& context, const SceneViewList<SubView*>& shown);
 		// A camera drag or a tool's operation runs in a view other than `sub`.
 		bool IsOtherSubViewBusy(const SubView& sub) const;
 		// Ends what a view holds (drags, tools, a pending click) and forgets where its image was.

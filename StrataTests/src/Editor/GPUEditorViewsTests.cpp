@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
@@ -15,6 +16,7 @@
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
 
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/BuiltinAssets.h>
@@ -372,13 +374,109 @@ TEST_SUITE("GPU.Editor.Views")
 			after = gpu.GetDevice().GetMemoryBudget().Usage;
 			return before > after && before - after >= giBytes;
 		});
-		MESSAGE("The hidden Scene view released ", (before - std::min(before, after)) >> 20, " MiB (GI ", giBytes >> 20, " MiB) at ", size.x, "x", size.y);
+		const uint64_t estimate = GetQualityMemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::High), size);
+		MESSAGE("The hidden Scene view released ", (before - std::min(before, after)) >> 20, " MiB (GI ", giBytes >> 20, " MiB; the quality chip's estimate ",
+			estimate >> 20, " MiB) at ", size.x, "x", size.y);
 		if (before > 0)
 			CHECK(before - std::min(before, after) >= giBytes);
 
 		// Shown again, it renders at its size again.
 		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
 		REQUIRE(framesUntil([&]() { return renderer->GetSize() == size; }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Every view of the quad keeps rendering while the game plays; views the layout hides, or a panel behind the Game tab, let go after the delay")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewsEditor views(gpu, "PlayViews");
+		EditorViewport& viewport = views.Editor.Context().GetViewport();
+		SceneView::Clock::time_point now = SceneView::Clock::now();
+		viewport.SetClock([&now]() { return now; });
+		const auto sizeOf = [&viewport](uint32_t slot)
+		{
+			const ViewportRenderer* renderer = viewport.GetView(slot).FindRenderer();
+			return renderer ? renderer->GetSize() : glm::uvec2(0);
+		};
+		const auto allShown = [&]()
+		{
+			for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+			{
+				if (sizeOf(slot) == glm::uvec2(0))
+					return false;
+			}
+			return true;
+		};
+		views.Editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		REQUIRE(views.FramesUntil(allShown));
+
+		// A maximized view hides the others for as long as it lasts: they keep their targets, history and GI for its return.
+		views.Editor.Run("viewport.setLayout", { { "maximized", 1 } });
+		views.Frames(2);
+		// Time passes frame by frame, as it does (the clock's step between two frames is what the views see).
+		for (int second = 0; second < 30; second++)
+		{
+			now += std::chrono::seconds(1);
+			views.Frames(1);
+		}
+		for (uint32_t slot = 2; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			CHECK(sizeOf(slot) != glm::uvec2(0));
+		}
+		views.Editor.Run("viewport.setLayout", { { "maximized", 0 } });
+		views.Frames(2);
+
+		// Quad to Single: views 2 to 4 keep theirs for the delay, then all of them let go; view 1 keeps its own.
+		views.Editor.Run("viewport.setLayout", { { "layout", "single" } });
+		views.Frames(2);
+		now += std::chrono::milliseconds(4900);
+		views.Frames(2);
+		for (uint32_t slot = 2; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			CHECK(sizeOf(slot) != glm::uvec2(0));
+		}
+		now += std::chrono::milliseconds(200);
+		views.Frames(2);
+		for (uint32_t slot = 2; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			CHECK(sizeOf(slot) == glm::uvec2(0));
+		}
+		CHECK(sizeOf(1) != glm::uvec2(0));
+
+		// While the game plays, every view of the quad renders every frame (as Unity's Scene view and Blender's playback do).
+		views.Editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		REQUIRE(views.FramesUntil(allShown));
+		views.Editor.Run("play.start", { { "build", false } });
+		REQUIRE(views.FramesUntil([&]() { return views.Editor.Context().IsPlaying(); }));
+		std::array<uint64_t, EditorViewport::c_MaxViews> counts = {};
+		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+			counts[slot - 1] = viewport.GetView(slot).FindRenderer()->GetSceneRenderer().GetRenderCount();
+		views.Frames(10);
+		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			CHECK(viewport.GetView(slot).FindRenderer()->GetSceneRenderer().GetRenderCount() >= counts[slot - 1] + 10);
+		}
+
+		// Behind the Game tab the Scene view shows nothing: after the delay all four views let go, while the Game view renders.
+		views.Editor.Layer->GetPanels().Focus(EditorPanels::c_Game);
+		views.Frames(3);
+		REQUIRE(viewport.HasGameRenderer());
+		const uint64_t gameCount = viewport.GetGameRenderer()->GetSceneRenderer().GetRenderCount();
+		now += std::chrono::milliseconds(5100);
+		views.Frames(3);
+		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			CHECK(sizeOf(slot) == glm::uvec2(0));
+		}
+		CHECK(viewport.GetGameRenderer()->GetSceneRenderer().GetRenderCount() > gameCount);
+		views.Editor.Run("play.stop", nlohmann::json::object());
+		views.Frames(2);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -470,6 +568,73 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(views.FramesUntil([&]() { return views.GetSelected() == cube && !viewport.IsPickPending(); }));
 		CHECK(viewport.GetActiveViewSlot() == 2);
 		views.Click(views.ToScreen(2, position + glm::vec3(-4.0f, 0.0f, 0.0f)));
+		CHECK(views.FramesUntil([&]() { return views.GetSelected().is_null() && !viewport.IsPickPending(); }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A click on a view's label neither picks nor clears, a splitter drag picks nothing, and a click on empty image clears")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewsEditor views(gpu, "LabelClicks");
+		EditorContext& context = views.Editor.Context();
+		EditorViewport& viewport = context.GetViewport();
+		views.Editor.Run("viewport.setLayout", { { "layout", "sideBySide" } });
+		const nlohmann::json cube = views.Editor.Run("entity.create", { { "name", "Cube" }, { "components", {
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } })["id"];
+		views.Editor.Run("selection.set", { { "entities", { cube } } });
+		// View 1 looks up into the sky: nothing of the scene under its label, nor below it.
+		views.Editor.Run("camera.set", { { "view", 1 }, { "position", { 0.0, 1.0, 10.0 } }, { "target", { 0.0, 40.0, 0.0 } } });
+		views.Frames(6);
+		const auto settled = [&]()
+		{
+			// A pick reads the entity-ID buffer back frames later: give one the time to land.
+			views.FramesUntil([&]() { return !viewport.IsPickPending(); });
+			views.Frames(6);
+		};
+
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Label.1");
+		REQUIRE(label);
+		const ImVec2 at = label->GetCenter();
+		views.Click(glm::vec2(at.x, at.y));
+		settled();
+		CHECK(views.GetSelected() == cube);
+		CHECK_FALSE(viewport.IsPickPending());
+		// The label opened its menu: Escape closes it.
+		views.Editor.Harness.SetKey(ImGuiKey_Escape, true);
+		views.Frames(1);
+		views.Editor.Harness.SetKey(ImGuiKey_Escape, false);
+		views.Frames(2);
+
+		// A splitter drag stores the split through viewport.setLayout, as the person's change, and picks nothing.
+		const std::optional<UI::ItemProbe::Item> column = UI::ItemProbe::Find("Viewport.Splitter.Column");
+		REQUIRE(column);
+		const ImVec2 grab = column->GetCenter();
+		const float split = viewport.GetSplit().x;
+		views.Editor.Harness.MoveMouse(grab);
+		views.Frames(1);
+		views.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		views.Frames(1);
+		for (int step = 1; step <= 4; step++)
+		{
+			views.Editor.Harness.MoveMouse(ImVec2(grab.x - 20.0f * static_cast<float>(step), grab.y));
+			views.Frames(1);
+		}
+		views.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		views.Frames(2);
+		settled();
+		CHECK(viewport.GetSplit().x < split);
+		CHECK(views.GetSelected() == cube);
+		const auto& entries = context.GetJournal().GetEntries();
+		REQUIRE_FALSE(entries.empty());
+		CHECK(entries.back().Command == "viewport.setLayout");
+		CHECK(entries.back().Source == CommandSource::UI);
+
+		// A click on the sky a little below the label clears the selection: the label's click above was the label's.
+		const std::optional<UI::ItemProbe::Item> moved = UI::ItemProbe::Find("Viewport.Label.1");
+		REQUIRE(moved);
+		const ImVec2 below(moved->GetCenter().x, moved->Max.y + ImGui::GetFontSize() * 2.5f);
+		views.Click(glm::vec2(below.x, below.y));
 		CHECK(views.FramesUntil([&]() { return views.GetSelected().is_null() && !viewport.IsPickPending(); }));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

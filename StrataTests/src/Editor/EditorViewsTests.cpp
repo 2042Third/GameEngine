@@ -106,35 +106,51 @@ TEST_SUITE("Editor.Views")
 		EditorContext context(EditorContextSpecification { false });
 		AddCube(*context.GetEditScene(), glm::vec3(4.0f, 0.5f, -2.0f));
 		EditorViewport& viewport = context.GetViewport();
-		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1 });
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 1 });
+
+		// View 1 works on something away from the origin.
+		viewport.GetView(1).GetCamera().SetTarget(glm::vec3(4.0f, 0.5f, -2.0f));
+		viewport.GetView(1).GetCamera().SetDistance(6.0f);
+		const EditorCamera& first = viewport.GetView(1).GetCamera();
 
 		uint64_t version = viewport.GetLayoutVersion();
-		viewport.SetLayout(SceneLayout::SideBySide, &context);
+		viewport.SetLayout(SceneLayout::SideBySide);
 		CHECK(viewport.GetLayoutVersion() > version);
-		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2 });
-		// A view shown for the first time takes its layout's axis and frames the scene along it.
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 1, 2 });
+		// A view shown for the first time takes its layout's axis, orthographic, at view 1's target and distance: it shows what
+		// view 1 works on, never the whole level.
 		const SceneView& second = viewport.GetView(2);
-		CHECK(second.IsPrepared());
+		CHECK(second.GetPreparedLayout() == SceneLayout::SideBySide);
 		CHECK(second.GetCamera().GetAxis() == SceneViewAxis::Top);
 		CHECK(second.GetCamera().IsOrthographic());
 		CHECK_FALSE(second.GetCamera().IsRotationLocked());
-		CHECK(second.GetCamera().GetTarget().x == doctest::Approx(4.0f).epsilon(0.05));
+		CHECK(second.GetCamera().GetTarget() == first.GetTarget());
+		CHECK(second.GetCamera().GetDistance() == first.GetDistance());
 		CHECK_FALSE(viewport.GetView(3).IsPrepared());
 
-		viewport.SetLayout(SceneLayout::Quad, &context);
-		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2, 3, 4 });
+		// Quad gives every view its role, whichever layouts came before: 2 Top, 3 Front, 4 Right, all locked.
+		const auto checkQuadRoles = [&viewport, &first]()
+		{
+			const SceneViewAxis axes[] = { SceneViewAxis::Top, SceneViewAxis::Front, SceneViewAxis::Right };
+			for (uint32_t slot = 2; slot <= 4; slot++)
+			{
+				CAPTURE(slot);
+				const EditorCamera& camera = viewport.GetView(slot).GetCamera();
+				CHECK(camera.GetAxis() == axes[slot - 2]);
+				CHECK(camera.IsRotationLocked());
+				CHECK(camera.IsOrthographic());
+				CHECK(camera.GetTarget() == first.GetTarget());
+			}
+			CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Free);
+		};
+		viewport.SetLayout(SceneLayout::Quad);
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 1, 2, 3, 4 });
 		CHECK(viewport.GetLayoutBeforeQuad() == SceneLayout::SideBySide);
-		// Slot 2 keeps the camera Side by Side gave it; 3 and 4 look from the front and the right, locked.
-		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
-		CHECK(viewport.GetView(3).GetCamera().GetAxis() == SceneViewAxis::Front);
-		CHECK(viewport.GetView(3).GetCamera().IsRotationLocked());
-		CHECK(viewport.GetView(4).GetCamera().GetAxis() == SceneViewAxis::Right);
-		CHECK(viewport.GetView(4).GetCamera().IsRotationLocked());
-		CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Free);
+		checkQuadRoles();
 
 		// Blender's quad: Top upper left, the perspective view upper right, Front lower left, Right lower right, the gap
 		// between them.
-		const std::vector<SceneViewRect> rects = viewport.ComputeViewRects(glm::vec2(10.0f, 20.0f), glm::vec2(1000.0f, 600.0f), 4.0f);
+		const SceneViewRects rects = viewport.ComputeViewRects(glm::vec2(10.0f, 20.0f), glm::vec2(1000.0f, 600.0f), 4.0f);
 		REQUIRE(rects.size() == 4);
 		CHECK(rects[0].Slot == 1);
 		CHECK(rects[0].Min == glm::vec2(512.0f, 20.0f));
@@ -160,9 +176,9 @@ TEST_SUITE("Editor.Views")
 		version = viewport.GetLayoutVersion();
 		REQUIRE(viewport.ToggleMaximized(3));
 		CHECK(viewport.GetLayoutVersion() > version);
-		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 3 });
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 3 });
 		CHECK(viewport.GetMaximizedFrom() == SceneLayout::Quad);
-		const std::vector<SceneViewRect> alone = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(800.0f, 600.0f), 4.0f);
+		const SceneViewRects alone = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(800.0f, 600.0f), 4.0f);
 		REQUIRE(alone.size() == 1);
 		CHECK(alone[0].Slot == 3);
 		CHECK(alone[0].Size == glm::vec2(800.0f, 600.0f));
@@ -172,23 +188,39 @@ TEST_SUITE("Editor.Views")
 		CHECK(viewport.GetActiveViewSlot() == 3);
 
 		// Nothing to maximize in Single, nor a view the layout hides.
-		viewport.SetLayout(viewport.GetLayoutBeforeQuad(), &context);
+		viewport.SetLayout(viewport.GetLayoutBeforeQuad());
 		CHECK(viewport.GetLayout() == SceneLayout::SideBySide);
 		CHECK(viewport.GetActiveViewSlot() == 1); // 3 no longer shows
 		CHECK_FALSE(viewport.ToggleMaximized(4));
-		viewport.SetLayout(SceneLayout::Single, &context);
+		viewport.SetLayout(SceneLayout::Single);
 		CHECK_FALSE(viewport.ToggleMaximized(1));
 
-		// Stacked: view 2, unchanged, under view 1.
-		viewport.SetLayout(SceneLayout::Stacked, &context);
-		const std::vector<SceneViewRect> stacked = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(800.0f, 600.0f), 4.0f);
+		// Stacked: view 2 under view 1, now looking from the front, unlocked.
+		viewport.SetLayout(SceneLayout::Stacked);
+		const SceneViewRects stacked = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(800.0f, 600.0f), 4.0f);
 		REQUIRE(stacked.size() == 2);
 		CHECK(stacked[0].Size == glm::vec2(800.0f, 298.0f));
 		CHECK(stacked[1].Min == glm::vec2(0.0f, 302.0f));
-		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Front);
+		CHECK_FALSE(viewport.GetView(2).GetCamera().IsRotationLocked());
+
+		// Stacked, then Quad: still Top, Front and Right, never two Front views.
+		viewport.SetLayout(SceneLayout::Quad);
+		checkQuadRoles();
+		// Quad, Single and Quad again: the quad's views as the person left them.
+		viewport.GetView(2).GetCamera().SetDistance(123.0f);
+		const EditorCamera zoomedTop = viewport.GetView(2).GetCamera();
+		viewport.SetLayout(SceneLayout::Single);
+		viewport.SetLayout(SceneLayout::Quad);
+		CHECK(viewport.GetView(2).GetCamera() == zoomedTop);
+		// A view's role survives being maximized and restored.
+		REQUIRE(viewport.ToggleMaximized(2));
+		REQUIRE(viewport.ToggleMaximized(2));
+		CHECK(viewport.GetView(2).GetCamera() == zoomedTop);
+		viewport.SetLayout(SceneLayout::Single);
 
 		// A split near an edge leaves every view its minimum, gaps aside; an area too small for two halves.
-		viewport.SetLayout(SceneLayout::Quad, &context);
+		viewport.SetLayout(SceneLayout::Quad);
 		viewport.SetSplit(glm::vec2(0.95f, 0.05f));
 		for (const SceneViewRect& rect : viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(1000.0f, 600.0f), 4.0f, 100.0f))
 		{
@@ -196,7 +228,7 @@ TEST_SUITE("Editor.Views")
 			CHECK(rect.Size.x >= 100.0f);
 			CHECK(rect.Size.y >= 100.0f);
 		}
-		const std::vector<SceneViewRect> cramped = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(150.0f, 600.0f), 4.0f, 100.0f);
+		const SceneViewRects cramped = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(150.0f, 600.0f), 4.0f, 100.0f);
 		REQUIRE(cramped.size() == 4);
 		CHECK(cramped[0].Size.x == 73.0f);
 		CHECK(cramped[1].Size.x == 73.0f);
@@ -215,7 +247,7 @@ TEST_SUITE("Editor.Views")
 		EditorContext context(EditorContextSpecification { false });
 		AddCube(*context.GetEditScene(), glm::vec3(0.0f, 0.5f, 0.0f));
 		EditorViewport& viewport = context.GetViewport();
-		viewport.SetLayout(SceneLayout::Quad, &context);
+		viewport.SetLayout(SceneLayout::Quad);
 		viewport.GetView(3).GetSettings().ShowStats = true;
 		viewport.GetView(4).GetSettings().Quality = ViewportQuality::Low;
 		viewport.SetSplit(glm::vec2(0.3f, 0.6f));
@@ -231,7 +263,7 @@ TEST_SUITE("Editor.Views")
 		std::string error;
 		REQUIRE_MESSAGE(loaded.FromJson(saved, &error), error);
 		CHECK(loaded.ToJson() == saved);
-		CHECK(loaded.GetShownViews() == std::vector<uint32_t> { 4 });
+		CHECK(loaded.GetShownViews() == SceneViewSlots { 4 });
 		CHECK(loaded.GetView(3).GetSettings().ShowStats);
 		CHECK(loaded.GetView(4).GetSettings().Quality == ViewportQuality::Low);
 		CHECK(loaded.GetView(4).GetCamera() == viewport.GetView(4).GetCamera());
@@ -272,9 +304,13 @@ TEST_SUITE("Editor.Views")
 		twice["Views"][1]["View"] = 2;
 		nlohmann::json badView = saved;
 		badView["Views"][0]["Settings"]["Quality"] = "extreme";
+		nlohmann::json badRole = saved;
+		badRole["Views"][0]["PreparedFor"] = "triple";
+		nlohmann::json singleRole = saved;
+		singleRole["Views"][0]["PreparedFor"] = "single";
 		for (const nlohmann::json& damaged : { damage("Layout", "triple"), damage("Layout", 3), damage("ActiveView", 5), damage("ActiveView", 0),
 			damage("Split", { 0.5 }), damage("Split", { 0.0, 0.5 }), damage("Maximized", "single"), damage("Views", { { { "View", 5 } } }),
-			damage("Views", { { { "View", 1 } } }), damage("Views", 2), twice, badView })
+			damage("Views", { { { "View", 1 } } }), damage("Views", 2), twice, badView, badRole, singleRole })
 		{
 			CAPTURE(damaged.dump());
 			CHECK_FALSE(loaded.FromJson(damaged, &error));
@@ -300,7 +336,7 @@ TEST_SUITE("Editor.Views")
 			Tests::RunCommandToCompletion(context, commands, "project.create",
 				{ { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" }, { "template", "basic3d" } });
 			EditorViewport& viewport = context.GetViewport();
-			viewport.SetLayout(SceneLayout::Quad, &context);
+			viewport.SetLayout(SceneLayout::Quad);
 			viewport.GetView(3).GetCamera().SetDistance(42.0f);
 			savedFront = viewport.GetView(3).GetCamera();
 			REQUIRE(viewport.SetActiveView(3));
@@ -352,7 +388,7 @@ TEST_SUITE("Editor.Views")
 		CHECK(layout["layoutBeforeQuad"] == "single");
 
 		layout = Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "maximized", 4 }, { "split", { 0.3, 0.7 } } });
-		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 4 });
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 4 });
 		CHECK(layout["layout"] == "quad");
 		CHECK(layout["maximized"] == 4);
 		CHECK(layout["activeView"] == 4);
@@ -393,7 +429,7 @@ TEST_SUITE("Editor.Views")
 		Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "maximized", 2 } });
 		layout = Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "layout", "stacked" } });
 		CHECK(layout["maximized"].is_null());
-		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2 });
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 1, 2 });
 		CHECK(layout["views"][1]["shown"] == true);
 	}
 

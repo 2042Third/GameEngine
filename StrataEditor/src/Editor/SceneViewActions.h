@@ -5,8 +5,8 @@ namespace Strata
 
 	class EditorKeymap;
 
-	// The keymap actions of the Scene view's views: Blender's numpad axis views, projection and orbit steps, and the views'
-	// layout. Registered by RegisterSceneViewActions (a line of RegisterEditorKeymapActions) with the same chords in every
+	// The keymap actions of the Scene view's views: Blender's numpad axis views, projection, orbit, zoom and pan steps, and
+	// the views' layout. Registered by RegisterSceneViewActions (a line of RegisterEditorKeymapActions) with the same chords in every
 	// preset, as the stream that owns the views defines them.
 	namespace KeymapActions
 	{
@@ -27,12 +27,22 @@ namespace Strata
 		constexpr const char* c_OrbitStepDown = "viewport.orbitStepDown";
 		// The other side of the target (Numpad 9).
 		constexpr const char* c_ViewOpposite = "viewport.viewOpposite";
+		// Dolly one wheel step in and out (Numpad + and -).
+		constexpr const char* c_ZoomStepIn = "viewport.zoomStepIn";
+		constexpr const char* c_ZoomStepOut = "viewport.zoomStepOut";
+		// Pan steps of c_PanStepFraction of the view's height (Ctrl+Numpad 4, 6, 8, 2): the view moves to that side.
+		constexpr const char* c_PanStepLeft = "viewport.panStepLeft";
+		constexpr const char* c_PanStepRight = "viewport.panStepRight";
+		constexpr const char* c_PanStepUp = "viewport.panStepUp";
+		constexpr const char* c_PanStepDown = "viewport.panStepDown";
 		// The quad view on and off (Ctrl+Alt+Q), and the view under the mouse alone and back (Ctrl+Space), as Blender's.
 		constexpr const char* c_ToggleQuadView = "viewport.toggleQuadView";
 		constexpr const char* c_MaximizeView = "viewport.maximizeView";
 
 		// Degrees an orbit step turns.
 		constexpr float c_OrbitStepDegrees = 15.0f;
+		// The share of the view's height a pan step moves it.
+		constexpr float c_PanStepFraction = 0.1f;
 
 	}
 

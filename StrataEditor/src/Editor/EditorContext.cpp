@@ -953,28 +953,31 @@ namespace Strata
 		// first frames is released then.
 		m_AssetManager->ScheduleTrim(AssetResidency::c_SceneSwitchTrimFrames, AssetResidency::c_SceneSwitchTrimFrames, loaded);
 		std::vector<uint32_t> unframed;
-		if (!m_Viewport.RestoreSceneCamera(handle, &unframed))
-		{
-			// Shown for the first time: frame what it renders. Meshes that are still loading stand in as placeholder boxes,
-			// so the view is framed again once they are known.
-			std::vector<AssetHandle> pendingMeshes;
-			SceneView& first = m_Viewport.GetView(1);
-			if (first.FrameScene(*this, &pendingMeshes) && !pendingMeshes.empty())
-			{
-				m_PendingFrame = PendingFrame { handle, std::move(pendingMeshes), first.GetCamera(),
-					std::chrono::steady_clock::now() + c_PendingFrameTimeout };
-			}
-		}
-		// The other views the layouts showed frame the scene they see for the first time along their axes.
+		std::vector<AssetHandle> pendingMeshes;
+		SceneView& first = m_Viewport.GetView(1);
+		// Shown for the first time: frame what it renders. Meshes that are still loading stand in as placeholder boxes, so the
+		// view is framed again once they are known.
+		const bool framed = !m_Viewport.RestoreSceneCamera(handle, &unframed) && first.FrameScene(*this, &pendingMeshes);
+		// The other views the layouts showed start on a scene they never showed where view 1 looks, along their axes.
+		std::vector<std::pair<uint32_t, EditorCamera>> centered;
 		for (uint32_t slot : unframed)
-			m_Viewport.GetView(slot).FrameScene(*this);
+		{
+			m_Viewport.CenterOnFirstView(slot);
+			centered.emplace_back(slot, m_Viewport.GetView(slot).GetCamera());
+		}
+		if (framed && !pendingMeshes.empty())
+		{
+			m_PendingFrame = PendingFrame { handle, std::move(pendingMeshes), first.GetCamera(), std::chrono::steady_clock::now() + c_PendingFrameTimeout,
+				std::move(centered) };
+		}
 	}
 
 	void EditorContext::UpdatePendingFrame()
 	{
 		if (!m_PendingFrame)
 			return;
-		// Only the first view of the scene is framed again, and never once the user moved the camera.
+		// Only the first view of the scene is framed again (and the views centered on it with it), never once the user moved
+		// its camera.
 		if (m_PendingFrame->Scene != m_SceneHandle || IsPlaying() || !(m_Viewport.GetView(1).GetCamera() == m_PendingFrame->FramedCamera)
 			|| std::chrono::steady_clock::now() > m_PendingFrame->Deadline)
 		{
@@ -985,8 +988,14 @@ namespace Strata
 			[](AssetHandle mesh) { return AssetManager::GetAssetState(mesh) == AssetState::Loading; });
 		if (loading)
 			return;
+		const std::vector<std::pair<uint32_t, EditorCamera>> centered = std::move(m_PendingFrame->CenteredViews);
 		m_PendingFrame.reset();
 		m_Viewport.GetView(1).FrameScene(*this);
+		for (const auto& [slot, camera] : centered)
+		{
+			if (m_Viewport.GetView(slot).GetCamera() == camera)
+				m_Viewport.CenterOnFirstView(slot);
+		}
 	}
 
 	uint64_t EditorContext::BeginSaveScene(std::string* outError)

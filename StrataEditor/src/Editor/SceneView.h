@@ -104,9 +104,9 @@ namespace Strata
 	// One view of the Scene view's layout (slot 1 to 4): its editor camera (and the one it had in every scene the project
 	// showed), its settings, its renderer (made on first use), the pixel size its sub-view shows, its pending pick and when
 	// it was last shown. A view hidden for c_HiddenViewReleaseSeconds (outside the layout, its panel behind another tab,
-	// collapsed or closed) lets its renderer's GPU memory go: targets, cascades, probes and GI
-	// (ViewportRenderer::ReleaseTargets). The delay keeps a quick tab switch from losing the temporal history and the GI's
-	// warm-up. Main thread only.
+	// collapsed or closed; not while another view of its layout is maximized and shows) lets its renderer's GPU memory go:
+	// targets, cascades, probes and GI (ViewportRenderer::ReleaseTargets). The delay keeps a quick tab switch from losing
+	// the temporal history and the GI's warm-up. Main thread only.
 	class SceneView
 	{
 	public:
@@ -144,6 +144,8 @@ namespace Strata
 
 		// The view was drawn at `now` (its panel rendered it): the release waits again.
 		void MarkShown(Clock::time_point now) { m_LastShown = now; }
+		// When the view was last drawn; nothing before its first time.
+		const std::optional<Clock::time_point>& GetLastShown() const { return m_LastShown; }
 		// Releases the renderer's GPU memory when the view was last shown c_HiddenViewReleaseSeconds or more before `now` and it
 		// still holds targets. A renderer that was never shown (one tests render through directly) is left alone. True when it
 		// released them now.
@@ -177,11 +179,14 @@ namespace Strata
 		// started or stopped meanwhile) are dropped.
 		void UpdatePicking(EditorContext& context);
 
-		// Whether a layout has given the view its axis (slots 2 to 4: the first layout that shows them does, and frames them).
-		bool IsPrepared() const { return m_Prepared; }
-		void SetPrepared(bool prepared) { m_Prepared = prepared; }
+		// The layout whose role the view holds (slots 2 to 4): its axis and lock, given when that layout showed the view after
+		// another layout or none had (EditorViewport::SetLayout). Nothing before any layout showed it.
+		const std::optional<SceneLayout>& GetPreparedLayout() const { return m_PreparedLayout; }
+		bool IsPrepared() const { return m_PreparedLayout.has_value(); }
+		void SetPreparedLayout(std::optional<SceneLayout> layout) { m_PreparedLayout = layout; }
 
-		// The saved state of slots 2 to 4: {"View", "Camera", "Cameras", "Settings" (the view's keys only), "Prepared"}.
+		// The saved state of slots 2 to 4: {"View", "Camera", "Cameras", "Settings" (the view's keys only), "PreparedFor" (a
+		// layout's name, or null)}.
 		nlohmann::json ToJson() const;
 		// Applies a ToJson document (keys absent keep their defaults); fails, changing nothing, on invalid values.
 		bool FromJson(const nlohmann::json& json, std::string* outError = nullptr);
@@ -210,7 +215,7 @@ namespace Strata
 		Scope<ViewportRenderer> m_Renderer;
 		std::optional<Clock::time_point> m_LastShown;
 		Scope<PendingPick> m_Pick;
-		bool m_Prepared = false;
+		std::optional<SceneLayout> m_PreparedLayout;
 	};
 
 }
