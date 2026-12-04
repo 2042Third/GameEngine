@@ -43,6 +43,8 @@ namespace Strata
 		void SetCursorMode(CursorMode mode) override;
 		CursorMode GetCursorMode() const override { return m_CursorMode; }
 		void SetCursorShape(CursorShape shape) override;
+		bool CanSetCursorPosition() const override;
+		void SetCursorPosition(const glm::vec2& position) override;
 		std::string GetClipboardText() const override;
 		void SetClipboardText(const std::string& text) override;
 		KeyCode GetLayoutKey(KeyCode key) const override;
