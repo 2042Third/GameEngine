@@ -126,7 +126,7 @@ namespace Strata
 		steps.Rotate = settings.RotateSnap;
 		steps.Scale = settings.ScaleSnap;
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
-		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps);
+		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot);
 		if (!m_Transform)
 			return;
 		m_WrapOffset = glm::vec2(0.0f);

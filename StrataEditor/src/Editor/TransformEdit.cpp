@@ -11,6 +11,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,11 @@ namespace Strata
 		bool IsFinite(const glm::vec3& value)
 		{
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+		bool IsFinite(const glm::quat& value)
+		{
+			return std::isfinite(value.w) && std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
 		const char* GetActionName(GizmoOperation operation, size_t count)
@@ -89,6 +95,28 @@ namespace Strata
 		return std::nullopt;
 	}
 
+	const char* TransformPivotToString(TransformPivot pivot)
+	{
+		switch (pivot)
+		{
+			case TransformPivot::Median:            return "Median";
+			case TransformPivot::BoundingBoxCenter: return "BoundingBoxCenter";
+			case TransformPivot::ActiveElement:     return "ActiveElement";
+			case TransformPivot::IndividualOrigins: return "IndividualOrigins";
+		}
+		return "Median";
+	}
+
+	std::optional<TransformPivot> TransformPivotFromString(std::string_view name)
+	{
+		for (TransformPivot pivot : { TransformPivot::Median, TransformPivot::BoundingBoxCenter, TransformPivot::ActiveElement, TransformPivot::IndividualOrigins })
+		{
+			if (name == TransformPivotToString(pivot))
+				return pivot;
+		}
+		return std::nullopt;
+	}
+
 	namespace TransformEdit
 	{
 
@@ -104,13 +132,87 @@ namespace Strata
 			return local;
 		}
 
+		std::vector<Entity> GetMovedEntities(const EditorContext& context)
+		{
+			std::vector<Entity> moved;
+			const Ref<Scene>& scene = context.GetActiveScene();
+			if (!scene)
+				return moved;
+			std::vector<Entity> selected;
+			for (UUID id : context.GetSelection())
+			{
+				if (Entity entity = scene->GetEntityByUUID(id))
+					selected.push_back(entity);
+			}
+			// Descendants of moved entities move with them; writing them too would apply the change twice.
+			for (Entity entity : selected)
+			{
+				bool hasSelectedAncestor = false;
+				for (Entity other : selected)
+					hasSelectedAncestor |= other != entity && scene->IsDescendantOf(entity, other);
+				if (!hasSelectedAncestor)
+					moved.push_back(entity);
+			}
+			return moved;
+		}
+
+		std::optional<glm::vec3> ComputePivot(const EditorContext& context, TransformPivot pivot)
+		{
+			const Ref<Scene>& scene = context.GetActiveScene();
+			if (!scene)
+				return std::nullopt;
+			if (pivot == TransformPivot::ActiveElement)
+			{
+				const Entity primary = context.GetPrimarySelection();
+				if (!primary)
+					return std::nullopt;
+				return glm::vec3(scene->GetWorldTransform(primary)[3]);
+			}
+			const std::vector<Entity> moved = GetMovedEntities(context);
+			if (moved.empty())
+				return std::nullopt;
+			glm::vec3 sum(0.0f);
+			glm::vec3 low(std::numeric_limits<float>::max());
+			glm::vec3 high(std::numeric_limits<float>::lowest());
+			for (Entity entity : moved)
+			{
+				const glm::vec3 origin(scene->GetWorldTransform(entity)[3]);
+				sum += origin;
+				low = glm::min(low, origin);
+				high = glm::max(high, origin);
+			}
+			if (pivot == TransformPivot::BoundingBoxCenter)
+				return (low + high) * 0.5f;
+			return sum / static_cast<float>(moved.size());
+		}
+
+	}
+
+	////////////////////////////////////////////////////////////////////////////////
+	// PivotCache
+	////////////////////////////////////////////////////////////////////////////////
+
+	std::optional<glm::vec3> PivotCache::Get(const EditorContext& context, TransformPivot pivot)
+	{
+		const Scene* scene = context.GetActiveScene().get();
+		const uint64_t transforms = scene ? scene->GetTransformsVersion() : 0;
+		if (m_Valid && m_Scene == scene && m_SelectionVersion == context.GetSelectionVersion() && m_TransformsVersion == transforms && m_Pivot == pivot)
+			return m_Point;
+		m_Valid = true;
+		m_Scene = scene;
+		m_SelectionVersion = context.GetSelectionVersion();
+		m_TransformsVersion = transforms;
+		m_Pivot = pivot;
+		m_Point = TransformEdit::ComputePivot(context, pivot);
+		return m_Point;
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
 	// TransformDrag
 	////////////////////////////////////////////////////////////////////////////////
 
-	std::optional<TransformDrag> TransformDrag::Begin(EditorContext& context, GizmoOperation operation)
+	std::optional<TransformDrag> TransformDrag::Begin(EditorContext& context, GizmoOperation operation, TransformPivot pivot,
+		const std::optional<glm::vec3>& point)
 	{
 		if (operation == GizmoOperation::None)
 			return std::nullopt;
@@ -122,24 +224,15 @@ namespace Strata
 		TransformDrag drag;
 		drag.m_Scene = scene;
 		drag.m_Operation = operation;
+		drag.m_Pivot = pivot;
 		drag.m_Primary = primary.GetUUID();
 		drag.m_PrimaryStart = scene->GetWorldTransform(primary);
-
-		// Descendants of dragged entities move with them; writing them too would apply the change twice.
-		std::vector<Entity> selected;
-		for (UUID id : context.GetSelection())
-		{
-			if (Entity entity = scene->GetEntityByUUID(id))
-				selected.push_back(entity);
-		}
-		for (Entity entity : selected)
-		{
-			bool hasSelectedAncestor = false;
-			for (Entity other : selected)
-				hasSelectedAncestor |= other != entity && scene->IsDescendantOf(entity, other);
-			if (!hasSelectedAncestor)
-				drag.m_Entities.push_back({ entity.GetUUID(), scene->GetWorldTransform(entity), entity.GetComponent<TransformComponent>() });
-		}
+		for (Entity entity : TransformEdit::GetMovedEntities(context))
+			drag.m_Entities.push_back({ entity.GetUUID(), scene->GetWorldTransform(entity), entity.GetComponent<TransformComponent>() });
+		// Read once: the pivot stays where it was while the entities move.
+		const glm::vec3 center = point ? *point : TransformEdit::ComputePivot(context, pivot).value_or(glm::vec3(drag.m_PrimaryStart[3]));
+		drag.m_GizmoStart = drag.m_PrimaryStart;
+		drag.m_GizmoStart[3] = glm::vec4(center, 1.0f);
 
 		drag.m_Name = GetActionName(operation, drag.m_Entities.size());
 		// Unique per drag: consecutive drags of the same entities never merge into one undo step.
@@ -171,7 +264,7 @@ namespace Strata
 	bool TransformDrag::Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError)
 	{
 		// Back at the start, everything returns exactly to where it was (so a drag back to its start records no step).
-		if (primaryWorld == m_PrimaryStart)
+		if (primaryWorld == m_GizmoStart)
 			return Apply(context, TransformDelta(), outError);
 
 		glm::vec3 startTranslation;
@@ -180,7 +273,7 @@ namespace Strata
 		glm::vec3 translation;
 		glm::quat rotation;
 		glm::vec3 scale;
-		if (!Math::DecomposeTransform(m_PrimaryStart, startTranslation, startRotation, startScale) || !Math::DecomposeTransform(primaryWorld, translation, rotation, scale))
+		if (!Math::DecomposeTransform(m_GizmoStart, startTranslation, startRotation, startScale) || !Math::DecomposeTransform(primaryWorld, translation, rotation, scale))
 		{
 			if (outError)
 				*outError = "The gizmo transform is degenerate";
@@ -192,7 +285,11 @@ namespace Strata
 		{
 			case GizmoOperation::Translate: delta.Translation = translation - startTranslation; break;
 			case GizmoOperation::Rotate:    delta.Rotation = rotation * glm::inverse(startRotation); break;
-			case GizmoOperation::Scale:     delta.Scale = scale / startScale; break;
+			case GizmoOperation::Scale:
+				// The gizmo scales along the primary entity's axes: positions move away from the pivot along them too.
+				delta.Scale = scale / startScale;
+				delta.ScaleFrame = startRotation;
+				break;
 			case GizmoOperation::None:      break;
 		}
 		return Apply(context, delta, outError);
@@ -218,8 +315,7 @@ namespace Strata
 		// The gizmo's matrix belongs to the primary selection; applying it to the drag's entities would make them jump.
 		if (!IsForSelection(context))
 			return fail("The selection changed during the drag");
-		if (!IsFinite(delta.Translation) || !IsFinite(delta.Scale) || !std::isfinite(delta.Rotation.w) || !std::isfinite(delta.Rotation.x)
-			|| !std::isfinite(delta.Rotation.y) || !std::isfinite(delta.Rotation.z))
+		if (!IsFinite(delta.Translation) || !IsFinite(delta.Scale) || !IsFinite(delta.Rotation) || !IsFinite(delta.ScaleFrame))
 		{
 			return fail("The transform change is not finite");
 		}
@@ -227,8 +323,15 @@ namespace Strata
 		const bool turns = delta.Rotation != glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		const bool scales = delta.Scale != glm::vec3(1.0f);
 		const bool moves = delta.Translation != glm::vec3(0.0f);
-		const glm::vec3 center = GetCenter();
-		const glm::mat4 turn = glm::translate(glm::mat4(1.0f), center) * glm::mat4_cast(glm::normalize(delta.Rotation)) * glm::translate(glm::mat4(1.0f), -center);
+		const bool individual = m_Pivot == TransformPivot::IndividualOrigins;
+		const glm::mat3 rotation = glm::mat3_cast(glm::normalize(delta.Rotation));
+		// Positions scale along the frame's axes: F * S * F^-1.
+		const glm::mat3 frame = glm::mat3_cast(glm::normalize(delta.ScaleFrame));
+		glm::mat3 scaleMatrix(1.0f);
+		scaleMatrix[0][0] = delta.Scale.x;
+		scaleMatrix[1][1] = delta.Scale.y;
+		scaleMatrix[2][2] = delta.Scale.z;
+		const glm::mat3 positionScale = frame * scaleMatrix * glm::transpose(frame);
 
 		// Computed for every entity before anything is written, so a failure changes nothing.
 		std::vector<std::pair<Entity, TransformComponent>> results;
@@ -242,25 +345,42 @@ namespace Strata
 
 			// What does not change stays exactly as it was: an identity delta writes the start values.
 			TransformComponent local = dragged.StartLocal;
+			// Each entity turns around its own origin with IndividualOrigins, else around the pivot.
+			const glm::vec3 startOrigin(dragged.StartWorld[3]);
+			const glm::vec3 center = individual ? startOrigin : GetCenter();
+			glm::vec3 origin = startOrigin;
 			if (turns)
 			{
-				// Turned around the drag's center; the local scale is kept exactly.
-				std::optional<TransformComponent> turned = TransformEdit::WorldToLocal(parentWorld, turn * dragged.StartWorld);
-				if (!turned)
+				// Turned around the center; the local scale is kept exactly.
+				glm::mat4 turned = glm::mat4(rotation) * dragged.StartWorld;
+				origin = center + rotation * (startOrigin - center);
+				turned[3] = glm::vec4(origin, 1.0f);
+				std::optional<TransformComponent> turnedLocal = TransformEdit::WorldToLocal(parentWorld, turned);
+				if (!turnedLocal)
 					return fail(fmt::format("'{}' cannot rotate: its transform cannot be represented", entity.GetName()));
-				local.Translation = turned->Translation;
+				local.Translation = turnedLocal->Translation;
 				// The decomposition puts any reflection on X and makes the other scale axes positive. With the start
 				// scale's signs kept, the rotation absorbs the difference: the axes whose signs differ (none or two, as
 				// the reflection is the same) turn by 180 degrees, a diagonal matrix of the sign products.
-				const glm::vec3 flip = glm::sign(turned->Scale) * glm::sign(dragged.StartLocal.Scale);
+				const glm::vec3 flip = glm::sign(turnedLocal->Scale) * glm::sign(dragged.StartLocal.Scale);
 				glm::mat3 flipMatrix(1.0f);
 				flipMatrix[0][0] = flip.x;
 				flipMatrix[1][1] = flip.y;
 				flipMatrix[2][2] = flip.z;
-				local.Rotation = glm::normalize(turned->Rotation * glm::quat_cast(flipMatrix));
+				local.Rotation = glm::normalize(turnedLocal->Rotation * glm::quat_cast(flipMatrix));
 			}
 			if (scales)
+			{
 				local.Scale = dragged.StartLocal.Scale * delta.Scale;
+				// Away from the pivot (or toward it), as Blender scales a selection; around its own origin it stays.
+				if (!individual && origin != center)
+				{
+					if (!(std::abs(glm::determinant(parentWorld)) > Scene::c_MinInvertibleDeterminant))
+						return fail(fmt::format("'{}' cannot scale: its parent's transform is singular", entity.GetName()));
+					origin = center + positionScale * (origin - center);
+					local.Translation = glm::vec3(glm::inverse(parentWorld) * glm::vec4(origin, 1.0f));
+				}
+			}
 			if (moves)
 			{
 				// The world offset is converted into the parent's space (a direction: the parent's translation does not apply).

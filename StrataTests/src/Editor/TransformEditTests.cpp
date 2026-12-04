@@ -379,7 +379,7 @@ TEST_SUITE("Editor.TransformEdit")
 			CHECK(context.GetUndoStack().GetHistory() == std::vector<std::string> { "Rotate Entities" });
 		}
 
-		SUBCASE("Scale by the primary entity's factor")
+		SUBCASE("Scale by the primary entity's factor, positions from its origin")
 		{
 			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Scale);
 			REQUIRE(drag);
@@ -387,7 +387,7 @@ TEST_SUITE("Editor.TransformEdit")
 			drag->End(context);
 			CHECK(Near(a.GetComponent<TransformComponent>().Scale, glm::vec3(2.0f, 3.0f, 0.5f)));
 			CHECK(Near(b.GetComponent<TransformComponent>().Scale, glm::vec3(4.0f, 3.0f, 0.5f)));
-			CHECK(Near(WorldPosition(scene, b), bStart)); // Positions stay
+			CHECK(Near(WorldPosition(scene, b), bStart * 2.0f)); // Twice as far from A along X
 			CHECK(bChild.GetComponent<TransformComponent>().Scale == glm::vec3(1.0f));
 		}
 	}
@@ -537,5 +537,146 @@ TEST_SUITE("Editor.TransformEdit")
 		CHECK(context.GetUndoStack().GetHistory().empty());
 		context.Stop();
 		CHECK(Snapshot(context) == edited);
+	}
+
+	TEST_CASE("Pivot names parse back")
+	{
+		for (TransformPivot pivot : { TransformPivot::Median, TransformPivot::BoundingBoxCenter, TransformPivot::ActiveElement, TransformPivot::IndividualOrigins })
+			CHECK(TransformPivotFromString(TransformPivotToString(pivot)) == pivot);
+		CHECK_FALSE(TransformPivotFromString("median").has_value());
+		CHECK_FALSE(TransformPivotFromString("").has_value());
+	}
+
+	TEST_CASE("Each pivot is where the selection turns and scales around; moving ignores it; one undo step each")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		// Origins at 0, 2 and 7 along X; C is B's child (selected, so it follows B and counts for nothing).
+		Entity a = CreateEntity(scene, "A", glm::vec3(0.0f));
+		Entity b = CreateEntity(scene, "B", glm::vec3(2.0f, 0.0f, 0.0f));
+		Entity c = CreateEntity(scene, "C", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f), b);
+		Entity d = CreateEntity(scene, "D", glm::vec3(7.0f, 0.0f, 0.0f));
+		context.SetSelection({ b.GetUUID(), c.GetUUID(), d.GetUUID(), a.GetUUID() }); // A is primary
+
+		CHECK(TransformEdit::GetMovedEntities(context) == std::vector<Entity> { b, d, a });
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::Median), glm::vec3(3.0f, 0.0f, 0.0f)));
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::BoundingBoxCenter), glm::vec3(3.5f, 0.0f, 0.0f)));
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::ActiveElement), glm::vec3(0.0f)));
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::IndividualOrigins), glm::vec3(3.0f, 0.0f, 0.0f)));
+
+		const glm::quat turn = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)); // +X becomes +Y
+		struct Expected
+		{
+			TransformPivot Pivot;
+			float Center;
+		};
+		for (const Expected& expected : { Expected { TransformPivot::Median, 3.0f }, Expected { TransformPivot::BoundingBoxCenter, 3.5f },
+			Expected { TransformPivot::ActiveElement, 0.0f } })
+		{
+			CAPTURE(TransformPivotToString(expected.Pivot));
+			const nlohmann::json before = Snapshot(context);
+			const glm::vec3 center(expected.Center, 0.0f, 0.0f);
+
+			// Rotate: every origin turns around the pivot; the gizmo starts there with A's axes.
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Rotate, expected.Pivot);
+			REQUIRE(drag);
+			CHECK(Near(drag->GetCenter(), center));
+			CHECK(Near(drag->GetGizmoStart(), glm::translate(glm::mat4(1.0f), center)));
+			glm::mat4 gizmo = drag->GetGizmoStart() * glm::mat4_cast(turn);
+			REQUIRE(drag->Update(context, gizmo));
+			drag->End(context);
+			for (const auto& [entity, x] : { std::pair { a, 0.0f }, std::pair { b, 2.0f }, std::pair { d, 7.0f } })
+				CHECK(Near(WorldPosition(scene, entity), glm::vec3(expected.Center, x - expected.Center, 0.0f)));
+			CHECK(Near(WorldPosition(scene, c), glm::vec3(expected.Center, 3.0f - expected.Center, 0.0f)));
+			CHECK(context.GetUndoStack().GetHistory().back() == "Rotate Entities");
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+
+			// Scale: twice as far from the pivot, each twice as large.
+			drag = TransformDrag::Begin(context, GizmoOperation::Scale, expected.Pivot);
+			REQUIRE(drag);
+			REQUIRE(drag->Update(context, glm::scale(drag->GetGizmoStart(), glm::vec3(2.0f))));
+			drag->End(context);
+			for (const auto& [entity, x] : { std::pair { a, 0.0f }, std::pair { b, 2.0f }, std::pair { d, 7.0f } })
+			{
+				CHECK(Near(WorldPosition(scene, entity), glm::vec3(expected.Center + (x - expected.Center) * 2.0f, 0.0f, 0.0f)));
+				CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(2.0f)));
+			}
+			CHECK(c.GetComponent<TransformComponent>().Translation == glm::vec3(1.0f, 0.0f, 0.0f)); // Follows B, unchanged itself
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+
+			// Move: everything by the gizmo's offset, wherever the pivot is.
+			drag = TransformDrag::Begin(context, GizmoOperation::Translate, expected.Pivot);
+			REQUIRE(drag);
+			REQUIRE(drag->Update(context, glm::translate(drag->GetGizmoStart(), glm::vec3(0.0f, 0.0f, 1.0f))));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(7.0f, 0.0f, 1.0f)));
+			CHECK(Near(WorldPosition(scene, a), glm::vec3(0.0f, 0.0f, 1.0f)));
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+		}
+
+		SUBCASE("Individual origins turn and scale each entity where it is")
+		{
+			const nlohmann::json before = Snapshot(context);
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Rotate, TransformPivot::IndividualOrigins);
+			REQUIRE(drag);
+			CHECK(Near(drag->GetCenter(), glm::vec3(3.0f, 0.0f, 0.0f))); // The gizmo sits at the median
+			REQUIRE(drag->Update(context, drag->GetGizmoStart() * glm::mat4_cast(turn)));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, a), glm::vec3(0.0f)));
+			CHECK(Near(WorldPosition(scene, b), glm::vec3(2.0f, 0.0f, 0.0f)));
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(7.0f, 0.0f, 0.0f)));
+			CHECK(Near(WorldPosition(scene, c), glm::vec3(2.0f, 1.0f, 0.0f))); // B's child turns with B
+			CHECK(Math::IsNearlyEqual(d.GetComponent<TransformComponent>().Rotation, turn, 1e-4f));
+
+			drag = TransformDrag::Begin(context, GizmoOperation::Scale, TransformPivot::IndividualOrigins);
+			REQUIRE(drag);
+			REQUIRE(drag->Update(context, glm::scale(drag->GetGizmoStart(), glm::vec3(3.0f))));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(7.0f, 0.0f, 0.0f)));
+			CHECK(Near(d.GetComponent<TransformComponent>().Scale, glm::vec3(3.0f)));
+			CHECK(context.GetUndoStack().GetHistory().size() == 2);
+			REQUIRE(context.Undo());
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+		}
+
+		SUBCASE("A given point wins over the setting (a 3D cursor)")
+		{
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Scale, TransformPivot::Median, glm::vec3(0.0f, 5.0f, 0.0f));
+			REQUIRE(drag);
+			CHECK(Near(drag->GetCenter(), glm::vec3(0.0f, 5.0f, 0.0f)));
+			REQUIRE(drag->Update(context, glm::scale(drag->GetGizmoStart(), glm::vec3(2.0f))));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(14.0f, -5.0f, 0.0f)));
+		}
+	}
+
+	TEST_CASE("The idle pivot is computed again only when the selection, its transforms or the setting change")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity a = CreateEntity(scene, "A", glm::vec3(0.0f));
+		Entity b = CreateEntity(scene, "B", glm::vec3(4.0f, 0.0f, 0.0f));
+		PivotCache cache;
+		CHECK_FALSE(cache.Get(context, TransformPivot::Median).has_value());
+		context.SetSelection({ a.GetUUID(), b.GetUUID() });
+		scene.UpdateWorldTransforms();
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(2.0f, 0.0f, 0.0f)));
+		CHECK(Near(*cache.Get(context, TransformPivot::ActiveElement), glm::vec3(4.0f, 0.0f, 0.0f)));
+
+		// A write the scene was not told of is not seen (the transform contract); a signalled one is.
+		b.GetComponent<TransformComponent>().Translation.x = 8.0f;
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(2.0f, 0.0f, 0.0f)));
+		b.MarkModified<TransformComponent>();
+		scene.UpdateWorldTransforms();
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(4.0f, 0.0f, 0.0f)));
+
+		context.SetSelection({ a.GetUUID() });
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(0.0f)));
+		context.ClearSelection();
+		CHECK_FALSE(cache.Get(context, TransformPivot::Median).has_value());
 	}
 }

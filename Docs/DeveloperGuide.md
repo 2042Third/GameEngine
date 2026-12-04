@@ -4371,7 +4371,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (`transform.precise`). Rotation follows the mouse's signed angle around the projected pivot (whole turns add up; about
   a constraint axis that points away from the camera, in the direction the screen shows); scaling, the ratio of the
   mouse's distances from the pivot (negative past it), along each entity's own axes. The change goes through
-  `TransformDrag::Apply` (`TransformDelta`: offset, rotation around the drag's center, scale), so a run is one undo step
+  `TransformDrag::Apply` (`TransformDelta`: offset, rotation around the pivot, the gizmo's, scale), so a run is one undo step
   and Esc or a right press (`viewport.cancelOperation`) puts everything back exactly; Enter or a left press
   (`viewport.confirmOperation`) keeps it, and the press picks nothing. While it runs the tool owns the view's mouse and
   keys, focuses the view's window (X deletes in a focused Hierarchy), wraps the mouse around the image's edges during a
@@ -4656,8 +4656,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   clicked, and that first click picks, orbits or flies, as the wheel dollies while the field stays active (ImGuizmo
   itself starts no drag in that frame, so a press on a handle then only ends the edit). The window's background never
   moves it (`BgClickFlags`), and assets are dropped on the image's rectangle (`BeginDragDropTargetCustom`). Gizmo drags
-  go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor follow the
-  primary one, local transforms are recomputed under their parent (`TransformEdit::WorldToLocal`), writes emit the
+  go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor
+  (`TransformEdit::GetMovedEntities`) follow the gizmo, which sits at the pivot (`ViewportToolSettings::Pivot`, Blender's
+  Transform Pivot Point: `Median` of their origins, the default, `BoundingBoxCenter`, `ActiveElement` (the primary
+  entity's origin) or `IndividualOrigins`; the toolbar's dropdown, Blender's period key `viewport.pivotMenu`,
+  `viewport.setSettings {"pivot"}`) with the primary entity's axes: a turn is T(pivot)·R·T(-pivot) for each of them (each
+  around its own origin for `IndividualOrigins`), a scale multiplies their scales along their own axes and moves their
+  origins away from the pivot along the gizmo's axes (not for `IndividualOrigins`). The idle pivot is cached
+  (`PivotCache`: the selection version, the scene's transforms version, the setting), a drag reads it once at its start,
+  and `TransformDrag::Begin` takes a point instead (a 3D cursor). Local transforms are recomputed under their parent
+  (`TransformEdit::WorldToLocal`), writes emit the
   transform's update signal so physics follows, and a drag is one undo step (while playing: the running scene, no undo);
   Esc or a right click during a drag cancels it, as in Blender (`TransformDrag::Cancel`: the entities go back exactly,
   the drag's step, back at its start, is dropped; when its merging ended during the drag, because another step was
@@ -4799,7 +4807,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
   `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
-  snap, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
+  pivot, snap, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
   collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Strata/Core/UUID.h>
+#include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Components.h>
 
 #include <glm/glm.hpp>
@@ -35,10 +36,24 @@ namespace Strata
 		World
 	};
 
+	// What the selection turns and scales around (Blender's Transform Pivot Point): the mean of the moved entities' origins,
+	// the center of the box around them, the primary (active) entity's origin, or each entity's own origin (which also keeps
+	// their positions when scaling). The moved entities are the selected ones without a selected ancestor.
+	enum class TransformPivot : uint8_t
+	{
+		Median = 0,
+		BoundingBoxCenter,
+		ActiveElement,
+		IndividualOrigins
+	};
+
 	const char* GizmoOperationToString(GizmoOperation operation);
 	std::optional<GizmoOperation> GizmoOperationFromString(std::string_view name);
 	const char* GizmoSpaceToString(GizmoSpace space);
 	std::optional<GizmoSpace> GizmoSpaceFromString(std::string_view name);
+	// "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins".
+	const char* TransformPivotToString(TransformPivot pivot);
+	std::optional<TransformPivot> TransformPivotFromString(std::string_view name);
 
 	namespace TransformEdit
 	{
@@ -49,33 +64,66 @@ namespace Strata
 		// cannot be inverted (zero scale) or the result is degenerate or not finite.
 		std::optional<TransformComponent> WorldToLocal(const glm::mat4& parentWorld, const glm::mat4& world);
 
+		// The entities a transform of the context's selection moves: the selected entities of the active scene without a
+		// selected ancestor (descendants follow their parents), in selection order.
+		std::vector<Entity> GetMovedEntities(const EditorContext& context);
+		// Where the selection turns and scales around for `pivot` (IndividualOrigins: the median, where the gizmo is drawn);
+		// nullopt without a selection in the active scene.
+		std::optional<glm::vec3> ComputePivot(const EditorContext& context, TransformPivot pivot);
+
 	}
 
+	// The pivot of the context's selection while nothing drags it (where the gizmo is drawn), computed again only when the
+	// selection, the scene's transforms, the scene or the pivot setting changed: never per frame for a still selection.
+	class PivotCache
+	{
+	public:
+		std::optional<glm::vec3> Get(const EditorContext& context, TransformPivot pivot);
+	private:
+		std::optional<glm::vec3> m_Point;
+		const Scene* m_Scene = nullptr;
+		uint64_t m_SelectionVersion = 0;
+		uint64_t m_TransformsVersion = 0;
+		TransformPivot m_Pivot = TransformPivot::Median;
+		bool m_Valid = false;
+	};
+
 	// A change a TransformDrag applies to what it drags, relative to where the drag started: a world offset, a world rotation
-	// around the drag's center, and a scale factor along each entity's own axes. Identity: no change.
+	// around the drag's pivot, and a scale factor along each entity's own axes, which also moves the entities' positions away
+	// from the pivot (not for TransformPivot::IndividualOrigins) along the axes of ScaleFrame (a world rotation: the world's
+	// axes, or the primary entity's). Identity: no change.
 	struct TransformDelta
 	{
 		glm::vec3 Translation = glm::vec3(0.0f);
 		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		glm::vec3 Scale = glm::vec3(1.0f);
+		glm::quat ScaleFrame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
 		bool IsIdentity() const { return Translation == glm::vec3(0.0f) && Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f) && Scale == glm::vec3(1.0f); }
 	};
 
-	// One drag of the viewport's transform gizmo. The gizmo sits on the primary selected entity; the drag moves the
-	// selected entities that have no selected ancestor (descendants follow their parents): translation moves them by the
-	// gizmo's offset, rotation turns them around the gizmo's origin and scaling multiplies their scale by the gizmo's
-	// factor along their own axes. Values are computed from the state at the start of the drag, so they never drift.
+	// One drag of the viewport's transform gizmo. The gizmo sits at the pivot with the primary selected entity's axes; the
+	// drag moves the selected entities that have no selected ancestor (descendants follow their parents): translation moves
+	// them by the gizmo's offset, rotation turns them around the pivot (each around its own origin for IndividualOrigins) and
+	// scaling multiplies their scale by the gizmo's factor along their own axes and moves their positions from the pivot.
+	// The pivot is computed once, at the start. Values are computed from the state at the start of the drag, so they never
+	// drift.
 	// Writes notify systems (physics follows); in edit mode the whole drag becomes one undo step, while playing it
 	// changes the running scene without undo. Main thread only.
 	class TransformDrag
 	{
 	public:
-		// Starts dragging the selection of the active scene; nullopt without a primary selection or for GizmoOperation::None.
-		static std::optional<TransformDrag> Begin(EditorContext& context, GizmoOperation operation);
+		// Starts dragging the selection of the active scene around `pivot`, or around `point` when given (a point of the
+		// world, such as a 3D cursor; IndividualOrigins still turns each entity around its own origin); nullopt without a
+		// primary selection or for GizmoOperation::None.
+		static std::optional<TransformDrag> Begin(EditorContext& context, GizmoOperation operation, TransformPivot pivot = TransformPivot::ActiveElement,
+			const std::optional<glm::vec3>& point = std::nullopt);
 
 		// World transform of the primary entity when the drag started.
 		const glm::mat4& GetStartTransform() const { return m_PrimaryStart; }
+		// The gizmo's matrix when the drag started: the primary entity's, moved to the pivot. Update takes its changes.
+		const glm::mat4& GetGizmoStart() const { return m_GizmoStart; }
+		TransformPivot GetPivot() const { return m_Pivot; }
 		GizmoOperation GetOperation() const { return m_Operation; }
 		// The entities the drag writes (top-level selected entities).
 		std::vector<UUID> GetEntities() const;
@@ -83,7 +131,7 @@ namespace Strata
 		// automation) ends the drag: the gizmo now sits on another entity.
 		bool IsForSelection(const EditorContext& context) const;
 
-		// Applies the gizmo's world transform of the primary entity. Fails (changing nothing) when the active scene was
+		// Applies the gizmo's world transform (GetGizmoStart, moved, turned or scaled). Fails (changing nothing) when the active scene was
 		// replaced since Begin (play mode started or stopped), the primary selection changed, the primary entity is gone
 		// or the matrix is degenerate. Entities deleted meanwhile are skipped.
 		bool Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError = nullptr);
@@ -91,8 +139,8 @@ namespace Strata
 		// the offset, turn around the drag's center and scale along their own axes. An identity delta puts them back exactly.
 		// Fails where Update does, also on a delta that is not finite.
 		bool Apply(EditorContext& context, const TransformDelta& delta, std::string* outError = nullptr);
-		// Where rotations turn around: the primary entity's position at the start.
-		glm::vec3 GetCenter() const { return glm::vec3(m_PrimaryStart[3]); }
+		// Where rotations turn and scaling scales around: the pivot at the start.
+		glm::vec3 GetCenter() const { return glm::vec3(m_GizmoStart[3]); }
 		// Ends the drag: the next edit starts a new undo step.
 		void End(EditorContext& context);
 		// Puts every dragged entity back exactly as it was when the drag started and ends the drag. The drag's undo step,
@@ -115,6 +163,8 @@ namespace Strata
 		GizmoOperation m_Operation = GizmoOperation::Translate;
 		UUID m_Primary = UUID::Null();
 		glm::mat4 m_PrimaryStart = glm::mat4(1.0f);
+		glm::mat4 m_GizmoStart = glm::mat4(1.0f);
+		TransformPivot m_Pivot = TransformPivot::ActiveElement;
 		std::vector<DraggedEntity> m_Entities;
 		std::string m_MergeKey;
 		std::string m_Name;

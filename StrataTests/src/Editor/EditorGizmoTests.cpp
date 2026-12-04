@@ -2,6 +2,7 @@
 
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/TransformEdit.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
@@ -18,6 +19,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1807,5 +1809,69 @@ TEST_SUITE("Editor.UI.Gizmo")
 			CHECK(clipAfter.z == clipBefore.z);
 			CHECK(clipAfter.w == clipBefore.w);
 		}
+	}
+
+	TEST_CASE("The gizmo sits at the selection's pivot and turns the selection around it, or each entity around its own origin")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(0.0f, 0.0f);
+		const glm::vec3 center = rig.GetCenter();
+		const auto create = [&editor](const char* name, const glm::vec3& position)
+		{
+			return editor.Run("entity.create", { { "name", name },
+				{ "components", { { "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } })["id"];
+		};
+		const nlohmann::json left = create("Left", center - glm::vec3(4.0f, 0.0f, 0.0f));
+		const nlohmann::json right = create("Right", center + glm::vec3(4.0f, 0.0f, 0.0f));
+		// Right is the primary entity: the gizmo was on it before pivots; the median of the three is the rig's center.
+		editor.Run("selection.set", { { "entities", { UUIDToJson(rig.GetEntityID()), left, right } } });
+		REQUIRE(editor.Context().GetPrimarySelection().GetUUID() == *UUIDFromJson(right));
+		CHECK(editor.Context().GetViewport().GetToolSettings().Pivot == TransformPivot::Median);
+		rig.SetOperation(GizmoOperation::Rotate);
+		editor.Frames(2);
+		const auto position = [&editor](const nlohmann::json& id)
+		{
+			const Entity entity = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(id));
+			return glm::vec3(editor.Context().GetActiveScene()->GetWorldTransform(entity)[3]);
+		};
+
+		// Dials the ring facing the viewer 40 degrees around the rig's center, where the gizmo must be.
+		const auto dial = [&rig]()
+		{
+			const GizmoGeometry geometry = rig.GetGeometry();
+			const glm::vec2 screenCenter = geometry.GetScreenCenter();
+			const glm::vec2 grab = geometry.ToScreen(GetFrontHalf(geometry, 0)[16]);
+			const float radius = glm::length(grab - screenCenter);
+			const float start = AngleAround(grab, screenCenter);
+			std::vector<glm::vec2> path;
+			for (int step = 1; step <= 8; step++)
+			{
+				const float angle = start + glm::radians(40.0f) * static_cast<float>(step) / 8.0f;
+				path.push_back(screenCenter + radius * glm::vec2(std::cos(angle), -std::sin(angle)));
+			}
+			return rig.Drag(grab, path);
+		};
+		const size_t steps = editor.Context().GetUndoStack().GetHistory().size();
+		REQUIRE(dial());
+		const glm::quat turn = rig.GetPose().Rotation;
+		CHECK(GetTurn(turn).Degrees > 30.0f);
+		CHECK(Math::IsNearlyEqual(position(UUIDToJson(rig.GetEntityID())), center, 1e-3f));
+		CHECK(Math::IsNearlyEqual(position(left), center + turn * glm::vec3(-4.0f, 0.0f, 0.0f), 1e-3f));
+		CHECK(Math::IsNearlyEqual(position(right), center + turn * glm::vec3(4.0f, 0.0f, 0.0f), 1e-3f));
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == steps + 1);
+		REQUIRE(editor.Context().Undo());
+		editor.Frames(2);
+		CHECK(Math::IsNearlyEqual(position(right), center + glm::vec3(4.0f, 0.0f, 0.0f), 1e-5f));
+
+		// Individual origins: the gizmo stays at the median, and everything turns where it is.
+		editor.Run("viewport.setSettings", { { "pivot", "IndividualOrigins" } });
+		editor.Frames(2);
+		REQUIRE(dial());
+		CHECK(GetTurn(rig.GetPose().Rotation).Degrees > 30.0f);
+		CHECK(Math::IsNearlyEqual(position(left), center - glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(position(right), center + glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
+		const Entity rightEntity = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(right));
+		CHECK(Math::IsNearlyEqual(rightEntity.GetComponent<TransformComponent>().Rotation, rig.GetPose().Rotation, 1e-4f));
 	}
 }

@@ -31,6 +31,7 @@ namespace Strata
 		constexpr std::pair<const char*, const char*> c_ParameterNames[] = {
 			{ "gizmo", "Gizmo" },
 			{ "space", "Space" },
+			{ "pivot", "Pivot" },
 			{ "snap", "Snap" },
 			{ "translateSnap", "TranslateSnap" },
 			{ "rotateSnap", "RotateSnap" },
@@ -84,6 +85,7 @@ namespace Strata
 	{
 		settings["Gizmo"] = GizmoOperationToString(Gizmo);
 		settings["Space"] = GizmoSpaceToString(Space);
+		settings["Pivot"] = TransformPivotToString(Pivot);
 		settings["Snap"] = Snap;
 		settings["TranslateSnap"] = TranslateSnap;
 		settings["RotateSnap"] = RotateSnap;
@@ -123,6 +125,13 @@ namespace Strata
 			if (!space)
 				return fail("'Space' must be \"Local\" or \"World\"");
 			result.Space = *space;
+		}
+		if (const auto it = json.find("Pivot"); it != json.end())
+		{
+			const std::optional<TransformPivot> pivot = it->is_string() ? TransformPivotFromString(it->get<std::string>()) : std::nullopt;
+			if (!pivot)
+				return fail("'Pivot' must be \"Median\", \"BoundingBoxCenter\", \"ActiveElement\" or \"IndividualOrigins\"");
+			result.Pivot = *pivot;
 		}
 		if (const auto it = json.find("GameView"); it != json.end())
 		{
@@ -177,6 +186,10 @@ namespace Strata
 	{
 		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale" } }, { "description", "Transform gizmo of the viewport" } };
 		properties["space"] = { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } };
+		properties["pivot"] = { { "type", "string" }, { "enum", { "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins" } },
+			{ "description", "What the gizmo and the modal transform turn and scale the selection around (the gizmo is drawn there): the mean of "
+				"the selected entities' origins (the default), the center of the box around them, the primary entity's origin, or each "
+				"entity's own origin (positions then stay when scaling)" } };
 		properties["snap"] = CommandUtils::BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)");
 		properties["translateSnap"] = CommandUtils::NumberRangeSchema("Move snapping step in world units", 0.0, c_MaxTranslateSnap);
 		properties["rotateSnap"] = CommandUtils::NumberRangeSchema("Rotation snapping step in degrees", 0.0, c_MaxRotateSnap);

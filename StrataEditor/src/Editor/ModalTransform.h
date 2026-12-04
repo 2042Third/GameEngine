@@ -49,15 +49,17 @@ namespace Strata
 	// without a constraint a typed move is along X). Snapping rounds the amount to the steps, precision makes the mouse ten
 	// times slower from where it is. Rotation follows the mouse's signed angle around the pivot on the screen (whole turns
 	// add up); scaling, the ratio of its distance from the pivot to the start's (negative past the pivot), along each entity's
-	// own axes. The change is applied through a TransformDrag: one undo step, cancelled exactly. The pivot is the primary
-	// entity's position at the start. Main thread only.
+	// own axes, moving positions from the pivot along the constraint's axes. The change is applied through a TransformDrag:
+	// one undo step, cancelled exactly. The pivot (TransformPivot, or a given point) is read once, at the start. Main thread
+	// only.
 	class ModalTransform
 	{
 	public:
 		// Starts on the context's selection: nullopt without a primary selection or for GizmoOperation::None. Nothing moves
 		// until Update.
 		static std::optional<ModalTransform> Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
-			const glm::vec2& mouse, const ModalTransformSteps& steps = {});
+			const glm::vec2& mouse, const ModalTransformSteps& steps = {}, TransformPivot pivot = TransformPivot::ActiveElement,
+			const std::optional<glm::vec3>& point = std::nullopt);
 
 		// X, Y or Z (0, 1, 2): the world axis, again the primary entity's own, a third time none. A key of another axis starts
 		// over at its world axis.

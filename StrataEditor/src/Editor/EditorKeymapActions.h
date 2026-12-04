@@ -48,6 +48,7 @@ namespace Strata
 		constexpr const char* c_SnapInvert = "viewport.snapInvert";
 		constexpr const char* c_ToggleSnap = "viewport.toggleSnap";
 		constexpr const char* c_ToolMenu = "viewport.toolMenu";
+		constexpr const char* c_PivotMenu = "viewport.pivotMenu";
 		// Blender's modal transform (Panels/ViewportModalTool), and its clearing keys
 		constexpr const char* c_ModalMove = "viewport.modalMove";
 		constexpr const char* c_ModalRotate = "viewport.modalRotate";

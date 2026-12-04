@@ -25,8 +25,8 @@
 #include <nlohmann/json.hpp>
 
 #include <optional>
-#include <string_view>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace Strata;
@@ -524,5 +524,66 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetUndoCount() == steps + 3);
 		REQUIRE(blender.GetContext().Undo());
 		CHECK(blender.GetTransform().Scale == glm::vec3(2.0f, 3.0f, 4.0f));
+	}
+}
+
+TEST_SUITE("Editor.UI.Gizmo.Pivot")
+{
+	TEST_CASE("The toolbar's dropdown and Blender's period menu choose the pivot the modal transform turns around")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		ViewportToolSettings& tools = blender.GetContext().GetViewport().GetToolSettings();
+		CHECK(tools.Pivot == TransformPivot::Median);
+
+		// The toolbar's dropdown.
+		REQUIRE(blender.GetEditor().Click("Toolbar.Pivot"));
+		REQUIRE(UI::ItemProbe::Find("Toolbar.Pivot.ActiveElement").has_value());
+		REQUIRE(blender.GetEditor().Click("Toolbar.Pivot.ActiveElement"));
+		blender.GetEditor().Frames(2);
+		CHECK(tools.Pivot == TransformPivot::ActiveElement);
+		CHECK(blender.GetEditor().Run("viewport.getSettings")["pivot"] == "ActiveElement");
+
+		// The period menu, at the mouse over the view.
+		view.Hover();
+		view.Tap(ImGuiKey_Period);
+		REQUIRE(UI::ItemProbe::Find("Viewport.PivotMenu.IndividualOrigins").has_value());
+		REQUIRE(blender.GetEditor().Click("Viewport.PivotMenu.IndividualOrigins"));
+		blender.GetEditor().Frames(2);
+		CHECK(tools.Pivot == TransformPivot::IndividualOrigins);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.PivotMenu.IndividualOrigins").has_value());
+
+		// Two entities 4 apart along X: R Z 90 turns each in place with individual origins, both around their median with
+		// Median.
+		const Entity first = blender.GetEntity();
+		const glm::vec3 start = first.GetComponent<TransformComponent>().Translation;
+		const nlohmann::json created = blender.GetEditor().Run("entity.create", { { "name", "Second" },
+			{ "components", { { "Transform", { { "Translation", { start.x + 4.0f, start.y, start.z } } } } } } });
+		blender.GetEditor().Run("selection.set", { { "entities", { view.GetEntity(), created["id"] } } });
+		blender.GetEditor().Frames(2);
+		const Entity second = blender.GetContext().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(created["id"]));
+		REQUIRE(second);
+		const auto turnQuarter = [&]()
+		{
+			view.Hover();
+			view.Tap(ImGuiKey_R);
+			view.Tap(ImGuiKey_Z);
+			blender.Type("90");
+			view.Tap(ImGuiKey_Enter);
+		};
+		turnQuarter();
+		CHECK(Math::IsNearlyEqual(first.GetComponent<TransformComponent>().Translation, start, 1e-4f));
+		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Translation, start + glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f));
+		REQUIRE(blender.GetContext().Undo());
+
+		view.Hover();
+		view.Tap(ImGuiKey_Period);
+		REQUIRE(blender.GetEditor().Click("Viewport.PivotMenu.Median"));
+		blender.GetEditor().Frames(2);
+		CHECK(tools.Pivot == TransformPivot::Median);
+		turnQuarter();
+		CHECK(Math::IsNearlyEqual(first.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, -2.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, 2.0f, 0.0f), 1e-4f));
 	}
 }

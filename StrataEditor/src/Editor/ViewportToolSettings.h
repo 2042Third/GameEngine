@@ -62,6 +62,8 @@ namespace Strata
 
 		GizmoOperation Gizmo = GizmoOperation::Translate;
 		GizmoSpace Space = GizmoSpace::World;
+		// What the gizmo and the modal transform turn and scale the selection around; the gizmo is drawn there.
+		TransformPivot Pivot = TransformPivot::Median;
 		// Gizmo drags snap to the steps below while this is on; holding Ctrl inverts it for a drag.
 		bool Snap = false;
 		// Snapping steps: world units, degrees and scale factor.
@@ -82,14 +84,14 @@ namespace Strata
 		// The debug views' colors. Not saved: the editor's theme sets them.
 		ViewportDebugColors DebugColors;
 
-		// Adds its saved keys to a "Settings" object: Gizmo, Space, Snap, TranslateSnap, RotateSnap, ScaleSnap, GameView
+		// Adds its saved keys to a "Settings" object: Gizmo, Space, Pivot, Snap, TranslateSnap, RotateSnap, ScaleSnap, GameView
 		// ({Mode, Width, Height}) and EditPose.
 		void WriteJson(nlohmann::json& settings) const;
 		// Reads its keys of a "Settings" object, whose other keys are not its own and are left alone; absent keys keep their
 		// value. Fails (changing nothing) on an invalid value, naming its key.
 		bool ReadJson(const nlohmann::json& settings, std::string* outError = nullptr);
 
-		// The viewport.setSettings parameters of these settings (gizmo, space, snap, translateSnap, rotateSnap, scaleSnap,
+		// The viewport.setSettings parameters of these settings (gizmo, space, pivot, snap, translateSnap, rotateSnap, scaleSnap,
 		// gameView, editPose): their JSON Schemas, added to a schema's "properties".
 		static void AddCommandSchema(nlohmann::json& properties);
 		// Their values as viewport.getSettings returns them, added to `result`.

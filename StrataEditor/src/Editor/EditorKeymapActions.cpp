@@ -119,6 +119,9 @@ namespace Strata
 			BindPreset(keymap, c_ToggleSnap, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Tab, c_Shift) });
 			Add(keymap, c_ToolMenu, "Tool Menu", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_ToolMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Space, c_Shift) });
+			// Blender's pivot menu (the period key); Strata's toolbar has the pivot's dropdown.
+			Add(keymap, c_PivotMenu, "Pivot Menu", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_PivotMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Period) });
 			// Blender's modal transform: G, R and S move, turn and scale from where the mouse is (Strata's W, E and R pick the
 			// gizmo instead), Shift+D duplicates and moves the copy, Alt+G, Alt+R and Alt+S clear the position, rotation and scale.
 			Add(keymap, c_ModalMove, "Move (Modal)", KeymapScope::Viewport, {});

@@ -2,10 +2,14 @@
 
 #include "Editor/EditorKeymapActions.h"
 #include "UI/Icons.h"
+#include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Widgets.h"
 
 #include <imgui.h>
+#include <spdlog/fmt/fmt.h>
+
+#include <string>
 
 namespace Strata::UI
 {
@@ -16,6 +20,40 @@ namespace Strata::UI
 		// Fields of the snap steps popup, in text heights.
 		constexpr float c_SnapFieldWidthInFontSizes = 8.0f;
 
+		struct PivotChoice
+		{
+			TransformPivot Pivot;
+			const char* Label;
+			const char* Icon;
+			const char* Tooltip;
+		};
+
+		constexpr PivotChoice c_PivotChoices[] = {
+			{ TransformPivot::Median, "Median Point", Icons::CircleDot, "Pivot: the mean of the selected entities' origins" },
+			{ TransformPivot::BoundingBoxCenter, "Bounding Box Center", Icons::SquareDashed, "Pivot: the center of the box around the selected entities' origins" },
+			{ TransformPivot::ActiveElement, "Active Element", Icons::Target, "Pivot: the primary selected entity's origin" },
+			{ TransformPivot::IndividualOrigins, "Individual Origins", Icons::Group, "Pivot: each entity's own origin (positions stay when scaling)" } };
+
+		const PivotChoice& FindPivotChoice(TransformPivot pivot)
+		{
+			for (const PivotChoice& choice : c_PivotChoices)
+			{
+				if (choice.Pivot == pivot)
+					return choice;
+			}
+			return c_PivotChoices[0];
+		}
+
+	}
+
+	void DrawPivotMenuItems(ViewportToolSettings& settings, const char* probePrefix)
+	{
+		for (const PivotChoice& choice : c_PivotChoices)
+		{
+			if (ImGui::MenuItem(choice.Label, nullptr, settings.Pivot == choice.Pivot))
+				settings.Pivot = choice.Pivot;
+			ItemProbe::Record(fmt::format("{}.{}", probePrefix, TransformPivotToString(choice.Pivot)));
+		}
 	}
 
 	void DrawTransformToolbar(ViewportToolSettings& settings)
@@ -40,6 +78,17 @@ namespace Strata::UI
 			"Gizmo axes: the world's or the entity's own (scaling always uses the entity's)"))
 		{
 			settings.Space = world ? GizmoSpace::Local : GizmoSpace::World;
+		}
+		ImGui::SameLine();
+		const PivotChoice& pivot = FindPivotChoice(settings.Pivot);
+		if (ToolbarButton("Toolbar.Pivot", pivot.Icon, nullptr, KeymapInput::WithShortcut(pivot.Tooltip, KeymapActions::c_PivotMenu)))
+			ImGui::OpenPopup("PivotSettings");
+		if (ImGui::BeginPopup("PivotSettings"))
+		{
+			ImGui::TextDisabled("Pivot");
+			ImGui::Separator();
+			DrawPivotMenuItems(settings, "Toolbar.Pivot");
+			ImGui::EndPopup();
 		}
 		ImGui::SameLine();
 		ButtonStyle snapStyle;

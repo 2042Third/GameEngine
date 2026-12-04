@@ -10,4 +10,9 @@ namespace Strata::UI
 	// view. Drawn by EditorLayer at the toolbar's left, on one line (the items after them follow on it). Main thread only.
 	void DrawTransformToolbar(ViewportToolSettings& settings);
 
+	// The menu items of the pivot choices (Median Point, Bounding Box Center, Active Element, Individual Origins), the chosen
+	// one checked; a click changes settings.Pivot. Each item's probe is "<probePrefix>.<TransformPivotToString>". Drawn in
+	// the toolbar's pivot dropdown and the Scene view's pivot menu (viewport.pivotMenu).
+	void DrawPivotMenuItems(ViewportToolSettings& settings, const char* probePrefix);
+
 }

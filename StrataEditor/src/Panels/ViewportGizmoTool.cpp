@@ -116,7 +116,13 @@ namespace Strata
 		const float snap[3] = { snapStep, snapStep, snapStep };
 		// viewport.snapInvert (Ctrl) inverts the snap toggle for as long as it is held.
 		const bool snapping = settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert);
+		// At the pivot with the primary entity's axes; during a drag, where the drag took it (the entities follow the gizmo).
+		const std::optional<glm::vec3> pivot = m_Pivot.Get(context, settings.Pivot);
 		glm::mat4 world = context.GetActiveScene()->GetWorldTransform(primary);
+		if (pivot)
+			world[3] = glm::vec4(*pivot, 1.0f);
+		if (m_Drag)
+			world = m_GizmoMatrix;
 		const ImGuizmo::MODE mode = settings.Space == GizmoSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
 		bool changed = false;
 		bool overHandle = false;
@@ -144,8 +150,10 @@ namespace Strata
 		}
 
 		// The frame the mouse is released still carries the last movement (and snap step): apply it, then end the drag.
+		// The drag starts at the pivot the gizmo showed (the same point: the gizmo's start matrix is the one ImGuizmo changed).
 		if ((dragging || changed) && !m_Drag)
-			m_Drag = TransformDrag::Begin(context, settings.Gizmo);
+			m_Drag = TransformDrag::Begin(context, settings.Gizmo, settings.Pivot, pivot);
+		m_GizmoMatrix = world;
 		std::string error;
 		if (changed && m_Drag && !m_Drag->Update(context, world, &error))
 		{

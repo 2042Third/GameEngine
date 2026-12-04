@@ -5,6 +5,7 @@
 #include "Editor/ViewportToolSettings.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
+#include "UI/TransformToolbar.h"
 
 #include <imgui.h>
 
@@ -29,6 +30,11 @@ namespace Strata
 			m_OpenToolMenu = true;
 			claims.Keys = true;
 		}
+		if (KeymapInput::IsPressed(KeymapActions::c_PivotMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
+		{
+			m_OpenPivotMenu = true;
+			claims.Keys = true;
+		}
 		return claims;
 	}
 
@@ -39,9 +45,21 @@ namespace Strata
 			ImGui::OpenPopup(c_ToolMenu);
 			m_OpenToolMenu = false;
 		}
+		if (m_OpenPivotMenu)
+		{
+			ImGui::OpenPopup(c_PivotMenu);
+			m_OpenPivotMenu = false;
+		}
+		ViewportToolSettings& settings = context.GetEditor().GetViewport().GetToolSettings();
+		if (ImGui::BeginPopup(c_PivotMenu))
+		{
+			ImGui::TextDisabled("Pivot Point");
+			ImGui::Separator();
+			UI::DrawPivotMenuItems(settings, "Viewport.PivotMenu");
+			ImGui::EndPopup();
+		}
 		if (!ImGui::BeginPopup(c_ToolMenu))
 			return false;
-		ViewportToolSettings& settings = context.GetEditor().GetViewport().GetToolSettings();
 		ImGui::TextDisabled("Tool");
 		ImGui::Separator();
 		struct Item

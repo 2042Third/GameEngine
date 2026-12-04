@@ -85,9 +85,9 @@ namespace Strata
 	}
 
 	std::optional<ModalTransform> ModalTransform::Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
-		const glm::vec2& mouse, const ModalTransformSteps& steps)
+		const glm::vec2& mouse, const ModalTransformSteps& steps, TransformPivot pivot, const std::optional<glm::vec3>& point)
 	{
-		std::optional<TransformDrag> drag = TransformDrag::Begin(context, operation);
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, operation, pivot, point);
 		if (!drag)
 			return std::nullopt;
 		ModalTransform transform(std::move(*drag));
@@ -344,6 +344,15 @@ namespace Strata
 				break;
 			}
 			case GizmoOperation::Scale:
+				// Positions move from the pivot along the constraint's axes: the entity's own when constrained locally.
+				if (m_Local)
+				{
+					// A mirrored entity's axes are a reflection, no rotation: the same lines with one axis turned around are.
+					glm::mat3 axes = m_LocalAxes;
+					if (glm::determinant(axes) < 0.0f)
+						axes[0] = -axes[0];
+					delta.ScaleFrame = glm::normalize(glm::quat_cast(axes));
+				}
 				switch (m_Constraint)
 				{
 					case ModalConstraint::None:
