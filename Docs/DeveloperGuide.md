@@ -5123,7 +5123,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes) | 17 MiB | 17 MiB | 68 MiB | 68 MiB |
-| Global illumination per view (scenes that ask for it; Low's layout 28.1 MiB) | none | none | 186.0 MiB | 274.6 MiB |
+| Global illumination per view (scenes that ask for it; Low's layout 28.1 MiB) | none | none | 186.0 MiB | 252.8 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
@@ -6422,7 +6422,7 @@ probe-field levels and local lights follow.
   (High four of 128 x 64 x 128 voxels from 10 cm, Low three of 64 x 32 x 64 from 20 cm, each level twice the voxel size of
   the one before) and the probe cascades (High four from 0.5 m, 16 to 1,024 directions; Low three from 1 m; Ultra High's and
   the near probes, below). Memory per view that runs GI (`GetMemory`, the same at every output size, the frame's work and
-  region lists included): 186.0 MiB at High, 274.6 MiB at Ultra (the near probes 88.6 MiB),
+  region lists included): 186.0 MiB at High, 252.8 MiB at Ultra (the near probes 66.8 MiB),
   28.1 MiB at Low (the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
   of moving objects 3.1 and 1.5, the field's history 30.2 and 3.3: cascade 0's state and its running means in single
   precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions);
@@ -6860,45 +6860,48 @@ probe-field levels and local lights follow.
   history, 3.3 MiB at Low (Layout, above).
 - **Near probes** (wave 9, G2; Ultra only: `NearProbeLayout`, `GlobalIlluminationLayout::NearProbes`; the passes' `Near`
   variants, `ProbeValidityNear`, `ProbeWeightsNear`, `CascadeMarchNear` and `FieldReduceNear` (`ST_GI_NEAR_PASS`,
-  `Include/GIProbes.slang`'s `GetParentCoordinate`, `GetParentPosition`; `GIProbePassParameters::Near`); the gather's
-  `ST_GI_GRID_*` macros, `GetNearWeight`): a second hierarchy of cascades at half the field's spacings and intervals but
-  the top cascade's, nested in the field over 14 x 8 x 14 m around the camera: 56 x 32 x 56 probes of 0.25 m over [0,
-  0.25] m, 28 x 16 x 28 of 0.5 m over [0.25, 1] m and 14 x 8 x 14 of 1 m over [1, 8] m, each with the directions and
-  sub-rays of the field's cascade of its index. All share one minimum corner, snapped to whole meters (the last one's
-  spacing) so every near probe keeps its world place; each merges the next one's rays (`ProbeWeights` and `CascadeMarch`
-  over the next near grid), the last the top cascade's from where its grid lies among the top cascade's probes
-  (`GlobalIlluminationConstants::NearParent`, exact in double). The finest runs `FieldReduce` again into a field, depth
-  tiles, harmonics and a history of its own (`NearTexel`, `NearHistory`: toroidal and going on as the field's; no
-  frame's faces, so re-injection reads cascade 0's field alone). The gather (`SampleIrradianceField`) reads the near
-  probes within `FullExtent` (5.5 m across, 2.5 m up and down) of the camera, cascade 0's beyond, and blends the two
-  over `Fade` (0.7 m); its biases are in voxels of level 0 (`c_GINearGatherNormalBiasVoxels` 1.375,
-  `c_GINearGatherViewBiasVoxels` 1.5: the field's meters but a little more along the normal, past the probes 0.125 m off
-  both faces of a concave corner, which read the voxels' layers there). Beyond the near probes' reach the image is
-  High's bit for bit. The near passes are variants, not branches of the field's, and the gather reads its grid through
-  macros: the field's passes compile to the same SPIR-V as without the near probes but for ids, and re-injection reads
-  the field's values where it uses them, as it did, because the field's history needs re-injection's light to the bit in
-  every pipeline. With the gather reading its grid from a struct, two High renderers' harmonics came 1 to 14 half-float
-  steps apart in a few probes ("A strafe's gi view is the same in every run", in the Debug GPU shard), and the field's
-  passes as branches alone did not change that. Why a hierarchy and not the finest grid alone: continued by cascade 1,
-  0.25 m probes took 3% off the sun room's blotches; with every parent twice as fine as well, 22% (the whole field at
-  0.25 m: 23%, for 5.5 ms more). Measured (`GPU.SceneRenderer.GlobalIlluminationNear`, Ultra against High): the sun
-  room's regions' residual 2.89% against 3.72%, its lines into the corners against the one-bounce reference 0.180
-  against 0.397 in mean |log2|, its concave corners' darkest point 0.595 of the point 0.1 m out against 0.524, the
-  Cornell box's ceiling corners 0.52 and 0.55 (High 0.59 and 0.70). LookDev (`blotch.py`, 1920 x 1080, no AA, High
-  against Ultra): the sun room 3.86% to 3.02%, its high sun 4.69% to 3.79%, the low sun 3.50% to 2.75%, the red floor
-  3.47% to 2.81%; the Cornell box 5.57% to 5.94% (its floor's contact shadow under the sphere is deeper and smooth: the
-  measure counts it). Cost at 3840 x 2160 (`PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra`): `GPU.RadianceCascades`
-  8.29 ms against High's 4.67, `GPU.Opaque` 1.78 against 1.22; memory 88.6 MiB more. What Ultra still does worse than
-  High (each measured with the High test's scene at Ultra): the near probes and cascade 0's field differ by 10-30% where
-  the field leaks (floors by walls: the near probes follow the reference), so a wall's light changes over the fade as
-  the camera walks up to it (the sun room's north wall 16% at one point between a camera 5.8 m and one 2 m off); the
-  furnace's sphere off the grid reads 0.952 at its rim (High 0.969) and 0.942 at its center (High 0.892); the Cornell
-  box's red wall steps 13.9% at a probe plane (High 8.9%), and the floor under the sphere's overhang falls to 0.474 of
-  its neighbour within a voxel (High 0.492); the diagonal panel's sunlit patch reads 3.4 times the shadowed part (High
-  2.75: probes nearer the patch, inside the sun's own light, which is ten times brighter); a strafe's last view differs
-  from a settled renderer's by 6.4% at most (High 3.8%). The history settles alike (the sun room's image at frame 27
-  against 32, the 64 frames after it 0.052% apart in the mean against 0.091%), and a slow sun's bounce steps 3.45% a
-  frame at most (High 4.18%).
+  `Include/GIProbes.slang`'s `GetParentCoordinate`, `GetParentPosition`; push constants `GINearProbePassParameters`); the
+  gather's grid template `Include/GIFieldGrid.slang`, `GetNearWeight`; the forward shaders' near twins): a second hierarchy
+  of cascades at half the field's spacings and intervals but the top cascade's, nested in the field over 13 x 7 x 13 m:
+  52 x 28 x 52 probes of 0.25 m over [0, 0.25] m, 26 x 14 x 26 of 0.5 m over [0.25, 1] m and 13 x 7 x 13 of 1 m over [1, 8]
+  m, each with the directions and sub-rays of the field's cascade of its index. All share one minimum corner, snapped to
+  whole meters (the last one's spacing) so every near probe keeps its world place, around voxel level 0's window's center
+  (`NearProbeLayout::Center`, `c_GIFinestLevelDrop` below the camera); each merges the next one's rays (`ProbeWeights` and
+  `CascadeMarch` over the next near grid), the last the top cascade's from where its grid lies among the top cascade's
+  probes (`GlobalIlluminationConstants::NearParent`, exact in double). The finest runs `FieldReduce` again into a field,
+  depth tiles, harmonics and a history of its own (`NearTexel`, `NearHistory`: toroidal and going on as the field's; no
+  frame's faces, so re-injection reads cascade 0's field alone). The gather (`SampleIrradianceField`) reads the near probes
+  within `FullExtent` of their center (4.8 m across, 1.6 m up and down: from 2.4 m below the camera to 0.8 m above it),
+  cascade 0's beyond, and blends the two over `Fade` (0.8 m); its biases are in voxels of level 0
+  (`c_GINearGatherNormalBiasVoxels` 1.375, `c_GINearGatherViewBiasVoxels` 1.5: the field's meters but a little more along the
+  normal, past the probes 0.125 m off both faces of a concave corner, which read the voxels' layers there). Their reach
+  ends where level 0's full weight does (5.6 m across, 2.4 m up and down from its center): reaching 6.2 m across and 3.2 m
+  up and down from the camera, they saw level 1's 0.2 m voxels, coarser than their spacing, which close the gaps their
+  biases look through, and left a pink band across the Third-Person sample's floor and a dark rim along the Cornell box's
+  ceiling. Beyond their reach the image is High's bit for bit (`GPU.SceneRenderer.GlobalIlluminationNear`). High pays
+  nothing for them: the near passes are variants, the forward passes draw with the near twins (`ST_FORWARD_FIELD_NEAR`,
+  `PipelineKey::NearProbes`) only in frames whose near probes ran (`SceneRendererStats::GINearProbesShaded`), the field's
+  instance of the template is the gather's text before the near probes, and the field's passes and forward twins compile to
+  the same SPIR-V as before them but for ids (High's look-dev shots are the same to the bit), because the field's history
+  needs re-injection's light to the bit in every pipeline: with the gather reading its grid from a struct, two High
+  renderers' harmonics came 1 to 14 half-float steps apart in a few probes. Why a hierarchy and not the finest grid alone:
+  continued by cascade 1, 0.25 m probes took 3% off the sun room's blotches; with every parent twice as fine as well, 22%
+  (the whole field at 0.25 m: 23%, for 5.5 ms more). Measured (`GPU.SceneRenderer.GlobalIlluminationNear`, Ultra against
+  High, the sun room from a camera that has its walls, ceiling and window wall in reach): the regions' residual 1.83%
+  against 2.53%, the lines into the corners against the one-bounce reference 0.187 against 0.395 in mean |log2|, the
+  concave corners' darkest point 0.627 of the point 0.1 m out against 0.522; the white furnace's sphere 0.973 at its
+  center and 0.971 at its rim (High 0.977 and 0.970), off the grid 0.936 and 0.944 (High 0.895 and 0.975): that rim is a
+  defect, held to 6% (more of the near probes lie within two voxels of the sphere's side, where they lose the rays that
+  skim it). LookDev
+  (`blotch.py`, 1920 x 1080, no AA, High against Ultra; captures/gi/g2 of the wave's plan): the sun room 3.86% to 3.68%
+  (its window wall, 5.5 m off, and its ceiling lie in the fade), its high sun 4.69% to 4.50%, the red floor 3.47% to 3.27%,
+  the low sun 3.50% to 3.54%; the Cornell box 5.57% to 5.96% (the floor under the sphere loses its black notches: a deeper,
+  smooth contact shadow the measure counts). Cost at 3840 x 2160 (`PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra`):
+  `GPU.RadianceCascades` 7.37 ms against High's 4.67, `GPU.Opaque` 2.08 against 1.12 (where the fade covers a surface, as
+  it does the sun room's window wall and ceiling from its camera, both gathers run); memory 66.8 MiB more. What Ultra does
+  worse than High: the furnace's rim off the grid (above: more near probes lie within two voxels of the sphere's side, where
+  they lose the skimming rays); the near probes and cascade 0's field differ by 10-30% where the field leaks (floors by
+  walls: the near probes follow the reference), so a surface's light changes over the fade as the camera walks up to it.
 - **The join** (`Scene/Forward.frag.slang`'s `ShadeLitSurface`, `Include/IndirectLight.slang`'s `GatherIndirectField`):
   where the scene asked and the frame's field is used (ran, not pending), `FrameConstants::ReflectionParams.y` is 1 and `.z`
   the intensity (clamped to [0, 4], non-finite 1). Every variant (opaque, alpha-blended, glass: no screen data is read)
@@ -6917,8 +6920,9 @@ probe-field levels and local lights follow.
   without GI 6-11% of `GPU.Opaque` at 3840 x 2160 (0.017-0.021 ms, the review's interleaved runs against the build before
   batch 2). Without it, three interleaved pairs against that build read `GPU.Opaque` at 0.94-1.01 of its time without
   anti-aliasing and 0.98-1.02 with TAA at High's row (eight and six shots, medians 0.99 and 0.98, differences from -0.010
-  to +0.007 ms), 0.96-1.00 and 0.96-1.01 at Medium's (-0.008 to +0.003 ms). A new forward variant gets its twin, and a
-  shader that must read the field is a twin: `Renderer.ShaderModules` fails when a plain one binds one of the field's slots.
+  to +0.007 ms), 0.96-1.00 and 0.96-1.01 at Medium's (-0.008 to +0.003 ms). A new forward variant gets its twin and the
+  twin's near form (Near probes, above), and a shader that must read the field is a twin: `Renderer.ShaderModules` fails
+  when a plain one binds one of the field's slots, or a form other than the near ones the near probes'.
 - **The field in the forward pass** (`Include/GIField.slang`, the `gi` and `open` views and the join; at Ultra the near
   probes' grid the same way where they reach: Near probes, above): the eight cascade-0 probes around the point moved
   `c_GIGatherNormalBias` spacings along its geometric normal, each by its trilinear weight (from
@@ -7112,7 +7116,7 @@ probe-field levels and local lights follow.
   handed over to the static layer takes about 20 frames to show the static voxels' light. Neither amortization measured
   (half of cascade 0's probes a frame, one sub-ray in the middle cascades) was kept: History, above.
   The field resolves no more than its probes, 0.5 m apart at High and 1 m at Low (Ultra's near probes 0.25 m within about
-  6 m of the camera: Near probes, above). In the
+  5 m of the camera: Near probes, above). In the
   Cornell box at High a row of small hard-edged black notches (the voxels' edges) remains where the sphere meets the floor,
   with soft lighter streaks at its left, and the floor in the gap between the tall box's back-left corner and the red wall
   falls to 0.22 of its neighbour's light within a voxel (the stitching case reports it); since the finest voxels' window
