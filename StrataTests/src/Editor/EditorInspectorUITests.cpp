@@ -347,6 +347,105 @@ TEST_SUITE("Editor.UI.Daily.Typing")
 		CHECK_FALSE(editor.Probe("Inspector.Transform.Translation.X.Value").Text.empty());
 	}
 
+	TEST_CASE("What is typed belongs to the entity it was typed for: selecting another one drops it")
+	{
+		InspectorEditor editor;
+		const UUID first = editor.Create("First", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } } } } } } });
+		const UUID second = editor.Create("Second", { { "components", { { "Transform", { { "Translation", { 7, 8, 9 } } } } } } });
+		editor.Context().Select(first);
+		editor.Frames(3);
+		editor.ClickAt(editor.Probe("Inspector.Transform.Translation.X.Value").GetCenter());
+		editor.Frames(2);
+		editor.Harness.TypeText("42");
+		editor.Frames(1);
+		REQUIRE(ImGui::GetIO().WantTextInput);
+		// A click on the other entity's Hierarchy row.
+		SceneHierarchyPanel* hierarchy = editor.Layer->GetPanels().Get<SceneHierarchyPanel>(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		const std::optional<SceneHierarchyPanel::RowRect> row = hierarchy->FindRowRect(second);
+		REQUIRE(row.has_value());
+		editor.ClickAt(ImVec2((row->Min.x + row->Max.x) * 0.5f, (row->Min.y + row->Max.y) * 0.5f));
+		editor.Frames(3);
+		CHECK(editor.Context().GetPrimarySelection().GetUUID() == second);
+		// The second entity never gets what was typed for the first; the first keeps it at most (a click away confirms).
+		CHECK(Translation(editor, second) == glm::vec3(7.0f, 8.0f, 9.0f));
+		CHECK((Translation(editor, first).x == 1.0f || Translation(editor, first).x == 42.0f));
+		CHECK_FALSE(ImGui::GetIO().WantTextInput);
+		CHECK(editor.Probe("Inspector.Transform.Translation.X.Value").Text == "7");
+
+		// Selected from elsewhere (a command, the view) while typing: dropped, nothing written.
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		editor.ClickAt(editor.Probe("Inspector.Transform.Translation.Y.Value").GetCenter());
+		editor.Frames(2);
+		editor.Harness.TypeText("5");
+		editor.Frames(1);
+		editor.Context().Select(first);
+		editor.Frames(2);
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		CHECK(Translation(editor, second) == glm::vec3(7.0f, 8.0f, 9.0f));
+		CHECK(Translation(editor, first).y == 2.0f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position);
+	}
+
+	TEST_CASE("Mixed values take an absolute number for every entity, not a relative one, and fields refuse units of another kind")
+	{
+		InspectorEditor editor;
+		const UUID first = editor.Create("First", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } } } } } } });
+		const UUID second = editor.Create("Second", { { "components", { { "Transform", { { "Translation", { 4, 2, 3 } } } } } } });
+		editor.Context().SetSelection({ first, second });
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		// "+1" of what? Each entity's own value would be a different edit than the one field shows: refused.
+		TypeInto(editor, "Inspector.Transform.Translation.X.Value", "+1");
+		CHECK(Translation(editor, first).x == 1.0f);
+		CHECK(Translation(editor, second).x == 4.0f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position);
+		TypeInto(editor, "Inspector.Transform.Translation.X.Value", "5");
+		CHECK(Translation(editor, first).x == 5.0f);
+		CHECK(Translation(editor, second).x == 5.0f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		// A shared value takes relative expressions.
+		TypeInto(editor, "Inspector.Transform.Translation.Y.Value", "*2");
+		CHECK(Translation(editor, first).y == 4.0f);
+		CHECK(Translation(editor, second).y == 4.0f);
+		// Degrees are no length, metres no angle.
+		TypeInto(editor, "Inspector.Transform.Translation.Z.Value", "90deg");
+		CHECK(Translation(editor, first).z == 3.0f);
+		TypeInto(editor, "Inspector.Transform.Rotation.Y.Value", "2m");
+		CHECK(editor.Get(first).GetComponent<TransformComponent>().Rotation.y == 0.0f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 2);
+	}
+
+	TEST_CASE("A double click in a typing field selects its whole text, so what is typed replaces it")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1.25, 2, 3 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(30);
+		const ImVec2 center = editor.Probe("Inspector.Transform.Translation.X.Value").GetCenter();
+		editor.Harness.MoveMouse(center);
+		editor.Frames(1);
+		for (int click = 0; click < 2; click++)
+		{
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(1);
+		}
+		editor.Frames(1);
+		REQUIRE(ImGui::GetIO().WantTextInput);
+		editor.Harness.TypeText("8");
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		CHECK(Translation(editor, id).x == 8.0f);
+	}
+
 	TEST_CASE("Whole-number fields type expressions too, rounded")
 	{
 		InspectorEditor editor;

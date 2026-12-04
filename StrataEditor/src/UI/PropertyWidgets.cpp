@@ -164,16 +164,23 @@ namespace Strata
 		// Tab from the field before it, replaces its drag with a text field whose text is evaluated as an expression
 		// (NumericExpression: "2*3", "+0.5" from the current value, "150cm") when it is confirmed: Enter, Tab (which then types
 		// into the next field of its row) or a click elsewhere. Escape, or a text that is no expression, leaves the value.
+		// Typing belongs to what the fields edited when it started (UI::SetTypingTarget: the Inspector's selection): once they
+		// edit something else, or the field was not drawn in a frame (its panel or section closed), it ends without writing, so
+		// a text typed for one entity never lands on another.
 		struct NumberTyping
 		{
 			ImGuiID Field = 0;   // The field typed into; 0: none
 			ImGuiID Pending = 0; // A field that types from the next frame it draws on (Tab moved there)
 			std::string Text;
 			std::string Initial;
+			uint64_t Target = 0;  // What the fields edited when typing started
 			int StartFrame = 0;
+			double StartTime = 0.0;
+			int DrawnFrame = 0;   // The last frame the field (or, while Pending, the field before it) was drawn in
 			bool Activated = false;
 		};
 		NumberTyping s_Typing;
+		uint64_t s_TypingTarget = 0;
 
 		// How many frames a field may take to receive the keyboard focus it asked for before it stops typing (something else
 		// took the focus in between).
@@ -198,8 +205,22 @@ namespace Strata
 			s_Typing.Pending = 0;
 			s_Typing.Text = mixed ? std::string() : FormatTypedNumber(current, integer);
 			s_Typing.Initial = s_Typing.Text;
+			s_Typing.Target = s_TypingTarget;
 			s_Typing.StartFrame = ImGui::GetFrameCount();
+			s_Typing.StartTime = ImGui::GetTime();
+			s_Typing.DrawnFrame = s_Typing.StartFrame;
 			s_Typing.Activated = false;
+		}
+
+		// Typing (or a typing Tab moved to a field) whose field was not drawn in the frame before ends without writing: its
+		// panel hid or its section closed, and it would otherwise start again whenever a field of that id is drawn.
+		void DropStaleTyping()
+		{
+			if ((s_Typing.Field != 0 || s_Typing.Pending != 0) && s_Typing.DrawnFrame < ImGui::GetFrameCount() - 1)
+			{
+				s_Typing.Field = 0;
+				s_Typing.Pending = 0;
+			}
 		}
 
 		int OnTypingCallback(ImGuiInputTextCallbackData* data)
@@ -211,10 +232,15 @@ namespace Strata
 		}
 
 		// The value a confirmed text gives: the expression's, within [min, max] (whole for integers); nothing when it is no
-		// expression or beyond what the field's type holds.
-		std::optional<double> EvaluateTyped(std::string_view text, double current, bool integer, double min, double max)
+		// expression, takes a unit the field does not, works on the current value of a field whose values differ between the
+		// selected entities (each has its own: "+0.5" would set them all to the first one's plus a half), or is beyond what the
+		// field's type holds.
+		std::optional<double> EvaluateTyped(std::string_view text, double current, bool integer, double min, double max, bool mixed,
+			NumericExpression::Units units)
 		{
-			std::optional<double> value = NumericExpression::Evaluate(text, current);
+			if (mixed && NumericExpression::IsRelative(text))
+				return std::nullopt;
+			std::optional<double> value = NumericExpression::Evaluate(text, current, integer ? NumericExpression::Units::None : units);
 			if (!value)
 				return std::nullopt;
 			const double limit = integer ? static_cast<double>(std::numeric_limits<int64_t>::max()) : static_cast<double>(FLT_MAX);
@@ -225,15 +251,39 @@ namespace Strata
 			return std::clamp(*value, min, max);
 		}
 
+		// Keeps the whole text selected while the click that started typing becomes a double click (people typed with a double
+		// click before): InputText would select one word of it, and '.' ends a word ("1.25" typed over as "3" would give
+		// "3.25").
+		void KeepTypedTextSelected(ImGuiID inputId)
+		{
+			if (ImGui::GetTime() - s_Typing.StartTime > static_cast<double>(ImGui::GetIO().MouseDoubleClickTime)
+				|| !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+				return;
+			if (ImGuiInputTextState* state = ImGui::GetInputTextState(inputId))
+				state->SelectAll();
+		}
+
 		// Draws the text field of the number field `field` (id `id`, `width` wide) while it types, and ends typing as it is
 		// confirmed or cancelled.
-		TypingResult DrawTyping(ImGuiID field, const char* id, double current, bool integer, double min, double max, bool mixed, float width)
+		TypingResult DrawTyping(ImGuiID field, const char* id, double current, bool integer, double min, double max, bool mixed, float width,
+			NumericExpression::Units units)
 		{
 			TypingResult result;
+			DropStaleTyping();
 			if (s_Typing.Pending == field)
 				StartTyping(field, current, integer, mixed);
 			if (s_Typing.Field != field)
 				return result;
+			// The fields edit something else now (another selection): the text was typed for what they edited before.
+			if (s_Typing.Target != s_TypingTarget)
+			{
+				s_Typing.Field = 0;
+				if (ImGui::GetActiveID() == field)
+					ImGui::ClearActiveID();
+				result.Ended = true;
+				return result;
+			}
+			s_Typing.DrawnFrame = ImGui::GetFrameCount();
 			result.Typing = true;
 			const bool focus = !s_Typing.Activated;
 			if (focus)
@@ -241,6 +291,7 @@ namespace Strata
 			ImGui::SetNextItemWidth(width);
 			bool tab = false;
 			ImGui::InputText(id, &s_Typing.Text, ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackCompletion, OnTypingCallback, &tab);
+			KeepTypedTextSelected(ImGui::GetItemID());
 			if (ImGui::IsItemActive())
 			{
 				s_Typing.Activated = true;
@@ -260,7 +311,7 @@ namespace Strata
 			const bool cancelled = !tab && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
 			if (!cancelled && s_Typing.Text != s_Typing.Initial)
 			{
-				result.Value = EvaluateTyped(s_Typing.Text, current, integer, min, max);
+				result.Value = EvaluateTyped(s_Typing.Text, current, integer, min, max, mixed, units);
 				if (result.Value && *result.Value == current && !mixed)
 					result.Value.reset();
 			}
@@ -271,6 +322,7 @@ namespace Strata
 				ImGui::ClearActiveID();
 			return result;
 		}
+
 
 		// After a field's drag: a click on it that did not move (released within the drag threshold, nothing changed) starts
 		// typing into it from the next frame on.
@@ -298,13 +350,13 @@ namespace Strata
 		// be formatted this way). The probe records the field and the text it shows. Returns true when the value changed;
 		// `outFinished` tells when an edit ended, `outTab` (when given) that typing ended on Tab.
 		bool DragFloatField(const char* id, float& value, float speed, float min, float max, bool mixed, float width, std::string_view probeKey,
-			bool& outFinished, bool* outTab = nullptr)
+			bool& outFinished, bool* outTab = nullptr, NumericExpression::Units units = NumericExpression::Units::Length)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const ImGuiID itemId = ImGui::GetID(id);
 			outFinished = false;
-			const TypingResult typing = DrawTyping(itemId, id, value, false, min, max, mixed, width);
+			const TypingResult typing = DrawTyping(itemId, id, value, false, min, max, mixed, width, units);
 			if (typing.Typing)
 			{
 				// The text field shows what is typed.
@@ -358,7 +410,7 @@ namespace Strata
 			const ImGuiID itemId = ImGui::GetID("##Value");
 			outFinished = false;
 			const TypingResult typing = DrawTyping(itemId, "##Value", static_cast<double>(value), true, static_cast<double>(min), static_cast<double>(max), mixed,
-				-FLT_MIN);
+				-FLT_MIN, NumericExpression::Units::None);
 			if (typing.Typing)
 			{
 				if (!typing.Value)
@@ -595,7 +647,8 @@ namespace Strata
 		// (unless `recordRow` is false: a widget the row is part of records itself), the labels with their color under
 		// "<key>.<name>" and the fields with their text under "<key>.<name>.Value".
 		PropertyEditResult DrawAxisFields(float* values, int count, const char* const* names, float width, float speed, float min, float max,
-			const PropertyWidgetOptions& options, const float* defaults, bool recordRow = true, bool stack = true)
+			const PropertyWidgetOptions& options, const float* defaults, bool recordRow = true, bool stack = true,
+			NumericExpression::Units units = NumericExpression::Units::Length)
 		{
 			PropertyEditResult result;
 			const ImGuiStyle& style = ImGui::GetStyle();
@@ -629,7 +682,7 @@ namespace Strata
 				const std::string probe = options.ProbeKey.empty() ? std::string() : ProbeKey(ProbeKey(options.ProbeKey, names[axis]), "Value");
 				bool finished = false;
 				bool tab = false;
-				if (DragFloatField("##Value", values[axis], speed, min, max, mixed, std::max(slot - labelWidth, 1.0f), probe, finished, &tab))
+				if (DragFloatField("##Value", values[axis], speed, min, max, mixed, std::max(slot - labelWidth, 1.0f), probe, finished, &tab, units))
 				{
 					result.Changed = true;
 					result.ChangedComponents[static_cast<size_t>(axis)] = true;
@@ -736,7 +789,8 @@ namespace Strata
 			const std::string probe = options.ProbeKey.empty() ? std::string() : ProbeKey(options.ProbeKey, "Picker");
 			PropertyWidgetOptions fieldOptions = options;
 			fieldOptions.ProbeKey = probe;
-			const PropertyEditResult fields = DrawAxisFields(channels, count, c_ChannelNames, width, speed, 0.0f, FLT_MAX, fieldOptions, defaults, true, false);
+			const PropertyEditResult fields = DrawAxisFields(channels, count, c_ChannelNames, width, speed, 0.0f, FLT_MAX, fieldOptions, defaults, true, false,
+				NumericExpression::Units::None);
 			result.Changed |= fields.Changed;
 			result.Finished |= fields.Finished;
 			for (size_t channel = 0; channel < result.ChangedComponents.size(); channel++)
@@ -762,7 +816,8 @@ namespace Strata
 			ImGui::BeginGroup();
 			if (showFields)
 			{
-				result = DrawAxisFields(channels, count, c_ChannelNames, fieldsWidth, speed, 0.0f, FLT_MAX, options, defaults, false, false);
+				result = DrawAxisFields(channels, count, c_ChannelNames, fieldsWidth, speed, 0.0f, FLT_MAX, options, defaults, false, false,
+					NumericExpression::Units::None);
 				ImGui::SameLine(0.0f, gap);
 			}
 			if (ColorSwatch(channels, count, options.Mixed, showFields ? swatch : available, options.ProbeKey))
@@ -871,7 +926,7 @@ namespace Strata
 			if (options.DefaultValue && std::holds_alternative<glm::quat>(*options.DefaultValue))
 				defaults = Math::QuatToEulerDegrees(std::get<glm::quat>(*options.DefaultValue));
 			PropertyEditResult result = DrawAxisFields(&euler.x, 3, c_AxisNames, ImGui::GetContentRegionAvail().x, GetSpeed(property, 0.5f), -FLT_MAX, FLT_MAX,
-				options, defaults ? &defaults->x : nullptr);
+				options, defaults ? &defaults->x : nullptr, true, true, NumericExpression::Units::Angle);
 			result.EulerAnglesBefore = before;
 			result.EulerAngles = euler;
 			if (result.Changed)
@@ -1448,6 +1503,11 @@ namespace Strata
 				ImGui::TableSetColumnWidth(0, width);
 			}
 
+		}
+
+		void SetTypingTarget(uint64_t target)
+		{
+			s_TypingTarget = target;
 		}
 
 		bool BeginPropertyTable(const char* id)

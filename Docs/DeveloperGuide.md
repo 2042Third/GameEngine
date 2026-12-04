@@ -4319,9 +4319,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `Editor.UI.Daily.Numbers` checks 1280, 1920 and 2560 wide windows.
 - **Typing a number:** a click without movement (a release under the drag threshold) types into the field, as Ctrl+click
   did; a drag still drags. The text is evaluated by `Editor/NumericExpression` (+ - * /, parentheses, unary minus, a
-  leading +, * or / relative to the value, the units m, cm, mm and deg, in the C locale's form) on Enter or a click
-  elsewhere; Escape, garbage, a division by zero or an overflow leave the value. Integers round and clamp to their range.
-  Tab ends the field and types into the next axis (`TypeNextAxis`). One undo step per typed value.
+  leading +, * or / relative to the value, in the C locale's form) on Enter or a click elsewhere; Escape, garbage, a
+  division by zero or an overflow leave the value. Units are the field's kind only (`NumericExpression::Units`: lengths m,
+  cm and mm, rotations deg, counts and colours none). A field showing mixed values takes absolute numbers only (a
+  relative one would differ per entity). Integers round and clamp to their range. Tab ends the field and types into the
+  next axis (`TypeNextAxis`); a double click selects the whole text. What is typed belongs to its target
+  (`UI::TypingTargetScope`: the Inspector's selection version and scene, the Asset tab's asset): when the target changes
+  before it is confirmed, it is dropped. One undo step per typed value.
 - **The field menu:** a right click on a generic row's label or value (a drawer's value too) opens `FieldMenu`
   (`InspectorPanel::DrawFieldMenu`): Copy (the value as `{"Strata": {"Format": "PropertyValue"}, "Type", "AssetType",
   "Value"}`, `EditorActions::CopyPropertyValue`), Paste (only a value of the same type, and of the same asset type for

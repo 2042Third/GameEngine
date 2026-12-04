@@ -31,8 +31,8 @@ namespace Strata::NumericExpression
 		class Parser
 		{
 		public:
-			explicit Parser(std::string_view text)
-				: m_Text(text)
+			Parser(std::string_view text, Units units)
+				: m_Text(text), m_Units(units)
 			{
 			}
 
@@ -186,14 +186,17 @@ namespace Strata::NumericExpression
 					m_Position = end;
 					return true;
 				};
+				// Units the field does not take are refused, as other words are (a length in degrees is a mistake).
+				const bool lengths = m_Units == Units::Any || m_Units == Units::Length;
+				const bool angles = m_Units == Units::Any || m_Units == Units::Angle;
 				if (take("cm"))
-					return 0.01;
+					return lengths ? std::optional<double>(0.01) : std::nullopt;
 				if (take("mm"))
-					return 0.001;
+					return lengths ? std::optional<double>(0.001) : std::nullopt;
 				if (take("deg"))
-					return 1.0;
+					return angles ? std::optional<double>(1.0) : std::nullopt;
 				if (take("m"))
-					return 1.0;
+					return lengths ? std::optional<double>(1.0) : std::nullopt;
 				if (m_Position < m_Text.size() && ((m_Text[m_Position] >= 'a' && m_Text[m_Position] <= 'z') || (m_Text[m_Position] >= 'A' && m_Text[m_Position] <= 'Z')))
 					return std::nullopt;
 				return 1.0;
@@ -252,6 +255,7 @@ namespace Strata::NumericExpression
 			}
 		private:
 			std::string_view m_Text;
+			Units m_Units = Units::Any;
 			size_t m_Position = 0;
 		};
 
@@ -266,7 +270,13 @@ namespace Strata::NumericExpression
 
 	}
 
-	std::optional<double> Evaluate(std::string_view text, double current)
+	bool IsRelative(std::string_view text)
+	{
+		text = Trim(text);
+		return !text.empty() && (text.front() == '+' || text.front() == '*' || text.front() == '/');
+	}
+
+	std::optional<double> Evaluate(std::string_view text, double current, Units units)
 	{
 		if (text.size() > c_MaxLength)
 			return std::nullopt;
@@ -279,7 +289,7 @@ namespace Strata::NumericExpression
 		{
 			if (!std::isfinite(current))
 				return std::nullopt;
-			const std::optional<double> operand = Parser(text.substr(1)).ParseAll();
+			const std::optional<double> operand = Parser(text.substr(1), units).ParseAll();
 			if (!operand)
 				return std::nullopt;
 			double result = 0.0;
@@ -293,7 +303,7 @@ namespace Strata::NumericExpression
 				result = current / *operand;
 			return std::isfinite(result) ? std::optional<double>(result) : std::nullopt;
 		}
-		return Parser(text).ParseAll();
+		return Parser(text, units).ParseAll();
 	}
 
 }

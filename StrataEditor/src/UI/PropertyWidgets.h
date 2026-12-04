@@ -3,6 +3,7 @@
 #include <Strata/Reflection/Property.h>
 
 #include <array>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -76,11 +77,26 @@ namespace Strata
 	namespace UI
 	{
 
+		// What the property widgets drawn from now on edit, for typing into number fields: the Inspector passes its selection
+		// version, the Asset tab its inspected asset's. A text typed into a field ends without writing when the fields edit
+		// something else before it is confirmed (a click on another entity), and when its field is not drawn for a frame (its
+		// panel or section closed). 0 (the default): nothing in particular.
+		void SetTypingTarget(uint64_t target);
+		// Sets the typing target for its lifetime (a panel's draw), then back to none.
+		class TypingTargetScope
+		{
+		public:
+			explicit TypingTargetScope(uint64_t target) { SetTypingTarget(target); }
+			~TypingTargetScope() { SetTypingTarget(0); }
+			TypingTargetScope(const TypingTargetScope&) = delete;
+			TypingTargetScope& operator=(const TypingTargetScope&) = delete;
+		};
+
 		// A two-column table of properties (labels left, widgets right) as the inspectors show them. Rows come from
 		// PropertyLabel; call EndPropertyTable only when BeginPropertyTable returned true. All property tables of a window
 		// share one label width: the widest label they showed in the frame before (at least 4 text heights, at most half the
-		// width; longer labels are cut, naming themselves in their tooltips), until the user drags the divider between the
-		// columns, which then keeps the user's width.
+		// width and what leaves a vector's three five-digit fields room; longer labels are cut, naming themselves in their
+		// tooltips), until the user drags the divider between the columns, which then keeps the user's width.
 		bool BeginPropertyTable(const char* id);
 		void EndPropertyTable();
 		// How a property's label shows what is special about its value.

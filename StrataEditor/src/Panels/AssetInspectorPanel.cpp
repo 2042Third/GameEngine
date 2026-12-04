@@ -120,6 +120,8 @@ namespace Strata
 	{
 		EditorContext& context = panelContext.Context;
 		const AssetHandle handle = context.GetInspectedAsset();
+		// A number typed into a field belongs to the asset it was typed for.
+		const UI::TypingTargetScope typing(static_cast<uint64_t>(handle));
 		// What the preview voice plays stops with the asset it belongs to.
 		if (handle != m_Shown)
 		{

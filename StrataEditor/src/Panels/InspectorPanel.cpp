@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -386,6 +387,8 @@ namespace Strata
 	void InspectorPanel::OnImGuiRender(EditorPanelContext& panelContext)
 	{
 		EditorContext& context = panelContext.Context;
+		// A number typed into a field belongs to the selection it was typed for (and to the scene: playing swaps it).
+		const UI::TypingTargetScope typing(context.GetSelectionVersion() * 0x9E3779B97F4A7C15ull ^ reinterpret_cast<uintptr_t>(context.GetActiveScene().get()));
 		if (context.IsPlaying())
 		{
 			const bool paused = context.IsPaused();

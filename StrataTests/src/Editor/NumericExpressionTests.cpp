@@ -82,6 +82,30 @@ TEST_SUITE("Editor.NumericExpression")
 		CHECK(Rejects("cm"));
 	}
 
+	TEST_CASE("A field takes only its own kind of unit: lengths in metres, angles in degrees, counts and colours none")
+	{
+		using NumericExpression::Units;
+		CHECK(NumericExpression::Evaluate("150cm", 0.0, Units::Length) == doctest::Approx(1.5));
+		CHECK_FALSE(NumericExpression::Evaluate("90deg", 0.0, Units::Length).has_value());
+		CHECK(NumericExpression::Evaluate("90deg", 0.0, Units::Angle) == doctest::Approx(90.0));
+		CHECK_FALSE(NumericExpression::Evaluate("2m", 0.0, Units::Angle).has_value());
+		CHECK_FALSE(NumericExpression::Evaluate("3cm", 0.0, Units::None).has_value());
+		CHECK_FALSE(NumericExpression::Evaluate("3deg", 0.0, Units::None).has_value());
+		CHECK(NumericExpression::Evaluate("3*2", 0.0, Units::None) == doctest::Approx(6.0));
+		// Unitless numbers are fine everywhere.
+		CHECK(NumericExpression::Evaluate("+1", 2.0, Units::Angle) == doctest::Approx(3.0));
+	}
+
+	TEST_CASE("Relative expressions are those that start from the current value")
+	{
+		CHECK(NumericExpression::IsRelative("+1"));
+		CHECK(NumericExpression::IsRelative(" *2"));
+		CHECK(NumericExpression::IsRelative("/2"));
+		CHECK_FALSE(NumericExpression::IsRelative("-1"));
+		CHECK_FALSE(NumericExpression::IsRelative("2+1"));
+		CHECK_FALSE(NumericExpression::IsRelative(""));
+	}
+
 	TEST_CASE("Garbage, overflow and division by zero are rejected")
 	{
 		for (const char* text : { "", "   ", "abc", "1+", "*", "(1", "1)", "1 2", "1..2", "1,5", "2**3", "1/0", "1/(2-2)", "1e999", "1e308*10",
