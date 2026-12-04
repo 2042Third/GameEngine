@@ -283,7 +283,9 @@ editor started with `--no-gpu` (use `--headless`):
   has its own camera and view settings: `camera.get/set/focus`, `viewport.getSettings/setSettings`, `viewport.capture`,
   `scene.raycast {viewport}` and `asset.place {viewport}` take `view` (1 to 4, default the active view) and their answers
   name it (`sceneView` for captures). `camera.set {projection?: "orthographic", axis?: "top", locked?}` makes an axis view;
-  `viewport.capture {"view": 2}` shows what the person's Top view shows. `editor.status {"sections": ["sceneLayout"]}`
+  `viewport.capture {"view": 2}` shows what the person's Top view shows, while a capture with its own `position` and
+  `target` always renders in perspective. A layout that shows a view another layout showed gives it the new layout's role
+  (Quad: 2 Top, 3 Front, 4 Right, locked) at view 1's target and distance. `editor.status {"sections": ["sceneLayout"]}`
   and `editor.perf`'s `viewRenderStats` report every view.
 - A windowed editor without a project shows its launcher (recent projects, templates, samples, how to connect an
   agent) instead of the editor; opening or creating a project (`project.open`, `project.create`, `project.openSample`)

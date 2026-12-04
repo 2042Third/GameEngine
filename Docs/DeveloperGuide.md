@@ -4500,7 +4500,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   writes its own keys (`ViewportToolSettings::ReadJson`/`WriteJson`); `viewport.getSettings` and `setSettings` hand
   the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
-  restores the scene's camera, or frames a scene shown for the first time (`EditorViewport::FrameScene`: along the
+  restores the scene's camera, or frames a scene shown for the first time (`SceneView::FrameScene` of view 1: along the
   scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds`), again once meshes that were still
   loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
   playing (the editor camera with a notice when there is none), the editor camera when editing or simulating. Views of
@@ -4514,14 +4514,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `ViewportSettings` (slots 2 to 4 start at Medium quality), renderer, size and pick; the tools' settings are shared.
   `GetCamera()` and `GetSettings()` are the *active* view's (`SetActiveView`: a view the layout shows), which code that
   knows one view means (the Inspector, streaming around the camera, thumbnails); what belongs to a view is reached
-  through `GetView(slot)` (the canvas mode is slot 1's). A view a layout shows for the first time (`IsPrepared`) takes
-  its axis (Side by Side: 2 Top; Stacked: 2 Front; Quad: 2 Top, 3 Front, 4 Right, locked) and frames the scene along
-  it; Quad returns, when left, to the layout it was entered from (`GetLayoutBeforeQuad`). The state file keeps slot 1
-  where files before the views had it (`"Camera"`, `"Cameras"`, the flat `"Settings"`, so older editors still read
-  it) and adds `"Views"` (slots 2 to 4, `SceneView::ToJson`), `"Layout"`, `"ActiveView"`, `"Split"` and `"Maximized"`
-  (the layout a maximized view returns to); a file without them opens one view with the others' defaults, and any
-  invalid part fails the load, changing nothing. Opening a scene gives every view its camera of it, and a prepared view
-  without one frames it. What views cost: `PerfGPU.Editor.QuadView*` (`EditorViewsPerfTests.cpp`) times the frames of an
+  through `GetView(slot)` (the canvas mode is slot 1's). A view a layout shows that another layout prepared, or none
+  (`SceneView::GetPreparedLayout`), takes that layout's role (Side by Side: 2 Top; Stacked: 2 Front; Quad: 2 Top, 3
+  Front, 4 Right, locked) at view 1's target, distance and clip planes (`EditorViewport::PrepareView`, no walk of the
+  scene); a layout shown again keeps its views' cameras (Quad, Single, Quad), and so does a maximized view's return.
+  Quad returns, when left, to the layout it was entered from (`GetLayoutBeforeQuad`). The state file keeps slot 1 where
+  files before the views had it (`"Camera"`, `"Cameras"`, the flat `"Settings"`, so older editors still read it) and
+  adds `"Views"` (slots 2 to 4, `SceneView::ToJson`), `"Layout"`, `"ActiveView"`, `"Split"` and `"Maximized"` (the
+  layout a maximized view returns to), each view's `"PreparedFor"` naming the layout it was prepared for; a file without
+  them opens one view with the others' defaults, and any invalid part fails the load, changing nothing. Opening a scene
+  gives every view its camera of it, and a prepared view without one centers on view 1
+  (`EditorViewport::CenterOnFirstView`), again when view 1 is framed again once its meshes arrived, unless the view
+  moved meanwhile. What views cost: `PerfGPU.Editor.QuadView*` (`EditorViewsPerfTests.cpp`) times the frames of an
   in-process 1920 x 1080 editor on the showcase at Medium in Single, in Quad and in Quad beside the docked Game view
   while playing, checking by the renderers' `GetRenderCount` that every view shown (and only those) rendered every
   measured frame; the frame times are provisional, the ratio `QuadToSingle` has a budget. Every view's renderer reports
@@ -4530,23 +4534,29 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Hidden views let their GPU memory go:** every view's renderer belongs to its `SceneView`, which the panel marks
   shown in every frame it draws it (`MarkShown`). Once a view has not been shown for `c_HiddenViewReleaseSeconds` (5 s:
   behind the Game tab, collapsed, closed), `EditorContext::Update` (`EditorViewport::ReleaseHiddenViews`,
-  `SceneView::ReleaseIfHiddenSince`) frees its targets, sun cascades, probes and GI (`ViewportRenderer::ReleaseTargets`);
-  the delay keeps a quick tab switch from losing the temporal history and the GI's warm-up, and the next frame that
-  shows the view makes them again. A renderer never shown (tests render through it directly) is left alone, and tests
-  set the clock (`EditorViewport::SetClock`). `GPU.Editor.Views` records what a 1600 x 900 view behind the Game tab
-  releases at High with GI.
+  `SceneView::ReleaseIfHiddenSince`) frees its targets, sun cascades, probes and GI
+  (`ViewportRenderer::ReleaseTargets`); the delay keeps a quick tab switch from losing the temporal history and the GI's
+  warm-up, and the next frame that shows the view makes them again. The views a maximized view hides count as shown for
+  as long as it lasts (the active view's last shown time), so a return to the layout finds them warm. A renderer never
+  shown (tests render through it directly) is left alone, and tests set the clock (`EditorViewport::SetClock`).
+  `GPU.Editor.Views` records what a 1600 x 900 view behind the Game tab releases at High with GI against the quality
+  chip's estimate (`GetQualityMemoryBytes`), and that the quad's views let go after a Quad to Single switch, keep
+  rendering in Play mode and let go behind the Game tab while it plays.
 - **Projections and axis views** (`EditorCamera`): the editor camera projects in perspective or orthographically
   (`CameraProjection`). An orthographic view is `2 * distance * tan(fov / 2)` high (`GetOrthographicHeight`: what the
-  perspective view shows at the target), so switching keeps the framing and the wheel zooms it; its eye sits at least
-  `GetOrthographicDepth` behind the target (set by `Focus` and `FitBounds` from the framed bounds, so nothing framed lies
-  behind the near plane and the eye stays near the content, as the sun's cascades split by depth from it). Axis views
+  perspective view shows at the target), so switching keeps the framing and the wheel zooms it. Its eye does not follow
+  the zoom (`GetEyeDistance`): it sits `GetOrthographicDepth` behind the target (set by `Focus` and `FitBounds` from the
+  framed bounds, so nothing framed lies behind the near plane) and at least `c_MinOrthographicEyeDepth` (50 m, what
+  stands above a zoomed-in target stays in front of the near plane), capped at the middle of the clip range so the
+  target never leaves it; the eye stays near the content, as the sun's cascades split by depth from it. Numpad 9 turns
+  an axis view to its opposite axis and a free one half way round (`ShowOppositeSide`, its pitch kept). Axis views
   (`SceneViewAxis`, `SetAxisView`) look along a world axis as Blender's numpad views do: Front along -Z from +Z, Right
   along -X from +X, Top down from +Y with -Z up the screen; only Top and Bottom reach a pitch of 90 degrees (free views
   stay within `c_MaxPitch`, and `FromJson` refuses more). With Auto Perspective an axis view turns a perspective view
-  orthographic (`IsAxisMadeOrthographic`), and orbiting or flying away (`Orbit`, `OrbitAround`, `OrbitStep`, `Look`) returns it to
-  perspective; a projection the person chose (`SetProjection`, `ToggleProjection`) stays. `SetOrientation` and `LookAt`
-  leave an axis view keeping the projection. A view can lock its rotation (`IsRotationLocked`: its orbit and fly drags
-  pan, which the panel decides). The camera's JSON adds `Projection`, `Axis`, `AxisMadeOrthographic`,
+  orthographic (`IsAxisMadeOrthographic`), and orbiting or flying away (`Orbit`, `OrbitAround`, `OrbitStep`, `Look`)
+  returns it to perspective; a projection the person chose (`SetProjection`, `ToggleProjection`) stays. `SetOrientation`
+  and `LookAt` leave an axis view keeping the projection. A view can lock its rotation (`IsRotationLocked`: its orbit
+  and fly drags pan, which the panel decides). The camera's JSON adds `Projection`, `Axis`, `AxisMadeOrthographic`,
   `OrthographicDepth` and `Locked`; documents without them load as perspective free views.
 
 ### Templates and recent projects
@@ -4714,11 +4724,20 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   rectangle. The layout chip (`Viewport.Layout`, items `Viewport.Layout.<layout>`), Ctrl+Alt+Q
   (`viewport.toggleQuadView`, Quad and back to the layout it came from) and Ctrl+Space (`viewport.maximizeView`, the
   view under the mouse alone and back) run `viewport.setLayout` with the UI origin. In a view whose rotation is locked,
-  orbit and fly pan. The canvas mode shows view 1 alone and keeps the layout; in Play mode every shown view keeps
-  rendering, each at its quality. A view's `ViewportToolContext::GizmoEnabled` is off while another view is hovered or
-  has an operation or a camera drag running, so a handle of one view that reaches over a neighbour's edge is never
-  grabbed from the neighbour; with the mouse over no view the gizmos stay enabled (they look as in one view). A hidden
-  view resets only tools that drew since their last reset (`SubView::ToolsDrawn`): a tool that never drew knows no view.
+  orbit and fly pan, and the keys that turn a view (`HandleKeys`' `turned` camera) turn the first shown view that is not
+  locked, as Blender's quad view does; zoom and pan steps (`viewport.zoomStepIn`, `viewport.panStepLeft`... numpad + and
+  -, Ctrl + numpad 2, 4, 6, 8) move the view under the mouse. A click that activates another view and a splitter's
+  release run `viewport.setLayout` (`activeView`, `split`) with the UI origin, so the activity journal shows them as it
+  shows what agents do; the layout chip shows a maximized layout (`Quad · maximized`) and its menu's
+  `Viewport.Layout.Maximize` maximizes or restores. Each view's label (`Viewport.Label.<slot>`, its color the accent for
+  the active view of several) opens its menu (`SceneViewMenu`), whose "This view shows" toggles change that view's
+  `ViewportSettings` without activating it. The canvas mode shows view 1 alone and keeps the layout; in Play mode every
+  shown view keeps rendering, each at its quality. A view's `ViewportToolContext::GizmoEnabled` is off while another
+  view is hovered or has an operation or a camera drag running, so a handle of one view that reaches over a neighbour's
+  edge is never grabbed from the neighbour. With the mouse over no view the gizmos stay enabled (a disabled ImGuizmo
+  draws grey, so they look as in one view) except in the frame of a left press, the only frame ImGuizmo starts a drag
+  in: a press on the toolbar or a splitter grabs no handle that reaches under it. A hidden view resets only tools that
+  drew since their last reset (`SubView::ToolsDrawn`): a tool that never drew knows no view.
 - **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
   (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
