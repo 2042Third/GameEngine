@@ -4311,6 +4311,38 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   code through `UI::TextureImage`, which shows sRGB, grayscale and two-channel normal map layouts as materials read them
   (`ImGuiTextureDisplay`). Property widgets come from `UI/PropertyWidgets.h` (`DrawPropertyWidget` with
   `PropertyWidgetOptions` for mixed values, axis resets and probe keys).
+- **Numbers are never cut.** A number field drops decimals to fit (`FitNumber`: three down to none), never integer
+  digits; vector fields stack one row per axis when side by side would not show five digits (`FitsFiveDigits`; colors
+  stay on one row); the label column of a property table fits its longest label this frame or the last (window storage,
+  instance 0 of the table; clamped to 4 font sizes and half the width), keeps the width a person dragged it to, and a
+  label it still cuts shows whole in its tooltip. `Editor.UI.Daily.Numbers` checks 1280, 1920 and 2560 wide windows.
+- **Typing a number:** a click without movement (a release under the drag threshold) types into the field, as Ctrl+click
+  did; a drag still drags. The text is evaluated by `Editor/NumericExpression` (+ - * /, parentheses, unary minus, a
+  leading +, * or / relative to the value, the units m, cm, mm and deg, in the C locale's form) on Enter or a click
+  elsewhere; Escape, garbage, a division by zero or an overflow leave the value. Integers round and clamp to their range.
+  Tab ends the field and types into the next axis (`TypeNextAxis`). One undo step per typed value.
+- **The field menu:** a right click on a generic row's label or value (a drawer's value too) opens `FieldMenu`
+  (`InspectorPanel::DrawFieldMenu`): Copy (the value as `{"Strata": {"Format": "PropertyValue"}, "Type", "AssetType",
+  "Value"}`, `EditorActions::CopyPropertyValue`), Paste (only a value of the same type, and of the same asset type for
+  assets, read back through `PropertyValueFromJson`) and Reset to Default (the registration's default), each through
+  `SetPropertyWithUndo` for every selected entity in one undo step, then Apply to Prefab and Revert while the property
+  is an override (`DrawPropertyOverrideItems`). Probes `Inspector.<Component>.<Property>.Copy`, `.Paste`, `.Reset`.
+- **Model size:** `asset.import` and `asset.info` report `warnings` (and `asset.info` `suggestedScale`) for a model whose
+  longest side exceeds 50 m or is under 1 cm (`Editor/ModelSize`, measured by `AssetBounds`, which answers pending while
+  an import of the asset is queued or not applied, so a new Scale's size is never the old import's). The model's Asset
+  tab shows its size in the Model section and the warning at its top with Scale 0.01 or Scale 100
+  (`asset.setImportSettings` through the runner). A material's Asset tab shows its lit preview (`ThumbnailCache`) above
+  its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
+  documents). The manual's page is `Docs/Manual/Importing.md`.
+- **Entity menus are shared:** `SceneHierarchyPanel::DrawEntityMenuItems` draws the Hierarchy's row menu and the Scene
+  view's context menu (`Panels/ViewportMenuTools`: a right click without movement, `viewport.contextMenu`; a right
+  press another tool took opens nothing), and `DrawCreateMenu` the Create menus (the view's Shift+A, `viewport.addMenu`,
+  rests the new entity on the surface under the mouse). The selection items (Deselect All, Select Children, Hierarchy and
+  Parent, Group through `entity.group`, Parent to Active and Clear Parent through `entity.setParent`) are
+  `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the keymap actions
+  `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and `selection.clearParent`
+  (Blender Alt+P). An animation graph with nothing but its Result draws "Right-click or Shift+A to add a node"
+  (`graph.addNode` opens the node menu), and its banner reads "Connect a pose to Result".
 
 ### Shortcuts and editor status
 
