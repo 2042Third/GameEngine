@@ -322,7 +322,6 @@ namespace
 	private:
 		HarnessEditor m_Editor;
 		InspectorPanel* m_Inspector = nullptr;
-		TransformDimensions m_Dimensions;
 	};
 
 	bool Near(const glm::vec3& a, const glm::vec3& b, float epsilon = 1e-4f)

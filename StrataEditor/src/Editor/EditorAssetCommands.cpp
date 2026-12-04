@@ -103,7 +103,6 @@ namespace Strata
 				{ "importWarnings", info.Warnings } };
 		}
 
-		// asset.import's answer once its imports finished: the items, and a failure (with them in its data) when one failed.
 		// The import Scale a model was imported with (1 for anything else).
 		float GetImportScale(const EditorAssetManager& assets, AssetHandle handle)
 		{
@@ -142,6 +141,7 @@ namespace Strata
 			return models;
 		}
 
+		// asset.import's answer once its imports finished: the items, and a failure (with them in its data) when one failed.
 		EditorCommandResult DescribeExternalImport(const EditorAssetManager& assets, const ExternalImport& import)
 		{
 			nlohmann::json items = nlohmann::json::array();
