@@ -750,6 +750,16 @@ namespace Strata
 			ResetView();
 		if (KeymapInput::IsPressed(KeymapActions::c_GraphCopy))
 			CopySelection(data, registry);
+		// Blender's Shift+A: the node menu, at the mouse when it is over the canvas.
+		if (KeymapInput::IsPressed(KeymapActions::c_GraphAddNode))
+		{
+			const ImVec2 at = hovered ? mouse : ImVec2((m_CanvasMin.x + m_CanvasMax.x) * 0.5f, (m_CanvasMin.y + m_CanvasMax.y) * 0.5f);
+			m_OpenMenu = true;
+			m_MenuForLink = false;
+			m_MenuNode.clear();
+			m_MenuPosition = ScreenToCanvas(at);
+			m_MenuFilter.clear();
+		}
 		if (KeymapInput::IsPressed(KeymapActions::c_GraphPaste))
 		{
 			// At the mouse when it is over the canvas, else in the middle of the view.
@@ -800,6 +810,30 @@ namespace Strata
 			drawList.AddLine(ImVec2(x, min.y), ImVec2(x, max.y), color);
 		for (float y = min.y + (startY < 0.0f ? startY + spacing : startY); y < max.y; y += spacing)
 			drawList.AddLine(ImVec2(min.x, y), ImVec2(max.x, y), color);
+	}
+
+	void AnimationGraphCanvas::DrawEmptyHint(ImDrawList& drawList) const
+	{
+		// A graph with nothing but its Result (and comments): how to start, in the middle of the canvas, below the nodes there
+		// (a new graph frames its Result in the middle, where the hint would cover it).
+		const bool empty = std::all_of(m_Nodes.begin(), m_Nodes.end(), [](const NodeLayout& node) { return node.IsResult || node.IsComment; });
+		if (!empty)
+			return;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const char* hint = c_EmptyGraphHint;
+		const ImVec2 size = ImGui::CalcTextSize(hint);
+		ImVec2 position(std::round((m_CanvasMin.x + m_CanvasMax.x - size.x) * 0.5f), std::round((m_CanvasMin.y + m_CanvasMax.y - size.y) * 0.5f));
+		const float gap = ImGui::GetFontSize() * 0.75f;
+		for (size_t index = 0; index < m_Nodes.size(); index++)
+		{
+			const glm::vec2 node = GetNodePosition(index);
+			const ImVec2 min = CanvasToScreen(node);
+			const ImVec2 max = CanvasToScreen(node + m_Nodes[index].Size);
+			if (Overlaps(min, max, ImVec2(position.x - gap, position.y - gap), ImVec2(position.x + size.x + gap, position.y + size.y + gap)))
+				position.y = std::round(max.y + gap);
+		}
+		drawList.AddText(position, UI::ToColorU32(colors.TextSecondary), hint);
+		UI::ItemProbe::RecordRect("AnimationGraph.EmptyHint", position, ImVec2(position.x + size.x, position.y + size.y), true, 0, hint);
 	}
 
 	void AnimationGraphCanvas::DrawGrid(ImDrawList& drawList) const
@@ -1412,6 +1446,7 @@ namespace Strata
 		DrawLinks(drawList);
 		DrawNodes(drawList);
 		DrawDragPreview(drawList, data, registry, mouse);
+		DrawEmptyHint(drawList);
 		drawList.PopClipRect();
 
 		DrawContextMenu(registry);

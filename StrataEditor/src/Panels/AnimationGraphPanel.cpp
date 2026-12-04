@@ -25,6 +25,8 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
+
 namespace Strata
 {
 
@@ -38,6 +40,15 @@ namespace Strata
 			std::string Name;
 			AnimationGraphDocument Document;
 		};
+
+		// Whether a link reaches the root graph's Result (its pose): a new graph has none.
+		bool HasRootPose(const AnimationGraphDocument& document)
+		{
+			if (!document.Data || document.Data->Graphs.empty())
+				return false;
+			const std::vector<AnimationGraphLink>& links = document.Data->Graphs.front().Links;
+			return std::any_of(links.begin(), links.end(), [](const AnimationGraphLink& link) { return link.To == AnimationGraphData::c_ResultNode; });
+		}
 
 		std::optional<ResolvedDocument> ResolveDocument(EditorPanelContext& context, AnimationGraphEditorState& state)
 		{
@@ -219,7 +230,10 @@ namespace Strata
 			}
 		}
 		const std::string& problem = resolved->Controller->GetGraphProblem();
-		if (!problem.empty())
+		// A graph whose Result takes no pose yet (a new one) is not broken: it says what to do next.
+		if (!problem.empty() && !HasRootPose(resolved->Document))
+			UI::Banner("AnimationGraph.Problem", Icons::Info, "Connect a pose to Result", colors.Info);
+		else if (!problem.empty())
 			UI::Banner("AnimationGraph.Problem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", problem), colors.Warning);
 		m_View.Draw(*m_State, resolved->Document);
 	}

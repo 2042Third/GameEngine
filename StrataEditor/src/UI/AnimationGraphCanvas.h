@@ -59,6 +59,7 @@ namespace Strata
 		static constexpr float c_MinZoom = 0.2f;       // Esoterica's range
 		static constexpr float c_MaxZoom = 2.0f;
 		static constexpr float c_ZoomStep = 0.1f;     // Per notch of the mouse wheel
+		static constexpr const char* c_EmptyGraphHint = "Right-click or Shift+A to add a node";
 		static constexpr float c_FitMinZoom = 0.5f;   // A graph is fitted into view zoomed out to at most this
 
 		// Runs an edit: an AnimationGraphEdit action ("addNode", "connect"...) with its parameters. Returns what the edit
@@ -201,6 +202,8 @@ namespace Strata
 		void UpdateHover(const ImVec2& mouse);
 		void HandleInput(const AnimationGraphData& data, const AnimationNodeRegistry& registry, bool hovered, const ImVec2& mouse);
 		void DrawGrid(ImDrawList& drawList) const;
+		// While the graph holds nothing but its Result: "Right-click or Shift+A to add a node" in the canvas's middle.
+		void DrawEmptyHint(ImDrawList& drawList) const;
 		void DrawLinks(ImDrawList& drawList);
 		void DrawNodes(ImDrawList& drawList);
 		// Debug mode: what the shown update did with each node of the layout (null where nothing: off, or not compiled).

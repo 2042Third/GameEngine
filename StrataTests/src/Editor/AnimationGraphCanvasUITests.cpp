@@ -322,6 +322,48 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(canvas.Data.FindNode("Offset") == nullptr);
 	}
 
+	TEST_CASE("An empty graph says how to add a node below its Result, and Shift+A opens the node menu at the mouse")
+	{
+		CanvasHarness canvas({ { "Nodes", nlohmann::json::array() }, { "ResultPosition", { 0, 0 } } });
+		const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("AnimationGraph.EmptyHint");
+		REQUIRE(hint.has_value());
+		CHECK(hint->Text == AnimationGraphCanvas::c_EmptyGraphHint);
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		CHECK(std::abs(hint->GetCenter().x - display.x * 0.5f) <= 2.0f);
+		// The Result node is framed in the middle: the hint sits just below it, never over it.
+		const std::pair<ImVec2, ImVec2> result = canvas.Canvas.FindNodeRect("$Result").value();
+		CHECK(result.first.y < display.y * 0.5f);
+		CHECK(result.second.y > display.y * 0.5f);
+		CHECK(hint->Min.y >= result.second.y);
+		CHECK(hint->Min.y - result.second.y <= ImGui::GetFontSize() * 2.0f);
+
+		// The canvas takes the keyboard once clicked; Shift+A opens the menu, whose node lands where the mouse was.
+		const glm::vec2 target(-200.0f, 120.0f);
+		canvas.Click(canvas.Canvas.CanvasToScreen(target));
+		canvas.Harness.SetKey(ImGuiMod_Shift, true);
+		canvas.Harness.SetKey(ImGuiKey_LeftShift, true);
+		canvas.Frames(1);
+		canvas.Harness.SetKey(ImGuiKey_A, true);
+		canvas.Frames(1);
+		canvas.Harness.SetKey(ImGuiKey_A, false);
+		canvas.Harness.SetKey(ImGuiKey_LeftShift, false);
+		canvas.Harness.SetKey(ImGuiMod_Shift, false);
+		canvas.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Search").has_value());
+		canvas.Harness.TypeText("const");
+		canvas.Frames(2);
+		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.ConstFloat");
+		REQUIRE(item.has_value());
+		canvas.Click(item->GetCenter());
+		REQUIRE(canvas.Canvas.GetSelection().size() == 1);
+		const AnimationGraphNode* node = canvas.Data.FindNode(canvas.Canvas.GetSelection()[0]);
+		REQUIRE(node != nullptr);
+		CHECK(std::abs(node->Position.x - target.x) <= 1.0f);
+		CHECK(std::abs(node->Position.y - target.y) <= 1.0f);
+		canvas.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.EmptyHint").has_value());
+	}
+
 	TEST_CASE("The menu of a node with dynamic inputs adds and removes them within the type's range")
 	{
 		CanvasHarness canvas({ { "Nodes", { { { "Id", "Blend" }, { "Type", "Test.Blend" }, { "DynamicInputs", 2 } } } }, { "ResultPosition", { 400, 0 } } });
