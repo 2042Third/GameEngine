@@ -6981,20 +6981,28 @@ probe-field levels and local lights follow.
   `GISurfaceVoxels`; `ReadGlobalIlluminationValidity`, `ReadGlobalIlluminationField`,
   `ReadGlobalIlluminationFieldIrradiance` and `ReadGlobalIlluminationFieldDepth` read the probes (blocking).
   `GPU.SceneRenderer.GlobalIlluminationStitching` checks the depth moments against a probe's
-  known distances and the Cornell box's gi view at High: across every probe plane on its walls, ceiling and floor the light
-  steps at most 10% beyond its slope (the old on/off gather: 25% on the red wall; 8.7% at most now), and the floor around
-  the sphere's foot has no point darker than half its brightest neighbour a voxel away (0.65), and along the far corners
-  (the back wall with the side walls and the ceiling, the ceiling with the side walls) no point within 0.2 m of the junction
-  is darker than half of the point a voxel farther from it (0.53 at the least, on the red wall by the ceiling; 0.58 before
-  the finest voxels' window moved 0.8 m down: the ceiling, 2.75 m above the camera, takes 0.2 m voxels since; without the
-  push out of solids 0 at every junction). The floor the sphere overhangs (its last 0.3 m) keeps half of its brightest
-  neighbour too (0.53; 0.083 while the floor, 2.75 m below the camera, lay beyond level 0's weights, 0.021 before
-  relocation and the guard visibility); around the tall box's foot it keeps at least 0.2 (0.22; 0.23 before the window
-  moved and surfaces read harmonics, 0.10 before relocation): half is a goal not met there. "A thin gap takes field
-  light beyond the finest voxels" checks the yard's car from 4 and 6 m at High and Low (above: from 6 m at High the band
-  under its edge keeps 0.1 of the open ground's light and every band half of what it keeps from 4 m; no band is brighter
-  than the open ground, High's two inner bands keep at most three times the view factor's share, 0.12 and 0.03, and
-  Low's innermost 0.005-0.1: the gap's light not darkened by the way in reads 0.91 and fails). "The light of a thin gap
+  known distances and the Cornell box's gi view, its bounds about 0.9 of the converged measurements (measured 2026-12-04,
+  wave 9's merge, each in its case's comment): across every probe plane on its walls, ceiling and floor the light steps
+  at most 10% beyond its slope at High (8.9% on the red wall; the old on/off gather: 25%) and 85% at Low (77% on the red
+  wall, 34% on the floor: its 1 m probes' cells in the coarse voxels' solids); the floor around the sphere's foot has no
+  point darker than 0.66 of its brightest neighbour a voxel away (0.734), around the tall box's foot 0.32 (0.356; 0.10
+  before relocation): half is a goal not met there; the floor the sphere overhangs (its last 0.3 m) keeps 0.49 (0.492;
+  the view factor expects about 0.83: a defect to fix, its bound never lowered; 0.083 while the floor, 2.75 m below the
+  camera, lay beyond level 0's weights). Low is exempt there: its floor is black beside lit floor in all three areas.
+  Along the far corners (the back wall with the side walls and the ceiling, the ceiling with the side walls) no point
+  within 0.2 m of the junction is darker than 0.52 of the point a voxel farther from it at High and Ultra (0.586, the red
+  wall by the back wall; the back wall lies beyond Ultra's near probes, so its corners are High's), 0.045 at Low (0.052,
+  the red wall by the ceiling), and the crease (the light averaged along a junction at each centimetre from it, against
+  0.1 m farther) keeps 0.77 at its deepest (0.862: the walls by the ceiling fall evenly over the 0.2 m; the side walls by
+  the back wall are darkest 1 cm from it, 0.907 and 0.920 by the red wall, a crease a few centimetres wide). "No surface
+  of the Cornell box is black in its gi view" counts the pixels darker than a fiftieth of the room's median away from the
+  floor's contacts with the sphere and the box: all lie in the nook between the tall box, the red wall and the back wall
+  (High 3138 of 512898, Ultra 3608, Low 21254 along every wall), bounded at 4000 and 23600 so they cannot grow (What it
+  cannot do). "A thin gap takes field light beyond the finest voxels" checks the yard's car from 4 and 6 m at High and Low
+  (above: from 4 m at High the three bands keep at least 0.37, 0.053 and 0.0043 of the open ground's light, from 6 m the
+  band under its edge 0.8 and every band half of what it keeps from 4 m; no band is brighter than the open ground,
+  High's two inner bands keep at most three times the view factor's share, 0.12 and 0.03, and Low's innermost
+  0.014-0.1: the gap's light not darkened by the way in reads 0.91 and fails). "The light of a thin gap
   falls off without bands" checks that through a 4 degree lens no two neighboring pixels of the gap's light differ by
   more than 1.25 times (1.12; 1.50 in whole steps), and "The light of a thin gap darkens no point" that no pixel of the
   car from 4 and 6 m or of the Cornell box is darker with the gap's light than without it (blended: 42 pixels from 6 m,
@@ -7122,7 +7130,12 @@ probe-field levels and local lights follow.
   falls to 0.22 of its neighbour's light within a voxel (the stitching case reports it); since the finest voxels' window
   moved down, a soft dark patch also lies on the floor along that box's left face (0.6 m by 0.2 m of it under half of what
   the lit picture read before, the darkest 0.26; the cause is not established: the release notes' Known issues), and the
-  floor 0.3 to 0.6 m from the sphere's contact is darker than it was. The notches are floor the camera
+  floor 0.3 to 0.6 m from the sphere's contact is darker than it was. From the look-dev's camera (7 m in front of the back
+  wall) the nook between the tall box, the red wall and the back wall is pure black up to about 2 m, at High and Ultra
+  alike (the 8-bit gi view's mean there 8.5 of 255, three quarters of it under 10; 0.6% of the room's pixels): its 0.7 m
+  lies in voxels of 0.2 m and more, which close most of it, so its probes lie in solids or see only the nook's own dark
+  faces, and the probes view shows them black. GI stays off by default while a contact or a gap is pure black. The
+  notches are floor the camera
   sees through a gap of 6-15 cm under the sphere (0.3-0.5 m from its contact), thinner than a voxel: the sphere's voxels
   (every voxel a face reaches into is solid) rest on the floor's there, so no probe sees those points, and the view ray from
   them grazes the sphere's voxels for more than 0.6 m (measured: retesting each probe against where the view ray leaves the

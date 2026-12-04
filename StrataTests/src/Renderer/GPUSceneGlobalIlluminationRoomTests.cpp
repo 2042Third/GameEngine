@@ -4373,11 +4373,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// on either side of the plane exceeds what the light's slope just beside it (the changes from c_Near to 3 c_Near on each
 		// side) predicts by at most c_MaxStep of the light there (or of a twentieth of the faces' median where darker). A smooth
 		// gradient passes however steep; a step of a probe's weight does not. The floor within 0.3 m of the sphere and the box is
-		// the contact case's (below). At High (the owner's look); Low's 1 m probes are measured and reported: next to the box and
-		// the sphere whole cells of them lie in the coarse voxels' solids, and the floor and walls there still step (DeveloperGuide,
-		// "Global illumination").
+		// the contact case's (below). At High (the owner's look) at most c_MaxStep (8.9% measured, on the red wall). Low's 1 m
+		// probes at most c_LowMaxStep: next to the box and the sphere whole cells of them lie in the coarse voxels' solids, and the
+		// floor and walls there still step (34% on the floor and 77% on the red wall measured; DeveloperGuide, "Global
+		// illumination").
 		constexpr float c_Near = 0.02f;
 		constexpr float c_MaxStep = 0.1f;
+		constexpr float c_LowMaxStep = 0.85f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		const std::vector<CornellFace> faces = {
@@ -4458,8 +4460,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 				MESSAGE(levelName << ", " << std::string(face.Name) << ": " << crossings << " crossings of probe planes, the largest step "
 					<< largest * 100.0f << "% at (" << where.x << ", " << where.y << ", " << where.z << ")");
 				CHECK(crossings > 100);
-				if (level == GlobalIlluminationLevel::High)
-					CHECK(largest <= c_MaxStep);
+				CHECK(largest <= (level == GlobalIlluminationLevel::High ? c_MaxStep : c_LowMaxStep));
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -4481,13 +4482,19 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// gather's guard visibility). That gap is in the box's full shadow from the panel, but the probes in front of it read the
 		// panel through the cascades' merge (parents beside the box see past it), 17 times their neighbours in the shadow, which
 		// the trilinear weights blend in linearly: c_MinRatio there is a goal not met yet (DeveloperGuide, "Global
-		// illumination"). Low's 1 m probes are measured and reported: whole cells of them lie in the coarse voxels' solids beside
-		// the box and the sphere. Under the overhang, where the gap is two voxels, the field's history averages the frames' turns,
-		// some of which catch the panel past the sphere from the probes beside it (light the fixed rays never saw there):
-		// the darkest point keeps c_MinOverhangRatio of its brightest neighbour (0.492 measured; 0.5 is the goal).
-		constexpr float c_MinRatio = 0.5f;
+		// illumination"). Low is exempt: its 1 m probes have whole cells in the coarse voxels' solids beside the box and the
+		// sphere, where the floor is black next to lit floor (0 of the brightest neighbour measured in all three areas; the
+		// stitching tests bound Low by its steps and its corners). Under the overhang, where the gap is two voxels, the field's
+		// history averages the frames' turns, some of which catch the panel past the sphere from the probes beside it (light the
+		// fixed rays never saw there): the darkest point keeps c_MinOverhangRatio of its brightest neighbour. By the view factor
+		// of the room past the sphere, a floor point there should keep about 0.83 of its neighbour a voxel farther out (the
+		// view factor's estimate, without bounces under the sphere): the field's 0.492 is a defect still to fix, and the bound
+		// stays where it was (never lowered to make room).
+		// Measured at High, converged: the sphere's foot 0.734, the overhang 0.492, the tall box's foot 0.356; the feet's bounds
+		// are about 0.9 of theirs.
+		constexpr float c_MinRatio = 0.66f;
 		constexpr float c_MinOverhangRatio = 0.49f;
-		constexpr float c_MinBoxFootRatio = 0.2f;
+		constexpr float c_MinBoxFootRatio = 0.32f;
 		constexpr float c_ContactGap = 0.6f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -4577,9 +4584,19 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// on either face may fall toward the junction, but no point within c_Reach of it is darker than c_MinRatio of the point a
 		// voxel (0.1 m) farther from it: a gather whose visibility point lay in the perpendicular face's voxels drew a black line
 		// a voxel wide along every concave corner, beaded at voxel spacing. Points the camera does not see are left out. At High and
-		// Ultra (whose near probes reach the walls' corners up to 1.6 m above the camera; the ceiling's, 2.75 m above it, are
-		// cascade 0's); Low is measured and reported.
-		constexpr float c_MinRatio = 0.5f;
+		// Ultra (the back wall lies 7.35 m from the camera, beyond the near probes: Ultra's corners are cascade 0's, the same as
+		// High's), at least c_MinRatio; at Low at least c_LowMinRatio (its 1 m probes darken the side walls' top 0.1 m to a twentieth).
+		// Measured, the darkest of the ten junctions: 0.586 at High and Ultra (the red wall by the back wall), 0.052 at Low (the
+		// red wall by the ceiling); the bounds are about 0.9 of these.
+		// The crease: every junction's light, averaged along it, at each distance from the corner against the light 0.1 m farther;
+		// at High and Ultra its deepest point keeps at least c_MinCrease of the light farther out. Measured at High: the side walls
+		// by the back wall are darkest 1 cm from the corner (0.907 and 0.920 by the red wall, 0.976 and 0.966 by the green: the
+		// narrow crease, a few centimetres wide), the ceiling's junctions 2-3 cm from it (0.95-0.98), and the walls by the ceiling
+		// fall evenly over the whole 0.2 m toward it (0.862 at the back wall's 20 cm, the deepest), with no crease. The bound is
+		// about 0.9 of the deepest. Low is reported (0.36 by the ceiling, 1 cm from it).
+		constexpr float c_MinRatio = 0.52f;
+		constexpr float c_LowMinRatio = 0.045f;
+		constexpr float c_MinCrease = 0.77f;
 		constexpr float c_Reach = 0.2f;
 		constexpr float c_Edge = 2.75f;
 		constexpr float c_Height = 5.5f;
@@ -4630,15 +4647,22 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 				float lowest = std::numeric_limits<float>::max();
 				glm::vec3 lowestAt(0.0f);
 				uint32_t measured = 0;
+				// The crease's profile: per centimetre from the corner, the sums of the light there and 0.1 m farther along the junction.
+				constexpr uint32_t c_Steps = static_cast<uint32_t>(c_Reach * 100.0f + 0.5f);
+				float profileValues[c_Steps] = {};
+				float profileFarther[c_Steps] = {};
 				for (float along = junction.AlongMinimum; along <= junction.AlongMaximum; along += 0.025f)
 				{
-					for (float away = 0.01f; away <= c_Reach; away += 0.01f)
+					for (uint32_t step = 0; step < c_Steps; step++)
 					{
+						const float away = 0.01f * static_cast<float>(step + 1);
 						const std::optional<float> value = view.Read(pointAt(away, along));
 						const std::optional<float> farther = view.Read(pointAt(away + 0.1f, along));
 						if (!value || !farther || *farther <= 0.0f)
 							continue;
 						measured++;
+						profileValues[step] += *value;
+						profileFarther[step] += *farther;
 						const float ratio = *value / *farther;
 						if (ratio < lowest)
 						{
@@ -4647,12 +4671,99 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 						}
 					}
 				}
+				float crease = std::numeric_limits<float>::max();
+				uint32_t creaseStep = 0;
+				for (uint32_t step = 0; step < c_Steps; step++)
+				{
+					if (profileFarther[step] > 0.0f && profileValues[step] / profileFarther[step] < crease)
+					{
+						crease = profileValues[step] / profileFarther[step];
+						creaseStep = step;
+					}
+				}
 				MESSAGE(levelName << ", " << std::string(junction.Name) << ": " << measured << " points, the darkest against the point 0.1 m "
-					<< "farther from the corner " << lowest << " of it, at (" << lowestAt.x << ", " << lowestAt.y << ", " << lowestAt.z << ")");
+					<< "farther from the corner " << lowest << " of it, at (" << lowestAt.x << ", " << lowestAt.y << ", " << lowestAt.z
+					<< "); the crease deepest " << crease << " at " << creaseStep + 1 << " cm");
 				CHECK(measured > 200);
-				if (level != GlobalIlluminationLevel::Low)
+				if (level == GlobalIlluminationLevel::Low)
+				{
+					CHECK(lowest >= c_LowMinRatio);
+				}
+				else
+				{
 					CHECK(lowest >= c_MinRatio);
+					CHECK(crease >= c_MinCrease);
+				}
 			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("No surface of the Cornell box is black in its gi view")
+	{
+		// Every surface the camera sees in the owner's Cornell box (every bounce, settled) takes light from the room: its walls, its
+		// bright ceiling and its floor see each other, so even in the panel's full shadow (the back wall and the red wall behind
+		// the tall box) a diffuse point keeps a share of the room's light, and pure black there is a fault (what GI on by default
+		// waits for). Only the floor where it meets the sphere and the box (within c_Contact of their footprints, or under the
+		// sphere) may fall to black. Measured per pixel of the room's surfaces (the panel's own face, which the gi view shows
+		// unlit, left out): the pixels darker than c_Black of the room's median, at contacts and elsewhere.
+		// Not met yet: from the camera 7 m in front of the back wall, the nook between the tall box, the red wall and the back
+		// wall lies in coarse voxels (0.2 m and more), which close most of its 0.7 m and leave its probes inside solids or seeing
+		// only the nook's dark faces. Measured away from contacts (of 512898 pixels, all in the nook: x -2.75 to -2.18, y up to
+		// 1.8-2.0 m, z -2.75 to -1.66): High 3138 (151 at contacts), Ultra 3608 (168); Low 21254 (1188), along every wall. The
+		// bounds, about the measurements over 0.9, keep these from growing: 0 is the goal.
+		constexpr float c_Black = 0.02f;
+		constexpr float c_Contact = 0.25f;
+		constexpr size_t c_MaxBlack = 4000;
+		constexpr size_t c_LowMaxBlack = 23600;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Low })
+		{
+			const std::string levelName = RendererQuality::GlobalIlluminationLevelToString(level);
+			CAPTURE(levelName);
+			const CornellView view = RenderCornellView(level);
+			std::vector<float> values;
+			std::vector<glm::vec3> points;
+			for (uint32_t y = 0; y < view.Image.Height; y++)
+			{
+				for (uint32_t x = 0; x < view.Image.Width; x++)
+				{
+					const std::optional<glm::vec3>& position = view.Positions[static_cast<size_t>(y) * view.Image.Width + x];
+					// The room's inside: no background, nothing on or above the panel's bottom face (5.2 m) within its footprint.
+					if (!position || std::abs(position->x) > 2.76f || position->z < -2.76f || position->y < -0.01f || position->y > 5.51f)
+						continue;
+					if (position->y > 5.19f && std::abs(position->x) < 0.66f && std::abs(position->z) < 0.54f)
+						continue;
+					values.push_back(view.GetLuminance(x, y));
+					points.push_back(*position);
+				}
+			}
+			REQUIRE(values.size() > 10000);
+			const float median = Median(values);
+			REQUIRE(median > 0.0f);
+			size_t contacts = 0;
+			size_t elsewhere = 0;
+			glm::vec3 minimum(std::numeric_limits<float>::max());
+			glm::vec3 maximum(std::numeric_limits<float>::lowest());
+			for (size_t i = 0; i < values.size(); i++)
+			{
+				if (values[i] >= c_Black * median)
+					continue;
+				const glm::vec3& point = points[i];
+				if (point.y < 0.01f && GetCornellClearance(glm::vec2(point.x, point.z)) < c_Contact)
+				{
+					contacts++;
+					continue;
+				}
+				elsewhere++;
+				minimum = glm::min(minimum, point);
+				maximum = glm::max(maximum, point);
+			}
+			MESSAGE(levelName << ": of " << values.size() << " pixels, " << contacts << " at contacts and " << elsewhere << " elsewhere darker than "
+				<< c_Black << " of the room's median " << median << " (elsewhere within " << minimum.x << ", " << minimum.y << ", " << minimum.z
+				<< " to " << maximum.x << ", " << maximum.y << ", " << maximum.z << ")");
+			CHECK(elsewhere <= (level == GlobalIlluminationLevel::Low ? c_LowMaxBlack : c_MaxBlack));
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -4766,24 +4877,26 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// level 1's 0.2 m voxels do, which close the gap: no probe lives there and none sees the ground more than 0.25 m under
 		// the car. The gi view of the ground the camera sees under the car's near edge, in bands of depth under it (0.02-0.2,
 		// 0.2-0.5 and 0.5-1 m), each band's median against the open ground's in front of the car.
-		// From below: from 6 m the first band keeps at least c_MinEdge of the open ground's light, and every band at least
-		// c_MinShare of what it keeps from 4 m (without the gaps' light the two inner bands are black from 6 m).
+		// From below: from 4 m each band keeps at least c_MinNear of the open ground's light, from 6 m the first band at least
+		// c_MinEdge, and every band from 6 m at least c_MinShare of what it keeps from 4 m (without the gaps' light the two inner
+		// bands are black from 6 m). The lower bounds are about 0.9 of the converged light measured below.
 		// From above: no band is brighter than the open ground (c_MaxEdge), and the inner bands keep at most c_MaxOpening times
 		// what the ground under a gap this tall sees of its opening (0.04 and 0.01 of the open ground's light by the view
 		// factor), from either distance. The gap's light not darkened by the way in reads 0.91 in both inner bands from 6 m and
 		// fails; the bounds leave the measured light a factor of 1.8 and 2.0.
-		// Measured at High: 0.41, 0.060 and 0.0047 from 4 m; 0.91, 0.067 and 0.015 from 6 m (0.057 and 0.012 while the way out
-		// was counted in whole steps).
+		// Measured at High: 0.411, 0.0587 and 0.00478 from 4 m; 0.906, 0.0666 and 0.0149 from 6 m (0.057 and 0.012 while the way
+		// out was counted in whole steps).
 		// At Low (0.2 m voxels, probes 1 m apart) the probes beside the car light the first 0.5 m under its edge as they light
 		// the open ground, with the gaps' light or without (0.97-0.99 from both distances); the band 0.5-1 m in, black without
 		// the gaps' light, keeps 0.016 from 4 m and 0.048 from 6 m, where the voxels are 0.4 m and the gap they stand for twice
 		// as tall: between c_LowMinimum and c_LowMaximum (undarkened: 0.95 and 0.96).
 		// Every bounce, settled.
-		constexpr float c_MinEdge = 0.1f;
+		constexpr float c_MinNear[] = { 0.37f, 0.053f, 0.0043f };
+		constexpr float c_MinEdge = 0.8f;
 		constexpr float c_MinShare = 0.5f;
 		constexpr float c_MaxEdge = 1.05f;
 		constexpr float c_MaxOpening = 3.0f;
-		constexpr float c_LowMinimum = 0.005f;
+		constexpr float c_LowMinimum = 0.014f;
 		constexpr float c_LowMaximum = 0.1f;
 		constexpr uint32_t c_Bands = 3;
 		const float bandDepths[c_Bands + 1] = { 0.02f, 0.2f, 0.5f, 1.0f };
@@ -4838,6 +4951,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 					CHECK(shares[view][band] <= c_MaxEdge);
 					if (high && band > 0)
 						CHECK(shares[view][band] <= c_MaxOpening * openingShares[band]);
+					if (high && view == 0)
+						CHECK(shares[view][band] >= c_MinNear[band]);
 				}
 				if (!high)
 				{
