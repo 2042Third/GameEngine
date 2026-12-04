@@ -1114,8 +1114,9 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("Choosing Custom as TAA Preset starts from the look in effect in one undo step, and keeps a tuning")
 	{
-		// Tall enough that the preset's list opens in the window below its row (the Inspector shows every Post Process section).
-		AuthoringEditor editor({ ImVec2(1600.0f, 1800.0f), 1.0f });
+		// Tall enough that the preset's list opens in the window below its row (the Inspector shows every Post Process section,
+		// its vectors stacked one row per axis at this width).
+		AuthoringEditor editor({ ImVec2(1600.0f, 2800.0f), 1.0f });
 		const UUID post = editor.Create("Post", { { "components", { { "PostProcess", { { "AntiAliasingMethod", "TAA" }, { "TAAPreset", "Original" } } } } } });
 		editor.Context().Select(post);
 		editor.Frames(3);
@@ -1174,7 +1175,8 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("Choosing Custom as TAA Preset for several entities writes the start they share, or the preset alone")
 	{
-		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f });
+		// Tall enough for the preset's row and its list, as above.
+		AuthoringEditor editor({ ImVec2(1600.0f, 2800.0f), 1.0f });
 		const nlohmann::json taa = { { "components", { { "PostProcess", { { "AntiAliasingMethod", "TAA" }, { "TAAPreset", "Original" } } } } } };
 		const UUID first = editor.Create("First", taa);
 		const UUID second = editor.Create("Second", taa);
@@ -1437,8 +1439,9 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("In a narrow Inspector, labels that do not fit end in an ellipsis")
 	{
-		// The same scale in a window two thirds as wide: the Inspector's columns cannot hold the longest labels.
-		AuthoringEditor editor({ ImVec2(1600.0f, 1350.0f), 1.5625f }, WithFeatureProject("EditorAuthoringNarrow"));
+		// The same scale in a window less than half as wide: the label column, which fits the longest label within half the
+		// Inspector, cannot hold the longest labels.
+		AuthoringEditor editor({ ImVec2(1100.0f, 1350.0f), 1.5625f }, WithFeatureProject("EditorAuthoringNarrow"));
 		const nlohmann::json found = editor.Run("entity.find", { { "name", "Ball" } })["entities"];
 		REQUIRE(found.size() == 1);
 		editor.Context().Select(*UUIDFromJson(found[0]));

@@ -23,7 +23,8 @@
 		{ "Name": "Renderer", "Suites": [ "Renderer*", "ImGui*", "Runtime*", "GameUI*" ] },
 		{ "Name": "Network", "Suites": [ "Network*", "CLI*" ] },
 		{ "Name": "Samples", "Suites": [ "Samples*" ] },
-		{ "Name": "EditorUI", "Suites": [ "Editor.UI*", "Editor.Theme*" ], "Exclude": [ "Editor.UI.Gizmo*", "Editor.UI.Keymap*" ] },
+		{ "Name": "EditorUI", "Suites": [ "Editor.UI*", "Editor.Theme*" ], "Exclude": [ "Editor.UI.Gizmo*", "Editor.UI.Keymap*", "Editor.UI.Daily*" ] },
+		{ "Name": "EditorDaily", "Suites": [ "Editor.UI.Daily*" ] },
 		{ "Name": "EditorGizmo", "Suites": [ "Editor.UI.Gizmo*" ] },
 		{ "Name": "EditorKeymap", "Suites": [ "Editor.Keymap*", "Editor.UI.Keymap*" ] },
 		{

@@ -60,12 +60,14 @@ namespace Strata
 
 	// Draws an editor widget for a reflected property and edits `value` in place, filling the width it is given:
 	// - vectors and rotations (as Euler angles in degrees) as one field per component behind an axis label in the theme's
-	//   axis colors (X Cinnabar, Y Malachite, Z Azurite); clicking a label resets that component (PropertyWidgetOptions);
+	//   axis colors (X Cinnabar, Y Malachite, Z Azurite), side by side, or one under another where side by side a field would
+	//   not show five digits; clicking a label resets that component (PropertyWidgetOptions);
 	// - colors as fields of their channels behind R, G, B, A labels in the same colors, with a swatch after them (the
 	//   swatch alone across the field where the fields would be too narrow to read); the swatch opens a picker with the
 	//   channels under it. Mixed colors show "--" in each channel that differs and on the swatch;
-	// - numbers as people write them ("0.8", "-4": up to three decimals, without a sign on zero); a value or text that does
-	//   not fit ends in an ellipsis and shows whole in a tooltip; mixed multi-line text shows "--" while it is empty;
+	// - numbers as people write them ("0.8", "-4": up to three decimals, without a sign on zero); a number that does not fit
+	//   loses decimals, never digits of its integer part, and other text ends in an ellipsis, either showing whole in a
+	//   tooltip; mixed multi-line text shows "--" while it is empty;
 	// - entity references as a button that opens a searchable list of the scene's entities (and accepts entities dragged
 	//   from the hierarchy), asset references as one that opens a searchable, virtualized list of the assets of the
 	//   property's type (and accepts dragged assets).
@@ -76,7 +78,9 @@ namespace Strata
 
 		// A two-column table of properties (labels left, widgets right) as the inspectors show them. Rows come from
 		// PropertyLabel; call EndPropertyTable only when BeginPropertyTable returned true. All property tables of a window
-		// share one label width, which the user changes by dragging the divider between the columns.
+		// share one label width: the widest label they showed in the frame before (at least 4 text heights, at most half the
+		// width; longer labels are cut, naming themselves in their tooltips), until the user drags the divider between the
+		// columns, which then keeps the user's width.
 		bool BeginPropertyTable(const char* id);
 		void EndPropertyTable();
 		// How a property's label shows what is special about its value.

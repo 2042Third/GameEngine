@@ -47,6 +47,8 @@ namespace Strata
 		constexpr const char* c_MixedText = "--";
 		constexpr const char* c_Ellipsis = "\xE2\x80\xA6";
 		constexpr const char* c_AxisNames[] = { "X", "Y", "Z", "W" };
+		// What a number field must show side by side with the others of its row (DrawAxisFields), else the row stacks.
+		constexpr const char* c_FiveDigits = "00000";
 		constexpr const char* c_ChannelNames[] = { "R", "G", "B", "A" };
 		// A color's channel fields narrower than this many text heights (beside their labels) could not be read: the color
 		// is then shown as a swatch across the field, and its channels are edited in its picker.
@@ -62,10 +64,12 @@ namespace Strata
 		constexpr float c_SliderHandleRadiusInFrames = 0.26f;
 		constexpr float c_SliderTrackThicknessInFrames = 0.14f;
 		constexpr float c_SliderDragSpeedPerRange = 0.005f;
-		// The property tables' columns: labels and values, as shares of the width (the user resizes them for every table of
-		// a panel at once).
-		constexpr float c_LabelColumnWeight = 0.42f;
-		constexpr float c_ValueColumnWeight = 0.58f;
+		// The property tables' columns: the labels as wide as the longest label the window's tables show (between these
+		// limits: text heights, and a share of the width), until the user drags the divider (for every table of a panel at
+		// once); the values take the rest.
+		constexpr float c_InitialLabelColumnShare = 0.42f;
+		constexpr float c_MinLabelColumnInFontSizes = 4.0f;
+		constexpr float c_MaxLabelColumnShare = 0.5f;
 		// The smallest size limit a PowerOfTwoLimit property offers, in pixels.
 		constexpr uint32_t c_SmallestSizeLimit = 32;
 
@@ -103,10 +107,11 @@ namespace Strata
 			return key;
 		}
 
-		// A number as people write it: up to three decimals without trailing zeros ("0.8", "-4", "12.375"), never "-0".
-		std::string FormatNumber(float value)
+		// A number as people write it: up to `decimals` (three) decimals without trailing zeros ("0.8", "-4", "12.375"), never
+		// "-0".
+		std::string FormatNumber(float value, int decimals = 3)
 		{
-			std::string text = fmt::format("{:.3f}", ToShown(value));
+			std::string text = fmt::format("{:.{}f}", ToShown(value), decimals);
 			if (text.find('.') != std::string::npos)
 			{
 				while (text.back() == '0')
@@ -136,8 +141,22 @@ namespace Strata
 			return std::string(text.substr(0, length)) + c_Ellipsis;
 		}
 
+		// A number as wide as `width` allows: its decimals are dropped one by one (rounding) until it fits, never its integer
+		// part, which shows whole even where it does not fit ("12.4" for 12.375 in a narrow field, "1235" for 1234.5 in one
+		// narrower still).
+		std::string FitNumber(float value, float width)
+		{
+			for (int decimals = 3; decimals > 0; decimals--)
+			{
+				std::string text = FormatNumber(value, decimals);
+				if (ImGui::CalcTextSize(text.c_str()).x <= width)
+					return text;
+			}
+			return FormatNumber(value, 0);
+		}
+
 		// A drag field of a float that shows its value as FormatNumber writes it, centered, or "--" when the selected entities'
-		// values differ; a value too wide for the field is cut with an ellipsis and shown whole in the field's tooltip. Typing
+		// values differ; a value too wide for the field loses decimals (FitNumber) and shows whole in the field's tooltip. Typing
 		// in it (Ctrl+click, double click) shows three decimals. ImGui's own text of the field is drawn transparent (it cannot
 		// be formatted this way) except while typing. The probe records the field and the text it shows. Returns true when
 		// the value changed; `outFinished` tells when an edit ended.
@@ -170,10 +189,15 @@ namespace Strata
 			const ImVec2 itemMax = ImGui::GetItemRectMax();
 			const std::string full = mixed && !changed ? std::string(c_MixedText) : FormatNumber(value);
 			const float room = std::max(itemMax.x - itemMin.x - style.FramePadding.x, 1.0f);
-			const std::string text = FitWidth(full, room);
+			const bool showsMixed = mixed && !changed;
+			const std::string text = showsMixed ? FitWidth(full, room) : FitNumber(value, room);
 			const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-			ImGui::GetWindowDrawList()->AddText(ImVec2(itemMin.x + (itemMax.x - itemMin.x - size.x) * 0.5f, itemMin.y + (itemMax.y - itemMin.y - size.y) * 0.5f),
-				ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+			// An integer part wider than the field starts at its left edge, clipped at its right one.
+			const float left = size.x <= room ? itemMin.x + (itemMax.x - itemMin.x - size.x) * 0.5f : itemMin.x + style.FramePadding.x * 0.5f;
+			ImDrawList* drawList = ImGui::GetWindowDrawList();
+			drawList->PushClipRect(itemMin, itemMax, true);
+			drawList->AddText(ImVec2(left, itemMin.y + (itemMax.y - itemMin.y - size.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+			drawList->PopClipRect();
 			if (text != full && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !ImGui::IsItemActive())
 				ImGui::SetTooltip("%s", full.c_str());
 			if (!probeKey.empty())
@@ -389,23 +413,36 @@ namespace Strata
 			return pressed;
 		}
 
+		// Whether a field `width` wide (its frame) shows five digits: narrower ones are stacked (DrawAxisFields).
+		bool FitsFiveDigits(float width)
+		{
+			return width - ImGui::GetStyle().FramePadding.x * 2.0f >= ImGui::CalcTextSize(c_FiveDigits).x;
+		}
+
 		// One field per component behind its axis label, together `width` wide: X, Y, Z, W for vectors and rotations, R, G,
-		// B, A for colors (`names`). `defaults`: what the labels reset to (null: they do not reset). The probe records the row
-		// under the options' key (unless `recordRow` is false: a widget the row is part of records itself), the labels with
-		// their color under "<key>.<name>" and the fields with their text under "<key>.<name>.Value".
+		// B, A for colors (`names`). Where the fields side by side would not show five digits each, they stack, one row per
+		// component as wide as `width`, as Blender's panels show them (`stack`: colors fall back to their swatch instead).
+		// `defaults`: what the labels reset to (null: they do not reset). The probe records the row under the options' key
+		// (unless `recordRow` is false: a widget the row is part of records itself), the labels with their color under
+		// "<key>.<name>" and the fields with their text under "<key>.<name>.Value".
 		PropertyEditResult DrawAxisFields(float* values, int count, const char* const* names, float width, float speed, float min, float max,
-			const PropertyWidgetOptions& options, const float* defaults, bool recordRow = true)
+			const PropertyWidgetOptions& options, const float* defaults, bool recordRow = true, bool stack = true)
 		{
 			PropertyEditResult result;
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const float total = std::max(width, ImGui::GetFrameHeight() * static_cast<float>(count));
 			const float gap = style.ItemInnerSpacing.x;
-			const float slot = (total - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+			const float sideBySide = (total - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+			const bool stacked = stack && count > 1 && !FitsFiveDigits(sideBySide - GetAxisLabelWidth());
+			const float slot = stacked ? total : sideBySide;
 			const float labelWidth = std::min(GetAxisLabelWidth(), slot * 0.5f);
 			ImGui::BeginGroup();
+			// Stacked rows sit closer than separate properties do.
+			if (stacked)
+				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, style.ItemInnerSpacing.y));
 			for (int axis = 0; axis < count; axis++)
 			{
-				if (axis > 0)
+				if (axis > 0 && !stacked)
 					ImGui::SameLine(0.0f, gap);
 				const bool mixed = options.MixedComponents[static_cast<size_t>(axis)];
 				// Reset: also when the value shown is the default already but other entities' values differ.
@@ -431,6 +468,8 @@ namespace Strata
 				result.Finished |= finished;
 				ImGui::PopID();
 			}
+			if (stacked)
+				ImGui::PopStyleVar();
 			ImGui::EndGroup();
 			if (recordRow && !options.ProbeKey.empty())
 				UI::ItemProbe::Record(options.ProbeKey);
@@ -525,7 +564,7 @@ namespace Strata
 			const std::string probe = options.ProbeKey.empty() ? std::string() : ProbeKey(options.ProbeKey, "Picker");
 			PropertyWidgetOptions fieldOptions = options;
 			fieldOptions.ProbeKey = probe;
-			const PropertyEditResult fields = DrawAxisFields(channels, count, c_ChannelNames, width, speed, 0.0f, FLT_MAX, fieldOptions, defaults);
+			const PropertyEditResult fields = DrawAxisFields(channels, count, c_ChannelNames, width, speed, 0.0f, FLT_MAX, fieldOptions, defaults, true, false);
 			result.Changed |= fields.Changed;
 			result.Finished |= fields.Finished;
 			for (size_t channel = 0; channel < result.ChangedComponents.size(); channel++)
@@ -551,7 +590,7 @@ namespace Strata
 			ImGui::BeginGroup();
 			if (showFields)
 			{
-				result = DrawAxisFields(channels, count, c_ChannelNames, fieldsWidth, speed, 0.0f, FLT_MAX, options, defaults, false);
+				result = DrawAxisFields(channels, count, c_ChannelNames, fieldsWidth, speed, 0.0f, FLT_MAX, options, defaults, false, false);
 				ImGui::SameLine(0.0f, gap);
 			}
 			if (ColorSwatch(channels, count, options.Mixed, showFields ? swatch : available, options.ProbeKey))
@@ -1173,18 +1212,82 @@ namespace Strata
 	namespace UI
 	{
 
+		namespace
+		{
+
+			// What the window's property tables measured of their labels (the widest, in this frame and the one before), kept
+			// in the window's storage under keys of the table's id, so each panel fits its own labels.
+			struct LabelMeasure
+			{
+				ImGuiID Frame;
+				ImGuiID Current;
+				ImGuiID Previous;
+				ImGuiID UserSized;
+			};
+
+			LabelMeasure GetLabelMeasure(ImGuiID table)
+			{
+				return { ImHashStr("LabelFrame", 0, table), ImHashStr("LabelWidest", 0, table), ImHashStr("LabelWidestBefore", 0, table),
+					ImHashStr("LabelUserSized", 0, table) };
+			}
+
+			// A label of a table this frame, `width` wide: the widest of the frame so far is kept, and the frame before's once
+			// a new frame starts measuring.
+			void MeasureLabel(ImGuiID table, float width)
+			{
+				ImGuiStorage* storage = ImGui::GetStateStorage();
+				const LabelMeasure keys = GetLabelMeasure(table);
+				const int frame = ImGui::GetFrameCount();
+				if (storage->GetInt(keys.Frame, -1) != frame)
+				{
+					storage->SetFloat(keys.Previous, storage->GetFloat(keys.Current, 0.0f));
+					storage->SetFloat(keys.Current, 0.0f);
+					storage->SetInt(keys.Frame, frame);
+				}
+				storage->SetFloat(keys.Current, std::max(storage->GetFloat(keys.Current, 0.0f), width));
+			}
+
+			// Sets the label column to the widest label the window's tables showed in the last complete frame, within its limits,
+			// until the user drags the divider: from then on the column keeps the user's width (for the window's life).
+			void FitLabelColumn(ImGuiID tableId, float available)
+			{
+				ImGuiTable* table = ImGui::GetCurrentTable();
+				if (!table || table->InstanceCurrent != 0)
+					return;
+				ImGuiStorage* storage = ImGui::GetStateStorage();
+				const LabelMeasure keys = GetLabelMeasure(tableId);
+				if (table->LastResizedColumn == 0)
+					storage->SetBool(keys.UserSized, true);
+				if (storage->GetBool(keys.UserSized))
+					return;
+				// Labels drawn this frame already (another table of the window) count from the next one on.
+				const float widest = storage->GetInt(keys.Frame, -1) == ImGui::GetFrameCount() ? storage->GetFloat(keys.Previous, 0.0f)
+					: storage->GetFloat(keys.Current, 0.0f);
+				if (widest <= 0.0f)
+					return;
+				const ImGuiStyle& style = ImGui::GetStyle();
+				const float wanted = std::ceil(widest + style.CellPadding.x * 2.0f + style.ItemInnerSpacing.x);
+				const float width = std::clamp(wanted, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes,
+					std::max(available * c_MaxLabelColumnShare, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes));
+				ImGui::TableSetColumnWidth(0, width);
+			}
+
+		}
+
 		bool BeginPropertyTable(const char* id)
 		{
 			// Every property table of a window has one id (whatever the ID stack holds, e.g. the component a section pushed),
-			// which makes them instances of one table to ImGui: they share the label column's share of the width, which
-			// dragging the divider between the columns (shown while it is hovered) changes for all of them, kept in imgui.ini.
+			// which makes them instances of one table to ImGui: they share the label column's width, which dragging the
+			// divider between the columns (shown while it is hovered) changes for all of them.
 			const ImGuiID tableId = ImHashStr("PropertyTable", 0, ImGui::GetCurrentWindow()->ID);
 			const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV
 				| ImGuiTableFlags_NoBordersInBodyUntilResize;
+			const float available = ImGui::GetContentRegionAvail().x;
 			if (!ImGui::BeginTableEx(id, tableId, 2, flags))
 				return false;
-			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, c_LabelColumnWeight);
-			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, c_ValueColumnWeight);
+			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, std::round(available * c_InitialLabelColumnShare));
+			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			FitLabelColumn(tableId, available);
 			return true;
 		}
 
@@ -1215,6 +1318,14 @@ namespace Strata
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
 			ImGui::AlignTextToFramePadding();
+			if (const ImGuiTable* table = ImGui::GetCurrentTable())
+			{
+				if (options.Overridden)
+					PushFont(EditorFont::SemiBold, TextSize::Body);
+				MeasureLabel(table->ID, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x);
+				if (options.Overridden)
+					ImGui::PopFont();
+			}
 			if (options.Overridden)
 			{
 				// The accent bar at the row's left edge, as tall as the row's frame.
