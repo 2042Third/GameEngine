@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/TransformEdit.h"
+#include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
@@ -678,5 +679,59 @@ TEST_SUITE("Editor.TransformEdit")
 		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(0.0f)));
 		context.ClearSelection();
 		CHECK_FALSE(cache.Get(context, TransformPivot::Median).has_value());
+	}
+
+	TEST_CASE("Grid snapping puts a move's end on the grid along the axes it moves along; without it the move is as given")
+	{
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, 0.1f, 0.5f) == doctest::Approx(0.13f));
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, -0.3f, 0.5f) == doctest::Approx(-0.37f));
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, 0.0f, 0.5f) == 0.0f);   // Not moved along: stays off the grid
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, 0.1f, 0.0f) == 0.1f);   // No step: no snapping
+		CHECK(Near(TransformEdit::SnapOffsetToGrid(glm::vec3(0.37f, 0.12f, -1.3f), glm::vec3(0.2f, 0.0f, 0.1f), 0.5f), glm::vec3(0.13f, 0.0f, 0.3f)));
+
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Box", glm::vec3(0.37f, 0.12f, 0.0f));
+		context.Select(entity.GetUUID());
+		const glm::mat4 start = scene.GetWorldTransform(entity);
+		const auto movedBy = [&start](float x) { return glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f)) * start; };
+
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		drag->SetGridStep(0.5f);
+		REQUIRE(drag->Update(context, movedBy(0.1f)));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.x == doctest::Approx(0.5f));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.y == 0.12f);
+		CHECK(Near(drag->GetLastDelta().Translation, glm::vec3(0.13f, 0.0f, 0.0f)));
+		REQUIRE(drag->Update(context, movedBy(0.7f)));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.x == doctest::Approx(1.0f));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.y == 0.12f);
+		drag->End(context);
+		CHECK(context.GetUndoStack().GetHistory() == std::vector<std::string> { "Move Entity" });
+		REQUIRE(context.Undo());
+
+		// Increments are ImGuizmo's (or the modal transform's): the drag moves by what it is given.
+		drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, movedBy(0.1f)));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.x == doctest::Approx(0.47f));
+		drag->End(context);
+	}
+
+	TEST_CASE("A snapped drag shows its step: grid moves say so, turns in degrees, scales as a factor")
+	{
+		ViewportToolSettings settings;
+		settings.TranslateSnap = 0.25f;
+		settings.RotateSnap = 15.0f;
+		settings.ScaleSnap = 0.1f;
+		CHECK(settings.GetSnapStepText(GizmoOperation::Translate) == "0.25 m");
+		settings.SnapTo = SnapTarget::Grid;
+		CHECK(settings.GetSnapStepText(GizmoOperation::Translate) == "Grid 0.25 m");
+		CHECK(settings.GetSnapStepText(GizmoOperation::Rotate) == "15\xc2\xb0");
+		CHECK(settings.GetSnapStepText(GizmoOperation::Scale) == "0.1");
+		CHECK(settings.GetSnapStepText(GizmoOperation::None).empty());
+		CHECK(SnapTargetFromString(SnapTargetToString(SnapTarget::Grid)) == SnapTarget::Grid);
+		CHECK(SnapTargetFromString(SnapTargetToString(SnapTarget::Increment)) == SnapTarget::Increment);
+		CHECK_FALSE(SnapTargetFromString("grid").has_value());
 	}
 }

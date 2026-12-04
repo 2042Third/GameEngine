@@ -100,6 +100,17 @@ namespace Strata::UI
 			ImGui::OpenPopup("SnapSettings");
 		if (ImGui::BeginPopup("SnapSettings"))
 		{
+			// Blender's Snap To: by steps, or onto the grid's lines (moves only).
+			ImGui::TextDisabled("Snap moves to");
+			for (SnapTarget target : { SnapTarget::Increment, SnapTarget::Grid })
+			{
+				if (ImGui::RadioButton(target == SnapTarget::Grid ? "Grid (absolute)" : "Increment", settings.SnapTo == target))
+					settings.SnapTo = target;
+				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
+				if (target == SnapTarget::Increment)
+					ImGui::SameLine();
+			}
+			ImGui::Separator();
 			const float fieldWidth = ImGui::GetFontSize() * c_SnapFieldWidthInFontSizes;
 			ImGui::SetNextItemWidth(fieldWidth);
 			ImGui::DragFloat("Move (units)", &settings.TranslateSnap, 0.05f, 0.001f, ViewportToolSettings::c_MaxTranslateSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);

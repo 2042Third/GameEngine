@@ -24,6 +24,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -585,5 +586,61 @@ TEST_SUITE("Editor.UI.Gizmo.Pivot")
 		turnQuarter();
 		CHECK(Math::IsNearlyEqual(first.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, -2.0f, 0.0f), 1e-4f));
 		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, 2.0f, 0.0f), 1e-4f));
+	}
+}
+
+TEST_SUITE("Editor.UI.Gizmo.Snap")
+{
+	TEST_CASE("Grid snapping chosen in the snap popup puts a modal move on the grid, with the step in the header strip")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		HarnessEditor& editor = blender.GetEditor();
+		ViewportToolSettings& tools = blender.GetContext().GetViewport().GetToolSettings();
+		editor.Run("component.set", { { "entity", view.GetEntity() }, { "component", "Transform" },
+			{ "values", { { "Translation", { 0.37f, 0.12f, 0.0f } } } } });
+		tools.Snap = true;
+		tools.TranslateSnap = 0.5f;
+		REQUIRE(editor.Click("Toolbar.SnapSteps"));
+		REQUIRE(editor.Click("Toolbar.SnapTo.Grid"));
+		CHECK(tools.SnapTo == SnapTarget::Grid);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
+
+		// Each position the move reaches is on the grid along X; Y, not moved along, keeps 0.12.
+		const auto onGrid = [](float value) { return std::abs(value / 0.5f - std::round(value / 0.5f)) < 1e-4f; };
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		CHECK(blender.GetHeader().ends_with("    Snap: Grid 0.5 m"));
+		for (float pixels : { 6.0f, 25.0f, 60.0f })
+		{
+			CAPTURE(pixels);
+			blender.MoveBy(glm::vec2(pixels, 0.0f));
+			const glm::vec3 position = blender.GetTransform().Translation;
+			CHECK(onGrid(position.x));
+			CHECK(position.x != doctest::Approx(0.37f));
+			CHECK(position.y == 0.12f);
+		}
+		view.Tap(ImGuiKey_Escape);
+		CHECK(blender.GetTransform().Translation.x == 0.37f);
+
+		// In increments the same moves keep the start's offset from the grid.
+		REQUIRE(editor.Click("Toolbar.SnapSteps"));
+		REQUIRE(editor.Click("Toolbar.SnapTo.Increment"));
+		CHECK(tools.SnapTo == SnapTarget::Increment);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		CHECK(blender.GetHeader().ends_with("    Snap: 0.5 m"));
+		blender.MoveBy(glm::vec2(60.0f, 0.0f));
+		CHECK(onGrid(blender.GetTransform().Translation.x - 0.37f));
+		view.Tap(ImGuiKey_Escape);
 	}
 }

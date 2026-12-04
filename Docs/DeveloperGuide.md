@@ -4628,9 +4628,12 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
   down/up, Shift faster, wheel = speed), F frames the selection, Home everything, W/E/R/Q pick the gizmo (as do the main
-  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space and the snap toggle,
-  `ViewportToolSettings::Snap`; holding Ctrl inverts
-  snapping). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
+  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space, the pivot and the snap toggle,
+  `ViewportToolSettings::Snap`; holding Ctrl inverts snapping; the snap popup holds the steps and Blender's Snap To,
+  `SnapTo`: `Increment` moves by multiples of the step, `Grid` puts the moved position on multiples of it along the axes it
+  moves along, `TransformEdit::SnapOffsetToGrid`, which `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid`
+  apply, rotation and scale always snapping in increments; while a snapped drag runs, the gizmo writes its step under its
+  amount, "Snap: Grid 0.5 m", probe `Viewport.GizmoSnap`, and the modal transform's header strip after its own). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
   canvases): the camera settings, the overlay toggles (grid, outline, gizmos, stats), the editor-view settings (preview
   lighting, game UI) and the debug view (named after the view, "Lit" without one, and lit while one colors the image; a
   click offers every view of `ViewportDebugView`) from its left, the agent chip at its right (a strip narrower than the chips
@@ -4807,7 +4810,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
   `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
-  pivot, snap, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
+  pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
   collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at

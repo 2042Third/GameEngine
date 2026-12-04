@@ -250,7 +250,10 @@ namespace Strata
 						if (unitSquared > 1e-6f)
 							amount = glm::dot(m_Mouse - m_StartMouse, unit) / unitSquared;
 					}
-					m_Amount = snap ? RoundToStep(amount, m_Steps.Translate) : amount;
+					if (snap && m_Steps.Grid && !m_Local)
+						m_Amount = TransformEdit::SnapOffsetToGrid(m_Pivot[m_Axis], amount, m_Steps.Translate);
+					else
+						m_Amount = snap ? RoundToStep(amount, m_Steps.Translate) : amount;
 					m_Offset = axis * m_Amount;
 					break;
 				}
@@ -266,9 +269,20 @@ namespace Strata
 				{
 					const auto [first, second] = GetPlaneAxes(m_Axis);
 					m_PlaneAmounts = glm::vec2(glm::dot(offset, GetAxisDirection(first)), glm::dot(offset, GetAxisDirection(second)));
-					if (snap)
+					if (snap && m_Steps.Grid && !m_Local)
+					{
+						m_PlaneAmounts = glm::vec2(TransformEdit::SnapOffsetToGrid(m_Pivot[first], m_PlaneAmounts.x, m_Steps.Translate),
+							TransformEdit::SnapOffsetToGrid(m_Pivot[second], m_PlaneAmounts.y, m_Steps.Translate));
+					}
+					else if (snap)
+					{
 						m_PlaneAmounts = glm::vec2(RoundToStep(m_PlaneAmounts.x, m_Steps.Translate), RoundToStep(m_PlaneAmounts.y, m_Steps.Translate));
+					}
 					offset = GetAxisDirection(first) * m_PlaneAmounts.x + GetAxisDirection(second) * m_PlaneAmounts.y;
+				}
+				else if (snap && m_Steps.Grid)
+				{
+					offset = TransformEdit::SnapOffsetToGrid(m_Pivot, offset, m_Steps.Translate);
 				}
 				else if (snap)
 				{

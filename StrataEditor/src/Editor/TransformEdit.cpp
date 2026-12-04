@@ -10,6 +10,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -156,6 +157,19 @@ namespace Strata
 			return moved;
 		}
 
+		float SnapOffsetToGrid(float start, float offset, float step)
+		{
+			// Rounding noise of a move along other axes (a ray meeting a plane) is no move along this one.
+			if (!(step > 0.0f) || std::abs(offset) <= c_GridMoveEpsilon * std::max(1.0f, std::abs(start)))
+				return offset;
+			return std::round((start + offset) / step) * step - start;
+		}
+
+		glm::vec3 SnapOffsetToGrid(const glm::vec3& start, const glm::vec3& offset, float step)
+		{
+			return glm::vec3(SnapOffsetToGrid(start.x, offset.x, step), SnapOffsetToGrid(start.y, offset.y, step), SnapOffsetToGrid(start.z, offset.z, step));
+		}
+
 		std::optional<glm::vec3> ComputePivot(const EditorContext& context, TransformPivot pivot)
 		{
 			const Ref<Scene>& scene = context.GetActiveScene();
@@ -283,7 +297,9 @@ namespace Strata
 		TransformDelta delta;
 		switch (m_Operation)
 		{
-			case GizmoOperation::Translate: delta.Translation = translation - startTranslation; break;
+			case GizmoOperation::Translate:
+				delta.Translation = TransformEdit::SnapOffsetToGrid(startTranslation, translation - startTranslation, m_GridStep);
+				break;
 			case GizmoOperation::Rotate:    delta.Rotation = rotation * glm::inverse(startRotation); break;
 			case GizmoOperation::Scale:
 				// The gizmo scales along the primary entity's axes: positions move away from the pivot along them too.
@@ -404,6 +420,7 @@ namespace Strata
 			entity.MarkModified<TransformComponent>();
 		}
 		context.CommitEdit(transaction);
+		m_LastDelta = delta;
 		return true;
 	}
 

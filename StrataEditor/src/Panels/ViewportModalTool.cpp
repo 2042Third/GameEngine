@@ -16,6 +16,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +126,7 @@ namespace Strata
 		steps.Translate = settings.TranslateSnap;
 		steps.Rotate = settings.RotateSnap;
 		steps.Scale = settings.ScaleSnap;
+		steps.Grid = settings.SnapTo == SnapTarget::Grid;
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
 		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot);
 		if (!m_Transform)
@@ -196,6 +198,9 @@ namespace Strata
 			return { true, true };
 		}
 		m_Header = transform.GetHeader();
+		// The step a snapped amount is rounded to, next to it (a typed amount is not snapped).
+		if (snap && !transform.IsTyping())
+			m_Header = fmt::format("{}    Snap: {}", m_Header, settings.GetSnapStepText(transform.GetOperation()));
 
 		if (KeymapInput::IsPressed(c_CancelOperation))
 			Finish(editor, false);

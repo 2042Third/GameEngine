@@ -3,6 +3,7 @@
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/TransformEdit.h"
+#include "Editor/ViewportToolSettings.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportRenderer.h"
@@ -1873,5 +1874,57 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(Math::IsNearlyEqual(position(right), center + glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
 		const Entity rightEntity = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(right));
 		CHECK(Math::IsNearlyEqual(rightEntity.GetComponent<TransformComponent>().Rotation, rig.GetPose().Rotation, 1e-4f));
+	}
+
+	TEST_CASE("A snapped gizmo move shows its step next to the gizmo, and on the grid ends on it along the dragged axis")
+	{
+		EditorRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		rig.SetView(0.0f, 0.0f);
+		ViewportToolSettings& tools = editor.Context().GetViewport().GetToolSettings();
+		tools.Snap = true;
+		tools.SnapTo = SnapTarget::Grid;
+		tools.TranslateSnap = 0.5f;
+		rig.SetOperation(GizmoOperation::Translate);
+		// Off the grid along every axis, so that a snapped axis shows.
+		Entity entity = rig.GetEntity();
+		const glm::vec3 start = rig.GetCenter() + glm::vec3(0.0f, 0.13f, 0.0f);
+		entity.GetComponent<TransformComponent>().Translation = start;
+		entity.MarkModified<TransformComponent>();
+		editor.Frames(2);
+
+		// The X axis, from 60% of its length outward, 40 pixels.
+		const GizmoGeometry geometry = rig.GetGeometry();
+		const glm::vec2 center = geometry.ToScreen(start);
+		glm::vec3 axis(1.0f, 0.0f, 0.0f);
+		if (glm::length(geometry.ToScreen(start - axis * geometry.ScreenFactor) - center) > glm::length(geometry.ToScreen(start + axis * geometry.ScreenFactor) - center))
+			axis = -axis;
+		const glm::vec2 tip = geometry.ToScreen(start + axis * geometry.ScreenFactor);
+		const glm::vec2 grab = center + (tip - center) * 0.6f;
+		const glm::vec2 direction = glm::normalize(tip - center);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.GizmoSnap").has_value());
+		editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+		editor.Frames(3);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		REQUIRE(ImGuizmo::IsUsingAny());
+		for (int step = 1; step <= 4; step++)
+		{
+			const glm::vec2 point = grab + direction * (10.0f * static_cast<float>(step));
+			editor.Harness.MoveMouse(ImVec2(point.x, point.y));
+			editor.Frames(1);
+		}
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.GizmoSnap");
+		REQUIRE(label.has_value());
+		CHECK(label->Text == "Snap: Grid 0.5 m");
+		const glm::vec3 moved = entity.GetComponent<TransformComponent>().Translation;
+		CHECK(std::abs(moved.x / 0.5f - std::round(moved.x / 0.5f)) < 1e-4f);
+		CHECK(moved.x != start.x);
+		CHECK(moved.y == start.y); // Not dragged along: off the grid as it was
+		CHECK(moved.z == start.z);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.GizmoSnap").has_value());
+		CHECK(entity.GetComponent<TransformComponent>().Translation == moved);
 	}
 }

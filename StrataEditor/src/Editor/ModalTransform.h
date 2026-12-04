@@ -25,12 +25,15 @@ namespace Strata
 	};
 
 	// The steps snapping rounds to (ViewportToolSettings' TranslateSnap, RotateSnap and ScaleSnap): world units, degrees and
-	// scale factor.
+	// scale factor. With Grid (SnapTarget::Grid), a snapped move puts the pivot on multiples of Translate along the world axes
+	// it moves along (TransformEdit::SnapOffsetToGrid) instead of moving it by multiples; a move along the entity's own axis
+	// still snaps in increments.
 	struct ModalTransformSteps
 	{
 		float Translate = 0.5f;
 		float Rotate = 15.0f;
 		float Scale = 0.1f;
+		bool Grid = false;
 	};
 
 	// What a modal transform is constrained to: nothing (Move follows the mouse in the view's plane, Rotate turns around the

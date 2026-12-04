@@ -249,7 +249,7 @@ editor started with `--no-gpu` (use `--headless`):
   hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a click then selects a UI
   element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
   `viewport.getSettings` / `viewport.setSettings {previewLighting?, gameUI?, grid?, selectionOutline?, sceneGizmos?,
-  allColliders?, stats?, gizmo?, space?, pivot?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
+  allColliders?, stats?, gizmo?, space?, pivot?, snapTo?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
   saved with the project's editor state). `quality` is the Scene view's Graphics Quality: "project" (the default) or a
   preset of this editor's ("low" to "ultra"; the person sets it with the Scene view's quality chip); the Game view and the
   scene's camera draw at the game's: the project's (the `Renderer.Quality` section: `project.setSettings {"section":

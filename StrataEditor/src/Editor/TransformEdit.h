@@ -71,6 +71,14 @@ namespace Strata
 		// nullopt without a selection in the active scene.
 		std::optional<glm::vec3> ComputePivot(const EditorContext& context, TransformPivot pivot);
 
+		// Below this fraction of the coordinate (at least of 1), an offset is no move along the axis for grid snapping.
+		constexpr float c_GridMoveEpsilon = 1e-5f;
+		// Absolute grid snapping: the offset that puts `start + offset` on the nearest multiple of `step` along each axis the
+		// offset moves along (an axis it does not move along, c_GridMoveEpsilon, keeps its start, off the grid or not). `step`
+		// 0 or less: the offset unchanged.
+		float SnapOffsetToGrid(float start, float offset, float step);
+		glm::vec3 SnapOffsetToGrid(const glm::vec3& start, const glm::vec3& offset, float step);
+
 	}
 
 	// The pivot of the context's selection while nothing drags it (where the gizmo is drawn), computed again only when the
@@ -131,10 +139,16 @@ namespace Strata
 		// automation) ends the drag: the gizmo now sits on another entity.
 		bool IsForSelection(const EditorContext& context) const;
 
-		// Applies the gizmo's world transform (GetGizmoStart, moved, turned or scaled). Fails (changing nothing) when the active scene was
-		// replaced since Begin (play mode started or stopped), the primary selection changed, the primary entity is gone
-		// or the matrix is degenerate. Entities deleted meanwhile are skipped.
+		// Applies the gizmo's world transform (GetGizmoStart, moved, turned or scaled), a move rounded to the grid while
+		// SetGridStep set one. Fails (changing nothing) when the active scene was replaced since Begin (play mode started or
+		// stopped), the primary selection changed, the primary entity is gone or the matrix is degenerate. Entities deleted
+		// meanwhile are skipped.
 		bool Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError = nullptr);
+		// Absolute grid snapping of moves (0: none): Update puts the gizmo's position on multiples of `step` along the axes it
+		// moved along (the others keep their start), instead of moving it by multiples of a step.
+		void SetGridStep(float step) { m_GridStep = step; }
+		// The change applied last (identity before the first).
+		const TransformDelta& GetLastDelta() const { return m_LastDelta; }
 		// Applies a change relative to the start (the modal transform's typed and mouse-driven values): the entities move by
 		// the offset, turn around the drag's center and scale along their own axes. An identity delta puts them back exactly.
 		// Fails where Update does, also on a delta that is not finite.
@@ -165,6 +179,8 @@ namespace Strata
 		glm::mat4 m_PrimaryStart = glm::mat4(1.0f);
 		glm::mat4 m_GizmoStart = glm::mat4(1.0f);
 		TransformPivot m_Pivot = TransformPivot::ActiveElement;
+		float m_GridStep = 0.0f;
+		TransformDelta m_LastDelta;
 		std::vector<DraggedEntity> m_Entities;
 		std::string m_MergeKey;
 		std::string m_Name;

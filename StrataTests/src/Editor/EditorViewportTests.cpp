@@ -701,6 +701,7 @@ TEST_SUITE("Editor.Viewport")
 		// Saved again, the same settings and the keys added since with their defaults (the pivot).
 		nlohmann::json saved = settings;
 		saved["Pivot"] = "Median";
+		saved["SnapTo"] = "Increment";
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
 		CHECK(viewport.ToJson()["Settings"] == saved);
 		CHECK(viewport.GetSettingsJson() == saved);
@@ -723,7 +724,7 @@ TEST_SUITE("Editor.Viewport")
 			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "rest" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
-			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "space", "World" },
+			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
 			{ "stats", false }, { "translateSnap", 0.5 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
 		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
@@ -946,13 +947,13 @@ TEST_SUITE("Editor.Viewport")
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
-				"space", "pivot", "snap", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
+				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
 				"quality" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 21);
+			CHECK(settings.size() == 22);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "rest");
@@ -967,7 +968,10 @@ TEST_SUITE("Editor.Viewport")
 
 			settings = harness.Run("viewport.setSettings", { { "grid", false }, { "gameUI", true }, { "previewLighting", false }, { "gizmo", "Rotate" },
 				{ "space", "Local" }, { "snap", true }, { "rotateSnap", 45 }, { "allColliders", true }, { "debugView", "streaming" }, { "canvasMode", true },
-				{ "cellBounds", true }, { "pivot", "IndividualOrigins" } });
+				{ "cellBounds", true }, { "pivot", "IndividualOrigins" }, { "snapTo", "Grid" } });
+			CHECK(settings["snapTo"] == "Grid");
+			CHECK(harness.Context.GetViewport().GetToolSettings().SnapTo == SnapTarget::Grid);
+			CHECK(harness.Error("viewport.setSettings", { { "snapTo", "Vertex" } }) == "Parameter 'snapTo' must be \"Increment\" or \"Grid\"");
 			CHECK(settings["pivot"] == "IndividualOrigins");
 			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::IndividualOrigins);
 			CHECK(harness.Error("viewport.setSettings", { { "pivot", "Cursor" } }).find("Parameter 'pivot' must be") != std::string::npos);

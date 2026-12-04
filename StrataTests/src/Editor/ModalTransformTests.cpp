@@ -462,4 +462,52 @@ TEST_SUITE("Editor.ModalTransform")
 		CHECK(context.GetUndoStack().GetHistory().size() == 1);
 		CHECK(context.GetUndoStack().GetHistory()[0] == "Rotate Entity");
 	}
+
+	TEST_CASE("With grid snapping a move puts the pivot on the grid: x 0.37 snaps to 0.5, then 1.0; increments move by steps")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Gridded", glm::vec3(0.37f, 0.12f, 0.0f));
+		context.Select(entity.GetUUID());
+		const ModalTransformView front = Orthographic(glm::vec3(0.0f, 0.0f, 10.0f));
+		ModalTransformSteps grid;
+		grid.Grid = true;
+
+		// Along X: a tenth of a unit lands on 0.5, seven tenths on 1.0; Y keeps its 0.12.
+		std::optional<ModalTransform> grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center, grid);
+		REQUIRE(grab);
+		grab->ConstrainAxis(0);
+		Update(context, *grab, c_Center + glm::vec2(1.0f, 0.0f), true);
+		CHECK(WorldPosition(scene, entity).x == doctest::Approx(0.5f));
+		Update(context, *grab, c_Center + glm::vec2(7.0f, 0.0f), true);
+		CHECK(WorldPosition(scene, entity).x == doctest::Approx(1.0f));
+		CHECK(WorldPosition(scene, entity).y == 0.12f);
+		REQUIRE(grab->Cancel(context));
+
+		// In increments: a tenth rounds to nothing, seven tenths to one step.
+		grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center);
+		REQUIRE(grab);
+		grab->ConstrainAxis(0);
+		Update(context, *grab, c_Center + glm::vec2(1.0f, 0.0f), true);
+		CHECK(WorldPosition(scene, entity).x == 0.37f);
+		Update(context, *grab, c_Center + glm::vec2(7.0f, 0.0f), true);
+		CHECK(WorldPosition(scene, entity).x == doctest::Approx(0.87f));
+		REQUIRE(grab->Cancel(context));
+
+		// In the XY plane and free, each component the move changes lands on the grid; the depth, unmoved, stays.
+		grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center, grid);
+		REQUIRE(grab);
+		grab->ConstrainPlane(2);
+		Update(context, *grab, c_Center + glm::vec2(1.0f, -4.0f), true);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(0.5f, 0.5f, 0.0f)));
+		REQUIRE(grab->Cancel(context));
+		grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center, grid);
+		REQUIRE(grab);
+		Update(context, *grab, c_Center + glm::vec2(13.0f, 0.0f), true);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.5f, 0.12f, 0.0f)));
+		// Without snapping the grid changes nothing.
+		Update(context, *grab, c_Center + glm::vec2(13.0f, 0.0f), false);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.67f, 0.12f, 0.0f)));
+		grab->Confirm(context);
+	}
 }
