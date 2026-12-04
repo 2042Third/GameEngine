@@ -17,7 +17,8 @@
 // keeps live probes beside them, and the forward gather reads a moved probe's light and visibility from where it moved (its
 // trilinear weight from its grid position). Cascade 0's probes that stay more than half inside a solid search their cell for
 // open space (relocation, FindLevelProbeMove). The move is stored in gba (EncodeProbeMove); the march and the weights start from
-// the moved probe.
+// the moved probe. The near cascades (the ProbeValidityNear variant: ST_GI_NEAR_PASS) move and relocate as the field's cascade of
+// their index (u_Pass.Grid.w), by their own spacings, and are not counted.
 
 [vk::image_format("rgba8")] RWTexture3D<float4> o_Validity : register(u0);
 RWByteAddressBuffer o_Counters : register(u7);
@@ -97,7 +98,7 @@ void main(uint3 globalID : SV_DispatchThreadID, uint localIndex : SV_GroupIndex)
 	{
 		uint finest;
 		float spacing = u_Pass.Interval.x;
-		float3 position = GetProbePosition(globalID, spacing);
+		float3 position = GetPassProbePosition(globalID, spacing);
 		float occupancy = SampleOccupancy(position, u_Pass.MinimumLevel, finest);
 		float3 move = float3(0.0, 0.0, 0.0);
 		if (u_Pass.Grid.w == 0u)
@@ -148,9 +149,12 @@ void main(uint3 globalID : SV_DispatchThreadID, uint localIndex : SV_GroupIndex)
 			InterlockedAdd(s_Dead, 1u);
 	}
 	GroupMemoryBarrierWithGroupSync();
+	// The near cascades are not counted.
+#ifndef ST_GI_NEAR_PASS
 	if (localIndex == 0u && s_Dead > 0u && u_Pass.Grid.w == 0u)
 	{
 		uint previous;
 		o_Counters.InterlockedAdd(8u, s_Dead, previous);
 	}
+#endif
 }

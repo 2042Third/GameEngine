@@ -196,14 +196,14 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		// screen-space reflections' and the motion blur's targets but at Low, which turns both off (RowTraits::MemoryBytes; the
 		// reflections': Checkerboard 19.8 MiB at 1920 x 1080 and 79.1 MiB at 3840 x 2160, Spatial 58.0 and 232.0 MiB; the motion
 		// blur's: 24.2 and 96.9 MiB), the reflection probes' cubes (17.0 MiB at 128 per face, 68.0 at 256) and, at High and Ultra,
-		// global illumination's layout (186.0 MiB at every size). Whole MiB, rounded down.
+		// global illumination's layout (186.0 MiB at every size; Ultra's with the near probes, 252.8 MiB). Whole MiB, rounded down.
 		CHECK(TextOf(PageKey("Memory1080.Low")) == "66 MiB");
 		CHECK(TextOf(PageKey("Memory1080.Medium")) == "262 MiB");
 		CHECK(TextOf(PageKey("Memory1080.High")) == "805 MiB");
-		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.11 GiB");
+		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.18 GiB");
 		CHECK(TextOf(PageKey("Memory2160.Medium")) == "394 MiB");
 		CHECK(TextOf(PageKey("Memory2160.High")) == "1.97 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "2.36 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "2.42 GiB");
 		// Custom's column under High shows where a switch to Custom starts: High's values.
 		CHECK(TextOf(PageKey("Memory2160.Custom")) == "1.97 GiB");
 		CHECK(ColorOf(PageKey("Memory2160.High")) == AccentMuted());

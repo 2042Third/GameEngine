@@ -212,8 +212,14 @@ namespace Strata
 
 		bool SameLayout(const GlobalIlluminationLayout& a, const GlobalIlluminationLayout& b)
 		{
-			if (a.Levels.size() != b.Levels.size() || a.BatchVoxels != b.BatchVoxels || a.MoverBricks != b.MoverBricks)
+			if (a.Levels.size() != b.Levels.size() || a.BatchVoxels != b.BatchVoxels || a.MoverBricks != b.MoverBricks
+				|| a.NearProbes.Cascades.size() != b.NearProbes.Cascades.size())
 				return false;
+			for (size_t k = 0; k < a.NearProbes.Cascades.size(); k++)
+			{
+				if (a.NearProbes.Cascades[k].Grid != b.NearProbes.Cascades[k].Grid || a.NearProbes.Cascades[k].DirectionsPerAxis != b.NearProbes.Cascades[k].DirectionsPerAxis)
+					return false;
+			}
 			for (size_t level = 0; level < a.Levels.size(); level++)
 			{
 				if (a.Levels[level].VoxelSize != b.Levels[level].VoxelSize || a.Levels[level].Dimensions != b.Levels[level].Dimensions)
@@ -267,10 +273,11 @@ namespace Strata
 		return m_GI ? m_GI->MemoryBytes : 0;
 	}
 
-	std::array<nvrhi::ITexture*, 7> SceneRenderer::GetBoundGITextures() const
+	std::array<nvrhi::ITexture*, 11> SceneRenderer::GetBoundGITextures() const
 	{
 		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
-		std::array<nvrhi::ITexture*, 7> textures = { black, black, black, black, black, Renderer::GetZero3DUintTexture(), black };
+		nvrhi::ITexture* zero = Renderer::GetZero3DUintTexture();
+		std::array<nvrhi::ITexture*, 11> textures = { black, black, black, black, black, zero, black, black, black, black, zero };
 		if (!m_GI)
 			return textures;
 		if (m_GI->FieldIrradiance)
@@ -283,6 +290,15 @@ namespace Strata
 			textures[5] = m_GI->FieldDepth;
 		if (m_GI->Field)
 			textures[6] = m_GI->Field;
+		// The near probes' harmonics, ambient cubes, validity and depth moments (SRV 61-64).
+		const GlobalIlluminationResources::NearProbeTextures& nearTextures = m_GI->Near;
+		if (nearTextures.Irradiance && nearTextures.Field && !nearTextures.Cascades.empty() && nearTextures.Cascades.front().Validity && nearTextures.Depth)
+		{
+			textures[7] = nearTextures.Irradiance;
+			textures[8] = nearTextures.Field;
+			textures[9] = nearTextures.Cascades.front().Validity;
+			textures[10] = nearTextures.Depth;
+		}
 		return textures;
 	}
 
@@ -375,6 +391,36 @@ namespace Strata
 			name + "FieldMean");
 		gi->FieldIrradianceMean = createTexture(nvrhi::Format::RGBA32_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 3 * firstCascade.Grid.y,
 			firstCascade.Grid.z), name + "FieldIrradianceMean");
+		// The near cascades: per cascade its validity, its weights over its parents (the next near cascade's probes, the last's the
+		// top cascade's) and its rays but the finest's; the finest's FieldReduce textures, laid out as cascade 0's but the frame's
+		// faces (a texel bound in their place, which the near probes never write).
+		if (!layout.NearProbes.Cascades.empty() && layout.Cascades.size() > 1)
+		{
+			GlobalIlluminationResources::NearProbeTextures& nearTextures = gi->Near;
+			for (uint32_t k = 0; k < layout.NearProbes.Cascades.size(); k++)
+			{
+				const ProbeCascadeLayout& cascade = layout.NearProbes.Cascades[k];
+				const std::string index = std::to_string(k);
+				GlobalIlluminationResources::Cascade textures;
+				textures.Validity = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearValidity" + index);
+				textures.WeightsA = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearWeightsA" + index);
+				textures.WeightsB = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearWeightsB" + index);
+				const uint32_t a = cascade.DirectionsPerAxis;
+				if (k > 0)
+					textures.Atlas = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(cascade.Grid.x * a, cascade.Grid.y * a, cascade.Grid.z), name + "NearAtlas" + index);
+				nearTextures.Cascades.push_back(textures);
+			}
+			const glm::uvec3 nearGrid = layout.NearProbes.Cascades.front().Grid;
+			nearTextures.Field = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * nearGrid.x, 2 * nearGrid.y, nearGrid.z), name + "NearField");
+			nearTextures.Depth = createTexture(nvrhi::Format::R32_UINT, glm::uvec3(nearGrid.x * RenderData::c_GIFieldDepthTexels, nearGrid.y * RenderData::c_GIFieldDepthTexels,
+				nearGrid.z), name + "NearFieldDepth");
+			nearTextures.Irradiance = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(3 * nearGrid.x, 3 * nearGrid.y, nearGrid.z), name + "NearFieldIrradiance");
+			nearTextures.History = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(RenderData::c_GIHistoryStateTexels * nearGrid.x, nearGrid.y, nearGrid.z),
+				name + "NearFieldHistory");
+			nearTextures.FieldMean = createTexture(nvrhi::Format::RGBA32_FLOAT, glm::uvec3(3 * nearGrid.x, 2 * nearGrid.y, nearGrid.z), name + "NearFieldMean");
+			nearTextures.IrradianceMean = createTexture(nvrhi::Format::RGBA32_FLOAT, glm::uvec3(3 * nearGrid.x, 3 * nearGrid.y, nearGrid.z), name + "NearFieldIrradianceMean");
+			nearTextures.Unused = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(1), name + "NearUnused");
+		}
 		// Cascade 0's solid angle normalization, the same every frame (its faces' cosine sums turn with the frame's rotation:
 		// PrepareGlobalIllumination).
 		gi->SolidAngleNorms = glm::vec4(GlobalIllumination::GetSolidAngleNormalization(firstCascade.DirectionsPerAxis), 0.0f, 0.0f, 0.0f);
@@ -578,7 +624,22 @@ namespace Strata
 		release(gi.FrameField);
 		release(gi.FieldMean);
 		release(gi.FieldIrradianceMean);
-		for (GlobalIlluminationResources::Pass* pass : { &gi.Inject, &gi.Downsample, &gi.Validity, &gi.Weights, &gi.March, &gi.Reduce })
+		for (GlobalIlluminationResources::Cascade& cascade : gi.Near.Cascades)
+		{
+			release(cascade.Validity);
+			release(cascade.WeightsA);
+			release(cascade.WeightsB);
+			release(cascade.Atlas);
+		}
+		release(gi.Near.Field);
+		release(gi.Near.Depth);
+		release(gi.Near.Irradiance);
+		release(gi.Near.History);
+		release(gi.Near.FieldMean);
+		release(gi.Near.IrradianceMean);
+		release(gi.Near.Unused);
+		for (GlobalIlluminationResources::Pass* pass : { &gi.Inject, &gi.Downsample, &gi.Validity, &gi.Weights, &gi.March, &gi.Reduce, &gi.NearValidity,
+				&gi.NearWeights, &gi.NearMarch, &gi.NearReduce })
 		{
 			for (nvrhi::BindingSetHandle& set : pass->Sets)
 				release(set);
@@ -707,6 +768,30 @@ namespace Strata
 		constants.FieldTexel = glm::ivec4(glm::ivec3(GlobalIllumination::GetFieldTexel(gi.Layout, fieldProbe)), 0);
 		m_Stats.GIHistoryFrames = gi.HistoryFrames;
 
+		// The near probes (GlobalIlluminationLayout::NearProbes): their grids, all with one minimum corner, snapped to whole steps of
+		// the last near cascade's spacing around voxel level 0's window's center, the finest toroidal as the field's, its history
+		// going on with the field's when the frame before recorded its light and the move keeps probes both grids share. Where the
+		// last near cascade's probes lie among the top cascade's, their parents, from the minimum corners' difference (in double:
+		// exact multiples of the spacings).
+		const NearProbeLayout& nearLayout = gi.Layout.NearProbes;
+		gi.NearFrame = gi.Near.Field && gi.Layout.Cascades.size() > 1
+			&& nearLayout.Cascades.size() + 1 == gi.Layout.Cascades.size();
+		if (gi.NearFrame)
+		{
+			const glm::dvec3 nearMinimum = GlobalIllumination::GetNearMinimum(gi.Layout, cameraPosition);
+			const glm::i64vec3 nearProbe = GlobalIllumination::GetNearProbeIndex(gi.Layout, nearMinimum);
+			const glm::i64vec3 nearShift = nearProbe - gi.NearHistoryProbe;
+			const ProbeCascadeLayout& finest = nearLayout.Cascades.front();
+			const bool nearInGrid = glm::all(glm::lessThan(glm::abs(nearShift), glm::i64vec3(finest.Grid)));
+			const bool nearGoesOn = historyGoesOn && gi.NearRender != 0 && gi.NearRender == m_RenderCount && nearInGrid;
+			const float parentSpacing = gi.Layout.Cascades.back().Spacing;
+			constants.NearOrigin = glm::vec4(glm::vec3(nearMinimum - cameraPosition), finest.Spacing);
+			constants.NearTexel = glm::ivec4(glm::ivec3(GlobalIllumination::GetNearTexel(gi.Layout, nearProbe)), 0);
+			constants.NearHistory = glm::ivec4(nearGoesOn ? glm::ivec3(nearShift) : glm::ivec3(0), nearGoesOn ? 1 : 0);
+			constants.NearParent = glm::vec4(glm::vec3((nearMinimum - fieldMinimum) / static_cast<double>(parentSpacing)), parentSpacing);
+			gi.NearHistoryProbe = nearProbe;
+		}
+
 		// What the forward pass reads: the field (used unless the frame is pending) and voxel levels 0-2.
 		RenderData::GIFieldConstants& field = m_GIFieldConstants;
 		field = {};
@@ -724,6 +809,19 @@ namespace Strata
 		}
 		field.VoxelDimensions = glm::vec4(glm::vec3(dimensions), m_Specification.GlobalIllumination.GapLight ? 1.0f : 0.0f);
 		field.FieldTexel = constants.FieldTexel;
+		if (gi.NearFrame)
+		{
+			// Their weight reaches 0 at their full extent plus the fade around their center, and their gather's biases are in voxels
+			// of level 0.
+			const float voxel = gi.Layout.Levels.front().VoxelSize;
+			const float nearReach = nearLayout.FullExtent.x + nearLayout.Fade;
+			field.NearOrigin = constants.NearOrigin;
+			field.NearSize = glm::vec4(glm::vec3(nearLayout.Cascades.front().Grid), work.Pending ? 0.0f : 1.0f);
+			field.NearFade = glm::vec4(nearReach, nearLayout.FullExtent.y + nearLayout.Fade, nearReach, nearLayout.Fade);
+			field.NearTexel = constants.NearTexel;
+			field.NearBias = glm::vec4(RenderData::c_GINearGatherNormalBiasVoxels * voxel, RenderData::c_GINearGatherViewBiasVoxels * voxel,
+				nearLayout.Center, 0.0f);
+		}
 
 		// Re-injection (multi-bounce): VoxelInject reads the field the frame before left, when that frame of this renderer recorded its
 		// light whole and used its field (not pending) and this frame cuts nothing (a rebuild or a jump starts again from one bounce).
@@ -735,6 +833,7 @@ namespace Strata
 			&& !work.Pending && !work.Cut && !work.Rebuilt;
 		gi.PreviousField = gi.LastField;
 		gi.PreviousField.FieldSize.w = previousField ? 1.0f : 0.0f;
+		gi.PreviousField.NearSize.w = 0.0f; // Re-injection reads cascade 0's field alone (its frame's faces)
 		for (uint32_t level = 0; level < 3 && level < levels; level++)
 		{
 			const VoxelClipmap::LevelState& state = gi.Clipmap->GetLevel(level);
@@ -921,6 +1020,25 @@ namespace Strata
 			commandList->clearTextureFloat(gi.FrameField, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			commandList->clearTextureFloat(gi.FieldMean, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			commandList->clearTextureFloat(gi.FieldIrradianceMean, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			// The near probes' too: their reduce blends what their textures held before (by a weight of 1 on their first frame, which
+			// garbage that is not a number would still reach).
+			GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
+			for (GlobalIlluminationResources::Cascade& cascade : nearTextures.Cascades)
+			{
+				for (nvrhi::ITexture* texture : { cascade.Validity.Get(), cascade.WeightsA.Get(), cascade.WeightsB.Get(), cascade.Atlas.Get() })
+				{
+					if (texture)
+						commandList->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+				}
+			}
+			for (nvrhi::ITexture* texture : { nearTextures.Field.Get(), nearTextures.Irradiance.Get(), nearTextures.History.Get(), nearTextures.FieldMean.Get(), nearTextures.IrradianceMean.Get(),
+				nearTextures.Unused.Get() })
+			{
+				if (texture)
+					commandList->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			}
+			if (nearTextures.Depth)
+				commandList->clearTextureUInt(nearTextures.Depth, nvrhi::AllSubresources, 0);
 			gi.Cleared = true;
 		}
 		commandList->clearBufferUInt(gi.Counters, 0);
@@ -1163,13 +1281,14 @@ namespace Strata
 		{
 			// What every light pass reads: the frame's and the GI's constants, the push constants, the sky, the levels' material
 			// and normal (and, for the march, radiance).
-			const auto common = [&](bool radiance)
+			// The near cascades' passes push GINearProbePassParameters, the field's GIProbePassParameters.
+			const auto common = [&](bool radiance, uint32_t pushBytes = sizeof(RenderData::GIProbePassParameters))
 			{
 				nvrhi::BindingSetDesc desc;
 				desc.bindings = {
 					nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
 					nvrhi::BindingSetItem::ConstantBuffer(1, gi.ConstantBuffer),
-					nvrhi::BindingSetItem::PushConstants(2, sizeof(RenderData::GIProbePassParameters)),
+					nvrhi::BindingSetItem::PushConstants(2, pushBytes),
 					nvrhi::BindingSetItem::Texture_SRV(6, environment),
 					nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 					nvrhi::BindingSetItem::Sampler(12, gi.RepeatSampler)
@@ -1212,7 +1331,8 @@ namespace Strata
 				created = created && set;
 				pass.Sets.push_back(set);
 			};
-			for (GlobalIlluminationResources::Pass* pass : { &gi.Inject, &gi.Downsample, &gi.Validity, &gi.Weights, &gi.March, &gi.Reduce })
+			for (GlobalIlluminationResources::Pass* pass : { &gi.Inject, &gi.Downsample, &gi.Validity, &gi.Weights, &gi.March, &gi.Reduce, &gi.NearValidity,
+				&gi.NearWeights, &gi.NearMarch, &gi.NearReduce })
 				pass->Sets.clear();
 			for (uint32_t level = 0; level < levels; level++)
 			{
@@ -1280,6 +1400,53 @@ namespace Strata
 			addUAV(reduce, 6, gi.FieldIrradianceMean);
 			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
 			makeSet(gi.Reduce, reduce, "GI/FieldReduce.comp");
+			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the
+			// finest's reduce 0): each one's parents are the next near cascade's probes, the last's the top cascade's.
+			const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
+			constexpr uint32_t c_NearPushBytes = sizeof(RenderData::GINearProbePassParameters);
+			if (nearTextures.Field && cascades > 1 && nearTextures.Cascades.size() + 1 == cascades)
+			{
+				const size_t nearCount = nearTextures.Cascades.size();
+				for (size_t k = 0; k < nearCount; k++)
+				{
+					const GlobalIlluminationResources::Cascade& cascade = nearTextures.Cascades[k];
+					const GlobalIlluminationResources::Cascade& parent = k + 1 < nearCount ? nearTextures.Cascades[k + 1] : gi.Cascades.back();
+					nvrhi::BindingSetDesc nearValidity = common(false, c_NearPushBytes);
+					addUAV(nearValidity, 0, cascade.Validity);
+					nearValidity.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(7, gi.Counters));
+					makeSet(gi.NearValidity, nearValidity, "GI/ProbeValidityNear.comp");
+					nvrhi::BindingSetDesc nearWeights = common(false, c_NearPushBytes);
+					add3D(nearWeights, 56, cascade.Validity);
+					add3D(nearWeights, 57, parent.Validity);
+					addUAV(nearWeights, 0, cascade.WeightsA);
+					addUAV(nearWeights, 1, cascade.WeightsB);
+					makeSet(gi.NearWeights, nearWeights, "GI/ProbeWeightsNear.comp");
+					if (k == 0)
+						continue; // The finest near cascade's rays go straight into its field (the reduce below)
+					nvrhi::BindingSetDesc march = common(true, c_NearPushBytes);
+					add3D(march, 57, cascade.Validity);
+					add3D(march, 58, cascade.WeightsA);
+					add3D(march, 59, cascade.WeightsB);
+					add3D(march, 60, parent.Atlas);
+					addUAV(march, 0, cascade.Atlas);
+					makeSet(gi.NearMarch, march, "GI/CascadeMarchNear.comp");
+				}
+				const GlobalIlluminationResources::Cascade& finest = nearTextures.Cascades.front();
+				nvrhi::BindingSetDesc nearReduce = common(true, c_NearPushBytes);
+				add3D(nearReduce, 57, finest.Validity);
+				add3D(nearReduce, 58, finest.WeightsA);
+				add3D(nearReduce, 59, finest.WeightsB);
+				add3D(nearReduce, 60, nearCount > 1 ? nearTextures.Cascades[1].Atlas.Get() : gi.Cascades.back().Atlas.Get());
+				addUAV(nearReduce, 0, nearTextures.Field);
+				addUAV(nearReduce, 1, nearTextures.Depth);
+				addUAV(nearReduce, 2, nearTextures.Irradiance);
+				addUAV(nearReduce, 3, nearTextures.History);
+				addUAV(nearReduce, 4, nearTextures.Unused);
+				addUAV(nearReduce, 5, nearTextures.FieldMean);
+				addUAV(nearReduce, 6, nearTextures.IrradianceMean);
+				nearReduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
+				makeSet(gi.NearReduce, nearReduce, "GI/FieldReduceNear.comp");
+			}
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;
 			if (!created)
@@ -1303,8 +1470,8 @@ namespace Strata
 			pass.SubRays = cascade.SubRays;
 			return pass;
 		};
-		const auto dispatch = [&](const GlobalIlluminationResources::Pass& pass, size_t set, const RenderData::GIProbePassParameters& constants,
-			uint32_t x, uint32_t y, uint32_t z)
+		// constants: GIProbePassParameters, or GINearProbePassParameters for the near cascades' passes.
+		const auto dispatch = [&](const GlobalIlluminationResources::Pass& pass, size_t set, const auto& constants, uint32_t x, uint32_t y, uint32_t z)
 		{
 			nvrhi::ComputeState state;
 			state.pipeline = pass.Pipeline;
@@ -1351,6 +1518,51 @@ namespace Strata
 		const glm::uvec3 grid = layout.Cascades.front().Grid;
 		dispatch(gi.Reduce, 0, parameters(0), grid.x, grid.y, grid.z);
 		gi.FieldRender = m_RenderCount + 1; // The next frame may read this field (re-injection)
+		// The near cascades (after the field's, whose top cascade the last near one continues into): their validity, their weights
+		// over their parents, their rays top down, and the finest's into its own field.
+		const std::vector<ProbeCascadeLayout>& nearCascades = layout.NearProbes.Cascades;
+		if (gi.NearFrame && gi.NearReduce.Sets.size() == 1)
+		{
+			const uint32_t nearCount = static_cast<uint32_t>(nearCascades.size());
+			const auto nearParameters = [&](uint32_t k)
+			{
+				RenderData::GINearProbePassParameters nearPass = {};
+				RenderData::GIProbePassParameters& pass = nearPass.Pass;
+				const ProbeCascadeLayout& cascade = nearCascades[k];
+				const bool last = k + 1 == nearCount;
+				const ProbeCascadeLayout& parent = last ? layout.Cascades.back() : nearCascades[k + 1];
+				pass.Grid = glm::uvec4(cascade.Grid, k);
+				pass.ParentGrid = glm::uvec4(parent.Grid, parent.DirectionsPerAxis);
+				pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, cascade.IntervalEnd + cascade.Overlap, cascade.LeadIn);
+				pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
+				pass.MinimumLevel = cascade.MinimumLevel;
+				pass.SubRays = cascade.SubRays;
+				nearPass.Near = glm::uvec4(last ? 1u : 0u, 0u, 0u, 0u);
+				return nearPass;
+			};
+			for (uint32_t k = 0; k < nearCount; k++)
+			{
+				const glm::uvec3 nearGrid = nearCascades[k].Grid;
+				dispatch(gi.NearValidity, k, nearParameters(k), DivideUp(nearGrid.x, c_LightGroupSize), DivideUp(nearGrid.y, c_LightGroupSize),
+					DivideUp(nearGrid.z, c_LightGroupSize));
+			}
+			for (uint32_t k = 0; k < nearCount; k++)
+			{
+				const glm::uvec3 nearGrid = nearCascades[k].Grid;
+				dispatch(gi.NearWeights, k, nearParameters(k), DivideUp(nearGrid.x, c_LightGroupSize), DivideUp(nearGrid.y, c_LightGroupSize),
+					DivideUp(nearGrid.z, c_LightGroupSize));
+			}
+			for (uint32_t k = nearCount; k-- > 1;)
+			{
+				const ProbeCascadeLayout& cascade = nearCascades[k];
+				const uint32_t a = cascade.DirectionsPerAxis;
+				dispatch(gi.NearMarch, k - 1, nearParameters(k), DivideUp(cascade.Grid.x * a, c_MarchGroupSize), DivideUp(cascade.Grid.y * a, c_MarchGroupSize),
+					cascade.Grid.z);
+			}
+			const glm::uvec3 nearGrid = nearCascades.front().Grid;
+			dispatch(gi.NearReduce, 0, nearParameters(0), nearGrid.x, nearGrid.y, nearGrid.z);
+			gi.NearRender = m_RenderCount + 1;
+		}
 
 		// The counters into the next free readback (a copy still under way leaves the frame unread).
 		GlobalIlluminationResources::CounterReadback& readback = gi.Readbacks[gi.ReadbackIndex];

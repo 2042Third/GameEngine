@@ -16,6 +16,9 @@
 #include "Include/AerialPerspective.slang"
 #include "Include/AmbientOcclusionFit.slang"
 #ifdef ST_FORWARD_FIELD
+#ifdef ST_FORWARD_FIELD_NEAR
+#define ST_GI_FIELD_NEAR_PROBES
+#endif
 #include "Include/GIField.slang"
 #endif
 #define ST_REFLECTION_PROBE_SAMPLING
@@ -39,6 +42,11 @@
 // or show one of its views draw with the twins (SceneRenderer's PipelineKey::Field). The variants without it hold nothing of
 // the field's gather: compiled in behind a branch that a frame without global illumination never takes, it still cost that
 // frame's opaque pass 6-11% of its time at 3840 x 2160.
+// Each field twin has a near form with ST_FORWARD_FIELD_NEAR as well (Scene/ForwardFieldNear.frag, ForwardTransparentFieldNear.frag,
+// ...), which also reads the near probes (GlobalIlluminationLayout::NearProbes; Include/GIField.slang's ST_GI_FIELD_NEAR_PROBES):
+// the frames whose field has them in use draw with it (PipelineKey::NearProbes). The field twins hold nothing of the near
+// probes' gather (it cost High's opaque pass 8% of its time at 3840 x 2160) and are the shaders of before them, instruction for
+// instruction.
 // Each of these twelve also has a form with ST_AREA_LIGHTS (Scene/ForwardAreaLights.frag, ForwardTransparentAreaLights.frag,
 // ..., and with the field ForwardAreaLightsField.frag, ForwardTransparentAreaLightsField.frag, ...): the one that shades rect
 // lights (Include/AreaLights.slang), drawn in frames whose scene has a rect light, drawn or not (RenderLights::GetTypeCount;

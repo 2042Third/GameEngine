@@ -67,7 +67,8 @@ namespace Strata
 
 	uint64_t GlobalIlluminationMemory::GetTotal() const
 	{
-		return VoxelLevels + Scratch + Atlases + Weights + Validity + Field + FieldDepth + FieldIrradiance + FieldHistory + Tiles + WorkItems + Regions + Movers;
+		return VoxelLevels + Scratch + Atlases + Weights + Validity + Field + FieldDepth + FieldIrradiance + FieldHistory + NearProbes + Tiles + WorkItems + Regions
+			+ Movers;
 	}
 
 	GlobalIlluminationMemory GlobalIlluminationLayout::GetMemory() const
@@ -113,6 +114,18 @@ namespace Strata
 					+ RenderData::c_GIMaxHistoryRegions * sizeof(RenderData::GIHistoryRegion);
 			}
 		}
+		// The finest near cascade keeps what cascade 0 keeps but the frame's faces (re-injection reads cascade 0's field alone) and
+		// binds a texel in their place; the others keep rays. Every near cascade has parents (the last, the field's top cascade).
+		for (size_t k = 0; k < NearProbes.Cascades.size(); k++)
+		{
+			const ProbeCascadeLayout& cascade = NearProbes.Cascades[k];
+			const uint64_t probes = static_cast<uint64_t>(cascade.Grid.x) * cascade.Grid.y * cascade.Grid.z;
+			memory.NearProbes += probes * (c_ValidityBytes + c_WeightBytes);
+			if (k == 0)
+				memory.NearProbes += probes * (c_FieldBytes + c_FieldDepthBytes + c_FieldIrradianceBytes + c_FieldHistoryBytes) + 8;
+			else
+				memory.NearProbes += probes * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis * c_RayBytes;
+		}
 		memory.Tiles = c_MaxTiles * c_TileBytes;
 		memory.WorkItems = c_MaxWorkItems * c_WorkItemBytes;
 		memory.Regions = static_cast<uint64_t>(RenderData::c_GIMaxRegions) * sizeof(RenderData::VoxelRegion) + RenderData::c_GICounterWords * sizeof(uint32_t);
@@ -127,9 +140,12 @@ namespace Strata
 	uint64_t GlobalIlluminationLayout::GetRaysPerFrame() const
 	{
 		uint64_t rays = 0;
-		for (const ProbeCascadeLayout& cascade : Cascades)
-			rays += static_cast<uint64_t>(cascade.Grid.x) * cascade.Grid.y * cascade.Grid.z * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis
-				* cascade.SubRays * cascade.SubRays;
+		for (const std::vector<ProbeCascadeLayout>* cascades : { &Cascades, &NearProbes.Cascades })
+		{
+			for (const ProbeCascadeLayout& cascade : *cascades)
+				rays += static_cast<uint64_t>(cascade.Grid.x) * cascade.Grid.y * cascade.Grid.z * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis
+					* cascade.SubRays * cascade.SubRays;
+		}
 		return rays;
 	}
 
@@ -163,7 +179,8 @@ namespace Strata
 		{
 			if (level == GlobalIlluminationLevel::Off)
 				return std::nullopt;
-			const bool high = level == GlobalIlluminationLevel::High;
+			// Ultra is High's layout and the near probes.
+			const bool high = level == GlobalIlluminationLevel::High || level == GlobalIlluminationLevel::Ultra;
 			const uint32_t levelCount = high ? 4 : 3;
 			const float firstVoxelSize = high ? 0.10f : 0.20f;
 			const glm::uvec3 dimensions = high ? glm::uvec3(128, 64, 128) : glm::uvec3(64, 32, 64);
@@ -204,6 +221,44 @@ namespace Strata
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
+			// Ultra's near cascades: the field's cascades but the top at half their spacings and intervals over 13 x 7 x 13 m (the
+			// finest 52 x 28 x 52 probes of 0.25 m, then 0.5 m and 1 m), the last marching on to the top cascade's start (over
+			// [1, 8] m), so each near cascade's parents are the next one's probes and the last's the top cascade's. They move in whole
+			// steps of the last one's spacing (1 m), so every near probe keeps its world place, around voxel level 0's window's
+			// center (c_GIFinestLevelDrop below the camera), and reach as far from it as level 0 has full weight (its window's half
+			// extent less a scroll step, the guard and the blend: 5.6 m across, 2.4 m up and down, so 1.6 m above the camera and 3.2 m
+			// below it): beyond, their rays saw level 1's 0.2 m voxels, coarser than their spacing, which closed the gaps their
+			// gather's biases (in level 0's voxels) look through, and the light they gave left a pink band across the Third-Person
+			// sample's floor and a dark rim along the Cornell box's ceiling. Within that the gather's lookup point
+			// (c_GINearGatherNormalBiasVoxels off the surface) keeps all eight probes around it in the finest grid with that center
+			// half a step off the grid's (half the extent less half a spacing, half a step and the bias: 5.74 m across, 2.74 m up and
+			// down). Each traces the rays of the field's cascade of its index: one a direction measured no blotchier, but twice as
+			// unsteady while the sun turns.
+			if (level == GlobalIlluminationLevel::Ultra)
+			{
+				const float nearFirstSpacing = 0.5f * firstSpacing;
+				const glm::uvec3 nearFirstGrid(52, 28, 52);
+				const uint32_t nearCount = cascadeCount - 1;
+				for (uint32_t k = 0; k < nearCount; k++)
+				{
+					const bool last = k + 1 == nearCount;
+					ProbeCascadeLayout cascade;
+					cascade.Spacing = nearFirstSpacing * static_cast<float>(1u << k);
+					cascade.Grid = nearFirstGrid / (1u << k);
+					cascade.DirectionsPerAxis = layout.Cascades[k].DirectionsPerAxis;
+					cascade.IntervalStart = k == 0 ? 0.0f : nearFirstSpacing * static_cast<float>(1u << (2 * (k - 1)));
+					cascade.IntervalEnd = last ? layout.Cascades.back().IntervalStart : nearFirstSpacing * static_cast<float>(1u << (2 * k));
+					cascade.LeadIn = cascade.IntervalStart;
+					cascade.Overlap = cascade.Spacing;
+					cascade.MinimumLevel = k == 0 ? 0 : std::min(k - 1, 1u);
+					cascade.SubRays = layout.Cascades[k].SubRays;
+					layout.NearProbes.Cascades.push_back(cascade);
+				}
+				layout.NearProbes.Snap = layout.NearProbes.Cascades.back().Spacing;
+				layout.NearProbes.Center = -RenderData::c_GIFinestLevelDrop;
+				layout.NearProbes.FullExtent = glm::vec2(4.8f, 1.6f);
+				layout.NearProbes.Fade = 0.8f;
+			}
 			return layout;
 		}
 
@@ -335,6 +390,32 @@ namespace Strata
 			if (layout.Cascades.empty())
 				return glm::uvec3(0);
 			return GetTexel(probeIndex, layout.Cascades.front().Grid);
+		}
+
+		glm::dvec3 GetNearMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition)
+		{
+			const double snap = static_cast<double>(layout.NearProbes.Snap);
+			if (!(snap > 0.0) || layout.NearProbes.Cascades.empty())
+				return cameraPosition;
+			const ProbeCascadeLayout& finest = layout.NearProbes.Cascades.front();
+			const glm::dvec3 extent = glm::dvec3(finest.Grid) * static_cast<double>(finest.Spacing);
+			const glm::dvec3 center = cameraPosition + glm::dvec3(0.0, static_cast<double>(layout.NearProbes.Center), 0.0);
+			return snap * glm::floor((center - extent * 0.5) / snap + 0.5);
+		}
+
+		glm::i64vec3 GetNearProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& nearMinimum)
+		{
+			if (layout.NearProbes.Cascades.empty() || !(layout.NearProbes.Cascades.front().Spacing > 0.0f))
+				return glm::i64vec3(0);
+			const glm::dvec3 scaled = glm::round(nearMinimum / static_cast<double>(layout.NearProbes.Cascades.front().Spacing));
+			return glm::i64vec3(static_cast<int64_t>(scaled.x), static_cast<int64_t>(scaled.y), static_cast<int64_t>(scaled.z));
+		}
+
+		glm::uvec3 GetNearTexel(const GlobalIlluminationLayout& layout, const glm::i64vec3& probeIndex)
+		{
+			if (layout.NearProbes.Cascades.empty() || glm::any(glm::equal(layout.NearProbes.Cascades.front().Grid, glm::uvec3(0))))
+				return glm::uvec3(0);
+			return GetTexel(probeIndex, layout.NearProbes.Cascades.front().Grid);
 		}
 
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition)

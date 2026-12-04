@@ -54,7 +54,7 @@ namespace Strata
 		constexpr PresetRow<uint32_t> c_EnvironmentResolutionRow = { 256, 256, 512, 512 };
 		constexpr PresetRow<ReflectionsQuality> c_ReflectionsRow = { ReflectionsQuality::Off, ReflectionsQuality::Checkerboard, ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh };
 		constexpr PresetRow<MotionBlurSamples> c_MotionBlurQualityRow = { MotionBlurSamples::Off, MotionBlurSamples::Samples8, MotionBlurSamples::Samples12, MotionBlurSamples::Samples16 };
-		constexpr PresetRow<GlobalIlluminationLevel> c_GlobalIlluminationRow = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
+		constexpr PresetRow<GlobalIlluminationLevel> c_GlobalIlluminationRow = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra };
 		constexpr PresetRow<uint32_t> c_ReflectionProbeResolutionRow = { 128, 128, 256, 256 };
 
 		// GPU memory of the rows that allocate (RowTraits::MemoryBytes), as the renderer makes the resources.
@@ -241,7 +241,7 @@ namespace Strata
 		constexpr uint32_t c_MotionBlurSampleCounts[] = { 0, 8, 12, 16 };
 		constexpr const char* c_AntiAliasingChoiceNames[] = { "Scene", "Off", "FXAA", "TAA", "Morphological" };
 		constexpr const char* c_SceneEffectChoiceNames[] = { "Scene", "Off" };
-		constexpr const char* c_GlobalIlluminationNames[] = { "Off", "Low", "High" };
+		constexpr const char* c_GlobalIlluminationNames[] = { "Off", "Low", "High", "Ultra" };
 
 		template<typename T, size_t N>
 		const char* EnumToString(T value, const char* const (&names)[N])
@@ -801,8 +801,10 @@ namespace Strata
 				{ "128", "256" }, std::to_string(high.ReflectionProbeResolution)));
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "
 				"traced in the world around the camera, for scenes that turn it on: sunlit floors light the walls and colored surfaces tint "
-				"their neighbors. Low traces a coarser, shorter field for about 25 MiB of GPU memory per view, High a finer one for about 156 "
-				"MiB and several milliseconds of GPU time at 3840x2160; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
+				"their neighbors. Low traces a coarser, shorter field for about 28 MiB of GPU memory per view, High a finer one for about 186 "
+				"MiB and several milliseconds of GPU time at 3840x2160, Ultra adds probes twice as fine within about 5 m of the camera, "
+				"from 3 m below it to 1.6 m above (fewer blotches on near floors and walls) for about 67 MiB and 3.7 ms more; Off "
+				"draws none.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			// The players' rows: read under every preset.
 			section.Fields.push_back(EnumField("AntiAliasing", "Anti-aliasing", "How jagged edges are smoothed: Scene uses the game's own method; "

@@ -176,8 +176,9 @@ namespace
 
 	// Global illumination asked at High (experimental) at 3840x2160 with the camera still, in the sun room (its sunlit patch and
 	// window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
-	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps.
-	void MeasureGlobalIllumination4K(const std::string& key, bool yard)
+	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps. `level`
+	// replaces the preset's global illumination (Ultra: High's and the near probes).
+	void MeasureGlobalIllumination4K(const std::string& key, bool yard, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -208,6 +209,7 @@ namespace
 		GetPostProcess(scene).GlobalIllumination = true;
 		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
 		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+		specification.Quality.GlobalIllumination = level;
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Width4K, c_Height4K);
 		Perf::CheckBudgetsConfirmed({ key, key + ".Opaque" }, [&]
@@ -714,6 +716,13 @@ TEST_SUITE("PerfGPU.Renderer")
 		// yard (provisional: the reference machine sets the budgets).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoom", false);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYard", true);
+	}
+
+	TEST_CASE("Ultra global illumination's cost at 3840x2160")
+	{
+		// The High preset with Ultra's global illumination (High's and the near probes) in the sun room (provisional: the reference
+		// machine sets the budget).
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
 	}
 
 	TEST_CASE("Global illumination's bounces' cost at 3840x2160")

@@ -46,7 +46,7 @@ namespace
 		MotionBlurSamples::Samples16 };
 	constexpr std::array<uint32_t, 4> c_ReflectionProbeResolution = { 128, 128, 256, 256 };
 	constexpr std::array<GlobalIlluminationLevel, 4> c_GlobalIllumination = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off,
-		GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
+		GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra };
 
 	void CheckColumn(const RendererQualitySettings& settings, size_t column)
 	{
@@ -209,10 +209,13 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(static_cast<int>(GlobalIlluminationLevel::Off) == 0);
 		CHECK(static_cast<int>(GlobalIlluminationLevel::Low) == 1);
 		CHECK(static_cast<int>(GlobalIlluminationLevel::High) == 2);
-		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Low, GlobalIlluminationLevel::High })
+		CHECK(static_cast<int>(GlobalIlluminationLevel::Ultra) == 3);
+		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Low, GlobalIlluminationLevel::High,
+				 GlobalIlluminationLevel::Ultra })
 			CHECK(RendererQuality::GlobalIlluminationLevelFromString(RendererQuality::GlobalIlluminationLevelToString(level)) == level);
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Low)) == "Low");
-		CHECK_FALSE(RendererQuality::GlobalIlluminationLevelFromString("Ultra").has_value());
+		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Ultra)) == "Ultra");
+		CHECK_FALSE(RendererQuality::GlobalIlluminationLevelFromString("Highest").has_value());
 	}
 
 	TEST_CASE("Auto resolves by output rows")
@@ -819,7 +822,7 @@ TEST_SUITE("Renderer.Quality")
 		// Global illumination, for a scene that asks for it: its layout's voxel clipmap, cascades and field, the same at every
 		// output size (GlobalIlluminationLayout::GetMemoryBytes, checked in Renderer.GlobalIlluminationLayout); none at Off.
 		CHECK(MemoryBytes(high, { 3840, 2160 }, "GlobalIllumination") == 195012208);
-		CHECK(MemoryBytes(ultra, { 1280, 720 }, "GlobalIllumination") == 195012208);
+		CHECK(MemoryBytes(ultra, { 1280, 720 }, "GlobalIllumination") == 265097868); // Ultra: High's and the near probes' 70,085,660
 		RendererQualitySettings lowGI = medium;
 		lowGI.GlobalIllumination = GlobalIlluminationLevel::Low;
 		CHECK(MemoryBytes(lowGI, { 3840, 2160 }, "GlobalIllumination") == 29505144);

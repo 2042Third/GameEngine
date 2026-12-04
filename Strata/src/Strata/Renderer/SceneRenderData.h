@@ -820,6 +820,18 @@ namespace Strata
 		constexpr uint32_t c_GIMaxMarchSteps = 1024;     // A march gives up after this many samples (the top cascade's leave the clipmap long before)
 		constexpr float c_GIGatherNormalBias = 0.25f;    // Guess: the forward gather's lookup point moves this many probe spacings along the geometric normal
 		constexpr float c_GIGatherViewBias = 0.3f;       // Guess: its visibility point moves this many more toward the viewer (DDGI's view bias)
+		// The near probes' gather (GlobalIlluminationLayout::NearProbes, Include/GIField.slang): its lookup point moves this many voxels
+		// of level 0 along the geometric normal and its visibility point this many more toward the viewer. In voxels, not in the near
+		// probes' spacings (2.5 voxels): the field's biases are as many meters (c_GIGatherNormalBias and c_GIGatherViewBias of its five
+		// voxels), and a quarter of a near spacing left the visibility point within a perpendicular surface's voxels, where every guard
+		// hid it (research/gi-blotches.md's rc-s025: a dark line 0.1-0.2 m off concave corners). The normal bias is a little more than
+		// the field's 1.25 voxels: the lookup point of a wall point 0.13 m from the Cornell box's ceiling then lies past the row of
+		// probes 0.125 m off both surfaces, which see the voxels' layers about them (its light 0.47 of the point 0.1 m farther out
+		// at 1.25 voxels, 0.52 at 1.375; 0.59 with the field alone), where 1.5 voxels lifted the floor's under the sphere's overhang
+		// into the probes under the sphere (0.36 of its neighbours, 0.47 at 1.375 and 0.49 with the field alone). The view bias
+		// changed neither from 1.5 to 3 voxels.
+		constexpr float c_GINearGatherNormalBiasVoxels = 1.375f;
+		constexpr float c_GINearGatherViewBiasVoxels = 1.5f;
 		// Where the probes around a point see less of it than this share of the weight they would give it (contacts, junctions), its
 		// field light fades with what they see instead of renormalizing the few that see it to full weight.
 		constexpr float c_GIGatherMinVisible = 0.25f;
@@ -1030,8 +1042,19 @@ namespace Strata
 			glm::vec4 HistoryTuning[4];
 			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
 			glm::uvec4 HistoryRegions;
+			// The near probes (GlobalIlluminationLayout::NearProbes), read by their passes alone (ST_GI_NEAR_PASS: the field's
+			// passes declare the constants without them): xyz their grids' minimum corner, camera-relative (near cascade k's probe i
+			// at + (i + 0.5) of its spacings), w the finest's spacing (m).
+			glm::vec4 NearOrigin;
+			glm::ivec4 NearTexel;  // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal); w unused
+			// xyz: this frame's near minimum less the history's, in near probes; w: 1 when their history goes on (as History).
+			glm::ivec4 NearHistory;
+			// Where the last near cascade's probes lie among the top cascade's (their parents): its probe i's center is at
+			// NearParent.xyz + (i + 0.5) s / NearParent.w in the top cascade's probe coordinates (its probe j's center at j + 0.5), s
+			// the near cascade's spacing and w the top cascade's.
+			glm::vec4 NearParent;
 		};
-		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16);
+		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16 + 64);
 
 		// A box a mover left or reached since the frame before (a moving proxy's bounds there and here), camera-relative:
 		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp).
@@ -1055,6 +1078,16 @@ namespace Strata
 		};
 		static_assert(sizeof(GIProbePassParameters) == 64);
 
+		// The near cascades' push constants (b2; the passes' ST_GI_NEAR_PASS variants, Include/GIProbes.slang): the field's, then Near.
+		// Their own struct so that the field's passes push the 64 bytes they always did.
+		struct GINearProbePassParameters
+		{
+			GIProbePassParameters Pass;
+			// x: 1 when the parents are the top cascade's probes (the last near cascade), not the next near cascade's; yzw unused.
+			glm::uvec4 Near;
+		};
+		static_assert(sizeof(GINearProbePassParameters) == 80);
+
 		// What the scene passes read of global illumination (b3 of the scene layout; Include/GIField.slang): the field the
 		// forward pass gathers for the gi and open views, and voxel levels 0-2 for its visibility. Zero without GI. Its own
 		// buffer rather than FrameConstants fields (Docs/Roadmap.md's open item on FrameConstants).
@@ -1069,8 +1102,17 @@ namespace Strata
 			glm::ivec4 VoxelValidMaximum[3]; // xyz: one past its last voxel
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
 			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w unused
+			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
+			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing
+			glm::vec4 NearSize;           // xyz: the near probes per axis; w: 1 when they are used this frame (updated, not pending)
+			// xyz: the half extents of the box around their reach's center (NearBias.z) where their weight reaches 0 (m); w: the fade (m)
+			glm::vec4 NearFade;
+			glm::ivec4 NearTexel;         // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal); w unused
+			// x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m); z: the height of their reach's
+			// center above the camera (level 0's window's center: below it, GlobalIlluminationLayout::NearProbes::Center); w unused
+			glm::vec4 NearBias;
 		};
-		static_assert(sizeof(GIFieldConstants) == 272);
+		static_assert(sizeof(GIFieldConstants) == 352);
 
 		// The voxelizer's push constants (b2; Include/Voxelize.slang): a batch of VoxelFrame.
 		struct VoxelPassParameters

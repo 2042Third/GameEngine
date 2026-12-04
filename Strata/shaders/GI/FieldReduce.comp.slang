@@ -55,6 +55,10 @@
 // the harmonics of some 180. `precise` does not reach into a called function, a dot or a square root: what feeds the sums
 // declares it where it is computed (GetTileSolidAngle, MergeParents, ProbeSHBasisPrecise). The march and the octahedral mapping,
 // shared with GI/CascadeMarch.comp, are as they were: what they give never differed.
+// The finest near cascade (GlobalIlluminationLayout::NearProbes) runs this pass on its own grid and textures in the FieldReduceNear
+// variant (ST_GI_NEAR_PASS): its interval and directions from its places, continued into the next near cascade's merged rays
+// through its own weights (ProbeWeights.comp), and a history of its own (u_GI.NearTexel, NearHistory). It keeps no frame's faces:
+// re-injection reads cascade 0's field alone. A mover's reach is in cascade 0's spacings for both grids (the same meters).
 
 Texture3D<float4> u_Validity : register(t57);
 Texture3D<float4> u_WeightsA : register(t58);
@@ -266,7 +270,7 @@ float4 MergeParents(uint3 probe, uint2 texel, uint a)
 {
 	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
 	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor((float3(probe) - 0.5) * 0.5));
+	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
 	uint parentDirections = u_Pass.ParentGrid.w;
 	uint children = max(parentDirections / a, 1u);
 	precise float4 sum = float4(0.0, 0.0, 0.0, 0.0);
@@ -359,9 +363,15 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	int3 grid = int3(u_Pass.Grid.xyz);
 	// Where the field's textures hold this probe (toroidal), and whether its history holds it: the history goes on and the probe
 	// lay in the history's grid.
+#ifdef ST_GI_NEAR_PASS
+	uint3 stored = uint3(GetFieldStorageProbe(int3(probe), u_GI.NearTexel.xyz, grid));
+	int3 previous = int3(probe) + u_GI.NearHistory.xyz;
+	bool continues = u_GI.NearHistory.w != 0 && all(previous >= int3(0, 0, 0)) && all(previous < grid);
+#else
 	uint3 stored = uint3(GetFieldStorageProbe(int3(probe), u_GI.FieldTexel.xyz, grid));
 	int3 previous = int3(probe) + u_GI.History.xyz;
 	bool continues = u_GI.History.w != 0 && all(previous >= int3(0, 0, 0)) && all(previous < grid);
+#endif
 	float spacing = u_Pass.Interval.x;
 	float3 move = DecodeProbeMove(validity, spacing);
 	// What passes the march counts at its end: farther than any point the gather asks about (a cell's diagonal, sqrt(3)
@@ -378,7 +388,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	if (live)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
-		float3 origin = GetProbePosition(probe, spacing) + move;
+		float3 origin = GetPassProbePosition(probe, spacing) + move;
 		bool hasParents = u_Pass.ParentGrid.w > 0u;
 		[loop]
 		for (uint direction = index; direction < a * a; direction += ST_GI_REDUCE_GROUP)
@@ -494,7 +504,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	// The probe's distance to the nearest region where something moves, each thread taking its share of the regions.
 	if (live && index < u_GI.HistoryRegions.x)
 	{
-		float3 position = GetProbePosition(probe, spacing) + move;
+		float3 position = GetPassProbePosition(probe, spacing) + move;
 		float nearest = 3.0e38;
 		for (uint region = index; region < u_GI.HistoryRegions.x; region += ST_GI_REDUCE_GROUP)
 		{
@@ -569,7 +579,13 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 				}
 				precise float ratio = spread / ST_GI_HISTORY_MOVER_NOISE;
 				precise float needed = clamp(ratio * ratio, ST_GI_HISTORY_MOVER_FRAMES, longest);
+#ifdef ST_GI_NEAR_PASS
+				// A mover's reach is in cascade 0's spacings for the near probes too (the same meters).
+				precise float near = PreciseSmoothstep(ST_GI_HISTORY_MOVER_REACH.x * u_GI.FieldOrigin.w, ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w,
+					asfloat(s_RegionDistance));
+#else
 				precise float near = PreciseSmoothstep(ST_GI_HISTORY_MOVER_REACH.x * spacing, ST_GI_HISTORY_MOVER_REACH.y * spacing, asfloat(s_RegionDistance));
+#endif
 				precise float shortened = needed + (longest - needed) * near;
 				longest = shortened;
 			}
@@ -604,8 +620,10 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		float4 mean = BlendHistory(s_OldFaces[index], s_NewFaces[index], weight);
 		o_FieldMean[faceTexel] = mean;
 		o_Field[faceTexel] = BlendDrawn(o_Field[faceTexel], mean, s_OutputWeight);
+#ifndef ST_GI_NEAR_PASS
 		if (u_GI.HistoryLimits.y > 0.0)
 			o_FrameField[faceTexel] = s_NewFaces[index];
+#endif
 	}
 	if (index >= 6u && index < 15u)
 	{

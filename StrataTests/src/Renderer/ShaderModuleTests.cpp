@@ -437,41 +437,53 @@ TEST_SUITE("Renderer.ShaderModules")
 		// Forward.frag.slang's ST_FORWARD_FIELD, SceneRenderer's PipelineKey::Field): compiled into the one shader behind a
 		// branch such a frame never took, the gather still cost its opaque pass 6-11% of its time at 3840 x 2160. So the six
 		// variants without the field and their six forms that shade rect lights (ST_AREA_LIGHTS) use none of its slots of the
-		// scene layout (Include/GIField.slang: SRV 35, 37-40, 54 and 55, CBV 3), and their twelve twins read it. The slots as NVRHI's Vulkan binding offsets place them
+		// scene layout (Include/GIField.slang: SRV 35, 37-40, 54 and 55, CBV 3), and their twelve twins read it. Likewise only
+		// the twins' near forms (ST_FORWARD_FIELD_NEAR, PipelineKey::NearProbes) read the near probes (SRV 61-64): they cost
+		// High's opaque pass 8% at 3840 x 2160. The slots as NVRHI's Vulkan binding offsets place them
 		// (CMake/StrataShaders.cmake): register(tN) is binding N, register(bN) binding 256 + N.
 		constexpr uint32_t c_FieldConstants = 256 + 3;
 		const std::set<uint32_t> fieldBindings = { 35, 37, 38, 39, 40, 54, 55, c_FieldConstants };
+		const std::set<uint32_t> nearBindings = { 61, 62, 63, 64 };
 		size_t plainCount = 0;
 		size_t fieldCount = 0;
+		size_t nearCount = 0;
 		for (const ParsedShader& shader : ParseEmbeddedShaders())
 		{
 			if (!StartsWith(shader.Name, "Scene/Forward") || !EndsWith(shader.Name, ".frag"))
 				continue;
 			INFO(shader.Name);
 			std::set<uint32_t> used;
+			std::set<uint32_t> usedNear;
 			for (const UsedBinding& binding : FindUsedBindings(shader))
 			{
 				if (binding.Set == 0 && fieldBindings.contains(binding.Binding))
 					used.insert(binding.Binding);
+				if (binding.Set == 0 && nearBindings.contains(binding.Binding))
+					usedNear.insert(binding.Binding);
 			}
-			if (EndsWith(shader.Name, "Field.frag"))
+			const bool nearForm = EndsWith(shader.Name, "FieldNear.frag");
+			if (nearForm || EndsWith(shader.Name, "Field.frag"))
 			{
-				fieldCount++;
+				(nearForm ? nearCount : fieldCount)++;
 				// What every read of the field takes: its constants, the probes' harmonics and their ambient cubes.
 				CHECK(used.contains(c_FieldConstants));
 				CHECK(used.contains(35));
 				CHECK(used.contains(55));
+				// The near forms read all four of the near probes' textures, the others none.
+				CHECK(usedNear.size() == (nearForm ? nearBindings.size() : 0u));
 			}
 			else
 			{
 				plainCount++;
 				CHECK_MESSAGE(used.empty(), shader.Name, " uses ", used.size(), " of the field's slots, the first at binding ",
 					used.empty() ? 0u : *used.begin());
+				CHECK(usedNear.empty());
 			}
 		}
 		// Opaque, alpha-blended and the glass's four (with and without entity ids and motion), with and without rect lights,
-		// each with its twin.
+		// each with its field twin and the twin's near form.
 		CHECK(plainCount == 12);
 		CHECK(fieldCount == 12);
+		CHECK(nearCount == 12);
 	}
 }

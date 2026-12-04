@@ -739,6 +739,8 @@ namespace Strata
 		// was joined into the image, or one of its views showed. False in every other frame, the pending ones too: those draw
 		// with shaders that hold nothing of the field.
 		bool GlobalIlluminationShaded = false;
+		// ...with the near probes' gather as well (PipelineKey::NearProbes; Ultra's GI): they ran this frame and were read.
+		bool GINearProbesShaded = false;
 		uint32_t GIVoxelizedTriangles = 0;
 		uint32_t GIQueuedRegions = 0;
 		uint32_t GIWaitingProxies = 0;
@@ -1234,6 +1236,11 @@ namespace Strata
 			// (ST_PREPASS_LIGHT_SURFACES). GetScenePipeline sets it from the frame. It comes last so that the keys written in
 			// order (pass, ..., Velocity, Surface, Field) leave it to GetScenePipeline.
 			bool AreaLights = false;
+			// The forward passes with Field of a frame whose field has its near probes in use (m_NearFieldFrame: Ultra's,
+			// GlobalIlluminationLayout::NearProbes): the field forms' near twins (ST_FORWARD_FIELD_NEAR), which also gather the near
+			// probes. GetScenePipeline sets it from the frame, so that High's frames draw with the field forms alone, as before the
+			// near probes.
+			bool NearProbes = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -2234,9 +2241,10 @@ namespace Strata
 		bool RecordGlobalIlluminationLight(nvrhi::ICommandList* commandList);
 		void SubmitGlobalIlluminationReadback();
 		void ResolveGlobalIlluminationCounters(bool wait);
-		// What the scene binding sets bind at SRV 35, 37, 38-40, 54 and 55: the field's harmonics, cascade 0's validity, voxel
-		// levels 0-2's material, the probes' depth moments and the field's ambient cubes once made, else the black 3D textures.
-		std::array<nvrhi::ITexture*, 7> GetBoundGITextures() const;
+		// What the scene binding sets bind at SRV 35, 37, 38-40, 54, 55 and 61-64: the field's harmonics, cascade 0's validity, voxel
+		// levels 0-2's material, the probes' depth moments, the field's ambient cubes and the near probes' harmonics, ambient cubes,
+		// validity and depth moments once made, else the black (or zero) 3D textures.
+		std::array<nvrhi::ITexture*, 11> GetBoundGITextures() const;
 	private:
 		SceneRendererSpecification m_Specification;
 		nvrhi::IDevice* m_Device = nullptr;
@@ -2288,6 +2296,16 @@ namespace Strata
 		nvrhi::ShaderHandle m_ForwardTransparentAreaFieldPixelShader;
 		nvrhi::ShaderHandle m_GlassAreaFieldPixelShader;
 		nvrhi::ShaderHandle m_GlassVelocityAreaFieldPixelShader;
+		// The Field forms' near twins (PipelineKey::NearProbes): the same eight with the near probes' gather. The velocity glass
+		// forms are made with the other velocity shaders.
+		nvrhi::ShaderHandle m_ForwardFieldNearPixelShader;
+		nvrhi::ShaderHandle m_ForwardTransparentFieldNearPixelShader;
+		nvrhi::ShaderHandle m_GlassFieldNearPixelShader;
+		nvrhi::ShaderHandle m_ForwardAreaFieldNearPixelShader;
+		nvrhi::ShaderHandle m_ForwardTransparentAreaFieldNearPixelShader;
+		nvrhi::ShaderHandle m_GlassAreaFieldNearPixelShader;
+		nvrhi::ShaderHandle m_GlassVelocityFieldNearPixelShader;
+		nvrhi::ShaderHandle m_GlassVelocityAreaFieldNearPixelShader;
 		bool m_AreaLightsFrame = false;
 		nvrhi::ShaderHandle m_FullscreenVertexShader;
 		nvrhi::ShaderHandle m_TonemapPixelShader;
@@ -3170,7 +3188,9 @@ namespace Strata
 		// The frame's forward passes read the field: it is joined into the image (ReflectionParams.y) or a GI view shows it,
 		// which samples it also where no field ran (weight 0: today's light). They draw with PipelineKey::Field.
 		bool m_FieldFrame = false;
-		std::array<nvrhi::ITexture*, 7> m_BoundGITextures = {};
+		// ...and the near probes, used this frame (GIFieldConstants::NearSize.w): the field forms' near twins (PipelineKey::NearProbes).
+		bool m_NearFieldFrame = false;
+		std::array<nvrhi::ITexture*, 11> m_BoundGITextures = {};
 	};
 
 }

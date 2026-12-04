@@ -312,6 +312,13 @@ namespace Strata
 		m_ForwardTransparentAreaFieldPixelShader = shaders.Get("Scene/ForwardTransparentAreaLightsField.frag");
 		m_GlassAreaFieldPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassAreaLightsField.frag"
 			: "Scene/ForwardGlassNoEntityIDsAreaLightsField.frag");
+		m_ForwardFieldNearPixelShader = shaders.Get("Scene/ForwardFieldNear.frag");
+		m_ForwardTransparentFieldNearPixelShader = shaders.Get("Scene/ForwardTransparentFieldNear.frag");
+		m_GlassFieldNearPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassFieldNear.frag" : "Scene/ForwardGlassNoEntityIDsFieldNear.frag");
+		m_ForwardAreaFieldNearPixelShader = shaders.Get("Scene/ForwardAreaLightsFieldNear.frag");
+		m_ForwardTransparentAreaFieldNearPixelShader = shaders.Get("Scene/ForwardTransparentAreaLightsFieldNear.frag");
+		m_GlassAreaFieldNearPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassAreaLightsFieldNear.frag"
+			: "Scene/ForwardGlassNoEntityIDsAreaLightsFieldNear.frag");
 		m_FullscreenVertexShader = shaders.Get("PostProcess/Fullscreen.vert");
 		m_TonemapPixelShader = shaders.Get("PostProcess/Tonemap.frag");
 		m_SkyboxPixelShader = shaders.Get("Scene/Skybox.frag");
@@ -331,7 +338,9 @@ namespace Strata
 			&& m_TonemapPixelShader && m_SkyboxPixelShader && m_AtmosphereSkyboxPixelShader && m_ShadowVertexShader && m_ShadowMaskPixelShader && m_FXAAPixelShader && m_SkinnedMeshVertexShader
 			&& m_SkinnedShadowVertexShader && m_SelectionMaskPixelShader && m_LocalShadowVertexShader && m_SkinnedLocalShadowVertexShader && m_MorphologicalEdgesShader
 			&& m_MorphologicalWeightsShader && m_MorphologicalBlendShader && m_ForwardFieldPixelShader && m_ForwardTransparentFieldPixelShader
-			&& m_GlassFieldPixelShader && m_ForwardAreaFieldPixelShader && m_ForwardTransparentAreaFieldPixelShader && m_GlassAreaFieldPixelShader,
+			&& m_GlassFieldPixelShader && m_ForwardAreaFieldPixelShader && m_ForwardTransparentAreaFieldPixelShader && m_GlassAreaFieldPixelShader
+			&& m_ForwardFieldNearPixelShader && m_ForwardTransparentFieldNearPixelShader && m_GlassFieldNearPixelShader && m_ForwardAreaFieldNearPixelShader
+			&& m_ForwardTransparentAreaFieldNearPixelShader && m_GlassAreaFieldNearPixelShader,
 			"SceneRenderer shaders are missing");
 
 		// The knobs within their ranges: cascades 1 to 4, the local shadows' atlas a power of two from 512 to 8192, at most
@@ -416,6 +425,11 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The local shadow atlas's depth ranges (Include/AreaShadows.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(59),          // The rect lights' screen-space shadow masks (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(60),          // The rect lights' back faces (Include/AreaShadows.slang)
+			// The GI's near probes (Include/GIField.slang): their harmonics, ambient cubes, validity and depth moments.
+			nvrhi::BindingLayoutItem::Texture_SRV(61),
+			nvrhi::BindingLayoutItem::Texture_SRV(62),
+			nvrhi::BindingLayoutItem::Texture_SRV(63),
+			nvrhi::BindingLayoutItem::Texture_SRV(64),
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -1110,7 +1124,7 @@ namespace Strata
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
 		nvrhi::ITexture* screenReflections = GetBoundScreenReflections();
 		nvrhi::ITexture* sceneColor = GetBoundSceneColor();
-		const std::array<nvrhi::ITexture*, 7> giTextures = GetBoundGITextures();
+		const std::array<nvrhi::ITexture*, 11> giTextures = GetBoundGITextures();
 
 		// The shadow pass reads the same resources except for its own draw list (and never the shadow maps it draws into).
 		nvrhi::ITexture* screenShadows = GetBoundScreenShadows();
@@ -1142,6 +1156,10 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(40, giTextures[4], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(54, giTextures[5], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(55, giTextures[6], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(61, giTextures[7], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(62, giTextures[8], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(63, giTextures[9], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(64, giTextures[10], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(56, Renderer::GetAreaLightTable(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
 					nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(57, m_LightShapeBuffer),
@@ -1246,8 +1264,13 @@ namespace Strata
 				: "Scene/ForwardGlassNoEntityIDsVelocityAreaLights.frag");
 			m_GlassVelocityAreaFieldPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassVelocityAreaLightsField.frag"
 				: "Scene/ForwardGlassNoEntityIDsVelocityAreaLightsField.frag");
+			m_GlassVelocityFieldNearPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassVelocityFieldNear.frag"
+				: "Scene/ForwardGlassNoEntityIDsVelocityFieldNear.frag");
+			m_GlassVelocityAreaFieldNearPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassVelocityAreaLightsFieldNear.frag"
+				: "Scene/ForwardGlassNoEntityIDsVelocityAreaLightsFieldNear.frag");
 			ST_CORE_VERIFY(m_MeshVelocityVertexShader && m_SkinnedMeshVelocityVertexShader && m_PrepassVelocityPixelShader && m_GlassVelocityPixelShader
-				&& m_GlassVelocityFieldPixelShader && m_GlassVelocityAreaPixelShader && m_GlassVelocityAreaFieldPixelShader,
+				&& m_GlassVelocityFieldPixelShader && m_GlassVelocityAreaPixelShader && m_GlassVelocityAreaFieldPixelShader
+				&& m_GlassVelocityFieldNearPixelShader && m_GlassVelocityAreaFieldNearPixelShader,
 				"SceneRenderer: the velocity shaders are missing");
 		}
 		if (!m_VelocityTexture)
@@ -2488,6 +2511,8 @@ namespace Strata
 		PipelineKey key = requested;
 		key.AreaLights = m_AreaLightsFrame && (key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
 			|| (key.PassType == Pass::Prepass && key.Surface));
+		// Those with the field's gather of a frame whose near probes are in use take its near twins.
+		key.NearProbes = m_NearFieldFrame && key.Field;
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)
@@ -2513,13 +2538,21 @@ namespace Strata
 			desc.VS->getDesc().debugName);
 		desc.inputLayout = m_SceneInputLayouts[static_cast<size_t>(*vertexLayout)];
 		// The forward passes' form: with the rect lights' shading (PipelineKey::AreaLights), global illumination's field
-		// (PipelineKey::Field), both or neither.
-		const auto forwardShader = [&key](const nvrhi::ShaderHandle& plain, const nvrhi::ShaderHandle& field, const nvrhi::ShaderHandle& area,
-			const nvrhi::ShaderHandle& areaField) -> nvrhi::IShader*
+		// (PipelineKey::Field), both or neither; the field's with the near probes (PipelineKey::NearProbes) or without.
+		struct ForwardForms
+		{
+			const nvrhi::ShaderHandle& Plain;
+			const nvrhi::ShaderHandle& Field;
+			const nvrhi::ShaderHandle& FieldNear;
+			const nvrhi::ShaderHandle& Area;
+			const nvrhi::ShaderHandle& AreaField;
+			const nvrhi::ShaderHandle& AreaFieldNear;
+		};
+		const auto forwardShader = [&key](const ForwardForms& forms) -> nvrhi::IShader*
 		{
 			if (key.AreaLights)
-				return key.Field ? areaField.Get() : area.Get();
-			return key.Field ? field.Get() : plain.Get();
+				return key.Field ? (key.NearProbes ? forms.AreaFieldNear.Get() : forms.AreaField.Get()) : forms.Area.Get();
+			return key.Field ? (key.NearProbes ? forms.FieldNear.Get() : forms.Field.Get()) : forms.Plain.Get();
 		};
 		switch (key.PassType)
 		{
@@ -2535,17 +2568,21 @@ namespace Strata
 			case Pass::Shadow:
 			case Pass::LocalShadow:
 			case Pass::LocalShadowBack: desc.PS = nullptr; break; // Depth only
-			case Pass::Transparent:  desc.PS = forwardShader(m_ForwardTransparentPixelShader, m_ForwardTransparentFieldPixelShader,
-				m_ForwardTransparentAreaPixelShader, m_ForwardTransparentAreaFieldPixelShader); break;
+			case Pass::Transparent:
+				desc.PS = forwardShader({ m_ForwardTransparentPixelShader, m_ForwardTransparentFieldPixelShader, m_ForwardTransparentFieldNearPixelShader,
+					m_ForwardTransparentAreaPixelShader, m_ForwardTransparentAreaFieldPixelShader, m_ForwardTransparentAreaFieldNearPixelShader });
+				break;
 			case Pass::Glass:
 				if (key.Velocity)
-					desc.PS = forwardShader(m_GlassVelocityPixelShader, m_GlassVelocityFieldPixelShader, m_GlassVelocityAreaPixelShader,
-						m_GlassVelocityAreaFieldPixelShader);
+					desc.PS = forwardShader({ m_GlassVelocityPixelShader, m_GlassVelocityFieldPixelShader, m_GlassVelocityFieldNearPixelShader,
+						m_GlassVelocityAreaPixelShader, m_GlassVelocityAreaFieldPixelShader, m_GlassVelocityAreaFieldNearPixelShader });
 				else
-					desc.PS = forwardShader(m_GlassPixelShader, m_GlassFieldPixelShader, m_GlassAreaPixelShader, m_GlassAreaFieldPixelShader);
+					desc.PS = forwardShader({ m_GlassPixelShader, m_GlassFieldPixelShader, m_GlassFieldNearPixelShader, m_GlassAreaPixelShader,
+						m_GlassAreaFieldPixelShader, m_GlassAreaFieldNearPixelShader });
 				break;
 			case Pass::Opaque:
-				desc.PS = forwardShader(m_ForwardPixelShader, m_ForwardFieldPixelShader, m_ForwardAreaPixelShader, m_ForwardAreaFieldPixelShader);
+				desc.PS = forwardShader({ m_ForwardPixelShader, m_ForwardFieldPixelShader, m_ForwardFieldNearPixelShader, m_ForwardAreaPixelShader,
+					m_ForwardAreaFieldPixelShader, m_ForwardAreaFieldNearPixelShader });
 				break;
 			case Pass::SelectionMask: desc.PS = m_SelectionMaskPixelShader; break;
 			case Pass::Wireframe:    desc.PS = m_WireframePixelShader; break;
@@ -3522,6 +3559,9 @@ namespace Strata
 		// shaders that hold the field's gather (PipelineKey::Field).
 		m_FieldFrame = frame.ReflectionParams.y > 0.0f || forwardView == SceneLightingView::GlobalIllumination || forwardView == SceneLightingView::OpenShare;
 		m_Stats.GlobalIlluminationShaded = m_FieldFrame;
+		// The near probes are read where they ran this frame (GIFieldConstants::NearSize.w: Ultra's, and not pending).
+		m_NearFieldFrame = m_FieldFrame && m_GIFrame && m_GIFieldConstants.NearSize.w > 0.0f;
+		m_Stats.GINearProbesShaded = m_NearFieldFrame;
 		WriteFrameConstants(commandList, frame);
 		commandList->writeBuffer(m_GIFieldConstantBuffer, &m_GIFieldConstants, sizeof(m_GIFieldConstants));
 		UploadSceneData(commandList, drawListsRecreated);
