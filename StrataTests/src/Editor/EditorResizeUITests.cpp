@@ -10,7 +10,11 @@
 #include "Panels/ViewportResizeTool.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
+#include "UI/PropertyWidgets.h"
+#include "UI/TransformDimensions.h"
 
+#include <Strata/Core/Timestep.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -177,6 +181,130 @@ namespace
 		ViewportResizeTool* m_Tool = nullptr;
 		glm::vec3 m_Center { 0.0f };
 		UUID m_Entity;
+	};
+
+	// The Inspector's Dimensions rows in a window of their own over the editor, drawn every frame of the editor.
+	class DimensionsRig
+	{
+	public:
+		DimensionsRig()
+			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("EditorDimensions"))
+		{
+			Frames(2);
+		}
+
+		HarnessEditor& GetEditor() { return m_Editor; }
+		EditorContext& GetContext() { return m_Editor.Context(); }
+		TransformDimensions& GetDimensions() { return m_Dimensions; }
+
+		// A box collider 1 m across, scaled and turned.
+		UUID CreateBox(const std::string& name, const glm::vec3& translation, const glm::vec3& scale, float yawDegrees = 0.0f)
+		{
+			const nlohmann::json created = m_Editor.Run("entity.create", { { "name", name },
+				{ "components", { { "Transform", { { "Translation", { translation.x, translation.y, translation.z } }, { "Scale", { scale.x, scale.y, scale.z } },
+					{ "Rotation", { 0.0, yawDegrees, 0.0 } } } }, { "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } } });
+			const std::optional<UUID> id = UUIDFromJson(created["id"]);
+			REQUIRE(id);
+			return *id;
+		}
+
+		void Select(std::initializer_list<UUID> ids)
+		{
+			nlohmann::json entities = nlohmann::json::array();
+			for (const UUID id : ids)
+				entities.push_back(UUIDToJson(id));
+			m_Editor.Run("selection.set", { { "entities", entities } });
+			Frames(2);
+		}
+
+		void Frames(int count)
+		{
+			for (int frame = 0; frame < count; frame++)
+			{
+				m_Editor.Host->Time += ImGuiHarness::c_DeltaTime;
+				m_Editor.Layer->OnUpdate(Timestep(ImGuiHarness::c_DeltaTime));
+				m_Editor.Harness.Frame([this]()
+				{
+					m_Editor.Layer->OnImGuiRender();
+					DrawWindow();
+				});
+				m_Editor.Host->FrameCount++;
+			}
+		}
+
+		ImVec2 ProbeCenter(std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+			return item->GetCenter();
+		}
+
+		void Click(const ImVec2& position, ImGuiKey modifier = ImGuiKey_None)
+		{
+			if (modifier != ImGuiKey_None)
+			{
+				m_Editor.Harness.SetKey(modifier, true);
+				Frames(1);
+			}
+			m_Editor.Harness.MoveMouse(position);
+			Frames(1);
+			m_Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			Frames(1);
+			m_Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			Frames(1);
+			if (modifier != ImGuiKey_None)
+				m_Editor.Harness.SetKey(modifier, false);
+			Frames(1);
+		}
+
+		// Types a number into an axis of the field (Ctrl+click turns it into text) in place of its value and presses Enter.
+		void TypeSize(const char* axis, std::string_view text)
+		{
+			Click(ProbeCenter(std::string("Inspector.Dimensions.") + axis + ".Value"), ImGuiMod_Ctrl);
+			m_Editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			m_Editor.Harness.SetKey(ImGuiKey_A, true);
+			Frames(1);
+			m_Editor.Harness.SetKey(ImGuiKey_A, false);
+			m_Editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			Frames(1);
+			m_Editor.Harness.TypeText(text);
+			Frames(1);
+			m_Editor.Harness.SetKey(ImGuiKey_Enter, true);
+			Frames(1);
+			m_Editor.Harness.SetKey(ImGuiKey_Enter, false);
+			Frames(2);
+		}
+
+		Entity Get(UUID id) { return m_Editor.Context().GetActiveScene()->GetEntityByUUID(id); }
+
+		glm::vec3 GetFace(UUID id, int axis, float sign)
+		{
+			glm::vec3 local(0.0f);
+			local[axis] = sign * 0.5f;
+			return glm::vec3(m_Editor.Context().GetActiveScene()->GetWorldTransform(Get(id)) * glm::vec4(local, 1.0f));
+		}
+
+		float GetSize(UUID id, int axis) { return glm::length(GetFace(id, axis, 1.0f) - GetFace(id, axis, -1.0f)); }
+	private:
+		void DrawWindow()
+		{
+			ImGui::SetNextWindowPos(ImVec2(200.0f, 200.0f));
+			ImGui::SetNextWindowSize(ImVec2(700.0f, 200.0f));
+			ImGui::SetNextWindowFocus();
+			if (ImGui::Begin("Dimensions", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking))
+			{
+				EditorPanelContext panelContext { m_Editor.Context(), m_Editor.Layer->GetCommands(), m_Editor.Layer->GetCommandRunner() };
+				if (UI::BeginPropertyTable("Transform"))
+				{
+					m_Dimensions.Draw(panelContext);
+					UI::EndPropertyTable();
+				}
+			}
+			ImGui::End();
+		}
+	private:
+		HarnessEditor m_Editor;
+		TransformDimensions m_Dimensions;
 	};
 
 	bool Near(const glm::vec3& a, const glm::vec3& b, float epsilon = 1e-4f)
@@ -370,5 +498,80 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.GetEditor().Frames(2);
 		CHECK(rig.GetTool().GetHandles().empty());
 		CHECK(rig.GetTool().GetProblem().find("no size") != std::string::npos);
+	}
+}
+
+TEST_SUITE("Editor.UI.Shaping")
+{
+	TEST_CASE("The Dimensions row shows the world size along the entity's axes; a typed size keeps the anchored face, one undo step")
+	{
+		DimensionsRig rig;
+		const UUID beam = rig.CreateBox("Beam", glm::vec3(1.0f, 0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 0.5f), 30.0f);
+		rig.Select({ beam });
+		TransformDimensions& dimensions = rig.GetDimensions();
+		CHECK(dimensions.GetProblem().empty());
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 0.5f)));
+		CHECK_FALSE(dimensions.GetMixed()[0]);
+		rig.GetContext().GetUndoStack().Clear();
+
+		// X anchored at its minimum face (the chip cycles: center, the maximum face, the minimum face).
+		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Center);
+		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.X"));
+		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Max);
+		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.X"));
+		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Min);
+		const glm::vec3 minFace = rig.GetFace(beam, 0, -1.0f);
+		rig.TypeSize("X", "4");
+		CHECK(rig.GetSize(beam, 0) == doctest::Approx(4.0f));
+		CHECK(Near(rig.GetFace(beam, 0, -1.0f), minFace));
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(4.0f, 1.0f, 0.5f)));
+		std::vector<std::string> history = rig.GetContext().GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+		CHECK(history[0] == "Resize 'Beam'");
+
+		// Y about its center.
+		const glm::vec3 center = (rig.GetFace(beam, 1, 1.0f) + rig.GetFace(beam, 1, -1.0f)) * 0.5f;
+		rig.TypeSize("Y", "3");
+		CHECK(rig.GetSize(beam, 1) == doctest::Approx(3.0f));
+		CHECK(Near((rig.GetFace(beam, 1, 1.0f) + rig.GetFace(beam, 1, -1.0f)) * 0.5f, center));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 2);
+		REQUIRE(rig.GetContext().Undo());
+		REQUIRE(rig.GetContext().Undo());
+		rig.Frames(1);
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 0.5f)));
+	}
+
+	TEST_CASE("Several entities show mixed sizes; a typed size gives it to each; the sizes are measured only when something changed")
+	{
+		DimensionsRig rig;
+		const UUID a = rig.CreateBox("A", glm::vec3(-2.0f, 0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 1.0f));
+		const UUID b = rig.CreateBox("B", glm::vec3(2.0f, 0.5f, 0.0f), glm::vec3(3.0f, 1.0f, 1.0f), 45.0f);
+		rig.Select({ a, b });
+		TransformDimensions& dimensions = rig.GetDimensions();
+		CHECK(dimensions.GetMixed()[0]);
+		CHECK_FALSE(dimensions.GetMixed()[1]);
+		CHECK_FALSE(dimensions.GetMixed()[2]);
+		// Nothing changed: nothing measured again.
+		const uint64_t measured = dimensions.GetMeasureCount();
+		rig.Frames(5);
+		CHECK(dimensions.GetMeasureCount() == measured);
+		rig.GetContext().GetUndoStack().Clear();
+
+		rig.TypeSize("X", "5");
+		CHECK(rig.GetSize(a, 0) == doctest::Approx(5.0f));
+		CHECK(rig.GetSize(b, 0) == doctest::Approx(5.0f));
+		CHECK_FALSE(dimensions.GetMixed()[0]);
+		CHECK(dimensions.GetMeasureCount() > measured);
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+
+		// An entity without a size: no field to edit, and why.
+		const nlohmann::json empty = rig.GetEditor().Run("entity.create", { { "name", "Empty" } });
+		const std::optional<UUID> emptyId = UUIDFromJson(empty["id"]);
+		REQUIRE(emptyId);
+		rig.Select({ *emptyId });
+		CHECK(dimensions.GetProblem().find("no size") != std::string::npos);
+		const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Inspector.Dimensions.Anchor.X");
+		REQUIRE(field);
+		CHECK_FALSE(field->Enabled);
 	}
 }
