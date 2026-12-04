@@ -42,7 +42,7 @@ namespace Strata::Tests
 		for (int index = 1; index < argc; index++)
 		{
 			const std::string_view argument = argv[index];
-			if ((argument == "--project" || argument == "--idle-timeout") && index + 1 < argc)
+			if ((argument == "--project" || argument == "--idle-timeout" || argument == "--layout") && index + 1 < argc)
 				index++;
 			else if (argument != "--headless" && argument != "--no-gpu")
 				return false;
@@ -56,6 +56,7 @@ namespace Strata::Tests
 		bool headless = false;
 		bool noGpu = false;
 		std::string idleTimeout;
+		std::string layout;
 		for (int index = 1; index < argc; index++)
 		{
 			const std::string_view argument = argv[index];
@@ -63,6 +64,8 @@ namespace Strata::Tests
 				project = argv[++index];
 			else if (argument == "--idle-timeout" && index + 1 < argc)
 				idleTimeout = argv[++index];
+			else if (argument == "--layout" && index + 1 < argc)
+				layout = argv[++index];
 			else if (argument == "--headless")
 				headless = true;
 			else if (argument == "--no-gpu")
@@ -88,7 +91,7 @@ namespace Strata::Tests
 		server.RegisterMethod(info, [&](const nlohmann::json&)
 		{
 			return RpcResult::Success(nlohmann::json { { "Project", project }, { "Headless", headless }, { "NoGpu", noGpu }, { "IdleTimeout", idleTimeout },
-				{ "ProcessId", Platform::GetProcessID() } });
+				{ "Layout", layout }, { "ProcessId", Platform::GetProcessID() } });
 		});
 		// What a launch waits for: the project's asset scan (STRATA_TEST_FAKE_SCAN: "<milliseconds>" from the session on,
 		// advancing from 0 to 1,000 files; "stall": stuck at 5 of 1,000) and its start scene's load (STRATA_TEST_FAKE_SCENE_LOAD:

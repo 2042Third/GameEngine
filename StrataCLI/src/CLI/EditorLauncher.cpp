@@ -19,8 +19,6 @@ namespace Strata::CLI
 	{
 
 		constexpr const char* c_EditorPathVariable = "STRATA_EDITOR_PATH";
-		// EditorSession's: the private session directory the launched editor inherits.
-		constexpr const char* c_SessionDirectoryVariable = "STRATA_SESSION_DIR";
 		constexpr std::chrono::milliseconds c_SessionPollInterval = std::chrono::milliseconds(50);
 		constexpr std::chrono::milliseconds c_SessionConnectTimeout = std::chrono::milliseconds(1000);
 		// How often a launch asks the editor how far its project is, and how long one answer may take.
@@ -99,15 +97,15 @@ namespace Strata::CLI
 		return arguments;
 	}
 
-	std::filesystem::path ResolveLayoutFile(const EditorLaunchSpecification& specification, const std::optional<std::string>& sessionDirectoryVariable)
+	std::filesystem::path ResolveLayoutFile(const EditorLaunchSpecification& specification, const std::filesystem::path& sessionDirectory)
 	{
 		if (specification.Headless || specification.NoGpu)
 			return {};
 		if (!specification.LayoutFile.empty())
 			return specification.LayoutFile;
-		if (sessionDirectoryVariable && !sessionDirectoryVariable->empty())
-			return FileSystem::FromUTF8(*sessionDirectoryVariable) / "EditorLayout.ini";
-		return {};
+		if (sessionDirectory.empty())
+			return {};
+		return sessionDirectory / "EditorLayout.ini";
 	}
 
 	EditorLaunchResult LaunchEditor(const EditorLaunchSpecification& specification)
@@ -138,7 +136,7 @@ namespace Strata::CLI
 		ProcessSpecification processSpecification;
 		processSpecification.Executable = specification.EditorPath;
 		EditorLaunchSpecification resolved = specification;
-		resolved.LayoutFile = ResolveLayoutFile(specification, Platform::GetEnvVar(c_SessionDirectoryVariable));
+		resolved.LayoutFile = ResolveLayoutFile(specification, sessionDirectory);
 		processSpecification.Arguments = GetEditorArguments(resolved);
 		processSpecification.Output = ProcessOutputMode::Discard;
 		processSpecification.Detached = true;

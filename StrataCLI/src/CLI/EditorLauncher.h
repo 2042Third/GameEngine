@@ -27,7 +27,7 @@ namespace Strata::CLI
 		std::string WindowSize;                 // A window of exactly these pixels ("--window-size <width>x<height>"); empty: maximized
 		std::optional<float> UIScale;           // The UI at this scale ("--ui-scale <factor>"); unset: the display's
 		// The file the editor keeps its panel layout in ("--layout <file.ini>"; windowed editors only). Empty: LaunchEditor
-		// picks ResolveLayoutFile's, so an editor started in a private session never changes the user's layout.
+		// picks ResolveLayoutFile's, so an editor the CLI starts never changes the user's layout.
 		std::filesystem::path LayoutFile;
 		std::chrono::milliseconds WaitTimeout = std::chrono::milliseconds(60000);
 		// The editor closes itself after this long without a connected client ("--idle-timeout <seconds>"), so an editor
@@ -72,11 +72,11 @@ namespace Strata::CLI
 	// specification asks.
 	std::vector<std::string> GetEditorArguments(const EditorLaunchSpecification& specification);
 
-	// The layout file a launched editor keeps its panels in: the specification's; else, when the session directory is a
-	// private one (STRATA_SESSION_DIR, given as `sessionDirectoryVariable`), "EditorLayout.ini" in it, so editors that
-	// tests and agents start with their own sessions keep their own layout; else none (the editor uses the user's).
-	// Editors without a window have no layout: none.
-	std::filesystem::path ResolveLayoutFile(const EditorLaunchSpecification& specification, const std::optional<std::string>& sessionDirectoryVariable);
+	// The layout file a launched editor keeps its panels in: the specification's; else "EditorLayout.ini" in the launch's
+	// session directory (the specification's, STRATA_SESSION_DIR or the user's default one), so an editor the CLI starts
+	// (an agent's, a test's) never changes the layout of the editor the user opens; none when that is empty. Editors
+	// without a window have no layout: none.
+	std::filesystem::path ResolveLayoutFile(const EditorLaunchSpecification& specification, const std::filesystem::path& sessionDirectory);
 
 	// Starts the editor detached (GetEditorArguments; output discarded) and waits until its session accepts an authenticated connection, then (with a project, unless
 	// WaitForProject is off) until the project is ready. An editor that exits early, does not become reachable in time or

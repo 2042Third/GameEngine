@@ -172,11 +172,10 @@ TEST_SUITE("CLI.Commands")
 		headless.Headless = true;
 		const std::vector<std::string> headlessArguments = GetEditorArguments(headless);
 		CHECK(std::find(headlessArguments.begin(), headlessArguments.end(), "--layout") == headlessArguments.end());
-		const std::string sessionDirectory = FileSystem::ToUTF8(layoutDirectory / "Sessions");
+		const std::filesystem::path sessionDirectory = layoutDirectory / "Sessions";
 		CHECK(ResolveLayoutFile(windowed, sessionDirectory) == layoutDirectory / "Mine.ini");
-		CHECK(ResolveLayoutFile({}, sessionDirectory) == FileSystem::FromUTF8(sessionDirectory) / "EditorLayout.ini");
-		CHECK(ResolveLayoutFile({}, std::nullopt).empty());
-		CHECK(ResolveLayoutFile({}, std::string()).empty());
+		CHECK(ResolveLayoutFile({}, sessionDirectory) == sessionDirectory / "EditorLayout.ini");
+		CHECK(ResolveLayoutFile({}, {}).empty());
 		CHECK(ResolveLayoutFile(headless, sessionDirectory).empty());
 		EditorLaunchSpecification noGpu;
 		noGpu.NoGpu = true;
