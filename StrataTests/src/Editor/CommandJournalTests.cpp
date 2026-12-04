@@ -130,7 +130,7 @@ namespace
 		"clip.info",
 		"component.get", "component.list",
 		"edit.history",
-		"editor.activity", "editor.commands", "editor.perf", "editor.recentProjects", "editor.status", "editor.wait",
+		"editor.activity", "editor.commands", "editor.perf", "editor.recentProjects", "editor.shortcuts", "editor.status", "editor.wait",
 		"entity.copy", "entity.find", "entity.get",
 		"input.state",
 		"log.read",
@@ -170,8 +170,8 @@ namespace
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
 	// from them.
 	constexpr std::string_view c_SessionResultCommands[] = {
-		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects", "editor.status",
-		"input.state",
+		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
+		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
 		"viewport.getSettings", "world.status",
 	};
