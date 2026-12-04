@@ -4350,9 +4350,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
   `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene. The Edit menu runs the same actions.
-  The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F, Home (framing, also in its 2D canvas mode) and F8
-  (the game camera). With any modifiers held, Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D,
-  E, Q move meanwhile, Shift faster: `viewport.flyFast`), Alt+right drag zooms (Unity's; `EditorCameraInput::Zoom`,
+  The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F and Numpad . , Home (framing, also in its 2D canvas
+  mode) and F8 and Numpad 0 (the game camera). Blender's numpad views are the same in every preset
+  (`Editor/SceneViewActions.h`, registered by `RegisterSceneViewActions`, a line of `RegisterEditorKeymapActions`):
+  Numpad 1, 3 and 7 look from the front, right and top (Ctrl: the opposite side), Numpad 5 toggles perspective and
+  orthographic, Numpad 4, 6, 8 and 2 orbit in steps of 15 degrees (with the keyboard's repeat) and Numpad 9 shows the
+  other side; they are read only while the mouse is over the Scene view or over no window (a key over another panel is
+  that panel's even while the Scene view kept the focus), and a view key leaves the game camera. With any modifiers held,
+  Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D, E, Q move meanwhile, Shift faster: `viewport.flyFast`), Alt+right drag zooms (Unity's; `EditorCameraInput::Zoom`,
   `EditorCamera::c_ZoomStepsPerPixel`) and the wheel dollies. A left click picks (`viewport.select`), Shift+click adds
   (`viewport.selectExtend`) and Ctrl+click toggles (`viewport.selectToggle`), at the release, so a drag never picks; Ctrl
   held inverts snapping for the gizmo, the canvas mode and placement (`viewport.snapInvert`); Escape or a right press
@@ -4616,8 +4621,12 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   chips that pass its width on rows under the first, the toolbar growing by those rows: `UI::ChipStrip`, so every chip
   stays in reach); clicking a chip does not focus the panel; "Game camera" (F8, `ViewportSettings::PilotGameCamera`)
   looks through the scene's primary camera with the editor's overlays, leaving the editor camera where it was. The
-  toolbar's bottom border takes the play state's color while the scene runs. A debug view shows a legend at the image's
-  bottom left (`UI::Legend`: its colors with the number of entities in view per color, counts aligned in a column, and
+  view's name ("Perspective", "Top · Orthographic", "Game camera"; a lock while its rotation is locked) is a text box in
+  the image's top left corner (`Panels/SceneViewMenu`, probe `Viewport.Label.1`) whose click opens the view menu:
+  perspective or orthographic, the six axis views, Lock rotation, Frame Selection, Frame All and Game camera, each with
+  its key, so a keyboard without a numpad reaches the axes; a click on it never picks, and the stats overlay goes under
+  it. The toolbar's bottom border takes the play state's color while the scene runs. A debug view shows a legend at the
+  image's bottom left (`UI::Legend`: its colors with the number of entities in view per color, counts aligned in a column, and
   the placeholder boxes). The
   selection outline is the theme's accent and the debug views use its meanings (`ViewportToolSettings::SelectionColor` and
   `DebugColors`, set by the UI, not saved).

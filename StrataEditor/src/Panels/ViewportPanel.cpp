@@ -10,6 +10,7 @@
 #include "Editor/SceneBounds.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
+#include "Panels/SceneViewMenu.h"
 #include "Panels/ViewportToolbar.h"
 #include "UI/AnimationBoneMaskView.h"
 #include "UI/EditorActions.h"
@@ -294,8 +295,24 @@ namespace Strata
 		ImGui::PopClipRect();
 		if (rendered && settings.DebugView != ViewportDebugView::None)
 			DrawDebugViewLegend(context);
+		// The view's name in its top left corner, with the view menu (the axes without a numpad). A click on it is never a pick.
+		const float margin = style.ItemSpacing.x;
+		float overlayTop = imageMin.y + margin;
+		if (!canvasMode)
+		{
+			float labelBottom = overlayTop;
+			const SceneViewRequest request = SceneViewMenu::DrawLabel(1, ImVec2(imageMin.x + margin, imageMin.y + margin), viewport.GetCamera(), settings,
+				view && view->FromScene, true, !context.GetSelection().empty(), labelBottom);
+			overlayTop = labelBottom + margin;
+			if (request.LabelHovered)
+				m_Click.reset();
+			if (request.FrameSelection)
+				FrameSelection(context);
+			if (request.FrameAll)
+				viewport.Focus(context, {});
+		}
 		if (view)
-			DrawOverlays(context, *view, panelContext.Frame);
+			DrawOverlays(context, *view, panelContext.Frame, overlayTop);
 		DrawPlacementLabel(context, imageMin, imageMax);
 		if (context.IsSceneLoading())
 			DrawSceneLoadOverlay(context);
@@ -872,20 +889,30 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_GizmoScale))
 			toolSettings.Gizmo = GizmoOperation::Scale;
 		if (KeymapInput::IsPressed(c_FrameSelection))
-		{
-			std::vector<Entity> selection;
-			for (UUID id : context.GetSelection())
-			{
-				if (Entity entity = context.GetActiveScene()->GetEntityByUUID(id))
-					selection.push_back(entity);
-			}
-			if (!selection.empty())
-				context.GetViewport().Focus(context, selection);
-		}
+			FrameSelection(context);
 		if (KeymapInput::IsPressed(c_FrameAll))
 			context.GetViewport().Focus(context, {});
 		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
+
+		// The numpad's views, only while the mouse is over this view or over no window at all: a key pressed over another
+		// panel is that panel's, even while the Scene view kept the keyboard focus. A view key while looking through the
+		// game's camera turns the editor camera that way and shows it, as Blender leaves its camera view.
+		const bool overOtherWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
+		if (!overOtherWindow && SceneViewMenu::HandleKeys(context.GetViewport().GetCamera(), true))
+			settings.PilotGameCamera = false;
+	}
+
+	void ViewportPanel::FrameSelection(EditorContext& context)
+	{
+		std::vector<Entity> selection;
+		for (UUID id : context.GetSelection())
+		{
+			if (Entity entity = context.GetActiveScene()->GetEntityByUUID(id))
+				selection.push_back(entity);
+		}
+		if (!selection.empty())
+			context.GetViewport().Focus(context, selection);
 	}
 
 	void ViewportPanel::UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress)
@@ -1074,18 +1101,18 @@ namespace Strata
 	// Overlays and drops
 	////////////////////////////////////////////////////////////////////////////////
 
-	void ViewportPanel::DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame)
+	void ViewportPanel::DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame, float top)
 	{
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		const ImVec2 imageMin(m_Image.Min.x, m_Image.Min.y);
 		const float margin = ImGui::GetStyle().ItemSpacing.x;
-		const float top = imageMin.y + margin;
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 
 		if (!view.Notice.empty())
 		{
 			const float width = ImGui::CalcTextSize(view.Notice.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(imageMin.x + (m_Image.Size.x - width) * 0.5f, imageMin.x), top), { view.Notice }, colors.Warning);
+			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(imageMin.x + (m_Image.Size.x - width) * 0.5f, imageMin.x), imageMin.y + margin), { view.Notice },
+				colors.Warning);
 		}
 
 		EditorViewport& viewport = context.GetViewport();

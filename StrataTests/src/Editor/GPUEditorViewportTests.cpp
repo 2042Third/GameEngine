@@ -3182,8 +3182,20 @@ TEST_SUITE("GPU.Editor.Viewport")
 		click(imageCenter + glm::vec2(0.3f, 0.3f) * ringRadius);
 		CHECK(framesUntil([&]() { return selected() == cube; }));
 
-		// A click on the sky clears the selection.
-		click(image.Min + glm::vec2(20.0f));
+		// A click on the view's name label (over the sky) opens its menu: no pick, the selection stays. Escape closes the menu.
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Label.1");
+		REQUIRE(label);
+		click(glm::vec2(label->GetCenter().x, label->GetCenter().y));
+		frames(10);
+		CHECK_FALSE(viewport.IsPickPending());
+		CHECK(selected() == cube);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		frames(2);
+
+		// A click on the sky (beside the label) clears the selection.
+		click(glm::vec2(image.Min.x + image.Size.x - 20.0f, image.Min.y + 20.0f));
 		CHECK(framesUntil([&]() { return selected().is_null() && !viewport.IsPickPending(); }));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
