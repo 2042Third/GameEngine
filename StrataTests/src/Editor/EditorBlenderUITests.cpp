@@ -14,11 +14,18 @@
 #include "UI/KeymapWindow.h"
 
 #include <Strata/Core/SettingsRegistry.h>
+#include <Strata/Math/Math.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
+#include <glm/glm.hpp>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
 #include <optional>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -263,5 +270,259 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		// editor.showDialog opens the shortcuts too.
 		editor.Run("editor.showDialog", { { "dialog", "shortcuts" } });
 		CHECK(editor.FramesUntil([&editor]() { return editor.Layer->GetKeymapWindow().IsOpen(); }));
+	}
+}
+
+namespace
+{
+
+	// The Scene view of ViewportKeys with Blender's keys, and the target entity's transform.
+	class BlenderView
+	{
+	public:
+		BlenderView()
+		{
+			ChoosePreset(m_View.GetEditor(), EditorKeymap::c_BlenderPreset);
+			m_View.GetEditor().Frames(1);
+			REQUIRE(m_View.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_BlenderPreset);
+			m_View.Hover();
+		}
+
+		ViewportKeys& GetView() { return m_View; }
+		HarnessEditor& GetEditor() { return m_View.GetEditor(); }
+		EditorContext& GetContext() { return m_View.GetContext(); }
+
+		Entity GetEntity()
+		{
+			const std::optional<UUID> id = UUIDFromJson(m_View.GetEntity());
+			REQUIRE(id.has_value());
+			Entity entity = GetContext().GetActiveScene()->GetEntityByUUID(*id);
+			REQUIRE(entity);
+			return entity;
+		}
+
+		TransformComponent GetTransform() { return GetEntity().GetComponent<TransformComponent>(); }
+
+		// The header strip's text in the last frame; empty when no transform runs.
+		std::string GetHeader()
+		{
+			const std::optional<UI::ItemProbe::Item> header = UI::ItemProbe::Find("Viewport.ModalHeader");
+			return header ? header->Text : std::string();
+		}
+
+		size_t GetUndoCount() { return GetContext().GetUndoStack().GetHistory().size(); }
+
+		void Type(std::string_view text)
+		{
+			GetEditor().Harness.TypeText(text);
+			GetEditor().Frames(2);
+		}
+
+		void MoveBy(const glm::vec2& offset)
+		{
+			const ImVec2 point = m_View.GetPoint();
+			GetEditor().Harness.MoveMouse(ImVec2(point.x + offset.x, point.y + offset.y));
+			GetEditor().Frames(2);
+		}
+
+		void Press(ImGuiMouseButton button)
+		{
+			GetEditor().Harness.SetMouseButton(button, true);
+			GetEditor().Frames(1);
+			GetEditor().Harness.SetMouseButton(button, false);
+			GetEditor().Frames(2);
+		}
+	private:
+		ViewportKeys m_View;
+	};
+
+}
+
+TEST_SUITE("Editor.UI.Gizmo.Modal")
+{
+	TEST_CASE("G X 2 Enter moves the selection two along X with the header strip saying so; Strata's keys start nothing")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const glm::vec3 start = blender.GetTransform().Translation;
+		const size_t steps = blender.GetUndoCount();
+
+		view.Tap(ImGuiKey_G);
+		CHECK(blender.GetHeader() == "Move: 0, 0, 0 m");
+		view.Tap(ImGuiKey_X);
+		CHECK(blender.GetHeader() == "Move X: 0 m");
+		blender.Type("2");
+		CHECK(blender.GetHeader() == "Move X: 2 m");
+		CHECK(blender.GetTransform().Translation.x == doctest::Approx(start.x + 2.0f));
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetHeader().empty());
+		CHECK(blender.GetTransform().Translation.x == doctest::Approx(start.x + 2.0f));
+		CHECK(blender.GetTransform().Translation.y == doctest::Approx(start.y));
+		CHECK(blender.GetUndoCount() == steps + 1);
+
+		// R Z 90 turns it a quarter about Z; S 0.5 halves it; each is one step.
+		view.Tap(ImGuiKey_R);
+		view.Tap(ImGuiKey_Z);
+		blender.Type("90");
+		CHECK(blender.GetHeader() == "Rotate Z: 90\xc2\xb0");
+		view.Tap(ImGuiKey_KeypadEnter);
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f));
+		view.Tap(ImGuiKey_S);
+		blender.Type("0.5");
+		view.Tap(ImGuiKey_Enter);
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Scale, glm::vec3(0.5f), 1e-5f));
+		CHECK(blender.GetUndoCount() == steps + 3);
+
+		// Shift+Z keeps a mouse move in the XY plane.
+		const glm::vec3 before = blender.GetTransform().Translation;
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_Z, { ImGuiMod_Shift });
+		CHECK(blender.GetHeader().starts_with("Move XY: "));
+		blender.MoveBy(glm::vec2(80.0f, 50.0f));
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetTransform().Translation.z == doctest::Approx(before.z));
+		CHECK(glm::length(glm::vec2(blender.GetTransform().Translation) - glm::vec2(before)) > 0.01f);
+
+		// Strata's keys have no modal transform: G does nothing there.
+		ChoosePreset(blender.GetEditor(), EditorKeymap::c_StrataPreset);
+		view.Hover();
+		REQUIRE(blender.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_StrataPreset);
+		view.Tap(ImGuiKey_G);
+		CHECK(blender.GetHeader().empty());
+	}
+
+	TEST_CASE("Esc or a right click cancels a modal move exactly; a left click confirms it and picks nothing")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const TransformComponent start = blender.GetTransform();
+		const size_t steps = blender.GetUndoCount();
+
+		view.Tap(ImGuiKey_G);
+		blender.MoveBy(glm::vec2(60.0f, 30.0f));
+		CHECK(blender.GetTransform().Translation != start.Translation);
+		view.Tap(ImGuiKey_Escape);
+		CHECK(blender.GetHeader().empty());
+		CHECK(blender.GetTransform().Translation == start.Translation);
+		CHECK(blender.GetUndoCount() == steps);
+
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		blender.MoveBy(glm::vec2(-40.0f, 20.0f));
+		blender.Press(ImGuiMouseButton_Right);
+		CHECK(blender.GetHeader().empty());
+		CHECK(blender.GetTransform().Translation == start.Translation);
+		CHECK(blender.GetUndoCount() == steps);
+
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		blender.MoveBy(glm::vec2(50.0f, 0.0f));
+		const glm::vec3 moved = blender.GetTransform().Translation;
+		CHECK(moved != start.Translation);
+		blender.Press(ImGuiMouseButton_Left);
+		CHECK(blender.GetHeader().empty());
+		CHECK(blender.GetTransform().Translation == moved);
+		CHECK(blender.GetUndoCount() == steps + 1);
+		// The click that confirmed picked nothing: the entity stays selected alone.
+		CHECK(blender.GetContext().GetSelection().size() == 1);
+		CHECK(blender.GetContext().IsSelected(blender.GetEntity().GetUUID()));
+	}
+
+	TEST_CASE("A modal move wraps the mouse around the view's edges and goes on")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const ViewportImageArea& image = view.GetPanel().GetImageArea();
+		const float y = image.Min.y + image.Size.y * 0.5f;
+		blender.GetEditor().Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x * 0.5f, y));
+		blender.GetEditor().Frames(2);
+		const float start = blender.GetTransform().Translation.x;
+
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		blender.GetEditor().Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x - 5.0f, y));
+		blender.GetEditor().Frames(2);
+		const float atEdge = blender.GetTransform().Translation.x;
+		CHECK(atEdge > start);
+		// Past the right edge, the mouse comes back at the left one, and the move goes on from where it was.
+		blender.GetEditor().Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x + 20.0f, y));
+		blender.GetEditor().Frames(2);
+		const ImVec2 wrapped = ImGui::GetIO().MousePos;
+		CHECK(wrapped.x == doctest::Approx(image.Min.x + 20.0f));
+		const float pastEdge = blender.GetTransform().Translation.x;
+		CHECK(pastEdge > atEdge);
+		blender.GetEditor().Harness.MoveMouse(ImVec2(wrapped.x + 40.0f, y));
+		blender.GetEditor().Frames(2);
+		CHECK(blender.GetTransform().Translation.x > pastEdge);
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetHeader().empty());
+	}
+
+	TEST_CASE("Shift+D duplicates and moves the copy; Esc leaves the copy where it was made, one undo step")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const Entity original = blender.GetEntity();
+		const glm::vec3 start = blender.GetTransform().Translation;
+		const size_t entities = view.CountEntities();
+		const size_t steps = blender.GetUndoCount();
+
+		view.Tap(ImGuiKey_D, { ImGuiMod_Shift });
+		CHECK(view.HasRun("entity.duplicate"));
+		CHECK(view.CountEntities() == entities + 1);
+		CHECK(blender.GetHeader() == "Move: 0, 0, 0 m");
+		const Entity copy = blender.GetContext().GetPrimarySelection();
+		REQUIRE(copy);
+		CHECK(copy != original);
+		blender.MoveBy(glm::vec2(70.0f, 0.0f));
+		CHECK(copy.GetComponent<TransformComponent>().Translation != start);
+		CHECK(original.GetComponent<TransformComponent>().Translation == start);
+		view.Tap(ImGuiKey_Escape);
+		CHECK(view.CountEntities() == entities + 1);
+		CHECK(copy.GetComponent<TransformComponent>().Translation == start);
+		CHECK(blender.GetUndoCount() == steps + 1);
+		REQUIRE(blender.GetContext().Undo());
+		CHECK(view.CountEntities() == entities);
+
+		// Confirmed, the copy stays where it was moved: undo takes the move back, then the copy. (The undone copy was the
+		// selection: the original is selected again.)
+		blender.GetEditor().Run("selection.set", { { "entities", nlohmann::json::array({ view.GetEntity() }) } });
+		view.Hover();
+		view.Tap(ImGuiKey_D, { ImGuiMod_Shift });
+		blender.MoveBy(glm::vec2(70.0f, 0.0f));
+		view.Tap(ImGuiKey_Enter);
+		const Entity moved = blender.GetContext().GetPrimarySelection();
+		REQUIRE(moved);
+		CHECK(moved != original);
+		CHECK(moved.GetComponent<TransformComponent>().Translation != start);
+		CHECK(blender.GetUndoCount() == steps + 2);
+		REQUIRE(blender.GetContext().Undo());
+		CHECK(moved.GetComponent<TransformComponent>().Translation == start);
+		REQUIRE(blender.GetContext().Undo());
+		CHECK(view.CountEntities() == entities);
+	}
+
+	TEST_CASE("Alt+G, Alt+R and Alt+S clear the selection's position, rotation and scale, one component.set each")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		blender.GetEditor().Run("component.set", { { "entity", view.GetEntity() }, { "component", "Transform" },
+			{ "values", { { "Translation", { 1.0f, 2.0f, 3.0f } }, { "Rotation", { 10.0f, 20.0f, 30.0f } }, { "Scale", { 2.0f, 3.0f, 4.0f } } } } });
+		blender.GetEditor().Frames(1);
+		const size_t steps = blender.GetUndoCount();
+
+		view.Tap(ImGuiKey_G, { ImGuiMod_Alt });
+		CHECK(blender.GetTransform().Translation == glm::vec3(0.0f));
+		CHECK(blender.GetTransform().Scale == glm::vec3(2.0f, 3.0f, 4.0f));
+		CHECK(blender.GetHeader().empty());
+		CHECK(blender.GetUndoCount() == steps + 1);
+		view.Tap(ImGuiKey_R, { ImGuiMod_Alt });
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		CHECK(blender.GetUndoCount() == steps + 2);
+		view.Tap(ImGuiKey_S, { ImGuiMod_Alt });
+		CHECK(blender.GetTransform().Scale == glm::vec3(1.0f));
+		CHECK(blender.GetUndoCount() == steps + 3);
+		REQUIRE(blender.GetContext().Undo());
+		CHECK(blender.GetTransform().Scale == glm::vec3(2.0f, 3.0f, 4.0f));
 	}
 }

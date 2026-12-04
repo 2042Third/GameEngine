@@ -4360,6 +4360,25 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   lists the same rows for agents (`EditorKeymapSettings::ListBindings`: id, name, scope, area, the chords as shown and as
   `Parse` reads them) with the presets, the active one and its conflicts. The Scene view's Shift+Tab and Shift+Space are
   read by `Panels/ViewportToolKeys`, a view tool, only while the mouse is over the view.
+- **Modal transform:** Blender's G, R and S (`viewport.modalMove`, `modalRotate`, `modalScale`; bound only in the Blender
+  preset) start `Editor/ModalTransform` (no ImGui: tested with matrices and screen points) through
+  `Panels/ViewportModalTool`, a view tool after the gizmo. It moves, turns or scales the selection from where the mouse
+  is: X, Y or Z constrains it to the world axis, the same key again to the primary entity's own axis, a third time frees
+  it (`transform.axisX`...; with any modifiers, so Ctrl snaps meanwhile), Shift+X, Y or Z to the plane without the axis
+  (`transform.plane*`); typed digits, a decimal point and a minus (the characters ImGui queued) give the amount instead of
+  the mouse (metres, degrees or a factor; without a constraint a typed move goes along X; Backspace: `transform.erase`);
+  Ctrl inverts snapping to the tool settings' steps, Shift makes the mouse ten times slower from where it is
+  (`transform.precise`). Rotation follows the mouse's signed angle around the projected pivot (whole turns add up; about
+  a constraint axis that points away from the camera, in the direction the screen shows); scaling, the ratio of the
+  mouse's distances from the pivot (negative past it), along each entity's own axes. The change goes through
+  `TransformDrag::Apply` (`TransformDelta`: offset, rotation around the drag's center, scale), so a run is one undo step
+  and Esc or a right press (`viewport.cancelOperation`) puts everything back exactly; Enter or a left press
+  (`viewport.confirmOperation`) keeps it, and the press picks nothing. While it runs the tool owns the view's mouse and
+  keys, focuses the view's window (X deletes in a focused Hierarchy), wraps the mouse around the image's edges during a
+  move (`ImGui::TeleportMousePos`, the wraps added back), draws the constraint's line in its axis color and a header strip
+  across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
+  `entity.duplicate` and moves the copies (Esc leaves them where they were made); Alt+G, Alt+R and Alt+S clear the
+  selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered

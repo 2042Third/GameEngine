@@ -2,6 +2,7 @@
 
 #include "Editor/EditorPlacement.h"
 #include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportToolKeys.h"
 #include "UI/EditorPanelRegistry.h"
 
@@ -29,6 +30,7 @@ namespace Strata
 		// The order they run in: a tool sees what the ones before it claimed. One line per tool.
 		std::vector<Scope<ViewportTool>> tools;
 		tools.push_back(CreateScope<ViewportGizmoTool>());
+		tools.push_back(CreateScope<ViewportModalTool>());
 		tools.push_back(CreateScope<ViewportToolKeys>());
 		return tools;
 	}

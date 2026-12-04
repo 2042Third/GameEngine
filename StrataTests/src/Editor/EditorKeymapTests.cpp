@@ -334,27 +334,34 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.orbit", "Any+Alt+LeftDrag" }, { "viewport.pan", "Any+MiddleDrag" }, { "viewport.fly", "Any+RightDrag" },
 			{ "viewport.zoomDrag", "Any+Alt+RightDrag" }, { "viewport.dolly", "Any+Wheel" }, { "viewport.select", "LeftClick" },
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
-			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" },
+			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
+			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.clearTranslation", "" }, { "viewport.clearRotation", "" },
+			{ "viewport.clearScale", "" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
-			{ "viewport.cancelOperation", "Escape, RightPress" }, { "gameView.releaseInput", "Any+Shift+F1" },
+			{ "viewport.cancelOperation", "Escape, RightPress" }, { "viewport.confirmOperation", "Any+Enter, Any+KPEnter, Any+LeftPress" },
+			{ "transform.axisX", "Any+X" }, { "transform.axisY", "Any+Y" }, { "transform.axisZ", "Any+Z" }, { "transform.planeX", "Shift+X" },
+			{ "transform.planeY", "Shift+Y" }, { "transform.planeZ", "Shift+Z" }, { "transform.erase", "Any+Backspace" }, { "transform.precise", "Shift" }, { "gameView.releaseInput", "Any+Shift+F1" },
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
 			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" },
 			{ "performance.pause", "Space" } };
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
-		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs (the modal tool reads it), Shift+Tab toggles snapping.
+		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" }, { "selection.duplicate", "" },
 			{ "selection.selectAll", "A" }, { "viewport.gizmoNone", "" }, { "viewport.gizmoMove", "" }, { "viewport.gizmoRotate", "" },
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
-			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" } };
+			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" },
+			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
+			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" } };
 		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
-			{ EditorKeymap::c_StrataPreset, { "viewport.toggleSnap", "viewport.toolMenu" } },
+			{ EditorKeymap::c_StrataPreset, { "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove",
+				"viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.toggleSnap", "viewport.toolMenu" } },
 			{ EditorKeymap::c_BlenderPreset, { "selection.duplicate", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
 				"viewport.gizmoScale", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
