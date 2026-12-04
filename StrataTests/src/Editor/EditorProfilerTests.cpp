@@ -51,7 +51,8 @@ namespace
 	void CheckProfileSchema(const nlohmann::json& profile)
 	{
 		CHECK(GetKeys(profile) == std::set<std::string> { "frames", "frame", "framesPerSecond", "interval", "stageSum", "untimed", "jobs", "stages", "gpu",
-			"renderStats", "gameRenderStats" });
+			"renderStats", "viewRenderStats", "gameRenderStats" });
+		CHECK(profile["viewRenderStats"].is_array());
 		CHECK(GetKeys(profile["interval"]) == std::set<std::string> { "avgMs", "p50Ms", "p95Ms", "maxMs" });
 		CHECK(profile["frames"].is_number_unsigned());
 		CHECK(profile["framesPerSecond"].is_number());
@@ -149,6 +150,7 @@ TEST_SUITE("Editor.Perf")
 		CHECK(profile["gpu"]["frames"] == 0);
 		CHECK(profile["gpu"]["boundBy"] == "unknown");
 		CHECK(profile["renderStats"].is_null());
+		CHECK(profile["viewRenderStats"].empty());
 		CHECK(profile["gameRenderStats"].is_null());
 
 		// In every frame the stages add up to at most the frame's time, and so do their statistics.
