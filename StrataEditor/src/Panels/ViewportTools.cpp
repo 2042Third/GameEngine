@@ -37,8 +37,11 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportModalTool>());
 		tools.push_back(CreateScope<ViewportGizmoTool>());
 		tools.push_back(CreateScope<ViewportToolKeys>());
-		tools.push_back(CreateScope<ViewportResizeTool>());
+		// The cursor before the resize tool: their input never meets (Shift with the right button and Shift+S against left
+		// drags on handles and T), and the resize handles draw over the cursor, so the one of a face the cursor sits on
+		// stays in sight.
 		tools.push_back(CreateScope<ViewportCursorTool>());
+		tools.push_back(CreateScope<ViewportResizeTool>());
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
 		return tools;

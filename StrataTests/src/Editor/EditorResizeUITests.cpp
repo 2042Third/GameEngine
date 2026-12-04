@@ -593,6 +593,37 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.Tap(ImGuiKey_T);
 		CHECK(settings.Gizmo == GizmoOperation::Rotate);
 	}
+
+	TEST_CASE("The resize handles draw over the 3D cursor, so the handle of a face the cursor sits on stays in sight")
+	{
+		ResizeRig rig;
+		REQUIRE(rig.FindHandle(0, BoxResize::Side::Max) >= 0);
+		const ViewportResizeTool::Handle handle = rig.GetHandle(0, BoxResize::Side::Max);
+		REQUIRE(handle.Visible);
+		rig.GetEditor().Run("viewport.setCursor", { { "position", { handle.Center.x, handle.Center.y, handle.Center.z } } });
+		rig.GetEditor().Frames(2);
+		// The cursor's dark outline (Chrome at 85%) and the handle's rim (Chrome, opaque, around the handle's point) in the
+		// view's draw list: every vertex of the cursor comes before the handle's.
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float reach = ImGui::GetFontSize() * ViewportResizeTool::c_FrontRadius * 2.0f;
+		const ImU32 cursorOutline = UI::ToColorU32(colors.Chrome, 0.85f);
+		const ImU32 handleRim = UI::ToColorU32(colors.Chrome, 1.0f);
+		const ImGuiWindow* window = rig.GetEditor().FindPanelWindow(EditorPanels::c_Viewport);
+		REQUIRE(window);
+		int lastCursor = -1;
+		int firstHandle = -1;
+		const ImVector<ImDrawVert>& vertices = window->DrawList->VtxBuffer;
+		for (int vertex = 0; vertex < vertices.Size; vertex++)
+		{
+			if (vertices[vertex].col == cursorOutline)
+				lastCursor = vertex;
+			else if (vertices[vertex].col == handleRim && firstHandle < 0
+				&& glm::length(glm::vec2(vertices[vertex].pos.x, vertices[vertex].pos.y) - handle.Screen) < reach)
+				firstHandle = vertex;
+		}
+		REQUIRE(lastCursor >= 0);
+		REQUIRE(firstHandle >= 0);
+		CHECK(lastCursor < firstHandle);
 	}
 
 	TEST_CASE("Another gizmo operation leaves the tool, and T brings back the one it had")

@@ -4960,19 +4960,20 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
 - **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
   (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
-  operations, the gizmo, resize handles, the 3D cursor, menus), so a tool's state is its view's. Every frame the view
-  calls each tool's `HandleInput` before its shortcuts, camera navigation and picking, in that order: a tool claims the
-  mouse or the keys it takes (`ViewportToolInput`), and claimed input is no shortcut of the view (its gizmo, framing and
-  selection keys; the editor's global ones, such as undo, save and play, stay), camera drag, pick or gizmo press, and
-  claimed for the tools after it (`ViewportToolContext::MouseClaimed`, `KeysClaimed`). After the image is drawn the
-  view calls each tool's `Draw` through its final camera; one returning true has a handle under the mouse, so a press
-  there is no pick. While a tool `IsActive` (an operation runs) the view draws at full rate and starts no shortcut,
-  camera drag or pick, and every other tool sees the mouse and keys claimed and the gizmo disabled for the whole
-  operation (`Editor.UI.Gizmo`); `Reset` ends what a tool holds when the view is hidden. `ViewportToolContext` carries the editor, the view's slot (1
-  to 4), the image's rectangle (draw clipped to it), the camera (`GetRay` for a point of the screen), whether the view
-  is hovered, whether it takes the keys (`TakesKeys`: the view under the mouse, else the active one while the panel has
-  the keyboard focus; one view at a time, so a key never acts in two), `GizmoEnabled` and the draw list. Tools change
-  the scene only through commands, a `TransformDrag` or a `BoxResizeDrag` ([Shaping](#shaping)).
+  operations, the gizmo, the 3D cursor, resize handles (drawn over the cursor), menus), so a tool's state is its view's.
+  Every frame the view calls each tool's `HandleInput` before its shortcuts, camera navigation and picking, in that
+  order: a tool claims the mouse or the keys it takes (`ViewportToolInput`), and claimed input is no shortcut of the
+  view (its gizmo, framing and selection keys; the editor's global ones, such as undo, save and play, stay), camera
+  drag, pick or gizmo press, and claimed for the tools after it (`ViewportToolContext::MouseClaimed`, `KeysClaimed`).
+  After the image is drawn the view calls each tool's `Draw` through its final camera; one returning true has a handle
+  under the mouse, so a press there is no pick. While a tool `IsActive` (an operation runs) the view draws at full rate
+  and starts no shortcut, camera drag or pick, and every other tool sees the mouse and keys claimed and the gizmo
+  disabled for the whole operation (`Editor.UI.Gizmo`); `Reset` ends what a tool holds when the view is hidden.
+  `ViewportToolContext` carries the editor, the view's slot (1 to 4), the image's rectangle (draw clipped to it), the
+  camera (`GetRay` for a point of the screen), whether the view is hovered, whether it takes the keys (`TakesKeys`: the
+  view under the mouse, else the active one while the panel has the keyboard focus; one view at a time, so a key never
+  acts in two), `GizmoEnabled` and the draw list. Tools change the scene only through commands, a `TransformDrag` or a
+  `BoxResizeDrag` ([Shaping](#shaping)).
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
   in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
   renderResolution)`: `Input::GetViewportSize` is then the rendered resolution, which mouse positions, the game's window
