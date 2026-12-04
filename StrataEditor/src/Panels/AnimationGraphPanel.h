@@ -9,8 +9,13 @@
 
 #include <Strata/Asset/Asset.h>
 
+#include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
+
 #include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -54,9 +59,34 @@ namespace Strata
 		AnimationGraphEditorState& GetState() { return *m_State; }
 		// Changes whenever the shown document does (another controller, or the controller edited, undone or reloaded).
 		uint64_t GetDocumentVersion() const { return m_State->GetDocumentVersion(); }
+
+		// The clips an empty graph can start from: those of the model whose skeleton the graph is shown on (the Bone Masks
+		// panel's, else the selected animator's), in the model's order. Worked out again only when that skeleton or the
+		// project's assets change.
+		struct ModelClip
+		{
+			AssetHandle Clip;
+			std::string Name;
+		};
+		struct StartClips
+		{
+			AssetHandle Skeleton = UUID::Null();
+			uint64_t ChangeVersion = 0;
+			std::string Model;             // The model's name ("" while no skeleton's model is known)
+			std::vector<ModelClip> Clips;
+		};
+		const StartClips& GetStartClips(EditorPanelContext& context);
+		// The state machine "Start from the model's clips" pastes into the root graph, linked to its Result: one state per clip
+		// (a Clip node playing it into the state's Result; the first is the entry state), standing left of the Result at
+		// `result` (canvas units), in the form animgraph.paste takes.
+		static nlohmann::json MakeClipStateMachine(std::span<const ModelClip> clips, const glm::vec2& result);
 	private:
+		// Over an empty root graph: the button that starts it from the model's clips (one paste: one undo step).
+		void DrawStartFromClips(EditorPanelContext& context, const AnimationGraphDocument& document);
+
 		Ref<AnimationGraphEditorState> m_State;
 		AnimationGraphView m_View;
+		StartClips m_StartClips;
 	};
 
 	// The parameters with their preview values (panel id AnimationGraphPanels::c_Parameters), and the preview that runs the

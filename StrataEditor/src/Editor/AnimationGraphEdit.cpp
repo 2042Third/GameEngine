@@ -67,7 +67,9 @@ namespace Strata
 				"it by its title moves the nodes inside). Returns its id." },
 			{ "setComment", "Changes the text or the size of a comment box of an animation graph controller." },
 			{ "paste", "Pastes nodes, links and comments (the form of a graph in the document, as the graph editor copies them) into a graph of an "
-				"animation graph controller, with new ids; links that leave the pasted nodes are left out. Returns the ids it gave them." } };
+				"animation graph controller, with new ids; links that leave the pasted nodes are left out, except a pasted node's links into the graph's "
+				"results (To: \"$Result\"), which replace the result's link (a whole state machine and its link to Result in one undo step). Returns the "
+				"ids it gave them." } };
 
 		nlohmann::json GraphOwnerSchema()
 		{
@@ -1585,7 +1587,8 @@ namespace Strata
 			if (nodeCount + commentCount == 0)
 				return edit.Fail("Nothing to paste: the data holds no nodes or comments");
 
-			// Only links among the pasted nodes come along (Esoterica's paste); their ends are the fragment's own ids.
+			// Only links among the pasted nodes come along (Esoterica's paste), and those of pasted nodes into the graph's results;
+			// their ends are the fragment's own ids.
 			IdSet pastedNodes;
 			for (const nlohmann::json& node : fragment.value("Nodes", nlohmann::json::array()))
 			{
@@ -1596,7 +1599,8 @@ namespace Strata
 			{
 				EraseLinks(fragment, [&pastedNodes](const nlohmann::json& link)
 				{
-					return !pastedNodes.contains(LinkString(link, "From")) || !pastedNodes.contains(LinkString(link, "To"));
+					const std::string to = LinkString(link, "To");
+					return !pastedNodes.contains(LinkString(link, "From")) || (to != AnimationGraphData::c_ResultNode && !pastedNodes.contains(to));
 				});
 			}
 
@@ -1646,6 +1650,20 @@ namespace Strata
 				}
 			}
 
+			// A pasted link into a result replaces the result's link, as a link into an input does.
+			if (fragment.contains("Links") && graph->contains("Links") && (*graph)["Links"].is_array())
+			{
+				for (const nlohmann::json& link : fragment["Links"])
+				{
+					if (LinkString(link, "To") != AnimationGraphData::c_ResultNode)
+						continue;
+					const std::string pin = LinkString(link, "Pin");
+					EraseLinks(*graph, [&pin](const nlohmann::json& existing)
+					{
+						return LinkString(existing, "To") == AnimationGraphData::c_ResultNode && LinkString(existing, "Pin") == pin;
+					});
+				}
+			}
 			for (const char* member : { "Nodes", "Links", "Comments" })
 			{
 				if (!fragment.contains(member))

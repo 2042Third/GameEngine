@@ -4,6 +4,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelSize.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
@@ -119,6 +120,8 @@ namespace Strata
 	{
 		EditorContext& context = panelContext.Context;
 		const AssetHandle handle = context.GetInspectedAsset();
+		// A number typed into a field belongs to the asset it was typed for.
+		const UI::TypingTargetScope typing(static_cast<uint64_t>(handle));
 		// What the preview voice plays stops with the asset it belongs to.
 		if (handle != m_Shown)
 		{
@@ -145,9 +148,14 @@ namespace Strata
 		DrawActions(panelContext, *metadata, importer);
 		if (assets && importer)
 			DrawImportOutcome(*assets, *metadata);
+		// Above the long import settings: a model a hundred times too large is the first thing to fix.
+		if (metadata->Type == AssetType::Model && assets && !metadata->IsSubAsset())
+			DrawModelSize(panelContext, *assets, *metadata);
 
 		if (metadata->Type == AssetType::Material)
 		{
+			// The lit sphere first: what the values below make of it shows as they change.
+			DrawThumbnail(context, handle);
 			if (UI::SectionHeader("AssetInspector.MaterialSection", (std::string(Icons::Palette) + "  Material").c_str()))
 				m_MaterialEditor.Draw(panelContext, handle, "AssetInspector.Material");
 		}
@@ -177,7 +185,7 @@ namespace Strata
 		}
 		if (metadata->Type == AssetType::Texture)
 			DrawTexturePreview(handle);
-		else if (ThumbnailCache::HasThumbnail(metadata->Type))
+		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material)
 			DrawThumbnail(context, handle);
 		if (metadata->Type == AssetType::Model && assets)
 			DrawModelSummary(*assets, *metadata);
@@ -367,7 +375,8 @@ namespace Strata
 				}
 			}
 		}
-		if (importer && !metadata.IsSubAsset())
+		// A native document (a material, a scene) is the asset itself: importing it again would read what is already loaded.
+		if (importer && !metadata.IsSubAsset() && !importer->StoresSourceDirectly())
 		{
 			next();
 			UI::ButtonStyle style;
@@ -640,6 +649,93 @@ namespace Strata
 		if (others > 0)
 			row("Other", "Further sub-assets", std::to_string(others), "AssetInspector.Model.Other");
 		UI::EndPropertyTable();
+	}
+
+	const AssetInspectorPanel::ModelSizeView& AssetInspectorPanel::GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle)
+	{
+		// Measured again when the model, its import or what is loaded changed, and while it measures; otherwise the frame
+		// reuses the texts (no measure, no import settings copied, nothing formatted).
+		ModelSizeView& view = m_ModelSize;
+		const uint64_t changeVersion = assets.GetChangeVersion();
+		const uint64_t contentVersion = assets.GetContentVersion();
+		if (view.Handle == handle && view.ChangeVersion == changeVersion && view.ContentVersion == contentVersion && !view.Pending)
+			return view;
+		const AssetBounds::Result measured = context.GetAssetBounds().Measure(assets, handle);
+		view = {};
+		view.Handle = handle;
+		view.ChangeVersion = changeVersion;
+		view.ContentVersion = contentVersion;
+		view.Pending = measured.Pending;
+		if (measured.Pending)
+		{
+			view.SizeText = "Measuring...";
+			return view;
+		}
+		if (!measured.Bounds.IsValid())
+		{
+			view.SizeText = "Nothing drawn";
+			return view;
+		}
+		const glm::vec3 size = measured.Bounds.Max - measured.Bounds.Min;
+		view.SizeText = ModelSize::FormatSize(size);
+		view.Warning = ModelSize::Check(size, JsonUtils::GetFloat(assets.GetImportSettings(handle), "Scale", 1.0f));
+		if (view.Warning && view.Warning->SuggestedScale)
+		{
+			view.ButtonLabel = fmt::format("Set Scale to {}", ModelSize::FormatScale(*view.Warning->SuggestedScale));
+			view.ButtonTooltip = fmt::format("Imports the model again with a Scale of {} (its import settings): {} then",
+				ModelSize::FormatScale(*view.Warning->SuggestedScale), ModelSize::FormatSize(size * view.Warning->ScaleFactor));
+		}
+		return view;
+	}
+
+	void AssetInspectorPanel::DrawModelSize(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		EditorContext& context = panelContext.Context;
+		const ModelSizeView& view = GetModelSize(context, assets, metadata.Handle);
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		// Its size as an instance shows it, near the top: what someone checking units looks for first.
+		ImGui::Spacing();
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+		ImGui::TextUnformatted("Size");
+		ImGui::PopStyleColor();
+		ImGui::SameLine();
+		ImGui::TextUnformatted(view.SizeText.c_str());
+		UI::ItemProbe::Record("AssetInspector.Model.Size", true, 0, view.SizeText);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			ImGui::SetTooltip("Width, height and depth of what an instance draws (in metres: 1 is a metre)");
+		if (!view.Warning)
+			return;
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
+		ImGui::TextWrapped("%s  %s", Icons::TriangleAlert, view.Warning->Summary.c_str());
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("AssetInspector.Model.SizeWarning", true, 0, view.Warning->Summary);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			ImGui::SetTooltip("%s", view.Warning->Message.c_str());
+		if (!view.Warning->SuggestedScale)
+			return;
+		UI::ButtonStyle style;
+		style.Enabled = !m_Apply->Running;
+		if (UI::ActionButton("AssetInspector.Model.ApplyScale", Icons::Scaling, view.ButtonLabel.c_str(), view.ButtonTooltip.c_str(), style))
+		{
+			m_Apply->Running = true;
+			m_Apply->Error.clear();
+			const nlohmann::json parameters = { { "asset", UUIDToJson(metadata.Handle) }, { "settings", { { "Scale", *view.Warning->SuggestedScale } } } };
+			panelContext.Runner.Run(context, panelContext.Commands, "asset.setImportSettings", parameters, [state = m_Apply](const EditorCommandResult& result)
+			{
+				state->Running = false;
+				state->Error = result.Success ? std::string() : result.Error;
+				if (!result.Success)
+					ST_ERROR("Import Scale: {}", result.Error);
+			}, CommandOrigin { CommandSource::UI });
+		}
+		// Why it failed, under the button that failed (the log has it too).
+		if (!m_Apply->Running && !m_Apply->Error.empty())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.Error);
+			ImGui::TextWrapped("%s", m_Apply->Error.c_str());
+			ImGui::PopStyleColor();
+			UI::ItemProbe::Record("AssetInspector.Model.ApplyScaleError", true, 0, m_Apply->Error);
+		}
 	}
 
 	void AssetInspectorPanel::DrawAudioPreview(AssetHandle handle)

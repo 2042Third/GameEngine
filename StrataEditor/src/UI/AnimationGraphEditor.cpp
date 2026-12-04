@@ -191,4 +191,12 @@ namespace Strata
 		}
 	}
 
+	bool IsAwaitingRootPose(const AnimationGraphData& data)
+	{
+		if (data.Graphs.empty())
+			return true;
+		const std::vector<AnimationGraphLink>& links = data.Graphs.front().Links;
+		return std::none_of(links.begin(), links.end(), [](const AnimationGraphLink& link) { return link.To == AnimationGraphData::c_ResultNode; });
+	}
+
 }

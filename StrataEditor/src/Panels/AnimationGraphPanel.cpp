@@ -17,6 +17,7 @@
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Core/Log.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -24,6 +25,11 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -107,8 +113,8 @@ namespace Strata
 		}
 
 		// The skeleton the graph's joints and masks are shown on: the one chosen in the Bone Masks panel, else the selected
-		// animator's (null: none, or not loaded yet).
-		Ref<Skeleton> FindGraphSkeleton(EditorPanelContext& context, const AnimationGraphEditorState& state, Scene& scene)
+		// animator's (none: neither).
+		AssetHandle FindGraphSkeletonHandle(EditorPanelContext& context, const AnimationGraphEditorState& state)
 		{
 			AssetHandle skeleton = state.GetMaskSkeleton();
 			if (!skeleton.IsValid())
@@ -117,8 +123,21 @@ namespace Strata
 				if (selected && selected.HasComponent<AnimatorComponent>())
 					skeleton = selected.GetComponent<AnimatorComponent>().Skeleton;
 			}
+			return skeleton;
+		}
+
+		// That skeleton loaded (null: none, or not loaded yet).
+		Ref<Skeleton> FindGraphSkeleton(EditorPanelContext& context, const AnimationGraphEditorState& state, Scene& scene)
+		{
+			const AssetHandle skeleton = FindGraphSkeletonHandle(context, state);
 			AssetManagerBase* manager = scene.GetAssetManager();
 			return skeleton.IsValid() && manager ? manager->GetAsset<Skeleton>(skeleton) : nullptr;
+		}
+
+		// A graph without nodes (comments aside): what "Start from the model's clips" fills.
+		bool IsRootGraphEmpty(const AnimationGraphDocument& document)
+		{
+			return document.Data && !document.Data->Graphs.empty() && document.Data->Graphs.front().Nodes.empty();
 		}
 
 		bool PlaysController(const Entity& entity, AssetHandle controller)
@@ -219,9 +238,90 @@ namespace Strata
 			}
 		}
 		const std::string& problem = resolved->Controller->GetGraphProblem();
-		if (!problem.empty())
+		// A graph whose Result takes no pose yet (a new one) is not broken: it says what to do next.
+		if (!problem.empty() && IsAwaitingRootPose(*resolved->Document.Data))
+			UI::Banner("AnimationGraph.Problem", Icons::Info, "Connect a pose to Result", colors.Info);
+		else if (!problem.empty())
 			UI::Banner("AnimationGraph.Problem", Icons::TriangleAlert, fmt::format("The graph does not compile: {}", problem), colors.Warning);
+		if (IsRootGraphEmpty(resolved->Document))
+			DrawStartFromClips(context, resolved->Document);
 		m_View.Draw(*m_State, resolved->Document);
+	}
+
+	const AnimationGraphPanel::StartClips& AnimationGraphPanel::GetStartClips(EditorPanelContext& context)
+	{
+		EditorAssetManager* assets = context.Context.GetAssetManager();
+		const AssetHandle skeleton = FindGraphSkeletonHandle(context, *m_State);
+		const uint64_t changeVersion = assets ? assets->GetChangeVersion() : 0;
+		if (m_StartClips.Skeleton == skeleton && m_StartClips.ChangeVersion == changeVersion)
+			return m_StartClips;
+		m_StartClips = { skeleton, changeVersion, {}, {} };
+		const std::optional<AssetMetadata> skeletonMetadata = assets && skeleton.IsValid() ? assets->GetMetadata(skeleton) : std::nullopt;
+		if (!skeletonMetadata || !skeletonMetadata->IsSubAsset())
+			return m_StartClips;
+		const std::optional<AssetMetadata> model = assets->GetMetadata(skeletonMetadata->Parent);
+		if (!model)
+			return m_StartClips;
+		m_StartClips.Model = model->Name.empty() ? model->Path : model->Name;
+		for (const AssetHandle subAsset : assets->GetImportInfo(model->Handle).SubAssets)
+		{
+			const std::optional<AssetMetadata> metadata = assets->GetMetadata(subAsset);
+			if (metadata && metadata->Type == AssetType::AnimationClip)
+				m_StartClips.Clips.push_back({ subAsset, metadata->Name.empty() ? metadata->SubAssetKey : metadata->Name });
+		}
+		return m_StartClips;
+	}
+
+	nlohmann::json AnimationGraphPanel::MakeClipStateMachine(std::span<const ModelClip> clips, const glm::vec2& result)
+	{
+		// The canvas units between states, and from the machine to the Result (a node's width and a gap).
+		constexpr float c_StateSpacing = 240.0f;
+		constexpr float c_MachineOffset = 320.0f;
+		nlohmann::json states = nlohmann::json::array();
+		std::vector<std::string> names;
+		for (size_t index = 0; index < clips.size(); index++)
+		{
+			// State names are unique in their machine (what IAnimatorControl::Play names): a repeated clip name gets a number.
+			std::string name = clips[index].Name.empty() ? std::string("Clip") : clips[index].Name;
+			name = name.substr(0, AnimationGraphData::c_MaxNameLength);
+			const std::string base = name;
+			for (int suffix = 2; std::find(names.begin(), names.end(), name) != names.end(); suffix++)
+				name = fmt::format("{}{}", base, suffix);
+			names.push_back(name);
+			// Ids are the paste's own (it gives them fresh ones); any id of the document's form will do.
+			const std::string state = fmt::format("State{}", index);
+			const std::string node = fmt::format("Clip{}", index);
+			states.push_back({ { "Id", state }, { "Name", name },
+				{ "Position", { static_cast<float>(index % 4) * c_StateSpacing, static_cast<float>(index / 4) * c_StateSpacing * 0.5f } },
+				{ "Graph", { { "Nodes", { { { "Id", node }, { "Name", name }, { "Type", "Clip" }, { "Position", { 0.0f, 0.0f } },
+					{ "Properties", { { "Clip", UUIDToJson(clips[index].Clip) } } } } } },
+					{ "Links", { { { "From", node }, { "Pin", "Pose" }, { "To", AnimationGraphData::c_ResultNode } } } } } } });
+		}
+		const nlohmann::json machine = { { "Id", "Machine" }, { "Name", "Clips" }, { "Type", "StateMachine" },
+			{ "Position", { result.x - c_MachineOffset, result.y } },
+			{ "StateMachine", { { "EntryState", "State0" }, { "States", std::move(states) }, { "Transitions", nlohmann::json::array() } } } };
+		return { { "Nodes", { machine } },
+			{ "Links", { { { "From", "Machine" }, { "Pin", "Pose" }, { "To", AnimationGraphData::c_ResultNode } } } } };
+	}
+
+	void AnimationGraphPanel::DrawStartFromClips(EditorPanelContext& context, const AnimationGraphDocument& document)
+	{
+		const StartClips& start = GetStartClips(context);
+		std::string tooltip;
+		if (start.Model.empty())
+			tooltip = "Select an entity with an Animator (or choose a skeleton in the Bone Masks panel): its model's clips make the states";
+		else if (start.Clips.empty())
+			tooltip = fmt::format("{} has no animation clips", start.Model);
+		else
+			tooltip = fmt::format("A state machine with a state playing each of {}'s {} clips, linked to Result", start.Model, start.Clips.size());
+		UI::ButtonStyle style;
+		style.Enabled = !start.Clips.empty() && !context.Context.IsPlaying() && static_cast<bool>(document.Edit);
+		if (!UI::ActionButton("AnimationGraph.StartFromClips", Icons::Film, "Start from the model's clips", tooltip.c_str(), style))
+			return;
+		// One paste of the whole machine with its link to Result: one undo step.
+		const glm::vec2 result = document.Data->Graphs.front().ResultPosition;
+		if (!document.Edit("paste", { { "data", MakeClipStateMachine(start.Clips, result) } }))
+			ST_WARN("Start from the model's clips: the graph refused the state machine");
 	}
 
 	void AnimationGraphParametersPanel::OnImGuiRender(EditorPanelContext& context)

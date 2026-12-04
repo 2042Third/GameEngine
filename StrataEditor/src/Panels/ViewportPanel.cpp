@@ -1389,16 +1389,19 @@ namespace Strata
 		// A view whose rotation is locked (the quad view's axis views) pans where it would orbit or fly, as Blender's do.
 		const bool locked = camera.IsRotationLocked();
 		const bool flying = sub.Drag == CameraDrag::Fly && !locked;
-		// Fly mode hides the cursor and frees it from the screen edges; it comes back where it was.
-		if (flying && !m_CursorLocked)
+		// Fly mode hides the cursor and frees it from the screen edges once the mouse moves past the drag threshold; it comes
+		// back where it was. A right click that does not move (the view's context menu, KeymapActions::c_ContextMenu) leaves
+		// the cursor alone: it stays where the menu opens.
+		if (flying && IsAnyMouseDragPastThreshold() && !m_CursorLocked)
 		{
 			Input::SetCursorMode(CursorMode::Locked);
 			m_CursorLocked = true;
 		}
 
 		EditorCameraInput input;
-		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window).
-		if (sub.Drag != CameraDrag::None && !started)
+		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window), nor has a fly before
+		// the mouse moved past the threshold (a click's jitter turns nothing).
+		if (sub.Drag != CameraDrag::None && !started && (!flying || m_CursorLocked))
 			input.MouseDelta = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
 		if (!std::isfinite(input.MouseDelta.x) || !std::isfinite(input.MouseDelta.y))
 			input.MouseDelta = glm::vec2(0.0f);
@@ -1427,6 +1430,16 @@ namespace Strata
 			input.Fast = KeymapInput::IsDown(c_FlyFast);
 		}
 		camera.Update(input, io.DeltaTime, sub.Image.Size);
+	}
+
+	bool ViewportPanel::IsAnyMouseDragPastThreshold()
+	{
+		for (int button = 0; button < ImGuiMouseButton_COUNT; button++)
+		{
+			if (ImGui::IsMouseDown(button) && ImGui::IsMouseDragPastThreshold(button))
+				return true;
+		}
+		return false;
 	}
 
 	void ViewportPanel::EndCameraDrag(SubView& sub)

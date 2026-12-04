@@ -4324,6 +4324,57 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   code through `UI::TextureImage`, which shows sRGB, grayscale and two-channel normal map layouts as materials read them
   (`ImGuiTextureDisplay`). Property widgets come from `UI/PropertyWidgets.h` (`DrawPropertyWidget` with
   `PropertyWidgetOptions` for mixed values, axis resets and probe keys).
+- **Numbers are never cut.** A number field drops decimals to fit (`FitNumber`: three down to none), never integer
+  digits; vector fields stack one row per axis when side by side would not show five digits (`FitsFiveDigits`; colors
+  stay on one row); the label column of a property table fits its longest label this frame or the last (window storage,
+  instance 0 of the table; clamped to 4 font sizes, half the width and, while that still leaves 7 font sizes for labels,
+  what leaves three five-digit axis fields beside it; a table's first frame starts within these limits, so nothing moves a
+  frame later), keeps the width a person dragged it to, and a label it still cuts shows whole in its tooltip.
+  `Editor.UI.Daily.Numbers` checks 1280, 1920 and 2560 wide windows.
+- **Typing a number:** a click without movement (a release under the drag threshold) types into the field, as Ctrl+click
+  did; a drag still drags. The text is evaluated by `Editor/NumericExpression` (+ - * /, parentheses, unary minus, a
+  leading +, * or / relative to the value, in the C locale's form) on Enter or a click elsewhere; Escape, garbage, a
+  division by zero or an overflow leave the value. Units are the field's kind only (`NumericExpression::Units`: lengths m,
+  cm and mm, rotations deg, counts and colours none). A field showing mixed values takes absolute numbers only (a
+  relative one would differ per entity). Integers round and clamp to their range. Tab ends the field and types into the
+  next axis (`TypeNextAxis`); a double click selects the whole text. What is typed belongs to its target
+  (`UI::TypingTargetScope`: the Inspector's selection version and scene, the Asset tab's asset): when the target changes
+  before it is confirmed, it is dropped. One undo step per typed value.
+- **The field menu:** a right click on a generic row's label or value (a drawer's value too) opens `FieldMenu`
+  (`InspectorPanel::DrawFieldMenu`): Copy (the value as `{"Strata": {"Format": "PropertyValue"}, "Type", "AssetType",
+  "Value"}`, `EditorActions::CopyPropertyValue`), Paste (only a value of the same type, and of the same asset type for
+  assets, read back through `PropertyValueFromJson`) and Reset to Default (the registration's default), each through
+  `SetPropertyWithUndo` for every selected entity in one undo step, then Apply to Prefab and Revert while the property
+  is an override (`DrawPropertyOverrideItems`). Probes `Inspector.<Component>.<Property>.Copy`, `.Paste`, `.Reset`.
+  Over a field (label or value) the keymap actions `inspector.copyValue` (Ctrl+C), `inspector.pasteValue` (Ctrl+V) and
+  `inspector.resetValue` (Backspace) do the same (`KeymapInput::Route::Hovered`: they win over the focused panel's
+  shortcuts, so Ctrl+V over a field never pastes entities into the view); never while a field types or drags.
+- **Model size:** `asset.import` and `asset.info` report `warnings` (and `asset.info` `suggestedScale`) for a model whose
+  longest side exceeds 50 m or is under 1 cm (`Editor/ModelSize`, measured by `AssetBounds`, which answers pending while
+  an import of the asset is queued or not applied, so a new Scale's size is never the old import's); `asset.import`
+  measures the first 16 models it made (each measure loads a model) and lists them in `warnedModels`. No Scale is
+  suggested beyond the importer's range (`GltfImporter::c_MinImportScale`, `c_MaxImportScale`). The model's Asset tab shows
+  its size at its top, with the warning's short `Summary` (the agents' `Message` as its tooltip) and a "Set Scale to
+  0.01" button (`asset.setImportSettings` through the runner; its error under it), worked out again only when the asset
+  manager's change or content version moves (`AssetInspectorPanel::GetModelSize`). Files dropped on the Content Browser
+  report the warnings (`ContentBrowserPanel::ReportImportWarnings`: logged, a toast, the first such model inspected).
+  A material's Asset tab shows its lit preview (`ThumbnailCache`) above
+  its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
+  documents). The manual's page is `Docs/Manual/Importing.md`.
+- **Entity menus are shared:** `SceneHierarchyPanel::DrawEntityMenuItems` draws the Hierarchy's row menu and the Scene
+  view's context menu (`Panels/ViewportMenuTools`: a right click without movement, `viewport.contextMenu`; a right
+  press another tool took opens nothing), and `DrawCreateMenu` the Create menus (the view's Shift+A, `viewport.addMenu`,
+  rests the new entity on the surface under the mouse). The selection items (Deselect All, Select Children, Hierarchy and
+  Parent, Group through `entity.group`, Parent to Active and Clear Parent through `entity.setParent`) are
+  `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the keymap actions
+  `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and `selection.clearParent`
+  (Blender Alt+P); Group from an entity menu starts renaming the group. The Scene view's fly drag locks the cursor only
+  once the right button moved past the drag threshold, so a right click leaves the cursor where its menu opens. An
+  animation graph with nothing but its Result draws "Right-click or Shift+A to add a node" (`graph.addNode` opens the
+  node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to Result", and "Start from
+  the model's clips" pastes a state machine with a state playing each clip of the model whose skeleton the graph is shown
+  on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`: one undo step; paste keeps a
+  pasted node's links into the graph's results, replacing the result's link).
 
 ### Shortcuts and editor status
 

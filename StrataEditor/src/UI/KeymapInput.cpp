@@ -98,7 +98,9 @@ namespace Strata::KeymapInput
 						return ImGui::IsKeyPressed(key, repeat);
 					// Routed shortcuts are asked every frame (ImGui gives the route in the frame after it was asked for), with
 					// the modifiers the chord takes now: its own, or those held when it takes more.
-					ImGuiInputFlags flags = route == Route::Global ? ImGuiInputFlags_RouteGlobal : ImGuiInputFlags_RouteFocused;
+					ImGuiInputFlags flags = route == Route::Focused ? ImGuiInputFlags_RouteFocused : ImGuiInputFlags_RouteGlobal;
+					if (route == Route::Hovered)
+						flags |= ImGuiInputFlags_RouteOverFocused;
 					if (repeat)
 						flags |= ImGuiInputFlags_Repeat;
 					const KeyModifier modifiers = chord.Accepts(held) ? held : chord.Modifiers;

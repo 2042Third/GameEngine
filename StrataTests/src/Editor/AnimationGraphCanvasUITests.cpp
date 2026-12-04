@@ -322,6 +322,48 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		CHECK(canvas.Data.FindNode("Offset") == nullptr);
 	}
 
+	TEST_CASE("An empty graph says how to add a node below its Result, and Shift+A opens the node menu at the mouse")
+	{
+		CanvasHarness canvas({ { "Nodes", nlohmann::json::array() }, { "ResultPosition", { 0, 0 } } });
+		const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("AnimationGraph.EmptyHint");
+		REQUIRE(hint.has_value());
+		CHECK(hint->Text == AnimationGraphCanvas::c_EmptyGraphHint);
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		CHECK(std::abs(hint->GetCenter().x - display.x * 0.5f) <= 2.0f);
+		// The Result node is framed in the middle: the hint sits just below it, never over it.
+		const std::pair<ImVec2, ImVec2> result = canvas.Canvas.FindNodeRect("$Result").value();
+		CHECK(result.first.y < display.y * 0.5f);
+		CHECK(result.second.y > display.y * 0.5f);
+		CHECK(hint->Min.y >= result.second.y);
+		CHECK(hint->Min.y - result.second.y <= ImGui::GetFontSize() * 2.0f);
+
+		// The canvas takes the keyboard once clicked; Shift+A opens the menu, whose node lands where the mouse was.
+		const glm::vec2 target(-200.0f, 120.0f);
+		canvas.Click(canvas.Canvas.CanvasToScreen(target));
+		canvas.Harness.SetKey(ImGuiMod_Shift, true);
+		canvas.Harness.SetKey(ImGuiKey_LeftShift, true);
+		canvas.Frames(1);
+		canvas.Harness.SetKey(ImGuiKey_A, true);
+		canvas.Frames(1);
+		canvas.Harness.SetKey(ImGuiKey_A, false);
+		canvas.Harness.SetKey(ImGuiKey_LeftShift, false);
+		canvas.Harness.SetKey(ImGuiMod_Shift, false);
+		canvas.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Menu.Search").has_value());
+		canvas.Harness.TypeText("const");
+		canvas.Frames(2);
+		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("AnimationGraph.Menu.Type.Test.ConstFloat");
+		REQUIRE(item.has_value());
+		canvas.Click(item->GetCenter());
+		REQUIRE(canvas.Canvas.GetSelection().size() == 1);
+		const AnimationGraphNode* node = canvas.Data.FindNode(canvas.Canvas.GetSelection()[0]);
+		REQUIRE(node != nullptr);
+		CHECK(std::abs(node->Position.x - target.x) <= 1.0f);
+		CHECK(std::abs(node->Position.y - target.y) <= 1.0f);
+		canvas.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.EmptyHint").has_value());
+	}
+
 	TEST_CASE("The menu of a node with dynamic inputs adds and removes them within the type's range")
 	{
 		CanvasHarness canvas({ { "Nodes", { { { "Id", "Blend" }, { "Type", "Test.Blend" }, { "DynamicInputs", 2 } } } }, { "ResultPosition", { 400, 0 } } });
@@ -786,5 +828,91 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		editor.Frames(2);
 		CHECK(panel->GetState().GetLocation() == AnimationGraphNavigation::Location());
 		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history);
+	}
+
+	TEST_CASE("An empty graph says what to do next and starts from its model's clips: a state per clip, linked to Result, in one undo step")
+	{
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAnimationGraphStartClips"));
+		constexpr const char* c_ArmSkeleton = "03B1B955BE45291A";
+		constexpr AssetHandle c_ArmModel = UUID(0xF7A000000000000Bull);
+		const AssetHandle graph = *UUIDFromJson(editor.Run("animgraph.create", { { "path", "Animations/Fresh.stanimator" } })["controller"]);
+		REQUIRE(editor.Context().SetInspectedAsset(graph));
+		editor.Layer->GetPanels().Focus(EditorPanels::c_AnimationGraph);
+		AnimationGraphPanel* panel = editor.Layer->GetPanels().Get<AnimationGraphPanel>(EditorPanels::c_AnimationGraph);
+		REQUIRE(panel != nullptr);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.StartFromClips").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.Problem").has_value());
+		// Unfinished, not broken: what to do, not why it does not compile.
+		CHECK(UI::ItemProbe::Find("AnimationGraph.Problem")->Text == "Connect a pose to Result");
+		// No animator selected: no model to take clips from.
+		REQUIRE(UI::ItemProbe::Find("AnimationGraph.StartFromClips").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.StartFromClips")->Enabled);
+
+		// The arm's clips, in its model's order.
+		EditorAssetManager& assets = *editor.Context().GetAssetManager();
+		std::vector<AssetHandle> clips;
+		for (const AssetHandle subAsset : assets.GetImportInfo(c_ArmModel).SubAssets)
+		{
+			const std::optional<AssetMetadata> metadata = assets.GetMetadata(subAsset);
+			if (metadata && metadata->Type == AssetType::AnimationClip)
+				clips.push_back(subAsset);
+		}
+		REQUIRE_FALSE(clips.empty());
+		const nlohmann::json rig = editor.Run("entity.create", { { "name", "Rig" }, { "components", { { "Animator", { { "Skeleton", c_ArmSkeleton },
+			{ "Controller", UUIDToJson(graph) } } } } } });
+		editor.Context().Select(*UUIDFromJson(rig["id"]));
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> button = UI::ItemProbe::Find("AnimationGraph.StartFromClips");
+			return button && button->Enabled;
+		}));
+		const size_t history = editor.Context().GetUndoStack().GetHistory().size();
+		REQUIRE(editor.Click("AnimationGraph.StartFromClips"));
+		editor.Frames(2);
+		CHECK(editor.Context().GetUndoStack().GetHistory().size() == history + 1);
+		const Ref<AnimationController> controller = AssetManager::GetAsset<AnimationController>(graph);
+		REQUIRE(controller);
+		INFO(controller->GetGraphProblem());
+		CHECK(controller->GetGraphProblem().empty());
+		const AnimationGraphData& data = *controller->GetGraphData();
+		REQUIRE(data.StateMachines.size() == 1);
+		const AnimationStateMachine& machine = data.StateMachines.front();
+		REQUIRE(machine.States.size() == clips.size());
+		CHECK(machine.EntryState == machine.States.front().Id);
+		for (size_t index = 0; index < clips.size(); index++)
+		{
+			const AnimationFlowGraph& state = data.Graphs[machine.States[index].Graph];
+			REQUIRE(state.Nodes.size() == 1);
+			CHECK(state.Nodes.front().Type == "Clip");
+			CHECK(state.Links.size() == 1);
+		}
+		const std::vector<AnimationGraphLink>& root = data.Graphs.front().Links;
+		CHECK(std::any_of(root.begin(), root.end(), [&machine](const AnimationGraphLink& link)
+		{
+			return link.From == machine.Node && link.To == AnimationGraphData::c_ResultNode;
+		}));
+		// Done: the hint and the button are gone.
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.Problem").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AnimationGraph.StartFromClips").has_value());
+		editor.RunToCompletion("edit.undo");
+		editor.Frames(2);
+		CHECK(AssetManager::GetAsset<AnimationController>(graph)->GetGraphData()->GetNodeCount() == 0);
+	}
+
+	TEST_CASE("The clip state machine names its states after the clips, numbering repeats, the first state the entry")
+	{
+		const std::vector<AnimationGraphPanel::ModelClip> clips = { { UUID(1), "Walk" }, { UUID(2), "Walk" }, { UUID(3), "" } };
+		const nlohmann::json fragment = AnimationGraphPanel::MakeClipStateMachine(clips, glm::vec2(320.0f, 0.0f));
+		REQUIRE(fragment["Nodes"].size() == 1);
+		const nlohmann::json& machine = fragment["Nodes"][0]["StateMachine"];
+		REQUIRE(machine["States"].size() == 3);
+		CHECK(machine["States"][0]["Name"] == "Walk");
+		CHECK(machine["States"][1]["Name"] == "Walk2");
+		CHECK(machine["States"][2]["Name"] == "Clip");
+		CHECK(machine["EntryState"] == machine["States"][0]["Id"]);
+		CHECK(fragment["Nodes"][0]["Position"][0].get<float>() < 320.0f);
+		REQUIRE(fragment["Links"].size() == 1);
+		CHECK(fragment["Links"][0]["To"] == "$Result");
 	}
 }

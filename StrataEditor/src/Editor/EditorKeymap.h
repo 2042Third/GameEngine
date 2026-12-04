@@ -29,11 +29,12 @@ namespace Strata
 		Timeline,          // Timelines (the clip timeline)
 		ContentBrowser,    // The Content Browser
 		Graph,             // The animation graph's canvases
-		Performance        // The Performance panel
+		Performance,       // The Performance panel
+		Inspector          // The Inspector's field under the mouse
 	};
 
 	// "global", "selection", "viewport", "viewportFly", "viewportOperation", "gameView", "hierarchy", "timeline",
-	// "contentBrowser", "graph", "performance".
+	// "contentBrowser", "graph", "performance", "inspector".
 	const char* KeymapScopeToString(KeymapScope scope);
 	// Whether actions of the two scopes can be read in one frame, so that a chord bound in both would do two things: the same
 	// scope, Global with every scope, and Selection with the panels that handle it (Viewport, Hierarchy).

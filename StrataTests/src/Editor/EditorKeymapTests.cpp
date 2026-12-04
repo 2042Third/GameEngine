@@ -8,6 +8,7 @@
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/ViewportKeys.h"
+#include "Panels/ViewportMenuTools.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
@@ -347,6 +348,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "file.saveSceneAs", "Ctrl+Shift+S" }, { "file.openScene", "Ctrl+O" }, { "scripts.build", "Ctrl+B" },
 			{ "selection.delete", "Delete" }, { "selection.duplicate", "Ctrl+D" }, { "selection.copy", "Ctrl+C" }, { "selection.cut", "Ctrl+X" },
 			{ "selection.paste", "Ctrl+V" }, { "selection.selectAll", "Ctrl+A" }, { "selection.dropToGround", "End" }, { "selection.rename", "F2" },
+			{ "selection.deselectAll", "Escape" }, { "selection.parentToActive", "" }, { "selection.clearParent", "" },
 			{ "viewport.gizmoNone", "Q" }, { "viewport.gizmoMove", "W" }, { "viewport.gizmoRotate", "E" }, { "viewport.gizmoScale", "R" },
 			{ "viewport.frameSelection", "F, KPDecimal" }, { "viewport.frameAll", "Home" }, { "viewport.gameCamera", "F8, KP0" },
 			{ "viewport.viewFront", "KP1" }, { "viewport.viewBack", "Ctrl+KP1" }, { "viewport.viewRight", "KP3" }, { "viewport.viewLeft", "Ctrl+KP3" },
@@ -362,7 +364,8 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.pivotMenu", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
 			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.clearTranslation", "" }, { "viewport.clearRotation", "" },
 			{ "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.snapSurface", "Shift" },
-			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" },
+			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" }, { "viewport.contextMenu", "RightClick" },
+			{ "viewport.addMenu", "Shift+A" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
 			{ "viewport.cancelOperation", "Escape, RightPress" }, { "viewport.confirmOperation", "Any+Enter, Any+KPEnter, Any+LeftPress" },
@@ -370,11 +373,13 @@ TEST_SUITE("Editor.Keymap")
 			{ "transform.planeY", "Shift+Y" }, { "transform.planeZ", "Shift+Z" }, { "transform.erase", "Any+Backspace" }, { "transform.precise", "Shift" }, { "gameView.releaseInput", "Any+Shift+F1" },
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
-			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" },
-			{ "performance.pause", "Space" } };
+			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" }, { "graph.addNode", "Shift+A" },
+			{ "performance.pause", "Space" }, { "inspector.copyValue", "Ctrl+C" }, { "inspector.pasteValue", "Ctrl+V" },
+			{ "inspector.resetValue", "Backspace" } };
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
-		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping.
+		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
+		// deselects, Ctrl+P and Alt+P parent and clear the parent.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
@@ -382,12 +387,13 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
 			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
 			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
-			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" } };
+			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
+			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" } };
 		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
-			{ EditorKeymap::c_StrataPreset, { "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove",
-				"viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.toggleSnap", "viewport.toolMenu" } },
+			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "viewport.clearRotation", "viewport.clearScale",
+				"viewport.clearTranslation", "viewport.duplicateMove", "viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.toggleSnap", "viewport.toolMenu" } },
 			{ EditorKeymap::c_BlenderPreset, { "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
 				"viewport.gizmoScale", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
@@ -553,6 +559,9 @@ TEST_SUITE("Editor.UI.Keymap")
 		REQUIRE(keymap.AddAction("test.cursor", "Cursor", KeymapScope::Viewport));
 		REQUIRE(keymap.Bind("test.cursor", KeyChord::FromMouseClick(Mouse::ButtonRight, KeyModifier::Shift)));
 		std::vector<Scope<ViewportTool>>& tools = view.GetPanel().GetTools();
+		// The view's own menu (viewport.contextMenu) would open on the click and take the next press, as a menu does: this
+		// test is about where the chords go (the menu itself: Editor.UI.Daily.ViewMenus).
+		std::erase_if(tools, [](const Scope<ViewportTool>& tool) { return dynamic_cast<const ViewportContextMenuTool*>(tool.get()) != nullptr; });
 		tools.push_back(CreateScope<ProbeTool>(std::vector<std::string> { "test.menu", "test.cursor" }));
 		ProbeTool& probe = static_cast<ProbeTool&>(*tools.back());
 		EditorCamera& camera = view.GetCamera();

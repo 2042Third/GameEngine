@@ -77,6 +77,15 @@ namespace Strata
 			BindPreset(keymap, c_SelectAll, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::A) });
 			Add(keymap, c_DropToGround, "Drop to Ground", KeymapScope::Selection, { KeyChord::FromKey(Key::End) });
 			Add(keymap, c_Rename, "Rename", KeymapScope::Selection, { KeyChord::FromKey(Key::F2) });
+			// Blender's own: Alt+A deselects, Ctrl+P parents to the active object, Alt+P clears the parent. Strata's Esc
+			// deselects (as Unity's does not, but as the Scene view's tools cancel), and parenting has no key there (Ctrl+P plays).
+			Add(keymap, c_DeselectAll, "Deselect All", KeymapScope::Selection, {});
+			BindPreset(keymap, c_DeselectAll, EditorKeymap::c_StrataPreset, { KeyChord::FromKey(Key::Escape) });
+			BindPreset(keymap, c_DeselectAll, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::A, c_Alt) });
+			Add(keymap, c_ParentToActive, "Parent to Active", KeymapScope::Selection, {});
+			BindPreset(keymap, c_ParentToActive, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::P, c_Ctrl) });
+			Add(keymap, c_ClearParent, "Clear Parent", KeymapScope::Selection, {});
+			BindPreset(keymap, c_ClearParent, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::P, c_Alt) });
 		}
 
 		void RegisterViewportActions(EditorKeymap& keymap)
@@ -146,6 +155,10 @@ namespace Strata
 			// flies), Shift+S opens its menu.
 			Add(keymap, c_PlaceCursor, "Place the 3D Cursor", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight, c_Shift) });
 			Add(keymap, c_CursorMenu, "3D Cursor Menu", KeymapScope::Viewport, { KeyChord::FromKey(Key::S, c_Shift) });
+			// A right click that did not move opens the menu of what is selected (a right drag flies); Shift+A the Create
+			// menu at the mouse, as in Blender.
+			Add(keymap, c_ContextMenu, "Context Menu", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight) });
+			Add(keymap, c_AddMenu, "Add (Create Menu)", KeymapScope::Viewport, { KeyChord::FromKey(Key::A, c_Shift) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });
@@ -201,11 +214,21 @@ namespace Strata
 			Add(keymap, c_GraphCopy, "Copy", KeymapScope::Graph, { KeyChord::FromKey(Key::C, c_Ctrl) });
 			Add(keymap, c_GraphPaste, "Paste", KeymapScope::Graph, { KeyChord::FromKey(Key::V, c_Ctrl) });
 			Add(keymap, c_GraphFrameAll, "Frame All", KeymapScope::Graph, { KeyChord::FromKey(Key::F) });
+			Add(keymap, c_GraphAddNode, "Add Node", KeymapScope::Graph, { KeyChord::FromKey(Key::A, c_Shift) });
 		}
 
 		void RegisterPerformanceActions(EditorKeymap& keymap)
 		{
 			Add(keymap, c_PerformancePause, "Pause / Resume", KeymapScope::Performance, { KeyChord::FromKey(Key::Space) });
+		}
+
+		void RegisterInspectorActions(EditorKeymap& keymap)
+		{
+			// Over a field of the Inspector (the mouse decides, not the keyboard focus): its value is copied, pasted or reset,
+			// as Blender's buttons do; elsewhere the same chords copy and paste the selection.
+			Add(keymap, c_FieldCopy, "Copy Value", KeymapScope::Inspector, { KeyChord::FromKey(Key::C, c_Ctrl) });
+			Add(keymap, c_FieldPaste, "Paste Value", KeymapScope::Inspector, { KeyChord::FromKey(Key::V, c_Ctrl) });
+			Add(keymap, c_FieldReset, "Reset to Default", KeymapScope::Inspector, { KeyChord::FromKey(Key::Backspace) });
 		}
 
 	}
@@ -221,6 +244,7 @@ namespace Strata
 		RegisterContentBrowserActions(keymap);
 		RegisterGraphActions(keymap);
 		RegisterPerformanceActions(keymap);
+		RegisterInspectorActions(keymap);
 	}
 
 }

@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Editor/EditorPlacement.h"
+#include "Panels/ViewportTool.h"
+
+#include <optional>
+
+namespace Strata
+{
+
+	// The Scene view's menus at the mouse, as Blender's. Each opens its popup in Draw (the view's window) and closes it like
+	// any menu; what they create or change goes through commands (one undo step each).
+
+	// A right click that did not move (KeymapActions::c_ContextMenu; a right drag flies) opens the menu of the selection
+	// (SceneHierarchyPanel::DrawEntityMenuItems, recorded as "ViewportMenu.<Item>"), or the Create menu when nothing is
+	// selected, whose entity rests on the surface under the click. A right press another tool took (it cancels a gizmo
+	// drag) opens nothing on its release.
+	class ViewportContextMenuTool : public ViewportTool
+	{
+	public:
+		ViewportToolInput HandleInput(const ViewportToolContext& context) override;
+		bool Draw(const ViewportToolContext& context) override;
+		bool IsActive() const override { return false; }
+		void Reset(EditorContext& context) override;
+	private:
+		bool m_PressOpens = false; // The right button went down over the view with the mouse unclaimed
+		bool m_Open = false;       // Open the popup in the next Draw
+		std::optional<EditorPlacement::Surface> m_Surface; // Under the click (the Create menu's entity rests on it)
+	};
+
+	// Shift+A over the view (KeymapActions::c_AddMenu) opens the Create menu at the mouse, recorded as "Create.<Preset>" as every Create menu:
+	// the new entity rests on the surface under the mouse.
+	class ViewportAddMenuTool : public ViewportTool
+	{
+	public:
+		ViewportToolInput HandleInput(const ViewportToolContext& context) override;
+		bool Draw(const ViewportToolContext& context) override;
+		bool IsActive() const override { return false; }
+		void Reset(EditorContext& context) override;
+	private:
+		bool m_Open = false;
+		std::optional<EditorPlacement::Surface> m_Surface;
+	};
+
+}

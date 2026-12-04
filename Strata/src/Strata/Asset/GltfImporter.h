@@ -29,6 +29,11 @@ namespace Strata
 	class GltfImporter final : public AssetImporter
 	{
 	public:
+		// The range of the Scale setting, which editors offer and asset.setImportSettings accepts (a .meta written by hand may
+		// hold any positive scale, which imports).
+		static constexpr float c_MinImportScale = 0.0001f;
+		static constexpr float c_MaxImportScale = 10000.0f;
+
 		AssetType GetType() const override { return AssetType::Model; }
 		std::string GetName() const override { return "glTF"; }
 		std::vector<std::string> GetExtensions() const override { return { ".gltf", ".glb" }; }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/EditorPlacement.h"
 #include "Editor/HierarchyView.h"
 #include "UI/EditorPanelRegistry.h"
 
@@ -17,7 +18,9 @@ namespace Strata
 {
 
 	class EditorCommandRegistry;
+	class EditorCommandRunner;
 	class EditorContext;
+	class Entity;
 	class Scene;
 
 	// The active scene's entities as a tree, drawn from the rows of a HierarchyView, so a frame draws only the rows in
@@ -45,10 +48,34 @@ namespace Strata
 		void OnImGuiRender(EditorPanelContext& context) override;
 		void OnHidden(EditorPanelContext& context) override;
 
+		// What a menu's chosen action is handed to (the Hierarchy runs it after its rows, so the scene never changes while they
+		// are drawn); empty runs it at once.
+		using MenuSchedule = std::function<void(std::function<void()>)>;
+
 		// Menu items creating entity presets (entity.create) under `parent` (null: top level). With `schedule`, the
-		// chosen action is handed to it instead of running immediately (callers that are iterating the scene).
-		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent,
-			const std::function<void(std::function<void()>)>& schedule = {});
+		// chosen action is handed to it instead of running immediately (callers that are iterating the scene). A top-level
+		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the surface under the view's
+		// pivot.
+		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent, const MenuSchedule& schedule = {},
+			const std::optional<EditorPlacement::Surface>& at = std::nullopt);
+
+		// What only the Hierarchy offers in the entity menu: renaming in place and expanding a row's subtree (empty: the
+		// items are left out).
+		struct EntityMenuHooks
+		{
+			std::function<void(UUID)> Rename;
+			std::function<void(UUID, bool)> SetExpanded;
+		};
+		// The items of an entity's menu (the Hierarchy's row menu and the Scene view's context menu, shared), what is done to
+		// the selection first as in Blender's object menu: Rename, Duplicate, Copy, Cut, Paste, the selection's Select submenu
+		// (Children, Hierarchy, Parent, Deselect All), Group, Parent to Active, Clear Parent, then Create Child, Create Empty
+		// Child, the prefab items, Make Area Light and Delete. The items act on the selection (which holds the entity); recorded
+		// as "<probePrefix>.<Item>" (the prefab items as "<probePrefix>.Prefab.<Item>").
+		static void DrawEntityMenuItems(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene,
+			Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, const EntityMenuHooks& hooks = {});
+		// Create Prefab, and for entities of prefab instances Apply, Revert, Unpack, Select Prefab Root and Show Prefab Asset.
+		static void DrawPrefabMenuItems(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, Entity entity,
+			const MenuSchedule& schedule, std::string_view probePrefix);
 
 		// Starts renaming an entity in place: its row is revealed and shows a text field from the next frame on.
 		void BeginRename(UUID entity);
@@ -88,8 +115,6 @@ namespace Strata
 		void DrawRow(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, size_t row);
 		void DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right);
 		void DrawRowContextMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, const HierarchyRow& row);
-		// Create Prefab, and for entities of prefab instances Apply, Revert, Unpack, Select Prefab Root and Show Prefab Asset.
-		void DrawPrefabMenuItems(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, const HierarchyRow& row);
 		void AcceptRowDrops(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, size_t row, const ImVec2& min, const ImVec2& max);
 		void AcceptBackgroundDrops(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene);
 		void ApplySelectionRequests(EditorContext& context, const Scene& scene, const ImGuiMultiSelectIO& io);

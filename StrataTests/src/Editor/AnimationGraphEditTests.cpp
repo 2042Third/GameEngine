@@ -474,6 +474,26 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		Refuse(data, "paste", { { "data", { { "Nodes", { { { "Id", "A" }, { "Type", "Test.Bool" } }, { { "Id", "A" }, { "Type", "Test.Bool" } } } } } } });
 	}
 
+	TEST_CASE("A pasted node's link into the graph's result comes along and replaces the result's link")
+	{
+		AnimationGraphData data = MakeFlowDocument();
+		Edit(data, "connect", { { "from", "Clock" }, { "to", "$Result" }, { "pin", "Pose" } });
+		const nlohmann::json fragment = { { "Nodes", { { { "Id", "Clock" }, { "Type", "Test.Clock" }, { "Position", { 0, 0 } } } } },
+			{ "Links", { { { "From", "Clock" }, { "To", "$Result" }, { "Pin", "Pose" } } } } };
+		const nlohmann::json pasted = Edit(data, "paste", { { "data", fragment } })["ids"];
+		CHECK(pasted["Clock"] == "Clock2");
+		CHECK(HasLink(data, "Clock2", "$Result", "Pose"));
+		CHECK_FALSE(HasLink(data, "Clock", "$Result", "Pose"));
+		const std::vector<AnimationGraphLink>& links = data.Graphs[0].Links;
+		CHECK(std::count_if(links.begin(), links.end(), [](const AnimationGraphLink& link) { return link.To == "$Result"; }) == 1);
+		// A link into the result from a node that is not pasted is still left out.
+		const nlohmann::json foreign = { { "Nodes", { { { "Id", "Other" }, { "Type", "Test.Clock" }, { "Position", { 0, 0 } } } } },
+			{ "Links", { { { "From", "Clock" }, { "To", "$Result" }, { "Pin", "Pose" } } } } };
+		Edit(data, "paste", { { "data", foreign } });
+		CHECK(HasLink(data, "Clock2", "$Result", "Pose"));
+		CHECK_FALSE(HasLink(data, "Clock", "$Result", "Pose"));
+	}
+
 	TEST_CASE("MakeUniqueId replaces what ids may not hold and numbers taken ids")
 	{
 		AnimationGraphData data = MakeFlowDocument();

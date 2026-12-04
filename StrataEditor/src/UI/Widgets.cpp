@@ -727,7 +727,8 @@ namespace Strata::UI
 		ImGui::EndDisabled();
 
 		ShowTooltip(tooltip);
-		ItemProbe::Record(id, style.Enabled);
+		// The label as the probe's text: tests read what a button says (e.g. the Scale it sets).
+		ItemProbe::Record(id, style.Enabled, 0, label);
 		return pressed;
 	}
 

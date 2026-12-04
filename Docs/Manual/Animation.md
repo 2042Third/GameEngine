@@ -33,6 +33,10 @@ selected node, state or transition), **Validation**, **Bone masks** and **Debugg
 play](#checking-it-in-play)). A banner says why the graph does not compile
 while it does not; the character then plays its Animator's clip instead.
 
+- **Starting a graph:** a new graph has only its result; the banner says "Connect a pose to Result". Select a
+  character (an entity with an Animator) and press **Start from the model's clips**: it adds a state machine with a
+  state playing each of the character's model's clips (the first one is the state it starts in), linked to the result,
+  in one undo step. Add transitions between the states to switch them.
 - **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer. A graph
   opens fitted into the panel; **F** (or the frame button at the right end of the breadcrumbs) fits it again.
 - **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
