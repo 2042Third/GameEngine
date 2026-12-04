@@ -28,6 +28,8 @@ namespace Strata
 		constexpr float c_DialogWidthInFontSizes = 44.0f;
 		constexpr float c_DialogHeightInFontSizes = 28.0f;
 		constexpr float c_PresetChoiceInFontSizes = 10.0f;
+		// The Keymap preferences page's table: at least this tall (about a dozen rows).
+		constexpr float c_PageTableHeightInFontSizes = 18.0f;
 
 		constexpr const char* c_Unbound = "Unbound";
 
@@ -249,7 +251,8 @@ namespace Strata
 			UI::ItemProbe::Record("Preferences.Keymap.Conflicts", true, 0, std::to_string(m_Conflicts.size()));
 		}
 		ImGui::Spacing();
-		const float height = std::max(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y, ImGui::GetFontSize() * 6.0f);
+		// The rest of the page, and at least a dozen rows: the list is what the page is for.
+		const float height = std::max(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y, ImGui::GetFontSize() * c_PageTableHeightInFontSizes);
 		ImGui::PushItemWidth(width);
 		m_Table.Draw(keymap, "Preferences.Keymap", height);
 		ImGui::PopItemWidth();

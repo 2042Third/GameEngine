@@ -9,6 +9,7 @@
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
@@ -1446,17 +1447,20 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(rig.GetSelected() == rig.GetEntityID());
 	}
 
-	TEST_CASE("The Scene view's tools run in registration order, the gizmo first, each seeing what the ones before it claimed")
+	TEST_CASE("The Scene view's tools run in registration order, the modal transform then the gizmo, each seeing what the ones before it claimed")
 	{
 		EditorRig rig;
 		HarnessEditor& editor = rig.GetEditor();
 		std::vector<Scope<ViewportTool>>& tools = rig.GetPanel().GetTools();
-		// The registration list (CreateViewportTools) starts with the transform gizmo, and the panel's tools are that list.
+		// The registration list (CreateViewportTools) starts with the modal transform and the transform gizmo, and the panel's
+		// tools are that list.
 		const std::vector<Scope<ViewportTool>> registered = CreateViewportTools();
-		REQUIRE_FALSE(registered.empty());
-		CHECK(dynamic_cast<const ViewportGizmoTool*>(registered.front().get()) != nullptr);
+		REQUIRE(registered.size() >= 2);
+		CHECK(dynamic_cast<const ViewportModalTool*>(registered[0].get()) != nullptr);
+		CHECK(dynamic_cast<const ViewportGizmoTool*>(registered[1].get()) != nullptr);
 		REQUIRE(tools.size() == registered.size());
-		CHECK(dynamic_cast<const ViewportGizmoTool*>(tools.front().get()) != nullptr);
+		CHECK(dynamic_cast<const ViewportModalTool*>(tools[0].get()) != nullptr);
+		CHECK(dynamic_cast<const ViewportGizmoTool*>(tools[1].get()) != nullptr);
 
 		std::vector<std::string> log;
 		tools.push_back(CreateScope<RecordingTool>("First", log, true));
@@ -1582,7 +1586,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		}
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		editor.Frames(2);
-		CHECK_FALSE(rig.GetPanel().GetTools().front()->IsActive());
+		CHECK_FALSE(rig.GetPanel().GetTools()[1]->IsActive());
 		after.TakeSawMouseClaimed();
 		after.TakeSawKeysClaimed();
 		after.TakeGizmoDisabled();

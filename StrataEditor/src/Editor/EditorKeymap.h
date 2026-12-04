@@ -184,6 +184,7 @@ namespace Strata
 		// Whether the action takes an input: `input` is what happened (its kind, key or button, and the modifiers held, not
 		// AnyModifiers). True when a chord of the action, in the active preset, is that input and accepts the modifiers, and
 		// no chord of another action whose scope overlaps the action's takes it more specifically (KeyChord::GetSpecificity).
+		// A ViewportOperation action yields only to other ViewportOperation actions: a running operation has the keys.
 		bool Takes(std::string_view action, const KeyChord& input) const;
 
 		const std::vector<std::string>& GetPresets() const { return m_Presets; }

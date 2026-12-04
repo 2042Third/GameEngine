@@ -27,10 +27,12 @@ namespace Strata
 
 	std::vector<Scope<ViewportTool>> CreateViewportTools()
 	{
-		// The order they run in: a tool sees what the ones before it claimed. One line per tool.
+		// The order they run in: a tool sees what the ones before it claimed. One line per tool. The modal transform comes
+		// first: while it runs, the keys and the mouse are its own (the gizmo is inert), and its G, R and S start nothing during
+		// a gizmo drag (another operation claims the keys).
 		std::vector<Scope<ViewportTool>> tools;
-		tools.push_back(CreateScope<ViewportGizmoTool>());
 		tools.push_back(CreateScope<ViewportModalTool>());
+		tools.push_back(CreateScope<ViewportGizmoTool>());
 		tools.push_back(CreateScope<ViewportToolKeys>());
 		return tools;
 	}

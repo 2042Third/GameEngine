@@ -96,11 +96,11 @@ namespace Strata
 		constexpr float c_HierarchyWidth = 0.15f;
 		constexpr float c_InspectorWidth = 0.20f;
 		constexpr float c_BottomHeight = 0.22f;
-		// At large UI scales (a 1600 x 900 window at 200%) the side panels keep room for their rows: at least this many text
-		// heights wide (a Hierarchy row's name about eighteen characters; an Inspector row's label and three numbers whole,
-		// 24 text heights from 1080p on), each at most c_MaxSideWidth of the width.
+		// The side panels keep room for their rows: at least this many text heights wide (a Hierarchy row's name about eighteen
+		// characters; an Inspector row's label and three numbers of eight characters whole, "-123.375", which a fifth of a
+		// 1920 x 1080 window at 100% cuts), each at most c_MaxSideWidth of the width.
 		constexpr float c_MinHierarchyFontSizes = 16.0f;
-		constexpr float c_MinInspectorFontSizes = 24.0f;
+		constexpr float c_MinInspectorFontSizes = 30.0f;
 		constexpr float c_MaxSideWidth = 0.3f;
 		// The status bar's pills grow back from their compact texts once the full ones fit with this margin, in font sizes, so
 		// that a frame time's digits cannot make them flicker between the two.
@@ -1397,8 +1397,10 @@ namespace Strata
 			else
 				StartPlay();
 		}
-		// Keys the running game receives (e.g. Delete, or Ctrl+D with Ctrl to crouch) must not edit the scene.
-		if (!m_Context.AcceptsEditShortcuts())
+		// Keys the running game receives (e.g. Delete, or Ctrl+D with Ctrl to crouch) must not edit the scene. Nor do the keys
+		// of a Scene view's running operation (Ctrl+Z constrains a modal transform to Z while Ctrl snaps): an undo, a save or
+		// another scene under it would act on its half-done change.
+		if (!m_Context.AcceptsEditShortcuts() || IsViewOperationRunning())
 			return;
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them.
 		if (KeymapInput::IsPressed(c_Undo, c_Global) && m_Context.GetUndoStack().CanUndo() && !m_Context.IsPlaying())
@@ -2145,7 +2147,10 @@ namespace Strata
 		ImGui::PopStyleVar();
 
 		// Transform tools at the left, play controls in the center, the script build at the right.
-		UI::DrawTransformToolbar(m_Context.GetViewport().GetToolSettings());
+		// Its choices go through viewport.setSettings, as the person's (the activity journal shows them, replays repeat them).
+		const nlohmann::json toolChange = UI::DrawTransformToolbar(m_Context.GetViewport().GetToolSettings());
+		if (!toolChange.empty())
+			RunEditorCommand(m_Context, m_Commands, "viewport.setSettings", toolChange);
 		const float buttonSize = ImGui::GetFrameHeight();
 		const float playWidth = buttonSize * 5.0f + style.ItemSpacing.x * 4.0f;
 		ImGui::SameLine();
@@ -2347,6 +2352,22 @@ namespace Strata
 		DrawKeyHints();
 	}
 
+	bool EditorLayer::IsViewOperationRunning()
+	{
+		for (size_t index = 0; index < m_Panels.GetCount(); index++)
+		{
+			ViewportPanel* view = dynamic_cast<ViewportPanel*>(m_Panels.Find(m_Panels.GetDescriptor(index).Id));
+			if (!view)
+				continue;
+			for (const Scope<ViewportTool>& tool : view->GetTools())
+			{
+				if (tool->IsActive())
+					return true;
+			}
+		}
+		return false;
+	}
+
 	KeymapHintArea EditorLayer::FindKeymapHintArea()
 	{
 		// A tool's operation takes the view's keys until it ends: its keys, wherever the mouse went.
@@ -2396,21 +2417,32 @@ namespace Strata
 	void EditorLayer::DrawKeyHints()
 	{
 		const KeymapHintArea area = FindKeymapHintArea();
-		const std::string& text = m_KeyHints.GetText(m_Context.GetKeymap(), area);
+		const EditorKeymap& keymap = m_Context.GetKeymap();
+		const std::string& text = m_KeyHints.GetText(keymap, area);
 		if (text.empty())
 			return;
 		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 4.0f);
+		const std::vector<size_t>& ends = m_KeyHints.GetEntryEnds(keymap, area);
+		if (area != m_KeyHintWidthsArea || keymap.GetVersion() != m_KeyHintWidthsVersion || ImGui::GetFontSize() != m_KeyHintWidthsFontSize
+			|| m_KeyHintWidths.size() != ends.size())
+		{
+			m_KeyHintWidths.clear();
+			for (size_t end : ends)
+				m_KeyHintWidths.push_back(ImGui::CalcTextSize(text.data(), text.data() + end).x);
+			m_KeyHintWidthsArea = area;
+			m_KeyHintWidthsVersion = keymap.GetVersion();
+			m_KeyHintWidthsFontSize = ImGui::GetFontSize();
+		}
 		// As many entries as fit, at the right: in a narrow window the pills come first.
 		const float available = ImGui::GetContentRegionAvail().x;
 		size_t shown = 0;
 		float width = 0.0f;
-		for (size_t end : m_KeyHints.GetEntryEnds(m_Context.GetKeymap(), area))
+		for (size_t index = 0; index < ends.size(); index++)
 		{
-			const float entryWidth = ImGui::CalcTextSize(text.data(), text.data() + end).x;
-			if (entryWidth > available)
+			if (m_KeyHintWidths[index] > available)
 				break;
-			shown = end;
-			width = entryWidth;
+			shown = ends[index];
+			width = m_KeyHintWidths[index];
 		}
 		if (shown == 0)
 			return;

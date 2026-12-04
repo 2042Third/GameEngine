@@ -21,10 +21,9 @@ namespace Strata::EditorKeymapSettings
 		section.Id = c_SettingsSection;
 		section.Title = "Keymap";
 		section.Category = "Editor";
-		section.Description = "Which keys and mouse buttons do what in the editor: the Strata preset (Unity-like: Alt+left drag orbits, "
-			"W/E/R pick the gizmos) or the Blender preset (the middle button orbits, G/R/S move, turn and scale at once, X deletes, "
-			"A selects all, Shift+Space and period open the tool and pivot menus, Play on F5). It applies at once; editor.shortcuts "
-			"lists the active map.";
+		// People read it at the top of the page, above the preset's own explanation: what the page is for, not the presets again.
+		section.Description = "Which keys and mouse buttons do what in the editor. A preset applies at once; Help > Keyboard Shortcuts "
+			"lists every key with a search field.";
 		section.Scope = SettingsScope::User;
 		section.Version = 1;
 

@@ -9,6 +9,7 @@
 #include <nvrhi/nvrhi.h>
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -128,6 +129,8 @@ namespace Strata
 		bool m_StartersRead = false;
 		std::string m_Error;
 		std::string m_Search;
+		// What the answer to the keymap question chose, shown where the question was for the rest of the session.
+		std::optional<std::string> m_KeymapAnswer;
 		// Reads a picture file on an I/O job the first time it is asked for, then uploads it: null until then, or when it fails.
 		nvrhi::ITexture* GetImage(const std::filesystem::path& file);
 		// The pictures of the recent projects and the samples, by picture file (read again each time the launcher shows).

@@ -46,24 +46,27 @@ namespace Strata::UI
 
 	}
 
-	void DrawPivotMenuItems(ViewportToolSettings& settings, const char* probePrefix)
+	std::optional<TransformPivot> DrawPivotMenuItems(const ViewportToolSettings& settings, const char* probePrefix)
 	{
+		std::optional<TransformPivot> chosen;
 		for (const PivotChoice& choice : c_PivotChoices)
 		{
 			if (ImGui::MenuItem(choice.Label, nullptr, settings.Pivot == choice.Pivot))
-				settings.Pivot = choice.Pivot;
+				chosen = choice.Pivot;
 			ItemProbe::Record(fmt::format("{}.{}", probePrefix, TransformPivotToString(choice.Pivot)));
 		}
+		return chosen;
 	}
 
-	void DrawTransformToolbar(ViewportToolSettings& settings)
+	nlohmann::json DrawTransformToolbar(ViewportToolSettings& settings)
 	{
-		auto gizmoButton = [&settings](const char* id, const char* icon, GizmoOperation operation, const char* tooltip, const char* action)
+		nlohmann::json change = nlohmann::json::object();
+		auto gizmoButton = [&settings, &change](const char* id, const char* icon, GizmoOperation operation, const char* tooltip, const char* action)
 		{
 			ButtonStyle style;
 			style.Active = settings.Gizmo == operation;
 			if (ToolbarButton(id, icon, nullptr, KeymapInput::WithShortcut(tooltip, action), style))
-				settings.Gizmo = operation;
+				change["gizmo"] = GizmoOperationToString(operation);
 			ImGui::SameLine();
 		};
 		gizmoButton("Toolbar.Select", Icons::MousePointer2, GizmoOperation::None, "Select: no transform gizmo", KeymapActions::c_GizmoNone);
@@ -77,24 +80,29 @@ namespace Strata::UI
 		if (ToolbarButton("Toolbar.Space", world ? Icons::Globe : Icons::Box, world ? "World" : "Local",
 			"Gizmo axes: the world's or the entity's own (scaling always uses the entity's)"))
 		{
-			settings.Space = world ? GizmoSpace::Local : GizmoSpace::World;
+			change["space"] = GizmoSpaceToString(world ? GizmoSpace::Local : GizmoSpace::World);
 		}
 		ImGui::SameLine();
+		// The pivot's icon with a chevron, as the snap button's: a dropdown, as Blender's header shows its pivot.
 		const PivotChoice& pivot = FindPivotChoice(settings.Pivot);
 		if (ToolbarButton("Toolbar.Pivot", pivot.Icon, nullptr, KeymapInput::WithShortcut(pivot.Tooltip, KeymapActions::c_PivotMenu)))
+			ImGui::OpenPopup("PivotSettings");
+		ImGui::SameLine(0.0f, 0.0f);
+		if (ToolbarButton("Toolbar.PivotChoices", Icons::ChevronDown, nullptr, "Pivot point"))
 			ImGui::OpenPopup("PivotSettings");
 		if (ImGui::BeginPopup("PivotSettings"))
 		{
 			ImGui::TextDisabled("Pivot");
 			ImGui::Separator();
-			DrawPivotMenuItems(settings, "Toolbar.Pivot");
+			if (const std::optional<TransformPivot> chosen = DrawPivotMenuItems(settings, "Toolbar.Pivot"))
+				change["pivot"] = TransformPivotToString(*chosen);
 			ImGui::EndPopup();
 		}
 		ImGui::SameLine();
 		ButtonStyle snapStyle;
 		snapStyle.Active = settings.Snap;
 		if (ToolbarButton("Toolbar.Snap", Icons::Magnet, nullptr, "Snap gizmo drags to steps (holding Ctrl inverts this)", snapStyle))
-			settings.Snap = !settings.Snap;
+			change["snap"] = !settings.Snap;
 		ImGui::SameLine(0.0f, 0.0f);
 		if (ToolbarButton("Toolbar.SnapSteps", Icons::ChevronDown, nullptr, "Snapping steps"))
 			ImGui::OpenPopup("SnapSettings");
@@ -105,7 +113,7 @@ namespace Strata::UI
 			for (SnapTarget target : { SnapTarget::Increment, SnapTarget::Grid })
 			{
 				if (ImGui::RadioButton(target == SnapTarget::Grid ? "Grid (absolute)" : "Increment", settings.SnapTo == target))
-					settings.SnapTo = target;
+					change["snapTo"] = SnapTargetToString(target);
 				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
 				if (target == SnapTarget::Increment)
 					ImGui::SameLine();
@@ -120,6 +128,7 @@ namespace Strata::UI
 			ImGui::DragFloat("Scale (factor)", &settings.ScaleSnap, 0.01f, 0.001f, ViewportToolSettings::c_MaxScaleSnap, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::EndPopup();
 		}
+		return change;
 	}
 
 }

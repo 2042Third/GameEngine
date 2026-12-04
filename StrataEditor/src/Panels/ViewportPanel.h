@@ -71,6 +71,8 @@ namespace Strata
 		// after the command) and c_AgentFlashSeconds have not passed since it finished.
 		bool IsFlashing(std::chrono::steady_clock::time_point now) const;
 
+		// Whether a handle of a tool (the gizmo's) was under the mouse in the last frame drawn: a left press there is the tool's.
+		bool IsOverToolHandle() const { return m_OverToolHandle; }
 		// The view's tools (ViewportTool), in the order they run: CreateViewportTools' list. Tests add tools of their own.
 		std::vector<Scope<ViewportTool>>& GetTools() { return m_Tools; }
 

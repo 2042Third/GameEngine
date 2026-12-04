@@ -285,6 +285,24 @@ TEST_SUITE("Editor.Keymap")
 		CHECK(found == std::vector<std::string> { "pan/twin", "anyCtrl/anyShift" });
 	}
 
+	TEST_CASE("A running operation's chords take their keys from more specific chords of other scopes")
+	{
+		// Ctrl snaps during a modal transform, so Ctrl+Z constrains it to Z: the editor's undo waits until it ends.
+		EditorKeymap keymap;
+		REQUIRE(keymap.AddAction("undo", "Undo", KeymapScope::Global));
+		REQUIRE(keymap.AddAction("axisZ", "Axis Z", KeymapScope::ViewportOperation));
+		REQUIRE(keymap.AddAction("planeZ", "Plane Z", KeymapScope::ViewportOperation));
+		keymap.Bind("undo", KeyChord::FromKey(Key::Z, KeyModifier::Ctrl));
+		keymap.Bind("axisZ", KeyChord::FromKey(Key::Z).WithAnyModifiers());
+		keymap.Bind("planeZ", KeyChord::FromKey(Key::Z, KeyModifier::Shift).WithAnyModifiers());
+		CHECK(keymap.FindConflicts().empty());
+		CHECK(keymap.Takes("axisZ", KeyChord::FromKey(Key::Z, KeyModifier::Ctrl)));
+		CHECK(keymap.Takes("undo", KeyChord::FromKey(Key::Z, KeyModifier::Ctrl)));
+		// Within the operation's scope the most specific chord still wins.
+		CHECK_FALSE(keymap.Takes("axisZ", KeyChord::FromKey(Key::Z, KeyModifier::Shift)));
+		CHECK(keymap.Takes("planeZ", KeyChord::FromKey(Key::Z, KeyModifier::Shift | KeyModifier::Ctrl)));
+	}
+
 	TEST_CASE("A chord bound twice where both actions can be read is a conflict")
 	{
 		CHECK(KeymapScopesOverlap(KeymapScope::Viewport, KeymapScope::Viewport));
@@ -351,7 +369,7 @@ TEST_SUITE("Editor.Keymap")
 		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
-			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" }, { "selection.duplicate", "" },
+			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
 			{ "selection.selectAll", "A" }, { "viewport.gizmoNone", "" }, { "viewport.gizmoMove", "" }, { "viewport.gizmoRotate", "" },
 			{ "viewport.gizmoScale", "" }, { "viewport.orbit", "Any+MiddleDrag, Any+Alt+LeftDrag" }, { "viewport.pan", "Shift+MiddleDrag" },
 			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
@@ -362,7 +380,7 @@ TEST_SUITE("Editor.Keymap")
 		const std::map<std::string, std::vector<std::string>> unbound = {
 			{ EditorKeymap::c_StrataPreset, { "viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove",
 				"viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.toggleSnap", "viewport.toolMenu" } },
-			{ EditorKeymap::c_BlenderPreset, { "selection.duplicate", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
+			{ EditorKeymap::c_BlenderPreset, { "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
 				"viewport.gizmoScale", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
 		{
@@ -587,10 +605,37 @@ TEST_SUITE("Editor.UI.Keymap")
 		CHECK(camera.GetYaw() == yaw);
 		CHECK(camera.GetTarget() == target);
 
-		// Alt+left orbits as Blender's "Emulate 3 Button Mouse" does; a right drag still flies.
+		// Alt+left orbits as Blender's "Emulate 3 Button Mouse" does; a right drag still flies (the camera turns where it is).
 		view.DragWith(ImGuiMouseButton_Left, { ImGuiMod_Alt });
 		CHECK(camera.GetYaw() != yaw);
 		CHECK(camera.GetTarget() == target);
+		yaw = camera.GetYaw();
+		const glm::vec3 position = camera.GetPosition();
+		view.Drag(ImGuiMouseButton_Right);
+		CHECK(camera.GetYaw() != yaw);
+		CHECK(glm::length(camera.GetPosition() - position) < 1e-3f);
+
+		// A middle drag that starts on the gizmo (the selected entity moved to the camera's target, at the view's center)
+		// orbits too: the gizmo takes only the left button.
+		const glm::vec3 viewTarget = camera.GetTarget();
+		view.GetEditor().Run("component.set", { { "entity", view.GetEntity() }, { "component", "Transform" },
+			{ "values", { { "Translation", { viewTarget.x, viewTarget.y, viewTarget.z } } } } });
+		const ViewportImageArea& image = view.GetPanel().GetImageArea();
+		const ImVec2 center(image.Min.x + image.Size.x * 0.5f, image.Min.y + image.Size.y * 0.5f);
+		view.GetEditor().Harness.MoveMouse(center);
+		view.GetEditor().Frames(2);
+		REQUIRE(view.GetPanel().IsOverToolHandle());
+		yaw = camera.GetYaw();
+		view.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Middle, true);
+		view.GetEditor().Frames(1);
+		for (int step = 1; step <= 3; step++)
+		{
+			view.GetEditor().Harness.MoveMouse(ImVec2(center.x + 12.0f * static_cast<float>(step), center.y + 8.0f * static_cast<float>(step)));
+			view.GetEditor().Frames(1);
+		}
+		view.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Middle, false);
+		view.GetEditor().Frames(2);
+		CHECK(camera.GetYaw() != yaw);
 		REQUIRE(keymap.SetPreset(EditorKeymap::c_StrataPreset));
 	}
 

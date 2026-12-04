@@ -428,6 +428,15 @@ namespace Strata
 			ImGui::Dummy(ImVec2(0.0f, fontSize * c_SectionGapInFontSizes));
 			DrawKeymapQuestion(context);
 		}
+		else if (m_KeymapAnswer)
+		{
+			// What the answer did, where the question was, for the rest of the session.
+			ImGui::Dummy(ImVec2(0.0f, fontSize * c_SectionGapInFontSizes));
+			UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
+			WrappedText(*m_KeymapAnswer, UI::GetThemeColors().TextSecondary);
+			ImGui::PopFont();
+			UI::ItemProbe::Record("Welcome.Keymap.Answer", true, 0, *m_KeymapAnswer);
+		}
 
 		// The way past the launcher, at the bottom.
 		const float bottom = ImGui::GetWindowHeight() - style.WindowPadding.y - ImGui::GetTextLineHeight();
@@ -792,8 +801,15 @@ namespace Strata
 		{
 			if (UI::ActionButton(answer.Id, Icons::Keyboard, answer.Label, answer.Tooltip, {}, -1.0f))
 			{
-				RunEditorCommand(context.Context, context.Commands, "preferences.set",
+				const nlohmann::json set = RunEditorCommand(context.Context, context.Commands, "preferences.set",
 					{ { "section", EditorKeymapSettings::c_SettingsSection }, { "value", { { EditorKeymapSettings::c_PresetField, answer.Preset } } } });
+				if (!set.is_null())
+				{
+					const bool blender = std::string_view(answer.Preset) == EditorKeymap::c_BlenderPreset;
+					m_KeymapAnswer = blender
+						? "Blender keys are on: a middle drag orbits, G, R and S move, turn and scale. File > Preferences > Keymap changes them."
+						: "Strata's keys are on: Alt+left drag orbits, W, E and R pick the gizmos. File > Preferences > Keymap changes them.";
+				}
 			}
 		}
 	}

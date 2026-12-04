@@ -4,6 +4,7 @@
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorViewport.h"
@@ -851,8 +852,11 @@ namespace Strata
 	{
 		EditorContext& context = panelContext.Context;
 		const ImGuiIO& io = ImGui::GetIO();
-		// The selection's shortcuts while the viewport has the keyboard focus, never during a camera fly or a gizmo drag.
-		if (m_CameraDrag != CameraDrag::Fly && !IsToolActive())
+		// The selection's shortcuts while the viewport has the keyboard focus, never during a camera fly or a gizmo drag. With
+		// Blender's keys, also only with the mouse over the view, as G, R and S (Blender's keys belong to the area under the
+		// mouse): X or A pressed over the Inspector after a click in the view deletes or selects nothing.
+		const bool blenderKeys = context.GetKeymap().GetPreset() == EditorKeymap::c_BlenderPreset;
+		if (m_CameraDrag != CameraDrag::Fly && !IsToolActive() && (m_Hovered || !blenderKeys))
 			HandleSelectionShortcuts(panelContext);
 
 		// Only while the viewport is the target of the keyboard, never while typing or flying (the fly keys move the camera).
@@ -956,7 +960,8 @@ namespace Strata
 				m_CameraDrag = CameraDrag::Pan;
 			else if (KeymapInput::IsPressed(c_ZoomDrag))
 				m_CameraDrag = CameraDrag::Zoom;
-			else if (!m_OverToolHandle && KeymapInput::IsPressed(c_Orbit))
+			// A left press on a tool's handle is the tool's (Alt+left orbits elsewhere); the middle button orbits anywhere.
+			else if (!(m_OverToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) && KeymapInput::IsPressed(c_Orbit))
 				m_CameraDrag = CameraDrag::Orbit;
 			started = m_CameraDrag != CameraDrag::None;
 			if (started)

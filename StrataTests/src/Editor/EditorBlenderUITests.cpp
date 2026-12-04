@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorKeymapSettings.h"
@@ -10,10 +11,12 @@
 #include "Editor/ViewportKeys.h"
 #include "Editor/ViewportToolSettings.h"
 #include "EditorLayer.h"
+#include "Panels/ViewportPanel.h"
 #include "TestHelpers.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapWindow.h"
+#include "UI/Theme.h"
 
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Math/Math.h>
@@ -25,11 +28,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -132,9 +137,13 @@ TEST_SUITE("Editor.Keymap.Commands")
 		const nlohmann::json table = editor.Run("editor.shortcuts", { { "preset", EditorKeymap::c_BlenderPreset }, { "markdown", true } });
 		CHECK(table["markdown"] == EditorKeymapSettings::FormatMarkdownTable(keymap, EditorKeymap::c_BlenderPreset));
 
-		// A preference set just before is the active preset.
+		// A preference set just before is the active preset; the query changes nothing (the next frame applies the choice).
 		ChoosePreset(editor, EditorKeymap::c_BlenderPreset);
+		const uint64_t version = keymap.GetVersion();
 		CHECK(editor.Run("editor.shortcuts", nlohmann::json::object())["active"] == EditorKeymap::c_BlenderPreset);
+		CHECK(keymap.GetVersion() == version);
+		CHECK(keymap.GetPreset() == EditorKeymap::c_StrataPreset);
+		editor.Frames(1);
 		CHECK(keymap.GetPreset() == EditorKeymap::c_BlenderPreset);
 
 		// Refused without a change: a preset that does not exist.
@@ -220,8 +229,11 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 			CHECK(editor.Context().GetKeymap().GetPreset() == expected);
 			CHECK(EditorKeymapSettings::IsChosen(editor.Context().GetPreferences()));
 			CHECK(EditorKeymapSettings::GetPreset(editor.Context().GetPreferences()) == expected);
-			// Answered: never asked again.
+			// Answered: never asked again, and the launcher says what the answer chose.
 			CHECK_FALSE(UI::ItemProbe::Find("Welcome.Keymap").has_value());
+			const std::optional<UI::ItemProbe::Item> note = UI::ItemProbe::Find("Welcome.Keymap.Answer");
+			REQUIRE(note.has_value());
+			CHECK(note->Text.starts_with(expected == EditorKeymap::c_BlenderPreset ? "Blender keys are on" : "Strata's keys are on"));
 		}
 	}
 
@@ -346,6 +358,31 @@ namespace
 		ViewportKeys m_View;
 	};
 
+	// How many times the editor's journal recorded the command.
+	size_t CountRuns(HarnessEditor& editor, std::string_view command)
+	{
+		const std::deque<CommandJournalEntry>& entries = editor.Context().GetJournal().GetEntries();
+		return static_cast<size_t>(std::count_if(entries.begin(), entries.end(), [command](const CommandJournalEntry& entry) { return entry.Command == command; }));
+	}
+
+	// How many vertices of the Scene view's window are drawn in the color and lie outside the view's image.
+	size_t CountVerticesOutsideImage(HarnessEditor& editor, ViewportPanel& panel, const ImVec4& color)
+	{
+		const ImGuiWindow* window = editor.FindPanelWindow(EditorPanels::c_Viewport);
+		REQUIRE(window);
+		const ImU32 packed = ImGui::GetColorU32(color);
+		const ViewportImageArea& image = panel.GetImageArea();
+		size_t count = 0;
+		for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+		{
+			const bool outside = vertex.pos.x < image.Min.x || vertex.pos.y < image.Min.y || vertex.pos.x > image.Min.x + image.Size.x
+				|| vertex.pos.y > image.Min.y + image.Size.y;
+			if (vertex.col == packed && outside)
+				count++;
+		}
+		return count;
+	}
+
 }
 
 TEST_SUITE("Editor.UI.Gizmo.Modal")
@@ -401,6 +438,72 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetHeader().empty());
 	}
 
+	TEST_CASE("A running move writes nothing while the mouse holds still, and its lines cross the whole view")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		HarnessEditor& editor = blender.GetEditor();
+		const Scene& scene = *blender.GetContext().GetActiveScene();
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisX) == 0);
+
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		blender.MoveBy(glm::vec2(70.0f, 20.0f));
+		const uint64_t transforms = scene.GetTransformsVersion();
+		const size_t steps = blender.GetUndoCount();
+		const glm::vec3 moved = blender.GetTransform().Translation;
+		editor.Frames(6);
+		CHECK(scene.GetTransformsVersion() == transforms);
+		CHECK(blender.GetUndoCount() == steps);
+		CHECK(blender.GetTransform().Translation == moved);
+
+		// X's line runs through the pivot across the whole view (its ends lie beyond the image, which clips it); the header
+		// strip spans the image's width.
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisX) > 0);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisY) == 0);
+		const std::optional<UI::ItemProbe::Item> header = UI::ItemProbe::Find("Viewport.ModalHeader");
+		REQUIRE(header.has_value());
+		const ViewportImageArea& image = view.GetPanel().GetImageArea();
+		CHECK(header->Min.x == doctest::Approx(image.Min.x));
+		CHECK(header->Max.x == doctest::Approx(image.Min.x + image.Size.x));
+		CHECK(header->Min.y == doctest::Approx(image.Min.y));
+
+		// Shift+Z: the XY plane's two lines.
+		view.Tap(ImGuiKey_Z, { ImGuiMod_Shift });
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisX) > 0);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisY) > 0);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisZ) == 0);
+		view.Tap(ImGuiKey_Escape);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisX) == 0);
+	}
+
+	TEST_CASE("With the pointer over the Inspector, G and X do nothing to the selection though the Scene view has the keyboard")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		HarnessEditor& editor = blender.GetEditor();
+		// A middle click gives the Scene view the keyboard focus without picking.
+		view.Click(ImGuiMouseButton_Middle);
+		const size_t entities = view.CountEntities();
+		const glm::vec3 start = blender.GetTransform().Translation;
+		const ImGuiWindow* inspector = editor.FindPanelWindow(EditorPanels::c_Inspector);
+		REQUIRE(inspector);
+		editor.Harness.MoveMouse(ImVec2(inspector->Pos.x + inspector->Size.x * 0.5f, inspector->Pos.y + inspector->Size.y * 0.6f));
+		editor.Frames(2);
+		view.Tap(ImGuiKey_G);
+		CHECK(blender.GetHeader().empty());
+		view.Tap(ImGuiKey_X);
+		CHECK(view.CountEntities() == entities);
+		CHECK_FALSE(view.HasRun("entity.delete"));
+		CHECK(blender.GetTransform().Translation == start);
+
+		// Over the view, X deletes.
+		view.Hover();
+		view.Tap(ImGuiKey_X);
+		CHECK(view.CountEntities() == entities - 1);
+	}
+
 	TEST_CASE("A modal transform holds still while the mouse is outside the window and goes on when it comes back")
 	{
 		BlenderView blender;
@@ -439,6 +542,35 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetUndoCount() == steps + 2);
 	}
 
+	TEST_CASE("Ctrl+Z during a modal move constrains it to Z, as Ctrl snaps meanwhile; the editor's shortcuts wait until it ends")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		// An earlier step the undo key could take back.
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		blender.Type("1");
+		view.Tap(ImGuiKey_Enter);
+		const glm::vec3 moved = blender.GetTransform().Translation;
+		const size_t steps = blender.GetUndoCount();
+		REQUIRE(steps > 0);
+
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_Z, { ImGuiMod_Ctrl });
+		CHECK(blender.GetHeader().rfind("Move Z", 0) == 0);
+		CHECK_FALSE(view.HasRun("edit.undo"));
+		CHECK(blender.GetUndoCount() == steps);
+		blender.Type("2");
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetTransform().Translation.z == doctest::Approx(moved.z + 2.0f));
+		CHECK(blender.GetUndoCount() == steps + 1);
+
+		// Once it ended, Ctrl+Z undoes again: the move along Z first.
+		view.Tap(ImGuiKey_Z, { ImGuiMod_Ctrl });
+		CHECK(view.HasRun("edit.undo"));
+		CHECK(blender.GetTransform().Translation.z == doctest::Approx(moved.z));
+	}
+
 	TEST_CASE("Esc or a right click cancels a modal move exactly; a left click confirms it and picks nothing")
 	{
 		BlenderView blender;
@@ -457,6 +589,8 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		view.Hover();
 		view.Tap(ImGuiKey_G);
 		blender.MoveBy(glm::vec2(-40.0f, 20.0f));
+		CHECK(blender.GetHeader().rfind("Move", 0) == 0);
+		CHECK(blender.GetTransform().Translation != start.Translation);
 		blender.Press(ImGuiMouseButton_Right);
 		CHECK(blender.GetHeader().empty());
 		CHECK(blender.GetTransform().Translation == start.Translation);
@@ -476,34 +610,98 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetContext().IsSelected(blender.GetEntity().GetUUID()));
 	}
 
-	TEST_CASE("A modal move wraps the mouse around the view's edges and goes on")
+	// G X, then the mouse moved from the view's center to `x`: the distance moved along X for the distance the mouse went.
+	struct WrapRun
 	{
-		BlenderView blender;
-		ViewportKeys& view = blender.GetView();
-		const ViewportImageArea& image = view.GetPanel().GetImageArea();
-		const float y = image.Min.y + image.Size.y * 0.5f;
-		blender.GetEditor().Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x * 0.5f, y));
-		blender.GetEditor().Frames(2);
-		const float start = blender.GetTransform().Translation.x;
+		BlenderView Blender;
+		float Y = 0.0f;
+		float Center = 0.0f;
+		float Right = 0.0f; // The image's right edge
+		float Left = 0.0f;
+		float Start = 0.0f;
+		float PerPixel = 0.0f; // World units along X per pixel of the mouse along the screen's X
 
-		view.Tap(ImGuiKey_G);
-		view.Tap(ImGuiKey_X);
-		blender.GetEditor().Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x - 5.0f, y));
-		blender.GetEditor().Frames(2);
-		const float atEdge = blender.GetTransform().Translation.x;
-		CHECK(atEdge > start);
-		// Past the right edge, the mouse comes back at the left one, and the move goes on from where it was.
-		blender.GetEditor().Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x + 20.0f, y));
-		blender.GetEditor().Frames(2);
+		explicit WrapRun(bool platformPlacesCursor)
+		{
+			ImGuiIO& io = ImGui::GetIO();
+			if (platformPlacesCursor)
+				io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;
+			else
+				io.BackendFlags &= ~ImGuiBackendFlags_HasSetMousePos;
+			const ViewportImageArea& image = Blender.GetView().GetPanel().GetImageArea();
+			Y = image.Min.y + image.Size.y * 0.5f;
+			Center = image.Min.x + image.Size.x * 0.5f;
+			Right = image.Min.x + image.Size.x;
+			Left = image.Min.x;
+			MoveTo(Center);
+			Start = Blender.GetTransform().Translation.x;
+			Blender.GetView().Tap(ImGuiKey_G);
+			Blender.GetView().Tap(ImGuiKey_X);
+			// A move along X is linear in the mouse's movement: measured inside the image.
+			MoveTo(Right - 5.0f);
+			PerPixel = (Blender.GetTransform().Translation.x - Start) / (Right - 5.0f - Center);
+			REQUIRE(PerPixel > 0.0f);
+		}
+
+		void MoveTo(float x)
+		{
+			Blender.GetEditor().Harness.MoveMouse(ImVec2(x, Y));
+			Blender.GetEditor().Frames(2);
+		}
+
+		// The move expected for the mouse having gone `pixels` from the center in all.
+		void CheckMoved(float pixels)
+		{
+			CHECK(Blender.GetTransform().Translation.x - Start == doctest::Approx(PerPixel * pixels).epsilon(1e-3));
+		}
+	};
+
+	TEST_CASE("A modal move wraps the cursor around the view's edges and goes on by what the mouse moved")
+	{
+		WrapRun run(true);
+		// Past the right edge, the cursor is sent to the left one, and the move goes on from where it was.
+		run.MoveTo(run.Right + 20.0f);
 		const ImVec2 wrapped = ImGui::GetIO().MousePos;
-		CHECK(wrapped.x == doctest::Approx(image.Min.x + 20.0f));
-		const float pastEdge = blender.GetTransform().Translation.x;
-		CHECK(pastEdge > atEdge);
-		blender.GetEditor().Harness.MoveMouse(ImVec2(wrapped.x + 40.0f, y));
-		blender.GetEditor().Frames(2);
-		CHECK(blender.GetTransform().Translation.x > pastEdge);
-		view.Tap(ImGuiKey_Enter);
-		CHECK(blender.GetHeader().empty());
+		CHECK(wrapped.x == doctest::Approx(run.Left + 20.0f));
+		run.CheckMoved(run.Right + 20.0f - run.Center);
+		// The system's next positions are near where the cursor was sent: 40 more pixels move 40 pixels' worth.
+		run.MoveTo(wrapped.x + 40.0f);
+		run.CheckMoved(run.Right + 60.0f - run.Center);
+		// Back across the left edge, it comes back at the right one.
+		run.MoveTo(run.Left - 10.0f);
+		CHECK(ImGui::GetIO().MousePos.x == doctest::Approx(run.Right - 10.0f));
+		run.CheckMoved(run.Right - 10.0f - run.Center);
+		run.Blender.GetView().Tap(ImGuiKey_Enter);
+		CHECK(run.Blender.GetHeader().empty());
+	}
+
+	TEST_CASE("Positions from before a wrap took effect, or from a system that never moved the cursor, are no jump")
+	{
+		WrapRun run(true);
+		run.MoveTo(run.Right + 20.0f);
+		run.CheckMoved(run.Right + 20.0f - run.Center);
+		// The system did not move the cursor (or reports moves made before it did): its positions go on from where the
+		// cursor was, and the move follows them exactly, without a view's width per event.
+		run.MoveTo(run.Right + 50.0f);
+		run.CheckMoved(run.Right + 50.0f - run.Center);
+		run.MoveTo(run.Right + 90.0f);
+		run.CheckMoved(run.Right + 90.0f - run.Center);
+		run.MoveTo(run.Right - 30.0f);
+		run.CheckMoved(run.Right - 30.0f - run.Center);
+		run.Blender.GetView().Tap(ImGuiKey_Enter);
+		CHECK(run.Blender.GetHeader().empty());
+	}
+
+	TEST_CASE("Where the platform cannot place the cursor, a modal move follows the mouse past the view's edge")
+	{
+		WrapRun run(false);
+		run.MoveTo(run.Right + 20.0f);
+		CHECK(ImGui::GetIO().MousePos.x == doctest::Approx(run.Right + 20.0f));
+		run.CheckMoved(run.Right + 20.0f - run.Center);
+		run.MoveTo(run.Right + 60.0f);
+		run.CheckMoved(run.Right + 60.0f - run.Center);
+		run.Blender.GetView().Tap(ImGuiKey_Escape);
+		CHECK(run.Blender.GetTransform().Translation.x == doctest::Approx(run.Start));
 	}
 
 	TEST_CASE("Shift+D duplicates and moves the copy; Esc leaves the copy where it was made, one undo step")
@@ -585,11 +783,14 @@ TEST_SUITE("Editor.UI.Gizmo.Pivot")
 		CHECK(tools.Pivot == TransformPivot::Median);
 
 		// The toolbar's dropdown.
+		size_t settingsRuns = CountRuns(blender.GetEditor(), "viewport.setSettings");
 		REQUIRE(blender.GetEditor().Click("Toolbar.Pivot"));
 		REQUIRE(UI::ItemProbe::Find("Toolbar.Pivot.ActiveElement").has_value());
 		REQUIRE(blender.GetEditor().Click("Toolbar.Pivot.ActiveElement"));
 		blender.GetEditor().Frames(2);
 		CHECK(tools.Pivot == TransformPivot::ActiveElement);
+		// Through the command, as every change of the tool settings from the UI.
+		CHECK(CountRuns(blender.GetEditor(), "viewport.setSettings") == ++settingsRuns);
 		CHECK(blender.GetEditor().Run("viewport.getSettings")["pivot"] == "ActiveElement");
 
 		// The period menu, at the mouse over the view.
@@ -599,6 +800,7 @@ TEST_SUITE("Editor.UI.Gizmo.Pivot")
 		REQUIRE(blender.GetEditor().Click("Viewport.PivotMenu.IndividualOrigins"));
 		blender.GetEditor().Frames(2);
 		CHECK(tools.Pivot == TransformPivot::IndividualOrigins);
+		CHECK(CountRuns(blender.GetEditor(), "viewport.setSettings") == ++settingsRuns);
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.PivotMenu.IndividualOrigins").has_value());
 
 		// Two entities 4 apart along X: R Z 90 turns each in place with individual origins, both around their median with
@@ -649,8 +851,10 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 		tools.Snap = true;
 		tools.TranslateSnap = 0.5f;
 		REQUIRE(editor.Click("Toolbar.SnapSteps"));
+		const size_t settingsRuns = CountRuns(editor, "viewport.setSettings");
 		REQUIRE(editor.Click("Toolbar.SnapTo.Grid"));
 		CHECK(tools.SnapTo == SnapTarget::Grid);
+		CHECK(CountRuns(editor, "viewport.setSettings") == settingsRuns + 1);
 		editor.Harness.SetKey(ImGuiKey_Escape, true);
 		editor.Frames(1);
 		editor.Harness.SetKey(ImGuiKey_Escape, false);
@@ -692,6 +896,43 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 	}
 }
 
+TEST_SUITE("Editor.UI.Gizmo.Snap")
+{
+	TEST_CASE("Blender's Shift+Tab turns snapping on through viewport.setSettings, and a G X move then goes in whole steps")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		HarnessEditor& editor = blender.GetEditor();
+		ViewportToolSettings& tools = blender.GetContext().GetViewport().GetToolSettings();
+		REQUIRE_FALSE(tools.Snap);
+		tools.TranslateSnap = 0.5f;
+		const float start = blender.GetTransform().Translation.x;
+		const auto inSteps = [start](float value) { return std::abs((value - start) / 0.5f - std::round((value - start) / 0.5f)) < 1e-4f; };
+
+		// Without snapping, a move of a few pixels lands between steps.
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		blender.MoveBy(glm::vec2(23.0f, 0.0f));
+		CHECK_FALSE(inSteps(blender.GetTransform().Translation.x));
+		view.Tap(ImGuiKey_Escape);
+
+		const size_t settingsRuns = CountRuns(editor, "viewport.setSettings");
+		view.Tap(ImGuiKey_Tab, { ImGuiMod_Shift });
+		CHECK(tools.Snap);
+		CHECK(CountRuns(editor, "viewport.setSettings") == settingsRuns + 1);
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		for (float pixels : { 23.0f, 61.0f, 140.0f })
+		{
+			CAPTURE(pixels);
+			blender.MoveBy(glm::vec2(pixels, 0.0f));
+			CHECK(inSteps(blender.GetTransform().Translation.x));
+		}
+		CHECK(blender.GetTransform().Translation.x != doctest::Approx(start));
+		view.Tap(ImGuiKey_Escape);
+	}
+}
+
 TEST_SUITE("Editor.Keymap.Hints")
 {
 	TEST_CASE("The status bar's hints come from the keymap: each area's keys in the active preset, unbound actions left out")
@@ -722,7 +963,8 @@ TEST_SUITE("Editor.Keymap.Hints")
 		scene = KeymapHints::Build(keymap, KeymapHintArea::SceneView);
 		CHECK(contains(scene, "Middle drag Orbit"));
 		CHECK(contains(scene, "G/R/S Move/Rotate/Scale"));
-		CHECK(contains(scene, "Shift+D Duplicate"));
+		CHECK(contains(scene, "Shift+D/Ctrl+D Duplicate"));
+		CHECK(contains(KeymapHints::Build(keymap, KeymapHintArea::Hierarchy), "Ctrl+D Duplicate"));
 		CHECK(contains(scene, "Shift+Space Tools"));
 		CHECK(contains(scene, "Period Pivot"));
 		CHECK_FALSE(contains(scene, "W/E/R Gizmo"));
@@ -778,7 +1020,7 @@ TEST_SUITE("Editor.UI.Keymap.Hints")
 
 TEST_SUITE("Editor.UI.DefaultLayout")
 {
-	TEST_CASE("The default layout's Inspector is at least 24 text heights wide, within the side panels' share")
+	TEST_CASE("The default layout's Inspector is at least 30 text heights wide, within the side panels' share")
 	{
 		struct Screen
 		{
@@ -796,16 +1038,43 @@ TEST_SUITE("Editor.UI.DefaultLayout")
 			const ImGuiWindow* viewport = editor.FindPanelWindow(EditorPanels::c_Viewport);
 			REQUIRE(inspector);
 			REQUIRE(viewport);
-			// A fifth of the width, or 24 text heights where that is more (an Inspector row's label and three numbers), but
+			// A fifth of the width, or 30 text heights where that is more (an Inspector row's label and three numbers), but
 			// never more than 30% (the dock space spans the window's width).
 			const float width = screen.Size.x;
 			// (Between frames ImGui's text height is the unscaled one: the UI scale multiplies it in a frame.)
 			const float fontSize = ImGui::GetFontSize() * ImGui::GetStyle().FontScaleDpi;
-			const float expected = std::min(std::max(width * 0.2f, 24.0f * fontSize), width * 0.3f);
+			const float expected = std::min(std::max(width * 0.2f, 30.0f * fontSize), width * 0.3f);
 			INFO("Inspector ", inspector->Size.x, " at a text height of ", fontSize, "; the Scene view ", viewport->Size.x);
 			CHECK(std::abs(inspector->Size.x - expected) <= 2.0f);
 			// The Scene view keeps the most room.
 			CHECK(viewport->Size.x > inspector->Size.x);
+		}
+	}
+
+	TEST_CASE("At 1920 x 1080 the default Inspector shows a transform's numbers of eight characters whole")
+	{
+		HarnessEditor editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("InspectorNumbers"));
+		editor.Frames(2);
+		const nlohmann::json created = editor.Run("entity.create", { { "name", "Plank" }, { "components", { { "Transform", {
+			{ "Translation", { -123.375, 1024.25, 100.5 } }, { "Rotation", { -45.0, 30.0, 0.0 } }, { "Scale", { 1.25, 0.5, 1.0 } } } } } } });
+		editor.Run("selection.set", { { "entities", nlohmann::json::array({ created["id"] }) } });
+		editor.Frames(3);
+		const ImGuiWindow* inspector = editor.FindPanelWindow(EditorPanels::c_Inspector);
+		REQUIRE(inspector);
+		INFO("Inspector ", inspector->Size.x, " wide");
+		struct Field
+		{
+			const char* Key;
+			const char* Shown;
+		};
+		for (const Field field : { Field { "Translation.X", "-123.375" }, Field { "Translation.Y", "1024.25" }, Field { "Translation.Z", "100.5" },
+			Field { "Rotation.X", "-45" }, Field { "Rotation.Y", "30" }, Field { "Scale.X", "1.25" }, Field { "Scale.Y", "0.5" } })
+		{
+			const std::string key = std::string("Inspector.Transform.") + field.Key + ".Value";
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE(item.has_value());
+			INFO(key, ": a field ", item->Max.x - item->Min.x, " wide shows '", item->Text, "'");
+			CHECK(item->Text == field.Shown);
 		}
 	}
 

@@ -1,12 +1,14 @@
 #pragma once
 
 #include "Editor/TransformEdit.h"
+#include "Editor/ViewportToolSettings.h"
 #include "Panels/ViewportTool.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Strata
 {
@@ -48,6 +50,11 @@ namespace Strata
 		std::optional<TransformDrag> m_Drag;
 		glm::mat4 m_GizmoMatrix = glm::mat4(1.0f); // The gizmo's matrix during a drag, as ImGuizmo changed it
 		PivotCache m_Pivot;
+		// The snap label of a snapped drag ("Snap: 0.5 m") and what it was built from.
+		std::string m_SnapText;
+		GizmoOperation m_SnapTextOperation = GizmoOperation::None;
+		float m_SnapTextStep = 0.0f;
+		SnapTarget m_SnapTextTarget = SnapTarget::Increment;
 		uint32_t m_Slot = 1; // The slot of the last Draw: End and Cancel speak to its ImGuizmo ID
 	};
 

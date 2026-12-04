@@ -102,8 +102,10 @@ namespace Strata
 			operation = GizmoOperation::Scale;
 		else if (IsKeyPressed(c_DuplicateMove))
 		{
-			// The copies are selected, and the move takes them from where the mouse is: Esc keeps them where they were made.
-			EditorActions::DuplicateSelection(editor, context.Panel.Commands);
+			// The copies are selected, and the move takes them from where the mouse is: Esc keeps them where they were made. A
+			// duplicate that failed moves nothing (the originals stay where they are).
+			if (!EditorActions::DuplicateSelection(editor, context.Panel.Commands))
+				return { false, true };
 			operation = GizmoOperation::Translate;
 		}
 		if (!operation)
@@ -131,9 +133,14 @@ namespace Strata
 		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot);
 		if (!m_Transform)
 			return;
-		m_WrapOffset = glm::vec2(0.0f);
-		m_LastMouse = glm::vec2(mouse.x, mouse.y);
+		m_Mouse = glm::vec2(mouse.x, mouse.y);
+		m_LastMouse = m_Mouse;
+		m_Warp.reset();
 		m_Header = m_Transform->GetHeader();
+		m_HeaderVersion = m_Transform->GetVersion();
+		m_HeaderSnap = false;
+		m_HeaderSnapStep = 0.0f;
+		m_HeaderSnapTo = settings.SnapTo;
 		// The view takes the keyboard, so the keys typed meanwhile (X deletes in the Hierarchy) reach no other panel.
 		ImGui::SetWindowFocus();
 	}
@@ -166,46 +173,83 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_TransformErase, KeymapInput::Route::Direct, true, KeymapInput::Device::Keyboard))
 			transform.Backspace();
 
-		// A mouse that left the window has no position (ImGui's -FLT_MAX): the transform stays where the mouse last was until
-		// it comes back, rather than taking the missing position as a movement.
-		const bool mouseValid = ImGui::IsMousePosValid();
-		glm::vec2 mouse = mouseValid ? glm::vec2(io.MousePos.x, io.MousePos.y) : m_LastMouse;
-		// A move wraps the mouse around the view's edges, so it goes on as far as the person moves; the transform sees the
-		// mouse as if it had gone on.
-		const glm::vec2 min = context.ImageRect.Min;
-		const glm::vec2 size = context.ImageRect.Size;
-		if (transform.GetOperation() == GizmoOperation::Translate && size.x > 1.0f && size.y > 1.0f && mouseValid)
+		// The transform follows the mouse's movements, added up (m_Mouse), so that wrapping the cursor around the view's edges
+		// is no movement. A mouse that left the window has no position (ImGui's -FLT_MAX): the transform stays where the mouse
+		// last was until it comes back, rather than taking the missing position as a movement.
+		if (ImGui::IsMousePosValid())
 		{
-			glm::vec2 wrapped = mouse;
-			for (int axis = 0; axis < 2; axis++)
+			const glm::vec2 reading(io.MousePos.x, io.MousePos.y);
+			if (!m_Warp)
 			{
-				if (mouse[axis] < min[axis] || mouse[axis] > min[axis] + size[axis])
-					wrapped[axis] = min[axis] + Wrap(mouse[axis] - min[axis], size[axis]);
+				m_Mouse += reading - m_LastMouse;
 			}
-			if (wrapped != mouse)
+			else if (reading != m_Warp->To)
 			{
-				m_WrapOffset += mouse - wrapped;
-				ImGui::TeleportMousePos(ImVec2(wrapped.x, wrapped.y));
-				mouse = wrapped;
+				// A wrap was asked of the system: positions near where the cursor was sent come after it went there, the others
+				// before (events the system had already queued), or it never went (a system that cannot place the cursor). Each
+				// is measured from the nearer of the two, so neither counts as the jump. Until the cursor shows where it was
+				// sent, ImGui's position is the one asked for (reading == To), which is no movement.
+				if (glm::distance(reading, m_Warp->To) < glm::distance(reading, m_Warp->From))
+				{
+					m_Mouse += reading - m_Warp->To;
+					m_Warp.reset();
+				}
+				else
+				{
+					m_Mouse += reading - m_Warp->From;
+					m_Warp->From = reading;
+				}
+			}
+			m_LastMouse = reading;
+
+			// A move wraps the cursor around the view's edges, so it goes on as far as the person moves, where the platform can
+			// place the cursor (ImGuiBackendFlags_HasSetMousePos). One wrap at a time: another waits until the cursor has come
+			// back from the last.
+			const glm::vec2 min = context.ImageRect.Min;
+			const glm::vec2 size = context.ImageRect.Size;
+			if (transform.GetOperation() == GizmoOperation::Translate && !m_Warp && size.x > 1.0f && size.y > 1.0f
+				&& (io.BackendFlags & ImGuiBackendFlags_HasSetMousePos))
+			{
+				glm::vec2 wrapped = reading;
+				for (int axis = 0; axis < 2; axis++)
+				{
+					if (reading[axis] < min[axis] || reading[axis] > min[axis] + size[axis])
+						wrapped[axis] = min[axis] + Wrap(reading[axis] - min[axis], size[axis]);
+				}
+				if (wrapped != reading)
+				{
+					ImGui::TeleportMousePos(ImVec2(wrapped.x, wrapped.y));
+					m_Warp = CursorWarp { reading, wrapped };
+					m_LastMouse = wrapped;
+				}
 			}
 		}
-		m_LastMouse = mouse;
 
 		const ViewportToolSettings& settings = editor.GetViewport().GetToolSettings();
 		const bool snap = settings.Snap != KeymapInput::IsDown(c_SnapInvert);
 		const bool precise = KeymapInput::IsDown(c_TransformPrecise);
 		std::string error;
-		if (!transform.Update(editor, mouse + m_WrapOffset, snap, precise, &error))
+		if (!transform.Update(editor, m_Mouse, snap, precise, &error))
 		{
 			// The selection or the scene changed under it (automation, a script): it ends with what it did.
 			ST_WARN("Modal transform: {}", error);
 			Finish(editor, true);
 			return { true, true };
 		}
-		m_Header = transform.GetHeader();
-		// The step a snapped amount is rounded to, next to it (a typed amount is not snapped).
-		if (snap && !transform.IsTyping())
-			m_Header = fmt::format("{}    Snap: {}", m_Header, settings.GetSnapStepText(transform.GetOperation()));
+		// The step a snapped amount is rounded to, next to it (a typed amount is not snapped). Built again only when what it
+		// shows changed, not every frame.
+		const bool showSnap = snap && !transform.IsTyping();
+		const float snapStep = settings.GetSnapStep(transform.GetOperation());
+		if (transform.GetVersion() != m_HeaderVersion || showSnap != m_HeaderSnap || snapStep != m_HeaderSnapStep || settings.SnapTo != m_HeaderSnapTo)
+		{
+			m_Header = transform.GetHeader();
+			if (showSnap)
+				m_Header = fmt::format("{}    Snap: {}", m_Header, settings.GetSnapStepText(transform.GetOperation()));
+			m_HeaderVersion = transform.GetVersion();
+			m_HeaderSnap = showSnap;
+			m_HeaderSnapStep = snapStep;
+			m_HeaderSnapTo = settings.SnapTo;
+		}
 
 		if (KeymapInput::IsPressed(c_CancelOperation))
 			Finish(editor, false);

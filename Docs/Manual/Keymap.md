@@ -13,9 +13,12 @@ under **File > Preferences... > Keymap**, which also lists the active keys and w
 Keyboard Shortcuts** lists every action with its keys and a search field. While you work, the right of the status bar
 shows the keys of the panel under the pointer, and those of a move, turn or scale while one runs.
 
-Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it, the Hierarchy's
-over the Hierarchy (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the camera's
-drags, the wheel and the keys that must work whatever else is held, such as X, Y and Z during a move, turn or scale.
+Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it (with the Strata
+preset, the selection's keys, such as Delete, also while the view has the keyboard after a click in it), the Hierarchy's
+while it has the keyboard (the tables' "Where"). A key takes exactly the modifiers shown (Shift+W is not W), except the
+camera's drags, the wheel and the keys that must work whatever else is held, such as X, Y and Z during a move, turn or
+scale: while one runs, its keys come first, so Ctrl+Z constrains it to Z (Ctrl snaps meanwhile) and the editor's own
+shortcuts (undo, save) wait until it ends.
 
 ## Move, rotate and scale as in Blender
 
@@ -24,13 +27,18 @@ selection follows the pointer from where it is, and a strip at the top of the vi
 
 - **X**, **Y** or **Z** constrains it to that world axis, the same key again to the entity's own axis, a third time
   frees it; **Shift+X**, **Shift+Y** or **Shift+Z** keeps it in the plane without that axis. A colored line shows the
-  axis.
+  axis. A world axis scales along the world: S X on a wall turned a quarter stretches it along world X, whichever of
+  its own axes lies there.
+- **Strata's up is Y, Blender's is Z.** The keys name Strata's axes, as the Inspector does: **G Y** lifts, **R Y**
+  turns about the vertical, **Shift+Y** slides on the ground, and the strip names the up axis ("Move Y (up): 2 m").
 - Type an amount instead of moving the pointer: digits, a decimal point and a minus (metres, degrees or a factor),
-  **Backspace** to take one back. G X 2 Enter moves two metres along X; R Z 90 Enter turns a quarter about Z; S 0.5
-  Enter halves the size.
+  **Backspace** to take one back. G X 2 Enter moves two metres along X; R Y 90 Enter turns a quarter about the
+  vertical; R Z 90 Enter tips it a quarter about Z; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed
+  scale never reaches 0 (0 scales to a ten-thousandth).
 - **Ctrl** inverts snapping while held; **Shift** makes the pointer ten times slower from where it is.
 - **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
-- While moving, the pointer wraps around the view's edges, so a long move never runs out of screen.
+- While moving, the pointer wraps around the view's edges, so a long move never runs out of screen (where the system
+  lets programs place the pointer: not on Wayland, where the move goes on past the view's edge instead).
 - **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made.
 - **Alt+G**, **Alt+R** and **Alt+S** clear the position, rotation and scale.
 
@@ -144,7 +152,7 @@ purpose: its other keys do that work.
 | Open Scene | Everywhere | Ctrl+O |
 | Build Scripts | Everywhere | Ctrl+B |
 | Delete | Scene view and Hierarchy | Delete, X |
-| Duplicate | Scene view and Hierarchy | unbound |
+| Duplicate | Scene view and Hierarchy | Ctrl+D |
 | Copy | Scene view and Hierarchy | Ctrl+C |
 | Cut | Scene view and Hierarchy | Ctrl+X |
 | Paste | Scene view and Hierarchy | Ctrl+V |

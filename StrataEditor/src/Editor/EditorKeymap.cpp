@@ -469,6 +469,10 @@ namespace Strata
 		{
 			if (other == *index || !KeymapScopesOverlap(scope, m_Actions[other].Scope))
 				continue;
+			// A running operation has the keys until it ends (the editor's own shortcuts wait meanwhile): Ctrl+Z constrains a
+			// modal transform to Z while Ctrl snaps, more specific Global chords (undo) notwithstanding.
+			if (scope == KeymapScope::ViewportOperation && m_Actions[other].Scope != KeymapScope::ViewportOperation)
+				continue;
 			for (const KeyChord& chord : GetChords(m_Actions[other].Id))
 			{
 				if (chord.IsSameInput(input) && chord.Accepts(input.Modifiers) && chord.GetSpecificity() > specificity)

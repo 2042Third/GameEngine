@@ -176,6 +176,8 @@ namespace Strata
 		// Where the status bar's line of keys is for: the operation a Scene view's tool runs (its keys wherever the mouse
 		// is), else the panel under the mouse (KeymapHintArea::None over anything else).
 		KeymapHintArea FindKeymapHintArea();
+		// Whether a tool of a Scene view runs an operation (a gizmo drag, a modal transform): the editor's shortcuts wait.
+		bool IsViewOperationRunning();
 		// The custom pages of the settings windows (EditorSettingsPageRegistry).
 		const EditorSettingsPageRegistry& GetSettingsPages() const { return m_SettingsPages; }
 		const RecoveryDialog& GetRecoveryDialog() const { return m_RecoveryDialog; }
@@ -328,6 +330,11 @@ namespace Strata
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
 		KeymapHints m_KeyHints;
+		// The widths of the key line up to the end of each entry, measured again only when the line or the font changed.
+		std::vector<float> m_KeyHintWidths;
+		KeymapHintArea m_KeyHintWidthsArea = KeymapHintArea::None;
+		uint64_t m_KeyHintWidthsVersion = 0;
+		float m_KeyHintWidthsFontSize = 0.0f;
 		// The context's requests for the Problems panel this layer has shown (EditorContext::GetProblemsPanelRequests).
 		uint64_t m_ShownProblemsRequests = 0;
 		// Like the Export dialog, its completions refer to it.

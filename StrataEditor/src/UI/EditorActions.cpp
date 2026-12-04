@@ -169,21 +169,24 @@ namespace Strata
 				return settable;
 			}
 
-			// Selects the entities a command returned under "entities".
-			void SelectReturned(EditorContext& context, const nlohmann::json& result)
+			// Selects the entities a command returned ("entities"): false, the selection unchanged, when it returned none.
+			bool SelectReturned(EditorContext& context, const nlohmann::json& result)
 			{
 				if (!result.is_object())
-					return;
+					return false;
 				const nlohmann::json* entities = JsonUtils::Find(result, "entities");
 				if (!entities || !entities->is_array())
-					return;
+					return false;
 				std::vector<UUID> selection;
 				for (const nlohmann::json& id : *entities)
 				{
 					if (const std::optional<UUID> uuid = UUIDFromJson(id))
 						selection.push_back(*uuid);
 				}
+				if (selection.empty())
+					return false;
 				context.SetSelection(std::move(selection));
+				return true;
 			}
 
 		}
@@ -198,12 +201,12 @@ namespace Strata
 			RunEditorCommand(context, commands, "entity.delete", { { "entities", std::move(ids) } });
 		}
 
-		void DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands)
+		bool DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands)
 		{
 			nlohmann::json entities = GetTopmostSelection(context);
 			if (entities.empty())
-				return;
-			SelectReturned(context, RunEditorCommand(context, commands, "entity.duplicate", { { "entities", std::move(entities) } }));
+				return false;
+			return SelectReturned(context, RunEditorCommand(context, commands, "entity.duplicate", { { "entities", std::move(entities) } }));
 		}
 
 		bool CopySelection(EditorContext& context, const EditorCommandRegistry& commands)

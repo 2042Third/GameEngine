@@ -65,10 +65,10 @@ namespace Strata
 			// Blender deletes on X as well, and selects all on A; its Ctrl+A applies transforms, which Strata has not.
 			Add(keymap, c_Delete, "Delete", KeymapScope::Selection, { KeyChord::FromKey(Key::Delete) });
 			BindPreset(keymap, c_Delete, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Delete), KeyChord::FromKey(Key::X) });
-			// Blender duplicates with Shift+D and grabs the copy at once (the Scene view's modal transform); its Ctrl+D is no
-			// duplicate.
+			// Blender duplicates with Shift+D and grabs the copy at once (the Scene view's modal transform: viewport.duplicateMove,
+			// over the view only); Ctrl+D, which Blender leaves free, still duplicates where the mouse is not over the view (the
+			// Hierarchy).
 			Add(keymap, c_Duplicate, "Duplicate", KeymapScope::Selection, { KeyChord::FromKey(Key::D, c_Ctrl) });
-			BindPreset(keymap, c_Duplicate, EditorKeymap::c_BlenderPreset, {});
 			Add(keymap, c_Copy, "Copy", KeymapScope::Selection, { KeyChord::FromKey(Key::C, c_Ctrl) });
 			Add(keymap, c_Cut, "Cut", KeymapScope::Selection, { KeyChord::FromKey(Key::X, c_Ctrl) });
 			Add(keymap, c_Paste, "Paste", KeymapScope::Selection, { KeyChord::FromKey(Key::V, c_Ctrl) });

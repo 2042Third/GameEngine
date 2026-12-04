@@ -4360,7 +4360,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   conflicts and its map) list the active preset's actions through one cached table (`KeymapTable`, rebuilt on the
   keymap's version and the search), and their preset choice runs `preferences.set`. `editor.shortcuts {preset?, search?}`
   lists the same rows for agents (`EditorKeymapSettings::ListBindings`: id, name, scope, area, the chords as shown and as
-  `Parse` reads them) with the presets, the active one and its conflicts; `markdown: true` adds the preset as the Markdown
+  `Parse` reads them) with the presets, the active one (the preference's, which the next frame applies; the query
+  changes nothing) and its conflicts; `markdown: true` adds the preset as the Markdown
   table (`EditorKeymapSettings::FormatMarkdownTable`) that [Manual/Keymap.md](Manual/Keymap.md) holds between its
   `keymap-table` markers, which `Docs.Manual.Keymap` compares with the keymap (a change of a chord, a name or an action
   updates the manual's tables; the failing test prints the keymap's table). The Scene view's
@@ -4368,30 +4369,47 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   view.
 - **Modal transform:** Blender's G, R and S (`viewport.modalMove`, `modalRotate`, `modalScale`; bound only in the Blender
   preset) start `Editor/ModalTransform` (no ImGui: tested with matrices and screen points) through
-  `Panels/ViewportModalTool`, a view tool after the gizmo. It moves, turns or scales the selection from where the mouse
+  `Panels/ViewportModalTool`, the first view tool (before the gizmo, so its keys and mouse come first while it runs, and
+  another operation's keys keep G, R and S from starting one). It moves, turns or scales the selection from where the mouse
   is: X, Y or Z constrains it to the world axis, the same key again to the primary entity's own axis, a third time frees
   it (`transform.axisX`...; with any modifiers, so Ctrl snaps meanwhile), Shift+X, Y or Z to the plane without the axis
-  (`transform.plane*`); typed digits, a decimal point and a minus (the characters ImGui queued) give the amount instead of
-  the mouse (metres, degrees or a factor; without a constraint a typed move goes along X; Backspace: `transform.erase`);
+  (`transform.plane*`); the header names the world's Y "Y (up)" (Strata is Y-up, Blender Z-up: the keys name Strata's
+  axes, as the Inspector does). Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
+  instead of the mouse (metres, degrees or a factor, read in the classic locale: "5." and ".5" are numbers; without a
+  constraint a typed move goes along X; a typed scale is 1 before a digit, so a lone minus mirrors, and 0 scales by
+  0.0001; Backspace: `transform.erase`);
   Ctrl inverts snapping to the tool settings' steps, Shift makes the mouse ten times slower from where it is
   (`transform.precise`). Rotation follows the mouse's signed angle around the projected pivot (whole turns add up; about
   a constraint axis that points away from the camera, in the direction the screen shows); scaling, the ratio of the
-  mouse's distances from the pivot (negative past it), along each entity's own axes. The change goes through
+  mouse's distances from the pivot (negative past it), along the constraint's axes: a world axis scales along the world
+  (`TransformDelta::ScaleAlongFrame`: each own axis by how much it lies along the scaled one, so S X on a wall turned a
+  quarter stretches it along world X), a local one or none along each entity's own axes. An update whose change is the one
+  applied last writes nothing (`TransformDelta::IsSameChange`; `TransformDrag::CanApply` still checks the selection), and
+  the header is rebuilt only when `ModalTransform::GetVersion` or the snap step changes. The change goes through
   `TransformDrag::Apply` (`TransformDelta`: offset, rotation around the pivot, the gizmo's, scale), so a run is one undo step
   and Esc or a right press (`viewport.cancelOperation`) puts everything back exactly; Enter or a left press
   (`viewport.confirmOperation`) keeps it, and the press picks nothing. While it runs the tool owns the view's mouse and
-  keys, focuses the view's window (X deletes in a focused Hierarchy), wraps the mouse around the image's edges during a
-  move (`ImGui::TeleportMousePos`, the wraps added back), holds the mouse's last position while the window has none (the
+  keys (`EditorKeymap::Takes` gives a running operation's chords their keys before more specific chords of other scopes,
+  so Ctrl+Z constrains to Z, and `EditorLayer::HandleShortcuts` skips the global shortcuts while
+  `IsViewOperationRunning`), focuses the view's window (X deletes in a focused Hierarchy), wraps the mouse around the
+  image's edges during a move where the platform can place the cursor (`ImGuiBackendFlags_HasSetMousePos`, which
+  `ImGuiPlatform` sets from `Window::CanSetCursorPosition`, false on Wayland, and honours in its `NewFrame` through
+  `Window::SetCursorPosition`; `ImGui::TeleportMousePos` asks for it), telling the positions from before the system moved
+  the cursor (nearer where it was than where it was sent) from those after, so neither counts as a jump, holds the
+  mouse's last position while the window has none (the
   pointer left it: ImGui's -FLT_MAX is no movement), draws the constraint's line in its axis color and a header strip
   across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
-  `entity.duplicate` and moves the copies (Esc leaves them where they were made); Alt+G, Alt+R and Alt+S clear the
+  `entity.duplicate` (`EditorActions::DuplicateSelection`) and, only when that made copies, moves them (Esc leaves them
+  where they were made); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
-  `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene. The Edit menu runs the same actions.
+  `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene; with the Blender preset the Scene
+  view reads them only while hovered (its X deletes, as G, R and S start, where the pointer is). Ctrl+D duplicates in
+  both presets (Blender's Shift+D duplicates and moves). The Edit menu runs the same actions.
   The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F, Home (framing, also in its 2D canvas mode) and F8
   (the game camera). With any modifiers held, Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D,
   E, Q move meanwhile, Shift faster: `viewport.flyFast`), Alt+right drag zooms (Unity's; `EditorCameraInput::Zoom`,
@@ -4642,7 +4660,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Scene view** (`Panels/ViewportPanel`): renders into a texture of the panel's pixel size and takes input only
   while hovered or focused: Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies (WASD, Q/E
   down/up, Shift faster, wheel = speed), F frames the selection, Home everything, W/E/R/Q pick the gizmo (as do the main
-  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space, the pivot and the snap toggle,
+  toolbar's tool buttons, `UI/TransformToolbar`, next to the gizmo space, the pivot (its button cycles, its chevron
+  opens the choices) and the snap toggle; the toolbar, Shift+Tab and the tool and pivot menus change them through
+  `viewport.setSettings` with the UI origin (`DrawTransformToolbar` returns the parameters),
   `ViewportToolSettings::Snap`; holding Ctrl inverts snapping; the snap popup holds the steps and Blender's Snap To,
   `SnapTo`: `Increment` moves by multiples of the step, `Grid` puts the moved position on multiples of it along the axes it
   moves along, `TransformEdit::SnapOffsetToGrid`, which `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid`

@@ -3,11 +3,16 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/ViewportToolSettings.h"
+#include "UI/EditorActions.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/TransformToolbar.h"
 
 #include <imgui.h>
+#include <nlohmann/json.hpp>
+
+#include <optional>
 
 namespace Strata
 {
@@ -18,11 +23,13 @@ namespace Strata
 		// takes text, a tool before this one took the keys or the camera flies (its keys move the camera).
 		if (!context.Hovered || context.KeysClaimed || ImGui::GetIO().WantTextInput || KeymapInput::IsDragging(KeymapActions::c_Fly))
 			return {};
-		ViewportToolSettings& settings = context.GetEditor().GetViewport().GetToolSettings();
+		EditorContext& editor = context.GetEditor();
+		const ViewportToolSettings& settings = editor.GetViewport().GetToolSettings();
 		ViewportToolInput claims;
 		if (KeymapInput::IsPressed(KeymapActions::c_ToggleSnap, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 		{
-			settings.Snap = !settings.Snap;
+			// Through the command, as the toolbar's toggle: the activity journal shows it.
+			RunEditorCommand(editor, context.Panel.Commands, "viewport.setSettings", { { "snap", !settings.Snap } });
 			claims.Keys = true;
 		}
 		if (KeymapInput::IsPressed(KeymapActions::c_ToolMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
@@ -50,12 +57,14 @@ namespace Strata
 			ImGui::OpenPopup(c_PivotMenu);
 			m_OpenPivotMenu = false;
 		}
-		ViewportToolSettings& settings = context.GetEditor().GetViewport().GetToolSettings();
+		EditorContext& editor = context.GetEditor();
+		const ViewportToolSettings& settings = editor.GetViewport().GetToolSettings();
 		if (ImGui::BeginPopup(c_PivotMenu))
 		{
 			ImGui::TextDisabled("Pivot Point");
 			ImGui::Separator();
-			UI::DrawPivotMenuItems(settings, "Viewport.PivotMenu");
+			if (const std::optional<TransformPivot> chosen = UI::DrawPivotMenuItems(settings, "Viewport.PivotMenu"))
+				RunEditorCommand(editor, context.Panel.Commands, "viewport.setSettings", { { "pivot", TransformPivotToString(*chosen) } });
 			ImGui::EndPopup();
 		}
 		if (!ImGui::BeginPopup(c_ToolMenu))
@@ -77,7 +86,7 @@ namespace Strata
 		for (const Item& item : items)
 		{
 			if (ImGui::MenuItem(item.Label, KeymapInput::GetShortcutText(item.Action), settings.Gizmo == item.Operation))
-				settings.Gizmo = item.Operation;
+				RunEditorCommand(editor, context.Panel.Commands, "viewport.setSettings", { { "gizmo", GizmoOperationToString(item.Operation) } });
 			UI::ItemProbe::Record(item.Probe);
 		}
 		ImGui::EndPopup();

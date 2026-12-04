@@ -8,6 +8,7 @@
 #include <Strata/Core/StringUtils.h>
 
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <string>
@@ -36,10 +37,11 @@ namespace Strata
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
 				CommandArguments arguments(parameters);
-				EditorKeymap& keymap = context.GetKeymap();
-				// The person's choice applies before the editor's next frame would apply it: a preferences.set just before is listed.
-				EditorKeymapSettings::ApplyPreset(context.GetPreferences(), keymap);
-				const std::string preset = arguments.GetString("preset", keymap.GetPreset());
+				const EditorKeymap& keymap = context.GetKeymap();
+				// The active preset is the person's choice, which the editor's next frame applies to the keymap: a preferences.set
+				// just before is listed without this query changing the keymap.
+				const std::string active = EditorKeymapSettings::GetPreset(context.GetPreferences());
+				const std::string preset = arguments.GetString("preset", active);
 				const std::string search = StringUtils::ToLower(arguments.GetString("search", ""));
 				const bool markdown = arguments.GetBool("markdown", false);
 				if (!arguments.IsValid())
@@ -68,7 +70,7 @@ namespace Strata
 					if (conflict.Preset == preset)
 						conflicts.push_back(keymap.DescribeConflict(conflict));
 				}
-				nlohmann::json result = { { "preset", preset }, { "active", keymap.GetPreset() }, { "presets", presets },
+				nlohmann::json result = { { "preset", preset }, { "active", active }, { "presets", presets },
 					{ "actions", std::move(actions) }, { "conflicts", std::move(conflicts) } };
 				if (markdown)
 					result["markdown"] = EditorKeymapSettings::FormatMarkdownTable(keymap, preset);
