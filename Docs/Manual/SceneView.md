@@ -7,11 +7,18 @@ the editor draws the views.
 
 ## Moving around
 
-Orbit with Alt + left drag, pan with the middle button, fly with the right button held (WASD to move, Q and E down and
-up, the wheel changes the speed, Shift is faster) and zoom with the wheel or Alt + right drag. F frames the selection,
-Home the whole scene. A drag stays with the view it started in, even when the mouse leaves it. These chords are the
-same in both keymap presets, Strata's and Blender's (**File > Preferences... > Keymap**); the numpad below is Blender's
-in both.
+The chords depend on the keymap preset (**File > Preferences... > Keymap**; [Keymap.md](Keymap.md) lists every key):
+
+| | Strata's keys | Blender's keys |
+| --- | --- | --- |
+| Orbit | Alt + left drag | Middle drag (or Alt + left drag) |
+| Pan | Middle drag | Shift + middle drag |
+| Zoom | Wheel, Alt + right drag | Wheel, Ctrl + middle drag |
+| Fly | Right button held | Right button held |
+
+While flying, WASD moves, Q and E go down and up, the wheel changes the speed and Shift is faster. F frames the
+selection, Home the whole scene. A drag stays with the view it started in, even when the mouse leaves it. The numpad
+below is Blender's in both presets.
 
 **File > Preferences... > Navigation** holds Blender's options:
 

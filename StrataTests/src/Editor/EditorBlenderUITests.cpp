@@ -957,7 +957,7 @@ TEST_SUITE("Editor.Keymap.Hints")
 		CHECK(contains(scene, "T Resize"));
 		CHECK(contains(scene, "Ctrl+Space Maximize"));
 		const std::vector<std::string> locked = KeymapHints::Build(keymap, KeymapHintArea::SceneViewLocked);
-		CHECK(contains(locked, "Alt+Left drag/Middle drag Pan"));
+		CHECK(contains(locked, "Alt+Left drag/Middle drag/Right drag Pan"));
 		CHECK(std::none_of(locked.begin(), locked.end(), [](const std::string& entry) { return entry.ends_with("Orbit"); }));
 		CHECK(KeymapHints::Build(keymap, KeymapHintArea::ResizeDrag).front() == "Escape Cancel");
 

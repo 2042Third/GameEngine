@@ -45,7 +45,7 @@ namespace Strata
 			// A locked view's orbit and fly drags pan it (as Blender's quad view); the keys that turn a view turn another one.
 			static const Hint s_Locked[] = {
 				{ "Select", { c_Select } },
-				{ "Pan", { c_Orbit, c_Pan } },
+				{ "Pan", { c_Orbit, c_Pan, c_Fly } },
 				{ "Zoom", { c_Dolly } },
 				{ "Move/Rotate/Scale", { c_ModalMove, c_ModalRotate, c_ModalScale } },
 				{ "Gizmo", { c_GizmoMove, c_GizmoRotate, c_GizmoScale } },

@@ -1080,7 +1080,7 @@ TEST_SUITE("Editor.UI.Views.Tools")
 		views.Hover(free);
 		CHECK(hints().starts_with("Left click Select   Alt+Left drag Orbit"));
 		views.Hover(locked);
-		CHECK(hints().starts_with("Left click Select   Alt+Left drag/Middle drag Pan"));
+		CHECK(hints().starts_with("Left click Select   Alt+Left drag/Middle drag/Right drag Pan"));
 		CHECK(hints().find("Orbit") == std::string::npos);
 
 		// A drag of the Resize tool's handle in view 2: its keys while it runs, wherever the mouse goes.
