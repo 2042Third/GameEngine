@@ -2964,8 +2964,12 @@ namespace IMGUIZMO_NAMESPACE
       // behind camera
       vec_t camSpacePosition;
       camSpacePosition.TransformPoint(makeVect(0.f, 0.f, 0.f), gContext.mMVP);
-      if (!gContext.mIsOrthographic && camSpacePosition.z < 0.001f && !gContext.mbUsing)
+      // Strata: w is the distance in front of a perspective camera for every depth convention; z (upstream) is positive
+      // behind the camera too with reversed-Z projections, which drew the gizmo of an entity behind the camera mirrored.
+      if (!gContext.mIsOrthographic && camSpacePosition.w < 0.001f && !gContext.mbUsing)
       {
+         // Strata: the view's clip rectangle ends here too, or everything the window draws after it stays clipped to the view.
+         gContext.mDrawList->PopClipRect();
          return false;
       }
 

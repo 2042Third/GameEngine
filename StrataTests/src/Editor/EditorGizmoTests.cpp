@@ -626,6 +626,9 @@ namespace
 		const ViewportImageArea& GetAreaB() const { return m_AreaB; }
 		// Whether each view's handle was under the mouse in the last frame.
 		bool IsOverA() const { return m_OverA; }
+		// The bounds of the clip rectangles of what each view's gizmo drew in the last frame (min x, min y, max x, max y).
+		const ImVec4& GetDrawnClipA() const { return m_DrawnClipA; }
+		const ImVec4& GetDrawnClipB() const { return m_DrawnClipB; }
 		bool IsOverB() const { return m_OverB; }
 		// Whether a drag of each view ran in any frame since the last call.
 		std::pair<bool, bool> TakeDragged()
@@ -679,21 +682,34 @@ namespace
 			ImGui::SetNextWindowSize(display);
 			ImGui::Begin("TwoViews", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 			EditorPanelContext panelContext { context, m_Rig.GetEditor().Layer->GetCommands(), m_Rig.GetEditor().Layer->GetCommandRunner() };
-			m_OverA = RunView(panelContext, m_ToolA, 2, m_AreaA, m_ViewA, m_EnabledA);
-			m_OverB = RunView(panelContext, m_ToolB, 3, m_AreaB, m_ViewB, m_EnabledB);
+			m_OverA = RunView(panelContext, m_ToolA, 2, m_AreaA, m_ViewA, m_EnabledA, m_DrawnClipA);
+			m_OverB = RunView(panelContext, m_ToolB, 3, m_AreaB, m_ViewB, m_EnabledB, m_DrawnClipB);
 			m_DraggedA = m_DraggedA || m_ToolA.IsActive();
 			m_DraggedB = m_DraggedB || m_ToolB.IsActive();
 			ImGui::End();
 		}
 
 		static bool RunView(EditorPanelContext& panelContext, ViewportGizmoTool& tool, uint32_t slot, const ViewportImageArea& area,
-			const ViewportView& view, bool enabled)
+			const ViewportView& view, bool enabled, ImVec4& drawnClip)
 		{
+			ImDrawList* drawList = ImGui::GetWindowDrawList();
 			const ViewportToolContext toolContext { .Panel = panelContext, .Slot = slot, .ImageRect = area, .View = view,
 				.Hovered = ImGui::IsMouseHoveringRect(ImVec2(area.Min.x, area.Min.y), ImVec2(area.Min.x + area.Size.x, area.Min.y + area.Size.y)),
-				.GizmoEnabled = enabled, .DrawList = ImGui::GetWindowDrawList() };
+				.GizmoEnabled = enabled, .DrawList = drawList };
 			tool.HandleInput(toolContext);
-			return tool.Draw(toolContext);
+			const unsigned int firstIndex = static_cast<unsigned int>(drawList->IdxBuffer.Size);
+			const bool over = tool.Draw(toolContext);
+			// The draw commands holding the triangles the gizmo added (ImDrawList keeps a command's count current as it grows).
+			const float infinity = std::numeric_limits<float>::infinity();
+			drawnClip = ImVec4(infinity, infinity, -infinity, -infinity);
+			for (const ImDrawCmd& command : drawList->CmdBuffer)
+			{
+				if (command.ElemCount == 0 || command.IdxOffset + command.ElemCount <= firstIndex)
+					continue;
+				drawnClip = ImVec4(std::min(drawnClip.x, command.ClipRect.x), std::min(drawnClip.y, command.ClipRect.y),
+					std::max(drawnClip.z, command.ClipRect.z), std::max(drawnClip.w, command.ClipRect.w));
+			}
+			return over;
 		}
 	private:
 		EditorRig& m_Rig;
@@ -707,6 +723,8 @@ namespace
 		bool m_EnabledB = true;
 		bool m_OverA = false;
 		bool m_OverB = false;
+		ImVec4 m_DrawnClipA;
+		ImVec4 m_DrawnClipB;
 		bool m_DraggedA = false;
 		bool m_DraggedB = false;
 	};
@@ -1579,12 +1597,27 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(draggedB);
 		CHECK_FALSE(draggedA);
 		CHECK(context.GetUndoStack().GetHistory().size() == steps + 1);
+		// So it does with A disabled meanwhile, as the panel disables every view but the one under the mouse: A's disabling
+		// under its own ID leaves B's drag alone.
+		rig.SetEnabled(false, true);
+		CheckDial(rig, onB, GetLoopAxis(0), "B's Z ring with A disabled");
+		const auto [disabledDraggedA, enabledDraggedB] = rig.TakeDragged();
+		CHECK(enabledDraggedB);
+		CHECK_FALSE(disabledDraggedA);
+		CHECK(context.GetUndoStack().GetHistory().size() == steps + 2);
+		rig.SetEnabled(true, true);
 
 		// A narrow view A whose rings reach into B: ImGuizmo hit-tests them there too (it clips only their drawing), so a press
 		// on A's ring inside B's rectangle takes nothing while A is disabled, as the panel disables every view but the one under
 		// the mouse.
 		rig.SetAreas(120.0f);
 		const GizmoGeometry narrowA = rig.GetGeometryA();
+		// Each gizmo's drawing stays inside its own view: none of A's rings reaches into B on screen.
+		CHECK(rig.GetDrawnClipA().x >= -0.5f);
+		CHECK(rig.GetDrawnClipA().z <= rig.GetAreaB().Min.x + 0.5f);
+		CHECK(rig.GetDrawnClipA().z > rig.GetDrawnClipA().x);
+		CHECK(rig.GetDrawnClipB().x >= rig.GetAreaB().Min.x - 0.5f);
+		CHECK(rig.GetDrawnClipB().z > rig.GetDrawnClipB().x);
 		std::optional<glm::vec2> insideB;
 		for (int loop = 0; loop < 3; loop++)
 		{
@@ -1607,5 +1640,57 @@ TEST_SUITE("Editor.UI.Gizmo")
 		CHECK(rig.TakeDragged().first);
 		CHECK(GetTurn(rig.GetPose().Rotation).Degrees > 1.0f);
 		rig.ResetEntity();
+	}
+
+	TEST_CASE("A gizmo behind the camera draws nothing and leaves the clip rectangle as it found it, so what the window draws next is not clipped to the view")
+	{
+		ImGuiHarness harness;
+		ImGuizmo::Enable(false);
+		ImGuizmo::Enable(true);
+		ImGuizmo::GetStyle() = ImGuizmo::Style();
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		EditorCamera camera;
+		camera.SetTarget(glm::vec3(0.0f));
+		camera.SetOrientation(45.0f, -30.0f);
+		const auto sceneCamera = camera.GetSceneCamera(display.x * 0.5f / display.y);
+		// In front of the camera (drawn), and as far behind it (not drawn: Manipulate returns early). The editor's projections
+		// are reversed-Z, whose depth is positive behind the camera as well: only w tells the sides apart.
+		for (const glm::vec3& position : { glm::vec3(0.0f), camera.GetPosition() - camera.GetForward() * camera.GetDistance() })
+		{
+			const bool behind = position != glm::vec3(0.0f);
+			INFO("gizmo at (", position.x, ", ", position.y, ", ", position.z, ")");
+			glm::mat4 model = glm::translate(glm::mat4(1.0f), position);
+			int depthBefore = -1;
+			int depthAfter = -2;
+			ImVec4 clipBefore;
+			ImVec4 clipAfter;
+			int drawn = -1;
+			harness.Frame([&]()
+			{
+				ImGuizmo::BeginFrame();
+				ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+				ImGui::SetNextWindowSize(display);
+				ImGui::Begin("BehindCamera", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+				ImDrawList* drawList = ImGui::GetWindowDrawList();
+				depthBefore = drawList->_ClipRectStack.Size;
+				clipBefore = drawList->_CmdHeader.ClipRect;
+				ImGuizmo::SetOrthographic(false);
+				ImGuizmo::SetDrawlist(drawList);
+				// The left half of the window, as a view of a Scene panel split in two.
+				ImGuizmo::SetRect(0.0f, 0.0f, display.x * 0.5f, display.y);
+				const int indices = drawList->IdxBuffer.Size;
+				ImGuizmo::Manipulate(&sceneCamera.View[0][0], &sceneCamera.Projection[0][0], ImGuizmo::ROTATE, ImGuizmo::WORLD, &model[0][0]);
+				drawn = drawList->IdxBuffer.Size - indices;
+				depthAfter = drawList->_ClipRectStack.Size;
+				clipAfter = drawList->_CmdHeader.ClipRect;
+				ImGui::End();
+			});
+			CHECK((drawn == 0) == behind);
+			CHECK(depthAfter == depthBefore);
+			CHECK(clipAfter.x == clipBefore.x);
+			CHECK(clipAfter.y == clipBefore.y);
+			CHECK(clipAfter.z == clipBefore.z);
+			CHECK(clipAfter.w == clipBefore.w);
+		}
 	}
 }

@@ -49,3 +49,9 @@ code").
 7. **Whether a handle is under the mouse in this frame.** `IsOverNow()` answers from this frame's `Manipulate` calls so
    far, where `IsOver()` answers from the previous frame's: the editor drops a click that pressed on a handle in the
    press's own frame, also when the gizmo could not take it.
+8. **A gizmo behind the camera draws nothing, and leaves the clip rectangle as it found it.** `Manipulate` tells a gizmo
+   behind a perspective camera by its clip-space w (the distance in front of the camera with every depth convention)
+   instead of its z, which reversed-Z projections (the editor's) make positive behind the camera as well, so that the
+   gizmo of an entity behind the camera was drawn and picked mirrored. And it pops the view's clip rectangle before
+   returning there: upstream returned with it pushed, so everything the window drew afterwards (the Scene view's chips,
+   another view's gizmo) was clipped to the view.

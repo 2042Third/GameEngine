@@ -4574,7 +4574,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Blender clips its dials, so a ring within about 6 degrees of facing the camera shows whole; the view ring lies outside
   the axis rings (1.2 times their largest radius, in UI units in views of every height) and the ring nearest the mouse
   wins. The handle under the mouse is drawn in the theme's accent, opaque, its lines `c_GizmoHoveredLineScale` (1.5)
-  times as thick (`Style::HoveredLineThicknessScale`).
+  times as thick (`Style::HoveredLineThicknessScale`). A gizmo behind the camera is neither drawn nor picked (ImGuizmo
+  tells it by clip-space w: reversed-Z depth is positive on both sides).
 - **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
   (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
