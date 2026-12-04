@@ -4482,10 +4482,11 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the `ViewportSettings` (grid, selection outline, light/camera/collider shapes and whether colliders show for every
   entity, stats, preview lighting, game UI, debug view, quality), the `ViewportToolSettings` of the tools every view
   shares (`Editor/ViewportToolSettings`: gizmo mode and space, snapping and its steps, the edit pose, the Game view's
-  size, and the theme's colors, which are not saved) and two `ViewportRenderer`s (the panel's and the captures'),
-  created on first use and only with a GPU. Both settings and the editor camera of every scene asset the project
-  showed (`"Cameras": {"<scene handle>": ...}`) are saved per project in `<project>/.strata/EditorViewport.json` when
-  it closes and restored when it opens, the settings as one flat `"Settings"` object of which each struct reads and
+  size, and the theme's colors, not saved), the Scene view's views (below) and the Game view's and captures'
+  `ViewportRenderer`s, created on first use and only with a GPU. Both settings and the editor camera of every
+  scene asset the project showed (`"Cameras": {"<scene handle>": ...}`) are saved per project in
+  `<project>/.strata/EditorViewport.json` when it closes and restored when it opens, the settings as one flat
+  `"Settings"` object of which each struct reads and
   writes its own keys (`ViewportToolSettings::ReadJson`/`WriteJson`); `viewport.getSettings` and `setSettings` hand
   the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
@@ -4497,7 +4498,21 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky, and the
   game's screen-space text is hidden unless `ShowGameUI` is on (`GetViewportRenderOptions`). Without a project the
   context keeps an asset manager with only the built-in assets active, so built-in meshes render.
-- **Hidden views let their GPU memory go:** the Scene view's renderer belongs to its `SceneView`, which the panel marks
+- **Four views** (`Editor/SceneView`): the Scene view shows one, two or four `SceneView`s by its layout (`SceneLayout`:
+  Single, Side by Side, Stacked, Quad as Blender's, `EditorViewport::SetLayout`, `ComputeViewRects` with the split, a
+  view maximized alone by `ToggleMaximized`). Each view has its own editor camera and cameras per scene, its own
+  `ViewportSettings` (slots 2 to 4 start at Medium quality), renderer, size and pick; the tools' settings are shared.
+  `GetCamera()` and `GetSettings()` are the *active* view's (`SetActiveView`: a view the layout shows), which code that
+  knows one view means (the Inspector, streaming around the camera, thumbnails); what belongs to a view is reached
+  through `GetView(slot)` (the canvas mode is slot 1's). A view a layout shows for the first time (`IsPrepared`) takes
+  its axis (Side by Side: 2 Top; Stacked: 2 Front; Quad: 2 Top, 3 Front, 4 Right, locked) and frames the scene along
+  it; Quad returns, when left, to the layout it was entered from (`GetLayoutBeforeQuad`). The state file keeps slot 1
+  where files before the views had it (`"Camera"`, `"Cameras"`, the flat `"Settings"`, so older editors still read
+  it) and adds `"Views"` (slots 2 to 4, `SceneView::ToJson`), `"Layout"`, `"ActiveView"`, `"Split"` and `"Maximized"`
+  (the layout a maximized view returns to); a file without them opens one view with the others' defaults, and any
+  invalid part fails the load, changing nothing. Opening a scene gives every view its camera of it, and a prepared view
+  without one frames it.
+- **Hidden views let their GPU memory go:** every view's renderer belongs to its `SceneView`, which the panel marks
   shown in every frame it draws it (`MarkShown`). Once a view has not been shown for `c_HiddenViewReleaseSeconds` (5 s:
   behind the Game tab, collapsed, closed), `EditorContext::Update` (`EditorViewport::ReleaseHiddenViews`,
   `SceneView::ReleaseIfHiddenSince`) frees its targets, sun cascades, probes and GI (`ViewportRenderer::ReleaseTargets`);
@@ -4638,7 +4653,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the placeholder boxes). The
   selection outline is the theme's accent and the debug views use its meanings (`ViewportToolSettings::SelectionColor` and
   `DebugColors`, set by the UI, not saved).
-  Clicks pick without blocking (`EditorViewport::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
+  Clicks pick without blocking (`SceneView::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
   Shift adds, empty space clears), as in Blender on the release of a press that did not move past ImGui's drag
   threshold, at the press (`ViewportPanel::UpdateClickPick`): a press on a handle (known once the gizmo saw it in the
   press's frame: `ViewportGizmoTool::Draw` says whether a handle of the view's own gizmo is, from
@@ -5112,12 +5127,12 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   viewport's Snap, Ctrl inverting it). The gizmo and camera controls are off meanwhile; the selection's shortcuts
   (Delete, Ctrl+D, F2...) work. The wheel zooms about the pointer, a middle drag pans, F frames the selected element and
   Home shows the whole canvas (`CanvasEdit::CanvasFraming`: zoom 0.1-32 times the fit, a quarter of the panel always
-  showing canvas). Zooming never lays the canvas out again: the game's screen stays the fit (`EditorViewport::GetSize`,
-  which `ui.layout`, the Inspector's pixels and captures read), the viewport renders only the visible part, through the
-  camera cropped to it (`CanvasEdit::CropCamera`: the same picture magnified, its `VerticalFOV` widened to the symmetric
-  frustum that holds the crop, which shadow cascades, LOD and mip streaming assume), and the screen-space UI is drawn
-  magnified through `SceneRenderOptions::ScreenView` (`SceneScreenView`: the screen's size, zoom and offset in the
-  image, honored by `TextRenderer` and the overlay passes).
+  showing canvas). Zooming never lays the canvas out again: the game's screen stays the fit (view 1's
+  `SceneView::GetSize`, which `ui.layout`, the Inspector's pixels and captures read), the viewport renders only the
+  visible part, through the camera cropped to it (`CanvasEdit::CropCamera`: the same picture magnified, its
+  `VerticalFOV` widened to the symmetric frustum that holds the crop, which shadow cascades, LOD and mip streaming
+  assume), and the screen-space UI is drawn magnified through `SceneRenderOptions::ScreenView` (`SceneScreenView`: the
+  screen's size, zoom and offset in the image, honored by `TextRenderer` and the overlay passes).
 
 ### Output paths
 

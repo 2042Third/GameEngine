@@ -64,7 +64,7 @@ TEST_SUITE("GPU.World")
 		run("camera.set", { { "position", { c_FarX, 0.0f, 4.0f } }, { "target", { c_FarX, 0.0f, 0.0f } } });
 
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		const glm::uvec2 size(64, 64);
 		auto render = [&]()
@@ -76,7 +76,7 @@ TEST_SUITE("GPU.World")
 		auto pick = [&](const glm::uvec2& pixel)
 		{
 			render();
-			REQUIRE(viewport.RequestPick(pixel, size, ViewportPickMode::Replace));
+			REQUIRE(viewport.GetView(1).RequestPick(pixel, size, ViewportPickMode::Replace));
 			for (int frame = 0; frame < 5000 && viewport.IsPickPending(); frame++)
 			{
 				viewport.UpdatePicking(context);

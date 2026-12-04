@@ -182,7 +182,7 @@ namespace Strata
 		{
 			if (!CheckMembers(value, "viewport", { "x", "y", "width", "height" }, outError))
 				return std::nullopt;
-			const glm::uvec2 sceneView = context.GetViewport().GetSize();
+			const glm::uvec2 sceneView = context.GetViewport().GetActiveView().GetSize();
 			const bool hasSize = sceneView.x > 0 && sceneView.y > 0;
 			int64_t size[2] = { hasSize ? sceneView.x : EditorViewport::c_DefaultWidth, hasSize ? sceneView.y : EditorViewport::c_DefaultHeight };
 			const char* sizeNames[2] = { "width", "height" };

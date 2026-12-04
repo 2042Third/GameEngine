@@ -174,7 +174,8 @@ namespace Strata::UIRectEdit
 	{
 		if (context.IsPlaying())
 			return GameUIScene::GetInputScreen().Screen;
-		const glm::uvec2 viewport = context.GetViewport().GetSize();
+		// The canvas mode shows in the Scene view's first view.
+		const glm::uvec2 viewport = context.GetViewport().GetView(1).GetSize();
 		if (viewport.x > 0 && viewport.y > 0)
 			return UIScreen { glm::vec2(viewport), context.GetGameWindow().GetState().ContentScale };
 		return GameUIScene::c_DefaultScreen;

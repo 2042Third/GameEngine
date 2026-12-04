@@ -380,7 +380,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 
 		// editor.perf: the viewport panel's frame, once it rendered one.
 		CHECK(harness.Run("editor.perf")["renderStats"].is_null());
-		ViewportRenderer* viewport = harness.Context.GetViewport().GetRenderer();
+		ViewportRenderer* viewport = harness.Context.GetViewport().GetView(1).GetRenderer();
 		REQUIRE(viewport);
 		const std::optional<ViewportView> view = ResolveViewportView(harness.Context, ViewportCameraSource::Editor, 4.0f / 3.0f);
 		REQUIRE(view);
@@ -542,18 +542,18 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.AddScene();
 
 		// Without a size: the viewport's, or its aspect ratio for a missing side.
-		harness.Context.GetViewport().SetSize(glm::uvec2(80, 40));
+		harness.Context.GetViewport().GetView(1).SetSize(glm::uvec2(80, 40));
 		DecodedImage image = harness.Capture(nlohmann::json::object());
 		CHECK(image.Width == 80);
 		CHECK(image.Height == 40);
 		image = harness.Capture({ { "width", 60 } });
 		CHECK(image.Height == 30);
 		// A viewport larger than the capture limit shrinks to it, keeping its shape.
-		harness.Context.GetViewport().SetSize(glm::uvec2(8000, 2000));
+		harness.Context.GetViewport().GetView(1).SetSize(glm::uvec2(8000, 2000));
 		image = harness.Capture(nlohmann::json::object());
 		CHECK(image.Width == 4096);
 		CHECK(image.Height == 1024);
-		harness.Context.GetViewport().SetSize(glm::uvec2(80, 40));
+		harness.Context.GetViewport().GetView(1).SetSize(glm::uvec2(80, 40));
 
 		// The grid and the light's shape are overlays.
 		harness.Run("camera.set", { { "position", { 0, 3, 6 } }, { "target", { 0, 0, 0 } } });
@@ -679,7 +679,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.Run("entity.create", { { "name", "Camera" }, { "components", { { "Camera", nlohmann::json::object() } } } });
 		EditorContext& context = harness.Context;
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* panel = viewport.GetRenderer();
+		ViewportRenderer* panel = viewport.GetView(1).GetRenderer();
 		REQUIRE(panel);
 		const glm::uvec2 sizes[] = { { 64, 48 }, { 96, 64 }, { 48, 80 }, { 120, 72 } };
 		for (int round = 0; round < 16; round++)
@@ -945,7 +945,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		ViewportGPUHarness harness;
 		harness.AddScene();
 		EditorContext& context = harness.Context;
-		ViewportRenderer* renderer = context.GetViewport().GetRenderer();
+		ViewportRenderer* renderer = context.GetViewport().GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		auto outlined = [&]()
 		{
@@ -981,10 +981,10 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.AddScene();
 		EditorContext& context = harness.Context;
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		const glm::uvec2 size(64, 64);
-		CHECK_FALSE(viewport.RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace)); // Nothing rendered yet
+		CHECK_FALSE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace)); // Nothing rendered yet
 
 		auto render = [&]()
 		{
@@ -1008,10 +1008,10 @@ TEST_SUITE("GPU.Editor.Viewport")
 		REQUIRE(cube);
 
 		// While the panel is resized, the last frame has another size than the image clicked on: no pick.
-		CHECK_FALSE(viewport.RequestPick(glm::uvec2(32, 32), glm::uvec2(65, 64), ViewportPickMode::Replace));
+		CHECK_FALSE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), glm::uvec2(65, 64), ViewportPickMode::Replace));
 		CHECK_FALSE(viewport.IsPickPending());
 
-		REQUIRE(viewport.RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
+		REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
 		CHECK(viewport.IsPickPending());
 		finishPick();
 		CHECK(context.GetSelection() == std::vector<UUID> { cube.GetUUID() });
@@ -1019,13 +1019,13 @@ TEST_SUITE("GPU.Editor.Viewport")
 		// The selection outline is drawn from now on; empty space clears the selection.
 		render();
 		CHECK(renderer->GetStats().OutlinedEntities == 1);
-		CHECK_FALSE(viewport.RequestPick(size, size, ViewportPickMode::Replace)); // Outside the image
-		REQUIRE(viewport.RequestPick(glm::uvec2(1, 1), size, ViewportPickMode::Replace));
+		CHECK_FALSE(viewport.GetView(1).RequestPick(size, size, ViewportPickMode::Replace)); // Outside the image
+		REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(1, 1), size, ViewportPickMode::Replace));
 		finishPick();
 		CHECK(context.GetSelection().empty());
 
 		// A pick that finishes after play mode started belongs to the edited scene's image: it is dropped.
-		REQUIRE(viewport.RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
+		REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
 		REQUIRE(context.Play());
 		finishPick();
 		CHECK(context.GetSelection().empty());
@@ -1049,7 +1049,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.Run("component.set", { { "entity", UUIDToJson(cube.GetUUID()) }, { "component", "MeshRenderer" },
 			{ "values", { { "Material", "Materials/Glass.stmat" } } } });
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		ViewportSettings& settings = viewport.GetSettings();
 		ViewportToolSettings& toolSettings = viewport.GetToolSettings();
@@ -1082,7 +1082,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 			settingsComponent.AntiAliasingMethod = AntiAliasingMode::TAA;
 			context.ClearSelection();
 			render();
-			REQUIRE(viewport.RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
+			REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
 			for (int frame = 0; frame < 5000 && viewport.IsPickPending(); frame++)
 			{
 				viewport.UpdatePicking(context);
@@ -1112,7 +1112,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.AddScene();
 		EditorContext& context = harness.Context;
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		const glm::uvec2 size(64, 64);
 		const UUID cube = context.GetActiveScene()->FindEntityByName("Cube").GetUUID();
@@ -1127,7 +1127,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(view->EditorView);
 		REQUIRE(renderer->Render(context, size, *view, viewport.GetSettings(), view->EditorOverlays, RendererQuality::GetProjectQuality()));
 		CHECK(renderer->GetRenderedScene().lock() == running);
-		REQUIRE(viewport.RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
+		REQUIRE(viewport.GetView(1).RequestPick(glm::uvec2(32, 32), size, ViewportPickMode::Replace));
 		for (int frame = 0; frame < 5000 && viewport.IsPickPending(); frame++)
 		{
 			viewport.UpdatePicking(context);
@@ -1160,7 +1160,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		REQUIRE(view);
 		ViewportRenderer* game = viewport.GetGameRenderer();
 		REQUIRE(game);
-		CHECK(game != viewport.GetRenderer());
+		CHECK(game != viewport.GetView(1).GetRenderer());
 		CHECK(game != viewport.GetCaptureRenderer());
 		REQUIRE(game->Render(context, frame.RenderSize, *view, viewport.GetSettings(), false, RendererQuality::GetProjectQuality()));
 		CHECK(game->GetSize() == glm::uvec2(1280, 720));
@@ -1410,7 +1410,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		settings.ShowGrid = false;
 		settings.ShowSceneGizmos = false;
 		toolSettings.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
-		ViewportRenderer* renderer = context.GetViewport().GetRenderer();
+		ViewportRenderer* renderer = context.GetViewport().GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		const std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Automatic, 1.0f);
 		REQUIRE(view);
@@ -1464,7 +1464,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(result["waitedFrames"].get<uint32_t>() >= c_TemporalSettleFrames - 1);
 
 		// The viewport, its history started again, shows the same picture at its eighth frame.
-		ViewportRenderer* renderer = context.GetViewport().GetRenderer();
+		ViewportRenderer* renderer = context.GetViewport().GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		const std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Automatic, 1.0f);
 		REQUIRE(view);
@@ -1800,7 +1800,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.AddScene();
 		EditorContext& context = harness.Context;
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* panel = viewport.GetRenderer();
+		ViewportRenderer* panel = viewport.GetView(1).GetRenderer();
 		REQUIRE(panel);
 		const glm::uvec2 panelSize(96, 64);
 		// A frame of the Scene view's renderer, read back.
@@ -2970,7 +2970,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		harness.Run("viewport.setSettings", { { "quality", "ultra" } });
 
 		// As the panels render them (ViewportPanel, GameViewPanel).
-		ViewportRenderer* sceneView = viewport.GetRenderer();
+		ViewportRenderer* sceneView = viewport.GetView(1).GetRenderer();
 		REQUIRE(sceneView);
 		const std::optional<ViewportView> editorView = ResolveViewportView(context, ViewportCameraSource::Editor, 1.0f);
 		REQUIRE(editorView);
@@ -3050,11 +3050,11 @@ TEST_SUITE("GPU.Editor.Viewport")
 		REQUIRE(viewport.GetGameRenderer());
 		// In edit mode nothing blurs: the scene is still, and moves made by editing are not the game's.
 		CHECK_FALSE(renderTwice(*viewport.GetGameRenderer(), ViewportCameraSource::Scene));
-		CHECK_FALSE(renderTwice(*viewport.GetRenderer(), ViewportCameraSource::Editor));
+		CHECK_FALSE(renderTwice(*viewport.GetView(1).GetRenderer(), ViewportCameraSource::Editor));
 		harness.Run("play.start", { { "build", false } });
 		// Playing, the game's camera blurs (its passes run on every frame with a motion history); the editor camera never does.
 		CHECK(renderTwice(*viewport.GetGameRenderer(), ViewportCameraSource::Scene));
-		CHECK_FALSE(renderTwice(*viewport.GetRenderer(), ViewportCameraSource::Editor));
+		CHECK_FALSE(renderTwice(*viewport.GetView(1).GetRenderer(), ViewportCameraSource::Editor));
 		// Captures are single pictures: the capture renderer renders its view again for its settle frames, and never blurs.
 		harness.Capture({ { "camera", "scene" }, { "waitForAssets", false } });
 		REQUIRE(viewport.GetCaptureRenderer());
@@ -3090,7 +3090,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(game.DepthOfField);
 		CHECK(game.DepthOfFieldLens.FocusDistance == doctest::Approx(3.0f));
 		CHECK(game.DepthOfFieldLens.FNumber == doctest::Approx(1.4f));
-		CHECK_FALSE(render(*viewport.GetRenderer(), ViewportCameraSource::Editor).DepthOfField);
+		CHECK_FALSE(render(*viewport.GetView(1).GetRenderer(), ViewportCameraSource::Editor).DepthOfField);
 		nlohmann::json capture;
 		harness.Capture({ { "camera", "scene" }, { "waitForAssets", false } }, &capture);
 		REQUIRE(viewport.GetCaptureRenderer());
@@ -3166,7 +3166,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		frames(4);
 		const ViewportPanel* panel = editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
 		REQUIRE(panel);
-		REQUIRE(viewport.GetRenderer());
+		REQUIRE(viewport.GetView(1).GetRenderer());
 		const ViewportImageArea& image = panel->GetImageArea();
 		const glm::vec2 imageCenter = image.Min + image.Size * 0.5f;
 		// The axis rings' radius on screen, the Z ring's end its widest point.
@@ -3362,7 +3362,7 @@ TEST_SUITE("GPU.Editor.GameGraphics")
 
 		// The Scene view's renderer draws it.
 		constexpr int c_Size = 64;
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		const std::optional<ViewportView> view = ResolveSceneView(context, 1.0f);
 		REQUIRE(view);

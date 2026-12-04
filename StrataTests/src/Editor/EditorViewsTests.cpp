@@ -1,0 +1,306 @@
+#include <doctest/doctest.h>
+
+#include "Editor/CommandTestUtils.h"
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/SceneView.h"
+#include "TestHelpers.h"
+
+#include <Strata/Asset/BuiltinAssets.h>
+#include <Strata/Core/FileSystem.h>
+#include <Strata/Core/UUID.h>
+#include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Scene/Components.h>
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+
+namespace
+{
+
+	// A cube at `position`, so that framing has something to fit.
+	void AddCube(Scene& scene, const glm::vec3& position)
+	{
+		Entity cube = scene.CreateEntity("Cube");
+		cube.GetComponent<TransformComponent>().Translation = position;
+		cube.MarkModified<TransformComponent>();
+		cube.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+	}
+
+	nlohmann::json StateHeader()
+	{
+		return { { "Format", "EditorViewport" }, { "Version", 1 } };
+	}
+
+}
+
+TEST_SUITE("Editor.Views")
+{
+	TEST_CASE("Each view has its own camera and settings, and the viewport's camera and settings are the active view's")
+	{
+		EditorViewport viewport;
+		CHECK(viewport.GetActiveViewSlot() == 1);
+		CHECK(&viewport.GetCamera() == &viewport.GetView(1).GetCamera());
+		CHECK(&viewport.GetSettings() == &viewport.GetView(1).GetSettings());
+		// The extra views cost what Medium costs; the first draws at the project's quality.
+		CHECK(viewport.GetView(1).GetSettings().Quality == ViewportQuality::Project);
+		for (uint32_t slot = 2; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			CHECK(viewport.GetView(slot).GetSlot() == slot);
+			CHECK(viewport.GetView(slot).GetSettings().Quality == ViewportQuality::Medium);
+		}
+
+		// A view the layout does not show cannot become active.
+		CHECK_FALSE(viewport.SetActiveView(2));
+		CHECK_FALSE(viewport.SetActiveView(0));
+		CHECK_FALSE(viewport.SetActiveView(5));
+		CHECK(viewport.GetActiveViewSlot() == 1);
+
+		viewport.SetLayout(SceneLayout::SideBySide);
+		REQUIRE(viewport.SetActiveView(2));
+		CHECK(&viewport.GetCamera() == &viewport.GetView(2).GetCamera());
+		viewport.GetSettings().ShowGrid = false;
+		viewport.GetCamera().SetOrientation(10.0f, -20.0f);
+		CHECK_FALSE(viewport.GetView(2).GetSettings().ShowGrid);
+		CHECK(viewport.GetView(1).GetSettings().ShowGrid);
+		CHECK(viewport.GetView(1).GetCamera().GetYaw() != doctest::Approx(10.0f));
+
+		// Each view keeps a camera per scene.
+		const AssetHandle first = UUID();
+		const AssetHandle second = UUID();
+		viewport.StoreSceneCamera(first);
+		const EditorCamera secondViewInFirst = viewport.GetView(2).GetCamera();
+		viewport.GetView(2).GetCamera().SetOrientation(80.0f, -5.0f);
+		viewport.GetView(1).GetCamera().SetOrientation(-40.0f, -15.0f);
+		std::vector<uint32_t> unframed;
+		CHECK_FALSE(viewport.RestoreSceneCamera(second, &unframed));
+		CHECK(unframed == std::vector<uint32_t> { 2 }); // The prepared view that never saw the scene
+		CHECK(viewport.RestoreSceneCamera(first));
+		CHECK(viewport.GetView(2).GetCamera() == secondViewInFirst);
+
+		// Leaving the layout keeps the views' cameras; the active view becomes one that shows.
+		viewport.SetLayout(SceneLayout::Single);
+		CHECK(viewport.GetActiveViewSlot() == 1);
+		CHECK(viewport.GetView(2).GetCamera() == secondViewInFirst);
+		CHECK_FALSE(viewport.GetView(2).GetSettings().ShowGrid);
+
+		viewport.ResetState();
+		CHECK(viewport.GetView(2).GetSettings().ShowGrid);
+		CHECK_FALSE(viewport.GetView(2).IsPrepared());
+		CHECK_FALSE(viewport.GetView(2).HasSceneCamera(first));
+		CHECK(viewport.GetView(2).GetSettings().Quality == ViewportQuality::Medium);
+	}
+
+	TEST_CASE("Layouts show their views with Blender's axes, Quad returns to where it came from and a view maximizes alone")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		AddCube(*context.GetEditScene(), glm::vec3(4.0f, 0.5f, -2.0f));
+		EditorViewport& viewport = context.GetViewport();
+		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1 });
+
+		uint64_t version = viewport.GetLayoutVersion();
+		viewport.SetLayout(SceneLayout::SideBySide, &context);
+		CHECK(viewport.GetLayoutVersion() > version);
+		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2 });
+		// A view shown for the first time takes its layout's axis and frames the scene along it.
+		const SceneView& second = viewport.GetView(2);
+		CHECK(second.IsPrepared());
+		CHECK(second.GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(second.GetCamera().IsOrthographic());
+		CHECK_FALSE(second.GetCamera().IsRotationLocked());
+		CHECK(second.GetCamera().GetTarget().x == doctest::Approx(4.0f).epsilon(0.05));
+		CHECK_FALSE(viewport.GetView(3).IsPrepared());
+
+		viewport.SetLayout(SceneLayout::Quad, &context);
+		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2, 3, 4 });
+		CHECK(viewport.GetLayoutBeforeQuad() == SceneLayout::SideBySide);
+		// Slot 2 keeps the camera Side by Side gave it; 3 and 4 look from the front and the right, locked.
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(viewport.GetView(3).GetCamera().GetAxis() == SceneViewAxis::Front);
+		CHECK(viewport.GetView(3).GetCamera().IsRotationLocked());
+		CHECK(viewport.GetView(4).GetCamera().GetAxis() == SceneViewAxis::Right);
+		CHECK(viewport.GetView(4).GetCamera().IsRotationLocked());
+		CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Free);
+
+		// Blender's quad: Top upper left, the perspective view upper right, Front lower left, Right lower right, the gap
+		// between them.
+		const std::vector<SceneViewRect> rects = viewport.ComputeViewRects(glm::vec2(10.0f, 20.0f), glm::vec2(1000.0f, 600.0f), 4.0f);
+		REQUIRE(rects.size() == 4);
+		CHECK(rects[0].Slot == 1);
+		CHECK(rects[0].Min == glm::vec2(512.0f, 20.0f));
+		CHECK(rects[0].Size == glm::vec2(498.0f, 298.0f));
+		CHECK(rects[1].Slot == 2);
+		CHECK(rects[1].Min == glm::vec2(10.0f, 20.0f));
+		CHECK(rects[1].Size == glm::vec2(498.0f, 298.0f));
+		CHECK(rects[2].Slot == 3);
+		CHECK(rects[2].Min == glm::vec2(10.0f, 322.0f));
+		CHECK(rects[3].Slot == 4);
+		CHECK(rects[3].Min == glm::vec2(512.0f, 322.0f));
+		CHECK(rects[3].Size == glm::vec2(498.0f, 298.0f));
+
+		// The split stays within its bounds; a non-number keeps the middle.
+		viewport.SetSplit(glm::vec2(0.0f, 2.0f));
+		CHECK(viewport.GetSplit() == glm::vec2(EditorViewport::c_MinSplit, EditorViewport::c_MaxSplit));
+		viewport.SetSplit(glm::vec2(std::nanf(""), 0.25f));
+		CHECK(viewport.GetSplit() == glm::vec2(0.5f, 0.25f));
+		viewport.SetSplit(glm::vec2(0.5f));
+
+		// Maximizing shows one view alone, and the next toggle returns to the layout.
+		REQUIRE(viewport.SetActiveView(3));
+		version = viewport.GetLayoutVersion();
+		REQUIRE(viewport.ToggleMaximized(3));
+		CHECK(viewport.GetLayoutVersion() > version);
+		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 3 });
+		CHECK(viewport.GetMaximizedFrom() == SceneLayout::Quad);
+		const std::vector<SceneViewRect> alone = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(800.0f, 600.0f), 4.0f);
+		REQUIRE(alone.size() == 1);
+		CHECK(alone[0].Slot == 3);
+		CHECK(alone[0].Size == glm::vec2(800.0f, 600.0f));
+		REQUIRE(viewport.ToggleMaximized(3));
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		CHECK_FALSE(viewport.GetMaximizedFrom());
+		CHECK(viewport.GetActiveViewSlot() == 3);
+
+		// Nothing to maximize in Single, nor a view the layout hides.
+		viewport.SetLayout(viewport.GetLayoutBeforeQuad(), &context);
+		CHECK(viewport.GetLayout() == SceneLayout::SideBySide);
+		CHECK(viewport.GetActiveViewSlot() == 1); // 3 no longer shows
+		CHECK_FALSE(viewport.ToggleMaximized(4));
+		viewport.SetLayout(SceneLayout::Single, &context);
+		CHECK_FALSE(viewport.ToggleMaximized(1));
+
+		// Stacked: view 2, unchanged, under view 1.
+		viewport.SetLayout(SceneLayout::Stacked, &context);
+		const std::vector<SceneViewRect> stacked = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(800.0f, 600.0f), 4.0f);
+		REQUIRE(stacked.size() == 2);
+		CHECK(stacked[0].Size == glm::vec2(800.0f, 298.0f));
+		CHECK(stacked[1].Min == glm::vec2(0.0f, 302.0f));
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
+
+		// Layout names, case ignored.
+		CHECK(SceneLayoutFromString("QUAD") == SceneLayout::Quad);
+		CHECK(SceneLayoutFromString("sidebyside") == SceneLayout::SideBySide);
+		CHECK_FALSE(SceneLayoutFromString("triple"));
+		CHECK(std::string(SceneLayoutToString(SceneLayout::SideBySide)) == "sideBySide");
+		CHECK(std::string(GetSceneLayoutName(SceneLayout::SideBySide)) == "Side by Side");
+	}
+
+	TEST_CASE("The views, the layout and the split round trip, and a file from before the views loads with their defaults")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		AddCube(*context.GetEditScene(), glm::vec3(0.0f, 0.5f, 0.0f));
+		EditorViewport& viewport = context.GetViewport();
+		viewport.SetLayout(SceneLayout::Quad, &context);
+		viewport.GetView(3).GetSettings().ShowStats = true;
+		viewport.GetView(4).GetSettings().Quality = ViewportQuality::Low;
+		viewport.SetSplit(glm::vec2(0.3f, 0.6f));
+		REQUIRE(viewport.SetActiveView(4));
+		REQUIRE(viewport.ToggleMaximized(4));
+		const nlohmann::json saved = viewport.ToJson();
+		CHECK(saved["Layout"] == "single");
+		CHECK(saved["Maximized"] == "quad");
+		CHECK(saved["ActiveView"] == 4);
+		CHECK(saved["Views"].size() == 3);
+
+		EditorViewport loaded;
+		std::string error;
+		REQUIRE_MESSAGE(loaded.FromJson(saved, &error), error);
+		CHECK(loaded.ToJson() == saved);
+		CHECK(loaded.GetShownViews() == std::vector<uint32_t> { 4 });
+		CHECK(loaded.GetView(3).GetSettings().ShowStats);
+		CHECK(loaded.GetView(4).GetSettings().Quality == ViewportQuality::Low);
+		CHECK(loaded.GetView(4).GetCamera() == viewport.GetView(4).GetCamera());
+		REQUIRE(loaded.ToggleMaximized(4));
+		CHECK(loaded.GetLayout() == SceneLayout::Quad);
+		CHECK(loaded.GetSplit() == glm::vec2(0.3f, 0.6f));
+
+		// A file from before the views: one view, its settings flat; the others keep their defaults.
+		const nlohmann::json old = { { "Strata", StateHeader() }, { "Settings", { { "ShowGrid", false }, { "Quality", "high" } } } };
+		REQUIRE_MESSAGE(loaded.FromJson(old, &error), error);
+		CHECK(loaded.GetLayout() == SceneLayout::Single);
+		CHECK(loaded.GetActiveViewSlot() == 1);
+		CHECK_FALSE(loaded.GetView(1).GetSettings().ShowGrid);
+		CHECK(loaded.GetView(1).GetSettings().Quality == ViewportQuality::High);
+		CHECK(loaded.GetView(3).GetSettings().Quality == ViewportQuality::Medium);
+		CHECK_FALSE(loaded.GetView(3).GetSettings().ShowStats);
+		CHECK_FALSE(loaded.GetView(3).IsPrepared());
+		CHECK(loaded.GetSplit() == glm::vec2(0.5f));
+		// Older editors read what they know: the flat settings and the first view's camera, where they always were.
+		CHECK(saved["Settings"]["ShowGrid"] == true);
+		CHECK(saved.contains("Camera"));
+
+		// Names of layouts are read without regard to case.
+		nlohmann::json upper = saved;
+		upper["Maximized"] = "QUAD";
+		REQUIRE_MESSAGE(loaded.FromJson(upper, &error), error);
+		CHECK(loaded.GetMaximizedFrom() == SceneLayout::Quad);
+
+		// Every invalid part fails the whole file, changing nothing.
+		const nlohmann::json before = loaded.ToJson();
+		const auto damage = [&saved](const char* key, nlohmann::json value)
+		{
+			nlohmann::json damaged = saved;
+			damaged[key] = std::move(value);
+			return damaged;
+		};
+		nlohmann::json twice = saved;
+		twice["Views"][1]["View"] = 2;
+		nlohmann::json badView = saved;
+		badView["Views"][0]["Settings"]["Quality"] = "extreme";
+		for (const nlohmann::json& damaged : { damage("Layout", "triple"), damage("Layout", 3), damage("ActiveView", 5), damage("ActiveView", 0),
+			damage("Split", { 0.5 }), damage("Split", { 0.0, 0.5 }), damage("Maximized", "single"), damage("Views", { { { "View", 5 } } }),
+			damage("Views", { { { "View", 1 } } }), damage("Views", 2), twice, badView })
+		{
+			CAPTURE(damaged.dump());
+			CHECK_FALSE(loaded.FromJson(damaged, &error));
+			CHECK_FALSE(error.empty());
+			CHECK(loaded.ToJson() == before);
+		}
+		// A maximized view needs the single layout it shows in.
+		nlohmann::json maximizedQuad = saved;
+		maximizedQuad["Layout"] = "quad";
+		CHECK_FALSE(loaded.FromJson(maximizedQuad, &error));
+		CHECK(loaded.ToJson() == before);
+	}
+
+	TEST_CASE("The layout and every view persist with the project")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ViewsProject");
+		const std::filesystem::path other = Tests::CreateTemporaryDirectory("ViewsOtherProject");
+		EditorCamera savedFront;
+		{
+			EditorContext context(EditorContextSpecification { false });
+			EditorCommandRegistry commands;
+			Tests::RunCommandToCompletion(context, commands, "project.create", { { "directory", FileSystem::ToUTF8(other / "Other") }, { "name", "Other" } });
+			Tests::RunCommandToCompletion(context, commands, "project.create",
+				{ { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" }, { "template", "basic3d" } });
+			EditorViewport& viewport = context.GetViewport();
+			viewport.SetLayout(SceneLayout::Quad, &context);
+			viewport.GetView(3).GetCamera().SetDistance(42.0f);
+			savedFront = viewport.GetView(3).GetCamera();
+			REQUIRE(viewport.SetActiveView(3));
+
+			// Another project starts from one view.
+			Tests::RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(other / "Other") } });
+			CHECK(viewport.GetLayout() == SceneLayout::Single);
+			CHECK(viewport.GetActiveViewSlot() == 1);
+			CHECK_FALSE(viewport.GetView(3).IsPrepared());
+		}
+		{
+			EditorContext context(EditorContextSpecification { false });
+			EditorCommandRegistry commands;
+			Tests::RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(directory / "Game") } });
+			const EditorViewport& viewport = context.GetViewport();
+			CHECK(viewport.GetLayout() == SceneLayout::Quad);
+			CHECK(viewport.GetActiveViewSlot() == 3);
+			// The scene that opens takes each view's camera of it.
+			CHECK(viewport.GetView(3).GetCamera() == savedFront);
+			CHECK(viewport.GetView(4).GetCamera().GetAxis() == SceneViewAxis::Right);
+		}
+	}
+}

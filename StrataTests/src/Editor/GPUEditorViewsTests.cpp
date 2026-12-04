@@ -162,7 +162,7 @@ TEST_SUITE("GPU.Editor.Views")
 		editor.Run("viewport.setSettings", { { "quality", "high" } });
 		const UUID postProcess = editor.Context().GetEditScene()->FindEntityByName("Post Process").GetUUID();
 		editor.Run("component.set", { { "entity", UUIDToJson(postProcess) }, { "component", "PostProcess" }, { "values", { { "GlobalIllumination", true } } } });
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		REQUIRE(renderer);
 		REQUIRE(framesUntil([&]() { return renderer->GetSceneRenderer().GetGlobalIlluminationMemoryBytes() > 0; }));
 		const uint64_t giBytes = renderer->GetSceneRenderer().GetGlobalIlluminationMemoryBytes();
@@ -172,7 +172,7 @@ TEST_SUITE("GPU.Editor.Views")
 		// Behind the Game tab the view keeps what it holds for a while (a quick switch back keeps its history and GI).
 		editor.Layer->GetPanels().Focus(EditorPanels::c_Game);
 		frames(3);
-		CHECK(viewport.GetSize() == glm::uvec2(0)); // The Scene view is hidden
+		CHECK(viewport.GetView(1).GetSize() == glm::uvec2(0)); // The Scene view is hidden
 		now += std::chrono::milliseconds(4900);
 		frames(3);
 		CHECK(renderer->GetSize() == size);

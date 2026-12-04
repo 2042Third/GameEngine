@@ -738,7 +738,7 @@ namespace Strata
 			return false;
 		ResetScene(std::move(scene), UUID::Null());
 		if (const std::optional<TemplateView> view = ProjectTemplates::GetEditorView(templateId))
-			m_Viewport.GetCamera().LookAt(view->Position, view->Target);
+			m_Viewport.GetView(1).GetCamera().LookAt(view->Position, view->Target);
 		return true;
 	}
 
@@ -949,17 +949,22 @@ namespace Strata
 		// What the previous scene used, this one's load did not bring in and the viewport does not request for this one in its
 		// first frames is released then.
 		m_AssetManager->ScheduleTrim(AssetResidency::c_SceneSwitchTrimFrames, AssetResidency::c_SceneSwitchTrimFrames, loaded);
-		if (!m_Viewport.RestoreSceneCamera(handle))
+		std::vector<uint32_t> unframed;
+		if (!m_Viewport.RestoreSceneCamera(handle, &unframed))
 		{
 			// Shown for the first time: frame what it renders. Meshes that are still loading stand in as placeholder boxes,
 			// so the view is framed again once they are known.
 			std::vector<AssetHandle> pendingMeshes;
-			if (m_Viewport.FrameScene(*this, &pendingMeshes) && !pendingMeshes.empty())
+			SceneView& first = m_Viewport.GetView(1);
+			if (first.FrameScene(*this, &pendingMeshes) && !pendingMeshes.empty())
 			{
-				m_PendingFrame = PendingFrame { handle, std::move(pendingMeshes), m_Viewport.GetCamera(),
+				m_PendingFrame = PendingFrame { handle, std::move(pendingMeshes), first.GetCamera(),
 					std::chrono::steady_clock::now() + c_PendingFrameTimeout };
 			}
 		}
+		// The other views the layouts showed frame the scene they see for the first time along their axes.
+		for (uint32_t slot : unframed)
+			m_Viewport.GetView(slot).FrameScene(*this);
 	}
 
 	void EditorContext::UpdatePendingFrame()
@@ -967,7 +972,7 @@ namespace Strata
 		if (!m_PendingFrame)
 			return;
 		// Only the first view of the scene is framed again, and never once the user moved the camera.
-		if (m_PendingFrame->Scene != m_SceneHandle || IsPlaying() || !(m_Viewport.GetCamera() == m_PendingFrame->FramedCamera)
+		if (m_PendingFrame->Scene != m_SceneHandle || IsPlaying() || !(m_Viewport.GetView(1).GetCamera() == m_PendingFrame->FramedCamera)
 			|| std::chrono::steady_clock::now() > m_PendingFrame->Deadline)
 		{
 			m_PendingFrame.reset();
@@ -978,7 +983,7 @@ namespace Strata
 		if (loading)
 			return;
 		m_PendingFrame.reset();
-		m_Viewport.FrameScene(*this);
+		m_Viewport.GetView(1).FrameScene(*this);
 	}
 
 	uint64_t EditorContext::BeginSaveScene(std::string* outError)

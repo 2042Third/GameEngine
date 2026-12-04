@@ -689,7 +689,7 @@ namespace Strata
 
 			const char* view = GetLiveViewName(request.Camera);
 			const EditorViewport& viewport = context.GetViewport();
-			const glm::uvec2 size = request.Camera == ViewportCameraSource::Editor ? viewport.GetSize() : viewport.GetGameViewSize();
+			const glm::uvec2 size = request.Camera == ViewportCameraSource::Editor ? viewport.GetActiveView().GetSize() : viewport.GetGameViewSize();
 			const ViewportRenderer* renderer = FindLiveRenderer(context, request.Camera);
 			if (!renderer || size.x == 0 || size.y == 0)
 				return EditorCommandResult::Fail(fmt::format("The {} does not render (hidden behind another tab, collapsed, closed or minimized): show it first", view));
@@ -1136,7 +1136,7 @@ namespace Strata
 					entities = arguments.GetEntities(*context.GetActiveScene(), "entities");
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (!context.GetViewport().Focus(context, entities))
+				if (!context.GetViewport().GetActiveView().Focus(context, entities))
 					return EditorCommandResult::Fail("Nothing to frame: the scene has no active entities");
 				return EditorCommandResult::Ok(DescribeCamera(context.GetViewport().GetCamera()));
 			}, EditorCommandKind::Session });
@@ -1401,8 +1401,8 @@ namespace Strata
 				// The size: as given, the missing side from the viewport's aspect ratio, or the viewport's own size. The scene's
 				// camera takes the Game view's when it keeps an aspect ratio or a size: its fixed size, else its image's (or the
 				// default width at its aspect ratio while it is hidden).
-				float aspectRatio = context.GetViewport().GetAspectRatio();
-				glm::uvec2 viewportSize = context.GetViewport().GetSize();
+				float aspectRatio = context.GetViewport().GetActiveView().GetAspectRatio();
+				glm::uvec2 viewportSize = context.GetViewport().GetActiveView().GetSize();
 				if (request.Camera == ViewportCameraSource::Scene)
 				{
 					const GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;

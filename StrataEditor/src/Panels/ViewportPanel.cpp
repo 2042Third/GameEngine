@@ -171,7 +171,7 @@ namespace Strata
 		// What the view shows of the game is its screen: in canvas mode the canvas at its fit, however it is zoomed (ui.layout,
 		// the Inspector's pixels and captures use it).
 		const glm::uvec2 screenSize = canvasMode ? m_CanvasMode.GetScreenPixels() : size;
-		viewport.SetSize(screenSize);
+		viewport.GetView(1).SetSize(screenSize);
 		// A panel with no room under its toolbar (a window shrunk to almost nothing) draws nothing. The cursor moves to the image
 		// only when the image follows: ImGui refuses a window whose cursor was moved past its contents without an item there.
 		if (size.x == 0 || size.y == 0)
@@ -241,7 +241,7 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		const ImVec2 imageMax(imageMin.x + available.x, imageMin.y + available.y);
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		// The canvas mode draws the game UI, without the editor's overlays, in the letterboxed area.
 		ViewportSettings renderSettings = settings;
 		renderSettings.ShowGameUI = renderSettings.ShowGameUI || canvasMode;
@@ -251,7 +251,7 @@ namespace Strata
 			GetSceneViewQuality(*view, settings.Quality, context.GetGameQuality()), &viewport.GetPlacementPreview());
 		// A view that shows keeps its GPU memory; one hidden for a while lets it go (EditorViewport::ReleaseHiddenViews).
 		if (renderer)
-			viewport.GetView().MarkShown(viewport.Now());
+			viewport.GetView(1).MarkShown(viewport.Now());
 		if (rendered)
 		{
 			if (canvasMode)
@@ -312,7 +312,7 @@ namespace Strata
 			if (request.FrameSelection)
 				FrameSelection(context);
 			if (request.FrameAll)
-				viewport.Focus(context, {});
+				viewport.GetView(1).Focus(context, {});
 		}
 		if (view)
 			DrawOverlays(context, *view, panelContext.Frame, overlayTop);
@@ -357,7 +357,7 @@ namespace Strata
 		m_CanvasMode.Reset(context);
 		m_Drag.reset();
 		context.GetViewport().GetPlacementPreview().Clear();
-		context.GetViewport().SetSize(glm::uvec2(0, 0));
+		context.GetViewport().GetView(1).SetSize(glm::uvec2(0, 0));
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -397,10 +397,10 @@ namespace Strata
 					if (Entity entity = context.GetActiveScene()->GetEntityByUUID(id))
 						selection.push_back(entity);
 				}
-				viewport.Focus(context, selection);
+				viewport.GetView(1).Focus(context, selection);
 			}
 			if (ImGui::MenuItem("Frame All", KeymapInput::GetShortcutText(KeymapActions::c_FrameAll)))
-				viewport.Focus(context, {});
+				viewport.GetView(1).Focus(context, {});
 			if (ImGui::MenuItem("Reset View"))
 				camera.Reset();
 			// What skinned characters of the edited scene show while it does not play (ViewportToolSettings::EditPose).
@@ -753,7 +753,7 @@ namespace Strata
 
 	void ViewportPanel::DrawDebugViewLegend(EditorContext& context)
 	{
-		ViewportRenderer* renderer = context.GetViewport().GetRenderer();
+		ViewportRenderer* renderer = context.GetViewport().GetView(1).GetRenderer();
 		if (!renderer)
 			return;
 		const ViewportSettings& settings = context.GetViewport().GetSettings();
@@ -894,7 +894,7 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_FrameSelection))
 			FrameSelection(context);
 		if (KeymapInput::IsPressed(c_FrameAll))
-			context.GetViewport().Focus(context, {});
+			context.GetViewport().GetView(1).Focus(context, {});
 		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
 
@@ -915,7 +915,7 @@ namespace Strata
 				selection.push_back(entity);
 		}
 		if (!selection.empty())
-			context.GetViewport().Focus(context, selection);
+			context.GetViewport().GetView(1).Focus(context, selection);
 	}
 
 	void ViewportPanel::UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress)
@@ -968,7 +968,7 @@ namespace Strata
 		if (element)
 			EditorViewport::ApplyPick(context, element, *mode);
 		else
-			context.GetViewport().RequestPick(*pixel, size, *mode);
+			context.GetViewport().GetView(1).RequestPick(*pixel, size, *mode);
 	}
 
 	void ViewportPanel::UpdateCamera(EditorContext& context, bool hovered)
@@ -1119,7 +1119,7 @@ namespace Strata
 		}
 
 		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* renderer = viewport.GetRenderer();
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
 		if (viewport.GetSettings().ShowStats && renderer)
 			ViewportToolbar::DrawStatsOverlay(drawList, ImVec2(imageMin.x + margin, top), *renderer, view, frame);
 		DrawBoneMask(context, view);

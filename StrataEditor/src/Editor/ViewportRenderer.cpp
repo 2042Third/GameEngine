@@ -24,7 +24,8 @@
 namespace Strata
 {
 
-	std::optional<ViewportView> ResolveViewportView(EditorContext& context, ViewportCameraSource source, float aspectRatio, std::string* outError)
+	std::optional<ViewportView> ResolveViewportView(EditorContext& context, ViewportCameraSource source, float aspectRatio, std::string* outError,
+		uint32_t slot)
 	{
 		Scene& scene = *context.GetActiveScene();
 		ViewportView view;
@@ -46,8 +47,10 @@ namespace Strata
 			}
 			view.Notice = "The scene has no primary camera: showing the editor camera";
 		}
-		view.Camera = context.GetViewport().GetCamera().GetSceneCamera(aspectRatio);
-		view.SetEditorGrid(context.GetViewport().GetCamera());
+		const EditorViewport& viewport = context.GetViewport();
+		const EditorCamera& camera = slot == 0 ? viewport.GetCamera() : viewport.GetView(slot).GetCamera();
+		view.Camera = camera.GetSceneCamera(aspectRatio);
+		view.SetEditorGrid(camera);
 		view.EditorOverlays = true;
 		// The editor camera asked for by name is always a view for working on the scene (the Scene view while the game
 		// plays); the automatic choice's fallback while playing shows the running game as it is.
@@ -80,19 +83,20 @@ namespace Strata
 		GridFadeDistance = std::max(c_MinGridFadeDistance, c_GridFadePerDistance * camera.GetDistance());
 	}
 
-	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio)
+	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio, uint32_t slot)
 	{
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
+		const EditorViewport& viewport = context.GetViewport();
+		const ViewportSettings& settings = slot == 0 ? viewport.GetSettings() : viewport.GetView(slot).GetSettings();
 		if (settings.PilotGameCamera)
 		{
-			if (std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Scene, aspectRatio))
+			if (std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Scene, aspectRatio, nullptr, slot))
 			{
 				view->EditorOverlays = true;
 				view->EditorView = true;
 				return view;
 			}
 		}
-		std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio);
+		std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio, nullptr, slot);
 		if (view && settings.PilotGameCamera)
 			view->Notice = "The scene has no primary camera: showing the editor camera";
 		return view;
