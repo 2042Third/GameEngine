@@ -10,6 +10,7 @@
 #include "Editor/ImGuiHarness.h"
 #include "Editor/SceneView.h"
 #include "Editor/SceneViewActions.h"
+#include "Editor/ViewportRenderer.h"
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportResizeTool.h"
@@ -1037,6 +1038,32 @@ TEST_SUITE("Editor.UI.Views.Tools")
 		REQUIRE(context.GetSceneCursor().Visible);
 		CHECK_FALSE(HasProbe("ViewportMenu.Duplicate"));
 		CHECK_FALSE(HasProbe("Create.Cube"));
+		// Under the mouse in view 2: through view 2's camera the cursor shows where the click was.
+		{
+			const ViewportImageArea& image = views.GetPanel().GetImageArea(2);
+			const glm::uvec2 pixels = image.GetPixelSize();
+			const std::optional<ViewportView> view2 = ResolveSceneView(context, static_cast<float>(pixels.x) / static_cast<float>(pixels.y), 2);
+			REQUIRE(view2);
+			const glm::vec4 clip = view2->Camera.Projection * view2->Camera.View * glm::vec4(context.GetSceneCursor().Position, 1.0f);
+			REQUIRE(clip.w > 0.0f);
+			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+			const glm::vec2 shown = image.Min + glm::vec2((ndc.x * 0.5f + 0.5f) * image.Size.x, (0.5f - ndc.y * 0.5f) * image.Size.y);
+			CHECK(glm::length(shown - glm::vec2(aside().x, aside().y)) < 2.0f);
+		}
+
+		// Shift+S over view 2 opens one cursor menu (view 2's: the views that do not take the keys open none), and its
+		// World Origin item moves the cursor once.
+		hoverAside();
+		views.Tap(ImGuiKey_S, { ImGuiMod_Shift, ImGuiKey_LeftShift });
+		const std::optional<UI::ItemProbe::Item> toOrigin = UI::ItemProbe::Find("Viewport.CursorMenu.ToOrigin");
+		REQUIRE(toOrigin);
+		CHECK_FALSE(toOrigin->Duplicate);
+		const glm::vec3 placed = context.GetSceneCursor().Position;
+		REQUIRE(editor.Click("Viewport.CursorMenu.ToOrigin"));
+		editor.Frames(2);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
+		CHECK_FALSE(HasProbe("Viewport.CursorMenu.ToOrigin"));
+		REQUIRE(editor.Run("viewport.setCursor", { { "position", { placed.x, placed.y, placed.z } } })["visible"] == true);
 
 		// Shift+A over view 2 opens the Create menu; its Cube rests on the 3D cursor, one undo step.
 		const glm::vec3 cursor = context.GetSceneCursor().Position;
