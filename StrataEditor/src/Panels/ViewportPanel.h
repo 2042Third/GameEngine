@@ -81,6 +81,8 @@ namespace Strata
 		// The tools (ViewportTool) of the view in `slot` (1 to 4), in the order they run: CreateViewportTools' list. Tests add
 		// tools of their own.
 		std::vector<Scope<ViewportTool>>& GetTools(uint32_t slot = 1) { return GetSubView(slot).Tools; }
+		// The quality chip's tooltip as last drawn: the preset in effect and the GPU memory its quality holds in the view.
+		const std::string& GetQualityTooltip() const { return m_QualityTooltip; }
 
 		// Ends interactions that hold state (camera drags, the tools' operations, a locked cursor). Uses no ImGui functions, so it
 		// also works after the ImGui context is gone.
@@ -244,6 +246,8 @@ namespace Strata
 			RendererQualityPreset Project = RendererQualityPreset::High;
 			RendererQualityPreset Game = RendererQualityPreset::High;
 			int32_t GameSource = -1;
+			ViewportQuality Quality = ViewportQuality::Project; // The view's own choice
+			glm::uvec2 Size = { 0, 0 };                          // The view's size, which sizes what its quality holds
 
 			bool operator==(const QualityChipKey& other) const = default;
 		};

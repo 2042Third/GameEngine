@@ -96,6 +96,11 @@ namespace Strata
 	// As menus show it: "Single", "Side by Side", "Stacked", "Quad".
 	const char* GetSceneLayoutName(SceneLayout layout);
 
+	// The GPU memory a view of `size` pixels holds for the rows of its quality (RendererQuality's RowTraits::MemoryBytes
+	// summed: shadow maps, the environment, reflections, probes, motion blur, GI), which the quality chip names. The render
+	// targets every quality has alike are not counted.
+	uint64_t GetQualityMemoryBytes(const RendererQualitySettings& quality, glm::uvec2 size);
+
 	// One view of the Scene view's layout (slot 1 to 4): its editor camera (and the one it had in every scene the project
 	// showed), its settings, its renderer (made on first use), the pixel size its sub-view shows, its pending pick and when
 	// it was last shown. A view hidden for c_HiddenViewReleaseSeconds (outside the layout, its panel behind another tab,

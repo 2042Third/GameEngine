@@ -13,8 +13,10 @@
 #include <Strata/Core/UUID.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Scene/Components.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -472,5 +474,25 @@ TEST_SUITE("Editor.Views")
 		CHECK(status["sceneLayout"]["layout"] == "quad");
 		CHECK(status["sceneLayout"]["activeView"] == 4);
 		CHECK(Tests::RunCommandToCompletion(context, commands, "editor.perf")["viewRenderStats"].is_array());
+	}
+
+	TEST_CASE("What a view's quality holds is the sum of the quality rows' memory at the view's size")
+	{
+		const glm::uvec2 size(1920, 1080);
+		for (const RendererQualityPreset preset : { RendererQualityPreset::Low, RendererQualityPreset::Medium, RendererQualityPreset::High,
+			RendererQualityPreset::Ultra })
+		{
+			CAPTURE(RendererQuality::PresetToString(preset));
+			const RendererQualitySettings settings = RendererQuality::GetPreset(preset);
+			uint64_t expected = 0;
+			for (const RendererQuality::RowTraits& row : RendererQuality::GetRowTraits())
+				expected += row.MemoryBytes ? row.MemoryBytes(settings, size) : 0;
+			CHECK(GetQualityMemoryBytes(settings, size) == expected);
+		}
+		// Medium, the extra views' default, holds far less than High (no GI, smaller shadow maps).
+		const uint64_t medium = GetQualityMemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Medium), size);
+		const uint64_t high = GetQualityMemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::High), size);
+		CHECK(medium > 0);
+		CHECK(high > 2 * medium);
 	}
 }

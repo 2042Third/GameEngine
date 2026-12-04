@@ -10,6 +10,7 @@
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/SceneBounds.h"
+#include "Editor/SceneView.h"
 #include "Editor/SceneViewActions.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
@@ -954,6 +955,8 @@ namespace Strata
 			key.GameSource = static_cast<int32_t>(context.GetGameGraphics().GetSource("Preset").value_or(GameGraphicsSource::Project));
 			preset = key.Game;
 		}
+		key.Quality = settings.Quality;
+		key.Size = context.GetViewport().GetActiveView().GetSize();
 		if (m_QualityChipKey != key)
 		{
 			const char* name = RendererQuality::PresetToString(key.Project);
@@ -967,6 +970,13 @@ namespace Strata
 				m_QualityTooltip = fmt::format("Through the scene's camera the view draws as the Game view does, at the game's quality ({}, {}). {}",
 					RendererQuality::PresetToString(key.Game), source, m_QualityTooltip);
 			}
+			// What the quality holds in this view at its size: the cost of raising a view's quality (four views at High in a GI
+			// scene hold about 2.4 GiB).
+			const RendererQualitySettings shown = sceneCamera ? context.GetGameQuality()
+				: (own ? ResolveViewportQuality(settings.Quality) : RendererQuality::GetProjectQuality());
+			const double mebibytes = static_cast<double>(GetQualityMemoryBytes(shown, key.Size)) / (1024.0 * 1024.0);
+			m_QualityTooltip += fmt::format(" At {} this view holds about {:.0f} MiB of GPU memory for its shadow maps, reflections, probes "
+				"and global illumination at {} x {}.", RendererQuality::PresetToString(preset), mebibytes, key.Size.x, key.Size.y);
 			m_QualityProjectItem = fmt::format("Project ({})", name);
 			m_QualityChipKey = key;
 		}

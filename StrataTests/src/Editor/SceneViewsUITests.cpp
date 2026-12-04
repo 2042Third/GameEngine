@@ -13,11 +13,13 @@
 #include "UI/ItemProbe.h"
 
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Renderer/RendererQuality.h>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <filesystem>
 #include <initializer_list>
@@ -596,5 +598,28 @@ TEST_SUITE("Editor.UI.Views")
 		views.Tap(ImGuiKey_Keypad7);
 		CHECK(camera.GetAxis() == SceneViewAxis::Top);
 		CHECK_FALSE(camera.IsOrthographic());
+	}
+
+	TEST_CASE("The quality chip names the GPU memory the active view's quality holds at its size")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		const auto expected = [&](RendererQualityPreset preset)
+		{
+			const glm::uvec2 size = viewport.GetActiveView().GetSize();
+			const double mebibytes = static_cast<double>(GetQualityMemoryBytes(RendererQuality::GetPreset(preset), size)) / (1024.0 * 1024.0);
+			return fmt::format("At {} this view holds about {:.0f} MiB", RendererQuality::PresetToString(preset), mebibytes);
+		};
+		editor.Run("viewport.setSettings", { { "quality", "medium" } });
+		editor.Frames(2);
+		CHECK(views.GetPanel().GetQualityTooltip().find(expected(RendererQualityPreset::Medium)) != std::string::npos);
+		editor.Run("viewport.setSettings", { { "quality", "high" } });
+		editor.Frames(2);
+		CHECK(views.GetPanel().GetQualityTooltip().find(expected(RendererQualityPreset::High)) != std::string::npos);
+		// Another view of another size: its own memory.
+		views.SetLayout({ { "layout", "quad" }, { "activeView", 2 } });
+		CHECK(viewport.GetActiveViewSlot() == 2);
+		CHECK(views.GetPanel().GetQualityTooltip().find(expected(RendererQualityPreset::Medium)) != std::string::npos);
 	}
 }

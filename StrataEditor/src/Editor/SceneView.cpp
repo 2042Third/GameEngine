@@ -7,6 +7,7 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Scene.h>
 
@@ -76,6 +77,17 @@ namespace Strata
 				return info.Name;
 		}
 		return "Single";
+	}
+
+	uint64_t GetQualityMemoryBytes(const RendererQualitySettings& quality, glm::uvec2 size)
+	{
+		uint64_t bytes = 0;
+		for (const RendererQuality::RowTraits& row : RendererQuality::GetRowTraits())
+		{
+			if (row.MemoryBytes)
+				bytes += row.MemoryBytes(quality, size);
+		}
+		return bytes;
 	}
 
 	SceneView::SceneView(uint32_t slot)

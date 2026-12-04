@@ -5417,7 +5417,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Viewport.Quality`, whose popup also opens Graphics Quality: the project's by default, or a preset of the person's for
   that view) for the editor camera and at the game's for the scene's camera ("Game
   camera", the canvas mode: `GetSceneViewQuality`; the chip then names the game's preset and shows the view's own
-  muted), captures at the quality of the view they show unless `viewport.capture {quality}` asks for one. Thumbnails
+  muted; its tooltip names the GPU memory the quality's rows hold in the active view at its size,
+  `GetQualityMemoryBytes`: the rows' `MemoryBytes` summed), captures at the quality of the view they show unless `viewport.capture {quality}` asks for one. Thumbnails
   and the probe bake draw with `SceneRendererSpecification::ForThumbnails()` and `ForBake()`, 0.6.0's values, whatever
   anyone chose: a bake never depends on a person's settings. Thumbnails draw through the CPU path (`GPUDriven` Off,
   the same pixels): a thumbnail's few objects gain nothing from the GPU's culling, whose fixed costs per frame and per
