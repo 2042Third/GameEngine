@@ -11,7 +11,8 @@ Every shortcut, camera drag and selection click of the editor comes from its key
 The launcher asks which one your hands know the first time (Blender, or Unity and Godot for Strata). Change it any time
 under **File > Preferences... > Keymap**, which also lists the active keys and would show any conflict. **Help >
 Keyboard Shortcuts** lists every action with its keys and a search field. While you work, the right of the status bar
-shows the keys of the panel under the pointer, and those of a move, turn or scale while one runs.
+shows the keys of the panel under the pointer (in the quad view, of the view under it: a view that cannot turn pans
+where the others orbit), and those of a move, turn, scale or resize while one runs.
 
 Keys belong to the area under the pointer: the Scene view's keys work while the pointer is over it (with the Strata
 preset, the selection's keys, such as Delete, also while the view has the keyboard after a click in it), the Hierarchy's

@@ -952,6 +952,14 @@ TEST_SUITE("Editor.Keymap.Hints")
 		CHECK(KeymapHints::Build(keymap, KeymapHintArea::None).empty());
 		CHECK(contains(KeymapHints::Build(keymap, KeymapHintArea::Hierarchy), "F2 Rename"));
 		CHECK(contains(KeymapHints::Build(keymap, KeymapHintArea::SceneViewFlying), "W/A/S/D Fly"));
+		// The tools and views of the Scene view, and a locked view's drags that pan.
+		CHECK(contains(scene, "Shift+A Add"));
+		CHECK(contains(scene, "T Resize"));
+		CHECK(contains(scene, "Ctrl+Space Maximize"));
+		const std::vector<std::string> locked = KeymapHints::Build(keymap, KeymapHintArea::SceneViewLocked);
+		CHECK(contains(locked, "Alt+Left drag/Middle drag Pan"));
+		CHECK(std::none_of(locked.begin(), locked.end(), [](const std::string& entry) { return entry.ends_with("Orbit"); }));
+		CHECK(KeymapHints::Build(keymap, KeymapHintArea::ResizeDrag).front() == "Escape Cancel");
 
 		KeymapHints cache;
 		const std::string strata = cache.GetText(keymap, KeymapHintArea::SceneView);

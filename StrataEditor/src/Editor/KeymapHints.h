@@ -16,8 +16,10 @@ namespace Strata
 		None = 0,
 		SceneView,
 		SceneViewFlying, // The camera flies (the fly drag is held)
+		SceneViewLocked, // A view whose rotation is locked (the quad view's axis views): its orbit and fly drags pan
 		ModalTransform,  // Blender's G, R or S runs (Panels/ViewportModalTool)
 		GizmoDrag,       // A drag of the transform gizmo runs
+		ResizeDrag,      // A drag of the Resize tool's face handle runs (Panels/ViewportResizeTool)
 		GameView,
 		Hierarchy,
 		ContentBrowser,

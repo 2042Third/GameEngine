@@ -98,6 +98,8 @@ namespace Strata
 		const ViewportImageArea& GetImageArea(uint32_t slot = 1) const { return GetSubView(slot).Image; }
 		// Whether the last frame of the view in `slot` looked through the scene's primary camera ("Game camera").
 		bool IsPiloting(uint32_t slot = 1) const { return GetSubView(slot).Piloting; }
+		// The view whose image the mouse was over in the last frame drawn (1 to 4), or 0.
+		uint32_t GetHoveredSlot() const;
 		// The animation graph editor whose bone mask the view shows on the selected animator's joints, colored by weight
 		// (AnimationBoneMaskView::GetWeightColor) while its Bone Masks panel shows a mask.
 		void SetAnimationGraphState(Ref<AnimationGraphEditorState> state) { m_AnimationGraph = std::move(state); }

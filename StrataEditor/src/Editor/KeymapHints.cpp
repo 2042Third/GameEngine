@@ -2,6 +2,7 @@
 
 #include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/SceneViewActions.h"
 
 #include <initializer_list>
 #include <span>
@@ -34,7 +35,25 @@ namespace Strata
 				{ "Delete", { c_Delete } },
 				{ "Frame", { c_FrameSelection } },
 				{ "Tools", { c_ToolMenu } },
-				{ "Pivot", { c_PivotMenu } } };
+				{ "Pivot", { c_PivotMenu } },
+				{ "Add", { c_AddMenu } },
+				{ "Resize", { c_ResizeTool } },
+				{ "3D cursor", { c_PlaceCursor } },
+				{ "Front/Right/Top", { c_ViewFront, c_ViewRight, c_ViewTop } },
+				{ "Quad view", { c_ToggleQuadView } },
+				{ "Maximize", { c_MaximizeView } } };
+			// A locked view's orbit and fly drags pan it (as Blender's quad view); the keys that turn a view turn another one.
+			static const Hint s_Locked[] = {
+				{ "Select", { c_Select } },
+				{ "Pan", { c_Orbit, c_Pan } },
+				{ "Zoom", { c_Dolly } },
+				{ "Move/Rotate/Scale", { c_ModalMove, c_ModalRotate, c_ModalScale } },
+				{ "Gizmo", { c_GizmoMove, c_GizmoRotate, c_GizmoScale } },
+				{ "Add", { c_AddMenu } },
+				{ "Resize", { c_ResizeTool } },
+				{ "3D cursor", { c_PlaceCursor } },
+				{ "Quad view", { c_ToggleQuadView } },
+				{ "Maximize", { c_MaximizeView } } };
 			static const Hint s_Flying[] = {
 				{ "Fly", { c_FlyForward, c_FlyLeft, c_FlyBackward, c_FlyRight } },
 				{ "Up/Down", { c_FlyUp, c_FlyDown } },
@@ -51,6 +70,10 @@ namespace Strata
 			static const Hint s_GizmoDrag[] = {
 				{ "Cancel", { c_CancelOperation } },
 				{ "Invert snapping", { c_SnapInvert } } };
+			static const Hint s_ResizeDrag[] = {
+				{ "Cancel", { c_CancelOperation } },
+				{ "Invert snapping", { c_SnapInvert } },
+				{ "Snap to surfaces", { c_SnapSurface } } };
 			static const Hint s_GameView[] = {
 				{ "Leave the game", { c_ReleaseGameInput } } };
 			static const Hint s_Hierarchy[] = {
@@ -77,8 +100,10 @@ namespace Strata
 			{
 				case KeymapHintArea::SceneView:       return s_SceneView;
 				case KeymapHintArea::SceneViewFlying: return s_Flying;
+				case KeymapHintArea::SceneViewLocked: return s_Locked;
 				case KeymapHintArea::ModalTransform:  return s_ModalTransform;
 				case KeymapHintArea::GizmoDrag:       return s_GizmoDrag;
+				case KeymapHintArea::ResizeDrag:      return s_ResizeDrag;
 				case KeymapHintArea::GameView:        return s_GameView;
 				case KeymapHintArea::Hierarchy:       return s_Hierarchy;
 				case KeymapHintArea::ContentBrowser:  return s_ContentBrowser;

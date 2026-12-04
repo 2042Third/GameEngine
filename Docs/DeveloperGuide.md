@@ -4489,11 +4489,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
 - **Status bar hints:** as Blender's status bar does, the right of the status bar lists the keys of where the mouse is
   (`Editor/KeymapHints`, drawn by `EditorLayer::DrawKeyHints`, probe `Status.KeyHints`): `EditorLayer::FindKeymapHintArea`
-  picks the operation a Scene view's tool runs (the modal transform's keys, or a gizmo drag's) wherever the mouse is, else
-  the panel whose window is under the mouse (Scene view, flying or not, Game view, Hierarchy, Content Browser, timeline,
-  animation graph, Performance), and `KeymapHints::Build` writes each chosen action's first chord in the active preset with
-  a short label ("G/R/S Move/Rotate/Scale", "Alt+Left drag Orbit"), leaving out what the preset leaves unbound, so the
-  line follows the preset. The line is cached per keymap version and area; as many entries as fit after the pills show.
+  picks the operation a tool of any of the Scene view's views runs (the modal transform's keys, a gizmo drag's or a
+  resize drag's) wherever the mouse is, else the panel whose window is under the mouse (Scene view, flying or not, or
+  a view under the mouse whose rotation is locked, whose orbit and fly drags pan: `ViewportPanel::GetHoveredSlot`; Game
+  view, Hierarchy, Content Browser, timeline, animation graph, Performance), and `KeymapHints::Build` writes each chosen
+  action's first chord in the active preset with a short label ("G/R/S Move/Rotate/Scale", "Alt+Left drag Orbit"),
+  leaving out what the preset leaves unbound, so the line follows the preset. The line is cached per keymap version and
+  area; as many entries as fit after the pills show.
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals

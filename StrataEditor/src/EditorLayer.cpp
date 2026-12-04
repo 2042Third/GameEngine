@@ -28,6 +28,7 @@
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
+#include "Panels/ViewportResizeTool.h"
 #include "Panels/WelcomePanel.h"
 #include "UI/BindingCapture.h"
 #include "UI/CollisionLayersPage.h"
@@ -2386,14 +2387,20 @@ namespace Strata
 			ViewportPanel* view = dynamic_cast<ViewportPanel*>(m_Panels.Find(m_Panels.GetDescriptor(index).Id));
 			if (!view)
 				continue;
-			for (const Scope<ViewportTool>& tool : view->GetTools())
+			// Every view of the layout has its own tools: the one whose operation runs.
+			for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
 			{
-				if (!tool->IsActive())
-					continue;
-				if (dynamic_cast<const ViewportModalTool*>(tool.get()))
-					return KeymapHintArea::ModalTransform;
-				if (dynamic_cast<const ViewportGizmoTool*>(tool.get()))
-					return KeymapHintArea::GizmoDrag;
+				for (const Scope<ViewportTool>& tool : view->GetTools(slot))
+				{
+					if (!tool->IsActive())
+						continue;
+					if (dynamic_cast<const ViewportModalTool*>(tool.get()))
+						return KeymapHintArea::ModalTransform;
+					if (dynamic_cast<const ViewportGizmoTool*>(tool.get()))
+						return KeymapHintArea::GizmoDrag;
+					if (dynamic_cast<const ViewportResizeTool*>(tool.get()))
+						return KeymapHintArea::ResizeDrag;
+				}
 			}
 		}
 
@@ -2408,7 +2415,14 @@ namespace Strata
 			return KeymapHintArea::None;
 		const std::string_view id = name.substr(marker + 3);
 		if (id == EditorPanels::c_Viewport)
+		{
+			// The view under the mouse: a locked one pans where the others orbit and fly.
+			const ViewportPanel* view = m_Panels.Get<ViewportPanel>(EditorPanels::c_Viewport);
+			const uint32_t slot = view ? view->GetHoveredSlot() : 0;
+			if (slot != 0 && m_Context.GetViewport().GetView(slot).GetCamera().IsRotationLocked())
+				return KeymapHintArea::SceneViewLocked;
 			return KeymapInput::IsDragging(KeymapActions::c_Fly) ? KeymapHintArea::SceneViewFlying : KeymapHintArea::SceneView;
+		}
 		if (id == EditorPanels::c_Game)
 			return KeymapHintArea::GameView;
 		if (id == EditorPanels::c_Hierarchy)

@@ -284,6 +284,16 @@ namespace Strata
 		return m_SubViews[slot >= 1 && slot <= EditorViewport::c_MaxViews ? slot - 1 : 0];
 	}
 
+	uint32_t ViewportPanel::GetHoveredSlot() const
+	{
+		for (const SubView& sub : m_SubViews)
+		{
+			if (sub.Hovered)
+				return sub.Slot;
+		}
+		return 0;
+	}
+
 	SceneViewList<ViewportPanel::SubView*> ViewportPanel::LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize,
 		bool canvasMode)
 	{

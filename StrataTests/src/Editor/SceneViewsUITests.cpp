@@ -3,12 +3,16 @@
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "Editor/SceneView.h"
 #include "Editor/SceneViewActions.h"
+#include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
+#include "Panels/ViewportResizeTool.h"
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
@@ -16,7 +20,12 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Input/Input.h>
+#include <Strata/Math/Math.h>
+#include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -154,6 +163,18 @@ namespace
 	bool HasProbe(const char* key)
 	{
 		return UI::ItemProbe::Find(key).has_value();
+	}
+
+	// View `slot`'s tool of type T (each view has its own set).
+	template<typename T>
+	T* FindTool(ViewportPanel& panel, uint32_t slot)
+	{
+		for (const Scope<ViewportTool>& tool : panel.GetTools(slot))
+		{
+			if (T* found = dynamic_cast<T*>(tool.get()))
+				return found;
+		}
+		return nullptr;
 	}
 
 	// A tool that records what its view gave it in the last frame.
@@ -866,5 +887,59 @@ TEST_SUITE("Editor.UI.Views")
 		}
 		CHECK(checked > 0);
 		CHECK(outside == 0);
+	}
+}
+
+TEST_SUITE("Editor.UI.Views.Tools")
+{
+	TEST_CASE("The status bar's keys follow the view under the mouse: a locked view's drags pan, a resize drag in view 2 shows its keys")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		const auto hints = []()
+		{
+			const std::optional<UI::ItemProbe::Item> line = UI::ItemProbe::Find("Status.KeyHints");
+			return line ? line->Text : std::string();
+		};
+		views.SetLayout({ { "layout", "quad" } });
+		EditorViewport& viewport = views.GetViewport();
+		uint32_t locked = 0;
+		uint32_t free = 0;
+		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			if (viewport.GetView(slot).GetCamera().IsRotationLocked())
+				locked = locked == 0 ? slot : locked;
+			else
+				free = free == 0 ? slot : free;
+		}
+		REQUIRE(locked != 0);
+		REQUIRE(free != 0);
+		views.Hover(free);
+		CHECK(hints().starts_with("Left click Select   Alt+Left drag Orbit"));
+		views.Hover(locked);
+		CHECK(hints().starts_with("Left click Select   Alt+Left drag/Middle drag Pan"));
+		CHECK(hints().find("Orbit") == std::string::npos);
+
+		// A drag of the Resize tool's handle in view 2: its keys while it runs, wherever the mouse goes.
+		const nlohmann::json created = editor.Run("entity.create", { { "name", "Crate" },
+			{ "components", { { "Transform", { { "Translation", { views.GetEntityPosition().x, views.GetEntityPosition().y, views.GetEntityPosition().z } } } },
+				{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } } });
+		editor.Run("selection.set", { { "entities", { created["id"] } } });
+		editor.Run("viewport.setSettings", { { "gizmo", "Resize" } });
+		views.Hover(2);
+		ViewportResizeTool* resize = FindTool<ViewportResizeTool>(views.GetPanel(), 2);
+		REQUIRE(resize);
+		std::optional<ViewportResizeTool::Handle> handle;
+		for (const ViewportResizeTool::Handle& candidate : resize->GetHandles())
+		{
+			if (candidate.Visible && candidate.Enabled && !candidate.Covered && !handle)
+				handle = candidate;
+		}
+		REQUIRE(handle);
+		bool shown = false;
+		views.Drag(ImVec2(handle->Screen.x, handle->Screen.y), ImVec2(0.0f, 30.0f), ImGuiMouseButton_Left, ImGuiKey_None,
+			[&]() { shown = shown || (resize->IsActive() && hints().starts_with("Escape Cancel")); });
+		CHECK(shown);
+		CHECK_FALSE(resize->IsActive());
 	}
 }
