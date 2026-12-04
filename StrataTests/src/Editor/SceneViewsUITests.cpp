@@ -968,6 +968,7 @@ TEST_SUITE("Editor.UI.Views.Tools")
 		CHECK(Math::IsNearlyEqual(face(keptSign), kept, 1e-3f));
 		CHECK(glm::length(face(1.0f) - face(-1.0f)) > length + 0.1f);
 		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+		hoverAside();
 		views.Tap(ImGuiKey_T);
 		REQUIRE(context.GetViewport().GetToolSettings().Gizmo != GizmoOperation::Resize);
 

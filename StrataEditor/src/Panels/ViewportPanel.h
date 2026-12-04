@@ -126,6 +126,7 @@ namespace Strata
 			uint32_t Slot = 1;
 			ViewportImageArea Image;   // Where its image was drawn (empty while it does not show)
 			bool Hovered = false;      // The mouse is over its image (and no other window or item)
+			bool TakesKeys = false;    // It takes this frame's keys (FindKeyTarget)
 			bool Piloting = false;     // It looks through the scene's primary camera ("Game camera")
 			std::optional<PendingClick> Click;
 			CameraDrag Drag = CameraDrag::None;

@@ -84,7 +84,7 @@ namespace Strata
 		const ImGuiIO& io = ImGui::GetIO();
 		// Never while the camera flies: Shift+S is how a person flies backward fast.
 		const bool keysForView = !toolContext.KeysClaimed && !io.WantTextInput && !KeymapInput::IsDragging(KeymapActions::c_Fly)
-			&& (toolContext.Hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
+			&& toolContext.TakesKeys;
 		if (keysForView && KeymapInput::IsPressed(KeymapActions::c_CursorMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 		{
 			m_OpenMenu = true;

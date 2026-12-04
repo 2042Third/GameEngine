@@ -98,10 +98,10 @@ namespace Strata
 		SetEnabled(settings.Gizmo == GizmoOperation::Resize);
 
 		ViewportToolInput claimed;
-		// The view's keys: while the mouse is over the view or it has the keyboard focus, never while typing, and never while
-		// the camera flies (Shift and the fly keys move it: T or Q mean nothing to the tool then).
+		// The view's keys: while it takes them (the view under the mouse, else the active one with the keyboard focus), never
+		// while typing, and never while the camera flies (Shift and the fly keys move it: T or Q mean nothing to the tool then).
 		const bool keysForView = !toolContext.KeysClaimed && !ImGui::GetIO().WantTextInput && !KeymapInput::IsDragging(KeymapActions::c_Fly)
-			&& (toolContext.Hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
+			&& toolContext.TakesKeys;
 		if (keysForView && KeymapInput::IsPressed(KeymapActions::c_ResizeTool, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 		{
 			Toggle(context);

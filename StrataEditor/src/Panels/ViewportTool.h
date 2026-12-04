@@ -32,6 +32,9 @@ namespace Strata
 		const ViewportView& View;
 		// The mouse is over the view's image (and over no other window).
 		bool Hovered = false;
+		// The view takes the keys this frame: the one under the mouse, else the active view while the panel has the keyboard
+		// focus (one view at a time, so a key never acts in two views).
+		bool TakesKeys = false;
 		// Whether the view's gizmo takes the mouse: only one view's at a time (the hovered one, or the one a drag started in),
 		// never during a camera drag, never once a tool claimed the mouse this frame, and never while another tool's
 		// operation runs.

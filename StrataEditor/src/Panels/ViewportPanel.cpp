@@ -441,6 +441,7 @@ namespace Strata
 		SceneView& sceneView = viewport.GetView(sub.Slot);
 		ViewportSettings& settings = sceneView.GetSettings();
 		const ImGuiStyle& style = ImGui::GetStyle();
+		sub.TakesKeys = takesKeys;
 		// The rectangle the layout gave it: the canvas mode letterboxes the image inside.
 		const ImVec2 areaMin(sub.Image.Min.x, sub.Image.Min.y);
 		const ImVec2 areaMax(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y);
@@ -1496,6 +1497,7 @@ namespace Strata
 			.ImageRect = sub.Image,
 			.View = view,
 			.Hovered = sub.Hovered,
+			.TakesKeys = sub.TakesKeys,
 			.GizmoEnabled = owner && sub.Drag == CameraDrag::None && !sub.ToolClaims.Mouse && !otherOperation && !IsOtherSubViewBusy(sub),
 			.MouseClaimed = sub.ToolClaims.Mouse || otherOperation,
 			.KeysClaimed = sub.ToolClaims.Keys || otherOperation,
