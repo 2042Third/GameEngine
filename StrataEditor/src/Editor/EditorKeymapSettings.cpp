@@ -122,6 +122,7 @@ namespace Strata::EditorKeymapSettings
 			case KeymapScope::ContentBrowser:    return "Content Browser";
 			case KeymapScope::Graph:             return "Animation graph";
 			case KeymapScope::Performance:       return "Performance panel";
+			case KeymapScope::Inspector:         return "Inspector";
 		}
 		return "Everywhere";
 	}

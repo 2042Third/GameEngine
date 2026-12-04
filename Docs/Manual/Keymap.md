@@ -168,9 +168,9 @@ purpose: its other keys do that work.
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
 | Pause / Resume | Performance panel | Space |
-| Copy Value | Everywhere | Ctrl+C |
-| Paste Value | Everywhere | Ctrl+V |
-| Reset to Default | Everywhere | Backspace |
+| Copy Value | Inspector | Ctrl+C |
+| Paste Value | Inspector | Ctrl+V |
+| Reset to Default | Inspector | Backspace |
 <!-- end keymap-table -->
 
 ### Blender
@@ -279,7 +279,7 @@ purpose: its other keys do that work.
 | Frame All | Animation graph | F |
 | Add Node | Animation graph | Shift+A |
 | Pause / Resume | Performance panel | Space |
-| Copy Value | Everywhere | Ctrl+C |
-| Paste Value | Everywhere | Ctrl+V |
-| Reset to Default | Everywhere | Backspace |
+| Copy Value | Inspector | Ctrl+C |
+| Paste Value | Inspector | Ctrl+V |
+| Reset to Default | Inspector | Backspace |
 <!-- end keymap-table -->
