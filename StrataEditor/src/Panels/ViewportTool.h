@@ -35,6 +35,9 @@ namespace Strata
 		// The view takes the keys this frame: the one under the mouse, else the active view while the panel has the keyboard
 		// focus (one view at a time, so a key never acts in two views).
 		bool TakesKeys = false;
+		// A tool's hint line shows in this view: the one taking the keys, else the active view, so a layout shows it once
+		// and a single view always.
+		bool ShowsHints = false;
 		// Whether the view's gizmo takes the mouse: only one view's at a time (the hovered one, or the one a drag started in),
 		// never during a camera drag, never once a tool claimed the mouse this frame, and never while another tool's
 		// operation runs.

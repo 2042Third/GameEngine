@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/BoxResize.h"
+#include "Editor/TransformEdit.h"
 #include "Panels/ViewportTool.h"
 
 #include <Strata/Scene/Entity.h>
@@ -11,12 +12,14 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
 {
 
 	class EditorContext;
+	class EditorKeymap;
 	class Scene;
 
 	// The Resize tool of a Scene view (GizmoOperation::Resize, the tool setting every view shares: T, the toolbar's Resize
@@ -52,8 +55,10 @@ namespace Strata
 		static constexpr float c_SideOnCosine = 0.26f;
 		// The longest size a person can type, in characters.
 		static constexpr size_t c_MaxTypedLength = 24;
-		// The line at the image's bottom left while the tool is on and something can be resized (else why not).
-		static constexpr const char* c_Hint = "Resize: drag a face's handle, or click it and type a size (T leaves)";
+		// The line at the image's bottom left while the tool is on and something can be resized (else why not), followed by the
+		// chord that leaves the tool (GetHint). Drawn only where hints show (ViewportToolContext::ShowsHints), so a layout shows
+		// it once (probe "Viewport.ResizeHint", with the text).
+		static constexpr const char* c_Hint = "Resize: drag a face's handle, or click it and type a size";
 
 		// One face's handle as the last Draw placed it.
 		struct Handle
@@ -91,6 +96,9 @@ namespace Strata
 		const std::vector<Handle>& GetHandles() const { return m_Handles; }
 		int GetHoveredHandle() const { return m_Hovered; }
 		const std::string& GetProblem() const { return m_Problem; }
+		// The hint line as the tool draws it: c_Hint and the chord back to the tool in use before ("T: back to Move"). Made
+		// again only when the keymap or that tool changes.
+		const std::string& GetHint(const EditorContext& context);
 		// A handle was clicked: its face follows the mouse with no button held, until a confirm or a cancel.
 		bool IsModal() const { return m_Drag.has_value() && m_Modal; }
 		// During a drag: what was typed, and the read-out drawn at the mouse ("4.00 m (+1.50)", "| grid" or "| surface" after it
@@ -118,12 +126,16 @@ namespace Strata
 		void Cancel(EditorContext& context);
 		void DrawBox(const ViewportToolContext& context, const BoxResize::Layout& layout, const std::optional<BoxResize::BoxChange>& change) const;
 		void DrawReadout(const ViewportToolContext& context) const;
-		void DrawHint(const ViewportToolContext& context, const std::string& text) const;
+		void DrawHint(const ViewportToolContext& context, std::string_view text) const;
 	private:
 		bool m_Enabled = false;
 
 		std::optional<BoxResize::Layout> m_Layout;
 		std::string m_Problem;
+		std::string m_Hint;
+		uint64_t m_HintKeymapVersion = 0;
+		const EditorKeymap* m_HintKeymap = nullptr;
+		GizmoOperation m_HintReturn = GizmoOperation::None;
 		const Scene* m_LayoutScene = nullptr;
 		uint64_t m_LayoutSelectionVersion = 0;
 		uint64_t m_LayoutTransformsVersion = 0;

@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 
 #include "Editor/EditorCamera.h"
+#include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
@@ -551,6 +553,46 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.GetEditor().Run("viewport.setSettings", { { "gizmo", "Resize" } });
 		rig.GetEditor().Frames(2);
 		CHECK(rig.GetTool().IsEnabled());
+
+		// However Resize is chosen, T goes back to the tool in use before it, and the view's hint says which: the toolbar's
+		// Resize from Scale.
+		REQUIRE(rig.GetEditor().Click("Toolbar.Scale"));
+		rig.GetEditor().Frames(2);
+		REQUIRE(rig.GetEditor().Click("Toolbar.Resize"));
+		rig.GetEditor().Frames(2);
+		CHECK(settings.Gizmo == GizmoOperation::Resize);
+		CHECK(settings.ResizeReturn == GizmoOperation::Scale);
+		rig.MoveMouse(rig.GetImageCenter());
+		const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("Viewport.ResizeHint");
+		REQUIRE(hint);
+		CHECK(hint->Text == std::string(ViewportResizeTool::c_Hint) + " (T: back to Scale)");
+		rig.Tap(ImGuiKey_T);
+		CHECK(settings.Gizmo == GizmoOperation::Scale);
+
+		// Blender's tool menu (Shift+Space) lists it: chosen from Rotate, a face drag resizes (one step), T goes back to Rotate.
+		rig.GetEditor().Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+			{ "value", { { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset } } } });
+		rig.GetEditor().Run("viewport.setSettings", { { "gizmo", "Rotate" } });
+		rig.MoveMouse(rig.GetImageCenter());
+		rig.Tap(ImGuiKey_Space, { ImGuiMod_Shift, ImGuiKey_LeftShift });
+		REQUIRE(UI::ItemProbe::Find("Viewport.ToolMenu.Resize").has_value());
+		REQUIRE(rig.GetEditor().Click("Viewport.ToolMenu.Resize"));
+		rig.GetEditor().Frames(2);
+		CHECK(settings.Gizmo == GizmoOperation::Resize);
+		CHECK(settings.ResizeReturn == GizmoOperation::Rotate);
+		REQUIRE(rig.GetTool().GetHandles().size() == 6);
+		rig.GetContext().GetUndoStack().Clear();
+		const float sizeBefore = rig.GetSize(2);
+		const glm::vec3 keptFace = rig.GetFace(2, -1.0f);
+		rig.PressAndDrag(2, BoxResize::Side::Max, rig.GetScreenAxis(2, BoxResize::Side::Max) * 60.0f);
+		rig.Release();
+		CHECK(rig.GetSize(2) > sizeBefore + 0.1f);
+		CHECK(Near(rig.GetFace(2, -1.0f), keptFace));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+		rig.MoveMouse(rig.GetImageCenter());
+		rig.Tap(ImGuiKey_T);
+		CHECK(settings.Gizmo == GizmoOperation::Rotate);
+	}
 	}
 
 	TEST_CASE("Another gizmo operation leaves the tool, and T brings back the one it had")

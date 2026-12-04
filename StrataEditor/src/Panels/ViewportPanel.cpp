@@ -243,7 +243,10 @@ namespace Strata
 		// The active view is outlined while more than one shows.
 		const bool outlineActive = shown.size() > 1;
 		for (SubView* sub : shown)
+		{
+			sub->ShowsHints = keyTarget ? sub == keyTarget : sub->Slot == viewport.GetActiveViewSlot();
 			DrawSubView(panelContext, *sub, canvasMode, sub == keyTarget, outlineActive && sub->Slot == viewport.GetActiveViewSlot());
+		}
 		// Without a view taking the keys the selection's shortcuts still work while the panel has the focus.
 		if (!keyTarget && !canvasMode)
 			HandleShortcuts(panelContext, nullptr);
@@ -1498,6 +1501,7 @@ namespace Strata
 			.View = view,
 			.Hovered = sub.Hovered,
 			.TakesKeys = sub.TakesKeys,
+			.ShowsHints = sub.ShowsHints,
 			.GizmoEnabled = owner && sub.Drag == CameraDrag::None && !sub.ToolClaims.Mouse && !otherOperation && !IsOtherSubViewBusy(sub),
 			.MouseClaimed = sub.ToolClaims.Mouse || otherOperation,
 			.KeysClaimed = sub.ToolClaims.Keys || otherOperation,

@@ -938,6 +938,31 @@ TEST_SUITE("Editor.UI.Views.Tools")
 		REQUIRE(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Resize);
 		editor.Frames(2);
 		const ViewportImageArea& image2 = views.GetPanel().GetImageArea(2);
+		// The tool's hint shows once, in view 2 (the view that takes the keys), naming the chord back.
+		{
+			const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("Viewport.ResizeHint");
+			REQUIRE(hint);
+			CHECK_FALSE(hint->Duplicate);
+			CHECK(hint->Min.x >= image2.Min.x);
+			CHECK(hint->Max.y <= image2.Min.y + image2.Size.y);
+			CHECK(hint->Min.y >= image2.Min.y);
+			CHECK(hint->Min.x <= image2.Min.x + image2.Size.x);
+			CHECK(hint->Text.find("(T: back to Move)") != std::string::npos);
+		}
+		// With the mouse over no view, it shows once still, in the active view.
+		{
+			editor.Harness.MoveMouse(ImVec2(2.0f, 2.0f));
+			editor.Frames(2);
+			const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("Viewport.ResizeHint");
+			REQUIRE(hint);
+			CHECK_FALSE(hint->Duplicate);
+			const ViewportImageArea& active = views.GetPanel().GetImageArea(context.GetViewport().GetActiveViewSlot());
+			CHECK(hint->Min.x >= active.Min.x);
+			CHECK(hint->Min.x <= active.Min.x + active.Size.x);
+			CHECK(hint->Min.y >= active.Min.y);
+			CHECK(hint->Max.y <= active.Min.y + active.Size.y);
+			hoverAside();
+		}
 		std::optional<ViewportResizeTool::Handle> taken;
 		for (const ViewportResizeTool::Handle& handle : resize2->GetHandles())
 		{

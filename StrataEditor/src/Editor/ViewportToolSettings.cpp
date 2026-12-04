@@ -312,6 +312,7 @@ namespace Strata
 			changes["GameView"] = std::move(values);
 		}
 
+		const GizmoOperation previous = Gizmo;
 		std::string error;
 		if (!ReadJson(changes, &error))
 		{
@@ -330,6 +331,9 @@ namespace Strata
 			}
 			return fail(std::move(error));
 		}
+		// However Resize was chosen (the toolbar, the tool menu, an agent), T goes back to the tool in use before it.
+		if (Gizmo == GizmoOperation::Resize && previous != GizmoOperation::Resize)
+			ResizeReturn = previous;
 		return true;
 	}
 

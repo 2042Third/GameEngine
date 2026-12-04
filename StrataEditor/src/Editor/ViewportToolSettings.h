@@ -72,7 +72,8 @@ namespace Strata
 		static constexpr float c_MaxScaleSnap = 100.0f;
 
 		GizmoOperation Gizmo = GizmoOperation::Translate;
-		// The operation T goes back to from the Resize tool: the one T left. Not saved.
+		// The operation T goes back to from the Resize tool: the one in use before Resize was chosen. The saved state holds it
+		// as the Gizmo while Resize is on (EditorViewport::ToJson), so older editors read the file.
 		GizmoOperation ResizeReturn = GizmoOperation::Translate;
 		GizmoSpace Space = GizmoSpace::World;
 		// What the gizmo and the modal transform turn and scale the selection around; the gizmo is drawn there.

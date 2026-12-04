@@ -5,6 +5,7 @@
 #include "Editor/SceneRaycast.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
@@ -525,13 +526,39 @@ namespace Strata
 
 		if (m_Drag)
 			DrawReadout(toolContext);
-		else
-			DrawHint(toolContext, m_Problem.empty() ? std::string(c_Hint) : m_Problem);
+		else if (toolContext.ShowsHints)
+			DrawHint(toolContext, m_Problem.empty() ? std::string_view(GetHint(context)) : std::string_view(m_Problem));
 		drawList->PopClipRect();
 		return m_Drag.has_value() || m_Hovered >= 0;
 	}
 
-	void ViewportResizeTool::DrawHint(const ViewportToolContext& toolContext, const std::string& text) const
+	const std::string& ViewportResizeTool::GetHint(const EditorContext& context)
+	{
+		const EditorKeymap& keymap = KeymapInput::GetKeymap();
+		const GizmoOperation back = context.GetViewport().GetToolSettings().ResizeReturn;
+		if (!m_Hint.empty() && m_HintKeymap == &keymap && m_HintKeymapVersion == keymap.GetVersion() && m_HintReturn == back)
+			return m_Hint;
+		m_HintKeymap = &keymap;
+		m_HintKeymapVersion = keymap.GetVersion();
+		m_HintReturn = back;
+		m_Hint = c_Hint;
+		if (const char* chord = KeymapInput::GetShortcutText(KeymapActions::c_ResizeTool))
+		{
+			const char* name = "Move";
+			switch (back)
+			{
+				case GizmoOperation::None:      name = "Select"; break;
+				case GizmoOperation::Translate: name = "Move"; break;
+				case GizmoOperation::Rotate:    name = "Rotate"; break;
+				case GizmoOperation::Scale:     name = "Scale"; break;
+				case GizmoOperation::Resize:    break;
+			}
+			m_Hint += fmt::format(" ({}: back to {})", chord, name);
+		}
+		return m_Hint;
+	}
+
+	void ViewportResizeTool::DrawHint(const ViewportToolContext& toolContext, std::string_view text) const
 	{
 		// What the tool does, or why the selection shows no handles, at the image's bottom left: while nothing can be resized
 		// the tool shows nothing else.
@@ -540,11 +567,12 @@ namespace Strata
 		const ViewportImageArea& image = toolContext.ImageRect;
 		const ImVec2 padding = ImGui::GetStyle().WindowPadding;
 		const ImVec2 position(image.Min.x + padding.x, image.Min.y + image.Size.y - padding.y - font);
-		const ImVec2 textSize = ImGui::CalcTextSize(text.c_str());
+		const ImVec2 textSize = ImGui::CalcTextSize(text.data(), text.data() + text.size());
 		toolContext.DrawList->AddRectFilled(ImVec2(position.x - padding.x * 0.5f, position.y - padding.y * 0.25f),
 			ImVec2(position.x + textSize.x + padding.x * 0.5f, position.y + textSize.y + padding.y * 0.25f), UI::ToColorU32(colors.Overlay),
 			ImGui::GetStyle().FrameRounding);
-		toolContext.DrawList->AddText(position, UI::ToColorU32(colors.TextSecondary), text.c_str());
+		toolContext.DrawList->AddText(position, UI::ToColorU32(colors.TextSecondary), text.data(), text.data() + text.size());
+		UI::ItemProbe::RecordRect("Viewport.ResizeHint", position, ImVec2(position.x + textSize.x, position.y + textSize.y), true, 0, text);
 	}
 
 	void ViewportResizeTool::DrawBox(const ViewportToolContext& toolContext, const BoxResize::Layout& layout,
