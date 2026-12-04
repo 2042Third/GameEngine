@@ -459,6 +459,15 @@ namespace Strata
 		m_RotationEdit.reset();
 	}
 
+	void InspectorPanel::OpenFieldMenu(const PropertyInfo& property)
+	{
+		ImGui::PushID(property.Name.c_str());
+		// Also over a disabled value: Copy works on read-only and inactive properties.
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+			ImGui::OpenPopup(c_FieldMenu);
+		ImGui::PopID();
+	}
+
 	const std::vector<std::optional<PropertyValue>>& InspectorPanel::GetDefaults(const ComponentInfo& info)
 	{
 		auto it = m_Defaults.find(&info);
@@ -900,6 +909,16 @@ namespace Strata
 		ImGui::PushID(probeKey.data(), probeKey.data() + probeKey.size());
 		if (ImGui::BeginPopupContextItem("PropertyOverride"))
 		{
+			DrawPropertyOverrideItems(prefab, info, properties, probeKey);
+			ImGui::EndPopup();
+		}
+		ImGui::PopID();
+	}
+
+	void InspectorPanel::DrawPropertyOverrideItems(const PrefabView& prefab, const ComponentInfo& info, std::span<const std::string_view> properties,
+		std::string_view probeKey)
+	{
+		{
 			const bool several = properties.size() > 1;
 			for (const std::string_view property : properties)
 			{
@@ -917,8 +936,47 @@ namespace Strata
 					SchedulePrefabCommand("prefab.revert", parameters);
 				UI::ItemProbe::Record(fmt::format("{}.Revert{}", probeKey, suffix));
 			}
-			ImGui::EndPopup();
 		}
+	}
+
+	void InspectorPanel::DrawFieldMenu(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+		const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable, const PrefabView* overriddenIn, const std::string& probeKey)
+	{
+		ImGui::PushID(property.Name.c_str());
+		if (!ImGui::BeginPopup(c_FieldMenu))
+		{
+			ImGui::PopID();
+			return;
+		}
+		// What a menu item sets, for every selected entity (one undo step of its own).
+		const auto set = [&](const PropertyValue& value)
+		{
+			std::string error;
+			const bool done = entities.size() == 1 ? SetPropertyWithUndo(context, entities.front(), info, property, value, &error)
+				: SetPropertyWithUndo(context, entities, info, property, shown, value, &error);
+			if (!done)
+				ST_WARN("{}.{}: {}", info.Name, property.Name, error);
+			context.GetUndoStack().BreakMerge();
+			m_RotationEdit.reset();
+		};
+		if (ImGui::MenuItem("Copy", nullptr, false, !mixed))
+			EditorActions::CopyPropertyValue(property, shown);
+		UI::ItemProbe::Record(probeKey + ".Copy", !mixed);
+		const std::optional<PropertyValue> pasted = editable ? EditorActions::ReadPropertyValue(property) : std::nullopt;
+		if (ImGui::MenuItem("Paste", nullptr, false, pasted.has_value()))
+			set(*pasted);
+		UI::ItemProbe::Record(probeKey + ".Paste", pasted.has_value());
+		const bool resettable = editable && defaultValue && (mixed || !(shown == *defaultValue));
+		if (ImGui::MenuItem("Reset to Default", nullptr, false, resettable))
+			set(*defaultValue);
+		UI::ItemProbe::Record(probeKey + ".Reset", resettable);
+		if (overriddenIn)
+		{
+			ImGui::Separator();
+			const std::string_view name = property.Name;
+			DrawPropertyOverrideItems(*overriddenIn, info, std::span(&name, 1), probeKey);
+		}
+		ImGui::EndPopup();
 		ImGui::PopID();
 	}
 
@@ -997,28 +1055,36 @@ namespace Strata
 		labelOptions.Overridden = prefab && prefab->IsOverridden(info.Name, property.Name);
 		labelOptions.InactiveReason = inactive;
 		UI::PropertyLabel(property.DisplayName, property.Tooltip, probe, labelOptions);
-		if (labelOptions.Overridden)
-		{
-			const std::string_view name = property.Name;
-			DrawPropertyOverrideMenu(*prefab, info, std::span(&name, 1), probe);
-		}
+		OpenFieldMenu(property);
+		const PropertyValue* defaultValue = index < defaults.size() && defaults[index] ? &*defaults[index] : nullptr;
+		const bool editable = !property.IsReadOnly() && inactive.empty() && !property.IsTransient();
+		DrawFieldMenu(context, entities, info, property, shared->Value, shared->Mixed, defaultValue, editable, labelOptions.Overridden ? prefab : nullptr, probe);
 		// A row whose edit means more than setting the property draws its own value.
 		if (const UI::PropertyDrawer* drawer = UI::PropertyDrawers::Find(info.TypeId, property.Name))
 		{
 			const UI::PropertyDrawContext row { commands, entities, info, property, shared->Value, shared->Mixed, property.IsReadOnly() || !inactive.empty(), probe };
-			if ((*drawer)(context, row))
+			ImGui::BeginGroup();
+			const bool drawn = (*drawer)(context, row);
+			ImGui::EndGroup();
+			if (drawn)
+			{
+				OpenFieldMenu(property);
 				return;
+			}
 		}
 		PropertyWidgetOptions options;
 		options.Mixed = shared->Mixed;
 		options.MixedComponents = shared->MixedComponents;
-		options.DefaultValue = index < defaults.size() && defaults[index] ? &*defaults[index] : nullptr;
+		options.DefaultValue = defaultValue;
 		options.ProbeKey = probe;
 		PropertyValue value = shared->Value;
 		// An inactive property shows its value disabled: changing it would change nothing (its label says why).
 		ImGui::BeginDisabled(property.IsReadOnly() || !inactive.empty());
+		ImGui::BeginGroup();
 		const PropertyEditResult result = DrawPropertyWidget(property, value, scene, options);
+		ImGui::EndGroup();
 		ImGui::EndDisabled();
+		OpenFieldMenu(property);
 		if (result.Changed)
 		{
 			// Several entities: the components (axes) the edit changed are written, each entity keeps its own others.

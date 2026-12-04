@@ -4,6 +4,7 @@
 
 #include <Strata/Asset/AssetRegistration.h>
 #include <Strata/Core/UUID.h>
+#include <Strata/Reflection/Property.h>
 
 #include <nlohmann/json.hpp>
 
@@ -80,6 +81,15 @@ namespace Strata
 		// asset.place for the person (the Scene view's drop) through the runner, since it waits while its asset loads: its
 		// root is selected once it is placed; a failure or a warning shows as a notification.
 		void PlaceAsset(EditorCommandRunner& runner, EditorContext& context, const EditorCommandRegistry& commands, const nlohmann::json& parameters);
+
+		constexpr const char* c_PropertyValueFormat = "PropertyValue";
+
+		// Puts one property's value into the clipboard ({"Strata": {"Format": "PropertyValue"}, "Type", "AssetType", "Value"}:
+		// the Inspector's per-field Copy).
+		void CopyPropertyValue(const PropertyInfo& property, const PropertyValue& value);
+		// The value in the clipboard when it was copied from a property of this one's type (assets: of its asset type, enums:
+		// one of its values) and is valid for it; nothing otherwise.
+		std::optional<PropertyValue> ReadPropertyValue(const PropertyInfo& property);
 
 		// Puts a component's values (component.get's form) into the clipboard: those component.set can set (read-only and
 		// transient ones are left out).

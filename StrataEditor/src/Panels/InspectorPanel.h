@@ -93,6 +93,15 @@ namespace Strata
 		// several). The generic rows and the component drawers' rows share it.
 		void DrawPropertyOverrideMenu(const PrefabView& prefab, const ComponentInfo& info, std::span<const std::string_view> properties,
 			std::string_view probeKey);
+		// The override menu's items alone (DrawPropertyOverrideMenu), for a menu that holds others.
+		void DrawPropertyOverrideItems(const PrefabView& prefab, const ComponentInfo& info, std::span<const std::string_view> properties,
+			std::string_view probeKey);
+		// The menu a right-click on a generic row's label or value opens (opened under the property's name with
+		// OpenFieldMenu): Copy (the value the row shows), Paste (a value copied from a property of the same type) and Reset to
+		// Default, each one undo step for every selected entity, then Apply to Prefab and Revert while the property is an
+		// override. Recorded under "<probeKey>.Copy", ".Paste" and ".Reset".
+		void DrawFieldMenu(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+			const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable, const PrefabView* overriddenIn, const std::string& probeKey);
 		// The generic rows of a component's properties, without those a component drawer showed (`drawn`); a property with a
 		// property drawer (UI::PropertyDrawers) draws its value through it. Properties without a section come first, then each
 		// section (PropertyInfo::Section) under its heading, in the order of its first property; a heading only over drawn rows.
@@ -142,6 +151,10 @@ namespace Strata
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The values new components of the type have (what axis labels reset to), computed once per type.
 		const std::vector<std::optional<PropertyValue>>& GetDefaults(const ComponentInfo& info);
+		// Opens the field menu of a property (DrawFieldMenu) when the item drawn last (its label, or its value's group) was
+		// right-clicked.
+		static void OpenFieldMenu(const PropertyInfo& property);
+		static constexpr const char* c_FieldMenu = "FieldMenu";
 	private:
 		std::string m_ComponentFilter;
 		// The header's name field: the text being typed for the entity it was started on.

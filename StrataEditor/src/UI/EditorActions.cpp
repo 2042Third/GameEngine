@@ -12,6 +12,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Assert.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/JsonUtils.h>
@@ -25,6 +26,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -252,6 +254,34 @@ namespace Strata
 			for (const Entity entity : context.GetActiveScene()->GetEntitiesInHierarchyOrder())
 				all.push_back(entity.GetUUID());
 			context.SetSelection(std::move(all));
+		}
+
+		void CopyPropertyValue(const PropertyInfo& property, const PropertyValue& value)
+		{
+			const nlohmann::json document = {
+				{ "Strata", { { "Format", c_PropertyValueFormat }, { "Version", 1 } } },
+				{ "Type", PropertyTypeToString(property.Type) },
+				{ "AssetType", AssetTypeToString(property.AssetFilter) },
+				{ "Value", PropertyValueToJson(property, value) } };
+			ImGui::SetClipboardText(JsonUtils::Dump(document).c_str());
+		}
+
+		std::optional<PropertyValue> ReadPropertyValue(const PropertyInfo& property)
+		{
+			const std::optional<nlohmann::json> document = ReadClipboard(c_PropertyValueFormat);
+			if (!document)
+				return std::nullopt;
+			const nlohmann::json* type = JsonUtils::Find(*document, "Type");
+			const nlohmann::json* assetType = JsonUtils::Find(*document, "AssetType");
+			const nlohmann::json* value = JsonUtils::Find(*document, "Value");
+			if (!type || !type->is_string() || type->get<std::string>() != PropertyTypeToString(property.Type) || !value)
+				return std::nullopt;
+			// An asset of one type is no value of a property that takes another (a texture is no material).
+			if (property.Type == PropertyType::Asset && property.AssetFilter != AssetType::None
+				&& (!assetType || !assetType->is_string() || assetType->get<std::string>() != AssetTypeToString(property.AssetFilter)))
+				return std::nullopt;
+			// The value as the property takes it (an enum's name among its values, a number within its range).
+			return PropertyValueFromJson(property, *value);
 		}
 
 		void CopyComponentValues(const ComponentInfo& component, const nlohmann::json& values)

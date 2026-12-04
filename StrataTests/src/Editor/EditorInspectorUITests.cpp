@@ -8,6 +8,7 @@
 #include "UI/ItemProbe.h"
 
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -294,5 +295,93 @@ TEST_SUITE("Editor.UI.Daily.Typing")
 		CHECK(values["values"]["Priority"] == 6);
 		TypeInto(editor, "Inspector.ReflectionProbe.Priority", "-1");
 		CHECK(editor.Run("component.get", { { "entity", UUIDToJson(id) }, { "component", "ReflectionProbe" } })["values"]["Priority"] == -1);
+	}
+}
+
+namespace
+{
+
+	// Right-clicks an item the probe recorded in the last frame (a property's label opens its field menu).
+	void RightClick(InspectorEditor& editor, std::string_view probeKey)
+	{
+		editor.Frames(30);
+		editor.Harness.MoveMouse(editor.Probe(probeKey).GetCenter());
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+	}
+
+}
+
+TEST_SUITE("Editor.UI.Daily.FieldMenu")
+{
+	TEST_CASE("A field's menu copies its value, pastes it into a property of the same type and resets it, each one undo step")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } }, { "Scale", { 4, 5, 6 } } } },
+			{ "PointLight", { { "Intensity", 7 } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		const auto transform = [&]() { return editor.Get(id).GetComponent<TransformComponent>(); };
+
+		RightClick(editor, "Inspector.Transform.Translation.Label");
+		REQUIRE(editor.Click("Inspector.Transform.Translation.Copy"));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position);
+		// Pasted into another vector: the scale takes the translation.
+		RightClick(editor, "Inspector.Transform.Scale.Label");
+		REQUIRE(editor.Click("Inspector.Transform.Scale.Paste"));
+		CHECK(transform().Scale == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		// A vector is no number: the light's intensity offers no Paste. A right-click on the value opens the menu too.
+		RightClick(editor, "Inspector.PointLight.Intensity");
+		REQUIRE(UI::ItemProbe::Find("Inspector.PointLight.Intensity.Paste").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PointLight.Intensity.Paste")->Enabled);
+		REQUIRE(editor.Click("Inspector.PointLight.Intensity.Reset"));
+		CHECK(editor.Get(id).GetComponent<PointLightComponent>().Intensity != 7.0f);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 2);
+
+		RightClick(editor, "Inspector.Transform.Translation.Label");
+		REQUIRE(editor.Click("Inspector.Transform.Translation.Reset"));
+		CHECK(transform().Translation == glm::vec3(0.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 3);
+		// At its default already: nothing to reset.
+		RightClick(editor, "Inspector.Transform.Translation.Label");
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Transform.Translation.Reset")->Enabled);
+
+		REQUIRE(editor.Context().Undo());
+		CHECK(transform().Translation == glm::vec3(1.0f, 2.0f, 3.0f));
+	}
+
+	TEST_CASE("With several entities selected the menu resets and pastes every one of them in one undo step")
+	{
+		InspectorEditor editor;
+		const UUID first = editor.Create("First", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } }, { "Scale", { 2, 2, 2 } } } } } } });
+		const UUID second = editor.Create("Second", { { "components", { { "Transform", { { "Translation", { 4, 5, 6 } }, { "Scale", { 2, 2, 2 } } } } } } });
+		editor.Context().SetSelection({ first, second });
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		const auto translation = [&](UUID id) { return editor.Get(id).GetComponent<TransformComponent>().Translation; };
+
+		// Mixed values have nothing to copy.
+		RightClick(editor, "Inspector.Transform.Translation.Label");
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Transform.Translation.Copy")->Enabled);
+		REQUIRE(editor.Click("Inspector.Transform.Translation.Reset"));
+		CHECK(translation(first) == glm::vec3(0.0f));
+		CHECK(translation(second) == glm::vec3(0.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+
+		RightClick(editor, "Inspector.Transform.Scale.Label");
+		REQUIRE(editor.Click("Inspector.Transform.Scale.Copy"));
+		RightClick(editor, "Inspector.Transform.Translation.Label");
+		REQUIRE(editor.Click("Inspector.Transform.Translation.Paste"));
+		CHECK(translation(first) == glm::vec3(2.0f));
+		CHECK(translation(second) == glm::vec3(2.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 2);
+		REQUIRE(editor.Context().Undo());
+		CHECK(translation(first) == glm::vec3(0.0f));
+		CHECK(translation(second) == glm::vec3(0.0f));
 	}
 }
