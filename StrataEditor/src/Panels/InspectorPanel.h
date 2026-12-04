@@ -102,6 +102,14 @@ namespace Strata
 		// override. Recorded under "<probeKey>.Copy", ".Paste" and ".Reset".
 		void DrawFieldMenu(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
 			const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable, const PrefabView* overriddenIn, const std::string& probeKey);
+		// While a row is hovered (and no field types or drags): the field menu's items on their keys (KeymapActions::c_FieldCopy,
+		// c_FieldPaste and c_FieldReset: Blender's Ctrl+C, Ctrl+V and Backspace over a button), routed ahead of the focused
+		// panel, so the Scene view never copies or pastes the selection while the mouse is on a field.
+		void HandleFieldShortcuts(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+			const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable);
+		// Sets a property to the same whole value on every entity, as one undo step (the field menu and its keys).
+		void SetFieldValue(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+			const PropertyValue& value);
 		// The generic rows of a component's properties, without those a component drawer showed (`drawn`); a property with a
 		// property drawer (UI::PropertyDrawers) draws its value through it. Properties without a section come first, then each
 		// section (PropertyInfo::Section) under its heading, in the order of its first property; a heading only over drawn rows.
@@ -152,8 +160,8 @@ namespace Strata
 		// The values new components of the type have (what axis labels reset to), computed once per type.
 		const std::vector<std::optional<PropertyValue>>& GetDefaults(const ComponentInfo& info);
 		// Opens the field menu of a property (DrawFieldMenu) when the item drawn last (its label, or its value's group) was
-		// right-clicked.
-		static void OpenFieldMenu(const PropertyInfo& property);
+		// right-clicked. Returns whether that item is hovered.
+		static bool OpenFieldMenu(const PropertyInfo& property);
 		static constexpr const char* c_FieldMenu = "FieldMenu";
 	private:
 		std::string m_ComponentFilter;

@@ -88,6 +88,11 @@ namespace Strata
 		// The Performance panel
 		constexpr const char* c_PerformancePause = "performance.pause";
 
+		// The Inspector's field under the mouse (InspectorPanel), as Blender's buttons take them
+		constexpr const char* c_FieldCopy = "inspector.copyValue";
+		constexpr const char* c_FieldPaste = "inspector.pasteValue";
+		constexpr const char* c_FieldReset = "inspector.resetValue";
+
 	}
 
 	// Registers every editor action with its chords in the built-in presets (EditorKeymap::CreateDefault).

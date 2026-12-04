@@ -4332,6 +4332,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   assets, read back through `PropertyValueFromJson`) and Reset to Default (the registration's default), each through
   `SetPropertyWithUndo` for every selected entity in one undo step, then Apply to Prefab and Revert while the property
   is an override (`DrawPropertyOverrideItems`). Probes `Inspector.<Component>.<Property>.Copy`, `.Paste`, `.Reset`.
+  Over a field (label or value) the keymap actions `inspector.copyValue` (Ctrl+C), `inspector.pasteValue` (Ctrl+V) and
+  `inspector.resetValue` (Backspace) do the same (`KeymapInput::Route::Hovered`: they win over the focused panel's
+  shortcuts, so Ctrl+V over a field never pastes entities into the view); never while a field types or drags.
 - **Model size:** `asset.import` and `asset.info` report `warnings` (and `asset.info` `suggestedScale`) for a model whose
   longest side exceeds 50 m or is under 1 cm (`Editor/ModelSize`, measured by `AssetBounds`, which answers pending while
   an import of the asset is queued or not applied, so a new Scale's size is never the old import's). The model's Asset

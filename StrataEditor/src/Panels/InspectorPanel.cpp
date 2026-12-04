@@ -3,6 +3,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/SceneEdit.h"
@@ -15,6 +16,7 @@
 #include "UI/EntityIcons.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -462,13 +464,15 @@ namespace Strata
 		m_RotationEdit.reset();
 	}
 
-	void InspectorPanel::OpenFieldMenu(const PropertyInfo& property)
+	bool InspectorPanel::OpenFieldMenu(const PropertyInfo& property)
 	{
-		ImGui::PushID(property.Name.c_str());
 		// Also over a disabled value: Copy works on read-only and inactive properties.
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+		const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+		ImGui::PushID(property.Name.c_str());
+		if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
 			ImGui::OpenPopup(c_FieldMenu);
 		ImGui::PopID();
+		return hovered;
 	}
 
 	const std::vector<std::optional<PropertyValue>>& InspectorPanel::GetDefaults(const ComponentInfo& info)
@@ -942,6 +946,39 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::SetFieldValue(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+		const PropertyValue& value)
+	{
+		// The whole value for every entity: given as the value shown too, no component is left out where the first entity
+		// has it already (SetPropertyWithUndo writes equal values whole).
+		std::string error;
+		const bool done = entities.size() == 1 ? SetPropertyWithUndo(context, entities.front(), info, property, value, &error)
+			: SetPropertyWithUndo(context, entities, info, property, value, value, &error);
+		if (!done)
+			ST_WARN("{}.{}: {}", info.Name, property.Name, error);
+		context.GetUndoStack().BreakMerge();
+		m_RotationEdit.reset();
+	}
+
+	void InspectorPanel::HandleFieldShortcuts(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+		const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable)
+	{
+		// Never while a field types or drags: its own keys (Ctrl+C in a text field) stay its own.
+		if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetTopMostPopupModal())
+			return;
+		using namespace KeymapActions;
+		constexpr KeymapInput::Route c_Hovered = KeymapInput::Route::Hovered;
+		if (KeymapInput::IsPressed(c_FieldCopy, c_Hovered) && !mixed)
+			EditorActions::CopyPropertyValue(property, shown);
+		if (KeymapInput::IsPressed(c_FieldPaste, c_Hovered) && editable)
+		{
+			if (const std::optional<PropertyValue> pasted = EditorActions::ReadPropertyValue(property))
+				SetFieldValue(context, entities, info, property, *pasted);
+		}
+		if (KeymapInput::IsPressed(c_FieldReset, c_Hovered) && editable && defaultValue && (mixed || !(shown == *defaultValue)))
+			SetFieldValue(context, entities, info, property, *defaultValue);
+	}
+
 	void InspectorPanel::DrawFieldMenu(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
 		const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable, const PrefabView* overriddenIn, const std::string& probeKey)
 	{
@@ -951,27 +988,17 @@ namespace Strata
 			ImGui::PopID();
 			return;
 		}
-		// What a menu item sets, for every selected entity (one undo step of its own).
-		const auto set = [&](const PropertyValue& value)
-		{
-			std::string error;
-			const bool done = entities.size() == 1 ? SetPropertyWithUndo(context, entities.front(), info, property, value, &error)
-				: SetPropertyWithUndo(context, entities, info, property, shown, value, &error);
-			if (!done)
-				ST_WARN("{}.{}: {}", info.Name, property.Name, error);
-			context.GetUndoStack().BreakMerge();
-			m_RotationEdit.reset();
-		};
-		if (ImGui::MenuItem("Copy", nullptr, false, !mixed))
+		using namespace KeymapActions;
+		if (ImGui::MenuItem("Copy", KeymapInput::GetShortcutText(c_FieldCopy), false, !mixed))
 			EditorActions::CopyPropertyValue(property, shown);
 		UI::ItemProbe::Record(probeKey + ".Copy", !mixed);
 		const std::optional<PropertyValue> pasted = editable ? EditorActions::ReadPropertyValue(property) : std::nullopt;
-		if (ImGui::MenuItem("Paste", nullptr, false, pasted.has_value()))
-			set(*pasted);
+		if (ImGui::MenuItem("Paste", KeymapInput::GetShortcutText(c_FieldPaste), false, pasted.has_value()))
+			SetFieldValue(context, entities, info, property, *pasted);
 		UI::ItemProbe::Record(probeKey + ".Paste", pasted.has_value());
 		const bool resettable = editable && defaultValue && (mixed || !(shown == *defaultValue));
-		if (ImGui::MenuItem("Reset to Default", nullptr, false, resettable))
-			set(*defaultValue);
+		if (ImGui::MenuItem("Reset to Default", KeymapInput::GetShortcutText(c_FieldReset), false, resettable))
+			SetFieldValue(context, entities, info, property, *defaultValue);
 		UI::ItemProbe::Record(probeKey + ".Reset", resettable);
 		if (overriddenIn)
 		{
@@ -1058,7 +1085,7 @@ namespace Strata
 		labelOptions.Overridden = prefab && prefab->IsOverridden(info.Name, property.Name);
 		labelOptions.InactiveReason = inactive;
 		UI::PropertyLabel(property.DisplayName, property.Tooltip, probe, labelOptions);
-		OpenFieldMenu(property);
+		bool hovered = OpenFieldMenu(property);
 		const PropertyValue* defaultValue = index < defaults.size() && defaults[index] ? &*defaults[index] : nullptr;
 		const bool editable = !property.IsReadOnly() && inactive.empty() && !property.IsTransient();
 		DrawFieldMenu(context, entities, info, property, shared->Value, shared->Mixed, defaultValue, editable, labelOptions.Overridden ? prefab : nullptr, probe);
@@ -1071,7 +1098,9 @@ namespace Strata
 			ImGui::EndGroup();
 			if (drawn)
 			{
-				OpenFieldMenu(property);
+				hovered = OpenFieldMenu(property) || hovered;
+				if (hovered)
+					HandleFieldShortcuts(context, entities, info, property, shared->Value, shared->Mixed, defaultValue, editable);
 				return;
 			}
 		}
@@ -1087,7 +1116,9 @@ namespace Strata
 		const PropertyEditResult result = DrawPropertyWidget(property, value, scene, options);
 		ImGui::EndGroup();
 		ImGui::EndDisabled();
-		OpenFieldMenu(property);
+		hovered = OpenFieldMenu(property) || hovered;
+		if (hovered && !result.Changed)
+			HandleFieldShortcuts(context, entities, info, property, shared->Value, shared->Mixed, defaultValue, editable);
 		if (result.Changed)
 		{
 			// Several entities: the components (axes) the edit changed are written, each entity keeps its own others.

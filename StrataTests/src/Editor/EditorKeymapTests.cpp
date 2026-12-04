@@ -461,7 +461,8 @@ TEST_SUITE("Editor.Keymap")
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
 			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" }, { "graph.addNode", "Shift+A" },
-			{ "performance.pause", "Space" } };
+			{ "performance.pause", "Space" }, { "inspector.copyValue", "Ctrl+C" }, { "inspector.pasteValue", "Ctrl+V" },
+			{ "inspector.resetValue", "Backspace" } };
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, Alt+A
 		// deselects, Ctrl+P and Alt+P parent and clear the parent.
 		const std::map<std::string, std::string> blender = {

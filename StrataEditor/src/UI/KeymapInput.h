@@ -15,7 +15,10 @@ namespace Strata::KeymapInput
 	{
 		Direct = 0, // No routing: the key's state as ImGui::IsKeyPressed reads it (the caller checked that its panel is the target)
 		Focused,    // ImGuiInputFlags_RouteFocused: only while the calling window, or one inside it, has the keyboard focus
-		Global      // ImGuiInputFlags_RouteGlobal: anywhere, unless a focused window routes the chord to itself
+		Global,     // ImGuiInputFlags_RouteGlobal: anywhere, unless a focused window routes the chord to itself
+		// ImGuiInputFlags_RouteGlobal | RouteOverFocused: ahead of the focused window's route (not of an item in use), for a
+		// reader that asks only while the mouse is over what it acts on (an Inspector field): asked every frame it is hovered
+		Hovered
 	};
 
 	// Which of an action's chords a read considers: a tool that may take only the keys or only the mouse of a frame (what

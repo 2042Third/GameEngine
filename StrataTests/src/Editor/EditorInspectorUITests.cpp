@@ -245,6 +245,26 @@ namespace
 		return editor.Get(id).GetComponent<TransformComponent>().Translation;
 	}
 
+	// Presses a key, with a modifier held when one is given (ImGuiMod_Ctrl with ImGuiKey_LeftCtrl, ...), as a keyboard does.
+	void Press(InspectorEditor& editor, ImGuiKey key, ImGuiKey modifier = ImGuiKey_None, ImGuiKey modifierKey = ImGuiKey_None)
+	{
+		if (modifier != ImGuiKey_None)
+		{
+			editor.Harness.SetKey(modifier, true);
+			editor.Harness.SetKey(modifierKey, true);
+			editor.Frames(1);
+		}
+		editor.Harness.SetKey(key, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(key, false);
+		if (modifier != ImGuiKey_None)
+		{
+			editor.Harness.SetKey(modifierKey, false);
+			editor.Harness.SetKey(modifier, false);
+		}
+		editor.Frames(2);
+	}
+
 }
 
 TEST_SUITE("Editor.UI.Daily.Typing")
@@ -463,10 +483,17 @@ TEST_SUITE("Editor.UI.Daily.Typing")
 namespace
 {
 
-	// Right-clicks an item the probe recorded in the last frame (a property's label opens its field menu).
+	// Right-clicks an item the probe recorded in the last frame (a property's label opens its field menu), once no menu is
+	// open (the last one closed) and the click is no double click.
 	void RightClick(InspectorEditor& editor, std::string_view probeKey)
 	{
-		editor.Frames(30);
+		const auto start = std::chrono::steady_clock::now();
+		const auto doubleClick = std::chrono::duration<double>(ImGui::GetIO().MouseDoubleClickTime);
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			return ImGui::GetTopMostPopupModal() == nullptr && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)
+				&& std::chrono::steady_clock::now() - start > doubleClick;
+		}));
 		editor.Harness.MoveMouse(editor.Probe(probeKey).GetCenter());
 		editor.Frames(1);
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
@@ -799,5 +826,62 @@ TEST_SUITE("Editor.UI.Daily.Grouping")
 		CHECK_FALSE(empty.Success);
 		CHECK_FALSE(empty.Error.empty());
 		CHECK(context.GetUndoStack().GetPosition() == position);
+	}
+}
+
+TEST_SUITE("Editor.UI.Daily.FieldShortcuts")
+{
+	TEST_CASE("Over a field Ctrl+C, Ctrl+V and Backspace copy, paste and reset its value, even with the Scene view focused")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } }, { "Scale", { 4, 5, 6 } } } },
+			{ "PointLight", { { "Intensity", 7 } } } } } });
+		editor.Context().Select(id);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
+		editor.Frames(4);
+		const size_t entities = CountEntities(editor);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		const auto transform = [&]() { return editor.Get(id).GetComponent<TransformComponent>(); };
+
+		editor.Harness.MoveMouse(editor.Probe("Inspector.Transform.Translation.Label").GetCenter());
+		editor.Frames(2);
+		Press(editor, ImGuiKey_C, ImGuiMod_Ctrl, ImGuiKey_LeftCtrl);
+		editor.Harness.MoveMouse(editor.Probe("Inspector.Transform.Scale.Y.Value").GetCenter());
+		editor.Frames(2);
+		Press(editor, ImGuiKey_V, ImGuiMod_Ctrl, ImGuiKey_LeftCtrl);
+		// The value, not the entity: nothing duplicated, the scale took the translation in one undo step.
+		CHECK(CountEntities(editor) == entities);
+		CHECK(transform().Scale == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		Press(editor, ImGuiKey_Backspace);
+		CHECK(transform().Scale == glm::vec3(1.0f));
+		CHECK(CountEntities(editor) == entities);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 2);
+		// A value of another type does not paste.
+		Press(editor, ImGuiKey_C, ImGuiMod_Ctrl, ImGuiKey_LeftCtrl);
+		editor.Harness.MoveMouse(editor.Probe("Inspector.PointLight.Intensity.Label").GetCenter());
+		editor.Frames(2);
+		Press(editor, ImGuiKey_V, ImGuiMod_Ctrl, ImGuiKey_LeftCtrl);
+		CHECK(editor.Get(id).GetComponent<PointLightComponent>().Intensity == 7.0f);
+		CHECK(CountEntities(editor) == entities);
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 2);
+	}
+
+	TEST_CASE("Reset and paste write every selected entity, also those already at the value on some axes")
+	{
+		InspectorEditor editor;
+		const UUID first = editor.Create("First", { { "components", { { "Transform", { { "Translation", { 0, 2, 3 } } } } } } });
+		const UUID second = editor.Create("Second", { { "components", { { "Transform", { { "Translation", { 4, 0, 6 } } } } } } });
+		editor.Context().SetSelection({ first, second });
+		editor.Frames(3);
+		const size_t position = editor.Context().GetUndoStack().GetPosition();
+		RightClick(editor, "Inspector.Transform.Translation.Label");
+		REQUIRE(editor.Click("Inspector.Transform.Translation.Reset"));
+		CHECK(Translation(editor, first) == glm::vec3(0.0f));
+		CHECK(Translation(editor, second) == glm::vec3(0.0f));
+		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
+		REQUIRE(editor.Context().Undo());
+		CHECK(Translation(editor, first) == glm::vec3(0.0f, 2.0f, 3.0f));
+		CHECK(Translation(editor, second) == glm::vec3(4.0f, 0.0f, 6.0f));
 	}
 }

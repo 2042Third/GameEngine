@@ -157,6 +157,15 @@ namespace Strata
 			Add(keymap, c_PerformancePause, "Pause / Resume", KeymapScope::Performance, { KeyChord::FromKey(Key::Space) });
 		}
 
+		void RegisterInspectorActions(EditorKeymap& keymap)
+		{
+			// Over a field of the Inspector (the mouse decides, not the keyboard focus): its value is copied, pasted or reset,
+			// as Blender's buttons do; elsewhere the same chords copy and paste the selection.
+			Add(keymap, c_FieldCopy, "Copy Value", KeymapScope::Inspector, { KeyChord::FromKey(Key::C, c_Ctrl) });
+			Add(keymap, c_FieldPaste, "Paste Value", KeymapScope::Inspector, { KeyChord::FromKey(Key::V, c_Ctrl) });
+			Add(keymap, c_FieldReset, "Reset to Default", KeymapScope::Inspector, { KeyChord::FromKey(Key::Backspace) });
+		}
+
 	}
 
 	void RegisterEditorKeymapActions(EditorKeymap& keymap)
@@ -169,6 +178,7 @@ namespace Strata
 		RegisterContentBrowserActions(keymap);
 		RegisterGraphActions(keymap);
 		RegisterPerformanceActions(keymap);
+		RegisterInspectorActions(keymap);
 	}
 
 }

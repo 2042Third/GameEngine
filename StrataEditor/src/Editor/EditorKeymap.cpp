@@ -119,6 +119,7 @@ namespace Strata
 			case KeymapScope::ContentBrowser:    return "contentBrowser";
 			case KeymapScope::Graph:             return "graph";
 			case KeymapScope::Performance:       return "performance";
+			case KeymapScope::Inspector:         return "inspector";
 		}
 		return "global";
 	}
