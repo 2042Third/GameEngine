@@ -65,6 +65,11 @@ namespace Strata
 			return { { "type", "number" }, { "description", std::move(description) } };
 		}
 
+		nlohmann::json NumberRangeSchema(std::string description, double minimum, double maximum)
+		{
+			return { { "type", "number" }, { "description", std::move(description) }, { "minimum", minimum }, { "maximum", maximum } };
+		}
+
 		nlohmann::json Vec3Schema(std::string description)
 		{
 			return { { "type", "array" }, { "items", { { "type", "number" } } }, { "minItems", 3 }, { "maxItems", 3 }, { "description", std::move(description) } };

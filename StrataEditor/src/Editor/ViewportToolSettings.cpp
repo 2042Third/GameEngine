@@ -44,11 +44,6 @@ namespace Strata
 			{ "height", "Height" }
 		};
 
-		nlohmann::json RangeSchema(std::string description, double minimum, double maximum)
-		{
-			return { { "type", "number" }, { "description", std::move(description) }, { "minimum", minimum }, { "maximum", maximum } };
-		}
-
 	}
 
 	const char* GameViewModeToString(GameViewMode mode)
@@ -183,9 +178,9 @@ namespace Strata
 		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale" } }, { "description", "Transform gizmo of the viewport" } };
 		properties["space"] = { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } };
 		properties["snap"] = CommandUtils::BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)");
-		properties["translateSnap"] = RangeSchema("Move snapping step in world units", 0.0, c_MaxTranslateSnap);
-		properties["rotateSnap"] = RangeSchema("Rotation snapping step in degrees", 0.0, c_MaxRotateSnap);
-		properties["scaleSnap"] = RangeSchema("Scale snapping step", 0.0, c_MaxScaleSnap);
+		properties["translateSnap"] = CommandUtils::NumberRangeSchema("Move snapping step in world units", 0.0, c_MaxTranslateSnap);
+		properties["rotateSnap"] = CommandUtils::NumberRangeSchema("Rotation snapping step in degrees", 0.0, c_MaxRotateSnap);
+		properties["scaleSnap"] = CommandUtils::NumberRangeSchema("Scale snapping step", 0.0, c_MaxScaleSnap);
 		properties["gameView"] = CommandUtils::ObjectSchema({
 			{ "mode", { { "type", "string" }, { "enum", { "free", "16:9", "16:10", "4:3", "21:9", "1920x1080", "1280x720", "custom", "game" } },
 				{ "description", "The Game view's image: free fills the panel, an aspect ratio is the largest image of it inside the panel "

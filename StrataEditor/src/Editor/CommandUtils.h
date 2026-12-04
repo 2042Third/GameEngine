@@ -50,6 +50,7 @@ namespace Strata
 		nlohmann::json BoolSchema(std::string description);
 		nlohmann::json IntegerSchema(std::string description, int64_t minimum, int64_t maximum);
 		nlohmann::json NumberSchema(std::string description);
+		nlohmann::json NumberRangeSchema(std::string description, double minimum, double maximum);
 		nlohmann::json Vec3Schema(std::string description);
 		nlohmann::json EntitySchema(std::string description);
 		nlohmann::json OptionalEntitySchema(std::string description); // Also accepts null

@@ -109,11 +109,6 @@ namespace Strata
 				{ "fov", camera.Orthographic ? nlohmann::json(nullptr) : nlohmann::json(glm::degrees(camera.VerticalFOV)) } };
 		}
 
-		nlohmann::json RangeSchema(std::string description, double minimum, double maximum)
-		{
-			return { { "type", "number" }, { "description", std::move(description) }, { "minimum", minimum }, { "maximum", maximum } };
-		}
-
 		// viewport.setSettings parameters and the ViewportSettings keys they set (the tools' are ViewportToolSettings').
 		constexpr std::pair<const char*, const char*> c_ViewportSettingNames[] = {
 			{ "grid", "ShowGrid" },
@@ -1024,13 +1019,13 @@ namespace Strata
 			ObjectSchema({
 				{ "position", Vec3Schema("Camera position in world space") },
 				{ "target", Vec3Schema("Point the camera looks at and orbits around") },
-				{ "yaw", RangeSchema("Degrees around world +Y; 0 looks along -Z, 90 along -X", -1.0e6, 1.0e6) },
-				{ "pitch", RangeSchema("Degrees up (positive) or down (negative)", -EditorCamera::c_MaxPitch, EditorCamera::c_MaxPitch) },
-				{ "distance", RangeSchema("Distance from the camera to the target", EditorCamera::c_MinDistance, EditorCamera::c_MaxDistance) },
-				{ "fov", RangeSchema("Vertical field of view in degrees", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
-				{ "near", RangeSchema("Near clip plane distance", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
-				{ "far", RangeSchema("Far clip plane distance (above near)", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
-				{ "flySpeed", RangeSchema("Fly mode speed in units per second", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed) } }),
+				{ "yaw", NumberRangeSchema("Degrees around world +Y; 0 looks along -Z, 90 along -X", -1.0e6, 1.0e6) },
+				{ "pitch", NumberRangeSchema("Degrees up (positive) or down (negative)", -EditorCamera::c_MaxPitch, EditorCamera::c_MaxPitch) },
+				{ "distance", NumberRangeSchema("Distance from the camera to the target", EditorCamera::c_MinDistance, EditorCamera::c_MaxDistance) },
+				{ "fov", NumberRangeSchema("Vertical field of view in degrees", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
+				{ "near", NumberRangeSchema("Near clip plane distance", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
+				{ "far", NumberRangeSchema("Far clip plane distance (above near)", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
+				{ "flySpeed", NumberRangeSchema("Fly mode speed in units per second", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed) } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
@@ -1249,7 +1244,7 @@ namespace Strata
 				{ "overlays", BoolSchema("Draw the editor overlays enabled in the viewport (default: on for the editor camera, off for the scene camera)") },
 				{ "position", Vec3Schema("Look from this point (a camera of the capture's own; the editor camera does not move)") },
 				{ "target", Vec3Schema("Look at this point (a camera of the capture's own; the editor camera does not move)") },
-				{ "fov", RangeSchema("Vertical field of view in degrees of the capture's own camera", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
+				{ "fov", NumberRangeSchema("Vertical field of view in degrees of the capture's own camera", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
 				{ "waitForAssets", BoolSchema("Render again on the following frames while assets of the view are still loading, up to about five seconds, "
 					"while textures lack the mip levels the view wants, up to about two, and while new mesh renderers are on their way to the GPU (default "
 					"true); false takes the picture at once") },
