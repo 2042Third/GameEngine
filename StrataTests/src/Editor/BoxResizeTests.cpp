@@ -571,11 +571,13 @@ TEST_SUITE("Editor.Shaping.Commands")
 		refuse({ { "entities", { id } }, { "axis", "x" } }, invalid);
 		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", 2.0 }, { "delta", 1.0 } }, invalid);
 		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", 0.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", 2.0e6 } }, invalid);
 		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", "big" } }, invalid);
 		refuse({ { "entities", { id } }, { "axis", "x" }, { "individually", "yes" }, { "size", 2.0 } }, invalid);
 		// Valid requests the scene cannot carry out.
 		const EditorCommandError failed = EditorCommandError::Failed;
 		refuse({ { "entities", { id } }, { "axis", "x" }, { "delta", -4.0 } }, failed);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "delta", 1.0e30 } }, failed);
 		refuse({ { "entities", { UUIDToJson(empty.GetUUID()) } }, { "axis", "x" }, { "size", 2.0 } }, failed);
 	}
 

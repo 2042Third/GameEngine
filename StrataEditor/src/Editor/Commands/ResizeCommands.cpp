@@ -70,7 +70,7 @@ namespace Strata
 			"box's stretch, the others only move, so nothing shears; with individually each gets a box of its own and the size. "
 			"Children keep their place in the world (children: keep, the default; their rotation is kept exactly where their axes allow) "
 			"or stretch with their parent (follow). Give the new size or the change of size (delta, negative shrinks); no size goes "
-			"below 1 mm. Fails without changing anything when an entity has nothing to measure (no mesh or collider, a mesh still "
+			"below 1 mm or above 1000 km. Fails without changing anything when an entity has nothing to measure (no mesh or collider, a mesh still "
 			"loading). One undo step (while playing it changes the running copy only). Returns {space, boxes: [{entities, before, after}], "
 			"resized, moved, keptChildren}.",
 			ObjectSchema({
@@ -78,8 +78,9 @@ namespace Strata
 				{ "axis", EnumSchema("The axis of the box to resize along: its own X, Y or Z (space local), or the world's", { "x", "y", "z" }) },
 				{ "side", EnumSchema("Which face moves: the one at the axis's minimum or maximum (the other stays), or both (the center stays); "
 					"default max", { "min", "max", "both" }) },
-				{ "size", NumberRangeSchema("The box's new size along the axis, in meters (at least 0.001)", BoxResize::c_MinSize, 1.0e6) },
-				{ "delta", NumberSchema("How much the size changes, in meters: positive grows, negative shrinks (instead of size)") },
+				{ "size", NumberRangeSchema("The box's new size along the axis, in meters (0.001 to 1000000)", BoxResize::c_MinSize, BoxResize::c_MaxSize) },
+				{ "delta", NumberSchema("How much the size changes, in meters: positive grows, negative shrinks (instead of size); the result must lie "
+					"within size's range") },
 				{ "space", EnumSchema("The axes of the box: local (the entities' own, the default) or world", { "local", "world" }) },
 				{ "children", EnumSchema("What children of resized entities do: keep their place in the world (the default) or follow, "
 					"stretched with their parent", { "keep", "follow" }) },
@@ -112,8 +113,8 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters(error);
 				if (size.has_value() == delta.has_value())
 					return EditorCommandResult::InvalidParameters("Give exactly one of 'size' and 'delta'");
-				if (size && *size < BoxResize::c_MinSize)
-					return EditorCommandResult::InvalidParameters(fmt::format("'size' must be at least {} m", BoxResize::c_MinSize));
+				if (size && (*size < BoxResize::c_MinSize || *size > BoxResize::c_MaxSize))
+					return EditorCommandResult::InvalidParameters(fmt::format("'size' must be from {} m to {:g} m", BoxResize::c_MinSize, BoxResize::c_MaxSize));
 
 				BoxResize::Options options;
 				options.BoxSpace = *space;
