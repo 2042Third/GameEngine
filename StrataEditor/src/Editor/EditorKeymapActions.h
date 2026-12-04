@@ -62,6 +62,7 @@ namespace Strata
 
 		// The Scene view while a tool's operation runs (a gizmo drag)
 		constexpr const char* c_CancelOperation = "viewport.cancelOperation";
+		constexpr const char* c_ConfirmOperation = "viewport.confirmOperation";
 		constexpr const char* c_TransformErase = "transform.erase";
 
 		// The Game view

@@ -114,6 +114,10 @@ namespace Strata
 			// A tool's operation (a gizmo drag) ends without a change, as in Blender.
 			Add(keymap, c_CancelOperation, "Cancel the Operation", KeymapScope::ViewportOperation,
 				{ KeyChord::FromKey(Key::Escape), KeyChord::FromMousePress(Mouse::ButtonRight) });
+			// An operation that runs without a held button (a clicked resize handle) ends with what it did on Enter or a left press.
+			Add(keymap, c_ConfirmOperation, "Confirm the Operation", KeymapScope::ViewportOperation,
+				{ KeyChord::FromKey(Key::Enter).WithAnyModifiers(), KeyChord::FromKey(Key::KPEnter).WithAnyModifiers(),
+					KeyChord::FromMousePress(Mouse::ButtonLeft).WithAnyModifiers() });
 			// A size or distance typed during an operation loses its last character.
 			Add(keymap, c_TransformErase, "Erase a Typed Character", KeymapScope::ViewportOperation, { KeyChord::FromKey(Key::Backspace).WithAnyModifiers() });
 		}

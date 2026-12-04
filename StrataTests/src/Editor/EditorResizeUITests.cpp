@@ -12,8 +12,10 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/Theme.h"
 #include "UI/TransformDimensions.h"
 
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/Timestep.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
@@ -24,8 +26,10 @@
 
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <optional>
@@ -171,10 +175,50 @@ namespace
 		glm::vec2 GetScreenAxis(int axis, BoxResize::Side side)
 		{
 			const ViewportResizeTool::Handle& handle = GetHandle(axis, side);
-			return glm::normalize(ToScreen(handle.Center + handle.Outward * 0.1f) - handle.Screen);
+			return glm::normalize(ToScreen(handle.Point + handle.Outward * 0.05f) - handle.Screen);
 		}
 
 		TransformComponent GetTransform() { return GetEntity().GetComponent<TransformComponent>(); }
+
+		// The vertices the Scene view drew last in a color (all four channels) within `reach` of a point.
+		std::vector<ImDrawVert> FindVertices(ImU32 color, const glm::vec2& center, float reach)
+		{
+			const ImGuiWindow* window = m_Editor.FindPanelWindow(EditorPanels::c_Viewport);
+			REQUIRE(window);
+			std::vector<ImDrawVert> vertices;
+			for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+			{
+				if (vertex.col == color && glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center) < reach)
+					vertices.push_back(vertex);
+			}
+			return vertices;
+		}
+
+		// How far from a point the farthest of those vertices lies (0 for none).
+		float GetDrawnRadius(ImU32 color, const glm::vec2& center, float reach)
+		{
+			float radius = 0.0f;
+			for (const ImDrawVert& vertex : FindVertices(color, center, reach))
+				radius = std::max(radius, glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center));
+			return radius;
+		}
+
+		// A box with a cube mesh (what the editor's raycast hits without a GPU) at a point, as large as `scale`.
+		UUID CreateWall(const glm::vec3& translation, const glm::vec3& scale)
+		{
+			const nlohmann::json created = m_Editor.Run("entity.create", { { "name", "Wall" },
+				{ "components", { { "Transform", { { "Translation", { translation.x, translation.y, translation.z } }, { "Scale", { scale.x, scale.y, scale.z } } } } } } });
+			const std::optional<UUID> id = UUIDFromJson(created["id"]);
+			REQUIRE(id);
+			Entity wall = m_Editor.Context().GetActiveScene()->GetEntityByUUID(*id);
+			wall.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+			wall.MarkModified<MeshRendererComponent>();
+			m_Editor.Run("selection.set", { { "entities", { UUIDToJson(m_Entity) } } });
+			m_Editor.Frames(2);
+			return *id;
+		}
+
+		const glm::vec3& GetCenter() const { return m_Center; }
 	private:
 		HarnessEditor m_Editor;
 		ViewportPanel* m_Panel = nullptr;
@@ -329,9 +373,17 @@ TEST_SUITE("Editor.UI.Shaping")
 			ResizeRig rig(euler);
 			CHECK(rig.GetContext().GetViewport().GetToolSettings().Gizmo == GizmoOperation::None);
 			REQUIRE(rig.GetTool().GetHandles().size() == 6);
-			// The handles sit where the faces' centers are drawn.
+			// The handles sit on the faces' axes, outside the faces, about c_HandleOffset font sizes from where the faces' centers
+			// are drawn (so the four handles of a thin beam's long faces do not pile up in its middle).
+			const float font = ImGui::GetFontSize();
 			for (const ViewportResizeTool::Handle& handle : rig.GetTool().GetHandles())
-				CHECK(glm::length(handle.Screen - rig.ToScreen(handle.Center)) < 0.5f);
+			{
+				CHECK(glm::length(handle.Screen - rig.ToScreen(handle.Point)) < 0.5f);
+				CHECK(glm::dot(handle.Point - handle.Center, handle.Outward) > 0.0f);
+				CHECK(glm::length(glm::cross(handle.Point - handle.Center, handle.Outward)) < 1e-4f);
+				if (handle.Visible && handle.Enabled)
+					CHECK(glm::length(handle.Screen - rig.ToScreen(handle.Center)) == doctest::Approx(font * ViewportResizeTool::c_HandleOffset).epsilon(0.05));
+			}
 			const ViewportResizeTool::Handle plusX = rig.GetHandle(0, BoxResize::Side::Max);
 			REQUIRE(plusX.Visible);
 			REQUIRE(plusX.Enabled);
@@ -342,8 +394,9 @@ TEST_SUITE("Editor.UI.Shaping")
 			const float startSize = rig.GetSize(0);
 			const glm::vec2 offset = rig.GetScreenAxis(0, BoxResize::Side::Max) * 90.0f;
 			rig.PressAndDrag(0, BoxResize::Side::Max, offset);
-			// During the drag the face is under the mouse, and the read-out tells the size and its change.
-			CHECK(glm::length(rig.ToScreen(rig.GetFace(0, 1.0f)) - (plusX.Screen + offset)) < 1.5f);
+			// During the drag the handle's point, as far outside the moved face as it was, is under the mouse, and the read-out
+			// tells the size and its change.
+			CHECK(glm::length(rig.ToScreen(rig.GetFace(0, 1.0f) + (plusX.Point - plusX.Center)) - (plusX.Screen + offset)) < 1.5f);
 			CHECK(rig.GetTool().GetReadout() == fmt::format("{:.2f} m ({:+.2f})", rig.GetSize(0), rig.GetSize(0) - startSize));
 			rig.Release();
 			CHECK_FALSE(rig.GetTool().IsActive());
@@ -404,8 +457,22 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.Tap(ImGuiKey_Enter);
 		CHECK_FALSE(rig.GetTool().IsActive());
 		rig.Release();
-		// Typed 2: the beam was 2 m long already; type a change instead.
+		// Typed 2: the beam was 2 m long already, so nothing changed and no step.
 		CHECK(rig.GetContext().GetUndoStack().GetHistory().empty());
+
+		// A plain number is the size: 5 m, the -X face where it was, one step that undo takes back.
+		rig.PressAndDrag(0, BoxResize::Side::Max, offset);
+		rig.GetEditor().Harness.TypeText("5");
+		rig.Tap(ImGuiKey_Enter);
+		rig.Release();
+		CHECK(rig.GetSize(0) == doctest::Approx(5.0f));
+		CHECK(Near(rig.GetFace(0, -1.0f), minFace));
+		REQUIRE(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+		CHECK(rig.GetContext().GetUndoStack().GetHistory()[0] == "Resize 'Beam'");
+		REQUIRE(rig.GetContext().Undo());
+		CHECK(Same(rig.GetTransform(), start));
+		rig.GetContext().GetUndoStack().Clear();
+		rig.GetEditor().Frames(2);
 
 		rig.PressAndDrag(0, BoxResize::Side::Max, offset);
 		rig.GetEditor().Harness.TypeText("+1.5");
@@ -438,7 +505,7 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(Same(rig.GetTransform(), start));
 	}
 
-	TEST_CASE("Faces seen edge-on cannot be dragged, and a drag toward the horizon stays finite")
+	TEST_CASE("Faces seen head-on cannot be dragged, and a drag toward the horizon stays finite")
 	{
 		ResizeRig rig;
 		// Looking straight along the beam's X axis: its X faces are seen head-on, their axis along the view.
@@ -475,6 +542,14 @@ TEST_SUITE("Editor.UI.Shaping")
 	{
 		ResizeRig rig;
 		ViewportToolSettings& settings = rig.GetContext().GetViewport().GetToolSettings();
+		// Q (no gizmo) leaves it too: the tool shows no gizmo already, so the key would otherwise change nothing.
+		rig.Tap(ImGuiKey_Q);
+		CHECK_FALSE(rig.GetTool().IsEnabled());
+		CHECK(settings.Gizmo == GizmoOperation::None);
+		CHECK(rig.GetTool().GetHandles().empty());
+		rig.Tap(ImGuiKey_W);
+		rig.Tap(ImGuiKey_T);
+		REQUIRE(rig.GetTool().IsEnabled());
 		rig.Tap(ImGuiKey_T);
 		CHECK_FALSE(rig.GetTool().IsEnabled());
 		CHECK(settings.Gizmo == GizmoOperation::Translate);
@@ -498,6 +573,310 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.GetEditor().Frames(2);
 		CHECK(rig.GetTool().GetHandles().empty());
 		CHECK(rig.GetTool().GetProblem().find("no size") != std::string::npos);
+		// Nothing selected: the tool says what it wants.
+		rig.GetEditor().Run("selection.set", { { "entities", nlohmann::json::array() } });
+		rig.GetEditor().Frames(2);
+		CHECK(rig.GetTool().GetProblem().find("Select a mesh") != std::string::npos);
+
+		// Hidden behind another tab (Reset), the gizmo gets its operation back, so the saved tool settings never keep the
+		// tool's "none"; back in view the tool takes it again.
+		rig.Tap(ImGuiKey_T);
+		rig.Tap(ImGuiKey_T);
+		REQUIRE(rig.GetTool().IsEnabled());
+		REQUIRE(settings.Gizmo == GizmoOperation::None);
+		rig.GetTool().Reset(rig.GetContext());
+		CHECK(settings.Gizmo == GizmoOperation::Rotate);
+		CHECK(rig.GetTool().IsEnabled());
+		rig.GetEditor().Frames(2);
+		CHECK(rig.GetTool().IsEnabled());
+		CHECK(settings.Gizmo == GizmoOperation::None);
+	}
+
+	TEST_CASE("A clicked handle leaves the face on the mouse until a left press or Enter; a typed size works without a held button")
+	{
+		ResizeRig rig(glm::vec3(0.0f, 25.0f, 0.0f));
+		const glm::vec3 minFace = rig.GetFace(0, -1.0f);
+		const TransformComponent start = rig.GetTransform();
+		const ViewportResizeTool::Handle plusX = rig.GetHandle(0, BoxResize::Side::Max);
+		const glm::vec2 axis = rig.GetScreenAxis(0, BoxResize::Side::Max);
+
+		// A click on the handle: the operation goes on with no button held.
+		rig.MoveMouse(plusX.Screen);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		rig.GetEditor().Frames(1);
+		rig.Release();
+		REQUIRE(rig.GetTool().IsActive());
+		CHECK(rig.GetTool().IsModal());
+		CHECK(Same(rig.GetTransform(), start));
+		// The face follows the mouse.
+		rig.MoveMouse(plusX.Screen + axis * 40.0f);
+		rig.MoveMouse(plusX.Screen + axis * 80.0f);
+		CHECK(glm::length(rig.ToScreen(rig.GetFace(0, 1.0f) + (plusX.Point - plusX.Center)) - (plusX.Screen + axis * 80.0f)) < 1.5f);
+		CHECK(Near(rig.GetFace(0, -1.0f), minFace));
+		// Typed 3 and Enter: a 3 m beam, one step.
+		rig.GetEditor().Harness.TypeText("3");
+		rig.GetEditor().Frames(1);
+		CHECK(rig.GetSize(0) == doctest::Approx(3.0f));
+		rig.Tap(ImGuiKey_Enter);
+		CHECK_FALSE(rig.GetTool().IsActive());
+		CHECK(rig.GetSize(0) == doctest::Approx(3.0f));
+		CHECK(Near(rig.GetFace(0, -1.0f), minFace));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+		const TransformComponent typed = rig.GetTransform();
+
+		// Clicked again, moved and placed with a left press; the release after it picks nothing.
+		rig.GetEditor().Frames(2);
+		const ViewportResizeTool::Handle again = rig.GetHandle(0, BoxResize::Side::Max);
+		rig.MoveMouse(again.Screen);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		rig.GetEditor().Frames(1);
+		rig.Release();
+		REQUIRE(rig.GetTool().IsModal());
+		rig.MoveMouse(again.Screen + rig.GetScreenAxis(0, BoxResize::Side::Max) * 50.0f);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		rig.GetEditor().Frames(1);
+		CHECK_FALSE(rig.GetTool().IsActive());
+		rig.Release();
+		CHECK(rig.GetSize(0) > 3.2f);
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 2);
+		REQUIRE(rig.GetContext().GetPrimarySelection());
+		CHECK(rig.GetContext().GetPrimarySelection().GetUUID() == rig.GetEntity().GetUUID());
+
+		// Clicked, moved, and a right click: everything back, no step.
+		REQUIRE(rig.GetContext().Undo());
+		rig.GetEditor().Frames(2);
+		CHECK(Same(rig.GetTransform(), typed));
+		const ViewportResizeTool::Handle third = rig.GetHandle(0, BoxResize::Side::Max);
+		rig.MoveMouse(third.Screen);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		rig.GetEditor().Frames(1);
+		rig.Release();
+		rig.MoveMouse(third.Screen + rig.GetScreenAxis(0, BoxResize::Side::Max) * 60.0f);
+		CHECK_FALSE(Same(rig.GetTransform(), typed));
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		rig.GetEditor().Frames(1);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		rig.GetEditor().Frames(2);
+		CHECK_FALSE(rig.GetTool().IsActive());
+		CHECK(Same(rig.GetTransform(), typed));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+	}
+
+	TEST_CASE("Shift lands the dragged face on the surface under the mouse, never on the box being resized")
+	{
+		ResizeRig rig;
+		// Seen from the -X side, a wall 3 m off along +X shows its face toward the beam.
+		rig.SetView(-35.0f, -20.0f);
+		const glm::vec3 center = rig.GetCenter();
+		rig.CreateWall(center + glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.2f, 4.0f, 4.0f));
+		rig.GetContext().GetUndoStack().Clear();
+		const glm::vec3 minFace = rig.GetFace(0, -1.0f);
+		const glm::vec3 wallPoint = center + glm::vec3(2.9f, 1.2f, 0.6f);
+
+		rig.PressAndDrag(0, BoxResize::Side::Max, rig.GetScreenAxis(0, BoxResize::Side::Max) * 30.0f, 2);
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, true);
+		rig.MoveMouse(rig.ToScreen(wallPoint));
+		CHECK(rig.GetFace(0, 1.0f).x == doctest::Approx(center.x + 2.9f).epsilon(1e-3));
+		CHECK(rig.GetTool().GetReadout().ends_with("| surface"));
+		// Over the beam itself: the beam is left out, so its own top never catches the face.
+		rig.MoveMouse(rig.ToScreen(center + glm::vec3(0.4f, 0.25f, 0.0f)));
+		CHECK(std::abs(rig.GetFace(0, 1.0f).x - (center.x + 0.4f)) > 0.05f);
+		rig.MoveMouse(rig.ToScreen(wallPoint));
+		rig.Release();
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, false);
+		rig.GetEditor().Frames(1);
+		CHECK(rig.GetFace(0, 1.0f).x == doctest::Approx(center.x + 2.9f).epsilon(1e-3));
+		CHECK(Near(rig.GetFace(0, -1.0f), minFace));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+	}
+
+	TEST_CASE("At grazing angles the dragged face follows the mouse at every step")
+	{
+		ResizeRig rig;
+		// Views where the +Z face's normal is 11 to 25 degrees off the view direction (the study's edge-on views, where the
+		// gizmo's handles went dead), with and without pitch.
+		for (const glm::vec2 view : { glm::vec2(15.0f, 0.0f), glm::vec2(20.0f, -10.0f), glm::vec2(12.0f, -6.0f), glm::vec2(-18.0f, 8.0f) })
+		{
+			CAPTURE(view);
+			rig.SetView(view.x, view.y);
+			const ViewportResizeTool::Handle handle = rig.GetHandle(2, BoxResize::Side::Max);
+			REQUIRE(handle.Visible);
+			REQUIRE(handle.Enabled);
+			const TransformComponent start = rig.GetTransform();
+			const glm::vec2 axis = rig.GetScreenAxis(2, BoxResize::Side::Max);
+			rig.MoveMouse(handle.Screen);
+			rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			rig.GetEditor().Frames(1);
+			REQUIRE(rig.GetTool().IsActive());
+			float last = rig.GetSize(2);
+			for (int step = 1; step <= 6; step++)
+			{
+				const glm::vec2 mouse = handle.Screen + axis * (15.0f * static_cast<float>(step));
+				rig.MoveMouse(mouse);
+				CHECK(glm::length(rig.ToScreen(rig.GetFace(2, 1.0f) + (handle.Point - handle.Center)) - mouse) < 2.0f);
+				CHECK(rig.GetSize(2) > last);
+				last = rig.GetSize(2);
+			}
+			rig.Release();
+			REQUIRE(rig.GetContext().Undo());
+			CHECK(Same(rig.GetTransform(), start));
+			rig.GetEditor().Frames(2);
+		}
+	}
+
+	TEST_CASE("The handles, the box and the read-out are drawn in the theme's colors at their sizes")
+	{
+		ResizeRig rig;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float font = ImGui::GetFontSize();
+		const std::array<ImVec4, 3> axisColors = { colors.AxisX, colors.AxisY, colors.AxisZ };
+		rig.MoveMouse(rig.GetImageCenter() + glm::vec2(300.0f, 250.0f));
+		int front = 0;
+		int back = 0;
+		for (const ViewportResizeTool::Handle& handle : rig.GetTool().GetHandles())
+		{
+			if (!handle.Visible || handle.Covered)
+				continue;
+			CAPTURE(handle.Axis);
+			CAPTURE(static_cast<int>(handle.Side));
+			// A filled dot in its axis's color, full for a face toward the camera, fainter and smaller for one turned away.
+			const float alpha = !handle.Enabled ? 0.3f : (handle.Front ? 1.0f : 0.6f);
+			const float radius = font * (handle.Front ? ViewportResizeTool::c_FrontRadius : ViewportResizeTool::c_BackRadius);
+			const float drawn = rig.GetDrawnRadius(UI::ToColorU32(axisColors[static_cast<size_t>(handle.Axis)], alpha), handle.Screen, radius + 3.0f);
+			CHECK(drawn == doctest::Approx(radius).epsilon(0.15));
+			(handle.Front ? front : back)++;
+		}
+		CHECK(front >= 3);
+		CHECK(back >= 1);
+
+		// The box's twelve edges in the accent: lines through every corner.
+		const ImU32 edge = UI::ToColorU32(colors.Accent, 0.8f);
+		for (int corner = 0; corner < 8; corner++)
+		{
+			const glm::vec3 local((corner & 1) ? 0.5f : -0.5f, (corner & 2) ? 0.5f : -0.5f, (corner & 4) ? 0.5f : -0.5f);
+			const glm::vec3 world(rig.GetContext().GetActiveScene()->GetWorldTransform(rig.GetEntity()) * glm::vec4(local, 1.0f));
+			CHECK_FALSE(rig.FindVertices(edge, rig.ToScreen(world), 3.0f).empty());
+		}
+
+		// The hovered handle in the accent's hover color, larger.
+		const ViewportResizeTool::Handle plusX = rig.GetHandle(0, BoxResize::Side::Max);
+		rig.MoveMouse(plusX.Screen);
+		REQUIRE(rig.GetTool().GetHoveredHandle() == rig.FindHandle(0, BoxResize::Side::Max));
+		CHECK(rig.GetDrawnRadius(UI::ToColorU32(colors.AccentHover), plusX.Screen, font * 2.0f)
+			== doctest::Approx(font * ViewportResizeTool::c_FrontRadius * 1.25f).epsilon(0.15));
+		CHECK(rig.FindVertices(UI::ToColorU32(colors.AxisX), plusX.Screen, font * 0.3f).empty());
+
+		// A face seen head-on is faded.
+		rig.SetView(90.0f, 0.0f);
+		const ViewportResizeTool::Handle headOn = rig.GetHandle(0, BoxResize::Side::Max);
+		REQUIRE(headOn.Visible);
+		REQUIRE_FALSE(headOn.Enabled);
+		CHECK_FALSE(rig.FindVertices(UI::ToColorU32(colors.AxisX, 0.3f), headOn.Screen, font).empty());
+
+		// During a drag: the read-out's box at the mouse, in the overlay's color.
+		rig.SetView(30.0f, -25.0f);
+		rig.PressAndDrag(0, BoxResize::Side::Max, rig.GetScreenAxis(0, BoxResize::Side::Max) * 40.0f, 2);
+		const ImVec2 mouse = ImGui::GetIO().MousePos;
+		CHECK_FALSE(rig.FindVertices(UI::ToColorU32(colors.Overlay), glm::vec2(mouse.x, mouse.y) + glm::vec2(font), font * 1.5f).empty());
+		rig.Release();
+	}
+
+	TEST_CASE("The end faces of a beam seen from the front or level are toward the camera, and full size")
+	{
+		ResizeRig rig;
+		// Near, and far enough that the view is almost orthographic (the end faces exactly square to it).
+		for (const float distance : { rig.GetContext().GetViewport().GetCamera().GetDistance(), 60.0f })
+		{
+			CAPTURE(distance);
+			rig.GetContext().GetViewport().GetCamera().SetDistance(distance);
+			rig.SetView(0.0f, 0.0f);
+			for (const BoxResize::Side side : { BoxResize::Side::Min, BoxResize::Side::Max })
+			{
+				const ViewportResizeTool::Handle& end = rig.GetHandle(0, side);
+				REQUIRE(end.Visible);
+				CHECK(end.Front);
+				CHECK(end.Enabled);
+				CHECK_FALSE(end.Covered);
+			}
+		}
+	}
+
+	TEST_CASE("The selection is measured only when something changed: never while idle or while a drag holds still")
+	{
+		ResizeRig rig;
+		ViewportResizeTool& tool = rig.GetTool();
+		// The project's assets finish loading first (each changes the asset manager's content version, which a mesh's bounds
+		// may depend on): then nothing changes.
+		uint64_t measured = tool.GetMeasureCount();
+		int still = 0;
+		REQUIRE(rig.GetEditor().FramesUntil([&]()
+		{
+			still = tool.GetMeasureCount() == measured ? still + 1 : 0;
+			measured = tool.GetMeasureCount();
+			return still >= 20;
+		}));
+		rig.GetEditor().Frames(5);
+		CHECK(tool.GetMeasureCount() == measured);
+
+		// A transform changed: measured once.
+		Entity beam = rig.GetEntity();
+		beam.GetComponent<TransformComponent>().Translation.y += 0.5f;
+		beam.MarkModified<TransformComponent>();
+		rig.GetEditor().Frames(3);
+		CHECK(tool.GetMeasureCount() == measured + 1);
+		measured = tool.GetMeasureCount();
+
+		// A drag that holds still writes nothing and measures nothing; a moving one draws the drag's box, not a new measure.
+		rig.PressAndDrag(0, BoxResize::Side::Max, rig.GetScreenAxis(0, BoxResize::Side::Max) * 40.0f, 2);
+		rig.GetEditor().Frames(1);
+		const uint64_t transforms = rig.GetContext().GetActiveScene()->GetTransformsVersion();
+		const uint64_t undo = rig.GetContext().GetUndoStack().GetVersion();
+		rig.GetEditor().Frames(4);
+		CHECK(rig.GetContext().GetActiveScene()->GetTransformsVersion() == transforms);
+		CHECK(rig.GetContext().GetUndoStack().GetVersion() == undo);
+		CHECK(tool.GetMeasureCount() == measured);
+		rig.Release();
+		rig.GetEditor().Frames(2);
+		CHECK(tool.GetMeasureCount() == measured + 1);
+	}
+
+	TEST_CASE("While the game plays a selection that moves every frame is measured a few times a second, not every frame")
+	{
+		ResizeRig rig;
+		rig.GetEditor().Run("play.start");
+		rig.GetEditor().Frames(3);
+		ViewportResizeTool& tool = rig.GetTool();
+		const uint64_t measured = tool.GetMeasureCount();
+		// Half a second at 60 frames a second, the beam moved by the game every frame.
+		for (int frame = 0; frame < 30; frame++)
+		{
+			Entity beam = rig.GetContext().GetActiveScene()->GetEntityByUUID(rig.GetEntity().GetUUID());
+			REQUIRE(beam);
+			beam.GetComponent<TransformComponent>().Translation.x += 0.01f;
+			beam.MarkModified<TransformComponent>();
+			rig.GetEditor().Frames(1);
+		}
+		const uint64_t during = tool.GetMeasureCount() - measured;
+		CHECK(during >= 3);
+		CHECK(during <= 7);
+		rig.GetEditor().Run("play.stop");
+	}
+
+	TEST_CASE("The tool's keys wait while the camera flies: T and Q change nothing")
+	{
+		ResizeRig rig;
+		EditorCamera& camera = rig.GetContext().GetViewport().GetCamera();
+		const glm::vec3 eye = camera.GetPosition();
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		rig.GetEditor().Frames(2);
+		rig.Tap(ImGuiKey_T);
+		CHECK(rig.GetTool().IsEnabled());
+		rig.Tap(ImGuiKey_Q);
+		CHECK(rig.GetTool().IsEnabled());
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		rig.GetEditor().Frames(2);
+		// Q flew the camera down meanwhile.
+		CHECK(camera.GetPosition().y < eye.y);
 	}
 }
 
