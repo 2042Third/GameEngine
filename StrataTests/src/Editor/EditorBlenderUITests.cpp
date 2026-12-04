@@ -6,6 +6,7 @@
 #include "Editor/EditorPreferences.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
+#include "Editor/KeymapHints.h"
 #include "Editor/ViewportKeys.h"
 #include "Editor/ViewportToolSettings.h"
 #include "EditorLayer.h"
@@ -24,6 +25,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -642,5 +644,89 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 		blender.MoveBy(glm::vec2(60.0f, 0.0f));
 		CHECK(onGrid(blender.GetTransform().Translation.x - 0.37f));
 		view.Tap(ImGuiKey_Escape);
+	}
+}
+
+TEST_SUITE("Editor.Keymap.Hints")
+{
+	TEST_CASE("The status bar's hints come from the keymap: each area's keys in the active preset, unbound actions left out")
+	{
+		EditorKeymap keymap = EditorKeymap::CreateDefault();
+		const auto contains = [](const std::vector<std::string>& entries, const std::string& entry)
+		{
+			return std::find(entries.begin(), entries.end(), entry) != entries.end();
+		};
+
+		std::vector<std::string> scene = KeymapHints::Build(keymap, KeymapHintArea::SceneView);
+		CHECK(scene.front() == "Left click Select");
+		CHECK(contains(scene, "Alt+Left drag Orbit"));
+		CHECK(contains(scene, "W/E/R Gizmo"));
+		CHECK(contains(scene, "Ctrl+D Duplicate"));
+		CHECK_FALSE(contains(scene, "G/R/S Move/Rotate/Scale"));
+		CHECK(KeymapHints::Build(keymap, KeymapHintArea::None).empty());
+		CHECK(contains(KeymapHints::Build(keymap, KeymapHintArea::Hierarchy), "F2 Rename"));
+		CHECK(contains(KeymapHints::Build(keymap, KeymapHintArea::SceneViewFlying), "W/A/S/D Fly"));
+
+		KeymapHints cache;
+		const std::string strata = cache.GetText(keymap, KeymapHintArea::SceneView);
+		CHECK(strata.starts_with("Left click Select   Alt+Left drag Orbit"));
+		CHECK(cache.GetEntryEnds(keymap, KeymapHintArea::SceneView).back() == strata.size());
+
+		// The preset changes the keymap's version: the cache follows.
+		REQUIRE(keymap.SetPreset(EditorKeymap::c_BlenderPreset));
+		scene = KeymapHints::Build(keymap, KeymapHintArea::SceneView);
+		CHECK(contains(scene, "Middle drag Orbit"));
+		CHECK(contains(scene, "G/R/S Move/Rotate/Scale"));
+		CHECK(contains(scene, "Shift+D Duplicate"));
+		CHECK(contains(scene, "Shift+Space Tools"));
+		CHECK(contains(scene, "Period Pivot"));
+		CHECK_FALSE(contains(scene, "W/E/R Gizmo"));
+		CHECK(cache.GetText(keymap, KeymapHintArea::SceneView) != strata);
+		CHECK(cache.Get(keymap, KeymapHintArea::SceneView) == scene);
+
+		const std::vector<std::string> modal = KeymapHints::Build(keymap, KeymapHintArea::ModalTransform);
+		CHECK(modal == std::vector<std::string> { "Enter Confirm", "Escape Cancel", "X/Y/Z Axis", "Shift+X/Shift+Y/Shift+Z Plane",
+			"Ctrl Invert snapping", "Shift Precise", "Backspace Erase", "0-9 . - Amount" });
+	}
+}
+
+TEST_SUITE("Editor.UI.Keymap.Hints")
+{
+	TEST_CASE("The status bar's line of keys follows the preset, the hovered panel and a running modal transform")
+	{
+		ViewportKeys view;
+		HarnessEditor& editor = view.GetEditor();
+		const auto hints = []()
+		{
+			const std::optional<UI::ItemProbe::Item> line = UI::ItemProbe::Find("Status.KeyHints");
+			return line ? line->Text : std::string();
+		};
+		view.Hover();
+		editor.Frames(2);
+		CHECK(hints().starts_with("Left click Select   Alt+Left drag Orbit"));
+
+		ImGuiWindow* hierarchy = editor.FindPanelWindow(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		editor.Harness.MoveMouse(ImVec2(hierarchy->Pos.x + hierarchy->Size.x * 0.5f, hierarchy->Pos.y + hierarchy->Size.y * 0.5f));
+		editor.Frames(2);
+		CHECK(hints().starts_with("F2 Rename"));
+
+		ChoosePreset(editor, EditorKeymap::c_BlenderPreset);
+		editor.Frames(1);
+		view.Hover();
+		editor.Frames(2);
+		CHECK(hints().starts_with("Left click Select   Middle drag Orbit"));
+
+		// While G runs, its keys, until it ends.
+		view.Tap(ImGuiKey_G);
+		CHECK(hints().starts_with("Enter Confirm   Escape Cancel   X/Y/Z Axis"));
+		view.Tap(ImGuiKey_Escape);
+		editor.Frames(1);
+		CHECK(hints().starts_with("Left click Select   Middle drag Orbit"));
+
+		// Over no panel's window (the status bar itself), no line.
+		editor.Harness.MoveMouse(ImVec2(4.0f, ImGui::GetIO().DisplaySize.y - 4.0f));
+		editor.Frames(2);
+		CHECK(hints().empty());
 	}
 }

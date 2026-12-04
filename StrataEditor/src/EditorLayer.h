@@ -5,6 +5,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorFrameRate.h"
+#include "Editor/KeymapHints.h"
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
 #include "UI/AnimationGraphEditor.h"
@@ -171,6 +172,9 @@ namespace Strata
 		NewScriptDialog& GetNewScriptDialog() { return m_NewScriptDialog; }
 		PreferencesDialog& GetPreferencesDialog() { return m_PreferencesDialog; }
 		KeymapWindow& GetKeymapWindow() { return m_KeymapWindow; }
+		// Where the status bar's line of keys is for: the operation a Scene view's tool runs (its keys wherever the mouse
+		// is), else the panel under the mouse (KeymapHintArea::None over anything else).
+		KeymapHintArea FindKeymapHintArea();
 		// The custom pages of the settings windows (EditorSettingsPageRegistry).
 		const EditorSettingsPageRegistry& GetSettingsPages() const { return m_SettingsPages; }
 		const RecoveryDialog& GetRecoveryDialog() const { return m_RecoveryDialog; }
@@ -218,6 +222,8 @@ namespace Strata
 		void DrawPlayControls();
 		void DrawBuildControls();
 		void DrawStatusBar();
+		// The keys of FindKeymapHintArea at the status bar's right, as many entries as fit after the pills.
+		void DrawKeyHints();
 		// The status bar's pills of the frame time and of assets; clicking them opens the Performance and Streaming panels.
 		void DrawFramePill();
 		void DrawAssetsPill();
@@ -320,6 +326,7 @@ namespace Strata
 		NewScriptDialog m_NewScriptDialog;
 		PreferencesDialog m_PreferencesDialog;
 		KeymapWindow m_KeymapWindow;
+		KeymapHints m_KeyHints;
 		// The context's requests for the Problems panel this layer has shown (EditorContext::GetProblemsPanelRequests).
 		uint64_t m_ShownProblemsRequests = 0;
 		// Like the Export dialog, its completions refer to it.

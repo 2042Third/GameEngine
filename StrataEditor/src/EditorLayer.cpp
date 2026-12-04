@@ -25,6 +25,8 @@
 #include "Panels/ProblemsPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "Panels/StreamingPanel.h"
+#include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/WelcomePanel.h"
 #include "UI/BindingCapture.h"
@@ -2331,6 +2333,83 @@ namespace Strata
 		}
 		if (showConsole)
 			m_Panels.Focus(EditorPanels::c_Console);
+
+		DrawKeyHints();
+	}
+
+	KeymapHintArea EditorLayer::FindKeymapHintArea()
+	{
+		// A tool's operation takes the view's keys until it ends: its keys, wherever the mouse went.
+		for (size_t index = 0; index < m_Panels.GetCount(); index++)
+		{
+			ViewportPanel* view = dynamic_cast<ViewportPanel*>(m_Panels.Find(m_Panels.GetDescriptor(index).Id));
+			if (!view)
+				continue;
+			for (const Scope<ViewportTool>& tool : view->GetTools())
+			{
+				if (!tool->IsActive())
+					continue;
+				if (dynamic_cast<const ViewportModalTool*>(tool.get()))
+					return KeymapHintArea::ModalTransform;
+				if (dynamic_cast<const ViewportGizmoTool*>(tool.get()))
+					return KeymapHintArea::GizmoDrag;
+			}
+		}
+
+		// The panel whose window is under the mouse (its children included): the id after "###" in its window's name.
+		const ImGuiContext& imgui = *ImGui::GetCurrentContext();
+		const ImGuiWindow* hovered = imgui.HoveredWindow ? imgui.HoveredWindow->RootWindow : nullptr;
+		if (!hovered || !hovered->Name)
+			return KeymapHintArea::None;
+		const std::string_view name = hovered->Name;
+		const size_t marker = name.rfind("###");
+		if (marker == std::string_view::npos)
+			return KeymapHintArea::None;
+		const std::string_view id = name.substr(marker + 3);
+		if (id == EditorPanels::c_Viewport)
+			return KeymapInput::IsDragging(KeymapActions::c_Fly) ? KeymapHintArea::SceneViewFlying : KeymapHintArea::SceneView;
+		if (id == EditorPanels::c_Game)
+			return KeymapHintArea::GameView;
+		if (id == EditorPanels::c_Hierarchy)
+			return KeymapHintArea::Hierarchy;
+		if (id == EditorPanels::c_ContentBrowser)
+			return KeymapHintArea::ContentBrowser;
+		if (id == EditorPanels::c_ClipTimeline)
+			return KeymapHintArea::Timeline;
+		if (id == EditorPanels::c_AnimationGraph)
+			return KeymapHintArea::Graph;
+		if (id == EditorPanels::c_Performance)
+			return KeymapHintArea::Performance;
+		return KeymapHintArea::None;
+	}
+
+	void EditorLayer::DrawKeyHints()
+	{
+		const KeymapHintArea area = FindKeymapHintArea();
+		const std::string& text = m_KeyHints.GetText(m_Context.GetKeymap(), area);
+		if (text.empty())
+			return;
+		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 4.0f);
+		// As many entries as fit, at the right: in a narrow window the pills come first.
+		const float available = ImGui::GetContentRegionAvail().x;
+		size_t shown = 0;
+		float width = 0.0f;
+		for (size_t end : m_KeyHints.GetEntryEnds(m_Context.GetKeymap(), area))
+		{
+			const float entryWidth = ImGui::CalcTextSize(text.data(), text.data() + end).x;
+			if (entryWidth > available)
+				break;
+			shown = end;
+			width = entryWidth;
+		}
+		if (shown == 0)
+			return;
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + available - width);
+		ImGui::AlignTextToFramePadding();
+		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+		ImGui::TextUnformatted(text.data(), text.data() + shown);
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("Status.KeyHints", true, 0, std::string_view(text.data(), shown));
 	}
 
 	std::string_view EditorLayer::StatusPillText(const char* icon, std::string_view text, std::string_view compact)
