@@ -23,7 +23,17 @@
 		{ "Name": "Renderer", "Suites": [ "Renderer*", "ImGui*", "Runtime*", "GameUI*" ] },
 		{ "Name": "Network", "Suites": [ "Network*", "CLI*" ] },
 		{ "Name": "Samples", "Suites": [ "Samples*" ] },
-		{ "Name": "EditorUI", "Suites": [ "Editor.UI*", "Editor.Theme*" ], "Exclude": [ "Editor.UI.Gizmo*", "Editor.UI.Keymap*", "Editor.UI.Views*", "Editor.UI.Shaping*", "Editor.UI.Daily*" ] },
+		{
+			"Name": "EditorUI",
+			"Suites": [ "Editor.UI*", "Editor.Theme*" ],
+			"Exclude": [ "Editor.UI", "Editor.UI.ProjectSettings*", "Editor.UI.Source*", "Editor.UI.AssetInspector*", "Editor.UI.ClipTimeline*", "Editor.UI.Inspector*",
+				"Editor.UI.ContentBrowser*", "Editor.UI.Activity*", "Editor.UI.Hierarchy*", "Editor.UI.Scripts*", "Editor.UI.Gizmo*", "Editor.UI.Keymap*", "Editor.UI.Views*",
+				"Editor.UI.Shaping*", "Editor.UI.Daily*" ]
+		},
+		{ "Name": "EditorUIGeneral", "Suites": [ "Editor.UI" ] },
+		{ "Name": "EditorUISettings", "Suites": [ "Editor.UI.ProjectSettings*" ] },
+		{ "Name": "EditorUIAssets", "Suites": [ "Editor.UI.Source*", "Editor.UI.AssetInspector*", "Editor.UI.ClipTimeline*" ] },
+		{ "Name": "EditorUIPanels", "Suites": [ "Editor.UI.Inspector*", "Editor.UI.ContentBrowser*", "Editor.UI.Activity*", "Editor.UI.Hierarchy*", "Editor.UI.Scripts*" ] },
 		{ "Name": "EditorViews", "Suites": [ "Editor.UI.Views*" ] },
 		{ "Name": "EditorDaily", "Suites": [ "Editor.UI.Daily*" ] },
 		{ "Name": "EditorGizmo", "Suites": [ "Editor.UI.Gizmo*" ] },
@@ -33,10 +43,17 @@
 			"Name": "EditorData",
 			"Suites": [ "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*", "Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*" ]
 		},
+		{ "Name": "EditorMigration", "Suites": [ "Editor.ProjectMigration" ] },
+		{ "Name": "EditorWorlds", "Suites": [ "Editor.Validation", "Editor.World*", "Editor.Saves" ] },
+		{ "Name": "EditorAnimation", "Suites": [ "Editor.Animation*", "Editor.Clip*", "Editor.GameFlow" ] },
+		{ "Name": "EditorCommands", "Suites": [ "Editor.Commands", "Editor.Input*", "Editor.Prefab*", "Editor.ProjectSettings", "Editor.Import*", "Editor.Viewport" ] },
 		{
 			"Name": "Editor",
 			"Suites": [ "Editor*" ],
-			"Exclude": [ "Editor.UI*", "Editor.Theme*", "Editor.Keymap*", "Editor.Shaping*", "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*", "Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*", "Editor.FeatureTest" ]
+			"Exclude": [ "Editor.UI*", "Editor.Theme*", "Editor.Keymap*", "Editor.Shaping*", "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*",
+				"Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*", "Editor.FeatureTest", "Editor.ProjectMigration", "Editor.Validation",
+				"Editor.World*", "Editor.Saves", "Editor.Animation*", "Editor.Clip*", "Editor.GameFlow", "Editor.Commands", "Editor.Input*", "Editor.Prefab*",
+				"Editor.ProjectSettings", "Editor.Import*", "Editor.Viewport" ]
 		}
 	]
 }

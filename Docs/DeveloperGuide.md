@@ -420,22 +420,25 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
-  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorGizmo, EditorKeymap, EditorShaping, EditorData and Editor.
-  EditorGizmo holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
+  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets, EditorUIPanels,
+  EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration, EditorWorlds,
+  EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a minute at most;
+  `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more). EditorGizmo
+  holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
   `Editor.UI.Keymap` (the keymap and the keys and drags it binds, pressed in a Scene view) and EditorShaping
   `Editor.Shaping` and `Editor.UI.Shaping` (resizing from one side and the 3D cursor), which EditorUI and Editor leave
-  out. Settling holds `Physics.Settling`, whose
-  settle scenes alone take most of a minute in Debug. LoaderFaults holds `Scripting.LoaderFaults`, the tests that load
-  modules crashing in their static initialization in the test process: on Linux the crash leaves the dynamic loader's
-  lock held by the main thread, so any other thread that needs it later (a job thread's first `thread_local` with a
-  destructor) would block for good; put such tests there (or in a child process), never beside tests that run jobs.
-  (Library files cut short never reach the loader: on Linux `DynamicLibrary::Load` refuses a file whose loadable segments
-  end past its end before `dlopen` would fault reading them.) `StrataTests/CoreShards.json` lists them with their doctest filters (`Suites`, `Exclude`;
-  `*` and `?`, case-insensitive) and the suites of the own CTests (`OwnTests`); `StrataTests/CMakeLists.txt` makes the CTests from it.
-  `Testing.Shards` fails, naming them, on suites that run in no shard or in two (it reads the binary's
+  out. Settling holds `Physics.Settling`, whose settle scenes alone take most of a minute in Debug. LoaderFaults holds
+  `Scripting.LoaderFaults`, the tests that load modules crashing in their static initialization in the test process: on
+  Linux the crash leaves the dynamic loader's lock held by the main thread, so any other thread that needs it later (a
+  job thread's first `thread_local` with a destructor) would block for good; put such tests there (or in a child
+  process), never beside tests that run jobs. (Library files cut short never reach the loader: on Linux
+  `DynamicLibrary::Load` refuses a file whose loadable segments end past its end before `dlopen` would fault reading
+  them.) `StrataTests/CoreShards.json` lists them with their doctest filters (`Suites`, `Exclude`; `*` and `?`,
+  case-insensitive) and the suites of the own CTests (`OwnTests`); `StrataTests/CMakeLists.txt` makes the CTests from
+  it. `Testing.Shards` fails, naming them, on suites that run in no shard or in two (it reads the binary's
   `--list-test-suites`), and on test cases outside any `TEST_SUITE`, which no shard's filter matches: **a new suite
-  prefix gets a shard, and every test case a suite**. Filters for suites a build lacks are only reported (`World*`
-  and `GameUI*` are there for wave 4's layers). Keep a shard under about a minute in Debug; split one that grows past it.
+  prefix gets a shard, and every test case a suite**. Filters for suites a build lacks are only reported (`World*` and
+  `GameUI*` are there for wave 4's layers). Keep a shard under about a minute in Debug; split one that grows past it.
   Run everything side by side with `ctest ... -j 8`.
 - **Sweeps.** Tests that try every byte offset or many random corruptions (packs, fonts, the scene caches) live in suites
   ending in `.Sweep` (`Asset.Pack.Sweep`, `Renderer.Font.Sweep`, `Scene.Transforms.Sweep`). In their shard they test a
