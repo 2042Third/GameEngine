@@ -3,6 +3,9 @@
 #include "Editor/DisplayImage.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapSettings.h"
+#include "Editor/EditorPreferences.h"
 #include "Editor/ProjectTemplates.h"
 #include "Editor/ProjectThumbnail.h"
 #include "UI/EditorActions.h"
@@ -418,6 +421,14 @@ namespace Strata
 			ImGui::EndPopup();
 		}
 
+		// Asked once, beside what starts work: the person's answer is a preference, kept for every project.
+		const EditorPreferences& preferences = context.Context.GetPreferences();
+		if (!EditorKeymapSettings::IsChosen(preferences) && preferences.GetReadOnlyReason().empty())
+		{
+			ImGui::Dummy(ImVec2(0.0f, fontSize * c_SectionGapInFontSizes));
+			DrawKeymapQuestion(context);
+		}
+
 		// The way past the launcher, at the bottom.
 		const float bottom = ImGui::GetWindowHeight() - style.WindowPadding.y - ImGui::GetTextLineHeight();
 		if (ImGui::GetCursorPosY() < bottom)
@@ -753,6 +764,38 @@ namespace Strata
 		ImGui::SetCursorScreenPos(ImVec2(textLeft, ImGui::GetCursorScreenPos().y));
 		WrappedText(note, colors.TextSecondary, std::max(textWidth, 1.0f));
 		ImGui::SetCursorScreenPos(ImVec2(min.x, max.y + style.ItemSpacing.y));
+	}
+
+	void WelcomePanel::DrawKeymapQuestion(EditorPanelContext& context)
+	{
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Body);
+		WrappedText("Which editor are your hands used to?", colors.Text);
+		ImGui::PopFont();
+		UI::ItemProbe::Record("Welcome.Keymap");
+		UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
+		WrappedText("Strata's keys and mouse buttons follow it. File > Preferences > Keymap changes it later.", colors.TextSecondary);
+		ImGui::PopFont();
+		// Unity's and Godot's hands know Strata's own keys (Alt+left orbits, W, E and R pick the gizmos).
+		struct Answer
+		{
+			const char* Id;
+			const char* Label;
+			const char* Preset;
+			const char* Tooltip;
+		};
+		const Answer answers[] = {
+			{ "Welcome.Keymap.Blender", "Blender", EditorKeymap::c_BlenderPreset, "Blender's keys: middle drag orbits, G, R and S transform, X deletes" },
+			{ "Welcome.Keymap.Unity", "Unity", EditorKeymap::c_StrataPreset, "Strata's keys, close to Unity's: Alt+left drag orbits, W, E and R pick the gizmos" },
+			{ "Welcome.Keymap.Godot", "Godot", EditorKeymap::c_StrataPreset, "Strata's keys, close to Godot's: W, E and R pick the gizmos" } };
+		for (const Answer& answer : answers)
+		{
+			if (UI::ActionButton(answer.Id, Icons::Keyboard, answer.Label, answer.Tooltip, {}, -1.0f))
+			{
+				RunEditorCommand(context.Context, context.Commands, "preferences.set",
+					{ { "section", EditorKeymapSettings::c_SettingsSection }, { "value", { { EditorKeymapSettings::c_PresetField, answer.Preset } } } });
+			}
+		}
 	}
 
 	void WelcomePanel::DrawAgentCard(EditorPanelContext& context, float width)

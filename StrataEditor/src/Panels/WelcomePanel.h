@@ -110,6 +110,8 @@ namespace Strata
 		void DrawRecentProjects(EditorPanelContext& context, const Grid& grid);
 		void DrawEmptyState(float width);
 		void DrawStarters(EditorPanelContext& context, const Grid& grid);
+		// The first visit's question: which editor the person's hands know (the Editor.Keymap preference), until answered.
+		void DrawKeymapQuestion(EditorPanelContext& context);
 		void DrawAgentCard(EditorPanelContext& context, float width);
 		void DrawFooter(EditorPanelContext& context);
 		void OpenRecentProject(EditorPanelContext& context, const std::filesystem::path& projectFile);

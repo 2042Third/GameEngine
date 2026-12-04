@@ -3749,7 +3749,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     closed. Widgets drawn every frame write tooltips that take work (formatted statistics) only while they show
     (`UI::IsTooltipDue`). `editor.showPanel {panel, scripts?, search?}` (registered by
     `EditorLayer`, like `editor.showDialog {dialog: "export" | "newProject" | "openSample" | "recovery" | "newScript" |
-    "preferences" | "externalEditor" | "about", section?}`, the commands of the window itself) opens a docked panel and
+    "preferences" | "externalEditor" | "shortcuts" | "about", section?}`, the commands of the window itself) opens a docked panel and
     brings it to the front, so agents can show the person what they look at (`scripts`: the Content Browser's Scripts
     root or its asset folders; `search`: the Hierarchy's search text, as if typed, e.g. a world's `l:Props`;
     `UI::SearchField`'s `reload` makes a field being typed in show it); it fails while the launcher shows. A panel asked for (`EditorPanelRegistry::Focus`)
@@ -4328,8 +4328,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   button's drag; a click is a release that never passed ImGui's drag threshold, another input: a right click (a menu)
   and a right drag (fly) never conflict. A preset is a whole keymap; an action's chords are the same in every preset or
   chosen per preset (`Bind` with a preset; `Unbind` leaves an action without chords there on purpose). "Strata" (the
-  default) has the chords below; "Blender" is Strata's with Play on F5 (Blender's Ctrl+P parents), Redo shown as
-  Ctrl+Shift+Z, and Shift+click toggling the selection (no extend chord), not offered in the UI yet. Each area registers
+  default) has the chords below; "Blender" differs where Blender's hands expect it: Play on F5 (Blender's Ctrl+P
+  parents), Redo shown as Ctrl+Shift+Z, Shift+click toggling the selection (no extend chord), X or Delete deleting, A
+  selecting all, the middle button navigating (a middle drag orbits, also Alt+left drag as Blender's "Emulate 3 Button
+  Mouse", Shift+middle pans, Ctrl+middle zooms; the right drag still flies), Shift+Tab toggling snapping
+  (`viewport.toggleSnap`) and Shift+Space opening the tool menu (`viewport.toolMenu`), and no chords for the gizmo picks
+  (Q, W, E, R) and Ctrl+D, whose keys move, turn and scale at once and duplicate and grab there. An action a preset leaves
+  without chords is listed as unbound on purpose by `Editor.Keymap`; every other action is bound in both. Each area registers
   its actions in `Editor/EditorKeymapActions.cpp` (`Register<Area>Actions`, `BindPreset` for per-preset chords);
   `FindConflicts` reports two chords that would take one input with the same specificity in scopes read together (a
   scope with itself, Global with every scope, Selection with the Viewport and the Hierarchy; ViewportFly and
@@ -4344,6 +4349,17 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `KeySuper` reads outside it and an allowlist of files whose modifiers are list conventions (range and toggle selection
   in lists, graph canvases and timelines; `c_ModifierReadsAllowed`, each with its reason). A new shortcut is a new action
   with a line in its area's function.
+- **Choosing the preset:** the person's preset is the `Editor.Keymap` preference (`Editor/EditorKeymapSettings.h`:
+  `Preset`, Strata until set; `IsChosen`), which `EditorLayer::OnUpdate` applies to the keymap when the preferences change
+  (`EditorKeymapSettings::ApplyPreset`), so a choice holds from the next frame on. The launcher asks once, in its sidebar,
+  "Which editor are your hands used to?" (Blender chooses Blender's keys, Unity and Godot Strata's, which are close to
+  theirs) until the preference is stored. Help > Keyboard Shortcuts (`UI/KeymapWindow`, also `editor.showDialog
+  {dialog: "shortcuts"}`) and the Keymap page of the Preferences (`KeymapSettingsPage`: the preset, the active preset's
+  conflicts and its map) list the active preset's actions through one cached table (`KeymapTable`, rebuilt on the
+  keymap's version and the search), and their preset choice runs `preferences.set`. `editor.shortcuts {preset?, search?}`
+  lists the same rows for agents (`EditorKeymapSettings::ListBindings`: id, name, scope, area, the chords as shown and as
+  `Parse` reads them) with the presets, the active one and its conflicts. The Scene view's Shift+Tab and Shift+Space are
+  read by `Panels/ViewportToolKeys`, a view tool, only while the mouse is over the view.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered

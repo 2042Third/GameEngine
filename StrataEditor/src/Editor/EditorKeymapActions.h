@@ -46,6 +46,8 @@ namespace Strata
 		constexpr const char* c_SelectExtend = "viewport.selectExtend";
 		constexpr const char* c_SelectToggle = "viewport.selectToggle";
 		constexpr const char* c_SnapInvert = "viewport.snapInvert";
+		constexpr const char* c_ToggleSnap = "viewport.toggleSnap";
+		constexpr const char* c_ToolMenu = "viewport.toolMenu";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";

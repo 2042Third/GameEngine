@@ -11,6 +11,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/ExportDialog.h"
+#include "UI/KeymapWindow.h"
 #include "UI/PreferencesDialog.h"
 #include "UI/ProjectDialogs.h"
 #include "UI/RecoveryDialog.h"
@@ -169,6 +170,7 @@ namespace Strata
 		const ExportDialog& GetExportDialog() const { return m_ExportDialog; }
 		NewScriptDialog& GetNewScriptDialog() { return m_NewScriptDialog; }
 		PreferencesDialog& GetPreferencesDialog() { return m_PreferencesDialog; }
+		KeymapWindow& GetKeymapWindow() { return m_KeymapWindow; }
 		// The custom pages of the settings windows (EditorSettingsPageRegistry).
 		const EditorSettingsPageRegistry& GetSettingsPages() const { return m_SettingsPages; }
 		const RecoveryDialog& GetRecoveryDialog() const { return m_RecoveryDialog; }
@@ -317,6 +319,7 @@ namespace Strata
 		ExportDialog m_ExportDialog;
 		NewScriptDialog m_NewScriptDialog;
 		PreferencesDialog m_PreferencesDialog;
+		KeymapWindow m_KeymapWindow;
 		// The context's requests for the Problems panel this layer has shown (EditorContext::GetProblemsPanelRequests).
 		uint64_t m_ShownProblemsRequests = 0;
 		// Like the Export dialog, its completions refer to it.

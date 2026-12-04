@@ -4,6 +4,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/GameExport.h"
@@ -241,6 +242,11 @@ namespace Strata
 		m_SettingsPages.Register(InputActionSet::c_SectionId, [](EditorContext&, const SettingsSection&, SettingsWindowKind)
 		{
 			return CreateScope<InputActionsPage>();
+		});
+		// A simple section with a page of its own: the preset with the whole keymap it chooses.
+		m_SettingsPages.Register(EditorKeymapSettings::c_SettingsSection, [](EditorContext&, const SettingsSection&, SettingsWindowKind)
+		{
+			return CreateScope<KeymapSettingsPage>();
 		});
 		// A simple section with a page of its own: the presets side by side with each row's costs.
 		m_SettingsPages.Register(std::string(RendererQuality::c_SectionId), [](EditorContext&, const SettingsSection& section, SettingsWindowKind)
@@ -484,13 +490,14 @@ namespace Strata
 			"scene.recoveryStatus lists, for the person to recover or discard; needs a project, and closes by itself when nothing applies), "
 			"newScript (New Script: a script class for the project's script directory, as script.create writes; needs a project), "
 			"preferences (Preferences: the person's preferences that preferences.get lists, at section's page; works without a project), "
-			"externalEditor (Preferences at its External Editor page: the program that opens script files, as script.setExternalEditor sets) or "
-			"about (About Strata). The project dialogs ask about unsaved scene changes first. Changes no scene data and records no undo; fails "
-			"in an editor without a window (--no-gpu or headless). Returns {dialog} and, for openSample, the sample it offers (sample), for "
-			"preferences and externalEditor the page it shows (section).",
+			"externalEditor (Preferences at its External Editor page: the program that opens script files, as script.setExternalEditor sets), "
+			"shortcuts (Help > Keyboard Shortcuts: the active keymap, as editor.shortcuts lists it) or about (About Strata). The project "
+			"dialogs ask about unsaved scene changes first. Changes no scene data and records no undo; fails in an editor without a window "
+			"(--no-gpu or headless). Returns {dialog} and, for openSample, the sample it offers (sample), for preferences and externalEditor "
+			"the page it shows (section).",
 			CommandUtils::ObjectSchema({
 				{ "dialog", { { "type", "string" }, { "enum", { "export", "newProject", "openSample", "recovery", "newScript", "preferences", "externalEditor",
-					"about" } }, { "description", "The dialog to open" } } },
+					"shortcuts", "about" } }, { "description", "The dialog to open" } } },
 				{ "template", CommandUtils::StringSchema("newProject: the template to preselect (project.templates; default basic3d)") },
 				{ "sample", CommandUtils::StringSchema("openSample: the sample to copy (project.samples; default: the first one)") },
 				{ "section", CommandUtils::StringSchema("preferences: the preference section to show (preferences.get; default: the page shown last)") } },
@@ -505,10 +512,10 @@ namespace Strata
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (dialog != "export" && dialog != "newProject" && dialog != "openSample" && dialog != "recovery" && dialog != "newScript"
-					&& dialog != "preferences" && dialog != "externalEditor" && dialog != "about")
+					&& dialog != "preferences" && dialog != "externalEditor" && dialog != "shortcuts" && dialog != "about")
 				{
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'dialog': the editor has no dialog '{}' (export, newProject, "
-						"openSample, recovery, newScript, preferences, externalEditor, about)", dialog));
+						"openSample, recovery, newScript, preferences, externalEditor, shortcuts, about)", dialog));
 				}
 				if (!section.empty() && dialog != "preferences")
 					return EditorCommandResult::InvalidParameters("Parameter 'section': only the preferences dialog shows a section");
@@ -567,6 +574,10 @@ namespace Strata
 				else if (dialog == "preferences" || dialog == "externalEditor")
 				{
 					ShowPreferencesDialog(section);
+				}
+				else if (dialog == "shortcuts")
+				{
+					m_KeymapWindow.Open();
 				}
 				else
 				{
@@ -1028,6 +1039,8 @@ namespace Strata
 			m_AppliedPreferencesVersion = version;
 			m_Host->SetUIScaleFactor(EditorInterface::GetScaleFactor(m_Context.GetPreferences()));
 			m_FrameRatePolicy = EditorFrameRate::GetPolicy(m_Context.GetPreferences());
+			// The keymap preset the person's hands know (Editor.Keymap): every chord the UI reads from now on is the preset's.
+			EditorKeymapSettings::ApplyPreset(m_Context.GetPreferences(), m_Context.GetKeymap());
 		}
 		// The game's content scale in play mode is the display's as the editor's UI takes it (UI scaled to a physical size
 		// matches the editor's UI at Automatic), without the person's interface scale: that sizes the editor, not the game.
@@ -1162,6 +1175,7 @@ namespace Strata
 		m_ExportDialog.Draw(panelContext);
 		m_NewScriptDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
+		m_KeymapWindow.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
 		// Closed with changes still on offer ("Later"): a toast says where they are.
 		const bool recoveryOpen = m_RecoveryDialog.IsOpen();
@@ -1942,8 +1956,13 @@ namespace Strata
 
 		if (launcher)
 		{
-			if (ImGui::BeginMenu("Help"))
+			const bool helpMenu = ImGui::BeginMenu("Help");
+			UI::ItemProbe::Record("Menu.Help");
+			if (helpMenu)
 			{
+				if (ImGui::MenuItem("Keyboard Shortcuts"))
+					m_KeymapWindow.Open();
+				UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
 				if (ImGui::MenuItem("About Strata"))
 					ShowAboutDialog();
 				if (m_Options.ShowImGuiDemo)
@@ -2032,8 +2051,13 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Help"))
+		const bool helpMenu = ImGui::BeginMenu("Help");
+		UI::ItemProbe::Record("Menu.Help");
+		if (helpMenu)
 		{
+			if (ImGui::MenuItem("Keyboard Shortcuts"))
+				m_KeymapWindow.Open();
+			UI::ItemProbe::Record("Menu.Help.KeyboardShortcuts");
 			if (ImGui::MenuItem("About Strata"))
 				ShowAboutDialog();
 			// ImGui's demo is a reference for UI work, not part of the product: only with --imgui-demo.
