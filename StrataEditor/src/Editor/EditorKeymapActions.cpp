@@ -98,6 +98,10 @@ namespace Strata
 			// The Resize tool (Panels/ViewportResizeTool): T turns it on and off; Shift during its drag lands the face on a surface.
 			Add(keymap, c_ResizeTool, "Resize from One Side", KeymapScope::Viewport, { KeyChord::FromKey(Key::T) });
 			Add(keymap, c_SnapSurface, "Snap to Surfaces (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Shift) });
+			// The 3D cursor (Panels/ViewportCursorTool), as in Blender: Shift and a right click put it on a surface (a right drag still
+			// flies), Shift+S opens its menu.
+			Add(keymap, c_PlaceCursor, "Place the 3D Cursor", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight, c_Shift) });
+			Add(keymap, c_CursorMenu, "3D Cursor Menu", KeymapScope::Viewport, { KeyChord::FromKey(Key::S, c_Shift) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });

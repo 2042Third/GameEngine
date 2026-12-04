@@ -1,0 +1,174 @@
+#include "Editor/CommandUtils.h"
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+#include "Editor/HierarchyView.h"
+#include "Editor/SceneCursor.h"
+#include "Editor/SceneEdit.h"
+
+#include <Strata/Math/Math.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Scene.h>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The Scene view's 3D cursor (Editor/SceneCursor): viewport.setCursor and viewport.getCursor, and entity.moveTo, which moves
+// the selection to it.
+
+namespace Strata
+{
+
+	using namespace CommandUtils;
+
+	namespace
+	{
+
+		// The mean of the entities' origins in the world; nullopt for none.
+		std::optional<glm::vec3> GetMeanOrigin(const Scene& scene, std::span<const UUID> ids)
+		{
+			glm::vec3 sum(0.0f);
+			size_t count = 0;
+			for (const UUID id : ids)
+			{
+				if (const Entity entity = scene.GetEntityByUUID(id))
+				{
+					sum += glm::vec3(scene.GetWorldTransform(entity)[3]);
+					count++;
+				}
+			}
+			if (count == 0)
+				return std::nullopt;
+			return sum / static_cast<float>(count);
+		}
+
+	}
+
+	void RegisterCursorCommands(EditorCommandRegistry& registry)
+	{
+		registry.Register({ "viewport.setCursor",
+			"Places the Scene view's 3D cursor, a point and orientation in the world where things go (as Blender's): give its position and "
+			"rotation (Euler angles in degrees), or `at` the selection (the mean of the selected entities' origins), the active entity (the "
+			"selection's primary one: its origin and rotation) or the world's origin (rotation reset). Placing it shows it; `visible` false "
+			"hides it. A view change: no undo step, and it belongs to the session (another scene puts it back at the origin, hidden). Returns "
+			"the cursor {position, rotation, visible} like viewport.getCursor.",
+			ObjectSchema({
+				{ "position", Vec3Schema("Where the cursor goes, in the world [x, y, z]") },
+				{ "rotation", Vec3Schema("The cursor's orientation as Euler angles in degrees [x, y, z]") },
+				{ "at", [] {
+					nlohmann::json schema = StringSchema("Instead of a position: \"selection\" (the selected entities' mean origin), \"active\" (the "
+						"primary selected entity's origin and rotation) or \"origin\" (the world's origin, rotation reset)");
+					schema["enum"] = { "selection", "active", "origin" };
+					return schema;
+				}() },
+				{ "visible", BoolSchema("Whether the Scene view draws it (default: true when it is placed)") } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const std::string at = arguments.GetString("at", "");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const bool placed = parameters.contains("position") || parameters.contains("rotation") || !at.empty();
+				if (!at.empty() && (parameters.contains("position") || parameters.contains("rotation")))
+					return EditorCommandResult::InvalidParameters("Give 'at' or 'position' and 'rotation', not both");
+
+				std::string error;
+				SceneCursor base = context.GetSceneCursor();
+				// Placing it shows it, unless 'visible' says otherwise.
+				if (placed)
+					base.Visible = true;
+				std::optional<SceneCursor> cursor = SceneCursor::FromJson(parameters, base, &error);
+				if (!cursor)
+					return EditorCommandResult::InvalidParameters(error);
+				const Scene& scene = *context.GetActiveScene();
+				if (at == "selection")
+				{
+					const std::optional<glm::vec3> center = GetMeanOrigin(scene, context.GetSelection());
+					if (!center)
+						return EditorCommandResult::Fail("Nothing is selected to put the cursor at");
+					cursor->Position = *center;
+				}
+				else if (at == "active")
+				{
+					const Entity primary = context.GetPrimarySelection();
+					if (!primary)
+						return EditorCommandResult::Fail("No entity is active (selected) to put the cursor at");
+					TransformComponent world;
+					world.SetTransform(scene.GetWorldTransform(primary));
+					cursor->Position = world.Translation;
+					cursor->Rotation = world.Rotation;
+				}
+				else if (at == "origin")
+				{
+					cursor->Position = glm::vec3(0.0f);
+					cursor->Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				}
+				else if (!at.empty())
+				{
+					return EditorCommandResult::InvalidParameters("'at' must be \"selection\", \"active\" or \"origin\"");
+				}
+				context.GetSceneCursor() = *cursor;
+				return EditorCommandResult::Ok(cursor->ToJson());
+			}, EditorCommandKind::Session, EditorCommandResults::Session });
+
+		registry.Register({ "viewport.getCursor",
+			"The Scene view's 3D cursor: {position: [x, y, z], rotation: [x, y, z] (Euler angles in degrees), visible (placed and drawn)}.",
+			ObjectSchema({}),
+			[](EditorContext& context, const nlohmann::json&)
+			{
+				return EditorCommandResult::Ok(context.GetSceneCursor().ToJson());
+			}, EditorCommandKind::Query, EditorCommandResults::Session });
+
+		registry.Register({ "entity.moveTo",
+			"Moves entities to a point of the world (Shift+S's Selection to Cursor, with the 3D cursor's position from viewport.getCursor): each "
+			"entity's origin goes there, or with keepOffsets they move together so that the mean of their origins does. Entities listed below "
+			"another listed one move with it. Rotations and scales stay. One undo step (while playing it changes the running copy only). Returns "
+			"{moved: [ids], unchanged: [ids]} (unchanged: already there).",
+			ObjectSchema({
+				{ "entities", EntityArraySchema("The entities to move") },
+				{ "position", Vec3Schema("Where they go, in the world [x, y, z]") },
+				{ "keepOffsets", BoolSchema("Move them together, keeping where they are relative to each other (default false: each to the point)") } },
+				{ "entities", "position" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				Scene& scene = *context.GetActiveScene();
+				CommandArguments arguments(parameters);
+				const std::vector<Entity> entities = arguments.GetEntities(scene, "entities");
+				const bool keepOffsets = arguments.GetBool("keepOffsets", false);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const auto positionIt = parameters.find("position");
+				const std::optional<glm::vec3> position = positionIt != parameters.end() ? ReadVec3(*positionIt) : std::nullopt;
+				if (!position)
+					return EditorCommandResult::InvalidParameters("'position' must be three finite numbers [x, y, z]");
+
+				std::vector<UUID> ids;
+				ids.reserve(entities.size());
+				for (const Entity entity : entities)
+					ids.push_back(entity.GetUUID());
+				const std::vector<UUID> roots = HierarchyView::GetTopmostInHierarchyOrder(scene, ids);
+				const glm::vec3 mean = GetMeanOrigin(scene, roots).value_or(*position);
+				SceneEditTransaction transaction(scene, fmt::format("Move {}", SceneEdit::DescribeEntities(entities)), roots);
+				nlohmann::json moved = nlohmann::json::array();
+				nlohmann::json unchanged = nlohmann::json::array();
+				for (const UUID id : roots)
+				{
+					const Entity entity = scene.GetEntityByUUID(id);
+					const glm::mat4 world = scene.GetWorldTransform(entity);
+					const glm::vec3 offset = keepOffsets ? *position - mean : *position - glm::vec3(world[3]);
+					if (offset == glm::vec3(0.0f) || !scene.SetWorldTransform(entity, glm::translate(glm::mat4(1.0f), offset) * world))
+					{
+						unchanged.push_back(UUIDToJson(id));
+						continue;
+					}
+					moved.push_back(UUIDToJson(id));
+				}
+				return FinishEdit(context, transaction, { { "moved", std::move(moved) }, { "unchanged", std::move(unchanged) } });
+			} });
+	}
+
+}

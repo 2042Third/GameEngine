@@ -1,0 +1,412 @@
+#include <doctest/doctest.h>
+
+#include "Editor/EditorCamera.h"
+#include "Editor/EditorCommands.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/HarnessEditor.h"
+#include "Editor/ImGuiHarness.h"
+#include "Editor/SceneCursor.h"
+#include "Editor/ViewportRenderer.h"
+#include "Panels/ViewportCursorTool.h"
+#include "Panels/ViewportPanel.h"
+#include "Panels/ViewportTool.h"
+#include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
+
+#include <Strata/Asset/BuiltinAssets.h>
+#include <Strata/Math/Math.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneSerializer.h>
+
+#include <glm/glm.hpp>
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+
+#include <cmath>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+namespace
+{
+
+	bool Near(const glm::vec3& a, const glm::vec3& b, float epsilon = 1e-4f)
+	{
+		return Math::IsNearlyEqual(a, b, epsilon);
+	}
+
+	glm::vec3 ReadVec3(const nlohmann::json& value)
+	{
+		REQUIRE(value.is_array());
+		REQUIRE(value.size() == 3);
+		return glm::vec3(value[0].get<float>(), value[1].get<float>(), value[2].get<float>());
+	}
+
+	Entity CreateEntity(Scene& scene, const std::string& name, const glm::vec3& translation, const glm::vec3& eulerDegrees = glm::vec3(0.0f), Entity parent = {})
+	{
+		Entity entity = parent ? scene.CreateChildEntity(parent, name) : scene.CreateEntity(name);
+		TransformComponent& transform = entity.GetComponent<TransformComponent>();
+		transform.Translation = translation;
+		transform.Rotation = Math::EulerDegreesToQuat(eulerDegrees);
+		entity.MarkModified<TransformComponent>();
+		return entity;
+	}
+
+	nlohmann::json Snapshot(const EditorContext& context)
+	{
+		return SceneSerializer::Serialize(*context.GetEditScene())["Scene"]["Entities"];
+	}
+
+}
+
+TEST_SUITE("Editor.Shaping.Cursor")
+{
+	TEST_CASE("The cursor's JSON gives its position, rotation and visibility, and reads them over a base")
+	{
+		SceneCursor cursor;
+		cursor.Position = glm::vec3(1.0f, 2.0f, -3.0f);
+		cursor.Rotation = Math::EulerDegreesToQuat(glm::vec3(10.0f, 20.0f, 30.0f));
+		cursor.Visible = true;
+		const nlohmann::json json = cursor.ToJson();
+		CHECK(Near(ReadVec3(json["position"]), cursor.Position));
+		CHECK(Near(ReadVec3(json["rotation"]), glm::vec3(10.0f, 20.0f, 30.0f), 1e-3f));
+		CHECK(json["visible"] == true);
+
+		const std::optional<SceneCursor> read = SceneCursor::FromJson(json, SceneCursor {});
+		REQUIRE(read);
+		CHECK(read->Position == cursor.Position);
+		CHECK(std::abs(glm::dot(read->Rotation, cursor.Rotation)) > 0.99999f);
+		CHECK(read->Visible);
+
+		// Absent fields keep the base's; wrong ones say what is wrong.
+		const std::optional<SceneCursor> moved = SceneCursor::FromJson({ { "position", { 4, 5, 6 } } }, cursor);
+		REQUIRE(moved);
+		CHECK(moved->Position == glm::vec3(4.0f, 5.0f, 6.0f));
+		CHECK(moved->Rotation == cursor.Rotation);
+		std::string error;
+		CHECK_FALSE(SceneCursor::FromJson({ { "position", { 1, 2 } } }, cursor, &error));
+		CHECK(error.find("position") != std::string::npos);
+		CHECK_FALSE(SceneCursor::FromJson({ { "rotation", { 1, "a", 2 } } }, cursor, &error));
+		CHECK_FALSE(SceneCursor::FromJson({ { "visible", 1 } }, cursor, &error));
+		CHECK_FALSE(SceneCursor::FromJson(nlohmann::json::array(), cursor, &error));
+	}
+
+	TEST_CASE("viewport.setCursor places the cursor at a point, the selection, the active entity or the origin, never as an undo step")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Scene& scene = *context.GetEditScene();
+		Entity a = CreateEntity(scene, "A", glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(0.0f, 90.0f, 0.0f));
+		Entity b = CreateEntity(scene, "B", glm::vec3(0.0f, 4.0f, 2.0f));
+		CHECK_FALSE(context.GetSceneCursor().Visible);
+
+		EditorCommandResult result = commands.Execute(context, "viewport.setCursor", { { "position", { 1.0, 2.0, 3.0 } }, { "rotation", { 0.0, 45.0, 0.0 } } });
+		REQUIRE_MESSAGE(result.Success, result.Error);
+		CHECK(context.GetSceneCursor().Visible);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK(Near(ReadVec3(result.Value["rotation"]), glm::vec3(0.0f, 45.0f, 0.0f), 1e-3f));
+		const EditorCommandResult got = commands.Execute(context, "viewport.getCursor", nlohmann::json::object());
+		REQUIRE(got.Success);
+		CHECK(got.Value == result.Value);
+
+		context.SetSelection({ a.GetUUID(), b.GetUUID() });
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "at", "selection" } }).Success);
+		CHECK(Near(context.GetSceneCursor().Position, glm::vec3(1.0f, 2.0f, 1.0f)));
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "at", "active" } }).Success);
+		const Entity primary = context.GetPrimarySelection();
+		REQUIRE(primary);
+		CHECK(Near(context.GetSceneCursor().Position, primary.GetComponent<TransformComponent>().Translation));
+		CHECK(std::abs(glm::dot(context.GetSceneCursor().Rotation, primary.GetComponent<TransformComponent>().Rotation)) > 0.99999f);
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "at", "origin" } }).Success);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
+		CHECK(context.GetSceneCursor().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "visible", false } }).Success);
+		CHECK_FALSE(context.GetSceneCursor().Visible);
+		CHECK(context.GetUndoStack().GetHistory().empty());
+
+		// Refused without a change.
+		const SceneCursor before = context.GetSceneCursor();
+		for (const nlohmann::json& parameters : { nlohmann::json { { "at", "nowhere" } }, nlohmann::json { { "at", "origin" }, { "position", { 1, 2, 3 } } },
+				 nlohmann::json { { "position", { 1, 2 } } }, nlohmann::json { { "visible", "yes" } } })
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = commands.Execute(context, "viewport.setCursor", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+			CHECK(context.GetSceneCursor().Position == before.Position);
+			CHECK(context.GetSceneCursor().Visible == before.Visible);
+		}
+		context.SetSelection({});
+		CHECK_FALSE(commands.Execute(context, "viewport.setCursor", { { "at", "selection" } }).Success);
+		CHECK_FALSE(commands.Execute(context, "viewport.setCursor", { { "at", "active" } }).Success);
+		CHECK(context.GetSceneCursor().Position == before.Position);
+
+		// Another scene: the cursor is back at the origin, hidden.
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "position", { 5.0, 5.0, 5.0 } } }).Success);
+		REQUIRE(context.NewScene());
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
+		CHECK_FALSE(context.GetSceneCursor().Visible);
+
+		const EditorCommand* set = commands.Find("viewport.setCursor");
+		const EditorCommand* get = commands.Find("viewport.getCursor");
+		REQUIRE(set);
+		REQUIRE(get);
+		CHECK(set->Kind == EditorCommandKind::Session);
+		CHECK(get->Kind == EditorCommandKind::Query);
+	}
+
+	TEST_CASE("entity.moveTo moves each entity, or the group keeping its offsets, to a point in one undo step")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Scene& scene = *context.GetEditScene();
+		Entity parent = CreateEntity(scene, "Parent", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 30.0f, 0.0f));
+		Entity child = CreateEntity(scene, "Child", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), parent);
+		Entity other = CreateEntity(scene, "Other", glm::vec3(-3.0f, 0.0f, 2.0f), glm::vec3(10.0f, 0.0f, 0.0f));
+		const nlohmann::json before = Snapshot(context);
+		const glm::quat otherRotation = other.GetComponent<TransformComponent>().Rotation;
+		const nlohmann::json ids = { UUIDToJson(parent.GetUUID()), UUIDToJson(child.GetUUID()), UUIDToJson(other.GetUUID()) };
+
+		// Each to the point; the child, listed below its parent, goes with it.
+		EditorCommandResult result = commands.Execute(context, "entity.moveTo", { { "entities", ids }, { "position", { 5.0, 1.0, -2.0 } } });
+		REQUIRE_MESSAGE(result.Success, result.Error);
+		CHECK(result.Value["moved"].size() == 2);
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(parent)[3]), glm::vec3(5.0f, 1.0f, -2.0f)));
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(other)[3]), glm::vec3(5.0f, 1.0f, -2.0f)));
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(child)[3]), glm::vec3(5.0f, 2.0f, -2.0f)));
+		CHECK(std::abs(glm::dot(other.GetComponent<TransformComponent>().Rotation, otherRotation)) > 0.99999f);
+		std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+		CHECK(history[0] == "Move 3 entities");
+		REQUIRE(context.Undo());
+		CHECK(Snapshot(context) == before);
+
+		// Together: their mean origin lands on the point.
+		result = commands.Execute(context, "entity.moveTo", { { "entities", ids }, { "position", { 0.0, 0.0, 0.0 } }, { "keepOffsets", true } });
+		REQUIRE(result.Success);
+		const glm::vec3 parentAt(scene.GetWorldTransform(parent)[3]);
+		const glm::vec3 otherAt(scene.GetWorldTransform(other)[3]);
+		CHECK(Near((parentAt + otherAt) * 0.5f, glm::vec3(0.0f)));
+		CHECK(Near(otherAt - parentAt, glm::vec3(-4.0f, 0.0f, 2.0f)));
+		REQUIRE(context.Undo());
+
+		// Already there: nothing moves and no step; invalid input changes nothing.
+		CHECK(commands.Execute(context, "entity.moveTo", { { "entities", { UUIDToJson(other.GetUUID()) } }, { "position", { -3.0, 0.0, 2.0 } } }).Value["unchanged"].size() == 1);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+		for (const nlohmann::json& parameters : { nlohmann::json { { "position", { 1, 2, 3 } } }, nlohmann::json { { "entities", ids } },
+				 nlohmann::json { { "entities", ids }, { "position", { 1, 2 } } }, nlohmann::json { { "entities", { UUIDToJson(UUID()) } }, { "position", { 1, 2, 3 } } } })
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = commands.Execute(context, "entity.moveTo", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+			CHECK(Snapshot(context) == before);
+		}
+	}
+}
+
+namespace
+{
+
+	// The editor's Scene view with a cube at the camera's target (its mesh's bounds are what the raycast hits without a GPU).
+	class CursorRig
+	{
+	public:
+		CursorRig()
+			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("EditorCursor"))
+		{
+			m_Editor.Frames(2);
+			m_Target = m_Editor.Context().GetViewport().GetCamera().GetTarget();
+			const nlohmann::json created = m_Editor.Run("entity.create", { { "name", "Cube" },
+				{ "components", { { "Transform", { { "Translation", { m_Target.x, m_Target.y, m_Target.z } }, { "Scale", { 2.0, 2.0, 2.0 } } } } } } });
+			const std::optional<UUID> id = UUIDFromJson(created["id"]);
+			REQUIRE(id);
+			m_Cube = *id;
+			Entity cube = m_Editor.Context().GetActiveScene()->GetEntityByUUID(m_Cube);
+			cube.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+			cube.MarkModified<MeshRendererComponent>();
+			m_Panel = m_Editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+			REQUIRE(m_Panel);
+			for (const Scope<ViewportTool>& tool : m_Panel->GetTools())
+			{
+				if (ViewportCursorTool* cursor = dynamic_cast<ViewportCursorTool*>(tool.get()))
+					m_Tool = cursor;
+			}
+			REQUIRE(m_Tool);
+			EditorCamera& camera = m_Editor.Context().GetViewport().GetCamera();
+			camera.SetTarget(m_Target);
+			camera.SetOrientation(20.0f, -30.0f);
+			m_Editor.Frames(2);
+			m_Editor.Context().GetUndoStack().Clear();
+		}
+
+		HarnessEditor& GetEditor() { return m_Editor; }
+		EditorContext& GetContext() { return m_Editor.Context(); }
+		ViewportCursorTool& GetTool() { return *m_Tool; }
+		UUID GetCube() const { return m_Cube; }
+		const glm::vec3& GetTarget() const { return m_Target; }
+
+		glm::vec2 ToScreen(const glm::vec3& point)
+		{
+			const ViewportImageArea& image = m_Panel->GetImageArea();
+			const glm::uvec2 pixels = image.GetPixelSize();
+			const std::optional<ViewportView> view = ResolveSceneView(m_Editor.Context(), static_cast<float>(pixels.x) / static_cast<float>(pixels.y));
+			REQUIRE(view);
+			const glm::vec4 clip = view->Camera.Projection * view->Camera.View * glm::vec4(point, 1.0f);
+			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+			return image.Min + glm::vec2((ndc.x * 0.5f + 0.5f) * image.Size.x, (0.5f - ndc.y * 0.5f) * image.Size.y);
+		}
+
+		void MoveMouse(const glm::vec2& position)
+		{
+			m_Editor.Harness.MoveMouse(ImVec2(position.x, position.y));
+			m_Editor.Frames(1);
+		}
+
+		// Shift and the right button pressed at a point, moved by `move` and released.
+		void ShiftRightClick(const glm::vec2& position, const glm::vec2& move = glm::vec2(0.0f))
+		{
+			MoveMouse(position);
+			m_Editor.Harness.SetKey(ImGuiMod_Shift, true);
+			m_Editor.Frames(1);
+			m_Editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			m_Editor.Frames(1);
+			if (move != glm::vec2(0.0f))
+			{
+				for (int step = 1; step <= 4; step++)
+					MoveMouse(position + move * (static_cast<float>(step) / 4.0f));
+			}
+			m_Editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			m_Editor.Frames(1);
+			m_Editor.Harness.SetKey(ImGuiMod_Shift, false);
+			m_Editor.Frames(2);
+		}
+
+		void OpenMenu()
+		{
+			m_Editor.Harness.SetKey(ImGuiMod_Shift, true);
+			m_Editor.Harness.SetKey(ImGuiKey_S, true);
+			m_Editor.Frames(1);
+			m_Editor.Harness.SetKey(ImGuiKey_S, false);
+			m_Editor.Harness.SetKey(ImGuiMod_Shift, false);
+			m_Editor.Frames(2);
+		}
+
+		void ClickMenuItem(std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+			REQUIRE(item->Enabled);
+			m_Editor.ClickAt(item->GetCenter());
+			m_Editor.Frames(1);
+		}
+	private:
+		HarnessEditor m_Editor;
+		ViewportPanel* m_Panel = nullptr;
+		ViewportCursorTool* m_Tool = nullptr;
+		glm::vec3 m_Target { 0.0f };
+		UUID m_Cube;
+	};
+
+}
+
+TEST_SUITE("Editor.Shaping.Cursor")
+{
+	TEST_CASE("Without a surface a click puts the cursor on the ground within the placement's reach, else at the fallback distance")
+	{
+		// The surface under the mouse is the UI test's (it needs the project's meshes); here nothing is hit.
+		Scene scene;
+		const Ray down { glm::vec3(5.0f, 2.0f, 0.0f), glm::normalize(glm::vec3(0.0f, -1.0f, 1.0f)) };
+		CHECK(Near(ViewportCursorTool::FindCursorPoint(scene, down, 3.0f), glm::vec3(5.0f, 0.0f, 2.0f)));
+		// Grazing the ground 2 km away, or looking up: the fallback distance along the ray.
+		const Ray grazing { glm::vec3(5.0f, 2.0f, 0.0f), glm::normalize(glm::vec3(0.0f, -1.0f, 1000.0f)) };
+		CHECK(Near(ViewportCursorTool::FindCursorPoint(scene, grazing, 3.0f), grazing.Origin + grazing.Direction * 3.0f));
+		const Ray up { glm::vec3(5.0f, 2.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f) };
+		CHECK(Near(ViewportCursorTool::FindCursorPoint(scene, up, 3.0f), glm::vec3(5.0f, 5.0f, 0.0f)));
+	}
+}
+
+TEST_SUITE("Editor.UI.Shaping")
+{
+	TEST_CASE("Shift and a right click put the 3D cursor on the surface under the mouse; a right drag with Shift flies instead")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		CHECK_FALSE(rig.GetTool().GetDrawnPosition().has_value());
+
+		// On the cube's top face (2 m across around the target).
+		const glm::vec3 top = rig.GetTarget() + glm::vec3(0.3f, 1.0f, 0.2f);
+		rig.ShiftRightClick(rig.ToScreen(top));
+		const SceneCursor& cursor = context.GetSceneCursor();
+		CHECK(cursor.Visible);
+		// Within a few pixels' worth of the point clicked, on the face.
+		CHECK(Near(cursor.Position, top, 0.1f));
+		CHECK(cursor.Position.y == doctest::Approx(top.y).epsilon(1e-4));
+		REQUIRE(rig.GetTool().GetDrawnPosition().has_value());
+		CHECK(glm::length(*rig.GetTool().GetDrawnPosition() - rig.ToScreen(cursor.Position)) < 0.5f);
+		CHECK(context.GetUndoStack().GetHistory().empty());
+
+		// Beside the cube, on the ground plane.
+		const glm::vec3 ground(rig.GetTarget().x + 4.0f, 0.0f, rig.GetTarget().z + 1.0f);
+		rig.ShiftRightClick(rig.ToScreen(ground));
+		CHECK(Near(context.GetSceneCursor().Position, ground, 0.1f));
+		CHECK(context.GetSceneCursor().Position.y == doctest::Approx(0.0f));
+
+		// A drag flies the camera and leaves the cursor.
+		const glm::vec3 placed = context.GetSceneCursor().Position;
+		const glm::vec3 eye = context.GetViewport().GetCamera().GetPosition();
+		rig.ShiftRightClick(rig.ToScreen(top), glm::vec2(120.0f, 40.0f));
+		CHECK(context.GetSceneCursor().Position == placed);
+		CHECK_FALSE(Near(context.GetViewport().GetCamera().GetForward(), glm::normalize(rig.GetTarget() - eye), 1e-3f));
+	}
+
+	TEST_CASE("Shift+S's menu moves the cursor to the selection, the active entity and the origin, and the selection to the cursor in one step")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		const nlohmann::json cube = UUIDToJson(rig.GetCube());
+		rig.GetEditor().Run("selection.set", { { "entities", { cube } } });
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
+
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.ToSelected");
+		CHECK(Near(context.GetSceneCursor().Position, rig.GetTarget()));
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected").has_value());
+
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.ToOrigin");
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
+
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.ToActive");
+		CHECK(Near(context.GetSceneCursor().Position, rig.GetTarget()));
+
+		// The cursor somewhere else, and the cube moved there: one undo step, which puts it back.
+		rig.GetEditor().Run("viewport.setCursor", { { "position", { 3.0, 0.5, -2.0 } } });
+		context.GetUndoStack().Clear();
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.SelectionToCursor");
+		Entity entity = context.GetActiveScene()->GetEntityByUUID(rig.GetCube());
+		CHECK(Near(entity.GetComponent<TransformComponent>().Translation, glm::vec3(3.0f, 0.5f, -2.0f)));
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+		CHECK(history[0] == "Move 'Cube'");
+		REQUIRE(context.Undo());
+		CHECK(Near(entity.GetComponent<TransformComponent>().Translation, rig.GetTarget()));
+
+		// Without a selection the items that need one are disabled.
+		rig.GetEditor().Run("selection.set", { { "entities", nlohmann::json::array() } });
+		rig.OpenMenu();
+		REQUIRE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected")->Enabled);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.SelectionToCursor")->Enabled);
+		CHECK(UI::ItemProbe::Find("Viewport.CursorMenu.ToOrigin")->Enabled);
+	}
+}
