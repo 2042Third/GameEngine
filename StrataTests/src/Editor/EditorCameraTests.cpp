@@ -543,9 +543,10 @@ TEST_SUITE("Editor.Camera")
 		camera.OrbitStep(15.0f, -15.0f);
 		CHECK(camera.GetYaw() == doctest::Approx(25.0f));
 		CHECK(camera.GetPitch() == doctest::Approx(-35.0f));
+		// A free view turns half a turn around the vertical and keeps looking down (Blender's Numpad 9), never up from below.
 		camera.ShowOppositeSide();
 		CHECK(camera.GetYaw() == doctest::Approx(-155.0f));
-		CHECK(camera.GetPitch() == doctest::Approx(35.0f));
+		CHECK(camera.GetPitch() == doctest::Approx(-35.0f));
 
 		// An axis view shows its opposite axis, keeping how it projects.
 		camera.SetAxisView(SceneViewAxis::Top);
@@ -558,6 +559,47 @@ TEST_SUITE("Editor.Camera")
 		CHECK(camera.GetAxis() == SceneViewAxis::Free);
 		CHECK_FALSE(camera.IsOrthographic());
 		CHECK(camera.GetPitch() == doctest::Approx(75.0f));
+	}
+
+	TEST_CASE("Zooming an orthographic view keeps what stands above the target and the target itself within the clip planes")
+	{
+		// The depth of a point in front of the eye, along the view.
+		const auto depthOf = [](const EditorCamera& camera, const glm::vec3& point) { return -(camera.GetViewMatrix() * glm::vec4(point, 1.0f)).z; };
+
+		// Framing a 1 m crate, then Numpad 7: a 20 m tower beside it stays in front of the near plane, also wheeled in closely.
+		EditorCamera camera;
+		REQUIRE(camera.Focus(AABB(glm::vec3(-0.5f, 0.0f, -0.5f), glm::vec3(0.5f, 1.0f, 0.5f)), 1.5f));
+		camera.SetAxisView(SceneViewAxis::Top);
+		REQUIRE(camera.IsOrthographic());
+		const glm::vec3 towerTop(3.0f, 20.0f, 0.0f);
+		CHECK(depthOf(camera, towerTop) > camera.GetNear());
+		camera.Dolly(30.0f);
+		CHECK(camera.GetDistance() < 0.1f);
+		CHECK(depthOf(camera, towerTop) > camera.GetNear());
+		CHECK(camera.GetEyeDistance() == doctest::Approx(EditorCamera::c_MinOrthographicEyeDepth));
+		// The sun's shadow, cast up to its default 80 m from the eye, still reaches the target.
+		CHECK(camera.GetEyeDistance() < 80.0f);
+
+		// Wheeled out to a view 5 km high with the default clip planes, the target stays between them: the ground and its grid
+		// still show.
+		EditorCamera top;
+		top.SetAxisView(SceneViewAxis::Top);
+		while (top.GetOrthographicHeight() < 5000.0f)
+			top.Dolly(-1.0f);
+		CHECK(top.GetDistance() > top.GetFar());
+		const float targetDepth = depthOf(top, top.GetTarget());
+		CHECK(targetDepth > top.GetNear());
+		CHECK(targetDepth < top.GetFar());
+		CHECK(targetDepth == doctest::Approx((top.GetNear() + top.GetFar()) * 0.5f));
+		// Zooming changes the height only, never where the eye stands beyond those limits.
+		const glm::vec3 eye = top.GetPosition();
+		top.Dolly(-3.0f);
+		CHECK(Near(top.GetPosition(), eye));
+
+		// Perspective views keep the eye at the distance.
+		EditorCamera perspective;
+		perspective.Dolly(5.0f);
+		CHECK(perspective.GetEyeDistance() == doctest::Approx(perspective.GetDistance()));
 	}
 
 	TEST_CASE("The orthographic eye stays in front of the framed bounds along every axis")

@@ -81,9 +81,11 @@ namespace Strata
 	//
 	// It projects in perspective or orthographically. An orthographic view is as high as the perspective one is at the
 	// target (2 * distance * tan(fov / 2)), so switching keeps the size of what is at the target, and dollying zooms it.
-	// Its eye sits at least GetOrthographicDepth() behind the target (set by Focus and FitBounds from the framed bounds), so
-	// nothing framed lies behind the near plane. An axis view (SetAxisView) looks along a world axis; with Auto Perspective
-	// it also turned the view orthographic, and orbiting or flying away returns it to perspective, as in Blender.
+	// Its eye does not come closer than c_MinOrthographicEyeDepth nor than GetOrthographicDepth() (set by Focus and FitBounds
+	// from the framed bounds) however far the view zooms in, so what stands above the target stays in front of the near
+	// plane, and it stays within the middle of the clip range however far the view zooms out, so the target never falls
+	// beyond the far plane (GetEyeDistance). An axis view (SetAxisView) looks along a world axis; with Auto Perspective it
+	// also turned the view orthographic, and orbiting or flying away returns it to perspective, as in Blender.
 	class EditorCamera
 	{
 	public:
@@ -105,6 +107,10 @@ namespace Strata
 		static constexpr float c_FastFlyMultiplier = 4.0f;
 		static constexpr float c_FocusMargin = 1.1f;       // Framed bounds keep this much room around them
 		static constexpr float c_MinFocusRadius = 0.1f;
+		// The orthographic eye's least depth behind the target: above trees and buildings next to what is framed, and near
+		// enough that the sun's shadow, which reaches its shadow distance (80 m by default) from the eye, still falls at the
+		// target's depth.
+		static constexpr float c_MinOrthographicEyeDepth = 50.0f;
 
 		EditorCamera() = default;
 
@@ -170,7 +176,7 @@ namespace Strata
 		// Orbits by whole steps (Numpad 2, 4, 6, 8): yaw to the right, pitch up, as Orbit does.
 		void OrbitStep(float yawDegrees, float pitchDegrees);
 		// Looks from the other side of the target (Numpad 9): an axis view shows its opposite axis, a free one turns half a
-		// turn with its pitch mirrored.
+		// turn around the world's vertical, keeping its pitch (Blender's view_orbit by 180 degrees).
 		void ShowOppositeSide();
 		// A view whose rotation is locked (the quad view's axis views) is panned by the drags that would orbit or fly it; the
 		// camera only keeps the flag.
@@ -178,10 +184,13 @@ namespace Strata
 		bool IsRotationLocked() const { return m_RotationLocked; }
 		// The orthographic view's height in world units: what the perspective view shows at the target.
 		float GetOrthographicHeight() const;
-		// How far behind the target the orthographic eye sits at least (0: at the distance). Focus and FitBounds set it.
+		// How far behind the target the orthographic eye sits at least, besides c_MinOrthographicEyeDepth (0: no more). Focus
+		// and FitBounds set it to keep the framed bounds in front of the eye.
 		float GetOrthographicDepth() const { return m_OrthographicDepth; }
 		void SetOrthographicDepth(float depth);
-		// How far the eye is from the target: the distance in perspective, at least the orthographic depth otherwise.
+		// How far the eye is from the target: the distance in perspective. Orthographic: the distance, but at least
+		// c_MinOrthographicEyeDepth and the orthographic depth, and at most the middle of the clip range (unless the
+		// orthographic depth asks for more), so that zooming never moves the target out of [near, far].
 		float GetEyeDistance() const;
 
 		// The eye: the target minus the forward direction times the eye distance.

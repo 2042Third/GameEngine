@@ -180,7 +180,7 @@ namespace Strata
 			SetAxisView(GetOppositeAxis(m_Axis), false);
 			return;
 		}
-		SetOrientation(m_Yaw + 180.0f, -m_Pitch);
+		SetOrientation(m_Yaw + 180.0f, m_Pitch);
 	}
 
 	void EditorCamera::LeaveAxis()
@@ -402,7 +402,12 @@ namespace Strata
 
 	float EditorCamera::GetEyeDistance() const
 	{
-		return IsOrthographic() ? std::max(m_Distance, m_OrthographicDepth) : m_Distance;
+		if (!IsOrthographic())
+			return m_Distance;
+		// Zooming changes the distance: in, the eye keeps its least depth (what stands above the target stays in front of the
+		// near plane); out, it stops at the middle of the clip range (the target stays before the far plane, the grid with it).
+		const float eye = std::max({ m_Distance, m_OrthographicDepth, std::min(c_MinOrthographicEyeDepth, (m_Near + m_Far) * 0.5f) });
+		return std::min(eye, std::max((m_Near + m_Far) * 0.5f, m_OrthographicDepth));
 	}
 
 	void EditorCamera::SetDistance(float distance)
