@@ -546,6 +546,17 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(result.Value["camera"] == "editor");
 		CHECK(result.Value["view"]["fov"].is_null()); // Orthographic: view 2 is the quad's Top view
 		CHECK(result.Value["view"]["forward"][1].get<float>() == doctest::Approx(-1.0f));
+		// A camera of the capture's own (position and target) looks from a point at a point in perspective, though the view it
+		// starts from is the orthographic Top view; the view itself stays as it was.
+		result = views.RunFrames("viewport.capture", { { "view", 2 }, { "width", 96 }, { "waitForAssets", false },
+			{ "position", { 6.0, 4.0, 6.0 } }, { "target", { 0.0, 0.0, 0.0 } } });
+		INFO(result.Error);
+		REQUIRE(result.Success);
+		REQUIRE(result.Value["view"]["fov"].is_number());
+		CHECK(result.Value["view"]["fov"].get<float>() == doctest::Approx(views.Editor.Context().GetViewport().GetView(2).GetCamera().GetFOV()));
+		CHECK(result.Value["view"]["position"][0].get<float>() == doctest::Approx(6.0f));
+		CHECK(views.Editor.Context().GetViewport().GetView(2).GetCamera().IsOrthographic());
+		CHECK(views.Editor.Context().GetViewport().GetView(2).GetCamera().IsRotationLocked());
 		// Without width and height, the view's own size.
 		result = views.RunFrames("viewport.capture", { { "view", 3 }, { "waitForAssets", false } });
 		REQUIRE(result.Success);

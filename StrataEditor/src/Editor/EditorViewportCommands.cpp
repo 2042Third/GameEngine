@@ -351,8 +351,12 @@ namespace Strata
 			bool IsSet() const { return Position || Target || FOV; }
 
 			// Applies the changes to a copy of the editor camera; false when position and target are too close or too far apart.
+			// The capture's own camera always draws in perspective with the view's lens, whatever the view it starts from shows
+			// (a camera looking from a point at a point; the active view may be an orthographic axis view).
 			bool Apply(EditorCamera& camera) const
 			{
+				camera.SetProjection(CameraProjection::Perspective);
+				camera.SetRotationLocked(false);
 				if (FOV)
 					camera.SetFOV(*FOV);
 				if (Position && Target)
@@ -466,6 +470,7 @@ namespace Strata
 			}
 			ViewportView view;
 			view.Camera = camera.GetSceneCamera(aspectRatio);
+			view.SetEditorGrid(camera);
 			view.EditorOverlays = true;
 			view.EditorView = context.GetSceneState() != SceneState::Play;
 			return view;
@@ -1338,8 +1343,10 @@ namespace Strata
 				{ "view", IntegerSchema("The Scene view's view (1 to 4; default: the active one) whose camera, settings, quality and size the "
 					"picture starts from; the answer's sceneView names it (null for camera \"scene\")", 1, EditorViewport::c_MaxViews) },
 				{ "overlays", BoolSchema("Draw the editor overlays enabled in the viewport (default: on for the editor camera, off for the scene camera)") },
-				{ "position", Vec3Schema("Look from this point (a camera of the capture's own; the editor camera does not move)") },
-				{ "target", Vec3Schema("Look at this point (a camera of the capture's own; the editor camera does not move)") },
+				{ "position", Vec3Schema("Look from this point (a perspective camera of the capture's own, starting from the view's; the editor camera "
+					"does not move)") },
+				{ "target", Vec3Schema("Look at this point (a perspective camera of the capture's own, starting from the view's; the editor camera does "
+					"not move)") },
 				{ "fov", NumberRangeSchema("Vertical field of view in degrees of the capture's own camera", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
 				{ "waitForAssets", BoolSchema("Render again on the following frames while assets of the view are still loading, up to about five seconds, "
 					"while textures lack the mip levels the view wants, up to about two, and while new mesh renderers are on their way to the GPU (default "
