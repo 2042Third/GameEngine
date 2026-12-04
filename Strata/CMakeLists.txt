@@ -245,7 +245,26 @@ strata_add_shaders(Strata_Renderer
 		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
 	INVARIANT_POSITION
-		Scene/Mesh.vert)
+		Scene/Mesh.vert
+	# Global illumination's passes keep a history of their own results, which must be the same for the same frames in
+	# every renderer and process (Docs/DeveloperGuide.md, "Global illumination", History): no operation of theirs may be
+	# fused by the driver, which may fuse them one way in one compile of a pipeline and another way in the next.
+	PRECISE_MATH
+		GI/VoxelTriangles.comp
+		GI/VoxelTiles.comp
+		GI/VoxelFill.comp
+		GI/VoxelFinalize.comp
+		GI/VoxelMovers.comp
+		GI/VoxelInject.comp
+		GI/VoxelDownsample.comp
+		GI/ProbeValidity.comp
+		GI/ProbeValidityNear.comp
+		GI/ProbeWeights.comp
+		GI/ProbeWeightsNear.comp
+		GI/CascadeMarch.comp
+		GI/CascadeMarchNear.comp
+		GI/FieldReduce.comp
+		GI/FieldReduceNear.comp)
 
 # The default font of text rendering (Roboto Medium, Apache License 2.0; see ThirdPartyNotices.md).
 strata_embed_file(Strata_Renderer "${CMAKE_CURRENT_SOURCE_DIR}/vendor/imgui/misc/fonts/Roboto-Medium.ttf" GetDefaultFont)

@@ -5,6 +5,7 @@
 #     SHADERS <registered name>...
 #     [VARIANTS "<registered name of the source>|<registered name>|<DEFINE>[,<DEFINE>...]" ...]
 #     [INVARIANT_POSITION <registered name of a source>...]
+#     [PRECISE_MATH <registered name>...]
 #     [INCLUDE_DIRS <dir>...])
 #
 # A registered name is the path relative to SOURCE_DIR of its source without the .slang extension, or the name given to a
@@ -12,8 +13,10 @@
 # compute, .geom geometry. Sources are HLSL-syntax Slang (<name>.slang). Every entry takes two commands: slangc writes
 # <name>.raw.spv, then StrataShaderTool (CMake/StrataShaderTool) checks it,
 # decorates the position Invariant for the entries of an INVARIANT_POSITION source and writes the final <name>.spv and
-# <name>.h, the uint32_t array a generated registry embeds into <target>. At run time the shaders are looked up by
-# registered name through Strata::EmbeddedShaders (Strata/Renderer/EmbeddedShaders.h). The outputs do not depend on the
+# <name>.h, the uint32_t array a generated registry embeds into <target>. PRECISE_MATH entries compile with slangc's
+# -fp-mode precise: every floating-point operation is decorated NoContraction, so the driver fuses none of them and every
+# compile of the module computes the same bits (passes whose results must repeat to the bit). At run time the shaders are
+# looked up by registered name through Strata::EmbeddedShaders (Strata/Renderer/EmbeddedShaders.h). The outputs do not depend on the
 # configuration: shader bytes are the same in Debug, Release and Dist.
 #
 # Shared code lives in the include files under SOURCE_DIR (*.slang without a stage suffix). Every shader depends on all of them, so editing an include
@@ -44,7 +47,7 @@ function(strata_add_shader_tool)
 endfunction()
 
 function(strata_add_shaders target)
-	cmake_parse_arguments(ARG "" "SOURCE_DIR" "SHADERS;VARIANTS;INVARIANT_POSITION;INCLUDE_DIRS" ${ARGN})
+	cmake_parse_arguments(ARG "" "SOURCE_DIR" "SHADERS;VARIANTS;INVARIANT_POSITION;PRECISE_MATH;INCLUDE_DIRS" ${ARGN})
 	if(NOT ARG_SOURCE_DIR)
 		message(FATAL_ERROR "strata_add_shaders: SOURCE_DIR is required")
 	endif()
@@ -90,6 +93,19 @@ function(strata_add_shaders target)
 		list(APPEND entries "${shader}|${shader}|")
 	endforeach()
 	list(APPEND entries ${ARG_VARIANTS})
+
+	# Every PRECISE_MATH item must be a registered name.
+	foreach(precise IN LISTS ARG_PRECISE_MATH)
+		set(found FALSE)
+		foreach(entry IN LISTS entries)
+			if(entry MATCHES "^[^|]*\\|([^|]*)" AND CMAKE_MATCH_1 STREQUAL precise)
+				set(found TRUE)
+			endif()
+		endforeach()
+		if(NOT found)
+			message(FATAL_ERROR "strata_add_shaders: PRECISE_MATH names '${precise}', which no entry registers")
+		endif()
+	endforeach()
 
 	# Every INVARIANT_POSITION item must be the source of a vertex entry.
 	foreach(source IN LISTS ARG_INVARIANT_POSITION)
@@ -163,6 +179,10 @@ function(strata_add_shaders target)
 		get_filename_component(headerDir "${header}" DIRECTORY)
 		file(MAKE_DIRECTORY "${headerDir}")
 		set(invariantArgument "")
+		set(mathArguments "")
+		if(name IN_LIST ARG_PRECISE_MATH)
+			set(mathArguments -fp-mode precise)
+		endif()
 		if(sourceRelative IN_LIST ARG_INVARIANT_POSITION)
 			set(invariantArgument "--invariant-position")
 		endif()
@@ -172,7 +192,7 @@ function(strata_add_shaders target)
 		add_custom_command(
 			OUTPUT "${rawModule}"
 			COMMAND "${CMAKE_COMMAND}" -E env SLANG_RUN_SPIRV_VALIDATION=1
-				"${slangc}" "${source}" -entry main -stage ${stage} ${slangFlags} ${includeArgs} ${defineArgs} -o "${rawModule}"
+				"${slangc}" "${source}" -entry main -stage ${stage} ${slangFlags} ${mathArguments} ${includeArgs} ${defineArgs} -o "${rawModule}"
 			DEPENDS "${source}" ${includeFiles} "${slangc}"
 			COMMENT "Compiling shader ${name}"
 			VERBATIM)

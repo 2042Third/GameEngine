@@ -4985,7 +4985,10 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    `-fvk-{t,s,b,u}-shift` (NVRHI's ranges), `-default-image-format-unknown` (no guessed storage formats),
    `-warnings-disable 39001,41012` (binding overlaps of declarations no entry point uses together, and profile upgrades
    that are not what a module declares: `Renderer.ShaderModules` checks both properly) and `-warnings-as-errors all` with
-   `STRATA_WARNINGS_AS_ERRORS`. Not passed: `-fvk-invert-y`, `-fvk-use-dx-position-w` (NVRHI flips the viewport),
+   `STRATA_WARNINGS_AS_ERRORS`; `-fp-mode precise` for the entries a `PRECISE_MATH` list names (global illumination's
+   passes, whose history must repeat to the bit: every floating-point operation is decorated `NoContraction`, so no
+   driver fuses any of them, where `precise` covers only what it is written on; the configure fails on a name no entry
+   registers). Not passed: `-fvk-invert-y`, `-fvk-use-dx-position-w` (NVRHI flips the viewport),
    `-fvk-use-dx-layout`, `-fvk-use-scalar-layout` (other buffer offsets), `-g` (configuration-dependent outputs),
    `-O`, `-source-embed-style` (the header must follow the patch), `-depfile`, `-emit-spirv-via-glsl`. Shader bytes are
    the same in Debug, Release and Dist. Every entry depends on its own file and every include: editing an include
@@ -6695,8 +6698,16 @@ probe-field levels and local lights follow.
   the machine was busy: 8 of 16 runs of the suite beside a build and a CTest run, in 3 to 7 of 11 readings each, against 0 of
   16 with the sums `precise`, the two taking turns (the suite's two cases that hold it, as committed: 6 of 24 runs failed,
   against 0 of 24); a process that drew the case alone never showed it (166 runs each). Why the driver has two ways is not
-  known. The march and the octahedral mapping, shared with `CascadeMarch`, stay free: the atlases and the depth moments
-  never differed.
+  known. The march and the octahedral mapping, shared with `CascadeMarch`, stayed free then. **Every GI pass now
+  compiles with `-fp-mode precise`** (`PRECISE_MATH` in `Strata/CMakeLists.txt`: the voxel passes, validity, weights,
+  the march and the reduce, with their near variants): with Ultra's near probes (wave 9, G2) the same suite failed again
+  in a process that had drawn its earlier cases, the still camera's harmonics 1 to 8 half-float steps apart from the
+  third frame on (9 of 12 frames in the merged build's Release run) and in Debug at times the strafing camera's, depth
+  moments included; with every operation `NoContraction` (CascadeMarch: 318 decorations against 60; `Renderer.ShaderModules`
+  checks every add, subtract, multiply and divide of the fifteen GI compute entries) the suite passed
+  in every run since, Release and Debug. It costs nothing measurable: over the look-dev's nine sun room shots at 3840 x
+  2160, `GPU.RadianceCascades`' median read 4.59 ms with the free math against 4.55 and 4.28 ms precise at High, 7.87
+  against 7.06 ms at Ultra, `GPU.Opaque` 1.14 and 2.04 ms in each (single frames, so within their runs' spread).
 - **Multi-bounce** (re-injection; `GlobalIlluminationSettings::BounceGain`, 1, within [0, 1]; the tests' one-bounce
   cases set 0; High only, `GlobalIlluminationLayout::Bounces`: Low bounces once, because its field brightens the series to
   about 1.8 times High's, What it cannot do below): `VoxelInject`

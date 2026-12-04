@@ -370,6 +370,47 @@ TEST_SUITE("Renderer.ShaderModules")
 		CHECK(meshEntries == 4);
 	}
 
+	TEST_CASE("Global illumination's passes leave the driver no arithmetic to fuse")
+	{
+		// The GI passes keep a history of their own results, which must repeat to the bit in every renderer and process: they
+		// compile with slangc's -fp-mode precise (PRECISE_MATH), which decorates every floating-point operation NoContraction,
+		// so no driver fuses a product into a sum one way in one pipeline and another way in the next (Docs/DeveloperGuide.md,
+		// "Global illumination"). Every add, subtract, multiply and divide of every GI compute entry carries the decoration.
+		constexpr uint16_t c_OpFAdd = 129;
+		constexpr uint16_t c_OpFSub = 131;
+		constexpr uint16_t c_OpFMul = 133;
+		constexpr uint16_t c_OpFDiv = 136;
+		int giEntries = 0;
+		uint32_t operations = 0;
+		for (const ParsedShader& shader : ParseEmbeddedShaders())
+		{
+			if (!StartsWith(shader.Name, "GI/") || !EndsWith(shader.Name, ".comp"))
+				continue;
+			INFO(shader.Name);
+			giEntries++;
+			std::set<uint32_t> noContraction;
+			for (const SpirvInstruction& instruction : shader.Instructions)
+			{
+				if (instruction.Opcode == Spirv::c_OpDecorate && instruction.Operands.size() >= 2
+					&& instruction.Operands[1] == Spirv::c_DecorationNoContraction)
+					noContraction.insert(instruction.Operands[0]);
+			}
+			uint32_t fusable = 0;
+			for (const SpirvInstruction& instruction : shader.Instructions)
+			{
+				const uint16_t opcode = instruction.Opcode;
+				if ((opcode != c_OpFAdd && opcode != c_OpFSub && opcode != c_OpFMul && opcode != c_OpFDiv) || instruction.Operands.size() < 2)
+					continue;
+				operations++;
+				fusable += noContraction.contains(instruction.Operands[1]) ? 0 : 1;
+			}
+			CHECK(fusable == 0);
+		}
+		// Fifteen entries (VoxelFill's arithmetic is integer only), thousands of operations among them.
+		CHECK(giEntries == 15);
+		CHECK(operations > 1000);
+	}
+
 	TEST_CASE("Scene vertex shaders read exactly the attributes of their input layout")
 	{
 		// The validation layer only warns about an attribute no vertex shader consumes, and the GPU suites count errors:
