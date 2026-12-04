@@ -26,6 +26,9 @@ Guides for people making games in the editor:
 - [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
   their events and sync tracks on the Clip Timeline, state machines, blends, layers and bone masks, foot and two-bone
   IK, the live preview, and driving the graph from scripts, following the Third-Person robot.
+- [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
+  grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
+  click, Shift+S).
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,
   Apply and Revert), how prefab changes reach instances, and unpacking.
 - [Manual/GameView.md](Manual/GameView.md): playing and testing in the editor: the Scene and Game views, resolutions,

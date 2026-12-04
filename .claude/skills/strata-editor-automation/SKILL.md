@@ -465,7 +465,10 @@ true`; `snap`, `rotation` (degrees) and `scale` apply over the asset's own. `sce
 `strata_toolsets`). `asset.place` waits while the asset loads, so `editor.batch` refuses it: place many with one call
 each, or cast with `scene.raycast` and make them with `prefab.instantiate {instances}`. To rest entities on what is
 below them, `entity.dropToGround {"entities": [...]}` moves each straight down until its bounds touch a surface (one undo
-step; `unchanged` lists those with nothing below).
+step; `unchanged` lists those with nothing below). To shape blocks from one side, `entity.resize {"entities": [...],
+"axis": "x", "side": "max", "size": 6}` moves the +X face and keeps the -X one (`delta` instead of `size` changes it,
+`side: "both"` keeps the center, `individually` gives each entity the size); `entity.moveTo {entities, position}` moves
+origins to a point, and `viewport.setCursor`/`viewport.getCursor` place and read the Scene view's 3D cursor.
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one

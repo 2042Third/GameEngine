@@ -98,6 +98,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [Templates and recent projects](#templates-and-recent-projects)
   - [Launcher](#launcher)
   - [Placing content](#placing-content)
+  - [Shaping](#shaping)
   - [Viewport panel](#viewport-panel)
   - [View commands](#view-commands)
   - [Materials](#materials)
@@ -4579,6 +4580,59 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   answers a pending result before working out the content stamp, which allocates, so `asset.place`'s poll allocates
   nothing.
 
+### Shaping
+
+Resizing from one side, the Inspector's Dimensions and the 3D cursor (the person's view: `Docs/Manual/Shaping.md`;
+suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
+
+- **The core** (`Editor/BoxResize`): `BoxResize::GetLocalBounds` is what an entity draws in its own space, its mesh's
+  bounds through `Scene::GetAssetManager()` (recorded bounds while it loads; still unknown: pending) else its box, sphere
+  and capsule colliders. `Layout::Measure` reads a selection once: one entity (space local) or each entity
+  (`Individually`) gets a box of its own in its local space, several one box in the frame they share (all turned alike)
+  or the world's; `Compute` writes `World' = World * T(p) * S(axis, f) * T(-p)` with `p` on the face that stays. For an
+  own box that is closed form on the local transform (only the axis's scale and the translation change, exact under any
+  parents); in a group box members whose own axis lies along the box's (`IsAligned`: orthogonal columns, one within
+  `c_AlignedCosine`) scale along it and the others only move (their center stretched), so nothing shears. Children kept in
+  place (`Children::Keep`, the default) get `inverse(newParentWorld) * oldWorld` fitted to a transform without shear
+  (`Fit`: the rotation kept exactly when the result has no off-diagonal part, which holds for children aligned with or
+  turned about the resized axis; else the nearest TRS, the position exact); `Follow` leaves their local transforms (and
+  drops listed entities below another listed one). Sizes stay at least `c_MinSize` (1 mm); a size within
+  `c_SameSizeTolerance` of the box's is the box's, so back at the start every transform is written exactly as it was.
+  `GetDraggedSize` turns a face's distance along its outward axis into a size: onto a surface point, onto the grid's
+  absolute positions along the world axis the face looks along, or in whole steps for faces off the world's axes.
+- **Drags** (`BoxResizeDrag`): the Resize tool's `TransformDrag`: the layout measured at `Begin` (bounds read once), every
+  `Update` a `SceneEditTransaction` with the drag's merge key (one undo step; none when it ends at the start), `Cancel`
+  back to the start, refused while a scene opens or after the active scene changed.
+- **`entity.resize`** (`Commands/ResizeCommands.cpp`, Edit, MCP `scene`): `{entities, axis, side: min|max|both, size |
+  delta, space: local|world, children: keep|follow, individually}`; measures and computes before it writes, so invalid
+  input and entities with nothing to measure fail without a change. Result: `{space, boxes: [{entities, before, after}],
+  resized, moved, keptChildren}`. The feature commands script resizes and moves a beam through it.
+- **The Resize tool** (`Panels/ViewportResizeTool`, after the gizmo in `CreateViewportTools`): `viewport.resizeTool` (T)
+  turns it on in the view, setting the gizmo to None and giving the previous operation back when it turns off; another
+  operation chosen turns it off (the integration makes it a `GizmoOperation`). Its layout is cached by the scene, the
+  selection version, the transforms version and the undo stack's version (measured again every `c_RemeasureSeconds`
+  while it fails). Handles are the faces' centers projected through the view's final camera, sized from the font
+  (`c_FrontRadius`, `c_BackRadius`); faces whose axis is within `c_DisabledDegrees` (10) of the view ray are faded and
+  inert, faces turned away drawn first and smaller. A left press on a handle (not Alt's orbit) claims the mouse and
+  begins a `BoxResizeDrag`; each frame the face goes to the point of its axis line nearest the mouse's ray (unchanged
+  while the ray runs along the axis or the point is behind the camera, at most 10^6 m), snapped by
+  `viewport.snapSurface` (Shift: `SceneRaycast::Cast` leaving out the resized entities and the children kept in place)
+  or the toolbar's Snap inverted by `viewport.snapInvert`. Characters typed during the drag (`io.InputQueueCharacters`:
+  digits, `.`, `,`, `+`, `-`) give the size (a sign: a change), `transform.erase` erases, Enter or the release ends it,
+  `viewport.cancelOperation` cancels it. The read-out is `GetReadout`.
+- **Dimensions** (`UI/TransformDimensions`): two rows the Inspector's Transform draws into its property table (the call
+  is the integration's seam): the sizes of `Layout::Measure` with `Individually` (mixed where they differ by more than
+  1e-5 relative), and per axis an anchor chip (the face that stays: min, center, max). An edit runs `entity.resize
+  {individually: true}` when it finishes, as the UI's command; the cache is keyed like the tool's.
+- **The 3D cursor** (`Editor/SceneCursor`, `EditorContext::GetSceneCursor`, reset by `ResetScene`): a position, a
+  rotation and whether it is shown, with `ToJson`/`FromJson`. `viewport.setCursor {position, rotation}` or `{at:
+  selection | active | origin}` (Session) and `viewport.getCursor` (Query, session results) are its commands;
+  `entity.moveTo {entities, position, keepOffsets}` (Edit) moves entities' origins to a point, one undo step.
+  `Panels/ViewportCursorTool` places it on `viewport.placeCursor` (Shift and a right click: the press's position, the
+  surface hit, else the ground plane y = 0, else the camera target's distance along the ray; a right drag still flies),
+  opens its menu on `viewport.cursorMenu` (Shift+S: probes `Viewport.CursorMenu.*`) and draws it as a ring of `AxisX`
+  and `Text` arcs with a crosshair, sized from the font.
+
 ### Viewport panel
 
 - **Scene and Game views:** the Scene view (`Panels/ViewportPanel`, panel id `Viewport`, titled "Scene"; `editor.showPanel`
@@ -4656,7 +4710,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   camera drag or pick, and every other tool sees the mouse and keys claimed and the gizmo disabled for the whole
   operation (`Editor.UI.Gizmo`); `Reset` ends what a tool holds when the view is hidden. `ViewportToolContext` carries the editor, the view's slot (1
   to 4), the image's rectangle (draw clipped to it), the camera (`GetRay` for a point of the screen), whether the view
-  is hovered, `GizmoEnabled` and the draw list. Tools change the scene only through commands or a `TransformDrag`.
+  is hovered, `GizmoEnabled` and the draw list. Tools change the scene only through commands, a `TransformDrag` or a
+  `BoxResizeDrag` ([Shaping](#shaping)).
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
   in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
   renderResolution)`: `Input::GetViewportSize` is then the rendered resolution, which mouse positions, the game's window
