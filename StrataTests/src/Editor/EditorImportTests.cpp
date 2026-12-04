@@ -27,6 +27,8 @@
 #include <Strata/Renderer/Font.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1342,17 +1344,29 @@ TEST_SUITE("Editor.Import")
 		CHECK(info["bounds"]["size"][1].get<double>() == doctest::Approx(2.0).epsilon(1e-4));
 		CHECK(info["bounds"]["size"][2].get<double>() == doctest::Approx(0.5).epsilon(1e-4));
 
-		harness.Run("prefab.instantiate", { { "prefab", asset } });
-		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
-		REQUIRE_FALSE(harness.Context.IsSceneModified());
+		const nlohmann::json instance = harness.Run("prefab.instantiate", { { "prefab", asset } });
 		const auto findMesh = [&]()
 		{
 			AssetHandle mesh = UUID::Null();
 			harness.Context.GetEditScene()->GetRegistry().view<MeshRendererComponent>().each([&](const MeshRendererComponent& renderer) { mesh = renderer.Mesh; });
 			return mesh;
 		};
+		const auto findDrawn = [&]()
+		{
+			Entity drawn;
+			harness.Context.GetEditScene()->GetRegistry().view<MeshRendererComponent>().each([&](entt::entity handle, const MeshRendererComponent&)
+				{ drawn = Entity(handle, harness.Context.GetEditScene().get()); });
+			return drawn;
+		};
 		const AssetHandle mesh = findMesh();
 		REQUIRE(mesh.IsValid());
+		// The instance placed in the level, and an override of its mesh's renderer: both stay through the re-export.
+		harness.Run("component.set", { { "entity", instance["id"] }, { "component", "Transform" }, { "values", { { "Translation", { 3.0, 0.0, -2.0 } } } } });
+		const Entity drawnBefore = findDrawn();
+		REQUIRE(drawnBefore);
+		harness.Run("component.set", { { "entity", UUIDToJson(drawnBefore.GetUUID()) }, { "component", "MeshRenderer" }, { "values", { { "CastShadows", false } } } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		REQUIRE_FALSE(harness.Context.IsSceneModified());
 
 		// Exported again over the project's copy: the file watcher imports it again, the instance draws the new box.
 		const std::filesystem::path copy = harness.Assets / FileSystem::FromUTF8(imported.Value["path"].get<std::string>());
@@ -1365,5 +1379,18 @@ TEST_SUITE("Editor.Import")
 		}, std::chrono::seconds(60)));
 		CHECK(findMesh() == mesh);
 		CHECK_FALSE(harness.Context.IsSceneModified());
+		const Entity root = harness.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(instance["id"]));
+		REQUIRE(root);
+		CHECK(root.GetComponent<TransformComponent>().Translation == glm::vec3(3.0f, 0.0f, -2.0f));
+		const Entity drawn = findDrawn();
+		REQUIRE(drawn);
+		CHECK_FALSE(drawn.GetComponent<MeshRendererComponent>().CastShadows);
+		// The instance in the world: the new box, 4 m tall, where it was placed.
+		const AssetBounds::Result measured = harness.Context.GetAssetBounds().Measure(assets, mesh);
+		const glm::mat4 world = harness.Context.GetEditScene()->GetWorldTransform(drawn);
+		const glm::vec3 low(world * glm::vec4(measured.Bounds.Min, 1.0f));
+		const glm::vec3 high(world * glm::vec4(measured.Bounds.Max, 1.0f));
+		CHECK(std::abs(high.y - low.y) == doctest::Approx(4.0f).epsilon(1e-3));
+		CHECK((low.x + high.x) * 0.5f == doctest::Approx(3.0f).epsilon(1e-3));
 	}
 }
