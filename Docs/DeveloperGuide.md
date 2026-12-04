@@ -4337,9 +4337,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   shortcuts, so Ctrl+V over a field never pastes entities into the view); never while a field types or drags.
 - **Model size:** `asset.import` and `asset.info` report `warnings` (and `asset.info` `suggestedScale`) for a model whose
   longest side exceeds 50 m or is under 1 cm (`Editor/ModelSize`, measured by `AssetBounds`, which answers pending while
-  an import of the asset is queued or not applied, so a new Scale's size is never the old import's). The model's Asset
-  tab shows its size in the Model section and the warning at its top with Scale 0.01 or Scale 100
-  (`asset.setImportSettings` through the runner). A material's Asset tab shows its lit preview (`ThumbnailCache`) above
+  an import of the asset is queued or not applied, so a new Scale's size is never the old import's); `asset.import`
+  measures the first 16 models it made (each measure loads a model) and lists them in `warnedModels`. No Scale is
+  suggested beyond the importer's range (`GltfImporter::c_MinImportScale`, `c_MaxImportScale`). The model's Asset tab shows
+  its size at its top, with the warning's short `Summary` (the agents' `Message` as its tooltip) and a "Set Scale to
+  0.01" button (`asset.setImportSettings` through the runner; its error under it), worked out again only when the asset
+  manager's change or content version moves (`AssetInspectorPanel::GetModelSize`). Files dropped on the Content Browser
+  report the warnings (`ContentBrowserPanel::ReportImportWarnings`: logged, a toast, the first such model inspected).
+  A material's Asset tab shows its lit preview (`ThumbnailCache`) above
   its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
   documents). The manual's page is `Docs/Manual/Importing.md`.
 - **Entity menus are shared:** `SceneHierarchyPanel::DrawEntityMenuItems` draws the Hierarchy's row menu and the Scene

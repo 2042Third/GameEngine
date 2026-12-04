@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/AudioPreview.h"
+#include "Editor/ModelSize.h"
 #include "UI/AnimationAssetViews.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
@@ -10,6 +11,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 namespace Strata
@@ -47,11 +50,25 @@ namespace Strata
 		void DrawImportSettings(EditorPanelContext& context, EditorAssetManager& assets, const AssetMetadata& metadata, const AssetImporter& importer);
 		void DrawTexturePreview(AssetHandle handle);
 		void DrawThumbnail(EditorContext& context, AssetHandle handle);
-		// A model's sub-assets, triangles and size (AssetBounds, cached).
-		void DrawModelSummary(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
-		// Where a model's size looks like a mistake of units (ModelSize), the warning and a button that imports it again with
-		// the Scale that fixes it (asset.setImportSettings).
-		void DrawModelSizeWarning(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
+		// A model's sub-assets and triangles.
+		void DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata);
+		// A model's size and, where it looks like a mistake of units (ModelSize), the warning and a button that imports it again
+		// with the Scale that fixes it (asset.setImportSettings).
+		void DrawModelSize(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
+		// What DrawModelSize shows of a model, measured again only when the asset manager's change or content version moves
+		// (or while it measures).
+		struct ModelSizeView
+		{
+			AssetHandle Handle = UUID::Null();
+			uint64_t ChangeVersion = 0;
+			uint64_t ContentVersion = 0;
+			bool Pending = false;
+			std::string SizeText;
+			std::optional<ModelSize::Warning> Warning;
+			std::string ButtonLabel;
+			std::string ButtonTooltip;
+		};
+		const ModelSizeView& GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle);
 		void DrawAudioPreview(AssetHandle handle);
 		void DrawDetails(EditorAssetManager& assets, const AssetMetadata& metadata);
 		// A World asset: its layers, its cells and what its cook measured.
@@ -77,6 +94,7 @@ namespace Strata
 			std::string Error;
 		};
 		Ref<ApplyState> m_Apply = CreateRef<ApplyState>();
+		ModelSizeView m_ModelSize;
 		// The last world.cook the Cook button started, shared with its completion.
 		struct CookState
 		{

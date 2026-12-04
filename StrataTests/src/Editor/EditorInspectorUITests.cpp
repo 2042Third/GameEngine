@@ -5,6 +5,8 @@
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
+#include "Editor/EditorNotifications.h"
+#include "Panels/ContentBrowserPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "TestHelpers.h"
 #include "UI/EditorActions.h"
@@ -611,6 +613,36 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["Scale"].get<double>() == doctest::Approx(0.01));
 	}
 
+	TEST_CASE("A model dropped on the Content Browser whose size looks wrong is logged, toasted and shown in the Asset tab")
+	{
+		InspectorEditor editor;
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("InspectorImportDrop");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		REQUIRE(FileSystem::WriteBytes(root / "Giant.glb", Tests::CreateBoxGlb(glm::vec3(60.0f, 180.0f, 40.0f))));
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		editor.Context().SetInspectedAsset(UUID::Null());
+		browser->ImportFiles(editor.Context(), editor.Layer->GetCommands(), editor.Layer->GetCommandRunner(), { root / "Giant.glb" });
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			editor.Frames(1);
+			return editor.Context().GetInspectedAsset().IsValid();
+		}, std::chrono::seconds(30)));
+		const std::optional<AssetMetadata> metadata = editor.Context().GetAssetManager()->GetMetadata(editor.Context().GetInspectedAsset());
+		REQUIRE(metadata.has_value());
+		CHECK(metadata->Type == AssetType::Model);
+		bool toasted = false;
+		for (const EditorNotification& notification : editor.Context().GetNotifications().GetActive())
+			toasted |= notification.Level == NotificationLevel::Warning && notification.Message.find("centimetres") != std::string::npos;
+		CHECK(toasted);
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			editor.Frames(1);
+			return UI::ItemProbe::Find("AssetInspector.Model.ApplyScale").has_value();
+		}, std::chrono::seconds(30)));
+		CHECK(editor.Probe("AssetInspector.Model.ApplyScale").Text.find("0.01") != std::string::npos);
+	}
+
 	TEST_CASE("A material's Asset tab shows its lit preview above its values and no Reimport")
 	{
 		InspectorEditor editor;
@@ -622,6 +654,10 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		const UI::ItemProbe::Item preview = editor.Probe("AssetInspector.Preview");
 		const UI::ItemProbe::Item values = editor.Probe("AssetInspector.MaterialSection");
 		CHECK(preview.Max.y <= values.Min.y);
+		// The preview's image itself (drawn once rendered: its frame is there from the start) lies above the values.
+		const UI::ItemProbe::Item thumbnail = editor.Probe("AssetInspector.Thumbnail");
+		CHECK(thumbnail.Max.y <= values.Min.y);
+		CHECK(thumbnail.Min.y >= preview.Max.y - 1.0f);
 		// A material is its own document: importing it again would read what is loaded.
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Reimport").has_value());
 	}

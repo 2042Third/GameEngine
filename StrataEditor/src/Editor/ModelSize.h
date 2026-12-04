@@ -20,9 +20,12 @@ namespace Strata
 
 		struct Warning
 		{
-			std::string Message;     // For people and agents: the size, the likely cause and the fix
+			std::string Message;      // For agents (asset.import, asset.info): the size, the likely cause and the command that fixes it
+			std::string Summary;      // For people (the Asset tab, beside the button that fixes it): "180 m long: authored in centimetres?"
 			float ScaleFactor = 1.0f; // What the import Scale is to be multiplied by: 0.01 or 100
-			float SuggestedScale = 1.0f; // The import Scale that fixes it (the current one times ScaleFactor)
+			// The import Scale that fixes it (the current one times ScaleFactor); none when that is beyond the importer's range
+			// (the file itself needs fixing).
+			std::optional<float> SuggestedScale;
 		};
 
 		// The warning for a model whose bounds are `size` (metres) when imported with the import Scale `importScale`;
@@ -32,6 +35,8 @@ namespace Strata
 		std::string FormatLength(float metres);
 		// A size as people read it: "42 cm x 1.54 m x 79 cm" (width, height, depth; each side in the unit it reads best in).
 		std::string FormatSize(const glm::vec3& size);
+		// An import Scale as people write it: "0.01", "100", "0.0001".
+		std::string FormatScale(float scale);
 
 	}
 

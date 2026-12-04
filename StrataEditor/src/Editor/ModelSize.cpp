@@ -1,5 +1,7 @@
 #include "Editor/ModelSize.h"
 
+#include <Strata/Asset/GltfImporter.h>
+
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
@@ -30,25 +32,33 @@ namespace Strata::ModelSize
 		if (!std::isfinite(longest) || longest <= 0.0f)
 			return std::nullopt;
 		Warning warning;
-		if (longest > c_LargestExpected)
+		const bool large = longest > c_LargestExpected;
+		if (!large && longest >= c_SmallestExpected)
+			return std::nullopt;
+		warning.ScaleFactor = large ? 0.01f : 100.0f;
+		const float suggested = importScale * warning.ScaleFactor;
+		// The importer takes Scale within its range (GltfImporter): beyond it there is nothing to suggest, only the size to name.
+		// Products of the range's ends (0.01 times 0.01) may land a rounding step outside it: those are its ends.
+		constexpr float c_Rounding = 1.0e-3f;
+		const float minimum = GltfImporter::c_MinImportScale;
+		const float maximum = GltfImporter::c_MaxImportScale;
+		if (suggested >= minimum * (1.0f - c_Rounding) && suggested <= maximum * (1.0f + c_Rounding))
+			warning.SuggestedScale = std::clamp(suggested, minimum, maximum);
+		const std::string length = FormatLength(longest);
+		const std::string cause = large ? "most likely authored in centimetres" : "most likely scaled down on export";
+		warning.Summary = fmt::format("{} long: {}?", length, large ? "authored in centimetres" : "scaled down on export");
+		if (warning.SuggestedScale)
 		{
-			warning.ScaleFactor = 0.01f;
-			warning.SuggestedScale = importScale * warning.ScaleFactor;
-			warning.Message = fmt::format("The model is {} long ({}): it was most likely authored in centimetres. An import Scale of {} makes it {} "
-				"(asset.setImportSettings {{\"Scale\": {}}})", FormatLength(longest), FormatSize(size), FormatSignificant(warning.SuggestedScale),
-				FormatLength(longest * warning.ScaleFactor), FormatSignificant(warning.SuggestedScale));
-			return warning;
+			warning.Message = fmt::format("The model is {}{} long ({}): it was {}. An import Scale of {} makes it {} (asset.setImportSettings {{\"Scale\": {}}})",
+				large ? "" : "only ", length, FormatSize(size), cause, FormatSignificant(*warning.SuggestedScale), FormatLength(longest * warning.ScaleFactor),
+				FormatSignificant(*warning.SuggestedScale));
 		}
-		if (longest < c_SmallestExpected)
+		else
 		{
-			warning.ScaleFactor = 100.0f;
-			warning.SuggestedScale = importScale * warning.ScaleFactor;
-			warning.Message = fmt::format("The model is only {} long ({}): it was most likely scaled down on export. An import Scale of {} makes it {} "
-				"(asset.setImportSettings {{\"Scale\": {}}})", FormatLength(longest), FormatSize(size), FormatSignificant(warning.SuggestedScale),
-				FormatLength(longest * warning.ScaleFactor), FormatSignificant(warning.SuggestedScale));
-			return warning;
+			warning.Message = fmt::format("The model is {}{} long ({}) with an import Scale of {} already at the importer's limit: it was {}; fix its size in "
+				"the file", large ? "" : "only ", length, FormatSize(size), FormatSignificant(importScale), cause);
 		}
-		return std::nullopt;
+		return warning;
 	}
 
 	std::string FormatLength(float metres)
@@ -63,6 +73,11 @@ namespace Strata::ModelSize
 	std::string FormatSize(const glm::vec3& size)
 	{
 		return fmt::format("{} x {} x {}", FormatLength(size.x), FormatLength(size.y), FormatLength(size.z));
+	}
+
+	std::string FormatScale(float scale)
+	{
+		return FormatSignificant(scale);
 	}
 
 }

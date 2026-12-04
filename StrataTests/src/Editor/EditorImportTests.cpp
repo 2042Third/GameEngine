@@ -17,6 +17,7 @@
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
@@ -1240,14 +1241,31 @@ TEST_SUITE("Editor.Import")
 		const std::optional<ModelSize::Warning> large = ModelSize::Check(glm::vec3(42.0f, 154.0f, 79.0f), 1.0f);
 		REQUIRE(large.has_value());
 		CHECK(large->ScaleFactor == 0.01f);
-		CHECK(large->SuggestedScale == doctest::Approx(0.01f));
+		REQUIRE(large->SuggestedScale.has_value());
+		CHECK(*large->SuggestedScale == doctest::Approx(0.01f));
 		CHECK(large->Message.find("154 m") != std::string::npos);
 		CHECK(large->Message.find("1.54 m") != std::string::npos);
+		// People read a short line without the command (the button does it).
+		CHECK(large->Summary == "154 m long: authored in centimetres?");
 		// The fix multiplies the Scale it was imported with.
 		const std::optional<ModelSize::Warning> small = ModelSize::Check(glm::vec3(0.004f, 0.005f, 0.002f), 0.5f);
 		REQUIRE(small.has_value());
 		CHECK(small->ScaleFactor == 100.0f);
-		CHECK(small->SuggestedScale == doctest::Approx(50.0f));
+		REQUIRE(small->SuggestedScale.has_value());
+		CHECK(*small->SuggestedScale == doctest::Approx(50.0f));
+		// At the importer's limit there is no Scale to suggest: the file needs fixing.
+		const std::optional<ModelSize::Warning> limit = ModelSize::Check(glm::vec3(80.0f, 1.0f, 1.0f), GltfImporter::c_MinImportScale);
+		REQUIRE(limit.has_value());
+		CHECK_FALSE(limit->SuggestedScale.has_value());
+		CHECK(limit->Message.find("asset.setImportSettings") == std::string::npos);
+		// Its end itself, a rounding step away, still is.
+		const std::optional<ModelSize::Warning> end = ModelSize::Check(glm::vec3(80.0f, 1.0f, 1.0f), 0.01f);
+		REQUIRE(end.has_value());
+		REQUIRE(end->SuggestedScale.has_value());
+		CHECK(*end->SuggestedScale == GltfImporter::c_MinImportScale);
+		const std::optional<ModelSize::Warning> beyond = ModelSize::Check(glm::vec3(0.001f), GltfImporter::c_MaxImportScale);
+		REQUIRE(beyond.has_value());
+		CHECK_FALSE(beyond->SuggestedScale.has_value());
 		CHECK(ModelSize::FormatLength(0.35f) == "35 cm");
 		CHECK(ModelSize::FormatLength(0.004f) == "4 mm");
 		CHECK(ModelSize::FormatLength(1.54f) == "1.54 m");

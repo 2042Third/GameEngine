@@ -119,7 +119,12 @@ namespace Strata
 			return ModelSize::Check(measured.Bounds.Max - measured.Bounds.Min, GetImportScale(assets, handle));
 		}
 
-		// The models an external import made (each file's own asset), whose sizes asset.import checks.
+		// Measuring a model's size loads it and its meshes: asset.import measures the first this many models it made (an import of
+		// an asset pack's folder loads no more than these).
+		constexpr size_t c_MaxSizeCheckedModels = 16;
+
+		// The models an external import made (each file's own asset), whose sizes asset.import checks: the first
+		// c_MaxSizeCheckedModels of them.
 		std::vector<AssetHandle> GetImportedModels(const EditorAssetManager& assets, const ExternalImport& import)
 		{
 			std::vector<AssetHandle> models;
@@ -130,6 +135,8 @@ namespace Strata
 					const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
 					if (metadata && metadata->Type == AssetType::Model && !metadata->IsSubAsset())
 						models.push_back(handle);
+					if (models.size() == c_MaxSizeCheckedModels)
+						return models;
 				}
 			}
 			return models;
@@ -801,8 +808,8 @@ namespace Strata
 					if (model)
 					{
 						value["warnings"] = warning ? nlohmann::json::array({ warning->Message }) : nlohmann::json::array();
-						if (warning)
-							value["suggestedScale"] = warning->SuggestedScale;
+						if (warning && warning->SuggestedScale)
+							value["suggestedScale"] = *warning->SuggestedScale;
 					}
 				};
 				const bool model = type == AssetType::Model;
@@ -832,8 +839,9 @@ namespace Strata
 			"when every import is done. A file goes into `directory` (\" (n)\" added when its name is taken) with the files it reads (a glTF model's "
 			"buffers and images, in a new folder named after it, keeping their layout); a folder goes there with its tree (asset files, their .meta files, "
 			"what its models read). Returns {asset, path, name, type (of the first file's asset), items: [{source, path, folder, assets: [{asset, path, "
-			"type}], error?, rolledBack?}], warnings}. warnings names models whose size looks like a mistake of units (the longest side beyond 50 m or "
-			"under 1 cm: authored in centimetres, or scaled down on export) with the import Scale that fixes it (asset.setImportSettings). Fails "
+			"type}], error?, rolledBack?}], warnings, warnedModels}. warnings names models whose size looks like a mistake of units (the longest side beyond 50 m or "
+			"under 1 cm: authored in centimetres, or scaled down on export) with the import Scale that fixes it (asset.setImportSettings); measuring loads "
+			"a model, so only the first 16 models an import made are checked (asset.info checks any); warnedModels lists those models' handles. Fails "
 			"(Failed) when an import failed, with the items in the error's data; the failed files are removed again unless keepOnFailure. wait: false "
 			"answers at once ({importing: true}); asset.info tells when an asset is imported.",
 			ObjectSchema({
@@ -934,6 +942,7 @@ namespace Strata
 						return std::nullopt;
 					// Measured (answered from AssetBounds' cache now).
 					nlohmann::json warnings = nlohmann::json::array();
+					nlohmann::json warned = nlohmann::json::array();
 					for (const AssetHandle model : models)
 					{
 						const AssetBounds::Result measured = context.GetAssetBounds().Measure(*current, model);
@@ -941,9 +950,11 @@ namespace Strata
 						{
 							const std::optional<AssetMetadata> metadata = current->GetMetadata(model);
 							warnings.push_back(fmt::format("{}: {}", metadata ? metadata->Path : model.ToString(), warning->Message));
+							warned.push_back(UUIDToJson(model));
 						}
 					}
 					described->Value["warnings"] = std::move(warnings);
+					described->Value["warnedModels"] = std::move(warned);
 					return std::move(*described);
 				});
 			} }));

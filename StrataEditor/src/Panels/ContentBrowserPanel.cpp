@@ -24,6 +24,7 @@
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -275,13 +276,41 @@ namespace Strata
 		if (files.empty() && directories.empty())
 			return;
 		runner.Run(context, commands, "asset.import", { { "files", std::move(files) }, { "directories", std::move(directories) }, { "directory", m_View.GetFolder() } },
-			[](const EditorCommandResult& result)
+			[&context](const EditorCommandResult& result)
 			{
 				// Failures of the items are logged by the import, once each (their list is in the error's data); the others
 				// (the project closed, the target folder is gone) here.
 				if (!result.Success && !(result.ErrorData.is_object() && result.ErrorData.contains("items")))
 					ST_ERROR("Import failed: {}", result.Error);
+				if (result.Success)
+					ReportImportWarnings(context, result.Value);
 			}, CommandOrigin { CommandSource::UI });
+	}
+
+	void ContentBrowserPanel::ReportImportWarnings(EditorContext& context, const nlohmann::json& imported)
+	{
+		// A model dropped in a hundred times too large (authored in centimetres) shows nothing wrong but its size in the scene:
+		// the warnings go to the log (the Console and Problems panels), a toast names the first, and its Asset tab, with the
+		// Scale button that fixes it, comes to the front.
+		const nlohmann::json* warnings = JsonUtils::Find(imported, "warnings");
+		if (!warnings || !warnings->is_array() || warnings->empty())
+			return;
+		for (const nlohmann::json& warning : *warnings)
+		{
+			if (warning.is_string())
+				ST_WARN("Import: {}", warning.get<std::string>());
+		}
+		EditorNotification notification;
+		notification.Level = NotificationLevel::Warning;
+		notification.Title = warnings->size() == 1 ? "A model's size looks wrong" : fmt::format("{} models' sizes look wrong", warnings->size());
+		notification.Message = warnings->front().is_string() ? warnings->front().get<std::string>() : std::string();
+		context.GetNotifications().Post(std::move(notification));
+		const nlohmann::json* models = JsonUtils::Find(imported, "warnedModels");
+		if (models && models->is_array() && !models->empty())
+		{
+			if (const std::optional<UUID> model = UUIDFromJson(models->front()))
+				context.SetInspectedAsset(*model);
+		}
 	}
 
 	void ContentBrowserPanel::Select(EditorContext& context, const AssetBrowserItem& item, bool onRelease)

@@ -33,12 +33,15 @@ After an import, the editor measures the model. When its longest side is over 50
 comes from a mistake of units, and the editor says so:
 
 - `asset.import` and `asset.info` list a warning with the model's size and the import Scale that fixes it
-  (`suggestedScale`).
-- The model's Asset tab shows the warning at its top, with a **Scale 0.01** button (for a model authored in
-  centimetres) or a **Scale 100** button (for one scaled down on export). The button imports the model again with that
-  Scale (its import settings, `asset.setImportSettings {"Scale": 0.01}`).
+  (`suggestedScale`). An import of many models checks the first 16.
+- Files dragged onto the Content Browser: the warning goes to the Console, a notification names it, and the model's
+  Asset tab comes to the front.
+- The model's Asset tab shows its size at its top, the warning under it, and a **Set Scale to 0.01** button (for a model
+  authored in centimetres) or **Set Scale to 100** (for one scaled down on export). The button imports the model again
+  with that Scale (its import settings, `asset.setImportSettings {"Scale": 0.01}`). Where that Scale would be beyond what
+  the importer takes (0.0001 to 10000), there is no button: fix the size in the file.
 
-The Asset tab's Model section shows every model's size (width, height and depth). The import Scale is baked into the
+The Asset tab shows every model's size (width, height and depth). The import Scale is baked into the
 model's meshes, node positions, skeleton and animations; each instance's root keeps a scale of 1, so instances already
 placed take the new size at once. A model that is meant to be that large (a mountain range, a city block) can keep its
 size: the warning changes nothing.
