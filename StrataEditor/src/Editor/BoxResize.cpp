@@ -29,6 +29,9 @@ namespace Strata
 		constexpr float c_SameRotationDot = 0.9999995f;
 		// The off-diagonal share of a fitted matrix below which a child keeps its rotation exactly (only its scale changes).
 		constexpr float c_FitTolerance = 1e-4f;
+		// A size this close to the box's, relative to it, is the box's: a typed size equal to the measured one, which float
+		// rounding of the measure leaves a few units in the last place off, puts the box back exactly.
+		constexpr float c_SameSizeTolerance = 1e-6f;
 
 		bool IsFinite(const glm::vec3& value)
 		{
@@ -562,7 +565,7 @@ namespace Strata
 					return fail("The size must be a finite number");
 				if (wanted < c_MinSize)
 					return fail(fmt::format("The size along {} would be {:.4g} m; it must be at least {} m", AxisToString(axis), wanted, c_MinSize));
-				factors[box] = wanted == size ? 1.0f : wanted / size;
+				factors[box] = std::abs(wanted - size) <= size * c_SameSizeTolerance ? 1.0f : wanted / size;
 				atStart = atStart && factors[box] == 1.0f;
 			}
 

@@ -452,6 +452,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.orbit", "Any+Alt+LeftDrag" }, { "viewport.pan", "Any+MiddleDrag" }, { "viewport.fly", "Any+RightDrag" },
 			{ "viewport.zoomDrag", "Any+Alt+RightDrag" }, { "viewport.dolly", "Any+Wheel" }, { "viewport.select", "LeftClick" },
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
+			{ "viewport.resizeTool", "T" }, { "viewport.snapSurface", "Shift" }, { "transform.erase", "Any+Backspace" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
 			{ "viewport.cancelOperation", "Escape, RightPress" }, { "gameView.releaseInput", "Any+Shift+F1" },

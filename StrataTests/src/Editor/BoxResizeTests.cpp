@@ -375,11 +375,11 @@ TEST_SUITE("Editor.Shaping.BoxResize")
 		REQUIRE(context.Redo());
 		CHECK(Snapshot(context) == after);
 
-		// Back to the start: exactly as before, and no step.
+		// Back to the start (within the float noise of its size): exactly as before, and no step.
 		drag = BoxResizeDrag::Begin(context, ids, 0, BoxResize::Side::Min, {}, &error);
 		REQUIRE(drag);
 		REQUIRE(drag->Update(context, 9.0f));
-		REQUIRE(drag->Update(context, drag->GetStartSize()));
+		REQUIRE(drag->Update(context, drag->GetStartSize() * (1.0f + 4e-7f)));
 		drag->End(context);
 		CHECK(context.GetUndoStack().GetHistory().size() == 1);
 		CHECK(Snapshot(context) == after);
