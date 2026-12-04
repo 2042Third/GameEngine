@@ -44,7 +44,7 @@ namespace Strata
 
 	bool CanvasModeView::IsActive(const EditorContext& context)
 	{
-		return context.GetViewport().GetSettings().CanvasMode && !context.IsPlaying();
+		return context.GetViewport().GetView(1).GetSettings().CanvasMode && !context.IsPlaying();
 	}
 
 	UIScreen CanvasModeView::GetScreen(EditorContext& context) const

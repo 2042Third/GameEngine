@@ -148,6 +148,11 @@ them back on the same page. **Close** or Escape closes the window.
   display's vertical sync allows); a cap above your display's refresh rate shows nothing more. Stepping a paused game
   and commands that wait for frames always run at full speed. The defaults are 0.7.0's: idle after half a second, 30
   frames per second idle, 10 in the background, no cap while active.
+- **Navigation**: how the Scene view's camera answers you, as Blender's options do. **Zoom to Mouse Position** zooms the
+  mouse wheel toward the point under the cursor instead of the middle of the view. **Orbit Around Selection** turns an
+  orbit drag around the middle of what is selected instead of the point the view looks at. **Auto Perspective** makes the
+  axis views (the numpad keys and the view menu) orthographic and turns the view back to perspective when you orbit away.
+  The first two are off and Auto Perspective is on by default, as in Blender.
 
 Strata 0.5.0 kept the external editor in `EditorSettings.json` in the same folder. The first time a later editor starts,
 it copies that setting into its preferences; from then on each version keeps its own, so an older editor installed beside

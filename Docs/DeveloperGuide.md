@@ -1623,7 +1623,8 @@ section; the composition root runs it first, and Input is a module every engine 
 ### Preferences
 
 The person's preferences are the registry's *user* sections (`SettingsScope::User`): the editor's own (the external
-editor, `Editor.ExternalEditor`, the interface, `Editor.Interface`, and the frame rate, `Editor.FrameRate`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
+editor, `Editor.ExternalEditor`, the interface, `Editor.Interface`, the frame rate, `Editor.FrameRate`, and the Scene view's
+navigation, `Editor.Navigation`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
 registration (and the tests'), and any a module registers. They hold for every project and never reach a game.
 
 - **The store.** `Editor/EditorPreferences` keeps them in `<user data>/Strata/Preferences.json`
@@ -1674,6 +1675,13 @@ registration (and the tests'), and any a module registers. They hold for every p
   `--ui-scale`'s override (`SetContentScaleOverride`) wins over it for its session. The factor sizes the editor, not the
   game: the game's content scale in play mode is the UI scale without it (`EditorHost::GetDisplayUIScale`,
   `ImGuiLayer::GetDisplayUIScale`), so the person's choice does not resize a canvas of constant physical size.
+- **Navigation.** `Editor.Navigation` (`Editor/EditorNavigation`, a simple section on the generic page) holds Blender's
+  options with Blender's defaults: `ZoomToMousePosition` (false; the wheel dollies toward the point under the cursor,
+  `EditorCamera::DollyToward`), `OrbitAroundSelection` (false; an orbit drag turns around the center of the selection's
+  bounds as they were when it started, `OrbitAround`) and `AutoPerspective` (true; the axis keys and the view menu turn a
+  perspective view orthographic). `ViewportPanel` reads `EditorNavigation::GetOptions` whenever the preferences' version
+  changes and passes them as `EditorCameraInput::ZoomPoint` and `OrbitPivot`. Commands do not follow them (`camera.set`
+  does the same for everyone), nor do the layouts' axis views, which are orthographic as Blender's quad view is.
 
 ## Asset pipeline
 
@@ -4152,8 +4160,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the panel) and the job threads (busy percent,
   running and queued jobs); `stages` lists the main thread's stages only. `gpu` is the GPU's side of the same frames
   (frames with GPU times, the latency, busy time, per GPU stage, and `boundBy`: `FrameBound` by the 90% rules), and
-  `renderStats` the viewport panel's latest frame (`CommandUtils::DescribeRenderStats` of its `SceneRendererStats` and
-  `SceneRendererGPUStats`; null while the panel renders none), `gameRenderStats` the Game view's alike (null while it is
+  `renderStats` the viewport panel's view 1's latest frame (`CommandUtils::DescribeRenderStats` of its
+  `SceneRendererStats` and `SceneRendererGPUStats`; null while the panel renders none), `viewRenderStats` every shown view's
+  that rendered (`[{view, renderStats}]`), `gameRenderStats` the Game view's alike (null while it is
   hidden or closed): every view a feature adds describes its frame through `DescribeRenderStats`. `viewport.capture`
   returns the captured frame's `renderStats`, waiting up to 8 frames for its GPU times once the GPU finished it.
 - `StrataEditor --commands script.json` runs a JSON array of `{"command", "parameters", "expect", "bind"}` at startup
@@ -4350,9 +4359,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
   `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene. The Edit menu runs the same actions.
-  The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F, Home (framing, also in its 2D canvas mode) and F8
-  (the game camera). With any modifiers held, Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D,
-  E, Q move meanwhile, Shift faster: `viewport.flyFast`), Alt+right drag zooms (Unity's; `EditorCameraInput::Zoom`,
+  The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F and Numpad . , Home (framing, also in its 2D canvas
+  mode) and F8 and Numpad 0 (the game camera). Blender's numpad views are the same in every preset
+  (`Editor/SceneViewActions.h`, registered by `RegisterSceneViewActions`, a line of `RegisterEditorKeymapActions`):
+  Numpad 1, 3 and 7 look from the front, right and top (Ctrl: the opposite side), Numpad 5 toggles perspective and
+  orthographic, Numpad 4, 6, 8 and 2 orbit in steps of 15 degrees (with the keyboard's repeat) and Numpad 9 shows the
+  other side; they are read only while the mouse is over the Scene view or over no window (a key over another panel is
+  that panel's even while the Scene view kept the focus), and a view key leaves the game camera. With any modifiers held,
+  Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D, E, Q move meanwhile, Shift faster: `viewport.flyFast`), Alt+right drag zooms (Unity's; `EditorCameraInput::Zoom`,
   `EditorCamera::c_ZoomStepsPerPixel`) and the wheel dollies. A left click picks (`viewport.select`), Shift+click adds
   (`viewport.selectExtend`) and Ctrl+click toggles (`viewport.selectToggle`), at the release, so a drag never picks; Ctrl
   held inverts snapping for the gizmo, the canvas mode and placement (`viewport.snapInvert`); Escape or a right press
@@ -4371,7 +4385,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   full, `sceneLoad`, `memory` and the sections of other editor parts, which add them through
   `EditorContext::SetStatusProvider(section, full, compact)`: `automation`, `assets` (the totals of `asset.stats`),
   `game` (the window requests of the running game, `null` without any, its cursor mode and its save directory),
-  `recovery`, `world` (the open world's name, loaded, loading and dirty cells; `null` without one) and `editor`: the
+  `recovery`, `world` (the open world's name, loaded, loading and dirty cells; `null` without one), `sceneLayout` (the
+  Scene view's layout of views, as `viewport.getLayout` answers it) and `editor`: the
   window, UI scale and frame rate, whether the launcher shows (`launcher`), the GPU (`gpu`)
   and the startup time (`startupSeconds`: from the process's creation to its first frame on screen,
   `Platform::GetProcessUptime`, also logged as "Started in ... s"). A provider's compact form (none: the section is only
@@ -4477,14 +4492,15 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the `ViewportSettings` (grid, selection outline, light/camera/collider shapes and whether colliders show for every
   entity, stats, preview lighting, game UI, debug view, quality), the `ViewportToolSettings` of the tools every view
   shares (`Editor/ViewportToolSettings`: gizmo mode and space, snapping and its steps, the edit pose, the Game view's
-  size, and the theme's colors, which are not saved) and two `ViewportRenderer`s (the panel's and the captures'),
-  created on first use and only with a GPU. Both settings and the editor camera of every scene asset the project
-  showed (`"Cameras": {"<scene handle>": ...}`) are saved per project in `<project>/.strata/EditorViewport.json` when
-  it closes and restored when it opens, the settings as one flat `"Settings"` object of which each struct reads and
+  size, and the theme's colors, not saved), the Scene view's views (below) and the Game view's and captures'
+  `ViewportRenderer`s, created on first use and only with a GPU. Both settings and the editor camera of every
+  scene asset the project showed (`"Cameras": {"<scene handle>": ...}`) are saved per project in
+  `<project>/.strata/EditorViewport.json` when it closes and restored when it opens, the settings as one flat
+  `"Settings"` object of which each struct reads and
   writes its own keys (`ViewportToolSettings::ReadJson`/`WriteJson`); `viewport.getSettings` and `setSettings` hand
   the tools' parameters and their schema to it (`DescribeForCommand`, `ApplyCommandParameters`, `AddCommandSchema`);
   files from before per-scene cameras hold one `"Camera"`, given to the first scene that opens. `EditorContext::OpenScene`
-  restores the scene's camera, or frames a scene shown for the first time (`EditorViewport::FrameScene`: along the
+  restores the scene's camera, or frames a scene shown for the first time (`SceneView::FrameScene` of view 1: along the
   scene's primary camera, `EditorCamera::FitBounds` on what renders, `SceneBounds`), again once meshes that were still
   loading arrive unless the camera moved. `ResolveViewportView` picks the camera: the scene's primary camera while
   playing (the editor camera with a notice when there is none), the editor camera when editing or simulating. Views of
@@ -4492,6 +4508,56 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky, and the
   game's screen-space text is hidden unless `ShowGameUI` is on (`GetViewportRenderOptions`). Without a project the
   context keeps an asset manager with only the built-in assets active, so built-in meshes render.
+- **Four views** (`Editor/SceneView`): the Scene view shows one, two or four `SceneView`s by its layout (`SceneLayout`:
+  Single, Side by Side, Stacked, Quad as Blender's, `EditorViewport::SetLayout`, `ComputeViewRects` with the split, a
+  view maximized alone by `ToggleMaximized`). Each view has its own editor camera and cameras per scene, its own
+  `ViewportSettings` (slots 2 to 4 start at Medium quality), renderer, size and pick; the tools' settings are shared.
+  `GetCamera()` and `GetSettings()` are the *active* view's (`SetActiveView`: a view the layout shows), which code that
+  knows one view means (the Inspector, streaming around the camera, thumbnails); what belongs to a view is reached
+  through `GetView(slot)` (the canvas mode is slot 1's). A view a layout shows that another layout prepared, or none
+  (`SceneView::GetPreparedLayout`), takes that layout's role (Side by Side: 2 Top; Stacked: 2 Front; Quad: 2 Top, 3
+  Front, 4 Right, locked) at view 1's target, distance and clip planes (`EditorViewport::PrepareView`, no walk of the
+  scene); a layout shown again keeps its views' cameras (Quad, Single, Quad), and so does a maximized view's return.
+  Quad returns, when left, to the layout it was entered from (`GetLayoutBeforeQuad`). The state file keeps slot 1 where
+  files before the views had it (`"Camera"`, `"Cameras"`, the flat `"Settings"`, so older editors still read it) and
+  adds `"Views"` (slots 2 to 4, `SceneView::ToJson`), `"Layout"`, `"ActiveView"`, `"Split"` and `"Maximized"` (the
+  layout a maximized view returns to), each view's `"PreparedFor"` naming the layout it was prepared for; a file without
+  them opens one view with the others' defaults, and any invalid part fails the load, changing nothing. Opening a scene
+  gives every view its camera of it, and a prepared view without one centers on view 1
+  (`EditorViewport::CenterOnFirstView`), again when view 1 is framed again once its meshes arrived, unless the view
+  moved meanwhile. What views cost: `PerfGPU.Editor.QuadView*` (`EditorViewsPerfTests.cpp`) times the frames of an
+  in-process 1920 x 1080 editor on the showcase at Medium in Single, in Quad and in Quad beside the docked Game view
+  while playing, checking by the renderers' `GetRenderCount` that every view shown (and only those) rendered every
+  measured frame; the frame times are provisional, the ratio `QuadToSingle` has a budget. Every view's renderer reports
+  its texture needs to the one `TextureStreamer`, which keeps the finest level any of them asked for
+  (`GPU.Editor.Views`: a texture seen up close only in view 4 and far away in view 1 reaches level 0).
+- **Hidden views let their GPU memory go:** every view's renderer belongs to its `SceneView`, which the panel marks
+  shown in every frame it draws it (`MarkShown`). Once a view has not been shown for `c_HiddenViewReleaseSeconds` (5 s:
+  behind the Game tab, collapsed, closed), `EditorContext::Update` (`EditorViewport::ReleaseHiddenViews`,
+  `SceneView::ReleaseIfHiddenSince`) frees its targets, sun cascades, probes and GI
+  (`ViewportRenderer::ReleaseTargets`); the delay keeps a quick tab switch from losing the temporal history and the GI's
+  warm-up, and the next frame that shows the view makes them again. The views a maximized view hides count as shown for
+  as long as it lasts (the active view's last shown time), so a return to the layout finds them warm. A renderer never
+  shown (tests render through it directly) is left alone, and tests set the clock (`EditorViewport::SetClock`).
+  `GPU.Editor.Views` records what a 1600 x 900 view behind the Game tab releases at High with GI against the quality
+  chip's estimate (`GetQualityMemoryBytes`), and that the quad's views let go after a Quad to Single switch, keep
+  rendering in Play mode and let go behind the Game tab while it plays.
+- **Projections and axis views** (`EditorCamera`): the editor camera projects in perspective or orthographically
+  (`CameraProjection`). An orthographic view is `2 * distance * tan(fov / 2)` high (`GetOrthographicHeight`: what the
+  perspective view shows at the target), so switching keeps the framing and the wheel zooms it. Its eye does not follow
+  the zoom (`GetEyeDistance`): it sits `GetOrthographicDepth` behind the target (set by `Focus` and `FitBounds` from the
+  framed bounds, so nothing framed lies behind the near plane) and at least `c_MinOrthographicEyeDepth` (50 m, what
+  stands above a zoomed-in target stays in front of the near plane), capped at the middle of the clip range so the
+  target never leaves it; the eye stays near the content, as the sun's cascades split by depth from it. Numpad 9 turns
+  an axis view to its opposite axis and a free one half way round (`ShowOppositeSide`, its pitch kept). Axis views
+  (`SceneViewAxis`, `SetAxisView`) look along a world axis as Blender's numpad views do: Front along -Z from +Z, Right
+  along -X from +X, Top down from +Y with -Z up the screen; only Top and Bottom reach a pitch of 90 degrees (free views
+  stay within `c_MaxPitch`, and `FromJson` refuses more). With Auto Perspective an axis view turns a perspective view
+  orthographic (`IsAxisMadeOrthographic`), and orbiting or flying away (`Orbit`, `OrbitAround`, `OrbitStep`, `Look`)
+  returns it to perspective; a projection the person chose (`SetProjection`, `ToggleProjection`) stays. `SetOrientation`
+  and `LookAt` leave an axis view keeping the projection. A view can lock its rotation (`IsRotationLocked`: its orbit
+  and fly drags pan, which the panel decides). The camera's JSON adds `Projection`, `Axis`, `AxisMadeOrthographic`,
+  `OrthographicDepth` and `Locked`; documents without them load as perspective free views.
 
 ### Templates and recent projects
 
@@ -4603,12 +4669,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   chips that pass its width on rows under the first, the toolbar growing by those rows: `UI::ChipStrip`, so every chip
   stays in reach); clicking a chip does not focus the panel; "Game camera" (F8, `ViewportSettings::PilotGameCamera`)
   looks through the scene's primary camera with the editor's overlays, leaving the editor camera where it was. The
-  toolbar's bottom border takes the play state's color while the scene runs. A debug view shows a legend at the image's
-  bottom left (`UI::Legend`: its colors with the number of entities in view per color, counts aligned in a column, and
+  view's name ("Perspective", "Top · Orthographic", "Game camera"; a lock while its rotation is locked) is a text box in
+  the image's top left corner (`Panels/SceneViewMenu`, probe `Viewport.Label.1`) whose click opens the view menu:
+  perspective or orthographic, the six axis views, Lock rotation, Frame Selection, Frame All and Game camera, each with
+  its key, so a keyboard without a numpad reaches the axes; a click on it never picks, and the stats overlay goes under
+  it. The toolbar's bottom border takes the play state's color while the scene runs. A debug view shows a legend at the
+  image's bottom left (`UI::Legend`: its colors with the number of entities in view per color, counts aligned in a column, and
   the placeholder boxes). The
   selection outline is the theme's accent and the debug views use its meanings (`ViewportToolSettings::SelectionColor` and
   `DebugColors`, set by the UI, not saved).
-  Clicks pick without blocking (`EditorViewport::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
+  Clicks pick without blocking (`SceneView::RequestPick` reads one pixel of the entity-ID buffer; Ctrl toggles,
   Shift adds, empty space clears), as in Blender on the release of a press that did not move past ImGui's drag
   threshold, at the press (`ViewportPanel::UpdateClickPick`): a press on a handle (known once the gizmo saw it in the
   press's frame: `ViewportGizmoTool::Draw` says whether a handle of the view's own gizmo is, from
@@ -4642,6 +4712,32 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   wins. The handle under the mouse is drawn in the theme's accent, opaque, its lines `c_GizmoHoveredLineScale` (1.5)
   times as thick (`Style::HoveredLineThicknessScale`). A gizmo behind the camera is neither drawn nor picked (ImGuizmo
   tells it by clip-space w: reversed-Z depth is positive on both sides).
+- **Sub-views:** the Scene panel lays out the views its layout shows (`ViewportPanel::LayOutSubViews` over
+  `EditorViewport::ComputeViewRects`, whole pixels, a gap of a seventh of the font size between them), each a `SubView`
+  of its own: image rectangle (probes `Viewport.Image`, `Viewport.Image.2` to `.4`), pending click, camera drag, tools,
+  pick, placement ghost, agent flash, legend and stats, everything it draws clipped to its rectangle. Splitters
+  (`Viewport.Splitter.Column`, `.Row`) move `EditorViewport::SetSplit`, every view keeping at least
+  `ViewportPanel::c_MinSubViewInFontSizes` (8) text heights beside its half of the gap. A press in a view makes it the
+  active one (the toolbar's chips, framing and commands then act on it; an outline in the accent marks it while several
+  show). The keys go to the view under the mouse, else to the active one while the panel has the focus
+  (`FindKeyTarget`); a view with a camera drag or a tool operation keeps them, and its drag stays with it outside its
+  rectangle. The layout chip (`Viewport.Layout`, items `Viewport.Layout.<layout>`), Ctrl+Alt+Q
+  (`viewport.toggleQuadView`, Quad and back to the layout it came from) and Ctrl+Space (`viewport.maximizeView`, the
+  view under the mouse alone and back) run `viewport.setLayout` with the UI origin. In a view whose rotation is locked,
+  orbit and fly pan, and the keys that turn a view (`HandleKeys`' `turned` camera) turn the first shown view that is not
+  locked, as Blender's quad view does; zoom and pan steps (`viewport.zoomStepIn`, `viewport.panStepLeft`... numpad + and
+  -, Ctrl + numpad 2, 4, 6, 8) move the view under the mouse. A click that activates another view and a splitter's
+  release run `viewport.setLayout` (`activeView`, `split`) with the UI origin, so the activity journal shows them as it
+  shows what agents do; the layout chip shows a maximized layout (`Quad · maximized`) and its menu's
+  `Viewport.Layout.Maximize` maximizes or restores. Each view's label (`Viewport.Label.<slot>`, its color the accent for
+  the active view of several) opens its menu (`SceneViewMenu`), whose "This view shows" toggles change that view's
+  `ViewportSettings` without activating it. The canvas mode shows view 1 alone and keeps the layout; in Play mode every
+  shown view keeps rendering, each at its quality. A view's `ViewportToolContext::GizmoEnabled` is off while another
+  view is hovered or has an operation or a camera drag running, so a handle of one view that reaches over a neighbour's
+  edge is never grabbed from the neighbour. With the mouse over no view the gizmos stay enabled (a disabled ImGuizmo
+  draws grey, so they look as in one view) except in the frame of a left press, the only frame ImGuizmo starts a drag
+  in: a press on the toolbar or a splitter grabs no handle that reaches under it. A hidden view resets only tools that
+  drew since their last reset (`SubView::ToolsDrawn`): a tool that never drew knows no view.
 - **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
   (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
@@ -4683,8 +4779,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   its own with rest poses, cached per content stamp), deferring (at most 300 frames, then `boundsPending`) while what they
   draw loads; `bounds: false` answers at once.
 - **View commands** change no scene data and record no undo: `camera.get`, `camera.set {position, target, yaw, pitch,
-  distance, fov, near, far, flySpeed}` (position + target looks from one at the other) and `camera.focus {entities?}`
-  (frames them, or the whole scene). `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
+  distance, fov, near, far, flySpeed, projection, axis, locked}` (position + target looks from one at the other; `axis`
+  looks along a world axis and conflicts with yaw, pitch and position + target, turning the view orthographic unless
+  `projection` is given; `camera.get` adds `projection`, `orthographicHeight`, `axis` and `locked`) and `camera.focus
+  {entities?}` (frames them, or the whole scene). `viewport.getLayout` and `viewport.setLayout {layout?, maximized?, activeView?,
+  split?}` (Session) read and change the Scene view's layout of views; `setLayout` checks everything before it changes
+  anything (a view to maximize or activate must show) and answers like `getLayout`. `camera.get`, `camera.set`,
+  `camera.focus`, `viewport.getSettings`, `viewport.setSettings`, `viewport.capture`, `scene.raycast` and `asset.place`
+  take `view` (1 to 4, default the active view: `ReadViewParameter` in `Editor/Commands/ViewLayoutCommands`) and their
+  answers name the view they used (`view`; `sceneView` for captures, whose `view` describes the camera; `null` where no
+  view was used: a ray, a point, the scene's camera); a `view` without a pixel or with camera `"scene"` is refused.
+  `viewport.setSettings` matches enum values without regard to case against its schema (`MatchEnumCase`).
+  `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
   fov?, overlays?, debugView?: "none" | "streaming" | "lod" | "mip" | "motion" | "shadows" | "lighting" | "ao" | "indirect" |
   "luminance" | "albedo" | "voxels" | "gi" | "open" | "probes" (global illumination's voxels, its bounce light on white
   surfaces, the share of the sky surfaces see and its probes, with `debugView.globalIllumination` and a wait for the
@@ -5080,12 +5186,12 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   viewport's Snap, Ctrl inverting it). The gizmo and camera controls are off meanwhile; the selection's shortcuts
   (Delete, Ctrl+D, F2...) work. The wheel zooms about the pointer, a middle drag pans, F frames the selected element and
   Home shows the whole canvas (`CanvasEdit::CanvasFraming`: zoom 0.1-32 times the fit, a quarter of the panel always
-  showing canvas). Zooming never lays the canvas out again: the game's screen stays the fit (`EditorViewport::GetSize`,
-  which `ui.layout`, the Inspector's pixels and captures read), the viewport renders only the visible part, through the
-  camera cropped to it (`CanvasEdit::CropCamera`: the same picture magnified, its `VerticalFOV` widened to the symmetric
-  frustum that holds the crop, which shadow cascades, LOD and mip streaming assume), and the screen-space UI is drawn
-  magnified through `SceneRenderOptions::ScreenView` (`SceneScreenView`: the screen's size, zoom and offset in the
-  image, honored by `TextRenderer` and the overlay passes).
+  showing canvas). Zooming never lays the canvas out again: the game's screen stays the fit (view 1's
+  `SceneView::GetSize`, which `ui.layout`, the Inspector's pixels and captures read), the viewport renders only the
+  visible part, through the camera cropped to it (`CanvasEdit::CropCamera`: the same picture magnified, its
+  `VerticalFOV` widened to the symmetric frustum that holds the crop, which shadow cascades, LOD and mip streaming
+  assume), and the screen-space UI is drawn magnified through `SceneRenderOptions::ScreenView` (`SceneScreenView`: the
+  screen's size, zoom and offset in the image, honored by `TextRenderer` and the overlay passes).
 
 ### Output paths
 
@@ -5335,7 +5441,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Viewport.Quality`, whose popup also opens Graphics Quality: the project's by default, or a preset of the person's for
   that view) for the editor camera and at the game's for the scene's camera ("Game
   camera", the canvas mode: `GetSceneViewQuality`; the chip then names the game's preset and shows the view's own
-  muted), captures at the quality of the view they show unless `viewport.capture {quality}` asks for one. Thumbnails
+  muted; its tooltip names the GPU memory the quality's rows hold in the active view at its size,
+  `GetQualityMemoryBytes`: the rows' `MemoryBytes` summed), captures at the quality of the view they show unless `viewport.capture {quality}` asks for one. Thumbnails
   and the probe bake draw with `SceneRendererSpecification::ForThumbnails()` and `ForBake()`, 0.6.0's values, whatever
   anyone chose: a bake never depends on a person's settings. Thumbnails draw through the CPU path (`GPUDriven` Off,
   the same pixels): a thumbnail's few objects gain nothing from the GPU's culling, whose fixed costs per frame and per
@@ -8095,7 +8202,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 ### Overlays
 
 - Overlays (`SceneRenderOptions`, all off by default) are drawn after post-processing with exact display
-  colors into the output texture (then copied into an external target): the infinite ground grid, the
+  colors into the output texture (then copied into an external target): the infinite grid (on the ground, or on the
+  plane x = 0 or z = 0 that an axis view faces: `SceneRenderOptions::GridPlane`, carried in `GridParameters::Plane`; its
+  levels go by `GridMajorEvery`, each faded in as the one below grows denser than a few pixels, so some level shows at
+  any zoom, and `GridFadeDistance` 0 never fades; the editor fades perspective views at `max(100 m, 10 * orbit
+  distance)` and orthographic ones not at all: `ViewportView::SetEditorGrid`), the
   selection outline (from the entity-ID buffer, so alpha-blended surfaces get none; glass writes its ids and is
   outlined) and `DebugDraw` line
   lists, depth-tested against the scene or always on top. Fill a `DebugDraw` each frame (gameplay

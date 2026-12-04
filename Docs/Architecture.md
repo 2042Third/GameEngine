@@ -3401,7 +3401,7 @@ is the `strata-scripting` skill. The layers:
   (`CMake/StrataCopySamples.cmake`, without local `.strata` data); `project.openSample` copies one, again without its
   `.strata`, into a new directory and opens the copy, so the shipped sample never changes; a sample's picture (the index's
   `Picture`) is its launcher card's image and the copy's first thumbnail. Opening a scene restores the editor camera it was last shown with (stored per
-  scene handle in the viewport state) or frames what it renders (`EditorViewport::FrameScene`, `SceneBounds`).
+  scene handle in the viewport state) or frames what it renders (`SceneView::FrameScene`, `SceneBounds`; the layouts' other views center on the first, `EditorViewport::CenterOnFirstView`).
   `GetActiveScene` is the running copy while playing, else the edited scene. The **inspection target** says what the
   inspectors show: the selected entities, or one asset (`SetInspectedAsset`, from the Content Browser or
   `selection.set {asset}`), which keeps the entities selected. Selecting an entity, deleting the asset or closing the

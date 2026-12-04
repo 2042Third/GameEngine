@@ -1,0 +1,870 @@
+#include <doctest/doctest.h>
+
+#include "Editor/CommandJournal.h"
+#include "Editor/EditorCamera.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/HarnessEditor.h"
+#include "Editor/ImGuiHarness.h"
+#include "Editor/SceneView.h"
+#include "Editor/SceneViewActions.h"
+#include "Panels/ViewportPanel.h"
+#include "Panels/ViewportTool.h"
+#include "UI/EditorPanelRegistry.h"
+#include "UI/ItemProbe.h"
+#include "UI/Theme.h"
+
+#include <Strata/Core/FileSystem.h>
+#include <Strata/Input/Input.h>
+#include <Strata/Renderer/RendererQuality.h>
+
+#include <glm/glm.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
+
+#include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+namespace
+{
+
+	// The Scene view of an editor at 1920 x 1080 in a new project with a selected entity at the camera's target, the mouse on
+	// the image away from the entity's gizmo.
+	class SceneViews
+	{
+	public:
+		SceneViews()
+			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f })
+		{
+			m_Editor.Frames(1);
+			const std::filesystem::path directory = CreateTemporaryDirectory("SceneViews") / "Views";
+			m_Editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Views" }, { "template", "basic3d" } });
+			m_Editor.Frames(2);
+			const glm::vec3 target = GetCamera().GetTarget();
+			m_EntityPosition = target;
+			const nlohmann::json created = m_Editor.Run("entity.create", { { "name", "ViewsTarget" },
+				{ "components", { { "Transform", { { "Translation", { target.x, target.y, target.z } } } } } } });
+			m_Entity = created["id"];
+			m_Editor.Run("selection.set", { { "entities", nlohmann::json::array({ m_Entity }) } });
+			m_Panel = m_Editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+			REQUIRE(m_Panel);
+			m_Editor.Frames(2);
+			HoverImage();
+		}
+
+		HarnessEditor& GetEditor() { return m_Editor; }
+		ViewportPanel& GetPanel() { return *m_Panel; }
+		EditorViewport& GetViewport() { return m_Editor.Context().GetViewport(); }
+
+		// The middle of view `slot`'s image.
+		ImVec2 GetCenter(uint32_t slot) const
+		{
+			const ViewportImageArea& image = m_Panel->GetImageArea(slot);
+			return ImVec2(image.Min.x + image.Size.x * 0.5f, image.Min.y + image.Size.y * 0.5f);
+		}
+
+		void Hover(uint32_t slot)
+		{
+			m_Editor.Harness.MoveMouse(GetCenter(slot));
+			m_Editor.Frames(2);
+		}
+
+		void SetLayout(const nlohmann::json& parameters)
+		{
+			m_Editor.Run("viewport.setLayout", parameters);
+			m_Editor.Frames(2);
+		}
+		EditorContext& GetContext() { return m_Editor.Context(); }
+		EditorCamera& GetCamera() { return m_Editor.Context().GetViewport().GetCamera(); }
+
+		void HoverImage()
+		{
+			const ViewportImageArea& image = m_Panel->GetImageArea();
+			m_Editor.Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x * 0.3f, image.Min.y + image.Size.y * 0.7f));
+			m_Editor.Frames(2);
+		}
+
+		// Presses and releases a key, with modifiers held around it.
+		void Tap(ImGuiKey key, std::initializer_list<ImGuiKey> modifiers = {})
+		{
+			for (ImGuiKey modifier : modifiers)
+				m_Editor.Harness.SetKey(modifier, true);
+			m_Editor.Harness.SetKey(key, true);
+			m_Editor.Frames(1);
+			m_Editor.Harness.SetKey(key, false);
+			for (ImGuiKey modifier : modifiers)
+				m_Editor.Harness.SetKey(modifier, false);
+			m_Editor.Frames(2);
+		}
+
+		const glm::vec3& GetEntityPosition() const { return m_EntityPosition; }
+
+		// A drag from `start` by `offset` in six steps with `button`, `modifier` held around it (ImGuiKey_None: none).
+		void Drag(ImVec2 start, ImVec2 offset, ImGuiMouseButton button, ImGuiKey modifier = ImGuiKey_None, const std::function<void()>& eachStep = {})
+		{
+			m_Editor.Harness.MoveMouse(start);
+			if (modifier != ImGuiKey_None)
+				m_Editor.Harness.SetKey(modifier, true);
+			m_Editor.Frames(1);
+			m_Editor.Harness.SetMouseButton(button, true);
+			m_Editor.Frames(1);
+			for (int step = 1; step <= 6; step++)
+			{
+				const float t = static_cast<float>(step) / 6.0f;
+				m_Editor.Harness.MoveMouse(ImVec2(start.x + offset.x * t, start.y + offset.y * t));
+				m_Editor.Frames(1);
+				if (eachStep)
+					eachStep();
+			}
+			m_Editor.Harness.SetMouseButton(button, false);
+			if (modifier != ImGuiKey_None)
+				m_Editor.Harness.SetKey(modifier, false);
+			m_Editor.Frames(2);
+		}
+
+		std::string GetLabel() const
+		{
+			const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Label.1");
+			REQUIRE(label);
+			return label->Text;
+		}
+
+	private:
+		HarnessEditor m_Editor;
+		ViewportPanel* m_Panel = nullptr;
+		nlohmann::json m_Entity;
+		glm::vec3 m_EntityPosition { 0.0f };
+	};
+
+	bool IsNear(float a, float b)
+	{
+		return std::abs(a - b) < 1e-3f;
+	}
+
+	bool HasProbe(const char* key)
+	{
+		return UI::ItemProbe::Find(key).has_value();
+	}
+
+	// A tool that records what its view gave it in the last frame.
+	class RecordingTool : public ViewportTool
+	{
+	public:
+		struct Seen
+		{
+			bool Hovered = false;
+			bool GizmoEnabled = false;
+		};
+
+		explicit RecordingTool(std::shared_ptr<Seen> seen)
+			: m_Seen(std::move(seen))
+		{
+		}
+
+		ViewportToolInput HandleInput(const ViewportToolContext& context) override
+		{
+			m_Seen->Hovered = context.Hovered;
+			m_Seen->GizmoEnabled = context.GizmoEnabled;
+			return {};
+		}
+
+		bool IsActive() const override { return false; }
+		void Reset(EditorContext&) override {}
+	private:
+		std::shared_ptr<Seen> m_Seen;
+	};
+
+}
+
+TEST_SUITE("Editor.UI.Views")
+{
+	TEST_CASE("The numpad turns the Scene view to the axes, steps its orbit and toggles its projection, as the label names it")
+	{
+		SceneViews views;
+		EditorCamera& camera = views.GetCamera();
+		CHECK(views.GetLabel() == "Perspective");
+
+		// Numpad 7 looks down, orthographic (Auto Perspective); Ctrl+Numpad 7 up from below.
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK(camera.GetAxis() == SceneViewAxis::Top);
+		CHECK(camera.IsOrthographic());
+		CHECK(views.GetLabel() == "Top \xC2\xB7 Orthographic");
+		views.Tap(ImGuiKey_Keypad7, { ImGuiMod_Ctrl });
+		CHECK(camera.GetAxis() == SceneViewAxis::Bottom);
+		views.Tap(ImGuiKey_Keypad1);
+		CHECK(camera.GetAxis() == SceneViewAxis::Front);
+		CHECK(views.GetLabel() == "Front \xC2\xB7 Orthographic");
+		views.Tap(ImGuiKey_Keypad1, { ImGuiMod_Ctrl });
+		CHECK(camera.GetAxis() == SceneViewAxis::Back);
+		views.Tap(ImGuiKey_Keypad3);
+		CHECK(camera.GetAxis() == SceneViewAxis::Right);
+		views.Tap(ImGuiKey_Keypad3, { ImGuiMod_Ctrl });
+		CHECK(camera.GetAxis() == SceneViewAxis::Left);
+		// Numpad 9 shows the other side.
+		views.Tap(ImGuiKey_Keypad9);
+		CHECK(camera.GetAxis() == SceneViewAxis::Right);
+
+		// An orbit step leaves the axis and returns to perspective, 15 degrees on.
+		const float yaw = camera.GetYaw();
+		views.Tap(ImGuiKey_Keypad4);
+		CHECK(camera.GetAxis() == SceneViewAxis::Free);
+		CHECK_FALSE(camera.IsOrthographic());
+		CHECK(IsNear(camera.GetYaw(), yaw + 15.0f));
+		views.Tap(ImGuiKey_Keypad6);
+		CHECK(IsNear(camera.GetYaw(), yaw));
+		const float pitch = camera.GetPitch();
+		views.Tap(ImGuiKey_Keypad8);
+		CHECK(IsNear(camera.GetPitch(), pitch + 15.0f));
+		views.Tap(ImGuiKey_Keypad2);
+		CHECK(IsNear(camera.GetPitch(), pitch));
+		CHECK(views.GetLabel() == "Perspective");
+
+		// Numpad 5 toggles the projection, which an orbit step then keeps.
+		views.Tap(ImGuiKey_Keypad5);
+		CHECK(camera.IsOrthographic());
+		CHECK(views.GetLabel() == "Orthographic");
+		views.Tap(ImGuiKey_Keypad4);
+		CHECK(camera.IsOrthographic());
+		views.Tap(ImGuiKey_Keypad5);
+		CHECK_FALSE(camera.IsOrthographic());
+
+		// Numpad 0 is the game camera, as F8 is, and a view key returns to the editor camera.
+		ViewportSettings& settings = views.GetContext().GetViewport().GetSettings();
+		REQUIRE_FALSE(settings.PilotGameCamera);
+		views.Tap(ImGuiKey_Keypad0);
+		CHECK(settings.PilotGameCamera);
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK_FALSE(settings.PilotGameCamera);
+		CHECK(camera.GetAxis() == SceneViewAxis::Top);
+
+		// Numpad . frames the selection, as F does.
+		const glm::vec3 entity = views.GetEntityPosition();
+		camera.SetTarget(entity + glm::vec3(50.0f, 0.0f, 0.0f));
+		views.Tap(ImGuiKey_KeypadDecimal);
+		CHECK(glm::length(camera.GetTarget() - entity) < 1.0f);
+	}
+
+	TEST_CASE("A numpad key while the mouse is over the Hierarchy turns no view, even when the Scene view had the keyboard")
+	{
+		SceneViews views;
+		EditorCamera& camera = views.GetCamera();
+		HarnessEditor& editor = views.GetEditor();
+		// A click on the image gives the Scene view the keyboard focus.
+		views.HoverImage();
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, false);
+		editor.Frames(2);
+		ImGuiWindow* hierarchy = editor.FindPanelWindow(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		const ImVec2 inside(hierarchy->Pos.x + hierarchy->Size.x * 0.5f, hierarchy->Pos.y + hierarchy->Size.y * 0.6f);
+		editor.Harness.MoveMouse(inside);
+		editor.Frames(2);
+		const float yaw = camera.GetYaw();
+		views.Tap(ImGuiKey_Keypad7);
+		views.Tap(ImGuiKey_Keypad4);
+		views.Tap(ImGuiKey_Keypad5);
+		CHECK(camera.GetAxis() == SceneViewAxis::Free);
+		CHECK_FALSE(camera.IsOrthographic());
+		CHECK(camera.GetYaw() == yaw);
+		// Over the image the same key turns the view.
+		views.HoverImage();
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK(camera.GetAxis() == SceneViewAxis::Top);
+	}
+
+	TEST_CASE("The label's view menu turns the view without a numpad, and a click on the label neither picks nor clears")
+	{
+		SceneViews views;
+		EditorCamera& camera = views.GetCamera();
+		HarnessEditor& editor = views.GetEditor();
+		EditorContext& context = views.GetContext();
+		REQUIRE(context.GetSelection().size() == 1);
+
+		// A click on the label opens the menu and keeps the selection (a click on empty image would clear it).
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		editor.Frames(2);
+		CHECK(context.GetSelection().size() == 1);
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.Right"));
+		editor.Frames(2);
+		CHECK(camera.GetAxis() == SceneViewAxis::Right);
+		CHECK(camera.IsOrthographic());
+		CHECK(context.GetSelection().size() == 1);
+		CHECK(views.GetLabel() == "Right \xC2\xB7 Orthographic");
+
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.Perspective"));
+		editor.Frames(2);
+		CHECK_FALSE(camera.IsOrthographic());
+		CHECK(camera.GetAxis() == SceneViewAxis::Right);
+		CHECK(views.GetLabel() == "Right \xC2\xB7 Perspective");
+
+		// Lock rotation: the label shows the lock.
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.Lock"));
+		editor.Frames(2);
+		CHECK(camera.IsRotationLocked());
+		CHECK(views.GetLabel().find("Right") != std::string::npos);
+		CHECK(views.GetLabel() != "Right \xC2\xB7 Perspective");
+
+		// Frame Selection from the menu.
+		const glm::vec3 entity = views.GetEntityPosition();
+		camera.SetTarget(entity + glm::vec3(0.0f, 0.0f, 40.0f));
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.FrameSelection"));
+		editor.Frames(2);
+		CHECK(glm::length(camera.GetTarget() - entity) < 1.0f);
+		CHECK(context.GetSelection().size() == 1);
+
+		// The game camera from the menu.
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.GameCamera"));
+		editor.Frames(2);
+		CHECK(context.GetViewport().GetSettings().PilotGameCamera);
+		// The menu's Game camera names the label.
+		CHECK(views.GetLabel() == "Game camera");
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.GameCamera"));
+		editor.Frames(2);
+		CHECK_FALSE(context.GetViewport().GetSettings().PilotGameCamera);
+		CHECK(context.GetSelection().size() == 1);
+	}
+
+	TEST_CASE("Ctrl+Alt+Q shows four views and back, and the layout chip chooses a layout through viewport.setLayout")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		CHECK(HasProbe("Viewport.Image"));
+		CHECK_FALSE(HasProbe("Viewport.Image.2"));
+
+		views.Tap(ImGuiKey_Q, { ImGuiMod_Ctrl, ImGuiMod_Alt });
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		for (const char* probe : { "Viewport.Image", "Viewport.Image.2", "Viewport.Image.3", "Viewport.Image.4" })
+		{
+			CAPTURE(probe);
+			CHECK(HasProbe(probe));
+		}
+		// Blender's quad: Top upper left, the perspective view upper right, Front lower left, Right lower right.
+		const ViewportImageArea& first = views.GetPanel().GetImageArea(1);
+		const ViewportImageArea& top = views.GetPanel().GetImageArea(2);
+		const ViewportImageArea& front = views.GetPanel().GetImageArea(3);
+		CHECK(top.Min.x < first.Min.x);
+		CHECK(top.Min.y == first.Min.y);
+		CHECK(front.Min.y > top.Min.y + top.Size.y);
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(viewport.GetView(4).GetCamera().GetAxis() == SceneViewAxis::Right);
+		CHECK(viewport.GetView(4).GetCamera().IsRotationLocked());
+		// The key ran the command as the person's.
+		const auto& entries = views.GetContext().GetJournal().GetEntries();
+		REQUIRE_FALSE(entries.empty());
+		CHECK(entries.back().Command == "viewport.setLayout");
+		CHECK(entries.back().Source == CommandSource::UI);
+
+		views.HoverImage();
+		views.Tap(ImGuiKey_Q, { ImGuiMod_Ctrl, ImGuiMod_Alt });
+		CHECK(viewport.GetLayout() == SceneLayout::Single);
+		CHECK(HasProbe("Viewport.Image"));
+		CHECK_FALSE(HasProbe("Viewport.Image.2"));
+		CHECK(views.GetPanel().GetImageArea(2).Size == glm::vec2(0.0f));
+
+		// The chip's menu.
+		REQUIRE(editor.Click("Viewport.Layout"));
+		REQUIRE(editor.Click("Viewport.Layout.sideBySide"));
+		editor.Frames(2);
+		CHECK(viewport.GetLayout() == SceneLayout::SideBySide);
+		CHECK(HasProbe("Viewport.Image.2"));
+		CHECK_FALSE(HasProbe("Viewport.Image.3"));
+		CHECK(entries.back().Command == "viewport.setLayout");
+		// Quad, entered from Side by Side, returns there.
+		views.Hover(1);
+		views.Tap(ImGuiKey_Q, { ImGuiMod_Ctrl, ImGuiMod_Alt });
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		views.Hover(1);
+		views.Tap(ImGuiKey_Q, { ImGuiMod_Ctrl, ImGuiMod_Alt });
+		CHECK(viewport.GetLayout() == SceneLayout::SideBySide);
+	}
+
+	TEST_CASE("Ctrl+Space shows the view under the mouse alone and the next press returns to the layout")
+	{
+		SceneViews views;
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "quad" } });
+		const glm::vec2 quarter = views.GetPanel().GetImageArea(3).Size;
+
+		views.Hover(3);
+		views.Tap(ImGuiKey_Space, { ImGuiMod_Ctrl });
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 3 });
+		CHECK(viewport.GetMaximizedFrom() == SceneLayout::Quad);
+		CHECK(viewport.GetActiveViewSlot() == 3);
+		CHECK(HasProbe("Viewport.Image.3"));
+		CHECK_FALSE(HasProbe("Viewport.Image"));
+		CHECK_FALSE(HasProbe("Viewport.Image.2"));
+		CHECK(views.GetPanel().GetImageArea(3).Size.x > quarter.x * 1.9f);
+
+		views.Hover(3);
+		views.Tap(ImGuiKey_Space, { ImGuiMod_Ctrl });
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		CHECK_FALSE(viewport.GetMaximizedFrom());
+		CHECK(HasProbe("Viewport.Image.2"));
+		CHECK(views.GetPanel().GetImageArea(3).Size == quarter);
+	}
+
+	TEST_CASE("Keys go to the view under the mouse, a click makes a view the active one, and the chips show the active view's settings")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "sideBySide" } });
+		const EditorCamera first = viewport.GetView(1).GetCamera();
+
+		views.Hover(2);
+		views.Tap(ImGuiKey_Keypad1);
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Front);
+		CHECK(viewport.GetView(1).GetCamera() == first);
+		views.Hover(1);
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Front);
+		CHECK(viewport.GetActiveViewSlot() == 1); // Hovering leaves the active view
+
+		// A click in view 2 makes it the active one: the toolbar's chips change its settings.
+		const ViewportImageArea& secondImage = views.GetPanel().GetImageArea(2);
+		editor.ClickAt(ImVec2(secondImage.Min.x + secondImage.Size.x * 0.8f, secondImage.Min.y + secondImage.Size.y * 0.8f));
+		CHECK(viewport.GetActiveViewSlot() == 2);
+		REQUIRE(editor.Click("Viewport.Grid"));
+		editor.Frames(2);
+		CHECK_FALSE(viewport.GetView(2).GetSettings().ShowGrid);
+		CHECK(viewport.GetView(1).GetSettings().ShowGrid);
+		// Without a view under the mouse (over the panel's toolbar), the keys go to the active view while the panel has the focus.
+		const std::optional<UI::ItemProbe::Item> chip = UI::ItemProbe::Find("Viewport.Grid");
+		REQUIRE(chip);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
+		editor.Harness.MoveMouse(chip->GetCenter());
+		editor.Frames(2);
+		views.Tap(ImGuiKey_Keypad3);
+		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Right);
+		CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Top);
+	}
+
+	TEST_CASE("A camera drag that leaves its view stays with it, and only the hovered view's gizmo takes the mouse")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "sideBySide" } });
+		auto firstSeen = std::make_shared<RecordingTool::Seen>();
+		auto secondSeen = std::make_shared<RecordingTool::Seen>();
+		views.GetPanel().GetTools(1).push_back(CreateScope<RecordingTool>(firstSeen));
+		views.GetPanel().GetTools(2).push_back(CreateScope<RecordingTool>(secondSeen));
+
+		views.Hover(2);
+		CHECK(secondSeen->Hovered);
+		CHECK(secondSeen->GizmoEnabled);
+		CHECK_FALSE(firstSeen->Hovered);
+		CHECK_FALSE(firstSeen->GizmoEnabled); // A handle of view 1 reaching over the edge is never grabbed from view 2
+
+		// A middle drag (pan) from view 1 into view 2 and beyond moves only view 1's camera.
+		const EditorCamera second = viewport.GetView(2).GetCamera();
+		const glm::vec3 target = viewport.GetView(1).GetCamera().GetTarget();
+		const ImVec2 start = views.GetCenter(1);
+		const ImVec2 end = views.GetCenter(2);
+		editor.Harness.MoveMouse(start);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 8; step++)
+		{
+			const float t = static_cast<float>(step) / 8.0f;
+			editor.Harness.MoveMouse(ImVec2(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t));
+			editor.Frames(1);
+			// While view 1's drag runs, no view's gizmo takes the mouse, view 2's neither.
+			CHECK_FALSE(secondSeen->GizmoEnabled);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, false);
+		editor.Frames(2);
+		CHECK(glm::length(viewport.GetView(1).GetCamera().GetTarget() - target) > 0.01f);
+		CHECK(viewport.GetView(2).GetCamera() == second);
+	}
+
+	TEST_CASE("The splitter moves the split, every view keeping at least 8 text heights")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "quad" } });
+		const std::optional<UI::ItemProbe::Item> column = UI::ItemProbe::Find("Viewport.Splitter.Column");
+		const std::optional<UI::ItemProbe::Item> row = UI::ItemProbe::Find("Viewport.Splitter.Row");
+		REQUIRE(column);
+		REQUIRE(row);
+
+		// Dragged far past the right edge: view 1 (upper right) keeps its minimum.
+		const ImVec2 grab((column->Min.x + column->Max.x) * 0.5f, (column->Min.y + column->Max.y) * 0.25f);
+		editor.Harness.MoveMouse(grab);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.MoveMouse(ImVec2(5000.0f, grab.y));
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		const float minimum = ViewportPanel::c_MinSubViewInFontSizes * ImGui::GetFontSize();
+		CHECK(viewport.GetSplit().x > 0.6f);
+		CHECK(views.GetPanel().GetImageArea(1).Size.x >= minimum);
+		CHECK(views.GetPanel().GetImageArea(4).Size.x >= minimum);
+
+		// The row, dragged up past the top: the upper views keep theirs.
+		const std::optional<UI::ItemProbe::Item> moved = UI::ItemProbe::Find("Viewport.Splitter.Row");
+		REQUIRE(moved);
+		const ImVec2 rowGrab((moved->Min.x + moved->Max.x) * 0.25f, (moved->Min.y + moved->Max.y) * 0.5f);
+		editor.Harness.MoveMouse(rowGrab);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.MoveMouse(ImVec2(rowGrab.x, -5000.0f));
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(viewport.GetSplit().y < 0.4f);
+		CHECK(views.GetPanel().GetImageArea(2).Size.y >= minimum);
+		CHECK(views.GetPanel().GetImageArea(1).Size.y >= minimum);
+		// Neither drag picked or cleared anything.
+		CHECK(views.GetContext().GetSelection().size() == 1);
+	}
+
+	TEST_CASE("The canvas mode shows view 1 alone and keeps the layout")
+	{
+		SceneViews views;
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "quad" }, { "activeView", 3 } });
+		viewport.GetView(1).GetSettings().CanvasMode = true;
+		views.GetEditor().Frames(2);
+		CHECK(HasProbe("Viewport.Image"));
+		CHECK_FALSE(HasProbe("Viewport.Image.2"));
+		CHECK(viewport.GetActiveViewSlot() == 1);
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		// Ctrl+Alt+Q leaves the layout alone meanwhile.
+		views.HoverImage();
+		views.Tap(ImGuiKey_Q, { ImGuiMod_Ctrl, ImGuiMod_Alt });
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		viewport.GetView(1).GetSettings().CanvasMode = false;
+		views.GetEditor().Frames(2);
+		CHECK(HasProbe("Viewport.Image.4"));
+	}
+
+	TEST_CASE("The navigation preferences: the wheel zooms to the mouse, orbits turn around the selection, axis keys keep perspective")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorCamera& camera = views.GetCamera();
+		const ViewportImageArea image = views.GetPanel().GetImageArea(1);
+		const ImVec2 corner(image.Min.x + image.Size.x * 0.9f, image.Min.y + image.Size.y * 0.15f);
+		const auto wheel = [&]()
+		{
+			editor.Harness.MoveMouse(corner);
+			editor.Frames(2);
+			editor.Harness.ScrollMouse(2.0f);
+			editor.Frames(2);
+		};
+
+		// The defaults (Blender's): the wheel dollies toward the target, which stays.
+		glm::vec3 target = camera.GetTarget();
+		wheel();
+		CHECK(glm::length(camera.GetTarget() - target) < 1e-4f);
+
+		editor.Run("preferences.set", { { "section", "Editor.Navigation" },
+			{ "value", { { "ZoomToMousePosition", true }, { "OrbitAroundSelection", true }, { "AutoPerspective", false } } } });
+		editor.Frames(1);
+		// Toward the point under the cursor: up and to the right of the view's center.
+		target = camera.GetTarget();
+		const float distance = camera.GetDistance();
+		wheel();
+		CHECK(camera.GetDistance() < distance);
+		CHECK(glm::dot(camera.GetTarget() - target, camera.GetRight()) > 0.01f);
+		CHECK(glm::dot(camera.GetTarget() - target, camera.GetUp()) > 0.01f);
+
+		// An orbit drag (Alt + left) turns around the selected entity, which keeps its place in the view.
+		editor.Run("camera.set", { { "target", { 2.0, 0.5, -3.0 } } });
+		editor.Frames(1);
+		const auto project = [&](const glm::vec3& point)
+		{
+			const glm::vec4 clip = camera.GetProjectionMatrix(image.Size.x / image.Size.y) * camera.GetViewMatrix() * glm::vec4(point, 1.0f);
+			return glm::vec2(clip) / clip.w;
+		};
+		const glm::vec2 entity = project(views.GetEntityPosition());
+		const float yaw = camera.GetYaw();
+		const ImVec2 start = views.GetCenter(1);
+		editor.Harness.MoveMouse(start);
+		editor.Harness.SetKey(ImGuiMod_Alt, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 6; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + 12.0f * static_cast<float>(step), start.y + 4.0f * static_cast<float>(step)));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Harness.SetKey(ImGuiMod_Alt, false);
+		editor.Frames(2);
+		CHECK(camera.GetYaw() != doctest::Approx(yaw));
+		CHECK(glm::length(project(views.GetEntityPosition()) - entity) < 1e-3f);
+
+		// Without Auto Perspective the Top view stays in perspective.
+		views.Hover(1);
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK(camera.GetAxis() == SceneViewAxis::Top);
+		CHECK_FALSE(camera.IsOrthographic());
+	}
+
+	TEST_CASE("The quality chip names the GPU memory the active view's quality holds at its size")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		const auto expected = [&](RendererQualityPreset preset)
+		{
+			const glm::uvec2 size = viewport.GetActiveView().GetSize();
+			const double mebibytes = static_cast<double>(GetQualityMemoryBytes(RendererQuality::GetPreset(preset), size)) / (1024.0 * 1024.0);
+			return fmt::format("At {} this view holds about {:.0f} MiB", RendererQuality::PresetToString(preset), mebibytes);
+		};
+		editor.Run("viewport.setSettings", { { "quality", "medium" } });
+		editor.Frames(2);
+		CHECK(views.GetPanel().GetQualityTooltip().find(expected(RendererQualityPreset::Medium)) != std::string::npos);
+		editor.Run("viewport.setSettings", { { "quality", "high" } });
+		editor.Frames(2);
+		CHECK(views.GetPanel().GetQualityTooltip().find(expected(RendererQualityPreset::High)) != std::string::npos);
+		// Another view of another size: its own memory.
+		views.SetLayout({ { "layout", "quad" }, { "activeView", 2 } });
+		CHECK(viewport.GetActiveViewSlot() == 2);
+		CHECK(views.GetPanel().GetQualityTooltip().find(expected(RendererQualityPreset::Medium)) != std::string::npos);
+	}
+
+	TEST_CASE("Numpad keys over a locked view zoom and pan it, and turn the first view that is not locked, as Blender's quad view does")
+	{
+		SceneViews views;
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "quad" } });
+		const EditorCamera front = viewport.GetView(3).GetCamera();
+		REQUIRE(front.IsRotationLocked());
+		REQUIRE(front.GetAxis() == SceneViewAxis::Front);
+		const float firstYaw = viewport.GetView(1).GetCamera().GetYaw();
+
+		// Numpad 4 over the locked Front view orbits view 1 (the perspective one), never the Front view.
+		views.Hover(3);
+		views.Tap(ImGuiKey_Keypad4);
+		CHECK(viewport.GetView(3).GetCamera() == front);
+		CHECK(viewport.GetView(1).GetCamera().GetYaw() == doctest::Approx(firstYaw + KeymapActions::c_OrbitStepDegrees));
+		// Numpad 7, 5 and 9 too.
+		views.Hover(3);
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Top);
+		views.Hover(3);
+		views.Tap(ImGuiKey_Keypad9);
+		CHECK(viewport.GetView(1).GetCamera().GetAxis() == SceneViewAxis::Bottom);
+		CHECK(viewport.GetView(3).GetCamera() == front);
+
+		// Zoom and pan steps move the locked view itself, keeping its axis.
+		views.Hover(3);
+		views.Tap(ImGuiKey_KeypadAdd);
+		const EditorCamera& camera = viewport.GetView(3).GetCamera();
+		CHECK(camera.GetDistance() == doctest::Approx(front.GetDistance() * EditorCamera::c_DollyPerStep));
+		views.Tap(ImGuiKey_KeypadSubtract);
+		CHECK(camera.GetDistance() == doctest::Approx(front.GetDistance()));
+		views.Tap(ImGuiKey_Keypad4, { ImGuiMod_Ctrl });
+		// Pan Left: the view moves left, by a tenth of its height.
+		const float step = camera.GetOrthographicHeight() * KeymapActions::c_PanStepFraction;
+		CHECK(glm::dot(camera.GetTarget() - front.GetTarget(), camera.GetRight()) == doctest::Approx(-step).epsilon(1e-3));
+		views.Tap(ImGuiKey_Keypad8, { ImGuiMod_Ctrl });
+		CHECK(glm::dot(camera.GetTarget() - front.GetTarget(), camera.GetUp()) == doctest::Approx(step).epsilon(1e-3));
+		CHECK(camera.GetAxis() == SceneViewAxis::Front);
+		CHECK(camera.IsRotationLocked());
+		CHECK(camera.IsOrthographic());
+	}
+
+	TEST_CASE("In a view whose rotation is locked, orbit and fly drags pan it, never turning it nor taking the cursor")
+	{
+		SceneViews views;
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "quad" } });
+		const EditorCamera& camera = viewport.GetView(4).GetCamera();
+		REQUIRE(camera.IsRotationLocked());
+		const auto checkPanned = [&camera](const EditorCamera& before)
+		{
+			CHECK(camera.GetYaw() == before.GetYaw());
+			CHECK(camera.GetPitch() == before.GetPitch());
+			CHECK(camera.GetAxis() == SceneViewAxis::Right);
+			CHECK(camera.IsOrthographic());
+			const glm::vec3 moved = camera.GetTarget() - before.GetTarget();
+			CHECK(glm::length(moved) > 0.01f);
+			// Within the view's plane.
+			CHECK(std::abs(glm::dot(moved, camera.GetForward())) < 1e-3f);
+		};
+
+		// Away from the selected entity's gizmo at the views' centers.
+		const auto offCenter = [&views](uint32_t slot)
+		{
+			const ViewportImageArea& image = views.GetPanel().GetImageArea(slot);
+			return ImVec2(image.Min.x + image.Size.x * 0.25f, image.Min.y + image.Size.y * 0.7f);
+		};
+		// Alt + left drag (orbit) pans.
+		const EditorCamera beforeOrbit = camera;
+		views.Drag(offCenter(4), ImVec2(60.0f, -30.0f), ImGuiMouseButton_Left, ImGuiMod_Alt);
+		checkPanned(beforeOrbit);
+
+		// A right drag (fly) pans too, and never locks the cursor as flying does.
+		const EditorCamera beforeFly = camera;
+		views.Drag(offCenter(4), ImVec2(50.0f, -40.0f), ImGuiMouseButton_Right, ImGuiKey_None,
+			[]() { CHECK(Input::GetCursorMode() != CursorMode::Locked); });
+		checkPanned(beforeFly);
+
+		// The same drags turn a view that is not locked (the test sees what the lock changes).
+		const float yaw = viewport.GetView(1).GetCamera().GetYaw();
+		views.Drag(offCenter(1), ImVec2(60.0f, 0.0f), ImGuiMouseButton_Left, ImGuiMod_Alt);
+		CHECK(viewport.GetView(1).GetCamera().GetYaw() != doctest::Approx(yaw));
+	}
+
+	TEST_CASE("The active view's name shows in the accent, and its label menu sets that view's own overlays")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		const ImU32 accent = ImGui::GetColorU32(UI::GetThemeColors().Accent);
+		// One view alone is not marked.
+		CHECK(UI::ItemProbe::Find("Viewport.Label.1")->Color != accent);
+
+		views.SetLayout({ { "layout", "sideBySide" } });
+		CHECK(UI::ItemProbe::Find("Viewport.Label.1")->Color == accent);
+		CHECK(UI::ItemProbe::Find("Viewport.Label.2")->Color != accent);
+		// A click in view 2 makes it the active one through viewport.setLayout, as the person's change.
+		const ViewportImageArea& secondImage = views.GetPanel().GetImageArea(2);
+		editor.ClickAt(ImVec2(secondImage.Min.x + secondImage.Size.x * 0.8f, secondImage.Min.y + secondImage.Size.y * 0.8f));
+		editor.Frames(1);
+		CHECK(viewport.GetActiveViewSlot() == 2);
+		const auto& entries = views.GetContext().GetJournal().GetEntries();
+		REQUIRE_FALSE(entries.empty());
+		CHECK(entries.back().Command == "viewport.setLayout");
+		CHECK(entries.back().Source == CommandSource::UI);
+		CHECK(UI::ItemProbe::Find("Viewport.Label.2")->Color == accent);
+		CHECK(UI::ItemProbe::Find("Viewport.Label.1")->Color != accent);
+
+		// View 1's menu turns its grid off without making it the active view.
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.Grid"));
+		editor.Frames(2);
+		CHECK_FALSE(viewport.GetView(1).GetSettings().ShowGrid);
+		CHECK(viewport.GetView(2).GetSettings().ShowGrid);
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.Stats"));
+		editor.Frames(2);
+		CHECK(viewport.GetView(1).GetSettings().ShowStats);
+		CHECK_FALSE(viewport.GetView(2).GetSettings().ShowStats);
+	}
+
+	TEST_CASE("A maximized view says so in the layout chip, whose menu maximizes and restores")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorViewport& viewport = views.GetViewport();
+		views.SetLayout({ { "layout", "quad" }, { "activeView", 3 } });
+		CHECK(UI::ItemProbe::Find("Viewport.Layout")->Text == "Quad");
+
+		REQUIRE(editor.Click("Viewport.Layout"));
+		REQUIRE(editor.Click("Viewport.Layout.Maximize"));
+		editor.Frames(2);
+		CHECK(viewport.GetShownViews() == SceneViewSlots { 3 });
+		CHECK(UI::ItemProbe::Find("Viewport.Layout")->Text == "Quad \xC2\xB7 maximized");
+		REQUIRE(editor.Click("Viewport.Layout"));
+		REQUIRE(editor.Click("Viewport.Layout.Maximize"));
+		editor.Frames(2);
+		CHECK_FALSE(viewport.GetMaximizedFrom());
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		CHECK(UI::ItemProbe::Find("Viewport.Layout")->Text == "Quad");
+
+		// Nothing to maximize in Single.
+		views.SetLayout({ { "layout", "single" } });
+		REQUIRE(editor.Click("Viewport.Layout"));
+		const std::optional<UI::ItemProbe::Item> maximize = UI::ItemProbe::Find("Viewport.Layout.Maximize");
+		REQUIRE(maximize);
+		CHECK_FALSE(maximize->Enabled);
+	}
+
+	TEST_CASE("With the mouse over no view the gizmos keep their colors, but a press there grabs no handle of any view")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		views.SetLayout({ { "layout", "sideBySide" } });
+		auto firstSeen = std::make_shared<RecordingTool::Seen>();
+		auto secondSeen = std::make_shared<RecordingTool::Seen>();
+		views.GetPanel().GetTools(1).push_back(CreateScope<RecordingTool>(firstSeen));
+		views.GetPanel().GetTools(2).push_back(CreateScope<RecordingTool>(secondSeen));
+
+		// Over the toolbar's background, right of its chips: no view is hovered.
+		const ViewportImageArea& first = views.GetPanel().GetImageArea(1);
+		const ViewportImageArea& second = views.GetPanel().GetImageArea(2);
+		const ImVec2 toolbar(second.Min.x + second.Size.x - ImGui::GetFontSize(), first.Min.y - ImGui::GetFontSize() * 0.5f);
+		editor.Harness.MoveMouse(toolbar);
+		editor.Frames(2);
+		REQUIRE_FALSE(firstSeen->Hovered);
+		REQUIRE_FALSE(secondSeen->Hovered);
+		CHECK(firstSeen->GizmoEnabled);
+		CHECK(secondSeen->GizmoEnabled);
+		// The press's frame: no gizmo can start a drag.
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		CHECK_FALSE(firstSeen->GizmoEnabled);
+		CHECK_FALSE(secondSeen->GizmoEnabled);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(firstSeen->GizmoEnabled);
+	}
+
+	TEST_CASE("Each view's drawing stays inside its rectangle: view 1's stats never reach into view 2")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		views.SetLayout({ { "layout", "sideBySide" }, { "split", { 0.05, 0.5 } } });
+		editor.Run("viewport.setSettings", { { "view", 1 }, { "stats", true } });
+		views.HoverImage();
+		editor.Frames(2);
+		const ViewportImageArea& first = views.GetPanel().GetImageArea(1);
+		const ViewportImageArea& second = views.GetPanel().GetImageArea(2);
+		REQUIRE(first.Size.x < ImGui::GetFontSize() * 10.0f);
+		ImGuiWindow* window = editor.FindPanelWindow(EditorPanels::c_Viewport);
+		REQUIRE(window);
+		// Every vertex that shows inside view 2 (but its edges: inside its command's clip rectangle, which the GPU scissors to)
+		// belongs to a command clipped to view 2's rectangle.
+		const ImVec2 min(second.Min.x + 1.0f, second.Min.y + 1.0f);
+		const ImVec2 max(second.Min.x + second.Size.x - 1.0f, second.Min.y + second.Size.y - 1.0f);
+		const ImDrawList& drawList = *window->DrawList;
+		uint32_t checked = 0;
+		uint32_t outside = 0;
+		for (const ImDrawCmd& command : drawList.CmdBuffer)
+		{
+			const bool clippedToSecond = command.ClipRect.x >= second.Min.x - 0.5f && command.ClipRect.z <= second.Min.x + second.Size.x + 0.5f;
+			for (unsigned int index = command.IdxOffset; index < command.IdxOffset + command.ElemCount; index++)
+			{
+				const ImVec2 position = drawList.VtxBuffer[static_cast<int>(drawList.IdxBuffer[static_cast<int>(index)] + command.VtxOffset)].pos;
+				const bool shows = position.x >= command.ClipRect.x && position.x <= command.ClipRect.z && position.y >= command.ClipRect.y
+					&& position.y <= command.ClipRect.w;
+				if (shows && position.x > min.x && position.x < max.x && position.y > min.y && position.y < max.y)
+				{
+					checked++;
+					outside += clippedToSecond ? 0 : 1;
+				}
+			}
+		}
+		CHECK(checked > 0);
+		CHECK(outside == 0);
+	}
+}

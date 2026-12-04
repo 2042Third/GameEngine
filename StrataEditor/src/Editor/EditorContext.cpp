@@ -2,6 +2,7 @@
 
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandUtils.h"
+#include "Editor/Commands/ViewLayoutCommands.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ExternalEditor.h"
@@ -187,6 +188,8 @@ namespace Strata
 			return scenes;
 		});
 		SetStatusProvider("recovery", [this]() { return m_Recovery->DescribeStatus(); });
+		// The Scene view's layout of views, as viewport.getLayout answers it.
+		SetStatusProvider("sceneLayout", [this]() { return DescribeSceneLayout(GetViewport()); });
 		// The world the edited scene is, when it is one (world.status has the details).
 		SetStatusProvider("world", [this]() { return CommandUtils::DescribeWorldSummary(*this); });
 		// The asset manager of the open project, or the built-in assets' without one (asset.stats has the details). Imports
@@ -738,7 +741,7 @@ namespace Strata
 			return false;
 		ResetScene(std::move(scene), UUID::Null());
 		if (const std::optional<TemplateView> view = ProjectTemplates::GetEditorView(templateId))
-			m_Viewport.GetCamera().LookAt(view->Position, view->Target);
+			m_Viewport.GetView(1).GetCamera().LookAt(view->Position, view->Target);
 		return true;
 	}
 
@@ -949,16 +952,23 @@ namespace Strata
 		// What the previous scene used, this one's load did not bring in and the viewport does not request for this one in its
 		// first frames is released then.
 		m_AssetManager->ScheduleTrim(AssetResidency::c_SceneSwitchTrimFrames, AssetResidency::c_SceneSwitchTrimFrames, loaded);
-		if (!m_Viewport.RestoreSceneCamera(handle))
+		std::vector<uint32_t> unframed;
+		std::vector<AssetHandle> pendingMeshes;
+		SceneView& first = m_Viewport.GetView(1);
+		// Shown for the first time: frame what it renders. Meshes that are still loading stand in as placeholder boxes, so the
+		// view is framed again once they are known.
+		const bool framed = !m_Viewport.RestoreSceneCamera(handle, &unframed) && first.FrameScene(*this, &pendingMeshes);
+		// The other views the layouts showed start on a scene they never showed where view 1 looks, along their axes.
+		std::vector<std::pair<uint32_t, EditorCamera>> centered;
+		for (uint32_t slot : unframed)
 		{
-			// Shown for the first time: frame what it renders. Meshes that are still loading stand in as placeholder boxes,
-			// so the view is framed again once they are known.
-			std::vector<AssetHandle> pendingMeshes;
-			if (m_Viewport.FrameScene(*this, &pendingMeshes) && !pendingMeshes.empty())
-			{
-				m_PendingFrame = PendingFrame { handle, std::move(pendingMeshes), m_Viewport.GetCamera(),
-					std::chrono::steady_clock::now() + c_PendingFrameTimeout };
-			}
+			m_Viewport.CenterOnFirstView(slot);
+			centered.emplace_back(slot, m_Viewport.GetView(slot).GetCamera());
+		}
+		if (framed && !pendingMeshes.empty())
+		{
+			m_PendingFrame = PendingFrame { handle, std::move(pendingMeshes), first.GetCamera(), std::chrono::steady_clock::now() + c_PendingFrameTimeout,
+				std::move(centered) };
 		}
 	}
 
@@ -966,8 +976,9 @@ namespace Strata
 	{
 		if (!m_PendingFrame)
 			return;
-		// Only the first view of the scene is framed again, and never once the user moved the camera.
-		if (m_PendingFrame->Scene != m_SceneHandle || IsPlaying() || !(m_Viewport.GetCamera() == m_PendingFrame->FramedCamera)
+		// Only the first view of the scene is framed again (and the views centered on it with it), never once the user moved
+		// its camera.
+		if (m_PendingFrame->Scene != m_SceneHandle || IsPlaying() || !(m_Viewport.GetView(1).GetCamera() == m_PendingFrame->FramedCamera)
 			|| std::chrono::steady_clock::now() > m_PendingFrame->Deadline)
 		{
 			m_PendingFrame.reset();
@@ -977,8 +988,14 @@ namespace Strata
 			[](AssetHandle mesh) { return AssetManager::GetAssetState(mesh) == AssetState::Loading; });
 		if (loading)
 			return;
+		const std::vector<std::pair<uint32_t, EditorCamera>> centered = std::move(m_PendingFrame->CenteredViews);
 		m_PendingFrame.reset();
-		m_Viewport.FrameScene(*this);
+		m_Viewport.GetView(1).FrameScene(*this);
+		for (const auto& [slot, camera] : centered)
+		{
+			if (m_Viewport.GetView(slot).GetCamera() == camera)
+				m_Viewport.CenterOnFirstView(slot);
+		}
 	}
 
 	uint64_t EditorContext::BeginSaveScene(std::string* outError)
@@ -2803,6 +2820,7 @@ namespace Strata
 		UpdateInputSuspension();
 		PruneSelection();
 		m_Viewport.UpdatePicking(*this);
+		m_Viewport.ReleaseHiddenViews();
 		UpdatePendingFrame();
 		if (m_Thumbnails)
 			m_Thumbnails->Update();

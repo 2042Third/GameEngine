@@ -1,4 +1,5 @@
 #include "Editor/AssetBounds.h"
+#include "Editor/Commands/ViewLayoutCommands.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -6,6 +7,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/SceneRaycast.h"
+#include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
@@ -177,12 +179,13 @@ namespace Strata
 			bool FromScene = false; // Through the scene's camera (Game camera), not the editor camera
 		};
 
-		// viewport {x, y, width?, height?}: the ray through that pixel of the Scene view's image, through its camera.
-		std::optional<ViewRay> ReadViewportRay(EditorContext& context, const nlohmann::json& value, std::string* outError)
+		// viewport {x, y, width?, height?}: the ray through that pixel of the image of the Scene view's view `slot`, through its
+		// camera.
+		std::optional<ViewRay> ReadViewportRay(EditorContext& context, const nlohmann::json& value, uint32_t slot, std::string* outError)
 		{
 			if (!CheckMembers(value, "viewport", { "x", "y", "width", "height" }, outError))
 				return std::nullopt;
-			const glm::uvec2 sceneView = context.GetViewport().GetSize();
+			const glm::uvec2 sceneView = context.GetViewport().GetView(slot).GetSize();
 			const bool hasSize = sceneView.x > 0 && sceneView.y > 0;
 			int64_t size[2] = { hasSize ? sceneView.x : EditorViewport::c_DefaultWidth, hasSize ? sceneView.y : EditorViewport::c_DefaultHeight };
 			const char* sizeNames[2] = { "width", "height" };
@@ -218,7 +221,7 @@ namespace Strata
 			}
 			const float width = static_cast<float>(size[0]);
 			const float height = static_cast<float>(size[1]);
-			const std::optional<ViewportView> view = ResolveSceneView(context, width / height);
+			const std::optional<ViewportView> view = ResolveSceneView(context, width / height, slot);
 			if (!view)
 			{
 				*outError = "The Scene view has no camera to cast through";
@@ -247,6 +250,7 @@ namespace Strata
 			std::weak_ptr<Scene> TargetScene;
 			std::chrono::steady_clock::time_point Start;
 			std::optional<std::chrono::steady_clock::time_point> TemplateResident;
+			std::optional<uint32_t> View; // The Scene view's view a viewport pixel was cast through
 		};
 
 		// Places the job's asset once it is ready: a result, or nullopt while it waits (requesting the asset again).
@@ -381,7 +385,8 @@ namespace Strata
 				{ "normal", ToJson(placement->RestingOn.Normal) },
 				{ "translation", ToJson(placement->Translation) },
 				{ "bounds", DescribeBounds(worldBounds, measured.Pending) },
-				{ "snapped", placement->Snapped } };
+				{ "snapped", placement->Snapped },
+				{ "view", job.View ? nlohmann::json(*job.View) : nlohmann::json() } };
 			return FinishEdit(context, transaction, std::move(result));
 		}
 
@@ -396,11 +401,12 @@ namespace Strata
 			"origin and direction, the view's far plane for a pixel); ignore leaves entities out with their descendants. Returns {hit: true, entity, "
 			"name, point, normal (facing the ray's origin), distance, onTriangle (false: a loading mesh's bounds were hit), ray: {origin, direction}} "
 			"or {hit: false, ray}; ray is what asset.place {ray} takes. Colliders, gizmos and UI are not hit. While playing it casts into the running "
-			"game.",
+			"game. view picks the Scene view's view a pixel is cast through (default: the active one); the answer's view names it (null for a ray).",
 			ObjectSchema({
 				{ "origin", Vec3Schema("Where the ray starts, in world space (with direction)") },
 				{ "direction", Vec3Schema("Where the ray points, any length but zero (with origin)") },
 				{ "viewport", ViewportPointSchema("A pixel of the Scene view's image, cast through its camera (instead of origin and direction)") },
+				{ "view", ViewParameterSchema() },
 				{ "maxDistance", PositiveNumberSchema("How far along the ray to look, in meters (default: unlimited for a ray, the view's far plane for a pixel)") },
 				{ "ignore", EntityArraySchema("Entities left out, with their descendants") } }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
@@ -410,19 +416,23 @@ namespace Strata
 				std::vector<Entity> ignore;
 				if (arguments.Has("ignore"))
 					ignore = arguments.GetEntities(scene, "ignore");
+				const uint32_t slot = ReadViewParameter(context, arguments);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				const bool hasRay = arguments.Has("origin") || arguments.Has("direction");
 				const bool hasViewport = arguments.Has("viewport");
 				if (hasRay == hasViewport)
 					return EditorCommandResult::InvalidParameters("Give either origin and direction, or viewport");
+				if (arguments.Has("view") && !hasViewport)
+					return EditorCommandResult::InvalidParameters("Parameter 'view' picks the view a viewport pixel is cast through: it needs viewport");
+				const nlohmann::json usedView = hasViewport ? nlohmann::json(slot) : nlohmann::json();
 
 				std::string error;
 				Ray ray;
 				float maxDistance = std::numeric_limits<float>::max();
 				if (hasViewport)
 				{
-					const std::optional<ViewRay> view = ReadViewportRay(context, parameters["viewport"], &error);
+					const std::optional<ViewRay> view = ReadViewportRay(context, parameters["viewport"], slot, &error);
 					if (!view)
 						return EditorCommandResult::InvalidParameters(error);
 					ray = view->CastRay;
@@ -445,7 +455,7 @@ namespace Strata
 
 				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, maxDistance, ignore);
 				if (!hit)
-					return EditorCommandResult::Ok({ { "hit", false }, { "ray", DescribeRay(ray) } });
+					return EditorCommandResult::Ok({ { "hit", false }, { "ray", DescribeRay(ray) }, { "view", usedView } });
 				return EditorCommandResult::Ok({
 					{ "hit", true },
 					{ "entity", UUIDToJson(hit->HitEntity.GetUUID()) },
@@ -454,7 +464,8 @@ namespace Strata
 					{ "normal", ToJson(hit->Normal) },
 					{ "distance", hit->Distance },
 					{ "onTriangle", hit->OnTriangle },
-					{ "ray", DescribeRay(ray) } });
+					{ "ray", DescribeRay(ray) },
+					{ "view", usedView } });
 			}, EditorCommandKind::Query });
 
 		nlohmann::json fallbackDistance = NumberSchema("With ray: where on the ray an asset lands when nothing is hit and the grid is beyond 500 m (default 10)");
@@ -475,6 +486,7 @@ namespace Strata
 				{ "asset", AssetSchema("The prefab, model or mesh to place") },
 				{ "ray", RaySchema("Place where this ray lands (one of ray, viewport, point)") },
 				{ "viewport", ViewportPointSchema("Place where this pixel of the Scene view lands, through its camera (one of ray, viewport, point)") },
+				{ "view", ViewParameterSchema() },
 				{ "point", Vec3Schema("Place resting on this point, e.g. a scene.raycast hit (one of ray, viewport, point)") },
 				{ "normal", Vec3Schema("With point: the surface's normal there (default [0, 1, 0])") },
 				{ "parent", OptionalEntitySchema("Parent of the placed roots; null or omitted for the top level") },
@@ -492,6 +504,7 @@ namespace Strata
 				const AssetHandle asset = ResolveAsset(context, arguments, "asset", AssetType::None);
 				const Entity parent = arguments.FindEntity(scene, "parent");
 				const bool requireSurface = arguments.GetBool("requireSurface", false);
+				const uint32_t slot = ReadViewParameter(context, arguments);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				const std::string reference = parameters["asset"].get<std::string>();
@@ -515,6 +528,8 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters("'fallbackDistance' goes with ray only (a pixel takes the view's)");
 				if (arguments.Has("maxDistance") && hasPoint)
 					return EditorCommandResult::InvalidParameters("'maxDistance' goes with ray or viewport only");
+				if (arguments.Has("view") && !hasViewport)
+					return EditorCommandResult::InvalidParameters("'view' goes with viewport only (the view a pixel is cast through)");
 
 				std::string error;
 				float maxDistance = std::numeric_limits<float>::max();
@@ -551,10 +566,10 @@ namespace Strata
 				}
 				else if (hasViewport)
 				{
-					const std::optional<ViewRay> view = ReadViewportRay(context, parameters["viewport"], &error);
+					const std::optional<ViewRay> view = ReadViewportRay(context, parameters["viewport"], slot, &error);
 					if (!view)
 						return EditorCommandResult::InvalidParameters(error);
-					const float viewFallback = EditorPlacement::GetFallbackDistance(view->FromScene ? nullptr : &context.GetViewport().GetCamera());
+					const float viewFallback = EditorPlacement::GetFallbackDistance(view->FromScene ? nullptr : &context.GetViewport().GetView(slot).GetCamera());
 					request = EditorPlacement::MakeRayRequest(view->CastRay.Origin, view->CastRay.Direction, arguments.Has("maxDistance") ? maxDistance : view->Far,
 						viewFallback, snapStep);
 				}
@@ -591,6 +606,8 @@ namespace Strata
 				job.Reference = reference;
 				job.TargetScene = context.GetActiveScene();
 				job.Start = std::chrono::steady_clock::now();
+				if (hasViewport)
+					job.View = slot;
 				if (std::optional<EditorCommandResult> placed = TryPlace(context, job))
 					return std::move(*placed);
 				return EditorCommandResult::Defer([job = std::move(job)](EditorContext& context) mutable -> std::optional<EditorCommandResult>

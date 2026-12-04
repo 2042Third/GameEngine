@@ -657,7 +657,7 @@ TEST_SUITE("Editor.UI.CanvasMode")
 			editor.Context().Select(element.GetUUID());
 			editor.Run("viewport.setSettings", { { "canvasMode", true } });
 			editor.Frames(3);
-			const glm::uvec2 screen = editor.Context().GetViewport().GetSize();
+			const glm::uvec2 screen = editor.Context().GetViewport().GetView(1).GetSize();
 			const std::optional<UI::ItemProbe::Item> fit = UI::ItemProbe::Find("Canvas.Selection");
 			const std::optional<UI::ItemProbe::Item> area = UI::ItemProbe::Find("Canvas.Panel");
 			REQUIRE(fit.has_value());
@@ -681,7 +681,7 @@ TEST_SUITE("Editor.UI.CanvasMode")
 			CHECK(width(*zoomed) == doctest::Approx(width(*fit) * factor).epsilon(0.01));
 			CHECK(pointer.x - zoomed->Min.x == doctest::Approx((pointer.x - fit->Min.x) * factor).epsilon(0.01));
 			CHECK(pointer.y - zoomed->Min.y == doctest::Approx((pointer.y - fit->Min.y) * factor).epsilon(0.01));
-			CHECK(editor.Context().GetViewport().GetSize() == screen); // The game's screen stays the fit
+			CHECK(editor.Context().GetViewport().GetView(1).GetSize() == screen); // The game's screen stays the fit
 			CHECK(editor.Context().GetActiveScene() != nullptr);
 
 			// A handle drag while zoomed resizes by the canvas units dragged.

@@ -411,3 +411,274 @@ TEST_SUITE("Editor.Camera")
 		}
 	}
 }
+
+TEST_SUITE("Editor.Camera")
+{
+	TEST_CASE("An orthographic view shows what the perspective view shows at the target")
+	{
+		EditorCamera camera;
+		REQUIRE(camera.LookAt(glm::vec3(4.0f, 3.0f, 9.0f), glm::vec3(1.0f, 0.0f, -1.0f)));
+		const float aspect = 16.0f / 9.0f;
+		const glm::vec2 viewport(1600.0f, 900.0f);
+		// A point beside the target, at the target's depth, lands on the same pixel in both projections.
+		const glm::vec3 beside = camera.GetTarget() + camera.GetRight() * 1.5f + camera.GetUp() * 0.75f;
+		const glm::vec2 perspective = Project(camera, beside, viewport);
+
+		camera.ToggleProjection();
+		REQUIRE(camera.IsOrthographic());
+		const float height = 2.0f * camera.GetDistance() * std::tan(glm::radians(camera.GetFOV()) * 0.5f);
+		CHECK(camera.GetOrthographicHeight() == doctest::Approx(height));
+		const glm::mat4 expected = Math::OrthographicReverseZ(-height * aspect * 0.5f, height * aspect * 0.5f, -height * 0.5f, height * 0.5f,
+			camera.GetNear(), camera.GetFar());
+		const glm::mat4 projection = camera.GetProjectionMatrix(aspect);
+		for (int column = 0; column < 4; column++)
+			CHECK(Near(glm::vec3(projection[column]), glm::vec3(expected[column])));
+		const glm::vec2 orthographic = Project(camera, beside, viewport);
+		CHECK(orthographic.x == doctest::Approx(perspective.x).epsilon(1e-3));
+		CHECK(orthographic.y == doctest::Approx(perspective.y).epsilon(1e-3));
+		// Parallel rays: a point twice as far as the target lands on the same pixel as one beside the target.
+		CHECK(Project(camera, beside + camera.GetForward() * 3.0f, viewport).x == doctest::Approx(orthographic.x).epsilon(1e-3));
+
+		const SceneCamera scene = camera.GetSceneCamera(aspect);
+		CHECK(scene.Orthographic);
+		CHECK(scene.VerticalFOV == doctest::Approx(height));
+
+		// The wheel dollies the distance, which zooms the orthographic view by the same step.
+		camera.Dolly(1.0f);
+		CHECK(camera.GetOrthographicHeight() == doctest::Approx(height * EditorCamera::c_DollyPerStep));
+
+		camera.ToggleProjection();
+		CHECK_FALSE(camera.IsOrthographic());
+		CHECK_FALSE(camera.GetSceneCamera(aspect).Orthographic);
+	}
+
+	TEST_CASE("Axis views look along the world axes, Top and Bottom straight down and up")
+	{
+		struct Expected
+		{
+			SceneViewAxis Axis;
+			glm::vec3 Forward;
+			glm::vec3 Up;
+		};
+		const Expected expected[] = {
+			{ SceneViewAxis::Front, { 0.0f, 0.0f, -1.0f }, { 0.0f, 1.0f, 0.0f } },
+			{ SceneViewAxis::Back, { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f } },
+			{ SceneViewAxis::Right, { -1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } },
+			{ SceneViewAxis::Left, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } },
+			{ SceneViewAxis::Top, { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, -1.0f } },
+			{ SceneViewAxis::Bottom, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } }
+		};
+		for (const Expected& view : expected)
+		{
+			CAPTURE(SceneViewAxisToString(view.Axis));
+			EditorCamera camera;
+			camera.SetTarget(glm::vec3(2.0f, 1.0f, -3.0f));
+			camera.SetAxisView(view.Axis);
+			CHECK(camera.GetAxis() == view.Axis);
+			CHECK(Near(camera.GetForward(), view.Forward));
+			CHECK(Near(camera.GetUp(), view.Up));
+			// The target and distance stay; Auto Perspective made the view orthographic.
+			CHECK(Near(camera.GetTarget(), glm::vec3(2.0f, 1.0f, -3.0f)));
+			CHECK(camera.GetDistance() == doctest::Approx(10.0f));
+			CHECK(camera.IsOrthographic());
+			CHECK(camera.IsAxisMadeOrthographic());
+			CHECK(GetOppositeAxis(GetOppositeAxis(view.Axis)) == view.Axis);
+			CHECK(SceneViewAxisFromString(SceneViewAxisToString(view.Axis)) == view.Axis);
+		}
+
+		// Only the axis views reach +-90: free views stay within c_MaxPitch.
+		EditorCamera camera;
+		camera.SetAxisView(SceneViewAxis::Top);
+		CHECK(camera.GetPitch() == -90.0f);
+		camera.SetOrientation(0.0f, -90.0f);
+		CHECK(camera.GetPitch() == -EditorCamera::c_MaxPitch);
+		CHECK(camera.GetAxis() == SceneViewAxis::Free);
+		camera.SetAxisView(SceneViewAxis::Bottom);
+		camera.SetAxisView(SceneViewAxis::Free);
+		CHECK(camera.GetPitch() == EditorCamera::c_MaxPitch);
+	}
+
+	TEST_CASE("Leaving an axis view returns to perspective only when the axis made it orthographic")
+	{
+		// Auto Perspective: the axis key made the view orthographic, orbiting returns it.
+		EditorCamera camera;
+		camera.SetAxisView(SceneViewAxis::Front);
+		camera.Orbit(glm::vec2(10.0f, 0.0f));
+		CHECK(camera.GetAxis() == SceneViewAxis::Free);
+		CHECK_FALSE(camera.IsOrthographic());
+
+		// Flying away does the same.
+		camera.SetAxisView(SceneViewAxis::Top);
+		camera.Look(glm::vec2(0.0f, 10.0f));
+		CHECK(camera.GetAxis() == SceneViewAxis::Free);
+		CHECK_FALSE(camera.IsOrthographic());
+		CHECK(camera.GetPitch() >= -EditorCamera::c_MaxPitch);
+
+		// A view the person made orthographic (Numpad 5) stays orthographic.
+		camera.ToggleProjection();
+		camera.SetAxisView(SceneViewAxis::Right);
+		CHECK_FALSE(camera.IsAxisMadeOrthographic());
+		camera.Orbit(glm::vec2(10.0f, 0.0f));
+		CHECK(camera.IsOrthographic());
+
+		// Numpad 5 in an axis view makes the projection the person's: leaving keeps it.
+		EditorCamera toggled;
+		toggled.SetAxisView(SceneViewAxis::Front);
+		toggled.ToggleProjection();
+		toggled.ToggleProjection();
+		CHECK(toggled.IsOrthographic());
+		toggled.Orbit(glm::vec2(10.0f, 0.0f));
+		CHECK(toggled.IsOrthographic());
+
+		// Without Auto Perspective the projection never changes.
+		EditorCamera manual;
+		manual.SetAxisView(SceneViewAxis::Front, false);
+		CHECK_FALSE(manual.IsOrthographic());
+	}
+
+	TEST_CASE("Orbit steps and the opposite side")
+	{
+		EditorCamera camera;
+		camera.SetOrientation(10.0f, -20.0f);
+		camera.OrbitStep(15.0f, -15.0f);
+		CHECK(camera.GetYaw() == doctest::Approx(25.0f));
+		CHECK(camera.GetPitch() == doctest::Approx(-35.0f));
+		// A free view turns half a turn around the vertical and keeps looking down (Blender's Numpad 9), never up from below.
+		camera.ShowOppositeSide();
+		CHECK(camera.GetYaw() == doctest::Approx(-155.0f));
+		CHECK(camera.GetPitch() == doctest::Approx(-35.0f));
+
+		// An axis view shows its opposite axis, keeping how it projects.
+		camera.SetAxisView(SceneViewAxis::Top);
+		camera.ShowOppositeSide();
+		CHECK(camera.GetAxis() == SceneViewAxis::Bottom);
+		CHECK(Near(camera.GetForward(), glm::vec3(0.0f, 1.0f, 0.0f)));
+		CHECK(camera.IsAxisMadeOrthographic());
+		// A step leaves the axis view, back to perspective.
+		camera.OrbitStep(0.0f, -15.0f);
+		CHECK(camera.GetAxis() == SceneViewAxis::Free);
+		CHECK_FALSE(camera.IsOrthographic());
+		CHECK(camera.GetPitch() == doctest::Approx(75.0f));
+	}
+
+	TEST_CASE("Zooming an orthographic view keeps what stands above the target and the target itself within the clip planes")
+	{
+		// The depth of a point in front of the eye, along the view.
+		const auto depthOf = [](const EditorCamera& camera, const glm::vec3& point) { return -(camera.GetViewMatrix() * glm::vec4(point, 1.0f)).z; };
+
+		// Framing a 1 m crate, then Numpad 7: a 20 m tower beside it stays in front of the near plane, also wheeled in closely.
+		EditorCamera camera;
+		REQUIRE(camera.Focus(AABB(glm::vec3(-0.5f, 0.0f, -0.5f), glm::vec3(0.5f, 1.0f, 0.5f)), 1.5f));
+		camera.SetAxisView(SceneViewAxis::Top);
+		REQUIRE(camera.IsOrthographic());
+		const glm::vec3 towerTop(3.0f, 20.0f, 0.0f);
+		CHECK(depthOf(camera, towerTop) > camera.GetNear());
+		camera.Dolly(30.0f);
+		CHECK(camera.GetDistance() < 0.1f);
+		CHECK(depthOf(camera, towerTop) > camera.GetNear());
+		CHECK(camera.GetEyeDistance() == doctest::Approx(EditorCamera::c_MinOrthographicEyeDepth));
+		// The sun's shadow, cast up to its default 80 m from the eye, still reaches the target.
+		CHECK(camera.GetEyeDistance() < 80.0f);
+
+		// Wheeled out to a view 5 km high with the default clip planes, the target stays between them: the ground and its grid
+		// still show.
+		EditorCamera top;
+		top.SetAxisView(SceneViewAxis::Top);
+		while (top.GetOrthographicHeight() < 5000.0f)
+			top.Dolly(-1.0f);
+		CHECK(top.GetDistance() > top.GetFar());
+		const float targetDepth = depthOf(top, top.GetTarget());
+		CHECK(targetDepth > top.GetNear());
+		CHECK(targetDepth < top.GetFar());
+		CHECK(targetDepth == doctest::Approx((top.GetNear() + top.GetFar()) * 0.5f));
+		// Zooming changes the height only, never where the eye stands beyond those limits.
+		const glm::vec3 eye = top.GetPosition();
+		top.Dolly(-3.0f);
+		CHECK(Near(top.GetPosition(), eye));
+
+		// Perspective views keep the eye at the distance.
+		EditorCamera perspective;
+		perspective.Dolly(5.0f);
+		CHECK(perspective.GetEyeDistance() == doctest::Approx(perspective.GetDistance()));
+	}
+
+	TEST_CASE("The orthographic eye stays in front of the framed bounds along every axis")
+	{
+		const AABB bounds(glm::vec3(-30.0f, -2.0f, -8.0f), glm::vec3(50.0f, 14.0f, 6.0f));
+		for (SceneViewAxis axis : { SceneViewAxis::Top, SceneViewAxis::Bottom, SceneViewAxis::Front, SceneViewAxis::Back, SceneViewAxis::Right, SceneViewAxis::Left })
+		{
+			CAPTURE(SceneViewAxisToString(axis));
+			for (bool fit : { true, false })
+			{
+				CAPTURE(fit);
+				EditorCamera camera;
+				camera.SetAxisView(axis);
+				REQUIRE(fit ? camera.FitBounds(bounds, 1.5f) : camera.Focus(bounds, 1.5f));
+				const glm::mat4 view = camera.GetViewMatrix();
+				const glm::mat4 viewProjection = camera.GetProjectionMatrix(1.5f) * view;
+				for (int corner = 0; corner < 8; corner++)
+				{
+					const glm::vec3 point((corner & 1) ? bounds.Max.x : bounds.Min.x, (corner & 2) ? bounds.Max.y : bounds.Min.y,
+						(corner & 4) ? bounds.Max.z : bounds.Min.z);
+					// In front of the near plane, before the far plane, and inside the image.
+					const float depth = -(view * glm::vec4(point, 1.0f)).z;
+					CHECK(depth > camera.GetNear());
+					CHECK(depth < camera.GetFar());
+					const glm::vec4 clip = viewProjection * glm::vec4(point, 1.0f);
+					CHECK(std::abs(clip.x / clip.w) <= 1.0f);
+					CHECK(std::abs(clip.y / clip.w) <= 1.0f);
+				}
+				// The eye is not far beyond the content (cascades split by depth from the eye).
+				CHECK(camera.GetEyeDistance() < glm::length(bounds.GetExtents()) * 2.0f + camera.GetDistance());
+			}
+		}
+	}
+
+	TEST_CASE("Projection, axis and lock round trip through JSON")
+	{
+		EditorCamera camera;
+		camera.SetTarget(glm::vec3(1.0f, 2.0f, 3.0f));
+		camera.SetAxisView(SceneViewAxis::Top);
+		camera.SetRotationLocked(true);
+		camera.SetOrthographicDepth(42.0f);
+		const nlohmann::json json = camera.ToJson();
+		CHECK(json["Projection"] == "orthographic");
+		CHECK(json["Axis"] == "top");
+		CHECK(json["Locked"] == true);
+		EditorCamera restored;
+		std::string error;
+		REQUIRE_MESSAGE(restored.FromJson(json, &error), error);
+		CHECK(restored == camera);
+
+		// Documents from before the projection keys load as perspective free views.
+		EditorCamera old;
+		REQUIRE(old.FromJson({ { "Yaw", 30.0 }, { "Pitch", -20.0 }, { "Distance", 5.0 } }, &error));
+		CHECK_FALSE(old.IsOrthographic());
+		CHECK(old.GetAxis() == SceneViewAxis::Free);
+		CHECK_FALSE(old.IsRotationLocked());
+
+		// An axis view takes its axis's orientation.
+		REQUIRE(old.FromJson({ { "Axis", "right" }, { "Yaw", 12.0 } }, &error));
+		CHECK(Near(old.GetForward(), glm::vec3(-1.0f, 0.0f, 0.0f)));
+
+		const nlohmann::json before = restored.ToJson();
+		const nlohmann::json invalid[] = {
+			{ { "Pitch", 90.0 }, { "Axis", "free" } }, // Straight down is the Top view's alone
+			{ { "Pitch", 90.0 }, { "Axis", "front" }, { "Projection", "fisheye" } },
+			{ { "Axis", "diagonal" } },
+			{ { "Projection", 1 } },
+			{ { "Locked", "yes" } },
+			{ { "AxisMadeOrthographic", 0 } },
+			{ { "OrthographicDepth", -1.0 } },
+			{ { "Pitch", 91.0 }, { "Axis", "top" } }
+		};
+		for (const nlohmann::json& document : invalid)
+		{
+			CAPTURE(document.dump());
+			error.clear();
+			CHECK_FALSE(restored.FromJson(document, &error));
+			CHECK_FALSE(error.empty());
+			CHECK(restored.ToJson() == before);
+		}
+	}
+}

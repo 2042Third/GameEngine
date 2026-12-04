@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
 #include "Panels/CanvasModeView.h"
 #include "Panels/ViewportTool.h"
@@ -14,6 +15,7 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -30,9 +32,11 @@ namespace Strata
 	class EditorContext;
 	struct ViewportView;
 
-	// The Scene view (panel id "Viewport", titled "Scene"): renders the active scene through the editor camera
-	// (EditorViewport) into a texture the size of the panel, shows it, and handles the view's input while it is hovered
-	// or focused: the editor camera (Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies with
+	// The Scene view (panel id "Viewport", titled "Scene"): renders the active scene through the views of its layout (one,
+	// two or four sub-views of EditorViewport's SceneViews, each with its own editor camera, renderer and tools, divided by
+	// splitters; Ctrl+Alt+Q toggles the quad view and Ctrl+Space shows the view under the mouse alone and back), shows them,
+	// and handles each view's input while it is hovered (keys go to the view under the mouse, else to the active one while
+	// the panel has the focus; a drag stays with the view it started in): the editor camera (Alt + left drag orbits, middle drag pans, the wheel dollies, right drag flies with
 	// WASD/QE, Shift faster and the wheel setting the speed), clicks that select entities on their release (Ctrl
 	// toggles, Shift adds), the transform gizmo (W/E/R/Q; snapping per the toolbar's snap toggle, inverted while Ctrl
 	// is held; Esc or a right click cancels a drag), F to frame the selection and Home to frame everything. It stays an
@@ -71,16 +75,23 @@ namespace Strata
 		// after the command) and c_AgentFlashSeconds have not passed since it finished.
 		bool IsFlashing(std::chrono::steady_clock::time_point now) const;
 
-		// The view's tools (ViewportTool), in the order they run: CreateViewportTools' list. Tests add tools of their own.
-		std::vector<Scope<ViewportTool>>& GetTools() { return m_Tools; }
+		// The least room a sub-view keeps across, in text heights (the splitters stop there).
+		static constexpr float c_MinSubViewInFontSizes = 8.0f;
+
+		// The tools (ViewportTool) of the view in `slot` (1 to 4), in the order they run: CreateViewportTools' list. Tests add
+		// tools of their own.
+		std::vector<Scope<ViewportTool>>& GetTools(uint32_t slot = 1) { return GetSubView(slot).Tools; }
+		// The quality chip's tooltip as last drawn: the preset in effect and the GPU memory its quality holds in the view.
+		const std::string& GetQualityTooltip() const { return m_QualityTooltip; }
 
 		// Ends interactions that hold state (camera drags, the tools' operations, a locked cursor). Uses no ImGui functions, so it
 		// also works after the ImGui context is gone.
 		void Reset(EditorContext& context);
-		// Where the image was drawn last (screen coordinates), e.g. for layout tests.
-		const ViewportImageArea& GetImageArea() const { return m_Image; }
-		// Whether the last frame looked through the scene's primary camera ("Game camera").
-		bool IsPiloting() const { return m_Piloting; }
+		// Where the image of the view in `slot` was drawn last (screen coordinates; empty while it does not show), e.g. for
+		// layout tests.
+		const ViewportImageArea& GetImageArea(uint32_t slot = 1) const { return GetSubView(slot).Image; }
+		// Whether the last frame of the view in `slot` looked through the scene's primary camera ("Game camera").
+		bool IsPiloting(uint32_t slot = 1) const { return GetSubView(slot).Piloting; }
 		// The animation graph editor whose bone mask the view shows on the selected animator's joints, colored by weight
 		// (AnimationBoneMaskView::GetWeightColor) while its Bone Masks panel shows a mask.
 		void SetAnimationGraphState(Ref<AnimationGraphEditorState> state) { m_AnimationGraph = std::move(state); }
@@ -94,87 +105,139 @@ namespace Strata
 			Zoom
 		};
 
-		// `sceneCamera`: this frame's view looks through the scene's camera (ViewportView::FromScene).
-		void DrawChips(EditorPanelContext& panelContext, bool sceneCamera);
-		void DrawStatsChip(ViewportSettings& settings);
-		// The debug view (StreamingView): the image as rendered, or colored by streaming state or level of detail.
-		void DrawDebugViewChip(ViewportSettings& settings);
-		// The Scene view's quality (ViewportSettings::Quality): the project's Graphics Quality, or a preset of the view's own;
-		// through the scene's camera it names the game's preset, which the view draws with then (GetSceneViewQuality), the
-		// view's own setting shown on but muted. Its popup also opens Project Settings at Graphics Quality.
-		void DrawQualityChip(EditorPanelContext& panelContext, ViewportSettings& settings, bool sceneCamera);
-		// What the colors of the debug view mean, with how many entities in view have each, at the image's bottom left.
-		void DrawDebugViewLegend(EditorContext& context);
-		void HandleShortcuts(EditorPanelContext& context);
-		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
-		void HandleSelectionShortcuts(EditorPanelContext& context);
-		void UpdateCamera(EditorContext& context, bool hovered);
-		// A left click in the image picks on its release, at the press, unless the mouse moved past the drag threshold or the
-		// gizmo took the press: `imagePress` says whether a press of this frame belongs to the image.
-		void UpdateClickPick(EditorContext& context, const std::optional<ViewportView>& view, bool imagePress);
-		void DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame);
-		// While a scene is being opened (EditorContext::IsSceneLoading): a card in the middle of the image naming the scene, with
-		// the load's progress. The edited scene stays visible (and read-only) behind it.
-		void DrawSceneLoadOverlay(EditorContext& context);
-		// The latest automation command, as a chip right-aligned at `top` against `right`.
-		// The agent chip's width this frame (0 when it does not show), its text made again when it changed: the toolbar's chips
-		// keep clear of it, so that a click on it never lands on a chip under it.
-		float PrepareAgentChip(EditorPanelContext& context);
-		void DrawAgentChip(EditorPanelContext& context, float right, float top, float width);
-		// While animation.preview poses animators of the edited scene: a chip naming what it shows, so that the pose is never
-		// taken for scene data; a click stops every preview (animation.preview {stop: true}).
-		void DrawPreviewChip(EditorPanelContext& context);
-		// The projected bounds of the entities the latest automation command changed, outlined in the accent while they fade.
-		void DrawAgentFlash(EditorContext& context, const ViewportView& view);
-		void DrawBoneMask(EditorContext& context, const ViewportView& view);
-		std::chrono::steady_clock::time_point Now() const { return m_Clock ? m_Clock() : std::chrono::steady_clock::now(); }
-		// The asset dragged over the image this frame (m_Drag).
-		void AcceptAssetDrops();
-		// Feeds the placement preview the pointer through the view's final camera while an asset is dragged over the image (it
-		// clears it otherwise), and drops it on the release: asset.place for what it places, component.set for a material.
-		void UpdatePlacement(EditorPanelContext& panelContext, const std::optional<ViewportView>& view, bool canvasMode);
-		// The preview's label at the pointer.
-		void DrawPlacementLabel(EditorContext& context, const ImVec2& imageMin, const ImVec2& imageMax);
-		void EndCameraDrag();
-		// `tool`'s parameters for this frame through `view` (the slot: 1, the Scene panel's one view).
-		ViewportToolContext MakeToolContext(EditorPanelContext& panelContext, const ViewportView& view, const ViewportTool& tool) const;
-		// Each tool's HandleInput, in order: what they claimed of the frame's input (m_ToolClaims).
-		ViewportToolInput HandleToolInput(EditorPanelContext& panelContext, const ViewportView& view);
-		// Each tool's Draw, in order: whether a handle of a tool is under the mouse.
-		bool DrawTools(EditorPanelContext& panelContext, const ViewportView& view);
-		// An operation of a tool runs (a gizmo drag).
-		bool IsToolActive() const;
-		void ResetTools(EditorContext& context);
-	private:
-		bool m_Focused = false;
-		bool m_Hovered = false;    // The mouse is over the image (and no other window)
-		bool m_Piloting = false;   // Looking through the scene's primary camera ("Game camera")
-		ViewportImageArea m_Image;
-		// A left press in the image that picks when it is released without moving (UpdateClickPick), as the click's
+		// A left press in a view's image that picks when it is released without moving (UpdateClickPick), as the click's
 		// modifiers choose (the keymap's select actions).
 		struct PendingClick
 		{
 			glm::vec2 Position { 0.0f };
 		};
-		std::optional<PendingClick> m_Click;
-		CanvasModeView m_CanvasMode; // The 2D canvas mode (ViewportSettings::CanvasMode)
-		CameraDrag m_CameraDrag = CameraDrag::None;
-		// An asset dragged over the image this frame, and whether the release delivers it now.
+
+		// What the panel holds of one view of the layout across frames.
+		struct SubView
+		{
+			uint32_t Slot = 1;
+			ViewportImageArea Image;   // Where its image was drawn (empty while it does not show)
+			bool Hovered = false;      // The mouse is over its image (and no other window or item)
+			bool Piloting = false;     // It looks through the scene's primary camera ("Game camera")
+			std::optional<PendingClick> Click;
+			CameraDrag Drag = CameraDrag::None;
+			// Its tools, the transform gizmo first (CreateViewportTools).
+			std::vector<Scope<ViewportTool>> Tools = CreateViewportTools();
+			ViewportToolInput ToolClaims;  // What its tools claimed of this frame's input
+			bool OverToolHandle = false;   // A handle of its tools was under the mouse in the last frame drawn
+			// Its tools drew since they were last reset. Only those are reset: a tool that never drew knows no view yet, and its
+			// reset would speak to view 1's gizmo (ViewportGizmoTool ends the drag of the last slot it drew in).
+			bool ToolsDrawn = false;
+			// Where its orbit drag turns around (Orbit Around Selection: the selection's center when the drag started).
+			std::optional<glm::vec3> OrbitPivot;
+			// Its name label's text, kept across frames (SceneViewMenu::DrawLabel).
+			std::string LabelText;
+		};
+
+		SubView& GetSubView(uint32_t slot);
+		const SubView& GetSubView(uint32_t slot) const;
+		// Lays the shown views out in the image area under the toolbar (canvas mode: view 1 alone), with the splitters between
+		// them, and finds the view under the mouse; clicks there make it the active view. Views that do not show let go of
+		// what they hold.
+		SceneViewList<SubView*> LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize, bool canvasMode);
+		// The splitters between the sub-views (a hairline each, wider to the mouse): dragging one moves the split, each sub-view
+		// keeping c_MinSubViewInFontSizes; the release stores the split through viewport.setLayout.
+		void DrawSplitters(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize);
+		// One view: its tools' input, keys when it takes them, camera, pick, placement, render, image, tools and overlays.
+		void DrawSubView(EditorPanelContext& panelContext, SubView& sub, bool canvasMode, bool takesKeys, bool outlined);
+		// The view keys and the selection's go to: the view a drag runs in, else the one under the mouse, else the active one
+		// while the panel has the focus; null when none.
+		SubView* FindKeyTarget(EditorContext& context, const SceneViewList<SubView*>& shown);
+		// A camera drag or a tool's operation runs in a view other than `sub`.
+		bool IsOtherSubViewBusy(const SubView& sub) const;
+		// Ends what a view holds (drags, tools, a pending click) and forgets where its image was.
+		void ResetSubView(EditorContext& context, SubView& sub);
+
+		// `sceneCamera`: this frame's view looks through the scene's camera (ViewportView::FromScene).
+		void DrawChips(EditorPanelContext& panelContext, bool sceneCamera);
+		// The layout of the Scene view's views (viewport.setLayout), first in the toolbar.
+		void DrawLayoutChip(EditorPanelContext& panelContext);
+		void DrawStatsChip(ViewportSettings& settings);
+		// The debug view (StreamingView): the image as rendered, or colored by streaming state or level of detail.
+		void DrawDebugViewChip(ViewportSettings& settings);
+		// The active view's quality (ViewportSettings::Quality): the project's Graphics Quality, or a preset of the view's own;
+		// through the scene's camera it names the game's preset, which the view draws with then (GetSceneViewQuality), the
+		// view's own setting shown on but muted. Its popup also opens Project Settings at Graphics Quality.
+		void DrawQualityChip(EditorPanelContext& panelContext, ViewportSettings& settings, bool sceneCamera);
+		// What the colors of a view's debug view mean, with how many entities in view have each, at its image's bottom left.
+		void DrawDebugViewLegend(EditorContext& context, const SubView& sub);
+		// The view keys on `target` (none: only the selection's shortcuts).
+		void HandleShortcuts(EditorPanelContext& context, SubView* target);
+		// Frames the selected entities of the edited (or running) scene in `view`, when there are any.
+		void FrameSelection(EditorContext& context, SceneView& view);
+		// The center of the selection's bounds in the active scene; nothing without a selection with bounds.
+		static std::optional<glm::vec3> FindSelectionCenter(EditorContext& context);
+		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
+		void HandleSelectionShortcuts(EditorPanelContext& context);
+		void UpdateCamera(EditorContext& context, SubView& sub, bool hovered);
+		// A left click in a view's image picks on its release, at the press, unless the mouse moved past the drag threshold or
+		// the gizmo took the press: `imagePress` says whether a press of this frame belongs to the image.
+		void UpdateClickPick(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress);
+		// `top`: where the overlays at the image's top left start (under the view's name label).
+		void DrawOverlays(EditorContext& context, const SubView& sub, const ViewportView& view, const EditorFrameStats& frame, float top);
+		// While a scene is being opened (EditorContext::IsSceneLoading): a card in the middle of the image area naming the
+		// scene, with the load's progress. The edited scene stays visible (and read-only) behind it.
+		void DrawSceneLoadOverlay(EditorContext& context);
+		// The agent chip's width this frame (0 when it does not show), its text made again when it changed: the toolbar's chips
+		// keep clear of it, so that a click on it never lands on a chip under it.
+		float PrepareAgentChip(EditorPanelContext& context);
+		// The latest automation command, as a chip right-aligned at `top` against `right`.
+		void DrawAgentChip(EditorPanelContext& context, float right, float top, float width);
+		// While animation.preview poses animators of the edited scene: a chip naming what it shows, so that the pose is never
+		// taken for scene data; a click stops every preview (animation.preview {stop: true}).
+		void DrawPreviewChip(EditorPanelContext& context);
+		// The bounds of the entities the latest automation command changed, taken when it is new.
+		void UpdateAgentFlash(EditorContext& context);
+		// Those bounds projected into a view, outlined in the accent while they fade.
+		void DrawAgentFlash(const SubView& sub, const ViewportView& view);
+		void DrawBoneMask(EditorContext& context, const SubView& sub, const ViewportView& view);
+		std::chrono::steady_clock::time_point Now() const { return m_Clock ? m_Clock() : std::chrono::steady_clock::now(); }
+		// An asset dragged over a view's image this frame (m_Drag).
+		void AcceptAssetDrops(const SubView& sub);
+		// Feeds the placement preview the pointer through the view's final camera while an asset is dragged over its image, and
+		// drops it on the release: asset.place for what it places, component.set for a material.
+		void UpdatePlacement(EditorPanelContext& panelContext, const SubView& sub, const std::optional<ViewportView>& view, bool canvasMode);
+		// The preview's label at the pointer, kept inside the image of the view it is over.
+		void DrawPlacementLabel(EditorContext& context);
+		void EndCameraDrag(SubView& sub);
+		// A tool's parameters for this frame through `view`, in `sub`.
+		ViewportToolContext MakeToolContext(EditorPanelContext& panelContext, const SubView& sub, const ViewportView& view, const ViewportTool& tool) const;
+		// Each tool's HandleInput, in order: what they claimed of the frame's input (SubView::ToolClaims).
+		ViewportToolInput HandleToolInput(EditorPanelContext& panelContext, SubView& sub, const ViewportView& view);
+		// Each tool's Draw, in order: whether a handle of a tool is under the mouse.
+		bool DrawTools(EditorPanelContext& panelContext, SubView& sub, const ViewportView& view);
+		// An operation of a tool runs (a gizmo drag): in `sub`, or in any view.
+		static bool IsToolActive(const SubView& sub);
+		bool IsToolActive() const;
+		void ResetTools(EditorContext& context, SubView& sub);
+	private:
+		bool m_Focused = false;
+		bool m_Hovered = false;    // The mouse is over a view's image (and no other window)
+		ImVec2 m_AreaMin { 0.0f, 0.0f };  // The image area under the toolbar, which the sub-views share
+		ImVec2 m_AreaSize { 0.0f, 0.0f };
+		std::array<SubView, EditorViewport::c_MaxViews> m_SubViews { SubView { 1 }, SubView { 2 }, SubView { 3 }, SubView { 4 } };
+		CanvasModeView m_CanvasMode; // The 2D canvas mode (ViewportSettings::CanvasMode of view 1)
+		// An asset dragged over a view's image this frame, the view, and whether the release delivers it now.
 		struct AssetDrag
 		{
 			AssetHandle Asset;
+			uint32_t Slot = 1;
 			bool Delivered = false;
 		};
 		std::optional<AssetDrag> m_Drag;
 		// The placement label's lines as the text box takes them, made again when the label changes.
 		std::vector<std::string> m_PlacementLabel;
 		uint64_t m_PlacementLabelVersion = 0;
-		bool m_CursorLocked = false; // By fly mode
-		// The view's tools, the transform gizmo first (CreateViewportTools).
-		std::vector<Scope<ViewportTool>> m_Tools = CreateViewportTools();
-		ViewportToolInput m_ToolClaims;   // What the tools claimed of this frame's input
-		bool m_OverToolHandle = false;    // A handle of a tool was under the mouse in the last frame drawn
-		// The agent chip's text for the activity and age (in whole seconds) it was made for.
+		bool m_CursorLocked = false; // By fly mode (one view flies at a time)
+		// The Editor.Navigation preferences, read again when the preferences change.
+		EditorNavigation::Options m_Navigation;
+		uint64_t m_NavigationVersion = 0;
+		bool m_NavigationRead = false;
 		// The toolbar's chips across frames: the last ones that do not fit with their labels are drawn as icons, those that
 		// do not fit even so on more rows.
 		UI::ChipStripState m_ChipStrip;
@@ -185,6 +248,8 @@ namespace Strata
 			RendererQualityPreset Project = RendererQualityPreset::High;
 			RendererQualityPreset Game = RendererQualityPreset::High;
 			int32_t GameSource = -1;
+			ViewportQuality Quality = ViewportQuality::Project; // The view's own choice
+			glm::uvec2 Size = { 0, 0 };                          // The view's size, which sizes what its quality holds
 
 			bool operator==(const QualityChipKey& other) const = default;
 		};

@@ -233,6 +233,38 @@ TEST_SUITE("Editor.Viewport")
 		CHECK_FALSE(harness.Context.GetUndoStack().CanRedo());
 	}
 
+	TEST_CASE("camera.set takes axis views, the projection and the rotation lock")
+	{
+		ViewportHarness harness;
+		nlohmann::json camera = harness.Run("camera.get");
+		CHECK(camera["projection"] == "perspective");
+		CHECK(camera["axis"] == "free");
+		CHECK(camera["locked"] == false);
+
+		// An axis view looks along its axis around the target and turns the view orthographic (Auto Perspective).
+		camera = harness.Run("camera.set", { { "target", { 1, 0, 0 } }, { "axis", "top" } });
+		CHECK(camera["axis"] == "top");
+		CHECK(camera["projection"] == "orthographic");
+		CHECK(Near(ToVec3(camera["forward"]), glm::vec3(0.0f, -1.0f, 0.0f)));
+		CHECK(camera["pitch"] == -90.0);
+		CHECK(camera["orthographicHeight"].get<float>() == doctest::Approx(2.0f * camera["distance"].get<float>() * std::tan(glm::radians(30.0f))));
+		// A projection given decides instead.
+		camera = harness.Run("camera.set", { { "axis", "front" }, { "projection", "perspective" }, { "locked", true } });
+		CHECK(camera["axis"] == "front");
+		CHECK(camera["projection"] == "perspective");
+		CHECK(camera["locked"] == true);
+		// Yaw and pitch leave the axis view.
+		camera = harness.Run("camera.set", { { "yaw", 30 }, { "pitch", -10 } });
+		CHECK(camera["axis"] == "free");
+
+		const nlohmann::json before = harness.Run("camera.get");
+		CHECK(harness.Error("camera.set", { { "axis", "top" }, { "yaw", 10 } }).find("axis") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "axis", "diagonal" } }).find("'axis'") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "projection", "fisheye" }, { "fov", 30 } }).find("'projection'") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "locked", "yes" } }).find("'locked'") != std::string::npos);
+		CHECK(harness.Run("camera.get") == before);
+	}
+
 	TEST_CASE("camera.focus frames entities or the whole scene")
 	{
 		ViewportHarness harness;
@@ -577,7 +609,7 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(context.GetSelection().empty());
 
 		// Without a renderer nothing can be picked.
-		CHECK_FALSE(context.GetViewport().RequestPick(glm::uvec2(1, 1), glm::uvec2(64, 64), ViewportPickMode::Replace));
+		CHECK_FALSE(context.GetViewport().GetView(1).RequestPick(glm::uvec2(1, 1), glm::uvec2(64, 64), ViewportPickMode::Replace));
 		CHECK_FALSE(context.GetViewport().IsPickPending());
 	}
 
@@ -714,13 +746,14 @@ TEST_SUITE("Editor.Viewport")
 	TEST_CASE("viewport.getSettings and viewport.setSettings answer as before the tool settings")
 	{
 		ViewportHarness harness;
-		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings'.
+		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings' (and the view
+		// they belong to, a parameter too).
 		const nlohmann::json defaults = {
 			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "rest" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "pilotGameCamera", false }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
 			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "space", "World" },
-			{ "stats", false }, { "translateSnap", 0.5 } };
+			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
 		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
 		REQUIRE(setSettings);
@@ -942,12 +975,13 @@ TEST_SUITE("Editor.Viewport")
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
-				"space", "snap", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds", "quality" })
+				"space", "snap", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds", "quality",
+				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 20);
+			CHECK(settings.size() == 21);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "rest");
@@ -1225,8 +1259,15 @@ TEST_SUITE("Editor.Viewport")
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory) } });
 			CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(0.0f)));
 			movedCamera = harness.Run("camera.set", { { "position", { 2, 3, 4 } }, { "target", { 0, 0.5f, 0 } } });
+			harness.Run("viewport.setLayout", { { "layout", "quad" } });
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", second } });
 			CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(50.0f, 0.0f, 0.0f)));
+			// The quad's other views start on a scene they never showed where view 1 looks, along their axes.
+			const nlohmann::json front = harness.Run("camera.get", { { "view", 3 } });
+			CHECK(Near(ToVec3(front["target"]), glm::vec3(50.0f, 0.0f, 0.0f)));
+			CHECK(front["axis"] == "front");
+			CHECK(front["locked"] == true);
+			harness.Run("viewport.setLayout", { { "layout", "single" } });
 
 			// Back to the first scene: the view it was left with.
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", first } });

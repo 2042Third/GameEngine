@@ -1,6 +1,7 @@
 #include "Editor/EditorKeymapActions.h"
 
 #include "Editor/EditorKeymap.h"
+#include "Editor/SceneViewActions.h"
 
 #include <Strata/Core/Assert.h>
 
@@ -150,6 +151,7 @@ namespace Strata
 		RegisterGlobalActions(keymap);
 		RegisterSelectionActions(keymap);
 		RegisterViewportActions(keymap);
+		RegisterSceneViewActions(keymap);
 		RegisterGameViewActions(keymap);
 		RegisterTimelineActions(keymap);
 		RegisterContentBrowserActions(keymap);
