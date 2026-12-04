@@ -71,9 +71,9 @@ ctest --preset macos-debug -LE perf
   `--test-case="Hierarchy?*"`.
 - Run the CTests side by side: `ctest --preset <platform>-debug -j 8`.
 - CTest runs: the shards `StrataTests.Core.<Shard>` (label `core`: Core, Asset, Scene, Systems, Settling, LoaderFaults,
-  Renderer, Network, Samples, EditorUI, EditorGizmo (`Editor.UI.Gizmo`), EditorData, Editor; every suite but the GPU,
-  EndToEnd, `Package*`, perf and feature test suites, split as `StrataTests/CoreShards.json` says: a new suite prefix
-  needs an entry there, or
+  Renderer, Network, Samples, EditorUI, EditorGizmo (`Editor.UI.Gizmo`), EditorKeymap (`Editor.Keymap`,
+  `Editor.UI.Keymap`), EditorData, Editor; every suite but the GPU, EndToEnd, `Package*`, perf and feature test suites,
+  split as `StrataTests/CoreShards.json` says: a new suite prefix needs an entry there, or
   `Testing.Shards` fails naming it; the Core shard includes `Architecture.Layering`, which fails on an include that
   crosses the layers of
   `StrataTests/Architecture/Layers.json` - fix the dependency, see AGENTS.md "Architecture rules"),
