@@ -960,16 +960,6 @@ namespace Strata
 		};
 		const bool playing = context.IsPlaying();
 		const bool several = context.GetSelection().size() > 1;
-		const bool open = ImGui::BeginMenu("Create Child");
-		UI::ItemProbe::Record(fmt::format("{}.CreateChild", probePrefix));
-		if (open)
-		{
-			DrawCreateMenu(context, commands, id, schedule);
-			ImGui::EndMenu();
-		}
-		if (item("Create Empty Child", nullptr, "CreateEmptyChild"))
-			run([&context, &commands]() { EditorActions::CreateEmptyChild(context, commands); });
-		ImGui::Separator();
 		if (hooks.Rename && item("Rename", KeymapActions::c_Rename, "Rename"))
 			hooks.Rename(id);
 		if (item("Duplicate", KeymapActions::c_Duplicate, "Duplicate"))
@@ -996,11 +986,22 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 		if (item("Group", nullptr, "Group", !playing))
-			run([&context, &commands]() { EditorActions::GroupSelection(context, commands); });
+			run([&context, &commands, rename = hooks.Rename]() { EditorActions::GroupSelection(context, commands, rename); });
 		if (item("Parent to Active", KeymapActions::c_ParentToActive, "ParentToActive", several))
 			run([&context, &commands]() { EditorActions::ParentToActive(context, commands); });
 		if (item("Clear Parent", KeymapActions::c_ClearParent, "ClearParent", EditorActions::SelectionHasParent(context)))
 			run([&context, &commands]() { EditorActions::ClearParent(context, commands); });
+		ImGui::Separator();
+		// What is done to the selection first, as Blender's object menu has it; then what is made under the entity.
+		const bool open = ImGui::BeginMenu("Create Child");
+		UI::ItemProbe::Record(fmt::format("{}.CreateChild", probePrefix));
+		if (open)
+		{
+			DrawCreateMenu(context, commands, id, schedule);
+			ImGui::EndMenu();
+		}
+		if (item("Create Empty Child", nullptr, "CreateEmptyChild"))
+			run([&context, &commands]() { EditorActions::CreateEmptyChild(context, commands); });
 		ImGui::Separator();
 		DrawPrefabMenuItems(context, commands, scene, entity, schedule, probePrefix);
 		ImGui::Separator();

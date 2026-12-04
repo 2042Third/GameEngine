@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Panels/SceneHierarchyPanel.h"
+#include "UI/EditorShell.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
@@ -77,7 +78,11 @@ namespace Strata
 			Scene& scene = *editor.GetActiveScene();
 			if (const Entity primary = editor.GetPrimarySelection())
 			{
-				SceneHierarchyPanel::DrawEntityMenuItems(editor, context.Panel.Commands, context.Panel.Runner, scene, primary, {}, "ViewportMenu");
+				// Rename as F2 does in the view: in the Hierarchy's row.
+				SceneHierarchyPanel::EntityMenuHooks hooks;
+				if (EditorShell* shell = context.Panel.Shell)
+					hooks.Rename = [shell](UUID id) { shell->RenameEntity(id); };
+				SceneHierarchyPanel::DrawEntityMenuItems(editor, context.Panel.Commands, context.Panel.Runner, scene, primary, {}, "ViewportMenu", hooks);
 			}
 			else
 			{
@@ -98,8 +103,10 @@ namespace Strata
 
 	ViewportToolInput ViewportAddMenuTool::HandleInput(const ViewportToolContext& context)
 	{
-		// Shift+A while flying moves left faster: only over a view that is not flying.
-		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly))
+		// Shift+A while flying moves left faster: only over a view that is not flying. Nor while a field of another panel types
+		// or drags (a capital A typed into a name with the mouse resting over the view), whose keys are its own.
+		const ImGuiIO& io = ImGui::GetIO();
+		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
 			return {};
 		if (!KeymapInput::IsPressed(KeymapActions::c_AddMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 			return {};

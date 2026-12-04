@@ -716,7 +716,8 @@ TEST_SUITE("Editor.UI.Daily.ViewMenus")
 		CHECK(editor.Context().GetUndoStack().GetPosition() == position + 1);
 		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
 
-		// A right drag flies: no menu opens on its release.
+		// A right drag flies (the camera turns): no menu opens on its release.
+		const float yaw = editor.Context().GetViewport().GetCamera().GetYaw();
 		const ImVec2 start = ViewPoint(editor);
 		editor.Harness.MoveMouse(start);
 		editor.Frames(2);
@@ -729,8 +730,50 @@ TEST_SUITE("Editor.UI.Daily.ViewMenus")
 		}
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
 		editor.Frames(3);
+		CHECK(editor.Context().GetViewport().GetCamera().GetYaw() != yaw);
 		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
 		CHECK_FALSE(UI::ItemProbe::Find("Create.Cube").has_value());
+
+		// Escape closes the menu and keeps the selection.
+		RightClickAt(editor, ViewPoint(editor));
+		REQUIRE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
+		const std::vector<UUID> selection = editor.Context().GetSelection();
+		Press(editor, ImGuiKey_Escape);
+		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
+		CHECK(editor.Context().GetSelection() == selection);
+		CHECK_FALSE(selection.empty());
+	}
+
+	TEST_CASE("Shift+A opens nothing while a field types (its A goes into the text) or while the view flies")
+	{
+		InspectorEditor editor;
+		const UUID id = editor.Create("Box", { { "components", { { "Transform", { { "Translation", { 1, 2, 3 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(3);
+		editor.ClickAt(editor.Probe("Inspector.Transform.Translation.X.Value").GetCenter());
+		REQUIRE(editor.FramesUntil([]() { return ImGui::GetIO().WantTextInput; }));
+		editor.Harness.MoveMouse(ViewPoint(editor, 0.5f, 0.75f));
+		editor.Frames(2);
+		Press(editor, ImGuiKey_A, ImGuiMod_Shift, ImGuiKey_LeftShift);
+		CHECK_FALSE(UI::ItemProbe::Find("Create.Cube").has_value());
+		Press(editor, ImGuiKey_Escape);
+
+		// Flying (the right button held past the drag threshold): the keys move the camera, no menu opens.
+		const ImVec2 start = ViewPoint(editor);
+		editor.Harness.MoveMouse(start);
+		editor.Frames(2);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 4; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + step * 8.0f, start.y));
+			editor.Frames(1);
+		}
+		Press(editor, ImGuiKey_A, ImGuiMod_Shift, ImGuiKey_LeftShift);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("Create.Cube").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("ViewportMenu.Duplicate").has_value());
 	}
 
 	TEST_CASE("Shift+A over the Scene view opens the Create menu at the mouse, and its Cube rests on the ground under it")
@@ -858,7 +901,23 @@ TEST_SUITE("Editor.UI.Daily.Grouping")
 		REQUIRE(context.Undo());
 		CHECK_FALSE(editor.Get(left).GetParent());
 		CHECK(CountEntities(editor) == 3);
+
+		// From the row menu the group is named at once (no level full of entities called "Group").
+		context.SetSelection({ left, right });
+		SceneHierarchyPanel* hierarchy = editor.Layer->GetPanels().Get<SceneHierarchyPanel>(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		editor.Frames(3);
+		const std::optional<SceneHierarchyPanel::RowRect> row = hierarchy->FindRowRect(left);
+		REQUIRE(row.has_value());
+		RightClickAt(editor, ImVec2((row->Min.x + row->Max.x) * 0.5f, (row->Min.y + row->Max.y) * 0.5f));
+		REQUIRE(editor.Click("Hierarchy.Group"));
+		editor.Frames(3);
+		CHECK(UI::ItemProbe::Find("Hierarchy.Rename").has_value());
+		Press(editor, ImGuiKey_Escape);
+		REQUIRE(context.Undo());
+		CHECK(CountEntities(editor) == 3);
 		const EditorCommandResult empty = editor.Layer->GetCommands().Execute(context, "entity.group", { { "entities", nlohmann::json::array() } });
+		CHECK(context.GetUndoStack().GetPosition() == position);
 		CHECK_FALSE(empty.Success);
 		CHECK_FALSE(empty.Error.empty());
 		CHECK(context.GetUndoStack().GetPosition() == position);
@@ -919,5 +978,48 @@ TEST_SUITE("Editor.UI.Daily.FieldShortcuts")
 		REQUIRE(editor.Context().Undo());
 		CHECK(Translation(editor, first) == glm::vec3(0.0f, 2.0f, 3.0f));
 		CHECK(Translation(editor, second) == glm::vec3(4.0f, 0.0f, 6.0f));
+	}
+}
+
+TEST_SUITE("Editor.UI.Daily.Grouping")
+{
+	TEST_CASE("entity.group under a rotated, unevenly scaled parent keeps every child's world matrix and local rotation and scale")
+	{
+		InspectorEditor editor;
+		const UUID parent = editor.Create("Parent", { { "components", { { "Transform", { { "Translation", { 3, 1, -2 } }, { "Rotation", { 0, 40, 20 } },
+			{ "Scale", { 2, 0.5, 3 } } } } } } });
+		const UUID first = editor.Create("First", { { "parent", UUIDToJson(parent) }, { "components", { { "Transform", { { "Translation", { 1, 0, 0 } },
+			{ "Rotation", { 10, 0, 0 } }, { "Scale", { 1, 2, 1 } } } } } } });
+		const UUID second = editor.Create("Second", { { "parent", UUIDToJson(parent) }, { "components", { { "Transform", { { "Translation", { -1, 2, 1 } } } } } } });
+		EditorContext& context = editor.Context();
+		Scene& scene = *context.GetActiveScene();
+		const glm::mat4 firstWorld = scene.GetWorldTransform(editor.Get(first));
+		const glm::mat4 secondWorld = scene.GetWorldTransform(editor.Get(second));
+		const TransformComponent firstLocal = editor.Get(first).GetComponent<TransformComponent>();
+
+		context.SetSelection({ first, second });
+		EditorActions::GroupSelection(context, editor.Layer->GetCommands());
+		const Entity group = context.GetPrimarySelection();
+		REQUIRE(group);
+		CHECK(group.GetParent().GetUUID() == parent);
+		// The group only moves.
+		CHECK(group.GetComponent<TransformComponent>().Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		CHECK(group.GetComponent<TransformComponent>().Scale == glm::vec3(1.0f));
+		const auto same = [](const glm::mat4& a, const glm::mat4& b)
+		{
+			for (int column = 0; column < 4; column++)
+			{
+				for (int row = 0; row < 4; row++)
+				{
+					if (std::abs(a[column][row] - b[column][row]) > 1e-4f)
+						return false;
+				}
+			}
+			return true;
+		};
+		CHECK(same(scene.GetWorldTransform(editor.Get(first)), firstWorld));
+		CHECK(same(scene.GetWorldTransform(editor.Get(second)), secondWorld));
+		CHECK(editor.Get(first).GetComponent<TransformComponent>().Rotation == firstLocal.Rotation);
+		CHECK(editor.Get(first).GetComponent<TransformComponent>().Scale == firstLocal.Scale);
 	}
 }

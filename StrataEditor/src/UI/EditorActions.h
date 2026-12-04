@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -82,8 +83,8 @@ namespace Strata
 		void SelectHierarchy(EditorContext& context);
 		// The parents of the selected entities (a top-level one stays selected) become the selection.
 		void SelectParent(EditorContext& context);
-		// Whether the selection has children, a parent, or several entities: the menus' enabled states (constant time per
-		// selected entity, while a menu is open).
+		// Whether a selected entity has children, or a parent: the menus' enabled states (worked out again only when the
+		// selection or the scene's hierarchy changed).
 		bool SelectionHasChildren(const EditorContext& context);
 		bool SelectionHasParent(const EditorContext& context);
 		// entity.create of an empty entity under the primary selection, which becomes the selection.
@@ -93,8 +94,9 @@ namespace Strata
 		void ParentToActive(EditorContext& context, const EditorCommandRegistry& commands);
 		// entity.setParent of the selected entities to the top level, keeping their world placement (Blender's Alt+P).
 		void ClearParent(EditorContext& context, const EditorCommandRegistry& commands);
-		// entity.group of the selected entities; the group becomes the selection.
-		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands);
+		// entity.group of the selected entities; the group becomes the selection, and `rename` (when given: the Hierarchy's
+		// rename) starts naming it, so a level does not fill up with entities called "Group".
+		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands, const std::function<void(UUID)>& rename = {});
 		// The Edit menu's selection and grouping items (Deselect All, Select Children, Select Hierarchy, Select Parent, Group,
 		// Parent to Active, Clear Parent), recorded as "Menu.Edit.<Item>". `editable`: the scene takes edits now.
 		void DrawSelectionMenuItems(EditorContext& context, const EditorCommandRegistry& commands, bool editable);

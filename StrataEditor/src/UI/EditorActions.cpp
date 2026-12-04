@@ -328,28 +328,57 @@ namespace Strata
 				context.SetSelection(std::move(parents));
 		}
 
+		namespace
+		{
+
+			// Whether a selected entity has children, or a parent: what open menus enable their items by, every frame they
+			// show. Worked out again only when the selection or the scene's hierarchy changed, never by walking the selection
+			// every frame (Select All of a large scene). The selection's size and first entity are part of the key too: the
+			// versions count per context and per scene, and another editor's scene can take a freed one's address (tests).
+			struct SelectionFacts
+			{
+				const Scene* ForScene = nullptr;
+				size_t SelectionSize = 0;
+				UUID FirstSelected = UUID::Null();
+				uint64_t SelectionVersion = 0;
+				uint64_t HierarchyVersion = 0;
+				bool HasChildren = false;
+				bool HasParent = false;
+			};
+
+			const SelectionFacts& GetSelectionFacts(const EditorContext& context)
+			{
+				static SelectionFacts s_Facts;
+				const Scene& scene = *context.GetActiveScene();
+				const std::vector<UUID>& selection = context.GetSelection();
+				const UUID first = selection.empty() ? UUID::Null() : selection.front();
+				if (s_Facts.ForScene == &scene && s_Facts.SelectionSize == selection.size() && s_Facts.FirstSelected == first
+					&& s_Facts.SelectionVersion == context.GetSelectionVersion() && s_Facts.HierarchyVersion == scene.GetHierarchyVersion())
+					return s_Facts;
+				s_Facts = { &scene, selection.size(), first, context.GetSelectionVersion(), scene.GetHierarchyVersion(), false, false };
+				for (const UUID id : selection)
+				{
+					const Entity entity = scene.GetEntityByUUID(id);
+					if (!entity)
+						continue;
+					s_Facts.HasChildren = s_Facts.HasChildren || scene.GetRegistry().get<HierarchyComponent>(entity).ChildCount > 0;
+					s_Facts.HasParent = s_Facts.HasParent || static_cast<bool>(entity.GetParent());
+					if (s_Facts.HasChildren && s_Facts.HasParent)
+						break;
+				}
+				return s_Facts;
+			}
+
+		}
+
 		bool SelectionHasChildren(const EditorContext& context)
 		{
-			const Scene& scene = *context.GetActiveScene();
-			for (const UUID id : context.GetSelection())
-			{
-				const Entity entity = scene.GetEntityByUUID(id);
-				if (entity && scene.GetRegistry().get<HierarchyComponent>(entity).ChildCount > 0)
-					return true;
-			}
-			return false;
+			return GetSelectionFacts(context).HasChildren;
 		}
 
 		bool SelectionHasParent(const EditorContext& context)
 		{
-			const Scene& scene = *context.GetActiveScene();
-			for (const UUID id : context.GetSelection())
-			{
-				const Entity entity = scene.GetEntityByUUID(id);
-				if (entity && entity.GetParent())
-					return true;
-			}
-			return false;
+			return GetSelectionFacts(context).HasParent;
 		}
 
 		void CreateEmptyChild(EditorContext& context, const EditorCommandRegistry& commands)
@@ -386,13 +415,17 @@ namespace Strata
 			RunEditorCommand(context, commands, "entity.setParent", { { "entities", GetTopmostSelection(context) }, { "parent", nullptr } });
 		}
 
-		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands)
+		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands, const std::function<void(UUID)>& rename)
 		{
 			if (context.GetSelection().empty())
 				return;
 			const nlohmann::json grouped = RunEditorCommand(context, commands, "entity.group", { { "entities", ToJson(context.GetSelection()) } });
 			if (const std::optional<UUID> id = grouped.is_object() ? UUIDFromJson(grouped["id"]) : std::nullopt)
+			{
 				context.Select(*id);
+				if (rename)
+					rename(*id);
+			}
 		}
 
 		void DrawSelectionMenuItems(EditorContext& context, const EditorCommandRegistry& commands, bool editable)

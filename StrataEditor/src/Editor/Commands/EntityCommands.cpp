@@ -17,6 +17,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <span>
@@ -565,8 +566,16 @@ namespace Strata
 				if (!group)
 					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
 				transaction.TrackCreated(group.GetUUID());
-				if (!scene.SetWorldTransform(group, glm::translate(glm::mat4(1.0f), center)))
-					return RollBackEdit(transaction, "The group could not be placed at the entities' center", EditorCommandError::Failed);
+				// The group only moves (no rotation or scale of its own, whatever its parent's are): at the center, in its
+				// parent's space. Each entity under a common parent then keeps its local rotation and scale exactly, its
+				// position taken from the center's; entities of different parents (the group at the top level) keep their world
+				// transforms.
+				const glm::mat4 parentWorld = parent ? scene.GetWorldTransform(parent) : glm::mat4(1.0f);
+				const glm::vec3 localCenter = glm::vec3(glm::inverse(parentWorld) * glm::vec4(center, 1.0f));
+				if (!std::isfinite(localCenter.x) || !std::isfinite(localCenter.y) || !std::isfinite(localCenter.z))
+					return RollBackEdit(transaction, "The group cannot be placed under a parent scaled to nothing", EditorCommandError::Failed);
+				group.GetComponent<TransformComponent>().Translation = localCenter;
+				group.MarkModified<TransformComponent>();
 				// The group where the first entity was, then the entities under it in their order.
 				std::vector<Scene::EntityPlacement> placements = { { group.GetUUID(), parent ? parent.GetUUID() : UUID::Null(), index } };
 				std::vector<std::pair<Entity, glm::mat4>> worlds;
@@ -577,8 +586,18 @@ namespace Strata
 				}
 				if (!scene.PlaceEntities(placements))
 					return RollBackEdit(transaction, "The entities could not be placed under the group", EditorCommandError::Failed);
-				for (const auto& [entity, world] : worlds)
-					scene.SetWorldTransform(entity, world);
+				for (auto& [entity, world] : worlds)
+				{
+					if (parent)
+					{
+						entity.GetComponent<TransformComponent>().Translation -= localCenter;
+						entity.MarkModified<TransformComponent>();
+					}
+					else if (!scene.SetWorldTransform(entity, world))
+					{
+						return RollBackEdit(transaction, fmt::format("'{}' could not keep its place under the group", entity.GetName()), EditorCommandError::Failed);
+					}
+				}
 				return FinishEdit(context, transaction, { { "id", UUIDToJson(group.GetUUID()) }, { "entities", ToJson(entities) } });
 			} });
 

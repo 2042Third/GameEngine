@@ -4354,8 +4354,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   Parent, Group through `entity.group`, Parent to Active and Clear Parent through `entity.setParent`) are
   `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the keymap actions
   `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and `selection.clearParent`
-  (Blender Alt+P). An animation graph with nothing but its Result draws "Right-click or Shift+A to add a node"
-  (`graph.addNode` opens the node menu), and its banner reads "Connect a pose to Result".
+  (Blender Alt+P); Group from an entity menu starts renaming the group. The Scene view's fly drag locks the cursor only
+  once the right button moved past the drag threshold, so a right click leaves the cursor where its menu opens. An
+  animation graph with nothing but its Result draws "Right-click or Shift+A to add a node" (`graph.addNode` opens the
+  node menu), and its banner reads "Connect a pose to Result".
 
 ### Shortcuts and editor status
 

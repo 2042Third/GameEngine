@@ -66,11 +66,11 @@ namespace Strata
 			std::function<void(UUID)> Rename;
 			std::function<void(UUID, bool)> SetExpanded;
 		};
-		// The items of an entity's menu (the Hierarchy's row menu and the Scene view's context menu, shared): Create Child,
-		// Create Empty Child, Rename, Duplicate, Copy, Cut, Paste, the selection's Select submenu (Children, Hierarchy, Parent,
-		// Deselect All), Group, Parent to Active, Clear Parent, the prefab items, Make Area Light and Delete. The items act on
-		// the selection (which holds the entity); recorded as "<probePrefix>.<Item>" (the prefab items as
-		// "<probePrefix>.Prefab.<Item>").
+		// The items of an entity's menu (the Hierarchy's row menu and the Scene view's context menu, shared), what is done to
+		// the selection first as in Blender's object menu: Rename, Duplicate, Copy, Cut, Paste, the selection's Select submenu
+		// (Children, Hierarchy, Parent, Deselect All), Group, Parent to Active, Clear Parent, then Create Child, Create Empty
+		// Child, the prefab items, Make Area Light and Delete. The items act on the selection (which holds the entity); recorded
+		// as "<probePrefix>.<Item>" (the prefab items as "<probePrefix>.Prefab.<Item>").
 		static void DrawEntityMenuItems(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene,
 			Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, const EntityMenuHooks& hooks = {});
 		// Create Prefab, and for entities of prefab instances Apply, Revert, Unpack, Select Prefab Root and Show Prefab Asset.

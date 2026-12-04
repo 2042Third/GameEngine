@@ -969,16 +969,20 @@ namespace Strata
 		if (m_CameraDrag != CameraDrag::None && !held)
 			EndCameraDrag();
 
-		// Fly mode hides the cursor and frees it from the screen edges; it comes back where it was.
-		if (m_CameraDrag == CameraDrag::Fly && !m_CursorLocked)
+		// Fly mode hides the cursor and frees it from the screen edges once the mouse moves past the drag threshold; it comes
+		// back where it was. A right click that does not move (the view's context menu, KeymapActions::c_ContextMenu) leaves
+		// the cursor alone: it stays where the menu opens.
+		const bool flyMoved = m_CameraDrag == CameraDrag::Fly && IsAnyMouseDragPastThreshold();
+		if (flyMoved && !m_CursorLocked)
 		{
 			Input::SetCursorMode(CursorMode::Locked);
 			m_CursorLocked = true;
 		}
 
 		EditorCameraInput input;
-		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window).
-		if (m_CameraDrag != CameraDrag::None && !started)
+		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window), nor has a fly before
+		// the mouse moved past the threshold (a click's jitter turns nothing).
+		if (m_CameraDrag != CameraDrag::None && !started && (m_CameraDrag != CameraDrag::Fly || m_CursorLocked))
 			input.MouseDelta = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
 		if (!std::isfinite(input.MouseDelta.x) || !std::isfinite(input.MouseDelta.y))
 			input.MouseDelta = glm::vec2(0.0f);
@@ -999,6 +1003,16 @@ namespace Strata
 			input.Fast = KeymapInput::IsDown(c_FlyFast);
 		}
 		context.GetViewport().GetCamera().Update(input, io.DeltaTime, m_Image.Size);
+	}
+
+	bool ViewportPanel::IsAnyMouseDragPastThreshold()
+	{
+		for (int button = 0; button < ImGuiMouseButton_COUNT; button++)
+		{
+			if (ImGui::IsMouseDown(button) && ImGui::IsMouseDragPastThreshold(button))
+				return true;
+		}
+		return false;
 	}
 
 	void ViewportPanel::EndCameraDrag()

@@ -136,6 +136,8 @@ namespace Strata
 		// The preview's label at the pointer.
 		void DrawPlacementLabel(EditorContext& context, const ImVec2& imageMin, const ImVec2& imageMax);
 		void EndCameraDrag();
+		// A held mouse button moved past ImGui's drag threshold since it went down (a fly drag, not a click).
+		static bool IsAnyMouseDragPastThreshold();
 		// `tool`'s parameters for this frame through `view` (the slot: 1, the Scene panel's one view).
 		ViewportToolContext MakeToolContext(EditorPanelContext& panelContext, const ViewportView& view, const ViewportTool& tool) const;
 		// Each tool's HandleInput, in order: what they claimed of the frame's input (m_ToolClaims).
