@@ -1728,7 +1728,9 @@ TEST_SUITE("Editor.UI")
 	TEST_CASE("The Scene view keeps the editor camera while playing, and the Game camera toggle (F8) looks through the scene's")
 	{
 		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorUIGameCamera"));
-		editor.Frames(2);
+		// The toolbar's chips settle in the frame after the panel took its docked width (at this width the last ones show as
+		// icons), so that the click lands on the chip as drawn.
+		editor.Frames(3);
 		const ViewportPanel* scene = editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
 		REQUIRE(scene);
 		ViewportSettings& settings = editor.Context().GetViewport().GetSettings();

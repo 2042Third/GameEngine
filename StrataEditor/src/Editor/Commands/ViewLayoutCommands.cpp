@@ -10,6 +10,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -32,34 +33,82 @@ namespace Strata
 			return { { "type", "string" }, { "enum", { "single", "sideBySide", "stacked", "quad" } }, { "description", std::move(description) } };
 		}
 
-		nlohmann::json DescribeLayout(const EditorViewport& viewport)
-		{
-			nlohmann::json views = nlohmann::json::array();
-			for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
-			{
-				const SceneView& view = viewport.GetView(slot);
-				const EditorCamera& camera = view.GetCamera();
-				views.push_back({
-					{ "view", slot },
-					{ "shown", viewport.IsViewShown(slot) },
-					{ "size", { view.GetSize().x, view.GetSize().y } },
-					{ "axis", SceneViewAxisToString(camera.GetAxis()) },
-					{ "projection", CameraProjectionToString(camera.GetProjection()) },
-					{ "locked", camera.IsRotationLocked() },
-					{ "quality", ViewportQualityToString(view.GetSettings().Quality) } });
-			}
-			const std::optional<SceneLayout> maximizedFrom = viewport.GetMaximizedFrom();
-			return {
-				// A maximized view shows alone: the layout is the one it returns to.
-				{ "layout", SceneLayoutToString(maximizedFrom.value_or(viewport.GetLayout())) },
-				{ "maximized", maximizedFrom ? nlohmann::json(viewport.GetActiveViewSlot()) : nlohmann::json() },
-				{ "layoutBeforeQuad", SceneLayoutToString(viewport.GetLayoutBeforeQuad()) },
-				{ "activeView", viewport.GetActiveViewSlot() },
-				{ "split", { viewport.GetSplit().x, viewport.GetSplit().y } },
-				{ "views", std::move(views) }
-			};
-		}
+	}
 
+	nlohmann::json DescribeSceneLayout(const EditorViewport& viewport)
+	{
+		nlohmann::json views = nlohmann::json::array();
+		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			const SceneView& view = viewport.GetView(slot);
+			const EditorCamera& camera = view.GetCamera();
+			views.push_back({
+				{ "view", slot },
+				{ "shown", viewport.IsViewShown(slot) },
+				{ "size", { view.GetSize().x, view.GetSize().y } },
+				{ "axis", SceneViewAxisToString(camera.GetAxis()) },
+				{ "projection", CameraProjectionToString(camera.GetProjection()) },
+				{ "locked", camera.IsRotationLocked() },
+				{ "quality", ViewportQualityToString(view.GetSettings().Quality) } });
+		}
+		const std::optional<SceneLayout> maximizedFrom = viewport.GetMaximizedFrom();
+		return {
+			// A maximized view shows alone: the layout is the one it returns to.
+			{ "layout", SceneLayoutToString(maximizedFrom.value_or(viewport.GetLayout())) },
+			{ "maximized", maximizedFrom ? nlohmann::json(viewport.GetActiveViewSlot()) : nlohmann::json() },
+			{ "layoutBeforeQuad", SceneLayoutToString(viewport.GetLayoutBeforeQuad()) },
+			{ "activeView", viewport.GetActiveViewSlot() },
+			{ "split", { viewport.GetSplit().x, viewport.GetSplit().y } },
+			{ "views", std::move(views) }
+		};
+	}
+
+	nlohmann::json ViewParameterSchema()
+	{
+		return IntegerSchema("The Scene view's view to work through (1 to 4, viewport.getLayout; default: the active view)", 1, EditorViewport::c_MaxViews);
+	}
+
+	uint32_t ReadViewParameter(const EditorContext& context, CommandArguments& arguments)
+	{
+		const uint32_t active = context.GetViewport().GetActiveViewSlot();
+		return static_cast<uint32_t>(arguments.GetInt("view", active, 1, EditorViewport::c_MaxViews));
+	}
+
+	void MatchEnumCase(const nlohmann::json& schema, nlohmann::json& value)
+	{
+		if (!schema.is_object())
+			return;
+		if (value.is_string())
+		{
+			const auto values = schema.find("enum");
+			if (values == schema.end() || !values->is_array())
+				return;
+			const std::string& given = value.get_ref<const std::string&>();
+			for (const nlohmann::json& candidate : *values)
+			{
+				if (!candidate.is_string())
+					continue;
+				const std::string& name = candidate.get_ref<const std::string&>();
+				const bool same = name.size() == given.size() && std::equal(name.begin(), name.end(), given.begin(), [](char a, char b)
+				{
+					return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+				});
+				if (same)
+				{
+					value = name;
+					return;
+				}
+			}
+			return;
+		}
+		const auto properties = schema.find("properties");
+		if (!value.is_object() || properties == schema.end() || !properties->is_object())
+			return;
+		for (auto& [name, member] : value.items())
+		{
+			if (const auto property = properties->find(name); property != properties->end())
+				MatchEnumCase(*property, member);
+		}
 	}
 
 	void RegisterViewLayoutCommands(EditorCommandRegistry& registry)
@@ -73,7 +122,7 @@ namespace Strata
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
-				return EditorCommandResult::Ok(DescribeLayout(context.GetViewport()));
+				return EditorCommandResult::Ok(DescribeSceneLayout(context.GetViewport()));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 
 		registry.Register({ "viewport.setLayout",
@@ -153,7 +202,7 @@ namespace Strata
 					viewport.SetActiveView(static_cast<uint32_t>(*activeView));
 				if (split)
 					viewport.SetSplit(*split);
-				return EditorCommandResult::Ok(DescribeLayout(viewport));
+				return EditorCommandResult::Ok(DescribeSceneLayout(viewport));
 			}, EditorCommandKind::Session, EditorCommandResults::Session });
 	}
 

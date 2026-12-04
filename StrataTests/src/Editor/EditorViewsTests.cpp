@@ -5,16 +5,19 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/SceneView.h"
+#include "Editor/ViewportToolSettings.h"
 #include "TestHelpers.h"
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/UUID.h>
+#include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace Strata;
@@ -390,5 +393,84 @@ TEST_SUITE("Editor.Views")
 		CHECK(layout["maximized"].is_null());
 		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2 });
 		CHECK(layout["views"][1]["shown"] == true);
+	}
+
+	TEST_CASE("Commands work through the view they name, the active one by default, and their answers name it")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ViewsCommands");
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Tests::RunCommandToCompletion(context, commands, "project.create",
+			{ { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" }, { "template", "basic3d" } });
+		EditorViewport& viewport = context.GetViewport();
+		Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "layout", "quad" } });
+		const auto fails = [&](std::string_view name, const nlohmann::json& parameters)
+		{
+			CAPTURE(std::string(name));
+			CAPTURE(parameters.dump());
+			const EditorCommandResult result = Tests::CompleteCommand(context, commands.Execute(context, name, parameters));
+			CHECK_FALSE(result.Success);
+			CHECK_FALSE(result.Error.empty());
+		};
+
+		// Cameras: each view's own.
+		nlohmann::json camera = Tests::RunCommandToCompletion(context, commands, "camera.get", { { "view", 2 } });
+		CHECK(camera["view"] == 2);
+		CHECK(camera["axis"] == "top");
+		CHECK(Tests::RunCommandToCompletion(context, commands, "camera.get")["view"] == 1);
+		const EditorCamera first = viewport.GetView(1).GetCamera();
+		camera = Tests::RunCommandToCompletion(context, commands, "camera.set", { { "view", 3 }, { "distance", 33.0 } });
+		CHECK(camera["view"] == 3);
+		CHECK(viewport.GetView(3).GetCamera().GetDistance() == doctest::Approx(33.0f));
+		CHECK(viewport.GetView(1).GetCamera() == first);
+		CHECK(Tests::RunCommandToCompletion(context, commands, "camera.focus", { { "view", 4 } })["view"] == 4);
+		REQUIRE(viewport.SetActiveView(4));
+		CHECK(Tests::RunCommandToCompletion(context, commands, "camera.get")["view"] == 4);
+		const EditorCamera third = viewport.GetView(3).GetCamera();
+		for (const nlohmann::json& view : { nlohmann::json(0), nlohmann::json(5), nlohmann::json("2") })
+			fails("camera.set", { { "view", view }, { "distance", 5.0 } });
+		CHECK(viewport.GetView(3).GetCamera() == third);
+		CHECK(viewport.GetView(1).GetCamera() == first);
+
+		// Settings: each view's own; enum values in any case.
+		nlohmann::json settings = Tests::RunCommandToCompletion(context, commands, "viewport.getSettings", { { "view", 2 } });
+		CHECK(settings["view"] == 2);
+		CHECK(settings["quality"] == "medium");
+		settings = Tests::RunCommandToCompletion(context, commands, "viewport.setSettings",
+			{ { "view", 2 }, { "grid", false }, { "quality", "High" }, { "debugView", "LOD" }, { "gizmo", "rotate" } });
+		CHECK(settings["view"] == 2);
+		CHECK(settings["quality"] == "high");
+		CHECK(settings["debugView"] == "lod");
+		CHECK(viewport.GetView(2).GetSettings().Quality == ViewportQuality::High);
+		CHECK_FALSE(viewport.GetView(2).GetSettings().ShowGrid);
+		CHECK(viewport.GetView(1).GetSettings().ShowGrid);
+		CHECK(viewport.GetView(1).GetSettings().DebugView == ViewportDebugView::None);
+		CHECK(viewport.GetToolSettings().Gizmo == GizmoOperation::Rotate);
+		CHECK(Tests::RunCommandToCompletion(context, commands, "viewport.getSettings")["view"] == 4);
+		const nlohmann::json before = Tests::RunCommandToCompletion(context, commands, "viewport.getSettings", { { "view", 2 } });
+		fails("viewport.setSettings", { { "view", 2 }, { "grid", true }, { "quality", "extreme" } });
+		fails("viewport.setSettings", { { "view", 9 }, { "grid", true } });
+		CHECK(Tests::RunCommandToCompletion(context, commands, "viewport.getSettings", { { "view", 2 } }) == before);
+
+		// A pixel cast through view 2 (Top) goes down; a ray names no view.
+		nlohmann::json ray = Tests::RunCommandToCompletion(context, commands, "scene.raycast",
+			{ { "viewport", { { "x", 50 }, { "y", 50 }, { "width", 100 }, { "height", 100 } } }, { "view", 2 } });
+		CHECK(ray["view"] == 2);
+		CHECK(ray["ray"]["direction"][1].get<float>() == doctest::Approx(-1.0f));
+		ray = Tests::RunCommandToCompletion(context, commands, "scene.raycast", { { "origin", { 0, 10, 0 } }, { "direction", { 0, -1, 0 } } });
+		CHECK(ray["view"].is_null());
+		fails("scene.raycast", { { "origin", { 0, 10, 0 } }, { "direction", { 0, -1, 0 } }, { "view", 2 } });
+
+		// A placement through view 3 (Front) names it.
+		const nlohmann::json placed = Tests::RunCommandToCompletion(context, commands, "asset.place", { { "asset", UUIDToJson(BuiltinAssets::CubeMesh) },
+			{ "viewport", { { "x", 50 }, { "y", 50 }, { "width", 100 }, { "height", 100 } } }, { "view", 3 } });
+		CHECK(placed["view"] == 3);
+		fails("asset.place", { { "asset", UUIDToJson(BuiltinAssets::CubeMesh) }, { "point", { 0, 0, 0 } }, { "view", 3 } });
+
+		// editor.status' sceneLayout and editor.perf's views.
+		const nlohmann::json status = Tests::RunCommandToCompletion(context, commands, "editor.status", { { "sections", { "sceneLayout" } } });
+		CHECK(status["sceneLayout"]["layout"] == "quad");
+		CHECK(status["sceneLayout"]["activeView"] == 4);
+		CHECK(Tests::RunCommandToCompletion(context, commands, "editor.perf")["viewRenderStats"].is_array());
 	}
 }

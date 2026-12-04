@@ -35,8 +35,10 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 using namespace Strata;
@@ -143,6 +145,17 @@ namespace
 			const glm::vec4 clip = camera.Projection * camera.View * glm::vec4(point, 1.0f);
 			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
 			return image.Min + glm::vec2((ndc.x * 0.5f + 0.5f) * image.Size.x, (0.5f - ndc.y * 0.5f) * image.Size.y);
+		}
+
+		// Runs a command through the editor's runner, frames inside device frames until it completed (captures render on
+		// later frames).
+		EditorCommandResult RunFrames(std::string_view name, const nlohmann::json& parameters)
+		{
+			auto completed = std::make_shared<std::optional<EditorCommandResult>>();
+			Editor.Layer->GetCommandRunner().Run(Editor.Context(), Editor.Layer->GetCommands(), name, parameters,
+				[completed](const EditorCommandResult& result) { *completed = result; });
+			REQUIRE(FramesUntil([&]() { return completed->has_value(); }));
+			return **completed;
 		}
 
 		nlohmann::json GetSelected()
@@ -438,6 +451,41 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(views.GetSelected() == target);
 		views.Editor.Run("edit.undo", nlohmann::json::object());
 		CHECK(context.GetEditScene()->FindEntityByName("Target").GetComponent<TransformComponent>().Translation == position);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("viewport.capture renders from the view it names and reads back the view it names live")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewsEditor views(gpu, "ViewCaptures");
+		views.Editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		views.Frames(4);
+
+		EditorCommandResult result = views.RunFrames("viewport.capture", { { "view", 2 }, { "width", 96 }, { "waitForAssets", false } });
+		INFO(result.Error);
+		REQUIRE(result.Success);
+		CHECK(result.Value["sceneView"] == 2);
+		CHECK(result.Value["camera"] == "editor");
+		CHECK(result.Value["view"]["fov"].is_null()); // Orthographic: view 2 is the quad's Top view
+		CHECK(result.Value["view"]["forward"][1].get<float>() == doctest::Approx(-1.0f));
+		// Without width and height, the view's own size.
+		result = views.RunFrames("viewport.capture", { { "view", 3 }, { "waitForAssets", false } });
+		REQUIRE(result.Success);
+		CHECK(result.Value["sceneView"] == 3);
+		const glm::uvec2 size = views.Editor.Context().GetViewport().GetView(3).GetSize();
+		CHECK(result.Value["width"] == size.x);
+		CHECK(result.Value["height"] == size.y);
+		result = views.RunFrames("viewport.capture", { { "camera", "scene" }, { "view", 2 } });
+		CHECK_FALSE(result.Success);
+
+		result = views.RunFrames("viewport.capture", { { "live", true }, { "camera", "editor" }, { "view", 4 } });
+		INFO(result.Error);
+		REQUIRE(result.Success);
+		CHECK(result.Value["sceneView"] == 4);
+		REQUIRE(result.Value["images"].size() == 1);
+		const glm::uvec2 fourth = views.Editor.Context().GetViewport().GetView(4).GetSize();
+		CHECK(result.Value["images"][0]["width"] == fourth.x);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

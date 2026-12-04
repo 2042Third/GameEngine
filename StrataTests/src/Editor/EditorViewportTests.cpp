@@ -746,13 +746,14 @@ TEST_SUITE("Editor.Viewport")
 	TEST_CASE("viewport.getSettings and viewport.setSettings answer as before the tool settings")
 	{
 		ViewportHarness harness;
-		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings'.
+		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings' (and the view
+		// they belong to, a parameter too).
 		const nlohmann::json defaults = {
 			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "rest" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "pilotGameCamera", false }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
 			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "space", "World" },
-			{ "stats", false }, { "translateSnap", 0.5 } };
+			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
 		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
 		REQUIRE(setSettings);
@@ -974,12 +975,13 @@ TEST_SUITE("Editor.Viewport")
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
-				"space", "snap", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds", "quality" })
+				"space", "snap", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds", "quality",
+				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 20);
+			CHECK(settings.size() == 21);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "rest");

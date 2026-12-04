@@ -2,6 +2,7 @@
 
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandUtils.h"
+#include "Editor/Commands/ViewLayoutCommands.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ExternalEditor.h"
@@ -187,6 +188,8 @@ namespace Strata
 			return scenes;
 		});
 		SetStatusProvider("recovery", [this]() { return m_Recovery->DescribeStatus(); });
+		// The Scene view's layout of views, as viewport.getLayout answers it.
+		SetStatusProvider("sceneLayout", [this]() { return DescribeSceneLayout(GetViewport()); });
 		// The world the edited scene is, when it is one (world.status has the details).
 		SetStatusProvider("world", [this]() { return CommandUtils::DescribeWorldSummary(*this); });
 		// The asset manager of the open project, or the built-in assets' without one (asset.stats has the details). Imports

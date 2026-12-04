@@ -1,9 +1,11 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/RecentProjects.h"
 #include "Editor/SceneRecovery.h"
+#include "Editor/SceneView.h"
 #include "Editor/SettingsFileWriter.h"
 #include "Editor/ViewportRenderer.h"
 
@@ -758,11 +760,12 @@ namespace Strata
 			"running game's window requests, cursor, save directory and graphics: the Graphics Quality options in effect, where each comes from, and "
 			"the players' saved options), recovery (the edited scene's journal of unsaved changes and how many "
 			"recovery entries apply; see scene.recoveryStatus), world (the open world: {name, cellsLoaded, cellsLoading, cellsDirty, "
-			"persistentDirty}, null when the edited scene is no world; see world.status) and editor (window, frame rate, GPU). sections: "
+			"persistentDirty}, null when the edited scene is no world; see world.status), sceneLayout (the Scene view's layout of views, as "
+			"viewport.getLayout answers it) and editor (window, frame rate, GPU). sections: "
 			"[\"all\"] returns everything.",
 			ObjectSchema({ { "sections", { { "type", "array" }, { "items", { { "type", "string" } } }, { "uniqueItems", true },
 				{ "description", "Sections to add to the compact answer: engine, project, selection, undo, sceneLoad, memory, automation, assets, "
-					"game, recovery, world, editor, or all" } } } }),
+					"game, recovery, world, sceneLayout, editor, or all" } } } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
@@ -971,7 +974,9 @@ namespace Strata
 			"while it loads), lensFlare (sunInFront: whether the directional light's disk was in front of the camera for the starburst; null when "
 			"lens flares did not run), globalIllumination (ran, pending: its voxels incomplete, settled: nothing left to voxelize; null without GI), gpuMs "
 			"(per GPU stage of the frame gpuStatsFrame names). gameRenderStats is the same for the Game view's latest frame (null while it is "
-			"hidden or closed); both views' GPU work adds up in gpu's stages. Times are milliseconds as avgMs, p50Ms and p95Ms (nearest rank) and maxMs.",
+			"hidden or closed); both views' GPU work adds up in gpu's stages. renderStats is the Scene view's view 1's; viewRenderStats "
+			"lists each of its views that rendered: [{view, renderStats}] (one per view the layout shows). Times are milliseconds as avgMs, p50Ms "
+			"and p95Ms (nearest rank) and maxMs.",
 			ObjectSchema({ { "frames", IntegerSchema("How many of the latest frames to summarize (default 120)", 1, FrameProfiler::c_DefaultCapacity) } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -982,9 +987,20 @@ namespace Strata
 				const FrameProfileSummary summary = FrameProfiler::Get().Summarize(static_cast<uint32_t>(frames));
 				nlohmann::json result = DescribeFrameProfile(summary, JobSystem::GetStats());
 				// The viewport's latest frame, while the viewport panel renders one.
-				const ViewportRenderer* viewport = context.GetViewport().FindRenderer();
+				// View 1's, as before the Scene view had views (viewRenderStats has the others).
+				const ViewportRenderer* viewport = context.GetViewport().GetView(1).FindRenderer();
 				result["renderStats"] = viewport && viewport->GetStats().Rendered
 					? DescribeRenderStats(viewport->GetStats(), viewport->GetGPUStats()) : nlohmann::json(nullptr);
+				// Each of the Scene view's views that shows and rendered.
+				nlohmann::json views = nlohmann::json::array();
+				const EditorViewport& scene = context.GetViewport();
+				for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+				{
+					const ViewportRenderer* renderer = scene.GetView(slot).FindRenderer();
+					if (scene.IsViewShown(slot) && renderer && renderer->GetSize().x > 0 && renderer->GetStats().Rendered)
+						views.push_back({ { "view", slot }, { "renderStats", DescribeRenderStats(renderer->GetStats(), renderer->GetGPUStats()) } });
+				}
+				result["viewRenderStats"] = std::move(views);
 				// The Game view's, while it renders (a hidden or closed Game view keeps no targets: its size is zero).
 				const ViewportRenderer* game = context.GetViewport().FindGameRenderer();
 				result["gameRenderStats"] = game && game->GetSize().x > 0 && game->GetStats().Rendered

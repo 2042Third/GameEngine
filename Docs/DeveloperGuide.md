@@ -4152,8 +4152,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the panel) and the job threads (busy percent,
   running and queued jobs); `stages` lists the main thread's stages only. `gpu` is the GPU's side of the same frames
   (frames with GPU times, the latency, busy time, per GPU stage, and `boundBy`: `FrameBound` by the 90% rules), and
-  `renderStats` the viewport panel's latest frame (`CommandUtils::DescribeRenderStats` of its `SceneRendererStats` and
-  `SceneRendererGPUStats`; null while the panel renders none), `gameRenderStats` the Game view's alike (null while it is
+  `renderStats` the viewport panel's view 1's latest frame (`CommandUtils::DescribeRenderStats` of its
+  `SceneRendererStats` and `SceneRendererGPUStats`; null while the panel renders none), `viewRenderStats` every shown view's
+  that rendered (`[{view, renderStats}]`), `gameRenderStats` the Game view's alike (null while it is
   hidden or closed): every view a feature adds describes its frame through `DescribeRenderStats`. `viewport.capture`
   returns the captured frame's `renderStats`, waiting up to 8 frames for its GPU times once the GPU finished it.
 - `StrataEditor --commands script.json` runs a JSON array of `{"command", "parameters", "expect", "bind"}` at startup
@@ -4376,7 +4377,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   full, `sceneLoad`, `memory` and the sections of other editor parts, which add them through
   `EditorContext::SetStatusProvider(section, full, compact)`: `automation`, `assets` (the totals of `asset.stats`),
   `game` (the window requests of the running game, `null` without any, its cursor mode and its save directory),
-  `recovery`, `world` (the open world's name, loaded, loading and dirty cells; `null` without one) and `editor`: the
+  `recovery`, `world` (the open world's name, loaded, loading and dirty cells; `null` without one), `sceneLayout` (the
+  Scene view's layout of views, as `viewport.getLayout` answers it) and `editor`: the
   window, UI scale and frame rate, whether the launcher shows (`launcher`), the GPU (`gpu`)
   and the startup time (`startupSeconds`: from the process's creation to its first frame on screen,
   `Platform::GetProcessUptime`, also logged as "Started in ... s"). A provider's compact form (none: the section is only
@@ -4750,7 +4752,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `projection` is given; `camera.get` adds `projection`, `orthographicHeight`, `axis` and `locked`) and `camera.focus
   {entities?}` (frames them, or the whole scene). `viewport.getLayout` and `viewport.setLayout {layout?, maximized?, activeView?,
   split?}` (Session) read and change the Scene view's layout of views; `setLayout` checks everything before it changes
-  anything (a view to maximize or activate must show) and answers like `getLayout`. `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
+  anything (a view to maximize or activate must show) and answers like `getLayout`. `camera.get`, `camera.set`,
+  `camera.focus`, `viewport.getSettings`, `viewport.setSettings`, `viewport.capture`, `scene.raycast` and `asset.place`
+  take `view` (1 to 4, default the active view: `ReadViewParameter` in `Editor/Commands/ViewLayoutCommands`) and their
+  answers name the view they used (`view`; `sceneView` for captures, whose `view` describes the camera; `null` where no
+  view was used: a ray, a point, the scene's camera); a `view` without a pixel or with camera `"scene"` is refused.
+  `viewport.setSettings` matches enum values without regard to case against its schema (`MatchEnumCase`).
+  `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
   fov?, overlays?, debugView?: "none" | "streaming" | "lod" | "mip" | "motion" | "shadows" | "lighting" | "ao" | "indirect" |
   "luminance" | "albedo" | "voxels" | "gi" | "open" | "probes" (global illumination's voxels, its bounce light on white
   surfaces, the share of the sky surfaces see and its probes, with `debugView.globalIllumination` and a wait for the
