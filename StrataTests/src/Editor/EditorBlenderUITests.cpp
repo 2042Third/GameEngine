@@ -11,6 +11,7 @@
 #include "Editor/ViewportToolSettings.h"
 #include "EditorLayer.h"
 #include "TestHelpers.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapWindow.h"
 
@@ -728,5 +729,68 @@ TEST_SUITE("Editor.UI.Keymap.Hints")
 		editor.Harness.MoveMouse(ImVec2(4.0f, ImGui::GetIO().DisplaySize.y - 4.0f));
 		editor.Frames(2);
 		CHECK(hints().empty());
+	}
+}
+
+TEST_SUITE("Editor.UI.DefaultLayout")
+{
+	TEST_CASE("The default layout's Inspector is at least 24 text heights wide, within the side panels' share")
+	{
+		struct Screen
+		{
+			ImVec2 Size;
+			float Scale;
+		};
+		for (const Screen screen : { Screen { ImVec2(1280.0f, 720.0f), 1.0f }, Screen { ImVec2(1920.0f, 1080.0f), 1.0f },
+			Screen { ImVec2(1920.0f, 1080.0f), 1.5f }, Screen { ImVec2(2560.0f, 1440.0f), 1.0f } })
+		{
+			CAPTURE(screen.Size.x);
+			CAPTURE(screen.Scale);
+			HarnessEditor editor(ImGuiHarness::Specification { screen.Size, screen.Scale }, WithFeatureProject("DefaultLayout"));
+			editor.Frames(3);
+			const ImGuiWindow* inspector = editor.FindPanelWindow(EditorPanels::c_Inspector);
+			const ImGuiWindow* viewport = editor.FindPanelWindow(EditorPanels::c_Viewport);
+			REQUIRE(inspector);
+			REQUIRE(viewport);
+			// A fifth of the width, or 24 text heights where that is more (an Inspector row's label and three numbers), but
+			// never more than 30% (the dock space spans the window's width).
+			const float width = screen.Size.x;
+			// (Between frames ImGui's text height is the unscaled one: the UI scale multiplies it in a frame.)
+			const float fontSize = ImGui::GetFontSize() * ImGui::GetStyle().FontScaleDpi;
+			const float expected = std::min(std::max(width * 0.2f, 24.0f * fontSize), width * 0.3f);
+			INFO("Inspector ", inspector->Size.x, " at a text height of ", fontSize, "; the Scene view ", viewport->Size.x);
+			CHECK(std::abs(inspector->Size.x - expected) <= 2.0f);
+			// The Scene view keeps the most room.
+			CHECK(viewport->Size.x > inspector->Size.x);
+		}
+	}
+
+	TEST_CASE("A new selection brings the Inspector forward from an Asset tab that shows no asset, leaving the keyboard focus")
+	{
+		ViewportKeys view;
+		HarnessEditor& editor = view.GetEditor();
+		EditorPanelRegistry& panels = editor.Layer->GetPanels();
+		CHECK(panels.GetShownWindowRect(EditorPanels::c_Inspector).has_value());
+
+		// The person looks at the empty Asset tab, with the keyboard in the Hierarchy.
+		panels.ShowTab(EditorPanels::c_AssetInspector);
+		editor.Frames(3);
+		REQUIRE(panels.GetShownWindowRect(EditorPanels::c_AssetInspector).has_value());
+		CHECK_FALSE(panels.GetShownWindowRect(EditorPanels::c_Inspector).has_value());
+		ImGuiWindow* hierarchy = editor.FindPanelWindow(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		ImGui::FocusWindow(hierarchy);
+		editor.Frames(2);
+		const ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
+		REQUIRE(focused);
+
+		// A selection made elsewhere (a click in the Scene view, a tool): the Inspector shows it.
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		editor.Frames(1);
+		editor.Run("selection.set", { { "entities", nlohmann::json::array({ view.GetEntity() }) } });
+		editor.Frames(3);
+		CHECK(panels.GetShownWindowRect(EditorPanels::c_Inspector).has_value());
+		CHECK_FALSE(panels.GetShownWindowRect(EditorPanels::c_AssetInspector).has_value());
+		CHECK(ImGui::GetCurrentContext()->NavWindow == focused);
 	}
 }

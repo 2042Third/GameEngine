@@ -134,8 +134,9 @@ namespace Strata
 		static constexpr double c_AutomationActivitySeconds = 1.0;
 		// Version of the default layout: a saved layout of another version is replaced by the default one. Bump it when the
 		// default layout gains a docked panel that is open by default (4: the Problems panel, and Activity beside it; 5: the
-		// Game view beside the Scene view, a wider Hierarchy), which an older layout would show floating over the viewport.
-		static constexpr int c_LayoutVersion = 5;
+		// Game view beside the Scene view, a wider Hierarchy; 6: a wider Inspector), which an older layout would show floating
+		// over the viewport.
+		static constexpr int c_LayoutVersion = 6;
 
 		EditorLayer(const EditorOptions& options, Scope<EditorHost> host);
 		~EditorLayer() override = default;
@@ -369,6 +370,7 @@ namespace Strata
 		bool m_UIDrawn = false; // OnImGuiRender ran at least once
 		// The inspection target the inspector tabs show (EditorContext::GetInspectionVersion): a new one brings its tab forward.
 		uint64_t m_ShownInspectionVersion = 0;
+		uint64_t m_ShownSelectionVersion = 0;
 		// The preferences' version whose interface scale the host has (EditorPreferences::GetVersion never returns 0).
 		uint64_t m_AppliedPreferencesVersion = 0;
 		std::string m_WindowTitle;

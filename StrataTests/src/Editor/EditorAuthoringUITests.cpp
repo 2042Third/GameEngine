@@ -1437,8 +1437,8 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("In a narrow Inspector, labels that do not fit end in an ellipsis")
 	{
-		// The same scale in a window two thirds as wide: the Inspector's columns cannot hold the longest labels.
-		AuthoringEditor editor({ ImVec2(1600.0f, 1350.0f), 1.5625f }, WithFeatureProject("EditorAuthoringNarrow"));
+		// The same scale in a window half as wide: the Inspector (30% of it) cannot hold the longest labels.
+		AuthoringEditor editor({ ImVec2(1200.0f, 1350.0f), 1.5625f }, WithFeatureProject("EditorAuthoringNarrow"));
 		const nlohmann::json found = editor.Run("entity.find", { { "name", "Ball" } })["entities"];
 		REQUIRE(found.size() == 1);
 		editor.Context().Select(*UUIDFromJson(found[0]));
@@ -2369,6 +2369,7 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		REQUIRE(window);
 		const float left = hint->Min.x - window->WorkRect.Min.x;
 		const float right = window->WorkRect.Max.x - hint->Max.x;
+		INFO("hint ", hint->Min.x, " to ", hint->Max.x, " in ", window->WorkRect.Min.x, " to ", window->WorkRect.Max.x, ": ", hint->Text);
 		CHECK(std::abs(left - right) <= ImGui::GetFontSize() * 0.5f);
 		CHECK(hint->Max.y - hint->Min.y > ImGui::GetTextLineHeight() * 1.5f); // More than one line in a side panel
 	}

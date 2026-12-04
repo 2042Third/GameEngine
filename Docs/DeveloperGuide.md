@@ -3667,7 +3667,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   - Sizes are relative to the font (multiples of `ImGui::GetFontSize()` or `GetFrameHeight()`, or the style's sizes),
     never fixed pixels above 16, so the UI follows the UI scale (the window's content scale less what window coordinates
     in points apply already, `ImGuiLayer::ToUIScale`, times the person's `Editor.Interface` scale, or `--ui-scale`). The default layout gives the side panels at least
-    16 (Hierarchy) and 18 (Inspector) text heights at large UI scales, each at most 30% of the width. The scan
+    16 (Hierarchy) and 24 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width
+    (`EditorLayer::c_LayoutVersion` 6 replaces older saved layouts), and a new selection brings the Inspector back from
+    an Asset tab that shows no asset, without taking the keyboard focus. The scan
     judges every value passed to size-taking calls by the product it is part of, and follows names that hold sizes
     (`const float width = 200.0f` used later is found too). `UI::ApplyTheme` sets every size ImGui scales to an even
     base (hairlines stay one pixel), so 150% and 200% give exact multiples.

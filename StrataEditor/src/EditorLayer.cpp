@@ -97,9 +97,10 @@ namespace Strata
 		constexpr float c_InspectorWidth = 0.20f;
 		constexpr float c_BottomHeight = 0.22f;
 		// At large UI scales (a 1600 x 900 window at 200%) the side panels keep room for their rows: at least this many text
-		// heights wide (a Hierarchy row's name about eighteen characters), each at most c_MaxSideWidth of the width.
+		// heights wide (a Hierarchy row's name about eighteen characters; an Inspector row's label and three numbers whole,
+		// 24 text heights from 1080p on), each at most c_MaxSideWidth of the width.
 		constexpr float c_MinHierarchyFontSizes = 16.0f;
-		constexpr float c_MinInspectorFontSizes = 18.0f;
+		constexpr float c_MinInspectorFontSizes = 24.0f;
 		constexpr float c_MaxSideWidth = 0.3f;
 		// The status bar's pills grow back from their compact texts once the full ones fit with this margin, in font sizes, so
 		// that a frame time's digits cannot make them flicker between the two.
@@ -1163,6 +1164,15 @@ namespace Strata
 			{
 				m_ShownInspectionVersion = m_Context.GetInspectionVersion();
 				m_Panels.ShowTab(m_Context.GetInspectionTarget() == InspectionTarget::Asset ? EditorPanels::c_AssetInspector : EditorPanels::c_Inspector);
+			}
+			// A new selection brings the Inspector back from an Asset tab that shows no asset (its tab was clicked, or its asset
+			// went away), so that the selection's components show, without taking the keyboard focus. An Asset tab that shows an
+			// asset stays: the person is reading it.
+			if (m_Context.GetSelectionVersion() != m_ShownSelectionVersion)
+			{
+				m_ShownSelectionVersion = m_Context.GetSelectionVersion();
+				if (!m_Context.GetInspectedAsset().IsValid() && m_Panels.GetShownWindowRect(EditorPanels::c_AssetInspector))
+					m_Panels.ShowTab(EditorPanels::c_Inspector);
 			}
 			// A play whose script build failed shows its errors.
 			if (m_Context.GetProblemsPanelRequests() != m_ShownProblemsRequests)

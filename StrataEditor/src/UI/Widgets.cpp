@@ -369,6 +369,9 @@ namespace Strata::UI
 		const char* const end = text.data() + text.size();
 		ImGui::BeginGroup();
 		ImGui::PushStyleColor(ImGuiCol_Text, color);
+		// The probe's rectangle is the lines' (a group's starts at the left edge, whatever its lines' centering).
+		ImVec2 linesMin(FLT_MAX, FLT_MAX);
+		ImVec2 linesMax(-FLT_MAX, -FLT_MAX);
 		while (begin < end)
 		{
 			// A line ends where the font wraps it or at a line break.
@@ -389,6 +392,8 @@ namespace Strata::UI
 			const float lineWidth = ImGui::CalcTextSize(begin, trimmed).x;
 			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max((width - lineWidth) * 0.5f, 0.0f));
 			ImGui::TextUnformatted(begin, trimmed);
+			linesMin = ImMin(linesMin, ImGui::GetItemRectMin());
+			linesMax = ImMax(linesMax, ImGui::GetItemRectMax());
 			// The spaces the line was wrapped at belong to no line.
 			begin = next;
 			while (begin < end && *begin == ' ')
@@ -396,7 +401,10 @@ namespace Strata::UI
 		}
 		ImGui::PopStyleColor();
 		ImGui::EndGroup();
-		ItemProbe::Record(id, true, 0, text);
+		if (linesMin.x <= linesMax.x)
+			ItemProbe::RecordRect(id, linesMin, linesMax, true, 0, text);
+		else
+			ItemProbe::Record(id, true, 0, text);
 	}
 
 	bool SearchField(const char* id, std::string& text, const char* hint, float width, const char* tooltip, bool reload)
