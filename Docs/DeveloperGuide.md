@@ -4497,6 +4497,14 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   default) a scene without any light (directional, point, spot or sky) gets a preview sun and procedural sky, and the
   game's screen-space text is hidden unless `ShowGameUI` is on (`GetViewportRenderOptions`). Without a project the
   context keeps an asset manager with only the built-in assets active, so built-in meshes render.
+- **Hidden views let their GPU memory go:** the Scene view's renderer belongs to its `SceneView`, which the panel marks
+  shown in every frame it draws it (`MarkShown`). Once a view has not been shown for `c_HiddenViewReleaseSeconds` (5 s:
+  behind the Game tab, collapsed, closed), `EditorContext::Update` (`EditorViewport::ReleaseHiddenViews`,
+  `SceneView::ReleaseIfHiddenSince`) frees its targets, sun cascades, probes and GI (`ViewportRenderer::ReleaseTargets`);
+  the delay keeps a quick tab switch from losing the temporal history and the GI's warm-up, and the next frame that
+  shows the view makes them again. A renderer never shown (tests render through it directly) is left alone, and tests
+  set the clock (`EditorViewport::SetClock`). `GPU.Editor.Views` records what a 1600 x 900 view behind the Game tab
+  releases at High with GI.
 - **Projections and axis views** (`EditorCamera`): the editor camera projects in perspective or orthographically
   (`CameraProjection`). An orthographic view is `2 * distance * tan(fov / 2)` high (`GetOrthographicHeight`: what the
   perspective view shows at the target), so switching keeps the framing and the wheel zooms it; its eye sits at least

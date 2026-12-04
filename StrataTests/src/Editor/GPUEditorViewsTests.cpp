@@ -1,16 +1,28 @@
 #include <doctest/doctest.h>
 
 #include "Editor/EditorCamera.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/HarnessEditor.h"
+#include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
+#include "UI/EditorPanelRegistry.h"
 
+#include <Strata/Core/FileSystem.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Scene.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
+#include <thread>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -107,6 +119,87 @@ TEST_SUITE("GPU.Editor.Views")
 		REQUIRE(far.SetClipPlanes(0.5f, 1.0e4f));
 		const glm::uvec2 center(c_GridImageSize / 2);
 		CHECK(GetGridTileShare(RenderEditorGrid(renderer, scene, far), plain, center - glm::uvec2(32), center + glm::uvec2(32)) == 1.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A Scene view hidden behind the Game tab lets its targets and GI go once it was hidden for a while")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f });
+		// Editor frames inside device frames, as the application runs them, so released resources retire.
+		const auto frames = [&](int count)
+		{
+			for (int frame = 0; frame < count; frame++)
+			{
+				REQUIRE(gpu.GetDevice().BeginFrame());
+				Renderer::BeginFrame();
+				editor.Frames(1);
+				gpu.GetDevice().EndFrame();
+			}
+		};
+		const auto framesUntil = [&](const std::function<bool()>& condition)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				if (condition())
+					return true;
+				frames(1);
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			return condition();
+		};
+		frames(1);
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("HiddenViews") / "Hidden") }, { "name", "Hidden" },
+			{ "template", "basic3d" } });
+		frames(2);
+		// The view's clock is the test's.
+		SceneView::Clock::time_point now = SceneView::Clock::now();
+		EditorViewport& viewport = editor.Context().GetViewport();
+		viewport.SetClock([&now]() { return now; });
+		// At High, a scene asking for GI holds its radiance cascades besides the targets, cascades and probes.
+		editor.Run("viewport.setSettings", { { "quality", "high" } });
+		const UUID postProcess = editor.Context().GetEditScene()->FindEntityByName("Post Process").GetUUID();
+		editor.Run("component.set", { { "entity", UUIDToJson(postProcess) }, { "component", "PostProcess" }, { "values", { { "GlobalIllumination", true } } } });
+		ViewportRenderer* renderer = viewport.GetRenderer();
+		REQUIRE(renderer);
+		REQUIRE(framesUntil([&]() { return renderer->GetSceneRenderer().GetGlobalIlluminationMemoryBytes() > 0; }));
+		const uint64_t giBytes = renderer->GetSceneRenderer().GetGlobalIlluminationMemoryBytes();
+		const glm::uvec2 size = renderer->GetSize();
+		REQUIRE(size.x > 0);
+
+		// Behind the Game tab the view keeps what it holds for a while (a quick switch back keeps its history and GI).
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Game);
+		frames(3);
+		CHECK(viewport.GetSize() == glm::uvec2(0)); // The Scene view is hidden
+		now += std::chrono::milliseconds(4900);
+		frames(3);
+		CHECK(renderer->GetSize() == size);
+		CHECK(renderer->GetSceneRenderer().GetGlobalIlluminationMemoryBytes() == giBytes);
+
+		// Past the delay it lets them go: the bytes the process holds on the device drop by what the view held (the Game view
+		// rendered meanwhile, so what it holds is already counted).
+		frames(10);
+		const uint64_t before = gpu.GetDevice().GetMemoryBudget().Usage;
+		now += std::chrono::milliseconds(200);
+		frames(1);
+		CHECK(renderer->GetSize() == glm::uvec2(0));
+		CHECK(renderer->GetSceneRenderer().GetGlobalIlluminationMemoryBytes() == 0);
+		// Released resources go once the frames that used them are retired.
+		uint64_t after = before;
+		framesUntil([&]()
+		{
+			after = gpu.GetDevice().GetMemoryBudget().Usage;
+			return before > after && before - after >= giBytes;
+		});
+		MESSAGE("The hidden Scene view released ", (before - std::min(before, after)) >> 20, " MiB (GI ", giBytes >> 20, " MiB) at ", size.x, "x", size.y);
+		if (before > 0)
+			CHECK(before - std::min(before, after) >= giBytes);
+
+		// Shown again, it renders at its size again.
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
+		REQUIRE(framesUntil([&]() { return renderer->GetSize() == size; }));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

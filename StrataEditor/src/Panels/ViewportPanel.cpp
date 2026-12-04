@@ -249,6 +249,9 @@ namespace Strata
 		// game's (the project's, with the players' options while playing).
 		const bool rendered = renderer && view && renderer->Render(context, size, *view, renderSettings, view->EditorOverlays && !canvasMode,
 			GetSceneViewQuality(*view, settings.Quality, context.GetGameQuality()), &viewport.GetPlacementPreview());
+		// A view that shows keeps its GPU memory; one hidden for a while lets it go (EditorViewport::ReleaseHiddenViews).
+		if (renderer)
+			viewport.GetView().MarkShown(viewport.Now());
 		if (rendered)
 		{
 			if (canvasMode)

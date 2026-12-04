@@ -212,9 +212,12 @@ namespace Strata
 
 	ViewportRenderer* EditorViewport::GetRenderer()
 	{
-		if (!m_Renderer && Renderer::IsInitialized())
-			m_Renderer = CreateScope<ViewportRenderer>("Viewport");
-		return m_Renderer.get();
+		return m_View.GetRenderer();
+	}
+
+	uint32_t EditorViewport::ReleaseHiddenViews()
+	{
+		return m_View.ReleaseIfHiddenSince(Now()) ? 1 : 0;
 	}
 
 	ViewportRenderer* EditorViewport::GetGameRenderer()
@@ -310,14 +313,15 @@ namespace Strata
 
 	bool EditorViewport::RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode)
 	{
-		if (!m_Renderer || m_Renderer->GetSize() != imageSize)
+		ViewportRenderer* renderer = m_View.FindRenderer();
+		if (!renderer || renderer->GetSize() != imageSize)
 			return false;
-		Scope<TextureReadback> readback = m_Renderer->GetSceneRenderer().ReadEntityIDAsync(pixel.x, pixel.y);
+		Scope<TextureReadback> readback = renderer->GetSceneRenderer().ReadEntityIDAsync(pixel.x, pixel.y);
 		if (!readback)
 			return false;
 		m_Pick = CreateScope<PendingPick>();
 		m_Pick->Readback = std::move(readback);
-		m_Pick->PickedScene = m_Renderer->GetRenderedScene();
+		m_Pick->PickedScene = renderer->GetRenderedScene();
 		m_Pick->Mode = mode;
 		m_Pick->Requested = std::chrono::steady_clock::now();
 		return true;

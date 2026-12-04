@@ -2,6 +2,7 @@
 
 #include "Editor/EditorCamera.h"
 #include "Editor/PlacementPreview.h"
+#include "Editor/SceneView.h"
 #include "Editor/StreamingView.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportRenderer.h"
@@ -162,7 +163,16 @@ namespace Strata
 		// with until it finished, also when a capture with other switches replaced it here.
 		Ref<ViewportRenderer> GetSwitchedCaptureRenderer(const CaptureRendererSwitches& switches);
 		// The viewport panel's renderer when it exists (never created here).
-		const ViewportRenderer* FindRenderer() const { return m_Renderer.get(); }
+		const ViewportRenderer* FindRenderer() const { return m_View.FindRenderer(); }
+		// The Scene view's view (its renderer and when it was last shown).
+		SceneView& GetView() { return m_View; }
+		const SceneView& GetView() const { return m_View; }
+		// Once per frame: views hidden for SceneView::c_HiddenViewReleaseSeconds let their GPU memory go (by the clock, which
+		// tests set: SetClock). The number of views released now.
+		uint32_t ReleaseHiddenViews();
+		// The clock ReleaseHiddenViews reads (steady_clock::now when empty), and the panel's views are shown by.
+		void SetClock(std::function<SceneView::Clock::time_point()> clock) { m_Clock = std::move(clock); }
+		SceneView::Clock::time_point Now() const { return m_Clock ? m_Clock() : SceneView::Clock::now(); }
 		// The Game view's renderer when it exists (never created here).
 		const ViewportRenderer* FindGameRenderer() const { return m_GameRenderer.get(); }
 		// Pixel size of the image the Game view renders (zero while it is hidden or closed). Captures of the scene's camera
@@ -234,7 +244,8 @@ namespace Strata
 		ViewportToolSettings m_ToolSettings;
 		glm::uvec2 m_Size = { 0, 0 };
 		glm::uvec2 m_GameViewSize = { 0, 0 };
-		Scope<ViewportRenderer> m_Renderer;
+		SceneView m_View;
+		std::function<SceneView::Clock::time_point()> m_Clock;
 		Scope<ViewportRenderer> m_GameRenderer;
 		Scope<ViewportRenderer> m_CaptureRenderer;
 		Ref<ViewportRenderer> m_SwitchedCaptureRenderer;

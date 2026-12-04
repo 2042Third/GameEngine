@@ -2803,6 +2803,7 @@ namespace Strata
 		UpdateInputSuspension();
 		PruneSelection();
 		m_Viewport.UpdatePicking(*this);
+		m_Viewport.ReleaseHiddenViews();
 		UpdatePendingFrame();
 		if (m_Thumbnails)
 			m_Thumbnails->Update();
