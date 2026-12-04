@@ -7,6 +7,7 @@
 #include "UI/PropertyWidgets.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Reflection/Property.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Scene.h>
@@ -27,7 +28,6 @@ namespace Strata
 	{
 
 		constexpr const char* c_AxisNames[3] = { "x", "y", "z" };
-		constexpr const char* c_AxisLabels[3] = { "X", "Y", "Z" };
 		constexpr const char* c_AnchorProbeKeys[3] = { "Inspector.Dimensions.Anchor.X", "Inspector.Dimensions.Anchor.Y", "Inspector.Dimensions.Anchor.Z" };
 		// Sizes that differ by less than this, relative to the larger, are one size (float noise of the measure).
 		constexpr float c_SameSize = 1e-5f;
@@ -41,44 +41,55 @@ namespace Strata
 				property.DisplayName = "Dimensions";
 				property.Type = PropertyType::Vec3;
 				property.Min = BoxResize::c_MinSize;
-				property.Max = 1.0e6f;
+				property.Max = BoxResize::c_MaxSize;
 				property.Speed = 0.01f;
 				return property;
 			}();
 			return s_Property;
 		}
 
+		// The center first, then the face a person reaches for most (the minimum: a beam grows from its start), then the other.
 		TransformDimensions::Anchor Next(TransformDimensions::Anchor anchor)
 		{
 			switch (anchor)
 			{
-				case TransformDimensions::Anchor::Min:    return TransformDimensions::Anchor::Center;
-				case TransformDimensions::Anchor::Center: return TransformDimensions::Anchor::Max;
+				case TransformDimensions::Anchor::Center: return TransformDimensions::Anchor::Min;
+				case TransformDimensions::Anchor::Min:    return TransformDimensions::Anchor::Max;
 				case TransformDimensions::Anchor::Max:    break;
 			}
-			return TransformDimensions::Anchor::Min;
+			return TransformDimensions::Anchor::Center;
 		}
 
-		const char* GetAnchorIcon(TransformDimensions::Anchor anchor)
+		// The face that stays, drawn as Lucide's alignment to a line: X and Z (seen left to right) to a vertical line at the
+		// left, middle or right, Y to a horizontal line at the bottom, middle or top. The chip's text names the face.
+		const char* GetAnchorIcon(int axis, TransformDimensions::Anchor anchor)
 		{
+			const bool vertical = axis == 1;
 			switch (anchor)
 			{
-				case TransformDimensions::Anchor::Min:    return Icons::AlignStartHorizontal;
-				case TransformDimensions::Anchor::Center: return Icons::AlignCenterHorizontal;
+				case TransformDimensions::Anchor::Min:    return vertical ? Icons::AlignEndHorizontal : Icons::AlignStartVertical;
+				case TransformDimensions::Anchor::Center: return vertical ? Icons::AlignCenterHorizontal : Icons::AlignCenterVertical;
 				case TransformDimensions::Anchor::Max:    break;
 			}
-			return Icons::AlignEndHorizontal;
+			return vertical ? Icons::AlignStartHorizontal : Icons::AlignEndVertical;
+		}
+
+		// The chip's text: which face stays ("-X", "X" for the center, "+X").
+		const char* GetAnchorLabel(int axis, TransformDimensions::Anchor anchor)
+		{
+			static const char* const s_Labels[3][3] = { { "-X", "X", "+X" }, { "-Y", "Y", "+Y" }, { "-Z", "Z", "+Z" } };
+			return s_Labels[axis][static_cast<size_t>(anchor)];
 		}
 
 		const char* GetAnchorTooltip(int axis, TransformDimensions::Anchor anchor)
 		{
 			static const char* const s_Tooltips[3][3] = {
-				{ "X: the -X face stays when the size changes (click: the center stays)", "X: the center stays when the size changes (click: the +X face stays)",
-					"X: the +X face stays when the size changes (click: the -X face stays)" },
-				{ "Y: the -Y face stays when the size changes (click: the center stays)", "Y: the center stays when the size changes (click: the +Y face stays)",
-					"Y: the +Y face stays when the size changes (click: the -Y face stays)" },
-				{ "Z: the -Z face stays when the size changes (click: the center stays)", "Z: the center stays when the size changes (click: the +Z face stays)",
-					"Z: the +Z face stays when the size changes (click: the -Z face stays)" } };
+				{ "X: the -X face stays when the size changes (click: the +X face stays)", "X: the center stays when the size changes (click: the -X face stays)",
+					"X: the +X face stays when the size changes (click: the center stays)" },
+				{ "Y: the -Y face stays when the size changes (click: the +Y face stays)", "Y: the center stays when the size changes (click: the -Y face stays)",
+					"Y: the +Y face stays when the size changes (click: the center stays)" },
+				{ "Z: the -Z face stays when the size changes (click: the +Z face stays)", "Z: the center stays when the size changes (click: the -Z face stays)",
+					"Z: the +Z face stays when the size changes (click: the center stays)" } };
 			return s_Tooltips[axis][static_cast<size_t>(anchor)];
 		}
 
@@ -109,14 +120,24 @@ namespace Strata
 	void TransformDimensions::Refresh(EditorContext& context)
 	{
 		const Scene& scene = *context.GetActiveScene();
-		if (m_Valid && m_Scene == &scene && m_SelectionVersion == context.GetSelectionVersion() && m_TransformsVersion == scene.GetTransformsVersion()
-			&& m_UndoVersion == context.GetUndoStack().GetVersion())
+		const double now = ImGui::GetTime();
+		// A re-imported mesh changes the bounds the sizes are measured by.
+		const AssetManagerBase* assets = scene.GetAssetManager();
+		const uint64_t contentVersion = assets ? assets->GetContentVersion() : 0;
+		const bool changed = !m_Valid || m_Scene != &scene || m_SelectionVersion != context.GetSelectionVersion()
+			|| m_UndoVersion != context.GetUndoStack().GetVersion() || m_ContentVersion != contentVersion;
+		const bool moved = m_TransformsVersion != scene.GetTransformsVersion() && (!context.IsPlaying() || now - m_Time >= c_PlayRemeasureSeconds);
+		const bool retry = m_Pending && now - m_Time >= c_RemeasureSeconds;
+		if (!changed && !moved && !retry)
 			return;
 		m_Valid = true;
 		m_Scene = &scene;
 		m_SelectionVersion = context.GetSelectionVersion();
 		m_TransformsVersion = scene.GetTransformsVersion();
 		m_UndoVersion = context.GetUndoStack().GetVersion();
+		m_ContentVersion = contentVersion;
+		m_Time = now;
+		m_Pending = false;
 		m_MeasureCount++;
 		m_Sizes = glm::vec3(0.0f);
 		m_Mixed = {};
@@ -129,7 +150,7 @@ namespace Strata
 		}
 		BoxResize::Options options;
 		options.Individually = true;
-		const std::optional<BoxResize::Layout> layout = BoxResize::Layout::Measure(scene, m_Entities, options, &m_Problem);
+		const std::optional<BoxResize::Layout> layout = BoxResize::Layout::Measure(scene, m_Entities, options, &m_Problem, &m_Pending);
 		if (!layout)
 			return;
 		for (int axis = 0; axis < 3; axis++)
@@ -182,7 +203,7 @@ namespace Strata
 				{
 					m_Sizes[axis] = edited[axis];
 					m_Mixed[static_cast<size_t>(axis)] = false;
-					m_Pending[static_cast<size_t>(axis)] = true;
+					m_Changed[static_cast<size_t>(axis)] = true;
 				}
 			}
 		}
@@ -190,9 +211,10 @@ namespace Strata
 		{
 			for (int axis = 0; axis < 3; axis++)
 			{
-				if (known && m_Pending[static_cast<size_t>(axis)] && std::isfinite(m_Sizes[axis]) && m_Sizes[axis] >= BoxResize::c_MinSize)
+				if (known && m_Changed[static_cast<size_t>(axis)] && std::isfinite(m_Sizes[axis]) && m_Sizes[axis] >= BoxResize::c_MinSize
+					&& m_Sizes[axis] <= BoxResize::c_MaxSize)
 					Apply(panelContext, axis, m_Sizes[axis]);
-				m_Pending[static_cast<size_t>(axis)] = false;
+				m_Changed[static_cast<size_t>(axis)] = false;
 			}
 		}
 
@@ -204,7 +226,7 @@ namespace Strata
 			const Anchor anchor = m_Anchors[static_cast<size_t>(axis)];
 			UI::ButtonStyle style;
 			style.Enabled = known;
-			if (UI::ToolbarButton(c_AnchorProbeKeys[axis], GetAnchorIcon(anchor), c_AxisLabels[axis], GetAnchorTooltip(axis, anchor), style))
+			if (UI::ToolbarButton(c_AnchorProbeKeys[axis], GetAnchorIcon(axis, anchor), GetAnchorLabel(axis, anchor), GetAnchorTooltip(axis, anchor), style))
 				m_Anchors[static_cast<size_t>(axis)] = Next(anchor);
 		}
 	}

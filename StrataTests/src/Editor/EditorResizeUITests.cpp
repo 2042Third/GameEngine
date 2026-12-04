@@ -893,10 +893,8 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK_FALSE(dimensions.GetMixed()[0]);
 		rig.GetContext().GetUndoStack().Clear();
 
-		// X anchored at its minimum face (the chip cycles: center, the maximum face, the minimum face).
+		// X anchored at its minimum face (the chip cycles: center, the minimum face, the maximum face): one click.
 		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Center);
-		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.X"));
-		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Max);
 		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.X"));
 		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Min);
 		const glm::vec3 minFace = rig.GetFace(beam, 0, -1.0f);
@@ -914,10 +912,42 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(rig.GetSize(beam, 1) == doctest::Approx(3.0f));
 		CHECK(Near((rig.GetFace(beam, 1, 1.0f) + rig.GetFace(beam, 1, -1.0f)) * 0.5f, center));
 		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 2);
+
+		// Z anchored at its maximum face (two clicks): the +Z face stays.
+		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.Z"));
+		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.Z"));
+		CHECK(dimensions.GetAnchor(2) == TransformDimensions::Anchor::Max);
+		const glm::vec3 maxFace = rig.GetFace(beam, 2, 1.0f);
+		rig.TypeSize("Z", "2");
+		CHECK(rig.GetSize(beam, 2) == doctest::Approx(2.0f));
+		CHECK(Near(rig.GetFace(beam, 2, 1.0f), maxFace));
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 3);
+		REQUIRE(rig.GetContext().Undo());
 		REQUIRE(rig.GetContext().Undo());
 		REQUIRE(rig.GetContext().Undo());
 		rig.Frames(1);
 		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 0.5f)));
+	}
+
+	TEST_CASE("Sizes that wait for a mesh still loading are measured again once it can be measured, with nothing else changed")
+	{
+		DimensionsRig rig;
+		// A mesh the project does not know yet: its size is not known, as while it loads.
+		const nlohmann::json created = rig.GetEditor().Run("entity.create", { { "name", "Crate" } });
+		const std::optional<UUID> id = UUIDFromJson(created["id"]);
+		REQUIRE(id);
+		Entity crate = rig.Get(*id);
+		crate.AddComponent<MeshRendererComponent>().Mesh = AssetHandle(UUID());
+		crate.MarkModified<MeshRendererComponent>();
+		rig.Select({ *id });
+		TransformDimensions& dimensions = rig.GetDimensions();
+		CHECK(dimensions.GetProblem().find("still loading") != std::string::npos);
+		// Its mesh arrives (no transform, selection, undo step or asset content changed): within half a second the rows know it.
+		crate.GetComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		crate.MarkModified<MeshRendererComponent>();
+		rig.Frames(30);
+		CHECK(dimensions.GetProblem().empty());
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(1.0f)));
 	}
 
 	TEST_CASE("Several entities show mixed sizes; a typed size gives it to each; the sizes are measured only when something changed")

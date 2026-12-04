@@ -23,11 +23,18 @@ namespace Strata
 	// (what it draws: BoxResize::GetLocalBounds), editable, and per axis the anchor, the face that stays when the size
 	// changes (the axis's minimum face, the center, or its maximum face). A typed or dragged size resizes every selected
 	// entity to it (entity.resize with individually, the UI's command: one undo step when the edit ends); sizes that differ
-	// between the entities show as mixed ("--"). The sizes are measured again only when the selection, a transform or an
-	// undo step changed. Main thread only.
+	// between the entities show as mixed ("--"). The sizes are measured again only when the selection, a transform, an undo
+	// step or an asset's content changed (while playing, at most every c_PlayRemeasureSeconds for moved transforms), and now
+	// and then while a mesh they need is still loading. The anchor chips start at the center and cycle to the minimum face,
+	// then the maximum face. Main thread only.
 	class TransformDimensions
 	{
 	public:
+		// How often sizes that wait for a mesh still loading are measured again, and how often while the game plays the
+		// selection's moved transforms are, in seconds.
+		static constexpr double c_RemeasureSeconds = 0.25;
+		static constexpr double c_PlayRemeasureSeconds = 0.1;
+
 		enum class Anchor : uint8_t
 		{
 			Min = 0, // The axis's minimum face stays: the size grows toward +
@@ -66,10 +73,13 @@ namespace Strata
 		uint64_t m_SelectionVersion = 0;
 		uint64_t m_TransformsVersion = 0;
 		uint64_t m_UndoVersion = 0;
+		uint64_t m_ContentVersion = 0;
+		double m_Time = 0.0;
 		bool m_Valid = false;
+		bool m_Pending = false; // The last measure waited for a mesh still loading
 		uint64_t m_MeasureCount = 0;
 		// The axes a drag of the field changed since it began: resized when it ends.
-		std::array<bool, 3> m_Pending = {};
+		std::array<bool, 3> m_Changed = {};
 	};
 
 }
