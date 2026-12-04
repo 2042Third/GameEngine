@@ -13,15 +13,20 @@
 #include "Panels/ViewportTool.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/TextureStreamingTestUtils.h"
 #include "UI/EditorPanelRegistry.h"
 
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/BuiltinAssets.h>
+#include <Strata/Asset/RuntimeAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
+#include <Strata/Renderer/Texture.h>
+#include <Strata/Renderer/TextureStreamer.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -31,6 +36,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -486,6 +492,94 @@ TEST_SUITE("GPU.Editor.Views")
 		REQUIRE(result.Value["images"].size() == 1);
 		const glm::uvec2 fourth = views.Editor.Context().GetViewport().GetView(4).GetSize();
 		CHECK(result.Value["images"][0]["width"] == fourth.x);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Four views' renderers stream a texture to the finest level any of them needs: up close in view 4, far away in view 1")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		std::string error;
+		const Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(WriteGradientStreamingPack(), &error);
+		REQUIRE_MESSAGE(manager, error);
+		AssetManager::SetActive(manager);
+		TextureStreamer* streamer = TextureStreamer::Find(*manager);
+		REQUIRE(streamer);
+
+		// The quad view's four renderers, as many as the Scene view's views have: view 1 sees the 2048x2048 gradient far away
+		// (about 40 of its 256 pixels: level 5), views 2 and 3 look away from it, view 4 fills its image with it (level 0).
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		AddMesh(scene, BuiltinAssets::QuadMesh, c_GradientMaterialHandle, glm::vec3(0.0f), "Textured");
+		std::array<Scope<SceneRenderer>, EditorViewport::c_MaxViews> renderers;
+		for (Scope<SceneRenderer>& renderer : renderers)
+		{
+			renderer = CreateScope<SceneRenderer>();
+			renderer->SetViewportSize(256, 256);
+		}
+		const SceneCamera farCamera = LookAt(glm::vec3(0.0f, 0.0f, 5.6f), glm::vec3(0.0f));
+		const SceneCamera awayCamera = LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, 10.0f));
+		const SceneCamera closeCamera = LookAt(glm::vec3(0.0f, 0.0f, 0.15f), glm::vec3(0.0f));
+		std::array<SceneCamera, EditorViewport::c_MaxViews> cameras = { farCamera, awayCamera, awayCamera, closeCamera };
+		const auto frame = [&](bool reversed)
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			manager->Update();
+			for (size_t index = 0; index < renderers.size(); index++)
+			{
+				const size_t view = reversed ? renderers.size() - 1 - index : index;
+				REQUIRE(renderers[view]->Render(scene, cameras[view], nullptr, SceneRenderOptions()));
+			}
+			gpu.GetDevice().EndFrame();
+		};
+		const auto residentLevel = [&]() -> uint32_t
+		{
+			const Ref<Texture> texture = std::dynamic_pointer_cast<Texture>(manager->PeekLoadedAsset(c_GradientTextureHandle));
+			return texture ? texture->GetResidentLevel() : c_GradientTextureMips;
+		};
+		const auto settled = [&]()
+		{
+			const AssetManagerStats stats = manager->GetStats();
+			return stats.Detail.Reads == 0 && stats.Detail.Changes == 0;
+		};
+		const auto framesUntil = [&](bool reversed, const std::function<bool()>& condition)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				frame(reversed);
+				if (condition())
+					return true;
+			}
+			return false;
+		};
+
+		// The finest level any view asks for, whichever view reports first. Levels nobody asked for drop after a quarter of
+		// a second, so a second of frames in either order would lose level 0 if view 4's need were lost among the others'.
+		streamer->SetIdleDropSeconds(0.25);
+		CHECK(framesUntil(false, [&]() { return residentLevel() == 0 && settled(); }));
+		const auto keepsFinest = [&](bool reversed)
+		{
+			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+			while (std::chrono::steady_clock::now() < end)
+			{
+				frame(reversed);
+				if (residentLevel() != 0)
+					return false;
+			}
+			return true;
+		};
+		CHECK(keepsFinest(true));
+		CHECK(keepsFinest(false));
+
+		// View 4 looks away too: once its need is old, the texture drops to what view 1 needs.
+		cameras[3] = awayCamera;
+		CHECK(framesUntil(false, [&]() { return residentLevel() == 5 && settled(); }));
+		for (Scope<SceneRenderer>& renderer : renderers)
+			renderer.reset();
+		gpu.GetDevice().WaitForIdle();
+		AssetManager::SetActive(nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
