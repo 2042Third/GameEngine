@@ -82,13 +82,16 @@ purpose: its other keys do that work.
 | Select All | Scene view and Hierarchy | Ctrl+A |
 | Drop to Ground | Scene view and Hierarchy | End |
 | Rename | Scene view and Hierarchy | F2 |
+| Deselect All | Scene view and Hierarchy | Escape |
+| Parent to Active | Scene view and Hierarchy | unbound |
+| Clear Parent | Scene view and Hierarchy | unbound |
 | Select (No Gizmo) | Scene view | Q |
 | Move | Scene view | W |
 | Rotate | Scene view | E |
 | Scale | Scene view | R |
-| Frame Selection | Scene view | F |
+| Frame Selection | Scene view | F, Numpad . |
 | Frame All | Scene view | Home |
-| Game Camera | Scene view | F8 |
+| Game Camera | Scene view | F8, Numpad 0 |
 | Orbit | Scene view | Alt+Left drag |
 | Pan | Scene view | Middle drag |
 | Fly | Scene view | Right drag |
@@ -108,6 +111,12 @@ purpose: its other keys do that work.
 | Clear Position | Scene view | unbound |
 | Clear Rotation | Scene view | unbound |
 | Clear Scale | Scene view | unbound |
+| Resize from One Side | Scene view | T |
+| Snap to Surfaces (Hold) | Scene view | Shift |
+| Place the 3D Cursor | Scene view | Shift+Right click |
+| 3D Cursor Menu | Scene view | Shift+S |
+| Context Menu | Scene view | Right click |
+| Add (Create Menu) | Scene view | Shift+A |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |
@@ -125,6 +134,26 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Front View | Scene view | Numpad 1 |
+| Back View | Scene view | Ctrl+Numpad 1 |
+| Right View | Scene view | Numpad 3 |
+| Left View | Scene view | Ctrl+Numpad 3 |
+| Top View | Scene view | Numpad 7 |
+| Bottom View | Scene view | Ctrl+Numpad 7 |
+| Perspective / Orthographic | Scene view | Numpad 5 |
+| Orbit Left | Scene view | Numpad 4 |
+| Orbit Right | Scene view | Numpad 6 |
+| Orbit Up | Scene view | Numpad 8 |
+| Orbit Down | Scene view | Numpad 2 |
+| Opposite Side | Scene view | Numpad 9 |
+| Zoom In | Scene view | Numpad + |
+| Zoom Out | Scene view | Numpad - |
+| Pan Left | Scene view | Ctrl+Numpad 4 |
+| Pan Right | Scene view | Ctrl+Numpad 6 |
+| Pan Up | Scene view | Ctrl+Numpad 8 |
+| Pan Down | Scene view | Ctrl+Numpad 2 |
+| Toggle Quad View | Scene view | Ctrl+Alt+Q |
+| Maximize View | Scene view | Ctrl+Space |
 | Leave the Game View | Game view | Shift+F1 |
 | Play / Pause | Timelines | Space |
 | Previous Frame | Timelines | Left arrow |
@@ -137,7 +166,11 @@ purpose: its other keys do that work.
 | Copy | Animation graph | Ctrl+C |
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
+| Add Node | Animation graph | Shift+A |
 | Pause / Resume | Performance panel | Space |
+| Copy Value | Everywhere | Ctrl+C |
+| Paste Value | Everywhere | Ctrl+V |
+| Reset to Default | Everywhere | Backspace |
 <!-- end keymap-table -->
 
 ### Blender
@@ -160,13 +193,16 @@ purpose: its other keys do that work.
 | Select All | Scene view and Hierarchy | A |
 | Drop to Ground | Scene view and Hierarchy | End |
 | Rename | Scene view and Hierarchy | F2 |
+| Deselect All | Scene view and Hierarchy | Alt+A |
+| Parent to Active | Scene view and Hierarchy | Ctrl+P |
+| Clear Parent | Scene view and Hierarchy | Alt+P |
 | Select (No Gizmo) | Scene view | unbound |
 | Move | Scene view | unbound |
 | Rotate | Scene view | unbound |
 | Scale | Scene view | unbound |
-| Frame Selection | Scene view | F |
+| Frame Selection | Scene view | F, Numpad . |
 | Frame All | Scene view | Home |
-| Game Camera | Scene view | F8 |
+| Game Camera | Scene view | F8, Numpad 0 |
 | Orbit | Scene view | Middle drag, Alt+Left drag |
 | Pan | Scene view | Shift+Middle drag |
 | Fly | Scene view | Right drag |
@@ -186,6 +222,12 @@ purpose: its other keys do that work.
 | Clear Position | Scene view | Alt+G |
 | Clear Rotation | Scene view | Alt+R |
 | Clear Scale | Scene view | Alt+S |
+| Resize from One Side | Scene view | T |
+| Snap to Surfaces (Hold) | Scene view | Shift |
+| Place the 3D Cursor | Scene view | Shift+Right click |
+| 3D Cursor Menu | Scene view | Shift+S |
+| Context Menu | Scene view | Right click |
+| Add (Create Menu) | Scene view | Shift+A |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |
@@ -203,6 +245,26 @@ purpose: its other keys do that work.
 | Constrain to the XY Plane | Scene view, while transforming | Shift+Z |
 | Erase a Typed Character | Scene view, while transforming | Backspace |
 | Precise Movement (Hold) | Scene view, while transforming | Shift |
+| Front View | Scene view | Numpad 1 |
+| Back View | Scene view | Ctrl+Numpad 1 |
+| Right View | Scene view | Numpad 3 |
+| Left View | Scene view | Ctrl+Numpad 3 |
+| Top View | Scene view | Numpad 7 |
+| Bottom View | Scene view | Ctrl+Numpad 7 |
+| Perspective / Orthographic | Scene view | Numpad 5 |
+| Orbit Left | Scene view | Numpad 4 |
+| Orbit Right | Scene view | Numpad 6 |
+| Orbit Up | Scene view | Numpad 8 |
+| Orbit Down | Scene view | Numpad 2 |
+| Opposite Side | Scene view | Numpad 9 |
+| Zoom In | Scene view | Numpad + |
+| Zoom Out | Scene view | Numpad - |
+| Pan Left | Scene view | Ctrl+Numpad 4 |
+| Pan Right | Scene view | Ctrl+Numpad 6 |
+| Pan Up | Scene view | Ctrl+Numpad 8 |
+| Pan Down | Scene view | Ctrl+Numpad 2 |
+| Toggle Quad View | Scene view | Ctrl+Alt+Q |
+| Maximize View | Scene view | Ctrl+Space |
 | Leave the Game View | Game view | Shift+F1 |
 | Play / Pause | Timelines | Space |
 | Previous Frame | Timelines | Left arrow |
@@ -215,5 +277,9 @@ purpose: its other keys do that work.
 | Copy | Animation graph | Ctrl+C |
 | Paste | Animation graph | Ctrl+V |
 | Frame All | Animation graph | F |
+| Add Node | Animation graph | Shift+A |
 | Pause / Resume | Performance panel | Space |
+| Copy Value | Everywhere | Ctrl+C |
+| Paste Value | Everywhere | Ctrl+V |
+| Reset to Default | Everywhere | Backspace |
 <!-- end keymap-table -->

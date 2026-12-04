@@ -1008,7 +1008,11 @@ TEST_SUITE("Editor.Viewport")
 			CHECK(harness.Error("viewport.setSettings", { { "snapTo", "Vertex" } }) == "Parameter 'snapTo' must be \"Increment\" or \"Grid\"");
 			CHECK(settings["pivot"] == "IndividualOrigins");
 			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::IndividualOrigins);
-			CHECK(harness.Error("viewport.setSettings", { { "pivot", "Cursor" } }).find("Parameter 'pivot' must be") != std::string::npos);
+			// The 3D cursor is a pivot; a name that is none is refused.
+			CHECK(harness.Run("viewport.setSettings", { { "pivot", "Cursor" } })["pivot"] == "Cursor");
+			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::Cursor);
+			CHECK(harness.Error("viewport.setSettings", { { "pivot", "Elsewhere" } }).find("Parameter 'pivot' must be") != std::string::npos);
+			CHECK(harness.Run("viewport.setSettings", { { "pivot", "IndividualOrigins" } })["pivot"] == "IndividualOrigins");
 			CHECK(settings["cellBounds"] == true);
 			CHECK(settings["grid"] == false);
 			CHECK(settings["canvasMode"] == true);

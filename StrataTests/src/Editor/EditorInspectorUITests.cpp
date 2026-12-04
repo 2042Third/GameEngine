@@ -204,11 +204,12 @@ TEST_SUITE("Editor.UI.Daily.Numbers")
 			const UI::ItemProbe::Item value = editor.Probe("Inspector.RigidBody.ContinuousCollision");
 			CHECK(label.Max.x <= value.Min.x);
 		}
-		// Between that and a narrow Inspector (whose vectors stack anyway, labels whole) the column leaves the transform's three
-		// fields their five digits side by side: the label is cut there, and its tooltip names it (a tall window: the rigid
-		// body's rows in view, under the mouse).
+		// Between that and a narrow Inspector (whose vectors stack anyway) the column leaves the transform's three fields their
+		// five digits side by side: the label is cut there, and its tooltip names it (a tall window: the rigid body's rows in
+		// view, under the mouse). The windows narrow from one whose default Inspector shows the label whole to the first that
+		// cuts it.
 		bool cut = false;
-		for (float width = 1280.0f; width <= 2560.0f && !cut; width += 32.0f)
+		for (float width = 1280.0f; width >= 640.0f && !cut; width -= 32.0f)
 		{
 			CAPTURE(width);
 			InspectorEditor editor({ ImVec2(width, 1400.0f), 1.0f });
