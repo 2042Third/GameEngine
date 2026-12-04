@@ -1,11 +1,16 @@
 #include <doctest/doctest.h>
 
 #include "Editor/BoxResize.h"
+#include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#if defined(STRATA_TESTS_HAVE_CLI)
+#include "CLI/McpToolsets.h"
+#endif
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
+#include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneSerializer.h>
@@ -403,5 +408,111 @@ TEST_SUITE("Editor.Shaping.BoxResize")
 		CHECK(box.HalfExtents.y * std::abs(transform.Scale.y) * 2.0f == doctest::Approx(5.0f));
 		// The bottom stayed at the origin's height.
 		CHECK(FaceCenter(scene, wall, 1, -1.0f).y == doctest::Approx(0.0f).epsilon(1e-5));
+	}
+}
+
+TEST_SUITE("Editor.Shaping.Commands")
+{
+	TEST_CASE("entity.resize grows a beam from one end in one undo step and reports what it did")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Scene& scene = *context.GetEditScene();
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(0.0f, 0.25f, 0.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(4.0f, 0.5f, 0.5f));
+		Entity lamp = CreateEntity(scene, "Lamp", glm::vec3(0.25f, 1.0f, 0.0f), glm::vec3(45.0f, 0.0f, 0.0f), glm::vec3(0.2f), beam);
+		const glm::vec3 minFace = FaceCenter(scene, beam, 0, -1.0f);
+		const glm::mat4 lampWorld = scene.GetWorldTransform(lamp);
+		const nlohmann::json before = Snapshot(context);
+
+		const EditorCommandResult result = commands.Execute(context, "entity.resize", { { "entities", { UUIDToJson(beam.GetUUID()) } }, { "axis", "x" },
+			{ "side", "max" }, { "delta", 1.5 } });
+		REQUIRE_MESSAGE(result.Success, result.Error);
+		CHECK(result.Value["space"] == "local");
+		REQUIRE(result.Value["boxes"].size() == 1);
+		CHECK(result.Value["boxes"][0]["before"].get<double>() == doctest::Approx(4.0));
+		CHECK(result.Value["boxes"][0]["after"].get<double>() == doctest::Approx(5.5));
+		CHECK(result.Value["resized"] == nlohmann::json::array({ UUIDToJson(beam.GetUUID()) }));
+		CHECK(result.Value["moved"].empty());
+		CHECK(result.Value["keptChildren"] == nlohmann::json::array({ UUIDToJson(lamp.GetUUID()) }));
+		CHECK(WorldSize(scene, beam, 0) == doctest::Approx(5.5f));
+		CHECK(Near(FaceCenter(scene, beam, 0, -1.0f), minFace));
+		CHECK(Near(scene.GetWorldTransform(lamp), lampWorld));
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+		CHECK(history[0] == "Resize 'Beam'");
+		REQUIRE(context.Undo());
+		CHECK(Snapshot(context) == before);
+
+		// A size, from the other end; the children following.
+		REQUIRE(commands.Execute(context, "entity.resize", { { "entities", { UUIDToJson(beam.GetUUID()) } }, { "axis", "x" }, { "side", "min" },
+			{ "size", 2.0 }, { "children", "follow" } }).Success);
+		CHECK(WorldSize(scene, beam, 0) == doctest::Approx(2.0f));
+		CHECK_FALSE(Near(scene.GetWorldTransform(lamp), lampWorld));
+
+		// Two posts given a height each.
+		Entity left = CreateBox(scene, "Left", glm::vec3(-2.0f, 0.5f, 0.0f));
+		Entity right = CreateBox(scene, "Right", glm::vec3(2.0f, 0.5f, 0.0f), glm::vec3(0.0f, 90.0f, 0.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+		const EditorCommandResult posts = commands.Execute(context, "entity.resize", { { "entities", { UUIDToJson(left.GetUUID()), UUIDToJson(right.GetUUID()) } },
+			{ "axis", "y" }, { "size", 3.0 }, { "individually", true } });
+		REQUIRE_MESSAGE(posts.Success, posts.Error);
+		CHECK(posts.Value["boxes"].size() == 2);
+		CHECK(WorldSize(scene, left, 1) == doctest::Approx(3.0f));
+		CHECK(WorldSize(scene, right, 1) == doctest::Approx(3.0f));
+		CHECK(FaceCenter(scene, right, 1, -1.0f).y == doctest::Approx(-0.5f));
+		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+	}
+
+	TEST_CASE("entity.resize refuses invalid input and what it cannot measure, changing nothing")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Scene& scene = *context.GetEditScene();
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(4.0f, 0.5f, 0.5f));
+		Entity empty = CreateEntity(scene, "Empty", glm::vec3(1.0f));
+		const nlohmann::json id = UUIDToJson(beam.GetUUID());
+		const nlohmann::json before = Snapshot(context);
+
+		const auto refuse = [&](const nlohmann::json& parameters, EditorCommandError kind)
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult result = commands.Execute(context, "entity.resize", parameters);
+			CHECK_FALSE(result.Success);
+			CHECK(result.ErrorKind == kind);
+			CHECK_FALSE(result.Error.empty());
+			CHECK(Snapshot(context) == before);
+			CHECK(context.GetUndoStack().GetHistory().empty());
+		};
+		const EditorCommandError invalid = EditorCommandError::InvalidParameters;
+		refuse({ { "axis", "x" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", nlohmann::json::array() }, { "axis", "x" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { UUIDToJson(UUID()) } }, { "axis", "x" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "w" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "side", "left" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "space", "view" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "children", "drop" }, { "size", 2.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", 2.0 }, { "delta", 1.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", 0.0 } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "size", "big" } }, invalid);
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "individually", "yes" }, { "size", 2.0 } }, invalid);
+		// Valid requests the scene cannot carry out.
+		const EditorCommandError failed = EditorCommandError::Failed;
+		refuse({ { "entities", { id } }, { "axis", "x" }, { "delta", -4.0 } }, failed);
+		refuse({ { "entities", { UUIDToJson(empty.GetUUID()) } }, { "axis", "x" }, { "size", 2.0 } }, failed);
+	}
+
+	TEST_CASE("entity.resize is an edit of the scene toolset")
+	{
+		EditorCommandRegistry commands;
+		const EditorCommand* command = commands.Find("entity.resize");
+		REQUIRE(command);
+		CHECK(command->Kind == EditorCommandKind::Edit);
+		CHECK_FALSE(command->MayDefer);
+		CHECK(command->Parameters["required"] == nlohmann::json::array({ "entities", "axis" }));
+#if defined(STRATA_TESTS_HAVE_CLI)
+		CHECK(CLI::McpToolsets::GetGroupToolset("entity.resize") == "scene");
+		CHECK_FALSE(CLI::McpToolsets::IsCore("entity.resize"));
+#endif
 	}
 }
