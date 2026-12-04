@@ -182,6 +182,21 @@ TEST_SUITE("Editor.Views")
 		CHECK(stacked[1].Min == glm::vec2(0.0f, 302.0f));
 		CHECK(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
 
+		// A split near an edge leaves every view its minimum, gaps aside; an area too small for two halves.
+		viewport.SetLayout(SceneLayout::Quad, &context);
+		viewport.SetSplit(glm::vec2(0.95f, 0.05f));
+		for (const SceneViewRect& rect : viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(1000.0f, 600.0f), 4.0f, 100.0f))
+		{
+			CAPTURE(rect.Slot);
+			CHECK(rect.Size.x >= 100.0f);
+			CHECK(rect.Size.y >= 100.0f);
+		}
+		const std::vector<SceneViewRect> cramped = viewport.ComputeViewRects(glm::vec2(0.0f), glm::vec2(150.0f, 600.0f), 4.0f, 100.0f);
+		REQUIRE(cramped.size() == 4);
+		CHECK(cramped[0].Size.x == 73.0f);
+		CHECK(cramped[1].Size.x == 73.0f);
+		viewport.SetSplit(glm::vec2(0.5f));
+
 		// Layout names, case ignored.
 		CHECK(SceneLayoutFromString("QUAD") == SceneLayout::Quad);
 		CHECK(SceneLayoutFromString("sidebyside") == SceneLayout::SideBySide);
@@ -302,5 +317,78 @@ TEST_SUITE("Editor.Views")
 			CHECK(viewport.GetView(3).GetCamera() == savedFront);
 			CHECK(viewport.GetView(4).GetCamera().GetAxis() == SceneViewAxis::Right);
 		}
+	}
+
+	TEST_CASE("viewport.setLayout changes the layout, the maximized and active view and the split; invalid input changes nothing")
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ViewsLayoutCommands");
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Tests::RunCommandToCompletion(context, commands, "project.create",
+			{ { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" }, { "template", "basic3d" } });
+		EditorViewport& viewport = context.GetViewport();
+
+		nlohmann::json layout = Tests::RunCommandToCompletion(context, commands, "viewport.getLayout");
+		CHECK(layout["layout"] == "single");
+		CHECK(layout["maximized"].is_null());
+		CHECK(layout["activeView"] == 1);
+		REQUIRE(layout["views"].size() == EditorViewport::c_MaxViews);
+		CHECK(layout["views"][0]["shown"] == true);
+		CHECK(layout["views"][1]["shown"] == false);
+
+		// Case is ignored; quad prepares Blender's views.
+		layout = Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "layout", "QUAD" }, { "activeView", 3 } });
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		CHECK(layout["layout"] == "quad");
+		CHECK(layout["activeView"] == 3);
+		CHECK(layout["views"][1]["axis"] == "top");
+		CHECK(layout["views"][1]["projection"] == "orthographic");
+		CHECK(layout["views"][3]["locked"] == true);
+		CHECK(layout["layoutBeforeQuad"] == "single");
+
+		layout = Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "maximized", 4 }, { "split", { 0.3, 0.7 } } });
+		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 4 });
+		CHECK(layout["layout"] == "quad");
+		CHECK(layout["maximized"] == 4);
+		CHECK(layout["activeView"] == 4);
+		CHECK(viewport.GetSplit() == glm::vec2(0.3f, 0.7f));
+
+		// Invalid input: an error, and the layout as it was.
+		const nlohmann::json before = Tests::RunCommandToCompletion(context, commands, "viewport.getLayout");
+		const std::vector<nlohmann::json> invalid = {
+			{ { "layout", "triple" } },
+			{ { "layout", 3 } },
+			{ { "maximized", 5 } },
+			{ { "maximized", -1 } },
+			{ { "activeView", 0 } },
+			{ { "split", { 0.5 } } },
+			{ { "split", { 0.01, 0.5 } } },
+			{ { "split", "middle" } },
+			// Valid parts first, an invalid one after: nothing applies.
+			{ { "layout", "single" }, { "split", { 0.5, 2.0 } } },
+			// A view the layout does not show.
+			{ { "layout", "sideBySide" }, { "maximized", 3 } },
+			{ { "layout", "single" }, { "maximized", 1 } },
+			{ { "layout", "stacked" }, { "activeView", 4 } },
+			{ { "activeView", 2 } }, // View 4 is maximized: only it shows
+		};
+		for (const nlohmann::json& parameters : invalid)
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult result = commands.Execute(context, "viewport.setLayout", parameters);
+			CHECK_FALSE(result.Success);
+			CHECK_FALSE(result.Error.empty());
+			CHECK(Tests::RunCommandToCompletion(context, commands, "viewport.getLayout") == before);
+		}
+
+		// 0 returns to the layout; a layout given ends a maximized view.
+		layout = Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "maximized", 0 } });
+		CHECK(layout["maximized"].is_null());
+		CHECK(viewport.GetShownViews().size() == 4);
+		Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "maximized", 2 } });
+		layout = Tests::RunCommandToCompletion(context, commands, "viewport.setLayout", { { "layout", "stacked" } });
+		CHECK(layout["maximized"].is_null());
+		CHECK(viewport.GetShownViews() == std::vector<uint32_t> { 1, 2 });
+		CHECK(layout["views"][1]["shown"] == true);
 	}
 }

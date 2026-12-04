@@ -136,6 +136,8 @@ namespace Strata
 		std::optional<SceneLayout> GetMaximizedFrom() const { return m_MaximizedFrom; }
 		// The views shown, in slot order: by the layout, or the maximized view alone.
 		std::vector<uint32_t> GetShownViews() const;
+		// The views a layout shows, in slot order.
+		static std::vector<uint32_t> GetLayoutViews(SceneLayout layout);
 		bool IsViewShown(uint32_t slot) const;
 		// The split between the sub-views as fractions of the image area (x: the column, y: the row), each within c_MinSplit
 		// and c_MaxSplit.
@@ -143,7 +145,9 @@ namespace Strata
 		void SetSplit(const glm::vec2& split);
 		// Where each shown view goes in an image area at `min` of `size` (UI units), a `gap` between sub-views: by the layout
 		// and the split, whole units.
-		std::vector<SceneViewRect> ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap) const;
+		// Each sub-view keeps at least `minViewSize` across while the area has room for two (the split is then moved, not
+		// stored).
+		std::vector<SceneViewRect> ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize = 0.0f) const;
 		// Changes when the layout, the split, the active or the maximized view change (the panel's and tests' cue).
 		uint64_t GetLayoutVersion() const { return m_LayoutVersion; }
 

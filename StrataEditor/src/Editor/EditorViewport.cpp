@@ -237,7 +237,12 @@ namespace Strata
 	{
 		if (m_MaximizedFrom)
 			return { m_ActiveView };
-		switch (m_Layout)
+		return GetLayoutViews(m_Layout);
+	}
+
+	std::vector<uint32_t> EditorViewport::GetLayoutViews(SceneLayout layout)
+	{
+		switch (layout)
 		{
 			case SceneLayout::SideBySide:
 			case SceneLayout::Stacked:
@@ -305,13 +310,25 @@ namespace Strata
 		}
 	}
 
-	std::vector<SceneViewRect> EditorViewport::ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap) const
+	std::vector<SceneViewRect> EditorViewport::ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize) const
 	{
 		// Whole units: the sub-views' images sit on pixel boundaries and the gaps between them stay as wide as asked.
 		const glm::vec2 area = glm::max(glm::floor(size), glm::vec2(0.0f));
 		const float halfGap = std::max(gap, 0.0f) * 0.5f;
-		const float column = std::floor(area.x * m_Split.x);
-		const float row = std::floor(area.y * m_Split.y);
+		// Where the split falls, moved so that both sides keep the minimum besides their half of the gap (halves when the area has
+		// no room for two).
+		const auto place = [minViewSize, halfGap](float extent, float fraction)
+		{
+			const float at = std::floor(extent * fraction);
+			if (minViewSize <= 0.0f)
+				return at;
+			const float minimum = minViewSize + halfGap;
+			if (extent < minimum * 2.0f)
+				return std::floor(extent * 0.5f);
+			return std::clamp(at, std::ceil(minimum), std::floor(extent - minimum));
+		};
+		const float column = place(area.x, m_Split.x);
+		const float row = place(area.y, m_Split.y);
 		const auto rect = [&](uint32_t slot, float x0, float y0, float x1, float y1)
 		{
 			// Inner edges give up half the gap each.

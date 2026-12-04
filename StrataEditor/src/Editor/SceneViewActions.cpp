@@ -45,6 +45,8 @@ namespace Strata
 		AddViewAction(keymap, c_OrbitStepUp, "Orbit Up", { KeyChord::FromKey(Key::KP8) });
 		AddViewAction(keymap, c_OrbitStepDown, "Orbit Down", { KeyChord::FromKey(Key::KP2) });
 		AddViewAction(keymap, c_ViewOpposite, "Opposite Side", { KeyChord::FromKey(Key::KP9) });
+		AddViewAction(keymap, c_ToggleQuadView, "Toggle Quad View", { KeyChord::FromKey(Key::Q, c_Ctrl | KeyModifier::Alt) });
+		AddViewAction(keymap, c_MaximizeView, "Maximize View", { KeyChord::FromKey(Key::Space, c_Ctrl) });
 
 		// The numpad's chords of the Scene view's own actions, in every preset, as Blender has them.
 		for (const auto& [action, key] : { std::pair<const char*, KeyCode> { c_FrameSelection, Key::KPDecimal }, { c_GameCamera, Key::KP0 } })

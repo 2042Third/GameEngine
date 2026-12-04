@@ -4,24 +4,39 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
+#include "Editor/ImGuiHarness.h"
 #include "Editor/SceneView.h"
+#include "Editor/UndoStack.h"
 #include "Editor/ViewportRenderer.h"
+#include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportPanel.h"
+#include "Panels/ViewportTool.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "UI/EditorPanelRegistry.h"
 
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+
+#include <glm/glm.hpp>
+#include <imgui.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <string>
 #include <thread>
 
 using namespace Strata;
@@ -68,6 +83,80 @@ namespace
 		}
 		return tiles > 0 ? static_cast<float>(covered) / static_cast<float>(tiles) : 0.0f;
 	}
+
+	// An editor at 1600 x 900 in a new basic 3D project, its frames inside device frames as the application runs them (so
+	// released resources retire and the views render), with a camera that looks at `Focus` in every view.
+	class ViewsEditor
+	{
+	public:
+		explicit ViewsEditor(GPUContext& gpu, const char* name)
+			: m_GPU(gpu), Editor({ ImVec2(1600.0f, 900.0f), 1.0f })
+		{
+			Frames(1);
+			Editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory(name) / name) }, { "name", name },
+				{ "template", "basic3d" } });
+			Frames(2);
+			Panel = Editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+			REQUIRE(Panel);
+		}
+
+		void Frames(int count)
+		{
+			for (int frame = 0; frame < count; frame++)
+			{
+				REQUIRE(m_GPU.GetDevice().BeginFrame());
+				Renderer::BeginFrame();
+				Editor.Frames(1);
+				m_GPU.GetDevice().EndFrame();
+			}
+		}
+
+		// By the clock (picks read the entity-ID buffer back frames later, assets load in the background).
+		bool FramesUntil(const std::function<bool()>& condition)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				if (condition())
+					return true;
+				Frames(1);
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			return condition();
+		}
+
+		void Click(const glm::vec2& at)
+		{
+			Editor.Harness.MoveMouse(ImVec2(at.x, at.y));
+			Frames(2);
+			Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			Frames(1);
+			Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			Frames(1);
+		}
+
+		// Where a world point shows in view `slot`'s image, in the window's coordinates.
+		glm::vec2 ToScreen(uint32_t slot, const glm::vec3& point)
+		{
+			const ViewportImageArea& image = Panel->GetImageArea(slot);
+			const SceneCamera camera = Editor.Context().GetViewport().GetView(slot).GetCamera().GetSceneCamera(image.Size.x / image.Size.y);
+			const glm::vec4 clip = camera.Projection * camera.View * glm::vec4(point, 1.0f);
+			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+			return image.Min + glm::vec2((ndc.x * 0.5f + 0.5f) * image.Size.x, (0.5f - ndc.y * 0.5f) * image.Size.y);
+		}
+
+		nlohmann::json GetSelected()
+		{
+			const Entity primary = Editor.Context().GetPrimarySelection();
+			return primary ? UUIDToJson(primary.GetUUID()) : nlohmann::json();
+		}
+
+	private:
+		GPUContext& m_GPU;
+	public:
+		HarnessEditor Editor;
+		ViewportPanel* Panel = nullptr;
+	};
 
 }
 
@@ -200,6 +289,155 @@ TEST_SUITE("GPU.Editor.Views")
 		// Shown again, it renders at its size again.
 		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
 		REQUIRE(framesUntil([&]() { return renderer->GetSize() == size; }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A quad renders four images, and view 1's is the image view 1 renders alone, to the bit")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewsEditor views(gpu, "QuadImages");
+		EditorContext& context = views.Editor.Context();
+		EditorViewport& viewport = context.GetViewport();
+		// Nothing that depends on the frames rendered before: no temporal anti-aliasing or exposure adaptation.
+		const UUID postProcess = context.GetEditScene()->FindEntityByName("Post Process").GetUUID();
+		views.Editor.Run("component.set", { { "entity", UUIDToJson(postProcess) }, { "component", "PostProcess" },
+			{ "values", { { "AntiAliasing", false }, { "AutoExposure", false } } } });
+		views.Editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		views.Frames(30);
+		for (uint32_t slot = 1; slot <= EditorViewport::c_MaxViews; slot++)
+		{
+			CAPTURE(slot);
+			ViewportRenderer* renderer = viewport.GetView(slot).GetRenderer();
+			REQUIRE(renderer);
+			REQUIRE(renderer->GetOutputTexture());
+			const ViewportImageArea& image = views.Panel->GetImageArea(slot);
+			CHECK(renderer->GetSize() == glm::uvec2(image.Size));
+			// The scene, not a plain color: the template's ground and sky differ.
+			ReadbackImage output;
+			REQUIRE(Renderer::ReadTexture(renderer->GetOutputTexture(), output));
+			REQUIRE(output.Width > 0);
+			const glm::u8vec4 corner = GetPixelRGBA8(output, 0, 0);
+			bool varied = false;
+			for (uint32_t y = 0; y < output.Height && !varied; y += 4)
+			{
+				for (uint32_t x = 0; x < output.Width && !varied; x += 4)
+					varied = GetPixelRGBA8(output, x, y) != corner;
+			}
+			CHECK(varied);
+		}
+		ViewportRenderer& first = *viewport.GetView(1).GetRenderer();
+		const glm::uvec2 size = first.GetSize();
+		REQUIRE(size.x > 0);
+		ReadbackImage quad;
+		REQUIRE(Renderer::ReadTexture(first.GetOutputTexture(), quad));
+
+		// View 1 alone, at that size, through a renderer of its own: no frame of the other views in between.
+		ViewportRenderer alone("Alone");
+		const SceneView& view = viewport.GetView(1);
+		for (int frame = 0; frame < 3; frame++)
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			const std::optional<ViewportView> resolved = ResolveSceneView(context, static_cast<float>(size.x) / static_cast<float>(size.y), 1);
+			REQUIRE(resolved);
+			REQUIRE(alone.Render(context, size, *resolved, view.GetSettings(), resolved->EditorOverlays,
+				GetSceneViewQuality(*resolved, view.GetSettings().Quality, context.GetGameQuality())));
+			gpu.GetDevice().EndFrame();
+		}
+		ReadbackImage single;
+		REQUIRE(Renderer::ReadTexture(alone.GetOutputTexture(), single));
+		REQUIRE(single.Width == quad.Width);
+		REQUIRE(single.Height == quad.Height);
+		size_t differing = 0;
+		for (size_t index = 0; index < quad.Pixels.size(); index++)
+			differing += quad.Pixels[index] != single.Pixels[index] ? 1 : 0;
+		CHECK(differing == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A click in the quad's Top view picks what it shows there, and a click on its empty ground clears")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewsEditor views(gpu, "TopPick");
+		EditorViewport& viewport = views.Editor.Context().GetViewport();
+		views.Editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		const glm::vec3 position(40.0f, 0.5f, -30.0f);
+		const nlohmann::json cube = views.Editor.Run("entity.create", { { "name", "Cube" }, { "components", {
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
+			{ "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } })["id"];
+		views.Editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		EditorCamera& top = viewport.GetView(2).GetCamera();
+		REQUIRE(top.GetAxis() == SceneViewAxis::Top);
+		top.SetTarget(position + glm::vec3(1.5f, 0.0f, 1.0f));
+		top.SetDistance(12.0f);
+		// View 1 looks elsewhere: the pick is view 2's.
+		viewport.GetView(1).GetCamera().SetTarget(glm::vec3(0.0f, 0.0f, 200.0f));
+		views.Frames(10);
+
+		views.Click(views.ToScreen(2, position));
+		CHECK(views.FramesUntil([&]() { return views.GetSelected() == cube && !viewport.IsPickPending(); }));
+		CHECK(viewport.GetActiveViewSlot() == 2);
+		views.Click(views.ToScreen(2, position + glm::vec3(-4.0f, 0.0f, 0.0f)));
+		CHECK(views.FramesUntil([&]() { return views.GetSelected().is_null() && !viewport.IsPickPending(); }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A gizmo drag in view 2 is one undo step, and view 1's gizmo of the same entity stays inert meanwhile")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewsEditor views(gpu, "GizmoViews");
+		EditorContext& context = views.Editor.Context();
+		EditorViewport& viewport = context.GetViewport();
+		views.Editor.Run("viewport.setLayout", { { "layout", "sideBySide" } });
+		const glm::vec3 position(0.0f, 2.0f, 0.0f);
+		const nlohmann::json target = views.Editor.Run("entity.create", { { "name", "Target" },
+			{ "components", { { "Transform", { { "Translation", { position.x, position.y, position.z } } } } } } })["id"];
+		views.Editor.Run("selection.set", { { "entities", { target } } });
+		viewport.GetToolSettings().Gizmo = GizmoOperation::Translate;
+		// Both views centered on the entity, view 2 looking down.
+		REQUIRE(viewport.GetView(2).GetCamera().GetAxis() == SceneViewAxis::Top);
+		for (uint32_t slot : { 1u, 2u })
+		{
+			viewport.GetView(slot).GetCamera().SetTarget(position);
+			viewport.GetView(slot).GetCamera().SetDistance(10.0f);
+		}
+		views.Frames(6);
+		const size_t steps = context.GetUndoStack().GetCount();
+
+		// The X arrow of view 2, grabbed 60 % along, dragged along it.
+		const glm::vec2 center = views.ToScreen(2, position);
+		const glm::vec2 along = glm::normalize(views.ToScreen(2, position + glm::vec3(1.0f, 0.0f, 0.0f)) - center);
+		const glm::vec2 grab = center + along * (0.6f * ViewportGizmoTool::c_GizmoPixels);
+		views.Editor.Harness.MoveMouse(ImVec2(grab.x, grab.y));
+		views.Frames(3);
+		views.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		views.Frames(1);
+		for (int step = 1; step <= 6; step++)
+		{
+			const glm::vec2 at = grab + along * (15.0f * static_cast<float>(step));
+			views.Editor.Harness.MoveMouse(ImVec2(at.x, at.y));
+			views.Frames(1);
+			REQUIRE_FALSE(views.Panel->GetTools(1).empty());
+			for (const Scope<ViewportTool>& tool : views.Panel->GetTools(1))
+				CHECK_FALSE(tool->IsActive());
+		}
+		views.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		views.Frames(3);
+
+		const Entity entity = context.GetEditScene()->FindEntityByName("Target");
+		REQUIRE(entity);
+		const glm::vec3 moved = entity.GetComponent<TransformComponent>().Translation;
+		INFO("moved to (", moved.x, ", ", moved.y, ", ", moved.z, ")");
+		CHECK(moved.x > position.x + 1.0f);
+		CHECK(moved.y == doctest::Approx(position.y));
+		CHECK(moved.z == doctest::Approx(position.z));
+		CHECK(context.GetUndoStack().GetCount() == steps + 1);
+		CHECK(views.GetSelected() == target);
+		views.Editor.Run("edit.undo", nlohmann::json::object());
+		CHECK(context.GetEditScene()->FindEntityByName("Target").GetComponent<TransformComponent>().Translation == position);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

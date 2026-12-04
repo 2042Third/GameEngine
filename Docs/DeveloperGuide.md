@@ -4687,6 +4687,23 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   wins. The handle under the mouse is drawn in the theme's accent, opaque, its lines `c_GizmoHoveredLineScale` (1.5)
   times as thick (`Style::HoveredLineThicknessScale`). A gizmo behind the camera is neither drawn nor picked (ImGuizmo
   tells it by clip-space w: reversed-Z depth is positive on both sides).
+- **Sub-views:** the Scene panel lays out the views its layout shows (`ViewportPanel::LayOutSubViews` over
+  `EditorViewport::ComputeViewRects`, whole pixels, a gap of a seventh of the font size between them), each a `SubView`
+  of its own: image rectangle (probes `Viewport.Image`, `Viewport.Image.2` to `.4`), pending click, camera drag, tools,
+  pick, placement ghost, agent flash, legend and stats, everything it draws clipped to its rectangle. Splitters
+  (`Viewport.Splitter.Column`, `.Row`) move `EditorViewport::SetSplit`, every view keeping at least
+  `ViewportPanel::c_MinSubViewInFontSizes` (8) text heights beside its half of the gap. A press in a view makes it the
+  active one (the toolbar's chips, framing and commands then act on it; an outline in the accent marks it while several
+  show). The keys go to the view under the mouse, else to the active one while the panel has the focus
+  (`FindKeyTarget`); a view with a camera drag or a tool operation keeps them, and its drag stays with it outside its
+  rectangle. The layout chip (`Viewport.Layout`, items `Viewport.Layout.<layout>`), Ctrl+Alt+Q
+  (`viewport.toggleQuadView`, Quad and back to the layout it came from) and Ctrl+Space (`viewport.maximizeView`, the
+  view under the mouse alone and back) run `viewport.setLayout` with the UI origin. In a view whose rotation is locked,
+  orbit and fly pan. The canvas mode shows view 1 alone and keeps the layout; in Play mode every shown view keeps
+  rendering, each at its quality. A view's `ViewportToolContext::GizmoEnabled` is off while another view is hovered or
+  has an operation or a camera drag running, so a handle of one view that reaches over a neighbour's edge is never
+  grabbed from the neighbour; with the mouse over no view the gizmos stay enabled (they look as in one view). A hidden
+  view resets only tools that drew since their last reset (`SubView::ToolsDrawn`): a tool that never drew knows no view.
 - **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
   (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal
@@ -4731,7 +4748,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   distance, fov, near, far, flySpeed, projection, axis, locked}` (position + target looks from one at the other; `axis`
   looks along a world axis and conflicts with yaw, pitch and position + target, turning the view orthographic unless
   `projection` is given; `camera.get` adds `projection`, `orthographicHeight`, `axis` and `locked`) and `camera.focus
-  {entities?}` (frames them, or the whole scene). `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
+  {entities?}` (frames them, or the whole scene). `viewport.getLayout` and `viewport.setLayout {layout?, maximized?, activeView?,
+  split?}` (Session) read and change the Scene view's layout of views; `setLayout` checks everything before it changes
+  anything (a view to maximize or activate must show) and answers like `getLayout`. `viewport.capture {width?, height?, camera?: "editor" | "scene", position?, target?,
   fov?, overlays?, debugView?: "none" | "streaming" | "lod" | "mip" | "motion" | "shadows" | "lighting" | "ao" | "indirect" |
   "luminance" | "albedo" | "voxels" | "gi" | "open" | "probes" (global illumination's voxels, its bounce light on white
   surfaces, the share of the sky surfaces see and its probes, with `debugView.globalIllumination` and a wait for the

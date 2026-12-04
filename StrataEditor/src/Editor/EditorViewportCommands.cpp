@@ -1,4 +1,5 @@
 #include "Editor/CommandUtils.h"
+#include "Editor/Commands/ViewLayoutCommands.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ProjectThumbnail.h"
@@ -1452,6 +1453,8 @@ namespace Strata
 					return ContinueCapture(context, request, *progress);
 				});
 			}, EditorCommandKind::Query }));
+
+		RegisterViewLayoutCommands(registry);
 	}
 
 }
