@@ -41,6 +41,11 @@ namespace Strata
 		constexpr const char* c_Pan = "viewport.pan";
 		constexpr const char* c_Fly = "viewport.fly";
 		constexpr const char* c_Dolly = "viewport.dolly";
+		constexpr const char* c_ZoomDrag = "viewport.zoomDrag";
+		constexpr const char* c_Select = "viewport.select";
+		constexpr const char* c_SelectExtend = "viewport.selectExtend";
+		constexpr const char* c_SelectToggle = "viewport.selectToggle";
+		constexpr const char* c_SnapInvert = "viewport.snapInvert";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";
@@ -49,6 +54,10 @@ namespace Strata
 		constexpr const char* c_FlyRight = "viewport.flyRight";
 		constexpr const char* c_FlyUp = "viewport.flyUp";
 		constexpr const char* c_FlyDown = "viewport.flyDown";
+		constexpr const char* c_FlyFast = "viewport.flyFast";
+
+		// The Scene view while a tool's operation runs (a gizmo drag)
+		constexpr const char* c_CancelOperation = "viewport.cancelOperation";
 
 		// The Game view
 		constexpr const char* c_ReleaseGameInput = "gameView.releaseInput";

@@ -14,8 +14,10 @@ namespace Strata
 
 		using namespace KeymapActions;
 
-		constexpr uint8_t c_Ctrl = KeyModifier::Ctrl;
-		constexpr uint8_t c_CtrlShift = KeyModifier::Ctrl | KeyModifier::Shift;
+		constexpr KeyModifier c_Ctrl = KeyModifier::Ctrl;
+		constexpr KeyModifier c_Shift = KeyModifier::Shift;
+		constexpr KeyModifier c_Alt = KeyModifier::Alt;
+		constexpr KeyModifier c_CtrlShift = KeyModifier::Ctrl | KeyModifier::Shift;
 
 		// An action with its chords in every preset. A registration that fails is a programming error in this file: the
 		// keymap tests check that every action registers.
@@ -30,14 +32,28 @@ namespace Strata
 			}
 		}
 
+		// An action's chords in one preset, replacing its chords of every preset there; none leaves it unbound there.
+		void BindPreset(EditorKeymap& keymap, const char* id, const char* preset, std::initializer_list<KeyChord> chords)
+		{
+			[[maybe_unused]] const bool unbound = keymap.Unbind(id, preset);
+			ST_ASSERT(unbound, "The keymap action {} or the preset {} is unknown", id, preset);
+			for (const KeyChord& chord : chords)
+			{
+				[[maybe_unused]] const bool bound = keymap.Bind(id, chord, preset);
+				ST_ASSERT(bound, "The keymap action {} binds {} twice in {}", id, chord.ToString(), preset);
+			}
+		}
+
 		void RegisterGlobalActions(EditorKeymap& keymap)
 		{
 			// Play is per preset: Blender's Ctrl+P parents, so its preset plays on F5.
 			Add(keymap, c_Play, "Play / Stop", KeymapScope::Global, {});
-			keymap.Bind(c_Play, KeyChord::FromKey(Key::P, c_Ctrl), EditorKeymap::c_StrataPreset);
-			keymap.Bind(c_Play, KeyChord::FromKey(Key::F5), EditorKeymap::c_BlenderPreset);
+			BindPreset(keymap, c_Play, EditorKeymap::c_StrataPreset, { KeyChord::FromKey(Key::P, c_Ctrl) });
+			BindPreset(keymap, c_Play, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::F5) });
 			Add(keymap, c_Undo, "Undo", KeymapScope::Global, { KeyChord::FromKey(Key::Z, c_Ctrl) });
+			// Both presets take both chords; menus show each preset's own first.
 			Add(keymap, c_Redo, "Redo", KeymapScope::Global, { KeyChord::FromKey(Key::Y, c_Ctrl), KeyChord::FromKey(Key::Z, c_CtrlShift) });
+			BindPreset(keymap, c_Redo, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Z, c_CtrlShift), KeyChord::FromKey(Key::Y, c_Ctrl) });
 			Add(keymap, c_SaveScene, "Save Scene", KeymapScope::Global, { KeyChord::FromKey(Key::S, c_Ctrl) });
 			Add(keymap, c_SaveSceneAs, "Save Scene As", KeymapScope::Global, { KeyChord::FromKey(Key::S, c_CtrlShift) });
 			Add(keymap, c_OpenScene, "Open Scene", KeymapScope::Global, { KeyChord::FromKey(Key::O, c_Ctrl) });
@@ -65,10 +81,20 @@ namespace Strata
 			Add(keymap, c_FrameSelection, "Frame Selection", KeymapScope::Viewport, { KeyChord::FromKey(Key::F) });
 			Add(keymap, c_FrameAll, "Frame All", KeymapScope::Viewport, { KeyChord::FromKey(Key::Home) });
 			Add(keymap, c_GameCamera, "Game Camera", KeymapScope::Viewport, { KeyChord::FromKey(Key::F8) });
-			Add(keymap, c_Orbit, "Orbit", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft, KeyModifier::Alt) });
-			Add(keymap, c_Pan, "Pan", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonMiddle) });
-			Add(keymap, c_Fly, "Fly", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonRight) });
-			Add(keymap, c_Dolly, "Dolly (Fly Speed While Flying)", KeymapScope::Viewport, { KeyChord::FromWheel() });
+			// The camera's drags start whatever else is held (Shift then flies faster from the start), unless a chord with more
+			// modifiers takes the press: Alt+right drag zooms, as in Unity, whose navigation Strata's is.
+			Add(keymap, c_Orbit, "Orbit", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft, c_Alt).WithAnyModifiers() });
+			Add(keymap, c_Pan, "Pan", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonMiddle).WithAnyModifiers() });
+			Add(keymap, c_Fly, "Fly", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonRight).WithAnyModifiers() });
+			Add(keymap, c_ZoomDrag, "Zoom (Drag)", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonRight, c_Alt).WithAnyModifiers() });
+			Add(keymap, c_Dolly, "Dolly (Fly Speed While Flying)", KeymapScope::Viewport, { KeyChord::FromWheel().WithAnyModifiers() });
+			// A click picks on its release (a drag never picks); Blender's Shift+click toggles, and it has no adding click.
+			Add(keymap, c_Select, "Select", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonLeft) });
+			Add(keymap, c_SelectExtend, "Add to the Selection", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Shift) });
+			BindPreset(keymap, c_SelectExtend, EditorKeymap::c_BlenderPreset, {});
+			Add(keymap, c_SelectToggle, "Toggle in the Selection", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Ctrl) });
+			BindPreset(keymap, c_SelectToggle, EditorKeymap::c_BlenderPreset, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Shift) });
+			Add(keymap, c_SnapInvert, "Invert Snapping (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Ctrl) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });
@@ -76,11 +102,17 @@ namespace Strata
 			Add(keymap, c_FlyRight, "Fly Right", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::D) });
 			Add(keymap, c_FlyUp, "Fly Up", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::E) });
 			Add(keymap, c_FlyDown, "Fly Down", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::Q) });
+			Add(keymap, c_FlyFast, "Fly Faster (Hold)", KeymapScope::ViewportFly, { KeyChord::FromModifiers(c_Shift) });
+
+			// A tool's operation (a gizmo drag) ends without a change, as in Blender.
+			Add(keymap, c_CancelOperation, "Cancel the Operation", KeymapScope::ViewportOperation,
+				{ KeyChord::FromKey(Key::Escape), KeyChord::FromMousePress(Mouse::ButtonRight) });
 		}
 
 		void RegisterGameViewActions(EditorKeymap& keymap)
 		{
-			Add(keymap, c_ReleaseGameInput, "Leave the Game View", KeymapScope::GameView, { KeyChord::FromKey(Key::F1, KeyModifier::Shift) });
+			// With any modifiers: a player holding a game key on Ctrl or Alt (crouch, walk) can still leave.
+			Add(keymap, c_ReleaseGameInput, "Leave the Game View", KeymapScope::GameView, { KeyChord::FromKey(Key::F1, c_Shift).WithAnyModifiers() });
 		}
 
 		void RegisterTimelineActions(EditorKeymap& keymap)

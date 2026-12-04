@@ -2,46 +2,62 @@
 
 #include <Strata/ImGui/ImGuiPlatform.h>
 
+#include <imgui_internal.h>
+
+#include <deque>
+#include <string>
+
 namespace Strata::KeymapInput
 {
 
 	namespace
 	{
 
-		const EditorKeymap* s_Keymap = nullptr;
+		// Tooltips WithShortcut keeps composed. Past this many distinct ones (texts that change) it composes into a scratch
+		// string instead, so the cache never grows without bound.
+		constexpr size_t c_MaxCachedTooltips = 128;
 
-		ImGuiKeyChord ToImGuiModifiers(uint8_t modifiers)
+		struct CachedTooltip
+		{
+			std::string Text;
+			std::string Action;
+			std::string Composed;
+		};
+
+		const EditorKeymap* s_Keymap = nullptr;
+		// Cleared when the keymap or its version changes. A deque keeps the strings where they are as it grows.
+		std::deque<CachedTooltip> s_Tooltips;
+		const EditorKeymap* s_TooltipKeymap = nullptr;
+		uint64_t s_TooltipVersion = 0;
+		std::string s_ScratchTooltip;
+
+		ImGuiKeyChord ToImGuiModifiers(KeyModifier modifiers)
 		{
 			ImGuiKeyChord result = ImGuiKey_None;
-			if (modifiers & KeyModifier::Ctrl)
+			if (HasModifiers(modifiers, KeyModifier::Ctrl))
 				result |= ImGuiMod_Ctrl;
-			if (modifiers & KeyModifier::Shift)
+			if (HasModifiers(modifiers, KeyModifier::Shift))
 				result |= ImGuiMod_Shift;
-			if (modifiers & KeyModifier::Alt)
+			if (HasModifiers(modifiers, KeyModifier::Alt))
 				result |= ImGuiMod_Alt;
-			if (modifiers & KeyModifier::Super)
+			if (HasModifiers(modifiers, KeyModifier::Super))
 				result |= ImGuiMod_Super;
 			return result;
 		}
 
-		uint8_t GetHeldModifiers()
+		KeyModifier GetHeldModifiers()
 		{
 			const ImGuiIO& io = ImGui::GetIO();
-			uint8_t held = KeyModifier::None;
+			KeyModifier held = KeyModifier::None;
 			if (io.KeyCtrl)
-				held |= KeyModifier::Ctrl;
+				held = held | KeyModifier::Ctrl;
 			if (io.KeyShift)
-				held |= KeyModifier::Shift;
+				held = held | KeyModifier::Shift;
 			if (io.KeyAlt)
-				held |= KeyModifier::Alt;
+				held = held | KeyModifier::Alt;
 			if (io.KeySuper)
-				held |= KeyModifier::Super;
+				held = held | KeyModifier::Super;
 			return held;
-		}
-
-		bool AreHeld(uint8_t modifiers)
-		{
-			return (GetHeldModifiers() & modifiers) == modifiers;
 		}
 
 		// ImGui knows five mouse buttons; the engine's others never match.
@@ -53,28 +69,53 @@ namespace Strata::KeymapInput
 			return true;
 		}
 
-		bool IsChordPressed(const KeyChord& chord, Route route, bool repeat)
+		bool IsMouseKind(KeyChordKind kind)
+		{
+			return kind == KeyChordKind::MousePress || kind == KeyChordKind::MouseClick || kind == KeyChordKind::MouseDrag
+				|| kind == KeyChordKind::Wheel;
+		}
+
+		// The chord's input with the modifiers held now, as EditorKeymap::Takes judges it.
+		KeyChord WithHeld(const KeyChord& chord, KeyModifier held)
+		{
+			KeyChord input = chord;
+			input.Modifiers = held;
+			input.AnyModifiers = false;
+			return input;
+		}
+
+		// Whether the chord's event happened this frame (its modifiers are judged by the caller).
+		bool HasEvent(const KeyChord& chord, Route route, bool repeat, KeyModifier held)
 		{
 			switch (chord.Kind)
 			{
 				case KeyChordKind::Key:
 				{
-					const ImGuiKeyChord imguiChord = ToImGuiChord(chord);
-					if (imguiChord == ImGuiKey_None)
+					const ImGuiKey key = ImGuiPlatform::ToImGuiKey(chord.Key);
+					if (key == ImGuiKey_None)
 						return false;
 					if (route == Route::Direct)
-						return ImGui::IsKeyPressed(static_cast<ImGuiKey>(imguiChord & ~ImGuiMod_Mask_), repeat) && GetHeldModifiers() == chord.Modifiers;
+						return ImGui::IsKeyPressed(key, repeat);
+					// Routed shortcuts are asked every frame (ImGui gives the route in the frame after it was asked for), with
+					// the modifiers the chord takes now: its own, or those held when it takes more.
 					ImGuiInputFlags flags = route == Route::Global ? ImGuiInputFlags_RouteGlobal : ImGuiInputFlags_RouteFocused;
 					if (repeat)
 						flags |= ImGuiInputFlags_Repeat;
-					return ImGui::Shortcut(imguiChord, flags);
+					const KeyModifier modifiers = chord.Accepts(held) ? held : chord.Modifiers;
+					return ImGui::Shortcut(key | ToImGuiModifiers(modifiers), flags);
 				}
-				case KeyChordKind::MouseButton:
+				case KeyChordKind::MousePress:
 				case KeyChordKind::MouseDrag:
 				{
 					ImGuiMouseButton button = ImGuiMouseButton_Left;
-					return ToImGuiButton(chord.Button, button) && ImGui::IsMouseClicked(button) && AreHeld(chord.Modifiers);
+					return ToImGuiButton(chord.Button, button) && ImGui::IsMouseClicked(button);
 				}
+				case KeyChordKind::MouseClick:
+				{
+					ImGuiMouseButton button = ImGuiMouseButton_Left;
+					return ToImGuiButton(chord.Button, button) && ImGui::IsMouseReleased(button) && !ImGui::IsMouseDragPastThreshold(button);
+				}
+				case KeyChordKind::Modifiers:
 				case KeyChordKind::Wheel:
 					return false;
 			}
@@ -96,29 +137,38 @@ namespace Strata::KeymapInput
 		return s_Default;
 	}
 
-	bool IsPressed(std::string_view action, Route route, bool repeat)
+	bool IsPressed(std::string_view action, Route route, bool repeat, Device device)
 	{
-		for (const KeyChord& chord : GetKeymap().GetChords(action))
+		const EditorKeymap& keymap = GetKeymap();
+		const KeyModifier held = GetHeldModifiers();
+		bool pressed = false;
+		// Every chord is asked (routed shortcuts register their route by being asked), the first one that took the input wins.
+		for (const KeyChord& chord : keymap.GetChords(action))
 		{
-			if (IsChordPressed(chord, route, repeat))
-				return true;
+			if ((device == Device::Keyboard && IsMouseKind(chord.Kind)) || (device == Device::Mouse && !IsMouseKind(chord.Kind)))
+				continue;
+			if (HasEvent(chord, route, repeat, held) && keymap.Takes(action, WithHeld(chord, held)))
+				pressed = true;
 		}
-		return false;
+		return pressed;
 	}
 
 	bool IsDown(std::string_view action)
 	{
+		const KeyModifier held = GetHeldModifiers();
 		for (const KeyChord& chord : GetKeymap().GetChords(action))
 		{
-			if (!AreHeld(chord.Modifiers))
+			if (!HasModifiers(held, chord.Modifiers))
 				continue;
+			if (chord.Kind == KeyChordKind::Modifiers)
+				return true;
 			if (chord.Kind == KeyChordKind::Key)
 			{
 				const ImGuiKey key = ImGuiPlatform::ToImGuiKey(chord.Key);
 				if (key != ImGuiKey_None && ImGui::IsKeyDown(key))
 					return true;
 			}
-			else if (chord.Kind == KeyChordKind::MouseButton || chord.Kind == KeyChordKind::MouseDrag)
+			else if (chord.Kind != KeyChordKind::Wheel)
 			{
 				ImGuiMouseButton button = ImGuiMouseButton_Left;
 				if (ToImGuiButton(chord.Button, button) && ImGui::IsMouseDown(button))
@@ -139,14 +189,25 @@ namespace Strata::KeymapInput
 		return false;
 	}
 
+	bool AreModifiersHeld(std::string_view action)
+	{
+		const EditorKeymap& keymap = GetKeymap();
+		const KeyModifier held = GetHeldModifiers();
+		for (const KeyChord& chord : keymap.GetChords(action))
+		{
+			if (IsMouseKind(chord.Kind) && chord.Kind != KeyChordKind::Wheel && keymap.Takes(action, WithHeld(chord, held)))
+				return true;
+		}
+		return false;
+	}
+
 	float GetWheel(std::string_view action)
 	{
-		for (const KeyChord& chord : GetKeymap().GetChords(action))
-		{
-			if (chord.Kind == KeyChordKind::Wheel && AreHeld(chord.Modifiers))
-				return ImGui::GetIO().MouseWheel;
-		}
-		return 0.0f;
+		const EditorKeymap& keymap = GetKeymap();
+		const float wheel = ImGui::GetIO().MouseWheel;
+		if (wheel == 0.0f)
+			return 0.0f;
+		return keymap.Takes(action, KeyChord::FromWheel(GetHeldModifiers())) ? wheel : 0.0f;
 	}
 
 	const char* GetShortcutText(std::string_view action)
@@ -155,16 +216,34 @@ namespace Strata::KeymapInput
 		return text.empty() ? nullptr : text.c_str();
 	}
 
-	std::string WithShortcut(std::string_view text, std::string_view action)
+	const char* WithShortcut(std::string_view text, std::string_view action)
 	{
-		std::string result(text);
+		const EditorKeymap& keymap = GetKeymap();
+		if (s_TooltipKeymap != &keymap || s_TooltipVersion != keymap.GetVersion())
+		{
+			s_Tooltips.clear();
+			s_TooltipKeymap = &keymap;
+			s_TooltipVersion = keymap.GetVersion();
+		}
+		for (const CachedTooltip& tooltip : s_Tooltips)
+		{
+			if (tooltip.Text == text && tooltip.Action == action)
+				return tooltip.Composed.c_str();
+		}
+		std::string composed(text);
 		if (const char* shortcut = GetShortcutText(action))
 		{
-			result += " (";
-			result += shortcut;
-			result += ')';
+			composed += " (";
+			composed += shortcut;
+			composed += ')';
 		}
-		return result;
+		if (s_Tooltips.size() >= c_MaxCachedTooltips)
+		{
+			s_ScratchTooltip = std::move(composed);
+			return s_ScratchTooltip.c_str();
+		}
+		s_Tooltips.push_back(CachedTooltip { std::string(text), std::string(action), std::move(composed) });
+		return s_Tooltips.back().Composed.c_str();
 	}
 
 	ImGuiKeyChord ToImGuiChord(const KeyChord& chord)

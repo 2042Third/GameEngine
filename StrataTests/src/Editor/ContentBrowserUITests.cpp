@@ -286,6 +286,16 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		CHECK(editor.Assets().GetMetadata(material)->Path == "Materials/Metals/Feature.stmat");
 		editor.Run("edit.undo");
 		CHECK(editor.Assets().GetMetadata(material)->Path == "Materials/Feature.stmat");
+
+		// Backspace goes up a folder; with Ctrl held it is another chord, which does nothing here.
+		REQUIRE(browser.GetCurrentDirectory() == "Materials");
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.PressKey(ImGuiKey_Backspace);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		CHECK(browser.GetCurrentDirectory() == "Materials");
+		editor.PressKey(ImGuiKey_Backspace);
+		CHECK(browser.GetCurrentDirectory().empty());
 	}
 
 	TEST_CASE("Delete asks first, naming what uses the asset, and deletes into the trash")

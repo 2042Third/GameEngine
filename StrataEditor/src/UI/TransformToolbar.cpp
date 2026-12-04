@@ -24,7 +24,7 @@ namespace Strata::UI
 		{
 			ButtonStyle style;
 			style.Active = settings.Gizmo == operation;
-			if (ToolbarButton(id, icon, nullptr, KeymapInput::WithShortcut(tooltip, action).c_str(), style))
+			if (ToolbarButton(id, icon, nullptr, KeymapInput::WithShortcut(tooltip, action), style))
 				settings.Gizmo = operation;
 			ImGui::SameLine();
 		};

@@ -63,6 +63,8 @@ namespace Strata
 			Orbit(input.MouseDelta);
 		else if (input.Pan)
 			Pan(input.MouseDelta, viewportSize.y);
+		else if (input.Zoom)
+			Dolly(-input.MouseDelta.y * c_ZoomStepsPerPixel);
 		if (input.Scroll != 0.0f)
 			Dolly(input.Scroll);
 	}

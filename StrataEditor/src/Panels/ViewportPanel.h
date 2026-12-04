@@ -90,7 +90,8 @@ namespace Strata
 			None = 0,
 			Orbit,
 			Pan,
-			Fly
+			Fly,
+			Zoom
 		};
 
 		// `sceneCamera`: this frame's view looks through the scene's camera (ViewportView::FromScene).
@@ -149,11 +150,11 @@ namespace Strata
 		bool m_Hovered = false;    // The mouse is over the image (and no other window)
 		bool m_Piloting = false;   // Looking through the scene's primary camera ("Game camera")
 		ViewportImageArea m_Image;
-		// A left press in the image that picks when it is released without moving (UpdateClickPick).
+		// A left press in the image that picks when it is released without moving (UpdateClickPick), as the click's
+		// modifiers choose (the keymap's select actions).
 		struct PendingClick
 		{
 			glm::vec2 Position { 0.0f };
-			ViewportPickMode Mode = ViewportPickMode::Replace;
 		};
 		std::optional<PendingClick> m_Click;
 		CanvasModeView m_CanvasMode; // The 2D canvas mode (ViewportSettings::CanvasMode)

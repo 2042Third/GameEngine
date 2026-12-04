@@ -2057,7 +2057,7 @@ namespace Strata
 		play.Primary = !playing;
 		play.Active = state == SceneState::Play;
 		play.ActiveColor = colors.PlayState.Play;
-		std::string playTooltip = KeymapInput::WithShortcut("Play: run the scene with scripts, physics and audio; scripts that changed are built first",
+		const char* playTooltip = KeymapInput::WithShortcut("Play: run the scene with scripts, physics and audio; scripts that changed are built first",
 			KeymapActions::c_Play);
 		if (playing)
 			playTooltip = "Playing";
@@ -2065,7 +2065,7 @@ namespace Strata
 			playTooltip = "A scene is being opened: play once it is open";
 		else if (m_Context.GetPlayBuildID() != 0)
 			playTooltip = "Building the scripts to play (the status bar's pill cancels)";
-		if (UI::ToolbarButton("Toolbar.Play", Icons::Play, nullptr, playTooltip.c_str(), play))
+		if (UI::ToolbarButton("Toolbar.Play", Icons::Play, nullptr, playTooltip, play))
 			StartPlay();
 		ImGui::SameLine();
 
@@ -2094,7 +2094,7 @@ namespace Strata
 
 		UI::ButtonStyle stop;
 		stop.Enabled = playing;
-		if (UI::ToolbarButton("Toolbar.Stop", Icons::Square, nullptr, KeymapInput::WithShortcut("Stop and return to the edited scene", KeymapActions::c_Play).c_str(), stop))
+		if (UI::ToolbarButton("Toolbar.Stop", Icons::Square, nullptr, KeymapInput::WithShortcut("Stop and return to the edited scene", KeymapActions::c_Play), stop))
 			StopPlay();
 	}
 
@@ -2112,7 +2112,7 @@ namespace Strata
 		buildStyle.Enabled = m_Context.HasProject() && !building;
 		buildStyle.Active = building || failed;
 		buildStyle.ActiveColor = building ? colors.Info : colors.Error;
-		const std::string tooltip = KeymapInput::WithShortcut(failed ? "The last build failed (see the Console): build the scripts again"
+		const char* tooltip = KeymapInput::WithShortcut(failed ? "The last build failed (see the Console): build the scripts again"
 			: "Build the project's scripts and hot-reload them", KeymapActions::c_BuildScripts);
 
 		// Export: the game's progress while it is written.
@@ -2139,7 +2139,7 @@ namespace Strata
 			ShowExportDialog();
 		}
 		ImGui::SameLine();
-		if (UI::ToolbarButton("Toolbar.BuildScripts", icon, label.c_str(), tooltip.c_str(), buildStyle))
+		if (UI::ToolbarButton("Toolbar.BuildScripts", icon, label.c_str(), tooltip, buildStyle))
 			BuildScripts();
 	}
 
@@ -2543,9 +2543,9 @@ namespace Strata
 		// ask for a build.
 		if (HasScriptBuild() && m_Context.DoScenesUseScripts())
 		{
-			const std::string tooltip = KeymapInput::WithShortcut("The project has scripts, but no script module is loaded: they are not built "
-				"yet, or their module could not be loaded (see the Console). Click to build them", KeymapActions::c_BuildScripts) + ".";
-			if (UI::Pill("Status.Scripts", Icons::Hammer, StatusPillText(Icons::Hammer, "Scripts not built"), colors.Warning, tooltip.c_str()))
+			const char* tooltip = KeymapInput::WithShortcut("The project has scripts, but no script module is loaded (they are not built "
+				"yet, or their module could not be loaded: see the Console). Click to build them", KeymapActions::c_BuildScripts);
+			if (UI::Pill("Status.Scripts", Icons::Hammer, StatusPillText(Icons::Hammer, "Scripts not built"), colors.Warning, tooltip))
 			{
 				BuildScripts();
 			}

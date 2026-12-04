@@ -513,6 +513,25 @@ namespace
 		return findings;
 	}
 
+	// Modifiers a panel reads itself choose what a click or a drag does there, which a preset must be able to change in the
+	// Scene view (Blender's Shift+click toggles where Strata's Ctrl+click does): they are keymap actions too (viewport.select*,
+	// viewport.snapInvert, viewport.flyFast). These files keep the conventions of their widgets, which no preset changes.
+	constexpr std::pair<const char*, const char*> c_ModifierReadsAllowed[] = {
+		{ "Panels/SceneHierarchyPanel.cpp", "Alt and a row's arrow open or close the whole branch (ImGui's tree convention)" },
+		{ "UI/AnimationGraphCanvas.cpp", "Ctrl or Shift and a click add to the canvas's selection, Alt and a click break a link (Esoterica's graph)" },
+		{ "UI/AnimationStateMachineCanvas.cpp", "Ctrl or Shift and a click add to the canvas's selection, Alt and a drag link states (Esoterica's graph)" },
+		{ "UI/Timeline.cpp", "Ctrl and the wheel zoom the time axis, Shift and the wheel pan it, as in every timeline" },
+	};
+
+	std::vector<std::string> FindModifierReads(const SourceFile& file)
+	{
+		static const std::regex read(R"(\.\s*(KeyCtrl|KeyShift|KeyAlt|KeySuper)\b)");
+		std::vector<std::string> findings;
+		for (std::sregex_iterator it(file.Code.begin(), file.Code.end(), read), end; it != end; ++it)
+			findings.push_back(Describe(file, static_cast<size_t>(it->position()), it->str()));
+		return findings;
+	}
+
 	size_t CountColorFindings(const std::string& code)
 	{
 		return FindColorLiterals(MakeSourceFile("Test.cpp", code)).size();
@@ -687,10 +706,17 @@ TEST_SUITE("Editor.UI.Source")
 				continue;
 			for (std::string& finding : FindLiteralKeyReads(file))
 				findings.push_back(std::move(finding));
+			const bool modifiersAllowed = std::any_of(std::begin(c_ModifierReadsAllowed), std::end(c_ModifierReadsAllowed),
+				[&file](const auto& entry) { return file.Name == entry.first; });
+			if (!modifiersAllowed)
+			{
+				for (std::string& finding : FindModifierReads(file))
+					findings.push_back(std::move(finding));
+			}
 		}
 		for (const std::string& finding : findings)
-			FAIL_CHECK("A key read by name outside UI/KeymapInput.cpp (register an action in Editor/EditorKeymapActions.cpp and read it with "
-				"KeymapInput): " << finding);
+			FAIL_CHECK("A key or modifier read by name outside UI/KeymapInput.cpp (register an action in Editor/EditorKeymapActions.cpp and "
+				"read it with KeymapInput): " << finding);
 		CHECK(findings.empty());
 	}
 
@@ -710,6 +736,21 @@ TEST_SUITE("Editor.UI.Source")
 			"UI::Tooltip(KeymapInput::WithShortcut(\"Move\", KeymapActions::c_GizmoMove));\n"
 			"// ImGui::IsKeyPressed(ImGuiKey_Q) in a comment\n");
 		CHECK(FindLiteralKeyReads(allowed).empty());
+
+		// Modifiers read by name, however they are reached, and not names that merely contain them.
+		const SourceFile modifiers = MakeSourceFile("Panels/Old.cpp", "const bool toggle = io.KeyCtrl;\n"
+			"if (ImGui::GetIO().KeyShift)\nfast = io . KeyAlt || io.KeySuper;\n");
+		CHECK(FindModifierReads(modifiers).size() == 4);
+		const SourceFile notModifiers = MakeSourceFile("Panels/Ok.cpp", "const bool held = KeymapInput::IsDown(KeymapActions::c_SnapInvert);\n"
+			"settings.KeyShiftSpeed = 2.0f;\n// io.KeyCtrl in a comment\n");
+		CHECK(FindModifierReads(notModifiers).empty());
+		// The allowed files exist: a renamed one would leave its line behind.
+		for (const auto& [name, reason] : c_ModifierReadsAllowed)
+		{
+			INFO(name, ": ", reason);
+			const std::vector<SourceFile> sources = LoadUISources();
+			CHECK(std::any_of(sources.begin(), sources.end(), [name](const SourceFile& file) { return file.Name == name; }));
+		}
 	}
 
 	TEST_CASE("The panel rule finds windows panels begin themselves")

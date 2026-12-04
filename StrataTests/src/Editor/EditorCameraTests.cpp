@@ -144,7 +144,7 @@ TEST_SUITE("Editor.Camera")
 		CHECK(camera.GetFlySpeed() == doctest::Approx(EditorCamera::c_MinFlySpeed));
 	}
 
-	TEST_CASE("Input maps to orbit, pan, dolly and fly mode")
+	TEST_CASE("Input maps to orbit, pan, zoom drags, dolly and fly mode")
 	{
 		const glm::vec2 viewport(800.0f, 600.0f);
 		EditorCamera camera;
@@ -165,6 +165,21 @@ TEST_SUITE("Editor.Camera")
 		input.Scroll = 2.0f;
 		camera.Update(input, 0.016f, viewport);
 		CHECK(camera.GetDistance() == doctest::Approx(10.0f * EditorCamera::c_DollyPerStep * EditorCamera::c_DollyPerStep));
+
+		// A zoom drag dollies by the mouse's vertical movement (up: closer), turning and moving nothing else.
+		const float yaw = camera.GetYaw();
+		const glm::vec3 target = camera.GetTarget();
+		const float distance = camera.GetDistance();
+		input = {};
+		input.Zoom = true;
+		input.MouseDelta = glm::vec2(40.0f, -1.0f / EditorCamera::c_ZoomStepsPerPixel);
+		camera.Update(input, 0.016f, viewport);
+		CHECK(camera.GetDistance() == doctest::Approx(distance * EditorCamera::c_DollyPerStep));
+		CHECK(camera.GetYaw() == yaw);
+		CHECK(Near(camera.GetTarget(), target));
+		input.MouseDelta = glm::vec2(0.0f, 1.0f / EditorCamera::c_ZoomStepsPerPixel);
+		camera.Update(input, 0.016f, viewport);
+		CHECK(camera.GetDistance() == doctest::Approx(distance));
 
 		// Fly mode: the wheel changes the speed instead, and the keys move camera and target together.
 		camera.Reset();

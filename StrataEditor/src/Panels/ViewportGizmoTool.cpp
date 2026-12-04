@@ -1,7 +1,9 @@
 #include "Panels/ViewportGizmoTool.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
@@ -83,9 +85,9 @@ namespace Strata
 
 	ViewportToolInput ViewportGizmoTool::HandleInput(const ViewportToolContext& context)
 	{
-		// Esc or a right click cancels a drag, as in Blender. Both are the drag's: the view starts no fly mode on the right
-		// click, and the press is over before the gizmo is free again.
-		if (!m_Drag || context.MouseClaimed || (!ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
+		// viewport.cancelOperation (Esc or a right press) cancels a drag, as in Blender. Both are the drag's: the view starts
+		// no fly mode on the right press, and the press is over before the gizmo is free again.
+		if (!m_Drag || context.MouseClaimed || !KeymapInput::IsPressed(KeymapActions::c_CancelOperation))
 			return {};
 		Cancel(context.GetEditor());
 		return { true, true };
@@ -112,8 +114,8 @@ namespace Strata
 		const float snapStep = settings.Gizmo == GizmoOperation::Translate ? settings.TranslateSnap
 			: (settings.Gizmo == GizmoOperation::Rotate ? settings.RotateSnap : settings.ScaleSnap);
 		const float snap[3] = { snapStep, snapStep, snapStep };
-		// Ctrl inverts the snap toggle for as long as it is held.
-		const bool snapping = settings.Snap != ImGui::GetIO().KeyCtrl;
+		// viewport.snapInvert (Ctrl) inverts the snap toggle for as long as it is held.
+		const bool snapping = settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert);
 		glm::mat4 world = context.GetActiveScene()->GetWorldTransform(primary);
 		const ImGuizmo::MODE mode = settings.Space == GizmoSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
 		bool changed = false;

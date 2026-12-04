@@ -9,7 +9,8 @@ editor; [Architecture.md](../Architecture.md) (Editor, "Viewport") explains how 
 The editor shows the world in two views, docked as tabs of one panel by default:
 
 - the **Scene** view is the editor's camera: orbit (Alt + left drag), pan (middle drag), fly (right drag with WASD, Q/E),
-  frame the selection (F). It shows the editor's overlays (grid, gizmos, outlines) and lets you pick and move entities,
+  zoom (Alt + right drag, or the wheel), frame the selection (F). It shows the editor's overlays (grid, gizmos, outlines)
+  and lets you pick and move entities,
   also while the game plays (you then change the running copy);
 - the **Game** view is what a player sees: the scene's primary camera with the game's HUD, without editor overlays.
 

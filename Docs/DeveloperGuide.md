@@ -4268,21 +4268,36 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 
 ### Shortcuts and editor status
 
-- **The keymap:** every shortcut and camera drag is an action of the editor's keymap (`Editor/EditorKeymap.h`,
-  `EditorContext::GetKeymap`): an id (`<area>.<action>`, the ids in `Editor/EditorKeymapActions.h`), a display name, a
-  scope (`KeymapScope`: where it is read) and its chords. A chord (`KeyChord`) is a key, a mouse button's click or drag,
-  or the wheel, with the modifiers held; it reads and prints as menus show it (`KeyChord::Parse`, `ToString`: "Ctrl+Shift+Z",
-  "Alt+LeftDrag", "MiddleDrag", "Wheel"). Key chords match their modifiers exactly, mouse chords at least theirs. A
-  preset is a whole keymap; an action's chords are the same in every preset or chosen per preset. "Strata" (the default)
-  has the keys below; "Blender" is Strata's with Play on F5 (Blender's Ctrl+P parents), not offered in the UI yet. Each
-  area registers its actions in `Editor/EditorKeymapActions.cpp` (`Register<Area>Actions`); `FindConflicts` reports a
-  chord bound twice in scopes that are read together (a scope with itself, Global with every scope, Selection with the
-  Viewport and the Hierarchy), and no built-in preset has one (`Editor.Keymap`). UI code reads actions only through
-  `UI/KeymapInput` (`IsPressed` with a `Route`: Direct, Focused or Global as ImGui routes shortcuts; `IsDown`,
-  `IsDragging`, `GetWheel`) and shows their chords from it (`GetShortcutText` for menu items, `WithShortcut` for
-  tooltips), never a key by name: `Editor.UI.Source` refuses `Shortcut`, `IsKeyPressed` and `IsKeyDown` with a named key
-  outside `UI/KeymapInput.cpp`, except Escape, Enter and KeypadEnter, which cancel and confirm everywhere. A new shortcut
-  is a new action with a line in its area's function.
+- **The keymap:** every shortcut, camera drag, selection click and held modifier is an action of the editor's keymap
+  (`Editor/EditorKeymap.h`, `EditorContext::GetKeymap`): an id (`<area>.<action>`, the ids in
+  `Editor/EditorKeymapActions.h`), a display name, a scope (`KeymapScope`: where it is read) and its chords. A chord
+  (`KeyChord`) is a key, modifiers alone (`Ctrl`: held while something else happens), a mouse button's press, click or
+  drag, or the wheel, with the modifiers held (`KeyModifier` flags). It reads and prints in one form (`KeyChord::Parse`,
+  `ToString`: "Ctrl+Shift+Z", "Any+Alt+LeftDrag", "RightClick", "RightPress", "Ctrl", "Any+Wheel") and shows in menus and
+  tooltips as a person reads it (`ToDisplayString`: "Alt+Left drag", "Right click", "Mouse wheel", "Left arrow",
+  "Numpad ."). **A chord takes exactly its modifiers** (as in Blender: Shift+W is not W, Ctrl+Delete not Delete), unless
+  it is marked `Any` (`WithAnyModifiers`): then it takes at least its own. When several chords of overlapping scopes take
+  one input, the most specific wins (`EditorKeymap::Takes`: each named modifier counts, an exact chord beats an `Any`
+  one), so Blender's middle drag orbits while Shift+middle pans and Ctrl+middle zooms. A press is the start of its
+  button's drag; a click is a release that never passed ImGui's drag threshold, another input: a right click (a menu)
+  and a right drag (fly) never conflict. A preset is a whole keymap; an action's chords are the same in every preset or
+  chosen per preset (`Bind` with a preset; `Unbind` leaves an action without chords there on purpose). "Strata" (the
+  default) has the chords below; "Blender" is Strata's with Play on F5 (Blender's Ctrl+P parents), Redo shown as
+  Ctrl+Shift+Z, and Shift+click toggling the selection (no extend chord), not offered in the UI yet. Each area registers
+  its actions in `Editor/EditorKeymapActions.cpp` (`Register<Area>Actions`, `BindPreset` for per-preset chords);
+  `FindConflicts` reports two chords that would take one input with the same specificity in scopes read together (a
+  scope with itself, Global with every scope, Selection with the Viewport and the Hierarchy; ViewportFly and
+  ViewportOperation, read only while flying or while a tool operation runs, overlap only themselves), and no built-in
+  preset has one (`Editor.Keymap`, which also pins every action's chords in both presets). `GetVersion` changes with
+  every binding or preset change. UI code reads actions only through `UI/KeymapInput` (`IsPressed` with a `Route`:
+  Direct, Focused or Global as ImGui routes shortcuts, and a `Device`; `IsDown` for keys and held modifiers,
+  `AreModifiersHeld`, `IsDragging`, `GetWheel`) and shows their chords from it (`GetShortcutText` for menu items,
+  `WithShortcut` for tooltips: cached per text and keymap version, valid for the frame), never a key or modifier by name:
+  `Editor.UI.Source` refuses `Shortcut`, `IsKeyPressed` and `IsKeyDown` with a named key outside `UI/KeymapInput.cpp`,
+  except Escape, Enter and KeypadEnter, which cancel and confirm everywhere, and `io.KeyCtrl`, `KeyShift`, `KeyAlt` and
+  `KeySuper` reads outside it and an allowlist of files whose modifiers are list conventions (range and toggle selection
+  in lists, graph canvases and timelines; `c_ModifierReadsAllowed`, each with its reason). A new shortcut is a new action
+  with a line in its area's function.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
@@ -4290,10 +4305,15 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
   `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene. The Edit menu runs the same actions.
   The Scene view (hovered or focused) reads Q, W, E, R (the gizmo), F, Home (framing, also in its 2D canvas mode) and F8
-  (the game camera); Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D, E, Q move meanwhile, Shift
-  faster) and the wheel dollies. The Game view leaves on Shift+F1; timelines play on Space and step on the arrows; the
-  Content Browser goes up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete,
-  copy and paste on Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
+  (the game camera). With any modifiers held, Alt+left drag orbits, a middle drag pans, a right drag flies (W, A, S, D,
+  E, Q move meanwhile, Shift faster: `viewport.flyFast`), Alt+right drag zooms (Unity's; `EditorCameraInput::Zoom`,
+  `EditorCamera::c_ZoomStepsPerPixel`) and the wheel dollies. A left click picks (`viewport.select`), Shift+click adds
+  (`viewport.selectExtend`) and Ctrl+click toggles (`viewport.selectToggle`), at the release, so a drag never picks; Ctrl
+  held inverts snapping for the gizmo, the canvas mode and placement (`viewport.snapInvert`); Escape or a right press
+  cancels a gizmo drag (`viewport.cancelOperation`). The Game view leaves on Shift+F1 with any modifiers (a player
+  holding a game key on Ctrl can still leave); timelines play on Space and step on the arrows; the Content Browser goes
+  up on Backspace and deletes and renames on Delete and F2; the animation graph's canvases delete, copy and paste on
+  Delete, Ctrl+C and Ctrl+V; the Performance panel pauses on Space.
 - `editor.status` summarizes the editor. Its default answer is compact (agents call it often; about 700 bytes on the
   feature project, at most 1.5 KiB): `engineVersion`, `project {open, name, path}`, `scene`, `play {state, paused,
   pendingSteps, running}`, `selection {count, primary}`, `undo {undo, redo}`, `errors` (`unread`: errors and criticals

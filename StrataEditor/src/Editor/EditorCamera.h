@@ -19,8 +19,9 @@ namespace Strata
 	{
 		glm::vec2 MouseDelta = { 0.0f, 0.0f }; // How far the mouse moved since the last frame (+Y down)
 		float Scroll = 0.0f;                    // Mouse wheel steps (positive: away from the user)
-		bool Orbit = false;                     // Rotate around the target (Alt + left button)
-		bool Pan = false;                       // Move the target with the mouse (middle button)
+		bool Orbit = false;                     // Rotate around the target (viewport.orbit: Alt + left drag)
+		bool Pan = false;                       // Move the target with the mouse (viewport.pan: middle drag)
+		bool Zoom = false;                      // Dolly with the mouse's vertical movement (viewport.zoomDrag: Alt + right drag)
 		// Fly mode (right button): the mouse turns the camera in place, the movement keys move it (WASD, Q down, E up) and
 		// the wheel changes the fly speed instead of dollying.
 		bool Fly = false;
@@ -52,6 +53,7 @@ namespace Strata
 		static constexpr float c_MaxCoordinate = 1.0e9f;
 		static constexpr float c_RotationPerPixel = 0.3f;  // Degrees per pixel (orbit and fly look)
 		static constexpr float c_DollyPerStep = 0.85f;     // Distance factor per wheel step toward the target
+		static constexpr float c_ZoomStepsPerPixel = 0.02f; // Wheel steps a zoom drag dollies per pixel (up: closer)
 		static constexpr float c_FlySpeedPerStep = 1.25f;  // Fly speed factor per wheel step
 		static constexpr float c_FastFlyMultiplier = 4.0f;
 		static constexpr float c_FocusMargin = 1.1f;       // Framed bounds keep this much room around them
@@ -62,7 +64,7 @@ namespace Strata
 		// Back to the default view: the origin from above at an angle, 10 units away.
 		void Reset();
 
-		// Applies one frame of input: fly mode while Fly is held, otherwise orbit or pan, and dolly with the wheel.
+		// Applies one frame of input: fly mode while Fly is held, otherwise orbit, pan or a zoom drag, and dolly with the wheel.
 		void Update(const EditorCameraInput& input, float timestep, const glm::vec2& viewportSize);
 
 		// Rotates around the target, as if dragging the scene with the mouse.

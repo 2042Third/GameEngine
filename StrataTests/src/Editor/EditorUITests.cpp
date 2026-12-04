@@ -1564,6 +1564,20 @@ TEST_SUITE("Editor.UI")
 		editor.ClickAt(ImVec2(image.Min.x + image.Size.x * 0.5f, image.Min.y + image.Size.y * 0.5f));
 		editor.Frames(1);
 		CHECK(editor.Context().IsGameInputActive());
+		// A player holding a game key on Ctrl (crouching) still leaves with Shift+F1.
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiMod_Shift, true);
+		editor.Harness.SetKey(ImGuiKey_F1, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_F1, false);
+		editor.Harness.SetKey(ImGuiMod_Shift, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(2);
+		CHECK_FALSE(editor.Context().IsGameInputActive());
+		editor.ClickAt(ImVec2(image.Min.x + image.Size.x * 0.5f, image.Min.y + image.Size.y * 0.5f));
+		editor.Frames(1);
+		CHECK(editor.Context().IsGameInputActive());
 
 		// Stop brings the Scene view back, and the game's input goes.
 		REQUIRE(editor.Click("Toolbar.Stop"));

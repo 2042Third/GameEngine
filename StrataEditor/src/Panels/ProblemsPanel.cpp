@@ -242,7 +242,7 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const bool building = context.Context.GetScriptBuilder().IsRunning();
 		if (UI::ToolbarButton("Problems.Build", Icons::Hammer, "Build Scripts",
-			KeymapInput::WithShortcut("Build the project's scripts", KeymapActions::c_BuildScripts).c_str(), UI::ButtonStyle { .Enabled =
+			KeymapInput::WithShortcut("Build the project's scripts", KeymapActions::c_BuildScripts), UI::ButtonStyle { .Enabled =
 			context.Context.HasProject() && !building }))
 		{
 			context.Runner.Run(context.Context, context.Commands, "script.build", { { "wait", true } }, [](const EditorCommandResult&) {},

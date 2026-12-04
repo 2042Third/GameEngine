@@ -4,7 +4,7 @@
 
 #include <imgui.h>
 
-#include <string>
+#include <cstdint>
 #include <string_view>
 
 namespace Strata::KeymapInput
@@ -18,29 +18,44 @@ namespace Strata::KeymapInput
 		Global      // ImGuiInputFlags_RouteGlobal: anywhere, unless a focused window routes the chord to itself
 	};
 
+	// Which of an action's chords a read considers: a tool that may take only the keys or only the mouse of a frame (what
+	// earlier tools left unclaimed) reads only those.
+	enum class Device : uint8_t
+	{
+		Any = 0,
+		Keyboard, // Key chords
+		Mouse     // Mouse chords
+	};
+
 	// The keymap the editor's UI reads its chords from: EditorLayer sets its context's every frame (EditorContext::GetKeymap);
 	// without one (widgets drawn alone) the built-in keymap (EditorKeymap::CreateDefault).
 	void SetKeymap(const EditorKeymap* keymap);
 	const EditorKeymap& GetKeymap();
 
-	// A chord of the action, in the keymap's preset, was pressed this frame. Keys: the key went down with exactly the chord's
-	// modifiers held, routed as asked; `repeat` also takes the keyboard's repeats. Mouse chords (buttons and drags): the
-	// button was clicked with at least the chord's modifiers held. Wheel chords never press.
-	bool IsPressed(std::string_view action, Route route = Route::Direct, bool repeat = false);
-	// A chord's key or button is held with at least its modifiers (more are allowed: Shift flies faster).
+	// The action took an input this frame (EditorKeymap::Takes: its chord accepts the modifiers held, and no chord of an
+	// action read with it takes them more specifically). Keys: the key went down, routed as asked; `repeat` also takes the
+	// keyboard's repeats. Presses and drags: the button went down. Clicks: the button was released without having moved past
+	// the drag threshold since it went down. Modifier and wheel chords never press.
+	bool IsPressed(std::string_view action, Route route = Route::Direct, bool repeat = false, Device device = Device::Any);
+	// A chord's key or button is held, or its modifiers alone are, with at least the chord's modifiers (more are allowed:
+	// Shift flies faster while W flies forward).
 	bool IsDown(std::string_view action);
 	// The button of one of the action's drag chords is held, whatever the modifiers do now: a drag its caller started on
 	// IsPressed lasts while this is true.
 	bool IsDragging(std::string_view action);
-	// The wheel's movement this frame when the action has a wheel chord whose modifiers are held, else 0.
+	// Whether the modifiers held now are the ones one of the action's mouse chords takes (as IsPressed would judge them), for
+	// a press the caller tracks itself (the 2D canvas's picks).
+	bool AreModifiersHeld(std::string_view action);
+	// The wheel's movement this frame when the action takes it with the modifiers held, else 0.
 	float GetWheel(std::string_view action);
 
-	// The action's first chord as menus show it ("Ctrl+Z"), null when it has none: MenuItem's shortcut text.
+	// The action's first chord as a person reads it ("Ctrl+Z"), null when it has none: MenuItem's shortcut text.
 	const char* GetShortcutText(std::string_view action);
 	// The text with the action's first chord after it in parentheses ("Move the selection (W)"); the text alone when the
-	// action has none: tooltips.
-	std::string WithShortcut(std::string_view text, std::string_view action);
-	// ImGui's chord of a key chord (ImGuiKey with ImGuiMod_ flags), ImGuiKey_None for mouse chords and keys ImGui lacks.
+	// action has none: tooltips. Composed once per text, action and keymap version (no allocation in the frames after);
+	// valid until the next call.
+	const char* WithShortcut(std::string_view text, std::string_view action);
+	// ImGui's chord of a key chord (ImGuiKey with ImGuiMod_ flags), ImGuiKey_None for other chords and keys ImGui lacks.
 	ImGuiKeyChord ToImGuiChord(const KeyChord& chord);
 
 }

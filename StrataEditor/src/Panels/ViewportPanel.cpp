@@ -438,7 +438,7 @@ namespace Strata
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.GameCamera", Icons::Camera, "Game camera", &settings.PilotGameCamera,
 			KeymapInput::WithShortcut("Look through the scene's primary camera with the editor's overlays; the editor camera stays where it was",
-				KeymapActions::c_GameCamera).c_str());
+				KeymapActions::c_GameCamera));
 	}
 
 	void ViewportPanel::DrawPreviewChip(EditorPanelContext& panelContext)
@@ -896,10 +896,9 @@ namespace Strata
 		// the tools drew this frame (ImGuizmo::IsOver is the last frame's), so OnImGuiRender drops the click after their
 		// Draw when it was.
 		const ImGuiIO& io = ImGui::GetIO();
-		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && m_CameraDrag == CameraDrag::None && !IsToolActive())
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && m_CameraDrag == CameraDrag::None && !IsToolActive())
 		{
-			const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
-			m_Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y), mode };
+			m_Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y) };
 			return;
 		}
 		if (!m_Click)
@@ -914,6 +913,18 @@ namespace Strata
 
 		const PendingClick click = *m_Click;
 		m_Click.reset();
+		// The click's modifiers choose how it picks, as the keymap binds the select actions; a click no select action takes
+		// (Alt+click in Strata's preset, where Alt orbits) picks nothing.
+		using namespace KeymapActions;
+		std::optional<ViewportPickMode> mode;
+		if (KeymapInput::IsPressed(c_SelectToggle))
+			mode = ViewportPickMode::Toggle;
+		else if (KeymapInput::IsPressed(c_SelectExtend))
+			mode = ViewportPickMode::Add;
+		else if (KeymapInput::IsPressed(c_Select))
+			mode = ViewportPickMode::Replace;
+		if (!mode)
+			return;
 		const std::optional<glm::uvec2> pixel = m_Image.ToPixel(click.Position);
 		if (!pixel)
 			return;
@@ -925,9 +936,9 @@ namespace Strata
 		const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
 			context.GetViewport().GetSettings().ShowGameUI, view ? &viewProjection : nullptr);
 		if (element)
-			EditorViewport::ApplyPick(context, element, click.Mode);
+			EditorViewport::ApplyPick(context, element, *mode);
 		else
-			context.GetViewport().RequestPick(*pixel, size, click.Mode);
+			context.GetViewport().RequestPick(*pixel, size, *mode);
 	}
 
 	void ViewportPanel::UpdateCamera(EditorContext& context, bool hovered)
@@ -943,6 +954,8 @@ namespace Strata
 				m_CameraDrag = CameraDrag::Fly;
 			else if (KeymapInput::IsPressed(c_Pan))
 				m_CameraDrag = CameraDrag::Pan;
+			else if (KeymapInput::IsPressed(c_ZoomDrag))
+				m_CameraDrag = CameraDrag::Zoom;
 			else if (!m_OverToolHandle && KeymapInput::IsPressed(c_Orbit))
 				m_CameraDrag = CameraDrag::Orbit;
 			started = m_CameraDrag != CameraDrag::None;
@@ -951,7 +964,8 @@ namespace Strata
 		}
 		const bool held = (m_CameraDrag == CameraDrag::Fly && KeymapInput::IsDragging(c_Fly))
 			|| (m_CameraDrag == CameraDrag::Pan && KeymapInput::IsDragging(c_Pan))
-			|| (m_CameraDrag == CameraDrag::Orbit && KeymapInput::IsDragging(c_Orbit));
+			|| (m_CameraDrag == CameraDrag::Orbit && KeymapInput::IsDragging(c_Orbit))
+			|| (m_CameraDrag == CameraDrag::Zoom && KeymapInput::IsDragging(c_ZoomDrag));
 		if (m_CameraDrag != CameraDrag::None && !held)
 			EndCameraDrag();
 
@@ -971,6 +985,7 @@ namespace Strata
 		input.Orbit = m_CameraDrag == CameraDrag::Orbit;
 		input.Pan = m_CameraDrag == CameraDrag::Pan;
 		input.Fly = m_CameraDrag == CameraDrag::Fly;
+		input.Zoom = m_CameraDrag == CameraDrag::Zoom;
 		if (hovered || input.Fly)
 			input.Scroll = KeymapInput::GetWheel(c_Dolly);
 		if (input.Fly)
@@ -981,8 +996,7 @@ namespace Strata
 			input.MoveRight = KeymapInput::IsDown(c_FlyRight);
 			input.MoveUp = KeymapInput::IsDown(c_FlyUp);
 			input.MoveDown = KeymapInput::IsDown(c_FlyDown);
-			// Shift flies faster whatever the fly keys are.
-			input.Fast = io.KeyShift;
+			input.Fast = KeymapInput::IsDown(c_FlyFast);
 		}
 		context.GetViewport().GetCamera().Update(input, io.DeltaTime, m_Image.Size);
 	}
@@ -1228,7 +1242,7 @@ namespace Strata
 			return;
 		}
 		// The pointer's ray through the camera the view shows (the scene's with Game camera), snapping as the gizmo does: the
-		// toolbar's Snap, inverted while Ctrl is held.
+		// toolbar's Snap, inverted while viewport.snapInvert is held (Ctrl).
 		const ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
 		const ImGuiIO& io = ImGui::GetIO();
 		const glm::vec2 ndc((io.MousePos.x - m_Image.Min.x) / m_Image.Size.x * 2.0f - 1.0f, 1.0f - (io.MousePos.y - m_Image.Min.y) / m_Image.Size.y * 2.0f);
@@ -1237,7 +1251,7 @@ namespace Strata
 		pointer.PointerRay = EditorPlacement::MakeViewRay(view->Camera, ndc);
 		pointer.MaxDistance = view->Camera.Far;
 		pointer.FallbackDistance = EditorPlacement::GetFallbackDistance(view->FromScene ? nullptr : &context.GetViewport().GetCamera());
-		if (toolSettings.Snap != io.KeyCtrl)
+		if (toolSettings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert))
 			pointer.Snap = toolSettings.TranslateSnap;
 		pointer.CanvasMode = canvasMode;
 		preview.Update(context, pointer);

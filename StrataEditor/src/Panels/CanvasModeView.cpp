@@ -123,14 +123,16 @@ namespace Strata
 			&& selectedElement != 0)
 			selectedBox = ui.GetElementBox(view, selectedElement);
 
-		const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
+		// The Scene view's select actions choose how a click picks, as their modifiers are held.
+		const ViewportPickMode mode = KeymapInput::AreModifiersHeld(KeymapActions::c_SelectToggle) ? ViewportPickMode::Toggle
+			: (KeymapInput::AreModifiersHeld(KeymapActions::c_SelectExtend) ? ViewportPickMode::Add : ViewportPickMode::Replace);
 		// A drag follows the pointer until the button goes up. A press on the selection that did not move is a click: it
 		// selects what is on top there (a button's label, say).
 		if (m_Drag)
 		{
 			if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
 			{
-				const bool snap = context.GetViewport().GetToolSettings().Snap != io.KeyCtrl;
+				const bool snap = context.GetViewport().GetToolSettings().Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert);
 				std::string error;
 				if (!m_Drag->Update(context, pointer, snap, &error))
 				{
