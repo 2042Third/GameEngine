@@ -67,6 +67,11 @@ namespace Strata
 		bool MoveUp = false;
 		bool MoveDown = false;
 		bool Fast = false; // Shift: flies c_FastFlyMultiplier times faster
+		// Zoom to Mouse Position (Editor.Navigation): the wheel dollies toward the cursor, here in normalized device
+		// coordinates of the view (-1 to 1, +Y up), instead of toward the target.
+		std::optional<glm::vec2> ZoomPoint;
+		// Orbit Around Selection (Editor.Navigation): an orbit drag turns around this point instead of the target.
+		std::optional<glm::vec3> OrbitPivot;
 	};
 
 	// The editor's viewport camera: a camera looking at a target point (the orbit pivot) from a distance, oriented by yaw
@@ -111,12 +116,17 @@ namespace Strata
 
 		// Rotates around the target, as if dragging the scene with the mouse.
 		void Orbit(const glm::vec2& deltaPixels);
+		// Rotates as Orbit does, around `pivot` instead of the target: the pivot stays where the view shows it.
+		void OrbitAround(const glm::vec2& deltaPixels, const glm::vec3& pivot);
 		// Turns the camera in place (fly mode): the target moves, the position stays.
 		void Look(const glm::vec2& deltaPixels);
 		// Moves the camera and target parallel to the view so the point at the target's depth follows the mouse.
 		void Pan(const glm::vec2& deltaPixels, float viewportHeight);
 		// Moves toward the target (positive steps) or away from it, by c_DollyPerStep per step.
 		void Dolly(float steps);
+		// Dollies as Dolly does, toward the point under `ndc` (normalized device coordinates, +Y up) in a view of that aspect
+		// ratio: the view scales about that point at the target's depth, so it stays under the cursor.
+		void DollyToward(float steps, const glm::vec2& ndc, float aspectRatio);
 		// Moves camera and target: x along the view's right, y along world up, z along the view direction.
 		void Move(const glm::vec3& localDirection, float distance);
 		void AdjustFlySpeed(float steps);

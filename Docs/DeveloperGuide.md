@@ -1623,7 +1623,8 @@ section; the composition root runs it first, and Input is a module every engine 
 ### Preferences
 
 The person's preferences are the registry's *user* sections (`SettingsScope::User`): the editor's own (the external
-editor, `Editor.ExternalEditor`, the interface, `Editor.Interface`, and the frame rate, `Editor.FrameRate`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
+editor, `Editor.ExternalEditor`, the interface, `Editor.Interface`, the frame rate, `Editor.FrameRate`, and the Scene view's
+navigation, `Editor.Navigation`), registered by `EditorPreferences::RegisterSections` in the editor's `Extra`
 registration (and the tests'), and any a module registers. They hold for every project and never reach a game.
 
 - **The store.** `Editor/EditorPreferences` keeps them in `<user data>/Strata/Preferences.json`
@@ -1674,6 +1675,13 @@ registration (and the tests'), and any a module registers. They hold for every p
   `--ui-scale`'s override (`SetContentScaleOverride`) wins over it for its session. The factor sizes the editor, not the
   game: the game's content scale in play mode is the UI scale without it (`EditorHost::GetDisplayUIScale`,
   `ImGuiLayer::GetDisplayUIScale`), so the person's choice does not resize a canvas of constant physical size.
+- **Navigation.** `Editor.Navigation` (`Editor/EditorNavigation`, a simple section on the generic page) holds Blender's
+  options with Blender's defaults: `ZoomToMousePosition` (false; the wheel dollies toward the point under the cursor,
+  `EditorCamera::DollyToward`), `OrbitAroundSelection` (false; an orbit drag turns around the center of the selection's
+  bounds as they were when it started, `OrbitAround`) and `AutoPerspective` (true; the axis keys and the view menu turn a
+  perspective view orthographic). `ViewportPanel` reads `EditorNavigation::GetOptions` whenever the preferences' version
+  changes and passes them as `EditorCameraInput::ZoomPoint` and `OrbitPivot`. Commands do not follow them (`camera.set`
+  does the same for everyone), nor do the layouts' axis views, which are orthographic as Blender's quad view is.
 
 ## Asset pipeline
 
@@ -4530,7 +4538,7 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   (`SceneViewAxis`, `SetAxisView`) look along a world axis as Blender's numpad views do: Front along -Z from +Z, Right
   along -X from +X, Top down from +Y with -Z up the screen; only Top and Bottom reach a pitch of 90 degrees (free views
   stay within `c_MaxPitch`, and `FromJson` refuses more). With Auto Perspective an axis view turns a perspective view
-  orthographic (`IsAxisMadeOrthographic`), and orbiting or flying away (`Orbit`, `OrbitStep`, `Look`) returns it to
+  orthographic (`IsAxisMadeOrthographic`), and orbiting or flying away (`Orbit`, `OrbitAround`, `OrbitStep`, `Look`) returns it to
   perspective; a projection the person chose (`SetProjection`, `ToggleProjection`) stays. `SetOrientation` and `LookAt`
   leave an axis view keeping the projection. A view can lock its rotation (`IsRotationLocked`: its orbit and fly drags
   pan, which the panel decides). The camera's JSON adds `Projection`, `Axis`, `AxisMadeOrthographic`,

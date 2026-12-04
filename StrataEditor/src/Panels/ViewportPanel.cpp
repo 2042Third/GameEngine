@@ -5,7 +5,9 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavigation.h"
 #include "Editor/EditorPlacement.h"
+#include "Editor/EditorPreferences.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/SceneBounds.h"
 #include "Editor/SceneViewActions.h"
@@ -157,6 +159,12 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		EditorViewport& viewport = context.GetViewport();
 		m_Focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+		if (!m_NavigationRead || m_NavigationVersion != context.GetPreferences().GetVersion())
+		{
+			m_Navigation = EditorNavigation::GetOptions(context.GetPreferences());
+			m_NavigationVersion = context.GetPreferences().GetVersion();
+			m_NavigationRead = true;
+		}
 
 		// The toolbar strip at the top holds the chips (ViewportToolbar), so none of them ever covers an image. The views fill
 		// the rest of the panel, each rendered in framebuffer pixels (Retina displays have more than one per unit).
@@ -496,7 +504,7 @@ namespace Strata
 		{
 			float labelBottom = overlayTop;
 			const SceneViewRequest request = SceneViewMenu::DrawLabel(sub.Slot, ImVec2(imageMin.x + margin, imageMin.y + margin), sceneView.GetCamera(),
-				settings, view && view->FromScene, true, !context.GetSelection().empty(), labelBottom);
+				settings, view && view->FromScene, m_Navigation.AutoPerspective, !context.GetSelection().empty(), labelBottom);
 			overlayTop = labelBottom + margin;
 			if (request.LabelHovered)
 				sub.Click.reset();
@@ -1148,7 +1156,7 @@ namespace Strata
 		const bool overOtherWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
 		if (overOtherWindow)
 			return;
-		if (SceneViewMenu::HandleKeys(view.GetCamera(), true))
+		if (SceneViewMenu::HandleKeys(view.GetCamera(), m_Navigation.AutoPerspective))
 			settings.PilotGameCamera = false;
 		// The layout's keys, as Blender's: Ctrl+Alt+Q toggles the quad view (leaving it returns to the layout it came from), and
 		// Ctrl+Space shows this view alone and back. Both run viewport.setLayout, as the layout chip does. The canvas mode shows
@@ -1180,6 +1188,25 @@ namespace Strata
 		}
 		if (!selection.empty())
 			view.Focus(context, selection);
+	}
+
+	std::optional<glm::vec3> ViewportPanel::FindSelectionCenter(EditorContext& context)
+	{
+		Scene* scene = context.GetActiveScene().get();
+		if (!scene)
+			return std::nullopt;
+		std::vector<Entity> selection;
+		for (UUID id : context.GetSelection())
+		{
+			if (Entity entity = scene->GetEntityByUUID(id))
+				selection.push_back(entity);
+		}
+		if (selection.empty())
+			return std::nullopt;
+		const AABB bounds = SceneBounds::GetEntitiesBounds(*scene, selection);
+		if (!bounds.IsValid())
+			return std::nullopt;
+		return (bounds.Min + bounds.Max) * 0.5f;
 	}
 
 	void ViewportPanel::UpdateClickPick(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress)
@@ -1257,6 +1284,10 @@ namespace Strata
 			started = sub.Drag != CameraDrag::None;
 			if (started)
 				ImGui::SetWindowFocus();
+			// Orbit Around Selection: the drag turns around the selection's center as it was when the drag started.
+			sub.OrbitPivot.reset();
+			if (sub.Drag == CameraDrag::Orbit && m_Navigation.OrbitAroundSelection)
+				sub.OrbitPivot = FindSelectionCenter(context);
 		}
 		const bool held = (sub.Drag == CameraDrag::Fly && KeymapInput::IsDragging(c_Fly))
 			|| (sub.Drag == CameraDrag::Pan && KeymapInput::IsDragging(c_Pan))
@@ -1287,6 +1318,14 @@ namespace Strata
 		input.Zoom = sub.Drag == CameraDrag::Zoom;
 		if (hovered || input.Fly)
 			input.Scroll = KeymapInput::GetWheel(c_Dolly);
+		// Zoom to Mouse Position: the wheel dollies toward the cursor's point of the view.
+		if (m_Navigation.ZoomToMousePosition && hovered && !input.Fly && sub.Image.Size.x > 0.0f && sub.Image.Size.y > 0.0f)
+		{
+			const ImVec2 mouse = ImGui::GetMousePos();
+			input.ZoomPoint = glm::vec2((mouse.x - sub.Image.Min.x) / sub.Image.Size.x * 2.0f - 1.0f, 1.0f - (mouse.y - sub.Image.Min.y) / sub.Image.Size.y * 2.0f);
+		}
+		if (input.Orbit)
+			input.OrbitPivot = sub.OrbitPivot;
 		if (input.Fly)
 		{
 			input.MoveForward = KeymapInput::IsDown(c_FlyForward);

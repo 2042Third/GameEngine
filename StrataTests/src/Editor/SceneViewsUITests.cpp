@@ -532,4 +532,69 @@ TEST_SUITE("Editor.UI.Views")
 		views.GetEditor().Frames(2);
 		CHECK(HasProbe("Viewport.Image.4"));
 	}
+
+	TEST_CASE("The navigation preferences: the wheel zooms to the mouse, orbits turn around the selection, axis keys keep perspective")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorCamera& camera = views.GetCamera();
+		const ViewportImageArea image = views.GetPanel().GetImageArea(1);
+		const ImVec2 corner(image.Min.x + image.Size.x * 0.9f, image.Min.y + image.Size.y * 0.15f);
+		const auto wheel = [&]()
+		{
+			editor.Harness.MoveMouse(corner);
+			editor.Frames(2);
+			editor.Harness.ScrollMouse(2.0f);
+			editor.Frames(2);
+		};
+
+		// The defaults (Blender's): the wheel dollies toward the target, which stays.
+		glm::vec3 target = camera.GetTarget();
+		wheel();
+		CHECK(glm::length(camera.GetTarget() - target) < 1e-4f);
+
+		editor.Run("preferences.set", { { "section", "Editor.Navigation" },
+			{ "value", { { "ZoomToMousePosition", true }, { "OrbitAroundSelection", true }, { "AutoPerspective", false } } } });
+		editor.Frames(1);
+		// Toward the point under the cursor: up and to the right of the view's center.
+		target = camera.GetTarget();
+		const float distance = camera.GetDistance();
+		wheel();
+		CHECK(camera.GetDistance() < distance);
+		CHECK(glm::dot(camera.GetTarget() - target, camera.GetRight()) > 0.01f);
+		CHECK(glm::dot(camera.GetTarget() - target, camera.GetUp()) > 0.01f);
+
+		// An orbit drag (Alt + left) turns around the selected entity, which keeps its place in the view.
+		editor.Run("camera.set", { { "target", { 2.0, 0.5, -3.0 } } });
+		editor.Frames(1);
+		const auto project = [&](const glm::vec3& point)
+		{
+			const glm::vec4 clip = camera.GetProjectionMatrix(image.Size.x / image.Size.y) * camera.GetViewMatrix() * glm::vec4(point, 1.0f);
+			return glm::vec2(clip) / clip.w;
+		};
+		const glm::vec2 entity = project(views.GetEntityPosition());
+		const float yaw = camera.GetYaw();
+		const ImVec2 start = views.GetCenter(1);
+		editor.Harness.MoveMouse(start);
+		editor.Harness.SetKey(ImGuiMod_Alt, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int step = 1; step <= 6; step++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + 12.0f * static_cast<float>(step), start.y + 4.0f * static_cast<float>(step)));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Harness.SetKey(ImGuiMod_Alt, false);
+		editor.Frames(2);
+		CHECK(camera.GetYaw() != doctest::Approx(yaw));
+		CHECK(glm::length(project(views.GetEntityPosition()) - entity) < 1e-3f);
+
+		// Without Auto Perspective the Top view stays in perspective.
+		views.Hover(1);
+		views.Tap(ImGuiKey_Keypad7);
+		CHECK(camera.GetAxis() == SceneViewAxis::Top);
+		CHECK_FALSE(camera.IsOrthographic());
+	}
 }

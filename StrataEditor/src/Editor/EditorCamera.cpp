@@ -130,13 +130,17 @@ namespace Strata
 			return;
 		}
 
-		if (input.Orbit)
+		if (input.Orbit && input.OrbitPivot)
+			OrbitAround(input.MouseDelta, *input.OrbitPivot);
+		else if (input.Orbit)
 			Orbit(input.MouseDelta);
 		else if (input.Pan)
 			Pan(input.MouseDelta, viewportSize.y);
 		else if (input.Zoom)
 			Dolly(-input.MouseDelta.y * c_ZoomStepsPerPixel);
-		if (input.Scroll != 0.0f)
+		if (input.Scroll != 0.0f && input.ZoomPoint && viewportSize.x > 0.0f && viewportSize.y > 0.0f)
+			DollyToward(input.Scroll, *input.ZoomPoint, viewportSize.x / viewportSize.y);
+		else if (input.Scroll != 0.0f)
 			Dolly(input.Scroll);
 	}
 
@@ -144,6 +148,20 @@ namespace Strata
 	{
 		// Dragging right turns the view to the right around the target, so the scene follows the mouse.
 		OrbitStep(-deltaPixels.x * c_RotationPerPixel, -deltaPixels.y * c_RotationPerPixel);
+	}
+
+	void EditorCamera::OrbitAround(const glm::vec2& deltaPixels, const glm::vec3& pivot)
+	{
+		if (!std::isfinite(deltaPixels.x) || !std::isfinite(deltaPixels.y) || !IsFinite(pivot))
+			return;
+		// The turn the orientation makes (pitch clamped as Orbit clamps it), applied to the target about the pivot: the eye
+		// turns about the pivot by the same rotation, so the pivot keeps its place in the view.
+		const glm::quat before = GetOrientation();
+		Orbit(deltaPixels);
+		const glm::quat turn = GetOrientation() * glm::conjugate(before);
+		const glm::vec3 target = pivot + turn * (m_Target - pivot);
+		if (IsFinite(target))
+			SetTarget(target);
 	}
 
 	void EditorCamera::OrbitStep(float yawDegrees, float pitchDegrees)
@@ -201,6 +219,23 @@ namespace Strata
 		// In double precision and clamped there: many steps overflow to infinity, which clamps to the limit.
 		const double distance = static_cast<double>(m_Distance) * std::pow(static_cast<double>(c_DollyPerStep), static_cast<double>(steps));
 		m_Distance = static_cast<float>(std::clamp(distance, static_cast<double>(c_MinDistance), static_cast<double>(c_MaxDistance)));
+	}
+
+	void EditorCamera::DollyToward(float steps, const glm::vec2& ndc, float aspectRatio)
+	{
+		if (!std::isfinite(steps) || !std::isfinite(ndc.x) || !std::isfinite(ndc.y) || !std::isfinite(aspectRatio) || !(aspectRatio > 0.0f))
+			return;
+		const float before = m_Distance;
+		Dolly(steps);
+		// The factor the distance actually changed by (the limits may have clamped it).
+		const float factor = m_Distance / before;
+		// The point under the cursor in the plane through the target facing the camera: the view there is as high in
+		// perspective as the orthographic view is (GetOrthographicHeight). Scaling the camera about it keeps it on its pixel.
+		const float halfHeight = before * std::tan(glm::radians(m_FOV) * 0.5f);
+		const glm::vec3 point = m_Target + GetRight() * (ndc.x * halfHeight * aspectRatio) + GetUp() * (ndc.y * halfHeight);
+		const glm::vec3 target = point + (m_Target - point) * factor;
+		if (IsFinite(target))
+			SetTarget(target);
 	}
 
 	void EditorCamera::Move(const glm::vec3& localDirection, float distance)

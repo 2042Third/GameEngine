@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
 #include "Panels/CanvasModeView.h"
 #include "Panels/ViewportTool.h"
@@ -125,6 +126,8 @@ namespace Strata
 			// Its tools drew since they were last reset. Only those are reset: a tool that never drew knows no view yet, and its
 			// reset would speak to view 1's gizmo (ViewportGizmoTool ends the drag of the last slot it drew in).
 			bool ToolsDrawn = false;
+			// Where its orbit drag turns around (Orbit Around Selection: the selection's center when the drag started).
+			std::optional<glm::vec3> OrbitPivot;
 		};
 
 		SubView& GetSubView(uint32_t slot);
@@ -163,6 +166,8 @@ namespace Strata
 		void HandleShortcuts(EditorPanelContext& context, SubView* target);
 		// Frames the selected entities of the edited (or running) scene in `view`, when there are any.
 		void FrameSelection(EditorContext& context, SceneView& view);
+		// The center of the selection's bounds in the active scene; nothing without a selection with bounds.
+		static std::optional<glm::vec3> FindSelectionCenter(EditorContext& context);
 		// Delete, Ctrl+D, Ctrl+C/X/V, Ctrl+A and F2 on the selection (also in the 2D canvas mode).
 		void HandleSelectionShortcuts(EditorPanelContext& context);
 		void UpdateCamera(EditorContext& context, SubView& sub, bool hovered);
@@ -225,6 +230,10 @@ namespace Strata
 		std::vector<std::string> m_PlacementLabel;
 		uint64_t m_PlacementLabelVersion = 0;
 		bool m_CursorLocked = false; // By fly mode (one view flies at a time)
+		// The Editor.Navigation preferences, read again when the preferences change.
+		EditorNavigation::Options m_Navigation;
+		uint64_t m_NavigationVersion = 0;
+		bool m_NavigationRead = false;
 		// The toolbar's chips across frames: the last ones that do not fit with their labels are drawn as icons, those that
 		// do not fit even so on more rows.
 		UI::ChipStripState m_ChipStrip;
