@@ -143,6 +143,13 @@ namespace Strata
 		return info;
 	}
 
+	std::optional<std::filesystem::path> EditorSession::GetSessionDirectoryOverride()
+	{
+		if (const std::optional<std::string> overridden = Platform::GetEnvVar(c_SessionDirectoryVariable); overridden && !overridden->empty())
+			return FileSystem::FromUTF8(*overridden);
+		return std::nullopt;
+	}
+
 	std::optional<std::filesystem::path> EditorSession::GetSessionDirectory(std::string* error)
 	{
 		std::filesystem::path directory;

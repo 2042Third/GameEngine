@@ -4693,13 +4693,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   whose top is the plane (y = 0), so what falls on it stays there (`Editor.Templates` drops a crate on it). Every opened
   or created project goes to the front of `RecentProjects` (`Editor/RecentProjects`, at most 12, missing projects left out,
   `editor.recentProjects`), a JSON file in the user data directory shared by the user's editors
-  (`RecentProjects::GetDefaultFile`; `STRATA_RECENT_PROJECTS` overrides it); `editor.removeRecentProject {path}` takes
-  one off. Scripted runs (`--frames`, `--commands`) only read it, and keep their own changes in memory over every read,
-  as a list does whose save failed; `EditorContextSpecification` keeps it in memory by default (tests). Changes look on
-  disk only at the project being added: the launcher reads the file and checks the projects on an I/O thread
-  (`RecentProjects::ReadFile`, `CheckProjects`), takes deleted projects off the list (`Forget`) and hides those out of
-  reach (a disconnected drive or share). `project.samples` lists the samples next to
-  the executable (`Editor/ProjectSamples`, `EditorContextSpecification::SamplesDirectory` in tests) and
+  (`RecentProjects::GetDefaultFile`; `STRATA_RECENT_PROJECTS` overrides it, and a private `STRATA_SESSION_DIR` keeps
+  its own); `editor.removeRecentProject {path}` takes one off. Scripted runs (`--frames`, `--commands`) only read it,
+  and keep their own changes in memory over every read, as a list does whose save failed; `EditorContextSpecification`
+  keeps it in memory by default (tests). Changes look on disk only at the project being added: the launcher reads the
+  file and checks the projects on an I/O thread (`RecentProjects::ReadFile`, `CheckProjects`), takes deleted projects
+  off the list (`Forget`) and hides those out of reach (a disconnected drive or share). `project.samples` lists the
+  samples next to the executable (`Editor/ProjectSamples`, `EditorContextSpecification::SamplesDirectory` in tests) and
   `project.openSample {sample, directory}` copies one (without `.strata`) into a new or empty directory and opens the
   copy; `project.close` closes the project. An index entry's optional `Picture` (a PNG inside the sample's directory: no
   absolute path, no `..`) is `ProjectSample::Picture` and `project.samples`' `picture`; a picture that is not one leaves the
@@ -8654,8 +8654,11 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   Exit codes: 0 success, 1 the editor answered with an error, 2 no editor reachable or connection lost, 3 usage,
   4 no answer within `--timeout` (the command may still finish), 5 `--save-image` failed.
 - **Environment:** `STRATA_SESSION_DIR` overrides the session directory for editors and clients alike (tests
-  use it to stay isolated from real editors). `STRATA_EDITOR_PORT`/`STRATA_EDITOR_TOKEN` select an explicit
-  endpoint, and `STRATA_EDITOR_PATH` the editor executable for `launch`/`strata_launch_editor`.
+  use it to stay isolated from real editors). An editor started with it set also keeps its recent projects,
+  preferences and 0.5.0 settings there (`EditorSession::GetSessionDirectoryOverride`), so an agent's windowed run never
+  lists its scratch projects in the person's launcher, answers the launcher's keymap question or changes their keys.
+  `STRATA_EDITOR_PORT`/`STRATA_EDITOR_TOKEN` select an explicit endpoint, and `STRATA_EDITOR_PATH` the editor executable
+  for `launch`/`strata_launch_editor`.
 
 ### MCP toolsets
 

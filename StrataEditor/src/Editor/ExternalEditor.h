@@ -59,8 +59,9 @@ namespace Strata
 		// when the person sets one, and opening a file falls back to the default application when it is gone.
 		SettingsSection MakeSettingsSection();
 
-		// 0.5.0's editor settings file: <user data>/Strata/EditorSettings.json, or nothing where the system has no per-user data
-		// directory. Its external editor is imported once into the preferences (EditorPreferences); it is never written.
+		// 0.5.0's editor settings file: <user data>/Strata/EditorSettings.json (in a private session's directory instead, as
+		// the preferences), or nothing where the system has no per-user data directory. Its external editor is imported once
+		// into the preferences (EditorPreferences); it is never written.
 		std::optional<std::filesystem::path> GetDefaultSettingsFile();
 
 		// Splits a template into the program and its arguments with the placeholders filled in. Nothing (with the reason) for

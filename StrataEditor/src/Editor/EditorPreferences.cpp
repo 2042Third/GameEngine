@@ -12,6 +12,7 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/SettingsRegistry.h>
+#include <Strata/Network/EditorSession.h>
 
 #include <nlohmann/json.hpp>
 
@@ -62,6 +63,8 @@ namespace Strata
 
 	std::optional<std::filesystem::path> EditorPreferences::GetDefaultFile()
 	{
+		if (const std::optional<std::filesystem::path> session = EditorSession::GetSessionDirectoryOverride())
+			return *session / "Preferences.json";
 		const std::optional<std::filesystem::path> directory = Platform::FindUserDataDirectory("Strata");
 		if (!directory)
 			return std::nullopt;

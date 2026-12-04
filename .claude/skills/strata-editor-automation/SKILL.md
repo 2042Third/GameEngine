@@ -41,6 +41,7 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   `--idle-timeout <s>` when given; editors started through MCP close after 10 minutes without a client.
 - Several editors: pick one with `--project <dir>` on every call; otherwise the newest is used.
 - `STRATA_SESSION_DIR` moves the session directory; editor and clients must agree on it (tests use it). An editor
+  started with it keeps its recent projects and preferences there too, never the user's. An editor
   `launch` (or MCP) starts with a window keeps its panel layout in `EditorLayout.ini` in the session directory (this one,
   or the user's default), never in the layout of the editor the user opens; `launch --layout <file.ini>` names another
   file (refused with `--headless` and `--no-gpu`, which have no panels).

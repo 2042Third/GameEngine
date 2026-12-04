@@ -329,16 +329,25 @@ TEST_SUITE("Editor.RecentProjects")
 		CHECK(memory.GetFile().empty());
 	}
 
-	TEST_CASE("The user's list comes from STRATA_RECENT_PROJECTS or the user data directory")
+	TEST_CASE("The user's list comes from STRATA_RECENT_PROJECTS, a private session's directory or the user data directory")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("RecentDefault");
 		{
 			Tests::ScopedEnvironmentVariable variable(RecentProjects::c_FileVariable, FileSystem::ToUTF8(directory / "Mine.json"));
+			Tests::ScopedEnvironmentVariable session("STRATA_SESSION_DIR", FileSystem::ToUTF8(directory / "Session"));
 			const std::optional<std::filesystem::path> file = RecentProjects::GetDefaultFile();
 			REQUIRE(file);
 			CHECK(*file == directory / "Mine.json");
 		}
 		Tests::ScopedEnvironmentVariable unset(RecentProjects::c_FileVariable, "");
+		{
+			// An agent's editor in a private session lists its projects there, never in the user's launcher.
+			Tests::ScopedEnvironmentVariable session("STRATA_SESSION_DIR", FileSystem::ToUTF8(directory / "Session"));
+			const std::optional<std::filesystem::path> file = RecentProjects::GetDefaultFile();
+			REQUIRE(file);
+			CHECK(*file == directory / "Session" / "RecentProjects.json");
+		}
+		Tests::ScopedEnvironmentVariable noSession("STRATA_SESSION_DIR", "");
 		const std::optional<std::filesystem::path> userFile = RecentProjects::GetDefaultFile();
 		if (const std::optional<std::filesystem::path> userData = Platform::FindUserDataDirectory("Strata"))
 		{

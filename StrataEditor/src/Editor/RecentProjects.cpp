@@ -5,6 +5,7 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/Version.h>
+#include <Strata/Network/EditorSession.h>
 
 #include <algorithm>
 #include <chrono>
@@ -58,6 +59,8 @@ namespace Strata
 	{
 		if (const std::optional<std::string> overridden = Platform::GetEnvVar(c_FileVariable); overridden && !overridden->empty())
 			return FileSystem::FromUTF8(*overridden);
+		if (const std::optional<std::filesystem::path> session = EditorSession::GetSessionDirectoryOverride())
+			return *session / c_FileName;
 		if (const std::optional<std::filesystem::path> userData = Platform::FindUserDataDirectory("Strata"))
 			return *userData / c_FileName;
 		return std::nullopt;

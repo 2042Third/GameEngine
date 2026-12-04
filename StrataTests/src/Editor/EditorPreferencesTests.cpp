@@ -113,6 +113,26 @@ namespace
 
 TEST_SUITE("Editor.Preferences")
 {
+	TEST_CASE("A private session (STRATA_SESSION_DIR) keeps its own preferences and 0.5.0 settings, never the user's")
+	{
+		const std::filesystem::path session = Tests::CreateTemporaryDirectory("PreferencesSession");
+		{
+			Tests::ScopedEnvironmentVariable variable("STRATA_SESSION_DIR", FileSystem::ToUTF8(session));
+			const std::optional<std::filesystem::path> preferences = EditorPreferences::GetDefaultFile();
+			REQUIRE(preferences);
+			CHECK(*preferences == session / "Preferences.json");
+			const std::optional<std::filesystem::path> settings = ExternalEditor::GetDefaultSettingsFile();
+			REQUIRE(settings);
+			CHECK(*settings == session / "EditorSettings.json");
+		}
+		Tests::ScopedEnvironmentVariable unset("STRATA_SESSION_DIR", "");
+		if (const std::optional<std::filesystem::path> userData = Platform::FindUserDataDirectory("Strata"))
+		{
+			CHECK(EditorPreferences::GetDefaultFile() == *userData / "Preferences.json");
+			CHECK(ExternalEditor::GetDefaultSettingsFile() == *userData / "EditorSettings.json");
+		}
+	}
+
 	TEST_CASE("The frame rate section is a user section with 0.7.0's defaults")
 	{
 		PreferencesRegistry registry;
