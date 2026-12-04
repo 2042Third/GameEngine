@@ -30,6 +30,8 @@ Guides for people making games in the editor:
   Apply and Revert), how prefab changes reach instances, and unpacking.
 - [Manual/GameView.md](Manual/GameView.md): playing and testing in the editor: the Scene and Game views, resolutions,
   game input and the mouse, pausing and stepping.
+- [Manual/SceneView.md](Manual/SceneView.md): the Scene view: moving around and the navigation preferences, axis views
+  and the numpad, the view menu, layouts of up to four views and what they cost.
 - [Manual/GameUI.md](Manual/GameUI.md): menus and HUDs: canvases, anchors and scale modes, the look of images, texts and
   widgets, buttons and sliders in scripts, keyboard and gamepad navigation, testing UI with commands.
 - [Manual/Lighting.md](Manual/Lighting.md): lights and their units (lux, candela, nits) with reference values, exposure,

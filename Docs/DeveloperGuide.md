@@ -4521,7 +4521,12 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   it) and adds `"Views"` (slots 2 to 4, `SceneView::ToJson`), `"Layout"`, `"ActiveView"`, `"Split"` and `"Maximized"`
   (the layout a maximized view returns to); a file without them opens one view with the others' defaults, and any
   invalid part fails the load, changing nothing. Opening a scene gives every view its camera of it, and a prepared view
-  without one frames it.
+  without one frames it. What views cost: `PerfGPU.Editor.QuadView*` (`EditorViewsPerfTests.cpp`) times the frames of an
+  in-process 1920 x 1080 editor on the showcase at Medium in Single, in Quad and in Quad beside the docked Game view
+  while playing, checking by the renderers' `GetRenderCount` that every view shown (and only those) rendered every
+  measured frame; the frame times are provisional, the ratio `QuadToSingle` has a budget. Every view's renderer reports
+  its texture needs to the one `TextureStreamer`, which keeps the finest level any of them asked for
+  (`GPU.Editor.Views`: a texture seen up close only in view 4 and far away in view 1 reaches level 0).
 - **Hidden views let their GPU memory go:** every view's renderer belongs to its `SceneView`, which the panel marks
   shown in every frame it draws it (`MarkShown`). Once a view has not been shown for `c_HiddenViewReleaseSeconds` (5 s:
   behind the Game tab, collapsed, closed), `EditorContext::Update` (`EditorViewport::ReleaseHiddenViews`,

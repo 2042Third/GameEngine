@@ -278,6 +278,13 @@ editor started with `--no-gpu` (use `--headless`):
 - `camera.get`; `camera.set {position?, target?, yaw?, pitch?, distance?, fov?, near?, far?, flySpeed?}`;
   `camera.focus {entities?}` frames the given (or selected) entities. Every scene remembers its own editor camera; a
   scene opened for the first time is framed on what it renders, seen from the direction of its primary camera.
+- The Scene view shows one to four views (Docs/Manual/SceneView.md): `viewport.getLayout`;
+  `viewport.setLayout {layout?: "single" | "sideBySide" | "stacked" | "quad", maximized?, activeView?, split?}`. Each view
+  has its own camera and view settings: `camera.get/set/focus`, `viewport.getSettings/setSettings`, `viewport.capture`,
+  `scene.raycast {viewport}` and `asset.place {viewport}` take `view` (1 to 4, default the active view) and their answers
+  name it (`sceneView` for captures). `camera.set {projection?: "orthographic", axis?: "top", locked?}` makes an axis view;
+  `viewport.capture {"view": 2}` shows what the person's Top view shows. `editor.status {"sections": ["sceneLayout"]}`
+  and `editor.perf`'s `viewRenderStats` report every view.
 - A windowed editor without a project shows its launcher (recent projects, templates, samples, how to connect an
   agent) instead of the editor; opening or creating a project (`project.open`, `project.create`, `project.openSample`)
   shows the editor, and `project.close` returns to the launcher. Changes to the untitled scene are not visible to the
