@@ -4970,8 +4970,9 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   camera drag or pick, and every other tool sees the mouse and keys claimed and the gizmo disabled for the whole
   operation (`Editor.UI.Gizmo`); `Reset` ends what a tool holds when the view is hidden. `ViewportToolContext` carries the editor, the view's slot (1
   to 4), the image's rectangle (draw clipped to it), the camera (`GetRay` for a point of the screen), whether the view
-  is hovered, `GizmoEnabled` and the draw list. Tools change the scene only through commands, a `TransformDrag` or a
-  `BoxResizeDrag` ([Shaping](#shaping)).
+  is hovered, whether it takes the keys (`TakesKeys`: the view under the mouse, else the active one while the panel has
+  the keyboard focus; one view at a time, so a key never acts in two), `GizmoEnabled` and the draw list. Tools change
+  the scene only through commands, a `TransformDrag` or a `BoxResizeDrag` ([Shaping](#shaping)).
 - **Game input:** `Input` is enabled only while the Game view is focused in play mode (`GameViewPanel::UpdateGameInput`);
   in every play frame it shows, focused or not, the view sets the game's screen (`Input::SetViewport(origin, size,
   renderResolution)`: `Input::GetViewportSize` is then the rendered resolution, which mouse positions, the game's window
