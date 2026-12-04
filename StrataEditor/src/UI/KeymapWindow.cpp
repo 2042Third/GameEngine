@@ -22,11 +22,14 @@ namespace Strata
 	namespace
 	{
 
-		// The table's columns and the dialog, in text heights.
-		constexpr float c_AreaColumnInFontSizes = 12.0f;
-		constexpr float c_ChordsColumnInFontSizes = 14.0f;
+		// The table's Where and Keys columns fit their longest text, up to these parts of the table's width (the Action column
+		// takes the rest).
+		constexpr float c_AreaColumnShare = 0.25f;
+		constexpr float c_ChordsColumnShare = 0.35f;
+		// The dialog, in text heights, and at least this part of the window's height: the list is what it is for.
 		constexpr float c_DialogWidthInFontSizes = 44.0f;
 		constexpr float c_DialogHeightInFontSizes = 28.0f;
+		constexpr float c_DialogHeightShare = 0.75f;
 		constexpr float c_PresetChoiceInFontSizes = 10.0f;
 		// The Keymap preferences page's table: at least this tall (about a dozen rows).
 		constexpr float c_PageTableHeightInFontSizes = 18.0f;
@@ -53,9 +56,11 @@ namespace Strata
 
 	void KeymapTable::Refresh(const EditorKeymap& keymap)
 	{
-		if (m_Made && m_Keymap == &keymap && m_Version == keymap.GetVersion() && m_RowsSearch == m_Search)
+		const float fontSize = ImGui::GetFontSize();
+		if (m_Made && m_Keymap == &keymap && m_Version == keymap.GetVersion() && m_RowsSearch == m_Search && m_FontSize == fontSize)
 			return;
 		m_Made = true;
+		m_FontSize = fontSize;
 		m_Keymap = &keymap;
 		m_Version = keymap.GetVersion();
 		m_RowsSearch = m_Search;
@@ -76,6 +81,14 @@ namespace Strata
 			m_ChordTexts.push_back(chords.empty() ? std::string(c_Unbound) : std::move(chords));
 			m_Rows.push_back(std::move(binding));
 		}
+		// Measured here, once per keymap version, search and font: the columns need no walk of the rows per frame.
+		m_AreaWidth = ImGui::CalcTextSize("Where").x;
+		m_ChordsWidth = ImGui::CalcTextSize("Keys").x;
+		for (size_t row = 0; row < m_Rows.size(); row++)
+		{
+			m_AreaWidth = std::max(m_AreaWidth, ImGui::CalcTextSize(m_Rows[row].Area.c_str()).x);
+			m_ChordsWidth = std::max(m_ChordsWidth, ImGui::CalcTextSize(m_ChordTexts[row].c_str()).x);
+		}
 	}
 
 	void KeymapTable::Draw(const EditorKeymap& keymap, const char* prefix, float height)
@@ -90,9 +103,10 @@ namespace Strata
 		if (ImGui::BeginTable("Keymap", 3, flags, ImVec2(0.0f, height)))
 		{
 			ImGui::TableSetupScrollFreeze(0, 1);
-			ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthFixed, fontSize * c_AreaColumnInFontSizes);
+			const float width = ImGui::GetContentRegionAvail().x;
+			ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthFixed, std::min(m_AreaWidth, width * c_AreaColumnShare));
 			ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("Keys", ImGuiTableColumnFlags_WidthFixed, fontSize * c_ChordsColumnInFontSizes);
+			ImGui::TableSetupColumn("Keys", ImGuiTableColumnFlags_WidthFixed, std::min(m_ChordsWidth, width * c_ChordsColumnShare));
 			ImGui::TableHeadersRow();
 			ImGuiListClipper clipper;
 			clipper.Begin(static_cast<int>(m_Rows.size()));
@@ -107,8 +121,17 @@ namespace Strata
 					ImGui::TextUnformatted(binding.Area.c_str());
 					ImGui::PopStyleColor();
 					ImGui::TableNextColumn();
+					// The cell's room, recorded with the name, so tests see whether a name is cut; a cut one shows whole in
+					// its tooltip.
+					const ImVec2 cell = ImGui::GetCursorScreenPos();
+					const float room = ImGui::GetContentRegionAvail().x;
 					ImGui::TextUnformatted(binding.Name.c_str());
-					ImGui::SetItemTooltip("%s", binding.Id.c_str());
+					if (ImGui::CalcTextSize(binding.Name.c_str()).x > room)
+						ImGui::SetItemTooltip("%s (%s)", binding.Name.c_str(), binding.Id.c_str());
+					else
+						ImGui::SetItemTooltip("%s", binding.Id.c_str());
+					UI::ItemProbe::RecordRect(fmt::format("{}.Action.{}", prefix, binding.Id), cell, ImVec2(cell.x + room, cell.y + fontSize), true, 0,
+						binding.Name);
 					ImGui::TableNextColumn();
 					const std::string& chords = m_ChordTexts[static_cast<size_t>(row)];
 					const bool unbound = binding.Chords.empty();
@@ -179,7 +202,9 @@ namespace Strata
 			return;
 		const bool editing = ImGui::IsAnyItemActive();
 		const float fontSize = ImGui::GetFontSize();
-		const ImVec2 size(fontSize * c_DialogWidthInFontSizes, fontSize * c_DialogHeightInFontSizes);
+		// The rest of the window's height goes to the dialog's title, buttons and padding.
+		const float windowHeight = ImGui::GetMainViewport()->WorkSize.y * c_DialogHeightShare - ImGui::GetFrameHeightWithSpacing() * 4.0f;
+		const ImVec2 size(fontSize * c_DialogWidthInFontSizes, std::max(fontSize * c_DialogHeightInFontSizes, windowHeight));
 		UI::ItemProbe::Record("Keymap.Dialog");
 		// A region of a fixed size: the dialog sizes itself to its content, which would otherwise follow the fields' widths.
 		if (ImGui::BeginChild("KeymapContent", size))

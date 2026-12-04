@@ -87,6 +87,11 @@ namespace
 				continue;
 			INFO(action["id"].get<std::string>());
 			CHECK(row->Text == JoinShown(action["chords"]));
+			// The action's name fits its cell: no name is cut.
+			const std::optional<UI::ItemProbe::Item> name = UI::ItemProbe::Find(std::string(prefix) + ".Action." + action["id"].get<std::string>());
+			REQUIRE(name);
+			CHECK(name->Text == action["name"].get<std::string>());
+			CHECK(ImGui::CalcTextSize(name->Text.c_str()).x <= name->Max.x - name->Min.x + 0.5f);
 			drawn++;
 		}
 		return drawn;
@@ -248,7 +253,8 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		editor.Frames(2);
 		const KeymapTable& table = editor.Layer->GetKeymapWindow().GetTable();
 		nlohmann::json listed = editor.Run("editor.shortcuts", nlohmann::json::object());
-		CHECK(CheckTable(&table, listed, "Keymap") > 10);
+		// Most of the window's height: a couple of dozen rows at 1080p, not a dozen.
+		CHECK(CheckTable(&table, listed, "Keymap") >= 24);
 		CHECK(UI::ItemProbe::Find("Keymap.Preset")->Text == EditorKeymap::c_StrataPreset);
 
 		// The dialog's preset choice runs preferences.set; the table follows in the next frame.

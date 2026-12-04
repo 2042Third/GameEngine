@@ -23,7 +23,8 @@ namespace Strata
 		// Draws the search field and the table at the cursor, the table `height` tall (scrolling), under ids and probes that
 		// start with `prefix`.
 		void Draw(const EditorKeymap& keymap, const char* prefix, float height);
-		// The rows shown (after the search), for tests.
+		// The rows shown (after the search), for tests. Probes: "<prefix>.Row.<action>" (its keys, as text) and
+		// "<prefix>.Action.<action>" (the name's cell: its room and the name).
 		const std::vector<EditorKeymapSettings::Binding>& GetRows() const { return m_Rows; }
 	private:
 		void Refresh(const EditorKeymap& keymap);
@@ -34,6 +35,9 @@ namespace Strata
 		std::string m_RowsSearch;              // The search the rows were made for
 		const EditorKeymap* m_Keymap = nullptr; // The keymap and version the rows were made from
 		uint64_t m_Version = 0;
+		float m_FontSize = 0.0f;                // The font the widths below were measured in
+		float m_AreaWidth = 0.0f;               // The longest Where and Keys texts (their headers included)
+		float m_ChordsWidth = 0.0f;
 		bool m_Made = false;
 	};
 
