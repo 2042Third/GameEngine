@@ -66,6 +66,8 @@ namespace Strata
 		RegisterUIInputCommands(*this);
 		RegisterBatchCommands(*this);
 		RegisterPlacementCommands(*this);
+		RegisterResizeCommands(*this);
+		RegisterCursorCommands(*this);
 
 		Register({ "editor.commands",
 			"Every editor command with its description, the JSON Schema of its parameters and its kind: \"Edit\" (changes the scene, its assets or "

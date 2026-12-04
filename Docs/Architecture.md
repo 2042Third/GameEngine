@@ -4045,6 +4045,14 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   pointer (`component.set`, one undo step). `entity.dropToGround` (End, and Edit > Drop to Ground) moves each
   entity straight down by the nearest hit of rays from the bottom of its bounds (with its children; the center and four
   inset corners), in one undo step.
+- **Shaping** (`BoxResize.h`, `SceneCursor.h`). Resizing works on boxes of what entities draw (their mesh's bounds, else
+  their colliders): `BoxResize::Layout` measures a selection once (a box per entity in its own space, or one box for a
+  group, in the frame its members share or the world's) and `Compute` writes every transform at once so that one face
+  moves and the opposite one stays: an entity's own box changes only its scale along the axis and its translation, a
+  group's box stretches the members aligned with it and moves the others, and children keep their place in the world
+  unless they follow. The Resize tool's drags (`BoxResizeDrag`, one undo step), `entity.resize` and the Inspector's
+  Dimensions all go through it. The 3D cursor is the session's point where things go (`EditorContext::GetSceneCursor`,
+  `viewport.setCursor`), which `entity.moveTo` moves entities to.
 - **Script builds** (`ScriptBuild.h`). `ScriptBuilder` runs CMake configure and build as child processes (one build at a
   time, ended as a process tree when cancelled), polled once per frame; its output streams to the log and is parsed into
   diagnostics. It configures a new build tree, one made with another toolchain (removed first) and one whose script

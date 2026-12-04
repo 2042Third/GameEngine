@@ -711,6 +711,7 @@ namespace Strata
 		CreateAnimationPreview();
 		m_SceneHandle = handle;
 		ClearSelection();
+		m_SceneCursor = {};
 		m_UndoStack.Clear();
 		// A world's persistent scene streams its cells around the editor camera.
 		if (m_AssetManager)

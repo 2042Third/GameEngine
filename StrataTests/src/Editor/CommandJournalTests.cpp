@@ -110,7 +110,7 @@ namespace
 		"component.add", "component.remove", "component.set",
 		"edit.redo", "edit.undo",
 		"editor.batch",
-		"entity.create", "entity.delete", "entity.dropToGround", "entity.duplicate", "entity.paste", "entity.rename", "entity.setActive",
+		"entity.create", "entity.delete", "entity.dropToGround", "entity.duplicate", "entity.moveTo", "entity.paste", "entity.rename", "entity.resize", "entity.setActive",
 		"entity.setParent",
 		"inputActions.setAction", "inputActions.setMap",
 		"lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.makeAreaLight",
@@ -144,7 +144,7 @@ namespace
 		"script.get", "script.list", "script.status",
 		"selection.get",
 		"ui.hitTest", "ui.layout",
-		"viewport.capture", "viewport.getLayout", "viewport.getSettings",
+		"viewport.capture", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings",
 		"world.info", "world.status",
 	};
 	constexpr std::string_view c_SessionCommands[] = {
@@ -164,7 +164,7 @@ namespace
 		"scene.recover",
 		"script.open", "script.setExternalEditor",
 		"selection.set",
-		"viewport.setLayout", "viewport.setSettings",
+		"viewport.setCursor", "viewport.setLayout", "viewport.setSettings",
 		"world.edit", "world.loadCells",
 	};
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
@@ -173,7 +173,7 @@ namespace
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
-		"viewport.getLayout", "viewport.getSettings", "viewport.setLayout", "world.status",
+		"viewport.getCursor", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
 	};
 
 	// Commands whose handlers may answer later (EditorCommand::MayDefer): editor.batch refuses them, and Debug builds assert

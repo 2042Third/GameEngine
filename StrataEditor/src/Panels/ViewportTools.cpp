@@ -1,9 +1,11 @@
 #include "Panels/ViewportTool.h"
 
 #include "Editor/EditorPlacement.h"
+#include "Panels/ViewportCursorTool.h"
 #include "Panels/ViewportGizmoTool.h"
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportToolKeys.h"
+#include "Panels/ViewportResizeTool.h"
 #include "UI/EditorPanelRegistry.h"
 
 namespace Strata
@@ -34,6 +36,8 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportModalTool>());
 		tools.push_back(CreateScope<ViewportGizmoTool>());
 		tools.push_back(CreateScope<ViewportToolKeys>());
+		tools.push_back(CreateScope<ViewportResizeTool>());
+		tools.push_back(CreateScope<ViewportCursorTool>());
 		return tools;
 	}
 

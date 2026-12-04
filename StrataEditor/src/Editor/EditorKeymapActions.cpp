@@ -139,6 +139,13 @@ namespace Strata
 			BindPreset(keymap, c_ClearRotation, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::R, c_Alt) });
 			Add(keymap, c_ClearScale, "Clear Scale", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_ClearScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S, c_Alt) });
+			// The Resize tool (Panels/ViewportResizeTool): T turns it on and off; Shift during its drag lands the face on a surface.
+			Add(keymap, c_ResizeTool, "Resize from One Side", KeymapScope::Viewport, { KeyChord::FromKey(Key::T) });
+			Add(keymap, c_SnapSurface, "Snap to Surfaces (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Shift) });
+			// The 3D cursor (Panels/ViewportCursorTool), as in Blender: Shift and a right click put it on a surface (a right drag still
+			// flies), Shift+S opens its menu.
+			Add(keymap, c_PlaceCursor, "Place the 3D Cursor", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight, c_Shift) });
+			Add(keymap, c_CursorMenu, "3D Cursor Menu", KeymapScope::Viewport, { KeyChord::FromKey(Key::S, c_Shift) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });
@@ -151,8 +158,9 @@ namespace Strata
 			// A tool's operation (a gizmo drag) ends without a change, as in Blender.
 			Add(keymap, c_CancelOperation, "Cancel the Operation", KeymapScope::ViewportOperation,
 				{ KeyChord::FromKey(Key::Escape), KeyChord::FromMousePress(Mouse::ButtonRight) });
-			// A modal transform ends with what it did on Enter or a left press. Its keys hold with any modifiers (Ctrl snaps
-			// meanwhile), but Shift+X, Shift+Y and Shift+Z, more specific, take the planes.
+			// A modal transform, or an operation that runs without a held button (a clicked resize handle), ends with what it did on
+			// Enter or a left press. Its keys hold with any modifiers (Ctrl snaps meanwhile), but Shift+X, Shift+Y and Shift+Z, more
+			// specific, take the planes.
 			Add(keymap, c_ConfirmOperation, "Confirm the Operation", KeymapScope::ViewportOperation,
 				{ KeyChord::FromKey(Key::Enter).WithAnyModifiers(), KeyChord::FromKey(Key::KPEnter).WithAnyModifiers(),
 					KeyChord::FromMousePress(Mouse::ButtonLeft).WithAnyModifiers() });

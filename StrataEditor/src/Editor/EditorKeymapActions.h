@@ -57,6 +57,10 @@ namespace Strata
 		constexpr const char* c_ClearTranslation = "viewport.clearTranslation";
 		constexpr const char* c_ClearRotation = "viewport.clearRotation";
 		constexpr const char* c_ClearScale = "viewport.clearScale";
+		constexpr const char* c_ResizeTool = "viewport.resizeTool";
+		constexpr const char* c_SnapSurface = "viewport.snapSurface";
+		constexpr const char* c_PlaceCursor = "viewport.placeCursor";
+		constexpr const char* c_CursorMenu = "viewport.cursorMenu";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";
