@@ -1,6 +1,5 @@
 #include "Panels/ViewportCursorTool.h"
 
-#include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
@@ -40,6 +39,20 @@ namespace Strata
 			return nlohmann::json::array({ value.x, value.y, value.z });
 		}
 
+		// The camera did not move between two frames (beyond float noise).
+		bool IsSameView(const glm::mat4& a, const glm::mat4& b)
+		{
+			for (int column = 0; column < 4; column++)
+			{
+				for (int row = 0; row < 4; row++)
+				{
+					if (std::abs(a[column][row] - b[column][row]) > 1.0e-5f)
+						return false;
+				}
+			}
+			return true;
+		}
+
 		nlohmann::json SelectionToJson(const EditorContext& context)
 		{
 			nlohmann::json entities = nlohmann::json::array();
@@ -69,7 +82,8 @@ namespace Strata
 		EditorContext& context = toolContext.GetEditor();
 		ViewportToolInput claimed;
 		const ImGuiIO& io = ImGui::GetIO();
-		const bool keysForView = !toolContext.KeysClaimed && !io.WantTextInput
+		// Never while the camera flies: Shift+S is how a person flies backward fast.
+		const bool keysForView = !toolContext.KeysClaimed && !io.WantTextInput && !KeymapInput::IsDragging(KeymapActions::c_Fly)
 			&& (toolContext.Hovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows));
 		if (keysForView && KeymapInput::IsPressed(KeymapActions::c_CursorMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 		{
@@ -77,15 +91,31 @@ namespace Strata
 			claimed.Keys = true;
 		}
 
-		// A click (released where it was pressed): the right button's fly, which started on the press, never moved the camera.
+		// The right press starts the camera's fly: the camera as it was then tells whether the release ends a click or a flight
+		// (the fly keys move the camera with the mouse held still).
+		if (toolContext.Hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+			m_PressView = toolContext.GetViewMatrix();
+		// A click: released where it was pressed, the camera where it was.
 		if (toolContext.Hovered && !toolContext.MouseClaimed && KeymapInput::IsPressed(KeymapActions::c_PlaceCursor, KeymapInput::Route::Direct, false, KeymapInput::Device::Mouse))
 		{
-			const ImVec2 pressed = io.MouseClickedPos[ImGuiMouseButton_Right];
-			const Ray ray = toolContext.GetRay(glm::vec2(pressed.x, pressed.y));
-			const float targetDistance = glm::length(context.GetViewport().GetCamera().GetTarget() - ray.Origin);
-			const glm::vec3 point = FindCursorPoint(*context.GetActiveScene(), ray, targetDistance);
-			RunEditorCommand(context, toolContext.Panel.Commands, "viewport.setCursor", { { "position", ToJson(point) } });
+			const bool flew = !m_PressView || !IsSameView(*m_PressView, toolContext.GetViewMatrix());
+			m_PressView.reset();
+			if (!flew)
+			{
+				const ImVec2 pressed = io.MouseClickedPos[ImGuiMouseButton_Right];
+				const Ray ray = toolContext.GetRay(glm::vec2(pressed.x, pressed.y));
+				// Without a surface or ground: at the cursor's depth in this view, as Blender does.
+				const SceneCursor& cursor = context.GetSceneCursor();
+				const float depth = glm::dot(cursor.Position - toolContext.View.Camera.Position, ray.Direction);
+				const float fallback = cursor.Visible && depth > 0.0f ? depth : c_FallbackDistance;
+				const glm::vec3 point = FindCursorPoint(*context.GetActiveScene(), ray, fallback);
+				RunEditorCommand(context, toolContext.Panel.Commands, "viewport.setCursor", { { "position", ToJson(point) } });
+			}
 			claimed.Mouse = true;
+		}
+		else if (!ImGui::IsMouseDown(ImGuiMouseButton_Right))
+		{
+			m_PressView.reset();
 		}
 		return claimed;
 	}
@@ -107,25 +137,33 @@ namespace Strata
 				const UI::ThemeColors& colors = UI::GetThemeColors();
 				const float font = ImGui::GetFontSize();
 				const float radius = font * c_RingRadius;
-				const float thickness = font * 0.1f;
+				const float thickness = font * c_Thickness;
 				const ImVec2 center(m_Drawn->x, m_Drawn->y);
 				ImDrawList* drawList = toolContext.DrawList;
 				drawList->PushClipRect(ImVec2(image.Min.x, image.Min.y), ImVec2(image.Min.x + image.Size.x, image.Min.y + image.Size.y), true);
+				// The crosshair: four strokes from just inside the ring to past it, leaving its center open.
+				const float inner = radius * 0.4f;
+				const float outer = font * c_CrossReach;
+				const ImVec2 directions[] = { ImVec2(1.0f, 0.0f), ImVec2(-1.0f, 0.0f), ImVec2(0.0f, 1.0f), ImVec2(0.0f, -1.0f) };
+				// A dark outline under the ring and the crosshair first, so they read on light surfaces and selection outlines.
+				const ImU32 outline = UI::ToColorU32(colors.Chrome, 0.85f);
+				drawList->AddCircle(center, radius, outline, 0, thickness * c_OutlineWidth);
+				for (const ImVec2& direction : directions)
+				{
+					drawList->AddLine(ImVec2(center.x + direction.x * inner, center.y + direction.y * inner),
+						ImVec2(center.x + direction.x * outer, center.y + direction.y * outer), outline, thickness * c_OutlineWidth * 0.75f);
+				}
 				for (int arc = 0; arc < c_RingArcs; arc++)
 				{
 					const float start = 2.0f * c_Pi * static_cast<float>(arc) / static_cast<float>(c_RingArcs);
 					drawList->PathArcTo(center, radius, start, start + 2.0f * c_Pi / static_cast<float>(c_RingArcs));
 					drawList->PathStroke(UI::ToColorU32(arc % 2 == 0 ? colors.AxisX : colors.Text), thickness);
 				}
-				// The crosshair: four strokes from just inside the ring to past it, leaving its center open.
-				const ImU32 cross = UI::ToColorU32(colors.Text, 0.9f);
-				const float inner = radius * 0.4f;
-				const float outer = font * c_CrossReach;
-				const ImVec2 directions[] = { ImVec2(1.0f, 0.0f), ImVec2(-1.0f, 0.0f), ImVec2(0.0f, 1.0f), ImVec2(0.0f, -1.0f) };
+				const ImU32 cross = UI::ToColorU32(colors.Text);
 				for (const ImVec2& direction : directions)
 				{
 					drawList->AddLine(ImVec2(center.x + direction.x * inner, center.y + direction.y * inner),
-						ImVec2(center.x + direction.x * outer, center.y + direction.y * outer), cross, thickness * 0.6f);
+						ImVec2(center.x + direction.x * outer, center.y + direction.y * outer), cross, thickness * 0.75f);
 				}
 				drawList->PopClipRect();
 			}
@@ -141,6 +179,10 @@ namespace Strata
 		{
 			ImGui::OpenPopup(c_MenuId);
 			m_OpenMenu = false;
+			// The menu is about where the cursor is: a hidden one shows (at the origin until placed), as Blender always shows it.
+			EditorContext& context = toolContext.GetEditor();
+			if (!context.GetSceneCursor().Visible)
+				RunEditorCommand(context, toolContext.Panel.Commands, "viewport.setCursor", { { "visible", true } });
 		}
 		if (!ImGui::BeginPopup(c_MenuId))
 		{

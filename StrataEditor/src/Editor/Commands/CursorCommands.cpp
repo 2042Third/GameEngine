@@ -5,12 +5,12 @@
 #include "Editor/SceneCursor.h"
 #include "Editor/SceneEdit.h"
 
-#include <Strata/Math/Math.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Scene.h>
 
-#include <glm/gtc/matrix_transform.hpp>
+#include <glm/glm.hpp>
 
+#include <cmath>
 #include <optional>
 #include <span>
 #include <string>
@@ -126,7 +126,8 @@ namespace Strata
 		registry.Register({ "entity.moveTo",
 			"Moves entities to a point of the world (Shift+S's Selection to Cursor, with the 3D cursor's position from viewport.getCursor): each "
 			"entity's origin goes there, or with keepOffsets they move together so that the mean of their origins does. Entities listed below "
-			"another listed one move with it. Rotations and scales stay. One undo step (while playing it changes the running copy only). Returns "
+			"another listed one move with it. Rotations and scales stay exactly. Fails without moving anything when an entity cannot move (its "
+			"parent's transform is singular, a parent of zero scale). One undo step (while playing it changes the running copy only). Returns "
 			"{moved: [ids], unchanged: [ids]} (unchanged: already there).",
 			ObjectSchema({
 				{ "entities", EntityArraySchema("The entities to move") },
@@ -152,20 +153,47 @@ namespace Strata
 					ids.push_back(entity.GetUUID());
 				const std::vector<UUID> roots = HierarchyView::GetTopmostInHierarchyOrder(scene, ids);
 				const glm::vec3 mean = GetMeanOrigin(scene, roots).value_or(*position);
-				SceneEditTransaction transaction(scene, fmt::format("Move {}", SceneEdit::DescribeEntities(entities)), roots);
+
+				// Every new translation first, so that an entity that cannot move fails the command before anything moved. Only the
+				// translation changes (the world offset taken into the parent's space): rotations and scales stay exactly.
+				struct Move
+				{
+					Entity Target;
+					glm::vec3 Translation { 0.0f };
+				};
+				std::vector<Move> moves;
 				nlohmann::json moved = nlohmann::json::array();
 				nlohmann::json unchanged = nlohmann::json::array();
 				for (const UUID id : roots)
 				{
 					const Entity entity = scene.GetEntityByUUID(id);
-					const glm::mat4 world = scene.GetWorldTransform(entity);
-					const glm::vec3 offset = keepOffsets ? *position - mean : *position - glm::vec3(world[3]);
-					if (offset == glm::vec3(0.0f) || !scene.SetWorldTransform(entity, glm::translate(glm::mat4(1.0f), offset) * world))
+					const glm::vec3 origin(scene.GetWorldTransform(entity)[3]);
+					const glm::vec3 offset = keepOffsets ? *position - mean : *position - origin;
+					if (offset == glm::vec3(0.0f))
 					{
 						unchanged.push_back(UUIDToJson(id));
 						continue;
 					}
+					glm::vec3 localOffset = offset;
+					if (const Entity parent = entity.GetParent())
+					{
+						const glm::mat4 parentWorld = scene.GetWorldTransform(parent);
+						if (!(std::abs(glm::determinant(parentWorld)) > Scene::c_MinInvertibleDeterminant))
+							return EditorCommandResult::Fail(fmt::format("'{}' cannot move: its parent's transform is singular (a scale of zero)", entity.GetName()));
+						localOffset = glm::vec3(glm::inverse(parentWorld) * glm::vec4(offset, 0.0f));
+					}
+					const glm::vec3 translation = entity.GetComponent<TransformComponent>().Translation + localOffset;
+					if (!std::isfinite(translation.x) || !std::isfinite(translation.y) || !std::isfinite(translation.z))
+						return EditorCommandResult::Fail(fmt::format("'{}' cannot move there: its position would not be finite", entity.GetName()));
+					moves.push_back({ entity, translation });
 					moved.push_back(UUIDToJson(id));
+				}
+
+				SceneEditTransaction transaction(scene, fmt::format("Move {}", SceneEdit::DescribeEntities(entities)), roots);
+				for (Move& move : moves)
+				{
+					move.Target.GetComponent<TransformComponent>().Translation = move.Translation;
+					move.Target.MarkModified<TransformComponent>();
 				}
 				return FinishEdit(context, transaction, { { "moved", std::move(moved) }, { "unchanged", std::move(unchanged) } });
 			} });

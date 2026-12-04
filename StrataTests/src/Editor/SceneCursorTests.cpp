@@ -13,6 +13,7 @@
 #include "Panels/ViewportTool.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
+#include "UI/Theme.h"
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
@@ -24,6 +25,7 @@
 
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
@@ -209,6 +211,20 @@ TEST_SUITE("Editor.Shaping.Cursor")
 			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
 			CHECK(Snapshot(context) == before);
 		}
+
+		// An entity under a parent of zero scale cannot move: the command fails and moves nothing, not even the others listed.
+		Entity flat = CreateEntity(scene, "Flat", glm::vec3(2.0f, 0.0f, 0.0f));
+		flat.GetComponent<TransformComponent>().Scale = glm::vec3(0.0f);
+		flat.MarkModified<TransformComponent>();
+		Entity stuck = CreateEntity(scene, "Stuck", glm::vec3(0.0f), glm::vec3(0.0f), flat);
+		const nlohmann::json withStuck = Snapshot(context);
+		const EditorCommandResult stuckResult = commands.Execute(context, "entity.moveTo",
+			{ { "entities", { UUIDToJson(other.GetUUID()), UUIDToJson(stuck.GetUUID()) } }, { "position", { 7.0, 0.0, 0.0 } } });
+		CHECK_FALSE(stuckResult.Success);
+		CHECK(stuckResult.ErrorKind == EditorCommandError::Failed);
+		CHECK(stuckResult.Error.find("Stuck") != std::string::npos);
+		CHECK(Snapshot(context) == withStuck);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
 	}
 }
 
@@ -307,6 +323,21 @@ namespace
 			m_Editor.ClickAt(item->GetCenter());
 			m_Editor.Frames(1);
 		}
+
+		// The vertices the Scene view drew last in a color (all four channels) at distances from `reach.x` to `reach.y` of a point.
+		std::vector<ImDrawVert> FindVertices(ImU32 color, const glm::vec2& center, const glm::vec2& reach)
+		{
+			const ImGuiWindow* window = m_Editor.FindPanelWindow(EditorPanels::c_Viewport);
+			REQUIRE(window);
+			std::vector<ImDrawVert> vertices;
+			for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+			{
+				const float distance = glm::length(glm::vec2(vertex.pos.x, vertex.pos.y) - center);
+				if (vertex.col == color && distance >= reach.x && distance <= reach.y)
+					vertices.push_back(vertex);
+			}
+			return vertices;
+		}
 	private:
 		HarnessEditor m_Editor;
 		ViewportPanel* m_Panel = nullptr;
@@ -359,12 +390,74 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(Near(context.GetSceneCursor().Position, ground, 0.1f));
 		CHECK(context.GetSceneCursor().Position.y == doctest::Approx(0.0f));
 
-		// A drag flies the camera and leaves the cursor.
+		// The clicks placed the cursor and left the camera where it was (the right press is also the fly's).
+		EditorCamera& camera = context.GetViewport().GetCamera();
 		const glm::vec3 placed = context.GetSceneCursor().Position;
-		const glm::vec3 eye = context.GetViewport().GetCamera().GetPosition();
+		const glm::vec3 eye = camera.GetPosition();
+		CHECK(Near(camera.GetForward(), glm::normalize(rig.GetTarget() - eye), 1e-4f));
+
+		// A drag flies the camera and leaves the cursor.
 		rig.ShiftRightClick(rig.ToScreen(top), glm::vec2(120.0f, 40.0f));
 		CHECK(context.GetSceneCursor().Position == placed);
-		CHECK_FALSE(Near(context.GetViewport().GetCamera().GetForward(), glm::normalize(rig.GetTarget() - eye), 1e-3f));
+		CHECK_FALSE(Near(camera.GetForward(), glm::normalize(rig.GetTarget() - eye), 1e-3f));
+
+		// So does a flight with the keys only, the mouse held still: W flies forward, and the release places nothing.
+		const glm::vec3 before = camera.GetPosition();
+		rig.MoveMouse(rig.ToScreen(top));
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, true);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		rig.GetEditor().Frames(1);
+		rig.GetEditor().Harness.SetKey(ImGuiKey_W, true);
+		rig.GetEditor().Frames(6);
+		rig.GetEditor().Harness.SetKey(ImGuiKey_W, false);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		rig.GetEditor().Frames(1);
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, false);
+		rig.GetEditor().Frames(2);
+		CHECK(glm::length(camera.GetPosition() - before) > 0.01f);
+		CHECK(context.GetSceneCursor().Position == placed);
+	}
+
+	TEST_CASE("Shift+S during a flight flies backward faster and opens no menu")
+	{
+		CursorRig rig;
+		EditorCamera& camera = rig.GetContext().GetViewport().GetCamera();
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
+		const glm::vec3 eye = camera.GetPosition();
+		const glm::vec3 forward = camera.GetForward();
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		rig.GetEditor().Frames(1);
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, true);
+		rig.GetEditor().Harness.SetKey(ImGuiKey_S, true);
+		rig.GetEditor().Frames(6);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToOrigin").has_value());
+		rig.GetEditor().Harness.SetKey(ImGuiKey_S, false);
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, false);
+		rig.GetEditor().Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		rig.GetEditor().Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToOrigin").has_value());
+		CHECK(glm::dot(camera.GetPosition() - eye, forward) < -0.01f);
+		CHECK_FALSE(rig.GetContext().GetSceneCursor().Visible);
+	}
+
+	TEST_CASE("The cursor is drawn as a ring in the X axis's and the text's colors over a dark outline")
+	{
+		CursorRig rig;
+		rig.GetEditor().Run("viewport.setCursor", { { "position", { rig.GetTarget().x, rig.GetTarget().y + 1.0f, rig.GetTarget().z } } });
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(6.0f, 0.0f, 0.0f)));
+		REQUIRE(rig.GetTool().GetDrawnPosition().has_value());
+		const glm::vec2 drawn = *rig.GetTool().GetDrawnPosition();
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const float font = ImGui::GetFontSize();
+		const float radius = font * ViewportCursorTool::c_RingRadius;
+		const float thickness = font * ViewportCursorTool::c_Thickness;
+		const glm::vec2 ring(radius - thickness, radius + thickness);
+		CHECK(rig.FindVertices(UI::ToColorU32(colors.AxisX), drawn, ring).size() >= 8);
+		CHECK(rig.FindVertices(UI::ToColorU32(colors.Text), drawn, ring).size() >= 8);
+		const glm::vec2 outline(radius - thickness * ViewportCursorTool::c_OutlineWidth, radius + thickness * ViewportCursorTool::c_OutlineWidth);
+		CHECK(rig.FindVertices(UI::ToColorU32(colors.Chrome, 0.85f), drawn, outline).size() >= 8);
+		// The crosshair reaches past the ring.
+		CHECK_FALSE(rig.FindVertices(UI::ToColorU32(colors.Text), drawn, glm::vec2(radius + thickness * 2.0f, font * ViewportCursorTool::c_CrossReach + 2.0f)).empty());
 	}
 
 	TEST_CASE("Shift+S's menu moves the cursor to the selection, the active entity and the origin, and the selection to the cursor in one step")
@@ -375,7 +468,11 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.GetEditor().Run("selection.set", { { "entities", { cube } } });
 		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
 
+		// Opening the menu shows the hidden cursor (at the origin): the menu is about where it is.
+		REQUIRE_FALSE(context.GetSceneCursor().Visible);
 		rig.OpenMenu();
+		CHECK(context.GetSceneCursor().Visible);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.0f));
 		rig.ClickMenuItem("Viewport.CursorMenu.ToSelected");
 		CHECK(Near(context.GetSceneCursor().Position, rig.GetTarget()));
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected").has_value());
@@ -401,8 +498,26 @@ TEST_SUITE("Editor.UI.Shaping")
 		REQUIRE(context.Undo());
 		CHECK(Near(entity.GetComponent<TransformComponent>().Translation, rig.GetTarget()));
 
-		// Without a selection the items that need one are disabled.
+		// Two entities moved together: their middle onto the cursor, their offset kept, one step.
+		const nlohmann::json other = rig.GetEditor().Run("entity.create", { { "name", "Other" },
+			{ "components", { { "Transform", { { "Translation", { rig.GetTarget().x + 2.0, rig.GetTarget().y, rig.GetTarget().z } } } } } } });
+		rig.GetEditor().Run("selection.set", { { "entities", { cube, other["id"] } } });
+		context.GetUndoStack().Clear();
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.SelectionToCursorKeepOffset");
+		const glm::vec3 cubeAt = entity.GetComponent<TransformComponent>().Translation;
+		const glm::vec3 otherAt = context.GetActiveScene()->GetEntityByUUID(*UUIDFromJson(other["id"])).GetComponent<TransformComponent>().Translation;
+		CHECK(Near((cubeAt + otherAt) * 0.5f, glm::vec3(3.0f, 0.5f, -2.0f)));
+		CHECK(Near(otherAt - cubeAt, glm::vec3(2.0f, 0.0f, 0.0f)));
+		REQUIRE(context.GetUndoStack().GetHistory().size() == 1);
+		REQUIRE(context.Undo());
+		CHECK(Near(entity.GetComponent<TransformComponent>().Translation, rig.GetTarget()));
+		rig.GetEditor().Run("selection.set", { { "entities", { cube } } });
+
+		// Without a selection the items that need one are disabled (the mouse back over the view: the last item clicked may
+		// lie over the panel beside it).
 		rig.GetEditor().Run("selection.set", { { "entities", nlohmann::json::array() } });
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
 		rig.OpenMenu();
 		REQUIRE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected").has_value());
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected")->Enabled);

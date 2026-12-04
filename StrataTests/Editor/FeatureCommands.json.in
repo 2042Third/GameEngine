@@ -95,6 +95,8 @@
 	{ "command": "component.get", "parameters": { "entity": { "$ref": "beam" }, "component": "Transform" },
 		"expect": { "/values/Scale/0": { "min": 4.999, "max": 5.001 }, "/values/Translation/0": { "min": 1.499, "max": 1.501 } } },
 	{ "command": "viewport.setCursor", "parameters": { "position": [ 3, 0.5, 32 ] }, "expect": { "/visible": { "equals": true } } },
+	{ "command": "viewport.getCursor", "expect": { "/position/0": { "min": 2.999, "max": 3.001 }, "/position/2": { "min": 31.999, "max": 32.001 },
+		"/visible": { "equals": true } } },
 	{ "command": "entity.moveTo", "parameters": { "entities": [ { "$ref": "beam" } ], "position": [ 3, 0.5, 32 ] },
 		"expect": { "/unchanged": { "equals": [] } } },
 	{ "command": "component.get", "parameters": { "entity": { "$ref": "beam" }, "component": "Transform" },
