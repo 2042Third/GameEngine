@@ -110,6 +110,26 @@ namespace Strata
 		nvrhi::TextureHandle FrameField;      // RGBA16F: the latest frame's faces alone, laid out as Field (what re-injection reads; a texel where the layout does not bounce)
 		nvrhi::TextureHandle FieldMean;       // RGBA16F: the history's first running mean of the faces, laid out as Field
 		nvrhi::TextureHandle FieldIrradianceMean; // RGBA16F: the history's first running mean of the harmonics, laid out as FieldIrradiance
+		// The near probes (GlobalIlluminationLayout::NearProbes; none when the layout has none): per near cascade its validity,
+		// weights over its parents and rays (but the finest's, which go straight into its field), and what FieldReduce keeps of
+		// cascade 0's probes, laid out alike for the finest near cascade, but the frame's faces (Unused, a texel, is bound in their
+		// place). NearRender is RenderCount + 1 of the latest frame that recorded their light (their history may go on from it),
+		// NearHistoryProbe the world index of the near minimum their history's grid had.
+		struct NearProbeTextures
+		{
+			std::vector<Cascade> Cascades;
+			nvrhi::TextureHandle Field;
+			nvrhi::TextureHandle Depth;
+			nvrhi::TextureHandle Irradiance;
+			nvrhi::TextureHandle History;
+			nvrhi::TextureHandle FieldMean;
+			nvrhi::TextureHandle IrradianceMean;
+			nvrhi::TextureHandle Unused;
+		};
+		NearProbeTextures Near;
+		uint64_t NearRender = 0;
+		glm::i64vec3 NearHistoryProbe { 0 };
+		bool NearFrame = false; // This frame updates the near probes (the layout has them: Ultra)
 		// The field's history (Docs/DeveloperGuide.md, "Global illumination": History). The field's textures are toroidal: probe
 		// i of the grid lives at texel (i + FieldTexel) mod the grid, FieldTexel the field minimum's world probe index mod the grid.
 		// HistoryFrames counts the frames accumulated since the history started again (0: the next frame starts it), the frame's
@@ -157,6 +177,12 @@ namespace Strata
 		Pass Weights;
 		Pass March;
 		Pass Reduce;
+		// The near cascades' passes: the variants of the field's compiled for them (ST_GI_NEAR_PASS, Include/GIProbes.slang), a set
+		// per near cascade (the march's from the second on, the reduce's the finest's alone).
+		Pass NearValidity;
+		Pass NearWeights;
+		Pass NearMarch;
+		Pass NearReduce;
 		const nvrhi::ITexture* BoundEnvironment = nullptr;
 		bool LightBound = false;
 		bool LightCleared = false;                   // The light's textures were cleared (their first frame)

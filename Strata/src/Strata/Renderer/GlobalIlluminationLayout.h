@@ -70,6 +70,23 @@ namespace Strata
 		uint32_t SubRays = 1;
 	};
 
+	// The near probes (Docs/DeveloperGuide.md, "Global illumination": Near probes; Ultra's, none at Low and High): around the
+	// camera, a second hierarchy of cascades at half the field's spacings and intervals but the top cascade's, nested in the
+	// field. Its finest cascade's probes (0.25 m) keep a field and a history of their own, which the gather reads where they
+	// reach and cascade 0's beyond; its last cascade marches on to where the field's top cascade starts and continues into its
+	// merged rays. What the near probes see within a few meters is resolved twice as finely in space and in the parents it is
+	// continued by (the field at half its spacings measured 23% less blotchy in the sun room; the finest grid alone, continued
+	// by cascade 1, 3%; this hierarchy 22%).
+	struct NearProbeLayout
+	{
+		// Cascade k: the field's cascade k at half its spacing, grid and interval (a grid of 14 x 8 x 14 m), but the last, which
+		// ends where the field's top cascade starts. Empty: no near probes.
+		std::vector<ProbeCascadeLayout> Cascades;
+		float Snap = 0.0f;              // The grids move in whole steps of this (the last near cascade's spacing)
+		glm::vec2 FullExtent{ 0.0f };   // Meters around the camera where they have full weight: horizontally, vertically
+		float Fade = 0.0f;              // Meters over which they fade to cascade 0 beyond that
+	};
+
 	// The bytes of each resource a layout makes, as the renderer makes them.
 	struct GlobalIlluminationMemory
 	{
@@ -82,6 +99,10 @@ namespace Strata
 		uint64_t FieldDepth = 0;  // A 10 x 10 tile of depth moments (two halves a texel) per probe of the first cascade
 		uint64_t FieldIrradiance = 0; // Nine RGBA16F harmonics per probe of the first cascade (what scene passes read)
 		uint64_t FieldHistory = 0;    // Per probe of the first cascade: c_GIHistoryStateTexels RGBA16F texels of history state, the first running means of its faces and harmonics (RGBA32F) and its latest frame's six faces alone; the regions where something moves
+		// The near cascades: per probe of the finest what cascade 0's probes keep but the frame's faces alone (validity, weights,
+		// faces, depth tile, harmonics, history state and means) and a texel bound in their place; per probe of the others their
+		// validity, weights and rays
+		uint64_t NearProbes = 0;
 		uint64_t Tiles = 0;       // The large triangles' tiles of a batch (8 bytes each)
 		uint64_t WorkItems = 0;   // The frame's work items (16 bytes) and triangle groups (8 bytes)
 		uint64_t Regions = 0;     // The frame's voxel regions (48 bytes each) and the GI's counters
@@ -110,6 +131,7 @@ namespace Strata
 		// High's (the Cornell box's ceiling, 165-235 nits per albedo against 89-142), though the gather's depth-moment visibility
 		// and its guard now keep bounced light outside a closed room out of its corners.
 		bool Bounces = false;
+		NearProbeLayout NearProbes;
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }
@@ -188,6 +210,12 @@ namespace Strata
 		// it at: the index's non-negative remainder by the grid.
 		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum);
 		glm::uvec3 GetFieldTexel(const GlobalIlluminationLayout& layout, const glm::i64vec3& probeIndex);
+		// The near probes' minimum corner around a camera: the nearest whole step of NearProbes.Snap to the camera less half their
+		// extent, per axis (the camera within half a step of their center); the world index of the near probe there (in near
+		// spacings) and the texel their toroidal textures hold it at.
+		glm::dvec3 GetNearMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);
+		glm::i64vec3 GetNearProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& nearMinimum);
+		glm::uvec3 GetNearTexel(const GlobalIlluminationLayout& layout, const glm::i64vec3& probeIndex);
 
 		// The world voxel index of a position: floor(position / voxelSize).
 		glm::i64vec3 GetVoxelIndex(const glm::dvec3& position, float voxelSize);

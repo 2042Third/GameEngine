@@ -6,7 +6,9 @@
 // DeveloperGuide.md, "Global illumination"): the trilinear weight (0.25 or 0.75 per axis: a parent's center is the center of its
 // 2 x 2 x 2 children) times the parent's validity times the transmittance between the two probes (a soft march, one voxel of the
 // level sampled a step): a wall between a child and a parent zeroes that parent. Parents outside the grid weigh 0. Stored once per
-// probe (corners 0-3 and 4-7, corner c's offset (c & 1, c >> 1 & 1, c >> 2)); every ray of the probe shares them.
+// probe (corners 0-3 and 4-7, corner c's offset (c & 1, c >> 1 & 1, c >> 2)); every ray of the probe shares them. A near
+// cascade's parents are the next near cascade's probes, the last's the top cascade's (ProbeWeightsNear: GetParentCoordinate's
+// fractions, which take any of the last near grid's places among them).
 
 Texture3D<float4> u_Validity : register(t56);
 Texture3D<float4> u_ParentValidity : register(t57);
@@ -44,9 +46,8 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		return;
 	float spacing = u_Pass.Interval.x;
 	// Between the probes as ProbeValidity.comp moved them off the surfaces they sat on.
-	float3 child = GetProbePosition(globalID, spacing) + DecodeProbeMove(u_Validity.Load(int4(int3(globalID), 0)), spacing);
-	// The child's center in the parent grid's probe coordinates: ((i + 0.5) s - 0.5 (2 s)) / (2 s).
-	float3 parentCoordinate = (float3(globalID) - 0.5) * 0.5;
+	float3 child = GetPassProbePosition(globalID, spacing) + DecodeProbeMove(u_Validity.Load(int4(int3(globalID), 0)), spacing);
+	float3 parentCoordinate = GetParentCoordinate(globalID, spacing);
 	int3 base = int3(floor(parentCoordinate));
 	float3 fraction = parentCoordinate - float3(base);
 	float weights[8];
@@ -63,7 +64,12 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		float weight = trilinear3.x * trilinear3.y * trilinear3.z * parentValidity.r;
 		if (weight <= 0.0)
 			continue;
+#ifdef ST_GI_NEAR_PASS
+		float parentSpacing = GetParentSpacing(spacing);
+		float3 parentPosition = GetParentPosition(uint3(parent), parentSpacing) + DecodeProbeMove(parentValidity, parentSpacing);
+#else
 		float3 parentPosition = GetProbePosition(uint3(parent), 2.0 * spacing) + DecodeProbeMove(parentValidity, 2.0 * spacing);
+#endif
 		weights[corner] = weight * GetTransmittance(child, parentPosition, u_Pass.MinimumLevel);
 	}
 	o_WeightsA[globalID] = float4(weights[0], weights[1], weights[2], weights[3]);

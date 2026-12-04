@@ -3,8 +3,9 @@
 
 // Global illumination's irradiance field as the scene passes read it (Docs/DeveloperGuide.md, "Global illumination"): b3 of the
 // scene layout (RenderData::GIFieldConstants, zero without GI), the field's harmonics (SRV 35) and ambient cubes (SRV 55), cascade
-// 0's validity (SRV 37), its probes' depth moments (SRV 54) and voxel levels 0-2 (SRV 38-40) for the gather's visibility. Everything
-// is world data: no screen input.
+// 0's validity (SRV 37), its probes' depth moments (SRV 54) and voxel levels 0-2 (SRV 38-40) for the gather's visibility, and the
+// near probes' harmonics, ambient cubes, validity and depth moments (SRV 61-64; GlobalIlluminationLayout::NearProbes), which the
+// scene passes read where they reach. Everything is world data: no screen input.
 
 #include "Include/Common.slang"
 
@@ -22,6 +23,11 @@ struct GIFieldConstants
 	int4 VoxelValidMaximum[3];   // xyz: one past its last voxel
 	float4 VoxelDimensions;      // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light
 	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal)
+	float4 NearOrigin;           // The near probes: xyz their grid's minimum corner, camera-relative; w their spacing
+	float4 NearSize;             // xyz: the near probes per axis; w: 1 when they are used this frame
+	float4 NearFade;             // xyz: the half extents around the camera where their weight reaches 0; w: the fade (m)
+	int4 NearTexel;              // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal)
+	float4 NearBias;             // x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m)
 };
 ConstantBuffer<GIFieldConstants> u_GIField : register(b3);
 
@@ -30,6 +36,12 @@ Texture3D<float4> u_GIFieldCubes : register(t35);
 #else
 Texture3D<float4> u_GIFieldHarmonics : register(t35);
 Texture3D<float4> u_GIFieldCubes : register(t55);
+// The near probes, which only the scene passes read (re-injection and the probes view read cascade 0's field alone).
+#define ST_GI_FIELD_NEAR_PROBES
+Texture3D<float4> u_GINearHarmonics : register(t61);
+Texture3D<float4> u_GINearCubes : register(t62);
+Texture3D<float4> u_GINearValidity : register(t63);
+Texture3D<uint> u_GINearDepth : register(t64); // As SRV 54
 #endif
 Texture3D<float4> u_GIFieldValidity : register(t37);
 Texture3D<float4> u_GIFieldVoxels0 : register(t38);
@@ -45,31 +57,83 @@ float GetFieldWeight(float3 position)
 	return u_GIField.FieldSize.w * saturate(min(margin.x, min(margin.y, margin.z)) / max(u_GIField.FieldFade.w, 1e-4));
 }
 
-// A cascade-0 probe's ambient cube read along a normal: n.x^2 E(+-X) + n.y^2 E(+-Y) + n.z^2 E(+-Z), the faces picked by the
-// normal's signs (rgb irradiance over pi times ST_GI_RADIANCE_SCALE, a the sky share).
-// Where the field's textures hold a probe of the grid (they are toroidal: a scroll of the field keeps every probe's texels):
-// probe + FieldTexel less the grid where it passes it (both lie in [0, grid), so one subtraction does).
-int3 GetFieldTexelProbe(int3 probe)
+// The grids the gather reads: cascade 0's field, or (near) the near probes (GlobalIlluminationLayout::NearProbes), cascade-0
+// probes at half its spacing near the camera with textures of their own. Macros, read where they are used: re-injection and the
+// probes view, which compile none of the near probes' code, then read the field's values where they use them, as they did (the
+// field's history needs the same light, to the bit, in every compile of re-injection, and the driver compiled a gather that read
+// its grid from a struct differently from one pipeline to the next: a rounding step between two renderers' harmonics). The
+// near probes' biases are in voxels (RenderData::c_GINearGatherNormalBiasVoxels, ViewBiasVoxels; passed in meters), the field's
+// ST_GI_GATHER_NORMAL_BIAS and ST_GI_GATHER_VIEW_BIAS of its spacings.
+#ifdef ST_GI_FIELD_NEAR_PROBES
+#define ST_GI_GRID_ORIGIN(near) ((near) ? u_GIField.NearOrigin.xyz : u_GIField.FieldOrigin.xyz)
+#define ST_GI_GRID_SPACING(near) ((near) ? u_GIField.NearOrigin.w : u_GIField.FieldOrigin.w)
+#define ST_GI_GRID_SIZE(near) ((near) ? int3(u_GIField.NearSize.xyz) : int3(u_GIField.FieldSize.xyz))
+#define ST_GI_GRID_TEXEL(near) ((near) ? u_GIField.NearTexel.xyz : u_GIField.FieldTexel.xyz)
+#define ST_GI_GRID_NORMAL_BIAS(near, spacing) ((near) ? u_GIField.NearBias.x : ST_GI_GATHER_NORMAL_BIAS * (spacing))
+#define ST_GI_GRID_VIEW_BIAS(near, spacing) ((near) ? u_GIField.NearBias.y : ST_GI_GATHER_VIEW_BIAS * (spacing))
+#else
+#define ST_GI_GRID_ORIGIN(near) u_GIField.FieldOrigin.xyz
+#define ST_GI_GRID_SPACING(near) u_GIField.FieldOrigin.w
+#define ST_GI_GRID_SIZE(near) int3(u_GIField.FieldSize.xyz)
+#define ST_GI_GRID_TEXEL(near) u_GIField.FieldTexel.xyz
+#define ST_GI_GRID_NORMAL_BIAS(near, spacing) (ST_GI_GATHER_NORMAL_BIAS * (spacing))
+#define ST_GI_GRID_VIEW_BIAS(near, spacing) (ST_GI_GATHER_VIEW_BIAS * (spacing))
+#endif
+
+// Where a grid's textures hold one of its probes (they are toroidal: a scroll keeps every probe's texels): probe + the grid's
+// texel offset less the grid where it passes it (both lie in [0, grid), so one subtraction does).
+int3 GetStoredProbe(bool near, int3 probe)
 {
-	int3 grid = int3(u_GIField.FieldSize.xyz);
-	int3 stored = probe + u_GIField.FieldTexel.xyz;
+	int3 grid = ST_GI_GRID_SIZE(near);
+	int3 stored = probe + ST_GI_GRID_TEXEL(near);
 	return stored - select(stored >= grid, grid, int3(0, 0, 0));
 }
 
-// `probe` is where the textures hold it (GetFieldTexelProbe).
-float4 ReadStoredAmbientCube(int3 probe, float3 normal)
+// A grid's textures (functions, not macros: a ternary would load from both).
+float4 LoadProbeCube(bool near, int3 texel)
+{
+#ifdef ST_GI_FIELD_NEAR_PROBES
+	if (near)
+		return u_GINearCubes.Load(int4(texel, 0));
+#endif
+	return u_GIFieldCubes.Load(int4(texel, 0));
+}
+
+float4 LoadProbeValidity(bool near, int3 probe)
+{
+#ifdef ST_GI_FIELD_NEAR_PROBES
+	if (near)
+		return u_GINearValidity.Load(int4(probe, 0));
+#endif
+	return u_GIFieldValidity.Load(int4(probe, 0));
+}
+
+uint LoadProbeDepth(bool near, int4 texel)
+{
+#ifdef ST_GI_FIELD_NEAR_PROBES
+	if (near)
+		return u_GINearDepth.Load(texel);
+#endif
+	return u_GIFieldDepth.Load(texel);
+}
+
+// A probe's ambient cube read along a normal: n.x^2 E(+-X) + n.y^2 E(+-Y) + n.z^2 E(+-Z), the faces picked by the normal's signs
+// (rgb irradiance over pi times ST_GI_RADIANCE_SCALE, a the sky share). `probe` is where its grid's textures hold it
+// (GetStoredProbe).
+float4 ReadStoredAmbientCube(int3 probe, float3 normal, bool near)
 {
 	int3 base = int3(probe.x * 3, probe.y * 2, probe.z);
 	float3 squared = normal * normal;
-	float4 x = u_GIFieldCubes.Load(int4(base + (normal.x >= 0.0 ? int3(0, 0, 0) : int3(1, 0, 0)), 0));
-	float4 y = u_GIFieldCubes.Load(int4(base + (normal.y >= 0.0 ? int3(2, 0, 0) : int3(0, 1, 0)), 0));
-	float4 z = u_GIFieldCubes.Load(int4(base + (normal.z >= 0.0 ? int3(1, 1, 0) : int3(2, 1, 0)), 0));
+	float4 x = LoadProbeCube(near, base + (normal.x >= 0.0 ? int3(0, 0, 0) : int3(1, 0, 0)));
+	float4 y = LoadProbeCube(near, base + (normal.y >= 0.0 ? int3(2, 0, 0) : int3(0, 1, 0)));
+	float4 z = LoadProbeCube(near, base + (normal.z >= 0.0 ? int3(1, 1, 0) : int3(2, 1, 0)));
 	return squared.x * x + squared.y * y + squared.z * z;
 }
 
+// A cascade-0 probe of the field's grid (the probes view).
 float4 ReadAmbientCube(int3 gridProbe, float3 normal)
 {
-	return ReadStoredAmbientCube(GetFieldTexelProbe(gridProbe), normal);
+	return ReadStoredAmbientCube(GetStoredProbe(false, gridProbe), normal, false);
 }
 
 // A cascade-0 probe's irradiance for a shading normal (rgb irradiance over pi times ST_GI_RADIANCE_SCALE, a the sky share), never
@@ -83,10 +147,10 @@ float4 ReadAmbientCube(int3 gridProbe, float3 normal)
 // the axes glows around a sun patch on it; never black). The re-injection (GI/VoxelInject.comp) and the probes view read only the
 // cubes, at SRV 35 (they define ST_GI_FIELD_AMBIENT_CUBE): their weights are never negative, so the bounces' series rises to its
 // limit and stays there (the harmonics' negative lobes made it cycle by a rounding step, and still frames differed).
-// `probe` is where the textures hold it (GetFieldTexelProbe).
-float4 ReadProbeIrradiance(int3 probe, float3 normal)
+// `probe` is where its grid's textures hold it (GetStoredProbe).
+float4 ReadProbeIrradiance(int3 probe, float3 normal, bool near)
 {
-	float4 cube = ReadStoredAmbientCube(probe, normal);
+	float4 cube = ReadStoredAmbientCube(probe, normal, near);
 #ifdef ST_GI_FIELD_AMBIENT_CUBE
 	return cube;
 #else
@@ -98,7 +162,15 @@ float4 ReadProbeIrradiance(int3 probe, float3 normal)
 	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
 	[unroll]
 	for (uint coefficient = 0u; coefficient < 9u; coefficient++)
-		sum += basis[coefficient] * u_GIFieldHarmonics.Load(int4(probe.x * 3 + int(coefficient % 3u), probe.y * 3 + int(coefficient / 3u), probe.z, 0));
+	{
+		int4 texel = int4(probe.x * 3 + int(coefficient % 3u), probe.y * 3 + int(coefficient / 3u), probe.z, 0);
+		float4 harmonic;
+		if (near)
+			harmonic = u_GINearHarmonics.Load(texel);
+		else
+			harmonic = u_GIFieldHarmonics.Load(texel);
+		sum += basis[coefficient] * harmonic;
+	}
 	return max(sum, cube);
 #endif
 }
@@ -164,9 +236,9 @@ float GetFieldTransmittance(SamplerState repeat, float3 from, float3 to)
 
 // Whether a point lies before every ray of a cascade-0 probe around its direction hit anything (FieldReduce.comp's depth moments):
 // nearer than the nearest of the four texels of the probe's tile around the direction's octahedral point, each texel's mean
-// distance less twice its spread (meters). There the guard has nothing to find. `probe` is where the textures hold it
-// (GetFieldTexelProbe).
-bool LiesBeforeProbeHits(int3 probe, float3 probePosition, float3 target)
+// distance less twice its spread (meters). There the guard has nothing to find. `probe` is where its grid's textures hold it
+// (GetStoredProbe).
+bool LiesBeforeProbeHits(int3 probe, float3 probePosition, float3 target, bool near)
 {
 	float3 toTarget = target - probePosition;
 	float distance = length(toTarget);
@@ -177,10 +249,10 @@ bool LiesBeforeProbeHits(int3 probe, float3 probePosition, float3 target)
 	float2 coordinate = (EncodeOctahedral(toTarget / distance) * 0.5 + 0.5) * interior + 0.5;
 	int2 first = clamp(int2(floor(coordinate)), int2(0, 0), int2(ST_GI_FIELD_DEPTH_TEXELS - 2, ST_GI_FIELD_DEPTH_TEXELS - 2));
 	int2 origin = probe.xy * ST_GI_FIELD_DEPTH_TEXELS + first;
-	float2 a = UnpackHalf2x16(u_GIFieldDepth.Load(int4(origin, probe.z, 0)));
-	float2 b = UnpackHalf2x16(u_GIFieldDepth.Load(int4(origin + int2(1, 0), probe.z, 0)));
-	float2 c = UnpackHalf2x16(u_GIFieldDepth.Load(int4(origin + int2(0, 1), probe.z, 0)));
-	float2 d = UnpackHalf2x16(u_GIFieldDepth.Load(int4(origin + int2(1, 1), probe.z, 0)));
+	float2 a = UnpackHalf2x16(LoadProbeDepth(near, int4(origin, probe.z, 0)));
+	float2 b = UnpackHalf2x16(LoadProbeDepth(near, int4(origin + int2(1, 0), probe.z, 0)));
+	float2 c = UnpackHalf2x16(LoadProbeDepth(near, int4(origin + int2(0, 1), probe.z, 0)));
+	float2 d = UnpackHalf2x16(LoadProbeDepth(near, int4(origin + int2(1, 1), probe.z, 0)));
 	float4 nearest = float4(a.x, b.x, c.x, d.x) - 2.0 * sqrt(float4(a.y, b.y, c.y, d.y));
 	return distance <= min(min(nearest.x, nearest.y), min(nearest.z, nearest.w));
 }
@@ -214,15 +286,15 @@ float3 PushOutOfSolid(SamplerState repeat, float3 position)
 	return position;
 }
 
-// The eight cascade-0 probes around `biased` as the gather weighs them for a surface at `position` (SampleIrradianceField, below):
+// The eight probes of a grid around `biased` as the gather weighs them for a surface at `position` (SampleIrradianceField, below):
 // rgb their irradiance's weighted sum, a their sky shares'; total receives the weights' sum, reachable what they would give
 // before their visibility.
-float4 GatherFieldProbes(SamplerState repeat, float3 biased, float3 position, float3 geometricNormal, float3 shadingNormal, float3 seen,
-	out float total, out float reachable)
+float4 GatherFieldProbes(bool near, SamplerState repeat, float3 biased, float3 position, float3 geometricNormal, float3 shadingNormal,
+	float3 seen, out float total, out float reachable)
 {
-	float spacing = u_GIField.FieldOrigin.w;
-	int3 grid = int3(u_GIField.FieldSize.xyz);
-	float3 coordinate = (biased - u_GIField.FieldOrigin.xyz) / spacing - 0.5;
+	float spacing = ST_GI_GRID_SPACING(near);
+	int3 grid = ST_GI_GRID_SIZE(near);
+	float3 coordinate = (biased - ST_GI_GRID_ORIGIN(near)) / spacing - 0.5;
 	int3 base = int3(floor(coordinate));
 	float3 fraction = coordinate - float3(base);
 	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
@@ -235,10 +307,10 @@ float4 GatherFieldProbes(SamplerState repeat, float3 biased, float3 position, fl
 		int3 probe = base + offset;
 		if (any(probe < int3(0, 0, 0)) || any(probe >= grid))
 			continue;
-		float4 validity4 = u_GIFieldValidity.Load(int4(probe, 0));
+		float4 validity4 = LoadProbeValidity(near, probe);
 		float validity = validity4.r;
 		// Where the probe's light and distances were measured: moved off a surface it sat on (ProbeValidity.comp).
-		float3 probePosition = u_GIField.FieldOrigin.xyz + (float3(probe) + 0.5) * spacing + DecodeProbeMove(validity4, spacing);
+		float3 probePosition = ST_GI_GRID_ORIGIN(near) + (float3(probe) + 0.5) * spacing + DecodeProbeMove(validity4, spacing);
 		float3 toProbe = probePosition - position;
 		float facing = smoothstep(-0.05, 0.25, dot(toProbe * rsqrt(max(dot(toProbe, toProbe), 1e-8)), geometricNormal));
 		float3 trilinear3 = select(offset != int3(0, 0, 0), fraction, 1.0 - fraction);
@@ -247,55 +319,29 @@ float4 GatherFieldProbes(SamplerState repeat, float3 biased, float3 position, fl
 		if (weight <= 0.0)
 			continue;
 		// The guard marches only where the probe's rays around the point hit something before it.
-		int3 stored = GetFieldTexelProbe(probe);
-		if (!LiesBeforeProbeHits(stored, probePosition, seen))
+		int3 stored = GetStoredProbe(near, probe);
+		if (!LiesBeforeProbeHits(stored, probePosition, seen, near))
 			weight *= GetFieldTransmittance(repeat, probePosition, seen);
 		if (weight <= 0.0)
 			continue;
-		sum += weight * ReadProbeIrradiance(stored, shadingNormal);
+		sum += weight * ReadProbeIrradiance(stored, shadingNormal, near);
 		total += weight;
 	}
 	return sum;
 }
 
-// The field's irradiance over pi at a camera-relative surface point for a shading normal (luminance, times
-// ST_GI_RADIANCE_SCALE), .a the field's weight there (0 outside it, while pending or where no voxel level holds the point). The
-// eight cascade-0 probes around the point moved ST_GI_GATHER_NORMAL_BIAS spacings along its geometric normal, each weighted
-// trilinearly, by its validity, by whether it lies in front of the surface's plane and by whether the voxels between it and the
-// point let it see the point (GetFieldTransmittance, toward the moved point moved ST_GI_GATHER_VIEW_BIAS spacings more toward the
-// viewer and out of any solid it then lies in when pushOut, PushOutOfSolid: neither a surface's own voxels nor a perpendicular
-// one's beside it hide it; skipped where the point lies before every ray of the probe around it hit anything), then normalized.
-// The guard is the geometry itself: Chebyshev's bound on the probes' 64 depth directions blurred a contact's surfaces over 25
-// degrees and hid probes that see the point plainly (a floor point under the Cornell box's sphere, beside its tall box), and the
-// light there went black. Where the live probes in front of the point see less of it than ST_GI_GATHER_MIN_VISIBLE of the weight
-// they would give it (a junction, a wall between), the light fades with what they see rather than giving the few that see it
-// full weight; dead probes take no part (a probe inside an object over a contact says nothing about the floor beside it); a
-// point no probe sees takes no field light (dark, never the sky), but where a gap its voxels close hides it from them, the
-// light of the gap's opening toward the viewer (below). Every weight is continuous, so the light has no bands at cell
-// borders; where the probes cannot resolve a contact the voxels' edges still show (under the Cornell box's sphere a row of small
-// hard-edged dark notches, with lighter streaks beside them). openShare receives the cosine-weighted share of the sky it sees. viewDirection points toward
-// the viewer (the normal where there is none). pushOut moves the visibility point out of solids: drawn surfaces only.
-// Re-injection reads the field at voxels, some of them inside walls (the floor's face runs on under a wall), and moved out of the
-// solid such a point would take the light on the wall's far side into a sealed room.
-float4 SampleIrradianceField(SamplerState repeat, float3 position, float3 geometricNormal, float3 shadingNormal, float3 viewDirection,
-	bool pushOut, out float openShare)
+// One grid's irradiance at a point (SampleIrradianceField's, below, for the grid), `level` the finest voxel level holding it.
+float3 SampleProbeGrid(bool near, uint level, SamplerState repeat, float3 position, float3 geometricNormal, float3 shadingNormal,
+	float3 viewDirection, bool pushOut, out float openShare)
 {
-	openShare = 1.0;
-	float fieldWeight = GetFieldWeight(position);
-	// A point no voxel level holds is outside what the probes' marches saw: today's light, as outside the field. The field's
-	// reach stays where level 2 holds every point one scroll slab short (GlobalIllumination::ComputeLayout), so only a camera that
-	// moved on by more than a step before the slab was voxelized meets this.
-	uint level = FindFieldLevel(position, position);
-	if (fieldWeight <= 0.0 || level >= 3u)
-		return float4(0.0, 0.0, 0.0, 0.0);
-	float spacing = u_GIField.FieldOrigin.w;
-	float3 biased = position + geometricNormal * (ST_GI_GATHER_NORMAL_BIAS * spacing);
-	float3 seen = biased + viewDirection * (ST_GI_GATHER_VIEW_BIAS * spacing);
+	float spacing = ST_GI_GRID_SPACING(near);
+	float3 biased = position + geometricNormal * ST_GI_GRID_NORMAL_BIAS(near, spacing);
+	float3 seen = biased + viewDirection * ST_GI_GRID_VIEW_BIAS(near, spacing);
 	if (pushOut)
 		seen = PushOutOfSolid(repeat, seen);
 	float total;
 	float reachable;
-	float4 sum = GatherFieldProbes(repeat, biased, position, geometricNormal, shadingNormal, seen, total, reachable);
+	float4 sum = GatherFieldProbes(near, repeat, biased, position, geometricNormal, shadingNormal, seen, total, reachable);
 	float minimum = ST_GI_GATHER_MIN_VISIBLE * reachable;
 	float3 irradiance = total > 0.0 ? sum.rgb / max(total, minimum) : float3(0.0, 0.0, 0.0);
 	openShare = total > 0.0 ? sum.a / total : 0.0;
@@ -341,12 +387,12 @@ float4 SampleIrradianceField(SamplerState repeat, float3 position, float3 geomet
 		if (found)
 		{
 			float3 exitPoint = start + viewDirection * travelled;
-			float3 fallbackBiased = exitPoint + geometricNormal * (ST_GI_GATHER_NORMAL_BIAS * spacing);
-			float3 fallbackSeen = PushOutOfSolid(repeat, exitPoint + viewDirection * (ST_GI_GATHER_VIEW_BIAS * spacing));
+			float3 fallbackBiased = exitPoint + geometricNormal * ST_GI_GRID_NORMAL_BIAS(near, spacing);
+			float3 fallbackSeen = PushOutOfSolid(repeat, exitPoint + viewDirection * ST_GI_GRID_VIEW_BIAS(near, spacing));
 			float fallbackTotal;
 			float fallbackReachable;
-			float4 exitLight = GatherFieldProbes(repeat, fallbackBiased, position, geometricNormal, shadingNormal, fallbackSeen, fallbackTotal,
-				fallbackReachable);
+			float4 exitLight = GatherFieldProbes(near, repeat, fallbackBiased, position, geometricNormal, shadingNormal, fallbackSeen,
+				fallbackTotal, fallbackReachable);
 			if (fallbackTotal > 0.0)
 			{
 				float gap = ST_GI_GATHER_GAP_VOXELS * h;
@@ -358,6 +404,73 @@ float4 SampleIrradianceField(SamplerState repeat, float3 position, float3 geomet
 			}
 		}
 	}
+	return irradiance;
+}
+
+// The near probes' weight at a camera-relative point: 1 within their full extent around the camera, falling to 0 over their fade
+// (by the distance from the camera, as GetFieldWeight), 0 where they are not used this frame.
+float GetNearWeight(float3 position)
+{
+#ifdef ST_GI_FIELD_NEAR_PROBES
+	float3 margin = u_GIField.NearFade.xyz - abs(position);
+	return u_GIField.NearSize.w * saturate(min(margin.x, min(margin.y, margin.z)) / max(u_GIField.NearFade.w, 1e-4));
+#else
+	return 0.0;
+#endif
+}
+
+// The field's irradiance over pi at a camera-relative surface point for a shading normal (luminance, times
+// ST_GI_RADIANCE_SCALE), .a the field's weight there (0 outside it, while pending or where no voxel level holds the point). Of
+// each grid (the near probes where they reach, cascade 0's field beyond, both over the near probes' fade: GetNearWeight) the
+// eight probes around the point moved the grid's normal bias along its geometric normal (cascade 0's ST_GI_GATHER_NORMAL_BIAS
+// spacings, the near probes' RenderData::c_GINearGatherNormalBiasVoxels voxels, a little more), each weighted trilinearly, by its
+// validity, by whether it lies in front of the surface's plane and by whether the voxels between it and the point let it see the
+// point (GetFieldTransmittance, toward the moved point moved the grid's view bias more toward the viewer and out of any solid it
+// then lies in when pushOut, PushOutOfSolid: neither a surface's own voxels nor a perpendicular
+// one's beside it hide it; skipped where the point lies before every ray of the probe around it hit anything), then normalized.
+// The guard is the geometry itself: Chebyshev's bound on the probes' 64 depth directions blurred a contact's surfaces over 25
+// degrees and hid probes that see the point plainly (a floor point under the Cornell box's sphere, beside its tall box), and the
+// light there went black. Where the live probes in front of the point see less of it than ST_GI_GATHER_MIN_VISIBLE of the weight
+// they would give it (a junction, a wall between), the light fades with what they see rather than giving the few that see it
+// full weight; dead probes take no part (a probe inside an object over a contact says nothing about the floor beside it); a
+// point no probe sees takes no field light (dark, never the sky), but where a gap its voxels close hides it from them, the
+// light of the gap's opening toward the viewer (below). Every weight is continuous, so the light has no bands at cell
+// borders; where the probes cannot resolve a contact the voxels' edges still show (under the Cornell box's sphere a row of small
+// hard-edged dark notches, with lighter streaks beside them). openShare receives the cosine-weighted share of the sky it sees. viewDirection points
+// toward the viewer (the normal where there is none). pushOut moves the visibility point out of solids: drawn surfaces only.
+// Re-injection reads the field at voxels, some of them inside walls (the floor's face runs on under a wall), and moved out of the
+// solid such a point would take the light on the wall's far side into a sealed room.
+float4 SampleIrradianceField(SamplerState repeat, float3 position, float3 geometricNormal, float3 shadingNormal, float3 viewDirection,
+	bool pushOut, out float openShare)
+{
+	openShare = 1.0;
+	float fieldWeight = GetFieldWeight(position);
+	// A point no voxel level holds is outside what the probes' marches saw: today's light, as outside the field. The field's
+	// reach stays where level 2 holds every point one scroll slab short (GlobalIllumination::ComputeLayout), so only a camera that
+	// moved on by more than a step before the slab was voxelized meets this.
+	uint level = FindFieldLevel(position, position);
+	if (fieldWeight <= 0.0 || level >= 3u)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	// The near probes where they reach, cascade 0's field beyond, both across the near probes' fade: the finer probes resolve
+	// what the field blurs or leaks (they differ by up to a third on floors by walls), so the fade moves the light over to
+	// theirs gradually as the camera comes near.
+	// (Re-injection and the probes view, which read cascade 0's field alone, compile none of the near probes' code.)
+#ifdef ST_GI_FIELD_NEAR_PROBES
+	float nearWeight = GetNearWeight(position);
+	float3 irradiance = float3(0.0, 0.0, 0.0);
+	if (nearWeight < 1.0)
+		irradiance = SampleProbeGrid(false, level, repeat, position, geometricNormal, shadingNormal, viewDirection, pushOut, openShare);
+	if (nearWeight > 0.0)
+	{
+		float nearOpenShare;
+		float3 nearIrradiance = SampleProbeGrid(true, level, repeat, position, geometricNormal, shadingNormal, viewDirection, pushOut,
+			nearOpenShare);
+		irradiance = lerp(irradiance, nearIrradiance, nearWeight);
+		openShare = lerp(openShare, nearOpenShare, nearWeight);
+	}
+#else
+	float3 irradiance = SampleProbeGrid(false, level, repeat, position, geometricNormal, shadingNormal, viewDirection, pushOut, openShare);
+#endif
 	return float4(irradiance, fieldWeight);
 }
 

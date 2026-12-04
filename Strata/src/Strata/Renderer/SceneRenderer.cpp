@@ -416,6 +416,11 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The local shadow atlas's depth ranges (Include/AreaShadows.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(59),          // The rect lights' screen-space shadow masks (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(60),          // The rect lights' back faces (Include/AreaShadows.slang)
+			// The GI's near probes (Include/GIField.slang): their harmonics, ambient cubes, validity and depth moments.
+			nvrhi::BindingLayoutItem::Texture_SRV(61),
+			nvrhi::BindingLayoutItem::Texture_SRV(62),
+			nvrhi::BindingLayoutItem::Texture_SRV(63),
+			nvrhi::BindingLayoutItem::Texture_SRV(64),
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -1110,7 +1115,7 @@ namespace Strata
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
 		nvrhi::ITexture* screenReflections = GetBoundScreenReflections();
 		nvrhi::ITexture* sceneColor = GetBoundSceneColor();
-		const std::array<nvrhi::ITexture*, 7> giTextures = GetBoundGITextures();
+		const std::array<nvrhi::ITexture*, 11> giTextures = GetBoundGITextures();
 
 		// The shadow pass reads the same resources except for its own draw list (and never the shadow maps it draws into).
 		nvrhi::ITexture* screenShadows = GetBoundScreenShadows();
@@ -1142,6 +1147,10 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(40, giTextures[4], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(54, giTextures[5], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(55, giTextures[6], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(61, giTextures[7], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(62, giTextures[8], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(63, giTextures[9], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
+				nvrhi::BindingSetItem::Texture_SRV(64, giTextures[10], nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(56, Renderer::GetAreaLightTable(), nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
 					nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(57, m_LightShapeBuffer),

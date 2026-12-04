@@ -227,6 +227,10 @@ strata_add_shaders(Strata_Renderer
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"
 		"Effects/SceneColorCopy.comp|Effects/SceneColorCopyFallback.comp|ST_SCENE_COLOR_FALLBACK"
 		"PostProcess/FXAA.frag|PostProcess/FXAAWideSubpixel.frag|ST_FXAA_WIDE_SUBPIXEL"
+		"GI/ProbeValidity.comp|GI/ProbeValidityNear.comp|ST_GI_NEAR_PASS"
+		"GI/ProbeWeights.comp|GI/ProbeWeightsNear.comp|ST_GI_NEAR_PASS"
+		"GI/CascadeMarch.comp|GI/CascadeMarchNear.comp|ST_GI_NEAR_PASS"
+		"GI/FieldReduce.comp|GI/FieldReduceNear.comp|ST_GI_NEAR_PASS"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
 	INVARIANT_POSITION
 		Scene/Mesh.vert)

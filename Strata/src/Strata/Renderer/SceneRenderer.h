@@ -2234,9 +2234,10 @@ namespace Strata
 		bool RecordGlobalIlluminationLight(nvrhi::ICommandList* commandList);
 		void SubmitGlobalIlluminationReadback();
 		void ResolveGlobalIlluminationCounters(bool wait);
-		// What the scene binding sets bind at SRV 35, 37, 38-40, 54 and 55: the field's harmonics, cascade 0's validity, voxel
-		// levels 0-2's material, the probes' depth moments and the field's ambient cubes once made, else the black 3D textures.
-		std::array<nvrhi::ITexture*, 7> GetBoundGITextures() const;
+		// What the scene binding sets bind at SRV 35, 37, 38-40, 54, 55 and 61-64: the field's harmonics, cascade 0's validity, voxel
+		// levels 0-2's material, the probes' depth moments, the field's ambient cubes and the near probes' harmonics, ambient cubes,
+		// validity and depth moments once made, else the black (or zero) 3D textures.
+		std::array<nvrhi::ITexture*, 11> GetBoundGITextures() const;
 	private:
 		SceneRendererSpecification m_Specification;
 		nvrhi::IDevice* m_Device = nullptr;
@@ -3170,7 +3171,7 @@ namespace Strata
 		// The frame's forward passes read the field: it is joined into the image (ReflectionParams.y) or a GI view shows it,
 		// which samples it also where no field ran (weight 0: today's light). They draw with PipelineKey::Field.
 		bool m_FieldFrame = false;
-		std::array<nvrhi::ITexture*, 7> m_BoundGITextures = {};
+		std::array<nvrhi::ITexture*, 11> m_BoundGITextures = {};
 	};
 
 }

@@ -28,9 +28,9 @@ what each one costs:
 | Screen-space reflections (scenes that use them) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
 | Motion blur samples (scenes with motion blur) | Off | 8 | 12 | 16 |
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
-| Global illumination (experimental; scenes that use it) | Off | Off | High | High |
-| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 805 MiB | 2.11 GiB |
-| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 1.97 GiB | 2.36 GiB |
+| Global illumination (experimental; scenes that use it) | Off | Off | High | Ultra |
+| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 805 MiB | 2.2 GiB |
+| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 1.97 GiB | 2.44 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -68,8 +68,11 @@ what each one costs:
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
   about 28 MiB of GPU memory per view, High a finer one for about 186 MiB and several milliseconds of GPU time at 3840 x
-  2160 (the `GPU.RadianceCascades` stage). High's cost was measured on one Windows machine with an NVIDIA GPU only: on
-  integrated and Apple GPUs choose Low until measured there.
+  2160 (the `GPU.RadianceCascades` stage). Ultra (the Ultra preset's) adds probes twice as fine within about 6 m of the
+  camera: walls and corners nearby show fewer blotches and follow the light more closely, for about 89 MiB and 4 ms more
+  (8.3 ms in that stage against High's 4.7 in the sun room at 3840 x 2160); as the camera walks up to a wall its light
+  moves over to the finer probes' within about 0.7 m. The costs were measured on one Windows machine with an NVIDIA GPU
+  only: on integrated and Apple GPUs choose Low until measured there.
 - **Motion blur samples** apply only to scenes whose Post Process turns motion blur on (it is off by default, and in the
   template and the samples): more samples show less streak noise where things move fast, for GPU time in the
   `GPU.MotionBlur` stage. Its targets take 12 bytes a pixel (24 MiB at 1920 x 1080, 97 MiB at 3840 x 2160), which the

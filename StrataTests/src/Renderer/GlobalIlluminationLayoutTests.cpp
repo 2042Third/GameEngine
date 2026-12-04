@@ -110,6 +110,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.FieldFade == 2.0f);
 		CHECK(high.BatchVoxels == 262144);
 		CHECK(high.GetRaysPerFrame() == 10506240);
+		CHECK(high.NearProbes.Cascades.empty());
 
 		const GlobalIlluminationLayout low = GetLayout(GlobalIlluminationLevel::Low);
 		REQUIRE(low.Levels.size() == 3);
@@ -135,6 +136,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		// Low's scratch is one level: a 64^3 batch would not fit its 64 x 32 x 64 levels' worth.
 		CHECK(low.BatchVoxels == 131072);
 		CHECK(low.GetRaysPerFrame() == 1152000);
+		CHECK(low.NearProbes.Cascades.empty());
 	}
 
 	TEST_CASE("Memory adds up")
@@ -153,8 +155,15 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.WorkItems == 1572864);
 		CHECK(high.Regions == 196640);
 		CHECK(high.Movers == 3200000); // 512 bricks: 512 voxels of 12 bytes and two records of 48 each, and 64 boxes of 80
+		CHECK(high.NearProbes == 0);
 		CHECK(high.GetTotal() == 195012208);
 		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 195012208);
+		// Ultra: High's and the near probes: the finest near cascade's 100,352 probes of 828 bytes (cascade 0's validity, weights,
+		// faces, depth tile, harmonics, history state and means, but the frame's faces) and the texel bound in those's place;
+		// 12,544 probes of 64 rays and 1,568 of 256, with their validity and weights.
+		const GlobalIlluminationMemory ultra = GetLayout(GlobalIlluminationLevel::Ultra).GetMemory();
+		CHECK(ultra.NearProbes == 92894600);
+		CHECK(ultra.GetTotal() == 195012208 + 92894600);
 
 		const GlobalIlluminationMemory low = GetLayout(GlobalIlluminationLevel::Low).GetMemory();
 		CHECK(low.VoxelLevels == 7864320);
@@ -170,6 +179,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(low.WorkItems == 1572864);
 		CHECK(low.Regions == 196640);
 		CHECK(low.Movers == 1602560); // 256 bricks
+		CHECK(low.NearProbes == 0);
 		CHECK(low.GetTotal() == 29505144);
 	}
 
@@ -443,6 +453,98 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(movedTexel.z == (texel.z + grid.z - snapProbes) % grid.z);
 		// Far from the origin and below zero the texel stays inside the grid.
 		CHECK(glm::all(glm::lessThan(GlobalIllumination::GetFieldTexel(layout, glm::i64vec3(-40001, 7, 39999)), grid)));
+	}
+
+	TEST_CASE("Ultra's near probes")
+	{
+		// High's layout, and the field's cascades but the top at half their spacings, grids and intervals, nested in the field, the
+		// last marching on to the top cascade's start, each tracing the rays of the field's cascade of its index; their texels
+		// toroidal as the field's.
+		const GlobalIlluminationLayout high = GetLayout(GlobalIlluminationLevel::High);
+		const GlobalIlluminationLayout layout = GetLayout(GlobalIlluminationLevel::Ultra);
+		REQUIRE(layout.Cascades.size() == high.Cascades.size());
+		REQUIRE(layout.Levels.size() == high.Levels.size());
+		for (size_t k = 0; k < high.Cascades.size(); k++)
+		{
+			CHECK(layout.Cascades[k].Spacing == high.Cascades[k].Spacing);
+			CHECK(layout.Cascades[k].Grid == high.Cascades[k].Grid);
+			CHECK(layout.Cascades[k].DirectionsPerAxis == high.Cascades[k].DirectionsPerAxis);
+			CHECK(layout.Cascades[k].IntervalStart == high.Cascades[k].IntervalStart);
+			CHECK(layout.Cascades[k].IntervalEnd == high.Cascades[k].IntervalEnd);
+			CHECK(layout.Cascades[k].SubRays == high.Cascades[k].SubRays);
+		}
+		CHECK(layout.FieldExtent == high.FieldExtent);
+		CHECK(layout.Bounces == high.Bounces);
+		// The field's cascades' 10,506,240 and the near cascades': 100,352 probes of 64 rays, 12,544 of 64 directions and 1,568 of
+		// 256, both of 2 x 2 rays each.
+		CHECK(layout.GetRaysPerFrame() == 21745664);
+
+		const std::vector<ExpectedCascade> expected = {
+			{ 0.25f, { 56, 32, 56 }, 64, 0.0f, 0.25f, 0.0f, 0.25f, 0, 1 },
+			{ 0.5f, { 28, 16, 28 }, 64, 0.25f, 1.0f, 0.25f, 0.5f, 0, 2 },
+			{ 1.0f, { 14, 8, 14 }, 256, 1.0f, 8.0f, 1.0f, 1.0f, 1, 2 },
+		};
+		const NearProbeLayout& nearLayout = layout.NearProbes;
+		CHECK(nearLayout.Snap == 1.0f);
+		CHECK(nearLayout.FullExtent == glm::vec2(5.5f, 2.5f));
+		CHECK(nearLayout.Fade == 0.7f);
+		REQUIRE(nearLayout.Cascades.size() == expected.size());
+		REQUIRE(nearLayout.Cascades.size() + 1 == layout.Cascades.size());
+		const glm::vec3 nearExtent = glm::vec3(nearLayout.Cascades.front().Grid) * nearLayout.Cascades.front().Spacing;
+		for (size_t k = 0; k < expected.size(); k++)
+		{
+			CAPTURE(k);
+			const ProbeCascadeLayout& cascade = nearLayout.Cascades[k];
+			const ExpectedCascade& want = expected[k];
+			CHECK(cascade.Spacing == want.Spacing);
+			CHECK(cascade.Grid == want.Grid);
+			CHECK(cascade.DirectionsPerAxis * cascade.DirectionsPerAxis == want.Directions);
+			CHECK(cascade.IntervalStart == want.Start);
+			CHECK(cascade.IntervalEnd == want.End);
+			CHECK(cascade.LeadIn == want.LeadIn);
+			CHECK(cascade.Overlap == want.Overlap);
+			CHECK(cascade.MinimumLevel == want.MinimumLevel);
+			CHECK(cascade.SubRays == want.SubRays);
+			// Every near cascade covers the same grid; each continues where the next starts (the last, the top cascade).
+			CHECK(glm::vec3(cascade.Grid) * cascade.Spacing == nearExtent);
+			const ProbeCascadeLayout& parent = k + 1 < nearLayout.Cascades.size() ? nearLayout.Cascades[k + 1] : layout.Cascades.back();
+			CHECK(parent.IntervalStart == cascade.IntervalEnd);
+			CHECK(parent.DirectionsPerAxis == (k == 0 ? cascade.DirectionsPerAxis : 2 * cascade.DirectionsPerAxis));
+		}
+		CHECK(nearLayout.Snap == nearLayout.Cascades.back().Spacing);
+		const double spacing = static_cast<double>(nearLayout.Cascades.front().Spacing);
+		const double snap = static_cast<double>(nearLayout.Snap);
+		const glm::dvec3 extent(nearExtent);
+		// Their reach (full weight and fade) keeps the eight probes around a lookup point moved the gather's normal bias off a surface
+		// inside the finest grid with the camera half a step off its center, and inside the field's full weight.
+		const double bias = static_cast<double>(RenderData::c_GINearGatherNormalBiasVoxels * layout.Levels.front().VoxelSize);
+		const glm::dvec2 room(extent.x * 0.5 - 0.5 * spacing - 0.5 * snap - bias, extent.y * 0.5 - 0.5 * spacing - 0.5 * snap - bias);
+		CHECK(static_cast<double>(nearLayout.FullExtent.x + nearLayout.Fade) <= room.x + 1e-6);
+		CHECK(static_cast<double>(nearLayout.FullExtent.y + nearLayout.Fade) <= room.y + 1e-6);
+		CHECK(nearLayout.FullExtent.x + nearLayout.Fade <= layout.FieldFullExtent.x);
+		CHECK(nearLayout.FullExtent.y + nearLayout.Fade <= layout.FieldFullExtent.y);
+		for (const glm::dvec3 camera : { glm::dvec3(0.3, -0.7, 1.1), glm::dvec3(-1234.26, 17.5, 9876.74), glm::dvec3(0.0) })
+		{
+			CAPTURE(camera);
+			const glm::dvec3 minimum = GlobalIllumination::GetNearMinimum(layout, camera);
+			const glm::dvec3 center = minimum + extent * 0.5;
+			CHECK(glm::all(glm::lessThanEqual(glm::abs(camera - center), glm::dvec3(0.5 * snap + 1e-9))));
+			// On the last near cascade's steps, so every near probe keeps its world place.
+			CHECK(glm::all(glm::lessThan(glm::abs(minimum / snap - glm::round(minimum / snap)), glm::dvec3(1e-9))));
+			const glm::i64vec3 index = GlobalIllumination::GetNearProbeIndex(layout, minimum);
+			CHECK(glm::all(glm::equal(glm::dvec3(index) * spacing, minimum)));
+			const glm::uvec3 grid = nearLayout.Cascades.front().Grid;
+			const glm::uvec3 texel = GlobalIllumination::GetNearTexel(layout, index);
+			CHECK(glm::all(glm::lessThan(texel, grid)));
+			// A step of the snap moves the texel by the snap's probes, wrapped.
+			const glm::dvec3 moved = GlobalIllumination::GetNearMinimum(layout, camera + glm::dvec3(snap, 0.0, -snap));
+			const glm::i64vec3 movedIndex = GlobalIllumination::GetNearProbeIndex(layout, moved);
+			const int64_t snapProbes = static_cast<int64_t>(std::llround(snap / spacing));
+			CHECK(movedIndex == index + glm::i64vec3(snapProbes, 0, -snapProbes));
+			const glm::uvec3 movedTexel = GlobalIllumination::GetNearTexel(layout, movedIndex);
+			CHECK(movedTexel.x == (texel.x + snapProbes) % grid.x);
+			CHECK(movedTexel.z == (texel.z + grid.z - snapProbes) % grid.z);
+		}
 	}
 
 	TEST_CASE("The field stays centred on the camera")

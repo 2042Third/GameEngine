@@ -4559,8 +4559,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// Where the back wall meets the side walls and the ceiling, and the ceiling the side walls (every bounce, settled), the light
 		// on either face may fall toward the junction, but no point within c_Reach of it is darker than c_MinRatio of the point a
 		// voxel (0.1 m) farther from it: a gather whose visibility point lay in the perpendicular face's voxels drew a black line
-		// a voxel wide along every concave corner, beaded at voxel spacing. Points the camera does not see are left out. At High;
-		// Low is measured and reported.
+		// a voxel wide along every concave corner, beaded at voxel spacing. Points the camera does not see are left out. At High and
+		// Ultra (whose near probes reach the corners the camera sees by the ceiling); Low is measured and reported.
 		constexpr float c_MinRatio = 0.5f;
 		constexpr float c_Reach = 0.2f;
 		constexpr float c_Edge = 2.75f;
@@ -4593,14 +4593,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 			{ "ceiling by the green wall", 1, c_Height, 0, c_Edge, -1.0f, 2, -c_Edge + 0.3f, c_Edge - 0.3f },
 			{ "green wall by the ceiling", 0, c_Edge, 1, c_Height, -1.0f, 2, -c_Edge + 0.3f, c_Edge - 0.3f },
 		};
-		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Low })
 		{
-			const std::string levelName = level == GlobalIlluminationLevel::High ? "High" : "Low";
+			const std::string levelName = RendererQuality::GlobalIlluminationLevelToString(level);
 			CAPTURE(levelName);
 			const CornellView view = RenderCornellView(level);
 			for (const Junction& junction : junctions)
 			{
-				INFO(junction.Name);
+				INFO(std::string(junction.Name));
 				const auto pointAt = [&](float away, float along)
 				{
 					glm::vec3 point(0.0f);
@@ -4632,7 +4632,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 				MESSAGE(levelName << ", " << std::string(junction.Name) << ": " << measured << " points, the darkest against the point 0.1 m "
 					<< "farther from the corner " << lowest << " of it, at (" << lowestAt.x << ", " << lowestAt.y << ", " << lowestAt.z << ")");
 				CHECK(measured > 200);
-				if (level == GlobalIlluminationLevel::High)
+				if (level != GlobalIlluminationLevel::Low)
 					CHECK(lowest >= c_MinRatio);
 			}
 		}
@@ -5011,6 +5011,320 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 			const CornellView with = RenderCornellView(GlobalIlluminationLevel::High, true);
 			const CornellView without = RenderCornellView(GlobalIlluminationLevel::High, false);
 			compare("the Cornell box", with.Image, without.Image);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+namespace
+{
+	// A scene's gi view with every bounce after `frames` frames (the same frames for each renderer: their fields are the same),
+	// with the near probes or without them (Ultra or High: NearLevel): the view as the Cornell box's, where the near
+	// probes' weight reaches 0 from the camera per axis, and whether the gather read them.
+	struct NearView
+	{
+		CornellView View;
+		glm::vec3 Reach { 0.0f };
+		bool Used = false;
+	};
+
+	// Ultra, whose layout is High's and the near probes, or High: the same field with the near probes or without.
+	GlobalIlluminationLevel NearLevel(bool nearProbes)
+	{
+		return nearProbes ? GlobalIlluminationLevel::Ultra : GlobalIlluminationLevel::High;
+	}
+
+	NearView RenderNearView(Scene& scene, const SceneCamera& camera, bool nearProbes, uint32_t frames)
+	{
+		const SceneRendererSpecification specification = RoomSpecification(NearLevel(nearProbes), 1.0f);
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
+		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+		NearView nearView;
+		CornellView& view = nearView.View;
+		view.Camera = camera;
+		for (uint32_t frame = 0; frame < frames; frame++)
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+		REQUIRE(renderer->GetStats().GlobalIlluminationSettled);
+		REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), view.Image));
+		REQUIRE(view.Image.Format == nvrhi::Format::RGBA16_FLOAT);
+		view.Positions = ReadRelativePositions(*renderer, view.Camera);
+		for (std::optional<glm::vec3>& position : view.Positions)
+		{
+			if (position)
+				*position += view.Camera.Position;
+		}
+		view.Origin = view.Camera.Position + glm::vec3(renderer->GetGlobalIlluminationFieldConstants().FieldOrigin);
+		view.Spacing = FirstSpacing(GlobalIlluminationLevel::High);
+		nearView.Reach = glm::vec3(renderer->GetGlobalIlluminationFieldConstants().NearFade);
+		nearView.Used = renderer->GetGlobalIlluminationFieldConstants().NearSize.w > 0.0f;
+		renderer.reset();
+		CollectReleases();
+		return nearView;
+	}
+
+	constexpr uint32_t c_NearFrames = RenderData::c_GIMaxSettleFrames + 8;
+}
+
+TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
+{
+	TEST_CASE("Beyond the near probes' reach the light is cascade 0's, bit for bit")
+	{
+		// Ultra's near probes (GlobalIlluminationLayout::NearProbes) write only their own textures, and the gather blends them in
+		// by a weight that is 0 beyond their reach: there the Cornell box's gi view (its back wall 7.35 m from the camera) is
+		// High's to the bit, and within it they change the light.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		BuildCornellBox(scene, assets);
+		const SceneCamera camera = CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
+		const NearView nearWith = RenderNearView(scene, camera, true, c_NearFrames);
+		const NearView nearWithout = RenderNearView(scene, camera, false, c_NearFrames);
+		CHECK(nearWith.Used);
+		CHECK_FALSE(nearWithout.Used);
+		const CornellView& with = nearWith.View;
+		const CornellView& without = nearWithout.View;
+		const glm::vec3 reach = nearWith.Reach;
+		REQUIRE(reach.x > 0.0f);
+		uint32_t beyond = 0;
+		uint32_t beyondDiffering = 0;
+		uint32_t within = 0;
+		uint32_t withinDiffering = 0;
+		for (uint32_t y = 0; y < with.Image.Height; y++)
+		{
+			for (uint32_t x = 0; x < with.Image.Width; x++)
+			{
+				const std::optional<glm::vec3>& position = with.Positions[static_cast<size_t>(y) * with.Image.Width + x];
+				if (!position)
+					continue;
+				const glm::vec3 relative = glm::abs(*position - camera.Position);
+				const size_t offset = (static_cast<size_t>(y) * with.Image.Width + x) * 4 * sizeof(uint16_t);
+				const bool differs = std::memcmp(with.Image.Pixels.data() + offset, without.Image.Pixels.data() + offset, 4 * sizeof(uint16_t)) != 0;
+				// A margin of a centimetre around the edge of their reach: positions from depth are not exact.
+				if (relative.x >= reach.x + 0.01f || relative.y >= reach.y + 0.01f || relative.z >= reach.z + 0.01f)
+				{
+					beyond++;
+					beyondDiffering += differs ? 1 : 0;
+				}
+				else if (relative.x < reach.x - 1.0f && relative.y < reach.y - 1.0f && relative.z < reach.z - 1.0f)
+				{
+					within++;
+					withinDiffering += differs ? 1 : 0;
+				}
+			}
+		}
+		MESSAGE("beyond their reach " << beyondDiffering << " of " << beyond << " pixels differ, within it " << withinDiffering << " of " << within);
+		CHECK(beyond > 50000);
+		CHECK(beyondDiffering == 0);
+		CHECK(within > 50000);
+		CHECK(withinDiffering > within / 2);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The near probes take the blotches off the sun room's walls")
+	{
+		// The sun room's walls, ceiling and window wall (all within the near probes' full weight) in the gi view, settled: each
+		// region's light against a quadratic fit over it (QuadraticResidual), the regions' mean, over 8 frames after 32 more (as
+		// "The field's history takes the blotches away"). Cascade 0's probes, 0.5 m apart, leave clouds and patches a spacing
+		// wide that no history removes (their places and the gather's weights); the near probes, 0.25 m apart and continued by
+		// parents twice as fine, leave at most c_Gain of them (measured: 2.89% against 3.72%, Ultra against High).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_LaterFrames = 32;
+		constexpr float c_Bound = 0.03f;
+		constexpr float c_Gain = 0.8f; // Ultra's residual at most this share of High's
+		SceneTestAssets assets;
+		Scene scene;
+		BuildSunRoom(scene, assets, DefaultRoom());
+		const SceneCamera camera = RoomCamera();
+		const std::vector<glm::vec4> regions = { { 0.03f, 0.3f, 0.22f, 0.6f }, { 0.76f, 0.35f, 0.97f, 0.62f }, { 0.3f, 0.03f, 0.7f, 0.17f },
+			{ 0.28f, 0.3f, 0.4f, 0.58f }, { 0.59f, 0.3f, 0.68f, 0.48f } };
+		std::array<float, 2> largest = {};
+		for (const bool nearProbes : { true, false })
+		{
+			CAPTURE(nearProbes);
+			const SceneRendererSpecification specification = RoomSpecification(NearLevel(nearProbes), 1.0f);
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
+			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+			uint32_t firstSettled = 0;
+			std::vector<float> residuals;
+			for (uint32_t frame = 1; frame <= RenderData::c_GIMaxSettleFrames + c_LaterFrames + 8 && residuals.size() < 8; frame++)
+			{
+				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+				if (renderer->GetStats().GlobalIlluminationSettled && firstSettled == 0)
+					firstSettled = frame;
+				if (firstSettled == 0 || frame < firstSettled + c_LaterFrames)
+					continue;
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				float sum = 0.0f;
+				for (const glm::vec4& region : regions)
+					sum += QuadraticResidual(image, region);
+				residuals.push_back(sum / static_cast<float>(regions.size()));
+			}
+			REQUIRE(residuals.size() == 8);
+			largest[nearProbes ? 0 : 1] = *std::max_element(residuals.begin(), residuals.end());
+			MESSAGE(std::string(nearProbes ? "with" : "without") << " the near probes: the regions' mean residual " << 100.0f * *std::min_element(residuals.begin(),
+				residuals.end()) << "% to " << 100.0f * largest[nearProbes ? 0 : 1] << "% over 8 frames");
+			renderer.reset();
+			CollectReleases();
+		}
+		CHECK(largest[0] <= c_Bound);
+		CHECK(largest[0] <= c_Gain * largest[1]);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The near probes follow the one-bounce reference into the sun room's corners")
+	{
+		// One bounce, settled, from the room camera: the light on the walls, the ceiling and the floor along lines running into the
+		// window wall's corners (and on the window wall into the side walls' corners), 0.05 m to 1 m from them, against
+		// SunRoomReference (exact). Reported per line with and without the near probes (Ultra and High); the near probes' mean
+		// error in log2 over the lines stays within c_Gain of the error without them (measured: 0.180 against 0.397).
+		constexpr double c_Gain = 0.6;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const SunRoomOptions room = DefaultRoom();
+		struct Line
+		{
+			const char* Name;
+			glm::vec3 Corner;
+			glm::vec3 Away;
+			glm::vec3 Normal;
+		};
+		const std::vector<Line> lines = {
+			{ "east wall into the window wall", { -7.0f, 1.5f, 1.0f }, { 0.0f, 0.0f, -1.0f }, { -1.0f, 0.0f, 0.0f } },
+			{ "west wall into the window wall", { -13.0f, 1.5f, 1.0f }, { 0.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, 0.0f } },
+			{ "window wall into the west wall", { -13.0f, 1.5f, 1.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, -1.0f } },
+			{ "window wall into the east wall", { -7.0f, 1.5f, 1.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, -1.0f } },
+			{ "ceiling into the window wall", { -10.0f, 3.0f, 1.0f }, { 0.0f, 0.0f, -1.0f }, { 0.0f, -1.0f, 0.0f } },
+			{ "window wall into the ceiling", { -11.5f, 3.0f, 1.0f }, { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, -1.0f } },
+			{ "east wall into the ceiling", { -7.0f, 3.0f, -1.0f }, { 0.0f, -1.0f, 0.0f }, { -1.0f, 0.0f, 0.0f } },
+			{ "west wall into the floor", { -13.0f, 0.1f, -1.0f }, { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } },
+		};
+		const std::array<float, 9> distances = { 0.05f, 0.1f, 0.15f, 0.2f, 0.3f, 0.4f, 0.5f, 0.7f, 1.0f };
+		std::vector<RoomPoint> points;
+		for (const Line& line : lines)
+		{
+			for (const float distance : distances)
+				points.push_back({ fmt::format("{} {:.2f} m", line.Name, distance), line.Corner + line.Away * distance, line.Normal });
+		}
+		const std::vector<glm::vec3> references = References(room, points);
+		std::array<std::vector<glm::vec3>, 2> measured;
+		for (const bool nearProbes : { true, false })
+		{
+			const SceneRendererSpecification specification = RoomSpecification(NearLevel(nearProbes), 0.0f);
+			RoomRender render(room, c_RoomSize, specification);
+			measured[nearProbes ? 0 : 1] = render.Measure(RoomCamera(), points, c_NearFrames);
+		}
+		CollectReleases();
+		std::array<double, 2> error = {};
+		std::string table = "the sun room's lines into its corners, one bounce: reference, with the near probes, without (log2 errors)";
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			const float reference = std::max(Luminance(references[index]), 1e-6f);
+			const float with = std::max(Luminance(measured[0][index]), 1e-6f);
+			const float without = std::max(Luminance(measured[1][index]), 1e-6f);
+			const double withError = std::log2(static_cast<double>(with) / reference);
+			const double withoutError = std::log2(static_cast<double>(without) / reference);
+			error[0] += std::abs(withError);
+			error[1] += std::abs(withoutError);
+			table += fmt::format("\n  {:<44} {:9.3f} {:9.3f} ({:+.3f}) {:9.3f} ({:+.3f})", points[index].Name, reference, with, withError, without, withoutError);
+		}
+		error[0] /= static_cast<double>(points.size());
+		error[1] /= static_cast<double>(points.size());
+		table += fmt::format("\n  mean |log2 error|: with {:.4f}, without {:.4f}", error[0], error[1]);
+		MESSAGE(table);
+		CHECK(error[0] <= c_Gain * error[1]);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The near probes draw no dark line along the sun room's concave corners")
+	{
+		// Probes half as far apart with the gather's biases in their spacings put the lookup and visibility points of a point
+		// 0.1-0.2 m off a junction inside the perpendicular face's voxels, and a dark line ran along every concave corner. The
+		// biases are in voxels (as many meters as cascade 0's): where the window wall meets the side walls, the ceiling and the
+		// floor, and the side walls the ceiling and the floor (every bounce, settled), no point within c_Reach of the junction is
+		// darker than c_MinRatio of the point a voxel (0.1 m) farther from it (as the Cornell box's far corners, which check Ultra
+		// too). Without the near probes (High) is measured and reported.
+		constexpr float c_MinRatio = 0.5f;
+		constexpr float c_Reach = 0.2f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		// The room's inside: x -13 to -7, y 0.1 to 3, z -5 to 1 (the window wall). See "The Cornell box's far corners darken
+		// smoothly" for the fields.
+		struct Junction
+		{
+			const char* Name = "";
+			int FaceAxis = 0;
+			float FaceValue = 0.0f;
+			int AwayAxis = 0;
+			float AwayStart = 0.0f;
+			float AwaySign = 1.0f;
+			int AlongAxis = 0;
+			float AlongMinimum = 0.0f;
+			float AlongMaximum = 0.0f;
+		};
+		const std::vector<Junction> junctions = {
+			{ "window wall by the west wall", 2, 1.0f, 0, -13.0f, 1.0f, 1, 0.4f, 2.7f },
+			{ "west wall by the window wall", 0, -13.0f, 2, 1.0f, -1.0f, 1, 0.4f, 2.7f },
+			{ "window wall by the east wall", 2, 1.0f, 0, -7.0f, -1.0f, 1, 0.4f, 2.7f },
+			{ "east wall by the window wall", 0, -7.0f, 2, 1.0f, -1.0f, 1, 0.4f, 2.7f },
+			{ "window wall by the ceiling", 2, 1.0f, 1, 3.0f, -1.0f, 0, -12.7f, -7.3f },
+			{ "ceiling by the window wall", 1, 3.0f, 2, 1.0f, -1.0f, 0, -12.7f, -7.3f },
+			{ "window wall by the floor", 2, 1.0f, 1, 0.1f, 1.0f, 0, -12.7f, -7.3f },
+			{ "west wall by the ceiling", 0, -13.0f, 1, 3.0f, -1.0f, 2, -3.0f, 0.7f },
+			{ "ceiling by the west wall", 1, 3.0f, 0, -13.0f, 1.0f, 2, -3.0f, 0.7f },
+			{ "east wall by the ceiling", 0, -7.0f, 1, 3.0f, -1.0f, 2, -3.0f, 0.7f },
+			{ "ceiling by the east wall", 1, 3.0f, 0, -7.0f, -1.0f, 2, -3.0f, 0.7f },
+			{ "west wall by the floor", 0, -13.0f, 1, 0.1f, 1.0f, 2, -3.0f, 0.7f },
+			{ "east wall by the floor", 0, -7.0f, 1, 0.1f, 1.0f, 2, -3.0f, 0.7f },
+		};
+		SceneTestAssets assets;
+		Scene scene;
+		BuildSunRoom(scene, assets, DefaultRoom());
+		const SceneCamera camera = RoomCamera();
+		for (const bool nearProbes : { true, false })
+		{
+			CAPTURE(nearProbes);
+			const CornellView view = RenderNearView(scene, camera, nearProbes, c_NearFrames).View;
+			for (const Junction& junction : junctions)
+			{
+				INFO(std::string(junction.Name));
+				const auto pointAt = [&](float away, float along)
+				{
+					glm::vec3 point(0.0f);
+					point[junction.FaceAxis] = junction.FaceValue;
+					point[junction.AwayAxis] = junction.AwayStart + junction.AwaySign * away;
+					point[junction.AlongAxis] = along;
+					return point;
+				};
+				float lowest = std::numeric_limits<float>::max();
+				glm::vec3 lowestAt(0.0f);
+				uint32_t measured = 0;
+				for (float along = junction.AlongMinimum; along <= junction.AlongMaximum; along += 0.025f)
+				{
+					for (float away = 0.01f; away <= c_Reach; away += 0.01f)
+					{
+						const std::optional<float> value = view.Read(pointAt(away, along));
+						const std::optional<float> farther = view.Read(pointAt(away + 0.1f, along));
+						if (!value || !farther || *farther <= 0.0f)
+							continue;
+						measured++;
+						const float ratio = *value / *farther;
+						if (ratio < lowest)
+						{
+							lowest = ratio;
+							lowestAt = pointAt(away, along);
+						}
+					}
+				}
+				MESSAGE(std::string(nearProbes ? "with" : "without") << " the near probes, " << std::string(junction.Name) << ": " << measured
+					<< " points, the darkest against the point 0.1 m farther from the corner " << lowest << " of it, at (" << lowestAt.x << ", "
+					<< lowestAt.y << ", " << lowestAt.z << ")");
+				CHECK(measured > 200);
+				if (nearProbes)
+					CHECK(lowest >= c_MinRatio);
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

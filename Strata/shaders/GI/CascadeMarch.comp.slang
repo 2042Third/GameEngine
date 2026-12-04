@@ -11,7 +11,9 @@
 // neighbours dark). Each ray marches GIMarch.slang's march over [start - lead-in, end + overlap): the lead-in reaches back to the
 // probe for every cascade but the first and only absorbs, so a wall between a child's interval and its parents' is crossed by a
 // marched side (correction 2); the overlap (ProbeCascadeLayout::Overlap) takes what lies just past the interval's end on the
-// child's own line. A dead probe writes zero.
+// child's own line. A dead probe writes zero. The near cascades (GlobalIlluminationLayout::NearProbes) march alike from their own
+// grids in the CascadeMarchNear variant (ST_GI_NEAR_PASS), the last continuing into the top cascade's merged rays
+// (GetParentCoordinate).
 // The miss rule: what a texel's rays leave unabsorbed continues into the next cascade's merged ray (its eight parents by the probe's
 // weights, each the mean of the four parent directions this one covers), never into the sky; no visible parent: dark. Only the
 // top cascade, marching until it leaves every level, reads the sky. Output: rgb the merged light (scaled luminance), a the merged
@@ -27,7 +29,7 @@ float4 Merge(uint3 probe, uint2 texel)
 {
 	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
 	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor((float3(probe) - 0.5) * 0.5));
+	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
 	uint parentDirections = u_Pass.ParentGrid.w;
 	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
 	float total = 0.0;
@@ -63,7 +65,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	}
 
 	// From the probe as ProbeValidity.comp moved it off a surface it sat on.
-	float3 origin = GetProbePosition(probe, u_Pass.Interval.x) + DecodeProbeMove(validity, u_Pass.Interval.x);
+	float3 origin = GetPassProbePosition(probe, u_Pass.Interval.x) + DecodeProbeMove(validity, u_Pass.Interval.x);
 	float start = u_Pass.Interval.y;
 	float end = u_Pass.Interval.z;
 	bool top = end < 0.0;

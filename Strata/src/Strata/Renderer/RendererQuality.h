@@ -98,13 +98,15 @@ namespace Strata
 	};
 
 	// What a machine affords of global illumination (the quality row Renderer.Quality.GlobalIllumination; experimental): Off, or
-	// the world-space radiance cascades' layout for scenes whose Post Process asks for them (GlobalIllumination::ComputeLayout).
-	// The values never change meaning (the section stores their names).
+	// the world-space radiance cascades' layout for scenes whose Post Process asks for them (GlobalIllumination::ComputeLayout):
+	// Ultra is High's with the near probes (GlobalIlluminationLayout::NearProbes). The values never change meaning (the section
+	// stores their names).
 	enum class GlobalIlluminationLevel : uint8_t
 	{
 		Off = 0,
 		Low = 1,
-		High = 2
+		High = 2,
+		Ultra = 3
 	};
 
 	// The march of a screen-space reflection ray (Effects/ScreenSpaceReflections.comp, ScreenSpaceReflectionsSpatial.comp):
