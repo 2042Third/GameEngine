@@ -613,7 +613,8 @@ TEST_SUITE("Editor.Camera")
 				CAPTURE(fit);
 				EditorCamera camera;
 				camera.SetAxisView(axis);
-				REQUIRE(fit ? camera.FitBounds(bounds, 1.5f) : camera.Focus(bounds, 1.5f));
+				const bool framed = fit ? camera.FitBounds(bounds, 1.5f) : camera.Focus(bounds, 1.5f);
+				REQUIRE(framed);
 				const glm::mat4 view = camera.GetViewMatrix();
 				const glm::mat4 viewProjection = camera.GetProjectionMatrix(1.5f) * view;
 				for (int corner = 0; corner < 8; corner++)
