@@ -10,6 +10,7 @@
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
+#include <Strata/Physics/PhysicsSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
@@ -17,6 +18,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -190,8 +192,15 @@ TEST_SUITE("Editor.Shaping.BoxResize")
 		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { std::nullopt, -6.0f }, writes, &error));
 		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { std::nanf(""), 0.0f }, writes, &error));
 		CHECK_FALSE(layout.Compute(3, BoxResize::Side::Max, BoxResize::Target { 2.0f, 0.0f }, writes, &error));
-		// A drag far past the opposite face stops at the smallest size.
+		// Nor past the largest size, given or reached by a change.
+		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { 2.0e6f, 0.0f }, writes, &error));
+		CHECK(error.find("at most") != std::string::npos);
+		CHECK_FALSE(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { std::nullopt, 1.0e30f }, writes, &error));
+		CHECK(writes.empty());
+		CHECK(layout.Compute(0, BoxResize::Side::Max, BoxResize::Target { BoxResize::c_MaxSize, 0.0f }, writes, &error));
+		// A drag far past the opposite face stops at the smallest size, one toward the horizon at the largest.
 		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, -100.0f, {}) == BoxResize::c_MinSize);
+		CHECK(layout.GetDraggedSize(0, BoxResize::Side::Max, 1.0e30f, {}) == BoxResize::c_MaxSize);
 
 		// Nothing to measure: an empty, and a box flat along an axis.
 		Entity empty = CreateEntity(scene, "Empty", glm::vec3(1.0f));
@@ -402,12 +411,80 @@ TEST_SUITE("Editor.Shaping.BoxResize")
 			glm::vec3(0.0f, 0.5f, 0.0f));
 		const BoxResize::Layout layout = Measure(scene, { wall });
 		Resize(scene, layout, 1, BoxResize::Side::Max, BoxResize::Target { 5.0f, 0.0f });
-		// Physics sizes a box collider as its half extents times the scale's magnitude.
-		const TransformComponent& transform = wall.GetComponent<TransformComponent>();
-		const BoxColliderComponent& box = wall.GetComponent<BoxColliderComponent>();
-		CHECK(box.HalfExtents.y * std::abs(transform.Scale.y) * 2.0f == doctest::Approx(5.0f));
 		// The bottom stayed at the origin's height.
 		CHECK(FaceCenter(scene, wall, 1, -1.0f).y == doctest::Approx(0.0f).epsilon(1e-5));
+
+		// What physics builds from it: rays from above and below meet the wall's top at 5 m and its bottom at 0, and one along
+		// its width (turned 45 degrees) meets its end 1 m from its center.
+		scene.OnRuntimeStart();
+		scene.OnUpdateRuntime(scene.GetSettings().FixedTimestep);
+		PhysicsSystem* physics = scene.GetSystem<PhysicsSystem>();
+		REQUIRE(physics);
+		const std::optional<RaycastHit> top = physics->Raycast(glm::vec3(0.0f, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 40.0f);
+		REQUIRE(top);
+		CHECK(top->HitEntity == wall);
+		CHECK(top->Point.y == doctest::Approx(5.0f).epsilon(1e-3));
+		const std::optional<RaycastHit> bottom = physics->Raycast(glm::vec3(0.0f, -20.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 40.0f);
+		REQUIRE(bottom);
+		CHECK(bottom->Point.y == doctest::Approx(0.0f).epsilon(1e-3));
+		const glm::vec3 along = glm::normalize(glm::vec3(1.0f, 0.0f, -1.0f));
+		const std::optional<RaycastHit> end = physics->Raycast(glm::vec3(0.0f, 2.5f, 0.0f) + along * 10.0f, -along, 20.0f);
+		REQUIRE(end);
+		CHECK(glm::length(end->Point - glm::vec3(0.0f, 2.5f, 0.0f)) == doctest::Approx(1.0f).epsilon(1e-3));
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("A box as a change of size leaves it: the moved faces only, without measuring again")
+	{
+		Scene scene;
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(4.0f, 0.5f, 0.5f));
+		const BoxResize::Layout layout = Measure(scene, { beam });
+		const glm::vec3 minFace = layout.GetFaceCenter(0, 0, BoxResize::Side::Min);
+		const glm::vec3 maxFace = layout.GetFaceCenter(0, 0, BoxResize::Side::Max);
+		const glm::vec3 axis = layout.GetAxis(0, 0);
+		const BoxResize::BoxChange longer { 0, BoxResize::Side::Max, 7.0f };
+		CHECK(Near(layout.GetFaceCenter(0, 0, BoxResize::Side::Min, longer), minFace));
+		CHECK(Near(layout.GetFaceCenter(0, 0, BoxResize::Side::Max, longer), maxFace + axis * 3.0f));
+		const BoxResize::BoxChange both { 0, BoxResize::Side::Both, 6.0f };
+		CHECK(Near(layout.GetFaceCenter(0, 0, BoxResize::Side::Min, both), minFace - axis));
+		CHECK(Near(layout.GetFaceCenter(0, 0, BoxResize::Side::Max, both), maxFace + axis));
+		// The box the resize writes is the box the change describes.
+		Resize(scene, layout, 0, BoxResize::Side::Max, BoxResize::Target { 7.0f, 0.0f });
+		const std::array<glm::vec3, 8> drawn = layout.GetCorners(0, longer);
+		const std::array<glm::vec3, 8> measured = Measure(scene, { beam }).GetCorners(0);
+		for (size_t corner = 0; corner < drawn.size(); corner++)
+			CHECK(Near(drawn[corner], measured[corner], 1e-4f));
+	}
+
+	TEST_CASE("A drag update to the size the box has writes nothing")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity beam = CreateBox(scene, "Beam", glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(4.0f, 0.5f, 0.5f));
+		std::string error;
+		std::optional<BoxResizeDrag> drag = BoxResizeDrag::Begin(context, Ids({ beam }), 0, BoxResize::Side::Max, {}, &error);
+		REQUIRE_MESSAGE(drag, error);
+		REQUIRE(drag->Update(context, 5.0f, &error));
+		// Every write of the transform signals it: counted through the registry's update signal.
+		int writes = 0;
+		struct Counter
+		{
+			int* Count;
+			void OnUpdate(entt::registry&, entt::entity) { (*Count)++; }
+		} counter { &writes };
+		scene.GetRegistry().on_update<TransformComponent>().connect<&Counter::OnUpdate>(counter);
+		const uint64_t undo = context.GetUndoStack().GetVersion();
+		// The mouse held still: the same size frame after frame.
+		for (int frame = 0; frame < 3; frame++)
+			REQUIRE(drag->Update(context, 5.0f, &error));
+		CHECK(writes == 0);
+		CHECK(context.GetUndoStack().GetVersion() == undo);
+		REQUIRE(drag->Update(context, 5.5f, &error));
+		CHECK(writes == 1);
+		CHECK(context.GetUndoStack().GetVersion() != undo);
+		CHECK(WorldSize(scene, beam, 0) == doctest::Approx(5.5f));
+		scene.GetRegistry().on_update<TransformComponent>().disconnect<&Counter::OnUpdate>(counter);
+		drag->End(context);
 	}
 }
 

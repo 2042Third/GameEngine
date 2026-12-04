@@ -53,6 +53,8 @@ namespace Strata
 
 		// No size along an axis becomes smaller than this (in meters): a face never passes the opposite one.
 		constexpr float c_MinSize = 0.001f;
+		// Nor larger than this (in meters): far past any level, short of where float positions stop being usable.
+		constexpr float c_MaxSize = 1.0e6f;
 		// An entity's axis lies along the box's axis when the cosine of the angle between them is above this (about 2.5
 		// degrees); only then does the entity change size in a box of several entities. The others move without a change of
 		// shape, so nothing shears.
@@ -98,6 +100,15 @@ namespace Strata
 			float Delta = 0.0f;
 		};
 
+		// A box as a resize would leave it: the side's faces moved along the axis so that it measures Size (meters). Lets a drag
+		// draw the box it makes without measuring the entities again.
+		struct BoxChange
+		{
+			int Axis = 0;
+			Side MovedSide = Side::Max;
+			float Size = 0.0f;
+		};
+
 		// A local transform a resize writes.
 		struct Write
 		{
@@ -115,8 +126,9 @@ namespace Strata
 			// Measures the entities of the scene (unknown IDs are errors). Entities listed below another listed one follow it
 			// with Children::Follow and are resized with it otherwise. Fails with the reason (changing nothing) when an entity
 			// has nothing to measure (no mesh or collider, a mesh still loading) where it would need a box of its own, or when
-			// no box is left.
-			static std::optional<Layout> Measure(const Scene& scene, std::span<const UUID> entities, const Options& options, std::string* outError = nullptr);
+			// no box is left; `outPending` then says whether a mesh still loading was the reason (measuring later may work).
+			static std::optional<Layout> Measure(const Scene& scene, std::span<const UUID> entities, const Options& options, std::string* outError = nullptr,
+				bool* outPending = nullptr);
 
 			size_t GetBoxCount() const { return m_Boxes.size(); }
 			// The space the boxes lie in: World when a local box of several entities turned differently fell back to it.
@@ -126,10 +138,10 @@ namespace Strata
 			float GetSize(size_t box, int axis) const;
 			// The box's axis in the world (unit length; its maximum face lies along it).
 			glm::vec3 GetAxis(size_t box, int axis) const;
-			// The center of a face in the world (Both: the box's center).
-			glm::vec3 GetFaceCenter(size_t box, int axis, Side side) const;
-			// The eight corners of the box in the world.
-			std::array<glm::vec3, 8> GetCorners(size_t box) const;
+			// The center of a face in the world (Both: the box's center), of the box as measured or as `change` leaves it.
+			glm::vec3 GetFaceCenter(size_t box, int axis, Side side, const std::optional<BoxChange>& change = std::nullopt) const;
+			// The eight corners of the box in the world, as measured or as `change` leaves it.
+			std::array<glm::vec3, 8> GetCorners(size_t box, const std::optional<BoxChange>& change = std::nullopt) const;
 
 			// The entities the resize writes: those it resizes or moves, then the children that keep their place.
 			std::vector<UUID> GetEntities() const;
@@ -146,8 +158,8 @@ namespace Strata
 
 			// The local transforms that give each box its target size along the axis, with the side's faces moving: the
 			// measured entities and the children that keep their place. Back at the start (every size as measured) the start
-			// transforms, exactly. Fails with the reason when a box has no size along the axis, a target is below c_MinSize or
-			// not finite, or a transform cannot be represented (a parent of zero scale).
+			// transforms, exactly. Fails with the reason when a box has no size along the axis, a target is below c_MinSize, above
+			// c_MaxSize or not finite, or a transform cannot be represented (a parent of zero scale).
 			bool Compute(int axis, Side side, const Target& target, std::vector<Write>& outWrites, std::string* outError = nullptr) const;
 		private:
 			struct Member
@@ -179,6 +191,8 @@ namespace Strata
 			};
 
 			bool IsAligned(const Member& member, const Box& box, int axis, int* outOwnAxis) const;
+			// The box's bounds in its frame, as measured or as `change` leaves them.
+			AABB GetBounds(size_t box, const std::optional<BoxChange>& change) const;
 			float GetBoxTargetSize(size_t box, int axis, const Target& target) const;
 		private:
 			Options m_Options;
@@ -211,8 +225,9 @@ namespace Strata
 		float GetStartSize() const { return m_StartSize; }
 		float GetSize() const { return m_Size; }
 
-		// Gives the box this size (clamped to c_MinSize). Fails (changing nothing) when the active scene was replaced since
-		// Begin, the scene is read-only (a scene is being opened) or the transforms cannot be represented.
+		// Gives the box this size (clamped to c_MinSize and c_MaxSize); a size the box has already writes nothing. Fails
+		// (changing nothing) when the active scene was replaced since Begin, the scene is read-only (a scene is being opened) or
+		// the transforms cannot be represented.
 		bool Update(EditorContext& context, float size, std::string* outError = nullptr);
 		// Ends the drag: the next edit starts a new undo step.
 		void End(EditorContext& context);

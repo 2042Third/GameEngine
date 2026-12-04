@@ -218,8 +218,11 @@ namespace Strata
 		// Layout
 		////////////////////////////////////////////////////////////////////////////////
 
-		std::optional<Layout> Layout::Measure(const Scene& scene, std::span<const UUID> entities, const Options& options, std::string* outError)
+		std::optional<Layout> Layout::Measure(const Scene& scene, std::span<const UUID> entities, const Options& options, std::string* outError,
+			bool* outPending)
 		{
+			if (outPending)
+				*outPending = false;
 			auto fail = [outError](std::string message) -> std::optional<Layout>
 			{
 				if (outError)
@@ -276,6 +279,8 @@ namespace Strata
 				// A mesh whose size is not known yet would be measured wrong in any box: wait for it.
 				if (pending || (ownBox && !member.LocalBounds.IsValid()))
 				{
+					if (outPending)
+						*outPending = pending;
 					return fail(pending ? fmt::format("The size of '{}' is not known yet: its mesh is still loading", entity.GetName())
 						: fmt::format("'{}' has no size to resize: it draws no mesh and has no box, sphere or capsule collider", entity.GetName()));
 				}
@@ -381,26 +386,49 @@ namespace Strata
 			return length > 0.0f ? direction / length : Unit(axis);
 		}
 
-		glm::vec3 Layout::GetFaceCenter(size_t box, int axis, Side side) const
+		AABB Layout::GetBounds(size_t box, const std::optional<BoxChange>& change) const
 		{
 			const Box& measured = m_Boxes[box];
-			glm::vec3 point = measured.Bounds.GetCenter();
-			if (side == Side::Min)
-				point[axis] = measured.Bounds.Min[axis];
-			else if (side == Side::Max)
-				point[axis] = measured.Bounds.Max[axis];
-			return glm::vec3(measured.Frame * glm::vec4(point, 1.0f));
+			AABB bounds = measured.Bounds;
+			if (!change || change->Axis < 0 || change->Axis > 2 || !std::isfinite(change->Size))
+				return bounds;
+			// The change of size in the box's own units (a local box's frame carries the entity's scale).
+			const int axis = change->Axis;
+			const float unit = measured.Local ? glm::length(glm::vec3(measured.Frame[axis])) : 1.0f;
+			if (!(unit > 0.0f))
+				return bounds;
+			const float grown = (change->Size - GetSize(box, axis)) / unit;
+			switch (change->MovedSide)
+			{
+				case Side::Min:  bounds.Min[axis] -= grown; break;
+				case Side::Max:  bounds.Max[axis] += grown; break;
+				case Side::Both:
+					bounds.Min[axis] -= grown * 0.5f;
+					bounds.Max[axis] += grown * 0.5f;
+					break;
+			}
+			return bounds;
 		}
 
-		std::array<glm::vec3, 8> Layout::GetCorners(size_t box) const
+		glm::vec3 Layout::GetFaceCenter(size_t box, int axis, Side side, const std::optional<BoxChange>& change) const
 		{
-			const Box& measured = m_Boxes[box];
+			const AABB bounds = GetBounds(box, change);
+			glm::vec3 point = bounds.GetCenter();
+			if (side == Side::Min)
+				point[axis] = bounds.Min[axis];
+			else if (side == Side::Max)
+				point[axis] = bounds.Max[axis];
+			return glm::vec3(m_Boxes[box].Frame * glm::vec4(point, 1.0f));
+		}
+
+		std::array<glm::vec3, 8> Layout::GetCorners(size_t box, const std::optional<BoxChange>& change) const
+		{
+			const AABB bounds = GetBounds(box, change);
 			std::array<glm::vec3, 8> corners;
 			for (int corner = 0; corner < 8; corner++)
 			{
-				const glm::vec3 point((corner & 1) ? measured.Bounds.Max.x : measured.Bounds.Min.x, (corner & 2) ? measured.Bounds.Max.y : measured.Bounds.Min.y,
-					(corner & 4) ? measured.Bounds.Max.z : measured.Bounds.Min.z);
-				corners[corner] = glm::vec3(measured.Frame * glm::vec4(point, 1.0f));
+				const glm::vec3 point((corner & 1) ? bounds.Max.x : bounds.Min.x, (corner & 2) ? bounds.Max.y : bounds.Min.y, (corner & 4) ? bounds.Max.z : bounds.Min.z);
+				corners[corner] = glm::vec3(m_Boxes[box].Frame * glm::vec4(point, 1.0f));
 			}
 			return corners;
 		}
@@ -534,11 +562,11 @@ namespace Strata
 				{
 					// A face turned off the world's axes has no grid positions: the size takes whole steps.
 					const float snapped = std::max(std::round((size + faces * distance) / step), 1.0f) * step;
-					return std::max(snapped, c_MinSize);
+					return std::clamp(snapped, c_MinSize, c_MaxSize);
 				}
 			}
 			const float result = size + faces * distance;
-			return std::isfinite(result) ? std::max(result, c_MinSize) : size;
+			return std::isfinite(result) ? std::clamp(result, c_MinSize, c_MaxSize) : size;
 		}
 
 		bool Layout::Compute(int axis, Side side, const Target& target, std::vector<Write>& outWrites, std::string* outError) const
@@ -565,6 +593,8 @@ namespace Strata
 					return fail("The size must be a finite number");
 				if (wanted < c_MinSize)
 					return fail(fmt::format("The size along {} would be {:.4g} m; it must be at least {} m", AxisToString(axis), wanted, c_MinSize));
+				if (wanted > c_MaxSize)
+					return fail(fmt::format("The size along {} would be {:.4g} m; it must be at most {:g} m", AxisToString(axis), wanted, c_MaxSize));
 				factors[box] = std::abs(wanted - size) <= size * c_SameSizeTolerance ? 1.0f : wanted / size;
 				atStart = atStart && factors[box] == 1.0f;
 			}
@@ -737,7 +767,11 @@ namespace Strata
 		if (!std::isfinite(size))
 			return fail("The size must be a finite number");
 
-		const float clamped = std::max(size, BoxResize::c_MinSize);
+		const float clamped = std::clamp(size, BoxResize::c_MinSize, BoxResize::c_MaxSize);
+		// The box has this size already (the mouse held still): nothing to write, and the scene's versions stay, so that what
+		// is measured from them is not measured again.
+		if (clamped == m_Size)
+			return true;
 		std::vector<BoxResize::Write> writes;
 		if (!m_Layout.Compute(m_Axis, m_Side, BoxResize::Target { clamped, 0.0f }, writes, outError))
 			return false;
