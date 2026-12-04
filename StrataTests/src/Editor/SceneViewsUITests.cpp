@@ -892,6 +892,144 @@ TEST_SUITE("Editor.UI.Views")
 
 TEST_SUITE("Editor.UI.Views.Tools")
 {
+	TEST_CASE("Every tool works in the quad view's second view: a resize drag, G, Shift+A, a right click's menu and Shift+right click")
+	{
+		SceneViews views;
+		HarnessEditor& editor = views.GetEditor();
+		EditorContext& context = views.GetContext();
+		// Blender's keys: G is its modal move.
+		editor.Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection }, { "value", { { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset } } } });
+		// A box 2 m along X at the views' target, selected.
+		const glm::vec3 target = views.GetEntityPosition();
+		const nlohmann::json created = editor.Run("entity.create", { { "name", "Box" },
+			{ "components", { { "Transform", { { "Translation", { target.x, target.y, target.z } }, { "Scale", { 2.0, 1.0, 1.0 } } } },
+				{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } } });
+		const std::optional<UUID> id = UUIDFromJson(created["id"]);
+		REQUIRE(id);
+		editor.Run("selection.set", { { "entities", { created["id"] } } });
+		views.SetLayout({ { "layout", "quad" } });
+		REQUIRE(views.GetViewport().GetLayout() == SceneLayout::Quad);
+		auto box = [&context, &id]() { return context.GetActiveScene()->GetEntityByUUID(*id); };
+		ViewportResizeTool* resize2 = FindTool<ViewportResizeTool>(views.GetPanel(), 2);
+		ViewportResizeTool* resize1 = FindTool<ViewportResizeTool>(views.GetPanel(), 1);
+		ViewportModalTool* modal1 = FindTool<ViewportModalTool>(views.GetPanel(), 1);
+		ViewportModalTool* modal2 = FindTool<ViewportModalTool>(views.GetPanel(), 2);
+		REQUIRE(resize2);
+		REQUIRE(resize1);
+		REQUIRE(modal1);
+		REQUIRE(modal2);
+		context.GetViewport().GetToolSettings().Snap = false;
+		// A point of view 2's image away from the box (at its center).
+		auto aside = [&views]()
+		{
+			const ViewportImageArea& image = views.GetPanel().GetImageArea(2);
+			return ImVec2(image.Min.x + image.Size.x * 0.2f, image.Min.y + image.Size.y * 0.8f);
+		};
+		auto hoverAside = [&]()
+		{
+			editor.Harness.MoveMouse(aside());
+			editor.Frames(2);
+		};
+
+		// T over view 2 chooses the Resize tool; a drag of a face's handle there moves that face only, the opposite one
+		// stays, one undo step; view 1's tool takes no part.
+		hoverAside();
+		views.Tap(ImGuiKey_T);
+		REQUIRE(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Resize);
+		editor.Frames(2);
+		const ViewportImageArea& image2 = views.GetPanel().GetImageArea(2);
+		std::optional<ViewportResizeTool::Handle> taken;
+		for (const ViewportResizeTool::Handle& handle : resize2->GetHandles())
+		{
+			const bool inside = handle.Screen.x > image2.Min.x && handle.Screen.y > image2.Min.y && handle.Screen.x < image2.Min.x + image2.Size.x
+				&& handle.Screen.y < image2.Min.y + image2.Size.y;
+			if (handle.Visible && handle.Enabled && !handle.Covered && inside && (!taken || handle.Axis < taken->Axis))
+				taken = handle;
+		}
+		REQUIRE(taken);
+		auto face = [&](float sign)
+		{
+			glm::vec3 local(0.0f);
+			local[taken->Axis] = sign * 0.5f;
+			return glm::vec3(context.GetActiveScene()->GetWorldTransform(box()) * glm::vec4(local, 1.0f));
+		};
+		const float keptSign = taken->Side == BoxResize::Side::Max ? -1.0f : 1.0f;
+		const glm::vec3 kept = face(keptSign);
+		const float length = glm::length(face(1.0f) - face(-1.0f));
+		context.GetUndoStack().Clear();
+		// Outward on screen: from the middle of view 2 (where it shows the box's center) toward the handle.
+		const ImVec2 handleScreen(taken->Screen.x, taken->Screen.y);
+		const glm::vec2 offset = taken->Screen - glm::vec2(views.GetCenter(2).x, views.GetCenter(2).y);
+		const float reach = glm::length(offset);
+		REQUIRE(reach > 1.0f);
+		const ImVec2 outward(offset.x / reach * 40.0f, offset.y / reach * 40.0f);
+		views.Drag(handleScreen, outward, ImGuiMouseButton_Left, ImGuiKey_None,
+			[&]() { CHECK(resize2->IsActive()); CHECK_FALSE(resize1->IsActive()); });
+		CHECK(Math::IsNearlyEqual(face(keptSign), kept, 1e-3f));
+		CHECK(glm::length(face(1.0f) - face(-1.0f)) > length + 0.1f);
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+		views.Tap(ImGuiKey_T);
+		REQUIRE(context.GetViewport().GetToolSettings().Gizmo != GizmoOperation::Resize);
+
+		// G X 2 Enter over view 2 moves the box with view 2's modal tool; view 1's stays idle.
+		hoverAside();
+		const glm::vec3 before = box().GetComponent<TransformComponent>().Translation;
+		views.Tap(ImGuiKey_G);
+		CHECK(modal2->IsActive());
+		CHECK_FALSE(modal1->IsActive());
+		views.Tap(ImGuiKey_X);
+		editor.Harness.TypeText("2");
+		editor.Frames(2);
+		views.Tap(ImGuiKey_Enter);
+		CHECK_FALSE(modal2->IsActive());
+		CHECK(box().GetComponent<TransformComponent>().Translation.x == doctest::Approx(before.x + 2.0f));
+
+		// A right click without a move in view 2 opens the selection's menu there; Esc closes it.
+		hoverAside();
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		CHECK(HasProbe("ViewportMenu.Duplicate"));
+		views.Tap(ImGuiKey_Escape);
+		CHECK_FALSE(HasProbe("ViewportMenu.Duplicate"));
+		CHECK(context.GetPrimarySelection());
+
+		// Shift+right click places the 3D cursor where view 2 shows the ground, and opens no menu.
+		CHECK_FALSE(context.GetSceneCursor().Visible);
+		hoverAside();
+		editor.Harness.SetKey(ImGuiMod_Shift, true);
+		editor.Harness.SetKey(ImGuiKey_LeftShift, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_LeftShift, false);
+		editor.Harness.SetKey(ImGuiMod_Shift, false);
+		editor.Frames(2);
+		REQUIRE(context.GetSceneCursor().Visible);
+		CHECK_FALSE(HasProbe("ViewportMenu.Duplicate"));
+		CHECK_FALSE(HasProbe("Create.Cube"));
+
+		// Shift+A over view 2 opens the Create menu; its Cube rests on the 3D cursor, one undo step.
+		const glm::vec3 cursor = context.GetSceneCursor().Position;
+		CHECK(views.GetViewport().GetActiveViewSlot() == 2);
+		const size_t steps = context.GetUndoStack().GetHistory().size();
+		hoverAside();
+		views.Tap(ImGuiKey_A, { ImGuiMod_Shift, ImGuiKey_LeftShift });
+		REQUIRE(HasProbe("Create.Cube"));
+		REQUIRE(editor.Click("Create.Cube"));
+		editor.Frames(2);
+		const Entity cube = context.GetPrimarySelection();
+		REQUIRE(cube);
+		CHECK(cube.GetName() == "Cube");
+		CHECK(context.GetUndoStack().GetHistory().size() == steps + 1);
+		// Its bottom on the cursor, along the cursor's up axis.
+		const glm::vec3 up = glm::normalize(context.GetSceneCursor().Rotation * glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(Math::IsNearlyEqual(cube.GetComponent<TransformComponent>().Translation, cursor + up * 0.5f, 1e-3f));
+	}
+
 	TEST_CASE("The status bar's keys follow the view under the mouse: a locked view's drags pan, a resize drag in view 2 shows its keys")
 	{
 		SceneViews views;
