@@ -1,0 +1,68 @@
+#include "Editor/ModelSize.h"
+
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace Strata::ModelSize
+{
+
+	namespace
+	{
+
+		// Up to three significant digits without trailing zeros ("154", "1.54", "0.5").
+		std::string FormatSignificant(float value)
+		{
+			std::string text = fmt::format("{:.3g}", value);
+			// %g writes large values with an exponent: lengths beyond 1,000 units are written whole.
+			if (text.find('e') != std::string::npos)
+				text = fmt::format("{:.0f}", value);
+			return text;
+		}
+
+	}
+
+	std::optional<Warning> Check(const glm::vec3& size, float importScale)
+	{
+		const float longest = std::max({ size.x, size.y, size.z });
+		if (!std::isfinite(longest) || longest <= 0.0f)
+			return std::nullopt;
+		Warning warning;
+		if (longest > c_LargestExpected)
+		{
+			warning.ScaleFactor = 0.01f;
+			warning.SuggestedScale = importScale * warning.ScaleFactor;
+			warning.Message = fmt::format("The model is {} long ({}): it was most likely authored in centimetres. An import Scale of {} makes it {} "
+				"(asset.setImportSettings {{\"Scale\": {}}})", FormatLength(longest), FormatSize(size), FormatSignificant(warning.SuggestedScale),
+				FormatLength(longest * warning.ScaleFactor), FormatSignificant(warning.SuggestedScale));
+			return warning;
+		}
+		if (longest < c_SmallestExpected)
+		{
+			warning.ScaleFactor = 100.0f;
+			warning.SuggestedScale = importScale * warning.ScaleFactor;
+			warning.Message = fmt::format("The model is only {} long ({}): it was most likely scaled down on export. An import Scale of {} makes it {} "
+				"(asset.setImportSettings {{\"Scale\": {}}})", FormatLength(longest), FormatSize(size), FormatSignificant(warning.SuggestedScale),
+				FormatLength(longest * warning.ScaleFactor), FormatSignificant(warning.SuggestedScale));
+			return warning;
+		}
+		return std::nullopt;
+	}
+
+	std::string FormatLength(float metres)
+	{
+		if (metres < 0.01f)
+			return FormatSignificant(metres * 1000.0f) + " mm";
+		if (metres < 1.0f)
+			return FormatSignificant(metres * 100.0f) + " cm";
+		return FormatSignificant(metres) + " m";
+	}
+
+	std::string FormatSize(const glm::vec3& size)
+	{
+		return fmt::format("{} x {} x {}", FormatLength(size.x), FormatLength(size.y), FormatLength(size.z));
+	}
+
+}

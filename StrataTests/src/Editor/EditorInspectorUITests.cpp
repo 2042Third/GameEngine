@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/BoxModel.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
@@ -7,6 +8,7 @@
 #include "TestHelpers.h"
 #include "UI/ItemProbe.h"
 
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
@@ -17,7 +19,9 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -383,5 +387,57 @@ TEST_SUITE("Editor.UI.Daily.FieldMenu")
 		REQUIRE(editor.Context().Undo());
 		CHECK(translation(first) == glm::vec3(0.0f));
 		CHECK(translation(second) == glm::vec3(0.0f));
+	}
+}
+
+TEST_SUITE("Editor.UI.Daily.ImportSize")
+{
+	TEST_CASE("A model's Asset tab shows its size, warns when it looks authored in centimetres and its Scale button fixes it")
+	{
+		InspectorEditor editor;
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("InspectorImportSize");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		REQUIRE(FileSystem::WriteBytes(root / "Giant.glb", Tests::CreateBoxGlb(glm::vec3(60.0f, 180.0f, 40.0f))));
+		const nlohmann::json imported = editor.Run("asset.import", { { "file", FileSystem::ToUTF8(root / "Giant.glb") } });
+		REQUIRE(imported["warnings"].size() == 1);
+		editor.Context().SetInspectedAsset(*UUIDFromJson(imported["asset"]));
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			editor.Frames(1);
+			return UI::ItemProbe::Find("AssetInspector.Model.SizeWarning").has_value();
+		}, std::chrono::seconds(30)));
+		CHECK(editor.Probe("AssetInspector.Model.Size").Text.find("180 m") != std::string::npos);
+		CHECK(editor.Probe("AssetInspector.Model.SizeWarning").Text.find("centimetres") != std::string::npos);
+		// A model is imported from its file: it has Reimport.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport").has_value());
+
+		REQUIRE(editor.Click("AssetInspector.Model.ApplyScale"));
+		const bool resized = Tests::WaitUntil([&]()
+		{
+			editor.Frames(1);
+			const std::optional<UI::ItemProbe::Item> size = UI::ItemProbe::Find("AssetInspector.Model.Size");
+			return size && size->Text.find("1.8 m") != std::string::npos;
+		}, std::chrono::seconds(30));
+		const std::optional<UI::ItemProbe::Item> shown = UI::ItemProbe::Find("AssetInspector.Model.Size");
+		INFO((shown ? shown->Text : std::string("no size")));
+		INFO(editor.Run("asset.info", { { "asset", imported["asset"] } }).dump());
+		REQUIRE(resized);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Model.SizeWarning").has_value());
+		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["Scale"].get<double>() == doctest::Approx(0.01));
+	}
+
+	TEST_CASE("A material's Asset tab shows its lit preview above its values and no Reimport")
+	{
+		InspectorEditor editor;
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("InspectorMaterialTab");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		const nlohmann::json created = editor.Run("material.create", { { "path", "Materials/Red.stmat" } });
+		editor.Context().SetInspectedAsset(*UUIDFromJson(created["asset"]));
+		editor.Frames(4);
+		const UI::ItemProbe::Item preview = editor.Probe("AssetInspector.Preview");
+		const UI::ItemProbe::Item values = editor.Probe("AssetInspector.MaterialSection");
+		CHECK(preview.Max.y <= values.Min.y);
+		// A material is its own document: importing it again would read what is loaded.
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Reimport").has_value());
 	}
 }

@@ -47,7 +47,11 @@ namespace Strata
 		void DrawImportSettings(EditorPanelContext& context, EditorAssetManager& assets, const AssetMetadata& metadata, const AssetImporter& importer);
 		void DrawTexturePreview(AssetHandle handle);
 		void DrawThumbnail(EditorContext& context, AssetHandle handle);
-		void DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata);
+		// A model's sub-assets, triangles and size (AssetBounds, cached).
+		void DrawModelSummary(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
+		// Where a model's size looks like a mistake of units (ModelSize), the warning and a button that imports it again with
+		// the Scale that fixes it (asset.setImportSettings).
+		void DrawModelSizeWarning(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
 		void DrawAudioPreview(AssetHandle handle);
 		void DrawDetails(EditorAssetManager& assets, const AssetMetadata& metadata);
 		// A World asset: its layers, its cells and what its cook measured.

@@ -4,6 +4,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelSize.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
@@ -145,9 +146,14 @@ namespace Strata
 		DrawActions(panelContext, *metadata, importer);
 		if (assets && importer)
 			DrawImportOutcome(*assets, *metadata);
+		// Above the long import settings: a model a hundred times too large is the first thing to fix.
+		if (metadata->Type == AssetType::Model && assets && !metadata->IsSubAsset())
+			DrawModelSizeWarning(panelContext, *assets, *metadata);
 
 		if (metadata->Type == AssetType::Material)
 		{
+			// The lit sphere first: what the values below make of it shows as they change.
+			DrawThumbnail(context, handle);
 			if (UI::SectionHeader("AssetInspector.MaterialSection", (std::string(Icons::Palette) + "  Material").c_str()))
 				m_MaterialEditor.Draw(panelContext, handle, "AssetInspector.Material");
 		}
@@ -177,10 +183,10 @@ namespace Strata
 		}
 		if (metadata->Type == AssetType::Texture)
 			DrawTexturePreview(handle);
-		else if (ThumbnailCache::HasThumbnail(metadata->Type))
+		else if (ThumbnailCache::HasThumbnail(metadata->Type) && metadata->Type != AssetType::Material)
 			DrawThumbnail(context, handle);
 		if (metadata->Type == AssetType::Model && assets)
-			DrawModelSummary(*assets, *metadata);
+			DrawModelSummary(panelContext, *assets, *metadata);
 		if (metadata->Type == AssetType::AudioClip)
 			DrawAudioPreview(handle);
 		if (metadata->Type == AssetType::World && assets)
@@ -367,7 +373,8 @@ namespace Strata
 				}
 			}
 		}
-		if (importer && !metadata.IsSubAsset())
+		// A native document (a material, a scene) is the asset itself: importing it again would read what is already loaded.
+		if (importer && !metadata.IsSubAsset() && !importer->StoresSourceDirectly())
 		{
 			next();
 			UI::ButtonStyle style;
@@ -565,7 +572,7 @@ namespace Strata
 		UI::ItemProbe::RecordRect("AssetInspector.Thumbnail", min, max, thumbnail != nullptr, 0, thumbnail ? std::to_string(thumbnail->getDesc().width) : std::string());
 	}
 
-	void AssetInspectorPanel::DrawModelSummary(EditorAssetManager& assets, const AssetMetadata& metadata)
+	void AssetInspectorPanel::DrawModelSummary(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
 		if (!UI::SectionHeader("AssetInspector.Model", (std::string(Icons::Boxes) + "  Model").c_str()))
 			return;
@@ -639,7 +646,47 @@ namespace Strata
 				"AssetInspector.Model.Animations");
 		if (others > 0)
 			row("Other", "Further sub-assets", std::to_string(others), "AssetInspector.Model.Other");
+		// Its size as an instance shows it (measured once per content change: AssetBounds caches it).
+		EditorContext& context = panelContext.Context;
+		const AssetBounds::Result measured = context.GetAssetBounds().Measure(assets, metadata.Handle);
+		const glm::vec3 size = measured.Bounds.IsValid() ? measured.Bounds.Max - measured.Bounds.Min : glm::vec3(0.0f);
+		const std::string sizeText = measured.Pending ? std::string("Measuring...") : (measured.Bounds.IsValid() ? ModelSize::FormatSize(size) : std::string("Nothing drawn"));
+		row("Size", "Width, height and depth of what an instance draws (in metres: 1 is a metre)", sizeText, "AssetInspector.Model.Size");
 		UI::EndPropertyTable();
+	}
+
+	void AssetInspectorPanel::DrawModelSizeWarning(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		EditorContext& context = panelContext.Context;
+		const AssetBounds::Result measured = context.GetAssetBounds().Measure(assets, metadata.Handle);
+		const glm::vec3 size = measured.Bounds.IsValid() ? measured.Bounds.Max - measured.Bounds.Min : glm::vec3(0.0f);
+		if (measured.Pending || !measured.Bounds.IsValid())
+			return;
+		const float importScale = JsonUtils::GetFloat(assets.GetImportSettings(metadata.Handle), "Scale", 1.0f);
+		const std::optional<ModelSize::Warning> warning = ModelSize::Check(size, importScale);
+		if (!warning)
+			return;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImGui::Spacing();
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
+		ImGui::TextWrapped("%s  %s", Icons::TriangleAlert, warning->Message.c_str());
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record("AssetInspector.Model.SizeWarning", true, 0, warning->Message);
+		const std::string tooltip = fmt::format("Import the model again with a Scale of {} (its import settings)", warning->SuggestedScale);
+		UI::ButtonStyle style;
+		style.Enabled = !m_Apply->Running;
+		if (UI::ActionButton("AssetInspector.Model.ApplyScale", Icons::Scaling, warning->ScaleFactor < 1.0f ? "Scale 0.01" : "Scale 100", tooltip.c_str(), style))
+		{
+			m_Apply->Running = true;
+			const nlohmann::json parameters = { { "asset", UUIDToJson(metadata.Handle) }, { "settings", { { "Scale", warning->SuggestedScale } } } };
+			panelContext.Runner.Run(context, panelContext.Commands, "asset.setImportSettings", parameters, [state = m_Apply](const EditorCommandResult& result)
+			{
+				state->Running = false;
+				state->Error = result.Success ? std::string() : result.Error;
+				if (!result.Success)
+					ST_ERROR("Import Scale: {}", result.Error);
+			}, CommandOrigin { CommandSource::UI });
+		}
 	}
 
 	void AssetInspectorPanel::DrawAudioPreview(AssetHandle handle)
