@@ -81,7 +81,10 @@ over a dark outline.
   Active** (the active entity's origin and rotation), **Cursor to World Origin**, **Selection to Cursor** (each selected
   entity's origin goes to the cursor) and **Selection to Cursor (Keep Offset)** (the selection moves together, its
   middle onto the cursor). Moving the selection is one undo step; the cursor itself is part of the view, never an undo
-  step, and goes back to the origin, hidden, when another scene opens.
+  step: each scene keeps its own, also when the project opens again.
+- While it shows, what **Shift+A** and the Create menus add sits on it, and the toolbar's pivot can be the **3D
+  Cursor**: turning and scaling then happen around it, so a beam scaled with the cursor on one end keeps that end in
+  place.
 
 ## With commands
 

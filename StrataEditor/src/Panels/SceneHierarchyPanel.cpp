@@ -8,6 +8,7 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/GameUIPresets.h"
 #include "Editor/PrefabSync.h"
+#include "Editor/SceneCursor.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EntityIcons.h"
@@ -117,11 +118,19 @@ namespace Strata
 			return presets;
 		}
 
-		// Where a new top-level entity of a preset goes: resting on `at` (its mesh's bounds touching the surface), else on the
-		// surface under the view's pivot.
+		// Where a new top-level entity of a preset goes: resting on `at` (its mesh's bounds touching the surface), else on the 3D
+		// cursor while it shows (as Blender adds at its cursor; its up axis the surface's normal), else on the surface under the
+		// view's pivot.
 		glm::vec3 PlacePreset(EditorContext& context, const EntityPreset& preset, const std::optional<EditorPlacement::Surface>& at)
 		{
-			const EditorPlacement::Surface surface = at ? *at : EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+			const SceneCursor& cursor = context.GetSceneCursor();
+			EditorPlacement::Surface surface;
+			if (at)
+				surface = *at;
+			else if (cursor.Visible)
+				surface = { cursor.Position, glm::normalize(cursor.Rotation * glm::vec3(0.0f, 1.0f, 0.0f)), true };
+			else
+				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
 			AABB bounds;
 			const nlohmann::json* renderer = JsonUtils::Find(preset.Components, "MeshRenderer");
 			const nlohmann::json* mesh = renderer ? JsonUtils::Find(*renderer, "Mesh") : nullptr;

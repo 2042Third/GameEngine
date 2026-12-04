@@ -2,6 +2,7 @@
 
 #include "Editor/EditorCamera.h"
 #include "Editor/PlacementPreview.h"
+#include "Editor/SceneCursor.h"
 #include "Editor/SceneView.h"
 #include "Editor/StreamingView.h"
 #include "Editor/TransformEdit.h"
@@ -221,13 +222,21 @@ namespace Strata
 		// Moves view `slot`'s camera to view 1's target, distance and clip planes, keeping its axis, projection and lock: how a
 		// view the layout shows starts on a scene it has no camera of.
 		void CenterOnFirstView(uint32_t slot);
-		// Every view's camera of `scene` (SceneView::StoreSceneCamera).
+		// Every view's camera of `scene` (SceneView::StoreSceneCamera), and the 3D cursor while it shows.
 		void StoreSceneCamera(AssetHandle scene);
 		// Every view takes its camera of `scene`: the slots without one are listed in outFrame (to be framed). True when slot 1
 		// had one.
 		bool RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame = nullptr);
 		bool HasSceneCamera(AssetHandle scene) const { return GetView(1).HasSceneCamera(scene); }
+		// Cameras and 3D cursors of scenes `keep` rejects go.
 		void PruneSceneCameras(const std::function<bool(AssetHandle)>& keep);
+
+		// The Scene view's 3D cursor (Editor/SceneCursor) of the edited scene. Each scene keeps its own: StoreSceneCamera keeps
+		// it, RestoreSceneCursor takes the one of the scene that opens (hidden at the origin for a scene without one).
+		SceneCursor& GetCursor() { return m_Cursor; }
+		const SceneCursor& GetCursor() const { return m_Cursor; }
+		void RestoreSceneCursor(AssetHandle scene);
+		const std::map<AssetHandle, SceneCursor>& GetSceneCursors() const { return m_SceneCursors; }
 
 		// A pick of any view is pending.
 		bool IsPickPending() const;
@@ -247,8 +256,8 @@ namespace Strata
 		// Editor state saved per project: {"Strata": {"Format": "EditorViewport", ...}, "Camera": {...},
 		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}} for slot 1 (its ViewportSettings and the ViewportToolSettings,
 		// flat, as before the views, so older editors still read it), "Views": [{"View": 2, ...}] for the other slots
-		// (SceneView::ToJson), "Layout", "ActiveView", "Split" and "Maximized" (the layout a maximized view returns to, or
-		// null). "Camera" is slot 1's current camera (all that files written before per-scene cameras hold); loading a file
+		// (SceneView::ToJson), "Layout", "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or
+		// null) and "Cursors" ({"<scene handle>": SceneCursor::ToJson}, the scenes' 3D cursors that show). "Camera" is slot 1's current camera (all that files written before per-scene cameras hold); loading a file
 		// without "Cameras" keeps it for the first scene that opens without a camera of its own. Missing keys keep their
 		// defaults; a "View" outside 2 to 4 or any invalid value fails the load, changing nothing.
 		nlohmann::json ToJson() const;
@@ -285,6 +294,8 @@ namespace Strata
 		Ref<ViewportRenderer> m_SwitchedCaptureRenderer;
 		CaptureRendererSwitches m_CaptureSwitches; // m_SwitchedCaptureRenderer's
 		PlacementPreview m_PlacementPreview;
+		SceneCursor m_Cursor;
+		std::map<AssetHandle, SceneCursor> m_SceneCursors;
 	};
 
 }

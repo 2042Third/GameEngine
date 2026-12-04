@@ -4364,17 +4364,17 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **Entity menus are shared:** `SceneHierarchyPanel::DrawEntityMenuItems` draws the Hierarchy's row menu and the Scene
   view's context menu (`Panels/ViewportMenuTools`: a right click without movement, `viewport.contextMenu`; a right
   press another tool took opens nothing), and `DrawCreateMenu` the Create menus (the view's Shift+A, `viewport.addMenu`,
-  rests the new entity on the surface under the mouse). The selection items (Deselect All, Select Children, Hierarchy and
-  Parent, Group through `entity.group`, Parent to Active and Clear Parent through `entity.setParent`) are
-  `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the keymap actions
-  `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and `selection.clearParent`
-  (Blender Alt+P); Group from an entity menu starts renaming the group. The Scene view's fly drag locks the cursor only
-  once the right button moved past the drag threshold, so a right click leaves the cursor where its menu opens. An
-  animation graph with nothing but its Result draws "Right-click or Shift+A to add a node" (`graph.addNode` opens the
-  node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to Result", and "Start from
-  the model's clips" pastes a state machine with a state playing each clip of the model whose skeleton the graph is shown
-  on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`: one undo step; paste keeps a
-  pasted node's links into the graph's results, replacing the result's link).
+  rests the new entity on the 3D cursor while it shows, else on the surface under the mouse). The selection items
+  (Deselect All, Select Children, Hierarchy and Parent, Group through `entity.group`, Parent to Active and Clear Parent
+  through `entity.setParent`) are `EditorActions` functions, also in the Edit menu (`DrawSelectionMenuItems`), with the
+  keymap actions `selection.deselectAll` (Esc; Blender Alt+A), `selection.parentToActive` (Blender Ctrl+P) and
+  `selection.clearParent` (Blender Alt+P); Group from an entity menu starts renaming the group. The Scene view's fly
+  drag locks the cursor only once the right button moved past the drag threshold, so a right click leaves the cursor
+  where its menu opens. An animation graph with nothing but its Result draws "Right-click or Shift+A to add a node"
+  (`graph.addNode` opens the node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to
+  Result", and "Start from the model's clips" pastes a state machine with a state playing each clip of the model whose
+  skeleton the graph is shown on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`:
+  one undo step; paste keeps a pasted node's links into the graph's results, replacing the result's link).
 
 ### Shortcuts and editor status
 
@@ -4826,17 +4826,23 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   1e-5 relative), and per axis an anchor chip (the face that stays, cycling center, min, max; its text "-X", "X", "+X"
   and Lucide's alignment icons along the axis). An edit runs `entity.resize {individually: true}` when it finishes, as
   the UI's command; the cache is keyed like the tool's, with the same pending retry and play throttle.
-- **The 3D cursor** (`Editor/SceneCursor`, `EditorContext::GetSceneCursor`, reset by `ResetScene`): a position, a
-  rotation and whether it is shown, with `ToJson`/`FromJson`. `viewport.setCursor {position, rotation}` or `{at:
-  selection | active | origin}` (Session) and `viewport.getCursor` (Query, session results) are its commands;
-  `entity.moveTo {entities, position, keepOffsets}` (Edit) moves entities' origins to a point, one undo step: it adds the
-  offset, taken into the parent's space, to the local translation (rotations and scales stay exact) and fails without a
-  change when an entity's parent is singular. `Panels/ViewportCursorTool` places it on `viewport.placeCursor` (Shift and a
-  right click whose release finds the view's camera as the press left it: the press's position, the surface hit, else the
-  ground plane y = 0, else the cursor's depth in the view, else `c_FallbackDistance`; a right drag, or a flight with the
-  keys, still flies), opens its menu on `viewport.cursorMenu` (Shift+S, showing a hidden cursor through
-  `viewport.setCursor`: probes `Viewport.CursorMenu.*`) and draws it as a ring of `AxisX` and `Text` arcs with a
-  crosshair over a `Chrome` outline, sized from the font.
+- **The 3D cursor** (`Editor/SceneCursor`; `EditorContext::GetSceneCursor` is `EditorViewport::GetCursor`, the edited
+  scene's): a position, a rotation and whether it is shown, with `ToJson`/`FromJson`. Each scene keeps its own:
+  `EditorViewport::StoreSceneCamera` keeps a shown one (a hidden one is the default and is dropped),
+  `RestoreSceneCursor` (in `ResetScene`) takes the opened scene's or the default, `PruneSceneCameras` forgets those of
+  deleted scenes, `ResetState` all, and `EditorViewport.json` saves them as `"Cursors"` (`{"<scene>": cursor}`; a file
+  without them loads, a bad one fails the load). It can be the pivot (`TransformPivot::Cursor`), and the Create menus
+  (Shift+A, the view's menu, the Hierarchy's) rest what they add on it while it shows (its up axis the surface's
+  normal). `viewport.setCursor {position, rotation}` or `{at: selection | active | origin}` (Session) and
+  `viewport.getCursor` (Query, session results) are its commands; `entity.moveTo {entities, position, keepOffsets}`
+  (Edit) moves entities' origins to a point, one undo step: it adds the offset, taken into the parent's space, to the
+  local translation (rotations and scales stay exact) and fails without a change when an entity's parent is singular.
+  `Panels/ViewportCursorTool` places it on `viewport.placeCursor` (Shift and a right click whose release finds the
+  view's camera as the press left it: the press's position, the surface hit, else the ground plane y = 0, else the
+  cursor's depth in the view, else `c_FallbackDistance`; a right drag, or a flight with the keys, still flies), opens
+  its menu on `viewport.cursorMenu` (Shift+S, showing a hidden cursor through `viewport.setCursor`: probes
+  `Viewport.CursorMenu.*`) and draws it as a ring of `AxisX` and `Text` arcs with a crosshair over a `Chrome` outline,
+  sized from the font.
 
 ### Viewport panel
 
@@ -4893,7 +4899,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   go through `TransformDrag` (`Editor/TransformEdit.h`): selected entities without a selected ancestor
   (`TransformEdit::GetMovedEntities`) follow the gizmo, which sits at the pivot (`ViewportToolSettings::Pivot`, Blender's
   Transform Pivot Point: `Median` of their origins, the default, `BoundingBoxCenter`, `ActiveElement` (the primary
-  entity's origin) or `IndividualOrigins`; the toolbar's dropdown, Blender's period key `viewport.pivotMenu`,
+  entity's origin), `IndividualOrigins` or `Cursor` (the 3D cursor's position, read as it is: the cache does not keep
+  it); the toolbar's dropdown, Blender's period key `viewport.pivotMenu`,
   `viewport.setSettings {"pivot"}`) with the primary entity's axes: a turn is T(pivot)·R·T(-pivot) for each of them (each
   around its own origin for `IndividualOrigins`), a scale multiplies their scales along their own axes and moves their
   origins away from the pivot along the gizmo's axes (not for `IndividualOrigins`). The idle pivot is cached

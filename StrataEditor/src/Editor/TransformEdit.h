@@ -39,21 +39,23 @@ namespace Strata
 	};
 
 	// What the selection turns and scales around (Blender's Transform Pivot Point): the mean of the moved entities' origins,
-	// the center of the box around them, the primary (active) entity's origin, or each entity's own origin (which also keeps
-	// their positions when scaling). The moved entities are the selected ones without a selected ancestor.
+	// the center of the box around them, the primary (active) entity's origin, each entity's own origin (which also keeps
+	// their positions when scaling), or the Scene view's 3D cursor (EditorContext::GetSceneCursor, wherever it is, shown or
+	// not). The moved entities are the selected ones without a selected ancestor.
 	enum class TransformPivot : uint8_t
 	{
 		Median = 0,
 		BoundingBoxCenter,
 		ActiveElement,
-		IndividualOrigins
+		IndividualOrigins,
+		Cursor
 	};
 
 	const char* GizmoOperationToString(GizmoOperation operation);
 	std::optional<GizmoOperation> GizmoOperationFromString(std::string_view name);
 	const char* GizmoSpaceToString(GizmoSpace space);
 	std::optional<GizmoSpace> GizmoSpaceFromString(std::string_view name);
-	// "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins".
+	// "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins", "Cursor".
 	const char* TransformPivotToString(TransformPivot pivot);
 	std::optional<TransformPivot> TransformPivotFromString(std::string_view name);
 
@@ -84,7 +86,8 @@ namespace Strata
 	}
 
 	// The pivot of the context's selection while nothing drags it (where the gizmo is drawn), computed again only when the
-	// selection, the scene's transforms, the scene or the pivot setting changed: never per frame for a still selection.
+	// selection, the scene's transforms, the scene or the pivot setting changed: never per frame for a still selection (the
+	// 3D cursor's point is read as it is, without walking the selection).
 	class PivotCache
 	{
 	public:

@@ -211,10 +211,10 @@ namespace Strata
 			{ "description", "The Scene view's transform tool: no gizmo, the move, rotate or scale gizmo, or \"Resize\", the Resize tool's face "
 				"handles (a face moves while the opposite one stays, as entity.resize does)" } };
 		properties["space"] = { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } };
-		properties["pivot"] = { { "type", "string" }, { "enum", { "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins" } },
+		properties["pivot"] = { { "type", "string" }, { "enum", { "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins", "Cursor" } },
 			{ "description", "What the gizmo and the modal transform turn and scale the selection around (the gizmo is drawn there): the mean of "
 				"the selected entities' origins (the default), the center of the box around them, the primary entity's origin, or each "
-				"entity's own origin (positions then stay when scaling)" } };
+				"entity's own origin (positions then stay when scaling), or the 3D cursor (viewport.setCursor)" } };
 		properties["snap"] = CommandUtils::BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)");
 		properties["snapTo"] = { { "type", "string" }, { "enum", { "Increment", "Grid" } },
 			{ "description", "What snapped moves snap to: \"Increment\" (the default) moves by multiples of translateSnap, \"Grid\" puts the "

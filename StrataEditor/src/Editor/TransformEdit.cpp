@@ -107,13 +107,15 @@ namespace Strata
 			case TransformPivot::BoundingBoxCenter: return "BoundingBoxCenter";
 			case TransformPivot::ActiveElement:     return "ActiveElement";
 			case TransformPivot::IndividualOrigins: return "IndividualOrigins";
+			case TransformPivot::Cursor:            return "Cursor";
 		}
 		return "Median";
 	}
 
 	std::optional<TransformPivot> TransformPivotFromString(std::string_view name)
 	{
-		for (TransformPivot pivot : { TransformPivot::Median, TransformPivot::BoundingBoxCenter, TransformPivot::ActiveElement, TransformPivot::IndividualOrigins })
+		for (TransformPivot pivot : { TransformPivot::Median, TransformPivot::BoundingBoxCenter, TransformPivot::ActiveElement, TransformPivot::IndividualOrigins,
+					TransformPivot::Cursor })
 		{
 			if (name == TransformPivotToString(pivot))
 				return pivot;
@@ -185,11 +187,13 @@ namespace Strata
 			const Ref<Scene>& scene = context.GetActiveScene();
 			if (!scene)
 				return std::nullopt;
-			if (pivot == TransformPivot::ActiveElement)
+			if (pivot == TransformPivot::ActiveElement || pivot == TransformPivot::Cursor)
 			{
 				const Entity primary = context.GetPrimarySelection();
 				if (!primary)
 					return std::nullopt;
+				if (pivot == TransformPivot::Cursor)
+					return context.GetSceneCursor().Position;
 				return glm::vec3(scene->GetWorldTransform(primary)[3]);
 			}
 			const std::vector<Entity> moved = GetMovedEntities(context);
@@ -218,6 +222,9 @@ namespace Strata
 
 	std::optional<glm::vec3> PivotCache::Get(const EditorContext& context, TransformPivot pivot)
 	{
+		// The cursor moves without a transform change: read as it is (no walk of the selection).
+		if (pivot == TransformPivot::Cursor)
+			return TransformEdit::ComputePivot(context, pivot);
 		const Scene* scene = context.GetActiveScene().get();
 		const uint64_t transforms = scene ? scene->GetTransformsVersion() : 0;
 		if (m_Valid && m_Scene == scene && m_SelectionVersion == context.GetSelectionVersion() && m_TransformsVersion == transforms && m_Pivot == pivot)

@@ -46,9 +46,9 @@ selection follows the pointer from where it is, and a strip at the top of the vi
 
 What the selection turns and scales around is the **pivot**: the toolbar's pivot button, or the period key over the
 Scene view with the Blender preset, chooses the **Median Point** of the selected entities (the default), the **Bounding
-Box Center** around them, the **Active Element** (the entity selected last) or **Individual Origins** (each entity turns
-and scales where it is). The gizmo sits at the pivot. Scaling a selection moves the entities away from the pivot, as
-Blender does, except with Individual Origins.
+Box Center** around them, the **Active Element** (the entity selected last), **Individual Origins** (each entity turns
+and scales where it is) or the **3D Cursor** (Shift and a right click place it). The gizmo sits at the pivot. Scaling a
+selection moves the entities away from the pivot, as Blender does, except with Individual Origins.
 
 The toolbar's magnet turns snapping on (**Shift+Tab** over the Scene view with the Blender preset). Its arrow opens the
 steps and **Snap moves to**: **Increment** moves by whole steps, **Grid** puts the moved position on the grid's lines

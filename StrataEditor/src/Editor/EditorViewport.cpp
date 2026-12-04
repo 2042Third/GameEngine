@@ -450,6 +450,19 @@ namespace Strata
 	{
 		for (SceneView& view : m_Views)
 			view.StoreSceneCamera(scene);
+		if (!scene.IsValid())
+			return;
+		// A cursor never placed (or hidden) is the default one: nothing to keep.
+		if (m_Cursor.Visible)
+			m_SceneCursors.insert_or_assign(scene, m_Cursor);
+		else
+			m_SceneCursors.erase(scene);
+	}
+
+	void EditorViewport::RestoreSceneCursor(AssetHandle scene)
+	{
+		const auto it = m_SceneCursors.find(scene);
+		m_Cursor = it != m_SceneCursors.end() ? it->second : SceneCursor();
 	}
 
 	bool EditorViewport::RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame)
@@ -470,6 +483,7 @@ namespace Strata
 	{
 		for (SceneView& view : m_Views)
 			view.PruneSceneCameras(keep);
+		std::erase_if(m_SceneCursors, [&keep](const auto& entry) { return !keep(entry.first); });
 	}
 
 	bool EditorViewport::IsPickPending() const
@@ -517,6 +531,9 @@ namespace Strata
 		nlohmann::json views = nlohmann::json::array();
 		for (uint32_t slot = 2; slot <= c_MaxViews; slot++)
 			views.push_back(GetView(slot).ToJson());
+		nlohmann::json cursors = nlohmann::json::object();
+		for (const auto& [scene, cursor] : m_SceneCursors)
+			cursors[scene.ToString()] = cursor.ToJson();
 		return {
 			{ "Strata", { { "Format", c_StateFormat }, { "Version", c_StateVersion } } },
 			{ "Camera", first.GetCamera().ToJson() },
@@ -527,7 +544,8 @@ namespace Strata
 			{ "LayoutBeforeQuad", SceneLayoutToString(m_LayoutBeforeQuad) },
 			{ "ActiveView", m_ActiveView },
 			{ "Split", { m_Split.x, m_Split.y } },
-			{ "Maximized", m_MaximizedFrom ? nlohmann::json(SceneLayoutToString(*m_MaximizedFrom)) : nlohmann::json() }
+			{ "Maximized", m_MaximizedFrom ? nlohmann::json(SceneLayoutToString(*m_MaximizedFrom)) : nlohmann::json() },
+			{ "Cursors", std::move(cursors) }
 		};
 	}
 
@@ -582,6 +600,23 @@ namespace Strata
 				if (!sceneCamera.FromJson(value, &error))
 					return fail(fmt::format("camera of scene {}: {}", key, error));
 				sceneCameras.insert_or_assign(*scene, sceneCamera);
+			}
+		}
+		// The scenes' 3D cursors (a file from before them has none).
+		std::map<AssetHandle, SceneCursor> sceneCursors;
+		if (const nlohmann::json* cursorsJson = JsonUtils::Find(json, "Cursors"))
+		{
+			if (!cursorsJson->is_object())
+				return fail("'Cursors' must be an object of scene handles");
+			for (const auto& [key, value] : cursorsJson->items())
+			{
+				const std::optional<UUID> scene = UUID::FromString(key);
+				if (!scene || !scene->IsValid())
+					return fail(fmt::format("cursors: '{}' is not a scene handle", key));
+				const std::optional<SceneCursor> cursor = SceneCursor::FromJson(value, SceneCursor(), &error);
+				if (!cursor)
+					return fail(fmt::format("cursor of scene {}: {}", key, error));
+				sceneCursors.insert_or_assign(*scene, *cursor);
 			}
 		}
 		// The other views, each from its defaults (a file from before the views has none).
@@ -661,6 +696,7 @@ namespace Strata
 		m_MaximizedFrom = maximizedFrom;
 		m_Split = split;
 		m_ActiveView = static_cast<uint32_t>(activeView);
+		m_SceneCursors = std::move(sceneCursors);
 		KeepActiveViewShown();
 		m_LayoutVersion++;
 		return true;
@@ -713,6 +749,8 @@ namespace Strata
 		m_MaximizedFrom.reset();
 		m_Split = glm::vec2(0.5f);
 		m_LayoutVersion++;
+		m_Cursor = SceneCursor();
+		m_SceneCursors.clear();
 		// The colors belong to the editor's theme, not to a project.
 		const ViewportToolSettings theme = m_ToolSettings;
 		m_ToolSettings = ViewportToolSettings();

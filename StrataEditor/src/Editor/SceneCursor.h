@@ -13,7 +13,8 @@ namespace Strata
 	// The Scene view's 3D cursor (Blender's): a point and an orientation in the world where the person wants things to go.
 	// Shift and a right click put it on the surface under the mouse; Shift+S's menu moves it to the selection, the active
 	// entity or the world's origin and moves the selection to it (viewport.setCursor, entity.moveTo). It belongs to the
-	// editor's session, not the scene: hidden until it is placed, back at the origin when another scene opens.
+	// editor's view of a scene, not to the scene's document: hidden until it is placed, each scene keeps its own in the
+	// project's EditorViewport.json (EditorViewport::GetCursor), and the pivot can be it (TransformPivot::Cursor).
 	struct SceneCursor
 	{
 		glm::vec3 Position { 0.0f };

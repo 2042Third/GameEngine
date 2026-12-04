@@ -54,8 +54,8 @@ namespace Strata
 
 		// Menu items creating entity presets (entity.create) under `parent` (null: top level). With `schedule`, the
 		// chosen action is handed to it instead of running immediately (callers that are iterating the scene). A top-level
-		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the surface under the view's
-		// pivot.
+		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the 3D cursor while it shows,
+		// else on the surface under the view's pivot.
 		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent, const MenuSchedule& schedule = {},
 			const std::optional<EditorPlacement::Surface>& at = std::nullopt);
 

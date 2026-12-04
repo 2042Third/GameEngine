@@ -60,7 +60,10 @@ namespace Strata
 			return {};
 		m_PressOpens = false;
 		m_Open = true;
-		m_Surface = context.GetEditor().GetPrimarySelection() ? std::nullopt : std::optional(FindSurfaceUnderMouse(context));
+		// What the Create menu makes rests on the surface under the mouse, or on the 3D cursor while it shows (the menu's own
+		// choice when given none: SceneHierarchyPanel::DrawCreateMenu).
+		const bool atCursor = context.GetEditor().GetSceneCursor().Visible;
+		m_Surface = context.GetEditor().GetPrimarySelection() || atCursor ? std::nullopt : std::optional(FindSurfaceUnderMouse(context));
 		return { true, false };
 	}
 
@@ -111,7 +114,8 @@ namespace Strata
 		if (!KeymapInput::IsPressed(KeymapActions::c_AddMenu, KeymapInput::Route::Direct, false, KeymapInput::Device::Keyboard))
 			return {};
 		m_Open = true;
-		m_Surface = FindSurfaceUnderMouse(context);
+		// On the 3D cursor while it shows, as Blender adds there (the Create menu's choice when given no surface).
+		m_Surface = context.GetEditor().GetSceneCursor().Visible ? std::nullopt : std::optional(FindSurfaceUnderMouse(context));
 		return { false, true };
 	}
 

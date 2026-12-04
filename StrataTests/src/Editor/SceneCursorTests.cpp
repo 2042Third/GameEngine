@@ -100,6 +100,100 @@ TEST_SUITE("Editor.Shaping.Cursor")
 		CHECK_FALSE(SceneCursor::FromJson(nlohmann::json::array(), cursor, &error));
 	}
 
+	TEST_CASE("Each scene keeps its own cursor, saved with the editor's viewport state")
+	{
+		const AssetHandle first = UUID();
+		const AssetHandle second = UUID();
+		EditorViewport viewport;
+		SceneCursor& cursor = viewport.GetCursor();
+		CHECK_FALSE(cursor.Visible);
+		cursor.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+		cursor.Rotation = glm::normalize(Math::EulerDegreesToQuat(glm::vec3(0.0f, 45.0f, 0.0f)));
+		cursor.Visible = true;
+		// Another scene opens: the first keeps its cursor, the second starts without one.
+		viewport.StoreSceneCamera(first);
+		viewport.RestoreSceneCursor(second);
+		CHECK_FALSE(viewport.GetCursor().Visible);
+		CHECK(viewport.GetCursor().Position == glm::vec3(0.0f));
+		// A cursor never shown is not kept.
+		viewport.StoreSceneCamera(second);
+		CHECK(viewport.GetSceneCursors().size() == 1);
+		viewport.RestoreSceneCursor(first);
+		REQUIRE(viewport.GetCursor().Visible);
+		CHECK(viewport.GetCursor().Position == glm::vec3(1.0f, 2.0f, 3.0f));
+
+		// The state file keeps it; another editor reads it back for that scene.
+		const nlohmann::json saved = viewport.ToJson();
+		REQUIRE(saved.contains("Cursors"));
+		EditorViewport loaded;
+		std::string error;
+		REQUIRE_MESSAGE(loaded.FromJson(saved, &error), error);
+		CHECK_FALSE(loaded.GetCursor().Visible);
+		loaded.RestoreSceneCursor(first);
+		REQUIRE(loaded.GetCursor().Visible);
+		CHECK(Math::IsNearlyEqual(loaded.GetCursor().Position, glm::vec3(1.0f, 2.0f, 3.0f), 1e-5f));
+		CHECK(Math::IsNearlyEqual(Math::QuatToEulerDegrees(loaded.GetCursor().Rotation), glm::vec3(0.0f, 45.0f, 0.0f), 1e-3f));
+
+		// Files from before the cursors load; a bad cursor fails the load and changes nothing.
+		nlohmann::json old = saved;
+		old.erase("Cursors");
+		EditorViewport fromOld;
+		CHECK(fromOld.FromJson(old, &error));
+		CHECK(fromOld.GetSceneCursors().empty());
+		for (const nlohmann::json& bad : { nlohmann::json { { "not-a-handle", { { "visible", true } } } },
+				 nlohmann::json { { first.ToString(), { { "position", { 1.0, "x", 3.0 } } } } }, nlohmann::json::array() })
+		{
+			nlohmann::json broken = saved;
+			broken["Cursors"] = bad;
+			EditorViewport kept;
+			kept.GetCursor().Visible = true;
+			CHECK_FALSE(kept.FromJson(broken, &error));
+			CHECK(kept.GetSceneCursors().empty());
+		}
+		// Scenes deleted since lose their cursor, as their cameras.
+		viewport.PruneSceneCameras([](AssetHandle) { return false; });
+		CHECK(viewport.GetSceneCursors().empty());
+		viewport.ResetState();
+		CHECK_FALSE(viewport.GetCursor().Visible);
+	}
+
+	TEST_CASE("The 3D cursor can be the pivot: what turns and scales does so around it, the gizmo shows there")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity beam = CreateEntity(scene, "Beam", glm::vec3(0.0f));
+		beam.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f, 1.0f, 1.0f);
+		beam.MarkModified<TransformComponent>();
+		context.Select(beam.GetUUID());
+		// The cursor on the beam's -X end: scaling X by 2 there keeps that end and doubles the beam toward +X.
+		context.GetSceneCursor().Position = glm::vec3(-2.0f, 0.0f, 0.0f);
+		REQUIRE(TransformPivotFromString("Cursor") == TransformPivot::Cursor);
+		PivotCache cache;
+		REQUIRE(cache.Get(context, TransformPivot::Cursor) == glm::vec3(-2.0f, 0.0f, 0.0f));
+		// The cursor moves without a transform change: the pivot follows it.
+		context.GetSceneCursor().Position = glm::vec3(-2.0f, 1.0f, 0.0f);
+		CHECK(cache.Get(context, TransformPivot::Cursor) == glm::vec3(-2.0f, 1.0f, 0.0f));
+		context.GetSceneCursor().Position = glm::vec3(-2.0f, 0.0f, 0.0f);
+
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Scale, TransformPivot::Cursor);
+		REQUIRE(drag);
+		CHECK(glm::vec3(drag->GetGizmoStart()[3]) == glm::vec3(-2.0f, 0.0f, 0.0f));
+		TransformDelta delta;
+		delta.Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+		std::string error;
+		REQUIRE_MESSAGE(drag->Apply(context, delta, &error), error);
+		drag->End(context);
+		const glm::mat4 world = scene.GetWorldTransform(beam);
+		const glm::vec3 minEnd(world * glm::vec4(-0.5f, 0.0f, 0.0f, 1.0f));
+		const glm::vec3 maxEnd(world * glm::vec4(0.5f, 0.0f, 0.0f, 1.0f));
+		CHECK(Math::IsNearlyEqual(minEnd, glm::vec3(-2.0f, 0.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(maxEnd, glm::vec3(6.0f, 0.0f, 0.0f), 1e-4f));
+		CHECK(context.GetUndoStack().GetHistory().size() == 1);
+		// Nothing selected, no pivot.
+		context.ClearSelection();
+		CHECK_FALSE(TransformEdit::ComputePivot(context, TransformPivot::Cursor));
+	}
+
 	TEST_CASE("viewport.setCursor places the cursor at a point, the selection, the active entity or the origin, never as an undo step")
 	{
 		EditorContext context(EditorContextSpecification { false });

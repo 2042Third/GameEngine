@@ -32,7 +32,8 @@ namespace Strata::UI
 			{ TransformPivot::Median, "Median Point", Icons::CircleDot, "Pivot: the mean of the selected entities' origins" },
 			{ TransformPivot::BoundingBoxCenter, "Bounding Box Center", Icons::SquareDashed, "Pivot: the center of the box around the selected entities' origins" },
 			{ TransformPivot::ActiveElement, "Active Element", Icons::Target, "Pivot: the primary selected entity's origin" },
-			{ TransformPivot::IndividualOrigins, "Individual Origins", Icons::Group, "Pivot: each entity's own origin (positions stay when scaling)" } };
+			{ TransformPivot::IndividualOrigins, "Individual Origins", Icons::Group, "Pivot: each entity's own origin (positions stay when scaling)" },
+			{ TransformPivot::Cursor, "3D Cursor", Icons::Crosshair, "Pivot: the 3D cursor (Shift+right click places it, Shift+S moves it)" } };
 
 		const PivotChoice& FindPivotChoice(TransformPivot pivot)
 		{
