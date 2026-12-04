@@ -722,13 +722,6 @@ namespace Strata
 		const EditorViewport& viewport = context.GetViewport();
 		const SceneLayout current = viewport.GetMaximizedFrom().value_or(viewport.GetLayout());
 		const bool maximized = viewport.GetMaximizedFrom().has_value();
-		struct LayoutItem
-		{
-			SceneLayout Layout;
-			const char* Icon;
-		};
-		static constexpr std::array<LayoutItem, 4> c_Items = { { { SceneLayout::Single, Icons::Square }, { SceneLayout::SideBySide, Icons::Columns2 },
-			{ SceneLayout::Stacked, Icons::Rows2 }, { SceneLayout::Quad, Icons::Grid2X2 } } };
 		// A maximized view says so: one view fills the panel, and the chip names the layout it returns to.
 		if (UI::Chip("Viewport.Layout", maximized ? Icons::Maximize : Icons::LayoutGrid, maximized ? GetMaximizedLayoutName(current) : GetSceneLayoutName(current),
 			KeymapInput::WithShortcut("How many views the Scene view shows, and how; Ctrl+Space shows the view under the mouse alone and back",
@@ -738,13 +731,29 @@ namespace Strata
 		}
 		if (!ImGui::BeginPopup("SceneLayout"))
 			return;
+		DrawLayoutMenuItems(context, panelContext.Commands, "Viewport.Layout");
+		ImGui::EndPopup();
+	}
+
+	void ViewportPanel::DrawLayoutMenuItems(EditorContext& context, const EditorCommandRegistry& commands, std::string_view probePrefix)
+	{
+		const EditorViewport& viewport = context.GetViewport();
+		const SceneLayout current = viewport.GetMaximizedFrom().value_or(viewport.GetLayout());
+		const bool maximized = viewport.GetMaximizedFrom().has_value();
+		struct LayoutItem
+		{
+			SceneLayout Layout;
+			const char* Icon;
+		};
+		static constexpr std::array<LayoutItem, 4> c_Items = { { { SceneLayout::Single, Icons::Square }, { SceneLayout::SideBySide, Icons::Columns2 },
+			{ SceneLayout::Stacked, Icons::Rows2 }, { SceneLayout::Quad, Icons::Grid2X2 } } };
 		for (const LayoutItem& item : c_Items)
 		{
 			const std::string label = fmt::format("{}  {}", item.Icon, GetSceneLayoutName(item.Layout));
 			const char* shortcut = item.Layout == SceneLayout::Quad ? KeymapInput::GetShortcutText(KeymapActions::c_ToggleQuadView) : nullptr;
 			if (ImGui::MenuItem(label.c_str(), shortcut, item.Layout == current))
-				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "layout", SceneLayoutToString(item.Layout) } });
-			UI::ItemProbe::Record(fmt::format("Viewport.Layout.{}", SceneLayoutToString(item.Layout)));
+				RunEditorCommand(context, commands, "viewport.setLayout", { { "layout", SceneLayoutToString(item.Layout) } });
+			UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, SceneLayoutToString(item.Layout)));
 		}
 		ImGui::Separator();
 		// Ctrl+Space from the menu: the active view alone, or back to the layout.
@@ -752,14 +761,13 @@ namespace Strata
 		if (maximized)
 		{
 			if (ImGui::MenuItem("Show the layout again", maximizeShortcut))
-				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", 0 } });
+				RunEditorCommand(context, commands, "viewport.setLayout", { { "maximized", 0 } });
 		}
 		else if (ImGui::MenuItem("Maximize the active view", maximizeShortcut, false, current != SceneLayout::Single))
 		{
-			RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", viewport.GetActiveViewSlot() } });
+			RunEditorCommand(context, commands, "viewport.setLayout", { { "maximized", viewport.GetActiveViewSlot() } });
 		}
-		UI::ItemProbe::Record("Viewport.Layout.Maximize", maximized || current != SceneLayout::Single);
-		ImGui::EndPopup();
+		UI::ItemProbe::Record(fmt::format("{}.Maximize", probePrefix), maximized || current != SceneLayout::Single);
 	}
 
 	void ViewportPanel::DrawPreviewChip(EditorPanelContext& panelContext)

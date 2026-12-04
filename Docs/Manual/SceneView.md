@@ -69,8 +69,8 @@ where you moved them. A scene that opens centers the other views on the first on
 
 **Ctrl+Alt+Q** switches to Quad and back to the layout you had. **Ctrl+Space** shows the view under the mouse alone and,
 pressed again, the layout again; the layout chip says "maximized" meanwhile, and its menu maximizes the active view and
-shows the layout again too. Drag the lines between the views to share the room differently; no view gets narrower
-or lower than eight lines of text.
+shows the layout again too, as **View > Scene Layout** does. Drag the lines between the views to share the room
+differently; no view gets narrower or lower than eight lines of text.
 
 Keys go to the view under the mouse (or to the active view when the mouse is over none of them). A click in a view makes
 it the active one, outlined in the accent color and its name shown in the accent: the toolbar's chips (grid, outlines,

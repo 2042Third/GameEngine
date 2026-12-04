@@ -84,6 +84,9 @@ namespace Strata
 		// The tools (ViewportTool) of the view in `slot` (1 to 4), in the order they run: CreateViewportTools' list. Tests add
 		// tools of their own.
 		std::vector<Scope<ViewportTool>>& GetTools(uint32_t slot = 1) { return GetSubView(slot).Tools; }
+		// The Scene view's layouts and Maximize as menu items (the layout chip's menu and View > Scene Layout), each running
+		// viewport.setLayout from the UI. ItemProbe records them as "<probePrefix>.<layout>" and "<probePrefix>.Maximize".
+		static void DrawLayoutMenuItems(EditorContext& context, const EditorCommandRegistry& commands, std::string_view probePrefix);
 		// The quality chip's tooltip as last drawn: the preset in effect and the GPU memory its quality holds in the view.
 		const std::string& GetQualityTooltip() const { return m_QualityTooltip; }
 

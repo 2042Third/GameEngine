@@ -2020,10 +2020,19 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("View"))
+		const bool viewMenu = ImGui::BeginMenu("View");
+		UI::ItemProbe::Record("Menu.View");
+		if (viewMenu)
 		{
 			m_Panels.DrawMenuItems();
 			ImGui::Separator();
+			const bool sceneLayout = ImGui::BeginMenu("Scene Layout");
+			UI::ItemProbe::Record("Menu.View.SceneLayout");
+			if (sceneLayout)
+			{
+				ViewportPanel::DrawLayoutMenuItems(m_Context, m_Commands, "Menu.View.Layout");
+				ImGui::EndMenu();
+			}
 			if (ImGui::MenuItem("Reset Layout"))
 				m_ResetLayout = true;
 			ImGui::EndMenu();

@@ -4938,21 +4938,23 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   (`FindKeyTarget`); a view with a camera drag or a tool operation keeps them, and its drag stays with it outside its
   rectangle. The layout chip (`Viewport.Layout`, items `Viewport.Layout.<layout>`), Ctrl+Alt+Q
   (`viewport.toggleQuadView`, Quad and back to the layout it came from) and Ctrl+Space (`viewport.maximizeView`, the
-  view under the mouse alone and back) run `viewport.setLayout` with the UI origin. In a view whose rotation is locked,
-  orbit and fly pan, and the keys that turn a view (`HandleKeys`' `turned` camera) turn the first shown view that is not
-  locked, as Blender's quad view does; zoom and pan steps (`viewport.zoomStepIn`, `viewport.panStepLeft`... numpad + and
-  -, Ctrl + numpad 2, 4, 6, 8) move the view under the mouse. A click that activates another view and a splitter's
-  release run `viewport.setLayout` (`activeView`, `split`) with the UI origin, so the activity journal shows them as it
-  shows what agents do; the layout chip shows a maximized layout (`Quad · maximized`) and its menu's
-  `Viewport.Layout.Maximize` maximizes or restores. Each view's label (`Viewport.Label.<slot>`, its color the accent for
-  the active view of several) opens its menu (`SceneViewMenu`), whose "This view shows" toggles change that view's
-  `ViewportSettings` without activating it. The canvas mode shows view 1 alone and keeps the layout; in Play mode every
-  shown view keeps rendering, each at its quality. A view's `ViewportToolContext::GizmoEnabled` is off while another
-  view is hovered or has an operation or a camera drag running, so a handle of one view that reaches over a neighbour's
-  edge is never grabbed from the neighbour. With the mouse over no view the gizmos stay enabled (a disabled ImGuizmo
-  draws grey, so they look as in one view) except in the frame of a left press, the only frame ImGuizmo starts a drag
-  in: a press on the toolbar or a splitter grabs no handle that reaches under it. A hidden view resets only tools that
-  drew since their last reset (`SubView::ToolsDrawn`): a tool that never drew knows no view.
+  view under the mouse alone and back) run `viewport.setLayout` with the UI origin, as View > Scene Layout does (the
+  chip's items, `ViewportPanel::DrawLayoutMenuItems`, probes `Menu.View.Layout.<layout>` and
+  `Menu.View.Layout.Maximize`). In a view whose rotation is locked, orbit and fly pan, and the keys that turn a view
+  (`HandleKeys`' `turned` camera) turn the first shown view that is not locked, as Blender's quad view does; zoom and
+  pan steps (`viewport.zoomStepIn`, `viewport.panStepLeft`... numpad + and -, Ctrl + numpad 2, 4, 6, 8) move the view
+  under the mouse. A click that activates another view and a splitter's release run `viewport.setLayout` (`activeView`,
+  `split`) with the UI origin, so the activity journal shows them as it shows what agents do; the layout chip shows a
+  maximized layout (`Quad · maximized`) and its menu's `Viewport.Layout.Maximize` maximizes or restores. Each view's
+  label (`Viewport.Label.<slot>`, its color the accent for the active view of several) opens its menu (`SceneViewMenu`),
+  whose "This view shows" toggles change that view's `ViewportSettings` without activating it. The canvas mode shows
+  view 1 alone and keeps the layout; in Play mode every shown view keeps rendering, each at its quality. A view's
+  `ViewportToolContext::GizmoEnabled` is off while another view is hovered or has an operation or a camera drag running,
+  so a handle of one view that reaches over a neighbour's edge is never grabbed from the neighbour. With the mouse over
+  no view the gizmos stay enabled (a disabled ImGuizmo draws grey, so they look as in one view) except in the frame of a
+  left press, the only frame ImGuizmo starts a drag in: a press on the toolbar or a splitter grabs no handle that
+  reaches under it. A hidden view resets only tools that drew since their last reset (`SubView::ToolsDrawn`): a tool
+  that never drew knows no view.
 - **Viewport tools:** what works on the scene in a Scene view through the mouse and keys is a `ViewportTool`
   (`Panels/ViewportTool.h`), the transform gizmo (`Panels/ViewportGizmoTool`) the first. Each view makes its own list from
   the registration list of `Panels/ViewportTools.cpp` (`CreateViewportTools`, a line per tool; the order: modal

@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
 #include "Editor/BoxModel.h"
+#include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
 #include "Editor/EditorNotifications.h"
+#include "Editor/EditorViewport.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "TestHelpers.h"
@@ -710,6 +712,40 @@ namespace
 
 TEST_SUITE("Editor.UI.Daily.ViewMenus")
 {
+	TEST_CASE("View > Scene Layout chooses the Scene view's layout and maximizes the active view, as the layout chip does")
+	{
+		InspectorEditor editor;
+		editor.Frames(2);
+		const EditorViewport& viewport = editor.Context().GetViewport();
+		REQUIRE(viewport.GetLayout() == SceneLayout::Single);
+		auto choose = [&editor](const char* item)
+		{
+			REQUIRE(editor.Click("Menu.View"));
+			editor.Frames(1);
+			REQUIRE(editor.Click("Menu.View.SceneLayout"));
+			editor.Frames(1);
+			REQUIRE(editor.Click(item));
+			editor.Frames(2);
+		};
+		const uint64_t journaled = editor.Context().GetJournal().GetLatestId();
+		choose("Menu.View.Layout.quad");
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		// Run as the UI's command: the activity journal shows it.
+		const auto& entries = editor.Context().GetJournal().GetEntries();
+		REQUIRE(editor.Context().GetJournal().GetLatestId() > journaled);
+		REQUIRE_FALSE(entries.empty());
+		CHECK(entries.back().Command == "viewport.setLayout");
+		CHECK(entries.back().Source == CommandSource::UI);
+		choose("Menu.View.Layout.Maximize");
+		CHECK(viewport.GetLayout() == SceneLayout::Single);
+		CHECK(viewport.GetMaximizedFrom() == SceneLayout::Quad);
+		choose("Menu.View.Layout.Maximize");
+		CHECK(viewport.GetLayout() == SceneLayout::Quad);
+		CHECK_FALSE(viewport.GetMaximizedFrom().has_value());
+		choose("Menu.View.Layout.sideBySide");
+		CHECK(viewport.GetLayout() == SceneLayout::SideBySide);
+	}
+
 	TEST_CASE("A right click on the Scene view opens the selection's menu, whose Duplicate is one undo step; a right drag opens nothing")
 	{
 		InspectorEditor editor;
