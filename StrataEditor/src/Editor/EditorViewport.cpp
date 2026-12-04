@@ -24,6 +24,8 @@ namespace Strata
 
 		constexpr const char* c_StateFormat = "EditorViewport";
 		constexpr int64_t c_StateVersion = 1;
+		// In "Settings": the Resize tool is on, and "Gizmo" names the operation T returns to.
+		constexpr const char* c_ResizeToolKey = "ResizeTool";
 
 	}
 
@@ -553,6 +555,13 @@ namespace Strata
 	{
 		nlohmann::json settings = GetView(1).GetSettings().ToJson();
 		m_ToolSettings.WriteJson(settings);
+		// Older editors know no Resize gizmo and would reject the whole file: they read the tool T returns to, this one
+		// "ResizeTool" too.
+		if (m_ToolSettings.Gizmo == GizmoOperation::Resize)
+		{
+			settings["Gizmo"] = GizmoOperationToString(m_ToolSettings.ResizeReturn);
+			settings[c_ResizeToolKey] = true;
+		}
 		return settings;
 	}
 
@@ -583,6 +592,19 @@ namespace Strata
 			&& (!settings.FromJson(*settingsJson, &error) || !toolSettings.ReadJson(*settingsJson, &error)))
 		{
 			return fail(fmt::format("settings: {}", error));
+		}
+		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"))
+		{
+			if (const nlohmann::json* resize = JsonUtils::Find(*settingsJson, c_ResizeToolKey))
+			{
+				if (!resize->is_boolean())
+					return fail(fmt::format("settings: '{}' must be true or false", c_ResizeToolKey));
+				if (resize->get<bool>() && toolSettings.Gizmo != GizmoOperation::Resize)
+				{
+					toolSettings.ResizeReturn = toolSettings.Gizmo;
+					toolSettings.Gizmo = GizmoOperation::Resize;
+				}
+			}
 		}
 		const nlohmann::json* camerasJson = JsonUtils::Find(json, "Cameras");
 		std::map<AssetHandle, EditorCamera> sceneCameras;

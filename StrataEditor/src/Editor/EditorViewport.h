@@ -255,11 +255,14 @@ namespace Strata
 
 		// Editor state saved per project: {"Strata": {"Format": "EditorViewport", ...}, "Camera": {...},
 		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}} for slot 1 (its ViewportSettings and the ViewportToolSettings,
-		// flat, as before the views, so older editors still read it), "Views": [{"View": 2, ...}] for the other slots
-		// (SceneView::ToJson), "Layout", "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or
-		// null) and "Cursors" ({"<scene handle>": SceneCursor::ToJson}, the scenes' 3D cursors that show). "Camera" is slot 1's current camera (all that files written before per-scene cameras hold); loading a file
-		// without "Cameras" keeps it for the first scene that opens without a camera of its own. Missing keys keep their
-		// defaults; a "View" outside 2 to 4 or any invalid value fails the load, changing nothing.
+		// flat, as before the views), "Views": [{"View": 2, ...}] for the other slots (SceneView::ToJson), "Layout",
+		// "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or null) and "Cursors" ({"<scene handle>":
+		// SceneCursor::ToJson}, the scenes' 3D cursors that show). Older editors still read it: they skip the keys they do not
+		// know, the Resize tool is saved as "ResizeTool": true beside the "Gizmo" T returns to, and the Top and Bottom views'
+		// pitch within +-89 (their "Axis" restores it). "Camera" is slot 1's current camera (all that files written before
+		// per-scene cameras hold); loading a file without "Cameras" keeps it for the first scene that opens without a camera of
+		// its own. Missing keys keep their defaults; a "View" outside 2 to 4 or any invalid value fails the load, changing
+		// nothing.
 		nlohmann::json ToJson() const;
 		bool FromJson(const nlohmann::json& json, std::string* outError = nullptr);
 		// The "Settings" object: slot 1's view settings and the tools' settings, in one flat object.

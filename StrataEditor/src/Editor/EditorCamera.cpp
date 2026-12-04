@@ -513,7 +513,9 @@ namespace Strata
 			{ "Target", { m_Target.x, m_Target.y, m_Target.z } },
 			{ "Distance", m_Distance },
 			{ "Yaw", m_Yaw },
-			{ "Pitch", m_Pitch },
+			// The Top and Bottom views' +-90 within the +-89 older editors read (they reject the file beyond it): "Axis" puts it
+			// back on load.
+			{ "Pitch", std::clamp(m_Pitch, -c_MaxPitch, c_MaxPitch) },
 			{ "FOV", m_FOV },
 			{ "Near", m_Near },
 			{ "Far", m_Far },

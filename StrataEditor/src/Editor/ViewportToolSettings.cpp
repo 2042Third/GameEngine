@@ -139,7 +139,7 @@ namespace Strata
 		{
 			const std::optional<GizmoOperation> operation = it->is_string() ? GizmoOperationFromString(it->get<std::string>()) : std::nullopt;
 			if (!operation)
-				return fail("'Gizmo' must be \"None\", \"Translate\", \"Rotate\" or \"Scale\"");
+				return fail("'Gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\" or \"Resize\"");
 			result.Gizmo = *operation;
 		}
 		if (const auto it = json.find("Space"); it != json.end())
@@ -153,7 +153,7 @@ namespace Strata
 		{
 			const std::optional<TransformPivot> pivot = it->is_string() ? TransformPivotFromString(it->get<std::string>()) : std::nullopt;
 			if (!pivot)
-				return fail("'Pivot' must be \"Median\", \"BoundingBoxCenter\", \"ActiveElement\" or \"IndividualOrigins\"");
+				return fail("'Pivot' must be \"Median\", \"BoundingBoxCenter\", \"ActiveElement\", \"IndividualOrigins\" or \"Cursor\"");
 			result.Pivot = *pivot;
 		}
 		if (const auto it = json.find("GameView"); it != json.end())

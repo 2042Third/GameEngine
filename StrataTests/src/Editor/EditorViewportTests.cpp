@@ -3,6 +3,7 @@
 #include "Animation/SkinnedArmModel.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/CommandUtils.h"
+#include "Editor/EditorCamera.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
@@ -748,6 +749,43 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(viewport.GetSettingsJson() == saved);
 	}
 
+	TEST_CASE("Older editors read the state file: the Resize tool saves the tool T returns to, axis views a pitch within 89 degrees")
+	{
+		EditorViewport viewport;
+		viewport.GetToolSettings().Gizmo = GizmoOperation::Rotate;
+		std::string error;
+		REQUIRE_MESSAGE(viewport.GetToolSettings().ApplyCommandParameters({ { "gizmo", "Resize" } }, &error), error);
+		REQUIRE(viewport.GetToolSettings().Gizmo == GizmoOperation::Resize);
+		REQUIRE(viewport.GetToolSettings().ResizeReturn == GizmoOperation::Rotate);
+		viewport.GetCamera().SetAxisView(SceneViewAxis::Top);
+		REQUIRE(viewport.GetCamera().GetPitch() == -EditorCamera::c_AxisPitch);
+
+		// What an editor without Resize and with pitches up to 89 degrees reads: the operations and range it knows.
+		const nlohmann::json saved = viewport.ToJson();
+		CHECK(saved["Settings"]["Gizmo"] == "Rotate");
+		CHECK(saved["Settings"]["ResizeTool"] == true);
+		CHECK(saved["Camera"]["Pitch"].get<float>() == -EditorCamera::c_MaxPitch);
+		CHECK(saved["Camera"]["Axis"] == "top");
+
+		// This editor gets the Resize tool and the straight-down view back.
+		EditorViewport loaded;
+		REQUIRE_MESSAGE(loaded.FromJson(saved, &error), error);
+		CHECK(loaded.GetToolSettings().Gizmo == GizmoOperation::Resize);
+		CHECK(loaded.GetToolSettings().ResizeReturn == GizmoOperation::Rotate);
+		CHECK(loaded.GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(loaded.GetCamera().GetPitch() == -EditorCamera::c_AxisPitch);
+
+		// Without Resize the key is absent; a key that is no boolean fails the load.
+		loaded.GetToolSettings().Gizmo = GizmoOperation::Scale;
+		CHECK_FALSE(loaded.ToJson()["Settings"].contains("ResizeTool"));
+		nlohmann::json broken = saved;
+		broken["Settings"]["ResizeTool"] = "yes";
+		EditorViewport kept;
+		CHECK_FALSE(kept.FromJson(broken, &error));
+		CHECK(error.find("ResizeTool") != std::string::npos);
+		CHECK(kept.GetToolSettings().Gizmo == GizmoOperation::Translate);
+	}
+
 	TEST_CASE("viewport.getSettings and viewport.setSettings answer as before the tool settings")
 	{
 		ViewportHarness harness;
@@ -774,7 +812,7 @@ TEST_SUITE("Editor.Viewport")
 
 		// The tools' errors name their parameters, and an invalid value of either part changes nothing.
 		for (const auto& [invalid, message] : { std::pair<nlohmann::json, const char*> { { { "gizmo", "Bad" } },
-			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\" or \"Scale\"" },
+			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\" or \"Resize\"" },
 			{ { { "gameView", 3 } }, "Parameter 'gameView' must be an object {mode, width, height}" },
 			{ { { "gameView", { { "depth", 1 } } } }, "Parameter 'gameView' has no 'depth' (mode, width, height)" },
 			{ { { "gameView", { { "width", 2 } } } }, "Parameter 'gameView.width' must be an integer from 16 to 8192" },
@@ -1011,7 +1049,8 @@ TEST_SUITE("Editor.Viewport")
 			// The 3D cursor is a pivot; a name that is none is refused.
 			CHECK(harness.Run("viewport.setSettings", { { "pivot", "Cursor" } })["pivot"] == "Cursor");
 			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::Cursor);
-			CHECK(harness.Error("viewport.setSettings", { { "pivot", "Elsewhere" } }).find("Parameter 'pivot' must be") != std::string::npos);
+			CHECK(harness.Error("viewport.setSettings", { { "pivot", "Elsewhere" } })
+				== "Parameter 'pivot' must be \"Median\", \"BoundingBoxCenter\", \"ActiveElement\", \"IndividualOrigins\" or \"Cursor\"");
 			CHECK(harness.Run("viewport.setSettings", { { "pivot", "IndividualOrigins" } })["pivot"] == "IndividualOrigins");
 			CHECK(settings["cellBounds"] == true);
 			CHECK(settings["grid"] == false);
