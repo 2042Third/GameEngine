@@ -132,6 +132,7 @@ namespace Strata
 		if (!m_Transform)
 			return;
 		m_WrapOffset = glm::vec2(0.0f);
+		m_LastMouse = glm::vec2(mouse.x, mouse.y);
 		m_Header = m_Transform->GetHeader();
 		// The view takes the keyboard, so the keys typed meanwhile (X deletes in the Hierarchy) reach no other panel.
 		ImGui::SetWindowFocus();
@@ -165,12 +166,15 @@ namespace Strata
 		if (KeymapInput::IsPressed(c_TransformErase, KeymapInput::Route::Direct, true, KeymapInput::Device::Keyboard))
 			transform.Backspace();
 
+		// A mouse that left the window has no position (ImGui's -FLT_MAX): the transform stays where the mouse last was until
+		// it comes back, rather than taking the missing position as a movement.
+		const bool mouseValid = ImGui::IsMousePosValid();
+		glm::vec2 mouse = mouseValid ? glm::vec2(io.MousePos.x, io.MousePos.y) : m_LastMouse;
 		// A move wraps the mouse around the view's edges, so it goes on as far as the person moves; the transform sees the
 		// mouse as if it had gone on.
-		glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
 		const glm::vec2 min = context.ImageRect.Min;
 		const glm::vec2 size = context.ImageRect.Size;
-		if (transform.GetOperation() == GizmoOperation::Translate && size.x > 1.0f && size.y > 1.0f && ImGui::IsMousePosValid())
+		if (transform.GetOperation() == GizmoOperation::Translate && size.x > 1.0f && size.y > 1.0f && mouseValid)
 		{
 			glm::vec2 wrapped = mouse;
 			for (int axis = 0; axis < 2; axis++)
@@ -185,6 +189,7 @@ namespace Strata
 				mouse = wrapped;
 			}
 		}
+		m_LastMouse = mouse;
 
 		const ViewportToolSettings& settings = editor.GetViewport().GetToolSettings();
 		const bool snap = settings.Snap != KeymapInput::IsDown(c_SnapInvert);

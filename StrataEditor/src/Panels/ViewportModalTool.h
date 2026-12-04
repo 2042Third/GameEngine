@@ -44,6 +44,7 @@ namespace Strata
 	private:
 		std::optional<ModalTransform> m_Transform;
 		glm::vec2 m_WrapOffset = glm::vec2(0.0f); // What the mouse's wraps around the view took away from its position
+		glm::vec2 m_LastMouse = glm::vec2(0.0f);  // The mouse's last valid position: where it counts while it is outside the window
 		std::string m_Header;
 	};
 

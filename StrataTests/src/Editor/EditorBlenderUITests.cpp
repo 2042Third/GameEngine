@@ -23,10 +23,12 @@
 #include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -393,6 +395,44 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		REQUIRE(blender.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_StrataPreset);
 		view.Tap(ImGuiKey_G);
 		CHECK(blender.GetHeader().empty());
+	}
+
+	TEST_CASE("A modal transform holds still while the mouse is outside the window and goes on when it comes back")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		const size_t steps = blender.GetUndoCount();
+
+		view.Tap(ImGuiKey_G);
+		blender.MoveBy(glm::vec2(60.0f, 30.0f));
+		const glm::vec3 moved = blender.GetTransform().Translation;
+		const std::string header = blender.GetHeader();
+		REQUIRE(header.starts_with("Move: "));
+		// The window lost the mouse (ImGui has no position for it then): nothing moves, the transform keeps running.
+		blender.GetEditor().Harness.MoveMouse(ImVec2(-FLT_MAX, -FLT_MAX));
+		blender.GetEditor().Frames(3);
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Translation, moved, 1e-4f));
+		CHECK(blender.GetHeader() == header);
+		// Back where it left, it is where it was; then it follows the mouse again.
+		blender.MoveBy(glm::vec2(60.0f, 30.0f));
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Translation, moved, 1e-4f));
+		blender.MoveBy(glm::vec2(90.0f, 30.0f));
+		CHECK(glm::length(blender.GetTransform().Translation - moved) > 0.01f);
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetUndoCount() == steps + 1);
+
+		// A turn as well: the angle stays what it was.
+		view.Tap(ImGuiKey_R);
+		blender.MoveBy(glm::vec2(40.0f, -50.0f));
+		const glm::quat turned = blender.GetTransform().Rotation;
+		blender.GetEditor().Harness.MoveMouse(ImVec2(-FLT_MAX, -FLT_MAX));
+		blender.GetEditor().Frames(3);
+		const glm::quat outside = blender.GetTransform().Rotation;
+		CHECK(std::abs(glm::dot(outside, turned)) == doctest::Approx(1.0f).epsilon(1e-5));
+		blender.MoveBy(glm::vec2(40.0f, -50.0f));
+		view.Tap(ImGuiKey_Enter);
+		CHECK(std::abs(glm::dot(blender.GetTransform().Rotation, turned)) == doctest::Approx(1.0f).epsilon(1e-5));
+		CHECK(blender.GetUndoCount() == steps + 2);
 	}
 
 	TEST_CASE("Esc or a right click cancels a modal move exactly; a left click confirms it and picks nothing")

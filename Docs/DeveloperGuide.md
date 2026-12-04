@@ -4377,7 +4377,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   and Esc or a right press (`viewport.cancelOperation`) puts everything back exactly; Enter or a left press
   (`viewport.confirmOperation`) keeps it, and the press picks nothing. While it runs the tool owns the view's mouse and
   keys, focuses the view's window (X deletes in a focused Hierarchy), wraps the mouse around the image's edges during a
-  move (`ImGui::TeleportMousePos`, the wraps added back), draws the constraint's line in its axis color and a header strip
+  move (`ImGui::TeleportMousePos`, the wraps added back), holds the mouse's last position while the window has none (the
+  pointer left it: ImGui's -FLT_MAX is no movement), draws the constraint's line in its axis color and a header strip
   across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
   `entity.duplicate` and moves the copies (Esc leaves them where they were made); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
