@@ -769,10 +769,10 @@ namespace Strata
 		m_Stats.GIHistoryFrames = gi.HistoryFrames;
 
 		// The near probes (GlobalIlluminationLayout::NearProbes): their grids, all with one minimum corner, snapped to whole steps of
-		// the last near cascade's spacing around the camera, the finest toroidal as the field's, its history going on with the
-		// field's when the frame before recorded its light and the move keeps probes both grids share. Where the last near
-		// cascade's probes lie among the top cascade's, their parents, from the minimum corners' difference (in double: exact
-		// multiples of the spacings).
+		// the last near cascade's spacing around voxel level 0's window's center, the finest toroidal as the field's, its history
+		// going on with the field's when the frame before recorded its light and the move keeps probes both grids share. Where the
+		// last near cascade's probes lie among the top cascade's, their parents, from the minimum corners' difference (in double:
+		// exact multiples of the spacings).
 		const NearProbeLayout& nearLayout = gi.Layout.NearProbes;
 		gi.NearFrame = gi.Near.Field && gi.Layout.Cascades.size() > 1
 			&& nearLayout.Cascades.size() + 1 == gi.Layout.Cascades.size();
@@ -786,7 +786,6 @@ namespace Strata
 			const bool nearGoesOn = historyGoesOn && gi.NearRender != 0 && gi.NearRender == m_RenderCount && nearInGrid;
 			const float parentSpacing = gi.Layout.Cascades.back().Spacing;
 			constants.NearOrigin = glm::vec4(glm::vec3(nearMinimum - cameraPosition), finest.Spacing);
-			constants.NearGrid = glm::uvec4(finest.Grid, static_cast<uint32_t>(nearLayout.Cascades.size()));
 			constants.NearTexel = glm::ivec4(glm::ivec3(GlobalIllumination::GetNearTexel(gi.Layout, nearProbe)), 0);
 			constants.NearHistory = glm::ivec4(nearGoesOn ? glm::ivec3(nearShift) : glm::ivec3(0), nearGoesOn ? 1 : 0);
 			constants.NearParent = glm::vec4(glm::vec3((nearMinimum - fieldMinimum) / static_cast<double>(parentSpacing)), parentSpacing);
@@ -812,14 +811,16 @@ namespace Strata
 		field.FieldTexel = constants.FieldTexel;
 		if (gi.NearFrame)
 		{
-			// Their weight reaches 0 at their full extent plus the fade, and their gather's biases are in voxels of level 0.
+			// Their weight reaches 0 at their full extent plus the fade around their center, and their gather's biases are in voxels
+			// of level 0.
 			const float voxel = gi.Layout.Levels.front().VoxelSize;
 			const float nearReach = nearLayout.FullExtent.x + nearLayout.Fade;
 			field.NearOrigin = constants.NearOrigin;
 			field.NearSize = glm::vec4(glm::vec3(nearLayout.Cascades.front().Grid), work.Pending ? 0.0f : 1.0f);
 			field.NearFade = glm::vec4(nearReach, nearLayout.FullExtent.y + nearLayout.Fade, nearReach, nearLayout.Fade);
 			field.NearTexel = constants.NearTexel;
-			field.NearBias = glm::vec4(RenderData::c_GINearGatherNormalBiasVoxels * voxel, RenderData::c_GINearGatherViewBiasVoxels * voxel, 0.0f, 0.0f);
+			field.NearBias = glm::vec4(RenderData::c_GINearGatherNormalBiasVoxels * voxel, RenderData::c_GINearGatherViewBiasVoxels * voxel,
+				nearLayout.Center, 0.0f);
 		}
 
 		// Re-injection (multi-bounce): VoxelInject reads the field the frame before left, when that frame of this renderer recorded its
@@ -1280,13 +1281,14 @@ namespace Strata
 		{
 			// What every light pass reads: the frame's and the GI's constants, the push constants, the sky, the levels' material
 			// and normal (and, for the march, radiance).
-			const auto common = [&](bool radiance)
+			// The near cascades' passes push GINearProbePassParameters, the field's GIProbePassParameters.
+			const auto common = [&](bool radiance, uint32_t pushBytes = sizeof(RenderData::GIProbePassParameters))
 			{
 				nvrhi::BindingSetDesc desc;
 				desc.bindings = {
 					nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
 					nvrhi::BindingSetItem::ConstantBuffer(1, gi.ConstantBuffer),
-					nvrhi::BindingSetItem::PushConstants(2, sizeof(RenderData::GIProbePassParameters)),
+					nvrhi::BindingSetItem::PushConstants(2, pushBytes),
 					nvrhi::BindingSetItem::Texture_SRV(6, environment),
 					nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 					nvrhi::BindingSetItem::Sampler(12, gi.RepeatSampler)
@@ -1401,6 +1403,7 @@ namespace Strata
 			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the
 			// finest's reduce 0): each one's parents are the next near cascade's probes, the last's the top cascade's.
 			const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
+			constexpr uint32_t c_NearPushBytes = sizeof(RenderData::GINearProbePassParameters);
 			if (nearTextures.Field && cascades > 1 && nearTextures.Cascades.size() + 1 == cascades)
 			{
 				const size_t nearCount = nearTextures.Cascades.size();
@@ -1408,11 +1411,11 @@ namespace Strata
 				{
 					const GlobalIlluminationResources::Cascade& cascade = nearTextures.Cascades[k];
 					const GlobalIlluminationResources::Cascade& parent = k + 1 < nearCount ? nearTextures.Cascades[k + 1] : gi.Cascades.back();
-					nvrhi::BindingSetDesc nearValidity = common(false);
+					nvrhi::BindingSetDesc nearValidity = common(false, c_NearPushBytes);
 					addUAV(nearValidity, 0, cascade.Validity);
 					nearValidity.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(7, gi.Counters));
 					makeSet(gi.NearValidity, nearValidity, "GI/ProbeValidityNear.comp");
-					nvrhi::BindingSetDesc nearWeights = common(false);
+					nvrhi::BindingSetDesc nearWeights = common(false, c_NearPushBytes);
 					add3D(nearWeights, 56, cascade.Validity);
 					add3D(nearWeights, 57, parent.Validity);
 					addUAV(nearWeights, 0, cascade.WeightsA);
@@ -1420,7 +1423,7 @@ namespace Strata
 					makeSet(gi.NearWeights, nearWeights, "GI/ProbeWeightsNear.comp");
 					if (k == 0)
 						continue; // The finest near cascade's rays go straight into its field (the reduce below)
-					nvrhi::BindingSetDesc march = common(true);
+					nvrhi::BindingSetDesc march = common(true, c_NearPushBytes);
 					add3D(march, 57, cascade.Validity);
 					add3D(march, 58, cascade.WeightsA);
 					add3D(march, 59, cascade.WeightsB);
@@ -1429,7 +1432,7 @@ namespace Strata
 					makeSet(gi.NearMarch, march, "GI/CascadeMarchNear.comp");
 				}
 				const GlobalIlluminationResources::Cascade& finest = nearTextures.Cascades.front();
-				nvrhi::BindingSetDesc nearReduce = common(true);
+				nvrhi::BindingSetDesc nearReduce = common(true, c_NearPushBytes);
 				add3D(nearReduce, 57, finest.Validity);
 				add3D(nearReduce, 58, finest.WeightsA);
 				add3D(nearReduce, 59, finest.WeightsB);
@@ -1467,8 +1470,8 @@ namespace Strata
 			pass.SubRays = cascade.SubRays;
 			return pass;
 		};
-		const auto dispatch = [&](const GlobalIlluminationResources::Pass& pass, size_t set, const RenderData::GIProbePassParameters& constants,
-			uint32_t x, uint32_t y, uint32_t z)
+		// constants: GIProbePassParameters, or GINearProbePassParameters for the near cascades' passes.
+		const auto dispatch = [&](const GlobalIlluminationResources::Pass& pass, size_t set, const auto& constants, uint32_t x, uint32_t y, uint32_t z)
 		{
 			nvrhi::ComputeState state;
 			state.pipeline = pass.Pipeline;
@@ -1523,7 +1526,8 @@ namespace Strata
 			const uint32_t nearCount = static_cast<uint32_t>(nearCascades.size());
 			const auto nearParameters = [&](uint32_t k)
 			{
-				RenderData::GIProbePassParameters pass = {};
+				RenderData::GINearProbePassParameters nearPass = {};
+				RenderData::GIProbePassParameters& pass = nearPass.Pass;
 				const ProbeCascadeLayout& cascade = nearCascades[k];
 				const bool last = k + 1 == nearCount;
 				const ProbeCascadeLayout& parent = last ? layout.Cascades.back() : nearCascades[k + 1];
@@ -1533,8 +1537,8 @@ namespace Strata
 				pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 				pass.MinimumLevel = cascade.MinimumLevel;
 				pass.SubRays = cascade.SubRays;
-				pass.Near = glm::uvec4(1u, last ? 1u : 0u, 0u, 0u);
-				return pass;
+				nearPass.Near = glm::uvec4(last ? 1u : 0u, 0u, 0u, 0u);
+				return nearPass;
 			};
 			for (uint32_t k = 0; k < nearCount; k++)
 			{

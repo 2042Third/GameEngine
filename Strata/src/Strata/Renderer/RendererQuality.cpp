@@ -802,8 +802,9 @@ namespace Strata
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "
 				"traced in the world around the camera, for scenes that turn it on: sunlit floors light the walls and colored surfaces tint "
 				"their neighbors. Low traces a coarser, shorter field for about 28 MiB of GPU memory per view, High a finer one for about 186 "
-				"MiB and several milliseconds of GPU time at 3840x2160, Ultra adds probes twice as fine within about 6 m of the camera "
-				"(fewer blotches on near walls) for about 89 MiB and 4 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
+				"MiB and several milliseconds of GPU time at 3840x2160, Ultra adds probes twice as fine within about 5 m of the camera, "
+				"from 3 m below it to 1.6 m above (fewer blotches on near floors and walls) for about 67 MiB and 3.7 ms more; Off "
+				"draws none.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			// The players' rows: read under every preset.
 			section.Fields.push_back(EnumField("AntiAliasing", "Anti-aliasing", "How jagged edges are smoothed: Scene uses the game's own method; "

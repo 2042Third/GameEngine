@@ -37,7 +37,7 @@ struct GIProbePassParameters
 	uint Level;
 	uint SubRays;        // CascadeMarch: each texel is the mean of SubRays x SubRays rays spread over it
 #ifdef ST_GI_NEAR_PASS
-	uint4 Near;          // x: 1 (the near passes); y: 1 when the parents are the top cascade's probes (the last near cascade)
+	uint4 Near;          // RenderData::GINearProbePassParameters: x 1 when the parents are the top cascade's probes (the last near cascade)
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<GIProbePassParameters> u_Pass;
@@ -180,18 +180,10 @@ float3 GetProbePosition(uint3 index, float spacing)
 
 // The near cascades (GlobalIlluminationLayout::NearProbes) run ProbeValidity, ProbeWeights, CascadeMarch and FieldReduce as their
 // own variants (ST_GI_NEAR_PASS: GI/ProbeValidityNear.comp...): every near grid has u_GI.NearOrigin's minimum corner, and its
-// parents are the next near cascade's probes, or the top cascade's for the last (u_Pass.Near.y). The field's passes compile
-// without a trace of them: the field's history needs the same results, to the bit, in every compile of a pass, and the driver
-// compiled a pass that branched on the push constants differently from one pipeline to the next (harmonics and depth moments a
-// unit in the last place apart between two renderers).
-bool IsNearPass()
-{
-#ifdef ST_GI_NEAR_PASS
-	return true;
-#else
-	return false;
-#endif
-}
+// parents are the next near cascade's probes, or the top cascade's for the last (u_Pass.Near.x). The field's passes compile
+// without a trace of them, to the SPIR-V they had before the near probes, and push the 64 bytes they did: the field's history needs
+// the same results, to the bit, in every compile of a pass, and the driver compiled a pass that branched on the push constants
+// differently from one pipeline to the next (harmonics and depth moments a unit in the last place apart between two renderers).
 
 // A probe of the dispatch's grid, camera-relative: the near probes' minimum corner or the field's plus (index + 0.5) spacings.
 float3 GetPassProbePosition(uint3 index, float spacing)
@@ -210,7 +202,7 @@ float3 GetPassProbePosition(uint3 index, float spacing)
 float3 GetParentCoordinate(uint3 index, float spacing)
 {
 #ifdef ST_GI_NEAR_PASS
-	if (u_Pass.Near.y != 0u)
+	if (u_Pass.Near.x != 0u)
 		return u_GI.NearParent.xyz + (float3(index) + 0.5) * (spacing / u_GI.NearParent.w) - 0.5;
 #endif
 	return (float3(index) - 0.5) * 0.5;
@@ -220,7 +212,7 @@ float3 GetParentCoordinate(uint3 index, float spacing)
 float GetParentSpacing(float spacing)
 {
 #ifdef ST_GI_NEAR_PASS
-	if (u_Pass.Near.y != 0u)
+	if (u_Pass.Near.x != 0u)
 		return u_GI.NearParent.w;
 #endif
 	return 2.0 * spacing;
@@ -230,7 +222,7 @@ float GetParentSpacing(float spacing)
 float3 GetParentPosition(uint3 parent, float parentSpacing)
 {
 #ifdef ST_GI_NEAR_PASS
-	if (u_Pass.Near.y == 0u)
+	if (u_Pass.Near.x == 0u)
 		return u_GI.NearOrigin.xyz + (float3(parent) + 0.5) * parentSpacing;
 #endif
 	return GetProbePosition(parent, parentSpacing);

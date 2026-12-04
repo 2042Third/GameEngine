@@ -1042,11 +1042,10 @@ namespace Strata
 			glm::vec4 HistoryTuning[4];
 			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
 			glm::uvec4 HistoryRegions;
-			// The near probes (GlobalIlluminationLayout::NearProbes; the passes whose GIProbePassParameters::Near.x is 1): xyz their
-			// grids' minimum corner, camera-relative (near cascade k's probe i at + (i + 0.5) of its spacings), w the finest's
-			// spacing (m).
+			// The near probes (GlobalIlluminationLayout::NearProbes), read by their passes alone (ST_GI_NEAR_PASS: the field's
+			// passes declare the constants without them): xyz their grids' minimum corner, camera-relative (near cascade k's probe i
+			// at + (i + 0.5) of its spacings), w the finest's spacing (m).
 			glm::vec4 NearOrigin;
-			glm::uvec4 NearGrid;   // xyz: the finest near cascade's probes per axis; w: the near cascades
 			glm::ivec4 NearTexel;  // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal); w unused
 			// xyz: this frame's near minimum less the history's, in near probes; w: 1 when their history goes on (as History).
 			glm::ivec4 NearHistory;
@@ -1055,7 +1054,7 @@ namespace Strata
 			// the near cascade's spacing and w the top cascade's.
 			glm::vec4 NearParent;
 		};
-		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16 + 80);
+		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16 + 64);
 
 		// A box a mover left or reached since the frame before (a moving proxy's bounds there and here), camera-relative:
 		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp).
@@ -1076,12 +1075,18 @@ namespace Strata
 			uint32_t MinimumLevel;    // The finest voxel level its samples read
 			uint32_t Level;           // VoxelInject: the level it lights
 			uint32_t SubRays;         // CascadeMarch: each texel is the mean of SubRays x SubRays rays spread over it
-			// Read by the near cascades' variants of the passes alone (ST_GI_NEAR_PASS, Include/GIProbes.slang; the field's ignore
-			// it): x 1; y 1 when the parents are the top cascade's probes (the last near cascade), not the next near cascade's; zw
-			// unused.
+		};
+		static_assert(sizeof(GIProbePassParameters) == 64);
+
+		// The near cascades' push constants (b2; the passes' ST_GI_NEAR_PASS variants, Include/GIProbes.slang): the field's, then Near.
+		// Their own struct so that the field's passes push the 64 bytes they always did.
+		struct GINearProbePassParameters
+		{
+			GIProbePassParameters Pass;
+			// x: 1 when the parents are the top cascade's probes (the last near cascade), not the next near cascade's; yzw unused.
 			glm::uvec4 Near;
 		};
-		static_assert(sizeof(GIProbePassParameters) == 80);
+		static_assert(sizeof(GINearProbePassParameters) == 80);
 
 		// What the scene passes read of global illumination (b3 of the scene layout; Include/GIField.slang): the field the
 		// forward pass gathers for the gi and open views, and voxel levels 0-2 for its visibility. Zero without GI. Its own
@@ -1100,9 +1105,12 @@ namespace Strata
 			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
 			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing
 			glm::vec4 NearSize;           // xyz: the near probes per axis; w: 1 when they are used this frame (updated, not pending)
-			glm::vec4 NearFade;           // xyz: the half extents around the camera where their weight reaches 0 (m); w: the fade (m)
+			// xyz: the half extents of the box around their reach's center (NearBias.z) where their weight reaches 0 (m); w: the fade (m)
+			glm::vec4 NearFade;
 			glm::ivec4 NearTexel;         // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal); w unused
-			glm::vec4 NearBias;           // x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m); zw unused
+			// x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m); z: the height of their reach's
+			// center above the camera (level 0's window's center: below it, GlobalIlluminationLayout::NearProbes::Center); w unused
+			glm::vec4 NearBias;
 		};
 		static_assert(sizeof(GIFieldConstants) == 352);
 

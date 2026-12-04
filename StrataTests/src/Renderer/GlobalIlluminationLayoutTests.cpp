@@ -158,12 +158,12 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.NearProbes == 0);
 		CHECK(high.GetTotal() == 195012208);
 		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 195012208);
-		// Ultra: High's and the near probes: the finest near cascade's 100,352 probes of 828 bytes (cascade 0's validity, weights,
+		// Ultra: High's and the near probes: the finest near cascade's 75,712 probes of 828 bytes (cascade 0's validity, weights,
 		// faces, depth tile, harmonics, history state and means, but the frame's faces) and the texel bound in those's place;
-		// 12,544 probes of 64 rays and 1,568 of 256, with their validity and weights.
+		// 9,464 probes of 64 rays and 1,183 of 256, with their validity and weights.
 		const GlobalIlluminationMemory ultra = GetLayout(GlobalIlluminationLevel::Ultra).GetMemory();
-		CHECK(ultra.NearProbes == 92894600);
-		CHECK(ultra.GetTotal() == 195012208 + 92894600);
+		CHECK(ultra.NearProbes == 70085660);
+		CHECK(ultra.GetTotal() == 195012208 + 70085660);
 
 		const GlobalIlluminationMemory low = GetLayout(GlobalIlluminationLevel::Low).GetMemory();
 		CHECK(low.VoxelLevels == 7864320);
@@ -475,19 +475,22 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		}
 		CHECK(layout.FieldExtent == high.FieldExtent);
 		CHECK(layout.Bounces == high.Bounces);
-		// The field's cascades' 10,506,240 and the near cascades': 100,352 probes of 64 rays, 12,544 of 64 directions and 1,568 of
+		// The field's cascades' 10,506,240 and the near cascades': 75,712 probes of 64 rays, 9,464 of 64 directions and 1,183 of
 		// 256, both of 2 x 2 rays each.
-		CHECK(layout.GetRaysPerFrame() == 21745664);
+		CHECK(layout.GetRaysPerFrame() == 18985984);
 
 		const std::vector<ExpectedCascade> expected = {
-			{ 0.25f, { 56, 32, 56 }, 64, 0.0f, 0.25f, 0.0f, 0.25f, 0, 1 },
-			{ 0.5f, { 28, 16, 28 }, 64, 0.25f, 1.0f, 0.25f, 0.5f, 0, 2 },
-			{ 1.0f, { 14, 8, 14 }, 256, 1.0f, 8.0f, 1.0f, 1.0f, 1, 2 },
+			{ 0.25f, { 52, 28, 52 }, 64, 0.0f, 0.25f, 0.0f, 0.25f, 0, 1 },
+			{ 0.5f, { 26, 14, 26 }, 64, 0.25f, 1.0f, 0.25f, 0.5f, 0, 2 },
+			{ 1.0f, { 13, 7, 13 }, 256, 1.0f, 8.0f, 1.0f, 1.0f, 1, 2 },
 		};
 		const NearProbeLayout& nearLayout = layout.NearProbes;
 		CHECK(nearLayout.Snap == 1.0f);
-		CHECK(nearLayout.FullExtent == glm::vec2(5.5f, 2.5f));
-		CHECK(nearLayout.Fade == 0.7f);
+		CHECK(nearLayout.FullExtent == glm::vec2(4.8f, 1.6f));
+		CHECK(nearLayout.Fade == 0.8f);
+		// Centered on voxel level 0's window, which hangs its drop below the camera.
+		CHECK(nearLayout.Center == -layout.Levels.front().Drop);
+		CHECK(layout.Levels.front().Drop == RenderData::c_GIFinestLevelDrop);
 		REQUIRE(nearLayout.Cascades.size() == expected.size());
 		REQUIRE(nearLayout.Cascades.size() + 1 == layout.Cascades.size());
 		const glm::vec3 nearExtent = glm::vec3(nearLayout.Cascades.front().Grid) * nearLayout.Cascades.front().Spacing;
@@ -516,19 +519,29 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		const double snap = static_cast<double>(nearLayout.Snap);
 		const glm::dvec3 extent(nearExtent);
 		// Their reach (full weight and fade) keeps the eight probes around a lookup point moved the gather's normal bias off a surface
-		// inside the finest grid with the camera half a step off its center, and inside the field's full weight.
+		// inside the finest grid with their center half a step off its center, inside the field's full weight, and inside voxel
+		// level 0's full weight around the same center (its window's half extent less a scroll step, the guard and the blend), so
+		// the near probes never see level 1's coarser voxels.
 		const double bias = static_cast<double>(RenderData::c_GINearGatherNormalBiasVoxels * layout.Levels.front().VoxelSize);
 		const glm::dvec2 room(extent.x * 0.5 - 0.5 * spacing - 0.5 * snap - bias, extent.y * 0.5 - 0.5 * spacing - 0.5 * snap - bias);
 		CHECK(static_cast<double>(nearLayout.FullExtent.x + nearLayout.Fade) <= room.x + 1e-6);
 		CHECK(static_cast<double>(nearLayout.FullExtent.y + nearLayout.Fade) <= room.y + 1e-6);
 		CHECK(nearLayout.FullExtent.x + nearLayout.Fade <= layout.FieldFullExtent.x);
 		CHECK(nearLayout.FullExtent.y + nearLayout.Fade <= layout.FieldFullExtent.y);
+		const VoxelLevelLayout& level0 = layout.Levels.front();
+		const float levelMargin = static_cast<float>(RenderData::c_GIScrollVoxels + RenderData::c_GILevelGuardVoxels + RenderData::c_GILevelBlendVoxels)
+			* level0.VoxelSize;
+		CHECK(nearLayout.FullExtent.x + nearLayout.Fade <= static_cast<float>(level0.Dimensions.x) * 0.5f * level0.VoxelSize - levelMargin + 1e-5f);
+		CHECK(nearLayout.FullExtent.y + nearLayout.Fade <= static_cast<float>(level0.Dimensions.y) * 0.5f * level0.VoxelSize - levelMargin + 1e-5f);
+		// Up and down from the camera as well: the field's reach holds theirs.
+		CHECK(nearLayout.FullExtent.y + nearLayout.Fade - nearLayout.Center <= layout.FieldFullExtent.y);
 		for (const glm::dvec3 camera : { glm::dvec3(0.3, -0.7, 1.1), glm::dvec3(-1234.26, 17.5, 9876.74), glm::dvec3(0.0) })
 		{
 			CAPTURE(camera);
 			const glm::dvec3 minimum = GlobalIllumination::GetNearMinimum(layout, camera);
 			const glm::dvec3 center = minimum + extent * 0.5;
-			CHECK(glm::all(glm::lessThanEqual(glm::abs(camera - center), glm::dvec3(0.5 * snap + 1e-9))));
+			const glm::dvec3 reachCenter = camera + glm::dvec3(0.0, static_cast<double>(nearLayout.Center), 0.0);
+			CHECK(glm::all(glm::lessThanEqual(glm::abs(reachCenter - center), glm::dvec3(0.5 * snap + 1e-9))));
 			// On the last near cascade's steps, so every near probe keeps its world place.
 			CHECK(glm::all(glm::lessThan(glm::abs(minimum / snap - glm::round(minimum / snap)), glm::dvec3(1e-9))));
 			const glm::i64vec3 index = GlobalIllumination::GetNearProbeIndex(layout, minimum);

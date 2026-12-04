@@ -221,20 +221,23 @@ namespace Strata
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
-			// Ultra's near cascades: the field's cascades but the top at half their spacings and intervals over 14 x 8 x 14 m around
-			// the camera (the finest 56 x 32 x 56 probes of 0.25 m, then 0.5 m and 1 m), the last marching on to the top cascade's
-			// start (over [1, 8] m), so each near cascade's parents are the next one's probes and the last's the top cascade's. They
-			// move in whole steps of the last one's spacing (1 m), so every near probe keeps its world place. They reach as far from
-			// the camera as the gather's lookup point (c_GINearGatherNormalBiasVoxels off the surface) keeps all eight probes around
-			// it in the finest grid with the camera half a step off its center: half the extent less half a spacing, half a step and
-			// the bias (6.2 m across and 3.2 m up and down), which holds the full weight and the fade. A room's far wall up to 5.5 m
-			// off is the near probes' (the sun room's window wall, from its camera); the Cornell box's back wall, 7.35 m off, takes
-			// cascade 0's. Each traces the rays of the field's cascade of its index: one a direction measured no blotchier, but twice
-			// as unsteady while the sun turns.
+			// Ultra's near cascades: the field's cascades but the top at half their spacings and intervals over 13 x 7 x 13 m (the
+			// finest 52 x 28 x 52 probes of 0.25 m, then 0.5 m and 1 m), the last marching on to the top cascade's start (over
+			// [1, 8] m), so each near cascade's parents are the next one's probes and the last's the top cascade's. They move in whole
+			// steps of the last one's spacing (1 m), so every near probe keeps its world place, around voxel level 0's window's
+			// center (c_GIFinestLevelDrop below the camera), and reach as far from it as level 0 has full weight (its window's half
+			// extent less a scroll step, the guard and the blend: 5.6 m across, 2.4 m up and down, so 1.6 m above the camera and 3.2 m
+			// below it): beyond, their rays saw level 1's 0.2 m voxels, coarser than their spacing, which closed the gaps their
+			// gather's biases (in level 0's voxels) look through, and the light they gave left a pink band across the Third-Person
+			// sample's floor and a dark rim along the Cornell box's ceiling. Within that the gather's lookup point
+			// (c_GINearGatherNormalBiasVoxels off the surface) keeps all eight probes around it in the finest grid with that center
+			// half a step off the grid's (half the extent less half a spacing, half a step and the bias: 5.74 m across, 2.74 m up and
+			// down). Each traces the rays of the field's cascade of its index: one a direction measured no blotchier, but twice as
+			// unsteady while the sun turns.
 			if (level == GlobalIlluminationLevel::Ultra)
 			{
 				const float nearFirstSpacing = 0.5f * firstSpacing;
-				const glm::uvec3 nearFirstGrid(56, 32, 56);
+				const glm::uvec3 nearFirstGrid(52, 28, 52);
 				const uint32_t nearCount = cascadeCount - 1;
 				for (uint32_t k = 0; k < nearCount; k++)
 				{
@@ -252,8 +255,9 @@ namespace Strata
 					layout.NearProbes.Cascades.push_back(cascade);
 				}
 				layout.NearProbes.Snap = layout.NearProbes.Cascades.back().Spacing;
-				layout.NearProbes.FullExtent = glm::vec2(5.5f, 2.5f);
-				layout.NearProbes.Fade = 0.7f;
+				layout.NearProbes.Center = -RenderData::c_GIFinestLevelDrop;
+				layout.NearProbes.FullExtent = glm::vec2(4.8f, 1.6f);
+				layout.NearProbes.Fade = 0.8f;
 			}
 			return layout;
 		}
@@ -395,7 +399,8 @@ namespace Strata
 				return cameraPosition;
 			const ProbeCascadeLayout& finest = layout.NearProbes.Cascades.front();
 			const glm::dvec3 extent = glm::dvec3(finest.Grid) * static_cast<double>(finest.Spacing);
-			return snap * glm::floor((cameraPosition - extent * 0.5) / snap + 0.5);
+			const glm::dvec3 center = cameraPosition + glm::dvec3(0.0, static_cast<double>(layout.NearProbes.Center), 0.0);
+			return snap * glm::floor((center - extent * 0.5) / snap + 0.5);
 		}
 
 		glm::i64vec3 GetNearProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& nearMinimum)

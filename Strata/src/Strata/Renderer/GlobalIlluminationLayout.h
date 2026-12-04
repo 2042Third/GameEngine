@@ -72,18 +72,21 @@ namespace Strata
 
 	// The near probes (Docs/DeveloperGuide.md, "Global illumination": Near probes; Ultra's, none at Low and High): around the
 	// camera, a second hierarchy of cascades at half the field's spacings and intervals but the top cascade's, nested in the
-	// field. Its finest cascade's probes (0.25 m) keep a field and a history of their own, which the gather reads where they
-	// reach and cascade 0's beyond; its last cascade marches on to where the field's top cascade starts and continues into its
-	// merged rays. What the near probes see within a few meters is resolved twice as finely in space and in the parents it is
-	// continued by (the field at half its spacings measured 23% less blotchy in the sun room; the finest grid alone, continued
-	// by cascade 1, 3%; this hierarchy 22%).
+	// field and in voxel level 0's window. Its finest cascade's probes (0.25 m) keep a field and a history of their own, which
+	// the gather reads where they reach and cascade 0's beyond; its last cascade marches on to where the field's top cascade
+	// starts and continues into its merged rays. What the near probes see within a few meters is resolved twice as finely in
+	// space and in the parents it is continued by (the field at half its spacings measured 23% less blotchy in the sun room; the
+	// finest grid alone, continued by cascade 1, 3%; this hierarchy 22%).
 	struct NearProbeLayout
 	{
-		// Cascade k: the field's cascade k at half its spacing, grid and interval (a grid of 14 x 8 x 14 m), but the last, which
-		// ends where the field's top cascade starts. Empty: no near probes.
+		// Cascade k: the field's cascade k at half its spacing, grid and interval, but the last, which ends where the field's top
+		// cascade starts. Empty: no near probes.
 		std::vector<ProbeCascadeLayout> Cascades;
 		float Snap = 0.0f;              // The grids move in whole steps of this (the last near cascade's spacing)
-		glm::vec2 FullExtent{ 0.0f };   // Meters around the camera where they have full weight: horizontally, vertically
+		// Meters above the camera of the center of their grids and their reach: voxel level 0's window's (its drop below the
+		// camera, RenderData::c_GIFinestLevelDrop), so that they reach only where level 0's voxels hold what they see.
+		float Center = 0.0f;
+		glm::vec2 FullExtent{ 0.0f };   // Meters around that center where they have full weight: horizontally, vertically
 		float Fade = 0.0f;              // Meters over which they fade to cascade 0 beyond that
 	};
 
@@ -210,8 +213,9 @@ namespace Strata
 		// it at: the index's non-negative remainder by the grid.
 		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum);
 		glm::uvec3 GetFieldTexel(const GlobalIlluminationLayout& layout, const glm::i64vec3& probeIndex);
-		// The near probes' minimum corner around a camera: the nearest whole step of NearProbes.Snap to the camera less half their
-		// extent, per axis (the camera within half a step of their center); the world index of the near probe there (in near
+		// The near probes' minimum corner around a camera: the nearest whole step of NearProbes.Snap to their center (the camera
+		// moved NearProbes.Center up) less half their extent, per axis (that point within half a step of the grids' center); the
+		// world index of the near probe there (in near
 		// spacings) and the texel their toroidal textures hold it at.
 		glm::dvec3 GetNearMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);
 		glm::i64vec3 GetNearProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& nearMinimum);

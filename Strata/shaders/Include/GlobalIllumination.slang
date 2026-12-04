@@ -158,11 +158,13 @@ struct GlobalIlluminationConstants
 	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; zw unused
 	float4 HistoryTuning[4]; // The history's tuning, RenderData::c_GIHistory* (GI/FieldReduce.comp names each component)
 	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
-	float4 NearOrigin;      // The near probes: xyz their grid's minimum corner, camera-relative; w their spacing (m)
-	uint4 NearGrid;         // xyz: the finest near cascade's probes per axis; w: the near cascades
+#ifdef ST_GI_NEAR_PASS
+	// The near probes (GlobalIlluminationLayout::NearProbes), which only their passes read (the field's compile as before them):
+	float4 NearOrigin;      // xyz: their grids' minimum corner, camera-relative; w the finest's spacing (m)
 	int4 NearTexel;         // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal)
 	int4 NearHistory;       // xyz: near probe i held probe i + NearHistory.xyz of the history's grid; w: 1 when their history goes on
 	float4 NearParent;      // The last near cascade's probe i lies at xyz + (i + 0.5) s / w in the top cascade's probe coordinates (s its spacing, w the top's)
+#endif
 };
 
 ConstantBuffer<GlobalIlluminationConstants> u_GI : register(b1);
