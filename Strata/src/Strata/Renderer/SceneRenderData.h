@@ -563,7 +563,7 @@ namespace Strata
 			float Spacing;
 			float MajorEvery;
 			float FadeDistance; // 0: no fade with distance
-			float Plane;        // SceneGridPlane as a float: 0 XZ, 1 XY, 2 YZ
+			float Plane;        // SceneGridPlane as a float: 0 XZ, 1 XY, 2 YZ; plus 4 behind the scene (GridBehindScene)
 		};
 		static_assert(sizeof(GridParameters) == 80);
 

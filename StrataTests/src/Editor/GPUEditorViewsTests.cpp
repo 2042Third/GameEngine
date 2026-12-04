@@ -41,6 +41,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -66,6 +67,7 @@ namespace
 		options.ShowGrid = true;
 		options.GridPlane = view.GridPlane;
 		options.GridFadeDistance = view.GridFadeDistance;
+		options.GridBehindScene = view.GridBehindScene;
 		return RenderToImage(renderer, scene, view.Camera, options);
 	}
 
@@ -206,15 +208,25 @@ TEST_SUITE("GPU.Editor.Views")
 			CHECK(GetGridTileShare(RenderEditorGrid(renderer, scene, camera), plain) > 0.9f);
 		}
 
-		// Top views 20 m and 2 km high: some level of the grid shows over the whole image (the view is far beyond the
-		// perspective fade distance).
-		for (float height : { 20.0f, 2000.0f })
+		// Top views from 20 m to 5 km high, with the camera's default clip planes (the 5 km view's distance lies far beyond its
+		// far plane): some level of the grid shows over the whole image at every height, so no height falls between levels
+		// (the view is also far beyond the perspective fade distance). Below 16 m the finest level's lines (1 m) are more than
+		// a tile apart: a 5 m view shows them, every fifth of the image.
 		{
+			EditorCamera camera;
+			camera.SetTarget(glm::vec3(0.37f, 0.0f, -0.61f) * 5.0f);
+			camera.SetDistance(5.0f / (2.0f * std::tan(glm::radians(camera.GetFOV()) * 0.5f)));
+			camera.SetAxisView(SceneViewAxis::Top);
+			CHECK(GetGridTileShare(RenderEditorGrid(renderer, scene, camera), plain) > 0.4f);
+		}
+		constexpr int c_Heights = 20;
+		for (int step = 0; step <= c_Heights; step++)
+		{
+			const float height = 20.0f * std::pow(250.0f, static_cast<float>(step) / static_cast<float>(c_Heights));
 			CAPTURE(height);
 			EditorCamera camera;
 			camera.SetTarget(glm::vec3(0.37f, 0.0f, -0.61f) * height);
 			camera.SetDistance(height / (2.0f * std::tan(glm::radians(camera.GetFOV()) * 0.5f)));
-			REQUIRE(camera.SetClipPlanes(0.1f, 1.0e5f));
 			camera.SetAxisView(SceneViewAxis::Top);
 			CHECK(camera.GetOrthographicHeight() == doctest::Approx(height));
 			CHECK(GetGridTileShare(RenderEditorGrid(renderer, scene, camera), plain) > 0.9f);
@@ -227,6 +239,65 @@ TEST_SUITE("GPU.Editor.Views")
 		REQUIRE(far.SetClipPlanes(0.5f, 1.0e4f));
 		const glm::uvec2 center(c_GridImageSize / 2);
 		CHECK(GetGridTileShare(RenderEditorGrid(renderer, scene, far), plain, center - glm::uvec2(32), center + glm::uvec2(32)) == 1.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The grid of an orthographic front or side view is the scene's backdrop: never over what stands behind or in front of its plane")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const AssetHandle white = assets.AddMaterial(UnlitColor({ 1.0f, 1.0f, 1.0f, 1.0f }));
+		// Boxes behind the plane z = 0 and in front of it, seen from the front; and a box far behind it, where the eye of a view
+		// looking at it stands behind the plane too.
+		const glm::vec3 behind(-2.0f, 1.0f, -6.0f);
+		const glm::vec3 inFront(2.0f, 1.0f, 6.0f);
+		const glm::vec3 farBehind(0.0f, 1.0f, -300.0f);
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		for (const glm::vec3& position : { behind, inFront, farBehind })
+			AddMesh(scene, BuiltinAssets::CubeMesh, white, position, "Box").GetComponent<TransformComponent>().Scale = glm::vec3(2.0f);
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_GridImageSize, c_GridImageSize);
+
+		const auto check = [&](const glm::vec3& target, std::initializer_list<glm::vec3> boxes)
+		{
+			EditorCamera camera;
+			camera.SetTarget(target);
+			camera.SetDistance(12.0f);
+			camera.SetAxisView(SceneViewAxis::Front);
+			REQUIRE(camera.IsOrthographic());
+			const ReadbackImage plain = RenderToImage(renderer, scene, camera.GetSceneCamera(1.0f));
+			const ReadbackImage grid = RenderEditorGrid(renderer, scene, camera);
+			// The boxes' faces are white with the grid as without it.
+			const glm::mat4 viewProjection = camera.GetProjectionMatrix(1.0f) * camera.GetViewMatrix();
+			for (const glm::vec3& box : boxes)
+			{
+				const glm::vec4 clip = viewProjection * glm::vec4(box, 1.0f);
+				const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+				const glm::uvec2 center(static_cast<uint32_t>((ndc.x * 0.5f + 0.5f) * c_GridImageSize), static_cast<uint32_t>((0.5f - ndc.y * 0.5f) * c_GridImageSize));
+				// The box covers 2 m of the 12 m high view: about 40 pixels; the 24 around its center.
+				const glm::uvec2 from = center - glm::uvec2(12);
+				const glm::uvec2 to = center + glm::uvec2(12);
+				for (uint32_t y = from.y; y < to.y; y++)
+				{
+					for (uint32_t x = from.x; x < to.x; x++)
+					{
+						CAPTURE(x);
+						CAPTURE(y);
+						REQUIRE(GetPixelRGBA8(plain, x, y) == glm::u8vec4(255, 255, 255, 255));
+						REQUIRE(GetPixelRGBA8(grid, x, y) == glm::u8vec4(255, 255, 255, 255));
+					}
+				}
+			}
+			// Around them, the grid shows.
+			CHECK(GetGridTileShare(grid, plain) > 0.5f);
+		};
+		// Between the two boxes: one behind the plane, one in front of it.
+		check(glm::vec3(0.0f, 1.0f, 0.0f), { behind, inFront });
+		// Far behind the plane: the eye too (the plane lies behind it), and the grid still shows around the box.
+		check(farBehind, { farBehind });
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

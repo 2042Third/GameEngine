@@ -1198,7 +1198,7 @@ namespace Strata
 
 		const nlohmann::json setSettingsSchema = SetViewportSettingsSchema(ObjectSchema({
 			{ "view", ViewParameterSchema() },
-			{ "grid", BoolSchema("Draw the ground grid") },
+			{ "grid", BoolSchema("Draw the grid (the ground, or the plane an axis view faces)") },
 			{ "selectionOutline", BoolSchema("Outline the selected entities") },
 			{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
 			{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },

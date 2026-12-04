@@ -630,7 +630,7 @@ namespace Strata
 		}
 
 		ImGui::SameLine();
-		UI::ToggleChip("Viewport.Grid", Icons::Grid3x3, "Grid", &settings.ShowGrid, "The ground grid");
+		UI::ToggleChip("Viewport.Grid", Icons::Grid3x3, "Grid", &settings.ShowGrid, "The grid: the ground, or the plane an axis view faces");
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.Outline", Icons::SquareDashed, "Outline", &settings.ShowSelectionOutline, "Outline the selection");
 		ImGui::SameLine();

@@ -61,6 +61,7 @@ namespace Strata
 	void ViewportView::SetEditorGrid(const EditorCamera& camera)
 	{
 		GridPlane = SceneGridPlane::XZ;
+		GridBehindScene = false;
 		if (camera.IsOrthographic())
 		{
 			// An axis view faces its plane; free orthographic views keep the ground.
@@ -77,6 +78,7 @@ namespace Strata
 				default:
 					break;
 			}
+			GridBehindScene = GridPlane != SceneGridPlane::XZ;
 			GridFadeDistance = 0.0f;
 			return;
 		}
@@ -422,6 +424,7 @@ namespace Strata
 			options.ShowGrid = settings.ShowGrid;
 			options.GridPlane = view.GridPlane;
 			options.GridFadeDistance = view.GridFadeDistance;
+			options.GridBehindScene = view.GridBehindScene;
 			// The selection's subtrees: outlined, and the entities whose colliders and light ranges are drawn.
 			if (settings.ShowSelectionOutline || settings.ShowSceneGizmos)
 				UpdateSelectionSubtrees(context, scene);

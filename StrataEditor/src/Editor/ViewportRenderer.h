@@ -51,13 +51,15 @@ namespace Strata
 		// orbit distance, unless an orthographic view of the editor camera faces another plane.
 		SceneGridPlane GridPlane = SceneGridPlane::XZ;
 		float GridFadeDistance = c_MinGridFadeDistance;
+		bool GridBehindScene = false; // SceneRenderOptions::GridBehindScene
 
 		// The grid fades out no nearer than this (meters), and no nearer than c_GridFadePerDistance times the orbit distance.
 		static constexpr float c_MinGridFadeDistance = 100.0f;
 		static constexpr float c_GridFadePerDistance = 10.0f;
 		// The grid of a view through the editor camera: the plane an axis view faces (the ground for Top, Bottom and free
 		// views), fading out at max(c_MinGridFadeDistance, c_GridFadePerDistance * distance) in perspective and never in an
-		// orthographic view.
+		// orthographic view. Orthographic front, back, right and left views draw it behind the scene: their upright plane
+		// through the origin would otherwise hatch everything behind it.
 		void SetEditorGrid(const EditorCamera& camera);
 	};
 

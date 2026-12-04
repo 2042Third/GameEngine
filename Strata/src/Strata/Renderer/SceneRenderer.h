@@ -492,8 +492,11 @@ namespace Strata
 		// colors (GridAxisXColor, GridAxisYColor, GridAxisZColor). Where lines get denser than the pixels, the next coarser
 		// level (GridMajorEvery times the spacing) takes over, so some level always shows. It fades out between half the fade
 		// distance and the fade distance from the camera; 0 never fades (orthographic views, whose distance means nothing).
+		// GridBehindScene makes it the scene's backdrop instead: it shows only where no geometry was drawn, wherever the plane
+		// lies (orthographic front and side views, whose upright plane would otherwise cross the level).
 		bool ShowGrid = false;
 		SceneGridPlane GridPlane = SceneGridPlane::XZ;
+		bool GridBehindScene = false;
 		float GridSpacing = 1.0f;
 		uint32_t GridMajorEvery = 10;
 		float GridFadeDistance = 100.0f;

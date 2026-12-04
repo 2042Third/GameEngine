@@ -4301,7 +4301,8 @@ namespace Strata
 			// At least two lines per level: each level's spacing grows by it.
 			parameters.MajorEvery = static_cast<float>(std::max(options.GridMajorEvery, 2u));
 			parameters.FadeDistance = options.GridFadeDistance > 0.0f ? std::max(options.GridFadeDistance, 1e-3f) : 0.0f;
-			parameters.Plane = static_cast<float>(options.GridPlane);
+			// The shader's c_BehindScene added to the plane makes the grid the scene's backdrop.
+			parameters.Plane = static_cast<float>(options.GridPlane) + (options.GridBehindScene ? 4.0f : 0.0f);
 			nvrhi::GraphicsState state;
 			state.pipeline = m_GridPipeline;
 			state.framebuffer = m_OverlayFramebuffer;
