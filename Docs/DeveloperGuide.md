@@ -4435,8 +4435,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   another operation's keys keep G, R and S from starting one). It moves, turns or scales the selection from where the mouse
   is: X, Y or Z constrains it to the world axis, the same key again to the primary entity's own axis, a third time frees
   it (`transform.axisX`...; with any modifiers, so Ctrl snaps meanwhile), Shift+X, Y or Z to the plane without the axis
-  (`transform.plane*`); the header names the world's Y "Y (up)" (Strata is Y-up, Blender Z-up: the keys name Strata's
-  axes, as the Inspector does). Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
+  (`transform.plane*`); the header names the world's Y "Y (up)" and Z "Z (front)" (Strata is Y-up with +Z to the front,
+  Blender Z-up with -Y to the front: the keys name Strata's axes, as the Inspector and the gizmo's colors do, and the
+  header warns before Enter). Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
   instead of the mouse (metres, degrees or a factor, read in the classic locale: "5." and ".5" are numbers; without a
   constraint a typed move goes along X; a typed scale is 1 before a digit, so a lone minus mirrors, and 0 scales by
   0.0001; Backspace: `transform.erase`);

@@ -30,8 +30,10 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   frees it; **Shift+X**, **Shift+Y** or **Shift+Z** keeps it in the plane without that axis. A colored line shows the
   axis. A world axis scales along the world: S X on a wall turned a quarter stretches it along world X, whichever of
   its own axes lies there.
-- **Strata's up is Y, Blender's is Z.** The keys name Strata's axes, as the Inspector does: **G Y** lifts, **R Y**
-  turns about the vertical, **Shift+Y** slides on the ground, and the strip names the up axis ("Move Y (up): 2 m").
+- **Strata's up is Y, Blender's is Z.** The keys name Strata's axes, as the Inspector and the gizmo's colors do: **G Y**
+  lifts, **R Y** turns about the vertical, **Shift+Y** slides on the ground. Strata's Z points to the front (Blender's
+  -Y), so **R Z** tips things over. The strip names both before Enter ("Move Y (up): 2 m", "Rotate Z (front): 90°"),
+  and the selection already shows the change.
 - Type an amount instead of moving the pointer: digits, a decimal point and a minus (metres, degrees or a factor),
   **Backspace** to take one back. G X 2 Enter moves two metres along X; R Y 90 Enter turns a quarter about the
   vertical; R Z 90 Enter tips it a quarter about Z; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed

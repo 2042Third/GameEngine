@@ -411,7 +411,7 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		view.Tap(ImGuiKey_R);
 		view.Tap(ImGuiKey_Z);
 		blender.Type("90");
-		CHECK(blender.GetHeader() == "Rotate Z: 90\xc2\xb0");
+		CHECK(blender.GetHeader() == "Rotate Z (front): 90\xc2\xb0");
 		view.Tap(ImGuiKey_KeypadEnter);
 		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f));
 		view.Tap(ImGuiKey_S);

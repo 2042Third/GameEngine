@@ -493,9 +493,12 @@ namespace Strata
 				break;
 			case ModalConstraint::Axis:
 				label = std::string(space) + c_AxisNames[m_Axis];
-				// Strata's up is Y (Blender's is Z): the header says so where hands used to Blender's G Z would look for it.
+				// Strata's up is Y and its Z points to the front (Blender's are Z and -Y): the header names both world axes before
+				// Enter, where hands used to Blender's G Z or R Z look for it. X is the same in both.
 				if (!m_Local && m_Axis == 1)
 					label += " (up)";
+				else if (!m_Local && m_Axis == 2)
+					label += " (front)";
 				break;
 			case ModalConstraint::Plane:
 			{

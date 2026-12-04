@@ -204,7 +204,7 @@ TEST_SUITE("Editor.ModalTransform")
 		rotate->ConstrainAxis(2);
 		TypeText(*rotate, "90");
 		Update(context, *rotate, c_Center + glm::vec2(30.0f, 10.0f));
-		CHECK(rotate->GetHeader() == "Rotate Z: 90" + c_Degrees);
+		CHECK(rotate->GetHeader() == "Rotate Z (front): 90" + c_Degrees);
 		rotate->Confirm(context);
 		CHECK(Near(WorldAxis(scene, entity, 0), glm::vec3(0.0f, 1.0f, 0.0f)));
 		CHECK(Near(WorldAxis(scene, entity, 2), glm::vec3(0.0f, 0.0f, 1.0f)));
@@ -542,7 +542,7 @@ TEST_SUITE("Editor.ModalTransform")
 		REQUIRE(rotate);
 		rotate->ConstrainAxis(2);
 		circle(*rotate, 90.0f);
-		CHECK(rotate->GetHeader() == "Rotate Z: 90" + c_Degrees);
+		CHECK(rotate->GetHeader() == "Rotate Z (front): 90" + c_Degrees);
 		CHECK(Near(WorldAxis(scene, entity, 0), glm::vec3(0.0f, 1.0f, 0.0f)));
 		REQUIRE(rotate->Cancel(context));
 
@@ -552,7 +552,7 @@ TEST_SUITE("Editor.ModalTransform")
 		REQUIRE(rotate);
 		rotate->ConstrainAxis(2);
 		circle(*rotate, 90.0f);
-		CHECK(rotate->GetHeader() == "Rotate Z: -90" + c_Degrees);
+		CHECK(rotate->GetHeader() == "Rotate Z (front): -90" + c_Degrees);
 		CHECK(Near(WorldAxis(scene, entity, 0), glm::vec3(0.0f, -1.0f, 0.0f)));
 		rotate->Confirm(context);
 		CHECK(context.GetUndoStack().GetHistory().size() == 1);
