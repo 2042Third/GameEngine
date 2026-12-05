@@ -18,8 +18,9 @@ set -u
 # offline converter cannot know. Reason of each: "[mvk-error] SPIR-V to MSL conversion error: Runtime sized variables must
 # be in device storage argument buffers." The forward pass's field variants (*Field.frag: the same source with
 # ST_FORWARD_FIELD, for frames that run global illumination), its rect light forms (*AreaLights.frag and
-# *AreaLightsField.frag: ST_AREA_LIGHTS, for frames whose scene has a rect light) and the prepass's light surface forms
-# (*LightSurfaces.frag: ST_PREPASS_LIGHT_SURFACES) read the same table and fail with the same reason.
+# *AreaLightsField.frag: ST_AREA_LIGHTS, for frames whose scene has a rect light), the field variants of Ultra's GI
+# (*FieldNear.frag: ST_FORWARD_FIELD_NEAR, the near probes) and the prepass's light surface forms (*LightSurfaces.frag:
+# ST_PREPASS_LIGHT_SURFACES) read the same table and fail with the same reason.
 c_KnownFailures=(
 	GameUI/UIQuad.frag
 	Scene/DepthPrepass.frag
@@ -33,27 +34,39 @@ c_KnownFailures=(
 	Scene/Forward.frag
 	Scene/ForwardAreaLights.frag
 	Scene/ForwardAreaLightsField.frag
+	Scene/ForwardAreaLightsFieldNear.frag
 	Scene/ForwardField.frag
+	Scene/ForwardFieldNear.frag
 	Scene/ForwardGlass.frag
 	Scene/ForwardGlassAreaLights.frag
 	Scene/ForwardGlassAreaLightsField.frag
+	Scene/ForwardGlassAreaLightsFieldNear.frag
 	Scene/ForwardGlassField.frag
+	Scene/ForwardGlassFieldNear.frag
 	Scene/ForwardGlassNoEntityIDs.frag
 	Scene/ForwardGlassNoEntityIDsAreaLights.frag
 	Scene/ForwardGlassNoEntityIDsAreaLightsField.frag
+	Scene/ForwardGlassNoEntityIDsAreaLightsFieldNear.frag
 	Scene/ForwardGlassNoEntityIDsField.frag
+	Scene/ForwardGlassNoEntityIDsFieldNear.frag
 	Scene/ForwardGlassNoEntityIDsVelocity.frag
 	Scene/ForwardGlassNoEntityIDsVelocityAreaLights.frag
 	Scene/ForwardGlassNoEntityIDsVelocityAreaLightsField.frag
+	Scene/ForwardGlassNoEntityIDsVelocityAreaLightsFieldNear.frag
 	Scene/ForwardGlassNoEntityIDsVelocityField.frag
+	Scene/ForwardGlassNoEntityIDsVelocityFieldNear.frag
 	Scene/ForwardGlassVelocity.frag
 	Scene/ForwardGlassVelocityAreaLights.frag
 	Scene/ForwardGlassVelocityAreaLightsField.frag
+	Scene/ForwardGlassVelocityAreaLightsFieldNear.frag
 	Scene/ForwardGlassVelocityField.frag
+	Scene/ForwardGlassVelocityFieldNear.frag
 	Scene/ForwardTransparent.frag
 	Scene/ForwardTransparentAreaLights.frag
 	Scene/ForwardTransparentAreaLightsField.frag
+	Scene/ForwardTransparentAreaLightsFieldNear.frag
 	Scene/ForwardTransparentField.frag
+	Scene/ForwardTransparentFieldNear.frag
 	Scene/SelectionMask.frag
 	Scene/ShadowMask.frag
 )
