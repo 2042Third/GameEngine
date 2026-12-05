@@ -2,11 +2,13 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorGameWindow.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/ViewportRenderer.h"
 #include "Panels/ViewportToolbar.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -76,7 +78,7 @@ namespace Strata
 		const glm::vec2 pixelScale = ViewportImageArea::ChoosePixelScale(
 			glm::vec2(ImGui::GetWindowViewport()->FramebufferScale.x, ImGui::GetWindowViewport()->FramebufferScale.y),
 			glm::vec2(ImGui::GetIO().DisplayFramebufferScale.x, ImGui::GetIO().DisplayFramebufferScale.y));
-		const GameViewFrame frame = ComputeGameViewFrame(settings.GameView, glm::vec2(layout.ImageSize.x, layout.ImageSize.y), pixelScale, gameRequest);
+		const GameViewFrame frame = ComputeGameViewFrame(viewport.GetToolSettings().GameView, glm::vec2(layout.ImageSize.x, layout.ImageSize.y), pixelScale, gameRequest);
 		// Fixed sizes beyond what the device can render shrink to it, keeping their shape.
 		glm::uvec2 renderSize = frame.RenderSize;
 		if (Renderer::IsInitialized())
@@ -183,7 +185,7 @@ namespace Strata
 
 	void GameViewPanel::DrawResolutionChip(EditorContext& context)
 	{
-		GameViewSettings& gameView = context.GetViewport().GetSettings().GameView;
+		GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;
 		const std::optional<glm::uvec2> gameRequest = context.GetGameWindow().GetRequestedResolution();
 		const std::string label = DescribeMode(gameView, gameRequest);
 		if (UI::Chip("GameView.Resolution", Icons::Monitor, label.c_str(), "The game view's image: the panel's size, an aspect ratio or a fixed resolution"))
@@ -242,7 +244,7 @@ namespace Strata
 	{
 		// Shift+F1 leaves the view (and frees a cursor the game locked or hid) without stopping the game. Only asked while it
 		// is shown: Reset runs this without an ImGui frame (when the editor detaches).
-		if (shown && m_Focused && ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F1, false))
+		if (shown && m_Focused && KeymapInput::IsPressed(KeymapActions::c_ReleaseGameInput))
 		{
 			ImGui::SetWindowFocus(nullptr);
 			m_Focused = false;

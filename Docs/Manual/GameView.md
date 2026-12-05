@@ -9,9 +9,18 @@ editor; [Architecture.md](../Architecture.md) (Editor, "Viewport") explains how 
 The editor shows the world in two views, docked as tabs of one panel by default:
 
 - the **Scene** view is the editor's camera: orbit (Alt + left drag), pan (middle drag), fly (right drag with WASD, Q/E),
-  frame the selection (F). It shows the editor's overlays (grid, gizmos, outlines) and lets you pick and move entities,
+  zoom (Alt + right drag, or the wheel), frame the selection (F). It shows the editor's overlays (grid, gizmos, outlines)
+  and lets you pick and move entities,
   also while the game plays (you then change the running copy);
 - the **Game** view is what a player sees: the scene's primary camera with the game's HUD, without editor overlays.
+
+A click in the Scene view selects what is under the pointer when you release the button, so a drag never changes the
+selection, and a click inside the transform gizmo's circle but off its handles selects what is behind it. The gizmo's
+handle under the pointer is drawn in the accent color, thicker, so you can see what a press would take. Turn a rotation
+ring as in Blender: press on it and move the pointer around the gizmo's center; the object turns by the angle you sweep.
+A ring seen edge-on (a line) turns the same way, by circling the center, not by sliding along the line. While you drag a
+handle, **Esc** or a right click cancels the drag: the selected objects go back where they were, and nothing is added to
+undo.
 
 Pressing Play brings the Game view forward and gives it the keyboard, so the game gets your input; Stop brings the Scene
 view back. Drag a tab beside the other to see both at once. To look through the game's camera in the Scene view (with the

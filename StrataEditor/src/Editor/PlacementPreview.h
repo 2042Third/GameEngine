@@ -20,7 +20,7 @@ namespace Strata
 	class DebugDraw;
 	class EditorContext;
 
-	// The colors of the placement ghost (ViewportSettings::Placement): display colors the editor's theme sets, not saved.
+	// The colors of the placement ghost (ViewportToolSettings::Placement): display colors the editor's theme sets, not saved.
 	struct PlacementColors
 	{
 		glm::vec4 Hit;   // A surface that takes the asset; a material's target outline
@@ -39,7 +39,7 @@ namespace Strata
 		Ray PointerRay;                // EditorPlacement::MakeViewRay of the view's camera at the pointer
 		float MaxDistance = 0.0f;      // The view camera's far plane
 		float FallbackDistance = 0.0f; // EditorPlacement::GetFallbackDistance of the view
-		std::optional<float> Snap;     // ViewportSettings::TranslateSnap while snapping (Snap, inverted by Ctrl)
+		std::optional<float> Snap;     // ViewportToolSettings::TranslateSnap while snapping (Snap, inverted by Ctrl)
 		bool CanvasMode = false;       // The view shows the 2D canvas
 	};
 

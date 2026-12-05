@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/SceneBounds.h"
 
+#include <Strata/Core/Assert.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
@@ -23,6 +24,8 @@ namespace Strata
 
 		constexpr const char* c_StateFormat = "EditorViewport";
 		constexpr int64_t c_StateVersion = 1;
+		// In "Settings": the Resize tool is on, and "Gizmo" names the operation T returns to.
+		constexpr const char* c_ResizeToolKey = "ResizeTool";
 
 	}
 
@@ -41,16 +44,8 @@ namespace Strata
 			{ "PreviewLighting", PreviewLighting },
 			{ "ShowGameUI", ShowGameUI },
 			{ "CanvasMode", CanvasMode },
-			{ "Gizmo", GizmoOperationToString(Gizmo) },
-			{ "Space", GizmoSpaceToString(Space) },
-			{ "Snap", Snap },
-			{ "TranslateSnap", TranslateSnap },
-			{ "RotateSnap", RotateSnap },
-			{ "ScaleSnap", ScaleSnap },
 			{ "DebugView", ViewportDebugViewToString(DebugView) },
-			{ "GameView", { { "Mode", GameViewModeToString(GameView.Mode) }, { "Width", GameView.Width }, { "Height", GameView.Height } } },
 			{ "PilotGameCamera", PilotGameCamera },
-			{ "EditPose", AnimationEditPoseToString(EditPose) },
 			{ "CellBounds", CellBounds },
 			{ "Quality", ViewportQualityToString(Quality) }
 		};
@@ -58,6 +53,7 @@ namespace Strata
 
 	bool ViewportSettings::FromJson(const nlohmann::json& json, std::string* outError)
 	{
+		// The tools' keys of the same object are ViewportToolSettings', which reads them itself.
 		auto fail = [outError](std::string message)
 		{
 			if (outError)
@@ -71,7 +67,7 @@ namespace Strata
 		for (const auto& [key, flag] : { std::pair<const char*, bool*> { "ShowGrid", &result.ShowGrid }, { "ShowSelectionOutline", &result.ShowSelectionOutline },
 			{ "ShowSceneGizmos", &result.ShowSceneGizmos }, { "AllColliders", &result.AllColliders }, { "ShowStats", &result.ShowStats },
 			{ "PreviewLighting", &result.PreviewLighting },
-			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "Snap", &result.Snap }, { "PilotGameCamera", &result.PilotGameCamera },
+			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "PilotGameCamera", &result.PilotGameCamera },
 			{ "CellBounds", &result.CellBounds } })
 		{
 			if (const auto it = json.find(key); it != json.end())
@@ -81,20 +77,6 @@ namespace Strata
 				*flag = it->get<bool>();
 			}
 		}
-		if (const auto it = json.find("Gizmo"); it != json.end())
-		{
-			const std::optional<GizmoOperation> operation = it->is_string() ? GizmoOperationFromString(it->get<std::string>()) : std::nullopt;
-			if (!operation)
-				return fail("'Gizmo' must be \"None\", \"Translate\", \"Rotate\" or \"Scale\"");
-			result.Gizmo = *operation;
-		}
-		if (const auto it = json.find("Space"); it != json.end())
-		{
-			const std::optional<GizmoSpace> space = it->is_string() ? GizmoSpaceFromString(it->get<std::string>()) : std::nullopt;
-			if (!space)
-				return fail("'Space' must be \"Local\" or \"World\"");
-			result.Space = *space;
-		}
 		if (const auto it = json.find("DebugView"); it != json.end())
 		{
 			const std::optional<ViewportDebugView> view = it->is_string() ? ViewportDebugViewFromString(it->get<std::string>()) : std::nullopt;
@@ -103,57 +85,12 @@ namespace Strata
 					"\"luminance\" or \"albedo\"");
 			result.DebugView = *view;
 		}
-		if (const auto it = json.find("GameView"); it != json.end())
-		{
-			if (!it->is_object())
-				return fail("'GameView' must be an object {Mode, Width, Height}");
-			if (const auto mode = it->find("Mode"); mode != it->end())
-			{
-				const std::optional<GameViewMode> parsed = mode->is_string() ? GameViewModeFromString(mode->get<std::string>()) : std::nullopt;
-				if (!parsed)
-					return fail("'GameView.Mode' must be \"free\", \"16:9\", \"16:10\", \"4:3\", \"21:9\", \"1920x1080\", \"1280x720\", \"custom\" or \"game\"");
-				result.GameView.Mode = *parsed;
-			}
-			for (const auto& [key, value] : { std::pair<const char*, uint32_t*> { "Width", &result.GameView.Width }, { "Height", &result.GameView.Height } })
-			{
-				if (const auto size = it->find(key); size != it->end())
-				{
-					if (!size->is_number_integer() || size->get<int64_t>() < GameViewSettings::c_MinSize || size->get<int64_t>() > GameViewSettings::c_MaxSize)
-						return fail(fmt::format("'GameView.{}' must be an integer from {} to {}", key, GameViewSettings::c_MinSize, GameViewSettings::c_MaxSize));
-					*value = static_cast<uint32_t>(size->get<int64_t>());
-				}
-			}
-			for (const auto& [key, unused] : it->items())
-			{
-				if (key != "Mode" && key != "Width" && key != "Height")
-					return fail(fmt::format("'GameView' has no '{}' (Mode, Width, Height)", key));
-			}
-		}
-		if (const auto it = json.find("EditPose"); it != json.end())
-		{
-			const std::optional<AnimationEditPose> pose = it->is_string() ? AnimationEditPoseFromString(it->get<std::string>()) : std::nullopt;
-			if (!pose)
-				return fail("'EditPose' must be \"rest\" or \"clipStart\"");
-			result.EditPose = *pose;
-		}
 		if (const auto it = json.find("Quality"); it != json.end())
 		{
 			const std::optional<ViewportQuality> quality = it->is_string() ? ViewportQualityFromString(it->get<std::string>()) : std::nullopt;
 			if (!quality)
 				return fail("'Quality' must be \"project\", \"low\", \"medium\", \"high\" or \"ultra\"");
 			result.Quality = *quality;
-		}
-		for (const auto& [key, value, maximum] : { std::tuple<const char*, float*, float> { "TranslateSnap", &result.TranslateSnap, c_MaxTranslateSnap },
-			{ "RotateSnap", &result.RotateSnap, c_MaxRotateSnap }, { "ScaleSnap", &result.ScaleSnap, c_MaxScaleSnap } })
-		{
-			if (const auto it = json.find(key); it != json.end())
-			{
-				// Read as double: converting a number beyond the float range to float is undefined.
-				const double number = it->is_number() ? it->get<double>() : -1.0;
-				if (!std::isfinite(number) || !(number > 0.0) || number > maximum)
-					return fail(fmt::format("'{}' must be a number above 0 and at most {}", key, maximum));
-				*value = static_cast<float>(number);
-			}
 		}
 		*this = result;
 		return true;
@@ -162,56 +99,6 @@ namespace Strata
 	////////////////////////////////////////////////////////////////////////////////
 	// Game view
 	////////////////////////////////////////////////////////////////////////////////
-
-	namespace
-	{
-
-		constexpr std::pair<GameViewMode, const char*> c_GameViewModeNames[] = {
-			{ GameViewMode::Free, "free" },
-			{ GameViewMode::Aspect16x9, "16:9" },
-			{ GameViewMode::Aspect16x10, "16:10" },
-			{ GameViewMode::Aspect4x3, "4:3" },
-			{ GameViewMode::Aspect21x9, "21:9" },
-			{ GameViewMode::Fixed1920x1080, "1920x1080" },
-			{ GameViewMode::Fixed1280x720, "1280x720" },
-			{ GameViewMode::Custom, "custom" },
-			{ GameViewMode::GameRequest, "game" } };
-
-	}
-
-	const char* GameViewModeToString(GameViewMode mode)
-	{
-		for (const auto& [value, name] : c_GameViewModeNames)
-		{
-			if (value == mode)
-				return name;
-		}
-		return "free";
-	}
-
-	std::optional<GameViewMode> GameViewModeFromString(std::string_view text)
-	{
-		for (const auto& [value, name] : c_GameViewModeNames)
-		{
-			if (text == name)
-				return value;
-		}
-		return std::nullopt;
-	}
-
-	const char* AnimationEditPoseToString(AnimationEditPose pose)
-	{
-		return pose == AnimationEditPose::ClipStart ? "clipStart" : "rest";
-	}
-
-	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text)
-	{
-		if (text == "rest")
-			return AnimationEditPose::Rest;
-		if (text == "clipStart")
-			return AnimationEditPose::ClipStart;
-		return std::nullopt;
-	}
 
 	std::optional<glm::uvec2> GetGameViewFixedSize(const GameViewSettings& settings, const std::optional<glm::uvec2>& gameRequest)
 	{
@@ -317,20 +204,196 @@ namespace Strata
 	// EditorViewport
 	////////////////////////////////////////////////////////////////////////////////
 
-	EditorViewport::~EditorViewport() = default;
-
-	float EditorViewport::GetAspectRatio() const
+	EditorViewport::EditorViewport()
+		: m_Views { SceneView(1), SceneView(2), SceneView(3), SceneView(4) }
 	{
-		if (m_Size.x == 0 || m_Size.y == 0)
-			return static_cast<float>(c_DefaultWidth) / static_cast<float>(c_DefaultHeight);
-		return static_cast<float>(m_Size.x) / static_cast<float>(m_Size.y);
 	}
 
-	ViewportRenderer* EditorViewport::GetRenderer()
+	EditorViewport::~EditorViewport() = default;
+
+	SceneView& EditorViewport::GetView(uint32_t slot)
 	{
-		if (!m_Renderer && Renderer::IsInitialized())
-			m_Renderer = CreateScope<ViewportRenderer>("Viewport");
-		return m_Renderer.get();
+		ST_ASSERT(slot >= 1 && slot <= c_MaxViews, "No view {}", slot);
+		return m_Views[slot >= 1 && slot <= c_MaxViews ? slot - 1 : 0];
+	}
+
+	const SceneView& EditorViewport::GetView(uint32_t slot) const
+	{
+		ST_ASSERT(slot >= 1 && slot <= c_MaxViews, "No view {}", slot);
+		return m_Views[slot >= 1 && slot <= c_MaxViews ? slot - 1 : 0];
+	}
+
+	bool EditorViewport::SetActiveView(uint32_t slot)
+	{
+		if (!IsViewShown(slot))
+			return false;
+		if (m_ActiveView != slot)
+		{
+			m_ActiveView = slot;
+			m_LayoutVersion++;
+		}
+		return true;
+	}
+
+	SceneViewSlots EditorViewport::GetShownViews() const
+	{
+		if (m_MaximizedFrom)
+			return { m_ActiveView };
+		return GetLayoutViews(m_Layout);
+	}
+
+	SceneViewSlots EditorViewport::GetLayoutViews(SceneLayout layout)
+	{
+		switch (layout)
+		{
+			case SceneLayout::SideBySide:
+			case SceneLayout::Stacked:
+				return { 1, 2 };
+			case SceneLayout::Quad:
+				return { 1, 2, 3, 4 };
+			default:
+				return { 1 };
+		}
+	}
+
+	bool EditorViewport::IsViewShown(uint32_t slot) const
+	{
+		const SceneViewSlots shown = GetShownViews();
+		return std::find(shown.begin(), shown.end(), slot) != shown.end();
+	}
+
+	void EditorViewport::SetLayout(SceneLayout layout)
+	{
+		const bool changed = layout != m_Layout || m_MaximizedFrom.has_value();
+		// What Quad returns to when it is left (Ctrl+Alt+Q).
+		const SceneLayout current = m_MaximizedFrom.value_or(m_Layout);
+		if (layout == SceneLayout::Quad && current != SceneLayout::Quad)
+			m_LayoutBeforeQuad = current;
+		m_MaximizedFrom.reset();
+		m_Layout = layout;
+		for (uint32_t slot : GetShownViews())
+		{
+			if (slot != 1 && GetView(slot).GetPreparedLayout() != layout)
+				PrepareView(GetView(slot), layout);
+		}
+		KeepActiveViewShown();
+		if (changed)
+			m_LayoutVersion++;
+	}
+
+	bool EditorViewport::ToggleMaximized(uint32_t slot)
+	{
+		if (m_MaximizedFrom)
+		{
+			const SceneLayout layout = *m_MaximizedFrom;
+			m_MaximizedFrom.reset();
+			m_Layout = layout;
+			KeepActiveViewShown();
+			m_LayoutVersion++;
+			return true;
+		}
+		if (!IsViewShown(slot) || m_Layout == SceneLayout::Single)
+			return false;
+		m_MaximizedFrom = m_Layout;
+		m_Layout = SceneLayout::Single;
+		m_ActiveView = slot;
+		m_LayoutVersion++;
+		return true;
+	}
+
+	void EditorViewport::SetSplit(const glm::vec2& split)
+	{
+		const glm::vec2 clamped = glm::clamp(glm::vec2(std::isfinite(split.x) ? split.x : 0.5f, std::isfinite(split.y) ? split.y : 0.5f),
+			glm::vec2(c_MinSplit), glm::vec2(c_MaxSplit));
+		if (clamped != m_Split)
+		{
+			m_Split = clamped;
+			m_LayoutVersion++;
+		}
+	}
+
+	SceneViewRects EditorViewport::ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize) const
+	{
+		// Whole units: the sub-views' images sit on pixel boundaries and the gaps between them stay as wide as asked.
+		const glm::vec2 area = glm::max(glm::floor(size), glm::vec2(0.0f));
+		const float halfGap = std::max(gap, 0.0f) * 0.5f;
+		// Where the split falls, moved so that both sides keep the minimum besides their half of the gap (halves when the area has
+		// no room for two).
+		const auto place = [minViewSize, halfGap](float extent, float fraction)
+		{
+			const float at = std::floor(extent * fraction);
+			if (minViewSize <= 0.0f)
+				return at;
+			const float minimum = minViewSize + halfGap;
+			if (extent < minimum * 2.0f)
+				return std::floor(extent * 0.5f);
+			return std::clamp(at, std::ceil(minimum), std::floor(extent - minimum));
+		};
+		const float column = place(area.x, m_Split.x);
+		const float row = place(area.y, m_Split.y);
+		const auto rect = [&](uint32_t slot, float x0, float y0, float x1, float y1)
+		{
+			// Inner edges give up half the gap each.
+			const float left = x0 > 0.0f ? x0 + halfGap : x0;
+			const float top = y0 > 0.0f ? y0 + halfGap : y0;
+			const float right = x1 < area.x ? x1 - halfGap : x1;
+			const float bottom = y1 < area.y ? y1 - halfGap : y1;
+			return SceneViewRect { slot, min + glm::floor(glm::vec2(left, top)), glm::max(glm::floor(glm::vec2(right - left, bottom - top)), glm::vec2(0.0f)) };
+		};
+		if (m_MaximizedFrom)
+			return { rect(m_ActiveView, 0.0f, 0.0f, area.x, area.y) };
+		switch (m_Layout)
+		{
+			case SceneLayout::SideBySide:
+				return { rect(1, 0.0f, 0.0f, column, area.y), rect(2, column, 0.0f, area.x, area.y) };
+			case SceneLayout::Stacked:
+				return { rect(1, 0.0f, 0.0f, area.x, row), rect(2, 0.0f, row, area.x, area.y) };
+			case SceneLayout::Quad:
+				// Blender's quad view: Top upper left, the perspective view upper right, Front lower left, Right lower right.
+				return { rect(1, column, 0.0f, area.x, row), rect(2, 0.0f, 0.0f, column, row), rect(3, 0.0f, row, column, area.y),
+					rect(4, column, row, area.x, area.y) };
+			default:
+				return { rect(1, 0.0f, 0.0f, area.x, area.y) };
+		}
+	}
+
+	void EditorViewport::PrepareView(SceneView& view, SceneLayout layout)
+	{
+		// The axis the view has in this layout: Side by Side's second view looks down, Stacked's from the front, and Quad's
+		// three are Blender's Top, Front and Right, their rotation locked.
+		SceneViewAxis axis = SceneViewAxis::Top;
+		bool locked = false;
+		if (layout == SceneLayout::Stacked)
+			axis = SceneViewAxis::Front;
+		else if (layout == SceneLayout::Quad)
+		{
+			axis = view.GetSlot() == 2 ? SceneViewAxis::Top : (view.GetSlot() == 3 ? SceneViewAxis::Front : SceneViewAxis::Right);
+			locked = true;
+		}
+		// From slot 1's view of the scene: its target, distance and lens, so the view shows what the person works on (an
+		// orthographic view as high as view 1's is at its target), as Blender's quad view starts.
+		EditorCamera camera = GetView(1).GetCamera();
+		camera.SetRotationLocked(false);
+		camera.SetProjection(CameraProjection::Perspective);
+		camera.SetAxisView(axis, true);
+		camera.SetRotationLocked(locked);
+		view.GetCamera() = camera;
+		view.SetPreparedLayout(layout);
+	}
+
+	void EditorViewport::CenterOnFirstView(uint32_t slot)
+	{
+		const EditorCamera& first = GetView(1).GetCamera();
+		EditorCamera& camera = GetView(slot).GetCamera();
+		camera.SetTarget(first.GetTarget());
+		camera.SetDistance(first.GetDistance());
+		camera.SetClipPlanes(first.GetNear(), first.GetFar());
+	}
+
+	void EditorViewport::KeepActiveViewShown()
+	{
+		if (!IsViewShown(m_ActiveView))
+			m_ActiveView = GetShownViews().front();
 	}
 
 	ViewportRenderer* EditorViewport::GetGameRenderer()
@@ -360,111 +423,6 @@ namespace Strata
 		return m_SwitchedCaptureRenderer;
 	}
 
-	bool EditorViewport::Focus(EditorContext& context, std::span<const Entity> entities)
-	{
-		Scene& scene = *context.GetActiveScene();
-		const AABB bounds = entities.empty() ? SceneBounds::GetSceneBounds(scene) : SceneBounds::GetEntitiesBounds(scene, entities);
-		return m_Camera.Focus(bounds, GetAspectRatio());
-	}
-
-	bool EditorViewport::FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes)
-	{
-		Scene& scene = *context.GetActiveScene();
-		const AABB bounds = SceneBounds::GetSceneBounds(scene, outPendingMeshes);
-		if (!bounds.IsValid())
-			return false;
-		// The direction the game looks at the scene from is the one its author chose to show it.
-		EditorCamera camera = m_Camera;
-		if (Entity primary = scene.GetPrimaryCameraEntity())
-		{
-			const glm::vec3 forward = glm::vec3(scene.GetWorldTransform(primary) * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
-			const float length = glm::length(forward);
-			if (length > 1e-6f && std::isfinite(length))
-			{
-				const glm::vec3 direction = forward / length;
-				camera.SetOrientation(glm::degrees(std::atan2(-direction.x, -direction.z)), glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f))));
-			}
-		}
-		if (!camera.FitBounds(bounds, GetAspectRatio()))
-			return false;
-		m_Camera = camera;
-		return true;
-	}
-
-	void EditorViewport::StoreSceneCamera(AssetHandle scene)
-	{
-		if (scene.IsValid())
-			m_SceneCameras.insert_or_assign(scene, m_Camera);
-	}
-
-	bool EditorViewport::RestoreSceneCamera(AssetHandle scene)
-	{
-		if (const auto it = m_SceneCameras.find(scene); it != m_SceneCameras.end())
-		{
-			m_Camera = it->second;
-			return true;
-		}
-		// A state file from before per-scene cameras: its camera belongs to the scene that was open, which is the one the
-		// project opens first.
-		if (m_UnassignedCamera)
-		{
-			m_Camera = *m_UnassignedCamera;
-			m_UnassignedCamera.reset();
-			return true;
-		}
-		return false;
-	}
-
-	void EditorViewport::PruneSceneCameras(const std::function<bool(AssetHandle)>& keep)
-	{
-		std::erase_if(m_SceneCameras, [&keep](const auto& entry) { return !keep(entry.first); });
-	}
-
-	////////////////////////////////////////////////////////////////////////////////
-	// Picking
-	////////////////////////////////////////////////////////////////////////////////
-
-	bool EditorViewport::RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode)
-	{
-		if (!m_Renderer || m_Renderer->GetSize() != imageSize)
-			return false;
-		Scope<TextureReadback> readback = m_Renderer->GetSceneRenderer().ReadEntityIDAsync(pixel.x, pixel.y);
-		if (!readback)
-			return false;
-		m_Pick = CreateScope<PendingPick>();
-		m_Pick->Readback = std::move(readback);
-		m_Pick->PickedScene = m_Renderer->GetRenderedScene();
-		m_Pick->Mode = mode;
-		m_Pick->Requested = std::chrono::steady_clock::now();
-		return true;
-	}
-
-	void EditorViewport::UpdatePicking(EditorContext& context)
-	{
-		if (!m_Pick)
-			return;
-		if (!m_Pick->Readback->IsReady())
-		{
-			if (std::chrono::steady_clock::now() - m_Pick->Requested > c_PickTimeout)
-			{
-				ST_WARN("Picking in the viewport timed out: the GPU did not finish the readback");
-				m_Pick.reset();
-			}
-			return;
-		}
-
-		const Scope<PendingPick> pick = std::move(m_Pick);
-		ReadbackImage image;
-		if (!pick->Readback->GetResult(image) || image.Pixels.size() != sizeof(uint32_t))
-			return;
-		const Ref<Scene> scene = pick->PickedScene.lock();
-		if (!scene || scene != context.GetActiveScene())
-			return; // The clicked image showed another scene
-		uint32_t id = 0;
-		std::memcpy(&id, image.Pixels.data(), sizeof(id));
-		ApplyPick(context, SceneRenderer::GetEntityFromID(*scene, id), pick->Mode);
-	}
-
 	void EditorViewport::ApplyPick(EditorContext& context, Entity entity, ViewportPickMode mode)
 	{
 		if (entity && entity.GetScene() != context.GetActiveScene().get())
@@ -490,21 +448,121 @@ namespace Strata
 		}
 	}
 
+	void EditorViewport::StoreSceneCamera(AssetHandle scene)
+	{
+		for (SceneView& view : m_Views)
+			view.StoreSceneCamera(scene);
+		if (!scene.IsValid())
+			return;
+		// A cursor never placed (or hidden) is the default one: nothing to keep.
+		if (m_Cursor.Visible)
+			m_SceneCursors.insert_or_assign(scene, m_Cursor);
+		else
+			m_SceneCursors.erase(scene);
+	}
+
+	void EditorViewport::RestoreSceneCursor(AssetHandle scene)
+	{
+		const auto it = m_SceneCursors.find(scene);
+		m_Cursor = it != m_SceneCursors.end() ? it->second : SceneCursor();
+	}
+
+	bool EditorViewport::RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame)
+	{
+		bool restored = false;
+		for (SceneView& view : m_Views)
+		{
+			const bool found = view.RestoreSceneCamera(scene);
+			if (view.GetSlot() == 1)
+				restored = found;
+			else if (!found && view.IsPrepared() && outFrame)
+				outFrame->push_back(view.GetSlot());
+		}
+		return restored;
+	}
+
+	void EditorViewport::PruneSceneCameras(const std::function<bool(AssetHandle)>& keep)
+	{
+		for (SceneView& view : m_Views)
+			view.PruneSceneCameras(keep);
+		std::erase_if(m_SceneCursors, [&keep](const auto& entry) { return !keep(entry.first); });
+	}
+
+	bool EditorViewport::IsPickPending() const
+	{
+		return std::any_of(m_Views.begin(), m_Views.end(), [](const SceneView& view) { return view.IsPickPending(); });
+	}
+
+	void EditorViewport::UpdatePicking(EditorContext& context)
+	{
+		for (SceneView& view : m_Views)
+			view.UpdatePicking(context);
+	}
+
+	uint32_t EditorViewport::ReleaseHiddenViews()
+	{
+		const SceneView::Clock::time_point now = Now();
+		// The views a maximized view hides count as shown while it shows: Ctrl+Space is meant to come back, often after
+		// minutes, and the layout should return with its history and GI warm (a panel behind another tab still lets all go).
+		const std::optional<SceneView::Clock::time_point> maximizedShown = m_MaximizedFrom ? GetActiveView().GetLastShown() : std::nullopt;
+		if (maximizedShown)
+		{
+			for (uint32_t slot : GetLayoutViews(*m_MaximizedFrom))
+			{
+				SceneView& view = GetView(slot);
+				if (view.FindRenderer() && (!view.GetLastShown() || *view.GetLastShown() < *maximizedShown))
+					view.MarkShown(*maximizedShown);
+			}
+		}
+		uint32_t released = 0;
+		for (SceneView& view : m_Views)
+			released += view.ReleaseIfHiddenSince(now) ? 1 : 0;
+		return released;
+	}
+
 	////////////////////////////////////////////////////////////////////////////////
 	// Persistence
 	////////////////////////////////////////////////////////////////////////////////
 
 	nlohmann::json EditorViewport::ToJson() const
 	{
+		const SceneView& first = GetView(1);
 		nlohmann::json cameras = nlohmann::json::object();
-		for (const auto& [scene, camera] : m_SceneCameras)
+		for (const auto& [scene, camera] : first.GetSceneCameras())
 			cameras[scene.ToString()] = camera.ToJson();
+		nlohmann::json views = nlohmann::json::array();
+		for (uint32_t slot = 2; slot <= c_MaxViews; slot++)
+			views.push_back(GetView(slot).ToJson());
+		nlohmann::json cursors = nlohmann::json::object();
+		for (const auto& [scene, cursor] : m_SceneCursors)
+			cursors[scene.ToString()] = cursor.ToJson();
 		return {
 			{ "Strata", { { "Format", c_StateFormat }, { "Version", c_StateVersion } } },
-			{ "Camera", m_Camera.ToJson() },
+			{ "Camera", first.GetCamera().ToJson() },
 			{ "Cameras", std::move(cameras) },
-			{ "Settings", m_Settings.ToJson() }
+			{ "Settings", GetSettingsJson() },
+			{ "Views", std::move(views) },
+			{ "Layout", SceneLayoutToString(m_Layout) },
+			{ "LayoutBeforeQuad", SceneLayoutToString(m_LayoutBeforeQuad) },
+			{ "ActiveView", m_ActiveView },
+			{ "Split", { m_Split.x, m_Split.y } },
+			{ "Maximized", m_MaximizedFrom ? nlohmann::json(SceneLayoutToString(*m_MaximizedFrom)) : nlohmann::json() },
+			{ "Cursors", std::move(cursors) }
 		};
+	}
+
+	nlohmann::json EditorViewport::GetSettingsJson() const
+	{
+		nlohmann::json settings = GetView(1).GetSettings().ToJson();
+		m_ToolSettings.WriteJson(settings);
+		// Older editors know no Resize gizmo and would reject the whole file: they read the tool T returns to, this one
+		// "ResizeTool" too.
+		if (m_ToolSettings.Gizmo == GizmoOperation::Resize)
+		{
+			settings["Gizmo"] = GizmoOperationToString(m_ToolSettings.ResizeReturn);
+			settings[c_ResizeToolKey] = true;
+		}
+		return settings;
 	}
 
 	bool EditorViewport::FromJson(const nlohmann::json& json, std::string* outError)
@@ -523,13 +581,31 @@ namespace Strata
 			return fail(fmt::format("unsupported version {} (supported: 1 to {})", version, c_StateVersion));
 
 		// Every part is validated before anything changes.
-		EditorCamera camera = m_Camera;
-		ViewportSettings settings = m_Settings;
+		const SceneView& first = GetView(1);
+		EditorCamera camera = first.GetCamera();
+		ViewportSettings settings = first.GetSettings();
+		ViewportToolSettings toolSettings = m_ToolSettings;
 		std::string error;
 		if (const nlohmann::json* cameraJson = JsonUtils::Find(json, "Camera"); cameraJson && !camera.FromJson(*cameraJson, &error))
 			return fail(fmt::format("camera: {}", error));
-		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"); settingsJson && !settings.FromJson(*settingsJson, &error))
+		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"); settingsJson
+			&& (!settings.FromJson(*settingsJson, &error) || !toolSettings.ReadJson(*settingsJson, &error)))
+		{
 			return fail(fmt::format("settings: {}", error));
+		}
+		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"))
+		{
+			if (const nlohmann::json* resize = JsonUtils::Find(*settingsJson, c_ResizeToolKey))
+			{
+				if (!resize->is_boolean())
+					return fail(fmt::format("settings: '{}' must be true or false", c_ResizeToolKey));
+				if (resize->get<bool>() && toolSettings.Gizmo != GizmoOperation::Resize)
+				{
+					toolSettings.ResizeReturn = toolSettings.Gizmo;
+					toolSettings.Gizmo = GizmoOperation::Resize;
+				}
+			}
+		}
 		const nlohmann::json* camerasJson = JsonUtils::Find(json, "Cameras");
 		std::map<AssetHandle, EditorCamera> sceneCameras;
 		if (camerasJson)
@@ -548,14 +624,103 @@ namespace Strata
 				sceneCameras.insert_or_assign(*scene, sceneCamera);
 			}
 		}
-		m_Camera = camera;
-		m_Settings = settings;
-		m_SceneCameras = std::move(sceneCameras);
+		// The scenes' 3D cursors (a file from before them has none).
+		std::map<AssetHandle, SceneCursor> sceneCursors;
+		if (const nlohmann::json* cursorsJson = JsonUtils::Find(json, "Cursors"))
+		{
+			if (!cursorsJson->is_object())
+				return fail("'Cursors' must be an object of scene handles");
+			for (const auto& [key, value] : cursorsJson->items())
+			{
+				const std::optional<UUID> scene = UUID::FromString(key);
+				if (!scene || !scene->IsValid())
+					return fail(fmt::format("cursors: '{}' is not a scene handle", key));
+				const std::optional<SceneCursor> cursor = SceneCursor::FromJson(value, SceneCursor(), &error);
+				if (!cursor)
+					return fail(fmt::format("cursor of scene {}: {}", key, error));
+				sceneCursors.insert_or_assign(*scene, *cursor);
+			}
+		}
+		// The other views, each from its defaults (a file from before the views has none).
+		std::array<nlohmann::json, c_MaxViews> views;
+		if (const nlohmann::json* viewsJson = JsonUtils::Find(json, "Views"))
+		{
+			if (!viewsJson->is_array())
+				return fail("'Views' must be an array");
+			for (const nlohmann::json& viewJson : *viewsJson)
+			{
+				const nlohmann::json* slotJson = viewJson.is_object() ? JsonUtils::Find(viewJson, "View") : nullptr;
+				if (!slotJson || !slotJson->is_number_integer() || slotJson->get<int64_t>() < 2 || slotJson->get<int64_t>() > c_MaxViews)
+					return fail(fmt::format("views: each needs a \"View\" from 2 to {}", c_MaxViews));
+				const size_t slot = static_cast<size_t>(slotJson->get<int64_t>());
+				if (!views[slot - 1].is_null())
+					return fail(fmt::format("views: view {} is given twice", slot));
+				SceneView check(static_cast<uint32_t>(slot));
+				if (!check.FromJson(viewJson, &error))
+					return fail(fmt::format("view {}: {}", slot, error));
+				views[slot - 1] = viewJson;
+			}
+		}
+		const auto readLayout = [&json, &fail](const char* key, SceneLayout fallback, std::optional<SceneLayout>& outLayout)
+		{
+			outLayout = fallback;
+			const nlohmann::json* value = JsonUtils::Find(json, key);
+			if (!value)
+				return true;
+			outLayout = value->is_string() ? SceneLayoutFromString(value->get<std::string>()) : std::nullopt;
+			if (!outLayout)
+				return fail(fmt::format("'{}' must be \"single\", \"sideBySide\", \"stacked\" or \"quad\"", key));
+			return true;
+		};
+		std::optional<SceneLayout> layout;
+		std::optional<SceneLayout> beforeQuad;
+		if (!readLayout("Layout", SceneLayout::Single, layout) || !readLayout("LayoutBeforeQuad", SceneLayout::Single, beforeQuad))
+			return false;
+		std::optional<SceneLayout> maximizedFrom;
+		if (const nlohmann::json* maximized = JsonUtils::Find(json, "Maximized"); maximized && !maximized->is_null())
+		{
+			maximizedFrom = maximized->is_string() ? SceneLayoutFromString(maximized->get<std::string>()) : std::nullopt;
+			if (!maximizedFrom || *maximizedFrom == SceneLayout::Single || *layout != SceneLayout::Single)
+				return fail("'Maximized' must be null or the layout a maximized view returns to (the layout then being \"single\")");
+		}
+		int64_t activeView = 1;
+		if (const nlohmann::json* active = JsonUtils::Find(json, "ActiveView"))
+		{
+			if (!active->is_number_integer() || active->get<int64_t>() < 1 || active->get<int64_t>() > c_MaxViews)
+				return fail(fmt::format("'ActiveView' must be a view from 1 to {}", c_MaxViews));
+			activeView = active->get<int64_t>();
+		}
+		glm::vec2 split(0.5f);
+		if (const nlohmann::json* splitJson = JsonUtils::Find(json, "Split"))
+		{
+			if (!splitJson->is_array() || splitJson->size() != 2 || !(*splitJson)[0].is_number() || !(*splitJson)[1].is_number())
+				return fail("'Split' must be two fractions [column, row]");
+			split = glm::vec2((*splitJson)[0].get<float>(), (*splitJson)[1].get<float>());
+			if (!(split.x >= c_MinSplit && split.x <= c_MaxSplit && split.y >= c_MinSplit && split.y <= c_MaxSplit))
+				return fail(fmt::format("'Split' fractions must be from {} to {}", c_MinSplit, c_MaxSplit));
+		}
+
 		// Files from before per-scene cameras only know the camera of the scene that was open.
-		if (camerasJson)
-			m_UnassignedCamera.reset();
-		else
-			m_UnassignedCamera = camera;
+		std::optional<EditorCamera> unassigned;
+		if (!camerasJson)
+			unassigned = camera;
+		GetView(1).SetState(camera, settings, std::move(sceneCameras), unassigned);
+		for (uint32_t slot = 2; slot <= c_MaxViews; slot++)
+		{
+			SceneView& view = GetView(slot);
+			view.ResetState();
+			if (!views[slot - 1].is_null())
+				view.FromJson(views[slot - 1]);
+		}
+		m_ToolSettings = toolSettings;
+		m_Layout = *layout;
+		m_LayoutBeforeQuad = *beforeQuad == SceneLayout::Quad ? SceneLayout::Single : *beforeQuad;
+		m_MaximizedFrom = maximizedFrom;
+		m_Split = split;
+		m_ActiveView = static_cast<uint32_t>(activeView);
+		m_SceneCursors = std::move(sceneCursors);
+		KeepActiveViewShown();
+		m_LayoutVersion++;
 		return true;
 	}
 
@@ -598,16 +763,22 @@ namespace Strata
 
 	void EditorViewport::ResetState()
 	{
-		m_Camera.Reset();
-		m_SceneCameras.clear();
-		m_UnassignedCamera.reset();
-		// The selection and placement colors belong to the editor's theme, not to a project.
-		const glm::vec4 selectionColor = m_Settings.SelectionColor;
-		const PlacementColors placementColors = m_Settings.Placement;
-		m_Settings = ViewportSettings();
-		m_Settings.SelectionColor = selectionColor;
-		m_Settings.Placement = placementColors;
-		m_Pick.reset();
+		for (SceneView& view : m_Views)
+			view.ResetState();
+		m_ActiveView = 1;
+		m_Layout = SceneLayout::Single;
+		m_LayoutBeforeQuad = SceneLayout::Single;
+		m_MaximizedFrom.reset();
+		m_Split = glm::vec2(0.5f);
+		m_LayoutVersion++;
+		m_Cursor = SceneCursor();
+		m_SceneCursors.clear();
+		// The colors belong to the editor's theme, not to a project.
+		const ViewportToolSettings theme = m_ToolSettings;
+		m_ToolSettings = ViewportToolSettings();
+		m_ToolSettings.SelectionColor = theme.SelectionColor;
+		m_ToolSettings.Placement = theme.Placement;
+		m_ToolSettings.DebugColors = theme.DebugColors;
 		m_PlacementPreview.Clear();
 	}
 

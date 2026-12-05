@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/TransformEdit.h"
+#include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
@@ -11,6 +12,11 @@
 #include <Strata/Scene/SceneSerializer.h>
 
 #include <glm/gtc/matrix_transform.hpp>
+
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
 
 using namespace Strata;
 
@@ -187,6 +193,151 @@ TEST_SUITE("Editor.TransformEdit")
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
 	}
 
+	TEST_CASE("A change relative to the start moves, turns and scales together, and one that is not finite changes nothing")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Box", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f), glm::vec3(2.0f));
+		context.Select(entity.GetUUID());
+		const nlohmann::json before = Snapshot(context);
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		CHECK(Near(drag->GetCenter(), glm::vec3(1.0f, 2.0f, 3.0f)));
+
+		TransformDelta delta;
+		delta.Translation = glm::vec3(0.0f, 0.0f, -1.0f);
+		delta.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+		delta.Scale = glm::vec3(0.5f, 1.0f, 1.0f);
+		CHECK_FALSE(delta.IsIdentity());
+		std::string error;
+		REQUIRE_MESSAGE(drag->Apply(context, delta, &error), error);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.0f, 2.0f, 2.0f)));
+		const TransformComponent& transform = entity.GetComponent<TransformComponent>();
+		CHECK(Near(transform.Scale, glm::vec3(1.0f, 2.0f, 2.0f)));
+		CHECK(Near(transform.Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+
+		const nlohmann::json moved = Snapshot(context);
+		delta.Translation.x = std::numeric_limits<float>::quiet_NaN();
+		CHECK_FALSE(drag->Apply(context, delta, &error));
+		CHECK(error == "The transform change is not finite");
+		CHECK(Snapshot(context) == moved);
+
+		// An identity change is the start, exactly.
+		CHECK(TransformDelta().IsIdentity());
+		REQUIRE(drag->Apply(context, TransformDelta()));
+		drag->End(context);
+		CHECK(Snapshot(context) == before);
+		CHECK(context.GetUndoStack().GetHistory().empty());
+	}
+
+	TEST_CASE("Cancelling a drag puts every dragged entity back exactly and leaves the undo stack as it was")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity parent = CreateEntity(scene, "Parent", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(10.0f, 70.0f, -20.0f), glm::vec3(2.0f, 1.5f, 1.0f));
+		Entity child = CreateEntity(scene, "Child", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 30.0f), glm::vec3(1.0f, -0.5f, 1.0f), parent);
+		Entity other = CreateEntity(scene, "Other", glm::vec3(-3.0f, 0.5f, 2.0f), glm::vec3(5.0f, 0.0f, 45.0f), glm::vec3(0.3f));
+		// An earlier step, which the cancelled drags must neither change nor merge with.
+		context.Select(other.GetUUID());
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * drag->GetStartTransform()));
+		drag->End(context);
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(history.size() == 1);
+
+		const nlohmann::json before = Snapshot(context);
+		const TransformComponent childStart = child.GetComponent<TransformComponent>();
+		const TransformComponent otherStart = other.GetComponent<TransformComponent>();
+		context.SetSelection({ child.GetUUID(), other.GetUUID() });
+		for (const GizmoOperation operation : { GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale })
+		{
+			INFO("operation ", static_cast<int>(operation));
+			drag = TransformDrag::Begin(context, operation);
+			REQUIRE(drag);
+			for (int frame = 1; frame <= 3; frame++)
+			{
+				const float t = static_cast<float>(frame) / 3.0f;
+				const glm::mat4 gizmo = Compose(glm::vec3(0.5f, -1.0f, 2.0f) * t, glm::vec3(20.0f, 33.0f, -7.0f) * t, glm::mix(glm::vec3(1.0f), glm::vec3(1.3f, 0.8f, 1.1f), t))
+					* drag->GetStartTransform();
+				REQUIRE(drag->Update(context, gizmo));
+			}
+			REQUIRE(Snapshot(context) != before);
+			std::string error;
+			CHECK_MESSAGE(drag->Cancel(context, &error), error);
+			// Exactly as before (no matrix round trip), with the same undo and redo steps.
+			const TransformComponent& childNow = child.GetComponent<TransformComponent>();
+			const TransformComponent& otherNow = other.GetComponent<TransformComponent>();
+			CHECK(childNow.Translation == childStart.Translation);
+			CHECK(childNow.Rotation == childStart.Rotation);
+			CHECK(childNow.Scale == childStart.Scale);
+			CHECK(otherNow.Translation == otherStart.Translation);
+			CHECK(otherNow.Rotation == otherStart.Rotation);
+			CHECK(otherNow.Scale == otherStart.Scale);
+			CHECK(Snapshot(context) == before);
+			CHECK(context.GetUndoStack().GetHistory() == history);
+		}
+
+		// A drag cancelled before it changed anything records nothing either.
+		drag = TransformDrag::Begin(context, GizmoOperation::Rotate);
+		REQUIRE(drag);
+		CHECK(drag->Cancel(context));
+		CHECK(Snapshot(context) == before);
+		CHECK(context.GetUndoStack().GetHistory() == history);
+
+		// Undo still takes back the earlier step, and only it.
+		REQUIRE(context.Undo());
+		CHECK(other.GetComponent<TransformComponent>().Translation == otherStart.Translation - glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(child.GetComponent<TransformComponent>().Translation == childStart.Translation);
+		CHECK_FALSE(context.GetUndoStack().CanUndo());
+	}
+
+	TEST_CASE("A drag cancelled after a save during it restores exactly, as an undo step of its own; while playing, with none")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity box = CreateEntity(scene, "Box", glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f, 40.0f, 0.0f), glm::vec3(1.5f));
+		const TransformComponent start = box.GetComponent<TransformComponent>();
+		context.Select(box.GetUUID());
+
+		// A save during the drag ends its step's merging (UndoStack::Record never merges into a saved step): the restore
+		// cannot be absorbed, so it is recorded after the drag's step and the scene is back exactly.
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Rotate);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, Compose(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 25.0f), glm::vec3(1.0f)) * drag->GetStartTransform()));
+		context.GetUndoStack().MarkSaved();
+		REQUIRE(drag->Cancel(context));
+		const TransformComponent& now = box.GetComponent<TransformComponent>();
+		CHECK(now.Translation == start.Translation);
+		CHECK(now.Rotation == start.Rotation);
+		CHECK(now.Scale == start.Scale);
+		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+		// Undo takes back the restore, then the drag.
+		REQUIRE(context.Undo());
+		CHECK(box.GetComponent<TransformComponent>().Rotation != start.Rotation);
+		REQUIRE(context.Undo());
+		CHECK(box.GetComponent<TransformComponent>().Rotation == start.Rotation);
+
+		// While playing: the running copy goes back exactly, the edited scene and the history stay as they were.
+		const nlohmann::json edited = Snapshot(context);
+		const std::vector<std::string> history = context.GetUndoStack().GetHistory();
+		REQUIRE(context.Play());
+		Entity running = context.GetActiveScene()->GetEntityByUUID(box.GetUUID());
+		REQUIRE(running);
+		const TransformComponent runningStart = running.GetComponent<TransformComponent>();
+		drag = TransformDrag::Begin(context, GizmoOperation::Scale);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, Compose(glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(2.0f, 1.0f, 1.0f)) * drag->GetStartTransform()));
+		REQUIRE(running.GetComponent<TransformComponent>().Scale != runningStart.Scale);
+		REQUIRE(drag->Cancel(context));
+		CHECK(running.GetComponent<TransformComponent>().Translation == runningStart.Translation);
+		CHECK(running.GetComponent<TransformComponent>().Rotation == runningStart.Rotation);
+		CHECK(running.GetComponent<TransformComponent>().Scale == runningStart.Scale);
+		CHECK(context.GetUndoStack().GetHistory() == history);
+		context.Stop();
+		CHECK(Snapshot(context) == edited);
+	}
+
 	TEST_CASE("Selected entities follow the primary one; selected descendants are not moved twice")
 	{
 		EditorContext context(EditorContextSpecification { false });
@@ -229,7 +380,7 @@ TEST_SUITE("Editor.TransformEdit")
 			CHECK(context.GetUndoStack().GetHistory() == std::vector<std::string> { "Rotate Entities" });
 		}
 
-		SUBCASE("Scale by the primary entity's factor")
+		SUBCASE("Scale by the primary entity's factor, positions from its origin")
 		{
 			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Scale);
 			REQUIRE(drag);
@@ -237,7 +388,7 @@ TEST_SUITE("Editor.TransformEdit")
 			drag->End(context);
 			CHECK(Near(a.GetComponent<TransformComponent>().Scale, glm::vec3(2.0f, 3.0f, 0.5f)));
 			CHECK(Near(b.GetComponent<TransformComponent>().Scale, glm::vec3(4.0f, 3.0f, 0.5f)));
-			CHECK(Near(WorldPosition(scene, b), bStart)); // Positions stay
+			CHECK(Near(WorldPosition(scene, b), bStart * 2.0f)); // Twice as far from A along X
 			CHECK(bChild.GetComponent<TransformComponent>().Scale == glm::vec3(1.0f));
 		}
 	}
@@ -387,5 +538,200 @@ TEST_SUITE("Editor.TransformEdit")
 		CHECK(context.GetUndoStack().GetHistory().empty());
 		context.Stop();
 		CHECK(Snapshot(context) == edited);
+	}
+
+	TEST_CASE("Pivot names parse back")
+	{
+		for (TransformPivot pivot : { TransformPivot::Median, TransformPivot::BoundingBoxCenter, TransformPivot::ActiveElement, TransformPivot::IndividualOrigins })
+			CHECK(TransformPivotFromString(TransformPivotToString(pivot)) == pivot);
+		CHECK_FALSE(TransformPivotFromString("median").has_value());
+		CHECK_FALSE(TransformPivotFromString("").has_value());
+	}
+
+	TEST_CASE("Each pivot is where the selection turns and scales around; moving ignores it; one undo step each")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		// Origins at 0, 2 and 7 along X; C is B's child (selected, so it follows B and counts for nothing).
+		Entity a = CreateEntity(scene, "A", glm::vec3(0.0f));
+		Entity b = CreateEntity(scene, "B", glm::vec3(2.0f, 0.0f, 0.0f));
+		Entity c = CreateEntity(scene, "C", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f), b);
+		Entity d = CreateEntity(scene, "D", glm::vec3(7.0f, 0.0f, 0.0f));
+		context.SetSelection({ b.GetUUID(), c.GetUUID(), d.GetUUID(), a.GetUUID() }); // A is primary
+
+		CHECK(TransformEdit::GetMovedEntities(context) == std::vector<Entity> { b, d, a });
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::Median), glm::vec3(3.0f, 0.0f, 0.0f)));
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::BoundingBoxCenter), glm::vec3(3.5f, 0.0f, 0.0f)));
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::ActiveElement), glm::vec3(0.0f)));
+		CHECK(Near(*TransformEdit::ComputePivot(context, TransformPivot::IndividualOrigins), glm::vec3(3.0f, 0.0f, 0.0f)));
+
+		const glm::quat turn = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)); // +X becomes +Y
+		struct Expected
+		{
+			TransformPivot Pivot;
+			float Center;
+		};
+		for (const Expected& expected : { Expected { TransformPivot::Median, 3.0f }, Expected { TransformPivot::BoundingBoxCenter, 3.5f },
+			Expected { TransformPivot::ActiveElement, 0.0f } })
+		{
+			CAPTURE(TransformPivotToString(expected.Pivot));
+			const nlohmann::json before = Snapshot(context);
+			const glm::vec3 center(expected.Center, 0.0f, 0.0f);
+
+			// Rotate: every origin turns around the pivot; the gizmo starts there with A's axes.
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Rotate, expected.Pivot);
+			REQUIRE(drag);
+			CHECK(Near(drag->GetCenter(), center));
+			CHECK(Near(drag->GetGizmoStart(), glm::translate(glm::mat4(1.0f), center)));
+			glm::mat4 gizmo = drag->GetGizmoStart() * glm::mat4_cast(turn);
+			REQUIRE(drag->Update(context, gizmo));
+			drag->End(context);
+			for (const auto& [entity, x] : { std::pair { a, 0.0f }, std::pair { b, 2.0f }, std::pair { d, 7.0f } })
+				CHECK(Near(WorldPosition(scene, entity), glm::vec3(expected.Center, x - expected.Center, 0.0f)));
+			CHECK(Near(WorldPosition(scene, c), glm::vec3(expected.Center, 3.0f - expected.Center, 0.0f)));
+			CHECK(context.GetUndoStack().GetHistory().back() == "Rotate Entities");
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+
+			// Scale: twice as far from the pivot, each twice as large.
+			drag = TransformDrag::Begin(context, GizmoOperation::Scale, expected.Pivot);
+			REQUIRE(drag);
+			REQUIRE(drag->Update(context, glm::scale(drag->GetGizmoStart(), glm::vec3(2.0f))));
+			drag->End(context);
+			for (const auto& [entity, x] : { std::pair { a, 0.0f }, std::pair { b, 2.0f }, std::pair { d, 7.0f } })
+			{
+				CHECK(Near(WorldPosition(scene, entity), glm::vec3(expected.Center + (x - expected.Center) * 2.0f, 0.0f, 0.0f)));
+				CHECK(Near(entity.GetComponent<TransformComponent>().Scale, glm::vec3(2.0f)));
+			}
+			CHECK(c.GetComponent<TransformComponent>().Translation == glm::vec3(1.0f, 0.0f, 0.0f)); // Follows B, unchanged itself
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+
+			// Move: everything by the gizmo's offset, wherever the pivot is.
+			drag = TransformDrag::Begin(context, GizmoOperation::Translate, expected.Pivot);
+			REQUIRE(drag);
+			REQUIRE(drag->Update(context, glm::translate(drag->GetGizmoStart(), glm::vec3(0.0f, 0.0f, 1.0f))));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(7.0f, 0.0f, 1.0f)));
+			CHECK(Near(WorldPosition(scene, a), glm::vec3(0.0f, 0.0f, 1.0f)));
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+		}
+
+		SUBCASE("Individual origins turn and scale each entity where it is")
+		{
+			const nlohmann::json before = Snapshot(context);
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Rotate, TransformPivot::IndividualOrigins);
+			REQUIRE(drag);
+			CHECK(Near(drag->GetCenter(), glm::vec3(3.0f, 0.0f, 0.0f))); // The gizmo sits at the median
+			REQUIRE(drag->Update(context, drag->GetGizmoStart() * glm::mat4_cast(turn)));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, a), glm::vec3(0.0f)));
+			CHECK(Near(WorldPosition(scene, b), glm::vec3(2.0f, 0.0f, 0.0f)));
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(7.0f, 0.0f, 0.0f)));
+			CHECK(Near(WorldPosition(scene, c), glm::vec3(2.0f, 1.0f, 0.0f))); // B's child turns with B
+			CHECK(Math::IsNearlyEqual(d.GetComponent<TransformComponent>().Rotation, turn, 1e-4f));
+
+			drag = TransformDrag::Begin(context, GizmoOperation::Scale, TransformPivot::IndividualOrigins);
+			REQUIRE(drag);
+			REQUIRE(drag->Update(context, glm::scale(drag->GetGizmoStart(), glm::vec3(3.0f))));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(7.0f, 0.0f, 0.0f)));
+			CHECK(Near(d.GetComponent<TransformComponent>().Scale, glm::vec3(3.0f)));
+			CHECK(context.GetUndoStack().GetHistory().size() == 2);
+			REQUIRE(context.Undo());
+			REQUIRE(context.Undo());
+			CHECK(Snapshot(context) == before);
+		}
+
+		SUBCASE("A given point wins over the setting (a 3D cursor)")
+		{
+			std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Scale, TransformPivot::Median, glm::vec3(0.0f, 5.0f, 0.0f));
+			REQUIRE(drag);
+			CHECK(Near(drag->GetCenter(), glm::vec3(0.0f, 5.0f, 0.0f)));
+			REQUIRE(drag->Update(context, glm::scale(drag->GetGizmoStart(), glm::vec3(2.0f))));
+			drag->End(context);
+			CHECK(Near(WorldPosition(scene, d), glm::vec3(14.0f, -5.0f, 0.0f)));
+		}
+	}
+
+	TEST_CASE("The idle pivot is computed again only when the selection, its transforms or the setting change")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity a = CreateEntity(scene, "A", glm::vec3(0.0f));
+		Entity b = CreateEntity(scene, "B", glm::vec3(4.0f, 0.0f, 0.0f));
+		PivotCache cache;
+		CHECK_FALSE(cache.Get(context, TransformPivot::Median).has_value());
+		context.SetSelection({ a.GetUUID(), b.GetUUID() });
+		scene.UpdateWorldTransforms();
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(2.0f, 0.0f, 0.0f)));
+		CHECK(Near(*cache.Get(context, TransformPivot::ActiveElement), glm::vec3(4.0f, 0.0f, 0.0f)));
+
+		// A write the scene was not told of is not seen (the transform contract); a signalled one is.
+		b.GetComponent<TransformComponent>().Translation.x = 8.0f;
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(2.0f, 0.0f, 0.0f)));
+		b.MarkModified<TransformComponent>();
+		scene.UpdateWorldTransforms();
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(4.0f, 0.0f, 0.0f)));
+
+		context.SetSelection({ a.GetUUID() });
+		CHECK(Near(*cache.Get(context, TransformPivot::Median), glm::vec3(0.0f)));
+		context.ClearSelection();
+		CHECK_FALSE(cache.Get(context, TransformPivot::Median).has_value());
+	}
+
+	TEST_CASE("Grid snapping puts a move's end on the grid along the axes it moves along; without it the move is as given")
+	{
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, 0.1f, 0.5f) == doctest::Approx(0.13f));
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, -0.3f, 0.5f) == doctest::Approx(-0.37f));
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, 0.0f, 0.5f) == 0.0f);   // Not moved along: stays off the grid
+		CHECK(TransformEdit::SnapOffsetToGrid(0.37f, 0.1f, 0.0f) == 0.1f);   // No step: no snapping
+		CHECK(Near(TransformEdit::SnapOffsetToGrid(glm::vec3(0.37f, 0.12f, -1.3f), glm::vec3(0.2f, 0.0f, 0.1f), 0.5f), glm::vec3(0.13f, 0.0f, 0.3f)));
+
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Box", glm::vec3(0.37f, 0.12f, 0.0f));
+		context.Select(entity.GetUUID());
+		const glm::mat4 start = scene.GetWorldTransform(entity);
+		const auto movedBy = [&start](float x) { return glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f)) * start; };
+
+		std::optional<TransformDrag> drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		drag->SetGridStep(0.5f);
+		REQUIRE(drag->Update(context, movedBy(0.1f)));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.x == doctest::Approx(0.5f));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.y == 0.12f);
+		CHECK(Near(drag->GetLastDelta().Translation, glm::vec3(0.13f, 0.0f, 0.0f)));
+		REQUIRE(drag->Update(context, movedBy(0.7f)));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.x == doctest::Approx(1.0f));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.y == 0.12f);
+		drag->End(context);
+		CHECK(context.GetUndoStack().GetHistory() == std::vector<std::string> { "Move Entity" });
+		REQUIRE(context.Undo());
+
+		// Increments are ImGuizmo's (or the modal transform's): the drag moves by what it is given.
+		drag = TransformDrag::Begin(context, GizmoOperation::Translate);
+		REQUIRE(drag);
+		REQUIRE(drag->Update(context, movedBy(0.1f)));
+		CHECK(entity.GetComponent<TransformComponent>().Translation.x == doctest::Approx(0.47f));
+		drag->End(context);
+	}
+
+	TEST_CASE("A snapped drag shows its step: grid moves say so, turns in degrees, scales as a factor")
+	{
+		ViewportToolSettings settings;
+		settings.TranslateSnap = 0.25f;
+		settings.RotateSnap = 15.0f;
+		settings.ScaleSnap = 0.1f;
+		CHECK(settings.GetSnapStepText(GizmoOperation::Translate) == "0.25 m");
+		settings.SnapTo = SnapTarget::Grid;
+		CHECK(settings.GetSnapStepText(GizmoOperation::Translate) == "Grid 0.25 m");
+		CHECK(settings.GetSnapStepText(GizmoOperation::Rotate) == "15\xc2\xb0");
+		CHECK(settings.GetSnapStepText(GizmoOperation::Scale) == "0.1");
+		CHECK(settings.GetSnapStepText(GizmoOperation::None).empty());
+		CHECK(SnapTargetFromString(SnapTargetToString(SnapTarget::Grid)) == SnapTarget::Grid);
+		CHECK(SnapTargetFromString(SnapTargetToString(SnapTarget::Increment)) == SnapTarget::Increment);
+		CHECK_FALSE(SnapTargetFromString("grid").has_value());
 	}
 }

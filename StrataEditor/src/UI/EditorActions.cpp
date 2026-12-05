@@ -3,13 +3,17 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/PropertyEdit.h"
 #include "UI/Icons.h"
+#include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Assert.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/JsonUtils.h>
@@ -19,12 +23,17 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneHierarchy.h>
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <optional>
+#include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace Strata
 {
@@ -135,6 +144,14 @@ namespace Strata
 				return ids;
 			}
 
+			nlohmann::json ToJson(std::span<const UUID> entities)
+			{
+				nlohmann::json ids = nlohmann::json::array();
+				for (const UUID id : entities)
+					ids.push_back(UUIDToJson(id));
+				return ids;
+			}
+
 			// The clipboard's text as a JSON document with a "Strata" header of the given format.
 			std::optional<nlohmann::json> ReadClipboard(std::string_view format)
 			{
@@ -167,21 +184,24 @@ namespace Strata
 				return settable;
 			}
 
-			// Selects the entities a command returned under "entities".
-			void SelectReturned(EditorContext& context, const nlohmann::json& result)
+			// Selects the entities a command returned ("entities"): false, the selection unchanged, when it returned none.
+			bool SelectReturned(EditorContext& context, const nlohmann::json& result)
 			{
 				if (!result.is_object())
-					return;
+					return false;
 				const nlohmann::json* entities = JsonUtils::Find(result, "entities");
 				if (!entities || !entities->is_array())
-					return;
+					return false;
 				std::vector<UUID> selection;
 				for (const nlohmann::json& id : *entities)
 				{
 					if (const std::optional<UUID> uuid = UUIDFromJson(id))
 						selection.push_back(*uuid);
 				}
+				if (selection.empty())
+					return false;
 				context.SetSelection(std::move(selection));
+				return true;
 			}
 
 		}
@@ -196,12 +216,12 @@ namespace Strata
 			RunEditorCommand(context, commands, "entity.delete", { { "entities", std::move(ids) } });
 		}
 
-		void DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands)
+		bool DuplicateSelection(EditorContext& context, const EditorCommandRegistry& commands)
 		{
 			nlohmann::json entities = GetTopmostSelection(context);
 			if (entities.empty())
-				return;
-			SelectReturned(context, RunEditorCommand(context, commands, "entity.duplicate", { { "entities", std::move(entities) } }));
+				return false;
+			return SelectReturned(context, RunEditorCommand(context, commands, "entity.duplicate", { { "entities", std::move(entities) } }));
 		}
 
 		bool CopySelection(EditorContext& context, const EditorCommandRegistry& commands)
@@ -250,6 +270,219 @@ namespace Strata
 			for (const Entity entity : context.GetActiveScene()->GetEntitiesInHierarchyOrder())
 				all.push_back(entity.GetUUID());
 			context.SetSelection(std::move(all));
+		}
+
+		void DeselectAll(EditorContext& context)
+		{
+			context.ClearSelection();
+		}
+
+		void SelectChildren(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> children;
+			for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()))
+			{
+				for (const Entity child : scene.GetEntityByUUID(id).GetChildren())
+					children.push_back(child.GetUUID());
+			}
+			if (!children.empty())
+				context.SetSelection(std::move(children));
+		}
+
+		void SelectHierarchy(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> all;
+			// Depth first, each subtree in its children's order: the Hierarchy's order.
+			std::vector<Entity> stack;
+			for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()))
+			{
+				stack.push_back(scene.GetEntityByUUID(id));
+				while (!stack.empty())
+				{
+					const Entity entity = stack.back();
+					stack.pop_back();
+					all.push_back(entity.GetUUID());
+					const std::vector<Entity> children = entity.GetChildren();
+					stack.insert(stack.end(), children.rbegin(), children.rend());
+				}
+			}
+			if (!all.empty())
+				context.SetSelection(std::move(all));
+		}
+
+		void SelectParent(EditorContext& context)
+		{
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> parents;
+			std::unordered_set<UUID> seen;
+			for (const UUID id : context.GetSelection())
+			{
+				const Entity entity = scene.GetEntityByUUID(id);
+				if (!entity)
+					continue;
+				const Entity parent = entity.GetParent();
+				const UUID chosen = parent ? parent.GetUUID() : id;
+				if (seen.insert(chosen).second)
+					parents.push_back(chosen);
+			}
+			if (!parents.empty())
+				context.SetSelection(std::move(parents));
+		}
+
+		namespace
+		{
+
+			// Whether a selected entity has children, or a parent: what open menus enable their items by, every frame they
+			// show. Worked out again only when the selection or the scene's hierarchy changed, never by walking the selection
+			// every frame (Select All of a large scene). The selection's size and first entity are part of the key too: the
+			// versions count per context and per scene, and another editor's scene can take a freed one's address (tests).
+			struct SelectionFacts
+			{
+				const Scene* ForScene = nullptr;
+				size_t SelectionSize = 0;
+				UUID FirstSelected = UUID::Null();
+				uint64_t SelectionVersion = 0;
+				uint64_t HierarchyVersion = 0;
+				bool HasChildren = false;
+				bool HasParent = false;
+			};
+
+			const SelectionFacts& GetSelectionFacts(const EditorContext& context)
+			{
+				static SelectionFacts s_Facts;
+				const Scene& scene = *context.GetActiveScene();
+				const std::vector<UUID>& selection = context.GetSelection();
+				const UUID first = selection.empty() ? UUID::Null() : selection.front();
+				if (s_Facts.ForScene == &scene && s_Facts.SelectionSize == selection.size() && s_Facts.FirstSelected == first
+					&& s_Facts.SelectionVersion == context.GetSelectionVersion() && s_Facts.HierarchyVersion == scene.GetHierarchyVersion())
+					return s_Facts;
+				s_Facts = { &scene, selection.size(), first, context.GetSelectionVersion(), scene.GetHierarchyVersion(), false, false };
+				for (const UUID id : selection)
+				{
+					const Entity entity = scene.GetEntityByUUID(id);
+					if (!entity)
+						continue;
+					s_Facts.HasChildren = s_Facts.HasChildren || scene.GetRegistry().get<HierarchyComponent>(entity).ChildCount > 0;
+					s_Facts.HasParent = s_Facts.HasParent || static_cast<bool>(entity.GetParent());
+					if (s_Facts.HasChildren && s_Facts.HasParent)
+						break;
+				}
+				return s_Facts;
+			}
+
+		}
+
+		bool SelectionHasChildren(const EditorContext& context)
+		{
+			return GetSelectionFacts(context).HasChildren;
+		}
+
+		bool SelectionHasParent(const EditorContext& context)
+		{
+			return GetSelectionFacts(context).HasParent;
+		}
+
+		void CreateEmptyChild(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			const Entity primary = context.GetPrimarySelection();
+			if (!primary)
+				return;
+			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", { { "name", "Entity" }, { "parent", UUIDToJson(primary.GetUUID()) } });
+			if (const std::optional<UUID> id = created.is_object() ? UUIDFromJson(created["id"]) : std::nullopt)
+				context.Select(*id);
+		}
+
+		void ParentToActive(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			const Entity primary = context.GetPrimarySelection();
+			if (!primary)
+				return;
+			Scene& scene = *context.GetActiveScene();
+			std::vector<UUID> others;
+			for (const UUID id : HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()))
+			{
+				if (id != primary.GetUUID())
+					others.push_back(id);
+			}
+			if (others.empty())
+				return;
+			RunEditorCommand(context, commands, "entity.setParent", { { "entities", ToJson(others) }, { "parent", UUIDToJson(primary.GetUUID()) } });
+		}
+
+		void ClearParent(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			if (!SelectionHasParent(context))
+				return;
+			RunEditorCommand(context, commands, "entity.setParent", { { "entities", GetTopmostSelection(context) }, { "parent", nullptr } });
+		}
+
+		void GroupSelection(EditorContext& context, const EditorCommandRegistry& commands, const std::function<void(UUID)>& rename)
+		{
+			if (context.GetSelection().empty())
+				return;
+			const nlohmann::json grouped = RunEditorCommand(context, commands, "entity.group", { { "entities", ToJson(context.GetSelection()) } });
+			if (const std::optional<UUID> id = grouped.is_object() ? UUIDFromJson(grouped["id"]) : std::nullopt)
+			{
+				context.Select(*id);
+				if (rename)
+					rename(*id);
+			}
+		}
+
+		void DrawSelectionMenuItems(EditorContext& context, const EditorCommandRegistry& commands, bool editable)
+		{
+			const auto item = [](const char* label, const char* action, const char* probe, bool enabled)
+			{
+				const bool chosen = ImGui::MenuItem(label, action ? KeymapInput::GetShortcutText(action) : nullptr, false, enabled);
+				UI::ItemProbe::Record(probe, enabled);
+				return chosen;
+			};
+			const bool selected = !context.GetSelection().empty();
+			if (item("Deselect All", KeymapActions::c_DeselectAll, "Menu.Edit.DeselectAll", selected))
+				DeselectAll(context);
+			if (item("Select Children", nullptr, "Menu.Edit.SelectChildren", selected && SelectionHasChildren(context)))
+				SelectChildren(context);
+			if (item("Select Hierarchy", nullptr, "Menu.Edit.SelectHierarchy", selected))
+				SelectHierarchy(context);
+			if (item("Select Parent", nullptr, "Menu.Edit.SelectParent", selected && SelectionHasParent(context)))
+				SelectParent(context);
+			ImGui::Separator();
+			if (item("Group", nullptr, "Menu.Edit.Group", selected && editable))
+				GroupSelection(context, commands);
+			if (item("Parent to Active", KeymapActions::c_ParentToActive, "Menu.Edit.ParentToActive", context.GetSelection().size() > 1 && editable))
+				ParentToActive(context, commands);
+			if (item("Clear Parent", KeymapActions::c_ClearParent, "Menu.Edit.ClearParent", selected && editable && SelectionHasParent(context)))
+				ClearParent(context, commands);
+		}
+
+		void CopyPropertyValue(const PropertyInfo& property, const PropertyValue& value)
+		{
+			const nlohmann::json document = {
+				{ "Strata", { { "Format", c_PropertyValueFormat }, { "Version", 1 } } },
+				{ "Type", PropertyTypeToString(property.Type) },
+				{ "AssetType", AssetTypeToString(property.AssetFilter) },
+				{ "Value", PropertyValueToJson(property, value) } };
+			ImGui::SetClipboardText(JsonUtils::Dump(document).c_str());
+		}
+
+		std::optional<PropertyValue> ReadPropertyValue(const PropertyInfo& property)
+		{
+			const std::optional<nlohmann::json> document = ReadClipboard(c_PropertyValueFormat);
+			if (!document)
+				return std::nullopt;
+			const nlohmann::json* type = JsonUtils::Find(*document, "Type");
+			const nlohmann::json* assetType = JsonUtils::Find(*document, "AssetType");
+			const nlohmann::json* value = JsonUtils::Find(*document, "Value");
+			if (!type || !type->is_string() || type->get<std::string>() != PropertyTypeToString(property.Type) || !value)
+				return std::nullopt;
+			// An asset of one type is no value of a property that takes another (a texture is no material).
+			if (property.Type == PropertyType::Asset && property.AssetFilter != AssetType::None
+				&& (!assetType || !assetType->is_string() || assetType->get<std::string>() != AssetTypeToString(property.AssetFilter)))
+				return std::nullopt;
+			// The value as the property takes it (an enum's name among its values, a number within its range).
+			return PropertyValueFromJson(property, *value);
 		}
 
 		void CopyComponentValues(const ComponentInfo& component, const nlohmann::json& values)
@@ -319,22 +552,29 @@ namespace Strata
 		{
 			if (ImGui::GetTopMostPopupModal() || !context.AcceptsEditShortcuts())
 				return;
-			// RouteFocused (ImGui::Shortcut's default): only while this window or one inside it has the keyboard focus.
-			constexpr ImGuiInputFlags c_Focused = ImGuiInputFlags_RouteFocused;
-			if (ImGui::Shortcut(ImGuiKey_Delete, c_Focused))
+			// Only while this window or one inside it has the keyboard focus.
+			using namespace KeymapActions;
+			constexpr KeymapInput::Route c_Focused = KeymapInput::Route::Focused;
+			if (KeymapInput::IsPressed(c_Delete, c_Focused))
 				DeleteSelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, c_Focused))
+			if (KeymapInput::IsPressed(c_Duplicate, c_Focused))
 				DuplicateSelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, c_Focused))
+			if (KeymapInput::IsPressed(c_Copy, c_Focused))
 				CopySelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X, c_Focused))
+			if (KeymapInput::IsPressed(c_Cut, c_Focused))
 				CutSelection(context, commands);
-			if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, c_Focused))
+			if (KeymapInput::IsPressed(c_Paste, c_Focused))
 				Paste(context, commands);
-			if (ImGui::Shortcut(ImGuiKey_End, c_Focused))
+			if (KeymapInput::IsPressed(c_DropToGround, c_Focused))
 				DropSelectionToGround(context, commands);
-			if (selectAll && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A, c_Focused))
+			if (selectAll && KeymapInput::IsPressed(c_SelectAll, c_Focused))
 				SelectAll(context);
+			if (KeymapInput::IsPressed(c_DeselectAll, c_Focused))
+				DeselectAll(context);
+			if (KeymapInput::IsPressed(c_ParentToActive, c_Focused))
+				ParentToActive(context, commands);
+			if (KeymapInput::IsPressed(c_ClearParent, c_Focused))
+				ClearParent(context, commands);
 		}
 
 	}

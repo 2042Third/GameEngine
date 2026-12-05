@@ -40,7 +40,11 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   no client has been connected for that long; it paces itself at 60 frames/s. `launch` passes
   `--idle-timeout <s>` when given; editors started through MCP close after 10 minutes without a client.
 - Several editors: pick one with `--project <dir>` on every call; otherwise the newest is used.
-- `STRATA_SESSION_DIR` moves the session directory; editor and clients must agree on it (tests use it).
+- `STRATA_SESSION_DIR` moves the session directory; editor and clients must agree on it (tests use it). An editor
+  started with it keeps its recent projects and preferences there too, never the user's. An editor
+  `launch` (or MCP) starts with a window keeps its panel layout in `EditorLayout.ini` in the session directory (this one,
+  or the user's default), never in the layout of the editor the user opens; `launch --layout <file.ini>` names another
+  file (refused with `--headless` and `--no-gpu`, which have no panels).
 
 ## 2. Call commands
 
@@ -246,7 +250,7 @@ editor started with `--no-gpu` (use `--headless`):
   hidden (`hiddenScreenSpaceTexts` and `ui.hiddenCanvases` count it; `gameUI` shows it, and a click then selects a UI
   element). To see what a player sees, capture with `{"camera": "scene"}` (or while playing).
   `viewport.getSettings` / `viewport.setSettings {previewLighting?, gameUI?, grid?, selectionOutline?, sceneGizmos?,
-  allColliders?, stats?, gizmo?, space?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
+  allColliders?, stats?, gizmo?, space?, pivot?, snapTo?, debugView?, editPose?, quality?, ...}` change these view settings (no undo step;
   saved with the project's editor state). `quality` is the Scene view's Graphics Quality: "project" (the default) or a
   preset of this editor's ("low" to "ultra"; the person sets it with the Scene view's quality chip); the Game view and the
   scene's camera draw at the game's: the project's (the `Renderer.Quality` section: `project.setSettings {"section":
@@ -275,6 +279,15 @@ editor started with `--no-gpu` (use `--headless`):
 - `camera.get`; `camera.set {position?, target?, yaw?, pitch?, distance?, fov?, near?, far?, flySpeed?}`;
   `camera.focus {entities?}` frames the given (or selected) entities. Every scene remembers its own editor camera; a
   scene opened for the first time is framed on what it renders, seen from the direction of its primary camera.
+- The Scene view shows one to four views (Docs/Manual/SceneView.md): `viewport.getLayout`;
+  `viewport.setLayout {layout?: "single" | "sideBySide" | "stacked" | "quad", maximized?, activeView?, split?}`. Each view
+  has its own camera and view settings: `camera.get/set/focus`, `viewport.getSettings/setSettings`, `viewport.capture`,
+  `scene.raycast {viewport}` and `asset.place {viewport}` take `view` (1 to 4, default the active view) and their answers
+  name it (`sceneView` for captures). `camera.set {projection?: "orthographic", axis?: "top", locked?}` makes an axis view;
+  `viewport.capture {"view": 2}` shows what the person's Top view shows, while a capture with its own `position` and
+  `target` always renders in perspective. A layout that shows a view another layout showed gives it the new layout's role
+  (Quad: 2 Top, 3 Front, 4 Right, locked) at view 1's target and distance. `editor.status {"sections": ["sceneLayout"]}`
+  and `editor.perf`'s `viewRenderStats` report every view.
 - A windowed editor without a project shows its launcher (recent projects, templates, samples, how to connect an
   agent) instead of the editor; opening or creating a project (`project.open`, `project.create`, `project.openSample`)
   shows the editor, and `project.close` returns to the launcher. Changes to the untitled scene are not visible to the
@@ -462,7 +475,10 @@ true`; `snap`, `rotation` (degrees) and `scale` apply over the asset's own. `sce
 `strata_toolsets`). `asset.place` waits while the asset loads, so `editor.batch` refuses it: place many with one call
 each, or cast with `scene.raycast` and make them with `prefab.instantiate {instances}`. To rest entities on what is
 below them, `entity.dropToGround {"entities": [...]}` moves each straight down until its bounds touch a surface (one undo
-step; `unchanged` lists those with nothing below).
+step; `unchanged` lists those with nothing below). To shape blocks from one side, `entity.resize {"entities": [...],
+"axis": "x", "side": "max", "size": 6}` moves the +X face and keeps the -X one (`delta` instead of `size` changes it,
+`side: "both"` keeps the center, `individually` gives each entity the size); `entity.moveTo {entities, position}` moves
+origins to a point, and `viewport.setCursor`/`viewport.getCursor` place and read the Scene view's 3D cursor.
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one
@@ -542,18 +558,24 @@ and shows skeletons and clips.
 **Animation graphs** (version 2 controllers, `.stanimator`): `animgraph.create {"path", "parameters"}` makes an empty
 graph and answers its `controller` handle; every edit is one command and one undo step, and answers whether the graph
 `compiles` now (and why not). `animgraph.info {"nodeTypes": true}` lists the node types with their pins and properties;
-`{"controller", "graph": ""}` a graph's nodes and links (a state's or transition's graph by its id). A state machine of
-clips, built through commands only (`StrataTests/Editor/AnimationGraphCommands.json.in` runs it):
+`{"controller", "graph": ""}` a graph's nodes and links (a state's or transition's graph by its id). `addNode` takes
+`"connect": {"from": "<node>"}` (its output into the new node's first input of its type, or `"pin"`) or `{"to": "<node>",
+"pin": "<input>"}` (the new node into an input; `"$Result"` for the graph's results): node and link in one step. Without
+`"position": [x, y]` a node is placed clear of the others (right of what feeds it, left of what it feeds) and a state
+right of its machine's states, so graphs built this way read left to right; `animgraph.show {"controller", "graph": "<id>"
+| "machine": "<id>", "select": ["<id>"]}` opens a graph in the Animation Graph panel with items selected, for the person
+or an `editor.screenshot`. A state machine of clips, built through commands only
+(`StrataTests/Editor/AnimationGraphCommands.json.in` runs it):
 
 ```text
 animgraph.create {"path": "Animations/Arm.stanimator", "parameters": [{"Name": "Speed", "Type": "Float", "Default": 1}]}
-animgraph.addNode {"controller": "<handle>", "type": "StateMachine", "id": "Machine"}   (entryState: "State")
-animgraph.connect {"controller": "<handle>", "from": "Machine", "to": "$Result", "pin": "Pose"}
+animgraph.addNode {"controller": "<handle>", "type": "StateMachine", "id": "Machine",
+                   "connect": {"to": "$Result", "pin": "Pose"}}                    (entryState: "State")
 animgraph.addState {"controller": "<handle>", "machine": "Machine", "name": "Wave", "id": "Wave"}
 animgraph.setEntryState {"controller": "<handle>", "state": "Wave"}
 animgraph.removeNodes {"controller": "<handle>", "nodes": ["State"]}
-animgraph.addNode {"controller": "<handle>", "graph": "Wave", "type": "Clip", "id": "WaveClip", "properties": {"Clip": "<clip>"}}
-animgraph.connect {"controller": "<handle>", "from": "WaveClip", "to": "$Result", "pin": "Pose"}
+animgraph.addNode {"controller": "<handle>", "graph": "Wave", "type": "Clip", "id": "WaveClip", "properties": {"Clip": "<clip>"},
+                   "connect": {"to": "$Result", "pin": "Pose"}}
 animgraph.addTransition {"controller": "<handle>", "machine": "Machine", "from": "Wave", "to": "Swing",
                          "properties": {"Duration": 0.2}}                          (id: "WaveToSwing")
 animgraph.addNode {"controller": "<handle>", "graph": "WaveToSwing", "type": "TimeCondition", "id": "Long",
@@ -589,8 +611,8 @@ animgraph.addNode {"controller", "graph": "State", "type": "Blend1D", "id": "Mov
 animgraph.addNode {"controller", "graph": "State", "type": "Clip", "id": "WalkClip", "properties": {"Clip": "<Hero.Walk.stclip>"}}
                   (IdleClip and RunClip alike; the Clip's "Speed" matches a clip to the ground speed)
 animgraph.connect {"controller", "from": "WalkClip", "to": "MoveBlend", "pin": "Source1"}   (Source0 idle, Source2 run)
-animgraph.addNode {"controller", "graph": "State", "type": "FloatParameter", "id": "SpeedValue", "properties": {"Parameter": "Speed"}}
-animgraph.connect {"controller", "from": "SpeedValue", "to": "MoveBlend", "pin": "Parameter"}
+animgraph.addNode {"controller", "graph": "State", "type": "FloatParameter", "id": "SpeedValue", "properties": {"Parameter": "Speed"},
+                   "connect": {"to": "MoveBlend", "pin": "Parameter"}}
 animgraph.connect {"controller", "from": "MoveBlend", "to": "$Result", "pin": "Pose"}
 animgraph.addState / addTransition {"machine": "Locomotion", "anyState": true, "to": "Jump", "properties": {"Duration": 0.1}}
 animgraph.addNode {"controller", "graph": "<transition id>", "type": "ParameterConditions", "id": "ToJumpConditions",
@@ -604,11 +626,12 @@ animgraph.addNode {"controller", "graph": "<Wave state>", "type": "BoneMask", "i
 animgraph.addTransition {"controller", "machine": "Gestures", "anyState": true, "to": "<Wave state>",
                          "properties": {"Duration": 0.2, "CanTransitionToSelf": true}}
                   (a ParameterConditions of Wave "Set": a press during the wave restarts it instead of waiting)
-animgraph.addNode {"controller", "type": "Layer", "id": "GestureLayer", "properties": {"BlendMode": "Overlay"}}
+animgraph.addNode {"controller", "type": "Layer", "id": "GestureLayer", "properties": {"BlendMode": "Overlay"},
+                   "connect": {"from": "Gestures"}, "position": [600, 200]}   (a position puts a node where you want it)
 animgraph.addNode {"controller", "type": "LayerBlend", "id": "Layers", "dynamicInputs": 1}
 animgraph.addNode {"controller", "type": "FootIK", "id": "FeetOnGround", "properties": {"LeftFoot": "<ankle>",
                    "RightFoot": "<ankle>", "Pelvis": "<hips>"}}  (feet that are IK controls: also "LeftKnee", "RightKnee")
-                  links: Gestures -> GestureLayer.Input, Locomotion -> Layers.Base,
+                  links: Locomotion -> Layers.Base,
                   GestureLayer -> Layers.Layer0, Layers -> FeetOnGround.Input, a BoolParameter of Grounded ->
                   FeetOnGround.Enable, FeetOnGround -> "$Result" "Pose"
 ```
@@ -698,7 +721,7 @@ person at the editor sees the same in the Performance panel (click the frame pil
 (it fails while no project is open: the editor then shows its launcher instead of panels); `{"panel": "ContentBrowser",
 "scripts": true}` shows the browser's Scripts root, the script files you wrote with their classes; `{"panel":
 "ProjectSettings"}` the project's settings, page by page. `editor.showDialog {"dialog": "export" | "newProject" |
-"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "about"}` opens a dialog of the window the same
+"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
 way ("recovery" lets the person choose what to recover or discard, instead of you choosing for them; "newScript" and
 "externalEditor" let them name a script class or pick the program that opens scripts; "preferences" takes a `section`).
 `editor.screenshot {path?, overwrite?, panel?}` takes a picture of the whole editor window as the person sees it (UI,
@@ -709,7 +732,8 @@ is still loading shows as it is: after a start, `editor.wait` first. It needs a 
 editor with `StrataCLI launch --window-size 1600x900 --ui-scale 1` (or `StrataEditor --window-size ... --ui-scale 1`;
 at least 640x360, within the display and, on a Retina display, even, else the editor does not start) for pictures that
 compare across machines, and bring a panel to the front with `editor.showPanel` first (a closed panel or one behind
-another tab fails).
+another tab fails). Panels lie as the layout file has them: a launched editor's never are the user's, and pictures that
+must compare get their own (`--layout`, or a private `STRATA_SESSION_DIR`).
 
 **Play it (simulated input)**: while the game runs (`play.start`), the `input.*` commands press keys and buttons the way a
 player would; scripts see them through `Input::IsKeyDown/IsKeyPressed/IsKeyReleased` (also while the viewport has no focus).

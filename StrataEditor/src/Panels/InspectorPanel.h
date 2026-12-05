@@ -4,6 +4,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/TransformDimensions.h"
 
 #include <Strata/Core/UUID.h>
 #include <Strata/Reflection/Property.h>
@@ -53,6 +54,8 @@ namespace Strata
 		void OnHidden(EditorPanelContext& context) override;
 		// How often the Overrides menu walked an instance for its rows (tests): once per list, not per frame.
 		uint64_t GetOverrideRowsBuildCount() const { return m_OverrideRowsBuilds; }
+		// The Dimensions rows under the Transform (their anchors and measured sizes: tests).
+		TransformDimensions& GetDimensions() { return m_Dimensions; }
 	private:
 		// The selected entities' components, or the scene's settings with nothing selected.
 		// A single selected entity of a prefab instance: its prefab entity id, its instance's overrides and whether the prefab is
@@ -93,6 +96,23 @@ namespace Strata
 		// several). The generic rows and the component drawers' rows share it.
 		void DrawPropertyOverrideMenu(const PrefabView& prefab, const ComponentInfo& info, std::span<const std::string_view> properties,
 			std::string_view probeKey);
+		// The override menu's items alone (DrawPropertyOverrideMenu), for a menu that holds others.
+		void DrawPropertyOverrideItems(const PrefabView& prefab, const ComponentInfo& info, std::span<const std::string_view> properties,
+			std::string_view probeKey);
+		// The menu a right-click on a generic row's label or value opens (opened under the property's name with
+		// OpenFieldMenu): Copy (the value the row shows), Paste (a value copied from a property of the same type) and Reset to
+		// Default, each one undo step for every selected entity, then Apply to Prefab and Revert while the property is an
+		// override. Recorded under "<probeKey>.Copy", ".Paste" and ".Reset".
+		void DrawFieldMenu(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+			const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable, const PrefabView* overriddenIn, const std::string& probeKey);
+		// While a row is hovered (and no field types or drags): the field menu's items on their keys (KeymapActions::c_FieldCopy,
+		// c_FieldPaste and c_FieldReset: Blender's Ctrl+C, Ctrl+V and Backspace over a button), routed ahead of the focused
+		// panel, so the Scene view never copies or pastes the selection while the mouse is on a field.
+		void HandleFieldShortcuts(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+			const PropertyValue& shown, bool mixed, const PropertyValue* defaultValue, bool editable);
+		// Sets a property to the same whole value on every entity, as one undo step (the field menu and its keys).
+		void SetFieldValue(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
+			const PropertyValue& value);
 		// The generic rows of a component's properties, without those a component drawer showed (`drawn`); a property with a
 		// property drawer (UI::PropertyDrawers) draws its value through it. Properties without a section come first, then each
 		// section (PropertyInfo::Section) under its heading, in the order of its first property; a heading only over drawn rows.
@@ -142,6 +162,10 @@ namespace Strata
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The values new components of the type have (what axis labels reset to), computed once per type.
 		const std::vector<std::optional<PropertyValue>>& GetDefaults(const ComponentInfo& info);
+		// Opens the field menu of a property (DrawFieldMenu) when the item drawn last (its label, or its value's group) was
+		// right-clicked. Returns whether that item is hovered.
+		static bool OpenFieldMenu(const PropertyInfo& property);
+		static constexpr const char* c_FieldMenu = "FieldMenu";
 	private:
 		std::string m_ComponentFilter;
 		// The header's name field: the text being typed for the entity it was started on.
@@ -215,6 +239,8 @@ namespace Strata
 		};
 		ReflectionsLine m_ReflectionsLine;
 		MaterialEditor m_MaterialEditor;
+		// The Dimensions and Anchor rows under the Transform.
+		TransformDimensions m_Dimensions;
 		// The rotation of several entities being edited, until the widget reports the edit finished.
 		std::optional<RotationAnglesEdit> m_RotationEdit;
 		struct PendingCommand

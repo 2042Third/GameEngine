@@ -1,0 +1,150 @@
+#pragma once
+
+#include "Editor/TransformEdit.h"
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace Strata
+{
+
+	class EditorContext;
+
+	// The camera and image a modal transform reads the mouse through: the view's matrices (reversed-Z, as the renderer's) and
+	// where its image is on the screen, in the units of the mouse positions given to it.
+	struct ModalTransformView
+	{
+		glm::mat4 View = glm::mat4(1.0f);
+		glm::mat4 Projection = glm::mat4(1.0f);
+		bool Orthographic = false;
+		glm::vec2 ImageMin = glm::vec2(0.0f);
+		glm::vec2 ImageSize = glm::vec2(1.0f);
+	};
+
+	// The steps snapping rounds to (ViewportToolSettings' TranslateSnap, RotateSnap and ScaleSnap): world units, degrees and
+	// scale factor. With Grid (SnapTarget::Grid), a snapped move puts the pivot on multiples of Translate along the world axes
+	// it moves along (TransformEdit::SnapOffsetToGrid) instead of moving it by multiples; a move along the entity's own axis
+	// still snaps in increments.
+	struct ModalTransformSteps
+	{
+		float Translate = 0.5f;
+		float Rotate = 15.0f;
+		float Scale = 0.1f;
+		bool Grid = false;
+	};
+
+	// What a modal transform is constrained to: nothing (Move follows the mouse in the view's plane, Rotate turns around the
+	// view's axis, Scale scales evenly), one axis (X, Y or Z) or the plane that excludes one (Shift+X, Shift+Y, Shift+Z).
+	enum class ModalConstraint : uint8_t
+	{
+		None = 0,
+		Axis,
+		Plane
+	};
+
+	// Blender's modal transform, without the UI: G, R or S starts moving, turning or scaling the selection with the mouse,
+	// from where the mouse was, until confirmed or cancelled. X, Y or Z constrains it to that world axis, the same key again
+	// to the primary entity's own axis, a third time frees it; with Shift, to the plane that excludes the axis. Typed digits,
+	// a decimal point and a minus give the amount instead of the mouse (metres, degrees or a factor; Backspace takes them back;
+	// without a constraint a typed move is along X). Snapping rounds the amount to the steps, precision makes the mouse ten
+	// times slower from where it is. Rotation follows the mouse's signed angle around the pivot on the screen (whole turns
+	// add up); scaling, the ratio of its distance from the pivot to the start's (negative past the pivot), along the
+	// constraint's axes: the world's (a turned entity stretches along the world axis; TransformDelta::ScaleAlongFrame) or,
+	// constrained locally, each entity's own; positions move from the pivot along them. The change is applied through a
+	// TransformDrag: one undo step, cancelled exactly. The pivot (TransformPivot, or a given point) is read once, at the start.
+	// Main thread only.
+	class ModalTransform
+	{
+	public:
+		// Starts on the context's selection: nullopt without a primary selection or for GizmoOperation::None and Resize. Nothing moves
+		// until Update.
+		static std::optional<ModalTransform> Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
+			const glm::vec2& mouse, const ModalTransformSteps& steps = {}, TransformPivot pivot = TransformPivot::ActiveElement,
+			const std::optional<glm::vec3>& point = std::nullopt);
+
+		// X, Y or Z (0, 1, 2): the world axis, again the primary entity's own, a third time none. A key of another axis starts
+		// over at its world axis.
+		void ConstrainAxis(uint32_t axis);
+		// Shift+X, Shift+Y or Shift+Z: the plane without that axis, cycled as ConstrainAxis cycles.
+		void ConstrainPlane(uint32_t axis);
+		// A typed character: a digit or a decimal point adds to the amount, a minus negates it. False for other characters (and
+		// a second decimal point), which change nothing. Before a digit, a typed scale is 1 (so a lone minus mirrors); a typed
+		// scale of 0 scales by 0.0001 instead, as Blender's does.
+		bool Type(char character);
+		// Takes back the last typed character (then the minus); false when nothing was typed.
+		bool Backspace();
+
+		// Applies the amount for the mouse at `mouse` (or the typed one), rounded to the steps while `snap`; `precise` makes
+		// the mouse's movement since the last Update count a tenth. Writes nothing when the change is the one applied last.
+		// Fails (changing nothing) where TransformDrag::Apply does, also when nothing changed (TransformDrag::CanApply).
+		bool Update(EditorContext& context, const glm::vec2& mouse, bool snap, bool precise, std::string* outError = nullptr);
+		// Keeps what was applied: one undo step.
+		void Confirm(EditorContext& context);
+		// Puts everything back exactly as it was (TransformDrag::Cancel).
+		bool Cancel(EditorContext& context, std::string* outError = nullptr);
+
+		GizmoOperation GetOperation() const { return m_Operation; }
+		ModalConstraint GetConstraint() const { return m_Constraint; }
+		// The constrained axis (the plane's excluded one); meaningful unless GetConstraint is None.
+		uint32_t GetConstraintAxis() const { return m_Axis; }
+		// Whether the constraint is along the primary entity's own axes (the key pressed twice).
+		bool IsLocal() const { return m_Local; }
+		// The world direction of an axis (0, 1, 2) in the constraint's space (the world's or the primary entity's).
+		glm::vec3 GetAxisDirection(uint32_t axis) const;
+		// Where the change turns and scales around, in the world.
+		const glm::vec3& GetPivot() const { return m_Pivot; }
+		// Something was typed: the amount is the typed one, not the mouse's.
+		bool IsTyping() const { return !m_Typed.empty() || m_Negative; }
+		// The header a person reads while it runs, e.g. "Move X: 2.5 m", "Rotate Local Z: 90°", "Scale XY: 0.5"; the world's
+		// Y axis is named "Y (up)" (Strata is Y-up, Blender Z-up).
+		std::string GetHeader() const;
+		// Changes whenever what GetHeader shows may have changed (the constraint, the typed text, the amount): a header is
+		// built again only then.
+		uint64_t GetVersion() const { return m_Version; }
+		// The change it applied last.
+		const TransformDelta& GetDelta() const { return m_Delta; }
+		const TransformDrag& GetDrag() const { return m_Drag; }
+	private:
+		explicit ModalTransform(TransformDrag drag);
+
+		void Cycle(ModalConstraint constraint, uint32_t axis);
+		std::optional<double> GetTypedValue() const;
+		std::optional<glm::vec2> ToScreen(const glm::vec3& world) const;
+		glm::vec3 GetTowardCamera() const;
+		// The amount for the mouse (or the typed one): an offset, an angle in degrees or a factor, as the header shows them.
+		void MeasureMouse(bool snap);
+		void MeasureTyped(double value);
+		TransformDelta MakeDelta() const;
+	private:
+		TransformDrag m_Drag;
+		GizmoOperation m_Operation = GizmoOperation::Translate;
+		ModalTransformView m_View;
+		ModalTransformSteps m_Steps;
+		glm::vec3 m_Pivot = glm::vec3(0.0f);
+		glm::mat3 m_LocalAxes = glm::mat3(1.0f); // The primary entity's own axes at the start, normalized
+		ModalConstraint m_Constraint = ModalConstraint::None;
+		uint32_t m_Axis = 0;
+		bool m_Local = false;
+
+		glm::vec2 m_StartMouse = glm::vec2(0.0f);
+		glm::vec2 m_LastMouse = glm::vec2(0.0f);
+		glm::vec2 m_Mouse = glm::vec2(0.0f); // Where the mouse counts: its movements added up, precise ones a tenth
+		float m_ScreenAngle = 0.0f;          // Radians the mouse turned around the pivot, counter-clockwise on the screen
+		glm::vec2 m_AngleMouse = glm::vec2(0.0f); // m_Mouse when m_ScreenAngle was last measured
+
+		std::string m_Typed;
+		bool m_Negative = false;
+
+		// The amount: Move's world offset (with its amount along the axis, or along the plane's two axes), Rotate's degrees,
+		// Scale's factor.
+		glm::vec3 m_Offset = glm::vec3(0.0f);
+		float m_Amount = 0.0f;
+		glm::vec2 m_PlaneAmounts = glm::vec2(0.0f);
+		TransformDelta m_Delta;
+		uint64_t m_Version = 0;
+	};
+
+}

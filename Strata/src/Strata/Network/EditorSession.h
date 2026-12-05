@@ -72,6 +72,10 @@ namespace Strata
 
 		// The private session directory (created if missing), or nullopt with the reason in error.
 		static std::optional<std::filesystem::path> GetSessionDirectory(std::string* error = nullptr);
+		// The directory STRATA_SESSION_DIR names when it is set and not empty, else nullopt; not created. Runs that set it (agents,
+		// tests) keep to themselves: the editor then also keeps the person's recent projects and preferences there, never
+		// touching the person's own.
+		static std::optional<std::filesystem::path> GetSessionDirectoryOverride();
 		static std::filesystem::path GetSessionFilePath(const std::filesystem::path& sessionDirectory, uint32_t processId);
 		static std::filesystem::path GetProjectSessionFilePath(const std::filesystem::path& projectDirectory);
 

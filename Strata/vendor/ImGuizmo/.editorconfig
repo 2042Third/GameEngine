@@ -1,0 +1,15 @@
+# Strata's copy of upstream ImGuizmo keeps upstream's formatting (3 spaces, its own whitespace), so that the changes
+# STRATA_CHANGES.md lists stay small and can be re-applied to a new upstream version: the repository's settings
+# (tabs, trimmed whitespace) do not apply here.
+root = true
+
+[*]
+end_of_line = lf
+charset = utf-8
+indent_style = space
+indent_size = 3
+insert_final_newline = true
+trim_trailing_whitespace = false
+
+[*.md]
+indent_size = 2

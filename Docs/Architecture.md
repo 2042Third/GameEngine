@@ -2760,7 +2760,7 @@ controllers games have and upgrades on request (`animation.upgradeController`).
   (`GetPosesVersion` unchanged, so `RenderScene::UpdateSkinnedPoses` returns at its version check; `GetStats` counts the
   work for tests). Pose versions are a provider's own: when the scene's `ISkinningPoses` is another object (the play
   copy's animation system after the preview's rest poses, which its render scene's clone kept), every palette is
-  computed again whatever the versions say. The edit pose (`AnimationEditPose`, `SetEditPose`; the editor's `ViewportSettings::EditPose`) can
+  computed again whatever the versions say. The edit pose (`AnimationEditPose`, `SetEditPose`; the editor's `ViewportToolSettings::EditPose`) can
   instead be `ClipStart`: the first frame of what each animator plays on start (its controller's default state's clip,
   else its `Clip`, through `AnimatorInstance` at time 0 as play mode shows it before its first update; without either,
   or while that clip does not load, the rest pose). Those poses are cached the same way, keyed by skeleton, controller,
@@ -3401,7 +3401,7 @@ is the `strata-scripting` skill. The layers:
   (`CMake/StrataCopySamples.cmake`, without local `.strata` data); `project.openSample` copies one, again without its
   `.strata`, into a new directory and opens the copy, so the shipped sample never changes; a sample's picture (the index's
   `Picture`) is its launcher card's image and the copy's first thumbnail. Opening a scene restores the editor camera it was last shown with (stored per
-  scene handle in the viewport state) or frames what it renders (`EditorViewport::FrameScene`, `SceneBounds`).
+  scene handle in the viewport state) or frames what it renders (`SceneView::FrameScene`, `SceneBounds`; the layouts' other views center on the first, `EditorViewport::CenterOnFirstView`).
   `GetActiveScene` is the running copy while playing, else the edited scene. The **inspection target** says what the
   inspectors show: the selected entities, or one asset (`SetInspectedAsset`, from the Content Browser or
   `selection.set {asset}`), which keeps the entities selected. Selecting an entity, deleting the asset or closing the
@@ -3968,7 +3968,7 @@ is the `strata-scripting` skill. The layers:
   gizmos and overlays work on the running copy while playing; with Game UI shown, a click selects a UI element first),
   or `Scene` with "Game camera" (F8); the Game view (`GameViewPanel`) passes `Scene`, the primary camera as the game shows
   it (`ResolveGameView`: without one, a scene with screen-space UI shows that UI over black, as `GameRenderer` does), at
-  the size of `ViewportSettings::GameView` (`ComputeGameViewFrame`: the panel's, an aspect ratio letterboxed, a
+  the size of `ViewportToolSettings::GameView` (`ComputeGameViewFrame`: the panel's, an aspect ratio letterboxed, a
   fixed size rendered at its pixels and scaled to fit, or what the game asked for), and feeds `Input` while it is focused
   in play mode. In every play frame it shows it sets the game's screen (`Input::SetViewport` with its render resolution,
   so positions reach scripts in the game's pixels and `Input::GetViewportSize`, which `EditorGameWindow::GetState` and UI
@@ -3999,7 +3999,7 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   the mip levels its worst texture lacks: the finest level resident against the finest one its views want
   (`Asset::GetDetailLevels`, which the texture streamer sets from what the renderers reported), none (Malachite), 1
   (Azurite), 2 (Sulfur), 3 or more or a material or texture still loading (Cinnabar); entities without textures stay
-  untinted (`StreamingViewStats::EntitiesPerMipShortfall`). The colors are `ViewportSettings::DebugColors`, which the UI
+  untinted (`StreamingViewStats::EntitiesPerMipShortfall`). The colors are `ViewportToolSettings::DebugColors`, which the UI
   sets from the theme (not saved).
   Picking reads one pixel of the entity-ID buffer asynchronously and completes in `EditorContext::Update`.
   `viewport.capture` renders on the next frame (with its own `debugView` if given, and through a camera of its own, a
@@ -4045,6 +4045,14 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   pointer (`component.set`, one undo step). `entity.dropToGround` (End, and Edit > Drop to Ground) moves each
   entity straight down by the nearest hit of rays from the bottom of its bounds (with its children; the center and four
   inset corners), in one undo step.
+- **Shaping** (`BoxResize.h`, `SceneCursor.h`). Resizing works on boxes of what entities draw (their mesh's bounds, else
+  their colliders): `BoxResize::Layout` measures a selection once (a box per entity in its own space, or one box for a
+  group, in the frame its members share or the world's) and `Compute` writes every transform at once so that one face
+  moves and the opposite one stays: an entity's own box changes only its scale along the axis and its translation, a
+  group's box stretches the members aligned with it and moves the others, and children keep their place in the world
+  unless they follow. The Resize tool's drags (`BoxResizeDrag`, one undo step), `entity.resize` and the Inspector's
+  Dimensions all go through it. The 3D cursor is the session's point where things go (`EditorContext::GetSceneCursor`,
+  `viewport.setCursor`), which `entity.moveTo` moves entities to.
 - **Script builds** (`ScriptBuild.h`). `ScriptBuilder` runs CMake configure and build as child processes (one build at a
   time, ended as a process tree when cancelled), polled once per frame; its output streams to the log and is parsed into
   diagnostics. It configures a new build tree, one made with another toolchain (removed first) and one whose script

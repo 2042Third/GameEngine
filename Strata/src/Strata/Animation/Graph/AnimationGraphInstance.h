@@ -8,6 +8,7 @@
 #include "Strata/Animation/Graph/GraphNode.h"
 #include "Strata/Animation/Graph/PoseTask.h"
 #include "Strata/Animation/Graph/SampledEvents.h"
+#include "Strata/Animation/SyncTrack.h"
 #include "Strata/Asset/Asset.h"
 #include "Strata/Core/Base.h"
 
@@ -100,6 +101,12 @@ namespace Strata
 		const CachedPoseStore& GetCachedPoses() const { return m_CachedPoses; }
 
 		uint32_t GetUpdateID() const { return m_Context.UpdateID; }
+		// Where the root pose node is: its sync track's time at its current time (the start before the first update, and for
+		// an instance that cannot update).
+		SyncTrackTime GetRootTime() const;
+		// Where the first update starts the root pose node (the start by default): an instance made again for a hot reload
+		// goes on from where the instance it replaces was (GetRootTime). Ignored once the instance has updated.
+		void SetStartTime(const SyncTrackTime& time) { m_StartTime = time; }
 		const PoseTaskList& GetTaskList() const { return m_Tasks; }
 		const SampledEventBuffer& GetSampledEvents() const { return m_Events; }
 		const PoseNodeResult& GetLastResult() const { return m_LastResult; }
@@ -149,6 +156,7 @@ namespace Strata
 		std::vector<AnimationGraphNodeProblem> m_Problems;
 		GraphContext m_Context;
 		PoseNodeResult m_LastResult;
+		SyncTrackTime m_StartTime;
 		bool m_PrePhysicsRan = false;
 		bool m_PostPhysicsPending = false;
 		bool m_Valid = false;

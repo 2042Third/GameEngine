@@ -67,10 +67,6 @@ namespace Strata
 		constexpr uint64_t c_MaxGeometryBudget = 1ull << 28;
 		constexpr uint32_t c_MaxHierarchyDepth = 1024;
 
-		// The range of the Scale setting, which editors offer and asset.setImportSettings accepts (a .meta written by hand may
-		// hold any positive scale, which imports).
-		constexpr float c_MinImportScale = 0.0001f;
-		constexpr float c_MaxImportScale = 10000.0f;
 		constexpr uint32_t c_MaxLODCount = 8;
 
 		struct ImportSettings
@@ -2069,7 +2065,7 @@ namespace Strata
 		const ImportSettings defaults;
 		std::vector<PropertyInfo> properties;
 		ImportSettingsBuilder(properties)
-			.Float("Scale", defaults.Scale, c_MinImportScale, c_MaxImportScale).Speed(0.01f)
+			.Float("Scale", defaults.Scale, GltfImporter::c_MinImportScale, GltfImporter::c_MaxImportScale).Speed(0.01f)
 				.Tooltip("Uniform scale baked into the model (glTF uses meters, like Strata): its meshes, node positions, skeleton and "
 					"animations, imported cameras' and lights' ranges. The model's root keeps scale 1, so instances already placed follow a change")
 			.Bool("GenerateLODs", defaults.GenerateLODs).DisplayName("Generate LODs")

@@ -39,6 +39,7 @@
 #include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/PhysicsLayerSettings.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scripting/ScriptingComponents.h>
 
@@ -1113,8 +1114,9 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("Choosing Custom as TAA Preset starts from the look in effect in one undo step, and keeps a tuning")
 	{
-		// Tall enough that the preset's list opens in the window below its row (the Inspector shows every Post Process section).
-		AuthoringEditor editor({ ImVec2(1600.0f, 1800.0f), 1.0f });
+		// Tall enough that the preset's list opens in the window below its row (the Inspector shows every Post Process section,
+		// its vectors stacked one row per axis at this width).
+		AuthoringEditor editor({ ImVec2(1600.0f, 2800.0f), 1.0f });
 		const UUID post = editor.Create("Post", { { "components", { { "PostProcess", { { "AntiAliasingMethod", "TAA" }, { "TAAPreset", "Original" } } } } } });
 		editor.Context().Select(post);
 		editor.Frames(3);
@@ -1173,7 +1175,8 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("Choosing Custom as TAA Preset for several entities writes the start they share, or the preset alone")
 	{
-		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f });
+		// Tall enough for the preset's row and its list, as above.
+		AuthoringEditor editor({ ImVec2(1600.0f, 2800.0f), 1.0f });
 		const nlohmann::json taa = { { "components", { { "PostProcess", { { "AntiAliasingMethod", "TAA" }, { "TAAPreset", "Original" } } } } } };
 		const UUID first = editor.Create("First", taa);
 		const UUID second = editor.Create("Second", taa);
@@ -1436,8 +1439,9 @@ TEST_SUITE("Editor.UI.Inspector")
 
 	TEST_CASE("In a narrow Inspector, labels that do not fit end in an ellipsis")
 	{
-		// The same scale in a window two thirds as wide: the Inspector's columns cannot hold the longest labels.
-		AuthoringEditor editor({ ImVec2(1600.0f, 1350.0f), 1.5625f }, WithFeatureProject("EditorAuthoringNarrow"));
+		// The same scale in a window less than half as wide: the label column, which fits the longest label within half the
+		// Inspector, cannot hold the longest labels.
+		AuthoringEditor editor({ ImVec2(1100.0f, 1350.0f), 1.5625f }, WithFeatureProject("EditorAuthoringNarrow"));
 		const nlohmann::json found = editor.Run("entity.find", { { "name", "Ball" } })["entities"];
 		REQUIRE(found.size() == 1);
 		editor.Context().Select(*UUIDFromJson(found[0]));
@@ -2030,6 +2034,83 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(last.Finished);
 	}
 
+	TEST_CASE("A mask of collision layers is chosen by the project's layer names, Everything or Nothing")
+	{
+		ImGuiHarness harness;
+		Scene scene("Mask");
+		scene.GetPhysicsLayers().Names[2] = "Ground";
+		scene.GetPhysicsLayers().Names[5] = "Water";
+		PropertyInfo property;
+		property.Name = "LayerMask";
+		property.Type = PropertyType::UInt;
+		property.Flags = PropertyFlags::PhysicsLayerMask;
+		PropertyValue value = PhysicsLayerSettings::c_AllLayersMask;
+		PropertyWidgetOptions options;
+		options.ProbeKey = "Test.Mask";
+		int changes = 0;
+		const auto draw = [&]()
+		{
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 20.0f, ImGui::GetFontSize() * 20.0f));
+			ImGui::Begin("Mask");
+			if (DrawPropertyWidget(property, value, scene, options).Changed)
+				changes++;
+			ImGui::End();
+		};
+		const auto click = [&](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item, key);
+			harness.MoveMouse(item->GetCenter());
+			harness.Frame(draw);
+			harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			harness.Frame(draw);
+			harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			harness.Frame(draw);
+			harness.Frame(draw);
+		};
+		const auto text = [](std::string_view key) { const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key); return item ? item->Text : std::string(); };
+		harness.Frame(draw);
+		harness.Frame(draw);
+		CHECK(text("Test.Mask") == "Everything");
+
+		// The list offers the default layer and the named ones, checked as the mask has them.
+		click("Test.Mask");
+		CHECK(text("Test.Mask.2") == "Ground");
+		CHECK(text("Test.Mask.5") == "Water");
+		CHECK(text("Test.Mask.0") == "Layer 0");
+		CHECK_FALSE(UI::ItemProbe::Find("Test.Mask.3").has_value());
+		CHECK(text("Test.Mask.Hint") == "Name more layers in Project Settings > Collision Layers");
+
+		// Nothing, then two layers toggled on, the list staying open between them.
+		click("Test.Mask.Nothing");
+		CHECK(std::get<uint32_t>(value) == 0u);
+		CHECK(text("Test.Mask") == "Nothing");
+		click("Test.Mask");
+		click("Test.Mask.2");
+		CHECK(std::get<uint32_t>(value) == (1u << 2));
+		CHECK(UI::ItemProbe::Find("Test.Mask.5").has_value());
+		click("Test.Mask.5");
+		CHECK(std::get<uint32_t>(value) == ((1u << 2) | (1u << 5)));
+		harness.SetKey(ImGuiKey_Escape, true);
+		harness.Frame(draw);
+		harness.SetKey(ImGuiKey_Escape, false);
+		harness.Frame(draw);
+		CHECK(text("Test.Mask") == "Ground, Water");
+
+		// A layer without a name the mask holds is offered too; more than two are counted.
+		value = (1u << 2) | (1u << 5) | (1u << 9);
+		harness.Frame(draw);
+		CHECK(text("Test.Mask") == "3 layers");
+		click("Test.Mask");
+		CHECK(text("Test.Mask.9") == "Layer 9");
+		click("Test.Mask.9");
+		CHECK(std::get<uint32_t>(value) == ((1u << 2) | (1u << 5)));
+		click("Test.Mask.Everything");
+		CHECK(std::get<uint32_t>(value) == PhysicsLayerSettings::c_AllLayersMask);
+		CHECK(changes == 5);
+	}
+
 	TEST_CASE("A zero that is negative shows as 0")
 	{
 		ImGuiHarness harness;
@@ -2052,7 +2133,7 @@ TEST_SUITE("Editor.UI.Inspector")
 		harness.Frame(draw);
 		const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Test.Zero");
 		REQUIRE(field);
-		// The field's text, as Ctrl+click shows it for typing, copied to the harness's clipboard.
+		// The field's text, as a click (Ctrl+click too) shows it for typing, copied to the harness's clipboard.
 		const auto press = [&](ImGuiKey key, bool down)
 		{
 			harness.SetKey(key, down);
@@ -2065,12 +2146,15 @@ TEST_SUITE("Editor.UI.Inspector")
 		harness.Frame(draw);
 		harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		harness.Frame(draw);
+		// The click types into the field, which takes the keyboard in the frames after it.
+		harness.Frame(draw);
+		harness.Frame(draw);
 		press(ImGuiKey_A, true);
 		press(ImGuiKey_A, false);
 		press(ImGuiKey_C, true);
 		press(ImGuiKey_C, false);
 		press(ImGuiMod_Ctrl, false);
-		CHECK(harness.GetClipboard() == "0.000");
+		CHECK(harness.GetClipboard() == "0");
 		// The field stays in the probe while it is typed in.
 		CHECK(UI::ItemProbe::Find("Test.Zero").has_value());
 		// Showing it changed nothing.
@@ -2291,6 +2375,7 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		REQUIRE(window);
 		const float left = hint->Min.x - window->WorkRect.Min.x;
 		const float right = window->WorkRect.Max.x - hint->Max.x;
+		INFO("hint ", hint->Min.x, " to ", hint->Max.x, " in ", window->WorkRect.Min.x, " to ", window->WorkRect.Max.x, ": ", hint->Text);
 		CHECK(std::abs(left - right) <= ImGui::GetFontSize() * 0.5f);
 		CHECK(hint->Max.y - hint->Min.y > ImGui::GetTextLineHeight() * 1.5f); // More than one line in a side panel
 	}

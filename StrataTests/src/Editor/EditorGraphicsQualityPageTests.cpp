@@ -463,9 +463,10 @@ TEST_SUITE("Editor.UI.Inspector")
 		editor.Frames(2);
 		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "No screen-space reflections: Screen Space Reflections is off");
 		// The line sits under the Post Process's many properties, below the Inspector's bottom: scroll it to its end first.
+		// The mouse over the Inspector (at a heading's column, halfway down the window: the heading itself may be below it).
 		const std::optional<UI::ItemProbe::Item> heading = UI::ItemProbe::Find("Inspector.PostProcess.Section.Exposure");
 		REQUIRE(heading.has_value());
-		editor.Harness.MoveMouse(heading->GetCenter());
+		editor.Harness.MoveMouse(ImVec2(heading->GetCenter().x, ImGui::GetIO().DisplaySize.y * 0.5f));
 		editor.Frames(1);
 		editor.Harness.ScrollMouse(-200.0f); // Far past the end: the Inspector's scroll stops there
 		editor.Frames(2);

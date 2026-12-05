@@ -12,6 +12,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace Strata::Tests
@@ -142,13 +143,25 @@ namespace Strata::Tests
 
 	bool ImGuiHarness::ClickItem(std::string_view probeKey, Layer& layer)
 	{
-		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probeKey);
+		std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probeKey);
 		if (!item || item->Duplicate || !item->Enabled)
 			return false;
 		// Hover first (ImGui decides what is hovered from the previous frame), then press and release: buttons act on the
-		// release.
-		MoveMouse(item->GetCenter());
-		Frame(layer);
+		// release. A layout that settles a frame after what changed it (a section that opened widens the label column it
+		// shares: PropertyWidgets' FitLabelColumn) moves the item while it is hovered: aim again at where it is drawn now, as a
+		// person does, a few times at most.
+		for (int attempt = 0; attempt < 3; attempt++)
+		{
+			const ImVec2 target = item->GetCenter();
+			MoveMouse(target);
+			Frame(layer);
+			item = UI::ItemProbe::Find(probeKey);
+			if (!item || item->Duplicate || !item->Enabled)
+				return false;
+			const ImVec2 now = item->GetCenter();
+			if (std::abs(now.x - target.x) < 0.5f && std::abs(now.y - target.y) < 0.5f)
+				break;
+		}
 		SetMouseButton(ImGuiMouseButton_Left, true);
 		Frame(layer);
 		SetMouseButton(ImGuiMouseButton_Left, false);

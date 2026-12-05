@@ -30,10 +30,6 @@
 	path = Strata/vendor/imgui
 	url = https://github.com/ocornut/imgui.git
 	shallow = true
-[submodule "Strata/vendor/ImGuizmo"]
-	path = Strata/vendor/ImGuizmo
-	url = https://github.com/CedricGuillemet/ImGuizmo.git
-	shallow = true
 [submodule "Strata/vendor/stb"]
 	path = Strata/vendor/stb
 	url = https://github.com/nothings/stb.git

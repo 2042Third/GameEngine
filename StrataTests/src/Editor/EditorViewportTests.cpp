@@ -3,6 +3,7 @@
 #include "Animation/SkinnedArmModel.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/CommandUtils.h"
+#include "Editor/EditorCamera.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
@@ -231,6 +232,38 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(harness.Snapshot() == scene);
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == history);
 		CHECK_FALSE(harness.Context.GetUndoStack().CanRedo());
+	}
+
+	TEST_CASE("camera.set takes axis views, the projection and the rotation lock")
+	{
+		ViewportHarness harness;
+		nlohmann::json camera = harness.Run("camera.get");
+		CHECK(camera["projection"] == "perspective");
+		CHECK(camera["axis"] == "free");
+		CHECK(camera["locked"] == false);
+
+		// An axis view looks along its axis around the target and turns the view orthographic (Auto Perspective).
+		camera = harness.Run("camera.set", { { "target", { 1, 0, 0 } }, { "axis", "top" } });
+		CHECK(camera["axis"] == "top");
+		CHECK(camera["projection"] == "orthographic");
+		CHECK(Near(ToVec3(camera["forward"]), glm::vec3(0.0f, -1.0f, 0.0f)));
+		CHECK(camera["pitch"] == -90.0);
+		CHECK(camera["orthographicHeight"].get<float>() == doctest::Approx(2.0f * camera["distance"].get<float>() * std::tan(glm::radians(30.0f))));
+		// A projection given decides instead.
+		camera = harness.Run("camera.set", { { "axis", "front" }, { "projection", "perspective" }, { "locked", true } });
+		CHECK(camera["axis"] == "front");
+		CHECK(camera["projection"] == "perspective");
+		CHECK(camera["locked"] == true);
+		// Yaw and pitch leave the axis view.
+		camera = harness.Run("camera.set", { { "yaw", 30 }, { "pitch", -10 } });
+		CHECK(camera["axis"] == "free");
+
+		const nlohmann::json before = harness.Run("camera.get");
+		CHECK(harness.Error("camera.set", { { "axis", "top" }, { "yaw", 10 } }).find("axis") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "axis", "diagonal" } }).find("'axis'") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "projection", "fisheye" }, { "fov", 30 } }).find("'projection'") != std::string::npos);
+		CHECK(harness.Error("camera.set", { { "locked", "yes" } }).find("'locked'") != std::string::npos);
+		CHECK(harness.Run("camera.get") == before);
 	}
 
 	TEST_CASE("camera.focus frames entities or the whole scene")
@@ -577,7 +610,7 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(context.GetSelection().empty());
 
 		// Without a renderer nothing can be picked.
-		CHECK_FALSE(context.GetViewport().RequestPick(glm::uvec2(1, 1), glm::uvec2(64, 64), ViewportPickMode::Replace));
+		CHECK_FALSE(context.GetViewport().GetView(1).RequestPick(glm::uvec2(1, 1), glm::uvec2(64, 64), ViewportPickMode::Replace));
 		CHECK_FALSE(context.GetViewport().IsPickPending());
 	}
 
@@ -586,19 +619,13 @@ TEST_SUITE("Editor.Viewport")
 		ViewportSettings settings;
 		settings.ShowGrid = false;
 		settings.ShowStats = true;
-		settings.Gizmo = GizmoOperation::Rotate;
-		settings.Space = GizmoSpace::Local;
-		settings.Snap = true;
-		settings.TranslateSnap = 0.25f;
-		settings.RotateSnap = 45.0f;
-		settings.ScaleSnap = 0.5f;
 		settings.DebugView = ViewportDebugView::LOD;
 		settings.Quality = ViewportQuality::Ultra;
 		ViewportSettings restored;
 		std::string error;
 		REQUIRE_MESSAGE(restored.FromJson(settings.ToJson(), &error), error);
 		CHECK(restored.ToJson() == settings.ToJson());
-		CHECK(restored.Snap);
+		CHECK_FALSE(restored.ShowGrid);
 		CHECK(restored.DebugView == ViewportDebugView::LOD);
 		CHECK(settings.ToJson()["DebugView"] == "lod");
 		CHECK(restored.Quality == ViewportQuality::Ultra);
@@ -616,21 +643,197 @@ TEST_SUITE("Editor.Viewport")
 		REQUIRE_MESSAGE(restored.FromJson(settings.ToJson(), &error), error);
 		CHECK(restored.DebugView == ViewportDebugView::Shadows);
 		CHECK(settings.ToJson()["DebugView"] == "shadows");
-		// The selection and debug view colors are the editor theme's, not saved with the project.
-		CHECK_FALSE(settings.ToJson().contains("SelectionColor"));
-		CHECK_FALSE(settings.ToJson().contains("DebugColors"));
+		// The tools' keys are ViewportToolSettings': not written, and left alone when read.
+		CHECK_FALSE(settings.ToJson().contains("Gizmo"));
+		CHECK(restored.FromJson({ { "Gizmo", "Move" }, { "ShowStats", false } }, &error));
+		CHECK_FALSE(restored.ShowStats);
+		restored.ShowStats = true;
 
 		const nlohmann::json before = restored.ToJson();
-		for (const nlohmann::json& invalid : { nlohmann::json("x"), nlohmann::json { { "ShowGrid", 1 } }, nlohmann::json { { "Snap", "yes" } },
-			nlohmann::json { { "Gizmo", "Move" } }, nlohmann::json { { "DebugView", "LOD" } }, nlohmann::json { { "DebugView", 1 } },
-			nlohmann::json { { "Space", "Global" } }, nlohmann::json { { "RotateSnap", 0 } }, nlohmann::json { { "TranslateSnap", 1e9 } },
-			nlohmann::json { { "ScaleSnap", -1 } }, nlohmann::json { { "ScaleSnap", 1e300 } }, nlohmann::json { { "ShowStats", false }, { "ScaleSnap", "big" } },
-			nlohmann::json { { "Quality", "extreme" } }, nlohmann::json { { "Quality", "Ultra" } }, nlohmann::json { { "Quality", 3 } } })
+		for (const nlohmann::json& invalid : { nlohmann::json("x"), nlohmann::json { { "ShowGrid", 1 } }, nlohmann::json { { "DebugView", "LOD" } },
+			nlohmann::json { { "DebugView", 1 } }, nlohmann::json { { "ShowStats", false }, { "Quality", "big" } }, nlohmann::json { { "Quality", "extreme" } },
+			nlohmann::json { { "Quality", "Ultra" } }, nlohmann::json { { "Quality", 3 } } })
 		{
 			CAPTURE(invalid.dump());
 			CHECK_FALSE(restored.FromJson(invalid, &error));
 			CHECK(restored.ToJson() == before);
 		}
+	}
+
+	TEST_CASE("Viewport tool settings round trip in the flat settings object and reject invalid values")
+	{
+		ViewportToolSettings settings;
+		settings.Gizmo = GizmoOperation::Rotate;
+		settings.Space = GizmoSpace::Local;
+		settings.Snap = true;
+		settings.TranslateSnap = 0.25f;
+		settings.RotateSnap = 45.0f;
+		settings.ScaleSnap = 0.5f;
+		settings.EditPose = AnimationEditPose::ClipStart;
+		settings.GameView = { GameViewMode::Custom, 800, 600 };
+		nlohmann::json json = ViewportSettings().ToJson();
+		settings.WriteJson(json);
+		// One flat object with the view settings' keys.
+		CHECK(json["ShowGrid"] == true);
+		CHECK(json["Gizmo"] == "Rotate");
+		CHECK(json["GameView"] == nlohmann::json { { "Mode", "custom" }, { "Width", 800 }, { "Height", 600 } });
+		CHECK(json["EditPose"] == "clipStart");
+		// The theme's colors are the editor's, never saved with the project.
+		CHECK_FALSE(json.contains("SelectionColor"));
+		CHECK_FALSE(json.contains("Placement"));
+		CHECK_FALSE(json.contains("DebugColors"));
+
+		ViewportToolSettings restored;
+		restored.SelectionColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+		std::string error;
+		REQUIRE_MESSAGE(restored.ReadJson(json, &error), error);
+		nlohmann::json written = nlohmann::json::object();
+		restored.WriteJson(written);
+		nlohmann::json expected = nlohmann::json::object();
+		settings.WriteJson(expected);
+		CHECK(written == expected);
+		CHECK(restored.Snap);
+		CHECK(restored.GameView.Width == 800);
+		CHECK(restored.SelectionColor == glm::vec4(0.25f, 0.5f, 0.75f, 1.0f));
+
+		for (const nlohmann::json& invalid : { nlohmann::json("x"), nlohmann::json { { "Snap", "yes" } }, nlohmann::json { { "Gizmo", "Move" } },
+			nlohmann::json { { "Space", "Global" } }, nlohmann::json { { "RotateSnap", 0 } }, nlohmann::json { { "TranslateSnap", 1e9 } },
+			nlohmann::json { { "ScaleSnap", -1 } }, nlohmann::json { { "ScaleSnap", 1e300 } }, nlohmann::json { { "Snap", false }, { "ScaleSnap", "big" } },
+			nlohmann::json { { "EditPose", "Rest" } }, nlohmann::json { { "GameView", 3 } }, nlohmann::json { { "GameView", { { "Mode", "8:5" } } } },
+			nlohmann::json { { "GameView", { { "Width", 2 } } } }, nlohmann::json { { "GameView", { { "Depth", 2 } } } } })
+		{
+			CAPTURE(invalid.dump());
+			CHECK_FALSE(restored.ReadJson(invalid, &error));
+			nlohmann::json after = nlohmann::json::object();
+			restored.WriteJson(after);
+			CHECK(after == expected);
+		}
+		// The view settings' keys are not its own.
+		CHECK(restored.ReadJson({ { "ShowGrid", 3 }, { "Quality", "extreme" } }, &error));
+	}
+
+	TEST_CASE("A viewport state file from before the tool settings loads whole and saves the same flat settings")
+	{
+		// EditorViewport.json as editors wrote it when every key was ViewportSettings'.
+		const nlohmann::json settings = {
+			{ "ShowGrid", false }, { "ShowSelectionOutline", true }, { "ShowSceneGizmos", false }, { "AllColliders", true }, { "ShowStats", true },
+			{ "PreviewLighting", false }, { "ShowGameUI", true }, { "CanvasMode", false }, { "Gizmo", "Scale" }, { "Space", "Local" },
+			{ "Snap", true }, { "TranslateSnap", 2.0 }, { "RotateSnap", 30.0 }, { "ScaleSnap", 0.25 }, { "DebugView", "lod" },
+			{ "GameView", { { "Mode", "4:3" }, { "Width", 1024 }, { "Height", 768 } } }, { "PilotGameCamera", true }, { "EditPose", "clipStart" },
+			{ "CellBounds", true }, { "Quality", "high" } };
+		const nlohmann::json file = { { "Strata", { { "Format", "EditorViewport" }, { "Version", 1 } } }, { "Settings", settings } };
+		EditorViewport viewport;
+		std::string error;
+		REQUIRE_MESSAGE(viewport.FromJson(file, &error), error);
+		CHECK(viewport.GetSettings().ShowStats);
+		CHECK(viewport.GetSettings().Quality == ViewportQuality::High);
+		CHECK(viewport.GetToolSettings().Gizmo == GizmoOperation::Scale);
+		CHECK(viewport.GetToolSettings().TranslateSnap == 2.0f);
+		CHECK(viewport.GetToolSettings().GameView.Mode == GameViewMode::Aspect4x3);
+		CHECK(viewport.GetToolSettings().EditPose == AnimationEditPose::ClipStart);
+		// Saved again, the same settings and the keys added since with their defaults (the pivot).
+		nlohmann::json saved = settings;
+		saved["Pivot"] = "Median";
+		saved["SnapTo"] = "Increment";
+		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
+		CHECK(viewport.ToJson()["Settings"] == saved);
+		CHECK(viewport.GetSettingsJson() == saved);
+
+		// An invalid tool value fails the whole file, changing nothing.
+		nlohmann::json damaged = file;
+		damaged["Settings"]["ShowStats"] = false;
+		damaged["Settings"]["Gizmo"] = "Twist";
+		CHECK_FALSE(viewport.FromJson(damaged, &error));
+		CHECK(error.find("Gizmo") != std::string::npos);
+		CHECK(viewport.GetSettings().ShowStats);
+		CHECK(viewport.GetSettingsJson() == saved);
+	}
+
+	TEST_CASE("Older editors read the state file: the Resize tool saves the tool T returns to, axis views a pitch within 89 degrees")
+	{
+		EditorViewport viewport;
+		viewport.GetToolSettings().Gizmo = GizmoOperation::Rotate;
+		std::string error;
+		REQUIRE_MESSAGE(viewport.GetToolSettings().ApplyCommandParameters({ { "gizmo", "Resize" } }, &error), error);
+		REQUIRE(viewport.GetToolSettings().Gizmo == GizmoOperation::Resize);
+		REQUIRE(viewport.GetToolSettings().ResizeReturn == GizmoOperation::Rotate);
+		viewport.GetCamera().SetAxisView(SceneViewAxis::Top);
+		REQUIRE(viewport.GetCamera().GetPitch() == -EditorCamera::c_AxisPitch);
+
+		// What an editor without Resize and with pitches up to 89 degrees reads: the operations and range it knows.
+		const nlohmann::json saved = viewport.ToJson();
+		CHECK(saved["Settings"]["Gizmo"] == "Rotate");
+		CHECK(saved["Settings"]["ResizeTool"] == true);
+		CHECK(saved["Camera"]["Pitch"].get<float>() == -EditorCamera::c_MaxPitch);
+		CHECK(saved["Camera"]["Axis"] == "top");
+
+		// This editor gets the Resize tool and the straight-down view back.
+		EditorViewport loaded;
+		REQUIRE_MESSAGE(loaded.FromJson(saved, &error), error);
+		CHECK(loaded.GetToolSettings().Gizmo == GizmoOperation::Resize);
+		CHECK(loaded.GetToolSettings().ResizeReturn == GizmoOperation::Rotate);
+		CHECK(loaded.GetCamera().GetAxis() == SceneViewAxis::Top);
+		CHECK(loaded.GetCamera().GetPitch() == -EditorCamera::c_AxisPitch);
+
+		// Without Resize the key is absent; a key that is no boolean fails the load.
+		loaded.GetToolSettings().Gizmo = GizmoOperation::Scale;
+		CHECK_FALSE(loaded.ToJson()["Settings"].contains("ResizeTool"));
+		nlohmann::json broken = saved;
+		broken["Settings"]["ResizeTool"] = "yes";
+		EditorViewport kept;
+		CHECK_FALSE(kept.FromJson(broken, &error));
+		CHECK(error.find("ResizeTool") != std::string::npos);
+		CHECK(kept.GetToolSettings().Gizmo == GizmoOperation::Translate);
+	}
+
+	TEST_CASE("viewport.getSettings and viewport.setSettings answer as before the tool settings")
+	{
+		ViewportHarness harness;
+		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings' (and the view
+		// they belong to, a parameter too).
+		const nlohmann::json defaults = {
+			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "rest" },
+			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
+			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
+			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
+			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
+		CHECK(harness.Run("viewport.getSettings") == defaults);
+		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
+		REQUIRE(setSettings);
+		std::vector<std::string> parameters;
+		for (const auto& [name, unused] : setSettings->Parameters["properties"].items())
+			parameters.push_back(name);
+		std::vector<std::string> names;
+		for (const auto& [name, unused] : defaults.items())
+			names.push_back(name);
+		CHECK(parameters == names);
+		CHECK(setSettings->Parameters["properties"]["translateSnap"]["maximum"] == ViewportToolSettings::c_MaxTranslateSnap);
+		CHECK(setSettings->Parameters["properties"]["gameView"]["properties"]["width"]["minimum"] == GameViewSettings::c_MinSize);
+
+		// The tools' errors name their parameters, and an invalid value of either part changes nothing.
+		for (const auto& [invalid, message] : { std::pair<nlohmann::json, const char*> { { { "gizmo", "Bad" } },
+			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\" or \"Resize\"" },
+			{ { { "gameView", 3 } }, "Parameter 'gameView' must be an object {mode, width, height}" },
+			{ { { "gameView", { { "depth", 1 } } } }, "Parameter 'gameView' has no 'depth' (mode, width, height)" },
+			{ { { "gameView", { { "width", 2 } } } }, "Parameter 'gameView.width' must be an integer from 16 to 8192" },
+			{ { { "grid", false }, { "editPose", "x" } }, "Parameter 'editPose' must be \"rest\" or \"clipStart\"" },
+			{ { { "gizmo", "Scale" }, { "quality", "x" } }, "Parameter 'quality' must be \"project\", \"low\", \"medium\", \"high\" or \"ultra\"" } })
+		{
+			CAPTURE(invalid.dump());
+			const EditorCommandResult result = harness.Commands.Execute(harness.Context, "viewport.setSettings", invalid);
+			CHECK_FALSE(result.Success);
+			CHECK(result.Error == message);
+			CHECK(harness.Run("viewport.getSettings") == defaults);
+		}
+		const nlohmann::json changed = harness.Run("viewport.setSettings", { { "gizmo", "Rotate" }, { "snap", true }, { "grid", false },
+			{ "gameView", { { "mode", "custom" }, { "width", 800 }, { "height", 600 } } }, { "editPose", "clipStart" } });
+		nlohmann::json expected = defaults;
+		expected["gizmo"] = "Rotate";
+		expected["snap"] = true;
+		expected["grid"] = false;
+		expected["gameView"] = { { "mode", "custom" }, { "width", 800 }, { "height", 600 } };
+		expected["editPose"] = "clipStart";
+		CHECK(changed == expected);
 	}
 
 	TEST_CASE("The editor camera and viewport settings persist per project")
@@ -644,16 +847,16 @@ TEST_SUITE("Editor.Viewport")
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			savedCamera = harness.Run("camera.set", { { "position", { 3, 4, 5 } }, { "target", { 0, 1, 0 } }, { "fov", 50 } });
 			harness.Context.GetViewport().GetSettings().ShowGrid = false;
-			harness.Context.GetViewport().GetSettings().RotateSnap = 30.0f;
-			harness.Context.GetViewport().GetSettings().Snap = true;
+			harness.Context.GetViewport().GetToolSettings().RotateSnap = 30.0f;
+			harness.Context.GetViewport().GetToolSettings().Snap = true;
 			const glm::vec4 themeColor(0.25f, 0.5f, 0.75f, 1.0f);
-			harness.Context.GetViewport().GetSettings().SelectionColor = themeColor;
+			harness.Context.GetViewport().GetToolSettings().SelectionColor = themeColor;
 
 			// Opening another project saves this one's view and starts from that project's (default) view; the selection
 			// color (the editor's theme) stays.
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(other / "Other") } });
-			CHECK_FALSE(harness.Context.GetViewport().GetSettings().Snap);
-			CHECK(harness.Context.GetViewport().GetSettings().SelectionColor == themeColor);
+			CHECK_FALSE(harness.Context.GetViewport().GetToolSettings().Snap);
+			CHECK(harness.Context.GetViewport().GetToolSettings().SelectionColor == themeColor);
 			const nlohmann::json camera = harness.Run("camera.get");
 			CHECK(camera["fov"] == 60.0);
 			CHECK(camera["yaw"] == 45.0);
@@ -669,8 +872,8 @@ TEST_SUITE("Editor.Viewport")
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory / "Game") } });
 			CHECK(harness.Run("camera.get") == savedCamera);
 			CHECK_FALSE(harness.Context.GetViewport().GetSettings().ShowGrid);
-			CHECK(harness.Context.GetViewport().GetSettings().RotateSnap == 30.0f);
-			CHECK(harness.Context.GetViewport().GetSettings().Snap);
+			CHECK(harness.Context.GetViewport().GetToolSettings().RotateSnap == 30.0f);
+			CHECK(harness.Context.GetViewport().GetToolSettings().Snap);
 		}
 
 		// A damaged state file is ignored: the project opens with the default view.
@@ -815,12 +1018,14 @@ TEST_SUITE("Editor.Viewport")
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
-				"space", "snap", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds", "quality" })
+				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
+				"quality",
+				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 20);
+			CHECK(settings.size() == 23);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "rest");
@@ -835,7 +1040,18 @@ TEST_SUITE("Editor.Viewport")
 
 			settings = harness.Run("viewport.setSettings", { { "grid", false }, { "gameUI", true }, { "previewLighting", false }, { "gizmo", "Rotate" },
 				{ "space", "Local" }, { "snap", true }, { "rotateSnap", 45 }, { "allColliders", true }, { "debugView", "streaming" }, { "canvasMode", true },
-				{ "cellBounds", true } });
+				{ "cellBounds", true }, { "pivot", "IndividualOrigins" }, { "snapTo", "Grid" } });
+			CHECK(settings["snapTo"] == "Grid");
+			CHECK(harness.Context.GetViewport().GetToolSettings().SnapTo == SnapTarget::Grid);
+			CHECK(harness.Error("viewport.setSettings", { { "snapTo", "Vertex" } }) == "Parameter 'snapTo' must be \"Increment\" or \"Grid\"");
+			CHECK(settings["pivot"] == "IndividualOrigins");
+			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::IndividualOrigins);
+			// The 3D cursor is a pivot; a name that is none is refused.
+			CHECK(harness.Run("viewport.setSettings", { { "pivot", "Cursor" } })["pivot"] == "Cursor");
+			CHECK(harness.Context.GetViewport().GetToolSettings().Pivot == TransformPivot::Cursor);
+			CHECK(harness.Error("viewport.setSettings", { { "pivot", "Elsewhere" } })
+				== "Parameter 'pivot' must be \"Median\", \"BoundingBoxCenter\", \"ActiveElement\", \"IndividualOrigins\" or \"Cursor\"");
+			CHECK(harness.Run("viewport.setSettings", { { "pivot", "IndividualOrigins" } })["pivot"] == "IndividualOrigins");
 			CHECK(settings["cellBounds"] == true);
 			CHECK(settings["grid"] == false);
 			CHECK(settings["canvasMode"] == true);
@@ -845,7 +1061,7 @@ TEST_SUITE("Editor.Viewport")
 			CHECK(settings["gizmo"] == "Rotate");
 			CHECK(settings["space"] == "Local");
 			CHECK(settings["snap"] == true);
-			CHECK(harness.Context.GetViewport().GetSettings().Snap);
+			CHECK(harness.Context.GetViewport().GetToolSettings().Snap);
 			CHECK(settings["rotateSnap"] == 45.0);
 			CHECK(settings["debugView"] == "streaming");
 			CHECK(harness.Context.GetViewport().GetSettings().DebugView == ViewportDebugView::Streaming);
@@ -895,7 +1111,7 @@ TEST_SUITE("Editor.Viewport")
 				{ "pilotGameCamera", true } });
 			CHECK(settings["gameView"] == nlohmann::json { { "mode", "custom" }, { "width", 800 }, { "height", 600 } });
 			CHECK(settings["pilotGameCamera"] == true);
-			CHECK(harness.Context.GetViewport().GetSettings().GameView.Mode == GameViewMode::Custom);
+			CHECK(harness.Context.GetViewport().GetToolSettings().GameView.Mode == GameViewMode::Custom);
 			// Only the parts given change.
 			settings = harness.Run("viewport.setSettings", { { "gameView", { { "mode", "16:9" } } }, { "pilotGameCamera", false } });
 			CHECK(settings["gameView"] == nlohmann::json { { "mode", "16:9" }, { "width", 800 }, { "height", 600 } });
@@ -941,10 +1157,10 @@ TEST_SUITE("Editor.Viewport")
 		CHECK_FALSE(harness.Context.GetViewport().GetSettings().ShowGrid);
 		CHECK(harness.Context.GetViewport().GetSettings().AllColliders);
 		CHECK(harness.Context.GetViewport().GetSettings().CellBounds);
-		CHECK(harness.Context.GetViewport().GetSettings().GameView.Mode == GameViewMode::Aspect16x9);
+		CHECK(harness.Context.GetViewport().GetToolSettings().GameView.Mode == GameViewMode::Aspect16x9);
 		CHECK(harness.Context.GetViewport().GetSettings().CanvasMode);
-		CHECK(harness.Context.GetViewport().GetSettings().GameView.Width == 800);
-		CHECK(harness.Context.GetViewport().GetSettings().EditPose == AnimationEditPose::ClipStart);
+		CHECK(harness.Context.GetViewport().GetToolSettings().GameView.Width == 800);
+		CHECK(harness.Context.GetViewport().GetToolSettings().EditPose == AnimationEditPose::ClipStart);
 		CHECK(harness.Context.GetViewport().GetSettings().Quality == ViewportQuality::Low);
 	}
 
@@ -1098,8 +1314,15 @@ TEST_SUITE("Editor.Viewport")
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory) } });
 			CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(0.0f)));
 			movedCamera = harness.Run("camera.set", { { "position", { 2, 3, 4 } }, { "target", { 0, 0.5f, 0 } } });
+			harness.Run("viewport.setLayout", { { "layout", "quad" } });
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", second } });
 			CHECK(Near(ToVec3(harness.Run("camera.get")["target"]), glm::vec3(50.0f, 0.0f, 0.0f)));
+			// The quad's other views start on a scene they never showed where view 1 looks, along their axes.
+			const nlohmann::json front = harness.Run("camera.get", { { "view", 3 } });
+			CHECK(Near(ToVec3(front["target"]), glm::vec3(50.0f, 0.0f, 0.0f)));
+			CHECK(front["axis"] == "front");
+			CHECK(front["locked"] == true);
+			harness.Run("viewport.setLayout", { { "layout", "single" } });
 
 			// Back to the first scene: the view it was left with.
 			Tests::RunCommandToCompletion(harness.Context, harness.Commands, "scene.open", { { "scene", first } });

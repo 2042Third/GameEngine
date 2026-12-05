@@ -17,6 +17,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <span>
@@ -509,6 +510,95 @@ namespace Strata
 						scene.SetWorldTransform(entity, world);
 				}
 				return FinishEdit(context, transaction, { { "entities", ToJson(entities) } });
+			} });
+
+		registry.Register({ "entity.group",
+			"Groups entities under a new empty entity, in one undo step (while playing it changes the running copy only): the group stands at "
+			"the center of their bounds (of their positions when they draw nothing), under their common parent (the top level when they have "
+			"different parents), where the first of them was among its siblings; the entities keep their world placement and their order. "
+			"Entities below another listed one move with it. Returns {id (the group), entities}.",
+			ObjectSchema({
+				{ "entities", EntityArraySchema("Entities to group") },
+				{ "name", StringSchema("The group's name (default \"Group\")") } }, { "entities" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				Scene& scene = *context.GetActiveScene();
+				CommandArguments arguments(parameters);
+				const std::string name = arguments.GetString("name", "Group");
+				std::vector<Entity> listed = arguments.GetEntities(scene, "entities");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (listed.empty())
+					return EditorCommandResult::InvalidParameters("Pass at least one entity to group");
+				// In the Hierarchy's order, whatever order they were given in: the group keeps it.
+				std::vector<UUID> ids = GetIds(RemoveNested(listed));
+				ids = HierarchyView::GetTopmostInHierarchyOrder(scene, ids);
+				std::vector<Entity> entities;
+				for (const UUID id : ids)
+					entities.push_back(scene.GetEntityByUUID(id));
+
+				Entity parent = entities.front().GetParent();
+				for (const Entity entity : entities)
+				{
+					if (entity.GetParent() != parent)
+					{
+						parent = {};
+						break;
+					}
+				}
+				const size_t index = parent ? scene.GetSiblingIndex(entities.front()) : (entities.front().GetParent() ? std::numeric_limits<size_t>::max()
+					: scene.GetSiblingIndex(entities.front()));
+				glm::vec3 center(0.0f);
+				const AABB bounds = SceneBounds::GetEntitiesBounds(scene, entities);
+				if (bounds.IsValid())
+				{
+					center = (bounds.Min + bounds.Max) * 0.5f;
+				}
+				else
+				{
+					for (const Entity entity : entities)
+						center += glm::vec3(scene.GetWorldTransform(entity)[3]);
+					center /= static_cast<float>(entities.size());
+				}
+
+				SceneEditTransaction transaction(scene, fmt::format("Group {}", SceneEdit::DescribeEntities(entities)), GetIds(entities));
+				Entity group = parent ? scene.CreateChildEntity(parent, name) : scene.CreateEntity(name);
+				if (!group)
+					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
+				transaction.TrackCreated(group.GetUUID());
+				// The group only moves (no rotation or scale of its own, whatever its parent's are): at the center, in its
+				// parent's space. Each entity under a common parent then keeps its local rotation and scale exactly, its
+				// position taken from the center's; entities of different parents (the group at the top level) keep their world
+				// transforms.
+				const glm::mat4 parentWorld = parent ? scene.GetWorldTransform(parent) : glm::mat4(1.0f);
+				const glm::vec3 localCenter = glm::vec3(glm::inverse(parentWorld) * glm::vec4(center, 1.0f));
+				if (!std::isfinite(localCenter.x) || !std::isfinite(localCenter.y) || !std::isfinite(localCenter.z))
+					return RollBackEdit(transaction, "The group cannot be placed under a parent scaled to nothing", EditorCommandError::Failed);
+				group.GetComponent<TransformComponent>().Translation = localCenter;
+				group.MarkModified<TransformComponent>();
+				// The group where the first entity was, then the entities under it in their order.
+				std::vector<Scene::EntityPlacement> placements = { { group.GetUUID(), parent ? parent.GetUUID() : UUID::Null(), index } };
+				std::vector<std::pair<Entity, glm::mat4>> worlds;
+				for (size_t position = 0; position < entities.size(); position++)
+				{
+					worlds.emplace_back(entities[position], scene.GetWorldTransform(entities[position]));
+					placements.push_back({ entities[position].GetUUID(), group.GetUUID(), position });
+				}
+				if (!scene.PlaceEntities(placements))
+					return RollBackEdit(transaction, "The entities could not be placed under the group", EditorCommandError::Failed);
+				for (auto& [entity, world] : worlds)
+				{
+					if (parent)
+					{
+						entity.GetComponent<TransformComponent>().Translation -= localCenter;
+						entity.MarkModified<TransformComponent>();
+					}
+					else if (!scene.SetWorldTransform(entity, world))
+					{
+						return RollBackEdit(transaction, fmt::format("'{}' could not keep its place under the group", entity.GetName()), EditorCommandError::Failed);
+					}
+				}
+				return FinishEdit(context, transaction, { { "id", UUIDToJson(group.GetUUID()) }, { "entities", ToJson(entities) } });
 			} });
 
 		registry.Register({ "entity.rename", "Renames an entity (undoable; while playing it changes the running copy only). Returns {entity, name}.",

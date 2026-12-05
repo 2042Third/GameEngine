@@ -3,6 +3,7 @@
 #include <Strata/Reflection/Property.h>
 
 #include <array>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,16 +55,20 @@ namespace Strata
 		// animation graph's clip properties take clip setups: AnimationNodeRegistry::GetAcceptedAssetTypes). Empty: the
 		// filter alone.
 		std::span<const AssetType> AcceptedAssetTypes;
+		// Asset properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its place.
+		std::string_view NoneLabel;
 	};
 
 	// Draws an editor widget for a reflected property and edits `value` in place, filling the width it is given:
 	// - vectors and rotations (as Euler angles in degrees) as one field per component behind an axis label in the theme's
-	//   axis colors (X Cinnabar, Y Malachite, Z Azurite); clicking a label resets that component (PropertyWidgetOptions);
+	//   axis colors (X Cinnabar, Y Malachite, Z Azurite), side by side, or one under another where side by side a field would
+	//   not show five digits; clicking a label resets that component (PropertyWidgetOptions);
 	// - colors as fields of their channels behind R, G, B, A labels in the same colors, with a swatch after them (the
 	//   swatch alone across the field where the fields would be too narrow to read); the swatch opens a picker with the
 	//   channels under it. Mixed colors show "--" in each channel that differs and on the swatch;
-	// - numbers as people write them ("0.8", "-4": up to three decimals, without a sign on zero); a value or text that does
-	//   not fit ends in an ellipsis and shows whole in a tooltip; mixed multi-line text shows "--" while it is empty;
+	// - numbers as people write them ("0.8", "-4": up to three decimals, without a sign on zero); a number that does not fit
+	//   loses decimals, never digits of its integer part, and other text ends in an ellipsis, either showing whole in a
+	//   tooltip; mixed multi-line text shows "--" while it is empty;
 	// - entity references as a button that opens a searchable list of the scene's entities (and accepts entities dragged
 	//   from the hierarchy), asset references as one that opens a searchable, virtualized list of the assets of the
 	//   property's type (and accepts dragged assets).
@@ -72,9 +77,27 @@ namespace Strata
 	namespace UI
 	{
 
+		// What the property widgets drawn from now on edit, for typing into number fields: the Inspector passes its selection
+		// version, the Asset tab its inspected asset's. A text typed into a field ends without writing when the fields edit
+		// something else before it is confirmed (a click on another entity), and when its field is not drawn for a frame (its
+		// panel or section closed). 0 (the default): nothing in particular.
+		void SetTypingTarget(uint64_t target);
+		// Sets the typing target for its lifetime (a panel's draw), then back to none.
+		class TypingTargetScope
+		{
+		public:
+			explicit TypingTargetScope(uint64_t target) { SetTypingTarget(target); }
+			~TypingTargetScope() { SetTypingTarget(0); }
+			TypingTargetScope(const TypingTargetScope&) = delete;
+			TypingTargetScope& operator=(const TypingTargetScope&) = delete;
+		};
+
 		// A two-column table of properties (labels left, widgets right) as the inspectors show them. Rows come from
 		// PropertyLabel; call EndPropertyTable only when BeginPropertyTable returned true. All property tables of a window
-		// share one label width, which the user changes by dragging the divider between the columns.
+		// share one label width: the widest label they showed in the frame before (at least 4 text heights, at most half the
+		// width and, where labels keep 7 text heights, what leaves a vector's three five-digit fields room; longer labels are
+		// cut, naming themselves in their tooltips), until the user drags the divider between the columns, which then keeps the
+		// user's width.
 		bool BeginPropertyTable(const char* id);
 		void EndPropertyTable();
 		// How a property's label shows what is special about its value.

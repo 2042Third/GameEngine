@@ -2,18 +2,22 @@
 
 #include "Asset/AssetTestUtils.h"
 #include "Asset/SyntheticSky.h"
+#include "Editor/AssetBounds.h"
+#include "Editor/BoxModel.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/HarnessEditor.h"
+#include "Editor/ModelSize.h"
 #include "Renderer/GPUTestUtils.h"
 #include "TestHelpers.h"
 
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
@@ -23,10 +27,13 @@
 #include <Strata/Renderer/Font.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -1223,5 +1230,167 @@ TEST_SUITE("GPU.Editor.ImportSettings")
 		CHECK(renderScene->GetStats().Proxies == cubes);
 		context.CloseProject();
 		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("Editor.Import")
+{
+	TEST_CASE("A model's size warns beyond 50 m and under 1 cm, with the import Scale that fixes it")
+	{
+		CHECK_FALSE(ModelSize::Check(glm::vec3(1.0f, 2.0f, 0.5f), 1.0f).has_value());
+		CHECK_FALSE(ModelSize::Check(glm::vec3(50.0f, 1.0f, 1.0f), 1.0f).has_value());
+		CHECK_FALSE(ModelSize::Check(glm::vec3(0.0f), 1.0f).has_value());
+		const std::optional<ModelSize::Warning> large = ModelSize::Check(glm::vec3(42.0f, 154.0f, 79.0f), 1.0f);
+		REQUIRE(large.has_value());
+		CHECK(large->ScaleFactor == 0.01f);
+		REQUIRE(large->SuggestedScale.has_value());
+		CHECK(*large->SuggestedScale == doctest::Approx(0.01f));
+		CHECK(large->Message.find("154 m") != std::string::npos);
+		CHECK(large->Message.find("1.54 m") != std::string::npos);
+		// People read a short line without the command (the button does it).
+		CHECK(large->Summary == "154 m long: authored in centimetres?");
+		// The fix multiplies the Scale it was imported with.
+		const std::optional<ModelSize::Warning> small = ModelSize::Check(glm::vec3(0.004f, 0.005f, 0.002f), 0.5f);
+		REQUIRE(small.has_value());
+		CHECK(small->ScaleFactor == 100.0f);
+		REQUIRE(small->SuggestedScale.has_value());
+		CHECK(*small->SuggestedScale == doctest::Approx(50.0f));
+		// At the importer's limit there is no Scale to suggest: the file needs fixing.
+		const std::optional<ModelSize::Warning> limit = ModelSize::Check(glm::vec3(80.0f, 1.0f, 1.0f), GltfImporter::c_MinImportScale);
+		REQUIRE(limit.has_value());
+		CHECK_FALSE(limit->SuggestedScale.has_value());
+		CHECK(limit->Message.find("asset.setImportSettings") == std::string::npos);
+		// Its end itself, a rounding step away, still is.
+		const std::optional<ModelSize::Warning> end = ModelSize::Check(glm::vec3(80.0f, 1.0f, 1.0f), 0.01f);
+		REQUIRE(end.has_value());
+		REQUIRE(end->SuggestedScale.has_value());
+		CHECK(*end->SuggestedScale == GltfImporter::c_MinImportScale);
+		const std::optional<ModelSize::Warning> beyond = ModelSize::Check(glm::vec3(0.001f), GltfImporter::c_MaxImportScale);
+		REQUIRE(beyond.has_value());
+		CHECK_FALSE(beyond->SuggestedScale.has_value());
+		CHECK(ModelSize::FormatLength(0.35f) == "35 cm");
+		CHECK(ModelSize::FormatLength(0.004f) == "4 mm");
+		CHECK(ModelSize::FormatLength(1.54f) == "1.54 m");
+		CHECK(ModelSize::FormatLength(12000.0f) == "12000 m");
+	}
+
+	TEST_CASE("asset.import and asset.info warn about a model authored in centimetres until its import Scale fixes it")
+	{
+		ImportHarness harness("EditorImportSize");
+		const std::filesystem::path external = harness.Assets.parent_path() / "External";
+		REQUIRE(FileSystem::WriteBytes(external / "Giant.glb", Tests::CreateBoxGlb(glm::vec3(60.0f, 180.0f, 40.0f))));
+		REQUIRE(FileSystem::WriteBytes(external / "Tiny.glb", Tests::CreateBoxGlb(glm::vec3(0.004f, 0.008f, 0.002f))));
+		REQUIRE(FileSystem::WriteBytes(external / "Fine.glb", Tests::CreateBoxGlb(glm::vec3(1.0f, 2.0f, 0.5f))));
+
+		const EditorCommandResult giant = harness.Finish(harness.Start("asset.import", { { "file", FileSystem::ToUTF8(external / "Giant.glb") } }));
+		INFO(giant.Error);
+		REQUIRE(giant.Success);
+		REQUIRE(giant.Value["warnings"].size() == 1);
+		const std::string message = giant.Value["warnings"][0].get<std::string>();
+		CHECK(message.find("Giant.glb") != std::string::npos);
+		CHECK(message.find("centimetres") != std::string::npos);
+		const std::string asset = giant.Value["asset"].get<std::string>();
+		nlohmann::json info = harness.Run("asset.info", { { "asset", asset } });
+		REQUIRE(info["warnings"].size() == 1);
+		CHECK(info["suggestedScale"].get<double>() == doctest::Approx(0.01));
+
+		harness.Run("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Scale", info["suggestedScale"] } } } });
+		info = harness.Run("asset.info", { { "asset", asset } });
+		CHECK(info["warnings"].empty());
+		CHECK_FALSE(info.contains("suggestedScale"));
+		CHECK(info["bounds"]["size"][1].get<double>() == doctest::Approx(1.8).epsilon(1e-4));
+
+		// Measured every frame while a new Scale imports in the background, as the model's Asset tab does: the old import's
+		// size is never kept as the new one's.
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
+		const AssetHandle handle = *UUIDFromJson(asset);
+		harness.Run("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Scale", 0.02 } } }, { "wait", false } });
+		REQUIRE(assets.IsImportPending(handle));
+		CHECK(harness.Context.GetAssetBounds().Measure(assets, handle).Pending);
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			harness.Frame();
+			const AssetBounds::Result measured = harness.Context.GetAssetBounds().Measure(assets, handle);
+			return !assets.IsImportPending(handle) && !measured.Pending;
+		}, std::chrono::seconds(60)));
+		const AssetBounds::Result measured = harness.Context.GetAssetBounds().Measure(assets, handle);
+		CHECK((measured.Bounds.Max - measured.Bounds.Min).y == doctest::Approx(3.6f).epsilon(1e-4));
+
+		const EditorCommandResult tiny = harness.Finish(harness.Start("asset.import", { { "file", FileSystem::ToUTF8(external / "Tiny.glb") } }));
+		REQUIRE(tiny.Success);
+		REQUIRE(tiny.Value["warnings"].size() == 1);
+		CHECK(harness.Run("asset.info", { { "asset", tiny.Value["asset"] } })["suggestedScale"].get<double>() == doctest::Approx(100.0));
+		const EditorCommandResult fine = harness.Finish(harness.Start("asset.import", { { "file", FileSystem::ToUTF8(external / "Fine.glb") } }));
+		REQUIRE(fine.Success);
+		CHECK(fine.Value["warnings"].empty());
+		// bounds: false measures nothing, so it cannot warn either.
+		CHECK_FALSE(harness.Run("asset.info", { { "asset", fine.Value["asset"] }, { "bounds", false } }).contains("warnings"));
+	}
+
+	TEST_CASE("A model Blender exports (+Y up, metres) comes in upright at its size, and a re-export updates placed instances")
+	{
+		ImportHarness harness("EditorImportReexport", true);
+		EditorAssetManager& assets = *harness.Context.GetAssetManager();
+		const std::filesystem::path external = harness.Assets.parent_path() / "External" / "Crate.glb";
+		REQUIRE(FileSystem::WriteBytes(external, Tests::CreateBoxGlb(glm::vec3(1.0f, 2.0f, 0.5f), "Crate")));
+		const EditorCommandResult imported = harness.Finish(harness.Start("asset.import", { { "file", FileSystem::ToUTF8(external) }, { "directory", "Models" } }));
+		INFO(imported.Error);
+		REQUIRE(imported.Success);
+		CHECK(imported.Value["warnings"].empty());
+		const std::string asset = imported.Value["asset"].get<std::string>();
+		// Two metres tall along +Y, as in Blender's view: not lying down.
+		const nlohmann::json info = harness.Run("asset.info", { { "asset", asset } });
+		CHECK(info["bounds"]["size"][0].get<double>() == doctest::Approx(1.0).epsilon(1e-4));
+		CHECK(info["bounds"]["size"][1].get<double>() == doctest::Approx(2.0).epsilon(1e-4));
+		CHECK(info["bounds"]["size"][2].get<double>() == doctest::Approx(0.5).epsilon(1e-4));
+
+		const nlohmann::json instance = harness.Run("prefab.instantiate", { { "prefab", asset } });
+		const auto findMesh = [&]()
+		{
+			AssetHandle mesh = UUID::Null();
+			harness.Context.GetEditScene()->GetRegistry().view<MeshRendererComponent>().each([&](const MeshRendererComponent& renderer) { mesh = renderer.Mesh; });
+			return mesh;
+		};
+		const auto findDrawn = [&]()
+		{
+			Entity drawn;
+			harness.Context.GetEditScene()->GetRegistry().view<MeshRendererComponent>().each([&](entt::entity handle, const MeshRendererComponent&)
+				{ drawn = Entity(handle, harness.Context.GetEditScene().get()); });
+			return drawn;
+		};
+		const AssetHandle mesh = findMesh();
+		REQUIRE(mesh.IsValid());
+		// The instance placed in the level, and an override of its mesh's renderer: both stay through the re-export.
+		harness.Run("component.set", { { "entity", instance["id"] }, { "component", "Transform" }, { "values", { { "Translation", { 3.0, 0.0, -2.0 } } } } });
+		const Entity drawnBefore = findDrawn();
+		REQUIRE(drawnBefore);
+		harness.Run("component.set", { { "entity", UUIDToJson(drawnBefore.GetUUID()) }, { "component", "MeshRenderer" }, { "values", { { "CastShadows", false } } } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		REQUIRE_FALSE(harness.Context.IsSceneModified());
+
+		// Exported again over the project's copy: the file watcher imports it again, the instance draws the new box.
+		const std::filesystem::path copy = harness.Assets / FileSystem::FromUTF8(imported.Value["path"].get<std::string>());
+		REQUIRE(FileSystem::WriteBytes(copy, Tests::CreateBoxGlb(glm::vec3(1.0f, 4.0f, 0.5f), "Crate")));
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			harness.Frame();
+			const AssetBounds::Result measured = harness.Context.GetAssetBounds().Measure(assets, mesh);
+			return !measured.Pending && measured.Bounds.IsValid() && std::abs((measured.Bounds.Max - measured.Bounds.Min).y - 4.0f) < 1e-3f;
+		}, std::chrono::seconds(60)));
+		CHECK(findMesh() == mesh);
+		CHECK_FALSE(harness.Context.IsSceneModified());
+		const Entity root = harness.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(instance["id"]));
+		REQUIRE(root);
+		CHECK(root.GetComponent<TransformComponent>().Translation == glm::vec3(3.0f, 0.0f, -2.0f));
+		const Entity drawn = findDrawn();
+		REQUIRE(drawn);
+		CHECK_FALSE(drawn.GetComponent<MeshRendererComponent>().CastShadows);
+		// The instance in the world: the new box, 4 m tall, where it was placed.
+		const AssetBounds::Result measured = harness.Context.GetAssetBounds().Measure(assets, mesh);
+		const glm::mat4 world = harness.Context.GetEditScene()->GetWorldTransform(drawn);
+		const glm::vec3 low(world * glm::vec4(measured.Bounds.Min, 1.0f));
+		const glm::vec3 high(world * glm::vec4(measured.Bounds.Max, 1.0f));
+		CHECK(std::abs(high.y - low.y) == doctest::Approx(4.0f).epsilon(1e-3));
+		CHECK((low.x + high.x) * 0.5f == doctest::Approx(3.0f).epsilon(1e-3));
 	}
 }

@@ -1,8 +1,10 @@
 // Derived from Esoterica (MIT, c99a946): Code/EngineTools/Timeline/TimelineEditor.cpp, Code/EngineTools/Timeline/Timeline.cpp
 #include "UI/Timeline.h"
 
+#include "Editor/EditorKeymapActions.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -695,20 +697,22 @@ namespace Strata::UI
 	{
 		// While the window (or one inside it) has the keyboard focus. Space and the arrows only while ImGui's navigation cursor
 		// is hidden: while it shows, they move and press it.
+		using namespace KeymapActions;
+		constexpr KeymapInput::Route c_Focused = KeymapInput::Route::Focused;
 		const bool navigating = ImGui::GetCurrentContext()->NavCursorVisible;
-		if (!navigating && m_Length > 0.0f && ImGui::Shortcut(ImGuiKey_Space, ImGuiInputFlags_RouteFocused))
+		if (!navigating && m_Length > 0.0f && KeymapInput::IsPressed(c_TimelinePlay, c_Focused))
 			m_Playing = !m_Playing;
-		if (!navigating && ImGui::Shortcut(ImGuiKey_LeftArrow, ImGuiInputFlags_RouteFocused | ImGuiInputFlags_Repeat))
+		if (!navigating && KeymapInput::IsPressed(c_TimelinePreviousFrame, c_Focused, true))
 		{
 			m_Playing = false;
 			SetPlayhead(std::round(m_Playhead * m_FrameRate - 1.0f) / m_FrameRate);
 		}
-		if (!navigating && ImGui::Shortcut(ImGuiKey_RightArrow, ImGuiInputFlags_RouteFocused | ImGuiInputFlags_Repeat))
+		if (!navigating && KeymapInput::IsPressed(c_TimelineNextFrame, c_Focused, true))
 		{
 			m_Playing = false;
 			SetPlayhead(std::round(m_Playhead * m_FrameRate + 1.0f) / m_FrameRate);
 		}
-		if (m_SelectedItem.IsValid() && !IsEditing() && ImGui::Shortcut(ImGuiKey_Delete, ImGuiInputFlags_RouteFocused))
+		if (m_SelectedItem.IsValid() && !IsEditing() && KeymapInput::IsPressed(c_TimelineDelete, c_Focused))
 			actions.Delete = m_SelectedItem;
 	}
 

@@ -26,10 +26,17 @@ Guides for people making games in the editor:
 - [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
   their events and sync tracks on the Clip Timeline, state machines, blends, layers and bone masks, foot and two-bone
   IK, the live preview, and driving the graph from scripts, following the Third-Person robot.
+- [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
+  grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
+  click, Shift+S).
+- [Manual/Importing.md](Manual/Importing.md): bringing glTF models in, units and axes (exporting from Blender), the size
+  warning and its Scale buttons, exporting a model again while the editor runs, and import settings.
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,
   Apply and Revert), how prefab changes reach instances, and unpacking.
 - [Manual/GameView.md](Manual/GameView.md): playing and testing in the editor: the Scene and Game views, resolutions,
   game input and the mouse, pausing and stepping.
+- [Manual/SceneView.md](Manual/SceneView.md): the Scene view: moving around and the navigation preferences, axis views
+  and the numpad, the view menu, layouts of up to four views and what they cost.
 - [Manual/GameUI.md](Manual/GameUI.md): menus and HUDs: canvases, anchors and scale modes, the look of images, texts and
   widgets, buttons and sliders in scripts, keyboard and gamepad navigation, testing UI with commands.
 - [Manual/Lighting.md](Manual/Lighting.md): lights and their units (lux, candela, nits) with reference values, exposure,
@@ -44,6 +51,8 @@ Guides for people making games in the editor:
 - [Manual/Settings.md](Manual/Settings.md): the Project Settings panel (the start and loading scenes, the game's title,
   version and icon, what exports keep, collision layers, input actions and the settings the engine and the game define)
   and the Preferences window (the external editor, the size of the interface), undo, saving and moving from 0.5.0.
+- [Manual/Keymap.md](Manual/Keymap.md): the Strata and Blender keymaps and choosing one, Blender's G, R and S with
+  constraints and typed amounts, the pivot, grid snapping, the status bar's keys, and every action's keys in both presets.
 
 ## Releases
 

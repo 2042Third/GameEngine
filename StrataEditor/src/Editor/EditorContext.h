@@ -5,6 +5,7 @@
 #include "Editor/AssetBounds.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/EditorGameWindow.h"
+#include "Editor/EditorKeymap.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProjectMigration.h"
@@ -46,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -245,7 +247,7 @@ namespace Strata
 		// edited scene between frames once all of it is in (GetSceneLoadStatus). Meanwhile the edited scene stays visible and
 		// read-only: edits are refused (CommitEdit) and so is play mode. Starting another load cancels this one, and so do
 		// NewScene and closing the project. The editor camera returns to where it was when the scene was last shown; a scene
-		// shown for the first time is framed (EditorViewport::FrameScene), and framed again once meshes that were still
+		// shown for the first time is framed (SceneView::FrameScene), and framed again once meshes that were still
 		// loading have loaded, unless the camera was moved meanwhile. False (nothing started) without a project or for a
 		// handle that is not a scene asset of the project.
 		bool BeginOpenScene(AssetHandle handle, std::string* outError = nullptr);
@@ -638,6 +640,14 @@ namespace Strata
 		// "<project>/.strata/EditorViewport.json" when the project closes and restored when it opens.
 		EditorViewport& GetViewport() { return m_Viewport; }
 		const EditorViewport& GetViewport() const { return m_Viewport; }
+		// The Scene view's 3D cursor (viewport.setCursor) of the edited scene: each scene keeps its own, saved with the viewport
+		// state (EditorViewport::GetCursor).
+		SceneCursor& GetSceneCursor() { return m_Viewport.GetCursor(); }
+		const SceneCursor& GetSceneCursor() const { return m_Viewport.GetCursor(); }
+		// The editor's actions and their chords in the active preset (Strata's own keys by default); the UI reads them through
+		// UI/KeymapInput.
+		EditorKeymap& GetKeymap() { return m_Keymap; }
+		const EditorKeymap& GetKeymap() const { return m_Keymap; }
 
 		// Once per frame: script hot reload and builds, asset hot reload and loading, a running export, then the scene update
 		// (simulation while playing) and the running game's requests, then finished viewport picks. A script crash while
@@ -979,6 +989,7 @@ namespace Strata
 		uint64_t m_ScriptModuleLoadCount = 0;
 		Ref<AssetManagerBase> m_BuiltinAssets; // Active while no project is open
 		EditorViewport m_Viewport;
+		EditorKeymap m_Keymap = EditorKeymap::CreateDefault();
 		// A first view of a scene that was framed while some of its meshes were still loading.
 		struct PendingFrame
 		{
@@ -986,6 +997,9 @@ namespace Strata
 			std::vector<AssetHandle> Meshes;
 			EditorCamera FramedCamera;
 			std::chrono::steady_clock::time_point Deadline;
+			// The other views centered on view 1 (EditorViewport::CenterOnFirstView) with the cameras they got: those still
+			// unchanged follow view 1's framing again.
+			std::vector<std::pair<uint32_t, EditorCamera>> CenteredViews;
 		};
 		std::optional<PendingFrame> m_PendingFrame;
 		RecentProjects m_RecentProjects;

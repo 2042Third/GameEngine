@@ -199,12 +199,16 @@ namespace Strata
 	void RegisterAssetCommands(EditorCommandRegistry& registry);
 	void RegisterProjectSettingsCommands(EditorCommandRegistry& registry); // project.settings, setSettings, save
 	void RegisterPreferencesCommands(EditorCommandRegistry& registry); // preferences.* (EditorPreferencesCommands.cpp)
+	void RegisterKeymapCommands(EditorCommandRegistry& registry); // editor.shortcuts (EditorKeymapCommands.cpp)
 	void RegisterInputActionsCommands(EditorCommandRegistry& registry); // inputActions.* (EditorInputActionsCommands.cpp)
 	void RegisterGraphicsCommands(EditorCommandRegistry& registry); // graphics.* (EditorGraphicsCommands.cpp)
 	void RegisterEditorStateCommands(EditorCommandRegistry& registry);
 	void RegisterPlayCommands(EditorCommandRegistry& registry); // play.* (Commands/PlayCommands.cpp)
 	void RegisterBatchCommands(EditorCommandRegistry& registry); // editor.batch (Commands/BatchCommands.cpp)
 	void RegisterPlacementCommands(EditorCommandRegistry& registry); // scene.raycast, asset.place (Commands/PlacementCommands.cpp)
+	void RegisterResizeCommands(EditorCommandRegistry& registry); // entity.resize (Commands/ResizeCommands.cpp)
+	// viewport.setCursor, viewport.getCursor and entity.moveTo (Commands/CursorCommands.cpp)
+	void RegisterCursorCommands(EditorCommandRegistry& registry);
 	void RegisterViewportCommands(EditorCommandRegistry& registry);
 	void RegisterScriptCommands(EditorCommandRegistry& registry);
 	void RegisterInputCommands(EditorCommandRegistry& registry);

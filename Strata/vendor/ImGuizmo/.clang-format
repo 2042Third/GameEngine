@@ -1,0 +1,3 @@
+# Upstream's formatting is kept (see .editorconfig): never reformat this copy.
+DisableFormat: true
+SortIncludes: Never

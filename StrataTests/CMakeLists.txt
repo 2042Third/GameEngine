@@ -380,6 +380,17 @@ else()
 endif()
 set_tests_properties(StrataTools.LTCTable PROPERTIES LABELS "tools" TIMEOUT 120)
 
+# The perf lock (Tools/PerfLock.py) gives the commands it runs its standard streams and ends with their exit codes, also
+# a windowed program's on Windows (the editor and the runtime are ones), under a private lock that waits for no measurement.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.PerfLock
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfLock.py" --selftest)
+else()
+	add_test(NAME StrataTools.PerfLock
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.PerfLock" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.PerfLock PROPERTIES LABELS "tools" TIMEOUT 300)
+
 # Games contain no tooling: the runtime's linker map names no object or library of Dear ImGui, ImGuizmo, the asset
 # pipeline, the network or zstd's compressor (Architecture/CheckNoTooling.cmake; the configure checks what it links).
 if(TARGET StrataRuntime)

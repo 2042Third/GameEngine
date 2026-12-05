@@ -364,6 +364,8 @@ TEST_SUITE("CLI.Discovery")
 		const RpcResult info = client.Call("editor.info", nlohmann::json::object(), std::chrono::milliseconds(5000));
 		REQUIRE(info.IsSuccess());
 		CHECK(info.GetValue()["Headless"] == true);
+		// An editor without a window keeps no layout.
+		CHECK(info.GetValue()["Layout"] == "");
 		CHECK(client.Call("editor.quit", nlohmann::json::object(), std::chrono::milliseconds(5000)).IsSuccess());
 		client.Close();
 
@@ -372,6 +374,41 @@ TEST_SUITE("CLI.Discovery")
 		CHECK(*exitCode == 0);
 		CHECK(EditorSession::FindSessions().empty());
 		CHECK_FALSE(FileSystem::Exists(EditorSession::GetProjectSessionFilePath(project)));
+	}
+
+	TEST_CASE("A windowed editor the CLI launches keeps its layout in the launch's session directory, or in the file given")
+	{
+		const std::filesystem::path sessionDirectory = Tests::CreateTemporaryDirectory("LaunchLayoutSessions") / "Sessions";
+		const std::filesystem::path project = Tests::CreateTemporaryDirectory("LaunchLayoutProject");
+		Tests::ScopedEnvironmentVariable fakeEditor("STRATA_TEST_FAKE_EDITOR", "1");
+		Tests::ScopedEnvironmentVariable sessionOverride("STRATA_SESSION_DIR", FileSystem::ToUTF8(sessionDirectory));
+
+		// What the launched editor was told, then it quits.
+		const auto launch = [](const EditorLaunchSpecification& specification)
+		{
+			EditorLaunchResult result = LaunchEditor(specification);
+			REQUIRE_MESSAGE(result.Success, result.Error);
+			RpcClient client;
+			REQUIRE_MESSAGE(client.Connect("127.0.0.1", result.Session.Port, result.Session.Token, std::chrono::milliseconds(3000)), client.GetLastError());
+			const RpcResult info = client.Call("editor.info", nlohmann::json::object(), std::chrono::milliseconds(5000));
+			REQUIRE(info.IsSuccess());
+			CHECK(client.Call("editor.quit", nlohmann::json::object(), std::chrono::milliseconds(5000)).IsSuccess());
+			client.Close();
+			const std::optional<int> exitCode = result.EditorProcess->Wait(std::chrono::milliseconds(10000));
+			REQUIRE(exitCode.has_value());
+			return FileSystem::FromUTF8(info.GetValue()["Layout"].get<std::string>());
+		};
+
+		// Never the user's: without --layout, the session directory's (STRATA_SESSION_DIR here; the user's default
+		// session directory without it).
+		EditorLaunchSpecification specification;
+		specification.EditorPath = Tests::GetTestExecutablePath();
+		specification.ProjectDirectory = project;
+		specification.WaitTimeout = std::chrono::milliseconds(20000);
+		CHECK(launch(specification).lexically_normal() == (sessionDirectory / "EditorLayout.ini").lexically_normal());
+
+		specification.LayoutFile = project / "Mine.ini";
+		CHECK(launch(specification).lexically_normal() == (project / "Mine.ini").lexically_normal());
 	}
 
 	TEST_CASE("Launching waits for the project's asset scan for as long as it progresses, longer than the session's wait")

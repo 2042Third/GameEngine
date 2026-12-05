@@ -2,6 +2,8 @@
 
 #include "Editor/EditorFrameRate.h"
 #include "Editor/EditorInterface.h"
+#include "Editor/EditorKeymapSettings.h"
+#include "Editor/EditorNavigation.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/SettingsFileWriter.h"
 
@@ -10,6 +12,7 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/SettingsRegistry.h>
+#include <Strata/Network/EditorSession.h>
 
 #include <nlohmann/json.hpp>
 
@@ -60,6 +63,8 @@ namespace Strata
 
 	std::optional<std::filesystem::path> EditorPreferences::GetDefaultFile()
 	{
+		if (const std::optional<std::filesystem::path> session = EditorSession::GetSessionDirectoryOverride())
+			return *session / "Preferences.json";
 		const std::optional<std::filesystem::path> directory = Platform::FindUserDataDirectory("Strata");
 		if (!directory)
 			return std::nullopt;
@@ -71,6 +76,8 @@ namespace Strata
 		registry.Register(ExternalEditor::MakeSettingsSection());
 		registry.Register(EditorInterface::MakeSettingsSection());
 		registry.Register(EditorFrameRate::MakeSettingsSection());
+		registry.Register(EditorNavigation::MakeSettingsSection());
+		registry.Register(EditorKeymapSettings::MakeSettingsSection());
 	}
 
 	EditorPreferences::EditorPreferences(const SettingsRegistry& registry, std::filesystem::path file, const std::filesystem::path& importFile,

@@ -6,6 +6,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/GameExport.h"
+#include "Editor/ModelSize.h"
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectSettingsAction.h"
 #include "Editor/ProjectTemplates.h"
@@ -100,6 +101,44 @@ namespace Strata
 				{ "imported", info.Imported },
 				{ "importError", info.Error },
 				{ "importWarnings", info.Warnings } };
+		}
+
+		// The import Scale a model was imported with (1 for anything else).
+		float GetImportScale(const EditorAssetManager& assets, AssetHandle handle)
+		{
+			const nlohmann::json settings = assets.GetImportSettings(handle);
+			return JsonUtils::GetFloat(settings, "Scale", 1.0f);
+		}
+
+		// The size warning of a measured model (ModelSize::Check), or nothing.
+		std::optional<ModelSize::Warning> CheckModelSize(const EditorAssetManager& assets, AssetHandle handle, const AssetBounds::Result& measured)
+		{
+			if (measured.Pending || !measured.Bounds.IsValid())
+				return std::nullopt;
+			return ModelSize::Check(measured.Bounds.Max - measured.Bounds.Min, GetImportScale(assets, handle));
+		}
+
+		// Measuring a model's size loads it and its meshes: asset.import measures the first this many models it made (an import of
+		// an asset pack's folder loads no more than these).
+		constexpr size_t c_MaxSizeCheckedModels = 16;
+
+		// The models an external import made (each file's own asset), whose sizes asset.import checks: the first
+		// c_MaxSizeCheckedModels of them.
+		std::vector<AssetHandle> GetImportedModels(const EditorAssetManager& assets, const ExternalImport& import)
+		{
+			std::vector<AssetHandle> models;
+			for (const ExternalImportItem& item : import.GetItems())
+			{
+				for (AssetHandle handle : item.Assets)
+				{
+					const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
+					if (metadata && metadata->Type == AssetType::Model && !metadata->IsSubAsset())
+						models.push_back(handle);
+					if (models.size() == c_MaxSizeCheckedModels)
+						return models;
+				}
+			}
+			return models;
 		}
 
 		// asset.import's answer once its imports finished: the items, and a failure (with them in its data) when one failed.
@@ -704,8 +743,10 @@ namespace Strata
 			"An asset's metadata, load state, import errors and warnings, sub-assets, import settings with the description of every setting "
 			"(importSettingsProperties: type, range, options; what asset.setImportSettings accepts) and whether an import is running. Meshes, models "
 			"and prefabs add bounds: {min, max, size}, what they draw around their origin as an instance placed there (skinned characters in their "
-			"rest pose): use it to check a model's size before placing it. When meshes or skeletons it needs are not loaded, asset.info loads them "
-			"and answers once they are in (at most about 300 frames; then boundsPending: true); bounds: false answers at once without bounds.",
+			"rest pose): use it to check a model's size before placing it. Models add warnings: a size whose longest side exceeds 50 m or is under "
+			"1 cm (a file authored in centimetres, or scaled down on export), with suggestedScale, the import Scale that fixes it. When meshes or "
+			"skeletons it needs are not loaded, asset.info loads them and answers once they are in (at most about 300 frames; then boundsPending: "
+			"true); bounds: false answers at once without bounds.",
 			ObjectSchema({ { "asset", AssetSchema("Asset") }, { "bounds", BoolSchema("Add the bounds of meshes, models and prefabs (default true)") } },
 				{ "asset" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -748,7 +789,8 @@ namespace Strata
 				const AssetType type = manager->GetAssetType(handle);
 				if (!bounds || !assets || (type != AssetType::Mesh && type != AssetType::Model && type != AssetType::Prefab))
 					return EditorCommandResult::Ok(std::move(result));
-				auto addBounds = [](nlohmann::json& value, const AssetBounds::Result& measured, bool givenUp)
+				auto addBounds = [](nlohmann::json& value, const AssetBounds::Result& measured, bool givenUp, const std::optional<ModelSize::Warning>& warning,
+					bool model)
 				{
 					if (measured.Bounds.IsValid())
 					{
@@ -763,15 +805,22 @@ namespace Strata
 					}
 					if (givenUp)
 						value["boundsPending"] = true;
+					if (model)
+					{
+						value["warnings"] = warning ? nlohmann::json::array({ warning->Message }) : nlohmann::json::array();
+						if (warning && warning->SuggestedScale)
+							value["suggestedScale"] = *warning->SuggestedScale;
+					}
 				};
+				const bool model = type == AssetType::Model;
 				const AssetBounds::Result measured = context.GetAssetBounds().Measure(*assets, handle);
 				if (!measured.Pending)
 				{
-					addBounds(result, measured, false);
+					addBounds(result, measured, false, model ? CheckModelSize(*assets, handle, measured) : std::nullopt, model);
 					return EditorCommandResult::Ok(std::move(result));
 				}
 				// What it draws loads over the next frames (Measure requested it).
-				return EditorCommandResult::Defer([result = std::move(result), handle, addBounds, frames = 0](EditorContext& context) mutable
+				return EditorCommandResult::Defer([result = std::move(result), handle, addBounds, model, frames = 0](EditorContext& context) mutable
 					-> std::optional<EditorCommandResult>
 				{
 					EditorAssetManager* assets = context.GetAssetManager();
@@ -780,7 +829,7 @@ namespace Strata
 					const AssetBounds::Result measured = context.GetAssetBounds().Measure(*assets, handle);
 					if (measured.Pending && ++frames < c_MaxBoundsFrames)
 						return std::nullopt;
-					addBounds(result, measured, measured.Pending);
+					addBounds(result, measured, measured.Pending, model ? CheckModelSize(*assets, handle, measured) : std::nullopt, model);
 					return EditorCommandResult::Ok(std::move(result));
 				});
 			}, EditorCommandKind::Query, EditorCommandResults::Content, true }));
@@ -790,8 +839,11 @@ namespace Strata
 			"when every import is done. A file goes into `directory` (\" (n)\" added when its name is taken) with the files it reads (a glTF model's "
 			"buffers and images, in a new folder named after it, keeping their layout); a folder goes there with its tree (asset files, their .meta files, "
 			"what its models read). Returns {asset, path, name, type (of the first file's asset), items: [{source, path, folder, assets: [{asset, path, "
-			"type}], error?, rolledBack?}]}. Fails (Failed) when an import failed, with the items in the error's data; the failed files are removed "
-			"again unless keepOnFailure. wait: false answers at once ({importing: true}); asset.info tells when an asset is imported.",
+			"type}], error?, rolledBack?}], warnings, warnedModels}. warnings names models whose size looks like a mistake of units (the longest side beyond 50 m or "
+			"under 1 cm: authored in centimetres, or scaled down on export) with the import Scale that fixes it (asset.setImportSettings); measuring loads "
+			"a model, so only the first 16 models an import made are checked (asset.info checks any); warnedModels lists those models' handles. Fails "
+			"(Failed) when an import failed, with the items in the error's data; the failed files are removed again unless keepOnFailure. wait: false "
+			"answers at once ({importing: true}); asset.info tells when an asset is imported.",
 			ObjectSchema({
 				{ "file", StringSchema("Absolute path of a file to import") },
 				{ "files", { { "type", "array" }, { "items", { { "type", "string" } } }, { "description", "Absolute paths of files to import" } } },
@@ -861,17 +913,49 @@ namespace Strata
 					return EditorCommandResult::Ok({ { "importing", true } });
 
 				const std::weak_ptr<AssetManagerBase> started = assets->weak_from_this();
-				return EditorCommandResult::Defer([import, started](EditorContext& context) -> std::optional<EditorCommandResult>
+				// Once imported, the models' sizes are measured (their meshes load first): at most about c_MaxBoundsFrames frames,
+				// after which a model still loading is left unchecked.
+				std::optional<EditorCommandResult> described;
+				std::vector<AssetHandle> models;
+				return EditorCommandResult::Defer([import, started, described, models, frames = 0](EditorContext& context) mutable
+					-> std::optional<EditorCommandResult>
 				{
 					const Ref<AssetManagerBase> manager = started.lock();
 					EditorAssetManager* current = context.GetAssetManager();
 					if (!manager || manager.get() != current)
 						return EditorCommandResult::Fail("The project was closed before the import finished");
-					if (!import->IsFinished())
+					if (!described)
+					{
+						if (!import->IsFinished())
+							return std::nullopt;
+						if (!import->GetError().empty())
+							return EditorCommandResult::Fail(import->GetError());
+						described = DescribeExternalImport(*current, *import);
+						if (!described->Success)
+							return std::move(*described);
+						models = GetImportedModels(*current, *import);
+					}
+					bool pending = false;
+					for (const AssetHandle model : models)
+						pending = context.GetAssetBounds().Measure(*current, model).Pending || pending;
+					if (pending && ++frames < c_MaxBoundsFrames)
 						return std::nullopt;
-					if (!import->GetError().empty())
-						return EditorCommandResult::Fail(import->GetError());
-					return DescribeExternalImport(*current, *import);
+					// Measured (answered from AssetBounds' cache now).
+					nlohmann::json warnings = nlohmann::json::array();
+					nlohmann::json warned = nlohmann::json::array();
+					for (const AssetHandle model : models)
+					{
+						const AssetBounds::Result measured = context.GetAssetBounds().Measure(*current, model);
+						if (const std::optional<ModelSize::Warning> warning = CheckModelSize(*current, model, measured))
+						{
+							const std::optional<AssetMetadata> metadata = current->GetMetadata(model);
+							warnings.push_back(fmt::format("{}: {}", metadata ? metadata->Path : model.ToString(), warning->Message));
+							warned.push_back(UUIDToJson(model));
+						}
+					}
+					described->Value["warnings"] = std::move(warnings);
+					described->Value["warnedModels"] = std::move(warned);
+					return std::move(*described);
 				});
 			} }));
 

@@ -2,12 +2,16 @@
 
 #include "Editor/EditorCamera.h"
 #include "Editor/PlacementPreview.h"
+#include "Editor/SceneCursor.h"
+#include "Editor/SceneView.h"
 #include "Editor/StreamingView.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportRenderer.h"
+#include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Animation/AnimationEditPose.h>
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Core/Assert.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Math/AABB.h>
 #include <Strata/Renderer/TextureReadback.h>
@@ -16,9 +20,12 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,38 +39,6 @@ namespace Strata
 
 	class EditorContext;
 	class Scene;
-
-	// The image size of the Game view (GameViewPanel): the panel's, an aspect ratio, a fixed size, or what the game asked
-	// for (IGameWindow::SetResolution).
-	enum class GameViewMode : uint8_t
-	{
-		Free = 0,       // Fills the panel
-		Aspect16x9,     // The largest image of that aspect inside the panel, letterboxed
-		Aspect16x10,
-		Aspect4x3,
-		Aspect21x9,
-		Fixed1920x1080, // Renders at exactly those pixels, scaled to fit the panel
-		Fixed1280x720,  // The export's default window
-		Custom,         // GameViewSettings::Width x Height, scaled to fit
-		GameRequest     // The resolution the running game asked for (Free while it asked for none)
-	};
-	// "free", "16:9", "16:10", "4:3", "21:9", "1920x1080", "1280x720", "custom", "game".
-	const char* GameViewModeToString(GameViewMode mode);
-	std::optional<GameViewMode> GameViewModeFromString(std::string_view text);
-
-	// The edit pose as viewport settings and commands name it: "rest" or "clipStart".
-	const char* AnimationEditPoseToString(AnimationEditPose pose);
-	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text);
-
-	struct GameViewSettings
-	{
-		static constexpr uint32_t c_MinSize = 16;
-		static constexpr uint32_t c_MaxSize = 8192;
-
-		GameViewMode Mode = GameViewMode::Free;
-		uint32_t Width = 1280;  // GameViewMode::Custom
-		uint32_t Height = 720;
-	};
 
 	// Where the Game view shows its image inside its area (UI units, relative to the area) and the pixels it renders.
 	// An empty RenderSize: nothing to render (an empty area).
@@ -84,69 +59,6 @@ namespace Strata
 	// The fixed pixel size of the mode (fixed sizes, Custom, GameRequest with a request), or nothing.
 	std::optional<glm::uvec2> GetGameViewFixedSize(const GameViewSettings& settings, const std::optional<glm::uvec2>& gameRequest);
 
-	// Viewport options saved with the project's editor state.
-	struct ViewportSettings
-	{
-		static constexpr float c_MaxTranslateSnap = 10000.0f;
-		static constexpr float c_MaxRotateSnap = 360.0f;
-		static constexpr float c_MaxScaleSnap = 100.0f;
-
-		bool ShowGrid = true;
-		bool ShowSelectionOutline = true;
-		bool ShowSceneGizmos = true; // Light, camera and collider shapes
-		// Collider shapes of every entity; off, only those of the selection (and its descendants), so scenes with thousands
-		// of colliders stay readable and cheap.
-		bool AllColliders = false;
-		bool ShowStats = false;      // Frame time, draw calls and loading assets over the image
-		// Editor views (the editor camera while the game is not playing, see ViewportView::EditorView) light scenes that
-		// have no light of their own with a preview sun and sky (SceneRenderOptions::PreviewEnvironment).
-		bool PreviewLighting = true;
-		// Editor views draw the game's screen-space UI (its HUD text and UI canvases), and a click selects a UI element; off, it
-		// does not cover the scene being edited.
-		bool ShowGameUI = false;
-		// The 2D canvas mode (edit mode): the viewport shows a game UI canvas at its reference aspect ratio, through the
-		// scene's camera with its UI, to place and size UI elements with handles (Panels/CanvasModeView).
-		bool CanvasMode = false;
-		GizmoOperation Gizmo = GizmoOperation::Translate;
-		GizmoSpace Space = GizmoSpace::World;
-		// Gizmo drags snap to the steps below while this is on; holding Ctrl inverts it for a drag.
-		bool Snap = false;
-		// Snapping steps: world units, degrees and scale factor.
-		float TranslateSnap = 0.5f;
-		float RotateSnap = 15.0f;
-		float ScaleSnap = 0.1f;
-		// The selection outline's display color. Not saved: the editor's theme sets it (its accent).
-		glm::vec4 SelectionColor = SceneRenderOptions().SelectionColor;
-		// The colors of the ghost of an asset dragged over the Scene view (PlacementPreview). Not saved: the editor's theme sets
-		// them.
-		PlacementColors Placement = PlacementColors::Default();
-		// Colors the image by streaming state or level of detail (StreamingView), in every view of the viewport, the game
-		// view too.
-		ViewportDebugView DebugView = ViewportDebugView::None;
-		// The debug views' colors. Not saved: the editor's theme sets them.
-		ViewportDebugColors DebugColors;
-		// While the edited scene is a world (or the game streams one): the squares of the cells loading, loaded and unloading
-		// around the camera, colored by state (CellBoundsOverlay).
-		bool CellBounds = false;
-		// The Game view's image size.
-		GameViewSettings GameView;
-		// The Scene view looks through the scene's primary camera (with the editor's overlays) instead of the editor camera
-		// ("Game camera", F8).
-		bool PilotGameCamera = false;
-		// What skinned characters of the edited scene show while it does not play (AnimationPreview::SetEditPose): their
-		// skeleton's rest pose, or the first frame of what they play on start. Every view of the edited scene follows it.
-		AnimationEditPose EditPose = AnimationEditPose::Rest;
-		// What the Scene view draws the editor camera with (ResolveViewportQuality): the project's Graphics Quality, or a
-		// preset of this editor's for the view, the person's machine apart from the project's choice. The Game view and the
-		// scene's camera always draw at the game's quality (EditorContext::GetGameQuality: the project's, with the players'
-		// options while playing), also in the Scene view ("Game camera", the canvas mode: GetSceneViewQuality).
-		ViewportQuality Quality = ViewportQuality::Project;
-
-		nlohmann::json ToJson() const;
-		// Applies a ToJson document; absent values keep their current value. Fails (changing nothing) on invalid values.
-		bool FromJson(const nlohmann::json& json, std::string* outError = nullptr);
-	};
-
 	// Where the viewport panel shows the rendered image: its rectangle in UI units (ImGui coordinates, screen points) and
 	// the framebuffer pixels per unit (above 1 on Retina and other high-density displays). The image is rendered at its
 	// pixel size; mouse positions convert to pixels of it.
@@ -165,46 +77,131 @@ namespace Strata
 		static glm::vec2 ChoosePixelScale(const glm::vec2& viewportScale, const glm::vec2& displayScale);
 	};
 
-	// How a click in the viewport changes the selection.
-	enum class ViewportPickMode : uint8_t
+	// Where a view of the layout shows in the Scene view's image area (EditorViewport::ComputeViewRects).
+	struct SceneViewRect
 	{
-		Replace = 0, // Select the clicked entity only; clicking empty space clears the selection
-		Toggle,      // Ctrl: add or remove the clicked entity
-		Add          // Shift: add the clicked entity
+		uint32_t Slot = 1;
+		glm::vec2 Min = { 0.0f, 0.0f };
+		glm::vec2 Size = { 0.0f, 0.0f };
+
+		bool operator==(const SceneViewRect&) const = default;
 	};
 
-	// The editor's view of its scene, independent of any UI: the editor camera, the viewport settings, the renderers of
-	// the viewport and of captures (created on first use; they need a GPU), and click picking. Owned by EditorContext;
-	// the ImGui viewport panel draws it and feeds it input. Main thread only.
+	// Up to four values, one per view, held in place: the panel asks for the shown views and their rectangles every frame,
+	// which allocates nothing this way. Iterates like a standard container.
+	template<typename T>
+	class SceneViewList
+	{
+	public:
+		static constexpr uint32_t c_Capacity = 4;
+
+		SceneViewList() = default;
+		SceneViewList(std::initializer_list<T> values)
+		{
+			for (const T& value : values)
+				Add(value);
+		}
+
+		// Values past the capacity are a programming error: they assert and are dropped.
+		void Add(const T& value)
+		{
+			ST_ASSERT(m_Count < c_Capacity, "A layout shows at most {} views", c_Capacity);
+			if (m_Count < c_Capacity)
+				m_Values[m_Count++] = value;
+		}
+
+		uint32_t size() const { return m_Count; }
+		bool empty() const { return m_Count == 0; }
+		const T& front() const { return m_Values[0]; }
+		const T& operator[](uint32_t index) const { return m_Values[index]; }
+		T* begin() { return m_Values.data(); }
+		T* end() { return m_Values.data() + m_Count; }
+		const T* begin() const { return m_Values.data(); }
+		const T* end() const { return m_Values.data() + m_Count; }
+
+		bool operator==(const SceneViewList& other) const { return std::equal(begin(), end(), other.begin(), other.end()); }
+	private:
+		std::array<T, c_Capacity> m_Values {};
+		uint32_t m_Count = 0;
+	};
+
+	using SceneViewSlots = SceneViewList<uint32_t>;
+	using SceneViewRects = SceneViewList<SceneViewRect>;
+
+	// The editor's view of its scene, independent of any UI: four views (SceneView: a camera, settings and renderer each) of
+	// which the layout shows one, two or four, the tools' settings they share, the renderers of the Game view and of
+	// captures (created on first use; they need a GPU), and click picking. Owned by EditorContext; the ImGui viewport panel
+	// draws it and feeds it input. Main thread only.
 	class EditorViewport
 	{
 	public:
-		static constexpr uint32_t c_DefaultWidth = 1280;
-		static constexpr uint32_t c_DefaultHeight = 720;
-		// A pick whose GPU readback has not finished after this long is dropped (a lost or hung device).
-		static constexpr std::chrono::seconds c_PickTimeout { 5 };
+		static constexpr uint32_t c_MaxViews = 4;
+		static constexpr uint32_t c_DefaultWidth = SceneView::c_DefaultWidth;
+		static constexpr uint32_t c_DefaultHeight = SceneView::c_DefaultHeight;
+		// The split between sub-views (a fraction of the image area) stays within these.
+		static constexpr float c_MinSplit = 0.05f;
+		static constexpr float c_MaxSplit = 0.95f;
 
-		EditorViewport() = default;
+		EditorViewport();
 		~EditorViewport();
 
 		EditorViewport(const EditorViewport&) = delete;
 		EditorViewport& operator=(const EditorViewport&) = delete;
 
-		EditorCamera& GetCamera() { return m_Camera; }
-		const EditorCamera& GetCamera() const { return m_Camera; }
-		ViewportSettings& GetSettings() { return m_Settings; }
-		const ViewportSettings& GetSettings() const { return m_Settings; }
+		// A view by its slot (1 to c_MaxViews; others assert and give slot 1).
+		SceneView& GetView(uint32_t slot);
+		const SceneView& GetView(uint32_t slot) const;
+		// The view the toolbar's chips, the keys of no hovered view and commands without `view` act on: one the layout shows.
+		SceneView& GetActiveView() { return GetView(m_ActiveView); }
+		const SceneView& GetActiveView() const { return GetView(m_ActiveView); }
+		uint32_t GetActiveViewSlot() const { return m_ActiveView; }
+		// False (nothing changes) for a slot outside 1 to c_MaxViews or one the layout does not show.
+		bool SetActiveView(uint32_t slot);
 
-		// Pixel size of the image the viewport panel shows (zero while it is hidden). Captures default to it.
-		void SetSize(const glm::uvec2& size) { m_Size = size; }
-		const glm::uvec2& GetSize() const { return m_Size; }
-		// The panel's aspect ratio, or the default capture size's while the panel has no size.
-		float GetAspectRatio() const;
+		// The active view's camera and settings: what code that knows one view means (the Inspector, the world's streaming
+		// around the camera, the canvas mode, thumbnails).
+		EditorCamera& GetCamera() { return GetActiveView().GetCamera(); }
+		const EditorCamera& GetCamera() const { return GetActiveView().GetCamera(); }
+		ViewportSettings& GetSettings() { return GetActiveView().GetSettings(); }
+		const ViewportSettings& GetSettings() const { return GetActiveView().GetSettings(); }
+		// The tools' settings (the gizmo, the edit pose, the Game view's size, the theme's colors), shared by every view.
+		ViewportToolSettings& GetToolSettings() { return m_ToolSettings; }
+		const ViewportToolSettings& GetToolSettings() const { return m_ToolSettings; }
 
-		// Renderer of the viewport panel (the Scene view), of the Game view, and a separate one for captures (any size, any
-		// camera): each keeps render targets of its own size. Created on first use; null without an initialized renderer
-		// (headless editors). HasGameRenderer says whether the Game view's exists, without creating it.
-		ViewportRenderer* GetRenderer();
+		// The layout and the views it shows. Quad returns, when left, to the layout it was entered from. A view a layout shows
+		// after another layout or none showed it (GetPreparedLayout) takes that layout's role, as Blender's: Side by Side 2 Top;
+		// Stacked 2 Front; Quad 2 Top, 3 Front, 4 Right, their rotation locked; orthographic, at view 1's target and distance,
+		// so it shows what view 1 is working on. Any other view keeps its camera (Quad, Single, Quad again: the quad's views as
+		// they were). Ends a maximized view.
+		SceneLayout GetLayout() const { return m_Layout; }
+		void SetLayout(SceneLayout layout);
+		// The layout Quad was entered from (Single when it was not entered).
+		SceneLayout GetLayoutBeforeQuad() const { return m_LayoutBeforeQuad; }
+		// Shows one view alone and back (Blender's Ctrl+Space): a maximized view shows alone until the next call, which returns
+		// to the layout it was maximized from. False (nothing changes) for a view the layout does not show.
+		bool ToggleMaximized(uint32_t slot);
+		// The layout a maximized view returns to; nothing while no view is maximized.
+		std::optional<SceneLayout> GetMaximizedFrom() const { return m_MaximizedFrom; }
+		// The views shown, in slot order: by the layout, or the maximized view alone.
+		SceneViewSlots GetShownViews() const;
+		// The views a layout shows, in slot order.
+		static SceneViewSlots GetLayoutViews(SceneLayout layout);
+		bool IsViewShown(uint32_t slot) const;
+		// The split between the sub-views as fractions of the image area (x: the column, y: the row), each within c_MinSplit
+		// and c_MaxSplit.
+		const glm::vec2& GetSplit() const { return m_Split; }
+		void SetSplit(const glm::vec2& split);
+		// Where each shown view goes in an image area at `min` of `size` (UI units), a `gap` between sub-views: by the layout
+		// and the split, whole units.
+		// Each sub-view keeps at least `minViewSize` across while the area has room for two (the split is then moved, not
+		// stored).
+		SceneViewRects ComputeViewRects(const glm::vec2& min, const glm::vec2& size, float gap, float minViewSize = 0.0f) const;
+		// Changes when the layout, the split, the active or the maximized view change (the panel's and tests' cue).
+		uint64_t GetLayoutVersion() const { return m_LayoutVersion; }
+
+		// Renderers of the Game view and a separate one for captures (any size, any camera): each keeps render targets of its
+		// own size. Created on first use; null without an initialized renderer (headless editors). HasGameRenderer says
+		// whether the Game view's exists, without creating it.
 		ViewportRenderer* GetGameRenderer();
 		bool HasGameRenderer() const { return m_GameRenderer != nullptr; }
 		ViewportRenderer* GetCaptureRenderer();
@@ -213,8 +210,8 @@ namespace Strata
 		// as the capture renderer's), so that frames the editor draws never change. Shared: a capture holds the one it renders
 		// with until it finished, also when a capture with other switches replaced it here.
 		Ref<ViewportRenderer> GetSwitchedCaptureRenderer(const CaptureRendererSwitches& switches);
-		// The viewport panel's renderer when it exists (never created here).
-		const ViewportRenderer* FindRenderer() const { return m_Renderer.get(); }
+		// The active view's renderer when it exists (never created here).
+		const ViewportRenderer* FindRenderer() const { return GetActiveView().FindRenderer(); }
 		// The Game view's renderer when it exists (never created here).
 		const ViewportRenderer* FindGameRenderer() const { return m_GameRenderer.get(); }
 		// Pixel size of the image the Game view renders (zero while it is hidden or closed). Captures of the scene's camera
@@ -222,74 +219,86 @@ namespace Strata
 		void SetGameViewSize(const glm::uvec2& size) { m_GameViewSize = size; }
 		const glm::uvec2& GetGameViewSize() const { return m_GameViewSize; }
 
-		// Frames the entities (with their descendants) in the editor camera, or the whole scene when the span is empty.
-		// False (camera unchanged) when there is nothing to frame.
-		bool Focus(EditorContext& context, std::span<const Entity> entities);
-		// The first view of the active scene: looks along the scene's primary camera (keeping the editor camera's
-		// orientation when there is none) and fits the scene's renderable content into the view (EditorCamera::FitBounds).
-		// outPendingMeshes receives meshes that were still loading (placeholder boxes stood in for them). False (camera
-		// unchanged) for a scene without active entities.
-		bool FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes = nullptr);
-
-		// The editor camera of each scene asset the project has shown, so every scene opens with the view it was left
-		// with. Stores the current camera for `scene` (nothing for an invalid handle).
+		// Moves view `slot`'s camera to view 1's target, distance and clip planes, keeping its axis, projection and lock: how a
+		// view the layout shows starts on a scene it has no camera of.
+		void CenterOnFirstView(uint32_t slot);
+		// Every view's camera of `scene` (SceneView::StoreSceneCamera), and the 3D cursor while it shows.
 		void StoreSceneCamera(AssetHandle scene);
-		// Switches to the camera stored for `scene`. False (camera unchanged) when there is none.
-		bool RestoreSceneCamera(AssetHandle scene);
-		bool HasSceneCamera(AssetHandle scene) const { return m_SceneCameras.contains(scene); }
-		// Forgets the cameras of scenes for which `keep` returns false (deleted scene assets).
+		// Every view takes its camera of `scene`: the slots without one are listed in outFrame (to be framed). True when slot 1
+		// had one.
+		bool RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame = nullptr);
+		bool HasSceneCamera(AssetHandle scene) const { return GetView(1).HasSceneCamera(scene); }
+		// Cameras and 3D cursors of scenes `keep` rejects go.
 		void PruneSceneCameras(const std::function<bool(AssetHandle)>& keep);
 
-		// Starts picking the entity at a pixel of the viewport renderer's last frame (a GPU readback, finished by
-		// UpdatePicking over the next frames). imageSize is the pixel size of the image the click was on: when the
-		// renderer's last frame has another size (the panel is being resized), the pixel would point elsewhere and the
-		// click is not picked. Replaces a pending pick. False when no pick was started.
-		bool RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode);
-		bool IsPickPending() const { return m_Pick != nullptr; }
-		// Once per frame: applies a finished pick to the selection. Picks of a scene that is no longer active (play mode
-		// started or stopped meanwhile) are dropped.
+		// The Scene view's 3D cursor (Editor/SceneCursor) of the edited scene. Each scene keeps its own: StoreSceneCamera keeps
+		// it, RestoreSceneCursor takes the one of the scene that opens (hidden at the origin for a scene without one).
+		SceneCursor& GetCursor() { return m_Cursor; }
+		const SceneCursor& GetCursor() const { return m_Cursor; }
+		void RestoreSceneCursor(AssetHandle scene);
+		const std::map<AssetHandle, SceneCursor>& GetSceneCursors() const { return m_SceneCursors; }
+
+		// A pick of any view is pending.
+		bool IsPickPending() const;
+		// Once per frame: every view's finished pick.
 		void UpdatePicking(EditorContext& context);
 		// Changes the selection as a click on `entity` (invalid: empty space) does in the given mode.
 		static void ApplyPick(EditorContext& context, Entity entity, ViewportPickMode mode);
 
+		// Once per frame: views hidden for SceneView::c_HiddenViewReleaseSeconds let their GPU memory go (by the clock, which
+		// tests set: SetClock); the views a maximized view hides count as shown while it shows. The number of views released
+		// now.
+		uint32_t ReleaseHiddenViews();
+		// The clock ReleaseHiddenViews reads (steady_clock::now when empty), and the panel's views are shown by.
+		void SetClock(std::function<SceneView::Clock::time_point()> clock) { m_Clock = std::move(clock); }
+		SceneView::Clock::time_point Now() const { return m_Clock ? m_Clock() : SceneView::Clock::now(); }
+
 		// Editor state saved per project: {"Strata": {"Format": "EditorViewport", ...}, "Camera": {...},
-		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}}. "Camera" is the current camera (all that files written
-		// before per-scene cameras hold); loading a file without "Cameras" keeps it for the first scene that opens without
-		// a camera of its own.
+		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}} for slot 1 (its ViewportSettings and the ViewportToolSettings,
+		// flat, as before the views), "Views": [{"View": 2, ...}] for the other slots (SceneView::ToJson), "Layout",
+		// "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or null) and "Cursors" ({"<scene handle>":
+		// SceneCursor::ToJson}, the scenes' 3D cursors that show). Older editors still read it: they skip the keys they do not
+		// know, the Resize tool is saved as "ResizeTool": true beside the "Gizmo" T returns to, and the Top and Bottom views'
+		// pitch within +-89 (their "Axis" restores it). "Camera" is slot 1's current camera (all that files written before
+		// per-scene cameras hold); loading a file without "Cameras" keeps it for the first scene that opens without a camera of
+		// its own. Missing keys keep their defaults; a "View" outside 2 to 4 or any invalid value fails the load, changing
+		// nothing.
 		nlohmann::json ToJson() const;
 		bool FromJson(const nlohmann::json& json, std::string* outError = nullptr);
+		// The "Settings" object: slot 1's view settings and the tools' settings, in one flat object.
+		nlohmann::json GetSettingsJson() const;
 		bool Save(const std::filesystem::path& path, std::string* outError = nullptr) const;
 		bool Load(const std::filesystem::path& path, std::string* outError = nullptr);
-		// Default camera and settings, no scene cameras (another project is opened).
+		// Default views, layout and settings, no scene cameras (another project is opened).
 		void ResetState();
 
-		// What an asset dragged over the Scene view would do if dropped now: fed by the Scene view's panel, drawn by its
-		// renderer (only there: captures never show it).
+		// What an asset dragged over the Scene view would do if dropped now: fed by the Scene view's panel, drawn by the
+		// renderer of the view under the pointer (only there: captures never show it).
 		PlacementPreview& GetPlacementPreview() { return m_PlacementPreview; }
 		const PlacementPreview& GetPlacementPreview() const { return m_PlacementPreview; }
 	private:
-		struct PendingPick
-		{
-			Scope<TextureReadback> Readback;
-			std::weak_ptr<Scene> PickedScene;
-			ViewportPickMode Mode = ViewportPickMode::Replace;
-			std::chrono::steady_clock::time_point Requested;
-		};
+		// Gives a view `layout` shows its role there (axis and lock) at view 1's target.
+		void PrepareView(SceneView& view, SceneLayout layout);
+		// The active view stays a shown one.
+		void KeepActiveViewShown();
 	private:
-		EditorCamera m_Camera;
-		std::map<AssetHandle, EditorCamera> m_SceneCameras;
-		// The camera of a state file without per-scene cameras, for the first scene that opens without one.
-		std::optional<EditorCamera> m_UnassignedCamera;
-		ViewportSettings m_Settings;
-		glm::uvec2 m_Size = { 0, 0 };
+		std::array<SceneView, c_MaxViews> m_Views;
+		uint32_t m_ActiveView = 1;
+		SceneLayout m_Layout = SceneLayout::Single;
+		SceneLayout m_LayoutBeforeQuad = SceneLayout::Single;
+		std::optional<SceneLayout> m_MaximizedFrom;
+		glm::vec2 m_Split = { 0.5f, 0.5f };
+		uint64_t m_LayoutVersion = 0;
+		ViewportToolSettings m_ToolSettings;
 		glm::uvec2 m_GameViewSize = { 0, 0 };
-		Scope<ViewportRenderer> m_Renderer;
+		std::function<SceneView::Clock::time_point()> m_Clock;
 		Scope<ViewportRenderer> m_GameRenderer;
 		Scope<ViewportRenderer> m_CaptureRenderer;
 		Ref<ViewportRenderer> m_SwitchedCaptureRenderer;
 		CaptureRendererSwitches m_CaptureSwitches; // m_SwitchedCaptureRenderer's
-		Scope<PendingPick> m_Pick;
 		PlacementPreview m_PlacementPreview;
+		SceneCursor m_Cursor;
+		std::map<AssetHandle, SceneCursor> m_SceneCursors;
 	};
 
 }

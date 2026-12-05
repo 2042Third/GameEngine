@@ -175,9 +175,19 @@ namespace Strata
 
 		PoseNode* root = static_cast<PoseNode*>(m_Nodes[static_cast<size_t>(m_Definition->GetRootNode())]);
 		if (!root->IsInitialized())
-			root->Initialize(m_Context, SyncTrackTime());
+			root->Initialize(m_Context, m_StartTime);
 		m_LastResult = root->Update(m_Context);
 		return m_LastResult;
+	}
+
+	SyncTrackTime AnimationGraphInstance::GetRootTime() const
+	{
+		if (!m_Valid)
+			return SyncTrackTime();
+		const PoseNode* root = static_cast<const PoseNode*>(m_Nodes[static_cast<size_t>(m_Definition->GetRootNode())]);
+		if (!root->IsInitialized())
+			return SyncTrackTime();
+		return root->GetSyncTrack().GetTime(root->GetCurrentTime());
 	}
 
 	PoseTaskStageContext AnimationGraphInstance::MakeStageContext(const AnimationTransform& worldTransform)

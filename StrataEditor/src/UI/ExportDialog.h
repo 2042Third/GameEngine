@@ -49,7 +49,8 @@ namespace Strata
 		void DrawProgress(EditorPanelContext& context, float width);
 		void DrawOutcome(float width);
 		void StartExport(EditorPanelContext& context);
-		// Follows the running export the dialog did not start (shown while the dialog is open) and takes its outcome.
+		// Follows the export the dialog did not start (shown while the dialog is open) and takes its outcome: one running, or
+		// one that started while the dialog was showing, also when it ended between two of the dialog's frames.
 		void WatchExports(EditorPanelContext& context);
 		// Why the directory cannot receive the export (CheckExportDirectory), or empty. Checked when the text, or the project,
 		// changed since the last check and when the dialog opens, not every frame: the check asks the file system, which can
@@ -83,6 +84,10 @@ namespace Strata
 		std::filesystem::path m_ExportedDirectory;
 		// A running export that a command or an agent started, shown until it ends (EditorContext keeps it alive).
 		std::weak_ptr<GameExport> m_Watched;
+		// The export the context held when the dialog last looked, and whether the dialog was showing then: an export other
+		// than it started since.
+		std::weak_ptr<GameExport> m_LastSeen;
+		bool m_WasShowing = false;
 	};
 
 }

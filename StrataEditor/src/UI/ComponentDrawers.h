@@ -73,12 +73,13 @@ namespace Strata
 			std::string_view ProbeKey;  // The row's ItemProbe key ("Inspector.<Component>.<Property>")
 		};
 
-		// Draws a property's value in place of its generic widget, where an edit means more than setting the property (a
-		// generic slot: a component drawer draws above all the rows instead).
-		using PropertyDrawer = std::function<void(EditorContext& context, const PropertyDrawContext& row)>;
+		// Draws a property's value in place of its generic widget, where an edit means more than setting the property or a
+		// value is better chosen than typed (a generic slot: a component drawer draws above all the rows instead). Returns
+		// whether it drew the value: false leaves the row to the generic widget (nothing better to offer for it now).
+		using PropertyDrawer = std::function<bool(EditorContext& context, const PropertyDrawContext& row)>;
 
-		// The drawers by component type (ComponentInfo::TypeId) and property name: the editor's own (PostProcess's TAAPreset)
-		// and those registered later.
+		// The drawers by component type (ComponentInfo::TypeId) and property name: the editor's own (PostProcess's TAAPreset,
+		// AttachToJoint's Joint) and those registered later.
 		class PropertyDrawers
 		{
 		public:
@@ -90,7 +91,12 @@ namespace Strata
 		// PostProcess's TAAPreset: one component.set per choice (one undo step). Sharp and Original set the preset alone, so
 		// tuned values survive a look at a preset; Custom also writes where Custom starts from
 		// (GetTemporalAntiAliasingCustomStart), unless the selected entities would start from different values.
-		void DrawTemporalAntiAliasingPreset(EditorContext& context, const PropertyDrawContext& row);
+		bool DrawTemporalAntiAliasingPreset(EditorContext& context, const PropertyDrawContext& row);
+
+		// AttachToJoint's Joint: a NameCombo of the joints of the skeleton of the animator the entities attach to (one
+		// component.set per choice). Left to the text field while there is no such skeleton (no animator, its skeleton not
+		// loaded), the entities attach to different animators or name different joints, or the row is disabled.
+		bool DrawAttachedJoint(EditorContext& context, const PropertyDrawContext& row);
 
 		// The UIRect's drawer: notices (outside a canvas, a nested canvas), the anchor preset grid with its Pivot and Position
 		// toggles, and the rect in pixels at the game's screen. While the selection stretches along an axis it places the

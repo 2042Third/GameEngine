@@ -1,5 +1,6 @@
 #include "UI/PropertyWidgets.h"
 
+#include "Editor/NumericExpression.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -11,6 +12,7 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Scene/Entity.h>
+#include <Strata/Scene/PhysicsLayerSettings.h>
 #include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
@@ -18,6 +20,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -45,6 +48,8 @@ namespace Strata
 		constexpr const char* c_MixedText = "--";
 		constexpr const char* c_Ellipsis = "\xE2\x80\xA6";
 		constexpr const char* c_AxisNames[] = { "X", "Y", "Z", "W" };
+		// What a number field must show side by side with the others of its row (DrawAxisFields), else the row stacks.
+		constexpr const char* c_FiveDigits = "00000";
 		constexpr const char* c_ChannelNames[] = { "R", "G", "B", "A" };
 		// A color's channel fields narrower than this many text heights (beside their labels) could not be read: the color
 		// is then shown as a swatch across the field, and its channels are edited in its picker.
@@ -60,10 +65,17 @@ namespace Strata
 		constexpr float c_SliderHandleRadiusInFrames = 0.26f;
 		constexpr float c_SliderTrackThicknessInFrames = 0.14f;
 		constexpr float c_SliderDragSpeedPerRange = 0.005f;
-		// The property tables' columns: labels and values, as shares of the width (the user resizes them for every table of
-		// a panel at once).
-		constexpr float c_LabelColumnWeight = 0.42f;
-		constexpr float c_ValueColumnWeight = 0.58f;
+		// The property tables' columns: the labels as wide as the longest label the window's tables show (between these
+		// limits: text heights, and a share of the width), until the user drags the divider (for every table of a panel at
+		// once); the values take the rest.
+		constexpr float c_InitialLabelColumnShare = 0.42f;
+		constexpr float c_MinLabelColumnInFontSizes = 4.0f;
+		constexpr float c_MaxLabelColumnShare = 0.5f;
+		// The label column keeps a vector's fields their room only while it is still this wide (common labels such as "Max
+		// Contacts" show whole); a narrower Inspector stacks its vectors instead of cutting every label.
+		constexpr float c_ReadableLabelColumnInFontSizes = 7.0f;
+		// Pixels the table's inner border and rounding take from its columns.
+		constexpr float c_TableBorderAllowance = 2.0f;
 		// The smallest size limit a PowerOfTwoLimit property offers, in pixels.
 		constexpr uint32_t c_SmallestSizeLimit = 32;
 
@@ -101,10 +113,11 @@ namespace Strata
 			return key;
 		}
 
-		// A number as people write it: up to three decimals without trailing zeros ("0.8", "-4", "12.375"), never "-0".
-		std::string FormatNumber(float value)
+		// A number as people write it: up to `decimals` (three) decimals without trailing zeros ("0.8", "-4", "12.375"), never
+		// "-0".
+		std::string FormatNumber(float value, int decimals = 3)
 		{
-			std::string text = fmt::format("{:.3f}", ToShown(value));
+			std::string text = fmt::format("{:.{}f}", ToShown(value), decimals);
 			if (text.find('.') != std::string::npos)
 			{
 				while (text.back() == '0')
@@ -134,48 +147,285 @@ namespace Strata
 			return std::string(text.substr(0, length)) + c_Ellipsis;
 		}
 
+		// A number as wide as `width` allows: `full` (FormatNumber's) when it fits, else with its decimals dropped one by one
+		// (rounding) until it fits, never its integer part, which shows whole even where it does not fit ("12.4" for 12.375 in
+		// a narrow field, "1235" for 1234.5 in one narrower still). Only numbers that do not fit are formatted again.
+		std::string FitNumber(float value, const std::string& full, float width)
+		{
+			if (ImGui::CalcTextSize(full.c_str()).x <= width)
+				return full;
+			for (int decimals = 2; decimals > 0; decimals--)
+			{
+				std::string text = FormatNumber(value, decimals);
+				if (ImGui::CalcTextSize(text.c_str()).x <= width)
+					return text;
+			}
+			return FormatNumber(value, 0);
+		}
+
+		// Typing into a number field (one field at a time, as one has the keyboard): a click without movement on a field, or
+		// Tab from the field before it, replaces its drag with a text field whose text is evaluated as an expression
+		// (NumericExpression: "2*3", "+0.5" from the current value, "150cm") when it is confirmed: Enter, Tab (which then types
+		// into the next field of its row) or a click elsewhere. Escape, or a text that is no expression, leaves the value.
+		// Typing belongs to what the fields edited when it started (UI::SetTypingTarget: the Inspector's selection): once they
+		// edit something else, or the field was not drawn in a frame (its panel or section closed), it ends without writing, so
+		// a text typed for one entity never lands on another.
+		struct NumberTyping
+		{
+			ImGuiID Field = 0;   // The field typed into; 0: none
+			ImGuiID Pending = 0; // A field that types from the next frame it draws on (Tab moved there)
+			std::string Text;
+			std::string Initial;
+			uint64_t Target = 0;  // What the fields edited when typing started
+			int StartFrame = 0;
+			double StartTime = 0.0;
+			int DrawnFrame = 0;   // The last frame the field (or, while Pending, the field before it) was drawn in
+			bool Activated = false;
+		};
+		NumberTyping s_Typing;
+		uint64_t s_TypingTarget = 0;
+
+		// How many frames a field may take to receive the keyboard focus it asked for before it stops typing (something else
+		// took the focus in between).
+		constexpr int c_TypingFocusFrames = 3;
+
+		struct TypingResult
+		{
+			bool Typing = false;          // The field showed its text field this frame
+			std::optional<double> Value;  // The value confirmed this frame, when it changed
+			bool Ended = false;           // Typing ended this frame (confirmed, Escape or a text that is no expression)
+			bool Tab = false;             // It ended on Tab: the next field of the row types next
+		};
+
+		std::string FormatTypedNumber(double value, bool integer)
+		{
+			return integer ? fmt::format("{}", static_cast<int64_t>(value)) : FormatNumber(static_cast<float>(value));
+		}
+
+		void StartTyping(ImGuiID field, double current, bool integer, bool mixed)
+		{
+			s_Typing.Field = field;
+			s_Typing.Pending = 0;
+			s_Typing.Text = mixed ? std::string() : FormatTypedNumber(current, integer);
+			s_Typing.Initial = s_Typing.Text;
+			s_Typing.Target = s_TypingTarget;
+			s_Typing.StartFrame = ImGui::GetFrameCount();
+			s_Typing.StartTime = ImGui::GetTime();
+			s_Typing.DrawnFrame = s_Typing.StartFrame;
+			s_Typing.Activated = false;
+		}
+
+		// Typing (or a typing Tab moved to a field) whose field was not drawn in the frame before ends without writing: its
+		// panel hid or its section closed, and it would otherwise start again whenever a field of that id is drawn.
+		void DropStaleTyping()
+		{
+			if ((s_Typing.Field != 0 || s_Typing.Pending != 0) && s_Typing.DrawnFrame < ImGui::GetFrameCount() - 1)
+			{
+				s_Typing.Field = 0;
+				s_Typing.Pending = 0;
+			}
+		}
+
+		int OnTypingCallback(ImGuiInputTextCallbackData* data)
+		{
+			// ImGuiInputTextFlags_CallbackCompletion: Tab was pressed in the field (the field owns Tab, so it moves no focus).
+			if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion)
+				*static_cast<bool*>(data->UserData) = true;
+			return 0;
+		}
+
+		// The value a confirmed text gives: the expression's, within [min, max] (whole for integers); nothing when it is no
+		// expression, takes a unit the field does not, works on the current value of a field whose values differ between the
+		// selected entities (each has its own: "+0.5" would set them all to the first one's plus a half), or is beyond what the
+		// field's type holds.
+		std::optional<double> EvaluateTyped(std::string_view text, double current, bool integer, double min, double max, bool mixed,
+			NumericExpression::Units units)
+		{
+			if (mixed && NumericExpression::IsRelative(text))
+				return std::nullopt;
+			std::optional<double> value = NumericExpression::Evaluate(text, current, integer ? NumericExpression::Units::None : units);
+			if (!value)
+				return std::nullopt;
+			const double limit = integer ? static_cast<double>(std::numeric_limits<int64_t>::max()) : static_cast<double>(FLT_MAX);
+			if (std::abs(*value) > limit)
+				return std::nullopt;
+			if (integer)
+				*value = std::round(*value);
+			return std::clamp(*value, min, max);
+		}
+
+		// Keeps the whole text selected while the click that started typing becomes a double click (people typed with a double
+		// click before): InputText would select one word of it, and '.' ends a word ("1.25" typed over as "3" would give
+		// "3.25").
+		void KeepTypedTextSelected(ImGuiID inputId)
+		{
+			if (ImGui::GetTime() - s_Typing.StartTime > static_cast<double>(ImGui::GetIO().MouseDoubleClickTime)
+				|| !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+				return;
+			if (ImGuiInputTextState* state = ImGui::GetInputTextState(inputId))
+				state->SelectAll();
+		}
+
+		// Draws the text field of the number field `field` (id `id`, `width` wide) while it types, and ends typing as it is
+		// confirmed or cancelled.
+		TypingResult DrawTyping(ImGuiID field, const char* id, double current, bool integer, double min, double max, bool mixed, float width,
+			NumericExpression::Units units)
+		{
+			TypingResult result;
+			DropStaleTyping();
+			if (s_Typing.Pending == field)
+				StartTyping(field, current, integer, mixed);
+			if (s_Typing.Field != field)
+				return result;
+			// The fields edit something else now (another selection): the text was typed for what they edited before.
+			if (s_Typing.Target != s_TypingTarget)
+			{
+				s_Typing.Field = 0;
+				if (ImGui::GetActiveID() == field)
+					ImGui::ClearActiveID();
+				result.Ended = true;
+				return result;
+			}
+			s_Typing.DrawnFrame = ImGui::GetFrameCount();
+			result.Typing = true;
+			const bool focus = !s_Typing.Activated;
+			if (focus)
+				ImGui::SetKeyboardFocusHere();
+			ImGui::SetNextItemWidth(width);
+			bool tab = false;
+			ImGui::InputText(id, &s_Typing.Text, ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackCompletion, OnTypingCallback, &tab);
+			KeepTypedTextSelected(ImGui::GetItemID());
+			if (ImGui::IsItemActive())
+			{
+				s_Typing.Activated = true;
+				if (!tab)
+					return result;
+			}
+			else if (!s_Typing.Activated)
+			{
+				// Still waiting for the focus asked for, unless something else took it.
+				if (ImGui::GetFrameCount() - s_Typing.StartFrame <= c_TypingFocusFrames)
+					return result;
+				s_Typing.Field = 0;
+				result.Ended = true;
+				return result;
+			}
+			// Ended: by Tab, or the field let go of the keyboard (Enter, Escape, a click elsewhere).
+			const bool cancelled = !tab && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+			if (!cancelled && s_Typing.Text != s_Typing.Initial)
+			{
+				result.Value = EvaluateTyped(s_Typing.Text, current, integer, min, max, mixed, units);
+				if (result.Value && *result.Value == current && !mixed)
+					result.Value.reset();
+			}
+			s_Typing.Field = 0;
+			result.Ended = true;
+			result.Tab = tab;
+			if (tab)
+				ImGui::ClearActiveID();
+			return result;
+		}
+
+
+		// After a field's drag: a click on it that did not move (released within the drag threshold, nothing changed) starts
+		// typing into it from the next frame on.
+		void TypeOnClick(ImGuiID field, double current, bool integer, bool mixed)
+		{
+			const ImGuiIO& io = ImGui::GetIO();
+			if (ImGui::IsItemDeactivated() && !ImGui::IsItemDeactivatedAfterEdit() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)
+				&& io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < io.MouseDragThreshold * io.MouseDragThreshold)
+			{
+				StartTyping(field, current, integer, mixed);
+			}
+		}
+
+		// The field after this one in its row (DrawAxisFields' fields are "##Value" under the ID of their index) types next.
+		void TypeNextAxis(int axis)
+		{
+			ImGui::PushID(axis);
+			s_Typing.Pending = ImGui::GetID("##Value");
+			ImGui::PopID();
+		}
+
 		// A drag field of a float that shows its value as FormatNumber writes it, centered, or "--" when the selected entities'
-		// values differ; a value too wide for the field is cut with an ellipsis and shown whole in the field's tooltip. Typing
-		// in it (Ctrl+click, double click) shows three decimals. ImGui's own text of the field is drawn transparent (it cannot
-		// be formatted this way) except while typing. The probe records the field and the text it shows. Returns true when
-		// the value changed; `outFinished` tells when an edit ended.
+		// values differ; a value too wide for the field loses decimals (FitNumber) and shows whole in the field's tooltip.
+		// A click without movement types into it (NumberTyping). ImGui's own text of the field is drawn transparent (it cannot
+		// be formatted this way). The probe records the field and the text it shows. Returns true when the value changed;
+		// `outFinished` tells when an edit ended, `outTab` (when given) that typing ended on Tab.
 		bool DragFloatField(const char* id, float& value, float speed, float min, float max, bool mixed, float width, std::string_view probeKey,
-			bool& outFinished)
+			bool& outFinished, bool* outTab = nullptr, NumericExpression::Units units = NumericExpression::Units::Length)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const ImGuiID itemId = ImGui::GetID(id);
-			const bool typing = ImGui::TempInputIsActive(itemId);
+			outFinished = false;
+			const TypingResult typing = DrawTyping(itemId, id, value, false, min, max, mixed, width, units);
+			if (typing.Typing)
+			{
+				// The text field shows what is typed.
+				if (!probeKey.empty())
+					UI::ItemProbe::Record(probeKey);
+				if (outTab)
+					*outTab = typing.Tab;
+				if (!typing.Value)
+					return false;
+				value = static_cast<float>(*typing.Value);
+				outFinished = true;
+				return true;
+			}
+
 			ImGui::SetNextItemWidth(width);
 			float shown = ToShown(value);
-			if (!typing)
-				ImGui::PushStyleColor(ImGuiCol_Text, UI::WithAlpha(colors.Text, 0.0f));
-			const bool changed = ImGui::DragScalar(id, ImGuiDataType_Float, &shown, speed, &min, &max, c_FloatFormat);
-			if (!typing)
-				ImGui::PopStyleColor();
+			ImGui::PushStyleColor(ImGuiCol_Text, UI::WithAlpha(colors.Text, 0.0f));
+			// Typing is the field's own (NumberTyping), not ImGui's Ctrl+click.
+			const bool changed = ImGui::DragScalar(id, ImGuiDataType_Float, &shown, speed, &min, &max, c_FloatFormat, ImGuiSliderFlags_NoInput);
+			ImGui::PopStyleColor();
 			if (changed)
 				value = shown;
 			outFinished = ImGui::IsItemDeactivatedAfterEdit();
-			if (ImGui::TempInputIsActive(itemId))
-			{
-				// ImGui's text field shows what is typed.
-				if (!probeKey.empty())
-					UI::ItemProbe::Record(probeKey);
-				return changed;
-			}
+			TypeOnClick(itemId, value, false, mixed);
 
 			const ImVec2 itemMin = ImGui::GetItemRectMin();
 			const ImVec2 itemMax = ImGui::GetItemRectMax();
 			const std::string full = mixed && !changed ? std::string(c_MixedText) : FormatNumber(value);
 			const float room = std::max(itemMax.x - itemMin.x - style.FramePadding.x, 1.0f);
-			const std::string text = FitWidth(full, room);
+			const bool showsMixed = mixed && !changed;
+			const std::string text = showsMixed ? FitWidth(full, room) : FitNumber(value, full, room);
 			const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-			ImGui::GetWindowDrawList()->AddText(ImVec2(itemMin.x + (itemMax.x - itemMin.x - size.x) * 0.5f, itemMin.y + (itemMax.y - itemMin.y - size.y) * 0.5f),
-				ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+			// An integer part wider than the field starts at its left edge, clipped at its right one.
+			const float left = size.x <= room ? itemMin.x + (itemMax.x - itemMin.x - size.x) * 0.5f : itemMin.x + style.FramePadding.x * 0.5f;
+			ImDrawList* drawList = ImGui::GetWindowDrawList();
+			drawList->PushClipRect(itemMin, itemMax, true);
+			drawList->AddText(ImVec2(left, itemMin.y + (itemMax.y - itemMin.y - size.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), text.c_str());
+			drawList->PopClipRect();
 			if (text != full && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !ImGui::IsItemActive())
 				ImGui::SetTooltip("%s", full.c_str());
 			if (!probeKey.empty())
 				UI::ItemProbe::Record(probeKey, true, 0, text);
+			return changed;
+		}
+
+		// A drag field of a whole number (ImGuiDataType_S32 or U32) as wide as its cell, showing `format` (a value's or a
+		// choice's text), typed into like a float's (NumberTyping). Returns true when the value changed.
+		template<typename T>
+		bool DragIntegerField(ImGuiDataType type, T& value, float speed, T min, T max, const char* format, bool mixed, bool& outFinished)
+		{
+			const ImGuiID itemId = ImGui::GetID("##Value");
+			outFinished = false;
+			const TypingResult typing = DrawTyping(itemId, "##Value", static_cast<double>(value), true, static_cast<double>(min), static_cast<double>(max), mixed,
+				-FLT_MIN, NumericExpression::Units::None);
+			if (typing.Typing)
+			{
+				if (!typing.Value)
+					return false;
+				value = static_cast<T>(*typing.Value);
+				outFinished = true;
+				return true;
+			}
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			const bool changed = ImGui::DragScalar("##Value", type, &value, speed, &min, &max, format, ImGuiSliderFlags_NoInput);
+			outFinished = ImGui::IsItemDeactivatedAfterEdit();
+			TypeOnClick(itemId, static_cast<double>(value), true, mixed);
 			return changed;
 		}
 
@@ -276,6 +526,85 @@ namespace Strata
 			return result;
 		}
 
+		// A mask of collision layers (PropertyFlags::PhysicsLayerMask), a bit per layer, chosen by the names the project gives its
+		// layers: Everything, Nothing, then a check box per layer: the default layer 0, the named ones, and the unnamed ones the
+		// mask treats unlike most unnamed layers (a script set them; Everything lists no unnamed layer, a mask of one unnamed
+		// layer lists it). Its preview names up to two layers, else counts them. The
+		// probe records Everything and Nothing under "<key>.Everything" and "<key>.Nothing", each layer's box under
+		// "<key>.<index>" and the hint under "<key>.Hint".
+		PropertyEditResult DrawPhysicsLayerMask(uint32_t& value, const Scene& scene, const PropertyWidgetOptions& options)
+		{
+			PropertyEditResult result;
+			const PhysicsLayerSettings& layers = scene.GetPhysicsLayers();
+			std::string preview;
+			if (options.Mixed)
+				preview = c_MixedText;
+			else if (value == PhysicsLayerSettings::c_AllLayersMask)
+				preview = "Everything";
+			else if (value == 0)
+				preview = "Nothing";
+			else
+			{
+				const int count = std::popcount(value);
+				if (count > 2)
+					preview = fmt::format("{} layers", count);
+				else
+				{
+					for (uint32_t layer = 0; layer < c_PhysicsLayerCount; layer++)
+					{
+						if ((value & (1u << layer)) != 0)
+							preview += preview.empty() ? layers.GetDisplayName(layer) : ", " + layers.GetDisplayName(layer);
+					}
+				}
+			}
+			if (!BeginChoice(preview, options.ProbeKey))
+				return result;
+			const auto probe = [&options](std::string_view name) { return options.ProbeKey.empty() ? std::string() : ProbeKey(options.ProbeKey, name); };
+			const auto set = [&](uint32_t mask)
+			{
+				result.Changed = mask != value || options.Mixed;
+				value = mask;
+			};
+			if (Choice("Everything", value == PhysicsLayerSettings::c_AllLayersMask && !options.Mixed, -1, probe("Everything")))
+				set(PhysicsLayerSettings::c_AllLayersMask);
+			if (Choice("Nothing", value == 0 && !options.Mixed, -2, probe("Nothing")))
+				set(0);
+			ImGui::Separator();
+			uint32_t unnamed = 0;
+			uint32_t unnamedSet = 0;
+			for (uint32_t layer = 1; layer < c_PhysicsLayerCount; layer++)
+			{
+				if (layers.Names[layer].empty())
+				{
+					unnamed++;
+					unnamedSet += (value >> layer) & 1u;
+				}
+			}
+			const bool mostUnnamedSet = unnamedSet * 2 > unnamed;
+			for (uint32_t layer = 0; layer < c_PhysicsLayerCount; layer++)
+			{
+				const uint32_t bit = 1u << layer;
+				if (layer != 0 && layers.Names[layer].empty() && (((value & bit) != 0) == mostUnnamedSet || options.Mixed))
+					continue;
+				bool checked = (value & bit) != 0 && !options.Mixed;
+				const std::string label = layers.GetDisplayName(layer);
+				ImGui::PushID(static_cast<int>(layer));
+				// A check box keeps the list open: layers are toggled one after another.
+				if (ImGui::Checkbox(label.c_str(), &checked))
+					set(options.Mixed ? (checked ? bit : 0u) : (checked ? value | bit : value & ~bit));
+				ImGui::PopID();
+				if (!options.ProbeKey.empty())
+					UI::ItemProbe::Record(probe(std::to_string(layer)), true, 0, label);
+			}
+			constexpr const char* c_Hint = "Name more layers in Project Settings > Collision Layers";
+			ImGui::Separator();
+			ImGui::TextDisabled("%s", c_Hint);
+			if (!options.ProbeKey.empty())
+				UI::ItemProbe::Record(probe("Hint"), false, 0, c_Hint);
+			ImGui::EndCombo();
+			return result;
+		}
+
 		float GetAxisLabelWidth()
 		{
 			return std::round(ImGui::GetFontSize() * c_AxisLabelWidthInFontSizes);
@@ -308,23 +637,37 @@ namespace Strata
 			return pressed;
 		}
 
+		// Whether a field `width` wide (its frame) shows five digits: narrower ones are stacked (DrawAxisFields).
+		bool FitsFiveDigits(float width)
+		{
+			return width - ImGui::GetStyle().FramePadding.x * 2.0f >= ImGui::CalcTextSize(c_FiveDigits).x;
+		}
+
 		// One field per component behind its axis label, together `width` wide: X, Y, Z, W for vectors and rotations, R, G,
-		// B, A for colors (`names`). `defaults`: what the labels reset to (null: they do not reset). The probe records the row
-		// under the options' key (unless `recordRow` is false: a widget the row is part of records itself), the labels with
-		// their color under "<key>.<name>" and the fields with their text under "<key>.<name>.Value".
+		// B, A for colors (`names`). Where the fields side by side would not show five digits each, they stack, one row per
+		// component as wide as `width`, as Blender's panels show them (`stack`: colors fall back to their swatch instead).
+		// `defaults`: what the labels reset to (null: they do not reset). The probe records the row under the options' key
+		// (unless `recordRow` is false: a widget the row is part of records itself), the labels with their color under
+		// "<key>.<name>" and the fields with their text under "<key>.<name>.Value".
 		PropertyEditResult DrawAxisFields(float* values, int count, const char* const* names, float width, float speed, float min, float max,
-			const PropertyWidgetOptions& options, const float* defaults, bool recordRow = true)
+			const PropertyWidgetOptions& options, const float* defaults, bool recordRow = true, bool stack = true,
+			NumericExpression::Units units = NumericExpression::Units::Length)
 		{
 			PropertyEditResult result;
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const float total = std::max(width, ImGui::GetFrameHeight() * static_cast<float>(count));
 			const float gap = style.ItemInnerSpacing.x;
-			const float slot = (total - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+			const float sideBySide = (total - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+			const bool stacked = stack && count > 1 && !FitsFiveDigits(sideBySide - GetAxisLabelWidth());
+			const float slot = stacked ? total : sideBySide;
 			const float labelWidth = std::min(GetAxisLabelWidth(), slot * 0.5f);
 			ImGui::BeginGroup();
+			// Stacked rows sit closer than separate properties do.
+			if (stacked)
+				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, style.ItemInnerSpacing.y));
 			for (int axis = 0; axis < count; axis++)
 			{
-				if (axis > 0)
+				if (axis > 0 && !stacked)
 					ImGui::SameLine(0.0f, gap);
 				const bool mixed = options.MixedComponents[static_cast<size_t>(axis)];
 				// Reset: also when the value shown is the default already but other entities' values differ.
@@ -341,7 +684,8 @@ namespace Strata
 				ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 				const std::string probe = options.ProbeKey.empty() ? std::string() : ProbeKey(ProbeKey(options.ProbeKey, names[axis]), "Value");
 				bool finished = false;
-				if (DragFloatField("##Value", values[axis], speed, min, max, mixed, std::max(slot - labelWidth, 1.0f), probe, finished))
+				bool tab = false;
+				if (DragFloatField("##Value", values[axis], speed, min, max, mixed, std::max(slot - labelWidth, 1.0f), probe, finished, &tab, units))
 				{
 					result.Changed = true;
 					result.ChangedComponents[static_cast<size_t>(axis)] = true;
@@ -349,7 +693,11 @@ namespace Strata
 				ImGui::PopStyleVar();
 				result.Finished |= finished;
 				ImGui::PopID();
+				if (tab && axis + 1 < count)
+					TypeNextAxis(axis + 1);
 			}
+			if (stacked)
+				ImGui::PopStyleVar();
 			ImGui::EndGroup();
 			if (recordRow && !options.ProbeKey.empty())
 				UI::ItemProbe::Record(options.ProbeKey);
@@ -444,7 +792,8 @@ namespace Strata
 			const std::string probe = options.ProbeKey.empty() ? std::string() : ProbeKey(options.ProbeKey, "Picker");
 			PropertyWidgetOptions fieldOptions = options;
 			fieldOptions.ProbeKey = probe;
-			const PropertyEditResult fields = DrawAxisFields(channels, count, c_ChannelNames, width, speed, 0.0f, FLT_MAX, fieldOptions, defaults);
+			const PropertyEditResult fields = DrawAxisFields(channels, count, c_ChannelNames, width, speed, 0.0f, FLT_MAX, fieldOptions, defaults, true, false,
+				NumericExpression::Units::None);
 			result.Changed |= fields.Changed;
 			result.Finished |= fields.Finished;
 			for (size_t channel = 0; channel < result.ChangedComponents.size(); channel++)
@@ -470,7 +819,8 @@ namespace Strata
 			ImGui::BeginGroup();
 			if (showFields)
 			{
-				result = DrawAxisFields(channels, count, c_ChannelNames, fieldsWidth, speed, 0.0f, FLT_MAX, options, defaults, false);
+				result = DrawAxisFields(channels, count, c_ChannelNames, fieldsWidth, speed, 0.0f, FLT_MAX, options, defaults, false, false,
+					NumericExpression::Units::None);
 				ImGui::SameLine(0.0f, gap);
 			}
 			if (ColorSwatch(channels, count, options.Mixed, showFields ? swatch : available, options.ProbeKey))
@@ -579,7 +929,7 @@ namespace Strata
 			if (options.DefaultValue && std::holds_alternative<glm::quat>(*options.DefaultValue))
 				defaults = Math::QuatToEulerDegrees(std::get<glm::quat>(*options.DefaultValue));
 			PropertyEditResult result = DrawAxisFields(&euler.x, 3, c_AxisNames, ImGui::GetContentRegionAvail().x, GetSpeed(property, 0.5f), -FLT_MAX, FLT_MAX,
-				options, defaults ? &defaults->x : nullptr);
+				options, defaults ? &defaults->x : nullptr, true, true, NumericExpression::Units::Angle);
 			result.EulerAnglesBefore = before;
 			result.EulerAngles = euler;
 			if (result.Changed)
@@ -690,7 +1040,7 @@ namespace Strata
 				ImGui::GetColorU32(hasValue || mixed ? colors.Text : colors.TextSecondary), text.c_str());
 			drawList->PopClipRect();
 			if (!probeKey.empty())
-				UI::ItemProbe::Record(probeKey);
+				UI::ItemProbe::Record(probeKey, true, 0, text);
 			return clicked;
 		}
 
@@ -717,11 +1067,18 @@ namespace Strata
 			PropertyEditResult result;
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const AssetType type = handle.IsValid() ? AssetManager::GetAssetType(handle) : property.AssetFilter;
-			const std::string label = GetAssetLabel(handle);
+			const std::string label = !handle.IsValid() && !options.NoneLabel.empty() ? std::string(options.NoneLabel) : GetAssetLabel(handle);
 			if (ReferenceButton(UI::GetAssetTypeIcon(type), label, options.Mixed, handle.IsValid(), options.ProbeKey))
 				ImGui::OpenPopup("AssetPicker");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-				ImGui::SetTooltip("%s", handle.IsValid() ? label.c_str() : "Click to choose an asset, or drag one here from the Content Browser");
+			{
+				if (handle.IsValid())
+					ImGui::SetTooltip("%s", label.c_str());
+				else if (!options.NoneLabel.empty())
+					ImGui::SetTooltip("None is chosen: %s is used in its place. Click to choose an asset, or drag one here from the Content Browser", label.c_str());
+				else
+					ImGui::SetTooltip("Click to choose an asset, or drag one here from the Content Browser");
+			}
 			if (ImGui::BeginDragDropTarget())
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::c_Asset); payload && payload->DataSize == static_cast<int>(sizeof(AssetHandle)))
@@ -931,9 +1288,8 @@ namespace Strata
 				int32_t& number = std::get<int32_t>(value);
 				const int32_t min = property.HasRange() ? static_cast<int32_t>(property.Min) : std::numeric_limits<int32_t>::min();
 				const int32_t max = property.HasRange() ? static_cast<int32_t>(property.Max) : std::numeric_limits<int32_t>::max();
-				ImGui::SetNextItemWidth(-FLT_MIN);
-				result.Changed = ImGui::DragScalar("##Value", ImGuiDataType_S32, &number, GetSpeed(property, 0.2f), &min, &max, options.Mixed ? c_MixedText : "%d");
-				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
+				result.Changed = DragIntegerField(ImGuiDataType_S32, number, GetSpeed(property, 0.2f), min, max, options.Mixed ? c_MixedText : "%d", options.Mixed,
+					result.Finished);
 				if (!options.ProbeKey.empty())
 					UI::ItemProbe::Record(options.ProbeKey);
 				continuous = true;
@@ -952,6 +1308,11 @@ namespace Strata
 					result = DrawPhysicsLayer(number, scene, options);
 					break;
 				}
+				if (HasFlag(property.Flags, PropertyFlags::PhysicsLayerMask))
+				{
+					result = DrawPhysicsLayerMask(number, scene, options);
+					break;
+				}
 				const uint32_t min = property.HasRange() ? static_cast<uint32_t>(std::max(property.Min, 0.0f)) : 0u;
 				const uint32_t max = property.HasRange() ? static_cast<uint32_t>(property.Max) : std::numeric_limits<uint32_t>::max();
 				// A format without a conversion shows as it is; ImGui types and parses the number with its own format then.
@@ -961,10 +1322,8 @@ namespace Strata
 					for (const char character : options.ZeroLabel)
 						zeroLabel += character == '%' ? std::string("%%") : std::string(1, character);
 				}
-				ImGui::SetNextItemWidth(-FLT_MIN);
-				result.Changed = ImGui::DragScalar("##Value", ImGuiDataType_U32, &number, GetSpeed(property, 0.2f), &min, &max,
-					options.Mixed ? c_MixedText : (zeroLabel.empty() ? "%u" : zeroLabel.c_str()));
-				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
+				result.Changed = DragIntegerField(ImGuiDataType_U32, number, GetSpeed(property, 0.2f), min, max,
+					options.Mixed ? c_MixedText : (zeroLabel.empty() ? "%u" : zeroLabel.c_str()), options.Mixed, result.Finished);
 				if (!options.ProbeKey.empty())
 				{
 					const std::string shown = options.Mixed ? std::string(c_MixedText) : (zeroLabel.empty() ? std::to_string(number) : std::string(options.ZeroLabel));
@@ -1080,18 +1439,105 @@ namespace Strata
 	namespace UI
 	{
 
+		namespace
+		{
+
+			// What the window's property tables measured of their labels (the widest, in this frame and the one before), kept
+			// in the window's storage under keys of the table's id, so each panel fits its own labels.
+			struct LabelMeasure
+			{
+				ImGuiID Frame;
+				ImGuiID Current;
+				ImGuiID Previous;
+				ImGuiID UserSized;
+			};
+
+			LabelMeasure GetLabelMeasure(ImGuiID table)
+			{
+				return { ImHashStr("LabelFrame", 0, table), ImHashStr("LabelWidest", 0, table), ImHashStr("LabelWidestBefore", 0, table),
+					ImHashStr("LabelUserSized", 0, table) };
+			}
+
+			// A label of a table this frame, `width` wide: the widest of the frame so far is kept, and the frame before's once
+			// a new frame starts measuring.
+			void MeasureLabel(ImGuiID table, float width)
+			{
+				ImGuiStorage* storage = ImGui::GetStateStorage();
+				const LabelMeasure keys = GetLabelMeasure(table);
+				const int frame = ImGui::GetFrameCount();
+				if (storage->GetInt(keys.Frame, -1) != frame)
+				{
+					storage->SetFloat(keys.Previous, storage->GetFloat(keys.Current, 0.0f));
+					storage->SetFloat(keys.Current, 0.0f);
+					storage->SetInt(keys.Frame, frame);
+				}
+				storage->SetFloat(keys.Current, std::max(storage->GetFloat(keys.Current, 0.0f), width));
+			}
+
+			// The widest the label column of a table `available` wide becomes. A long label never makes the values stack: where a
+			// vector's three fields of five digits fit side by side beside a readable label column (DrawAxisFields), the value
+			// column keeps their room, so a transform looks the same whatever else the selection shows; labels longer than that
+			// are cut, naming themselves in their tooltips. In a narrower Inspector vectors stack, and labels take up to half the
+			// width and show whole.
+			float GetLargestLabelColumn(float available)
+			{
+				const ImGuiStyle& style = ImGui::GetStyle();
+				const float smallest = ImGui::GetFontSize() * c_MinLabelColumnInFontSizes;
+				const float digits = ImGui::CalcTextSize(c_FiveDigits).x;
+				const float vectorRow = 3.0f * (digits + style.FramePadding.x * 2.0f + GetAxisLabelWidth()) + 2.0f * style.ItemInnerSpacing.x;
+				const float valueRoom = vectorRow + style.CellPadding.x * 4.0f + c_TableBorderAllowance;
+				float largest = available * c_MaxLabelColumnShare;
+				if (available - valueRoom >= ImGui::GetFontSize() * c_ReadableLabelColumnInFontSizes)
+					largest = std::min(largest, available - valueRoom);
+				return std::max(largest, smallest);
+			}
+
+			// Sets the label column to the widest label the window's tables showed in the last complete frame, within its limits,
+			// until the user drags the divider: from then on the column keeps the user's width (for the window's life).
+			void FitLabelColumn(ImGuiID tableId, float available)
+			{
+				ImGuiTable* table = ImGui::GetCurrentTable();
+				if (!table || table->InstanceCurrent != 0)
+					return;
+				ImGuiStorage* storage = ImGui::GetStateStorage();
+				const LabelMeasure keys = GetLabelMeasure(tableId);
+				if (table->LastResizedColumn == 0)
+					storage->SetBool(keys.UserSized, true);
+				if (storage->GetBool(keys.UserSized))
+					return;
+				// Labels drawn this frame already (another table of the window) count from the next one on.
+				const float widest = storage->GetInt(keys.Frame, -1) == ImGui::GetFrameCount() ? storage->GetFloat(keys.Previous, 0.0f)
+					: storage->GetFloat(keys.Current, 0.0f);
+				if (widest <= 0.0f)
+					return;
+				const ImGuiStyle& style = ImGui::GetStyle();
+				const float wanted = std::ceil(widest + style.CellPadding.x * 2.0f + style.ItemInnerSpacing.x);
+				ImGui::TableSetColumnWidth(0, std::clamp(wanted, ImGui::GetFontSize() * c_MinLabelColumnInFontSizes, GetLargestLabelColumn(available)));
+			}
+
+		}
+
+		void SetTypingTarget(uint64_t target)
+		{
+			s_TypingTarget = target;
+		}
+
 		bool BeginPropertyTable(const char* id)
 		{
 			// Every property table of a window has one id (whatever the ID stack holds, e.g. the component a section pushed),
-			// which makes them instances of one table to ImGui: they share the label column's share of the width, which
-			// dragging the divider between the columns (shown while it is hovered) changes for all of them, kept in imgui.ini.
+			// which makes them instances of one table to ImGui: they share the label column's width, which dragging the
+			// divider between the columns (shown while it is hovered) changes for all of them.
 			const ImGuiID tableId = ImHashStr("PropertyTable", 0, ImGui::GetCurrentWindow()->ID);
 			const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV
 				| ImGuiTableFlags_NoBordersInBodyUntilResize;
+			const float available = ImGui::GetContentRegionAvail().x;
 			if (!ImGui::BeginTableEx(id, tableId, 2, flags))
 				return false;
-			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, c_LabelColumnWeight);
-			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, c_ValueColumnWeight);
+			// A table's first frame (its labels not measured yet) already keeps the values' room: nothing moves a frame later.
+			const float initial = std::min(available * c_InitialLabelColumnShare, GetLargestLabelColumn(available));
+			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, std::round(initial));
+			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+			FitLabelColumn(tableId, available);
 			return true;
 		}
 
@@ -1122,6 +1568,14 @@ namespace Strata
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
 			ImGui::AlignTextToFramePadding();
+			if (const ImGuiTable* table = ImGui::GetCurrentTable())
+			{
+				if (options.Overridden)
+					PushFont(EditorFont::SemiBold, TextSize::Body);
+				MeasureLabel(table->ID, ImGui::CalcTextSize(label.data(), label.data() + label.size()).x);
+				if (options.Overridden)
+					ImGui::PopFont();
+			}
 			if (options.Overridden)
 			{
 				// The accent bar at the row's left edge, as tall as the row's frame.

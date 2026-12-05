@@ -20,6 +20,8 @@
 
 #include <stb_image.h>
 
+#include <cmath>
+
 namespace Strata
 {
 
@@ -609,6 +611,19 @@ namespace Strata
 			return;
 		m_CursorShape = shape;
 		glfwSetCursor(m_Window, GetCursor(shape));
+	}
+
+	bool GLFWWindow::CanSetCursorPosition() const
+	{
+		// Wayland places the pointer only for locked pointers: GLFW would report the call as an error.
+		return glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
+	}
+
+	void GLFWWindow::SetCursorPosition(const glm::vec2& position)
+	{
+		if (!CanSetCursorPosition() || !std::isfinite(position.x) || !std::isfinite(position.y))
+			return;
+		glfwSetCursorPos(m_Window, static_cast<double>(position.x), static_cast<double>(position.y));
 	}
 
 	std::string GLFWWindow::GetClipboardText() const

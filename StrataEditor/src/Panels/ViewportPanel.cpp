@@ -4,11 +4,18 @@
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavigation.h"
 #include "Editor/EditorPlacement.h"
+#include "Editor/EditorPreferences.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/SceneBounds.h"
+#include "Editor/SceneView.h"
+#include "Editor/SceneViewActions.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
+#include "Panels/SceneViewMenu.h"
 #include "Panels/ViewportToolbar.h"
 #include "UI/AnimationBoneMaskView.h"
 #include "UI/EditorActions.h"
@@ -16,6 +23,7 @@
 #include "UI/EditorShell.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/TextFormat.h"
 #include "UI/Theme.h"
@@ -40,7 +48,7 @@
 #include <Strata/Scene/SceneServices.h>
 
 #include <imgui.h>
-#include <ImGuizmo.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <array>
@@ -65,6 +73,60 @@ namespace Strata
 		// The agent flash's outline, in text heights (2 pixels at the base text size), and how many entities it outlines.
 		constexpr float c_AgentFlashThicknessInFontSizes = 1.0f / 7.0f;
 		constexpr size_t c_MaxAgentFlashEntities = 64;
+		// The gap between sub-views (a hairline: 2 pixels at the base text size), how wide a splitter takes the mouse, and the
+		// active view's outline, in text heights.
+		constexpr float c_SplitterGapInFontSizes = 1.0f / 7.0f;
+		constexpr float c_SplitterGrabInFontSizes = 0.5f;
+		// The active view's outline (at least two pixels: a hairline does not show at a glance which view the chips change).
+		constexpr float c_ActiveOutlineInFontSizes = 1.0f / 7.0f;
+		constexpr float c_MinActiveOutlinePixels = 2.0f;
+
+		// Per-view ids, made once (the views are drawn every frame).
+		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_ImageProbes = { "Viewport.Image", "Viewport.Image.2", "Viewport.Image.3",
+			"Viewport.Image.4" };
+		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_LegendProbes = { "Viewport.Legend", "Viewport.Legend.2", "Viewport.Legend.3",
+			"Viewport.Legend.4" };
+		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_SceneImageIds = { "SceneImage1", "SceneImage2", "SceneImage3", "SceneImage4" };
+
+		const char* GetSlotId(const std::array<const char*, EditorViewport::c_MaxViews>& ids, uint32_t slot)
+		{
+			return ids[slot >= 1 && slot <= EditorViewport::c_MaxViews ? slot - 1 : 0];
+		}
+
+		// The layout chip's text while one view is maximized: the layout it returns to, and that one view fills the panel.
+		const char* GetMaximizedLayoutName(SceneLayout layout)
+		{
+			switch (layout)
+			{
+				case SceneLayout::SideBySide:
+					return "Side by Side \xC2\xB7 maximized";
+				case SceneLayout::Stacked:
+					return "Stacked \xC2\xB7 maximized";
+				case SceneLayout::Quad:
+					return "Quad \xC2\xB7 maximized";
+				default:
+					return "Single";
+			}
+		}
+
+		float GetSplitterGap()
+		{
+			return std::max(1.0f, std::floor(ImGui::GetFontSize() * c_SplitterGapInFontSizes));
+		}
+
+		// Whether an ImGui item of the Scene view's window is hovered or active (a chip being pressed): a press in the image
+		// then belongs to it, not to the view. Items of other panels never keep the view from its presses: a field still
+		// being edited in the Inspector or a search box ends its edit when the view is clicked (ImGui deactivates it later in
+		// the frame), and that click picks, orbits or flies at once, as the wheel turns the camera while the field is active.
+		// The window's own move id (set by ImGui while a press on it is held) is no item.
+		bool IsAnotherItemInUse()
+		{
+			const ImGuiContext& g = *ImGui::GetCurrentContext();
+			const ImGuiWindow* window = ImGui::GetCurrentWindow();
+			const bool activeHere = g.ActiveId != 0 && g.ActiveId != window->MoveId && g.ActiveIdWindow
+				&& g.ActiveIdWindow->RootWindow == window->RootWindow;
+			return ImGui::IsAnyItemHovered() || activeHere;
+		}
 
 		// A length of shadow texels for people: millimeters, centimeters or meters.
 		std::string FormatTexelSize(float meters)
@@ -114,56 +176,13 @@ namespace Strata
 			}
 		}
 
-		ImGuizmo::OPERATION ToImGuizmo(GizmoOperation operation)
-		{
-			switch (operation)
-			{
-				case GizmoOperation::Rotate: return ImGuizmo::ROTATE;
-				case GizmoOperation::Scale:  return ImGuizmo::SCALE;
-				case GizmoOperation::Translate:
-				case GizmoOperation::None:   break;
-			}
-			return ImGuizmo::TRANSLATE;
-		}
-
-		// The transform gizmo in the theme's axis colors, its lines as thick (relative to the text) at every UI scale.
-		void ApplyGizmoStyle()
-		{
-			const UI::ThemeColors& colors = UI::GetThemeColors();
-			const float scale = ImGui::GetStyle().FontScaleDpi;
-			const ImGuizmo::Style defaults;
-			ImGuizmo::Style& style = ImGuizmo::GetStyle();
-			style.TranslationLineThickness = defaults.TranslationLineThickness * scale;
-			style.TranslationLineArrowSize = defaults.TranslationLineArrowSize * scale;
-			style.RotationLineThickness = defaults.RotationLineThickness * scale;
-			style.RotationOuterLineThickness = defaults.RotationOuterLineThickness * scale;
-			style.ScaleLineThickness = defaults.ScaleLineThickness * scale;
-			style.ScaleLineCircleSize = defaults.ScaleLineCircleSize * scale;
-			style.HatchedAxisLineThickness = defaults.HatchedAxisLineThickness * scale;
-			style.CenterCircleSize = defaults.CenterCircleSize * scale;
-			style.Colors[ImGuizmo::DIRECTION_X] = colors.AxisX;
-			style.Colors[ImGuizmo::DIRECTION_Y] = colors.AxisY;
-			style.Colors[ImGuizmo::DIRECTION_Z] = colors.AxisZ;
-			style.Colors[ImGuizmo::PLANE_X] = UI::WithAlpha(colors.AxisX, defaults.Colors[ImGuizmo::PLANE_X].w);
-			style.Colors[ImGuizmo::PLANE_Y] = UI::WithAlpha(colors.AxisY, defaults.Colors[ImGuizmo::PLANE_Y].w);
-			style.Colors[ImGuizmo::PLANE_Z] = UI::WithAlpha(colors.AxisZ, defaults.Colors[ImGuizmo::PLANE_Z].w);
-			style.Colors[ImGuizmo::SELECTION] = UI::WithAlpha(colors.AccentHover, defaults.Colors[ImGuizmo::SELECTION].w);
-		}
-
 	}
 
 	EditorPanelWindowOptions ViewportPanel::GetWindowOptions(EditorPanelContext&)
 	{
-		ImGuizmo::BeginFrame();
-
-		// ImGuizmo starts a drag only while no ImGui item is hovered or active, so over the gizmo (as of the last frame)
-		// the image is not an item; the window then must not move with the mouse either (when it floats).
-		m_OverGizmo = ImGuizmo::IsOver();
 		EditorPanelWindowOptions options;
 		options.NoPadding = true;
 		options.Flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-		if (m_OverGizmo)
-			options.Flags |= ImGuiWindowFlags_NoMove;
 		return options;
 	}
 
@@ -171,168 +190,397 @@ namespace Strata
 	{
 		EditorContext& context = panelContext.Context;
 		EditorViewport& viewport = context.GetViewport();
-		ViewportSettings& settings = viewport.GetSettings();
 		m_Focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+		if (!m_NavigationRead || m_NavigationVersion != context.GetPreferences().GetVersion())
+		{
+			m_Navigation = EditorNavigation::GetOptions(context.GetPreferences());
+			m_NavigationVersion = context.GetPreferences().GetVersion();
+			m_NavigationRead = true;
+		}
 
-		// The toolbar strip at the top holds the chips (ViewportToolbar), so none of them ever covers the image. The image
-		// fills the rest of the panel, rendered in framebuffer pixels (Retina displays have more than one per unit). Viewports
-		// only get a framebuffer scale of their own with multi-viewport support; like ImGui's renderer data, the panel falls
-		// back to the display's otherwise.
+		// The toolbar strip at the top holds the chips (ViewportToolbar), so none of them ever covers an image. The views fill
+		// the rest of the panel, each rendered in framebuffer pixels (Retina displays have more than one per unit).
 		const ImGuiStyle& style = ImGui::GetStyle();
 		// As many rows as the chips took in the last frame (a narrow view wraps them).
 		const ViewportToolbar::Layout layout = ViewportToolbar::Compute(m_ChipStrip.Rows);
-		const ImVec2 imageMin = layout.ImageMin;
-		const ImVec2 available = layout.ImageSize;
-		const ImVec2 viewportScale = ImGui::GetWindowViewport()->FramebufferScale;
-		const ImVec2 displayScale = ImGui::GetIO().DisplayFramebufferScale;
-		m_Image.Min = glm::vec2(imageMin.x, imageMin.y);
-		m_Image.Size = glm::max(glm::vec2(available.x, available.y), glm::vec2(0.0f));
-		m_Image.PixelScale = ViewportImageArea::ChoosePixelScale(glm::vec2(viewportScale.x, viewportScale.y), glm::vec2(displayScale.x, displayScale.y));
-		// The 2D canvas mode shows the canvas at its reference aspect ratio: the image is letterboxed in the area under the
-		// toolbar (whose chips never cover it).
-		const bool canvasMode = CanvasModeView::IsActive(context) && m_CanvasMode.Layout(context, m_Image);
-		if (!canvasMode)
-			m_CanvasMode.Reset(context);
-		const glm::uvec2 size = m_Image.GetPixelSize();
-		// What the view shows of the game is its screen: in canvas mode the canvas at its fit, however it is zoomed (ui.layout,
-		// the Inspector's pixels and captures use it).
-		const glm::uvec2 screenSize = canvasMode ? m_CanvasMode.GetScreenPixels() : size;
-		viewport.SetSize(screenSize);
+		m_AreaMin = layout.ImageMin;
+		m_AreaSize = ImVec2(std::max(layout.ImageSize.x, 0.0f), std::max(layout.ImageSize.y, 0.0f));
+		// The 2D canvas mode is view 1's: it shows alone while the mode is on, and the toolbar acts on it.
+		const bool canvasMode = CanvasModeView::IsActive(context);
+		if (canvasMode && viewport.GetActiveViewSlot() != 1)
+		{
+			// Through the layout command, as every layout change the person makes.
+			nlohmann::json parameters = { { "activeView", 1 } };
+			if (viewport.GetMaximizedFrom())
+				parameters["maximized"] = 0;
+			RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", parameters);
+		}
 		// A panel with no room under its toolbar (a window shrunk to almost nothing) draws nothing. The cursor moves to the image
-		// only when the image follows: ImGui refuses a window whose cursor was moved past its contents without an item there.
-		if (size.x == 0 || size.y == 0)
+		// area only when it follows: ImGui refuses a window whose cursor was moved past its contents without an item there.
+		if (m_AreaSize.x < 1.0f || m_AreaSize.y < 1.0f)
 		{
 			Reset(context);
 			return;
 		}
-		ImGui::SetCursorScreenPos(imageMin);
-
-		// Elsewhere an item covering the image takes the clicks, so dragging in the viewport never moves a floating window.
-		if (m_OverGizmo)
-		{
-			ImGui::Dummy(available);
-		}
-		else
-		{
-			ImGui::SetNextItemAllowOverlap();
-			ImGui::InvisibleButton("SceneImage", available, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-		}
-		m_Hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-		UI::ItemProbe::RecordRect("Viewport.Image", imageMin, ImVec2(imageMin.x + available.x, imageMin.y + available.y));
-		AcceptAssetDrops();
-
-		// The editor camera, on the edited scene and on the running game alike (the Game view shows the game as it is); or,
-		// with "Game camera", the scene's primary camera with the editor's overlays, which the editor camera's controls
-		// leave alone.
-		const float aspectRatio = static_cast<float>(screenSize.x) / static_cast<float>(screenSize.y);
-		std::optional<ViewportView> view;
-		if (canvasMode)
-		{
-			// The canvas over the scene as the game shows it: through the scene's camera, else the editor camera's view, of
-			// the part of the screen the zoomed and panned canvas shows.
-			view = ResolveViewportView(context, ViewportCameraSource::Scene, aspectRatio);
-			if (!view)
-				view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio);
-			if (view)
-				m_CanvasMode.ApplyView(*view);
-			m_Piloting = false;
-			EndCameraDrag();
-			EndGizmoDrag(context);
-			if (!m_CanvasMode.IsDragging())
-				HandleSelectionShortcuts(panelContext);
-		}
-		else
-		{
-			view = ResolveSceneView(context, aspectRatio);
-			m_Piloting = view && view->FromScene;
-			HandleShortcuts(panelContext);
-			if (!m_Piloting)
-				UpdateCamera(context, m_Hovered);
-			else
-				EndCameraDrag();
-			// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
-			// game plays); clicks on the gizmo are its own.
-			const ImGuiIO& io = ImGui::GetIO();
-			if (m_Hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
-			{
-				const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
-				if (const std::optional<glm::uvec2> pixel = m_Image.ToPixel(glm::vec2(io.MousePos.x, io.MousePos.y)))
-				{
-					// The game UI the view shows is in front of the scene (its screen-space canvases while Game UI is on, the
-					// canvases in the scene always): a click on one of its elements selects it.
-					const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
-					const glm::mat4 viewProjection = view ? view->Camera.Projection * view->Camera.View : glm::mat4(1.0f);
-					const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
-						settings.ShowGameUI, view ? &viewProjection : nullptr);
-					if (element)
-						EditorViewport::ApplyPick(context, element, mode);
-					else
-						viewport.RequestPick(*pixel, size, mode);
-				}
-			}
-			// The camera may have moved this frame.
-			view = ResolveSceneView(context, aspectRatio);
-		}
-		// An asset dragged over the image: where it would land through the view's final camera (the ghost the renderer draws
-		// next), and the drop.
-		UpdatePlacement(panelContext, view, canvasMode);
+		ImGui::SetCursorScreenPos(m_AreaMin);
+		// The images are no ImGui items: ImGuizmo starts a drag only while no item is hovered or active, so an item there would
+		// keep a handle from answering in the first frame the mouse is on it. The views take presses at the window's level
+		// (when no other item is hovered or active), and presses on the window's background never move it (when it floats).
+		// The Dummy only gives the window its content size.
+		ImGui::Dummy(m_AreaSize);
+		ImGui::GetCurrentWindow()->BgClickFlags = ImGuiWindowBgClickFlags_None;
 
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
-		const ImVec2 imageMax(imageMin.x + available.x, imageMin.y + available.y);
-		ViewportRenderer* renderer = viewport.GetRenderer();
-		// The canvas mode draws the game UI, without the editor's overlays, in the letterboxed area.
-		ViewportSettings renderSettings = settings;
-		renderSettings.ShowGameUI = renderSettings.ShowGameUI || canvasMode;
-		// The editor camera at the Scene view's own quality setting (the project's by default), the scene's camera at the
-		// game's (the project's, with the players' options while playing).
-		const bool rendered = renderer && view && renderer->Render(context, size, *view, renderSettings, view->EditorOverlays && !canvasMode,
-			GetSceneViewQuality(*view, settings.Quality, context.GetGameQuality()), &viewport.GetPlacementPreview());
-		if (rendered)
+		// The area's background shows in the gaps between the sub-views.
+		drawList->AddRectFilled(m_AreaMin, ImVec2(m_AreaMin.x + m_AreaSize.x, m_AreaMin.y + m_AreaSize.y), ImGui::GetColorU32(colors.Chrome));
+		if (!canvasMode)
+			DrawSplitters(panelContext, m_AreaMin, m_AreaSize);
+		const SceneViewList<SubView*> shown = LayOutSubViews(panelContext, m_AreaMin, m_AreaSize, canvasMode);
+		UpdateAgentFlash(context);
+		m_Drag.reset();
+		SubView* keyTarget = FindKeyTarget(context, shown);
+		// The active view is outlined while more than one shows.
+		const bool outlineActive = shown.size() > 1;
+		for (SubView* sub : shown)
 		{
-			if (canvasMode)
-				drawList->AddRectFilled(imageMin, imageMax, ImGui::GetColorU32(colors.Chrome));
-			drawList->AddImage(ViewportToolbar::ToTextureID(renderer->GetOutputTexture()), ImVec2(m_Image.Min.x, m_Image.Min.y),
-				ImVec2(m_Image.Min.x + m_Image.Size.x, m_Image.Min.y + m_Image.Size.y));
+			sub->ShowsHints = keyTarget ? sub == keyTarget : sub->Slot == viewport.GetActiveViewSlot();
+			DrawSubView(panelContext, *sub, canvasMode, sub == keyTarget, outlineActive && sub->Slot == viewport.GetActiveViewSlot());
 		}
-		else
-		{
-			const ImVec2 padding = ImGui::GetStyle().WindowPadding;
-			drawList->AddRectFilled(imageMin, imageMax, ImGui::GetColorU32(colors.Chrome));
-			drawList->AddText(ImVec2(imageMin.x + padding.x, imageMax.y - padding.y - ImGui::GetFontSize()), ImGui::GetColorU32(colors.TextSecondary),
-				renderer ? "The scene could not be rendered (see the Console)" : "No GPU: the viewport cannot render");
-		}
-		// The canvas's outlines and handles, also without an image (a headless editor still edits the layout).
-		if (canvasMode)
-			m_CanvasMode.Update(context, m_Hovered, m_Hovered || m_Focused);
+		// Without a view taking the keys the selection's shortcuts still work while the panel has the focus.
+		if (!keyTarget && !canvasMode)
+			HandleShortcuts(panelContext, nullptr);
+		// A drag that left every view ends its ghost.
+		if (!m_Drag && viewport.GetPlacementPreview().IsActive())
+			viewport.GetPlacementPreview().Clear();
 		ViewportToolbar::DrawBackground(drawList, layout, context);
 
-		if (view)
-			DrawAgentFlash(context, *view);
-		if (view && !canvasMode)
-			UpdateGizmo(context, *view);
-
-		// The chips, in the toolbar from its left; the agent's at its right. The last chips that do not fit with their labels
-		// are drawn as icons (their labels in their tooltips), and those that do not fit even so on the rows under the first.
+		// The chips of the active view, in the toolbar from its left; the agent's at its right. The last chips that do not fit
+		// with their labels are drawn as icons (their labels in their tooltips), and those that do not fit even so on the rows
+		// under the first.
 		ImGui::PushClipRect(layout.Min, layout.Max, true);
 		ImGui::SetCursorScreenPos(layout.ChipsMin);
 		const float agentWidth = PrepareAgentChip(panelContext);
 		{
 			const float agentRoom = agentWidth > 0.0f ? agentWidth + style.ItemSpacing.x * 2.0f : 0.0f;
 			UI::ChipStrip strip(m_ChipStrip, layout.Max.x - layout.ChipsMin.x - agentRoom);
-			DrawChips(panelContext, view && view->FromScene);
+			DrawChips(panelContext, GetSubView(viewport.GetActiveViewSlot()).Piloting);
 			DrawPreviewChip(panelContext);
 		}
 		if (agentWidth > 0.0f)
 			DrawAgentChip(panelContext, layout.Max.x - style.ItemSpacing.x, layout.ChipsMin.y, agentWidth);
 		ImGui::PopClipRect();
-		if (rendered && settings.DebugView != ViewportDebugView::None)
-			DrawDebugViewLegend(context);
-		if (view)
-			DrawOverlays(context, *view, panelContext.Frame);
-		DrawPlacementLabel(context, imageMin, imageMax);
+		DrawPlacementLabel(context);
 		if (context.IsSceneLoading())
 			DrawSceneLoadOverlay(context);
+	}
+
+	ViewportPanel::SubView& ViewportPanel::GetSubView(uint32_t slot)
+	{
+		ST_ASSERT(slot >= 1 && slot <= EditorViewport::c_MaxViews, "No view {}", slot);
+		return m_SubViews[slot >= 1 && slot <= EditorViewport::c_MaxViews ? slot - 1 : 0];
+	}
+
+	const ViewportPanel::SubView& ViewportPanel::GetSubView(uint32_t slot) const
+	{
+		ST_ASSERT(slot >= 1 && slot <= EditorViewport::c_MaxViews, "No view {}", slot);
+		return m_SubViews[slot >= 1 && slot <= EditorViewport::c_MaxViews ? slot - 1 : 0];
+	}
+
+	uint32_t ViewportPanel::GetHoveredSlot() const
+	{
+		for (const SubView& sub : m_SubViews)
+		{
+			if (sub.Hovered)
+				return sub.Slot;
+		}
+		return 0;
+	}
+
+	SceneViewList<ViewportPanel::SubView*> ViewportPanel::LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize,
+		bool canvasMode)
+	{
+		EditorContext& context = panelContext.Context;
+		EditorViewport& viewport = context.GetViewport();
+		const float gap = GetSplitterGap();
+		const SceneViewRects rects = canvasMode
+			? SceneViewRects { SceneViewRect { 1, glm::vec2(areaMin.x, areaMin.y), glm::floor(glm::vec2(areaSize.x, areaSize.y)) } }
+			: viewport.ComputeViewRects(glm::vec2(areaMin.x, areaMin.y), glm::vec2(areaSize.x, areaSize.y), gap, ImGui::GetFontSize() * c_MinSubViewInFontSizes);
+		const ImVec2 viewportScale = ImGui::GetWindowViewport()->FramebufferScale;
+		const ImVec2 displayScale = ImGui::GetIO().DisplayFramebufferScale;
+		const glm::vec2 pixelScale = ViewportImageArea::ChoosePixelScale(glm::vec2(viewportScale.x, viewportScale.y), glm::vec2(displayScale.x, displayScale.y));
+		const bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
+		SceneViewList<SubView*> shown;
+		for (SubView& sub : m_SubViews)
+		{
+			const auto rect = std::find_if(rects.begin(), rects.end(), [&sub](const SceneViewRect& candidate) { return candidate.Slot == sub.Slot; });
+			if (rect == rects.end() || rect->Size.x < 1.0f || rect->Size.y < 1.0f)
+			{
+				// Outside the layout (or squeezed to nothing): it renders nothing, and what it held ends. Its GPU memory goes once
+				// it was hidden for a while (EditorViewport::ReleaseHiddenViews).
+				ResetSubView(context, sub);
+				viewport.GetView(sub.Slot).SetSize(glm::uvec2(0, 0));
+				continue;
+			}
+			sub.Image.Min = rect->Min;
+			sub.Image.Size = rect->Size;
+			sub.Image.PixelScale = pixelScale;
+			const ImVec2 min(rect->Min.x, rect->Min.y);
+			const ImVec2 max(rect->Min.x + rect->Size.x, rect->Min.y + rect->Size.y);
+			sub.Hovered = windowHovered && ImGui::IsMouseHoveringRect(min, max);
+			UI::ItemProbe::RecordRect(GetSlotId(c_ImageProbes, sub.Slot), min, max);
+			shown.Add(&sub);
+		}
+		// A press in a view makes it the active one, whose settings the toolbar shows (any button: a camera drag too), through
+		// the layout command as every layout change the person makes.
+		const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+			|| ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
+		for (SubView* sub : shown)
+		{
+			if (sub->Hovered && pressed && !IsAnotherItemInUse() && sub->Slot != viewport.GetActiveViewSlot())
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "activeView", sub->Slot } });
+		}
+		m_Hovered = std::any_of(shown.begin(), shown.end(), [](const SubView* sub) { return sub->Hovered; });
+		return shown;
+	}
+
+	void ViewportPanel::DrawSplitters(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize)
+	{
+		EditorContext& context = panelContext.Context;
+		EditorViewport& viewport = context.GetViewport();
+		if (viewport.GetMaximizedFrom())
+			return;
+		const SceneLayout layout = viewport.GetLayout();
+		const bool column = layout == SceneLayout::SideBySide || layout == SceneLayout::Quad;
+		const bool row = layout == SceneLayout::Stacked || layout == SceneLayout::Quad;
+		if (!column && !row)
+			return;
+		// Where the splits fall: the edges of view 1's rectangle that face another view.
+		const float minimum = ImGui::GetFontSize() * c_MinSubViewInFontSizes;
+		const SceneViewRects rects = viewport.ComputeViewRects(glm::vec2(areaMin.x, areaMin.y), glm::vec2(areaSize.x, areaSize.y),
+			GetSplitterGap(), minimum);
+		const auto first = std::find_if(rects.begin(), rects.end(), [](const SceneViewRect& rect) { return rect.Slot == 1; });
+		if (first == rects.end())
+			return;
+		// Quad has view 1 at the upper right: the column is its left edge; elsewhere its right edge. The row is its bottom edge.
+		const float gap = GetSplitterGap();
+		const float columnAt = layout == SceneLayout::Quad ? first->Min.x - gap * 0.5f : first->Min.x + first->Size.x + gap * 0.5f;
+		const float rowAt = first->Min.y + first->Size.y + gap * 0.5f;
+		const float grab = std::max(gap, ImGui::GetFontSize() * c_SplitterGrabInFontSizes);
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		const ImVec2 areaMax(areaMin.x + areaSize.x, areaMin.y + areaSize.y);
+		const auto splitter = [&](const char* id, bool vertical, float at)
+		{
+			const ImVec2 min = vertical ? ImVec2(at - grab * 0.5f, areaMin.y) : ImVec2(areaMin.x, at - grab * 0.5f);
+			const ImVec2 max = vertical ? ImVec2(at + grab * 0.5f, areaMax.y) : ImVec2(areaMax.x, at + grab * 0.5f);
+			ImGui::SetCursorScreenPos(min);
+			ImGui::InvisibleButton(id, ImVec2(max.x - min.x, max.y - min.y));
+			UI::ItemProbe::Record(id);
+			const bool active = ImGui::IsItemActive();
+			// The drag moved the split as a preview; its release stores it through the layout command, as the person's change.
+			if (ImGui::IsItemDeactivated())
+			{
+				const glm::vec2 split = viewport.GetSplit();
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "split", { split.x, split.y } } });
+			}
+			if (active || ImGui::IsItemHovered())
+			{
+				ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
+				const ImVec2 lineMin = vertical ? ImVec2(at - gap * 0.5f, areaMin.y) : ImVec2(areaMin.x, at - gap * 0.5f);
+				const ImVec2 lineMax = vertical ? ImVec2(at + gap * 0.5f, areaMax.y) : ImVec2(areaMax.x, at + gap * 0.5f);
+				drawList->AddRectFilled(lineMin, lineMax, ImGui::GetColorU32(colors.Accent));
+			}
+			if (!active)
+				return;
+			// The split follows the mouse, each side keeping its minimum.
+			const float extent = vertical ? areaSize.x : areaSize.y;
+			const float mouse = vertical ? ImGui::GetIO().MousePos.x - areaMin.x : ImGui::GetIO().MousePos.y - areaMin.y;
+			const float low = extent > minimum * 2.0f ? minimum / extent : 0.5f;
+			const float fraction = std::clamp(mouse / extent, std::max(low, EditorViewport::c_MinSplit), std::min(1.0f - low, EditorViewport::c_MaxSplit));
+			glm::vec2 split = viewport.GetSplit();
+			(vertical ? split.x : split.y) = fraction;
+			viewport.SetSplit(split);
+		};
+		if (column)
+			splitter("Viewport.Splitter.Column", true, columnAt);
+		if (row)
+			splitter("Viewport.Splitter.Row", false, rowAt);
+		ImGui::SetCursorScreenPos(areaMin);
+	}
+
+	ViewportPanel::SubView* ViewportPanel::FindKeyTarget(EditorContext& context, const SceneViewList<SubView*>& shown)
+	{
+		for (SubView* sub : shown)
+		{
+			if (sub->Drag != CameraDrag::None || IsToolActive(*sub))
+				return sub;
+		}
+		for (SubView* sub : shown)
+		{
+			if (sub->Hovered)
+				return sub;
+		}
+		if (!m_Focused)
+			return nullptr;
+		const uint32_t active = context.GetViewport().GetActiveViewSlot();
+		const auto found = std::find_if(shown.begin(), shown.end(), [active](const SubView* sub) { return sub->Slot == active; });
+		return found != shown.end() ? *found : nullptr;
+	}
+
+	bool ViewportPanel::IsOtherSubViewBusy(const SubView& sub) const
+	{
+		return std::any_of(m_SubViews.begin(), m_SubViews.end(), [&sub](const SubView& other)
+		{
+			return &other != &sub && (other.Drag != CameraDrag::None || IsToolActive(other));
+		});
+	}
+
+	void ViewportPanel::DrawSubView(EditorPanelContext& panelContext, SubView& sub, bool canvasMode, bool takesKeys, bool outlined)
+	{
+		EditorContext& context = panelContext.Context;
+		EditorViewport& viewport = context.GetViewport();
+		SceneView& sceneView = viewport.GetView(sub.Slot);
+		ViewportSettings& settings = sceneView.GetSettings();
+		const ImGuiStyle& style = ImGui::GetStyle();
+		sub.TakesKeys = takesKeys;
+		// The rectangle the layout gave it: the canvas mode letterboxes the image inside.
+		const ImVec2 areaMin(sub.Image.Min.x, sub.Image.Min.y);
+		const ImVec2 areaMax(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y);
+		const bool canvas = canvasMode && sub.Slot == 1 && m_CanvasMode.Layout(context, sub.Image);
+		if (!canvas && sub.Slot == 1)
+			m_CanvasMode.Reset(context);
+		const glm::uvec2 size = sub.Image.GetPixelSize();
+		// What the view shows of the game is its screen: in canvas mode the canvas at its fit, however it is zoomed (ui.layout,
+		// the Inspector's pixels and captures use it).
+		const glm::uvec2 screenSize = canvas ? m_CanvasMode.GetScreenPixels() : size;
+		sceneView.SetSize(screenSize);
+		if (size.x == 0 || size.y == 0 || screenSize.x == 0 || screenSize.y == 0)
+		{
+			ResetSubView(context, sub);
+			return;
+		}
+		const bool imagePress = sub.Hovered && !IsAnotherItemInUse() && !IsOtherSubViewBusy(sub);
+		AcceptAssetDrops(sub);
+
+		// The view's editor camera, on the edited scene and on the running game alike (the Game view shows the game as it
+		// is); or, with "Game camera", the scene's primary camera with the editor's overlays, which the editor camera's
+		// controls leave alone.
+		const float aspectRatio = static_cast<float>(screenSize.x) / static_cast<float>(screenSize.y);
+		std::optional<ViewportView> view;
+		if (canvas)
+		{
+			// The canvas over the scene as the game shows it: through the scene's camera, else the editor camera's view, of
+			// the part of the screen the zoomed and panned canvas shows.
+			view = ResolveViewportView(context, ViewportCameraSource::Scene, aspectRatio, nullptr, 1);
+			if (!view)
+				view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio, nullptr, 1);
+			if (view)
+				m_CanvasMode.ApplyView(*view);
+			sub.Piloting = false;
+			sub.Click.reset();
+			EndCameraDrag(sub);
+			ResetTools(context, sub);
+			sub.ToolClaims = {};
+			if (!m_CanvasMode.IsDragging())
+				HandleSelectionShortcuts(panelContext);
+		}
+		else
+		{
+			view = ResolveSceneView(context, aspectRatio, sub.Slot);
+			sub.Piloting = view && view->FromScene;
+			// The view's tools first: what they claim of the frame's input is theirs, never a shortcut, camera drag or pick.
+			const ViewportToolInput claims = view ? HandleToolInput(panelContext, sub, *view) : ViewportToolInput {};
+			if (claims.Mouse)
+				sub.Click.reset();
+			if (takesKeys && !claims.Keys)
+				HandleShortcuts(panelContext, &sub);
+			if (!sub.Piloting)
+				UpdateCamera(context, sub, imagePress && !claims.Mouse);
+			else
+				EndCameraDrag(sub);
+			UpdateClickPick(context, sub, view, imagePress && !claims.Mouse);
+			// The camera may have moved this frame.
+			view = ResolveSceneView(context, aspectRatio, sub.Slot);
+		}
+		// An asset dragged over the image: where it would land through the view's final camera (the ghost this view's renderer
+		// draws next), and the drop.
+		const bool dragged = m_Drag && m_Drag->Slot == sub.Slot;
+		if (dragged)
+			UpdatePlacement(panelContext, sub, view, canvas);
+
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		ViewportRenderer* renderer = sceneView.GetRenderer();
+		// The canvas mode draws the game UI, without the editor's overlays, in the letterboxed area.
+		ViewportSettings renderSettings = settings;
+		renderSettings.ShowGameUI = renderSettings.ShowGameUI || canvas;
+		// The editor camera at the view's own quality setting (the project's by default, Medium for views 2 to 4), the scene's
+		// camera at the game's (the project's, with the players' options while playing).
+		const bool rendered = renderer && view && renderer->Render(context, size, *view, renderSettings, view->EditorOverlays && !canvas,
+			GetSceneViewQuality(*view, settings.Quality, context.GetGameQuality()), dragged ? &viewport.GetPlacementPreview() : nullptr);
+		// A view that shows keeps its GPU memory; one hidden for a while lets it go (EditorViewport::ReleaseHiddenViews).
+		if (renderer)
+			sceneView.MarkShown(viewport.Now());
+
+		// Everything the view draws stays inside its rectangle.
+		ImGui::PushClipRect(areaMin, areaMax, true);
+		const ImVec2 imageMin(sub.Image.Min.x, sub.Image.Min.y);
+		const ImVec2 imageMax(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y);
+		if (rendered)
+		{
+			drawList->AddImage(ViewportToolbar::ToTextureID(renderer->GetOutputTexture()), imageMin, imageMax);
+		}
+		else
+		{
+			const ImVec2 padding = style.WindowPadding;
+			drawList->AddText(ImVec2(imageMin.x + padding.x, imageMax.y - padding.y - ImGui::GetFontSize()), ImGui::GetColorU32(colors.TextSecondary),
+				renderer ? "The scene could not be rendered (see the Console)" : "No GPU: the viewport cannot render");
+		}
+		// The canvas's outlines and handles, also without an image (a headless editor still edits the layout).
+		if (canvas)
+			m_CanvasMode.Update(context, sub.Hovered, sub.Hovered || m_Focused);
+
+		if (view)
+			DrawAgentFlash(sub, *view);
+		// The tools draw over the image through the view's final camera: the gizmo first.
+		const bool overToolHandle = view && !canvas && DrawTools(panelContext, sub, *view);
+		sub.OverToolHandle = overToolHandle;
+		// A press on a handle is never a pick: the gizmo takes it as a drag of the handle (ImGuizmo starts drags only in the
+		// press's frame, and a handle it drags is under the mouse), or cannot take it while an item of another panel is still
+		// active in that frame.
+		if (sub.Click && overToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+			sub.Click.reset();
+
+		if (rendered && settings.DebugView != ViewportDebugView::None)
+			DrawDebugViewLegend(context, sub);
+		// The view's name in its top left corner, with the view menu (the axes without a numpad). A click on it is never a pick.
+		const float margin = style.ItemSpacing.x;
+		float overlayTop = imageMin.y + margin;
+		if (!canvas)
+		{
+			float labelBottom = overlayTop;
+			const SceneViewRequest request = SceneViewMenu::DrawLabel(sub.Slot, ImVec2(imageMin.x + margin, imageMin.y + margin), sceneView.GetCamera(),
+				settings, view && view->FromScene, m_Navigation.AutoPerspective, !context.GetSelection().empty(), outlined, sub.LabelText, labelBottom);
+			overlayTop = labelBottom + margin;
+			if (request.LabelHovered)
+				sub.Click.reset();
+			if (request.FrameSelection)
+				FrameSelection(context, sceneView);
+			if (request.FrameAll)
+				sceneView.Focus(context, {});
+		}
+		if (view)
+			DrawOverlays(context, sub, *view, panelContext.Frame, overlayTop);
+		ImGui::PopClipRect();
+		if (outlined)
+		{
+			// The active view's outline, inside its rectangle so that the splitters stay clear.
+			const float thickness = std::max(c_MinActiveOutlinePixels, std::floor(ImGui::GetFontSize() * c_ActiveOutlineInFontSizes));
+			drawList->AddRect(ImVec2(areaMin.x + thickness * 0.5f, areaMin.y + thickness * 0.5f), ImVec2(areaMax.x - thickness * 0.5f, areaMax.y - thickness * 0.5f),
+				ImGui::GetColorU32(colors.Accent), 0.0f, thickness);
+		}
 	}
 
 	void ViewportPanel::OnHidden(EditorPanelContext& context)
@@ -348,7 +596,8 @@ namespace Strata
 
 	bool ViewportPanel::IsAnimating() const
 	{
-		return m_CameraDrag != CameraDrag::None || m_GizmoDrag.has_value() || m_CanvasMode.IsDragging() || (!m_FlashBounds.empty() && IsFlashing(Now()));
+		const bool cameraDrag = std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& sub) { return sub.Drag != CameraDrag::None; });
+		return cameraDrag || IsToolActive() || m_CanvasMode.IsDragging() || (!m_FlashBounds.empty() && IsFlashing(Now()));
 	}
 
 	bool ViewportPanel::IsFlashing(std::chrono::steady_clock::time_point now) const
@@ -358,17 +607,31 @@ namespace Strata
 		return !m_FlashBounds.empty() && std::chrono::duration<double>(now - m_FlashStart).count() < c_AgentFlashSeconds;
 	}
 
+	void ViewportPanel::ResetSubView(EditorContext& context, SubView& sub)
+	{
+		sub.Hovered = false;
+		sub.Piloting = false;
+		sub.Click.reset();
+		EndCameraDrag(sub);
+		ResetTools(context, sub);
+		sub.ToolClaims = {};
+		sub.OverToolHandle = false;
+		sub.Image = {};
+	}
+
 	void ViewportPanel::Reset(EditorContext& context)
 	{
 		m_Focused = false;
 		m_Hovered = false;
 		m_FlashBounds.clear();
-		EndCameraDrag();
-		EndGizmoDrag(context);
+		for (SubView& sub : m_SubViews)
+		{
+			ResetSubView(context, sub);
+			context.GetViewport().GetView(sub.Slot).SetSize(glm::uvec2(0, 0));
+		}
 		m_CanvasMode.Reset(context);
 		m_Drag.reset();
 		context.GetViewport().GetPlacementPreview().Clear();
-		context.GetViewport().SetSize(glm::uvec2(0, 0));
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -382,6 +645,8 @@ namespace Strata
 		ViewportSettings& settings = viewport.GetSettings();
 		EditorCamera& camera = viewport.GetCamera();
 
+		DrawLayoutChip(panelContext);
+		ImGui::SameLine();
 		if (UI::Chip("Viewport.Camera", Icons::Video, "Camera", "Field of view, clip planes, fly speed and framing"))
 			ImGui::OpenPopup("CameraSettings");
 		if (ImGui::BeginPopup("CameraSettings"))
@@ -400,28 +665,21 @@ namespace Strata
 			if (ImGui::DragFloat("Fly speed", &speed, 0.1f, EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed, "%.2f", ImGuiSliderFlags_Logarithmic))
 				camera.SetFlySpeed(speed);
 			ImGui::Separator();
-			if (ImGui::MenuItem("Frame Selection", "F", false, !context.GetSelection().empty()))
-			{
-				std::vector<Entity> selection;
-				for (UUID id : context.GetSelection())
-				{
-					if (Entity entity = context.GetActiveScene()->GetEntityByUUID(id))
-						selection.push_back(entity);
-				}
-				viewport.Focus(context, selection);
-			}
-			if (ImGui::MenuItem("Frame All", "Home"))
-				viewport.Focus(context, {});
+			if (ImGui::MenuItem("Frame Selection", KeymapInput::GetShortcutText(KeymapActions::c_FrameSelection), false, !context.GetSelection().empty()))
+				FrameSelection(context, viewport.GetActiveView());
+			if (ImGui::MenuItem("Frame All", KeymapInput::GetShortcutText(KeymapActions::c_FrameAll)))
+				viewport.GetActiveView().Focus(context, {});
 			if (ImGui::MenuItem("Reset View"))
 				camera.Reset();
-			// What skinned characters of the edited scene show while it does not play (ViewportSettings::EditPose).
+			// What skinned characters of the edited scene show while it does not play (ViewportToolSettings::EditPose).
 			ImGui::SeparatorText("Characters while editing");
-			if (ImGui::MenuItem("Rest pose", nullptr, settings.EditPose == AnimationEditPose::Rest))
-				settings.EditPose = AnimationEditPose::Rest;
+			AnimationEditPose& editPose = viewport.GetToolSettings().EditPose;
+			if (ImGui::MenuItem("Rest pose", nullptr, editPose == AnimationEditPose::Rest))
+				editPose = AnimationEditPose::Rest;
 			UI::ItemProbe::Record("Viewport.EditPose.Rest");
 			ImGui::SetItemTooltip("Skinned characters stand in their skeleton's rest pose");
-			if (ImGui::MenuItem("First frame of their animation", nullptr, settings.EditPose == AnimationEditPose::ClipStart))
-				settings.EditPose = AnimationEditPose::ClipStart;
+			if (ImGui::MenuItem("First frame of their animation", nullptr, editPose == AnimationEditPose::ClipStart))
+				editPose = AnimationEditPose::ClipStart;
 			UI::ItemProbe::Record("Viewport.EditPose.ClipStart");
 			ImGui::SetItemTooltip("Skinned characters show what they play on start at its first frame (their controller's default state, else "
 				"their Animator's clip), as the game shows them before its first update");
@@ -429,7 +687,7 @@ namespace Strata
 		}
 
 		ImGui::SameLine();
-		UI::ToggleChip("Viewport.Grid", Icons::Grid3x3, "Grid", &settings.ShowGrid, "The ground grid");
+		UI::ToggleChip("Viewport.Grid", Icons::Grid3x3, "Grid", &settings.ShowGrid, "The grid: the ground, or the plane an axis view faces");
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.Outline", Icons::SquareDashed, "Outline", &settings.ShowSelectionOutline, "Outline the selection");
 		ImGui::SameLine();
@@ -459,7 +717,8 @@ namespace Strata
 			"Show the game's screen-space UI (its HUD text and UI canvases) in the editor view, where a click selects a UI element; "
 			"the game and the scene camera always show it");
 		ImGui::SameLine();
-		UI::ToggleChip("Viewport.CanvasMode", Icons::Frame, "2D", &settings.CanvasMode,
+		// The canvas mode is view 1's, which shows alone while it is on.
+		UI::ToggleChip("Viewport.CanvasMode", Icons::Frame, "2D", &viewport.GetView(1).GetSettings().CanvasMode,
 			"Show the selection's UI canvas in 2D at its reference aspect ratio, to place and size its elements with handles");
 		ImGui::SameLine();
 		DrawDebugViewChip(settings);
@@ -467,7 +726,62 @@ namespace Strata
 		DrawQualityChip(panelContext, settings, sceneCamera);
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.GameCamera", Icons::Camera, "Game camera", &settings.PilotGameCamera,
-			"Look through the scene's primary camera with the editor's overlays (F8); the editor camera stays where it was");
+			KeymapInput::WithShortcut("Look through the scene's primary camera with the editor's overlays; the editor camera stays where it was",
+				KeymapActions::c_GameCamera));
+	}
+
+	void ViewportPanel::DrawLayoutChip(EditorPanelContext& panelContext)
+	{
+		EditorContext& context = panelContext.Context;
+		const EditorViewport& viewport = context.GetViewport();
+		const SceneLayout current = viewport.GetMaximizedFrom().value_or(viewport.GetLayout());
+		const bool maximized = viewport.GetMaximizedFrom().has_value();
+		// A maximized view says so: one view fills the panel, and the chip names the layout it returns to.
+		if (UI::Chip("Viewport.Layout", maximized ? Icons::Maximize : Icons::LayoutGrid, maximized ? GetMaximizedLayoutName(current) : GetSceneLayoutName(current),
+			KeymapInput::WithShortcut("How many views the Scene view shows, and how; Ctrl+Space shows the view under the mouse alone and back",
+				KeymapActions::c_ToggleQuadView)))
+		{
+			ImGui::OpenPopup("SceneLayout");
+		}
+		if (!ImGui::BeginPopup("SceneLayout"))
+			return;
+		DrawLayoutMenuItems(context, panelContext.Commands, "Viewport.Layout");
+		ImGui::EndPopup();
+	}
+
+	void ViewportPanel::DrawLayoutMenuItems(EditorContext& context, const EditorCommandRegistry& commands, std::string_view probePrefix)
+	{
+		const EditorViewport& viewport = context.GetViewport();
+		const SceneLayout current = viewport.GetMaximizedFrom().value_or(viewport.GetLayout());
+		const bool maximized = viewport.GetMaximizedFrom().has_value();
+		struct LayoutItem
+		{
+			SceneLayout Layout;
+			const char* Icon;
+		};
+		static constexpr std::array<LayoutItem, 4> c_Items = { { { SceneLayout::Single, Icons::Square }, { SceneLayout::SideBySide, Icons::Columns2 },
+			{ SceneLayout::Stacked, Icons::Rows2 }, { SceneLayout::Quad, Icons::Grid2X2 } } };
+		for (const LayoutItem& item : c_Items)
+		{
+			const std::string label = fmt::format("{}  {}", item.Icon, GetSceneLayoutName(item.Layout));
+			const char* shortcut = item.Layout == SceneLayout::Quad ? KeymapInput::GetShortcutText(KeymapActions::c_ToggleQuadView) : nullptr;
+			if (ImGui::MenuItem(label.c_str(), shortcut, item.Layout == current))
+				RunEditorCommand(context, commands, "viewport.setLayout", { { "layout", SceneLayoutToString(item.Layout) } });
+			UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, SceneLayoutToString(item.Layout)));
+		}
+		ImGui::Separator();
+		// Ctrl+Space from the menu: the active view alone, or back to the layout.
+		const char* maximizeShortcut = KeymapInput::GetShortcutText(KeymapActions::c_MaximizeView);
+		if (maximized)
+		{
+			if (ImGui::MenuItem("Show the layout again", maximizeShortcut))
+				RunEditorCommand(context, commands, "viewport.setLayout", { { "maximized", 0 } });
+		}
+		else if (ImGui::MenuItem("Maximize the active view", maximizeShortcut, false, current != SceneLayout::Single))
+		{
+			RunEditorCommand(context, commands, "viewport.setLayout", { { "maximized", viewport.GetActiveViewSlot() } });
+		}
+		UI::ItemProbe::Record(fmt::format("{}.Maximize", probePrefix), maximized || current != SceneLayout::Single);
 	}
 
 	void ViewportPanel::DrawPreviewChip(EditorPanelContext& panelContext)
@@ -542,7 +856,7 @@ namespace Strata
 			panelContext.Shell->ShowActivity(activity.Id);
 	}
 
-	void ViewportPanel::DrawAgentFlash(EditorContext& context, const ViewportView& view)
+	void ViewportPanel::UpdateAgentFlash(EditorContext& context)
 	{
 		const AutomationActivity& activity = context.GetJournal().GetLatestAutomationActivity();
 		if (activity.Id != m_FlashActivity)
@@ -563,13 +877,17 @@ namespace Strata
 				}
 			}
 		}
+	}
+
+	void ViewportPanel::DrawAgentFlash(const SubView& sub, const ViewportView& view)
+	{
 		const auto now = Now();
 		if (!IsFlashing(now))
 			return;
 		const double elapsed = std::chrono::duration<double>(now - m_FlashStart).count();
 
-		const ImVec2 imageMin(m_Image.Min.x, m_Image.Min.y);
-		const ImVec2 imageMax(m_Image.Min.x + m_Image.Size.x, m_Image.Min.y + m_Image.Size.y);
+		const ImVec2 imageMin(sub.Image.Min.x, sub.Image.Min.y);
+		const ImVec2 imageMax(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y);
 		const glm::mat4 viewProjection = view.Camera.Projection * view.Camera.View;
 		const float alpha = static_cast<float>(1.0 - elapsed / c_AgentFlashSeconds);
 		const ImU32 color = UI::ToColorU32(UI::GetThemeColors().Accent, alpha);
@@ -593,7 +911,7 @@ namespace Strata
 					break;
 				}
 				const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-				const glm::vec2 screen(m_Image.Min.x + (ndc.x * 0.5f + 0.5f) * m_Image.Size.x, m_Image.Min.y + (0.5f - ndc.y * 0.5f) * m_Image.Size.y);
+				const glm::vec2 screen(sub.Image.Min.x + (ndc.x * 0.5f + 0.5f) * sub.Image.Size.x, sub.Image.Min.y + (0.5f - ndc.y * 0.5f) * sub.Image.Size.y);
 				low = glm::min(low, screen);
 				high = glm::max(high, screen);
 			}
@@ -717,6 +1035,8 @@ namespace Strata
 			key.GameSource = static_cast<int32_t>(context.GetGameGraphics().GetSource("Preset").value_or(GameGraphicsSource::Project));
 			preset = key.Game;
 		}
+		key.Quality = settings.Quality;
+		key.Size = context.GetViewport().GetActiveView().GetSize();
 		if (m_QualityChipKey != key)
 		{
 			const char* name = RendererQuality::PresetToString(key.Project);
@@ -730,6 +1050,13 @@ namespace Strata
 				m_QualityTooltip = fmt::format("Through the scene's camera the view draws as the Game view does, at the game's quality ({}, {}). {}",
 					RendererQuality::PresetToString(key.Game), source, m_QualityTooltip);
 			}
+			// What the quality holds in this view at its size: the cost of raising a view's quality (four views at High in a GI
+			// scene hold about 2.4 GiB).
+			const RendererQualitySettings shown = sceneCamera ? context.GetGameQuality()
+				: (own ? ResolveViewportQuality(settings.Quality) : RendererQuality::GetProjectQuality());
+			const double mebibytes = static_cast<double>(GetQualityMemoryBytes(shown, key.Size)) / (1024.0 * 1024.0);
+			m_QualityTooltip += fmt::format(" At {} this view holds about {:.0f} MiB of GPU memory for its shadow maps, reflections, probes "
+				"and global illumination at {} x {}.", RendererQuality::PresetToString(preset), mebibytes, key.Size.x, key.Size.y);
 			m_QualityProjectItem = fmt::format("Project ({})", name);
 			m_QualityChipKey = key;
 		}
@@ -760,26 +1087,28 @@ namespace Strata
 		ImGui::EndPopup();
 	}
 
-	void ViewportPanel::DrawDebugViewLegend(EditorContext& context)
+	void ViewportPanel::DrawDebugViewLegend(EditorContext& context, const SubView& sub)
 	{
-		ViewportRenderer* renderer = context.GetViewport().GetRenderer();
+		SceneView& sceneView = context.GetViewport().GetView(sub.Slot);
+		ViewportRenderer* renderer = sceneView.FindRenderer();
 		if (!renderer)
 			return;
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
+		const ViewportSettings& settings = sceneView.GetSettings();
+		const ViewportDebugColors& debugColors = context.GetViewport().GetToolSettings().DebugColors;
 		const StreamingViewStats& stats = renderer->GetDebugViewStats();
 		const auto toColor = [](const glm::vec4& color) { return ImVec4(color.r, color.g, color.b, color.a); };
 		std::vector<UI::LegendLine> lines;
 		if (settings.DebugView == ViewportDebugView::Streaming)
 		{
-			lines.push_back({ toColor(settings.DebugColors.Pending), "Loading", std::to_string(stats.PendingEntities) });
-			lines.push_back({ toColor(settings.DebugColors.Failed), "Failed", std::to_string(stats.FailedEntities) });
+			lines.push_back({ toColor(debugColors.Pending), "Loading", std::to_string(stats.PendingEntities) });
+			lines.push_back({ toColor(debugColors.Failed), "Failed", std::to_string(stats.FailedEntities) });
 		}
 		else if (settings.DebugView == ViewportDebugView::LOD)
 		{
-			for (size_t level = 0; level < settings.DebugColors.LOD.size(); level++)
+			for (size_t level = 0; level < debugColors.LOD.size(); level++)
 			{
-				const bool last = level + 1 == settings.DebugColors.LOD.size();
-				lines.push_back({ toColor(settings.DebugColors.LOD[level]), GetLODLegendName(level, last, stats.MaxErrorPixelsPerLOD[level]),
+				const bool last = level + 1 == debugColors.LOD.size();
+				lines.push_back({ toColor(debugColors.LOD[level]), GetLODLegendName(level, last, stats.MaxErrorPixelsPerLOD[level]),
 					std::to_string(stats.EntitiesPerLOD[level]) });
 			}
 		}
@@ -788,20 +1117,20 @@ namespace Strata
 			// Entities by the mip levels their worst texture lacks against what the view needs.
 			constexpr std::array<const char*, 4> names = { "Mips as needed", "1 level short", "2 levels short", "3+ short, loading" };
 			static_assert(names.size() == std::tuple_size_v<decltype(ViewportDebugColors::Mip)>);
-			for (size_t shortfall = 0; shortfall < settings.DebugColors.Mip.size(); shortfall++)
-				lines.push_back({ toColor(settings.DebugColors.Mip[shortfall]), names[shortfall], std::to_string(stats.EntitiesPerMipShortfall[shortfall]) });
+			for (size_t shortfall = 0; shortfall < debugColors.Mip.size(); shortfall++)
+				lines.push_back({ toColor(debugColors.Mip[shortfall]), names[shortfall], std::to_string(stats.EntitiesPerMipShortfall[shortfall]) });
 		}
 		else if (settings.DebugView == ViewportDebugView::Shadows)
-			AddShadowViewLegend(renderer->GetShadowViewStats(), settings.DebugColors.ShadowRatio, lines);
+			AddShadowViewLegend(renderer->GetShadowViewStats(), debugColors.ShadowRatio, lines);
 		else if (settings.DebugView == ViewportDebugView::Culled)
 		{
 			// The frame's counts of what its culling left out (occlusion culling only on the GPU-driven path).
 			const SceneRendererStats frameStats = AddGPUCounts(renderer->GetSceneRenderer().GetStats(), renderer->GetSceneRenderer().GetGPUStats());
-			lines.push_back({ toColor(settings.DebugColors.Culled[0]), "Too small", std::to_string(frameStats.SizeCulledProxies) });
-			lines.push_back({ toColor(settings.DebugColors.Culled[1]), "Occluded", std::to_string(frameStats.OccludedProxies) });
+			lines.push_back({ toColor(debugColors.Culled[0]), "Too small", std::to_string(frameStats.SizeCulledProxies) });
+			lines.push_back({ toColor(debugColors.Culled[1]), "Occluded", std::to_string(frameStats.OccludedProxies) });
 		}
 		const std::optional<LightingViewStats>& lighting = renderer->GetLightingViewStats();
-		const LightingViewColors& lightingColors = settings.DebugColors.Lighting;
+		const LightingViewColors& lightingColors = debugColors.Lighting;
 		const auto formatShare = [](float share) { return fmt::format("{:.1f}%", share * 100.0f); };
 		if (settings.DebugView == ViewportDebugView::Luminance)
 		{
@@ -857,7 +1186,8 @@ namespace Strata
 		// At the image's bottom left.
 		UI::PushFont(UI::EditorFont::Mono, UI::TextSize::Caption);
 		const ImGuiStyle& style = ImGui::GetStyle();
-		UI::Legend("Viewport.Legend", ImVec2(m_Image.Min.x + style.ItemSpacing.x, m_Image.Min.y + m_Image.Size.y - style.ItemSpacing.y), lines, note);
+		const char* id = GetSlotId(c_LegendProbes, sub.Slot);
+		UI::Legend(id, ImVec2(sub.Image.Min.x + style.ItemSpacing.x, sub.Image.Min.y + sub.Image.Size.y - style.ItemSpacing.y), lines, note);
 		ImGui::PopFont();
 	}
 
@@ -870,111 +1200,275 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		EditorActions::HandleSelectionShortcuts(context, panelContext.Commands, true);
 		const Entity primary = context.GetPrimarySelection();
-		if (primary && panelContext.Shell && context.AcceptsEditShortcuts() && ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteFocused))
+		if (primary && panelContext.Shell && context.AcceptsEditShortcuts()
+			&& KeymapInput::IsPressed(KeymapActions::c_Rename, KeymapInput::Route::Focused))
 			panelContext.Shell->RenameEntity(primary.GetUUID());
 	}
 
-	void ViewportPanel::HandleShortcuts(EditorPanelContext& panelContext)
+	void ViewportPanel::HandleShortcuts(EditorPanelContext& panelContext, SubView* target)
 	{
 		EditorContext& context = panelContext.Context;
 		const ImGuiIO& io = ImGui::GetIO();
-		// The selection's shortcuts while the viewport has the keyboard focus, never during a camera fly or a gizmo drag.
-		if (m_CameraDrag != CameraDrag::Fly && !m_GizmoDrag && !ImGuizmo::IsUsing())
+		const bool flying = std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& sub) { return sub.Drag == CameraDrag::Fly; });
+		// The selection's shortcuts while the viewport has the keyboard focus, never during a camera fly or a gizmo drag. With
+		// Blender's keys, also only with the mouse over a view, as G, R and S (Blender's keys belong to the area under the
+		// mouse): X or A pressed over the Inspector after a click in the view deletes or selects nothing.
+		const bool blenderKeys = context.GetKeymap().GetPreset() == EditorKeymap::c_BlenderPreset;
+		if (!flying && !IsToolActive() && (m_Hovered || !blenderKeys))
 			HandleSelectionShortcuts(panelContext);
 
-		// Only while the viewport is the target of the keyboard, never while typing or flying (WASD/QE move the camera).
-		// Nor during a gizmo drag, whose operation must not change under it.
-		if (!(m_Hovered || m_Focused) || io.WantTextInput || m_CameraDrag == CameraDrag::Fly || m_GizmoDrag || ImGuizmo::IsUsing() || io.KeyCtrl || io.KeyAlt
-			|| io.KeySuper)
-		{
+		// Only for the view that takes the keys (under the mouse, else the active one while the panel has the focus), never
+		// while typing or flying (the fly keys move the camera). Nor during a gizmo drag, whose operation must not change under
+		// it.
+		if (!target || io.WantTextInput || flying || IsToolActive())
 			return;
-		}
 
-		ViewportSettings& settings = context.GetViewport().GetSettings();
-		if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
-			settings.Gizmo = GizmoOperation::None;
-		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
-			settings.Gizmo = GizmoOperation::Translate;
-		if (ImGui::IsKeyPressed(ImGuiKey_E, false))
-			settings.Gizmo = GizmoOperation::Rotate;
-		if (ImGui::IsKeyPressed(ImGuiKey_R, false))
-			settings.Gizmo = GizmoOperation::Scale;
-		if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyShift)
-		{
-			std::vector<Entity> selection;
-			for (UUID id : context.GetSelection())
-			{
-				if (Entity entity = context.GetActiveScene()->GetEntityByUUID(id))
-					selection.push_back(entity);
-			}
-			if (!selection.empty())
-				context.GetViewport().Focus(context, selection);
-		}
-		if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
-			context.GetViewport().Focus(context, {});
-		if (ImGui::IsKeyPressed(ImGuiKey_F8, false))
+		using namespace KeymapActions;
+		EditorViewport& viewport = context.GetViewport();
+		SceneView& view = viewport.GetView(target->Slot);
+		ViewportSettings& settings = view.GetSettings();
+		ViewportToolSettings& toolSettings = viewport.GetToolSettings();
+		if (KeymapInput::IsPressed(c_GizmoNone))
+			toolSettings.Gizmo = GizmoOperation::None;
+		if (KeymapInput::IsPressed(c_GizmoMove))
+			toolSettings.Gizmo = GizmoOperation::Translate;
+		if (KeymapInput::IsPressed(c_GizmoRotate))
+			toolSettings.Gizmo = GizmoOperation::Rotate;
+		if (KeymapInput::IsPressed(c_GizmoScale))
+			toolSettings.Gizmo = GizmoOperation::Scale;
+		if (KeymapInput::IsPressed(c_FrameSelection))
+			FrameSelection(context, view);
+		if (KeymapInput::IsPressed(c_FrameAll))
+			view.Focus(context, {});
+		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
+
+		// The numpad's views, only while the mouse is over this view or over no window at all: a key pressed over another
+		// panel is that panel's, even while the Scene view kept the keyboard focus. A view key while looking through the
+		// game's camera turns the editor camera that way and shows it, as Blender leaves its camera view.
+		const bool overOtherWindow = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
+		if (overOtherWindow)
+			return;
+		// A view whose rotation is locked (the quad view's axis views) only zooms and pans: the keys that turn a view turn the
+		// first shown view that is not locked, as in Blender's quad view.
+		SceneView* turned = &view;
+		if (view.GetCamera().IsRotationLocked())
+		{
+			turned = nullptr;
+			for (uint32_t slot : viewport.GetShownViews())
+			{
+				if (!viewport.GetView(slot).GetCamera().IsRotationLocked())
+				{
+					turned = &viewport.GetView(slot);
+					break;
+				}
+			}
+		}
+		const SceneViewMenu::KeyResult keys = SceneViewMenu::HandleKeys(view.GetCamera(), turned ? &turned->GetCamera() : nullptr, m_Navigation.AutoPerspective);
+		if (keys.Moved)
+			settings.PilotGameCamera = false;
+		if (keys.Turned)
+			turned->GetSettings().PilotGameCamera = false;
+		// The layout's keys, as Blender's: Ctrl+Alt+Q toggles the quad view (leaving it returns to the layout it came from), and
+		// Ctrl+Space shows this view alone and back. Both run viewport.setLayout, as the layout chip does. The canvas mode shows
+		// view 1 alone and keeps the layout.
+		if (CanvasModeView::IsActive(context))
+			return;
+		if (KeymapInput::IsPressed(c_ToggleQuadView))
+		{
+			const SceneLayout current = viewport.GetMaximizedFrom().value_or(viewport.GetLayout());
+			const SceneLayout next = current == SceneLayout::Quad ? viewport.GetLayoutBeforeQuad() : SceneLayout::Quad;
+			RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "layout", SceneLayoutToString(next) } });
+		}
+		else if (KeymapInput::IsPressed(c_MaximizeView))
+		{
+			if (viewport.GetMaximizedFrom())
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", 0 } });
+			else if (viewport.GetLayout() != SceneLayout::Single)
+				RunEditorCommand(context, panelContext.Commands, "viewport.setLayout", { { "maximized", target->Slot } });
+		}
 	}
 
-	void ViewportPanel::UpdateCamera(EditorContext& context, bool hovered)
+	void ViewportPanel::FrameSelection(EditorContext& context, SceneView& view)
 	{
-		const ImGuiIO& io = ImGui::GetIO();
-		// Drags start on the image (not on the gizmo) and continue wherever the mouse goes until the button is released.
-		if (m_CameraDrag == CameraDrag::None && hovered && !ImGuizmo::IsUsing())
+		std::vector<Entity> selection;
+		for (UUID id : context.GetSelection())
 		{
-			if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-				m_CameraDrag = CameraDrag::Fly;
-			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-				m_CameraDrag = CameraDrag::Pan;
-			else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt && !ImGuizmo::IsOver())
-				m_CameraDrag = CameraDrag::Orbit;
-			if (m_CameraDrag != CameraDrag::None)
-				ImGui::SetWindowFocus();
+			if (Entity entity = context.GetActiveScene()->GetEntityByUUID(id))
+				selection.push_back(entity);
 		}
-		const bool held = (m_CameraDrag == CameraDrag::Fly && ImGui::IsMouseDown(ImGuiMouseButton_Right))
-			|| (m_CameraDrag == CameraDrag::Pan && ImGui::IsMouseDown(ImGuiMouseButton_Middle))
-			|| (m_CameraDrag == CameraDrag::Orbit && ImGui::IsMouseDown(ImGuiMouseButton_Left));
-		if (m_CameraDrag != CameraDrag::None && !held)
-			EndCameraDrag();
+		if (!selection.empty())
+			view.Focus(context, selection);
+	}
 
-		// Fly mode hides the cursor and frees it from the screen edges; it comes back where it was.
-		if (m_CameraDrag == CameraDrag::Fly && !m_CursorLocked)
+	std::optional<glm::vec3> ViewportPanel::FindSelectionCenter(EditorContext& context)
+	{
+		Scene* scene = context.GetActiveScene().get();
+		if (!scene)
+			return std::nullopt;
+		std::vector<Entity> selection;
+		for (UUID id : context.GetSelection())
+		{
+			if (Entity entity = scene->GetEntityByUUID(id))
+				selection.push_back(entity);
+		}
+		if (selection.empty())
+			return std::nullopt;
+		const AABB bounds = SceneBounds::GetEntitiesBounds(*scene, selection);
+		if (!bounds.IsValid())
+			return std::nullopt;
+		return (bounds.Min + bounds.Max) * 0.5f;
+	}
+
+	void ViewportPanel::UpdateClickPick(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress)
+	{
+		// A plain click picks what is under the cursor in the image that is shown (the running scene's entities while the
+		// game plays), as in Blender: on the release, so that a press on a handle or a drag never changes the selection; a
+		// press beside the gizmo's handles picks what is behind them. Whether the press is on a handle is known only once
+		// the tools drew this frame (ImGuizmo::IsOver is the last frame's), so DrawSubView drops the click after their Draw
+		// when it was.
+		const ImGuiIO& io = ImGui::GetIO();
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && sub.Drag == CameraDrag::None && !IsToolActive())
+		{
+			sub.Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y) };
+			return;
+		}
+		if (!sub.Click)
+			return;
+		if (ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left) || sub.Drag != CameraDrag::None)
+		{
+			sub.Click.reset();
+			return;
+		}
+		if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+			return;
+
+		const PendingClick click = *sub.Click;
+		sub.Click.reset();
+		// The click's modifiers choose how it picks, as the keymap binds the select actions; a click no select action takes
+		// (Alt+click in Strata's preset, where Alt orbits) picks nothing.
+		using namespace KeymapActions;
+		std::optional<ViewportPickMode> mode;
+		if (KeymapInput::IsPressed(c_SelectToggle))
+			mode = ViewportPickMode::Toggle;
+		else if (KeymapInput::IsPressed(c_SelectExtend))
+			mode = ViewportPickMode::Add;
+		else if (KeymapInput::IsPressed(c_Select))
+			mode = ViewportPickMode::Replace;
+		if (!mode)
+			return;
+		const std::optional<glm::uvec2> pixel = sub.Image.ToPixel(click.Position);
+		if (!pixel)
+			return;
+		// The game UI the view shows is in front of the scene (its screen-space canvases while Game UI is on, the canvases in
+		// the scene always): a click on one of its elements selects it.
+		SceneView& sceneView = context.GetViewport().GetView(sub.Slot);
+		const glm::uvec2 size = sub.Image.GetPixelSize();
+		const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
+		const glm::mat4 viewProjection = view ? view->Camera.Projection * view->Camera.View : glm::mat4(1.0f);
+		const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
+			sceneView.GetSettings().ShowGameUI, view ? &viewProjection : nullptr);
+		if (element)
+			EditorViewport::ApplyPick(context, element, *mode);
+		else
+			sceneView.RequestPick(*pixel, size, *mode);
+	}
+
+	void ViewportPanel::UpdateCamera(EditorContext& context, SubView& sub, bool hovered)
+	{
+		using namespace KeymapActions;
+		const ImGuiIO& io = ImGui::GetIO();
+		EditorCamera& camera = context.GetViewport().GetView(sub.Slot).GetCamera();
+		// Drags start on the image (an orbit not on a tool's handle) and continue wherever the mouse goes until the button is
+		// released, in the view they started in.
+		bool started = false;
+		if (sub.Drag == CameraDrag::None && hovered && !IsToolActive())
+		{
+			if (KeymapInput::IsPressed(c_Fly))
+				sub.Drag = CameraDrag::Fly;
+			else if (KeymapInput::IsPressed(c_Pan))
+				sub.Drag = CameraDrag::Pan;
+			else if (KeymapInput::IsPressed(c_ZoomDrag))
+				sub.Drag = CameraDrag::Zoom;
+			// A left press on a tool's handle is the tool's (Alt+left orbits elsewhere); the middle button orbits anywhere.
+			else if (!(sub.OverToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) && KeymapInput::IsPressed(c_Orbit))
+				sub.Drag = CameraDrag::Orbit;
+			started = sub.Drag != CameraDrag::None;
+			if (started)
+				ImGui::SetWindowFocus();
+			// Orbit Around Selection: the drag turns around the selection's center as it was when the drag started.
+			sub.OrbitPivot.reset();
+			if (sub.Drag == CameraDrag::Orbit && m_Navigation.OrbitAroundSelection)
+				sub.OrbitPivot = FindSelectionCenter(context);
+		}
+		const bool held = (sub.Drag == CameraDrag::Fly && KeymapInput::IsDragging(c_Fly))
+			|| (sub.Drag == CameraDrag::Pan && KeymapInput::IsDragging(c_Pan))
+			|| (sub.Drag == CameraDrag::Orbit && KeymapInput::IsDragging(c_Orbit))
+			|| (sub.Drag == CameraDrag::Zoom && KeymapInput::IsDragging(c_ZoomDrag));
+		if (sub.Drag != CameraDrag::None && !held)
+			EndCameraDrag(sub);
+
+		// A view whose rotation is locked (the quad view's axis views) pans where it would orbit or fly, as Blender's do.
+		const bool locked = camera.IsRotationLocked();
+		const bool flying = sub.Drag == CameraDrag::Fly && !locked;
+		// Fly mode hides the cursor and frees it from the screen edges once the mouse moves past the drag threshold; it comes
+		// back where it was. A right click that does not move (the view's context menu, KeymapActions::c_ContextMenu) leaves
+		// the cursor alone: it stays where the menu opens.
+		if (flying && IsAnyMouseDragPastThreshold() && !m_CursorLocked)
 		{
 			Input::SetCursorMode(CursorMode::Locked);
 			m_CursorLocked = true;
 		}
 
 		EditorCameraInput input;
-		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window).
-		if (m_CameraDrag != CameraDrag::None && !ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseClicked(ImGuiMouseButton_Right)
-			&& !ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-		{
+		// The first frame of a drag has no meaningful delta (the mouse may just have entered the window), nor has a fly before
+		// the mouse moved past the threshold (a click's jitter turns nothing).
+		if (sub.Drag != CameraDrag::None && !started && (!flying || m_CursorLocked))
 			input.MouseDelta = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
-		}
 		if (!std::isfinite(input.MouseDelta.x) || !std::isfinite(input.MouseDelta.y))
 			input.MouseDelta = glm::vec2(0.0f);
-		input.Orbit = m_CameraDrag == CameraDrag::Orbit;
-		input.Pan = m_CameraDrag == CameraDrag::Pan;
-		input.Fly = m_CameraDrag == CameraDrag::Fly;
+		input.Orbit = sub.Drag == CameraDrag::Orbit && !locked;
+		input.Pan = sub.Drag == CameraDrag::Pan || (locked && (sub.Drag == CameraDrag::Orbit || sub.Drag == CameraDrag::Fly));
+		input.Fly = flying;
+		input.Zoom = sub.Drag == CameraDrag::Zoom;
 		if (hovered || input.Fly)
-			input.Scroll = io.MouseWheel;
+			input.Scroll = KeymapInput::GetWheel(c_Dolly);
+		// Zoom to Mouse Position: the wheel dollies toward the cursor's point of the view.
+		if (m_Navigation.ZoomToMousePosition && hovered && !input.Fly && sub.Image.Size.x > 0.0f && sub.Image.Size.y > 0.0f)
+		{
+			const ImVec2 mouse = ImGui::GetMousePos();
+			input.ZoomPoint = glm::vec2((mouse.x - sub.Image.Min.x) / sub.Image.Size.x * 2.0f - 1.0f, 1.0f - (mouse.y - sub.Image.Min.y) / sub.Image.Size.y * 2.0f);
+		}
+		if (input.Orbit)
+			input.OrbitPivot = sub.OrbitPivot;
 		if (input.Fly)
 		{
-			input.MoveForward = ImGui::IsKeyDown(ImGuiKey_W);
-			input.MoveBackward = ImGui::IsKeyDown(ImGuiKey_S);
-			input.MoveLeft = ImGui::IsKeyDown(ImGuiKey_A);
-			input.MoveRight = ImGui::IsKeyDown(ImGuiKey_D);
-			input.MoveUp = ImGui::IsKeyDown(ImGuiKey_E);
-			input.MoveDown = ImGui::IsKeyDown(ImGuiKey_Q);
-			input.Fast = io.KeyShift;
+			input.MoveForward = KeymapInput::IsDown(c_FlyForward);
+			input.MoveBackward = KeymapInput::IsDown(c_FlyBackward);
+			input.MoveLeft = KeymapInput::IsDown(c_FlyLeft);
+			input.MoveRight = KeymapInput::IsDown(c_FlyRight);
+			input.MoveUp = KeymapInput::IsDown(c_FlyUp);
+			input.MoveDown = KeymapInput::IsDown(c_FlyDown);
+			input.Fast = KeymapInput::IsDown(c_FlyFast);
 		}
-		context.GetViewport().GetCamera().Update(input, io.DeltaTime, m_Image.Size);
+		camera.Update(input, io.DeltaTime, sub.Image.Size);
 	}
 
-	void ViewportPanel::EndCameraDrag()
+	bool ViewportPanel::IsAnyMouseDragPastThreshold()
 	{
-		m_CameraDrag = CameraDrag::None;
-		if (m_CursorLocked)
+		for (int button = 0; button < ImGuiMouseButton_COUNT; button++)
+		{
+			if (ImGui::IsMouseDown(button) && ImGui::IsMouseDragPastThreshold(button))
+				return true;
+		}
+		return false;
+	}
+
+	void ViewportPanel::EndCameraDrag(SubView& sub)
+	{
+		const bool flew = sub.Drag == CameraDrag::Fly;
+		sub.Drag = CameraDrag::None;
+		if (flew && m_CursorLocked)
 		{
 			Input::SetCursorMode(CursorMode::Normal);
 			m_CursorLocked = false;
@@ -982,95 +1476,108 @@ namespace Strata
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
-	// Gizmo
+	// Tools
 	////////////////////////////////////////////////////////////////////////////////
 
-	void ViewportPanel::UpdateGizmo(EditorContext& context, const ViewportView& view)
+	ViewportToolContext ViewportPanel::MakeToolContext(EditorPanelContext& panelContext, const SubView& sub, const ViewportView& view, const ViewportTool& tool) const
 	{
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
-		Entity primary = context.GetPrimarySelection();
-		// No gizmo over a scene that is being replaced (a scene is being opened): it is read-only.
-		const bool readOnly = context.IsSceneLoading() && !context.IsPlaying();
-		if (!primary || settings.Gizmo == GizmoOperation::None || readOnly)
+		// While another tool's operation runs (a gizmo drag), the mouse and keys are that operation's: the tool sees them
+		// claimed for the whole operation, not only in the frames its owner claims something.
+		const bool otherOperation = std::any_of(sub.Tools.begin(), sub.Tools.end(), [&tool](const Scope<ViewportTool>& other)
 		{
-			EndGizmoDrag(context);
-			return;
-		}
-
-		// A selection changed under a drag (a late pick, automation) ends it: the gizmo now belongs to another entity.
-		if (m_GizmoDrag && !m_GizmoDrag->IsForSelection(context))
-			EndGizmoDrag(context);
-
-		// Shown but inert while the camera is being dragged.
-		ApplyGizmoStyle();
-		ImGuizmo::Enable(m_CameraDrag == CameraDrag::None);
-		ImGuizmo::SetOrthographic(view.Camera.Orthographic);
-		ImGuizmo::SetDrawlist();
-		ImGuizmo::SetRect(m_Image.Min.x, m_Image.Min.y, m_Image.Size.x, m_Image.Size.y);
-
-		const float snapStep = settings.Gizmo == GizmoOperation::Translate ? settings.TranslateSnap
-			: (settings.Gizmo == GizmoOperation::Rotate ? settings.RotateSnap : settings.ScaleSnap);
-		const float snap[3] = { snapStep, snapStep, snapStep };
-		// Ctrl inverts the snap toggle for as long as it is held.
-		const bool snapping = settings.Snap != ImGui::GetIO().KeyCtrl;
-		glm::mat4 world = context.GetActiveScene()->GetWorldTransform(primary);
-		const ImGuizmo::MODE mode = settings.Space == GizmoSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
-		const bool changed = ImGuizmo::Manipulate(&view.Camera.View[0][0], &view.Camera.Projection[0][0], ToImGuizmo(settings.Gizmo), mode, &world[0][0], nullptr,
-			snapping ? snap : nullptr);
-
-		// The frame the mouse is released still carries the last movement (and snap step): apply it, then end the drag.
-		const bool dragging = ImGuizmo::IsUsing();
-		if ((dragging || changed) && !m_GizmoDrag)
-			m_GizmoDrag = TransformDrag::Begin(context, settings.Gizmo);
-		std::string error;
-		if (changed && m_GizmoDrag && !m_GizmoDrag->Update(context, world, &error))
-		{
-			ST_WARN("Transform gizmo: {}", error);
-			EndGizmoDrag(context);
-			return;
-		}
-		if (!dragging)
-			EndGizmoDrag(context);
+			return other.get() != &tool && other->IsActive();
+		});
+		// One view's gizmo takes the mouse at a time: the one whose operation runs, else the hovered view's, unless a camera drag
+		// runs, a tool claimed the mouse, or another tool's operation (here or in another view) runs. A handle of one view that
+		// reaches over a neighbour's edge is never grabbed from the neighbour. With the mouse over no view the gizmos keep their
+		// colors (a disabled gizmo is drawn gray) except in the frame of a press, the only one in which ImGuizmo starts a drag:
+		// a press on the toolbar's background or another panel never grabs a handle that reaches there.
+		const bool anyHovered = std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& other) { return other.Hovered; });
+		const bool owner = IsToolActive(sub) || sub.Hovered || (!anyHovered && !ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+		return ViewportToolContext {
+			.Panel = panelContext,
+			.Slot = sub.Slot,
+			.ImageRect = sub.Image,
+			.View = view,
+			.Hovered = sub.Hovered,
+			.TakesKeys = sub.TakesKeys,
+			.ShowsHints = sub.ShowsHints,
+			.GizmoEnabled = owner && sub.Drag == CameraDrag::None && !sub.ToolClaims.Mouse && !otherOperation && !IsOtherSubViewBusy(sub),
+			.MouseClaimed = sub.ToolClaims.Mouse || otherOperation,
+			.KeysClaimed = sub.ToolClaims.Keys || otherOperation,
+			.DrawList = ImGui::GetWindowDrawList()
+		};
 	}
 
-	void ViewportPanel::EndGizmoDrag(EditorContext& context)
+	ViewportToolInput ViewportPanel::HandleToolInput(EditorPanelContext& panelContext, SubView& sub, const ViewportView& view)
 	{
-		// Also cancels ImGuizmo's own drag, which would otherwise stay active while no Manipulate call sees the mouse
-		// released (the entity was deleted or the gizmo hidden); the gizmo is enabled again before its next Manipulate.
-		if (ImGuizmo::IsUsing())
-			ImGuizmo::Enable(false);
-		if (!m_GizmoDrag)
+		sub.ToolClaims = {};
+		for (const Scope<ViewportTool>& tool : sub.Tools)
+		{
+			// Each tool sees what the ones before it claimed.
+			const ViewportToolContext toolContext = MakeToolContext(panelContext, sub, view, *tool);
+			const ViewportToolInput claim = tool->HandleInput(toolContext);
+			sub.ToolClaims.Mouse = sub.ToolClaims.Mouse || claim.Mouse;
+			sub.ToolClaims.Keys = sub.ToolClaims.Keys || claim.Keys;
+		}
+		return sub.ToolClaims;
+	}
+
+	bool ViewportPanel::DrawTools(EditorPanelContext& panelContext, SubView& sub, const ViewportView& view)
+	{
+		sub.ToolsDrawn = true;
+		bool overHandle = false;
+		for (const Scope<ViewportTool>& tool : sub.Tools)
+			overHandle = tool->Draw(MakeToolContext(panelContext, sub, view, *tool)) || overHandle;
+		return overHandle;
+	}
+
+	bool ViewportPanel::IsToolActive(const SubView& sub)
+	{
+		return std::any_of(sub.Tools.begin(), sub.Tools.end(), [](const Scope<ViewportTool>& tool) { return tool->IsActive(); });
+	}
+
+	bool ViewportPanel::IsToolActive() const
+	{
+		return std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& sub) { return IsToolActive(sub); });
+	}
+
+	void ViewportPanel::ResetTools(EditorContext& context, SubView& sub)
+	{
+		if (!sub.ToolsDrawn)
 			return;
-		m_GizmoDrag->End(context);
-		m_GizmoDrag.reset();
+		for (const Scope<ViewportTool>& tool : sub.Tools)
+			tool->Reset(context);
+		sub.ToolsDrawn = false;
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
 	// Overlays and drops
 	////////////////////////////////////////////////////////////////////////////////
 
-	void ViewportPanel::DrawOverlays(EditorContext& context, const ViewportView& view, const EditorFrameStats& frame)
+	void ViewportPanel::DrawOverlays(EditorContext& context, const SubView& sub, const ViewportView& view, const EditorFrameStats& frame, float top)
 	{
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
-		const ImVec2 imageMin(m_Image.Min.x, m_Image.Min.y);
+		const ImVec2 imageMin(sub.Image.Min.x, sub.Image.Min.y);
 		const float margin = ImGui::GetStyle().ItemSpacing.x;
-		const float top = imageMin.y + margin;
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 
 		if (!view.Notice.empty())
 		{
 			const float width = ImGui::CalcTextSize(view.Notice.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(imageMin.x + (m_Image.Size.x - width) * 0.5f, imageMin.x), top), { view.Notice }, colors.Warning);
+			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(imageMin.x + (sub.Image.Size.x - width) * 0.5f, imageMin.x), imageMin.y + margin), { view.Notice },
+				colors.Warning);
 		}
 
-		EditorViewport& viewport = context.GetViewport();
-		ViewportRenderer* renderer = viewport.GetRenderer();
-		if (viewport.GetSettings().ShowStats && renderer)
+		// Each view's own stats: what its renderer drew this frame.
+		SceneView& sceneView = context.GetViewport().GetView(sub.Slot);
+		ViewportRenderer* renderer = sceneView.FindRenderer();
+		if (sceneView.GetSettings().ShowStats && renderer)
 			ViewportToolbar::DrawStatsOverlay(drawList, ImVec2(imageMin.x + margin, top), *renderer, view, frame);
-		DrawBoneMask(context, view);
+		DrawBoneMask(context, sub, view);
 	}
 
-	void ViewportPanel::DrawBoneMask(EditorContext& context, const ViewportView& view)
+	void ViewportPanel::DrawBoneMask(EditorContext& context, const SubView& sub, const ViewportView& view)
 	{
 		if (!m_AnimationGraph)
 			return;
@@ -1116,11 +1623,11 @@ namespace Strata
 			if (clip.w <= 0.0f)
 				continue;
 			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-			screen[joint] = ImVec2(m_Image.Min.x + (ndc.x * 0.5f + 0.5f) * m_Image.Size.x, m_Image.Min.y + (0.5f - ndc.y * 0.5f) * m_Image.Size.y);
+			screen[joint] = ImVec2(sub.Image.Min.x + (ndc.x * 0.5f + 0.5f) * sub.Image.Size.x, sub.Image.Min.y + (0.5f - ndc.y * 0.5f) * sub.Image.Size.y);
 			visible[joint] = 1;
 		}
-		const ImVec2 imageMin(m_Image.Min.x, m_Image.Min.y);
-		const ImVec2 imageMax(m_Image.Min.x + m_Image.Size.x, m_Image.Min.y + m_Image.Size.y);
+		const ImVec2 imageMin(sub.Image.Min.x, sub.Image.Min.y);
+		const ImVec2 imageMax(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y);
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		drawList->PushClipRect(imageMin, imageMax, true);
 		const float radius = std::max(2.0f, ImGui::GetFontSize() * 0.25f);
@@ -1174,9 +1681,9 @@ namespace Strata
 
 		// A card in the middle of the image: the scene's name over the progress bar (no item takes the image's clicks but the
 		// bar, which takes none either).
-		const float width = std::min(ImGui::GetFontSize() * c_SceneLoadCardInFontSizes, std::max(m_Image.Size.x - style.WindowPadding.x * 2.0f, 0.0f));
+		const float width = std::min(ImGui::GetFontSize() * c_SceneLoadCardInFontSizes, std::max(m_AreaSize.x - style.WindowPadding.x * 2.0f, 0.0f));
 		const float height = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f;
-		const ImVec2 cardMin(m_Image.Min.x + (m_Image.Size.x - width) * 0.5f, m_Image.Min.y + (m_Image.Size.y - height) * 0.5f);
+		const ImVec2 cardMin(m_AreaMin.x + (m_AreaSize.x - width) * 0.5f, m_AreaMin.y + (m_AreaSize.y - height) * 0.5f);
 		const ImVec2 cardMax(cardMin.x + width, cardMin.y + height);
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		drawList->AddRectFilled(cardMin, cardMax, ImGui::GetColorU32(colors.Overlay), style.WindowRounding);
@@ -1190,26 +1697,27 @@ namespace Strata
 		UI::StrataProgressBar("Viewport.SceneLoad", progress, stage, contentWidth);
 	}
 
-	void ViewportPanel::AcceptAssetDrops()
+	void ViewportPanel::AcceptAssetDrops(const SubView& sub)
 	{
-		m_Drag.reset();
-		if (!ImGui::BeginDragDropTarget())
+		// Over the view's image (the image is no item).
+		const ImRect image(ImVec2(sub.Image.Min.x, sub.Image.Min.y), ImVec2(sub.Image.Min.x + sub.Image.Size.x, sub.Image.Min.y + sub.Image.Size.y));
+		if (!ImGui::BeginDragDropTargetCustom(image, ImGui::GetID(GetSlotId(c_SceneImageIds, sub.Slot))))
 			return;
 		// Accepted before the release, so that the view shows where it would land while it hovers: no rectangle around the
 		// whole view, and the view's label at the pointer instead of the source's tooltip. Every asset is accepted, so that a
 		// release over the view always ends the drag here; those that cannot be placed do nothing (the label said why).
 		const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::c_Asset,
 			ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect | ImGuiDragDropFlags_AcceptNoPreviewTooltip);
-		if (payload && payload->DataSize == static_cast<int>(sizeof(AssetHandle)) && m_Image.Size.x > 0.0f && m_Image.Size.y > 0.0f)
+		if (payload && payload->DataSize == static_cast<int>(sizeof(AssetHandle)) && sub.Image.Size.x > 0.0f && sub.Image.Size.y > 0.0f)
 		{
 			AssetHandle asset = UUID::Null();
 			std::memcpy(&asset, payload->Data, sizeof(AssetHandle));
-			m_Drag = AssetDrag { asset, payload->IsDelivery() };
+			m_Drag = AssetDrag { asset, sub.Slot, payload->IsDelivery() };
 		}
 		ImGui::EndDragDropTarget();
 	}
 
-	void ViewportPanel::UpdatePlacement(EditorPanelContext& panelContext, const std::optional<ViewportView>& view, bool canvasMode)
+	void ViewportPanel::UpdatePlacement(EditorPanelContext& panelContext, const SubView& sub, const std::optional<ViewportView>& view, bool canvasMode)
 	{
 		EditorContext& context = panelContext.Context;
 		PlacementPreview& preview = context.GetViewport().GetPlacementPreview();
@@ -1220,17 +1728,17 @@ namespace Strata
 			return;
 		}
 		// The pointer's ray through the camera the view shows (the scene's with Game camera), snapping as the gizmo does: the
-		// toolbar's Snap, inverted while Ctrl is held.
-		const ViewportSettings& settings = context.GetViewport().GetSettings();
+		// toolbar's Snap, inverted while viewport.snapInvert is held (Ctrl).
+		const ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
 		const ImGuiIO& io = ImGui::GetIO();
-		const glm::vec2 ndc((io.MousePos.x - m_Image.Min.x) / m_Image.Size.x * 2.0f - 1.0f, 1.0f - (io.MousePos.y - m_Image.Min.y) / m_Image.Size.y * 2.0f);
+		const glm::vec2 ndc((io.MousePos.x - sub.Image.Min.x) / sub.Image.Size.x * 2.0f - 1.0f, 1.0f - (io.MousePos.y - sub.Image.Min.y) / sub.Image.Size.y * 2.0f);
 		PlacementPointer pointer;
 		pointer.Asset = m_Drag->Asset;
 		pointer.PointerRay = EditorPlacement::MakeViewRay(view->Camera, ndc);
 		pointer.MaxDistance = view->Camera.Far;
-		pointer.FallbackDistance = EditorPlacement::GetFallbackDistance(view->FromScene ? nullptr : &context.GetViewport().GetCamera());
-		if (settings.Snap != io.KeyCtrl)
-			pointer.Snap = settings.TranslateSnap;
+		pointer.FallbackDistance = EditorPlacement::GetFallbackDistance(view->FromScene ? nullptr : &context.GetViewport().GetView(sub.Slot).GetCamera());
+		if (toolSettings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert))
+			pointer.Snap = toolSettings.TranslateSnap;
 		pointer.CanvasMode = canvasMode;
 		preview.Update(context, pointer);
 		if (!m_Drag->Delivered)
@@ -1251,11 +1759,14 @@ namespace Strata
 		m_Drag.reset();
 	}
 
-	void ViewportPanel::DrawPlacementLabel(EditorContext& context, const ImVec2& imageMin, const ImVec2& imageMax)
+	void ViewportPanel::DrawPlacementLabel(EditorContext& context)
 	{
 		const PlacementPreview& preview = context.GetViewport().GetPlacementPreview();
-		if (!preview.IsActive() || preview.GetLabel().empty())
+		if (!m_Drag || !preview.IsActive() || preview.GetLabel().empty())
 			return;
+		const ViewportImageArea& image = GetSubView(m_Drag->Slot).Image;
+		const ImVec2 imageMin(image.Min.x, image.Min.y);
+		const ImVec2 imageMax(image.Min.x + image.Size.x, image.Min.y + image.Size.y);
 		// The box's lines are made again only when the label changed.
 		if (m_PlacementLabelVersion != preview.GetLabelVersion())
 		{

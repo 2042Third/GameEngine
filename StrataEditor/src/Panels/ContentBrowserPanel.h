@@ -8,6 +8,7 @@
 #include <Strata/Asset/Asset.h>
 
 #include <imgui.h>
+#include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -57,6 +58,9 @@ namespace Strata
 		// Imports external files and folders into the current folder (asset.import through the runner: copied and imported in
 		// the background).
 		void ImportFiles(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, const std::vector<std::filesystem::path>& paths);
+		// What an import's answer warns about (models of a size that looks like a mistake of units): logged, a toast, and the
+		// first such model's Asset tab shown, whose Scale button fixes it.
+		static void ReportImportWarnings(EditorContext& context, const nlohmann::json& imported);
 		const std::string& GetCurrentDirectory() const { return m_View.GetFolder(); }
 
 		// Shows an asset of the project: opens its folder (expanding the tree to it), selects it (a sub-asset: inside its

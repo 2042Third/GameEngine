@@ -425,6 +425,33 @@ TEST_SUITE("Editor.Placement")
 		CHECK(steps >= history);
 	}
 
+	TEST_CASE("scene.raycast casts parallel rays through an orthographic view, from in front of what it frames")
+	{
+		PlacementHarness harness("PlacementRaycastOrthographic");
+		const std::string middle = harness.CreateCube(glm::vec3(0.0f, 0.5f, 0.0f));
+		const std::string side = harness.CreateCube(glm::vec3(3.0f, 0.5f, 0.0f));
+		// Looking down from the top, orthographic: every pixel's ray points straight down, so the pixel over the cube at x = 3
+		// hits it (a perspective ray through that pixel would lean outwards and hit it at an angle).
+		const nlohmann::json camera = harness.Run("camera.set", { { "target", { 0.0, 0.0, 0.0 } }, { "distance", 10.0 }, { "axis", "top" } });
+		REQUIRE(camera["projection"] == "orthographic");
+		const double height = camera["orthographicHeight"].get<double>();
+		const double width = height * 1280.0 / 720.0;
+		REQUIRE(width > 8.0);
+		nlohmann::json hit = harness.Run("scene.raycast", { { "viewport", { { "x", 640 }, { "y", 360 } } } });
+		CHECK(hit["entity"] == middle);
+		CHECK(hit["normal"][1].get<double>() == doctest::Approx(1.0));
+		CHECK(hit["ray"]["direction"][1].get<double>() == doctest::Approx(-1.0));
+		const double pixel = 640.0 + 3.0 / width * 1280.0;
+		hit = harness.Run("scene.raycast", { { "viewport", { { "x", pixel }, { "y", 360 } } } });
+		CHECK(hit["entity"] == side);
+		CHECK(hit["point"][0].get<double>() == doctest::Approx(3.0).epsilon(1e-3));
+		CHECK(hit["point"][1].get<double>() == doctest::Approx(1.0).epsilon(1e-3));
+		CHECK(hit["ray"]["direction"][0].get<double>() == doctest::Approx(0.0));
+		CHECK(hit["ray"]["direction"][1].get<double>() == doctest::Approx(-1.0));
+		// The ray starts above the cubes, though the view's target lies below their tops: the eye sits behind what it frames.
+		CHECK(hit["ray"]["origin"][1].get<double>() > 1.0);
+	}
+
 	TEST_CASE("asset.place puts a prefab, a model or a mesh where the ray lands, in one undo step")
 	{
 		PlacementHarness harness("PlacementPlaceCommand");
@@ -1005,7 +1032,7 @@ TEST_SUITE("Editor.UI.Placement")
 		CHECK(label->Color == ImGui::GetColorU32(UI::GetThemeColors().TextSecondary));
 
 		// A guess draws one box on top in the quieter color, and nothing tested.
-		const PlacementColors& colors = editor.Context().GetViewport().GetSettings().Placement;
+		const PlacementColors& colors = editor.Context().GetViewport().GetToolSettings().Placement;
 		DebugDraw guess;
 		setup.GetPreview().Draw(guess, colors);
 		CHECK(guess.GetLines(DebugDrawDepth::Tested).empty());
@@ -1134,7 +1161,7 @@ TEST_SUITE("Editor.UI.Placement")
 		// Where the scene camera's ray through the pointer meets the ground.
 		const ViewportImageArea& image = setup.Viewport->GetImageArea();
 		const glm::vec2 ndc((point.x - image.Min.x) / image.Size.x * 2.0f - 1.0f, 1.0f - (point.y - image.Min.y) / image.Size.y * 2.0f);
-		const glm::uvec2 size = context.GetViewport().GetSize();
+		const glm::uvec2 size = context.GetViewport().GetView(1).GetSize();
 		const std::optional<ViewportView> view = ResolveSceneView(context, static_cast<float>(size.x) / static_cast<float>(size.y));
 		REQUIRE(view);
 		REQUIRE(view->FromScene);
@@ -1154,9 +1181,9 @@ TEST_SUITE("Editor.UI.Placement")
 		CrateEditor setup("PlacementUISnap");
 		HarnessEditor& editor = setup.Editor;
 		EditorContext& context = editor.Context();
-		ViewportSettings& settings = context.GetViewport().GetSettings();
-		settings.Snap = true;
-		settings.TranslateSnap = 1.0f;
+		ViewportToolSettings& toolSettings = context.GetViewport().GetToolSettings();
+		toolSettings.Snap = true;
+		toolSettings.TranslateSnap = 1.0f;
 		const ImVec2 from = setup.ShowTile(setup.Crate, "Prefabs");
 		DragAsset(editor, from, setup.ImagePoint(0.37f, 0.63f), 6);
 		REQUIRE(setup.GetPreview().GetPlacement());

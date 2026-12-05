@@ -60,6 +60,9 @@ namespace Strata
 		std::string TakeOpenRequest() { return std::exchange(m_OpenRequest, std::string()); }
 		// Centers the view on a state or transition when the machine is drawn next.
 		void CenterOn(std::string id) { m_CenterOn = std::move(id); }
+		// Fits the machine's states into the canvas when it is drawn next (AnimationGraphCanvas::FitBox): what a machine shown
+		// the first time gets, and Frame all (the F key on the canvas, the Graph panel's button).
+		void ResetView();
 		// The update debug mode shows (null, or a view that shows nothing: off); it must outlive the next Draw. States drawn
 		// record the probes "AnimationGraph.Debug.State.<id>" (text "active <weight>", "<weight>" or "inactive"), transitions
 		// "AnimationGraph.Debug.Transition.<id>" ("progress <fraction>" while under way, else "idle").
@@ -98,7 +101,9 @@ namespace Strata
 		{
 			glm::vec2 Offset = glm::vec2(0.0f);
 			float Zoom = 1.0f;
-			bool Placed = false;
+			bool Placed = false; // Fitted to the graph once
+			bool Fitted = false; // Fitted and not moved since: fitted again when the canvas changes size
+			glm::vec2 Size = glm::vec2(0.0f); // The canvas's size when the view was last drawn
 		};
 
 		enum class DragMode : uint8_t

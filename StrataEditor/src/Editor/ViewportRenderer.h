@@ -21,6 +21,7 @@
 namespace Strata
 {
 
+	class EditorCamera;
 	class EditorContext;
 	class PlacementPreview;
 	class Scene;
@@ -46,6 +47,20 @@ namespace Strata
 		// The scene has no camera but screen-space UI to show (ResolveGameView): an empty black frame with the scene's UI over
 		// it, as GameRenderer shows a menu scene without a camera.
 		bool OverlayOnly = false;
+		// The editor grid's plane and fade distance for this view (SetEditorGrid): the ground, fading out far beyond the
+		// orbit distance, unless an orthographic view of the editor camera faces another plane.
+		SceneGridPlane GridPlane = SceneGridPlane::XZ;
+		float GridFadeDistance = c_MinGridFadeDistance;
+		bool GridBehindScene = false; // SceneRenderOptions::GridBehindScene
+
+		// The grid fades out no nearer than this (meters), and no nearer than c_GridFadePerDistance times the orbit distance.
+		static constexpr float c_MinGridFadeDistance = 100.0f;
+		static constexpr float c_GridFadePerDistance = 10.0f;
+		// The grid of a view through the editor camera: the plane an axis view faces (the ground for Top, Bottom and free
+		// views), fading out at max(c_MinGridFadeDistance, c_GridFadePerDistance * distance) in perspective and never in an
+		// orthographic view. Orthographic front, back, right and left views draw it behind the scene: their upright plane
+		// through the origin would otherwise hatch everything behind it.
+		void SetEditorGrid(const EditorCamera& camera);
 	};
 
 	enum class ViewportCameraSource : uint8_t
@@ -58,12 +73,15 @@ namespace Strata
 	// Chooses the camera for the editor's active scene: Automatic (captures) looks through the scene's primary camera in
 	// play mode and uses the editor camera while editing and simulating; the panels pass Editor (the Scene view) or Scene
 	// (the Game view). Nullopt (with an error) only for ViewportCameraSource::Scene without a camera.
-	std::optional<ViewportView> ResolveViewportView(EditorContext& context, ViewportCameraSource source, float aspectRatio, std::string* outError = nullptr);
+	// The editor camera is the one of the Scene view's view `slot` (1 to 4; 0: the active view, EditorViewport::GetActiveView).
+	std::optional<ViewportView> ResolveViewportView(EditorContext& context, ViewportCameraSource source, float aspectRatio, std::string* outError = nullptr,
+		uint32_t slot = 0);
 	// The Scene view's 3D view at `aspectRatio`: through the scene's primary camera with Game camera on
 	// (ViewportSettings::PilotGameCamera; EditorOverlays and EditorView set), else the editor camera (with a notice when Game
 	// camera finds no primary camera). What the Scene view draws, and what scene.raycast and asset.place {viewport} cast
 	// through.
-	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio);
+	// `slot`: the view (1 to 4; 0: the active one), whose settings and camera it reads.
+	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio, uint32_t slot = 0);
 
 	class ViewportRenderer;
 

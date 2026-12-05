@@ -8,12 +8,12 @@
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/Profiling.h>
 #include <Strata/Reflection/PropertyJson.h>
 
 #include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
@@ -137,38 +137,6 @@ namespace Strata
 			return items;
 		}
 
-	}
-
-	bool AnimationGraphTextEdit::Draw(const char* id, const std::string& key, const std::string& value, std::string& outText, bool multiline)
-	{
-		const bool editing = m_Key == key;
-		std::string* buffer = &m_Buffer;
-		if (!editing)
-		{
-			m_Scratch = value;
-			buffer = &m_Scratch;
-		}
-		ImGui::SetNextItemWidth(-FLT_MIN);
-		if (multiline)
-			ImGui::InputTextMultiline(id, buffer, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.0f + ImGui::GetStyle().FramePadding.y * 2.0f));
-		else
-			ImGui::InputText(id, buffer);
-		if (ImGui::IsItemActivated())
-		{
-			// ImGui writes what is typed into the buffer: from now on the one kept here, until the edit ends.
-			m_Buffer = *buffer;
-			m_Key = key;
-		}
-		if (ImGui::IsItemDeactivated() && m_Key == key)
-		{
-			m_Key.clear();
-			if (ImGui::IsItemDeactivatedAfterEdit() && m_Buffer != value)
-			{
-				outText = m_Buffer;
-				return true;
-			}
-		}
-		return false;
 	}
 
 	//////////////////////////////////////////////////////////////////////////
@@ -302,14 +270,13 @@ namespace Strata
 
 					ImGui::TableNextColumn();
 					std::string text;
-					if (m_Text.Draw("##Name", key + ".Name", parameter.Name, text))
+					if (m_Text.Draw((key + ".Name").c_str(), parameter.Name, text))
 					{
 						std::vector<AnimationGraphParameter> parameters = data.Parameters;
 						parameters[static_cast<size_t>(row)].Name = text;
 						// The properties that name it follow it (Esoterica renames a control parameter's references).
 						Request(std::move(parameters), { { "renamed", { { parameter.Name, text } } } });
 					}
-					UI::ItemProbe::Record(key + ".Name");
 
 					ImGui::TableNextColumn();
 					ImGui::SetNextItemWidth(-FLT_MIN);
@@ -359,7 +326,7 @@ namespace Strata
 					}
 
 					ImGui::TableNextColumn();
-					if (m_Text.Draw("##Group", key + ".Group", parameter.Group, text))
+					if (m_Text.Draw((key + ".Group").c_str(), parameter.Group, text))
 					{
 						std::vector<AnimationGraphParameter> parameters = data.Parameters;
 						parameters[static_cast<size_t>(row)].Group = text;
@@ -496,13 +463,21 @@ namespace Strata
 				}
 				UI::ItemProbe::Record(probe);
 			}
+			else if (property.Role == AnimationPropertyRole::Joint && text && m_Skeleton)
+			{
+				// A joint of the skeleton shown (a name it lacks can still be typed: masks and graphs name joints, so one graph
+				// serves every skeleton with those names).
+				std::string joint;
+				if (UI::NameCombo(probe.c_str(), *text, m_Skeleton->GetJointNames(), joint, property.AllowEmpty,
+					"Not a joint of this skeleton: an animator whose skeleton lacks it reports it when the graph binds"))
+					commit({ { info.Name, joint } });
+			}
 			else if (text && info.Type == PropertyType::String && !HasFlag(info.Flags, PropertyFlags::MultiLine))
 			{
-				// Joints, event ids and names: committed when the field is left.
+				// Joints (no skeleton to pick from), event ids and names: committed when the field is left.
 				std::string changed;
-				if (m_Text.Draw("##Value", probe, *text, changed))
+				if (m_Text.Draw(probe.c_str(), *text, changed))
 					commit({ { info.Name, changed } });
-				UI::ItemProbe::Record(probe);
 			}
 			else
 			{
@@ -586,9 +561,8 @@ namespace Strata
 		const std::string key = fmt::format("AnimationGraph.Properties.{}", node.Id);
 		ImGui::TextColored(colors.TextSecondary, "Name");
 		std::string name;
-		if (m_Text.Draw("##NodeName", key + ".Name", node.Name, name))
+		if (m_Text.Draw((key + ".Name").c_str(), node.Name, name))
 			Request("setNodeProperties", { { "node", node.Id }, { "name", name } });
-		UI::ItemProbe::Record(key + ".Name");
 		if (!descriptor)
 			return;
 
@@ -648,9 +622,8 @@ namespace Strata
 		UI::Heading("State", UI::TextSize::Body);
 		ImGui::TextColored(UI::GetThemeColors().TextSecondary, "Name");
 		std::string name;
-		if (m_Text.Draw("##StateName", key + ".Name", state.Name, name))
+		if (m_Text.Draw((key + ".Name").c_str(), state.Name, name))
 			Request("setNodeProperties", { { "node", state.Id }, { "name", name } });
-		UI::ItemProbe::Record(key + ".Name");
 		const bool entry = machine.EntryState == state.Id;
 		if (entry)
 			ImGui::TextColored(UI::GetThemeColors().Accent, "%s The machine enters this state first", Icons::Star);
@@ -712,9 +685,19 @@ namespace Strata
 		DrawLists(key, descriptor->TransitionLists, transition.Lists, *document.Data, *document.Registry, scene, commit);
 	}
 
-	void AnimationGraphPropertiesView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
+	void AnimationGraphPropertiesView::Draw(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene,
+		const Ref<const Skeleton>& skeleton)
 	{
 		ST_PROFILE_FUNCTION();
+		// The skeleton lives for this frame only: the view keeps no asset between frames (the manager may let it go, or a
+		// reimport replace it).
+		m_Skeleton = skeleton.get();
+		DrawSelection(state, document, scene);
+		m_Skeleton = nullptr;
+	}
+
+	void AnimationGraphPropertiesView::DrawSelection(AnimationGraphEditorState& state, const AnimationGraphDocument& document, Scene& scene)
+	{
 		if (!document.Data || !document.Registry)
 			return;
 		const AnimationGraphData& data = *document.Data;
@@ -779,9 +762,8 @@ namespace Strata
 					const std::string key = fmt::format("AnimationGraph.Properties.{}", comment.Id);
 					UI::PropertyLabel("Text", "What the comment box says", key + ".Text");
 					std::string text;
-					if (m_Text.Draw("##Text", key + ".Text", comment.Text, text, true))
+					if (m_Text.Draw((key + ".Text").c_str(), comment.Text, text, -1.0f, 4))
 						Request("setComment", { { "comment", comment.Id }, { "text", text } });
-					UI::ItemProbe::Record(key + ".Text");
 					static const PropertyInfo s_Size = { .Name = "Size", .Tooltip = "The box's width and height on the canvas", .Type = PropertyType::Vec2,
 						.Min = 0.0f, .Max = AnimationGraphData::c_MaxCoordinate };
 					UI::PropertyLabel("Size", s_Size.Tooltip, key + ".Size");

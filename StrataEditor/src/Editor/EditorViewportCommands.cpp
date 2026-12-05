@@ -1,7 +1,10 @@
 #include "Editor/CommandUtils.h"
+#include "Editor/Commands/ViewLayoutCommands.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/ProjectThumbnail.h"
+#include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
 
 #include <Strata/Core/FileSystem.h>
@@ -83,6 +86,16 @@ namespace Strata
 			return { value.x, value.y, value.z };
 		}
 
+		nlohmann::json DescribeCamera(const EditorCamera& camera);
+
+		// A view's camera as camera.get answers it: the camera, and the view it belongs to.
+		nlohmann::json DescribeViewCamera(const EditorCamera& camera, uint32_t slot)
+		{
+			nlohmann::json result = DescribeCamera(camera);
+			result["view"] = slot;
+			return result;
+		}
+
 		nlohmann::json DescribeCamera(const EditorCamera& camera)
 		{
 			return {
@@ -95,8 +108,22 @@ namespace Strata
 				{ "fov", camera.GetFOV() },
 				{ "near", camera.GetNear() },
 				{ "far", camera.GetFar() },
-				{ "flySpeed", camera.GetFlySpeed() }
+				{ "flySpeed", camera.GetFlySpeed() },
+				{ "projection", CameraProjectionToString(camera.GetProjection()) },
+				{ "orthographicHeight", camera.GetOrthographicHeight() },
+				{ "axis", SceneViewAxisToString(camera.GetAxis()) },
+				{ "locked", camera.IsRotationLocked() }
 			};
+		}
+
+		nlohmann::json ProjectionSchema(std::string description)
+		{
+			return { { "type", "string" }, { "enum", { "perspective", "orthographic" } }, { "description", std::move(description) } };
+		}
+
+		nlohmann::json AxisSchema(std::string description)
+		{
+			return { { "type", "string" }, { "enum", { "free", "top", "bottom", "front", "back", "right", "left" } }, { "description", std::move(description) } };
 		}
 
 		// Where a capture looked from: position, forward direction and vertical field of view in degrees (null for orthographic
@@ -109,12 +136,7 @@ namespace Strata
 				{ "fov", camera.Orthographic ? nlohmann::json(nullptr) : nlohmann::json(glm::degrees(camera.VerticalFOV)) } };
 		}
 
-		nlohmann::json RangeSchema(std::string description, double minimum, double maximum)
-		{
-			return { { "type", "number" }, { "description", std::move(description) }, { "minimum", minimum }, { "maximum", maximum } };
-		}
-
-		// viewport.setSettings parameters and the ViewportSettings keys they set.
+		// viewport.setSettings parameters and the ViewportSettings keys they set (the tools' are ViewportToolSettings').
 		constexpr std::pair<const char*, const char*> c_ViewportSettingNames[] = {
 			{ "grid", "ShowGrid" },
 			{ "selectionOutline", "ShowSelectionOutline" },
@@ -124,15 +146,8 @@ namespace Strata
 			{ "previewLighting", "PreviewLighting" },
 			{ "gameUI", "ShowGameUI" },
 			{ "canvasMode", "CanvasMode" },
-			{ "gizmo", "Gizmo" },
-			{ "space", "Space" },
-			{ "snap", "Snap" },
-			{ "translateSnap", "TranslateSnap" },
-			{ "rotateSnap", "RotateSnap" },
-			{ "scaleSnap", "ScaleSnap" },
 			{ "debugView", "DebugView" },
 			{ "pilotGameCamera", "PilotGameCamera" },
-			{ "editPose", "EditPose" },
 			{ "cellBounds", "CellBounds" },
 			{ "quality", "Quality" }
 		};
@@ -278,15 +293,21 @@ namespace Strata
 			return result;
 		}
 
-		nlohmann::json DescribeViewportSettings(const ViewportSettings& settings)
+		nlohmann::json DescribeViewportSettings(const ViewportSettings& settings, const ViewportToolSettings& toolSettings)
 		{
 			const nlohmann::json values = settings.ToJson();
 			nlohmann::json result = nlohmann::json::object();
 			for (const auto& [parameter, key] : c_ViewportSettingNames)
 				result[parameter] = values[key];
-			result["gameView"] = { { "mode", GameViewModeToString(settings.GameView.Mode) }, { "width", settings.GameView.Width },
-				{ "height", settings.GameView.Height } };
+			toolSettings.DescribeForCommand(result);
 			return result;
+		}
+
+		// viewport.setSettings' parameters: the view settings', and the tools' (ViewportToolSettings).
+		nlohmann::json SetViewportSettingsSchema(nlohmann::json schema)
+		{
+			ViewportToolSettings::AddCommandSchema(schema["properties"]);
+			return schema;
 		}
 
 		// An optional number parameter within [minimum, maximum]; problems are recorded in `arguments`.
@@ -330,8 +351,12 @@ namespace Strata
 			bool IsSet() const { return Position || Target || FOV; }
 
 			// Applies the changes to a copy of the editor camera; false when position and target are too close or too far apart.
+			// The capture's own camera always draws in perspective with the view's lens, whatever the view it starts from shows
+			// (a camera looking from a point at a point; the active view may be an orthographic axis view).
 			bool Apply(EditorCamera& camera) const
 			{
+				camera.SetProjection(CameraProjection::Perspective);
+				camera.SetRotationLocked(false);
 				if (FOV)
 					camera.SetFOV(*FOV);
 				if (Position && Target)
@@ -348,6 +373,7 @@ namespace Strata
 		{
 			glm::uvec2 Size = { 0, 0 };
 			ViewportCameraSource Camera = ViewportCameraSource::Automatic;
+			uint32_t View = 1; // The Scene view's view whose camera, settings and quality it starts from
 			CaptureCamera OwnCamera; // Set: renders through it instead of the viewport's cameras
 			bool WaitForAssets = true;
 			std::optional<bool> Overlays;
@@ -434,8 +460,8 @@ namespace Strata
 		std::optional<ViewportView> ResolveCaptureView(EditorContext& context, const CaptureRequest& request, float aspectRatio, std::string* outError)
 		{
 			if (!request.OwnCamera.IsSet())
-				return ResolveViewportView(context, request.Camera, aspectRatio, outError);
-			EditorCamera camera = context.GetViewport().GetCamera();
+				return ResolveViewportView(context, request.Camera, aspectRatio, outError, request.View);
+			EditorCamera camera = context.GetViewport().GetView(request.View).GetCamera();
 			if (!request.OwnCamera.Apply(camera))
 			{
 				if (outError)
@@ -444,6 +470,7 @@ namespace Strata
 			}
 			ViewportView view;
 			view.Camera = camera.GetSceneCamera(aspectRatio);
+			view.SetEditorGrid(camera);
 			view.EditorOverlays = true;
 			view.EditorView = context.GetSceneState() != SceneState::Play;
 			return view;
@@ -453,6 +480,7 @@ namespace Strata
 		struct LiveCaptureRequest
 		{
 			ViewportCameraSource Camera = ViewportCameraSource::Scene; // Editor: the Scene view; Scene: the Game view
+			uint32_t View = 1; // The Scene view's view read back for camera Editor
 			std::optional<uint64_t> AtFixedStep;
 			uint32_t Frames = 1;
 			uint64_t PlaySession = 0; // The game's session when the capture was armed (0: editing)
@@ -485,10 +513,10 @@ namespace Strata
 		}
 
 		// The view's renderer, never created here: a view that never rendered has none.
-		const ViewportRenderer* FindLiveRenderer(const EditorContext& context, ViewportCameraSource camera)
+		const ViewportRenderer* FindLiveRenderer(const EditorContext& context, const LiveCaptureRequest& request)
 		{
 			const EditorViewport& viewport = context.GetViewport();
-			return camera == ViewportCameraSource::Editor ? viewport.FindRenderer() : viewport.FindGameRenderer();
+			return request.Camera == ViewportCameraSource::Editor ? viewport.GetView(request.View).FindRenderer() : viewport.FindGameRenderer();
 		}
 
 		// Every poll (one per frame) runs before the views render in that frame, so the view's output still holds the frame it
@@ -507,7 +535,7 @@ namespace Strata
 				};
 				if ((context.IsPlaying() ? context.GetPlaySession() : 0) != request.PlaySession)
 					return sessionChanged();
-				const ViewportRenderer* renderer = FindLiveRenderer(context, request.Camera);
+				const ViewportRenderer* renderer = FindLiveRenderer(context, request);
 				const uint64_t renders = renderer ? renderer->GetRenderStamp().RenderCount : 0;
 				const bool firstPoll = !progress.Polled;
 				progress.Polled = true;
@@ -603,6 +631,7 @@ namespace Strata
 				images.push_back(std::move(image));
 			}
 			nlohmann::json result = { { "live", true }, { "camera", request.Camera == ViewportCameraSource::Editor ? "editor" : "scene" },
+				{ "sceneView", request.Camera == ViewportCameraSource::Editor ? nlohmann::json(request.View) : nlohmann::json() },
 				{ "images", std::move(images) } };
 			if (request.Frames == 1)
 				result["Image"] = { { "MimeType", "image/png" }, { "Data", std::move(progress.Frames.front().Encoded->Base64) } };
@@ -626,6 +655,9 @@ namespace Strata
 				request.Camera = ViewportCameraSource::Scene;
 			else if (arguments.IsValid())
 				arguments.SetError("Live captures need parameter 'camera': \"editor\" (the Scene view) or \"scene\" (the Game view)");
+			request.View = ReadViewParameter(context, arguments);
+			if (arguments.Has("view") && request.Camera == ViewportCameraSource::Scene && arguments.IsValid())
+				arguments.SetError("Parameter 'view' picks one of the Scene view's views: it does not apply to camera \"scene\" (the Game view)");
 			if (arguments.Has("atFixedStep"))
 				request.AtFixedStep = static_cast<uint64_t>(arguments.GetInt("atFixedStep", 1, 1, c_MaxLiveCaptureStep));
 			request.Frames = static_cast<uint32_t>(arguments.GetInt("frames", 1, 1, c_MaxLiveCaptureFrames));
@@ -676,8 +708,8 @@ namespace Strata
 
 			const char* view = GetLiveViewName(request.Camera);
 			const EditorViewport& viewport = context.GetViewport();
-			const glm::uvec2 size = request.Camera == ViewportCameraSource::Editor ? viewport.GetSize() : viewport.GetGameViewSize();
-			const ViewportRenderer* renderer = FindLiveRenderer(context, request.Camera);
+			const glm::uvec2 size = request.Camera == ViewportCameraSource::Editor ? viewport.GetView(request.View).GetSize() : viewport.GetGameViewSize();
+			const ViewportRenderer* renderer = FindLiveRenderer(context, request);
 			if (!renderer || size.x == 0 || size.y == 0)
 				return EditorCommandResult::Fail(fmt::format("The {} does not render (hidden behind another tab, collapsed, closed or minimized): show it first", view));
 			request.PlaySession = context.IsPlaying() ? context.GetPlaySession() : 0;
@@ -737,7 +769,7 @@ namespace Strata
 				return EditorCommandResult::Fail(error);
 			}
 			progress.Overlays = request.Overlays.value_or(view->EditorOverlays);
-			ViewportSettings settings = viewport.GetSettings();
+			ViewportSettings settings = viewport.GetView(request.View).GetSettings();
 			if (request.DebugView)
 				settings.DebugView = *request.DebugView;
 			progress.DebugView = settings.DebugView;
@@ -757,7 +789,7 @@ namespace Strata
 			// and cameras of the capture's own, the game's for the scene's camera (the project's, with the players' options while
 			// playing).
 			const RendererQualitySettings quality = request.Quality ? ResolveViewportQuality(*request.Quality)
-				: GetSceneViewQuality(*view, viewport.GetSettings().Quality, context.GetGameQuality());
+				: GetSceneViewQuality(*view, settings.Quality, context.GetGameQuality());
 			if (!renderer->Render(context, request.Size, *view, settings, progress.Overlays, quality))
 			{
 				renderer->ReleaseTargets();
@@ -935,6 +967,8 @@ namespace Strata
 				{ "height", encoded.Image.Height },
 				{ "camera", request.OwnCamera.IsSet() ? "custom" : (progress.View.FromScene ? "scene" : "editor") },
 				{ "view", DescribeView(progress.View.Camera) },
+				// The Scene view's view whose camera, settings and quality it started from (null for the scene's camera).
+				{ "sceneView", request.Camera == ViewportCameraSource::Scene ? nlohmann::json() : nlohmann::json(request.View) },
 				{ "waitedFrames", std::max({ progress.TextFrames, progress.AssetFrames, progress.MipFrames, progress.PoseFrames, progress.InstanceFrames,
 					progress.MotionFrames, progress.TemporalFrames, progress.LightingFrames, progress.ExposureFrames,
 					progress.ReflectionFrames, progress.GIFrames }) },
@@ -1006,27 +1040,43 @@ namespace Strata
 		////////////////////////////////////////////////////////////////////////////////
 
 		registry.Register({ "camera.get",
-			"The editor camera: position, target (orbit pivot), forward direction, yaw and pitch in degrees, distance to the target, vertical field of view, clip planes and fly speed.",
-			ObjectSchema({}),
-			[](EditorContext& context, const nlohmann::json&)
+			"The editor camera: position, target (orbit pivot), forward direction, yaw and pitch in degrees, distance to the target, vertical field of view, clip planes, "
+			"fly speed, projection (\"perspective\" or \"orthographic\"; orthographicHeight: the height in world units an orthographic view shows, "
+			"2 * distance * tan(fov / 2)), axis (\"free\", or the world axis an axis view looks along: \"top\", \"bottom\", \"front\", \"back\", "
+			"\"right\", \"left\") and locked (orbit and fly drags pan instead). Each of the Scene view's views has its own camera: view picks one "
+			"(default: the active view), and the answer's view names it.",
+			ObjectSchema({ { "view", ViewParameterSchema() } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
 			{
-				return EditorCommandResult::Ok(DescribeCamera(context.GetViewport().GetCamera()));
+				CommandArguments arguments(parameters);
+				const uint32_t slot = ReadViewParameter(context, arguments);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				return EditorCommandResult::Ok(DescribeViewCamera(context.GetViewport().GetView(slot).GetCamera(), slot));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 
 		registry.Register({ "camera.set",
 			"Moves or configures the editor camera (a view change: no undo step, the scene is unchanged). position + target looks from one point at the other; "
 			"otherwise yaw/pitch orbit around the target, distance sets how far the camera is from it, and position or target moves the camera keeping its orientation. "
-			"Returns the camera like camera.get.",
+			"axis looks along a world axis around the target (Blender's numpad views: top looks down from +Y, front along -Z from +Z, right along -X from +X), "
+			"turning a perspective view orthographic unless projection is given (orbiting away returns it to perspective); projection sets how the view "
+			"projects (an orthographic view shows what the perspective one shows at the target, so switching keeps the framing). "
+			"view picks the Scene view's view (default: the active one). Returns the camera like camera.get.",
 			ObjectSchema({
+				{ "view", ViewParameterSchema() },
 				{ "position", Vec3Schema("Camera position in world space") },
 				{ "target", Vec3Schema("Point the camera looks at and orbits around") },
-				{ "yaw", RangeSchema("Degrees around world +Y; 0 looks along -Z, 90 along -X", -1.0e6, 1.0e6) },
-				{ "pitch", RangeSchema("Degrees up (positive) or down (negative)", -EditorCamera::c_MaxPitch, EditorCamera::c_MaxPitch) },
-				{ "distance", RangeSchema("Distance from the camera to the target", EditorCamera::c_MinDistance, EditorCamera::c_MaxDistance) },
-				{ "fov", RangeSchema("Vertical field of view in degrees", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
-				{ "near", RangeSchema("Near clip plane distance", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
-				{ "far", RangeSchema("Far clip plane distance (above near)", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
-				{ "flySpeed", RangeSchema("Fly mode speed in units per second", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed) } }),
+				{ "yaw", NumberRangeSchema("Degrees around world +Y; 0 looks along -Z, 90 along -X", -1.0e6, 1.0e6) },
+				{ "pitch", NumberRangeSchema("Degrees up (positive) or down (negative)", -EditorCamera::c_MaxPitch, EditorCamera::c_MaxPitch) },
+				{ "distance", NumberRangeSchema("Distance from the camera to the target", EditorCamera::c_MinDistance, EditorCamera::c_MaxDistance) },
+				{ "fov", NumberRangeSchema("Vertical field of view in degrees", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
+				{ "near", NumberRangeSchema("Near clip plane distance", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
+				{ "far", NumberRangeSchema("Far clip plane distance (above near)", EditorCamera::c_MinNear, EditorCamera::c_MaxFar) },
+				{ "flySpeed", NumberRangeSchema("Fly mode speed in units per second", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed) },
+				{ "projection", ProjectionSchema("\"perspective\" or \"orthographic\"") },
+				{ "axis", AxisSchema("Look along a world axis (conflicts with yaw, pitch and position + target), or \"free\" to leave the axis view "
+					"keeping the orientation") },
+				{ "locked", BoolSchema("Lock the view's rotation: orbit and fly drags pan instead (the quad view's axis views are locked)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
@@ -1039,13 +1089,31 @@ namespace Strata
 				const std::optional<float> nearClip = ReadNumber(parameters, arguments, "near", EditorCamera::c_MinNear, EditorCamera::c_MaxFar);
 				const std::optional<float> farClip = ReadNumber(parameters, arguments, "far", EditorCamera::c_MinNear, EditorCamera::c_MaxFar);
 				const std::optional<float> flySpeed = ReadNumber(parameters, arguments, "flySpeed", EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed);
+				std::optional<CameraProjection> projection;
+				if (arguments.Has("projection"))
+				{
+					projection = CameraProjectionFromString(arguments.GetString("projection"));
+					if (!projection && arguments.IsValid())
+						return EditorCommandResult::InvalidParameters("Parameter 'projection' must be \"perspective\" or \"orthographic\"");
+				}
+				std::optional<SceneViewAxis> axis;
+				if (arguments.Has("axis"))
+				{
+					axis = SceneViewAxisFromString(arguments.GetString("axis"));
+					if (!axis && arguments.IsValid())
+						return EditorCommandResult::InvalidParameters("Parameter 'axis' must be \"free\", \"top\", \"bottom\", \"front\", \"back\", \"right\" or \"left\"");
+				}
+				const std::optional<bool> locked = arguments.Has("locked") ? std::optional<bool>(arguments.GetBool("locked", false)) : std::nullopt;
+				const uint32_t slot = ReadViewParameter(context, arguments);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				if (position && target && (yaw || pitch || distance))
 					return EditorCommandResult::Fail("position and target define the orientation and distance: give either them or yaw, pitch and distance");
+				if (axis && *axis != SceneViewAxis::Free && (yaw || pitch || (position && target)))
+					return EditorCommandResult::Fail("axis sets the orientation: give either it or yaw, pitch and position + target");
 
 				// Applied to a copy, so a rejected combination changes nothing.
-				EditorCamera camera = context.GetViewport().GetCamera();
+				EditorCamera camera = context.GetViewport().GetView(slot).GetCamera();
 				if ((nearClip || farClip) && !camera.SetClipPlanes(nearClip.value_or(camera.GetNear()), farClip.value_or(camera.GetFar())))
 				{
 					return EditorCommandResult::Fail(fmt::format("near ({}) must be below far ({})", nearClip.value_or(camera.GetNear()),
@@ -1074,24 +1142,33 @@ namespace Strata
 					else if (target)
 						camera.SetTarget(*target);
 				}
-				context.GetViewport().GetCamera() = camera;
-				return EditorCommandResult::Ok(DescribeCamera(camera));
+				// The axis after the orientation: a free axis keeps what was set; a projection given decides it instead of Auto Perspective.
+				if (axis)
+					camera.SetAxisView(*axis, !projection);
+				if (projection)
+					camera.SetProjection(*projection);
+				if (locked)
+					camera.SetRotationLocked(*locked);
+				context.GetViewport().GetView(slot).GetCamera() = camera;
+				return EditorCommandResult::Ok(DescribeViewCamera(camera, slot));
 			}, EditorCommandKind::Session });
 
 		registry.Register({ "camera.focus",
-			"Points the editor camera at entities (with their descendants) and backs it off until their bounds fit the view, keeping its orientation; without entities it frames the whole scene. No undo step. Returns the camera like camera.get.",
-			ObjectSchema({ { "entities", EntityArraySchema("Entities to frame (default: every active entity)") } }),
+			"Points the editor camera at entities (with their descendants) and backs it off until their bounds fit the view, keeping its orientation; without entities it frames the whole scene. No undo step. view picks the Scene view's view (default: the active one). Returns the camera like camera.get.",
+			ObjectSchema({ { "entities", EntityArraySchema("Entities to frame (default: every active entity)") }, { "view", ViewParameterSchema() } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
 				std::vector<Entity> entities;
 				if (arguments.Has("entities"))
 					entities = arguments.GetEntities(*context.GetActiveScene(), "entities");
+				const uint32_t slot = ReadViewParameter(context, arguments);
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (!context.GetViewport().Focus(context, entities))
+				SceneView& view = context.GetViewport().GetView(slot);
+				if (!view.Focus(context, entities))
 					return EditorCommandResult::Fail("Nothing to frame: the scene has no active entities");
-				return EditorCommandResult::Ok(DescribeCamera(context.GetViewport().GetCamera()));
+				return EditorCommandResult::Ok(DescribeViewCamera(view.GetCamera(), slot));
 			}, EditorCommandKind::Session });
 
 		////////////////////////////////////////////////////////////////////////////////
@@ -1108,95 +1185,83 @@ namespace Strata
 			"\"gi\", \"open\", \"probes\"; \"specular\" and \"diffuse\" the light of one kind, \"clusters\" the lights each pixel's light "
 			"cluster lists; \"culled\" boxes of what culling left out, \"wireframe\" the triangles' edges), gameView (the Game view's image: {mode, width, "
 			"height}, width and height for mode \"custom\"), pilotGameCamera (the Scene view looks through the scene's primary camera) and editPose "
-			"(\"rest\" or \"clipStart\": what skinned characters of the edited scene show while it does not play).",
-			ObjectSchema({}),
-			[](EditorContext& context, const nlohmann::json&)
+			"(\"rest\" or \"clipStart\": what skinned characters of the edited scene show while it does not play). Each of the Scene view's views "
+			"has its own view settings (the gizmo's, snapping's and the Game view's are shared): view picks one (default: the active view), and "
+			"the answer's view names it.",
+			ObjectSchema({ { "view", ViewParameterSchema() } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
 			{
-				return EditorCommandResult::Ok(DescribeViewportSettings(context.GetViewport().GetSettings()));
+				CommandArguments arguments(parameters);
+				const uint32_t slot = ReadViewParameter(context, arguments);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const EditorViewport& viewport = context.GetViewport();
+				nlohmann::json result = DescribeViewportSettings(viewport.GetView(slot).GetSettings(), viewport.GetToolSettings());
+				result["view"] = slot;
+				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 
+		const nlohmann::json setSettingsSchema = SetViewportSettingsSchema(ObjectSchema({
+			{ "view", ViewParameterSchema() },
+			{ "grid", BoolSchema("Draw the grid (the ground, or the plane an axis view faces)") },
+			{ "selectionOutline", BoolSchema("Outline the selected entities") },
+			{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
+			{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },
+			{ "stats", BoolSchema("Show frame time, draw calls and loading assets over the image") },
+			{ "previewLighting", BoolSchema("Editor views light scenes without any light of their own (no directional, point, spot or sky light) "
+				"with a preview sun and sky (never part of the scene or the game)") },
+			{ "gameUI", BoolSchema("Editor views draw the game's screen-space UI (its HUD text and UI canvases), and a click in the view selects "
+				"a UI element; off by default so the HUD does not cover the scene") },
+			{ "canvasMode", BoolSchema("The 2D canvas mode (edit mode): the viewport shows the selection's UI canvas (else the first) at its reference "
+				"aspect ratio through the scene's camera with the game UI, with handles to move and resize UI elements") },
+			{ "debugView", DebugViewSchema("Color every view of the viewport: \"streaming\" tints entities whose mesh, material or textures are still "
+				"loading (Sulfur; failed ones Cinnabar; entities whose mesh is not there are drawn as boxes), \"lod\" tints entities by the level of "
+				"detail they are drawn at (0 to 3+), \"mip\" tints entities with textures by the mip levels their worst texture lacks against what "
+				"their view needs (none Malachite, 1 Azurite, 2 Sulfur, 3 or more or still loading Cinnabar), \"motion\" colors every pixel by its motion "
+				"since the view's previous frame (hue: the direction, right red, up yellow-green, left cyan, down violet; strength: the speed, full at "
+				"16 pixels a frame; still pixels darkened), \"shadows\" colors receivers by screen pixels per shadow texel (green at most 1, yellow 2, "
+				"red 4 and more), outlines the sun's cascades and hatches their blend bands, \"lighting\" shades every lit surface white (the light "
+				"alone), \"ao\" shows the occlusion that darkens indirect light (white: none), \"indirect\" only the sky's, probes' and reflected light, "
+				"\"luminance\" the scene's luminance in EV100 bands (log2 nits + 3; the legend names them), \"albedo\" the base colors with values "
+				"below 0.03 marked Azurite and above 0.85 striped Cinnabar, \"voxels\" global illumination's voxels: the scene as the GI sees it, "
+				"each surface its voxels' albedo, two-sided voxels (no bounce) Cinnabar, \"gi\" global illumination's diffuse light on white "
+				"surfaces (its field near the camera, today's light beyond), \"open\" the share of the sky each surface sees through the world "
+				"as gray, \"probes\" its first cascade's probes, dead ones (inside solids) dark red, \"specular\" only the specular light (the "
+				"lights' highlights and image light's reflections) and \"diffuse\" only the diffuse light, both without emission and fog, "
+				"\"clusters\" how many lights each pixel's light cluster lists (bands: none, 1, 2-3, 4-7, ...; what its shading walks), "
+				"\"culled\" the bounds of the mesh renderers in view that culling left out, as boxes over everything: Sulfur those too small "
+				"on screen (grown to about 6 pixels across), Cinnabar those hidden behind what is drawn (occlusion culling, on the GPU-driven "
+				"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, \"none\" "
+				"shows the image as rendered") },
+			{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
+			{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
+				"and unloading (gray) around the camera") },
+			{ "quality", QualitySchema("What the Scene view draws with: the project's Graphics Quality (Renderer.Quality, the default) or a preset "
+				"of this editor's for the view (a view setting, saved with the editor's state, no undo step); the Game view and the scene's camera "
+				"always draw at the game's: the project's, and while playing the players' options over it") } }));
 		registry.Register({ "viewport.setSettings",
 			"Changes view settings of the viewport (a view change: no undo step, the scene is unchanged) and returns all of them like viewport.getSettings. "
 			"Editor views are the Scene view's editor camera (also while the game plays); the Game view and the scene's camera always show the scene as "
-			"the game does.",
-			ObjectSchema({
-				{ "grid", BoolSchema("Draw the ground grid") },
-				{ "selectionOutline", BoolSchema("Outline the selected entities") },
-				{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
-				{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },
-				{ "stats", BoolSchema("Show frame time, draw calls and loading assets over the image") },
-				{ "previewLighting", BoolSchema("Editor views light scenes without any light of their own (no directional, point, spot or sky light) "
-					"with a preview sun and sky (never part of the scene or the game)") },
-				{ "gameUI", BoolSchema("Editor views draw the game's screen-space UI (its HUD text and UI canvases), and a click in the view selects "
-					"a UI element; off by default so the HUD does not cover the scene") },
-				{ "canvasMode", BoolSchema("The 2D canvas mode (edit mode): the viewport shows the selection's UI canvas (else the first) at its reference "
-					"aspect ratio through the scene's camera with the game UI, with handles to move and resize UI elements") },
-				{ "gizmo", { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale" } }, { "description", "Transform gizmo of the viewport" } } },
-				{ "space", { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } } },
-				{ "snap", BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)") },
-				{ "translateSnap", RangeSchema("Move snapping step in world units", 0.0, ViewportSettings::c_MaxTranslateSnap) },
-				{ "rotateSnap", RangeSchema("Rotation snapping step in degrees", 0.0, ViewportSettings::c_MaxRotateSnap) },
-				{ "scaleSnap", RangeSchema("Scale snapping step", 0.0, ViewportSettings::c_MaxScaleSnap) },
-				{ "debugView", DebugViewSchema("Color every view of the viewport: \"streaming\" tints entities whose mesh, material or textures are still "
-					"loading (Sulfur; failed ones Cinnabar; entities whose mesh is not there are drawn as boxes), \"lod\" tints entities by the level of "
-					"detail they are drawn at (0 to 3+), \"mip\" tints entities with textures by the mip levels their worst texture lacks against what "
-					"their view needs (none Malachite, 1 Azurite, 2 Sulfur, 3 or more or still loading Cinnabar), \"motion\" colors every pixel by its motion "
-					"since the view's previous frame (hue: the direction, right red, up yellow-green, left cyan, down violet; strength: the speed, full at "
-					"16 pixels a frame; still pixels darkened), \"shadows\" colors receivers by screen pixels per shadow texel (green at most 1, yellow 2, "
-					"red 4 and more), outlines the sun's cascades and hatches their blend bands, \"lighting\" shades every lit surface white (the light "
-					"alone), \"ao\" shows the occlusion that darkens indirect light (white: none), \"indirect\" only the sky's, probes' and reflected light, "
-					"\"luminance\" the scene's luminance in EV100 bands (log2 nits + 3; the legend names them), \"albedo\" the base colors with values "
-					"below 0.03 marked Azurite and above 0.85 striped Cinnabar, \"voxels\" global illumination's voxels: the scene as the GI sees it, "
-					"each surface its voxels' albedo, two-sided voxels (no bounce) Cinnabar, \"gi\" global illumination's diffuse light on white "
-					"surfaces (its field near the camera, today's light beyond), \"open\" the share of the sky each surface sees through the world "
-					"as gray, \"probes\" its first cascade's probes, dead ones (inside solids) dark red, \"specular\" only the specular light (the "
-					"lights' highlights and image light's reflections) and \"diffuse\" only the diffuse light, both without emission and fog, "
-					"\"clusters\" how many lights each pixel's light cluster lists (bands: none, 1, 2-3, 4-7, ...; what its shading walks), "
-					"\"culled\" the bounds of the mesh renderers in view that culling left out, as boxes over everything: Sulfur those too small "
-					"on screen (grown to about 6 pixels across), Cinnabar those hidden behind what is drawn (occlusion culling, on the GPU-driven "
-					"path only), \"wireframe\" the edges of every triangle drawn (all levels of detail, skins as posed) over the image, \"none\" "
-					"shows the image as rendered") },
-				{ "gameView", ObjectSchema({
-					{ "mode", { { "type", "string" }, { "enum", { "free", "16:9", "16:10", "4:3", "21:9", "1920x1080", "1280x720", "custom", "game" } },
-						{ "description", "The Game view's image: free fills the panel, an aspect ratio is the largest image of it inside the panel "
-							"(letterboxed), a size renders at exactly those pixels scaled to fit, custom uses width and height, game the resolution the "
-							"running game asked for (free without a request)" } } },
-					{ "width", IntegerSchema("Width of the custom size", GameViewSettings::c_MinSize, GameViewSettings::c_MaxSize) },
-					{ "height", IntegerSchema("Height of the custom size", GameViewSettings::c_MinSize, GameViewSettings::c_MaxSize) } }) },
-				{ "pilotGameCamera", BoolSchema("The Scene view looks through the scene's primary camera, with the editor's overlays (F8)") },
-				{ "editPose", { { "type", "string" }, { "enum", { "rest", "clipStart" } },
-					{ "description", "What skinned characters of the edited scene show while it does not play: \"rest\" (the default) their "
-						"skeleton's rest pose, \"clipStart\" the first frame of what they play on start (the controller's default state's clip, "
-						"else the Animator's Clip; the rest pose without either). animation.preview requests win over both, and play mode is "
-						"unchanged" } } },
-				{ "cellBounds", BoolSchema("While a world is open (or the game streams one), draw the squares of its cells loading (Sulfur), loaded (Ochre) "
-					"and unloading (gray) around the camera") },
-				{ "quality", QualitySchema("What the Scene view draws with: the project's Graphics Quality (Renderer.Quality, the default) or a preset "
-					"of this editor's for the view (a view setting, saved with the editor's state, no undo step); the Game view and the scene's camera "
-					"always draw at the game's: the project's, and while playing the players' options over it") } }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			"the game does. view picks the Scene view's view whose settings change (default: the active one); enum values are matched without "
+			"regard to case.",
+			setSettingsSchema,
+			[setSettingsSchema](EditorContext& context, const nlohmann::json& given)
 			{
+				// Enum values in any case: "High" and "LOD" read as "high" and "lod".
+				nlohmann::json parameters = given;
+				MatchEnumCase(setSettingsSchema, parameters);
+				CommandArguments arguments(parameters);
+				const uint32_t slot = ReadViewParameter(context, arguments);
+				if (!arguments.IsValid())
+					return arguments.Fail();
 				nlohmann::json changes = nlohmann::json::object();
 				for (const auto& [parameter, key] : c_ViewportSettingNames)
 				{
 					if (const auto it = parameters.find(parameter); it != parameters.end())
 						changes[key] = *it;
 				}
-				if (const auto gameView = parameters.find("gameView"); gameView != parameters.end())
-				{
-					if (!gameView->is_object())
-						return EditorCommandResult::InvalidParameters("Parameter 'gameView' must be an object {mode, width, height}");
-					nlohmann::json values = nlohmann::json::object();
-					for (const auto& [name, value] : gameView->items())
-					{
-						if (name != "mode" && name != "width" && name != "height")
-							return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'gameView' has no '{}' (mode, width, height)", name));
-						values[name == "mode" ? "Mode" : (name == "width" ? "Width" : "Height")] = value;
-					}
-					changes["GameView"] = std::move(values);
-				}
 				// Applied to a copy, so an invalid value changes nothing.
-				ViewportSettings settings = context.GetViewport().GetSettings();
+				ViewportSettings settings = context.GetViewport().GetView(slot).GetSettings();
 				std::string error;
 				if (!settings.FromJson(changes, &error))
 				{
@@ -1207,16 +1272,20 @@ namespace Strata
 						if (const size_t position = error.find(quoted); position != std::string::npos)
 							error.replace(position, quoted.size(), fmt::format("Parameter '{}'", parameter));
 					}
-					for (const auto& [saved, parameter] : { std::pair<const char*, const char*> { "'GameView.Mode'", "Parameter 'gameView.mode'" },
-						{ "'GameView.Width'", "Parameter 'gameView.width'" }, { "'GameView.Height'", "Parameter 'gameView.height'" } })
-					{
-						if (const size_t position = error.find(saved); position != std::string::npos)
-							error.replace(position, std::string_view(saved).size(), parameter);
-					}
 					return EditorCommandResult::InvalidParameters(error);
 				}
-				context.GetViewport().GetSettings() = settings;
-				return EditorCommandResult::Ok(DescribeViewportSettings(settings));
+				ViewportToolSettings toolSettings = context.GetViewport().GetToolSettings();
+				if (!toolSettings.ApplyCommandParameters(parameters, &error))
+					return EditorCommandResult::InvalidParameters(error);
+				context.GetViewport().GetView(slot).GetSettings() = settings;
+				context.GetViewport().GetToolSettings() = toolSettings;
+				// Choosing the 3D cursor as the pivot shows it (where it is: the origin in a scene that never had one), so what turns
+				// and scales does so around a point the view draws.
+				if (parameters.contains("pivot") && toolSettings.Pivot == TransformPivot::Cursor)
+					context.GetSceneCursor().Visible = true;
+				nlohmann::json result = DescribeViewportSettings(settings, toolSettings);
+				result["view"] = slot;
+				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Session });
 
 		////////////////////////////////////////////////////////////////////////////////
@@ -1275,10 +1344,14 @@ namespace Strata
 				{ "height", IntegerSchema("Image height in pixels; without width the viewport's aspect ratio is kept", c_MinCaptureSize, c_MaxCaptureSize) },
 				{ "camera", { { "type", "string" }, { "enum", { "editor", "scene" } },
 					{ "description", "\"editor\": the editor camera; \"scene\": the scene's primary camera (fails without one)" } } },
+				{ "view", IntegerSchema("The Scene view's view (1 to 4; default: the active one) whose camera, settings, quality and size the "
+					"picture starts from; the answer's sceneView names it (null for camera \"scene\")", 1, EditorViewport::c_MaxViews) },
 				{ "overlays", BoolSchema("Draw the editor overlays enabled in the viewport (default: on for the editor camera, off for the scene camera)") },
-				{ "position", Vec3Schema("Look from this point (a camera of the capture's own; the editor camera does not move)") },
-				{ "target", Vec3Schema("Look at this point (a camera of the capture's own; the editor camera does not move)") },
-				{ "fov", RangeSchema("Vertical field of view in degrees of the capture's own camera", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
+				{ "position", Vec3Schema("Look from this point (a perspective camera of the capture's own, starting from the view's; the editor camera "
+					"does not move)") },
+				{ "target", Vec3Schema("Look at this point (a perspective camera of the capture's own, starting from the view's; the editor camera does "
+					"not move)") },
+				{ "fov", NumberRangeSchema("Vertical field of view in degrees of the capture's own camera", EditorCamera::c_MinFOV, EditorCamera::c_MaxFOV) },
 				{ "waitForAssets", BoolSchema("Render again on the following frames while assets of the view are still loading, up to about five seconds, "
 					"while textures lack the mip levels the view wants, up to about two, and while new mesh renderers are on their way to the GPU (default "
 					"true); false takes the picture at once") },
@@ -1330,6 +1403,9 @@ namespace Strata
 					request.Camera = ViewportCameraSource::Scene;
 				else if (arguments.Has("camera"))
 					arguments.SetError("Parameter 'camera' must be \"editor\" or \"scene\"");
+				request.View = ReadViewParameter(context, arguments);
+				if (arguments.Has("view") && request.Camera == ViewportCameraSource::Scene && arguments.IsValid())
+					arguments.SetError("Parameter 'view' picks one of the Scene view's views: it does not apply to camera \"scene\"");
 				if (arguments.Has("overlays"))
 					request.Overlays = arguments.GetBool("overlays", true);
 				request.OwnCamera.Position = ReadVec3(parameters, arguments, "position");
@@ -1338,7 +1414,7 @@ namespace Strata
 				request.WaitForAssets = arguments.GetBool("waitForAssets", true);
 				if (arguments.IsValid() && request.OwnCamera.IsSet())
 				{
-					EditorCamera check = context.GetViewport().GetCamera();
+					EditorCamera check = context.GetViewport().GetView(request.View).GetCamera();
 					if (request.Camera == ViewportCameraSource::Scene)
 						arguments.SetError("position, target and fov set a camera of the capture's own: they cannot be combined with camera \"scene\"");
 					else if (!request.OwnCamera.Apply(check))
@@ -1387,11 +1463,11 @@ namespace Strata
 				// The size: as given, the missing side from the viewport's aspect ratio, or the viewport's own size. The scene's
 				// camera takes the Game view's when it keeps an aspect ratio or a size: its fixed size, else its image's (or the
 				// default width at its aspect ratio while it is hidden).
-				float aspectRatio = context.GetViewport().GetAspectRatio();
-				glm::uvec2 viewportSize = context.GetViewport().GetSize();
+				float aspectRatio = context.GetViewport().GetView(request.View).GetAspectRatio();
+				glm::uvec2 viewportSize = context.GetViewport().GetView(request.View).GetSize();
 				if (request.Camera == ViewportCameraSource::Scene)
 				{
-					const GameViewSettings& gameView = context.GetViewport().GetSettings().GameView;
+					const GameViewSettings& gameView = context.GetViewport().GetToolSettings().GameView;
 					const std::optional<glm::uvec2> gameRequest = context.GetGameWindow().GetRequestedResolution();
 					if (const std::optional<float> gameAspect = GetGameViewAspectRatio(gameView, gameRequest))
 					{
@@ -1438,6 +1514,8 @@ namespace Strata
 					return ContinueCapture(context, request, *progress);
 				});
 			}, EditorCommandKind::Query }));
+
+		RegisterViewLayoutCommands(registry);
 	}
 
 }

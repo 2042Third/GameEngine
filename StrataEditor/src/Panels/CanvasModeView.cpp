@@ -1,9 +1,11 @@
 #include "Panels/CanvasModeView.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
@@ -42,7 +44,7 @@ namespace Strata
 
 	bool CanvasModeView::IsActive(const EditorContext& context)
 	{
-		return context.GetViewport().GetSettings().CanvasMode && !context.IsPlaying();
+		return context.GetViewport().GetView(1).GetSettings().CanvasMode && !context.IsPlaying();
 	}
 
 	UIScreen CanvasModeView::GetScreen(EditorContext& context) const
@@ -121,14 +123,16 @@ namespace Strata
 			&& selectedElement != 0)
 			selectedBox = ui.GetElementBox(view, selectedElement);
 
-		const ViewportPickMode mode = io.KeyCtrl ? ViewportPickMode::Toggle : (io.KeyShift ? ViewportPickMode::Add : ViewportPickMode::Replace);
+		// The Scene view's select actions choose how a click picks, as their modifiers are held.
+		const ViewportPickMode mode = KeymapInput::AreModifiersHeld(KeymapActions::c_SelectToggle) ? ViewportPickMode::Toggle
+			: (KeymapInput::AreModifiersHeld(KeymapActions::c_SelectExtend) ? ViewportPickMode::Add : ViewportPickMode::Replace);
 		// A drag follows the pointer until the button goes up. A press on the selection that did not move is a click: it
 		// selects what is on top there (a button's label, say).
 		if (m_Drag)
 		{
 			if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
 			{
-				const bool snap = context.GetViewport().GetSettings().Snap != io.KeyCtrl;
+				const bool snap = context.GetViewport().GetToolSettings().Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert);
 				std::string error;
 				if (!m_Drag->Update(context, pointer, snap, &error))
 				{
@@ -236,11 +240,11 @@ namespace Strata
 
 		// F frames the selected element (the whole canvas without one on it), Home shows the whole canvas, like the
 		// viewport's F and Home frame the selection and the scene.
-		if (!keyboard || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper || io.KeyShift || m_Drag)
+		if (!keyboard || io.WantTextInput || m_Drag)
 			return;
-		if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
+		if (KeymapInput::IsPressed(KeymapActions::c_FrameAll))
 			m_Framing.Reset();
-		if (!ImGui::IsKeyPressed(ImGuiKey_F, false))
+		if (!KeymapInput::IsPressed(KeymapActions::c_FrameSelection))
 			return;
 		Scene& scene = *context.GetActiveScene();
 		GameUIScene& ui = GameUIScene::Get(scene);

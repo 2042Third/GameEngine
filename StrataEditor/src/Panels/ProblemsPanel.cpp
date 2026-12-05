@@ -3,9 +3,11 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -239,7 +241,8 @@ namespace Strata
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const bool building = context.Context.GetScriptBuilder().IsRunning();
-		if (UI::ToolbarButton("Problems.Build", Icons::Hammer, "Build Scripts", "Build the project's scripts (Ctrl+B)", UI::ButtonStyle { .Enabled =
+		if (UI::ToolbarButton("Problems.Build", Icons::Hammer, "Build Scripts",
+			KeymapInput::WithShortcut("Build the project's scripts", KeymapActions::c_BuildScripts), UI::ButtonStyle { .Enabled =
 			context.Context.HasProject() && !building }))
 		{
 			context.Runner.Run(context.Context, context.Commands, "script.build", { { "wait", true } }, [](const EditorCommandResult&) {},

@@ -62,8 +62,9 @@ namespace Strata
 		static constexpr int64_t c_MaxLastOpened = 253'402'300'799;
 
 		// The user's list: the path in the environment variable STRATA_RECENT_PROJECTS when it is set and not empty (tests
-		// set it, so editors they start never touch the user's list), else RecentProjects.json in the user data directory
-		// (Platform::FindUserDataDirectory("Strata")); nullopt when there is no such directory.
+		// set it, so editors they start never touch the user's list), else RecentProjects.json in a private session's
+		// directory (EditorSession::GetSessionDirectoryOverride: agents' runs keep theirs apart), else in the user data
+		// directory (Platform::FindUserDataDirectory("Strata")); nullopt when there is no such directory.
 		static std::optional<std::filesystem::path> GetDefaultFile();
 
 		// file: where the list is kept (empty: in memory only). readOnly: the file is read but never written, e.g. by

@@ -4,6 +4,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
@@ -14,6 +15,7 @@
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -22,6 +24,7 @@
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -273,13 +276,41 @@ namespace Strata
 		if (files.empty() && directories.empty())
 			return;
 		runner.Run(context, commands, "asset.import", { { "files", std::move(files) }, { "directories", std::move(directories) }, { "directory", m_View.GetFolder() } },
-			[](const EditorCommandResult& result)
+			[&context](const EditorCommandResult& result)
 			{
 				// Failures of the items are logged by the import, once each (their list is in the error's data); the others
 				// (the project closed, the target folder is gone) here.
 				if (!result.Success && !(result.ErrorData.is_object() && result.ErrorData.contains("items")))
 					ST_ERROR("Import failed: {}", result.Error);
+				if (result.Success)
+					ReportImportWarnings(context, result.Value);
 			}, CommandOrigin { CommandSource::UI });
+	}
+
+	void ContentBrowserPanel::ReportImportWarnings(EditorContext& context, const nlohmann::json& imported)
+	{
+		// A model dropped in a hundred times too large (authored in centimetres) shows nothing wrong but its size in the scene:
+		// the warnings go to the log (the Console and Problems panels), a toast names the first, and its Asset tab, with the
+		// Scale button that fixes it, comes to the front.
+		const nlohmann::json* warnings = JsonUtils::Find(imported, "warnings");
+		if (!warnings || !warnings->is_array() || warnings->empty())
+			return;
+		for (const nlohmann::json& warning : *warnings)
+		{
+			if (warning.is_string())
+				ST_WARN("Import: {}", warning.get<std::string>());
+		}
+		EditorNotification notification;
+		notification.Level = NotificationLevel::Warning;
+		notification.Title = warnings->size() == 1 ? "A model's size looks wrong" : fmt::format("{} models' sizes look wrong", warnings->size());
+		notification.Message = warnings->front().is_string() ? warnings->front().get<std::string>() : std::string();
+		context.GetNotifications().Post(std::move(notification));
+		const nlohmann::json* models = JsonUtils::Find(imported, "warnedModels");
+		if (models && models->is_array() && !models->empty())
+		{
+			if (const std::optional<UUID> model = UUIDFromJson(models->front()))
+				context.SetInspectedAsset(*model);
+		}
 	}
 
 	void ContentBrowserPanel::Select(EditorContext& context, const AssetBrowserItem& item, bool onRelease)
@@ -1172,7 +1203,7 @@ namespace Strata
 		if (item.Kind == AssetBrowserItemKind::SubAsset)
 			return;
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", "F2"))
+		if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_BrowserRename)))
 			BeginRename(item);
 		// Imports run in the background: the command answers frames later.
 		if (EditorAssetManager* assets = context.GetAssetManager(); assets && assets->GetImporter(item.Handle) && !assets->GetImporter(item.Handle)->StoresSourceDirectly()
@@ -1185,7 +1216,7 @@ namespace Strata
 			}, CommandOrigin { CommandSource::UI });
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Delete...", "Delete"))
+		if (ImGui::MenuItem("Delete...", KeymapInput::GetShortcutText(KeymapActions::c_BrowserDelete)))
 			m_DeleteDialog.OpenForAsset(context, item.Handle);
 	}
 
@@ -1199,7 +1230,7 @@ namespace Strata
 		if (folder.empty())
 			return;
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", "F2"))
+		if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_BrowserRename)))
 		{
 			AssetBrowserItem item;
 			item.Kind = AssetBrowserItemKind::Folder;
@@ -1210,7 +1241,7 @@ namespace Strata
 		if (ImGui::MenuItem("Copy Path"))
 			ImGui::SetClipboardText(folder.c_str());
 		ImGui::Separator();
-		if (ImGui::MenuItem("Delete Folder...", "Delete"))
+		if (ImGui::MenuItem("Delete Folder...", KeymapInput::GetShortcutText(KeymapActions::c_BrowserDelete)))
 			m_DeleteDialog.OpenForFolder(panelContext.Context, folder);
 	}
 
@@ -1258,7 +1289,7 @@ namespace Strata
 		// The script sources are no assets: Delete, F2 and Enter act on the asset selection, which does not show.
 		if (m_ShowingScripts)
 		{
-			if (ImGui::IsKeyPressed(ImGuiKey_Backspace))
+			if (KeymapInput::IsPressed(KeymapActions::c_BrowserParentFolder, KeymapInput::Route::Direct, true))
 				ShowScripts(panelContext.Context, false);
 			return;
 		}
@@ -1282,18 +1313,18 @@ namespace Strata
 			treeFolder.Path = m_SelectedFolder;
 			selected = &treeFolder;
 		}
-		if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && !m_View.GetFolder().empty())
+		if (KeymapInput::IsPressed(KeymapActions::c_BrowserParentFolder, KeymapInput::Route::Direct, true) && !m_View.GetFolder().empty())
 			m_View.SetFolder(AssetBrowserView::GetParentFolder(m_View.GetFolder()));
 		if (!selected)
 			return;
-		if (ImGui::IsKeyPressed(ImGuiKey_Delete))
+		if (KeymapInput::IsPressed(KeymapActions::c_BrowserDelete))
 		{
 			if (selected->Kind == AssetBrowserItemKind::Folder)
 				m_DeleteDialog.OpenForFolder(panelContext.Context, selected->Path);
 			else if (selected->Kind == AssetBrowserItemKind::Asset)
 				m_DeleteDialog.OpenForAsset(panelContext.Context, selected->Handle);
 		}
-		else if (ImGui::IsKeyPressed(ImGuiKey_F2))
+		else if (KeymapInput::IsPressed(KeymapActions::c_BrowserRename))
 		{
 			BeginRename(*selected);
 		}

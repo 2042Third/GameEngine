@@ -13,7 +13,7 @@
 						320.0,
 						60.0
 					],
-					"Text": "Values no other feature graph reads: Vector and Target parameters, ConstVector, ConstBool, VectorInfo, and the event conditions of the entry state's transitions"
+					"Text": "Values no other feature graph reads: Vector and Target parameters, ConstVector, ConstBool, VectorInfo (also its angles), VectorNegate, VectorCreate, and the event conditions of the entry state's transitions"
 				}
 			],
 			"Links": [
@@ -247,6 +247,36 @@
 										{
 											"From": "Heading",
 											"Pin": "Vector",
+											"To": "Flipped"
+										},
+										{
+											"From": "Heading",
+											"Pin": "Vector",
+											"To": "Yaw"
+										},
+										{
+											"From": "Heading",
+											"Pin": "Vector",
+											"To": "Pitch"
+										},
+										{
+											"From": "Flipped",
+											"Pin": "Vector",
+											"To": "Flat"
+										},
+										{
+											"From": "Yaw",
+											"Pin": "X",
+											"To": "Flat"
+										},
+										{
+											"From": "Pitch",
+											"Pin": "Z",
+											"To": "Flat"
+										},
+										{
+											"From": "Flat",
+											"Pin": "Vector",
 											"To": "HeadingLength"
 										},
 										{
@@ -275,13 +305,55 @@
 											"Id": "Heading",
 											"Name": "Heading",
 											"Position": [
-												-480.0,
+												-960.0,
 												0.0
 											],
 											"Properties": {
 												"Parameter": "Heading"
 											},
 											"Type": "VectorParameter"
+										},
+										{
+											"Id": "Flipped",
+											"Name": "Flipped",
+											"Position": [
+												-720.0,
+												-120.0
+											],
+											"Type": "VectorNegate"
+										},
+										{
+											"Id": "Yaw",
+											"Name": "Yaw",
+											"Position": [
+												-720.0,
+												0.0
+											],
+											"Properties": {
+												"Info": "AngleHorizontal"
+											},
+											"Type": "VectorInfo"
+										},
+										{
+											"Id": "Pitch",
+											"Name": "Pitch",
+											"Position": [
+												-720.0,
+												120.0
+											],
+											"Properties": {
+												"Info": "AngleVertical"
+											},
+											"Type": "VectorInfo"
+										},
+										{
+											"Id": "Flat",
+											"Name": "Flat",
+											"Position": [
+												-480.0,
+												0.0
+											],
+											"Type": "VectorCreate"
 										},
 										{
 											"Id": "HeadingLength",
@@ -300,7 +372,7 @@
 											"Name": "Limit",
 											"Position": [
 												-480.0,
-												120.0
+												240.0
 											],
 											"Properties": {
 												"Value": [
@@ -316,7 +388,7 @@
 											"Name": "LimitZ",
 											"Position": [
 												-240.0,
-												120.0
+												240.0
 											],
 											"Properties": {
 												"Info": "Z"

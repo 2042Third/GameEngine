@@ -80,12 +80,32 @@ namespace Strata::CLI
 			arguments.push_back("--ui-scale");
 			arguments.push_back(fmt::format("{}", *specification.UIScale));
 		}
+		if (!specification.LayoutFile.empty() && !specification.Headless && !specification.NoGpu)
+		{
+			std::error_code error;
+			std::filesystem::path layoutFile = std::filesystem::absolute(specification.LayoutFile, error);
+			if (error)
+				layoutFile = specification.LayoutFile;
+			arguments.push_back("--layout");
+			arguments.push_back(FileSystem::ToUTF8(layoutFile.lexically_normal()));
+		}
 		if (specification.IdleTimeout)
 		{
 			arguments.push_back("--idle-timeout");
 			arguments.push_back(std::to_string(specification.IdleTimeout->count()));
 		}
 		return arguments;
+	}
+
+	std::filesystem::path ResolveLayoutFile(const EditorLaunchSpecification& specification, const std::filesystem::path& sessionDirectory)
+	{
+		if (specification.Headless || specification.NoGpu)
+			return {};
+		if (!specification.LayoutFile.empty())
+			return specification.LayoutFile;
+		if (sessionDirectory.empty())
+			return {};
+		return sessionDirectory / "EditorLayout.ini";
 	}
 
 	EditorLaunchResult LaunchEditor(const EditorLaunchSpecification& specification)
@@ -115,7 +135,9 @@ namespace Strata::CLI
 
 		ProcessSpecification processSpecification;
 		processSpecification.Executable = specification.EditorPath;
-		processSpecification.Arguments = GetEditorArguments(specification);
+		EditorLaunchSpecification resolved = specification;
+		resolved.LayoutFile = ResolveLayoutFile(specification, sessionDirectory);
+		processSpecification.Arguments = GetEditorArguments(resolved);
 		processSpecification.Output = ProcessOutputMode::Discard;
 		processSpecification.Detached = true;
 

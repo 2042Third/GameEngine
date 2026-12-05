@@ -1,0 +1,125 @@
+#pragma once
+
+namespace Strata
+{
+
+	class EditorKeymap;
+
+	// The ids of the editor's keymap actions. Each area registers its own in Editor/EditorKeymapActions.cpp
+	// (Register<Area>Actions, collected by RegisterEditorKeymapActions) with its display name, scope and chords.
+	namespace KeymapActions
+	{
+
+		// Global (EditorLayer)
+		constexpr const char* c_Play = "editor.play";
+		constexpr const char* c_Undo = "edit.undo";
+		constexpr const char* c_Redo = "edit.redo";
+		constexpr const char* c_SaveScene = "file.saveScene";
+		constexpr const char* c_SaveSceneAs = "file.saveSceneAs";
+		constexpr const char* c_OpenScene = "file.openScene";
+		constexpr const char* c_BuildScripts = "scripts.build";
+
+		// The selection (the Scene view and the Hierarchy: EditorActions::HandleSelectionShortcuts)
+		constexpr const char* c_Delete = "selection.delete";
+		constexpr const char* c_Duplicate = "selection.duplicate";
+		constexpr const char* c_Copy = "selection.copy";
+		constexpr const char* c_Cut = "selection.cut";
+		constexpr const char* c_Paste = "selection.paste";
+		constexpr const char* c_SelectAll = "selection.selectAll";
+		constexpr const char* c_DropToGround = "selection.dropToGround";
+		constexpr const char* c_Rename = "selection.rename";
+		constexpr const char* c_DeselectAll = "selection.deselectAll";
+		constexpr const char* c_ParentToActive = "selection.parentToActive";
+		constexpr const char* c_ClearParent = "selection.clearParent";
+
+		// The Scene view
+		constexpr const char* c_GizmoNone = "viewport.gizmoNone";
+		constexpr const char* c_GizmoMove = "viewport.gizmoMove";
+		constexpr const char* c_GizmoRotate = "viewport.gizmoRotate";
+		constexpr const char* c_GizmoScale = "viewport.gizmoScale";
+		constexpr const char* c_FrameSelection = "viewport.frameSelection";
+		constexpr const char* c_FrameAll = "viewport.frameAll";
+		constexpr const char* c_GameCamera = "viewport.gameCamera";
+		constexpr const char* c_Orbit = "viewport.orbit";
+		constexpr const char* c_Pan = "viewport.pan";
+		constexpr const char* c_Fly = "viewport.fly";
+		constexpr const char* c_Dolly = "viewport.dolly";
+		constexpr const char* c_ZoomDrag = "viewport.zoomDrag";
+		constexpr const char* c_Select = "viewport.select";
+		constexpr const char* c_SelectExtend = "viewport.selectExtend";
+		constexpr const char* c_SelectToggle = "viewport.selectToggle";
+		constexpr const char* c_SnapInvert = "viewport.snapInvert";
+		constexpr const char* c_ToggleSnap = "viewport.toggleSnap";
+		constexpr const char* c_ToolMenu = "viewport.toolMenu";
+		constexpr const char* c_PivotMenu = "viewport.pivotMenu";
+		// Blender's modal transform (Panels/ViewportModalTool), and its clearing keys
+		constexpr const char* c_ModalMove = "viewport.modalMove";
+		constexpr const char* c_ModalRotate = "viewport.modalRotate";
+		constexpr const char* c_ModalScale = "viewport.modalScale";
+		constexpr const char* c_DuplicateMove = "viewport.duplicateMove";
+		constexpr const char* c_ClearTranslation = "viewport.clearTranslation";
+		constexpr const char* c_ClearRotation = "viewport.clearRotation";
+		constexpr const char* c_ClearScale = "viewport.clearScale";
+		constexpr const char* c_ResizeTool = "viewport.resizeTool";
+		constexpr const char* c_SnapSurface = "viewport.snapSurface";
+		constexpr const char* c_PlaceCursor = "viewport.placeCursor";
+		constexpr const char* c_CursorMenu = "viewport.cursorMenu";
+		constexpr const char* c_ContextMenu = "viewport.contextMenu";
+		constexpr const char* c_AddMenu = "viewport.addMenu";
+
+		// The Scene view while flying
+		constexpr const char* c_FlyForward = "viewport.flyForward";
+		constexpr const char* c_FlyBackward = "viewport.flyBackward";
+		constexpr const char* c_FlyLeft = "viewport.flyLeft";
+		constexpr const char* c_FlyRight = "viewport.flyRight";
+		constexpr const char* c_FlyUp = "viewport.flyUp";
+		constexpr const char* c_FlyDown = "viewport.flyDown";
+		constexpr const char* c_FlyFast = "viewport.flyFast";
+
+		// The Scene view while a tool's operation runs (a gizmo drag, a modal transform)
+		constexpr const char* c_CancelOperation = "viewport.cancelOperation";
+		constexpr const char* c_ConfirmOperation = "viewport.confirmOperation";
+		constexpr const char* c_TransformAxisX = "transform.axisX";
+		constexpr const char* c_TransformAxisY = "transform.axisY";
+		constexpr const char* c_TransformAxisZ = "transform.axisZ";
+		constexpr const char* c_TransformPlaneX = "transform.planeX";
+		constexpr const char* c_TransformPlaneY = "transform.planeY";
+		constexpr const char* c_TransformPlaneZ = "transform.planeZ";
+		constexpr const char* c_TransformErase = "transform.erase";
+		constexpr const char* c_TransformPrecise = "transform.precise";
+
+		// The Game view
+		constexpr const char* c_ReleaseGameInput = "gameView.releaseInput";
+
+		// Timelines
+		constexpr const char* c_TimelinePlay = "timeline.play";
+		constexpr const char* c_TimelinePreviousFrame = "timeline.previousFrame";
+		constexpr const char* c_TimelineNextFrame = "timeline.nextFrame";
+		constexpr const char* c_TimelineDelete = "timeline.delete";
+
+		// The Content Browser
+		constexpr const char* c_BrowserParentFolder = "contentBrowser.parentFolder";
+		constexpr const char* c_BrowserDelete = "contentBrowser.delete";
+		constexpr const char* c_BrowserRename = "contentBrowser.rename";
+
+		// The animation graph's canvases
+		constexpr const char* c_GraphDelete = "graph.delete";
+		constexpr const char* c_GraphCopy = "graph.copy";
+		constexpr const char* c_GraphPaste = "graph.paste";
+		constexpr const char* c_GraphFrameAll = "graph.frameAll";
+		constexpr const char* c_GraphAddNode = "graph.addNode";
+
+		// The Performance panel
+		constexpr const char* c_PerformancePause = "performance.pause";
+
+		// The Inspector's field under the mouse (InspectorPanel), as Blender's buttons take them
+		constexpr const char* c_FieldCopy = "inspector.copyValue";
+		constexpr const char* c_FieldPaste = "inspector.pasteValue";
+		constexpr const char* c_FieldReset = "inspector.resetValue";
+
+	}
+
+	// Registers every editor action with its chords in the built-in presets (EditorKeymap::CreateDefault).
+	void RegisterEditorKeymapActions(EditorKeymap& keymap);
+
+}

@@ -8,6 +8,7 @@
 #include "StubWindow.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <cstdint>
 #include <functional>
@@ -240,6 +241,42 @@ TEST_SUITE("ImGui.Platform")
 			CHECK(ImGui::IsMousePosValid());
 			CHECK(ImGui::GetIO().MousePos.x == 5.0f);
 		});
+	}
+
+	TEST_CASE("A teleport of ImGui's mouse moves the system's cursor once, where the window can and the cursor is ImGui's")
+	{
+		PlatformContext imgui;
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) != 0);
+		MouseMovedEvent move(300.0f, 40.0f);
+		imgui.Send(move);
+		imgui.Frame([]() { ImGui::TeleportMousePos(ImVec2(20.0f, 40.0f)); });
+		// A move made before the cursor got there is dropped: ImGui keeps the teleported position for a frame.
+		MouseMovedEvent stale(310.0f, 40.0f);
+		imgui.Send(stale);
+		imgui.Frame([]() { CHECK(ImGui::GetIO().MousePos.x == 20.0f); });
+		REQUIRE(imgui.Window.CursorPositions.size() == 1);
+		CHECK(imgui.Window.CursorPositions[0].x == 20.0f);
+		CHECK(imgui.Window.CursorPositions[0].y == 40.0f);
+		// The request is done: later frames move nothing.
+		imgui.Frame();
+		CHECK(imgui.Window.CursorPositions.size() == 1);
+
+		// A game that locked the cursor owns it.
+		imgui.Window.Cursor = CursorMode::Locked;
+		imgui.Frame([]() { ImGui::TeleportMousePos(ImVec2(50.0f, 40.0f)); });
+		imgui.Frame();
+		CHECK(imgui.Window.CursorPositions.size() == 1);
+		imgui.Window.Cursor = CursorMode::Normal;
+
+		// A window that cannot place the cursor (Wayland) leaves the flag off, so tools do not ask.
+		imgui.Platform.Shutdown();
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) == 0);
+		imgui.Window.CanMoveCursor = false;
+		imgui.Platform.Init(imgui.Window);
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) == 0);
+		imgui.Frame([]() { ImGui::TeleportMousePos(ImVec2(60.0f, 40.0f)); });
+		imgui.Frame();
+		CHECK(imgui.Window.CursorPositions.size() == 1);
 	}
 
 	TEST_CASE("The wheel scrolls both ways")

@@ -59,6 +59,31 @@ namespace Strata
 			return false;
 		}
 
+		// Whether a standard handle of this process was passed to it as something other than a console: a pipe, a file or the
+		// null device (the test Platform::ConnectStandardStreams makes).
+		bool IsRedirectedStandardHandle(DWORD id)
+		{
+			const HANDLE handle = GetStdHandle(id);
+			DWORD mode = 0;
+			return handle != nullptr && handle != INVALID_HANDLE_VALUE && !GetConsoleMode(handle, &mode);
+		}
+
+		// An inheritable copy of this process's standard handle for a child, or the null device when it has none.
+		bool DuplicateStandardHandle(DWORD id, ScopedHandle& copy, DWORD nullAccess, SECURITY_ATTRIBUTES* security, std::string& error)
+		{
+			const HANDLE handle = GetStdHandle(id);
+			if (handle == nullptr || handle == INVALID_HANDLE_VALUE)
+				return OpenNullDevice(copy, nullAccess, security, error);
+			HANDLE duplicate = nullptr;
+			if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &duplicate, 0, TRUE, DUPLICATE_SAME_ACCESS))
+			{
+				error = "DuplicateHandle failed: " + WindowsUtils::GetErrorMessage(::GetLastError());
+				return false;
+			}
+			copy.Reset(duplicate);
+			return true;
+		}
+
 		// A pipe whose parent end (read or write) is not inherited by the child.
 		bool CreateChildPipe(ScopedHandle& readEnd, ScopedHandle& writeEnd, bool parentReads, SECURITY_ATTRIBUTES* security, std::string& error)
 		{
@@ -111,6 +136,11 @@ namespace Strata
 		}
 
 		const bool redirectHandles = specification.Output != ProcessOutputMode::Inherit;
+		// Windows gives a console program its parent's standard handles by itself, but a windowed (GUI-subsystem) one only
+		// handles passed explicitly. Inherited output that is no console (a pipe, a file, the null device) is therefore passed
+		// as a shell passes a redirection, so that the child shares it whatever its subsystem; console output is left to the
+		// console, which a windowed program attaches to (Platform::ConnectStandardStreams), as from a terminal.
+		const bool passStandardHandles = !redirectHandles && (IsRedirectedStandardHandle(STD_OUTPUT_HANDLE) || IsRedirectedStandardHandle(STD_ERROR_HANDLE));
 		if (specification.PipeInput && !redirectHandles)
 		{
 			m_LastError = "Piped input needs captured or discarded output";
@@ -142,6 +172,10 @@ namespace Strata
 		if (specification.Output == ProcessOutputMode::CaptureSeparate && !CreateChildPipe(errorRead, errorWrite, true, &security, m_LastError))
 			return false;
 		if (specification.Output == ProcessOutputMode::Discard && !OpenNullDevice(outputWrite, GENERIC_WRITE, &security, m_LastError))
+			return false;
+		if (passStandardHandles && (!DuplicateStandardHandle(STD_INPUT_HANDLE, inputRead, GENERIC_READ, &security, m_LastError)
+			|| !DuplicateStandardHandle(STD_OUTPUT_HANDLE, outputWrite, GENERIC_WRITE, &security, m_LastError)
+			|| !DuplicateStandardHandle(STD_ERROR_HANDLE, errorWrite, GENERIC_WRITE, &security, m_LastError)))
 			return false;
 		if (redirectHandles)
 		{
@@ -178,7 +212,7 @@ namespace Strata
 			creationFlags |= CREATE_SUSPENDED;
 		}
 
-		if (redirectHandles)
+		if (redirectHandles || passStandardHandles)
 		{
 			// Inherit only the handles meant for the child, never other inheritable handles of this process.
 			inheritedHandles = { inputRead.Get(), outputWrite.Get() };
@@ -211,7 +245,7 @@ namespace Strata
 
 		const std::wstring workingDirectory = specification.WorkingDirectory.wstring();
 		PROCESS_INFORMATION processInfo = {};
-		const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, redirectHandles ? TRUE : FALSE,
+		const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, redirectHandles || passStandardHandles ? TRUE : FALSE,
 			creationFlags, nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startupInfo.StartupInfo, &processInfo);
 		const DWORD createError = ::GetLastError();
 

@@ -70,6 +70,9 @@ namespace Strata::Tests
 		void SetCursorMode(CursorMode mode) override { Cursor = mode; }
 		CursorMode GetCursorMode() const override { return Cursor; }
 		void SetCursorShape(CursorShape shape) override;
+		bool CanSetCursorPosition() const override { return CanMoveCursor; }
+		// Records the position (CursorPositions); the move comes back only as a test queues it (QueueMouseMove).
+		void SetCursorPosition(const glm::vec2& position) override { CursorPositions.push_back(position); }
 		std::string GetClipboardText() const override { return Clipboard; }
 		void SetClipboardText(const std::string& text) override { Clipboard = text; }
 		KeyCode GetLayoutKey(KeyCode key) const override;
@@ -94,6 +97,8 @@ namespace Strata::Tests
 		std::string Clipboard;
 		std::map<KeyCode, KeyCode> Layout; // Keys the layout names otherwise (by position -> by what it types)
 		void* Handle = nullptr;            // GetPlatformHandle
+		bool CanMoveCursor = true;         // CanSetCursorPosition
+		std::vector<glm::vec2> CursorPositions; // SetCursorPosition, in order
 		int MaximizeCalls = 0;
 		int IconSets = 0;
 		uint32_t ProcessEventsCalls = 0;

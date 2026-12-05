@@ -34,10 +34,12 @@ namespace Strata
 		static constexpr size_t c_MaxFileBytes = 64 * 1024;
 		static constexpr uint32_t c_FormatVersion = 1;
 
-		// <user data>/Strata/Preferences.json, or nothing where the system has no per-user data directory.
+		// <user data>/Strata/Preferences.json (in a private session's directory instead, EditorSession::
+		// GetSessionDirectoryOverride: an agent's run never answers the person's questions or changes their keys), or nothing
+		// where the system has no per-user data directory.
 		static std::optional<std::filesystem::path> GetDefaultFile();
-		// Registers the editor's preference sections (Editor.ExternalEditor, Editor.Interface, Editor.FrameRate) in `registry`: the
-		// editor's registration through ModuleRegistrationOptions::Extra, and the tests'.
+		// Registers the editor's preference sections (Editor.ExternalEditor, Editor.Interface, Editor.FrameRate, Editor.Keymap)
+		// in `registry`: the editor's registration through ModuleRegistrationOptions::Extra, and the tests'.
 		static void RegisterSections(SettingsRegistry& registry);
 
 		// Validates with `registry`'s user sections. `file` keeps the preferences (empty: in memory only, and nothing is

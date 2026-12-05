@@ -17,7 +17,7 @@ namespace Strata
 	// The Game view: the active scene through its primary camera as the game shows it (the edited scene's in edit mode, the
 	// running scene's in play mode), with its HUD and without the editor's overlays, preview lighting, picking or gizmos; a
 	// scene without a camera that has screen-space UI shows that UI over black (ResolveGameView), as the game does.
-	// Its toolbar strip holds the resolution menu (ViewportSettings::GameView: the panel's size, an aspect ratio letterboxed
+	// Its toolbar strip holds the resolution menu (ViewportToolSettings::GameView: the panel's size, an aspect ratio letterboxed
 	// in the panel, a fixed size rendered at its pixels and scaled to fit, or the resolution the game asked for) and the
 	// stats toggle. While the game plays and the view has the keyboard focus it feeds the game's Input (positions in the
 	// image's pixels), and a cursor the game locks stays in it until Shift+F1 leaves the view (Ctrl+P stops the game). It

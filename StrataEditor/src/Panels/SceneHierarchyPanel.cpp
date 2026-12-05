@@ -3,15 +3,18 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/GameUIPresets.h"
 #include "Editor/PrefabSync.h"
+#include "Editor/SceneCursor.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EntityIcons.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -115,11 +118,19 @@ namespace Strata
 			return presets;
 		}
 
-		// Where a new top-level entity of a preset goes: at the view's pivot, resting on the surface under it (its mesh's
-		// bounds touching the surface).
-		glm::vec3 PlacePreset(EditorContext& context, const EntityPreset& preset)
+		// Where a new top-level entity of a preset goes: resting on `at` (its mesh's bounds touching the surface), else on the 3D
+		// cursor while it shows (as Blender adds at its cursor, aligned to the world: the cursor's rotation, which Shift+right
+		// click never sets, is no surface's), else on the surface under the view's pivot.
+		glm::vec3 PlacePreset(EditorContext& context, const EntityPreset& preset, const std::optional<EditorPlacement::Surface>& at)
 		{
-			const EditorPlacement::Surface surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+			const SceneCursor& cursor = context.GetSceneCursor();
+			EditorPlacement::Surface surface;
+			if (at)
+				surface = *at;
+			else if (cursor.Visible)
+				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
+			else
+				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
 			AABB bounds;
 			const nlohmann::json* renderer = JsonUtils::Find(preset.Components, "MeshRenderer");
 			const nlohmann::json* mesh = renderer ? JsonUtils::Find(*renderer, "Mesh") : nullptr;
@@ -130,7 +141,8 @@ namespace Strata
 
 		// Creates an entity of a preset (entity.create) and selects it: under the parent at its origin, or at the top level
 		// where the view looks (PlacePreset).
-		void CreatePreset(EditorContext& context, const EditorCommandRegistry& commands, const EntityPreset& preset, UUID parent)
+		void CreatePreset(EditorContext& context, const EditorCommandRegistry& commands, const EntityPreset& preset, UUID parent,
+			const std::optional<EditorPlacement::Surface>& at = std::nullopt)
 		{
 			nlohmann::json parameters = { { "name", preset.Name }, { "components", preset.Components } };
 			if (parent.IsValid())
@@ -139,7 +151,7 @@ namespace Strata
 			}
 			else
 			{
-				const glm::vec3 translation = PlacePreset(context, preset);
+				const glm::vec3 translation = PlacePreset(context, preset, at);
 				parameters["components"]["Transform"] = { { "Translation", { translation.x, translation.y, translation.z } } };
 			}
 			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
@@ -255,8 +267,8 @@ namespace Strata
 
 	}
 
-	void SceneHierarchyPanel::DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent,
-		const std::function<void(std::function<void()>)>& schedule)
+	void SceneHierarchyPanel::DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent, const MenuSchedule& schedule,
+		const std::optional<EditorPlacement::Surface>& at)
 	{
 		// One creation menu is open at a time: its items are recorded as "Create.<Preset>", the submenu's as
 		// "Create.MeshOnly.<Preset>".
@@ -267,7 +279,7 @@ namespace Strata
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, preset.Label));
 			if (!chosen)
 				return;
-			auto action = [&context, &commands, preset, parent]() { CreatePreset(context, commands, preset, parent); };
+			auto action = [&context, &commands, preset, parent, at]() { CreatePreset(context, commands, preset, parent, at); };
 			if (schedule)
 				schedule(std::move(action));
 			else
@@ -377,7 +389,7 @@ namespace Strata
 		// While the panel (or its list) has the keyboard focus.
 		if (!readOnly)
 			EditorActions::HandleSelectionShortcuts(context, commands, false);
-		if (!readOnly && context.AcceptsEditShortcuts() && !ImGui::GetTopMostPopupModal() && ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteFocused))
+		if (!readOnly && context.AcceptsEditShortcuts() && !ImGui::GetTopMostPopupModal() && KeymapInput::IsPressed(KeymapActions::c_Rename, KeymapInput::Route::Focused))
 		{
 			if (const Entity primary = context.GetPrimarySelection())
 				BeginRename(primary.GetUUID());
@@ -926,75 +938,130 @@ namespace Strata
 	{
 		if (!ImGui::BeginPopupContextItem("RowMenu"))
 			return;
-		const UUID id = row.ID;
-		auto schedule = [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); };
-		if (ImGui::BeginMenu("Create Child"))
+		EntityMenuHooks hooks;
+		hooks.Rename = [this](UUID entity) { BeginRename(entity); };
+		if (row.HasChildren() && !m_View.IsFiltering())
+		{
+			hooks.SetExpanded = [this, &scene](UUID entity, bool expanded) { m_View.SetSubtreeExpanded(scene, entity, expanded); };
+		}
+		DrawEntityMenuItems(context, commands, runner, scene, Entity(row.Handle, &scene),
+			[this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); }, "Hierarchy", hooks);
+		ImGui::EndPopup();
+	}
+
+	void SceneHierarchyPanel::DrawEntityMenuItems(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene,
+		Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, const EntityMenuHooks& hooks)
+	{
+		const UUID id = entity.GetUUID();
+		const auto run = [&schedule](std::function<void()> action)
+		{
+			if (schedule)
+				schedule(std::move(action));
+			else
+				action();
+		};
+		// An item recorded as "<probePrefix>.<probe>".
+		const auto item = [probePrefix](const char* label, const char* shortcutAction, const char* probe, bool enabled = true)
+		{
+			const bool chosen = ImGui::MenuItem(label, shortcutAction ? KeymapInput::GetShortcutText(shortcutAction) : nullptr, false, enabled);
+			UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, probe), enabled);
+			return chosen;
+		};
+		const bool playing = context.IsPlaying();
+		const bool several = context.GetSelection().size() > 1;
+		if (hooks.Rename && item("Rename", KeymapActions::c_Rename, "Rename"))
+			hooks.Rename(id);
+		if (item("Duplicate", KeymapActions::c_Duplicate, "Duplicate"))
+			run([&context, &commands]() { EditorActions::DuplicateSelection(context, commands); });
+		if (item("Copy", KeymapActions::c_Copy, "Copy"))
+			run([&context, &commands]() { EditorActions::CopySelection(context, commands); });
+		if (item("Cut", KeymapActions::c_Cut, "Cut"))
+			run([&context, &commands]() { EditorActions::CutSelection(context, commands); });
+		if (item("Paste", KeymapActions::c_Paste, "Paste", EditorActions::CanPaste()))
+			run([&context, &commands]() { EditorActions::Paste(context, commands); });
+		ImGui::Separator();
+		const bool selectOpen = ImGui::BeginMenu("Select");
+		UI::ItemProbe::Record(fmt::format("{}.Select", probePrefix));
+		if (selectOpen)
+		{
+			if (item("Children", nullptr, "SelectChildren", EditorActions::SelectionHasChildren(context)))
+				run([&context]() { EditorActions::SelectChildren(context); });
+			if (item("Hierarchy", nullptr, "SelectHierarchy"))
+				run([&context]() { EditorActions::SelectHierarchy(context); });
+			if (item("Parent", nullptr, "SelectParent", EditorActions::SelectionHasParent(context)))
+				run([&context]() { EditorActions::SelectParent(context); });
+			if (item("Deselect All", KeymapActions::c_DeselectAll, "DeselectAll"))
+				run([&context]() { EditorActions::DeselectAll(context); });
+			ImGui::EndMenu();
+		}
+		if (item("Group", nullptr, "Group", !playing))
+			run([&context, &commands, rename = hooks.Rename]() { EditorActions::GroupSelection(context, commands, rename); });
+		if (item("Parent to Active", KeymapActions::c_ParentToActive, "ParentToActive", several))
+			run([&context, &commands]() { EditorActions::ParentToActive(context, commands); });
+		if (item("Clear Parent", KeymapActions::c_ClearParent, "ClearParent", EditorActions::SelectionHasParent(context)))
+			run([&context, &commands]() { EditorActions::ClearParent(context, commands); });
+		ImGui::Separator();
+		// What is done to the selection first, as Blender's object menu has it; then what is made under the entity.
+		const bool open = ImGui::BeginMenu("Create Child");
+		UI::ItemProbe::Record(fmt::format("{}.CreateChild", probePrefix));
+		if (open)
 		{
 			DrawCreateMenu(context, commands, id, schedule);
 			ImGui::EndMenu();
 		}
+		if (item("Create Empty Child", nullptr, "CreateEmptyChild"))
+			run([&context, &commands]() { EditorActions::CreateEmptyChild(context, commands); });
 		ImGui::Separator();
-		if (ImGui::MenuItem("Rename", "F2"))
-			BeginRename(id);
-		if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
-			schedule([&context, &commands]() { EditorActions::DuplicateSelection(context, commands); });
-		if (ImGui::MenuItem("Copy", "Ctrl+C"))
-			schedule([&context, &commands]() { EditorActions::CopySelection(context, commands); });
-		if (ImGui::MenuItem("Cut", "Ctrl+X"))
-			schedule([&context, &commands]() { EditorActions::CutSelection(context, commands); });
-		if (ImGui::MenuItem("Paste", "Ctrl+V", false, EditorActions::CanPaste()))
-			schedule([&context, &commands]() { EditorActions::Paste(context, commands); });
-		ImGui::Separator();
-		DrawPrefabMenuItems(context, commands, scene, row);
+		DrawPrefabMenuItems(context, commands, scene, entity, schedule, probePrefix);
 		ImGui::Separator();
 		// An emissive panel made a real light (lighting.makeAreaLight): a child Rect Light on its face, the panel tagged.
-		const bool makesLight = !context.IsPlaying() && scene.GetRegistry().all_of<MeshRendererComponent>(row.Handle);
-		if (ImGui::MenuItem("Make Area Light", nullptr, false, makesLight))
+		const bool makesLight = !playing && entity.HasComponent<MeshRendererComponent>();
+		if (item("Make Area Light", nullptr, "MakeAreaLight", makesLight))
 		{
 			const nlohmann::json parameters = { { "entity", UUIDToJson(id) } };
-			schedule([&context, &commands, &runner, parameters]() { RunEditorCommandDeferred(runner, context, commands, "lighting.makeAreaLight", parameters); });
+			run([&context, &commands, &runner, parameters]() { RunEditorCommandDeferred(runner, context, commands, "lighting.makeAreaLight", parameters); });
 		}
-		UI::ItemProbe::Record("Hierarchy.MakeAreaLight", makesLight);
-		const bool hasParent = scene.GetRegistry().get<HierarchyComponent>(row.Handle).Parent != entt::null;
-		if (ImGui::MenuItem("Unparent", nullptr, false, hasParent))
-		{
-			const nlohmann::json entities = ToJson(HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection()));
-			schedule([&context, &commands, entities]() { RunEditorCommand(context, commands, "entity.setParent", { { "entities", entities }, { "parent", nullptr } }); });
-		}
-		if (row.HasChildren() && !m_View.IsFiltering())
+		if (hooks.SetExpanded)
 		{
 			if (ImGui::MenuItem("Expand All"))
-				m_View.SetSubtreeExpanded(scene, id, true);
+				hooks.SetExpanded(id, true);
 			if (ImGui::MenuItem("Collapse All"))
-				m_View.SetSubtreeExpanded(scene, id, false);
+				hooks.SetExpanded(id, false);
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Delete", "Del"))
-			schedule([&context, &commands]() { EditorActions::DeleteSelection(context, commands); });
-		ImGui::EndPopup();
+		if (item("Delete", KeymapActions::c_Delete, "Delete"))
+			run([&context, &commands]() { EditorActions::DeleteSelection(context, commands); });
 	}
 
-	void SceneHierarchyPanel::DrawPrefabMenuItems(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, const HierarchyRow& row)
+	void SceneHierarchyPanel::DrawPrefabMenuItems(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, Entity entity,
+		const MenuSchedule& schedule, std::string_view probePrefix)
 	{
-		auto schedule = [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); };
-		// The menu's items, recorded for UI tests as "Hierarchy.Prefab.<Item>".
-		auto item = [](const char* label, const char* probe, bool enabled = true)
+		// The menu's items, recorded for UI tests as "<probePrefix>.Prefab.<Item>".
+		auto item = [probePrefix](const char* label, const char* probe, bool enabled = true)
 		{
 			const bool chosen = ImGui::MenuItem(label, nullptr, false, enabled);
-			UI::ItemProbe::Record(probe, enabled);
+			UI::ItemProbe::Record(fmt::format("{}.Prefab.{}", probePrefix, probe), enabled);
 			return chosen;
+		};
+		const UUID rowId = entity.GetUUID();
+		const auto run = [&schedule](std::function<void()> action)
+		{
+			if (schedule)
+				schedule(std::move(action));
+			else
+				action();
 		};
 		const bool playing = context.IsPlaying();
 		const EditorAssetManager* assets = context.GetAssetManager();
-		if (item("Create Prefab", "Hierarchy.Prefab.Create", assets && !playing))
+		if (item("Create Prefab", "Create", assets && !playing))
 		{
 			// The selected entities (those below another selected one go with it), or the row's, as a prefab in Prefabs/ that
 			// they become an instance of.
-			const std::vector<UUID> roots = context.IsSelected(row.ID) ? HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection())
-				: std::vector<UUID> { row.ID };
-			const std::string& name = scene.GetRegistry().get<NameComponent>(row.Handle).Name;
+			const std::vector<UUID> roots = context.IsSelected(rowId) ? HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection())
+				: std::vector<UUID> { rowId };
+			const std::string& name = entity.GetName();
 			const std::string path = CommandUtils::MakeUniqueAssetPath(*assets, "Prefabs", name, ".stprefab", "Prefab");
-			schedule([&context, &commands, roots, path]()
+			run([&context, &commands, roots, path]()
 			{
 				const nlohmann::json created = RunEditorCommand(context, commands, "prefab.create", { { "entities", ToJson(roots) }, { "path", path } });
 				if (!created.is_object())
@@ -1004,31 +1071,31 @@ namespace Strata
 			});
 		}
 
-		const Entity root = PrefabInstances::FindInstanceRoot(Entity(row.Handle, &scene));
+		const Entity root = PrefabInstances::FindInstanceRoot(entity);
 		if (!root)
 			return;
-		const nlohmann::json instance = { { "entity", UUIDToJson(row.ID) } };
+		const nlohmann::json instance = { { "entity", UUIDToJson(rowId) } };
 		const bool isPrefab = AssetManager::GetAssetType(PrefabInstances::GetPrefab(root)) == AssetType::Prefab;
 		// An outdated instance missed later changes of its prefab: its Apply says that it writes over them.
 		const bool outdated = !playing && context.GetPrefabSync().IsOutdated(context, root);
-		if (item(outdated ? "Apply to Prefab (Over Its Newer Changes)" : "Apply to Prefab", "Hierarchy.Prefab.Apply", isPrefab && !playing))
+		if (item(outdated ? "Apply to Prefab (Over Its Newer Changes)" : "Apply to Prefab", "Apply", isPrefab && !playing))
 		{
 			nlohmann::json parameters = instance;
 			if (outdated)
 				parameters["force"] = true;
-			schedule([&context, &commands, parameters]() { RunEditorCommand(context, commands, "prefab.apply", parameters); });
+			run([&context, &commands, parameters]() { RunEditorCommand(context, commands, "prefab.apply", parameters); });
 		}
-		if (item("Revert to Prefab", "Hierarchy.Prefab.Revert"))
-			schedule([&context, &commands, instance]() { RunEditorCommand(context, commands, "prefab.revert", instance); });
-		if (item("Unpack Prefab", "Hierarchy.Prefab.Unpack"))
-			schedule([&context, &commands, instance]() { RunEditorCommand(context, commands, "prefab.unpack", instance); });
-		if (item("Select Prefab Root", "Hierarchy.Prefab.SelectRoot", root.GetUUID() != row.ID))
-			schedule([&context, &commands, instance]() { RunEditorCommand(context, commands, "prefab.select", instance); });
-		if (item("Show Prefab Asset", "Hierarchy.Prefab.ShowAsset"))
+		if (item("Revert to Prefab", "Revert"))
+			run([&context, &commands, instance]() { RunEditorCommand(context, commands, "prefab.revert", instance); });
+		if (item("Unpack Prefab", "Unpack"))
+			run([&context, &commands, instance]() { RunEditorCommand(context, commands, "prefab.unpack", instance); });
+		if (item("Select Prefab Root", "SelectRoot", root.GetUUID() != rowId))
+			run([&context, &commands, instance]() { RunEditorCommand(context, commands, "prefab.select", instance); });
+		if (item("Show Prefab Asset", "ShowAsset"))
 		{
 			nlohmann::json parameters = instance;
 			parameters["asset"] = true;
-			schedule([&context, &commands, parameters]() { RunEditorCommand(context, commands, "prefab.select", parameters); });
+			run([&context, &commands, parameters]() { RunEditorCommand(context, commands, "prefab.select", parameters); });
 		}
 	}
 

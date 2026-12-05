@@ -962,8 +962,8 @@ TEST_SUITE("Editor.UI")
 			CHECK(window.ScrollMax.y == 0.0f);
 		};
 		{
-			// 150% in a window of 1600 x 900: the bottom dock is a few rows tall, and wide.
-			HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.5f }, WithFeatureProject("EditorUIPerformanceShort"));
+			// 150% in a window of 1800 x 900: the bottom dock is a few rows tall, and wide.
+			HarnessEditor editor({ ImVec2(1800.0f, 900.0f), 1.5f }, WithFeatureProject("EditorUIPerformanceShort"));
 			FrameProfiler::Get().Reset();
 			ProfiledFrames(editor, 2);
 			editor.Run("editor.showPanel", { { "panel", "Performance" } });

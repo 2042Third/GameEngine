@@ -1057,13 +1057,14 @@ namespace Strata
 		return length;
 	}
 
-	bool StateMachineNode::RequestState(int32_t state, float fadeSeconds, uint32_t updateID)
+	bool StateMachineNode::RequestState(int32_t state, float fadeSeconds, uint32_t updateID, const SyncTrackTime& startTime)
 	{
 		if (state < 0 || static_cast<size_t>(state) >= m_States.size() || !std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
 			return false;
 		m_RequestedState = state;
 		m_RequestedUpdate = updateID;
 		m_RequestedFade = std::min(fadeSeconds, c_MaxTransitionDuration);
+		m_RequestedTime = startTime;
 		return true;
 	}
 
@@ -1144,16 +1145,19 @@ namespace Strata
 		// playing) is dropped, as it would be had the machine been running and stopped.
 		if (m_RequestedState >= 0 && context.UpdateID != m_RequestedUpdate + 1)
 			m_RequestedState = -1;
+		// A forced state starts where it was asked to (its start, or where a reloaded graph's machine had it).
+		SyncTrackTime stateTime = initialTime;
 		if (m_RequestedState >= 0)
 		{
 			m_ActiveState = m_RequestedState;
 			m_RequestedState = -1;
+			stateTime = m_RequestedTime;
 		}
 		else
 		{
 			m_ActiveState = SelectEntryState(context);
 		}
-		m_States[static_cast<size_t>(m_ActiveState)]->Initialize(context, initialTime);
+		m_States[static_cast<size_t>(m_ActiveState)]->Initialize(context, stateTime);
 		CopyTimes();
 		InitializeTransitionConditions(context, m_ActiveState);
 	}
@@ -1625,32 +1629,48 @@ namespace Strata
 			return first;
 		}
 
+		namespace
+		{
+
+			bool RequestAt(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds, const SyncTrackTime& startTime, RequestProblem* outProblem)
+			{
+				auto fail = [outProblem](RequestProblem problem)
+				{
+					if (outProblem)
+						*outProblem = problem;
+					return false;
+				};
+				if (!std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
+					return fail(RequestProblem::InvalidFade);
+				int32_t index = -1;
+				bool ambiguous = false;
+				StateMachineNode* machine = FindMachine(instance, state, &index, &ambiguous);
+				if (!machine)
+					return fail(RequestProblem::UnknownState);
+				if (ambiguous)
+					return fail(RequestProblem::AmbiguousState);
+				// Before the first update no machine runs yet: those the graph starts begin in the state. Later a machine that
+				// does not run would hold the request until it next starts, which may be much later.
+				if (!machine->IsInitialized() && instance.GetUpdateID() != 0)
+					return fail(RequestProblem::NotRunning);
+				if (!machine->RequestState(index, fadeSeconds, instance.GetUpdateID(), startTime))
+					return fail(RequestProblem::InvalidFade);
+				if (outProblem)
+					*outProblem = RequestProblem::None;
+				return true;
+			}
+
+		}
+
 		bool Request(AnimationGraphInstance& instance, std::string_view state, float fadeSeconds, RequestProblem* outProblem)
 		{
-			auto fail = [outProblem](RequestProblem problem)
-			{
-				if (outProblem)
-					*outProblem = problem;
-				return false;
-			};
-			if (!std::isfinite(fadeSeconds) || fadeSeconds < 0.0f)
-				return fail(RequestProblem::InvalidFade);
-			int32_t index = -1;
-			bool ambiguous = false;
-			StateMachineNode* machine = FindMachine(instance, state, &index, &ambiguous);
-			if (!machine)
-				return fail(RequestProblem::UnknownState);
-			if (ambiguous)
-				return fail(RequestProblem::AmbiguousState);
-			// Before the first update no machine runs yet: those the graph starts begin in the state. Later a machine that
-			// does not run would hold the request until it next starts, which may be much later.
-			if (!machine->IsInitialized() && instance.GetUpdateID() != 0)
-				return fail(RequestProblem::NotRunning);
-			if (!machine->RequestState(index, fadeSeconds, instance.GetUpdateID()))
-				return fail(RequestProblem::InvalidFade);
-			if (outProblem)
-				*outProblem = RequestProblem::None;
-			return true;
+			return RequestAt(instance, state, fadeSeconds, SyncTrackTime(), outProblem);
+		}
+
+		bool Resume(AnimationGraphInstance& instance, const HeldState& held)
+		{
+			// Only an instance that has not started: in a running one the state would be blended to from its start.
+			return instance.GetUpdateID() == 0 && RequestAt(instance, held.State, held.Fade, held.Time, nullptr);
 		}
 
 		std::optional<Info> GetCurrent(const AnimationGraphInstance& instance)
@@ -1680,8 +1700,11 @@ namespace Strata
 				const int32_t state = node.HasPendingRequest() ? node.GetRequestedState() : node.GetActiveState();
 				if (state >= 0)
 				{
+					const StateMachineState& played = node.GetState(static_cast<uint32_t>(state));
+					// A request not yet applied plays its state from the start; the state played goes on where it is.
 					const float fade = node.HasPendingRequest() ? node.GetRequestedFade() : 0.0f;
-					held.push_back(HeldState { fmt::format("{}/{}", node.GetDefinition().Id, node.GetState(static_cast<uint32_t>(state)).GetName()), fade });
+					const SyncTrackTime time = node.HasPendingRequest() ? SyncTrackTime() : played.GetSyncTrack().GetTime(played.GetCurrentTime());
+					held.push_back(HeldState { fmt::format("{}/{}", node.GetDefinition().Id, played.GetName()), fade, time });
 				}
 				return false;
 			});

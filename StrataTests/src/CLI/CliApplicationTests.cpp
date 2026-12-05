@@ -6,13 +6,16 @@
 #include "CLI/EditorLauncher.h"
 #include "CLI/FakeEditor.h"
 #include "CLI/ImageOutput.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Version.h"
 #include "Strata/Network/JsonRpc.h"
 #include "Strata/Network/Socket.h"
 #include "TestHelpers.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -147,6 +150,40 @@ TEST_SUITE("CLI.Commands")
 		const std::vector<std::string> plainArguments = GetEditorArguments({});
 		CHECK(std::find(plainArguments.begin(), plainArguments.end(), "--ui-scale") == plainArguments.end());
 		CHECK(std::find(plainArguments.begin(), plainArguments.end(), "--window-size") == plainArguments.end());
+
+		// launch --layout keeps the editor's panel layout in that file; an editor in a private session (STRATA_SESSION_DIR)
+		// keeps one in the session directory, never the user's; editors without a window have none.
+		std::optional<CliArguments> laidOut = ParseCliArguments({ "launch", "--window-size", "1920x1080", "--layout", "Shots/Layout.ini" }, error);
+		REQUIRE_MESSAGE(laidOut.has_value(), error);
+		CHECK(laidOut->Layout.value() == "Shots/Layout.ini");
+		CHECK_FALSE(ParseCliArguments({ "launch" }, error)->Layout.has_value());
+		CHECK_FALSE(ParseCliArguments({ "launch", "--layout", "" }, error).has_value());
+		CHECK(error.find("--layout expects") != std::string::npos);
+		const std::filesystem::path layoutDirectory = Tests::CreateTemporaryDirectory("CliLayout");
+		EditorLaunchSpecification windowed;
+		windowed.LayoutFile = layoutDirectory / "Mine.ini";
+		const std::vector<std::string> layoutArguments = GetEditorArguments(windowed);
+		const auto layoutAt = std::find(layoutArguments.begin(), layoutArguments.end(), "--layout");
+		REQUIRE(layoutAt != layoutArguments.end());
+		REQUIRE(layoutAt + 1 != layoutArguments.end());
+		CHECK(FileSystem::FromUTF8(*(layoutAt + 1)) == (layoutDirectory / "Mine.ini").lexically_normal());
+		CHECK(std::find(plainArguments.begin(), plainArguments.end(), "--layout") == plainArguments.end());
+		EditorLaunchSpecification headless = windowed;
+		headless.Headless = true;
+		const std::vector<std::string> headlessArguments = GetEditorArguments(headless);
+		CHECK(std::find(headlessArguments.begin(), headlessArguments.end(), "--layout") == headlessArguments.end());
+		const std::filesystem::path sessionDirectory = layoutDirectory / "Sessions";
+		CHECK(ResolveLayoutFile(windowed, sessionDirectory) == layoutDirectory / "Mine.ini");
+		CHECK(ResolveLayoutFile({}, sessionDirectory) == sessionDirectory / "EditorLayout.ini");
+		CHECK(ResolveLayoutFile({}, {}).empty());
+		CHECK(ResolveLayoutFile(headless, sessionDirectory).empty());
+		EditorLaunchSpecification noGpu;
+		noGpu.NoGpu = true;
+		CHECK(ResolveLayoutFile(noGpu, sessionDirectory).empty());
+		// launch refuses a layout for an editor without a window.
+		const CliRun headlessLayout = Run({ "launch", "--headless", "--layout", "Layout.ini" });
+		CHECK(headlessLayout.ExitCode == ExitCode::UsageError);
+		CHECK(headlessLayout.ErrorOutput.find("--layout") != std::string::npos);
 
 		std::optional<CliArguments> scan = ParseCliArguments({ "launch", "--stall-timeout", "90", "--no-wait-scan" }, error);
 		REQUIRE_MESSAGE(scan.has_value(), error);

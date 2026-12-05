@@ -50,7 +50,7 @@ list(APPEND STRATA_EDITOR_UI_SOURCES
 add_library(StrataEditorUI STATIC ${STRATA_EDITOR_UI_SOURCES})
 strata_configure_target(StrataEditorUI)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${STRATA_EDITOR_UI_SOURCES})
-# Dear ImGui (the engine's ImGui layer brings it); the gizmos (ImGuizmo) only the viewport draws.
+# Dear ImGui (the engine's ImGui layer brings it); ImGuizmo for the Scene view's gizmos (EditorLayer starts its frame).
 target_link_libraries(StrataEditorUI PUBLIC StrataEditorCore Strata::ImGui PRIVATE ImGuizmo nfd)
 # Its own precompiled header: the core's definitions differ (no ImGui), so it cannot reuse the core's.
 strata_precompile_headers(StrataEditorUI "${CMAKE_CURRENT_SOURCE_DIR}/src/EditorPch.h" <imgui.h>)
