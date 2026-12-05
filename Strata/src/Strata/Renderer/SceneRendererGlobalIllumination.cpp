@@ -922,6 +922,7 @@ namespace Strata
 		m_Stats.GIHistoryRegions = static_cast<uint32_t>(gi.HistoryRegionData.size());
 		m_Stats.GIHistoryRegionsLeftOut = regionsLeftOut;
 		constants.HistoryRegions = glm::uvec4(static_cast<uint32_t>(gi.HistoryRegionData.size()), 0u, 0u, 0u);
+		constants.Orphan = glm::vec4(gi.Layout.OrphanWeight, 0.0f, 0.0f, 0.0f);
 		gi.LastField = field;
 		gi.LastCamera = cameraPosition;
 		gi.FieldMinimum = fieldMinimum;

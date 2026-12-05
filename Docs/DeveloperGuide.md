@@ -6650,7 +6650,19 @@ probe-field levels and local lights follow.
   parent that the child never meets, up to 4.8 times the reference on the sun room's ceiling; a run of occupied samples reads
   the light at its first sample and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the
   surface it entered, never deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an
-  unabsorbed ray continues into the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky), and
+  unabsorbed ray continues into the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the
+  orphan rule (High and Ultra: `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Orphan`): a probe of cascades 1-2 whose
+  parents weigh less than `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray on
+  to the clipmap's end and the sky instead, blended in as the weight falls (`GIMarch.slang`'s `GetOrphanShare`; Low has none:
+  its coarse voxels hold thin walls so faintly that such rays went through them and lit the sealed room's floor; at 0.1 the
+  Cornell box's settled blocks stepped 0.54% a frame, at 0.01 0.25%). The merge's dark had also darkened the floor and the
+  tall box around a resting 0.7 m box in the Cornell box to about four times a path-traced reference's shade; with the rule
+  1.56 times (`TraceCornellReference` with a prop: "A box that stops in a closed room..."). The Cornell box's nook behind
+  its tall box read a fourteenth of the reference and 3138 pixels of the room's gi view were black at High; with the rule
+  none are, and the nook reads 0.29-0.43 of the reference from the look-dev's camera
+  (`GPU.SceneRenderer.GlobalIlluminationStitching`); it costs about 0.3 ms in the yard at 3840 x 2160 (4.43 to 4.70 ms)
+  and nothing measurable in the sun room (4.41 to 4.40 ms). Cascade 0's rays into the field keep the miss rule: there the
+  rule changed nothing at High and cost 0.7 ms at 3840 x 2160, its groups waiting for their slowest ray), and
   `FieldReduce` (a group per cascade-0 probe, a thread per direction: cascade 0 marches cascade 1's 64 directions, each
   continued by cascade 1's merged ray of the same direction and gated by its own transmittance, into the field's ambient cube:
   six RGBA16F faces per cascade-0 probe, irradiance over pi and the sky share, normalized by the directions' cosine sum, which
@@ -6843,7 +6855,8 @@ probe-field levels and local lights follow.
     (48) frames of history with the light's inputs unchanged; from then on no 32 px block of a still gi view changes by
     more than `c_GISettleChange` (0.25%) a frame in the sun room, the yard and a glowing closed box (0.07-0.11%), 0.27% in
     the Cornell box (its probes beside the panel), and 64 frames later every block is within 0.45% of what it showed
-    (1.26% in the Cornell box). One bounce settles with its voxels, as before the history.
+    (2.33% in the Cornell box, whose orphan rays catch the panel in some turns only; 1.26% before them). One bounce
+    settles with its voxels, as before the history.
   Measured (High, 1920 x 1080, look-dev's gi shots, `blotch.py`'s residual of a quadratic fit over flat regions; main's
   binary against this one's, the same day): the Cornell box 5.90% to 5.57%, the sun room 4.70% to 3.86%, with the sun
   high 4.92% to 4.69%, with no sun 4.08% to 3.50%, its red floor 4.04% to 3.47%, its lit picture 5.01% to 4.17%; at Low
@@ -6851,7 +6864,8 @@ probe-field levels and local lights follow.
   30.3% to 19.2% (its 1 m probes leave whole cells; in the sun-high shot its floor and side walls read brighter than
   with the fixed rays, which left the floor black). `GPU.SceneRenderer.GlobalIlluminationBounce`'s "The field's history
   takes the blotches away" measures the regions' residual over 8 frames at 960 x 540: the sun room 3.72-3.74% (4.56%
-  with every frame's rays unturned, the field before the history), the Cornell box 7.12-7.15% (7.84%); what stays is not
+  with every frame's rays unturned, the field before the history), the Cornell box 7.12-7.15% (7.84%; 7.04-7.08% with the
+  orphan rule); what stays is not
   the rays' (the probes' places, the gather's weights, the walls' colors bleeding). Motion (`captures/gi/g1/motion-*`,
   960 x 540 gi views of the tests' rooms, 32 px blocks): a light switched on is within 1% of its settled image in the
   blocks' mean 23 frames later (main's field 7), an emissive panel 36 (5); a 3 m strafe's last frame is a fresh
@@ -7016,10 +7030,11 @@ probe-field levels and local lights follow.
   0.1 m farther) keeps 0.77 at its deepest (0.862: the walls by the ceiling fall evenly over the 0.2 m; the side walls by
   the back wall are darkest 1 cm from it, 0.907 and 0.920 by the red wall, a crease a few centimetres wide). "No surface
   of the Cornell box is black in its gi view" counts the pixels darker than a fiftieth of the room's median away from the
-  floor's contacts with the sphere and the box: all lie in the nook between the tall box, the red wall and the back wall
-  (High 3138 of 512898, Ultra 3608, Low 21254 along every wall), bounded at 4000 and 23600 so they cannot grow (What it
-  cannot do). "A thin gap takes field light beyond the finest voxels" checks the yard's car from 4 and 6 m at High and Low
-  (above: from 4 m at High the three bands keep at least 0.37, 0.053 and 0.0043 of the open ground's light, from 6 m the
+  floor's contacts with the sphere and the box: none at High and Ultra since the orphan rule (3138 and 3608 of 512898
+  before it, all in the nook between the tall box, the red wall and the back wall), Low 21254 along every wall, bounded at
+  0 and 23600; "The Cornell box's nook keeps its light as the camera walks up to it" reads the nook's back wall from 7.35,
+  5.75 and 4.25 m against `TraceCornellReference` (at least 0.25 of it, at most twice from one camera to the next). "A
+  thin gap takes field light beyond the finest voxels" checks the yard's car from 4 and 6 m at High and Low (above: from 4 m at High the three bands keep at least 0.37, 0.053 and 0.0043 of the open ground's light, from 6 m the
   band under its edge 0.8 and every band half of what it keeps from 4 m; no band is brighter than the open ground,
   High's two inner bands keep at most three times the view factor's share, 0.12 and 0.03, and Low's innermost
   0.014-0.1: the gap's light not darkened by the way in reads 0.91 and fails). "The light of a thin gap
@@ -7150,12 +7165,13 @@ probe-field levels and local lights follow.
   falls to 0.22 of its neighbour's light within a voxel (the stitching case reports it); since the finest voxels' window
   moved down, a soft dark patch also lies on the floor along that box's left face (0.6 m by 0.2 m of it under half of what
   the lit picture read before, the darkest 0.26; the cause is not established: the release notes' Known issues), and the
-  floor 0.3 to 0.6 m from the sphere's contact is darker than it was. From the look-dev's camera (7 m in front of the back
-  wall) the nook between the tall box, the red wall and the back wall is pure black up to about 2 m, at High and Ultra
-  alike (the 8-bit gi view's mean there 8.5 of 255, three quarters of it under 10; 0.6% of the room's pixels): its 0.7 m
-  lies in voxels of 0.2 m and more, which close most of it, so its probes lie in solids or see only the nook's own dark
-  faces, and the probes view shows them black. GI stays off by default while a contact or a gap is pure black. The
-  notches are floor the camera
+  floor 0.3 to 0.6 m from the sphere's contact is darker than it was. The nook between the tall box, the red wall and the
+  back wall, pure black up to about 2 m from the look-dev's camera (7 m in front of the back wall) until the orphan rule
+  (The light, above), reads 0.29-0.43 of a path-traced reference (`TraceCornellReference`) from there and about 0.5-0.6 from
+  4-6 m. What stays is the merge's parallax: against the reference, cascade 0's probes in the room's back read 2.5-4 times
+  too dark and those in front 1.2-2.7 times too bright (their faces, 2026-12-04), which no history changes (it averages the
+  rays' turns, not the parents' places). The yard's ground under its car (15 cm clear: under two voxels) stays black, as
+  before the history. The notches are floor the camera
   sees through a gap of 6-15 cm under the sphere (0.3-0.5 m from its contact), thinner than a voxel: the sphere's voxels
   (every voxel a face reaches into is solid) rest on the floor's there, so no probe sees those points, and the view ray from
   them grazes the sphere's voxels for more than 0.6 m (measured: retesting each probe against where the view ray leaves the

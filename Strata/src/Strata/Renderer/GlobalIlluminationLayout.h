@@ -134,6 +134,10 @@ namespace Strata
 		// High's (the Cornell box's ceiling, 165-235 nits per albedo against 89-142), though the gather's depth-moment visibility
 		// and its guard now keep bounced light outside a closed room out of its corners.
 		bool Bounces = false;
+		// The orphan rays' parent weight (RenderData::c_GIOrphanWeight; Include/GIMarch.slang's GetOrphanShare): High. Low has none:
+		// its coarse voxels hold thin walls so faintly that a ray marched on past its interval's end goes through them (the sealed
+		// room's floor read up to three times its bound of the open room's light), and its nooks lie in solids either way.
+		float OrphanWeight = 0.0f;
 		NearProbeLayout NearProbes;
 
 		GlobalIlluminationMemory GetMemory() const;

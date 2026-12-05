@@ -221,6 +221,7 @@ namespace Strata
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
+			layout.OrphanWeight = high ? RenderData::c_GIOrphanWeight : 0.0f;
 			// Ultra's near cascades: the field's cascades but the top at half their spacings and intervals over 13 x 7 x 13 m (the
 			// finest 52 x 28 x 52 probes of 0.25 m, then 0.5 m and 1 m), the last marching on to the top cascade's start (over
 			// [1, 8] m), so each near cascade's parents are the next one's probes and the last's the top cascade's. They move in whole

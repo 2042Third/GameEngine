@@ -15,8 +15,9 @@
 // grids in the CascadeMarchNear variant (ST_GI_NEAR_PASS), the last continuing into the top cascade's merged rays
 // (GetParentCoordinate).
 // The miss rule: what a texel's rays leave unabsorbed continues into the next cascade's merged ray (its eight parents by the probe's
-// weights, each the mean of the four parent directions this one covers), never into the sky; no visible parent: dark. Only the
-// top cascade, marching until it leaves every level, reads the sky. Output: rgb the merged light (scaled luminance), a the merged
+// weights, each the mean of the four parent directions this one covers), never into the sky; where its parents weigh too little
+// in all (none seen: a nook), the probe marches on itself to the clipmap's end and the sky (GIMarch.slang's GetOrphanShare). Else
+// only the top cascade, marching until it leaves every level, reads the sky. Output: rgb the merged light (scaled luminance), a the merged
 // transmittance to the sky.
 
 Texture3D<float4> u_Validity : register(t57);
@@ -25,14 +26,15 @@ Texture3D<float4> u_WeightsB : register(t59);
 Texture3D<float4> u_ParentAtlas : register(t60);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Atlas : register(u0);
 
-float4 Merge(uint3 probe, uint2 texel)
+// total receives the parents' weights in all (GetOrphanShare).
+float4 Merge(uint3 probe, uint2 texel, out float total)
 {
 	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
 	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
 	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
 	uint parentDirections = u_Pass.ParentGrid.w;
 	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-	float total = 0.0;
+	total = 0.0;
 	[loop]
 	for (uint corner = 0u; corner < 8u; corner++)
 	{
@@ -98,6 +100,12 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	if (top)
 		rest = own.a > 0.0 ? float4(GetSkyRadiance(RotateFrameDirection(GetTileDirection(texel, a))), 1.0) * (leftShare / own.a) : float4(0.0, 0.0, 0.0, 0.0);
 	else if (own.a > 0.0)
-		rest = Merge(probe, texel);
+	{
+		float parentWeight;
+		rest = Merge(probe, texel, parentWeight);
+		float orphan = GetOrphanShare(parentWeight);
+		if (orphan > 0.0)
+			rest = lerp(rest, MarchOrphanRay(origin, RotateFrameDirection(GetTileDirection(texel, a)), end, minimumLevel), orphan);
+	}
 	o_Atlas[globalID] = float4(own.rgb + own.a * rest.rgb, own.a * rest.a);
 }

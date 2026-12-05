@@ -720,6 +720,151 @@ namespace
 	constexpr float c_ClosedEnd = -0.43f;
 	constexpr float c_ClosedStep = 0.025f;
 
+	// A reference for the owner's Cornell box (BuildCornellBox's geometry, change both): the luminance a white Lambertian surface
+	// shows at a point, E / pi, with every bounce, by path tracing the analytic scene (its boxes, the tall box turned 18
+	// degrees, the sphere, and a prop when given; faces hit from behind absorb). Cosine-weighted paths of up to 16 bounces from a fixed seed: 20,000
+	// paths hold a point within about 2%.
+	struct CornellHit
+	{
+		float Distance = std::numeric_limits<float>::infinity();
+		glm::vec3 Normal { 0.0f };
+		glm::vec3 Albedo { 0.0f };
+		float Emission = 0.0f;
+	};
+
+	// The distance along a ray to an axis-aligned box's nearer face from outside (infinity when it misses or starts inside), and
+	// that face's normal.
+	float IntersectBox(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& minimum, const glm::vec3& maximum, glm::vec3& normal)
+	{
+		float enter = -std::numeric_limits<float>::infinity();
+		float leave = std::numeric_limits<float>::infinity();
+		int axis = 0;
+		for (int a = 0; a < 3; a++)
+		{
+			const float inverse = 1.0f / (std::abs(direction[a]) < 1e-12f ? 1e-12f : direction[a]);
+			float t0 = (minimum[a] - origin[a]) * inverse;
+			float t1 = (maximum[a] - origin[a]) * inverse;
+			if (t0 > t1)
+				std::swap(t0, t1);
+			if (t0 > enter)
+			{
+				enter = t0;
+				axis = a;
+			}
+			leave = std::min(leave, t1);
+		}
+		if (leave < enter || enter <= 1e-5f)
+			return std::numeric_limits<float>::infinity();
+		normal = glm::vec3(0.0f);
+		normal[axis] = direction[axis] > 0.0f ? -1.0f : 1.0f;
+		return enter;
+	}
+
+	// A box added to the room (axis-aligned, Lambertian): the closed room's prop.
+	struct CornellProp
+	{
+		glm::vec3 Minimum { 0.0f };
+		glm::vec3 Maximum { 0.0f };
+		glm::vec3 Albedo { 0.0f };
+	};
+
+	CornellHit TraceCornell(const glm::vec3& origin, const glm::vec3& direction, const CornellProp* prop)
+	{
+		struct Box
+		{
+			glm::vec3 Minimum;
+			glm::vec3 Maximum;
+			glm::vec3 Albedo;
+			float Emission;
+		};
+		const Box boxes[] = {
+			{ { -2.95f, -0.2f, -2.95f }, { 2.95f, 0.0f, 2.75f }, c_CornellWhite, 0.0f },
+			{ { -2.95f, 5.5f, -2.95f }, { 2.95f, 5.7f, 2.75f }, c_CornellWhite, 0.0f },
+			{ { -2.75f, 0.0f, -2.95f }, { 2.75f, 5.5f, -2.75f }, c_CornellWhite, 0.0f },
+			{ { -2.95f, 0.0f, -2.95f }, { -2.75f, 5.5f, 2.75f }, c_CornellRed, 0.0f },
+			{ { 2.75f, 0.0f, -2.95f }, { 2.95f, 5.5f, 2.75f }, c_CornellGreen, 0.0f },
+			{ { -0.65f, 5.2f, -0.525f }, { 0.65f, 5.5f, 0.525f }, glm::vec3(0.0f), c_CornellPanelLuminance },
+		};
+		CornellHit hit;
+		glm::vec3 normal(0.0f);
+		for (const Box& box : boxes)
+		{
+			const float distance = IntersectBox(origin, direction, box.Minimum, box.Maximum, normal);
+			if (distance < hit.Distance)
+				hit = { distance, normal, box.Albedo, box.Emission };
+		}
+		if (prop)
+		{
+			const float distance = IntersectBox(origin, direction, prop->Minimum, prop->Maximum, normal);
+			if (distance < hit.Distance)
+				hit = { distance, normal, prop->Albedo, 0.0f };
+		}
+		// The tall box, in its own frame (turned 18 degrees about +y around its center).
+		const float cosine = std::cos(glm::radians(18.0f));
+		const float sine = std::sin(glm::radians(18.0f));
+		const auto toLocal = [&](const glm::vec3& v) { return glm::vec3(cosine * v.x - sine * v.z, v.y, sine * v.x + cosine * v.z); };
+		const auto toWorld = [&](const glm::vec3& v) { return glm::vec3(cosine * v.x + sine * v.z, v.y, -sine * v.x + cosine * v.z); };
+		const float boxDistance = IntersectBox(toLocal(origin - glm::vec3(-1.05f, 1.6f, -1.0f)), toLocal(direction), glm::vec3(-0.8f, -1.6f, -0.8f),
+			glm::vec3(0.8f, 1.6f, 0.8f), normal);
+		if (boxDistance < hit.Distance)
+			hit = { boxDistance, toWorld(normal), c_CornellWhite, 0.0f };
+		const glm::vec3 center(1.15f, 0.9f, -0.3f);
+		constexpr float c_Radius = 0.9f;
+		const glm::vec3 offset = origin - center;
+		const float b = glm::dot(offset, direction);
+		const float discriminant = b * b - (glm::dot(offset, offset) - c_Radius * c_Radius);
+		if (discriminant > 0.0f)
+		{
+			const float root = std::sqrt(discriminant);
+			const float distance = -b - root > 1e-5f ? -b - root : (-b + root > 1e-5f ? -b + root : std::numeric_limits<float>::infinity());
+			if (distance < hit.Distance)
+				hit = { distance, (origin + direction * distance - center) / c_Radius, c_CornellWhite, 0.0f };
+		}
+		return hit;
+	}
+
+	float TraceCornellReference(const glm::vec3& point, const glm::vec3& normal, uint32_t paths, uint64_t seed, const CornellProp* prop = nullptr)
+	{
+		// A 64-bit linear congruential generator (Knuth's MMIX constants); its top 24 bits make the floats.
+		uint64_t state = seed * 6364136223846793005ull + 1442695040888963407ull;
+		const auto next = [&]()
+		{
+			state = state * 6364136223846793005ull + 1442695040888963407ull;
+			return static_cast<float>((state >> 40) & 0xFFFFFFu) / 16777216.0f;
+		};
+		double sum = 0.0;
+		for (uint32_t path = 0; path < paths; path++)
+		{
+			glm::vec3 origin = point + normal * 1e-4f;
+			glm::vec3 surface = normal;
+			glm::vec3 throughput(1.0f);
+			for (uint32_t bounce = 0; bounce < 16; bounce++)
+			{
+				const float u1 = next();
+				const float u2 = next();
+				const float radius = std::sqrt(u1);
+				const float angle = glm::two_pi<float>() * u2;
+				const glm::vec3 helper = std::abs(surface.x) < 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+				const glm::vec3 tangent = glm::normalize(glm::cross(helper, surface));
+				const glm::vec3 bitangent = glm::cross(surface, tangent);
+				const glm::vec3 direction = glm::normalize(tangent * (radius * std::cos(angle)) + bitangent * (radius * std::sin(angle))
+					+ surface * std::sqrt(std::max(0.0f, 1.0f - u1)));
+				const CornellHit hit = TraceCornell(origin, direction, prop);
+				if (!std::isfinite(hit.Distance) || glm::dot(hit.Normal, direction) >= 0.0f)
+					break;
+				if (hit.Emission > 0.0f)
+				{
+					sum += static_cast<double>(Luminance(throughput) * hit.Emission);
+					break;
+				}
+				origin += direction * hit.Distance + hit.Normal * 1e-4f;
+				surface = hit.Normal;
+				throughput *= hit.Albedo;
+			}
+		}
+		return static_cast<float>(sum / static_cast<double>(paths));
+	}
+
 	// What the box shades and tints where it stops: the floor beside and behind it, the tall box's face behind it and
 	// the sphere's side toward it. Every point is in the camera's view past the stopped box.
 	std::vector<RoomPoint> GetClosedRoomPoints()
@@ -1424,11 +1569,12 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// the bit in the gi view, the field, the harmonics drawn surfaces read, cascade 0's validity and its depth moments. The
 		// strafe's last frame keeps its history (each probe keeps its world place while the field scrolls), so it lies within
 		// c_Largest (each 32 px block's mean) and c_Mean (the blocks' mean) of a renderer settled at the last camera (measured:
-		// 4.5% and 0.27%; the history's own wander between two settled frames is about as large: "Bounces settle after a cut").
+		// 3.75% and 0.090%, bounded at 1.5 times; the history's own wander between two settled frames is about as large:
+		// "Bounces settle after a cut").
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		constexpr float c_Largest = 0.065f;
-		constexpr float c_Mean = 0.004f;
+		constexpr float c_Largest = 0.056f;
+		constexpr float c_Mean = 0.00135f;
 		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
 		SceneTestAssets assets;
 		Scene scene;
@@ -2373,12 +2519,18 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   0's probes kept in place (an experiment of the second fix round, not kept: still scenes need the move) this
 		//   measure read 3.08% and no frame fell; with the box's way out written into all its voxels 9.7%. Not fixed in this
 		//   unit: Known issues, and Docs/DeveloperGuide.md, "Global illumination": What it cannot do.
-		// - The frame of the last step the box takes c_ShadeLeast of the light a resting box takes from the points around it
-		//   (69.1% of it, summed over the points; none of it while it was out of the voxels until it rested), and a point is
-		//   up to 50.7% of its light off the resting box's. That is the forms' difference: the box's soft edge against the
-		//   whole voxels its triangles make. Written as whole voxels (every voxel the box overlaps full: an experiment,
-		//   2026-11-18, not kept, because whole voxels pop as the box crosses them), the wait's last frame was the resting box's
-		//   within 2.3% of every point's red, where the soft box's is up to 73% off.
+		// - The shade, the light a box takes from the points summed over them: a path-traced reference of the room with the
+		//   resting box (TraceCornellReference with the prop, 20,000 paths a point) puts it at 86 nits per albedo (of 1028 open;
+		//   the field's open room reads 1021). The field's resting box shades between c_RestingLeast and c_RestingMost times
+		//   that: measured 118, 1.38 times (before the orphan rays about four times: probes beside the box whose parents it hid
+		//   took the merge's dark).
+		//   The frame of the last step the box takes at least c_ShadeLeast of the resting box's shade, and at most
+		//   c_StoppedMost times the reference's: measured 1.85 times the resting box's, 2.54 times the reference's (none of it
+		//   while it was out of the voxels until it rested), and a point is up to 25.4% of its light off the resting box's.
+		//   That is the forms' difference: the box's soft edge against the whole voxels its triangles make. Written as whole
+		//   voxels (every voxel the box overlaps full: an experiment, 2026-11-18, not kept, because whole voxels pop as the box
+		//   crosses them), the wait's last frame was the resting box's within 2.3% of every point's red, where the soft box's
+		//   was up to 73% off.
 		// - While it waits (c_GIMoverRestSeconds) no frame steps a point by more than c_WaitStep (2.25%: the bounces of its last
 		//   steps; 2.5% without the history).
 		// - Through the hand-over (c_GIMoverFadeSeconds) a point's light is not between its two ends all the way: it leaves
@@ -2391,19 +2543,23 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   frame of the hand-over still stepped a point by 30.7%. Not traced further.
 		//   Docs/DeveloperGuide.md, "Global illumination": What it cannot do.
 		// - Faded, it is a fresh renderer's resting box that drew as many frames (every bounce settles toward it, and what the
-		//   field's history saw of the move fades): within c_Rested c_HistoryFadeFrames after the fade, 1.5 times the 0.45%
-		//   measured. What stays is the turns' weights: the histories that started again where the box moved and was handed
-		//   over hold fewer frames than the fresh renderer's, so the last cycle of turns, a part of one, weighs otherwise in
-		//   them (1.97% while the hand-over was no region of the history, 1.23% while it was one for c_GIHistoryMoverRestFrames
-		//   frames from the fade's start, not to its end).
+		//   field's history saw of the move fades): within c_Rested c_HistoryFadeFrames after the fade, 1.5 times the 1.55%
+		//   measured (0.45% before the orphan rays, whose own rays catch the panel in some turns and not in others). What stays is
+		//   the turns' weights: the histories that started again where the box moved and was handed over hold fewer frames than
+		//   the fresh renderer's, so the last cycle of turns, a part of one, weighs otherwise in them (1.97% while the hand-over
+		//   was no region of the history, 1.23% while it was one for c_GIHistoryMoverRestFrames frames from the fade's start, not
+		//   to its end, both before the orphan rays).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr float c_MoveSecond = 0.064f;
 		constexpr float c_ShadeLeast = 0.55f;
+		constexpr float c_RestingLeast = 0.5f;
+		constexpr float c_RestingMost = 2.0f;
+		constexpr float c_StoppedMost = 3.5f;
 		constexpr float c_WaitStep = 0.03f;
 		constexpr float c_HandoverStep = 0.32f;
 		constexpr float c_Excursion = 0.18f;
-		constexpr float c_Rested = 0.0067f;
+		constexpr float c_Rested = 0.023f;
 		constexpr uint32_t c_Steps = 30;
 		constexpr uint32_t c_LaterFrames = 90 + c_HistoryFadeFrames;
 		const std::vector<RoomPoint> points = GetClosedRoomPoints();
@@ -2420,7 +2576,21 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		}
 		CollectReleases();
 		const float restingShade = SumLuminance(open) - SumLuminance(fresh);
-		REQUIRE(restingShade > 0.1f * SumLuminance(open));
+		REQUIRE(restingShade > 0.05f * SumLuminance(open));
+		const CornellProp prop { glm::vec3(c_ClosedEnd - 0.5f * c_ClosedSize, 0.0f, c_ClosedZ - 0.5f * c_ClosedSize),
+			glm::vec3(c_ClosedEnd + 0.5f * c_ClosedSize, c_ClosedSize, c_ClosedZ + 0.5f * c_ClosedSize), glm::vec3(0.08f, 0.2f, 0.8f) };
+		float referenceOpen = 0.0f;
+		float referenceShade = 0.0f;
+		for (size_t point = 0; point < points.size(); point++)
+		{
+			const float lit = TraceCornellReference(points[point].Point, points[point].Normal, 20000, 1 + point);
+			referenceOpen += lit;
+			referenceShade += lit - TraceCornellReference(points[point].Point, points[point].Normal, 20000, 1 + point, &prop);
+		}
+		MESSAGE("the reference: " << referenceShade << " of " << referenceOpen << " nits per albedo; the field's resting box " << restingShade << " of "
+			<< SumLuminance(open) << " (" << restingShade / referenceShade << " times)");
+		CHECK(restingShade >= c_RestingLeast * referenceShade);
+		CHECK(restingShade <= c_RestingMost * referenceShade);
 
 		ClosedRoomRender moving(true, c_ClosedEnd - c_ClosedStep * static_cast<float>(c_Steps));
 		moving.Settle(points);
@@ -2504,8 +2674,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		MESSAGE("it waited " << waited << " frames, stepping at most " << 100.0f * largestWait << "%, and faded until frame " << faded << ": a frame steps a point by at most "
 			<< 100.0f * largestHandover << "%, and a point leaves the range between the box's light and the voxels' by at most " << 100.0f * largestOutside
 			<< "%; faded, within " << 100.0f * largestRested << "% of a fresh renderer's resting box");
+		MESSAGE("the frame it stops: " << stoppedShade / referenceShade << " times the reference's shade");
 		CHECK(stoppedShade >= c_ShadeLeast * restingShade);
-		CHECK(stoppedShade <= restingShade);
+		CHECK(stoppedShade <= c_StoppedMost * referenceShade);
 		CHECK(largestWait <= c_WaitStep);
 		CHECK(largestHandover <= c_HandoverStep);
 		CHECK(largestOutside <= c_Excursion);
@@ -3678,14 +3849,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// its cycle in them). One set of ray directions leaves clouds a probe spacing wide on the walls, which the history's
 		// turning rays average away: measured at 960 x 540, High, the sun room's mean residual is 3.72% to 3.74% with the
 		// history and 4.56% with every frame's rays unturned (the identity turn: the field before the history), the Cornell
-		// box's 7.12% to 7.15% and 7.84%. What stays is not the rays' (the probes' places and the gather's weights, and in the
-		// Cornell box the walls' color bleeding, which no quadratic fits). Bounded at c_SunRoom and c_Cornell, between the two:
-		// the unturned field fails both.
+		// box's 7.12% to 7.15% and 7.84% (7.04% to 7.08% with the orphan rays). What stays is not the rays' (the probes' places
+		// and the gather's weights, and in the Cornell box the walls' color bleeding, which no quadratic fits). Bounded at
+		// c_SunRoom and c_Cornell, about 1.03 times the measurements: the unturned field fails both.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_LaterFrames = 32;
-		constexpr float c_SunRoom = 0.04f;
-		constexpr float c_Cornell = 0.075f;
+		constexpr float c_SunRoom = 0.0385f;
+		constexpr float c_Cornell = 0.073f;
 		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
 		for (uint32_t sceneIndex = 0; sceneIndex < 2; sceneIndex++)
 		{
@@ -3998,15 +4169,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// Switched off, the box goes dark with the bounces' tail (each bounce a frame: the light it holds then is below c_Dark
 		// of what it held lit); switched on, the history's change test shortens every probe's history within two frames, and
 		// c_Frames frames later every block lies within c_Largest, and the blocks' mean within c_Mean, of a fresh renderer
-		// settled with the panel on. Measured: 0.0085% of the light stays dark; on, the largest block 2.9% and the mean 0.52%
-		// (the fresh renderer's history and this one's weigh the turns of the cycle differently: "Bounces settle after a cut").
-		// Bounded at 1.5 times the measurements.
+		// settled with the panel on. Measured: 0.0085% of the light stays dark; on, the largest block 6.4% and the mean 0.59%
+		// (2.9% and 0.52% before the orphan rays: the fresh renderer's history and this one's weigh the turns of the cycle
+		// differently, and the orphan rays of the probes beside the panel catch it in some turns only: "Bounces settle after a
+		// cut"). Bounded at 1.5 times the measurements.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_Frames = 60;
 		constexpr float c_Dark = 0.00013f;
-		constexpr float c_Largest = 0.045f;
-		constexpr float c_Mean = 0.008f;
+		constexpr float c_Largest = 0.097f;
+		constexpr float c_Mean = 0.0089f;
 		SceneTestAssets assets;
 		Scene scene;
 		BuildCornellBox(scene, assets);
@@ -4074,13 +4246,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// kept as 0.9: the slowest series, c_GIMaxSettleFrames), at High. c_Change is c_GISettleChange but in the Cornell box,
 		// whose probes beside the panel catch it with one ray in some turns and not in others: a frame of those turns moves its
 		// blocks by up to 0.27% (the sun room 0.11%, the yard 0.07%, the glowing box 0.08%), and 64 frames move them by up to
-		// 1.26% and 0.24% in the mean (the sun room 0.45% and 0.09%, the yard 0.11% and 0.013%, the glowing box 0.09% and
-		// 0.016%); the bounds are 1.5 times those.
+		// 2.33% and 0.25% in the mean (1.26% and 0.24% before the orphan rays, which catch the panel in some turns only; the
+		// sun room 0.45% and 0.09%, the yard 0.11% and 0.013%, the glowing box 0.09% and 0.016%); the bounds are 1.5 times those.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_LaterFrames = 64;
 		constexpr float c_Changes[4] = { RenderData::c_GISettleChange, RenderData::c_GISettleChange, 0.004f, RenderData::c_GISettleChange };
-		constexpr float c_Largests[4] = { 0.007f, 0.0017f, 0.019f, 0.0014f };
+		constexpr float c_Largests[4] = { 0.007f, 0.0017f, 0.035f, 0.0014f };
 		constexpr float c_Means[4] = { 0.0014f, 0.0002f, 0.0036f, 0.00025f };
 		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
 		for (uint32_t sceneIndex = 0; sceneIndex < 4; sceneIndex++)
@@ -4408,8 +4580,8 @@ namespace
 		}
 	};
 
-	// gapLight false is the gather without the thin gaps' light (GlobalIlluminationSettings::GapLight).
-	CornellView RenderCornellView(GlobalIlluminationLevel level, bool gapLight = true)
+	// gapLight false is the gather without the thin gaps' light (GlobalIlluminationSettings::GapLight); camera null: CornellCamera.
+	CornellView RenderCornellView(GlobalIlluminationLevel level, bool gapLight = true, const SceneCamera* camera = nullptr)
 	{
 		SceneTestAssets assets;
 		Scene scene;
@@ -4419,7 +4591,7 @@ namespace
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 		CornellView view;
-		view.Camera = CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
+		view.Camera = camera ? *camera : CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
 		RenderUntilSettled(*renderer, scene, view.Camera, GIViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
 		REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
 		REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), view.Image));
@@ -4907,14 +5079,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// waits for). Only the floor where it meets the sphere and the box (within c_Contact of their footprints, or under the
 		// sphere) may fall to black. Measured per pixel of the room's surfaces (the panel's own face, which the gi view shows
 		// unlit, left out): the pixels darker than c_Black of the room's median, at contacts and elsewhere.
-		// Not met yet: from the camera 7 m in front of the back wall, the nook between the tall box, the red wall and the back
-		// wall lies in coarse voxels (0.2 m and more), which close most of its 0.7 m and leave its probes inside solids or seeing
-		// only the nook's dark faces. Measured away from contacts (of 512898 pixels, all in the nook: x -2.75 to -2.18, y up to
-		// 1.8-2.0 m, z -2.75 to -1.66): High 3138 (151 at contacts), Ultra 3608 (168); Low 21254 (1188), along every wall. The
-		// bounds, about the measurements over 0.9, keep these from growing: 0 is the goal.
+		// High and Ultra meet it. The nook between the tall box, the red wall and the back wall, 7 m from the camera, lies in
+		// coarse voxels (0.2 m and more) whose merge parents behind its walls see nothing: its probes went black there (3138
+		// pixels at High, 3608 at Ultra) until rays whose parents see too little march on through the coarse voxels (the orphan
+		// rays, GIMarch.slang's MarchOrphanRay): measured, none at High and Ultra (131 and 137 pixels at contacts). Low's coarser
+		// probes still lie in solids along every wall: 21254 pixels (1188 at contacts), bounded at the measurement over 0.9.
 		constexpr float c_Black = 0.02f;
 		constexpr float c_Contact = 0.25f;
-		constexpr size_t c_MaxBlack = 4000;
+		constexpr size_t c_MaxBlack = 0;
 		constexpr size_t c_LowMaxBlack = 23600;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -4964,6 +5136,60 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 				<< c_Black << " of the room's median " << median << " (elsewhere within " << minimum.x << ", " << minimum.y << ", " << minimum.z
 				<< " to " << maximum.x << ", " << maximum.y << ", " << maximum.z << ")");
 			CHECK(elsewhere <= (level == GlobalIlluminationLevel::Low ? c_LowMaxBlack : c_MaxBlack));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Cornell box's nook keeps its light as the camera walks up to it")
+	{
+		// The nook between the tall box, the red wall and the back wall (High), seen down the channel between the box and the red
+		// wall from cameras 7.35, 5.75 and 4.25 m in front of the back wall: the finest voxels' and probes' windows follow the
+		// camera, so the nook's light comes from coarse voxels at the first and finer ones closer. Its back wall 0.3-0.45 m from
+		// the red wall, at 1.0, 1.7 and 2.5 m, against a path-traced reference (TraceCornellReference): at every camera each point
+		// keeps at least c_MinShare of the reference, and from one camera to the next it changes by at most c_MaxChange times.
+		// Measured against the reference's 18.6, 35.9 and 89.8: 5.36, 15.5 and 37.2 from the first camera (a share of 0.29 at
+		// least), 9.28, 21.2 and 44.8 from the second (a change of 1.73 at most), 9.38, 21.5 and 45.1 from the third; without
+		// the orphan rays (GIMarch.slang's MarchOrphanRay) 1.29, 2.04 and 6.93, then 2.58, 3.46 and 8.37 (shares of 0.07 to
+		// 0.14): the nook went black. What stays is the merge's parallax (Docs/DeveloperGuide.md, "Global illumination": What
+		// it cannot do).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr float c_MinShare = 0.25f;
+		constexpr float c_MaxChange = 2.0f;
+		const glm::vec3 c_Points[] = { { -2.45f, 1.0f, -2.75f }, { -2.45f, 1.7f, -2.75f }, { -2.3f, 2.5f, -2.75f } };
+		float reference[3];
+		for (uint32_t i = 0; i < 3; i++)
+			reference[i] = TraceCornellReference(c_Points[i], glm::vec3(0.0f, 0.0f, 1.0f), 20000, 1 + i);
+		std::vector<std::array<float, 3>> values;
+		std::string text = fmt::format("the reference {:.1f}, {:.1f}, {:.1f}", reference[0], reference[1], reference[2]);
+		for (const float cameraZ : { 4.6f, 3.0f, 1.5f })
+		{
+			CAPTURE(cameraZ);
+			const SceneCamera camera = MakeCamera(glm::vec3(-2.4f, 1.75f, cameraZ), glm::vec3(-2.4f, 1.5f, -2.75f), 70.0f, c_RoomSize);
+			const CornellView view = RenderCornellView(GlobalIlluminationLevel::High, true, &camera);
+			std::array<float, 3> read {};
+			text += fmt::format("; camera {:.2f} m from the back wall:", cameraZ + 2.75f);
+			for (uint32_t i = 0; i < 3; i++)
+			{
+				CAPTURE(i);
+				const std::optional<float> value = view.Read(c_Points[i]);
+				REQUIRE(value.has_value());
+				read[i] = *value;
+				text += fmt::format(" {:.2f}", read[i]);
+				CHECK(read[i] >= c_MinShare * reference[i]);
+			}
+			values.push_back(read);
+		}
+		MESSAGE(text);
+		for (size_t camera = 1; camera < values.size(); camera++)
+		{
+			for (uint32_t i = 0; i < 3; i++)
+			{
+				const float change = std::max(values[camera][i], values[camera - 1][i]) / std::max(std::min(values[camera][i], values[camera - 1][i]), 1e-6f);
+				CAPTURE(camera);
+				CAPTURE(i);
+				CHECK(change <= c_MaxChange);
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

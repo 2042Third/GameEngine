@@ -818,6 +818,11 @@ namespace Strata
 		constexpr float c_GIMaxRadiance = 60000.0f;      // ...clamped to this
 		constexpr float c_GISkyLevel = 5.3f;             // The environment cube's level rays that leave the clipmap read (a top-cascade direction's solid angle)
 		constexpr uint32_t c_GIMaxMarchSteps = 1024;     // A march gives up after this many samples (the top cascade's leave the clipmap long before)
+		// A probe of cascades 1 and up whose parents in the next cascade weigh less than this in all (their trilinear weights times
+		// their validity and the transmittance to them: all dead, inside an object, or behind a wall, as in a nook) marches its own
+		// rays on past its interval to the clipmap's end and the sky, blended in as the weight falls toward 0 (Include/GIMarch.slang's
+		// GetOrphanShare; Docs/DeveloperGuide.md, "Global illumination": The light). High's (GlobalIlluminationLayout::OrphanWeight).
+		constexpr float c_GIOrphanWeight = 0.01f;
 		constexpr float c_GIGatherNormalBias = 0.25f;    // Guess: the forward gather's lookup point moves this many probe spacings along the geometric normal
 		constexpr float c_GIGatherViewBias = 0.3f;       // Guess: its visibility point moves this many more toward the viewer (DDGI's view bias)
 		// The near probes' gather (GlobalIlluminationLayout::NearProbes, Include/GIField.slang): its lookup point moves this many voxels
@@ -1044,6 +1049,9 @@ namespace Strata
 			glm::vec4 HistoryTuning[4];
 			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
 			glm::uvec4 HistoryRegions;
+			// x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none, a probe's rays past its interval
+			// always merge its parents'); yzw unused.
+			glm::vec4 Orphan;
 			// The near probes (GlobalIlluminationLayout::NearProbes), read by their passes alone (ST_GI_NEAR_PASS: the field's
 			// passes declare the constants without them): xyz their grids' minimum corner, camera-relative (near cascade k's probe i
 			// at + (i + 0.5) of its spacings), w the finest's spacing (m).
@@ -1056,7 +1064,7 @@ namespace Strata
 			// the near cascade's spacing and w the top cascade's.
 			glm::vec4 NearParent;
 		};
-		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16 + 64);
+		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16 + 16 + 64);
 
 		// A box a mover left or reached since the frame before (a moving proxy's bounds there and here), camera-relative:
 		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp).

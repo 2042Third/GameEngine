@@ -475,6 +475,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		}
 		CHECK(layout.FieldExtent == high.FieldExtent);
 		CHECK(layout.Bounces == high.Bounces);
+		CHECK(layout.OrphanWeight == high.OrphanWeight);
 		// The field's cascades' 10,506,240 and the near cascades': 75,712 probes of 64 rays, 9,464 of 64 directions and 1,183 of
 		// 256, both of 2 x 2 rays each.
 		CHECK(layout.GetRaysPerFrame() == 18985984);
@@ -844,6 +845,15 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		// re-injection stays off until Low's light matches High's.
 		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High)->Bounces);
 		CHECK_FALSE(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->Bounces);
+	}
+
+	TEST_CASE("High marches orphan rays, Low none")
+	{
+		// Low's coarse voxels let a ray marched on past its interval's end through thin walls (the sealed room's floor lit), so
+		// only High's probes whose parents see too little march on (GetOrphanShare).
+		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High)->OrphanWeight == RenderData::c_GIOrphanWeight);
+		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Ultra)->OrphanWeight == RenderData::c_GIOrphanWeight);
+		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->OrphanWeight == 0.0f);
 	}
 
 	TEST_CASE("Bounces settle by the scene's brightest albedo")

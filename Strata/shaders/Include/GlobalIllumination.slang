@@ -158,6 +158,7 @@ struct GlobalIlluminationConstants
 	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; zw unused
 	float4 HistoryTuning[4]; // The history's tuning, RenderData::c_GIHistory* (GI/FieldReduce.comp names each component)
 	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
+	float4 Orphan;          // x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none)
 #ifdef ST_GI_NEAR_PASS
 	// The near probes (GlobalIlluminationLayout::NearProbes), which only their passes read (the field's compile as before them):
 	float4 NearOrigin;      // xyz: their grids' minimum corner, camera-relative; w the finest's spacing (m)
