@@ -150,20 +150,20 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.Field == 4423680);
 		CHECK(high.FieldDepth == 36864000); // 92,160 probes, a 10 x 10 tile of two halves each
 		CHECK(high.FieldIrradiance == 6635520); // Nine RGBA16F harmonics each
-		CHECK(high.FieldHistory == 31707136);   // 13 RGBA16F texels (state, the frame's faces) and 15 RGBA32F (the means) each, and 128 regions
+		CHECK(high.FieldHistory == 31709184);   // 13 RGBA16F texels (state, the frame's faces) and 15 RGBA32F (the means) each, and 192 regions
 		CHECK(high.Tiles == 262144);
 		CHECK(high.WorkItems == 1572864);
 		CHECK(high.Regions == 196640);
 		CHECK(high.Movers == 3200000); // 512 bricks: 512 voxels of 12 bytes and two records of 48 each, and 64 boxes of 80
 		CHECK(high.NearProbes == 0);
-		CHECK(high.GetTotal() == 195012208);
-		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 195012208);
+		CHECK(high.GetTotal() == 195014256);
+		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 195014256);
 		// Ultra: High's and the near probes: the finest near cascade's 75,712 probes of 828 bytes (cascade 0's validity, weights,
 		// faces, depth tile, harmonics, history state and means, but the frame's faces) and the texel bound in those's place;
 		// 9,464 probes of 64 rays and 1,183 of 256, with their validity and weights.
 		const GlobalIlluminationMemory ultra = GetLayout(GlobalIlluminationLevel::Ultra).GetMemory();
 		CHECK(ultra.NearProbes == 70085660);
-		CHECK(ultra.GetTotal() == 195012208 + 70085660);
+		CHECK(ultra.GetTotal() == 195014256 + 70085660);
 
 		const GlobalIlluminationMemory low = GetLayout(GlobalIlluminationLevel::Low).GetMemory();
 		CHECK(low.VoxelLevels == 7864320);
@@ -174,13 +174,13 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(low.Field == 552960);
 		CHECK(low.FieldDepth == 4608000);
 		CHECK(low.FieldIrradiance == 829440);
-		CHECK(low.FieldHistory == 3414024); // No frame faces (Low does not bounce): 7 texels and 15, a texel to bind, 128 regions
+		CHECK(low.FieldHistory == 3416072); // No frame faces (Low does not bounce): 7 texels and 15, a texel to bind, 192 regions
 		CHECK(low.Tiles == 262144);
 		CHECK(low.WorkItems == 1572864);
 		CHECK(low.Regions == 196640);
 		CHECK(low.Movers == 1602560); // 256 bricks
 		CHECK(low.NearProbes == 0);
-		CHECK(low.GetTotal() == 29505144);
+		CHECK(low.GetTotal() == 29507192);
 	}
 
 	TEST_CASE("Directions and solid angles")

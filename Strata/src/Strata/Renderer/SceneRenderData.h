@@ -934,7 +934,9 @@ namespace Strata
 		constexpr glm::vec2 c_GIHistoryMoverReach { 2.0f, 6.0f };
 		constexpr uint32_t c_GIHistoryOutputFrames = 3;
 		constexpr float c_GIHistoryMoverNoise = 0.1f;
-		constexpr uint32_t c_GIMaxHistoryRegions = 2 * c_GIMaxMoverBoxes;
+		// Room for every mover's box where it is and where it was, and as many hand-overs (PrepareGlobalIllumination fills them in
+		// that order: only hand-overs past those are left out, SceneRendererStats::GIHistoryRegionsLeftOut).
+		constexpr uint32_t c_GIMaxHistoryRegions = 3 * c_GIMaxMoverBoxes;
 		constexpr uint32_t c_GIHistoryStateTexels = 7; // RGBA16F texels of history state per probe (GI/FieldReduce.comp)
 		// Frames the field's history accumulates before GlobalIlluminationSettled, after it started again or after the light's
 		// inputs last changed (on top of the bounces' settling): what is drawn then changes by less than c_GISettleChange a

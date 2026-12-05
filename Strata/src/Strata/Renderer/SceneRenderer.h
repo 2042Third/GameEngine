@@ -756,9 +756,16 @@ namespace Strata
 		uint32_t GIUnvoxelizedSubmeshes = 0;
 		uint32_t GISettleFrames = 0;
 		// The frames the field's history has accumulated, this one included, since it last started again (a cut, a pending frame,
-		// a reset, its first frame; Docs/DeveloperGuide.md, "Global illumination": History). Settled waits for
-		// c_GIHistorySettleFrames of them, and as many since the light's inputs last changed.
+		// another render scene, its first frame; ResetHistory leaves it: Docs/DeveloperGuide.md, "Global illumination": History).
+		// Settled waits for c_GIHistorySettleFrames of them, and as many since the light's inputs last changed.
 		uint32_t GIHistoryFrames = 0;
+		// The frame's regions where something moves, for the field's history (RenderData::GIHistoryRegion: movers where they are, where
+		// they were, hand-overs, in that order), and those past c_GIMaxHistoryRegions left out (the last hand-overs).
+		uint32_t GIHistoryRegions = 0;
+		uint32_t GIHistoryRegionsLeftOut = 0;
+		// The turn of the field's rays this frame (GlobalIllumination::GetFrameRotation's frame): 0 where the history started again,
+		// one more each frame, held while the light jumps frame after frame (a dragged sun).
+		uint32_t GITurn = 0;
 		// Copies of the scene's color the frame made for transmissive surfaces and spatial reflections (CopySceneColor: 1 when
 		// it made one, else 0).
 		uint32_t SceneColorCopies = 0;

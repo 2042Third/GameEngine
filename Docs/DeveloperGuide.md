@@ -6818,7 +6818,11 @@ probe-field levels and local lights follow.
     `c_GIHistoryMoverRestFrames` (8) frames after it stopped (a running mean forgets as 1 / n: a history that grew while
     the shade came would keep a share of the approach for as long again), and so does a mover handed over to the static
     layer at the end of its rest, while any fade runs and 8 frames after (the static voxels' light about it is not the
-    movers' layer's: a third more or less on the floor beside the Cornell box's prop). A probe that relocated
+    movers' layer's: a third more or less on the floor beside the Cornell box's prop). The regions are listed in order of
+    need, where movers are, where they were, then the hand-overs, with room for `c_GIMaxMoverBoxes` of each (192): only
+    hand-overs past that are left out (`GIHistoryRegions`, `GIHistoryRegionsLeftOut`; with room for two kinds and the
+    hand-overs first, 64 moving cubes' own boxes were the ones left out: "Movers' history regions keep the boxes where
+    movers are"). A probe that relocated
     (`c_GIHistoryMove`) starts its mean again, and what is drawn still eases there over `c_GIHistoryOutputFrames` frames.
   - **Light that changes** (`SettleGlobalIllumination`, `GlobalIllumination::GetLightChange`, in jumps: the sun's turn
     over `c_GIHistorySunJumpRadians`, its color's and the ambient light's change over `c_GIHistoryLightJump` of their
@@ -6827,7 +6831,12 @@ probe-field levels and local lights follow.
     by more than a jump (`LightJumped`), and the first frame of a history (a cut, another render scene, a pending frame, a
     frame after one without the field), hold that frame alone, and while the bounces build up after it (`GISettleFrames`)
     the history is at most a frame more each frame, up to `c_GIHistoryJumpFrames` (4): every probe follows the new light
-    at once, the rays turning from its first frame, nothing is wiped, and the history then grows a frame at a time. Light
+    at once, the rays turning from its first frame, nothing is wiped, and the history then grows a frame at a time. While
+    the light jumps frame after frame (a sun dragged in the editor, a fast scripted day) the rays hold their turn
+    (`GITurn`): each such frame holds itself alone, so with the rays turning too every frame drew another turn's blotches,
+    a crawl over the whole field (the sun room's blocks stepped by up to 78.6% a frame with the sun turning a degree a
+    frame, 33.8% with the turn held: "A sun dragged frame after frame holds the rays' turn"); the turns go on once the
+    light stops jumping. Light
     that changes by less keeps at most `c_GIHistoryJumpFrames` jumps of its change (the longest is 4 / change frames): a
     sun on its course trails by about two jumps whatever its speed.
   - **Settled:** `GlobalIlluminationSettled` waits for the bounces (`GISettleFrames`) and then `c_GIHistorySettleFrames`

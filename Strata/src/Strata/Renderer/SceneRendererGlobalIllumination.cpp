@@ -685,15 +685,11 @@ namespace Strata
 		m_GIFrame = false;
 	}
 
-	// A history that starts again draws what a fresh renderer's first frame draws (the identity).
 	void SceneRenderer::GlobalIlluminationResources::SetFieldHistory(bool goesOn, const glm::i64vec3& shift)
 	{
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		HistoryFrames = goesOn ? HistoryFrames + 1 : 1;
 		constants.History = glm::ivec4(goesOn ? glm::ivec3(shift) : glm::ivec3(0), goesOn ? 1 : 0);
-		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(HistoryFrames - 1);
-		for (uint32_t row = 0; row < 3; row++)
-			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
 		constants.HistoryLimits = glm::vec4(static_cast<float>(RenderData::c_GIHistoryFrames), Layout.Bounces ? 1.0f : 0.0f, 0.0f, 0.0f);
 		// The history's tuning, as FieldReduce.comp reads it (the frame's constants start from zero).
 		constants.HistoryTuning[0] = glm::vec4(RenderData::c_GIHistoryChange, RenderData::c_GIHistoryDrift);
@@ -703,6 +699,16 @@ namespace Strata
 			static_cast<float>(RenderData::c_GIHistoryMoverFrames));
 		constants.HistoryTuning[3] = glm::vec4(RenderData::c_GIHistoryMoverReach, static_cast<float>(RenderData::c_GIHistoryOutputFrames),
 			RenderData::c_GIHistoryMoverNoise);
+	}
+
+	// A history that starts again draws what a fresh renderer's first frame draws (turn 0, the identity).
+	void SceneRenderer::GlobalIlluminationResources::SetFieldTurn(uint32_t turn)
+	{
+		RenderData::GlobalIlluminationConstants& constants = Constants;
+		Turn = turn;
+		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn);
+		for (uint32_t row = 0; row < 3; row++)
+			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
 		const uint32_t directionsPerAxis = Layout.Cascades.front().DirectionsPerAxis;
 		for (uint32_t face = 0; face < RenderData::c_GIFieldFaces; face++)
 			constants.FaceWeights[face / 4][face % 4] = 1.0f / GlobalIllumination::GetFaceCosineSum(face, directionsPerAxis, rotation);
@@ -877,11 +883,21 @@ namespace Strata
 			gi.MoverBounds.push_back(box);
 		}
 		gi.HistoryRegionData.clear();
+		uint32_t regionsLeftOut = 0;
 		const auto addRegion = [&](const GlobalIlluminationResources::MoverBox& box)
 		{
 			if (gi.HistoryRegionData.size() < RenderData::c_GIMaxHistoryRegions)
 				gi.HistoryRegionData.push_back({ glm::vec4(glm::vec3(box.Minimum - cameraPosition), 0.0f), glm::vec4(glm::vec3(box.Maximum - cameraPosition), 0.0f) });
+			else
+				regionsLeftOut++;
 		};
+		// In order of need, so a full list leaves out the last: where the movers are now (their shade must follow them), where they
+		// were if they moved on from there, then the hand-overs (below). The first two hold at most c_GIMaxMoverBoxes each.
+		for (const GlobalIlluminationResources::MoverBox& box : gi.MoverBounds)
+		{
+			if (box.StillFrames <= RenderData::c_GIHistoryMoverRestFrames)
+				addRegion(box);
+		}
 		// Where a mover was, if it moved on from there. A box that stood still the frame before and is gone now ended its rest:
 		// its voxels fade over to the static layer (c_GIMoverFadeSeconds), whose light about it is not the movers' layer's (a
 		// third more or less on the floor beside the Cornell box's prop), so it is a region while voxels fade and
@@ -903,11 +919,8 @@ namespace Strata
 		}
 		for (const GlobalIlluminationResources::MoverBox& box : gi.HandedOverBounds)
 			addRegion(box);
-		for (const GlobalIlluminationResources::MoverBox& box : gi.MoverBounds)
-		{
-			if (box.StillFrames <= RenderData::c_GIHistoryMoverRestFrames)
-				addRegion(box);
-		}
+		m_Stats.GIHistoryRegions = static_cast<uint32_t>(gi.HistoryRegionData.size());
+		m_Stats.GIHistoryRegionsLeftOut = regionsLeftOut;
 		constants.HistoryRegions = glm::uvec4(static_cast<uint32_t>(gi.HistoryRegionData.size()), 0u, 0u, 0u);
 		gi.LastField = field;
 		gi.LastCamera = cameraPosition;
@@ -966,7 +979,17 @@ namespace Strata
 		// follows a slow sun as it follows a fast one, its rays still turning (the history grows again a frame at a time once
 		// the light stands still).
 		const float lightChange = GlobalIllumination::GetLightChange(gi.SettleInputs.Light, inputs.Light);
-		const bool jumped = gi.Constants.History.w == 0 || lightChange > 1.0f;
+		const bool lightJumped = lightChange > 1.0f;
+		const bool restarted = gi.Constants.History.w == 0;
+		const bool jumped = restarted || lightJumped;
+		// The frame's turn of the rays: 0 where the history starts again, else the next one, but held while the light jumps frame
+		// after frame (a sun dragged in the editor, a fast scripted day): each such frame holds that frame alone, and with the rays
+		// turning as well every frame would draw another turn's blotches, a crawl over the whole field that fixed rays never had;
+		// held, the field shows one turn's, which follow the light as fixed rays did. The turns go on once the light stops jumping.
+		const bool holdTurn = !restarted && lightJumped && gi.LightJumped;
+		gi.SetFieldTurn(restarted ? 0u : holdTurn ? gi.Turn : gi.Turn + 1u);
+		gi.LightJumped = lightJumped;
+		m_Stats.GITurn = gi.Turn;
 		gi.SettleInputs = inputs;
 		gi.ClimbFrames = jumped ? 0 : gi.ClimbFrames + 1;
 		const uint32_t settleFrames = GlobalIllumination::GetSettleFrames(gi.Clipmap->GetBounceAlbedo() * GetBounceGain(m_Specification.GlobalIllumination, gi.Layout));

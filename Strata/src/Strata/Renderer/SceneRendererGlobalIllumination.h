@@ -108,8 +108,8 @@ namespace Strata
 		nvrhi::TextureHandle FieldIrradiance; // RGBA16F: each cascade-0 probe's irradiance as nine harmonics (what scene passes read)
 		nvrhi::TextureHandle FieldHistory;    // RGBA16F: each cascade-0 probe's history state, c_GIHistoryStateTexels texels (FieldReduce.comp)
 		nvrhi::TextureHandle FrameField;      // RGBA16F: the latest frame's faces alone, laid out as Field (what re-injection reads; a texel where the layout does not bounce)
-		nvrhi::TextureHandle FieldMean;       // RGBA16F: the history's first running mean of the faces, laid out as Field
-		nvrhi::TextureHandle FieldIrradianceMean; // RGBA16F: the history's first running mean of the harmonics, laid out as FieldIrradiance
+		nvrhi::TextureHandle FieldMean;       // RGBA32F: the history's first running mean of the faces, laid out as Field
+		nvrhi::TextureHandle FieldIrradianceMean; // RGBA32F: the history's first running mean of the harmonics, laid out as FieldIrradiance
 		// The near probes (GlobalIlluminationLayout::NearProbes; none when the layout has none): per near cascade its validity,
 		// weights over its parents and rays (but the finest's, which go straight into its field), and what FieldReduce keeps of
 		// cascade 0's probes, laid out alike for the finest near cascade, but the frame's faces (Unused, a texel, is bound in their
@@ -133,9 +133,12 @@ namespace Strata
 		// The field's history (Docs/DeveloperGuide.md, "Global illumination": History). The field's textures are toroidal: probe
 		// i of the grid lives at texel (i + FieldTexel) mod the grid, FieldTexel the field minimum's world probe index mod the grid.
 		// HistoryFrames counts the frames accumulated since the history started again (0: the next frame starts it), the frame's
-		// rotation is GetFrameRotation(HistoryFrames - 1), and HistoryProbe is the world probe index of the minimum the history's
-		// grid had.
+		// rotation is GetFrameRotation(Turn) (Turn counts the frames since the history started again but those whose light jumped
+		// right after a jump: SettleGlobalIllumination), LightJumped whether the latest frame's light jumped, and HistoryProbe is the
+		// world probe index of the minimum the history's grid had.
 		uint32_t HistoryFrames = 0;
+		uint32_t Turn = 0;
+		bool LightJumped = false;
 		glm::i64vec3 HistoryProbe { 0 };
 		// Multi-bounce by re-injection: VoxelInject reads the field the frame before left (its texture and cascade 0's validity
 		// still hold it when injection runs) through these constants (b3), relative to that frame's camera.
@@ -155,9 +158,11 @@ namespace Strata
 		};
 		LightInputs SettleInputs;
 		// The field's history in the frame's constants (FieldReduce.comp): whether it goes on and by how many probes the field
-		// moved since the frame before, the frame's rotation of the directions (GetFrameRotation of the history's frame: the
-		// identity on its first) and cascade 0's faces' cosine sums under it, and the longest history (c_GIHistoryFrames).
+		// moved since the frame before, and the longest history (c_GIHistoryFrames).
 		void SetFieldHistory(bool goesOn, const glm::i64vec3& shift);
+		// The frame's rotation of the directions (GetFrameRotation of the turn: the identity on a history's first frame) and cascade
+		// 0's faces' cosine sums under it.
+		void SetFieldTurn(uint32_t turn);
 		glm::dvec3 FieldMinimum { 0.0 };             // This frame's field minimum corner (world)
 		uint32_t StableFrames = 0;
 		uint32_t StableInputFrames = 0;           // Frames since the light last changed (voxel work, materials, movers, the sun, the sky; not the field's place)

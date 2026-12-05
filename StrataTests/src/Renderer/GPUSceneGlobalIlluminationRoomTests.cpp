@@ -2876,6 +2876,19 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		CHECK(pending.GetStats().GlobalIlluminationPending);
 		CHECK(!pending.GetStats().GlobalIlluminationShaded);
 		CHECK(ReadImage(pending.GetOutputTexture()).Pixels == offImage.Pixels);
+		// Ultra's near probes neither run nor are read in a pending frame, and run in the frames after it.
+		SceneRendererSpecification ultra = RoomSpecification(GlobalIlluminationLevel::Ultra);
+		ultra.GlobalIllumination.VoxelizeTrianglesOnCut = 1;
+		SceneRenderer ultraPending(ultra);
+		ultraPending.SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+		REQUIRE(RenderGIFrame(ultraPending, scene, camera, SceneRenderOptions {}));
+		CHECK(ultraPending.GetStats().GlobalIlluminationPending);
+		CHECK(!ultraPending.GetStats().GINearProbesShaded);
+		CHECK(ReadImage(ultraPending.GetOutputTexture()).Pixels == offImage.Pixels);
+		for (uint32_t frame = 0; frame < 8 && ultraPending.GetStats().GlobalIlluminationPending; frame++)
+			REQUIRE(RenderGIFrame(ultraPending, scene, camera, SceneRenderOptions {}));
+		CHECK(!ultraPending.GetStats().GlobalIlluminationPending);
+		CHECK(ultraPending.GetStats().GINearProbesShaded);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -3029,8 +3042,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		SetGlobalIllumination(render.SceneData, true);
 		AssetManager::SetActive(render.Assets.Manager);
 		RendererQualitySettings quality = render.Renderer->GetSpecification().Quality;
-		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low,
-			GlobalIlluminationLevel::Off })
+		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra,
+			GlobalIlluminationLevel::Low, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Off })
 		{
 			CAPTURE(RendererQuality::GlobalIlluminationLevelToString(level));
 			quality.GlobalIllumination = level;
@@ -3789,6 +3802,193 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			CHECK(mean <= c_Mean);
 			CHECK(largestStep <= c_Step);
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A sun dragged frame after frame holds the rays' turn")
+	{
+		// The sun room's sun turns c_Degrees a frame for c_Frames frames after the view settled: each frame a jump of the light
+		// (GlobalIllumination::GetLightChange over 1), so each holds that frame alone. Its rays then hold their turn
+		// (SettleGlobalIllumination): the field shows one turn's blotches, which follow the light as fixed rays did, and none
+		// crawl over the walls. The turn moves on in the first jump's frame and once the sun stands still. Every block's step
+		// from frame to frame stays within c_Step: measured, the largest 33.8% with the turn held (the sun's patch moving) and
+		// 78.6% with the rays turning every frame as well (the condition left out). Bounded at 1.5 times the measurement.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr float c_Degrees = 1.0f;
+		constexpr uint32_t c_Frames = 24;
+		constexpr float c_Step = 0.5f;
+		SceneTestAssets assets;
+		Scene scene;
+		BuildSunRoom(scene, assets, DefaultRoom());
+		const SceneCamera camera = RoomCamera();
+		float yaw = 30.0f;
+		const auto setSun = [&](float degrees)
+		{
+			for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+			{
+				transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, degrees));
+				scene.GetRegistry().patch<TransformComponent>(entity);
+			}
+		};
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+		for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+		const uint32_t settledTurn = renderer->GetStats().GITurn;
+		std::vector<float> previous;
+		float largestStep = 0.0f;
+		for (uint32_t frame = 0; frame < c_Frames; frame++)
+		{
+			CAPTURE(frame);
+			yaw += c_Degrees;
+			setSun(yaw);
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+			CHECK(renderer->GetStats().GITurn == settledTurn + 1);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+			std::vector<float> means = BlockMeans(image);
+			if (!previous.empty())
+				largestStep = std::max(largestStep, LargestBlockChange(previous, means));
+			previous = std::move(means);
+		}
+		// Standing still, the turns go on.
+		REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+		CHECK(renderer->GetStats().GITurn == settledTurn + 2);
+		REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+		CHECK(renderer->GetStats().GITurn == settledTurn + 3);
+		MESSAGE("the largest block's step " << 100.0f * largestStep << "%");
+		CHECK(largestStep <= c_Step);
+		renderer.reset();
+		CollectReleases();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The field's history goes on and starts again where it should")
+	{
+		// SceneRendererStats::GIHistoryFrames counts the frames the history holds. It goes on through ResetHistory (TAA's: the
+		// light it holds is the world's) and a camera's walk across the field's snaps (a scroll keeps the probes both grids
+		// share), and starts again (1) after a cut beyond the field's window and in the first frame of another render scene.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		BuildSunRoom(scene, assets, DefaultRoom());
+		Scene other;
+		BuildSunRoom(other, assets, DefaultRoom());
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+		const auto frame = [&](Scene& drawn, const SceneCamera& camera)
+		{
+			REQUIRE(RenderGIFrame(*renderer, drawn, camera, GIViewOptions()));
+			REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
+			return renderer->GetStats().GIHistoryFrames;
+		};
+		uint32_t frames = 0;
+		for (uint32_t i = 0; i < 8; i++)
+			frames = frame(scene, RoomCamera());
+		REQUIRE(frames >= 2);
+		renderer->ResetHistory();
+		CHECK(frame(scene, RoomCamera()) == frames + 1);
+		frames++;
+		// 2 m in steps of 0.1 m: four of cascade 0's 0.5 m snaps.
+		for (uint32_t step = 1; step <= 20; step++)
+		{
+			CAPTURE(step);
+			CHECK(frame(scene, RoomCamera(glm::vec3(0.1f * static_cast<float>(step), 0.0f, 0.0f))) == frames + 1);
+			frames++;
+		}
+		CHECK(frame(scene, RoomCamera(glm::vec3(500.0f, 0.0f, 0.0f))) == 1);
+		for (uint32_t i = 0; i < 4; i++)
+			frames = frame(scene, RoomCamera());
+		REQUIRE(frames >= 2);
+		CHECK(frame(other, RoomCamera()) == 1);
+		renderer.reset();
+		CollectReleases();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Movers' history regions keep the boxes where movers are")
+	{
+		// The field's history regions (RenderData::GIHistoryRegion) hold where movers are, where they were and the hand-overs to
+		// the static layer, in that order, up to c_GIMaxHistoryRegions (three times c_GIMaxMoverBoxes: all of each). 64 cubes
+		// move and come to rest until they leave the movers' layer, handed over; the frame after, 64 others start to move, and
+		// the frame after that the list holds all three kinds, 64 of each: none left out. (With room for two kinds and the
+		// hand-overs before the movers, the 64 moving cubes' boxes were the ones left out: their probes kept a long history
+		// where the light moved.)
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_Group = RenderData::c_GIMaxMoverBoxes;
+		constexpr float c_Size = 0.2f;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		MaterialProperties ground;
+		ground.BaseColor = glm::vec4(0.6f, 0.6f, 0.6f, 1.0f);
+		ground.Roughness = 0.9f;
+		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(ground), glm::vec3(0.0f, -0.5f, 0.0f), "Ground").GetComponent<TransformComponent>().Scale =
+			glm::vec3(40.0f, 1.0f, 40.0f);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = c_MoverSky;
+		MaterialProperties white;
+		white.BaseColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+		const AssetHandle cubeMaterial = assets.AddMaterial(white);
+		// Two groups of 64 cubes on a grid of 0.5 m: group 0 at z within -4..-0.5 m, group 1 at z within 0.5..4 m.
+		std::vector<Entity> cubes;
+		for (uint32_t group = 0; group < 2; group++)
+		{
+			for (uint32_t i = 0; i < c_Group; i++)
+			{
+				const glm::vec3 position(-1.75f + 0.5f * static_cast<float>(i % 8), 0.5f * c_Size,
+					(group == 0 ? -4.0f : 0.5f) + 0.5f * static_cast<float>(i / 8));
+				Entity cube = AddMesh(scene, BuiltinAssets::CubeMesh, cubeMaterial, position, fmt::format("Cube {} {}", group, i));
+				cube.GetComponent<TransformComponent>().Scale = glm::vec3(c_Size);
+				cubes.push_back(cube);
+			}
+		}
+		const auto nudge = [&](uint32_t group, float x)
+		{
+			for (uint32_t i = 0; i < c_Group; i++)
+			{
+				Entity cube = cubes[group * c_Group + i];
+				cube.GetComponent<TransformComponent>().Translation.x += x;
+				cube.MarkModified<TransformComponent>();
+			}
+		};
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High));
+		renderer->SetViewportSize(c_FloorSize.x, c_FloorSize.y);
+		SceneRenderOptions options = GIViewOptions();
+		options.AdaptationSeconds = c_MoverFrameSeconds;
+		const SceneCamera camera = MakeCamera(glm::vec3(0.0f, 6.0f, -0.2f), glm::vec3(0.0f, 0.0f, -0.199f), 100.0f, c_FloorSize);
+		const auto frame = [&]()
+		{
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
+			REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
+			return renderer->GetStats();
+		};
+		for (uint32_t i = 0; i < RenderData::c_GIMaxSettleFrames; i++)
+			frame();
+		for (uint32_t i = 0; i < 4; i++)
+		{
+			nudge(0, 0.02f);
+			const SceneRendererStats stats = frame();
+			REQUIRE(stats.GIMovingProxies == c_Group);
+			REQUIRE(stats.GIMoversLeftOut == 0);
+		}
+		uint32_t restFrames = 0;
+		while (frame().GIMovingProxies != 0)
+			REQUIRE(++restFrames < 120);
+		nudge(1, 0.02f);
+		SceneRendererStats stats = frame();
+		REQUIRE(stats.GIMovingProxies == c_Group);
+		REQUIRE(stats.GIMoversLeftOut == 0);
+		nudge(1, 0.02f);
+		stats = frame();
+		REQUIRE(stats.GIMovingProxies == c_Group);
+		MESSAGE("regions " << stats.GIHistoryRegions << ", left out " << stats.GIHistoryRegionsLeftOut);
+		CHECK(stats.GIHistoryRegions == 3 * c_Group);
+		CHECK(stats.GIHistoryRegionsLeftOut == 0);
+		renderer.reset();
+		CollectReleases();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
