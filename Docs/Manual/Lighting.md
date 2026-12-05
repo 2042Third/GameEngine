@@ -414,8 +414,10 @@ goes on bouncing between the surfaces as it does in life (at High: a room lit by
 and colored walls tint the floor beside them), and a closed room stays dark, whether the source is on screen or not. The
 engine keeps a voxel copy of the scene around the camera, lights it with the sun every frame and gathers it in probes;
 moving the sun moves the bounce in the same frame.
-Nothing in it is blended over frames, so it neither smears behind a moving camera nor crawls on thin geometry such as
-fences.
+The probes keep a history in the world, not on the screen: their rays turn every frame and each probe averages what they
+saw, which smooths away most of the blotches one set of rays leaves on walls, so it neither smears behind a moving camera
+nor crawls on thin geometry such as fences. Light that changes (the sun turns, a lamp switches) is followed at once and
+averaged again from there; a sun that keeps moving trails a little behind.
 
 - **Global Illumination Intensity** (1): how much of the traced light shades surfaces; 1 as traced.
 - It runs at the **Graphics Quality**'s Global illumination level: High at High and Ultra, none at Low and Medium (see
@@ -426,7 +428,8 @@ fences.
   new place are built first, and until they are the image shows the light without global illumination. Then each further
   bounce arrives a frame after the one before: rooms fill with light over 12 frames when their brightest surface is
   plaster-like (albedo 0.58), 17 for a white of 0.73 and up to 38 for the brightest whites, and so they do when the light
-  changes (the sun moves, an object is placed). The editor's captures and the project's picture wait for it.
+  changes (the sun moves, an object is placed). The probes' history then takes about 50 more frames to smooth the
+  light. The editor's captures and the project's picture wait for it.
 - **Moving objects** take part while they move: a crate pushed across a floor shades the floor beside it and tints it with
   its color in the same frame. While it moves the engine takes each of its parts as a box of its size with soft edges; a
   quarter of a second after it stops, it rebuilds the object's exact shape and eases the light around it over to that
@@ -459,7 +462,7 @@ fences.
     64 parts moving at once, or very large moving objects, are left out of the bounce light until they rest. In a room
     lit by bounce light, the floor right before a moving object visibly flickers as the object advances: by about a
     tenth of its brightness, a few frames at a time, about every half meter at High.
-  - It costs about 4 ms of GPU time at 3840 x 2160 at High.
+  - It costs about 4.5 ms of GPU time at 3840 x 2160 at High.
 
   Use it for interiors and look at them with the **GI** debug view.
 
