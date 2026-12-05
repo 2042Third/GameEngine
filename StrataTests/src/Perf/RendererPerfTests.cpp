@@ -18,6 +18,7 @@
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Renderer/SceneRenderData.h>
 #include <Strata/Renderer/TextureStreamer.h>
 
 #include <spdlog/fmt/fmt.h>
@@ -174,8 +175,8 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	// Global illumination asked at High (experimental) at 3840x2160 with the camera still, in the sun room (its sunlit patch and
-	// window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
+	// Global illumination asked at High (experimental) at 3840x2160 with the camera still and the GI settled, in the sun room (its
+	// sunlit patch and window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
 	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps. `level`
 	// replaces the preset's global illumination (Ultra: High's and the near probes).
 	void MeasureGlobalIllumination4K(const std::string& key, bool yard, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
@@ -212,6 +213,13 @@ namespace
 		specification.Quality.GlobalIllumination = level;
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		// Measured settled, as a still view runs after its first seconds: the voxels written, every bounce in and the history
+		// grown (SceneRendererStats::GlobalIlluminationSettled, within c_GIMaxSettleFrames of the first frame).
+		uint32_t settleFrames = 0;
+		do
+			REQUIRE(renderer.Render(scene, camera));
+		while (!renderer.GetStats().GlobalIlluminationSettled && ++settleFrames < RenderData::c_GIMaxSettleFrames + 16);
+		REQUIRE(renderer.GetStats().GlobalIlluminationSettled);
 		Perf::CheckBudgetsConfirmed({ key, key + ".Opaque" }, [&]
 		{
 			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&] { REQUIRE(renderer.Render(scene, camera)); });
@@ -227,8 +235,9 @@ namespace
 	}
 
 	// What re-injection (every bounce) adds to GPU.RadianceCascades in the sun room at 3840 x 2160 at High: two renderers of one
-	// scene, BounceGain 0 (one bounce) and 1, measured in interleaved blocks (A B, B A, A B) in one process, so the two sides share
-	// the binary, the device's clocks and the machine's load. Reported, not budgeted (GlobalIllumination4KSunRoom budgets the
+	// scene, BounceGain 0 (one bounce) and 1, measured in five interleaved pairs of blocks (A B, B A, ...) in one process, so the two
+	// sides share the binary, the device's clocks and the machine's load; the medians of the blocks (three pairs left a 0.1 ms
+	// difference to the blocks' noise, whose sign it could take). Reported, not budgeted (GlobalIllumination4KSunRoom budgets the
 	// whole stage).
 	void MeasureGlobalIlluminationBounces4K()
 	{
@@ -260,7 +269,7 @@ namespace
 		}
 		std::array<std::vector<double>, 2> blocks;
 		std::string order;
-		for (const uint32_t side : { 0u, 1u, 1u, 0u, 0u, 1u })
+		for (const uint32_t side : { 0u, 1u, 1u, 0u, 0u, 1u, 1u, 0u, 0u, 1u })
 		{
 			SceneRenderer& renderer = *renderers[side];
 			Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&] { REQUIRE(renderer.Render(scene, camera)); });
@@ -273,8 +282,8 @@ namespace
 		}
 		for (std::vector<double>& values : blocks)
 			std::sort(values.begin(), values.end());
-		MESSAGE("The bounces' cost at 3840x2160, High, the sun room: GPU.RadianceCascades median of the blocks ", blocks[0][1], " ms with one bounce, ",
-			blocks[1][1], " ms with every bounce (", blocks[1][1] - blocks[0][1], " ms); the blocks in order (ms): ", order);
+		MESSAGE("The bounces' cost at 3840x2160, High, the sun room: GPU.RadianceCascades median of the blocks ", blocks[0][2], " ms with one bounce, ",
+			blocks[1][2], " ms with every bounce (", blocks[1][2] - blocks[0][2], " ms); the blocks in order (ms): ", order);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -723,6 +732,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		// The High preset with Ultra's global illumination (High's and the near probes) in the sun room (measured on the reference
 		// machine, 2026-12-04: 7.16 ms, the forward pass 2.10 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
 	}
 
 	TEST_CASE("Global illumination's bounces' cost at 3840x2160")

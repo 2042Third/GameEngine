@@ -6745,11 +6745,14 @@ probe-field levels and local lights follow.
   frame K (the first from which every 32 px block of the gi view changes by less than 0.25% for four frames) measured 11
   in the sun room (flag at 13), 15 in the Cornell box (18), 3 in the yard (17, its plaster 0.70: outdoors little light
   comes back) and 27 in a closed box glowing at the clamp (39), before the history. Captures wait at most
-  `c_GIMaxSettleFrames + 16` frames for it (`ProjectThumbnail::c_MaxGIFrames`, 102), the project picture too. Still frames
+  `c_GIMaxSettleFrames + 16` frames for it (`ProjectThumbnail::c_MaxGIFrames`, 102), the project picture too: at most about
+  a second of GPU time for a 3840 x 2160 capture at High (9-10 ms a frame), 1.5 s at Ultra. Still frames
   are no longer identical to the bit (the history's rays turn every frame); the same frames are, in every run. Cost at 3840 x 2160 at High in the sun
   room, inside one binary (`PerfGPU.Renderer`'s "Global illumination's bounces' cost at 3840x2160": the gain 0 against
-  1, three interleaved pairs a run, two runs): `GPU.RadianceCascades` 3.93-3.95 ms with one bounce, 4.01-4.04 ms with
-  every bounce, so the injection's gather costs 0.06-0.10 ms. An earlier A/B between main's binary and this one's put
+  1, ten interleaved blocks a run, the median of each side, five runs under `PerfLock`, 2026-12-04):
+  `GPU.RadianceCascades` 4.32-4.46 ms with one bounce, 4.36-4.52 ms with every bounce, so the injection's gather costs
+  0.04-0.06 ms (a fifth run read 1.0 ms, its every-bounce blocks and the next case's all about 1 ms slower: the GPU's
+  clock changed within the run). An earlier A/B between main's binary and this one's put
   main's stage at 5.6 ms in the sun room against 4.0 ms; that gap between binaries was not explained, and the in-process
   figures replace it. Where the stage's time goes (batch 2: a timer per pass, added for the measurement and removed
   again; medians of 60 settled frames, three processes, the sun room and the yard, three renderers each, validation off,
@@ -6931,8 +6934,9 @@ probe-field levels and local lights follow.
   (its window wall, 5.5 m off, and its ceiling lie in the fade), its high sun 4.69% to 4.50%, the red floor 3.47% to 3.27%,
   the low sun 3.50% to 3.54%; the Cornell box 5.57% to 5.96% (the floor under the sphere loses its black notches: a deeper,
   smooth contact shadow the measure counts). Cost at 3840 x 2160 (`PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra`):
-  `GPU.RadianceCascades` 7.37 ms against High's 4.67, `GPU.Opaque` 2.08 against 1.12 (where the fade covers a surface, as
-  it does the sun room's window wall and ceiling from its camera, both gathers run); memory 66.8 MiB more. What Ultra does
+  `GPU.RadianceCascades` 7.04 ms against High's 4.40, `GPU.Opaque` 2.09-2.37 against 1.14 (medians of five runs under
+  `PerfLock`, 2026-12-04, with the orphan rule; the yard 7.50 against 4.70 and 1.25 against 0.88; where the fade covers a
+  surface, as it does the sun room's window wall and ceiling from its camera, both gathers run); memory 66.8 MiB more. What Ultra does
   worse than High: the furnace's rim off the grid (above: more near probes lie within two voxels of the sphere's side, where
   they lose the skimming rays); the near probes and cascade 0's field differ by 10-30% where the field leaks (floors by
   walls: the near probes follow the reference), so a surface's light changes over the fade as the camera walks up to it.
