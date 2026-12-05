@@ -46,7 +46,7 @@ namespace
 		MotionBlurSamples::Samples16 };
 	constexpr std::array<uint32_t, 4> c_ReflectionProbeResolution = { 128, 128, 256, 256 };
 	constexpr std::array<GlobalIlluminationLevel, 4> c_GlobalIllumination = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off,
-		GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra };
+		GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
 
 	void CheckColumn(const RendererQualitySettings& settings, size_t column)
 	{
@@ -822,7 +822,10 @@ TEST_SUITE("Renderer.Quality")
 		// Global illumination, for a scene that asks for it: its layout's voxel clipmap, cascades and field, the same at every
 		// output size (GlobalIlluminationLayout::GetMemoryBytes, checked in Renderer.GlobalIlluminationLayout); none at Off.
 		CHECK(MemoryBytes(high, { 3840, 2160 }, "GlobalIllumination") == 195014256);
-		CHECK(MemoryBytes(ultra, { 1280, 720 }, "GlobalIllumination") == 265099916); // Ultra: High's and the near probes' 70,085,660
+		CHECK(MemoryBytes(ultra, { 1280, 720 }, "GlobalIllumination") == 195014256); // The Ultra preset's row is High
+		RendererQualitySettings ultraGI = high;
+		ultraGI.GlobalIllumination = GlobalIlluminationLevel::Ultra;
+		CHECK(MemoryBytes(ultraGI, { 1280, 720 }, "GlobalIllumination") == 265099916); // High's and the near probes' 70,085,660
 		RendererQualitySettings lowGI = medium;
 		lowGI.GlobalIllumination = GlobalIlluminationLevel::Low;
 		CHECK(MemoryBytes(lowGI, { 3840, 2160 }, "GlobalIllumination") == 29507192);

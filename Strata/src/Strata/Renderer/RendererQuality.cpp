@@ -54,7 +54,7 @@ namespace Strata
 		constexpr PresetRow<uint32_t> c_EnvironmentResolutionRow = { 256, 256, 512, 512 };
 		constexpr PresetRow<ReflectionsQuality> c_ReflectionsRow = { ReflectionsQuality::Off, ReflectionsQuality::Checkerboard, ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh };
 		constexpr PresetRow<MotionBlurSamples> c_MotionBlurQualityRow = { MotionBlurSamples::Off, MotionBlurSamples::Samples8, MotionBlurSamples::Samples12, MotionBlurSamples::Samples16 };
-		constexpr PresetRow<GlobalIlluminationLevel> c_GlobalIlluminationRow = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra };
+		constexpr PresetRow<GlobalIlluminationLevel> c_GlobalIlluminationRow = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
 		constexpr PresetRow<uint32_t> c_ReflectionProbeResolutionRow = { 128, 128, 256, 256 };
 
 		// GPU memory of the rows that allocate (RowTraits::MemoryBytes), as the renderer makes the resources.
@@ -176,7 +176,7 @@ namespace Strata
 			{ "Reflections", true, "GPU.Reflections", &ReflectionsBytes },
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
 			{ "ReflectionProbeResolution", true, "GPU.Reflections", &ReflectionProbeBytes }, // Conversions run in the reflections' stage
-			{ "GlobalIllumination", true, "GPU.RadianceCascades", &GlobalIlluminationBytes },
+			{ "GlobalIllumination", true, "GPU.RadianceCascades", &GlobalIlluminationBytes }, // The gather runs in GPU.Opaque (Ultra's near probes: a third of its cost)
 			// The players' rows: comfort and preference, not cost.
 			{ "AntiAliasing", false, "", nullptr },                 // Its cost is the chosen method's (GPU.TAA or GPU.Post)
 			{ "MotionBlur", false, "GPU.MotionBlur", nullptr },     // Counted with MotionBlurQuality
@@ -802,9 +802,9 @@ namespace Strata
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "
 				"traced in the world around the camera, for scenes that turn it on: sunlit floors light the walls and colored surfaces tint "
 				"their neighbors. Low traces a coarser, shorter field for about 28 MiB of GPU memory per view, High a finer one for about 186 "
-				"MiB and several milliseconds of GPU time at 3840x2160, Ultra adds probes twice as fine within about 5 m of the camera, "
-				"from 3 m below it to 1.6 m above (fewer blotches on near floors and walls) for about 67 MiB and 3.7 ms more; Off "
-				"draws none.", EnumOptions(c_GlobalIlluminationNames),
+				"MiB and several milliseconds of GPU time at 3840x2160, Ultra (no preset's) adds probes twice as fine within about 5 m of the "
+				"camera, from 3 m below it to 1.6 m above (slightly fewer blotches on near floors and walls, deeper contact shadows) for "
+				"about 67 MiB and 2.7 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			// The players' rows: read under every preset.
 			section.Fields.push_back(EnumField("AntiAliasing", "Anti-aliasing", "How jagged edges are smoothed: Scene uses the game's own method; "

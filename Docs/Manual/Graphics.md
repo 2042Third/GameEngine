@@ -28,9 +28,9 @@ what each one costs:
 | Screen-space reflections (scenes that use them) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
 | Motion blur samples (scenes with motion blur) | Off | 8 | 12 | 16 |
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
-| Global illumination (experimental; scenes that use it) | Off | Off | High | Ultra |
-| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 805 MiB | 2.18 GiB |
-| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 1.97 GiB | 2.42 GiB |
+| Global illumination (experimental; scenes that use it) | Off | Off | High | High |
+| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 805 MiB | 2.11 GiB |
+| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 1.97 GiB | 2.36 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -68,10 +68,11 @@ what each one costs:
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
   about 28 MiB of GPU memory per view, High a finer one for about 186 MiB and several milliseconds of GPU time at 3840 x
-  2160 (the `GPU.RadianceCascades` stage). Ultra (the Ultra preset's) adds probes twice as fine within about 5 m of the
-  camera, from 3 m below it to 1.6 m above it (where the finest voxels reach): floors, walls and corners there show fewer
-  blotches and follow the light more closely, for about 67 MiB and 3.7 ms more (7.4 ms in that stage against High's 4.7,
-  and 2.1 ms in `GPU.Opaque` against 1.1, in the sun room at 3840 x 2160); as the camera walks up to a wall, or a ceiling
+  2160 (the `GPU.RadianceCascades` stage). Ultra (set by hand: no preset's) adds probes twice as fine within about 5 m of the
+  camera, from 3 m below it to 1.6 m above it (where the finest voxels reach): most floors and walls there show slightly
+  fewer blotches and follow the light more closely, though contact shadows deepen and some corners show seams of their own
+  (which is why no preset uses it), for about 67 MiB and 2.7 ms more (7.0 ms in that stage against High's 4.4, and 2.1-2.4
+  ms in `GPU.Opaque` against 1.1, in the sun room at 3840 x 2160); as the camera walks up to a wall, or a ceiling
   comes within reach, its light moves over to the finer probes' within about 0.8 m. The costs were measured on one Windows
   machine with an NVIDIA GPU only: on integrated and Apple GPUs choose Low until measured there.
 - **Motion blur samples** apply only to scenes whose Post Process turns motion blur on (it is off by default, and in the

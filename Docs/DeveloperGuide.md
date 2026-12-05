@@ -5118,7 +5118,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `Reflections` (screen-space reflections a scene asks for) | Off | Checkerboard (TAA only) | Spatial | SpatialHigh |
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
-| `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | Ultra |
+| `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
@@ -6413,8 +6413,8 @@ probe-field levels and local lights follow.
 
 - **The scene's ask and the row:** `PostProcessComponent::GlobalIllumination` (off) and `GlobalIlluminationIntensity` (1,
   0-4; inactive reason "Global Illumination is off"), section "Global illumination"; the quality row
-  `Renderer.Quality.GlobalIllumination` (Off, Low, High, Ultra; Off at Low and Medium, High at High, Ultra at Ultra; traits line
-  `GPU.RadianceCascades`, the layout's `GetMemoryBytes`). GI runs where a scene asks at a row other than Off, or a GI view
+  `Renderer.Quality.GlobalIllumination` (Off, Low, High, Ultra; Off at Low and Medium, High at High and Ultra: Ultra is no
+  preset's until it beats High in every look-dev shot; traits line `GPU.RadianceCascades`, the layout's `GetMemoryBytes`). GI runs where a scene asks at a row other than Off, or a GI view
   shows (at the row's layout; at Off the views show High's). Without that, nothing is made (no memory, no stage, the dummy
   SRVs), the forward passes draw with shaders that hold nothing of the field (the join, below) and the image is Strata
   0.7.0's bit for bit; `ForThumbnails()` and `ForBake()` take Medium's row, so no GI there.
