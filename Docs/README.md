@@ -58,6 +58,10 @@ Guides for people making games in the editor:
 
 What each release of Strata delivers, for the people who download it, and what the archives hold:
 
+- [Releases/0.9.0.md](Releases/0.9.0.md): Strata 0.9.0 (wave 9: animation graphs ported from Esoterica, with state
+  machines, blends, clip setups, IK, the graph editor and debugger, and the Third-Person robot made as a graph; an editor
+  for Blender's hands: gizmos that answer at every angle, a Blender keymap, up to four Scene views, shaping from one side;
+  global illumination's history in probe space, still experimental and off).
 - [Releases/0.8.0.md](Releases/0.8.0.md): Strata 0.8.0 (wave 8: global illumination of world-space radiance cascades,
   experimental; rect lights with soft shadows; many shadowed point and spot lights; stable sun shadows; motion drawn
   between physics steps; shaders in Slang; the High Desert Outpost showcase; capture tools for agents).
