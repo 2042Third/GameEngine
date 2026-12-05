@@ -1107,8 +1107,11 @@ Open items and deferrals later waves own:
   - The main checkout's untracked `Strata/vendor/glslang` and `.git/modules/Strata/vendor/glslang` stay until 0.8.0
     ships (`.worktrees/wave8-base` and commits before glslang's removal build with them), then go with that worktree.
 
-**Wave 9 (under way): Esoterica's animation system.** The owner asked on 2026-12-01 for Esoterica's animation system
-and its tooling first, usable for real characters in the games started the week after. The plan ported Esoterica
+**Wave 9 landed (2026-12-04); release 0.9.0 holds it.** The owner asked on 2026-12-01 for Esoterica's animation system
+and its tooling first, usable for real characters in the games started the week after, and on 2026-12-03 for global
+illumination's blotches fixed with a history (the lighting rule changed for GI only) and an editor that is easy to use
+for people who know Blender. The animation work, its finish (`ci/wave9-finish`), the editor's usability
+(`ci/editor-usability`) and GI's history (`ci/wave9-gi`) landed on main in that order. The plan ported Esoterica
 (commit c99a946, MIT, `ThirdPartyNotices.md`) in streams on one contract, which land on main in two steps: the
 runtime, state machines, blends, clip setups, IK and the graph editor with their seams (`ci/wave9-anim`), then the
 graph debugger and the proof on the Third-Person robot with these docs (`ci/wave9-anim-2`). What it adds
@@ -1135,12 +1138,34 @@ graph debugger and the proof on the Third-Person robot with these docs (`ci/wave
   standing and running jumps landing in step, waves and thumbs up on a layer masked per gesture while it moves, foot IK
   on its slopes and a new step), checked by `StrataEditor.ThirdPerson`; `Animation.Graph.Blend2D` proves directional
   locomotion with feet in phase on a test character.
+- **Editor usability** (`ci/editor-usability`; Docs/DeveloperGuide.md, "Editor"; for people, `Docs/Manual/SceneView.md`,
+  `Shaping.md` and `Keymap.md`): the rotation gizmo answers at every angle (Strata's copy of ImGuizmo picks rings where
+  they are drawn and turns them by the angle the mouse sweeps, as Blender does: a sweep of 1,764 ring drags over view
+  angles found 194 dead presses and 68 jumps before the fix); several Scene views (single, side by side, stacked,
+  Blender's quad), each with its own camera, settings and quality, orthographic axis views and the numpad; shaping from
+  one side (the Resize tool T, `entity.resize`, the Inspector's Dimensions with anchors, the 3D cursor); a Blender keymap
+  preset (modal G, R and S with axis keys and typed amounts, Shift+D, pivots, snapping, the status bar's key hints,
+  Help > Keyboard Shortcuts); the Inspector (numbers never cut, typed expressions with units, the field menu, Shift+A for the Create
+  menu, warnings for models of a doubtful size).
+- **Global illumination's history** (`ci/wave9-gi`; Docs/DeveloperGuide.md, "Global illumination", History): the field's
+  probes keep a history in probe space, their rays turning by the renderer's frame count; the blotch measure fell from
+  4.70% to 3.86% in the sun room and from 5.90% to 5.32% in the Cornell box, and orphan rays end the Cornell nook's black
+  (3,138 pixels to 0). An Ultra level of the row adds near probes at half the spacing, chosen by hand only: the Ultra
+  preset keeps High's. GI stays experimental and off by default (the lead's decision after the final captures, which the
+  owner shares); the near-field cones (G3) were measured and parked: they changed no blotch measure for +0.4 ms at 4K.
 - Open: `Perf.Animation.Graph1000` and `Perf.Animation.FootIK100` stay provisional until measured on the reference
   machine; `Perf.Animation.CulledAnimators10k` is about 7% slower than at af019015 (0.194 against 0.180 ms on the
   development machine, within its budget), not from the animator record's size (smaller than at af019015) nor from
-  reading its extras (an A/B without that read measured the same): a profile of the culled path must find it; foot
-  sliding is tuned by eye; ragdolls (after physics joints), warps, referenced graphs, float curves, skeleton LOD,
-  compressed clips and moving version 1 controllers onto the graph path wait (the Later list).
+  reading its extras (an A/B without that read measured the same): a profile of the culled path must find it;
+  `PerfGPU.Editor`'s ExportFrameStress may be 5% slower, and no budget was judged on the development machine's
+  temporary memory: both wait for a quiet reference machine; foot sliding is matched by measurement, not removed (the
+  robot's left and right steps differ); ragdolls (after physics joints), warps, referenced graphs, float curves, skeleton
+  LOD, compressed clips and moving version 1 controllers onto the graph path wait (the Later list). The editor's Blender
+  preset names Strata's Y-up axes (the strip says "Y (up)" and "Z (front)"), Shift+D is two undo steps, and the
+  Preferences dialog's Keymap page shows a few rows at a time. Global illumination's remaining faults move to a later
+  wave (the Later list): the black gap under the yard's car (below two voxels), the cascade merge's parallax (the back of
+  a room 2.5 to 4 times too dark), the voxel data near surfaces, moving objects breaking up, Ultra's streaks and smudges,
+  and its cost (4.4 to 4.7 ms at 3840x2160 and High).
 
 ## Waves
 
@@ -1726,6 +1751,12 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   wave 8 `reflections`' cut line (keyframed probe captures, a blur of reflections by hit distance, a wet-surface model,
   normal-map-aware filtering of rough reflections, anisotropy, screen-space reflections on clear coat, probe slots
   allocated by demand); the rest of the open items' list.
+- **Global illumination after wave 9** (open items above, "Wave 9 landed"): the gaps below two voxels, the cascade
+  merge's parallax, the voxel data near surfaces, moving objects, Ultra's streaks and its cost, then whether it can be
+  on by default; area lights in it (`area-lights` stage 4) and disk lights.
+- **The editor after wave 9** (below the editor-usability plan's cut): hiding in one view only and a pick lock, box
+  select and hover highlight, surface and vertex snapping of gizmo drags, box-projected UVs for shaped blocks, a
+  trackball and a view cube, separate Scene windows and panels on a second monitor.
 - **Sunlight thrown off bright metal onto nearby surfaces** (the owner wants it, "not a priority"), planned after
   `radiance-cascades` lands, its technique chosen then.
 - **Physics after wave 7:** what fell below `physics-runtime`'s cut line or did not land ("Physics at runtime" in the
