@@ -2397,6 +2397,24 @@ namespace Strata
 		return true;
 	}
 
+	std::optional<std::vector<uint8_t>> GltfImporter::ReadNodeDocument(
+		const std::function<std::optional<std::vector<uint8_t>>(uint64_t offset, uint64_t maxBytes)>& read)
+	{
+		// A .glb: 12 bytes of header, then the JSON chunk's length and type, then its bytes. cgltf parses the JSON alone as
+		// it parses a .gltf; one shorter than its length says fails to parse there.
+		constexpr uint64_t c_GlbJsonStart = 20;
+		const std::optional<std::vector<uint8_t>> head = read(0, c_GlbJsonStart);
+		if (!head)
+			return std::nullopt;
+		if (head->size() == c_GlbJsonStart && std::memcmp(head->data(), "glTF", 4) == 0 && std::memcmp(head->data() + 16, "JSON", 4) == 0)
+		{
+			uint32_t jsonLength = 0;
+			std::memcpy(&jsonLength, head->data() + 12, sizeof(jsonLength));
+			return read(c_GlbJsonStart, jsonLength);
+		}
+		return read(0, std::numeric_limits<uint64_t>::max());
+	}
+
 	bool GltfImporter::Import(const ImportContext& context, ImportResult& result, std::string* outError) const
 	{
 		GltfImport import(context, result);

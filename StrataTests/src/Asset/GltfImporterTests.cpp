@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/BoxModel.h"
 #include "Strata/Asset/AssetTypes.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Asset/GltfImporter.h"
@@ -1655,6 +1656,162 @@ TEST_SUITE("Asset.Gltf")
 		}) == 2);
 	}
 
+	TEST_CASE("Meshes are imported while any imported node draws them, and those no node draws still are")
+	{
+		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfNodeFilterMeshes");
+		// Knight > Hand > (Sword, Round_Shield), all four drawing nodes drawing mesh 0.
+		const std::vector<uint8_t> figure = Tests::CreateArmedFigureGlb();
+		Entity root;
+		// Only the shield: the sword, which comes first, is left out, but the shield draws the same mesh.
+		const ImportOutput shield = RunImport(assets, "Shield.glb", figure, { { "IncludeNodes", "Round*" } });
+		REQUIRE_MESSAGE(shield.Success, shield.Error);
+		CHECK(shield.Find("Mesh/0"));
+		Ref<Scene> scene = InstantiateModel(shield, root);
+		const Entity knight = FindChild(root, "Knight");
+		REQUIRE(knight);
+		CHECK_FALSE(knight.HasComponent<MeshRendererComponent>()); // Placed: only the shield's place
+		const Entity hand = FindChild(knight, "Hand");
+		REQUIRE(hand);
+		CHECK_FALSE(FindChild(hand, "Sword"));
+		REQUIRE(FindChild(hand, "Round_Shield"));
+		CHECK(FindChild(hand, "Round_Shield").HasComponent<MeshRendererComponent>());
+		// Every node that draws it left out: the mesh is not imported.
+		const ImportOutput none = RunImport(assets, "None.glb", figure, { { "ExcludeNodes", "Knight" } });
+		REQUIRE_MESSAGE(none.Success, none.Error);
+		CHECK_FALSE(none.Find("Mesh/0"));
+		// A mesh no node draws is imported as before (a placed instance may name it).
+		const std::vector<uint8_t> undrawn = Tests::CreateBoxGlb(glm::vec3(1.0f), "Undrawn", nlohmann::json::array({ { { "name", "Empty" } } }),
+			nlohmann::json::array({ 0 }));
+		const ImportOutput unused = RunImport(assets, "Undrawn.glb", undrawn, { { "ExcludeNodes", "Nothing" } });
+		REQUIRE_MESSAGE(unused.Success, unused.Error);
+		CHECK(unused.Find("Mesh/0"));
+	}
+
+	TEST_CASE("A model's nodes are read from damaged hierarchies without loops, and from a .glb's JSON chunk alone")
+	{
+		// Each node once, after its parent, one level below it, no deeper than the import goes.
+		auto checkNodes = [](const std::vector<GltfNodeInfo>& nodes, size_t nodeCount)
+		{
+			std::vector<uint8_t> seen(nodeCount, 0);
+			for (size_t index = 0; index < nodes.size(); index++)
+			{
+				const GltfNodeInfo& node = nodes[index];
+				REQUIRE(node.Index < nodeCount);
+				CHECK(seen[node.Index] == 0);
+				seen[node.Index] = 1;
+				if (node.Parent == GltfNodeInfo::c_NoParent)
+				{
+					CHECK(node.Depth == 0);
+					continue;
+				}
+				REQUIRE(node.Parent < index);
+				CHECK(node.Depth == nodes[node.Parent].Depth + 1);
+				CHECK(node.Depth < 1024);
+			}
+		};
+		auto read = [&](const nlohmann::json& nodes, const nlohmann::json& roots, std::vector<GltfNodeInfo>& outNodes)
+		{
+			const nlohmann::json document = { { "asset", { { "version", "2.0" } } }, { "scene", 0 }, { "scenes", nlohmann::json::array({ { { "nodes", roots } } }) },
+				{ "nodes", nodes } };
+			const std::string text = document.dump();
+			std::string error;
+			const bool read = GltfImporter::ReadNodes(std::vector<uint8_t>(text.begin(), text.end()), outNodes, &error);
+			if (read)
+				checkNodes(outNodes, nodes.size());
+			else
+				CHECK_FALSE(error.empty());
+			return read;
+		};
+		std::vector<GltfNodeInfo> nodes;
+		// A root that is its own child, two nodes that are each other's through a root, a node with two parents: the parser
+		// rejects them (a node has one parent, and a scene's roots none).
+		CHECK_FALSE(read(nlohmann::json::array({ { { "name", "A" }, { "children", { 0 } } } }), nlohmann::json::array({ 0 }), nodes));
+		CHECK_FALSE(read(nlohmann::json::array({ { { "name", "A" }, { "children", { 1 } } }, { { "name", "B" }, { "children", { 0 } } } }),
+			nlohmann::json::array({ 0 }), nodes));
+		CHECK_FALSE(read(nlohmann::json::array({ { { "name", "A" }, { "children", { 2 } } }, { { "name", "B" }, { "children", { 2 } } }, { { "name", "C" } } }),
+			nlohmann::json::array({ 0, 1 }), nodes));
+		// What it accepts: two nodes that are each other's child where no root reaches them, which are not listed (the import
+		// walks from the roots too), and a root listed twice, listed once.
+		REQUIRE(read(nlohmann::json::array({ { { "name", "A" } }, { { "name", "B" }, { "children", { 2 } } }, { { "name", "C" }, { "children", { 1 } } } }),
+			nlohmann::json::array({ 0 }), nodes));
+		REQUIRE(nodes.size() == 1);
+		CHECK(nodes[0].Name == "A");
+		REQUIRE(read(nlohmann::json::array({ { { "name", "A" } } }), nlohmann::json::array({ 0, 0 }), nodes));
+		CHECK(nodes.size() == 1);
+		// A child or a root out of range is no document.
+		CHECK_FALSE(read(nlohmann::json::array({ { { "name", "A" }, { "children", { 5 } } } }), nlohmann::json::array({ 0 }), nodes));
+		CHECK_FALSE(read(nlohmann::json::array({ { { "name", "A" } } }), nlohmann::json::array({ 3 }), nodes));
+		// A chain deeper than an import goes is listed to that depth.
+		nlohmann::json chain = nlohmann::json::array();
+		for (int index = 0; index < 1100; index++)
+			chain.push_back(index + 1 < 1100 ? nlohmann::json { { "children", { index + 1 } } } : nlohmann::json::object());
+		REQUIRE(read(chain, nlohmann::json::array({ 0 }), nodes));
+		CHECK(nodes.size() == 1024);
+		// Many nodes are walked once each.
+		nlohmann::json flat = nlohmann::json::array();
+		nlohmann::json roots = nlohmann::json::array();
+		for (int index = 0; index < 100000; index++)
+		{
+			flat.push_back(nlohmann::json::object());
+			roots.push_back(index);
+		}
+		REQUIRE(read(flat, roots, nodes));
+		CHECK(nodes.size() == 100000);
+		CHECK(nodes.back().Name == "Node99999");
+
+		// A .glb: only its header and JSON chunk are read, and they give the nodes the whole file gives.
+		const std::vector<uint8_t> glb = Tests::CreateArmedFigureGlb();
+		uint32_t jsonLength = 0;
+		std::memcpy(&jsonLength, glb.data() + 12, sizeof(jsonLength));
+		uint64_t furthest = 0;
+		auto fromMemory = [&](const std::vector<uint8_t>& file)
+		{
+			return [&furthest, &file](uint64_t offset, uint64_t maxBytes) -> std::optional<std::vector<uint8_t>>
+			{
+				const uint64_t start = std::min<uint64_t>(offset, file.size());
+				const uint64_t end = start + std::min<uint64_t>(maxBytes, file.size() - start);
+				furthest = std::max(furthest, end);
+				return std::vector<uint8_t>(file.begin() + static_cast<std::ptrdiff_t>(start), file.begin() + static_cast<std::ptrdiff_t>(end));
+			};
+		};
+		const std::optional<std::vector<uint8_t>> document = GltfImporter::ReadNodeDocument(fromMemory(glb));
+		REQUIRE(document);
+		CHECK(document->size() == jsonLength);
+		CHECK(furthest == 20 + jsonLength);
+		CHECK(furthest < glb.size());
+		std::vector<GltfNodeInfo> fromChunk;
+		std::vector<GltfNodeInfo> fromFile;
+		REQUIRE(GltfImporter::ReadNodes(*document, fromChunk));
+		REQUIRE(GltfImporter::ReadNodes(glb, fromFile));
+		REQUIRE(fromChunk.size() == 4);
+		REQUIRE(fromChunk.size() == fromFile.size());
+		for (size_t index = 0; index < fromChunk.size(); index++)
+		{
+			CHECK(fromChunk[index].Name == fromFile[index].Name);
+			CHECK(fromChunk[index].Parent == fromFile[index].Parent);
+			CHECK(fromChunk[index].Mesh == fromFile[index].Mesh);
+		}
+		// A .gltf is read whole; a .glb cut inside its JSON chunk gives what is there, which is no document; a file that
+		// cannot be read gives nothing.
+		const std::vector<uint8_t> gltf = CreateGltf({});
+		CHECK(GltfImporter::ReadNodeDocument(fromMemory(gltf)) == gltf);
+		const std::vector<uint8_t> cut(glb.begin(), glb.begin() + 40);
+		const std::optional<std::vector<uint8_t>> partial = GltfImporter::ReadNodeDocument(fromMemory(cut));
+		REQUIRE(partial);
+		CHECK(partial->size() == 20);
+		CHECK_FALSE(GltfImporter::ReadNodes(*partial, nodes));
+		CHECK_FALSE(GltfImporter::ReadNodeDocument([](uint64_t, uint64_t) { return std::optional<std::vector<uint8_t>>(); }));
+
+		// The invalid files an import rejects are rejected here too, or read safely.
+		for (const std::string& text : { std::string(""), std::string("{"), std::string("{\"asset\": 1}"), std::string("glTF\x02\0\0\0") })
+		{
+			CAPTURE(text);
+			nodes.clear();
+			if (GltfImporter::ReadNodes(std::vector<uint8_t>(text.begin(), text.end()), nodes))
+				checkNodes(nodes, nodes.size());
+		}
+	}
+
 	TEST_CASE("A cancelled import stops at its next check and fails")
 	{
 		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfCancel") / "Assets";
@@ -1715,6 +1872,66 @@ TEST_SUITE("Asset.Gltf")
 
 TEST_SUITE("Asset.Gltf.Sweep")
 {
+	TEST_CASE("Damaged model files list their nodes or fail, never crash or loop")
+	{
+		const std::vector<std::vector<uint8_t>> files = { CreateGltf({}), Tests::CreateArmedFigureGlb() };
+		uint64_t state = 0xD1B54A32D192ED03ull;
+		auto next = [&state]()
+		{
+			state ^= state << 13;
+			state ^= state >> 7;
+			state ^= state << 17;
+			return state;
+		};
+		const uint32_t iterations = Tests::SelectSweepIterations(64, 2048);
+		for (uint32_t iteration = 0; iteration < iterations; iteration++)
+		{
+			CAPTURE(iteration);
+			std::vector<uint8_t> file = files[iteration % files.size()];
+			switch (next() % 3)
+			{
+			case 0: // Cut short
+				file.resize(static_cast<size_t>(next() % file.size()));
+				break;
+			case 1: // Bytes changed
+				for (uint64_t flips = 1 + next() % 8; flips > 0; flips--)
+					file[static_cast<size_t>(next() % file.size())] = static_cast<uint8_t>(next());
+				break;
+			default: // Digits changed (lengths, indices) where the document has them
+				for (uint64_t changes = 1 + next() % 4; changes > 0; changes--)
+				{
+					const size_t at = static_cast<size_t>(next() % file.size());
+					if (file[at] >= '0' && file[at] <= '9')
+						file[at] = static_cast<uint8_t>('0' + next() % 10);
+				}
+				break;
+			}
+			std::vector<GltfNodeInfo> nodes;
+			std::string error;
+			// Whole, and as the editor reads it (a .glb's JSON chunk only).
+			const std::optional<std::vector<uint8_t>> document = GltfImporter::ReadNodeDocument([&file](uint64_t offset, uint64_t maxBytes)
+			{
+				const uint64_t start = std::min<uint64_t>(offset, file.size());
+				const uint64_t end = start + std::min<uint64_t>(maxBytes, file.size() - start);
+				return std::optional<std::vector<uint8_t>>(std::vector<uint8_t>(file.begin() + static_cast<std::ptrdiff_t>(start),
+					file.begin() + static_cast<std::ptrdiff_t>(end)));
+			});
+			REQUIRE(document);
+			const std::vector<uint8_t>* candidates[] = { &file, &*document };
+			for (const std::vector<uint8_t>* bytes : candidates)
+			{
+				nodes.clear();
+				if (!GltfImporter::ReadNodes(*bytes, nodes, &error))
+					continue;
+				for (size_t index = 0; index < nodes.size(); index++)
+				{
+					REQUIRE((nodes[index].Parent == GltfNodeInfo::c_NoParent || nodes[index].Parent < index));
+					REQUIRE(nodes[index].Depth < 1024);
+				}
+			}
+		}
+	}
+
 	TEST_CASE("Damaged node lists in a model's settings import it, never fail or crash")
 	{
 		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfNodeFilterSweep");

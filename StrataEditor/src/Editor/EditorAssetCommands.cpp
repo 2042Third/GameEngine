@@ -932,7 +932,8 @@ namespace Strata
 				const Ref<NodesRead> read = CreateRef<NodesRead>();
 				JobSystem::SubmitIO([read, reader = assets->MakeProjectFileReader(assets->GetAbsolutePath(handle)), settings = std::move(settings)]()
 				{
-					const std::optional<std::vector<uint8_t>> bytes = reader();
+					// A .glb's JSON chunk is all the nodes need: its binary chunk, the bulk of a large model, is not read.
+					const std::optional<std::vector<uint8_t>> bytes = GltfImporter::ReadNodeDocument(reader);
 					if (!bytes)
 						read->Error = "The model's file cannot be read";
 					else if (GltfImporter::ReadNodes(*bytes, read->Nodes, &read->Error))

@@ -3,7 +3,9 @@
 #include "Strata/Asset/AssetImporter.h"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -111,8 +113,14 @@ namespace Strata
 		// SelectNodes with the IncludeNodes and ExcludeNodes of import settings, read as an import reads them.
 		static std::vector<std::string> SelectNodes(std::span<GltfNodeInfo> nodes, const nlohmann::json& settings);
 		// The node hierarchy of a .gltf or .glb file (its document only: no buffer or image is read), every node Imported.
-		// False, with the error, when the bytes are no glTF document.
+		// False, with the error, when the bytes are no glTF document. `fileData` may also be a .glb's JSON chunk alone
+		// (ReadNodeDocument).
 		static bool ReadNodes(std::span<const uint8_t> fileData, std::vector<GltfNodeInfo>& outNodes, std::string* outError = nullptr);
+		// The bytes of a model's file ReadNodes needs: a .glb's JSON chunk only (its header says how long; the binary chunk,
+		// the bulk of the file, is not read), or all of a .gltf. `read(offset, maxBytes)` reads at most maxBytes of the file from
+		// offset on (fewer at its end), null when it cannot; so is the result.
+		static std::optional<std::vector<uint8_t>> ReadNodeDocument(
+			const std::function<std::optional<std::vector<uint8_t>>(uint64_t offset, uint64_t maxBytes)>& read);
 	};
 
 }
