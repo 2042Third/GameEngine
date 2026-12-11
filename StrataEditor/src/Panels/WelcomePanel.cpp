@@ -807,7 +807,8 @@ namespace Strata
 				{
 					const bool blender = std::string_view(answer.Preset) == EditorKeymap::c_BlenderPreset;
 					m_KeymapAnswer = blender
-						? "Blender keys are on: a middle drag orbits, G, R and S move, turn and scale. File > Preferences > Keymap changes them."
+						? "Blender keys are on: a middle drag orbits, G, R and S move, turn and scale, and X, Y and Z during them are Blender's axes "
+						  "(Z up), while the Inspector and the gizmo show Strata's (Y up). File > Preferences > Keymap changes them."
 						: "Strata's keys are on: Alt+left drag orbits, W, E and R pick the gizmos. File > Preferences > Keymap changes them.";
 				}
 			}

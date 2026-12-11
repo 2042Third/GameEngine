@@ -294,10 +294,15 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		const EditorPreferences& preferences = editor.Context().GetPreferences();
 		CHECK(EditorKeymapSettings::UsesBlenderAxisKeys(preferences, editor.Context().GetKeymap()));
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys")->Text == "on");
+		// Beside it, in view without hovering: what the box does not change.
+		const std::optional<UI::ItemProbe::Item> note = UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys.Note");
+		REQUIRE(note.has_value());
+		CHECK(note->Text == "Inspector and gizmo stay Y-up");
 		REQUIRE(editor.Click("Preferences.Keymap.BlenderAxisKeys"));
 		editor.Frames(2);
 		CHECK_FALSE(EditorKeymapSettings::UsesBlenderAxisKeys(preferences, editor.Context().GetKeymap()));
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys")->Text == "off");
+		CHECK(UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys.Note")->Text == "G Y lifts, as in Strata");
 		CHECK(editor.Run("preferences.get", { { "section", EditorKeymapSettings::c_SettingsSection } })["sections"][0]["value"]
 			== nlohmann::json({ { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset }, { EditorKeymapSettings::c_BlenderAxisKeysField, false } }));
 

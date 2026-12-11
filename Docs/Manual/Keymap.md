@@ -36,7 +36,9 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   gizmo, the Inspector, commands and scripts keep Strata's axes and colors, and the line drawn during the move does
   too (green for up). The strip names both before Enter ("Move Z (up) = Strata Y: 2 m", "Rotate Y = Strata -Z: 90°"),
   and the selection already shows the change. To have the keys name Strata's axes instead (G Y lifts, "Move Y (up)"),
-  turn off **Blender's axes: Z is up** under **File > Preferences... > Keymap**.
+  turn off **X, Y and Z keys use Blender's axes (Z up)** under **File > Preferences... > Keymap**. A free move (G without
+  an axis) shows Strata's numbers, named: "Move: Strata X 0.5, Y (up) 1, Z -0.2 m". Editors before 0.10 do not read
+  keymap preferences that 0.10 saved: they start with Strata's keys until the preset is chosen again there.
 - Type an amount instead of moving the pointer: digits, a decimal point and a minus (metres, degrees or a factor),
   **Backspace** to take one back. G X 2 Enter moves two metres along X; G Z 2 Enter lifts it two metres; R Z 90 Enter
   turns a quarter about the vertical; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed scale never

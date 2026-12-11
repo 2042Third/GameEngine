@@ -191,12 +191,28 @@ namespace Strata
 		{
 			const EditorPreferences& preferences = context.Context.GetPreferences();
 			bool axisKeys = EditorKeymapSettings::UsesBlenderAxisKeys(preferences, keymap);
-			const bool changed = ImGui::Checkbox("Blender's axes: Z is up", &axisKeys);
+			const bool changed = ImGui::Checkbox("X, Y and Z keys use Blender's axes (Z up)", &axisKeys);
 			UI::ItemProbe::Record(fmt::format("{}.BlenderAxisKeys", prefix), true, 0, axisKeys ? "on" : "off");
 			if (UI::IsTooltipDue())
 			{
 				ImGui::SetTooltip("%s", "On: X, Y and Z during G, R and S name Blender's axes (G Z lifts, R Z turns about the vertical, G Y moves "
 					"along Strata's -Z). Off: they name Strata's, where Y is up. The gizmo and the Inspector show Strata's axes either way.");
+			}
+			// What it does not change, in view beside it where the row has room (the tooltip says it everywhere): a Blender hand
+			// would take "Z up" for the whole editor.
+			const char* note = axisKeys ? "Inspector and gizmo stay Y-up" : "G Y lifts, as in Strata";
+			const float spacing = ImGui::GetStyle().ItemSpacing.x;
+			ImGui::SameLine();
+			if (ImGui::GetContentRegionAvail().x >= ImGui::CalcTextSize(note).x + spacing)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+				ImGui::TextUnformatted(note);
+				ImGui::PopStyleColor();
+				UI::ItemProbe::Record(fmt::format("{}.BlenderAxisKeys.Note", prefix), true, 0, note);
+			}
+			else
+			{
+				ImGui::NewLine();
 			}
 			if (changed)
 			{
