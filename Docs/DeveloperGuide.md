@@ -7712,6 +7712,13 @@ probe-field levels and local lights follow.
     beyond High's field and GI on is the probe's light (2.10 and 4.59). The probe baked without GI is one and two stops too
     bright: gate line 9 cannot hold by GI work alone. The case also prints the reference's light where the ruin's skeleton
     and the knight stand (GI-1's measures).
+  - **The ruin's characters** (`GPUAuditRoomTests.cpp`, "The ruin's floor and its characters' places against the triangle
+    tracer, and their specular with GI on and off"; wave 10, GI-1): a gray sphere (0.4 m, roughness 0.35) where the knight
+    stood in the action audit's shot 11 and one where Skeleton (2) stands, each from a camera in the ruin, their sides out
+    of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.88 and 1.75), the ruin's floor
+    0.34; their specular is the same with GI on and off (30.3 and 19.1 nits). The plan's half of the reference is not met
+    by the gather: the merge reads the ruin's sky through its openings at about a fifth of the tracer's (GI-2's step), and
+    the never-black floor leaves it as it was.
   - **The thin gap against the tracer** ("A thin gap takes field light beyond the finest voxels", above): the tracer's
     light 0.02-0.2, 0.2-0.5 and 0.5-1 m under the yard's car, 0.30, 0.093 and 0.053 of the open ground's, bounds High's
     inner bands from both sides.
