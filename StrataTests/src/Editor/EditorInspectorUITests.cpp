@@ -676,6 +676,16 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		REQUIRE(editor.Click("AssetInspector.Revert"));
 		editor.Frames(2);
 		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Left out");
+
+		// A name Exclude Nodes would read as a pattern has no check box to clear: it would leave out other parts.
+		const nlohmann::json gemNodes = nlohmann::json::array({ { { "name", "Gem*" }, { "mesh", 0 } }, { { "name", "Gem2" }, { "mesh", 0 } } });
+		REQUIRE(FileSystem::WriteBytes(root / "Gems.glb", Tests::CreateBoxGlb(glm::vec3(1.0f), "Gems", gemNodes, nlohmann::json::array({ 0, 1 }))));
+		const nlohmann::json gems = editor.Run("asset.import", { { "file", FileSystem::ToUTF8(root / "Gems.glb") } });
+		editor.Context().SetInspectedAsset(*UUIDFromJson(gems["asset"]));
+		REQUIRE(waitForText("AssetInspector.Parts.Gem2", "Imported"));
+		CHECK(editor.Probe("AssetInspector.Parts.Gem2").Enabled);
+		CHECK(editor.Probe("AssetInspector.Parts.Gem*").Text == "Imported");
+		CHECK_FALSE(editor.Probe("AssetInspector.Parts.Gem*").Enabled);
 	}
 
 	TEST_CASE("A model dropped on the Content Browser whose size looks wrong is logged, toasted and shown in the Asset tab")

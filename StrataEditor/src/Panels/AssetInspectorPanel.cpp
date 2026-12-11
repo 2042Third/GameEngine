@@ -876,11 +876,13 @@ namespace Strata
 					// wildcard, Include Nodes or a parent leave out change through those lists.
 					const bool imported = node.Selection == GltfNodeSelection::Imported;
 					const bool listed = std::find(excluded.begin(), excluded.end(), node.Name) != excluded.end();
-					const bool hasComma = node.Name.find(',') != std::string::npos;
-					const bool canToggle = !hasComma && (imported || listed);
+					// Exclude Nodes reads commas as separators, * and ? as wildcards and trims spaces: such a name in the list
+					// would leave out other nodes, or none.
+					const bool unlistable = node.Name.find_first_of(",*?") != std::string::npos || node.Name.front() == ' ' || node.Name.back() == ' ';
+					const bool canToggle = !unlistable && (imported || listed);
 					std::string reason;
-					if (hasComma)
-						reason = "Its name holds a comma, which separates the names of Exclude Nodes";
+					if (unlistable)
+						reason = "Its name holds a comma, * or ? or starts or ends with a space, which Exclude Nodes reads otherwise: write a pattern there";
 					else if (!canToggle)
 						reason = node.Selection == GltfNodeSelection::Placed ? "Kept only as the place of the parts under it (Include Nodes)"
 							: "Left out by Include Nodes, a pattern of Exclude Nodes or a part above it";
