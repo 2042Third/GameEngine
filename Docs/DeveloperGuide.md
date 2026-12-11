@@ -4779,17 +4779,24 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   undo step. Rays hit the mesh renderers through the render scene's spatial index and the loaded meshes' triangles,
   reaching meshes through `Scene::GetAssetManager()`: code that needs what is under a point uses `SceneRaycast::Cast`,
   never a loop over the scene's entities. `Cast` takes the entities to leave out with their descendants (what is being
-  placed) and a predicate (`SceneQueryExclude`: what is hidden for editing).
+  placed) and a `SceneQueryFilter`: the view's visibility filter (`ProxyVisibilityFilter`, the bits its renderer leaves
+  out and requires, read from the proxies before anything else) and a predicate for what the bits do not say (locks).
 - **Scene queries** (`Editor/SceneQuery`): the editor's other questions about what is where go through the same spatial
   index and loaded triangles, never a loop over entities. `SceneQuery::CastAll` returns every mesh renderer a ray crosses,
   nearest first (cycling through stacked objects, picking through what is in front); `QueryFrustum` the mesh renderers a
-  screen rectangle of a view touches (box and lasso selection): the rectangle's frustum (perspective or orthographic,
-  camera-relative, as rays are) culls boxes, then a box entirely inside is taken and one that straddles a side is taken
-  only when a triangle of its mesh's first level reaches inside (rotated and mirrored meshes alike); a mesh still loading
-  is taken by its bounds. `FindNearestFeature` finds the vertex, edge or edge midpoint (a mask chooses) of the visible
-  meshes nearest a screen point within a radius in pixels (snapping), welding a mesh's vertices by position, leaving
-  out the diagonals of flat quads and features behind the camera, preferring the nearer one at equal pixel distance.
-  Every query takes the same exclusion predicate as `Cast`, so what is hidden for editing is neither hit nor snapped to.
+  screen rectangle of a view touches (box selection; a lasso is a later query), sorted by handle: the rectangle's
+  frustum (perspective or orthographic, camera-relative, as rays are) culls boxes, then a box entirely inside is taken
+  and one that straddles a side is taken only when a triangle of its mesh's first level reaches inside (the planes are
+  carried into the mesh's space once per proxy; rotated and mirrored meshes alike); a mesh still loading is taken by its
+  bounds. `FindNearestFeature` finds the vertex, edge or edge midpoint (a mask chooses) of the meshes nearest a screen
+  point within a radius in pixels (snapping; callers scale the radius with the UI scale), welding a mesh's vertices by
+  position, leaving out the diagonals of flat quads and features behind the camera, preferring the nearer one at equal
+  pixel distance. As seen (`SceneFeatureOcclusion::AsSeen`, the default) it takes the best feature that nothing the
+  filter keeps hides (a ray from the camera, at most `c_MaxOcclusionTests` of them), so a vertex behind a wall is not
+  snapped to; `Through` (an X-ray view) takes it. Every query takes the same `SceneQueryFilter` as `Cast`, so what a
+  view leaves out is neither hit, selected nor snapped to. The queries see mesh renderers only (callers test icons
+  and lights by their origins) and skinned meshes in their bind pose; they reuse per-thread scratch, so a query every
+  frame allocates nothing once warm (`PerfGPU.Editor.QueryFrustum100kCubes`, `SnapVertex100kCubes`).
 - **Placing along a ray** (`EditorPlacement::Place`): one function decides where an asset lands, for `asset.place` and
   the Scene view's drop alike. A request is a ray (`MakeRayRequest`, which both build from the same floats, so the drop
   lands exactly where its ghost stood) or a point with a normal (`At`), with `MaxDistance`, `Snap`, `Rotation` and

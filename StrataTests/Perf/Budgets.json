@@ -77,6 +77,8 @@
 	"Perf.Editor.ImportFolder600MaxFrame": { "Measured": 5.649, "Budget": 8.473, "Unit": "ms" },
 	"Perf.Asset.FirstScan10k": { "Measured": 5567.0, "Budget": 8350.0, "Unit": "ms", "Target": 5000.0 },
 	"Perf.Asset.WarmScan10k": { "Measured": 303.7, "Budget": 455.5, "Unit": "ms" },
+	"PerfGPU.Editor.QueryFrustum100kCubes": { "Unit": "ms", "Provisional": true },
+	"PerfGPU.Editor.SnapVertex100kCubes": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Editor.Launch30kStatus": { "Measured": 808.3, "Budget": 1212.0, "Unit": "ms" },
 	"PerfGPU.Editor.QuadViewSingleFrame": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Editor.QuadViewQuadFrame": { "Unit": "ms", "Provisional": true },

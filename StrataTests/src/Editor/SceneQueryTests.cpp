@@ -11,6 +11,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,9 +76,9 @@ namespace
 		return names;
 	}
 
-	SceneQueryExclude ExcludeNamed(std::vector<std::string> names)
+	SceneQueryFilter ExcludeNamed(std::vector<std::string> names)
 	{
-		return [names = std::move(names)](Entity entity) { return std::find(names.begin(), names.end(), entity.GetName()) != names.end(); };
+		return SceneQueryFilter { {}, [names = std::move(names)](Entity entity) { return std::find(names.begin(), names.end(), entity.GetName()) != names.end(); } };
 	}
 
 	// A perspective camera at `position` looking at `target`, for a 1280 by 720 view.
@@ -192,7 +194,7 @@ TEST_SUITE("Editor.SceneQuery")
 		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
 		// From the left crate's center to the right one's, a little above and below the centers, at the crates' plane.
 		const SceneScreenRect rect = RectAround(view, glm::vec3(-2.0f, 0.3f, 0.0f), glm::vec3(2.0f, 0.7f, 0.0f));
-		const SceneQueryExclude noGround = ExcludeNamed({ "Ground" });
+		const SceneQueryFilter noGround = ExcludeNamed({ "Ground" });
 		std::vector<std::string> names = GetNames(SceneQuery::QueryFrustum(scene, view, rect, noGround));
 		CHECK(names == std::vector<std::string> { "Behind", "Crate-2", "Crate0", "Crate2", "Mirrored" });
 
@@ -230,7 +232,7 @@ TEST_SUITE("Editor.SceneQuery")
 		scene.GetRegistry().patch<MeshRendererComponent>(pending.GetHandle(), [](MeshRendererComponent& renderer) { renderer.Mesh = AssetHandle(); });
 		const SceneCamera camera = MakeCamera(glm::vec3(0.0f, 0.5f, 10.0f), glm::vec3(0.0f, 0.5f, 0.0f));
 		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
-		const SceneQueryExclude noGround = ExcludeNamed({ "Ground" });
+		const SceneQueryFilter noGround = ExcludeNamed({ "Ground" });
 		CHECK(GetNames(SceneQuery::QueryFrustum(scene, view, RectAround(view, glm::vec3(-0.2f, 0.3f, 0.0f), glm::vec3(0.2f, 0.7f, 0.0f)), noGround))
 			== std::vector<std::string> { "Pending" });
 		CHECK(SceneQuery::QueryFrustum(scene, view, RectAround(view, glm::vec3(3.0f, 0.3f, 0.0f), glm::vec3(4.0f, 0.7f, 0.0f)), noGround).empty());
@@ -248,7 +250,7 @@ TEST_SUITE("Editor.SceneQuery")
 		harness.CreateCube("Box", glm::vec3(0.0f, 0.5f, 0.0f));
 		const SceneCamera camera = MakeCamera(glm::vec3(3.0f, 3.0f, 6.0f), glm::vec3(0.0f, 0.5f, 0.0f));
 		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
-		const SceneQueryExclude noGround = ExcludeNamed({ "Ground" });
+		const SceneQueryFilter noGround = ExcludeNamed({ "Ground" });
 
 		// A corner, three pixels right and two down of where it shows: the corner, though an edge from it passes nearer.
 		const glm::vec3 corner(0.5f, 1.0f, 0.5f);
@@ -293,11 +295,20 @@ TEST_SUITE("Editor.SceneQuery")
 		const glm::vec2 faceMiddle = ToPixel(view, glm::vec3(0.0f, 0.5f, 0.5f));
 		CHECK_FALSE(SceneQuery::FindNearestFeature(scene, view, faceMiddle, 3.0f, SceneFeatureMask::Edge | SceneFeatureMask::EdgeCenter, noGround));
 
-		// The back bottom corner, behind the box from here, is still found (what is drawn in front does not hide features).
+		// The back bottom corner, behind the box from here: as seen, the box hides it (and the nearest feature that shows is an
+		// edge or corner of the box's front, never it); through, it is found.
 		const glm::vec3 hidden(-0.5f, 0.0f, -0.5f);
 		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, hidden), 2.0f, SceneFeatureMask::Vertex, noGround);
+		CHECK_FALSE(feature);
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, hidden), 2.0f, SceneFeatureMask::Vertex, noGround, SceneFeatureOcclusion::Through);
 		REQUIRE(feature);
 		CHECK(glm::length(feature->Point - hidden) < 1e-4f);
+		// The ground does not hide the corners standing on it.
+		const glm::vec3 frontBottom(0.5f, 0.0f, 0.5f);
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, frontBottom), 2.0f, SceneFeatureMask::Vertex);
+		REQUIRE(feature);
+		CHECK(feature->FeatureEntity.GetName() == "Box");
+		CHECK(glm::length(feature->Point - frontBottom) < 1e-4f);
 
 		// Left out, or no kinds asked: nothing.
 		CHECK_FALSE(SceneQuery::FindNearestFeature(scene, view, ToPixel(view, corner), 10.0f, SceneFeatureMask::All, ExcludeNamed({ "Ground", "Box" })));
@@ -314,7 +325,7 @@ TEST_SUITE("Editor.SceneQuery")
 		const glm::vec3 corner(world * glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
 		const SceneCamera camera = MakeCamera(glm::vec3(4.0f, 4.0f, 8.0f), glm::vec3(1.0f, 1.0f, -1.0f));
 		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
-		const SceneQueryExclude noGround = ExcludeNamed({ "Ground" });
+		const SceneQueryFilter noGround = ExcludeNamed({ "Ground" });
 		std::optional<SceneFeature> feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, corner), 6.0f, SceneFeatureMask::Vertex, noGround);
 		REQUIRE(feature);
 		CHECK(glm::length(feature->Point - corner) < 1e-3f);
@@ -332,5 +343,137 @@ TEST_SUITE("Editor.SceneQuery")
 		REQUIRE(feature);
 		CHECK(feature->Point.y == doctest::Approx(1.0f));
 		CHECK(feature->Depth == doctest::Approx(19.0f));
+	}
+
+	TEST_CASE("FindNearestFeature passes over corners a wall hides for the nearest one that shows, unless it snaps through")
+	{
+		QueryHarness harness("SceneQueryFeaturesOccluded");
+		Scene& scene = harness.GetScene();
+		harness.CreateCube("Crate", glm::vec3(0.0f, 0.5f, 0.0f));
+		// A wall between the camera and the crate's left half; the crate's right half shows beside it.
+		harness.CreateCube("Wall", glm::vec3(-1.0f, 1.0f, 3.0f), glm::vec3(0.0f), glm::vec3(2.0f, 2.0f, 0.2f));
+		const SceneCamera camera = MakeCamera(glm::vec3(0.0f, 1.0f, 8.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
+		const SceneQueryFilter noGround = ExcludeNamed({ "Ground" });
+		const glm::vec3 behindWall(-0.5f, 1.0f, 0.5f);
+		const glm::vec3 beside(0.5f, 1.0f, 0.5f);
+		const std::optional<SceneRayHit> wallHit = SceneQuery::CastNearest(scene, Ray(camera.Position, glm::normalize(behindWall - camera.Position)), 100.0f, noGround);
+		REQUIRE(wallHit);
+		REQUIRE(wallHit->HitEntity.GetName() == "Wall");
+
+		// Through: the crate's corner behind the wall.
+		std::optional<SceneFeature> feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, behindWall), 3.0f, SceneFeatureMask::Vertex,
+			ExcludeNamed({ "Ground", "Wall" }));
+		REQUIRE(feature);
+		CHECK(feature->FeatureEntity.GetName() == "Crate");
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, behindWall), 3.0f, SceneFeatureMask::Vertex, noGround, SceneFeatureOcclusion::Through);
+		REQUIRE(feature);
+		CHECK(feature->FeatureEntity.GetName() == "Crate");
+		CHECK(glm::length(feature->Point - behindWall) < 1e-4f);
+		// As seen, the wall hides it: nothing of the crate there, and no wall corner within three pixels.
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, behindWall), 3.0f, SceneFeatureMask::Vertex, noGround);
+		CHECK_FALSE(feature);
+		// The corner beside the wall shows.
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, beside), 3.0f, SceneFeatureMask::Vertex, noGround);
+		REQUIRE(feature);
+		CHECK(glm::length(feature->Point - beside) < 1e-4f);
+		// A hidden corner that ranks first is passed over for a farther one that shows: with a radius reaching from the hidden
+		// corner to the one beside the wall, a corner that shows (the wall's or the crate's) wins as seen, never the hidden one.
+		const float apart = glm::length(ToPixel(view, beside) - ToPixel(view, behindWall));
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, behindWall), apart + 2.0f, SceneFeatureMask::Vertex, ExcludeNamed({ "Ground", "Wall" }));
+		REQUIRE(feature);
+		CHECK(glm::length(feature->Point - behindWall) < 1e-4f);
+		feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, behindWall), apart + 2.0f, SceneFeatureMask::Vertex,
+			SceneQueryFilter { {}, [](Entity entity) { return entity.GetName() == "Ground"; } });
+		REQUIRE(feature);
+		CHECK(feature->FeatureEntity.GetName() != "Ground");
+		CHECK(glm::length(feature->Point - behindWall) > 1e-3f);
+	}
+
+	TEST_CASE("The queries leave out what a view's visibility filter leaves out, inactive mesh renderers and what lies behind the camera")
+	{
+		QueryHarness harness("SceneQueryVisibility");
+		Scene& scene = harness.GetScene();
+		const Entity hidden = harness.CreateCube("Hidden", glm::vec3(0.0f, 0.5f, 0.0f));
+		const Entity isolated = harness.CreateCube("Isolated", glm::vec3(3.0f, 0.5f, 0.0f));
+		Entity inactive = harness.CreateCube("Inactive", glm::vec3(-3.0f, 0.5f, 0.0f));
+		inactive.SetActive(false);
+		RenderScene& renderScene = RenderScene::Get(scene);
+		renderScene.SetVisibilityBits(hidden.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		renderScene.SetVisibilityBits(isolated.GetHandle(), ProxyVisibilityBits::InLocalView(0));
+		const SceneCamera camera = MakeCamera(glm::vec3(0.0f, 0.5f, 10.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
+		const SceneScreenRect all = RectAround(view, glm::vec3(-4.0f, 0.1f, 0.0f), glm::vec3(4.0f, 0.9f, 0.0f));
+		const SceneQueryExclude noGround = [](Entity entity) { return entity.GetName() == "Ground"; };
+		// A Scene view hiding what is hidden for editing; one in local view 0 as well.
+		const SceneQueryFilter sceneView { ProxyVisibilityFilter { ProxyVisibilityBits::EditorHidden, 0 }, noGround };
+		const SceneQueryFilter localView { ProxyVisibilityFilter { ProxyVisibilityBits::EditorHidden, ProxyVisibilityBits::InLocalView(0) }, noGround };
+
+		CHECK(GetNames(SceneQuery::QueryFrustum(scene, view, all, SceneQueryFilter { {}, noGround })) == std::vector<std::string> { "Hidden", "Isolated" });
+		CHECK(GetNames(SceneQuery::QueryFrustum(scene, view, all, sceneView)) == std::vector<std::string> { "Isolated" });
+		CHECK(GetNames(SceneQuery::QueryFrustum(scene, view, all, localView)) == std::vector<std::string> { "Isolated" });
+		const Ray through(glm::vec3(-10.0f, 0.5f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		std::vector<SceneRayHit> hits = SceneQuery::CastAll(scene, through, 100.0f, SceneQueryFilter { {}, noGround });
+		REQUIRE(hits.size() == 2); // The inactive one is not hit
+		CHECK(hits[0].HitEntity.GetName() == "Hidden");
+		hits = SceneQuery::CastAll(scene, through, 100.0f, sceneView);
+		REQUIRE(hits.size() == 1);
+		CHECK(hits[0].HitEntity.GetName() == "Isolated");
+		const std::optional<SceneRayHit> nearest = SceneQuery::CastNearest(scene, through, 100.0f, sceneView);
+		REQUIRE(nearest);
+		CHECK(nearest->HitEntity.GetName() == "Isolated");
+		// Placement's ray passes through the hidden crate to the ground below it.
+		const std::optional<SceneRayHit> placed = SceneRaycast::Cast(scene, Ray(glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)), 100.0f, {},
+			SceneQueryFilter { ProxyVisibilityFilter { ProxyVisibilityBits::EditorHidden, 0 }, {} });
+		REQUIRE(placed);
+		CHECK(placed->HitEntity.GetName() == "Ground");
+		const glm::vec3 hiddenCorner(0.5f, 1.0f, 0.5f);
+		CHECK(SceneQuery::FindNearestFeature(scene, view, ToPixel(view, hiddenCorner), 3.0f, SceneFeatureMask::Vertex, SceneQueryFilter { {}, noGround },
+			SceneFeatureOcclusion::Through));
+		CHECK_FALSE(SceneQuery::FindNearestFeature(scene, view, ToPixel(view, hiddenCorner), 3.0f, SceneFeatureMask::Vertex, sceneView, SceneFeatureOcclusion::Through));
+		// The inactive crate is found by nothing.
+		CHECK_FALSE(SceneQuery::FindNearestFeature(scene, view, ToPixel(view, glm::vec3(-2.5f, 1.0f, 0.5f)), 3.0f, SceneFeatureMask::Vertex,
+			SceneQueryFilter { {}, noGround }, SceneFeatureOcclusion::Through));
+
+		// QueryFrustum's entities are sorted by handle, each once.
+		const std::vector<Entity> found = SceneQuery::QueryFrustum(scene, view, all, SceneQueryFilter { {}, noGround });
+		REQUIRE(found.size() == 2);
+		CHECK(found[0].GetHandle() < found[1].GetHandle());
+
+		// A camera inside the isolated crate, near a corner behind it: the side faces' triangles reach in front of the camera,
+		// but the corner, past the near plane, is not found where it would show mirrored through the camera.
+		const SceneCamera inside = MakeCamera(glm::vec3(3.4f, 0.9f, -0.3f), glm::vec3(3.4f, 0.9f, 5.0f));
+		const SceneQueryView insideView { &inside, glm::vec2(1280.0f, 720.0f) };
+		const glm::vec3 behindCorner(3.5f, 1.0f, -0.5f);
+		const glm::vec2 mirrored = ToPixel(insideView, 2.0f * inside.Position - behindCorner);
+		REQUIRE(mirrored.x > 0.0f);
+		REQUIRE(mirrored.x < 1280.0f);
+		REQUIRE(mirrored.y > 0.0f);
+		REQUIRE(mirrored.y < 720.0f);
+		CHECK_FALSE(SceneQuery::FindNearestFeature(scene, insideView, mirrored, 20.0f, SceneFeatureMask::Vertex, SceneQueryFilter { {}, noGround },
+			SceneFeatureOcclusion::Through));
+	}
+
+	TEST_CASE("Box selection and snapping keep their precision 15 km from the origin")
+	{
+		QueryHarness harness("SceneQueryFar");
+		Scene& scene = harness.GetScene();
+		const glm::vec3 offset(15000.0f, 0.0f, 15000.0f);
+		harness.CreateCube("Left", offset + glm::vec3(-1.0f, 0.5f, 0.0f));
+		harness.CreateCube("Right", offset + glm::vec3(1.0f, 0.5f, 0.0f));
+		const SceneCamera camera = MakeCamera(offset + glm::vec3(0.0f, 1.5f, 6.0f), offset + glm::vec3(0.0f, 0.5f, 0.0f));
+		const SceneQueryView view { &camera, glm::vec2(1280.0f, 720.0f) };
+		const SceneQueryFilter noGround = ExcludeNamed({ "Ground" });
+		// A rectangle around the right crate only, its edge a few pixels from the left one.
+		CHECK(GetNames(SceneQuery::QueryFrustum(scene, view, RectAround(view, offset + glm::vec3(0.6f, 0.2f, 0.0f), offset + glm::vec3(1.4f, 0.8f, 0.0f)), noGround))
+			== std::vector<std::string> { "Right" });
+		// The right crate's top front left corner, as seen, to a millimetre.
+		const glm::vec3 corner = offset + glm::vec3(0.5f, 1.0f, 0.5f);
+		const std::optional<SceneFeature> feature = SceneQuery::FindNearestFeature(scene, view, ToPixel(view, corner) + glm::vec2(1.0f, 1.0f), 4.0f,
+			SceneFeatureMask::Vertex, noGround);
+		REQUIRE(feature);
+		CHECK(feature->FeatureEntity.GetName() == "Right");
+		CHECK(glm::length(feature->Point - corner) < 1e-2f);
+		CHECK(feature->PixelDistance < 2.0f);
 	}
 }

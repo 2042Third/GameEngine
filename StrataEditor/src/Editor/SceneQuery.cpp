@@ -11,7 +11,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <unordered_map>
+#include <limits>
+#include <tuple>
 #include <utility>
 
 namespace Strata
@@ -31,8 +32,155 @@ namespace Strata
 		constexpr float c_FlatCosine = 0.9999f;
 		// A clipped polygon of a triangle has at most one corner more per plane.
 		constexpr size_t c_MaxClipCorners = 3 + 6;
+		// A surface hides a feature only when it lies this much nearer along the ray to it, relative to the distance and in
+		// metres: the feature's own faces meet that ray at the feature itself.
+		constexpr float c_OcclusionMargin = 1.0e-4f;
+		// And by this many float steps of the coordinates involved (worlds reach 20 km, where a step is about 2 mm).
+		constexpr float c_OcclusionSteps = 16.0f;
 
 		using Planes = std::array<glm::vec4, 6>;
+
+		// The meshes of a call's proxies, by mesh slot: each slot's asset looked up once (a box over thousands of one mesh's
+		// instances asks once), and released when the call ends (MeshCacheScope). Its storage stays for the next call.
+		class MeshCache
+		{
+		public:
+			void Begin(AssetManagerBase* assets, const RenderScene& renderScene)
+			{
+				m_Assets = assets;
+				m_RenderScene = &renderScene;
+			}
+
+			void End()
+			{
+				for (const uint32_t slot : m_Used)
+					m_Meshes[slot] = Entry {};
+				m_Used.clear();
+				m_Assets = nullptr;
+				m_RenderScene = nullptr;
+			}
+
+			// The proxy's mesh when it is loaded with its triangles on the CPU (null otherwise: its bounds stand in).
+			const Mesh* Get(uint32_t proxy)
+			{
+				const uint32_t slot = m_RenderScene->GetMeshSlot(proxy);
+				if (!m_Assets || slot == RenderScene::c_InvalidIndex)
+					return nullptr;
+				if (slot >= m_Meshes.size())
+					m_Meshes.resize(static_cast<size_t>(slot) + 1);
+				Entry& entry = m_Meshes[slot];
+				if (!entry.Resolved)
+				{
+					entry.Resolved = true;
+					m_Used.push_back(slot);
+					Ref<Mesh> mesh = m_Assets->GetAsset<Mesh>(m_RenderScene->GetMeshHandle(slot));
+					if (mesh && !mesh->GetPositions().empty() && !mesh->GetIndices().empty())
+						entry.Loaded = std::move(mesh);
+				}
+				return entry.Loaded.get();
+			}
+
+		private:
+			struct Entry
+			{
+				Ref<Mesh> Loaded;
+				bool Resolved = false;
+			};
+
+			AssetManagerBase* m_Assets = nullptr;
+			const RenderScene* m_RenderScene = nullptr;
+			std::vector<Entry> m_Meshes;
+			std::vector<uint32_t> m_Used;
+		};
+
+		struct MeshCacheScope
+		{
+			MeshCacheScope(MeshCache& cache, AssetManagerBase* assets, const RenderScene& renderScene)
+				: Cache(cache)
+			{
+				Cache.Begin(assets, renderScene);
+			}
+			~MeshCacheScope() { Cache.End(); }
+			MeshCacheScope(const MeshCacheScope&) = delete;
+			MeshCacheScope& operator=(const MeshCacheScope&) = delete;
+
+			MeshCache& Cache;
+		};
+
+		// Positions with the same bits are one vertex (meshes split vertices by normal and UV at hard edges and seams).
+		struct PositionKey
+		{
+			uint32_t X = 0;
+			uint32_t Y = 0;
+			uint32_t Z = 0;
+
+			bool operator==(const PositionKey&) const = default;
+			bool operator<(const PositionKey& other) const { return std::tie(X, Y, Z) < std::tie(other.X, other.Y, other.Z); }
+		};
+
+		PositionKey MakePositionKey(const glm::vec3& position)
+		{
+			// +0 and -0 are one place.
+			const glm::vec3 canonical = position + glm::vec3(0.0f);
+			PositionKey key;
+			std::memcpy(&key.X, &canonical.x, sizeof(float));
+			std::memcpy(&key.Y, &canonical.y, sizeof(float));
+			std::memcpy(&key.Z, &canonical.z, sizeof(float));
+			return key;
+		}
+
+		// A feature within the pointer's radius, camera-relative (FindNearestFeature ranks them, then tests what hides them).
+		struct FeatureCandidate
+		{
+			Entity FeatureEntity;
+			SceneFeatureKind Kind = SceneFeatureKind::Vertex;
+			glm::vec3 Point = glm::vec3(0.0f);
+			glm::vec3 EdgeStart = glm::vec3(0.0f);
+			glm::vec3 EdgeEnd = glm::vec3(0.0f);
+			float PixelDistance = 0.0f;
+			float Depth = 0.0f;
+			bool Hidden = false; // Found behind a surface (AsSeen)
+		};
+
+		// A triangle corner of the mesh being welded: its local position's bits and its place in the corner list.
+		struct WeldCorner
+		{
+			PositionKey Key;
+			uint32_t Corner = 0;
+		};
+
+		// A side of a non-degenerate triangle between two welded vertices (From < To).
+		struct TriangleSide
+		{
+			uint32_t From = 0;
+			uint32_t To = 0;
+			uint32_t Triangle = 0;
+		};
+
+		// What the queries reuse from call to call (main thread; each function its own, as FindNearestFeature casts rays).
+		struct QueryScratch
+		{
+			std::vector<uint32_t> Proxies;
+			std::vector<std::pair<float, uint32_t>> Entries;
+			MeshCache Meshes;
+		};
+
+		struct FeatureScratch
+		{
+			std::vector<uint32_t> Proxies;
+			MeshCache Meshes;
+			std::vector<WeldCorner> Corners;
+			std::vector<glm::vec3> CornerPositions; // Camera-relative, three per triangle
+			std::vector<uint32_t> CornerVertices;   // Each corner's welded vertex
+			std::vector<glm::vec3> Vertices;        // Camera-relative
+			std::vector<glm::vec3> TriangleNormals;
+			std::vector<TriangleSide> Sides;
+			std::vector<FeatureCandidate> Candidates;
+		};
+
+		thread_local QueryScratch t_CastScratch;
+		thread_local QueryScratch t_ListScratch;
+		thread_local FeatureScratch t_FeatureScratch;
 
 		// The scene's render scene, synced, and its asset manager.
 		RenderScene& SyncRenderScene(Scene& scene, AssetManagerBase*& outAssets)
@@ -43,28 +191,19 @@ namespace Strata
 			return renderScene;
 		}
 
-		// The proxy's entity when a query may find it: alive, active and not left out.
-		Entity GetCandidate(Scene& scene, const RenderScene& renderScene, uint32_t proxy, const SceneQueryExclude& exclude)
+		// The proxy's entity when a query may find it: alive, active and not left out (its visibility bits first, then the
+		// predicate).
+		Entity GetCandidate(Scene& scene, const RenderScene& renderScene, uint32_t proxy, const SceneQueryFilter& filter)
 		{
 			const entt::entity handle = renderScene.GetEntity(proxy);
 			if (handle == entt::null || (renderScene.GetProxyFlags(proxy) & RenderProxyFlags::Active) == 0)
 				return Entity();
+			if (filter.Visibility.IsActive() && filter.Visibility.Excludes(renderScene.GetProxyVisibility(proxy)))
+				return Entity();
 			const Entity entity(handle, &scene);
-			if (exclude && exclude(entity))
+			if (filter.Exclude && filter.Exclude(entity))
 				return Entity();
 			return entity;
-		}
-
-		// The proxy's mesh when it is loaded with its triangles on the CPU (null otherwise: its bounds stand in).
-		Ref<Mesh> GetLoadedMesh(AssetManagerBase* assets, const RenderScene& renderScene, uint32_t proxy)
-		{
-			const uint32_t slot = renderScene.GetMeshSlot(proxy);
-			if (!assets || slot == RenderScene::c_InvalidIndex)
-				return nullptr;
-			Ref<Mesh> mesh = assets->GetAsset<Mesh>(renderScene.GetMeshHandle(slot));
-			if (!mesh || mesh->GetPositions().empty() || mesh->GetIndices().empty())
-				return nullptr;
-			return mesh;
 		}
 
 		// The normal of the box face the point lies on (the axis it is closest to a face of).
@@ -111,11 +250,11 @@ namespace Strata
 		}
 
 		// The nearest hit of one proxy (its triangles, or its bounds while its mesh loads) nearer than `limit`.
-		std::optional<SceneRayHit> CastProxy(Scene& scene, const RenderScene& renderScene, AssetManagerBase* assets, uint32_t proxy, const Ray& ray,
-			float entry, float limit)
+		std::optional<SceneRayHit> CastProxy(Scene& scene, const RenderScene& renderScene, MeshCache& meshes, uint32_t proxy, const Ray& ray, float entry,
+			float limit)
 		{
 			const Entity entity(renderScene.GetEntity(proxy), &scene);
-			if (const Ref<Mesh> mesh = GetLoadedMesh(assets, renderScene, proxy))
+			if (const Mesh* mesh = meshes.Get(proxy))
 			{
 				std::optional<SceneRayHit> hit = SceneQuery::CastMesh(*mesh, renderScene.GetWorldTransform(proxy), ray, limit);
 				if (hit)
@@ -129,11 +268,16 @@ namespace Strata
 			return SceneRayHit { entity, point, GetBoxNormal(bounds, point), entry, false };
 		}
 
-		// The camera's rotation-only view times its projection, and the rectangle's pick matrix in front of them: the view's
-		// clip space with the rectangle stretched over the whole of it, camera-relative.
-		glm::mat4 GetRelativeRectViewProjection(const SceneQueryView& view, const SceneScreenRect& rect)
+		// The camera's rotation-only view times its projection: its clip space, camera-relative.
+		glm::mat4 GetRelativeViewProjection(const SceneCamera& camera)
 		{
-			const SceneCamera& camera = *view.Camera;
+			return camera.Projection * glm::mat4(glm::mat3(camera.View));
+		}
+
+		// The rectangle's sub-frustum, camera-relative (inward planes): the view's clip space with the rectangle stretched over
+		// the whole of it by a pick matrix in front.
+		Planes GetRelativeRectPlanes(const SceneQueryView& view, const SceneScreenRect& rect)
+		{
 			const glm::vec2 ndcMin(rect.Min.x / view.ViewportSize.x * 2.0f - 1.0f, 1.0f - rect.Max.y / view.ViewportSize.y * 2.0f);
 			const glm::vec2 ndcMax(rect.Max.x / view.ViewportSize.x * 2.0f - 1.0f, 1.0f - rect.Min.y / view.ViewportSize.y * 2.0f);
 			const glm::vec2 center = (ndcMin + ndcMax) * 0.5f;
@@ -144,18 +288,37 @@ namespace Strata
 			pick[1][1] = scale.y;
 			pick[3][0] = -scale.x * center.x;
 			pick[3][1] = -scale.y * center.y;
-			return pick * camera.Projection * glm::mat4(glm::mat3(camera.View));
+			return Frustum(pick * GetRelativeViewProjection(*view.Camera)).GetPlanes();
 		}
 
-		// The rectangle's sub-frustum in world space (inward planes): from the camera-relative ones, the camera's position put
-		// back in double so that views far from the origin keep their precision.
-		Planes GetRectPlanes(const SceneQueryView& view, const SceneScreenRect& rect)
+		// Camera-relative planes in world space (for the spatial index): the camera's position put back in double.
+		Planes ToWorldPlanes(const Planes& relative, const glm::vec3& cameraPosition)
 		{
-			const Frustum relative(GetRelativeRectViewProjection(view, rect));
-			const glm::dvec3 position(view.Camera->Position);
-			Planes planes = relative.GetPlanes();
+			const glm::dvec3 position(cameraPosition);
+			Planes planes = relative;
 			for (glm::vec4& plane : planes)
 				plane.w = static_cast<float>(static_cast<double>(plane.w) - glm::dot(glm::dvec3(glm::vec3(plane)), position));
+			return planes;
+		}
+
+		// A proxy's placement relative to the camera (its translation less the camera's position, in double).
+		glm::mat4 GetRelativeWorld(const glm::mat4& world, const glm::vec3& cameraPosition)
+		{
+			glm::mat4 relative = world;
+			relative[3] = glm::vec4(glm::vec3(glm::dvec3(glm::vec3(world[3])) - glm::dvec3(cameraPosition)), 1.0f);
+			return relative;
+		}
+
+		// Camera-relative planes in a mesh's local space: a plane p tests a local point x as dot(p, relativeWorld * x), which
+		// is dot(transpose(relativeWorld) * p, x). Scaled, not normalized: the tests compare with 0 and clipping interpolates by
+		// ratios, so neither changes, and a mirrored placement keeps every side's sign. Triangles are then tested on the mesh's
+		// own positions, and only those that pass are placed.
+		Planes ToLocalPlanes(const Planes& relative, const glm::mat4& relativeWorld)
+		{
+			const glm::mat4 transposed = glm::transpose(relativeWorld);
+			Planes planes;
+			for (size_t index = 0; index < planes.size(); index++)
+				planes[index] = transposed * relative[index];
 			return planes;
 		}
 
@@ -247,16 +410,16 @@ namespace Strata
 			return true;
 		}
 
-		// Calls `visit(a, b, c, keys)` with every triangle of the mesh's first levels of detail in world space whose submesh's
-		// bounds reach the planes (and with the local corners' bits as weld keys); `visit` returns false to stop.
+		// Calls `visit(corners)` with the local corners of every triangle of the mesh's first levels of detail whose submesh's
+		// bounds reach the planes (in the mesh's local space, ToLocalPlanes); `visit` returns false to stop.
 		template<typename Visit>
-		void ForEachTriangle(const Mesh& mesh, const glm::mat4& world, const Planes& planes, Visit&& visit)
+		void ForEachTriangle(const Mesh& mesh, const Planes& localPlanes, Visit&& visit)
 		{
 			const std::vector<glm::vec3>& positions = mesh.GetPositions();
 			const std::vector<uint32_t>& indices = mesh.GetIndices();
 			for (const Submesh& submesh : mesh.GetSubmeshes())
 			{
-				if (submesh.LODs.empty() || (submesh.Bounds.IsValid() && !IsBoxTouching(submesh.Bounds.Transformed(world), planes)))
+				if (submesh.LODs.empty() || (submesh.Bounds.IsValid() && !IsBoxTouching(submesh.Bounds, localPlanes)))
 					continue;
 				const MeshLOD& lod = submesh.LODs.front();
 				if (static_cast<uint64_t>(lod.IndexOffset) + lod.IndexCount > indices.size())
@@ -272,55 +435,22 @@ namespace Strata
 					}
 					if (!valid)
 						continue;
-					const std::array<glm::vec3, 3> local = { positions[corners[0]], positions[corners[1]], positions[corners[2]] };
-					if (!visit(glm::vec3(world * glm::vec4(local[0], 1.0f)), glm::vec3(world * glm::vec4(local[1], 1.0f)),
-						glm::vec3(world * glm::vec4(local[2], 1.0f)), local))
+					if (!visit(std::array<glm::vec3, 3> { positions[corners[0]], positions[corners[1]], positions[corners[2]] }))
 						return;
 				}
 			}
 		}
 
-		// Positions with the same bits are one vertex (meshes split vertices by normal and UV at hard edges and seams).
-		struct PositionKey
-		{
-			uint32_t X = 0;
-			uint32_t Y = 0;
-			uint32_t Z = 0;
-
-			bool operator==(const PositionKey&) const = default;
-		};
-
-		struct PositionKeyHash
-		{
-			size_t operator()(const PositionKey& key) const
-			{
-				return std::hash<uint64_t>()((static_cast<uint64_t>(key.X) * 73856093u) ^ (static_cast<uint64_t>(key.Y) * 19349663u)
-					^ (static_cast<uint64_t>(key.Z) * 83492791u));
-			}
-		};
-
-		PositionKey MakePositionKey(const glm::vec3& position)
-		{
-			// +0 and -0 are one place.
-			const glm::vec3 canonical = position + glm::vec3(0.0f);
-			PositionKey key;
-			std::memcpy(&key.X, &canonical.x, sizeof(float));
-			std::memcpy(&key.Y, &canonical.y, sizeof(float));
-			std::memcpy(&key.Z, &canonical.z, sizeof(float));
-			return key;
-		}
-
-		// Where a world point shows in a view: its pixel (top-left origin) and its depth along the view, or nullopt outside the
-		// view's depth range (behind the near plane, beyond the far one).
+		// Where a camera-relative point shows in a view: its pixel (top-left origin) and its depth along the view, or nullopt
+		// outside the view's depth range (behind the near plane, beyond the far one).
 		struct Projected
 		{
 			glm::vec2 Pixel = glm::vec2(0.0f);
 			float Depth = 0.0f;
 		};
 
-		std::optional<Projected> Project(const SceneQueryView& view, const glm::mat4& relativeViewProjection, const glm::vec3& forward, const glm::vec3& point)
+		std::optional<Projected> Project(const SceneQueryView& view, const glm::mat4& relativeViewProjection, const glm::vec3& forward, const glm::vec3& relative)
 		{
-			const glm::vec3 relative(glm::dvec3(point) - glm::dvec3(view.Camera->Position));
 			const glm::vec4 clip = relativeViewProjection * glm::vec4(relative, 1.0f);
 			if (!(clip.w > 0.0f))
 				return std::nullopt;
@@ -349,22 +479,51 @@ namespace Strata
 			return a + edge * std::clamp(t, 0.0f, 1.0f);
 		}
 
-		struct EdgeEntry
+		// Whether `candidate` ranks before `best`: points (vertices, edge centers) before edges (an edge passes as near as its
+		// ends do, and the pointer aims at the point), then the nearest on screen, then the nearest to the camera.
+		bool RanksBefore(const FeatureCandidate& candidate, const FeatureCandidate& best)
 		{
-			uint32_t Triangles = 0;
-			glm::vec3 Normal = glm::vec3(0.0f); // Of its first triangle
-			bool Flat = false;                   // Shared by two triangles of one plane
-			glm::vec3 Start = glm::vec3(0.0f);
-			glm::vec3 End = glm::vec3(0.0f);
-		};
+			const bool isPoint = candidate.Kind != SceneFeatureKind::Edge;
+			const bool bestPoint = best.Kind != SceneFeatureKind::Edge;
+			if (isPoint != bestPoint)
+				return isPoint;
+			if (candidate.PixelDistance > best.PixelDistance + c_PixelTie)
+				return false;
+			return candidate.PixelDistance < best.PixelDistance - c_PixelTie || candidate.Depth < best.Depth;
+		}
 
-		struct EdgeKeyHash
+		// Whether nothing the filter keeps lies in front of a camera-relative point: a ray from the camera (along the view in
+		// an orthographic one) to it meets no surface nearer than the margin.
+		bool IsSeen(Scene& scene, const SceneCamera& camera, const glm::vec3& forward, const glm::vec3& relative, const SceneQueryFilter& filter)
 		{
-			size_t operator()(const std::pair<uint32_t, uint32_t>& key) const
+			glm::vec3 origin(0.0f);
+			glm::vec3 direction = forward;
+			float distance = 0.0f;
+			if (camera.Orthographic)
 			{
-				return std::hash<uint64_t>()((static_cast<uint64_t>(key.first) << 32) | key.second);
+				distance = glm::dot(relative, forward);
+				origin = relative - forward * distance;
 			}
-		};
+			else
+			{
+				distance = glm::length(relative);
+				if (!(distance > 0.0f))
+					return true;
+				direction = relative / distance;
+			}
+			const glm::vec3 magnitude = glm::abs(camera.Position) + glm::abs(relative);
+			const float steps = std::max({ magnitude.x, magnitude.y, magnitude.z }) * std::numeric_limits<float>::epsilon() * c_OcclusionSteps;
+			const float reach = distance - (distance * c_OcclusionMargin + c_OcclusionMargin + steps);
+			if (!(reach > 0.0f))
+				return true;
+			const Ray ray(glm::vec3(glm::dvec3(origin) + glm::dvec3(camera.Position)), direction);
+			return !SceneQuery::CastNearest(scene, ray, reach, filter);
+		}
+
+		glm::vec3 ToWorldPoint(const glm::vec3& relative, const glm::vec3& cameraPosition)
+		{
+			return glm::vec3(glm::dvec3(relative) + glm::dvec3(cameraPosition));
+		}
 
 	}
 
@@ -414,39 +573,41 @@ namespace Strata
 			return best;
 		}
 
-		std::optional<SceneRayHit> CastNearest(Scene& scene, const Ray& ray, float maxDistance, const SceneQueryExclude& exclude)
+		std::optional<SceneRayHit> CastNearest(Scene& scene, const Ray& ray, float maxDistance, const SceneQueryFilter& filter)
 		{
 			AssetManagerBase* assets = nullptr;
 			RenderScene& renderScene = SyncRenderScene(scene, assets);
 			if (!(maxDistance > 0.0f))
 				return std::nullopt;
 			const float length = std::min(maxDistance, c_MaxRayLength);
-			std::vector<uint32_t> proxies;
-			QueryRay(renderScene, ray, length, proxies);
+			QueryScratch& scratch = t_CastScratch;
+			scratch.Proxies.clear();
+			QueryRay(renderScene, ray, length, scratch.Proxies);
 
-			// The candidates the ray enters, nearest first: a box nearer than the best hit so far may hold a nearer surface.
-			std::vector<std::pair<float, uint32_t>> candidates;
-			for (const uint32_t proxy : proxies)
+			// The candidates the ray enters, nearest first: a box nearer than the best hit so far may hold a nearer surface. The
+			// cheap box test comes before the filter (whose predicate may look entities up).
+			scratch.Entries.clear();
+			for (const uint32_t proxy : scratch.Proxies)
 			{
-				if (!GetCandidate(scene, renderScene, proxy, exclude))
-					continue;
-				if (const std::optional<float> entry = IntersectRayAABB(ray, renderScene.GetWorldBounds(proxy)); entry && *entry <= length)
-					candidates.emplace_back(*entry, proxy);
+				const std::optional<float> entry = IntersectRayAABB(ray, renderScene.GetWorldBounds(proxy));
+				if (entry && *entry <= length && GetCandidate(scene, renderScene, proxy, filter))
+					scratch.Entries.emplace_back(*entry, proxy);
 			}
-			std::sort(candidates.begin(), candidates.end());
+			std::sort(scratch.Entries.begin(), scratch.Entries.end());
 
+			MeshCacheScope meshes(scratch.Meshes, assets, renderScene);
 			std::optional<SceneRayHit> best;
-			for (const auto& [entry, proxy] : candidates)
+			for (const auto& [entry, proxy] : scratch.Entries)
 			{
 				if (best && entry >= best->Distance)
 					break;
-				if (std::optional<SceneRayHit> hit = CastProxy(scene, renderScene, assets, proxy, ray, entry, best ? best->Distance : length))
+				if (std::optional<SceneRayHit> hit = CastProxy(scene, renderScene, meshes.Cache, proxy, ray, entry, best ? best->Distance : length))
 					best = hit;
 			}
 			return best;
 		}
 
-		std::vector<SceneRayHit> CastAll(Scene& scene, const Ray& ray, float maxDistance, const SceneQueryExclude& exclude)
+		std::vector<SceneRayHit> CastAll(Scene& scene, const Ray& ray, float maxDistance, const SceneQueryFilter& filter)
 		{
 			AssetManagerBase* assets = nullptr;
 			RenderScene& renderScene = SyncRenderScene(scene, assets);
@@ -454,58 +615,66 @@ namespace Strata
 			if (!(maxDistance > 0.0f))
 				return hits;
 			const float length = std::min(maxDistance, c_MaxRayLength);
-			std::vector<uint32_t> proxies;
-			QueryRay(renderScene, ray, length, proxies);
+			QueryScratch& scratch = t_ListScratch;
+			scratch.Proxies.clear();
+			QueryRay(renderScene, ray, length, scratch.Proxies);
 			// Each proxy once, in proxy order, so that hits at one distance keep one order.
-			std::sort(proxies.begin(), proxies.end());
-			proxies.erase(std::unique(proxies.begin(), proxies.end()), proxies.end());
-			for (const uint32_t proxy : proxies)
+			std::sort(scratch.Proxies.begin(), scratch.Proxies.end());
+			scratch.Proxies.erase(std::unique(scratch.Proxies.begin(), scratch.Proxies.end()), scratch.Proxies.end());
+			MeshCacheScope meshes(scratch.Meshes, assets, renderScene);
+			for (const uint32_t proxy : scratch.Proxies)
 			{
-				if (!GetCandidate(scene, renderScene, proxy, exclude))
-					continue;
 				const std::optional<float> entry = IntersectRayAABB(ray, renderScene.GetWorldBounds(proxy));
-				if (!entry || *entry > length)
+				if (!entry || *entry > length || !GetCandidate(scene, renderScene, proxy, filter))
 					continue;
-				if (std::optional<SceneRayHit> hit = CastProxy(scene, renderScene, assets, proxy, ray, *entry, length))
+				if (std::optional<SceneRayHit> hit = CastProxy(scene, renderScene, meshes.Cache, proxy, ray, *entry, length))
 					hits.push_back(*hit);
 			}
 			std::stable_sort(hits.begin(), hits.end(), [](const SceneRayHit& a, const SceneRayHit& b) { return a.Distance < b.Distance; });
 			return hits;
 		}
 
-		std::vector<Entity> QueryFrustum(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const SceneQueryExclude& exclude)
+		std::vector<Entity> QueryFrustum(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const SceneQueryFilter& filter)
 		{
 			std::vector<Entity> found;
 			if (!IsValidView(view) || !(rect.Max.x > rect.Min.x) || !(rect.Max.y > rect.Min.y))
 				return found;
 			AssetManagerBase* assets = nullptr;
 			RenderScene& renderScene = SyncRenderScene(scene, assets);
-			const Planes planes = GetRectPlanes(view, rect);
-			std::vector<uint32_t> proxies;
-			renderScene.GetSpatialIndex().QueryPlanes(planes, proxies);
-			for (const uint32_t proxy : proxies)
+			const glm::vec3 cameraPosition = view.Camera->Position;
+			const Planes relativePlanes = GetRelativeRectPlanes(view, rect);
+			const Planes planes = ToWorldPlanes(relativePlanes, cameraPosition);
+			QueryScratch& scratch = t_ListScratch;
+			scratch.Proxies.clear();
+			renderScene.GetSpatialIndex().QueryPlanes(planes, scratch.Proxies);
+			MeshCacheScope meshes(scratch.Meshes, assets, renderScene);
+			for (const uint32_t proxy : scratch.Proxies)
 			{
-				const Entity entity = GetCandidate(scene, renderScene, proxy, exclude);
+				if (renderScene.GetMeshSlot(proxy) == RenderScene::c_InvalidIndex)
+					continue;
+				const Entity entity = GetCandidate(scene, renderScene, proxy, filter);
 				if (!entity)
 					continue;
-				const Ref<Mesh> mesh = GetLoadedMesh(assets, renderScene, proxy);
-				if (!mesh)
-				{
-					// Loading (or no mesh known): its bounds stand in, which the index found reaching the rectangle.
-					if (renderScene.GetMeshSlot(proxy) != RenderScene::c_InvalidIndex && IsBoxTouching(renderScene.GetWorldBounds(proxy), planes))
-						found.push_back(entity);
-					continue;
-				}
-				const glm::mat4 world = renderScene.GetWorldTransform(proxy);
-				if (IsBoxInside(renderScene.GetWorldBounds(proxy), planes))
+				// Cheapest first: a box wholly inside needs neither its mesh nor its triangles.
+				const AABB& bounds = renderScene.GetWorldBounds(proxy);
+				if (IsBoxInside(bounds, planes))
 				{
 					found.push_back(entity);
 					continue;
 				}
-				bool inside = false;
-				ForEachTriangle(*mesh, world, planes, [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const std::array<glm::vec3, 3>&)
+				const Mesh* mesh = meshes.Cache.Get(proxy);
+				if (!mesh)
 				{
-					inside = IsTriangleInside(a, b, c, planes);
+					// Loading: its bounds stand in, which the index found reaching the rectangle.
+					if (IsBoxTouching(bounds, planes))
+						found.push_back(entity);
+					continue;
+				}
+				const Planes localPlanes = ToLocalPlanes(relativePlanes, GetRelativeWorld(renderScene.GetWorldTransform(proxy), cameraPosition));
+				bool inside = false;
+				ForEachTriangle(*mesh, localPlanes, [&](const std::array<glm::vec3, 3>& corners)
+				{
+					inside = IsTriangleInside(corners[0], corners[1], corners[2], localPlanes);
 					return !inside;
 				});
 				if (inside)
@@ -517,25 +686,25 @@ namespace Strata
 		}
 
 		std::optional<SceneFeature> FindNearestFeature(Scene& scene, const SceneQueryView& view, const glm::vec2& point, float radiusPixels, uint32_t kinds,
-			const SceneQueryExclude& exclude)
+			const SceneQueryFilter& filter, SceneFeatureOcclusion occlusion)
 		{
 			if (!IsValidView(view) || !(radiusPixels > 0.0f) || !std::isfinite(radiusPixels) || (kinds & SceneFeatureMask::All) == 0 || !std::isfinite(point.x)
 				|| !std::isfinite(point.y))
 				return std::nullopt;
 			AssetManagerBase* assets = nullptr;
 			RenderScene& renderScene = SyncRenderScene(scene, assets);
-			const SceneScreenRect rect { point - glm::vec2(radiusPixels), point + glm::vec2(radiusPixels) };
-			const Planes planes = GetRectPlanes(view, rect);
 			const SceneCamera& camera = *view.Camera;
-			const glm::mat4 relativeViewProjection = camera.Projection * glm::mat4(glm::mat3(camera.View));
+			const SceneScreenRect rect { point - glm::vec2(radiusPixels), point + glm::vec2(radiusPixels) };
+			const Planes relativePlanes = GetRelativeRectPlanes(view, rect);
+			const glm::mat4 relativeViewProjection = GetRelativeViewProjection(camera);
 			const glm::mat3 rotation(camera.View);
 			const glm::vec3 forward = -glm::vec3(rotation[0][2], rotation[1][2], rotation[2][2]);
 			// The pointer's ray, camera-relative through the rotation-only view (EditorPlacement::MakeViewRay's construction).
 			const glm::vec2 ndc(point.x / view.ViewportSize.x * 2.0f - 1.0f, 1.0f - point.y / view.ViewportSize.y * 2.0f);
 			const Ray relativeRay = Ray::FromNDC(ndc, glm::inverse(relativeViewProjection));
-			const Ray ray(camera.Position + relativeRay.Origin, relativeRay.Direction);
 
-			std::optional<SceneFeature> best;
+			FeatureScratch& scratch = t_FeatureScratch;
+			scratch.Candidates.clear();
 			const auto offer = [&](const Entity& entity, SceneFeatureKind kind, const glm::vec3& position, const glm::vec3& start, const glm::vec3& end)
 			{
 				if ((kinds & (1u << static_cast<uint32_t>(kind))) == 0)
@@ -544,98 +713,124 @@ namespace Strata
 				if (!projected)
 					return;
 				const float distance = glm::length(projected->Pixel - point);
-				if (!(distance <= radiusPixels))
-					return;
-				if (best)
-				{
-					// Points (vertices, edge centers) before edges: an edge passes as near as its ends do, and the pointer aims at the
-					// point. Then the nearest on screen, then the nearest to the camera.
-					const bool isPoint = kind != SceneFeatureKind::Edge;
-					const bool bestPoint = best->Kind != SceneFeatureKind::Edge;
-					if (isPoint != bestPoint)
-					{
-						if (bestPoint)
-							return;
-					}
-					else if (distance > best->PixelDistance + c_PixelTie || (distance >= best->PixelDistance - c_PixelTie && projected->Depth >= best->Depth))
-						return;
-				}
-				best = SceneFeature { entity, kind, position, start, end, distance, projected->Depth };
+				if (distance <= radiusPixels)
+					scratch.Candidates.push_back(FeatureCandidate { entity, kind, position, start, end, distance, projected->Depth, false });
 			};
 
-			std::vector<uint32_t> proxies;
-			renderScene.GetSpatialIndex().QueryPlanes(planes, proxies);
-			std::sort(proxies.begin(), proxies.end());
-			proxies.erase(std::unique(proxies.begin(), proxies.end()), proxies.end());
-			std::unordered_map<PositionKey, uint32_t, PositionKeyHash> vertexIds;
-			std::vector<glm::vec3> vertices;
-			// The sides in the order the triangles name them (so that equal features are found in one order), and each side's
-			// place in the list by its welded corners.
-			std::unordered_map<std::pair<uint32_t, uint32_t>, uint32_t, EdgeKeyHash> edgeIds;
-			std::vector<EdgeEntry> edges;
-			for (const uint32_t proxy : proxies)
+			scratch.Proxies.clear();
+			renderScene.GetSpatialIndex().QueryPlanes(ToWorldPlanes(relativePlanes, camera.Position), scratch.Proxies);
+			std::sort(scratch.Proxies.begin(), scratch.Proxies.end());
+			scratch.Proxies.erase(std::unique(scratch.Proxies.begin(), scratch.Proxies.end()), scratch.Proxies.end());
+			MeshCacheScope meshes(scratch.Meshes, assets, renderScene);
+			for (const uint32_t proxy : scratch.Proxies)
 			{
-				const Entity entity = GetCandidate(scene, renderScene, proxy, exclude);
+				const Entity entity = GetCandidate(scene, renderScene, proxy, filter);
 				if (!entity)
 					continue;
-				const Ref<Mesh> mesh = GetLoadedMesh(assets, renderScene, proxy);
+				const Mesh* mesh = meshes.Cache.Get(proxy);
 				if (!mesh)
 					continue;
-				vertexIds.clear();
-				vertices.clear();
-				edgeIds.clear();
-				edges.clear();
-				const glm::mat4 world = renderScene.GetWorldTransform(proxy);
-				ForEachTriangle(*mesh, world, planes, [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const std::array<glm::vec3, 3>& local)
+				const glm::mat4 relativeWorld = GetRelativeWorld(renderScene.GetWorldTransform(proxy), camera.Position);
+				const Planes localPlanes = ToLocalPlanes(relativePlanes, relativeWorld);
+				// The triangles that reach the pointer's square, their corners placed (camera-relative) and keyed by their local
+				// positions' bits.
+				scratch.Corners.clear();
+				scratch.CornerPositions.clear();
+				ForEachTriangle(*mesh, localPlanes, [&](const std::array<glm::vec3, 3>& corners)
 				{
-					if (IsTriangleOutside(a, b, c, planes))
+					if (IsTriangleOutside(corners[0], corners[1], corners[2], localPlanes))
 						return true;
-					const std::array<glm::vec3, 3> corners = { a, b, c };
-					std::array<uint32_t, 3> ids = {};
-					for (size_t corner = 0; corner < 3; corner++)
+					for (const glm::vec3& corner : corners)
 					{
-						const auto [it, added] = vertexIds.emplace(MakePositionKey(local[corner]), static_cast<uint32_t>(vertices.size()));
-						if (added)
-							vertices.push_back(corners[corner]);
-						ids[corner] = it->second;
+						scratch.Corners.push_back(WeldCorner { MakePositionKey(corner), static_cast<uint32_t>(scratch.CornerPositions.size()) });
+						scratch.CornerPositions.push_back(glm::vec3(relativeWorld * glm::vec4(corner, 1.0f)));
 					}
-					// Degenerate triangles add no sides (they would make every side they touch look open).
+					return true;
+				});
+				if (scratch.Corners.empty())
+					continue;
+
+				// Welded: corners of one position are one vertex.
+				std::sort(scratch.Corners.begin(), scratch.Corners.end(), [](const WeldCorner& a, const WeldCorner& b)
+				{
+					return a.Key < b.Key || (a.Key == b.Key && a.Corner < b.Corner);
+				});
+				scratch.CornerVertices.resize(scratch.CornerPositions.size());
+				scratch.Vertices.clear();
+				for (size_t index = 0; index < scratch.Corners.size(); index++)
+				{
+					const WeldCorner& corner = scratch.Corners[index];
+					if (index == 0 || !(corner.Key == scratch.Corners[index - 1].Key))
+						scratch.Vertices.push_back(scratch.CornerPositions[corner.Corner]);
+					scratch.CornerVertices[corner.Corner] = static_cast<uint32_t>(scratch.Vertices.size() - 1);
+				}
+
+				// The sides of the triangles between welded vertices; degenerate triangles add none (they would make every side
+				// they touch look open).
+				scratch.Sides.clear();
+				scratch.TriangleNormals.clear();
+				for (size_t first = 0; first + 2 < scratch.CornerPositions.size(); first += 3)
+				{
+					const std::array<uint32_t, 3> ids = { scratch.CornerVertices[first], scratch.CornerVertices[first + 1], scratch.CornerVertices[first + 2] };
 					if (ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2])
-						return true;
-					const glm::vec3 cross = glm::cross(b - a, c - a);
+						continue;
+					const glm::vec3& a = scratch.CornerPositions[first];
+					const glm::vec3 cross = glm::cross(scratch.CornerPositions[first + 1] - a, scratch.CornerPositions[first + 2] - a);
 					const float area = glm::length(cross);
-					const glm::vec3 normal = area > 0.0f ? cross / area : glm::vec3(0.0f);
+					const uint32_t triangle = static_cast<uint32_t>(scratch.TriangleNormals.size());
+					scratch.TriangleNormals.push_back(area > 0.0f ? cross / area : glm::vec3(0.0f));
 					for (size_t side = 0; side < 3; side++)
 					{
 						const uint32_t from = ids[side];
 						const uint32_t to = ids[(side + 1) % 3];
-						const auto [edgeId, newEdge] = edgeIds.emplace(std::make_pair(std::min(from, to), std::max(from, to)), static_cast<uint32_t>(edges.size()));
-						if (newEdge)
-							edges.emplace_back();
-						EdgeEntry& edge = edges[edgeId->second];
-						if (edge.Triangles == 0)
-						{
-							edge.Normal = normal;
-							edge.Start = vertices[from];
-							edge.End = vertices[to];
-						}
-						edge.Triangles++;
-						// A second triangle of the same plane makes the side a diagonal of a flat face; a third makes it a real edge.
-						edge.Flat = edge.Triangles == 2 && glm::dot(edge.Normal, normal) > c_FlatCosine;
+						scratch.Sides.push_back(TriangleSide { std::min(from, to), std::max(from, to), triangle });
 					}
-					return true;
-				});
-				for (const glm::vec3& vertex : vertices)
-					offer(entity, SceneFeatureKind::Vertex, vertex, vertex, vertex);
-				for (const EdgeEntry& edge : edges)
+				}
+				std::sort(scratch.Sides.begin(), scratch.Sides.end(), [](const TriangleSide& a, const TriangleSide& b)
 				{
-					if (edge.Flat)
-						continue;
-					offer(entity, SceneFeatureKind::EdgeCenter, (edge.Start + edge.End) * 0.5f, edge.Start, edge.End);
-					offer(entity, SceneFeatureKind::Edge, GetSegmentPointNearestRay(edge.Start, edge.End, ray), edge.Start, edge.End);
+					return std::tie(a.From, a.To, a.Triangle) < std::tie(b.From, b.To, b.Triangle);
+				});
+
+				for (const glm::vec3& vertex : scratch.Vertices)
+					offer(entity, SceneFeatureKind::Vertex, vertex, vertex, vertex);
+				for (size_t first = 0; first < scratch.Sides.size();)
+				{
+					size_t last = first + 1;
+					while (last < scratch.Sides.size() && scratch.Sides[last].From == scratch.Sides[first].From && scratch.Sides[last].To == scratch.Sides[first].To)
+						last++;
+					// Two triangles of one plane make the side a diagonal of a flat face; a third makes it a real edge.
+					const bool flat = last - first == 2
+						&& glm::dot(scratch.TriangleNormals[scratch.Sides[first].Triangle], scratch.TriangleNormals[scratch.Sides[first + 1].Triangle]) > c_FlatCosine;
+					if (!flat)
+					{
+						const glm::vec3& start = scratch.Vertices[scratch.Sides[first].From];
+						const glm::vec3& end = scratch.Vertices[scratch.Sides[first].To];
+						offer(entity, SceneFeatureKind::EdgeCenter, (start + end) * 0.5f, start, end);
+						offer(entity, SceneFeatureKind::Edge, GetSegmentPointNearestRay(start, end, relativeRay), start, end);
+					}
+					first = last;
 				}
 			}
-			return best;
+
+			// The best feature; AsSeen, the best that nothing in front hides (the next one when it is hidden).
+			for (uint32_t tested = 0; tested < c_MaxOcclusionTests; tested++)
+			{
+				FeatureCandidate* best = nullptr;
+				for (FeatureCandidate& candidate : scratch.Candidates)
+				{
+					if (!candidate.Hidden && (!best || RanksBefore(candidate, *best)))
+						best = &candidate;
+				}
+				if (!best)
+					return std::nullopt;
+				if (occlusion == SceneFeatureOcclusion::Through || IsSeen(scene, camera, forward, best->Point, filter))
+				{
+					return SceneFeature { best->FeatureEntity, best->Kind, ToWorldPoint(best->Point, camera.Position), ToWorldPoint(best->EdgeStart, camera.Position),
+						ToWorldPoint(best->EdgeEnd, camera.Position), best->PixelDistance, best->Depth };
+				}
+				best->Hidden = true;
+			}
+			return std::nullopt;
 		}
 
 	}

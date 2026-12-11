@@ -4029,7 +4029,8 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   loaded, on its bounds; the entities being placed (and their children) and those a predicate excludes are left out;
   meshes come from the scene's asset manager. `Editor/SceneQuery.h` asks the same index the editor's other questions: every
   hit along a ray (`CastAll`), what a screen rectangle's frustum touches (`QueryFrustum`, exact on triangles) and the
-  vertex or edge nearest a screen point (`FindNearestFeature`). `EditorPlacement` turns that into where content goes: `Place` (where an asset with given bounds lands for a
+  vertex or edge nearest a screen point (`FindNearestFeature`, as seen or through what hides it); all of them leave out
+  what the view's visibility filter leaves out (`SceneQueryFilter`). `EditorPlacement` turns that into where content goes: `Place` (where an asset with given bounds lands for a
   request: the surface a ray hits, else the grid plane y = 0 within 500 m, else in front of the camera; or a given point;
   snapped along the surface, rotated and scaled), `MakeViewRay` (a view camera's ray through a point of its image,
   camera-relative), `MakeRayRequest` (the one request `asset.place {ray}` and the drag's preview both build),
