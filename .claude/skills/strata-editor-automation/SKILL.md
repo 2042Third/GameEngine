@@ -303,7 +303,8 @@ editor started with `--no-gpu` (use `--headless`):
   use `script.build`, `script.status`, `script.list` (the source files with the classes each registers), `script.add`,
   `script.setField`, `script.reload` (see the `strata-scripting` skill, "The workflow in a game project"). Builds need
   CMake and a C++ compiler on the machine (`script.status` -> `toolchain`: the engine's in a source checkout, one found
-  on the machine in a download); they work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
+  on the machine in a download, whose tools are null and `state` "not detected yet" until the first `script.build`); they
+  work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
 

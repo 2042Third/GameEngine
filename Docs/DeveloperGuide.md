@@ -2123,7 +2123,8 @@ Building and loading scripts:
   system compiler, Ninja or Make and CMake 3.25+ on Linux and macOS (modules only
   cross the C ABI, so another compiler of the platform builds them as well). Without one the build fails with what to
   install (its first diagnostic, which the Problems panel and the notification show; `script.status` -> `toolchain` says
-  what the next build uses). The configure step only runs when the build tree is new, the toolchain changed (the tree is
+  what the next build uses: until one is found, `detected` false, the state "not detected yet" and null tools, never the
+  paths of the machine that made the package). The configure step only runs when the build tree is new, the toolchain changed (the tree is
   then removed and made again) or files were added to, removed from or renamed in the script directory (configured again
   where it is: the tree's stamp, `StrataScriptBuild.json`, holds the sorted list of the files it was configured with,
   taken from the `StampScriptSources` listing `EditorContext` passes to `ScriptBuilder::Start`; a listing cut short
