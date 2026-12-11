@@ -743,6 +743,51 @@ TEST_SUITE("Editor.ModalTransform")
 		CHECK(scale->GetHeader() == "Scale Y = Strata Z: 2");
 		CHECK(scale->GetDelta().Scale == glm::vec3(1.0f, 1.0f, 2.0f));
 		REQUIRE(scale->Cancel(context));
+
+		// S Shift+Z 2 scales Blender's ground plane: Strata's X and Z (the plane's axes are Strata's, without signs).
+		scale = begin(GizmoOperation::Scale);
+		REQUIRE(scale);
+		scale->ConstrainPlane(2);
+		TypeText(*scale, "2");
+		Update(context, *scale, c_Center);
+		CHECK(scale->GetHeader() == "Scale XY = Strata X and Z: 2");
+		CHECK(scale->GetDelta().Scale == glm::vec3(2.0f, 1.0f, 2.0f));
+		REQUIRE(scale->Cancel(context));
+
+		// Y twice: the entity's own Blender Y, its Strata -Z. Turned a quarter about X, that points along world +Y.
+		grab = begin(GizmoOperation::Translate);
+		REQUIRE(grab);
+		grab->ConstrainAxis(1);
+		grab->ConstrainAxis(1);
+		REQUIRE(grab->IsLocal());
+		TypeText(*grab, "1");
+		Update(context, *grab, c_Center);
+		CHECK(grab->GetHeader() == "Move Local Y = Strata Local -Z: 1 m");
+		CHECK(Near(WorldPosition(scene, entity), start + glm::vec3(0.0f, 1.0f, 0.0f)));
+		REQUIRE(grab->Cancel(context));
+		transform.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		entity.MarkModified<TransformComponent>();
+
+		// R Y turned by the mouse turns the entity as the mouse goes around it, as R about Strata's Z with Strata's keys does:
+		// the same turn in the scene, the opposite amount (Blender's Y is Strata's -Z).
+		const glm::vec2 around = c_Center + glm::vec2(0.0f, -60.0f);
+		std::optional<ModalTransform> strataTurn = ModalTransform::Begin(context, GizmoOperation::Rotate, view, c_Center + glm::vec2(60.0f, 0.0f));
+		REQUIRE(strataTurn);
+		strataTurn->ConstrainAxis(2);
+		Update(context, *strataTurn, around);
+		const glm::vec3 strataX = WorldAxis(scene, entity, 0);
+		const std::string strataHeader = strataTurn->GetHeader();
+		REQUIRE(strataTurn->Cancel(context));
+		CHECK_FALSE(Near(strataX, glm::vec3(1.0f, 0.0f, 0.0f)));
+		rotate = ModalTransform::Begin(context, GizmoOperation::Rotate, view, c_Center + glm::vec2(60.0f, 0.0f), {}, TransformPivot::ActiveElement,
+			std::nullopt, ModalAxisKeys::Blender);
+		REQUIRE(rotate);
+		rotate->ConstrainAxis(1);
+		Update(context, *rotate, around);
+		CHECK(Near(WorldAxis(scene, entity, 0), strataX));
+		const std::string amount = strataHeader.substr(strataHeader.find(": ") + 2);
+		CHECK(rotate->GetHeader() == "Rotate Y = Strata -Z: " + (amount.starts_with("-") ? amount.substr(1) : "-" + amount));
+		REQUIRE(rotate->Cancel(context));
 	}
 
 	TEST_CASE("With Blender's axis keys Shift+Z keeps a move at its height, and a typed amount goes along X")

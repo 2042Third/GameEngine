@@ -419,7 +419,7 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		const size_t steps = blender.GetUndoCount();
 
 		view.Tap(ImGuiKey_G);
-		CHECK(blender.GetHeader() == "Move: 0, 0, 0 m");
+		CHECK(blender.GetHeader() == "Move: Strata X 0, Y (up) 0, Z 0 m");
 		view.Tap(ImGuiKey_X);
 		CHECK(blender.GetHeader() == "Move X: 0 m");
 		blender.Type("2");
@@ -789,7 +789,7 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		view.Tap(ImGuiKey_D, { ImGuiMod_Shift });
 		CHECK(view.HasRun("entity.duplicate"));
 		CHECK(view.CountEntities() == entities + 1);
-		CHECK(blender.GetHeader() == "Move: 0, 0, 0 m");
+		CHECK(blender.GetHeader() == "Move: Strata X 0, Y (up) 0, Z 0 m");
 		const Entity copy = blender.GetContext().GetPrimarySelection();
 		REQUIRE(copy);
 		CHECK(copy != original);

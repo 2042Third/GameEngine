@@ -563,8 +563,15 @@ namespace Strata
 		std::string value;
 		if (IsTyping())
 			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string(m_Operation == GizmoOperation::Scale ? "1" : "0") : m_Typed);
+		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::None && m_AxisKeys == ModalAxisKeys::Blender)
+		{
+			// Hands used to Blender read a bare triple as its X, Y, Z (Z up): the numbers are the Inspector's, so they say whose.
+			value = fmt::format("Strata X {}, Y (up) {}, Z {}", FormatAmount(m_Offset.x), FormatAmount(m_Offset.y), FormatAmount(m_Offset.z));
+		}
 		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::None)
+		{
 			value = fmt::format("{}, {}, {}", FormatAmount(m_Offset.x), FormatAmount(m_Offset.y), FormatAmount(m_Offset.z));
+		}
 		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::Plane)
 			value = fmt::format("{}, {}", FormatAmount(m_PlaneAmounts.x), FormatAmount(m_PlaneAmounts.y));
 		else
