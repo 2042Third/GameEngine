@@ -38,8 +38,8 @@ namespace Strata::Tests
 	};
 
 	// The scene as the global illumination's field should see it, path traced: Lambertian surfaces of the meshes' full-detail
-	// triangles (each submesh's material, or the MeshRenderer's), lit by the scene's first active directional light (a
-	// point-like sun, always shadowed), its sky (the constant ambient color, or the procedural sky's gradient as
+	// triangles (each submesh's material, or the MeshRenderer's), lit by the scene's brightest active directional light (a
+	// point-like sun, always shadowed: the renderer's frame takes the brightest as its sun and draws no other), its sky (the constant ambient color, or the procedural sky's gradient as
 	// IBL/ProceduralSky.comp computes it, times the sky's intensity; Strata's ambient default without a sky entity, as the
 	// renderer's frame takes it) and emissive surfaces. A ray that meets a face from behind ends there (absorbed), unless its
 	// material is double-sided. What it measures is what the gi view shows: the luminance a white Lambertian surface at a point
@@ -47,8 +47,11 @@ namespace Strata::Tests
 	// hemisphere), with one bounce (the light the first surfaces hit reflect from the sun or emit, plus the sky) or every bounce.
 	//
 	// What it does not model, and refuses (Build fails, naming it): textures (base color, emissive and alpha maps), alpha-masked or
-	// blended materials, transmission, an environment map, the atmosphere, and the procedural sky's sun disk (SunIntensity above
-	// 0: the directional light is the sun). The procedural sky is the gradient itself, while the field reads the sky's cube at
+	// blended materials, transmission, an environment map, the atmosphere, the procedural sky's sun disk (SunIntensity above
+	// 0: the directional light is the sun), active point, spot and rect lights (the field takes local lights), skinned meshes
+	// (SkinComponent: it would trace the bind pose) and meshes that cast no shadow (it shadows the sun with every triangle).
+	// A scene with no light of its own is traced with the default ambient alone: an editor view's preview lighting
+	// (SceneRenderOptions::PreviewEnvironment) is not modelled. The procedural sky is the gradient itself, while the field reads the sky's cube at
 	// a blurred level (ST_GI_SKY_LEVEL): about a hundredth of the sky's light moves across the horizon.
 	class TriangleTracer
 	{

@@ -156,6 +156,23 @@ namespace Strata::Tests
 		};
 
 		auto& registry = scene.GetRegistry();
+		// Local lights: the field takes their light, which the tracer would leave out.
+		const auto findActive = [&](auto view) -> std::optional<Entity>
+		{
+			for (const entt::entity handle : view)
+			{
+				const Entity entity(handle, &scene);
+				if (scene.IsActiveInHierarchy(entity))
+					return entity;
+			}
+			return std::nullopt;
+		};
+		if (const std::optional<Entity> light = findActive(registry.view<PointLightComponent>()))
+			return fail(fmt::format("'{}' is a point light (local lights are not traced)", light->GetName()));
+		if (const std::optional<Entity> light = findActive(registry.view<SpotLightComponent>()))
+			return fail(fmt::format("'{}' is a spot light (local lights are not traced)", light->GetName()));
+		if (const std::optional<Entity> light = findActive(registry.view<RectLightComponent>()))
+			return fail(fmt::format("'{}' is a rect light (local lights are not traced)", light->GetName()));
 		for (const entt::entity handle : registry.view<MeshRendererComponent>())
 		{
 			const Entity entity(handle, &scene);
@@ -164,6 +181,10 @@ namespace Strata::Tests
 			const MeshRendererComponent& renderer = registry.get<MeshRendererComponent>(handle);
 			if (!renderer.Mesh.IsValid())
 				continue;
+			if (registry.all_of<SkinComponent>(handle))
+				return fail(fmt::format("'{}' is skinned (not traced: its pose is not the bind pose the mesh holds)", entity.GetName()));
+			if (!renderer.CastShadows)
+				return fail(fmt::format("'{}' casts no shadow (not traced: every triangle shadows the sun)", entity.GetName()));
 			const Ref<Mesh> mesh = assets->LoadAssetSync<Mesh>(renderer.Mesh);
 			if (!mesh)
 				return fail(fmt::format("the mesh {} of '{}' does not load", renderer.Mesh.ToString(), entity.GetName()));
