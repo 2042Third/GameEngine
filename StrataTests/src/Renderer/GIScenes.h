@@ -5,6 +5,8 @@
 #include <glm/ext/vector_int3_sized.hpp>
 
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <vector>
 
 // The scenes indirect light is measured on (DeveloperGuide "Global illumination"): a yard with a hut, a fence and a field of
@@ -118,5 +120,32 @@ namespace Strata::Tests
 	// Renders a frame of the GI's cases: opens a GPU profiler frame for it (tests call no Renderer::BeginFrame), renders, waits
 	// for the GPU and checks that the frame's GPU.RadianceCascades took at most c_MaxGIFrameMilliseconds. Render's result.
 	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options);
+
+	// Camera-relative positions of the pixels of the renderer's last image, from its reversed-Z depth (no jitter: no temporal
+	// anti-aliasing); the sky (depth 0) gets no position.
+	std::vector<std::optional<glm::vec3>> ReadRelativePositions(SceneRenderer& renderer, const SceneCamera& camera);
+
+	// Renders a still camera's view (RenderGIFrame) until the GI says it settled with nothing left to load (at least three frames,
+	// at most `maxFrames`, failing the case when it does not); the frames rendered.
+	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames);
+
+	// How a set of ratios to a reference (measured / reference) spreads (Docs/DeveloperGuide.md, "Global illumination": Measures and
+	// references): their 10th, 50th and 90th percentiles, the mean of |log2 ratio| (0 is perfect, 0.415 a mean error of 1.33
+	// times), the shares within 1.25, 1.5 and 2 times (one stop) either way, and how many lie under a quarter of the reference.
+	struct RatioStatistics
+	{
+		size_t Count = 0;
+		float P10 = 0.0f;
+		float Median = 0.0f;
+		float P90 = 0.0f;
+		float MeanAbsLog2 = 0.0f;
+		float Within125 = 0.0f;
+		float Within15 = 0.0f;
+		float WithinStop = 0.0f;
+		uint32_t UnderQuarter = 0;
+	};
+	RatioStatistics GetRatioStatistics(const std::vector<float>& ratios);
+	// One line of a case's message: the name, then the statistics.
+	std::string FormatRatioStatistics(const std::string& name, const RatioStatistics& statistics);
 
 }

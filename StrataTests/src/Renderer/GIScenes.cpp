@@ -10,9 +10,11 @@
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <random>
@@ -687,6 +689,88 @@ namespace Strata::Tests
 		INFO("frame " << renderer.GetRenderCount() << " of its renderer: GPU.RadianceCascades " << stageMs << " ms, the frame " << gpu.BusyMs << " ms");
 		CHECK(stageMs <= c_MaxGIFrameMilliseconds);
 		return true;
+	}
+
+	std::vector<std::optional<glm::vec3>> ReadRelativePositions(SceneRenderer& renderer, const SceneCamera& camera)
+	{
+		ReadbackImage depth;
+		REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depth));
+		REQUIRE(depth.Pixels.size() == static_cast<size_t>(depth.Width) * depth.Height * sizeof(float));
+		const glm::mat4 inverseViewProjection = glm::inverse(camera.Projection * glm::mat4(glm::mat3(camera.View)));
+		std::vector<std::optional<glm::vec3>> positions(static_cast<size_t>(depth.Width) * depth.Height);
+		for (uint32_t y = 0; y < depth.Height; y++)
+		{
+			for (uint32_t x = 0; x < depth.Width; x++)
+			{
+				float z = 0.0f; // Plain reads: Debug builds check no condition per pixel
+				std::memcpy(&z, depth.Pixels.data() + (static_cast<size_t>(y) * depth.Width + x) * sizeof(float), sizeof(float));
+				if (z <= 0.0f)
+					continue;
+				const glm::vec2 ndc((static_cast<float>(x) + 0.5f) / static_cast<float>(depth.Width) * 2.0f - 1.0f,
+					1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(depth.Height) * 2.0f);
+				const glm::vec4 position = inverseViewProjection * glm::vec4(ndc, z, 1.0f);
+				positions[static_cast<size_t>(y) * depth.Width + x] = glm::vec3(position) / position.w;
+			}
+		}
+		return positions;
+	}
+
+	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames)
+	{
+		for (uint32_t frame = 1; frame <= maxFrames; frame++)
+		{
+			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+			const SceneRendererStats& stats = renderer.GetStats();
+			REQUIRE(stats.GlobalIllumination);
+			if (frame >= 3 && stats.GlobalIlluminationSettled && stats.GIWaitingProxies == 0 && stats.PendingAssets == 0)
+				return frame;
+		}
+		FAIL_CHECK("the GI did not settle within " << maxFrames << " frames");
+		return maxFrames;
+	}
+
+
+	RatioStatistics GetRatioStatistics(const std::vector<float>& ratios)
+	{
+		RatioStatistics statistics;
+		statistics.Count = ratios.size();
+		if (ratios.empty())
+			return statistics;
+		std::vector<float> sorted = ratios;
+		std::sort(sorted.begin(), sorted.end());
+		const auto percentile = [&](float share)
+		{
+			return sorted[std::min(sorted.size() - 1, static_cast<size_t>(share * static_cast<float>(sorted.size() - 1) + 0.5f))];
+		};
+		statistics.P10 = percentile(0.1f);
+		statistics.Median = percentile(0.5f);
+		statistics.P90 = percentile(0.9f);
+		double logSum = 0.0;
+		uint32_t within125 = 0;
+		uint32_t within15 = 0;
+		uint32_t withinStop = 0;
+		for (const float ratio : ratios)
+		{
+			const float error = std::abs(std::log2(std::max(ratio, 1e-4f)));
+			logSum += error;
+			within125 += error <= std::log2(1.25f) ? 1u : 0u;
+			within15 += error <= std::log2(1.5f) ? 1u : 0u;
+			withinStop += error <= 1.0f ? 1u : 0u;
+			statistics.UnderQuarter += ratio < 0.25f ? 1u : 0u;
+		}
+		const float count = static_cast<float>(ratios.size());
+		statistics.MeanAbsLog2 = static_cast<float>(logSum / static_cast<double>(ratios.size()));
+		statistics.Within125 = static_cast<float>(within125) / count;
+		statistics.Within15 = static_cast<float>(within15) / count;
+		statistics.WithinStop = static_cast<float>(withinStop) / count;
+		return statistics;
+	}
+
+	std::string FormatRatioStatistics(const std::string& name, const RatioStatistics& statistics)
+	{
+		return fmt::format("{:<14} n {:4} ratio p10 {:.2f} median {:.2f} p90 {:.2f}, mean |log2| {:.3f}, within 1.25x {:.1f}%, 1.5x {:.1f}%, 2x {:.1f}%, under 0.25x {}",
+			name, statistics.Count, statistics.P10, statistics.Median, statistics.P90, statistics.MeanAbsLog2, 100.0f * statistics.Within125,
+			100.0f * statistics.Within15, 100.0f * statistics.WithinStop, statistics.UnderQuarter);
 	}
 
 }

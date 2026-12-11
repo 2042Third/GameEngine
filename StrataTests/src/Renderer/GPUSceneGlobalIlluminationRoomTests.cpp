@@ -1,6 +1,7 @@
 #include "Renderer/FlickerMetrics.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/TriangleTracer.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Math/Math.h"
@@ -2841,32 +2842,6 @@ namespace
 		sky.SunIntensity = 0.0f;
 		sky.Intensity = 1.0f;
 	}
-
-	// Camera-relative positions of an image's pixels from its reversed-Z depth (no jitter: no temporal anti-aliasing); the sky
-	// (depth 0) gets no position.
-	std::vector<std::optional<glm::vec3>> ReadRelativePositions(SceneRenderer& renderer, const SceneCamera& camera)
-	{
-		ReadbackImage depth;
-		REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depth));
-		REQUIRE(depth.Pixels.size() == static_cast<size_t>(depth.Width) * depth.Height * sizeof(float));
-		const glm::mat4 inverseViewProjection = glm::inverse(camera.Projection * glm::mat4(glm::mat3(camera.View)));
-		std::vector<std::optional<glm::vec3>> positions(static_cast<size_t>(depth.Width) * depth.Height);
-		for (uint32_t y = 0; y < depth.Height; y++)
-		{
-			for (uint32_t x = 0; x < depth.Width; x++)
-			{
-				float z = 0.0f; // Plain reads: Debug builds check no condition per pixel
-				std::memcpy(&z, depth.Pixels.data() + (static_cast<size_t>(y) * depth.Width + x) * sizeof(float), sizeof(float));
-				if (z <= 0.0f)
-					continue;
-				const glm::vec2 ndc((static_cast<float>(x) + 0.5f) / static_cast<float>(depth.Width) * 2.0f - 1.0f,
-					1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(depth.Height) * 2.0f);
-				const glm::vec4 position = inverseViewProjection * glm::vec4(ndc, z, 1.0f);
-				positions[static_cast<size_t>(y) * depth.Width + x] = glm::vec3(position) / position.w;
-			}
-		}
-		return positions;
-	}
 }
 
 TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
@@ -3442,22 +3417,6 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 
 namespace
 {
-	// Renders a still camera's view until the GI says it settled with nothing left to load (at least three frames, at most
-	// `maxFrames`); the frames rendered.
-	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames)
-	{
-		for (uint32_t frame = 1; frame <= maxFrames; frame++)
-		{
-			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
-			const SceneRendererStats& stats = renderer.GetStats();
-			REQUIRE(stats.GlobalIllumination);
-			if (frame >= 3 && stats.GlobalIlluminationSettled && stats.GIWaitingProxies == 0 && stats.PendingAssets == 0)
-				return frame;
-		}
-		FAIL_CHECK("the GI did not settle within " << maxFrames << " frames");
-		return maxFrames;
-	}
-
 	// A color's share of its sum: how red (x), green (y) and blue (z) it is whatever its brightness.
 	glm::vec3 Chromaticity(const glm::vec3& color)
 	{
@@ -4732,6 +4691,52 @@ namespace
 	{
 		return MakeCamera(glm::vec3(-3.0f, 0.5f, -4.0f - distance), glm::vec3(-3.0f, 0.05f, -4.0f), 30.0f, c_RoomSize);
 	}
+
+	// The Cornell grid (Docs/DeveloperGuide.md, "Global illumination": Measures and references): the inside faces on a 0.25 m grid,
+	// the back wall, the red and green walls, the floor 0.3 m clear of the tall box and the sphere, and the ceiling clear of the
+	// panel (the wave 10 study's measure, research/gi-wave10.md section 4).
+	enum class CornellGridFace : uint8_t
+	{
+		Back = 0,
+		Floor,
+		Ceiling,
+		Red,
+		Green
+	};
+	constexpr const char* c_CornellGridFaceNames[] = { "back wall", "floor", "ceiling", "red wall", "green wall" };
+
+	struct CornellGridPoint
+	{
+		glm::vec3 Point { 0.0f };
+		glm::vec3 Normal { 0.0f };
+		CornellGridFace Face = CornellGridFace::Back;
+	};
+
+	std::vector<CornellGridPoint> GetCornellGrid()
+	{
+		constexpr float c_Step = 0.25f;
+		std::vector<CornellGridPoint> points;
+		for (int i = 0; i <= 20; i++)
+		{
+			const float a = -2.5f + c_Step * static_cast<float>(i);
+			for (int j = 0; j <= 20; j++)
+			{
+				const float b = 0.25f + c_Step * static_cast<float>(j);
+				points.push_back({ { a, b, -2.75f }, { 0.0f, 0.0f, 1.0f }, CornellGridFace::Back });
+				points.push_back({ { -2.75f, b, a }, { 1.0f, 0.0f, 0.0f }, CornellGridFace::Red });
+				points.push_back({ { 2.75f, b, a }, { -1.0f, 0.0f, 0.0f }, CornellGridFace::Green });
+			}
+			for (int j = 0; j <= 20; j++)
+			{
+				const float c = -2.5f + c_Step * static_cast<float>(j);
+				if (GetCornellClearance(glm::vec2(a, c)) > 0.3f)
+					points.push_back({ { a, 0.0f, c }, { 0.0f, 1.0f, 0.0f }, CornellGridFace::Floor });
+				if (std::abs(a) > 0.95f || std::abs(c) > 0.85f)
+					points.push_back({ { a, 5.5f, c }, { 0.0f, -1.0f, 0.0f }, CornellGridFace::Ceiling });
+			}
+		}
+		return points;
+	}
 }
 
 TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
@@ -5136,6 +5141,79 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 				<< c_Black << " of the room's median " << median << " (elsewhere within " << minimum.x << ", " << minimum.y << ", " << minimum.z
 				<< " to " << maximum.x << ", " << maximum.y << ", " << maximum.z << ")");
 			CHECK(elsewhere <= (level == GlobalIlluminationLevel::Low ? c_LowMaxBlack : c_MaxBlack));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Cornell box's whole room against the path-traced reference")
+	{
+		// Every point of the Cornell grid that the look-dev camera sees (High, every bounce, settled) against the path-traced
+		// reference (TraceCornellReference, 6,000 paths a point: a few percent of noise, the same for every build). The bounds hold
+		// 0.9.0's merge where it stands, measured: mean |log2| 0.434, 77.4% of the points within 1.5 times, 36 under a quarter,
+		// the back band's (z under -1.5 m) worst tenth 0.31, faces' medians 0.85 (back wall) to 1.18 (floor), none black; the bounds
+		// leave a little room for other GPUs' rounding. The
+		// merge's parallax is most of the error (the back of the room too dark): wave 10's GI-2 lowers these bounds toward gate
+		// line 2 (every face within 0.8-1.25, mean at most 0.25, 90% within 1.5 times).
+		constexpr size_t c_MinPoints = 1100;
+		constexpr float c_MaxMeanAbsLog2 = 0.45f;
+		constexpr float c_MinWithin15 = 0.76f;
+		constexpr uint32_t c_MaxUnderQuarter = 40;
+		constexpr float c_MinBackP10 = 0.29f;
+		constexpr float c_MinFaceMedian = 0.8f;
+		constexpr float c_MaxFaceMedian = 1.25f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const CornellView view = RenderCornellView(GlobalIlluminationLevel::High);
+		std::vector<CornellGridPoint> visible;
+		std::vector<float> values;
+		for (const CornellGridPoint& point : GetCornellGrid())
+		{
+			const std::optional<float> value = view.Read(point.Point);
+			if (!value)
+				continue;
+			visible.push_back(point);
+			values.push_back(*value);
+		}
+		std::vector<float> references(visible.size());
+		ParallelFor(visible.size(), [&](size_t index) { references[index] = TraceCornellReference(visible[index].Point, visible[index].Normal, 6000, 1 + index); });
+		std::vector<float> all;
+		std::vector<float> byFace[5];
+		std::vector<float> back;
+		std::vector<float> front;
+		uint32_t black = 0;
+		for (size_t index = 0; index < visible.size(); index++)
+		{
+			REQUIRE(references[index] > 0.0f);
+			const float ratio = values[index] / references[index];
+			all.push_back(ratio);
+			byFace[static_cast<size_t>(visible[index].Face)].push_back(ratio);
+			if (visible[index].Point.z < -1.5f)
+				back.push_back(ratio);
+			else if (visible[index].Point.z > 1.0f)
+				front.push_back(ratio);
+			black += ratio < 0.02f ? 1u : 0u;
+		}
+		const RatioStatistics statistics = GetRatioStatistics(all);
+		std::string text = FormatRatioStatistics("all", statistics);
+		for (size_t face = 0; face < 5; face++)
+			text += "\n" + FormatRatioStatistics(c_CornellGridFaceNames[face], GetRatioStatistics(byFace[face]));
+		const RatioStatistics backStatistics = GetRatioStatistics(back);
+		text += "\n" + FormatRatioStatistics("back band", backStatistics) + "\n" + FormatRatioStatistics("front band", GetRatioStatistics(front));
+		text += fmt::format("\nblack (under 0.02 of the reference): {}", black);
+		MESSAGE(text);
+		CHECK(statistics.Count >= c_MinPoints);
+		CHECK(statistics.MeanAbsLog2 <= c_MaxMeanAbsLog2);
+		CHECK(statistics.Within15 >= c_MinWithin15);
+		CHECK(statistics.UnderQuarter <= c_MaxUnderQuarter);
+		CHECK(backStatistics.P10 >= c_MinBackP10);
+		CHECK(black == 0);
+		for (size_t face = 0; face < 5; face++)
+		{
+			CAPTURE(c_CornellGridFaceNames[face]);
+			const RatioStatistics faceStatistics = GetRatioStatistics(byFace[face]);
+			CHECK(faceStatistics.Count > 0);
+			CHECK(faceStatistics.Median >= c_MinFaceMedian);
+			CHECK(faceStatistics.Median <= c_MaxFaceMedian);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -5904,6 +5982,125 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 					CHECK(lowest >= c_MinRatio);
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+// The triangle tracer (TriangleTracer.h), the reference for scenes no analytic reference covers, checked against the two
+// analytic ones: the Cornell box (TraceCornellReference, every bounce) and the sun room (SunRoomReference, one bounce).
+TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
+{
+	TEST_CASE("The triangle tracer agrees with the Cornell box's path-traced reference")
+	{
+		// The same scene built from meshes (BuildCornellBox: the box's slabs, the turned tall box, the built-in sphere's triangles
+		// and the emissive panel) against the analytic scene, every bounce, at every 24th point of the Cornell grid with 20,000
+		// paths each: within their noise. Neither aims at the small panel (paths find it by chance), so a point's ratio scatters by
+		// about 8% (both noisy): the mean ratio within c_MeanTolerance of 1, the ratios' root mean square difference from 1 within
+		// c_RootMeanSquareTolerance and every point within c_PointTolerance (the sphere's facets move its surface by up to 1.5 cm).
+		constexpr float c_MeanTolerance = 0.02f;
+		constexpr float c_RootMeanSquareTolerance = 0.1f;
+		constexpr float c_PointTolerance = 0.3f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		BuildCornellBox(scene, assets);
+		std::string error;
+		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+		INFO(error);
+		REQUIRE(tracer.has_value());
+		std::vector<TracePoint> points;
+		const std::vector<CornellGridPoint> grid = GetCornellGrid();
+		for (size_t index = 0; index < grid.size(); index += 24)
+			points.push_back({ grid[index].Point, grid[index].Normal });
+		const std::vector<glm::vec3> traced = tracer->TraceAll(points, TriangleTracer::c_EveryBounce, 20000, 7);
+		std::vector<float> analytic(points.size());
+		ParallelFor(points.size(), [&](size_t index) { analytic[index] = TraceCornellReference(points[index].Point, points[index].Normal, 20000, 1001 + index); });
+		double sum = 0.0;
+		double squares = 0.0;
+		float largest = 0.0f;
+		std::string text;
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			REQUIRE(analytic[index] > 0.0f);
+			const float ratio = Luminance(traced[index]) / analytic[index];
+			sum += ratio;
+			squares += static_cast<double>(ratio - 1.0f) * static_cast<double>(ratio - 1.0f);
+			largest = std::max(largest, std::abs(ratio - 1.0f));
+			if (std::abs(ratio - 1.0f) > 0.15f)
+			{
+				const glm::vec3& point = points[index].Point;
+				text += fmt::format("\n  ({:.2f}, {:.2f}, {:.2f}): {:.2f} against {:.2f}", point.x, point.y, point.z, Luminance(traced[index]), analytic[index]);
+			}
+		}
+		const float mean = static_cast<float>(sum / static_cast<double>(points.size()));
+		const float rootMeanSquare = static_cast<float>(std::sqrt(squares / static_cast<double>(points.size())));
+		MESSAGE(points.size() << " points of " << tracer->GetTriangleCount() << " triangles: the mean ratio " << mean << ", root mean square difference "
+			<< rootMeanSquare << ", the largest " << largest << text);
+		CHECK(points.size() >= 60);
+		CHECK(std::abs(mean - 1.0f) <= c_MeanTolerance);
+		CHECK(rootMeanSquare <= c_RootMeanSquareTolerance);
+		CHECK(largest <= c_PointTolerance);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The triangle tracer agrees with the sun room's one-bounce reference")
+	{
+		// The sun room (BuildSunRoom's boxes and ground, the default room's sun) with one bounce, at its wall, ceiling and floor
+		// points, 20,000 paths each, against SunRoomReference's stratified integral at 512 x 512 directions (its 128 x 128 miss the
+		// window's thin sunlit reveals some floor points see): the mean ratio within c_MeanTolerance of 1 and every point within
+		// c_PointTolerance where the reference passes c_DimLimit nits. The floor's points away from the patch see only slivers of the
+		// sunlit reveals (a few nits from a ten-thousandth of their view, which 20,000 paths find a few times or not at all): there
+		// within c_DimTolerance nits, half a percent of the walls'. The ground the window shows and the sunlit patch are the light
+		// here, so this checks the tracer's sun, its shadows and its one-bounce cut.
+		constexpr float c_MeanTolerance = 0.02f;
+		constexpr float c_PointTolerance = 0.08f;
+		constexpr float c_DimLimit = 20.0f;
+		constexpr float c_DimTolerance = 3.0f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		const SunRoomOptions room = DefaultRoom();
+		BuildSunRoom(scene, assets, room);
+		std::string error;
+		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+		INFO(error);
+		REQUIRE(tracer.has_value());
+		std::vector<RoomPoint> roomPoints = GetWallPoints();
+		for (const RoomPoint& point : GetFloorPoints())
+			roomPoints.push_back(point);
+		std::vector<TracePoint> points;
+		for (const RoomPoint& point : roomPoints)
+			points.push_back({ point.Point, point.Normal });
+		const std::vector<glm::vec3> traced = tracer->TraceAll(points, 1, 20000, 11);
+		std::vector<float> references(points.size());
+		ParallelFor(points.size(), [&](size_t index) { references[index] = Luminance(SunRoomReference(room, points[index].Point, points[index].Normal, 512)); });
+		double sum = 0.0;
+		float largest = 0.0f;
+		size_t compared = 0;
+		std::string text;
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			const float value = Luminance(traced[index]);
+			text += fmt::format("\n  {} ({:.1f}, {:.1f}, {:.1f}): {:.2f} against {:.2f}", roomPoints[index].Name, points[index].Point.x, points[index].Point.y,
+				points[index].Point.z, value, references[index]);
+			CAPTURE(roomPoints[index].Name);
+			if (references[index] < c_DimLimit)
+			{
+				CHECK(std::abs(value - references[index]) <= c_DimTolerance);
+				continue;
+			}
+			const float ratio = value / references[index];
+			sum += ratio;
+			largest = std::max(largest, std::abs(ratio - 1.0f));
+			compared++;
+		}
+		REQUIRE(compared >= 10);
+		const float mean = static_cast<float>(sum / static_cast<double>(compared));
+		MESSAGE(compared << " of " << points.size() << " points over " << c_DimLimit << " nits: the mean ratio " << mean << ", the largest difference " << largest << text);
+		CHECK(std::abs(mean - 1.0f) <= c_MeanTolerance);
+		CHECK(largest <= c_PointTolerance);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
