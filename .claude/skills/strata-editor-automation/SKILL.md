@@ -734,6 +734,13 @@ at least 640x360, within the display and, on a Retina display, even, else the ed
 compare across machines, and bring a panel to the front with `editor.showPanel` first (a closed panel or one behind
 another tab fails). Panels lie as the layout file has them: a launched editor's never are the user's, and pictures that
 must compare get their own (`--layout`, or a private `STRATA_SESSION_DIR`).
+`editor.uiInput {"events": [...], "frames"?}` gives the window input as the person would, to show an interaction in
+progress before a screenshot: `{"mouse": [x, y]}` (the window's pixels, as the screenshot's image has them),
+`{"button": "Left"}`, `{"key": "G"}` or `{"key": "Shift+D"}` (a press and a release; `"down": true` or `false` holds or
+releases), `{"wheel": 1}`, `{"text": "2"}` (keys type no text: a typed amount is text) and `{"wait": frames}`, one event
+per frame. The Scene view's keys work with the pointer over it: move it there first. With the Blender preset,
+`[{"mouse": [800, 450]}, {"key": "G"}, {"key": "Z"}, {"text": "2"}]` then `editor.screenshot` shows a move with its
+header strip; `{"key": "Enter"}` confirms it, `{"key": "Escape"}` cancels it. Nothing moves on the person's screen.
 
 **Play it (simulated input)**: while the game runs (`play.start`), the `input.*` commands press keys and buttons the way a
 player would; scripts see them through `Input::IsKeyDown/IsKeyPressed/IsKeyReleased` (also while the viewport has no focus).

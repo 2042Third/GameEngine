@@ -3794,6 +3794,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     scale the display's, or `--ui-scale`'s: pictures that compare across machines need both (`StrataCLI launch` takes both).
     Glyphs a font lacks show as its fallback glyph: draw color swatches as rectangles (the monospaced font has no
     icons), and check panels with `ImGuiHarness::CountFallbackGlyphs`.
+    `editor.uiInput {events, frames?}` (`UI/UIInput`) gives the window input as a person gives it, so that agents can show
+    an interaction in progress (a modal move's header, a menu open, a drag) with `editor.screenshot` and try one end to
+    end: pointer moves (`mouse: [x, y]`, the window's pixels, divided by `DisplayFramebufferScale` into ImGui's units),
+    mouse buttons, keys as `KeyChord::Parse` reads them with their modifiers queued before them and released after them
+    (`ImGuiMod_*`, as `ImGuiPlatform::OnKey` queues a modifier key; a key types no text), the wheel, typed text
+    (`AddInputCharactersUTF8`) and waits. It parses every event first (`UIInput::Parse`: an invalid one fails the call,
+    giving nothing), then its poll gives one step a frame (a press and its release are two), so every event is seen in a
+    frame of its own however ImGui trickles its queue, and answers `frames` (default 2) frames after the last. While it
+    runs it clears `ImGuiBackendFlags_HasSetMousePos`, so nothing moves the system's cursor (a modal move does not wrap),
+    and restores it after; focus is left alone. One call runs at a time; it needs a window, and what the input does goes
+    through the usual paths (commands the UI runs are journaled as the person's). Tests drive it through `HarnessEditor`
+    (`Editor.UI.Input`).
 
 ### Changes go through commands
 

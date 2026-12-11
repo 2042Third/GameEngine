@@ -44,6 +44,7 @@
 #include "UI/TextFormat.h"
 #include "UI/Theme.h"
 #include "UI/TransformToolbar.h"
+#include "UI/UIInput.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationController.h>
@@ -486,6 +487,13 @@ namespace Strata
 				}
 				return EditorCommandResult::Defer([this, capture](EditorContext&) { return PollScreenshot(capture); });
 			}, EditorCommandKind::Query }));
+
+		UIInput::RegisterCommand(m_Commands, [this]() -> std::optional<std::string>
+		{
+			if (m_Options.Headless || !m_Host->HasWindow())
+				return std::string("This editor runs without a window (--headless or --no-gpu): it has no UI to give input to");
+			return std::nullopt;
+		});
 
 		m_Commands.Register({ "editor.showDialog",
 			"Opens a dialog of the editor's window for the person at it, e.g. to show what you are about to do or for a screenshot: export (the "
