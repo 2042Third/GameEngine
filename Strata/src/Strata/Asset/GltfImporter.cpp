@@ -820,7 +820,9 @@ namespace Strata
 				properties.AlphaCutoff = std::clamp(source.alpha_cutoff, 0.0f, 1.0f);
 
 				properties.BaseColorMap = ImportTexture(pbr.base_color_texture, TextureUsage::Color, "base color", name);
-				properties.MetallicRoughnessMap = ImportTexture(pbr.metallic_roughness_texture, TextureUsage::Data, "metallic-roughness", name);
+				// glTF packs roughness in green and metallic in blue: the maps' default channels (occlusion's is red).
+				properties.RoughnessMap = ImportTexture(pbr.metallic_roughness_texture, TextureUsage::Data, "metallic-roughness", name);
+				properties.MetallicMap = properties.RoughnessMap;
 				properties.NormalMap = ImportTexture(source.normal_texture, TextureUsage::NormalMap, "normal", name);
 				if (source.normal_texture.texture)
 					properties.NormalScale = source.normal_texture.scale;

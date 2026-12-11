@@ -87,6 +87,22 @@ namespace Strata::Tests
 			return Add(Texture::Create(specification, { level0 }), "TestTexture");
 		}
 
+		// A one-channel texture (R8) that stands for gray (TextureSpecification::Grayscale, sampled as (r, r, r, 1)), as the
+		// importer stores a grayscale image used as data: one value per texel, nearest filtered, one level.
+		AssetHandle AddGrayscaleTexture(uint32_t width, uint32_t height, const std::vector<uint8_t>& values)
+		{
+			TextureMip level0;
+			level0.Width = width;
+			level0.Height = height;
+			level0.Data = values;
+			TextureSpecification specification;
+			specification.Format = TextureFormat::R8;
+			specification.Filter = TextureFilter::Nearest;
+			specification.Grayscale = true;
+			specification.DebugName = "TestGrayscaleTexture";
+			return Add(Texture::Create(specification, { level0 }), "TestGrayscaleTexture");
+		}
+
 		// A texture whose texels all have one color.
 		AssetHandle AddSolidTexture(const glm::u8vec4& color, TextureFormat format)
 		{

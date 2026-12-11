@@ -107,6 +107,33 @@ namespace Strata
 			return false;
 		}
 
+		// Whether an RGB or RGBA image has the same value in red, green and blue everywhere, and is opaque.
+		bool IsOpaqueGray(const TextureCooker::Image& image)
+		{
+			if (image.Channels != 3 && image.Channels != 4)
+				return false;
+			for (size_t index = 0; index + image.Channels <= image.Pixels.size(); index += image.Channels)
+			{
+				const uint8_t* pixel = image.Pixels.data() + index;
+				if (pixel[0] != pixel[1] || pixel[0] != pixel[2] || (image.Channels == 4 && pixel[3] != 255))
+					return false;
+			}
+			return true;
+		}
+
+		// The red channel of an image whose color channels are equal (IsOpaqueGray).
+		TextureCooker::Image ToOneChannel(const TextureCooker::Image& image)
+		{
+			TextureCooker::Image gray;
+			gray.Width = image.Width;
+			gray.Height = image.Height;
+			gray.Channels = 1;
+			gray.Pixels.resize(image.Pixels.size() / image.Channels);
+			for (size_t pixel = 0; pixel < gray.Pixels.size(); pixel++)
+				gray.Pixels[pixel] = image.Pixels[pixel * image.Channels];
+			return gray;
+		}
+
 		// Size after applying the size limit, preserving the aspect ratio.
 		glm::uvec2 CalculateTargetSize(uint32_t width, uint32_t height, uint32_t maxSize)
 		{
@@ -571,7 +598,7 @@ namespace Strata
 		{
 			// Only the channels the stored format needs are decoded: color keeps RGB or RGBA (gray becomes RGB, as sRGB
 			// formats are color), normal maps XYZ, data its own channels (gray and alpha become RGBA).
-			const uint32_t channels = GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
+			uint32_t channels = GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
 			std::unique_ptr<stbi_uc, StbImageDeleter> decoded(stbi_load_from_memory(data, length, &decodedWidth, &decodedHeight, &ignoredChannels,
 				static_cast<int>(channels)));
 			if (!decoded)
@@ -609,6 +636,15 @@ namespace Strata
 			{
 				for (size_t pixel = 1; pixel < level0.Pixels.size(); pixel += channels)
 					level0.Pixels[pixel] = static_cast<uint8_t>(255 - level0.Pixels[pixel]);
+			}
+
+			// Data that is gray in color channels (a texture library's roughness map saved as RGB) is stored as one channel, as a
+			// grayscale image is: half of BC7's bytes, and marked grayscale (sampled as (r, r, r, 1)), which tells material slots
+			// it holds one value (AssetEdit::FindGrayscaleSharedMaps).
+			if (settings.Usage == TextureUsage::Data && IsOpaqueGray(level0))
+			{
+				level0 = ToOneChannel(level0);
+				channels = 1;
 			}
 
 			const bool hasAlpha = channels == 4 && HasTranslucentTexels(level0);

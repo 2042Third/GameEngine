@@ -23,8 +23,8 @@ namespace Strata::MaterialGPU
 
 	std::array<AssetHandle, c_TextureMapCount> GetTextureMaps(const MaterialProperties& properties)
 	{
-		return { properties.BaseColorMap, properties.MetallicRoughnessMap, properties.NormalMap, properties.OcclusionMap, properties.EmissiveMap,
-			properties.ClearcoatMap, properties.ClearcoatRoughnessMap, properties.ClearcoatNormalMap, properties.TransmissionMap };
+		return { properties.BaseColorMap, properties.RoughnessMap, properties.MetallicMap, properties.NormalMap, properties.OcclusionMap,
+			properties.EmissiveMap, properties.ClearcoatMap, properties.ClearcoatRoughnessMap, properties.ClearcoatNormalMap, properties.TransmissionMap };
 	}
 
 	bool HasClearcoat(const MaterialProperties& properties)
@@ -77,7 +77,12 @@ namespace Strata::MaterialGPU
 			| (IsTransmissive(properties) ? RenderData::c_MaterialTransmissive : 0u);
 		data.UVTransform = glm::vec4(properties.UVTiling, properties.UVOffset);
 		data.BaseColorMap = textureIndex(properties.BaseColorMap, TextureTable::c_White, TextureTable::c_White);
-		data.MetallicRoughnessMap = textureIndex(properties.MetallicRoughnessMap, TextureTable::c_White, TextureTable::c_White);
+		data.RoughnessMap = textureIndex(properties.RoughnessMap, TextureTable::c_White, TextureTable::c_White);
+		data.MetallicMap = textureIndex(properties.MetallicMap, TextureTable::c_White, TextureTable::c_White);
+		auto channel = [](MaterialChannel value) { return static_cast<uint32_t>(value) & 3u; };
+		data.MapChannels = (channel(properties.RoughnessChannel) << RenderData::c_MaterialRoughnessChannelShift)
+			| (channel(properties.MetallicChannel) << RenderData::c_MaterialMetallicChannelShift)
+			| (channel(properties.OcclusionChannel) << RenderData::c_MaterialOcclusionChannelShift);
 		data.NormalMap = textureIndex(properties.NormalMap, TextureTable::c_FlatNormal, TextureTable::c_FlatNormal);
 		data.OcclusionMap = textureIndex(properties.OcclusionMap, TextureTable::c_White, TextureTable::c_White);
 		data.EmissiveMap = textureIndex(properties.EmissiveMap, TextureTable::c_White, TextureTable::c_Black);

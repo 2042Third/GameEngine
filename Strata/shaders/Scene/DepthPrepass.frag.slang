@@ -64,13 +64,13 @@ void st_Main()
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
 		float2 uv = TransformUV(material, v_TexCoord);
-		float4 metallicRoughness = SampleMaterialTexture(material.MetallicRoughnessMap, uv);
+		MaterialMapValues maps = SampleMaterialMaps(material, uv, false);
 		float3 shadingNormal = GetShadingNormal(material, uv, v_Normal, v_Tangent, st_FrontFacing);
 		// The roughness the forward pass shades (its specular anti-aliasing, the same derivatives of the same normal), so
 		// screen-space reflections trace the lobe the surface shows.
-		float roughness = WidenRoughness(clamp(material.Roughness * metallicRoughness.g, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
+		float roughness = WidenRoughness(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
 			u_Frame.MaterialParams.z);
-		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shadingNormal))), roughness, clamp(material.Metallic * metallicRoughness.b, 0.0, 1.0));
+		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shadingNormal))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
 	}
 #ifdef ST_PREPASS_LIGHT_SURFACES
 	if ((instance.Flags & ST_INSTANCE_LIGHT_SURFACE) != 0u)

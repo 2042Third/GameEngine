@@ -38,6 +38,23 @@ namespace Strata
 		TextureUsage Expected = TextureUsage::Color; // What the slot reads it as
 	};
 
+	// A grayscale texture in two or more of a material's roughness, metallic and occlusion maps
+	// (AssetEdit::FindGrayscaleSharedMaps): read as if it packed several values, each of those maps reads the same ones (the
+	// roughness as metalness too).
+	struct GrayscaleSharedMap
+	{
+		AssetHandle Texture = UUID::Null();
+		std::vector<std::string> Properties; // The maps that read it, of "RoughnessMap", "MetallicMap" and "OcclusionMap", in that order
+		std::string Keep;                    // The one of them it belongs in: what its name says it holds, else the first
+	};
+
+	// What FindGrayscaleSharedMaps found, and the textures it could not look at yet (they are not loaded; it requested them).
+	struct GrayscaleSharedMapCheck
+	{
+		std::vector<GrayscaleSharedMap> Maps;
+		std::vector<AssetHandle> Pending;
+	};
+
 	// Edits of engine-native asset documents (".stmat", ".stprefab", ".stscene", ".stanimator": JSON the engine writes itself)
 	// with undo.
 	// An edit writes the document's file and publishes the new document as the loaded asset at once
@@ -59,7 +76,10 @@ namespace Strata
 		std::string ListMaterialProperties();
 		// A material document: `base` (a material's Material::Serialize) with the given property values applied, validated by
 		// the loader and written in the canonical form (tabs, a final newline). Unknown properties fail with the list of known
-		// ones and invalid values with the loader's message; both are InvalidParameters errors.
+		// ones and invalid values with the loader's message; both are InvalidParameters errors. "MetallicRoughnessMap" (glTF's
+		// packed map, version 1 documents' slot) sets RoughnessMap and MetallicMap with their channels G and B. A roughness or
+		// metallic map given to a material that had none sets its factor (Roughness, Metallic) to 1 unless the values give the
+		// factor too: the map's values are then used as they are, as a texture linked to an input is in Blender.
 		std::optional<std::string> BuildMaterialDocument(const nlohmann::json& base, const nlohmann::json* properties, std::string* outError = nullptr,
 			EditorCommandError* outErrorKind = nullptr);
 
@@ -100,6 +120,18 @@ namespace Strata
 		nlohmann::json DescribeTextureUsageMismatches(EditorContext& context, const std::vector<TextureUsageMismatch>& mismatches);
 		// "aerial_rocks_02_nor_gl_1k is imported as Color: its normals will be wrong".
 		std::string DescribeTextureUsageMismatch(EditorContext& context, const TextureUsageMismatch& mismatch);
+
+		// The grayscale textures (TextureSpecification::Grayscale: one channel) the material names in two or more of its
+		// roughness, metallic and occlusion maps, the mistake of a texture library's single map put where a packed map goes.
+		// Whether a texture is grayscale is known once it is loaded: those not loaded are requested and listed as pending.
+		GrayscaleSharedMapCheck FindGrayscaleSharedMaps(AssetManagerBase& assets, const MaterialProperties& properties);
+		// What material.get, material.set and material.create report for them: [{property (the first map it should leave),
+		// properties, texture, keep, message, fix: {command: "material.set", parameters: {material, properties: {<the other
+		// maps>: null}}}}].
+		nlohmann::json DescribeGrayscaleSharedMaps(EditorContext& context, AssetHandle material, const std::vector<GrayscaleSharedMap>& maps);
+		// "concrete_rough_1k is a grayscale image in Roughness Map and Metallic Map: each reads the same values, as if it were a
+		// packed map (its values read as metalness too); keep it only in Roughness Map".
+		std::string DescribeGrayscaleSharedMap(EditorContext& context, const GrayscaleSharedMap& map);
 
 		// An animation controller document (".stanimator") with `data` as its content, validated (AnimationController::Create)
 		// and written in the canonical form (tabs, a final newline). Invalid content fails with the reason.

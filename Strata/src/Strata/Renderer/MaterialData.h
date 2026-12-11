@@ -24,9 +24,10 @@ namespace Strata
 		// transmissive, always with transparent).
 		uint32_t GetFlags(const MaterialProperties& properties);
 
-		// The material's texture maps (invalid handles where it has none): base color, metallic-roughness, normal, occlusion,
-		// emission, the clear coat's strength, roughness and normal, and transmission, the order Build resolves them in.
-		static constexpr size_t c_TextureMapCount = 9;
+		// The material's texture maps (invalid handles where it has none): base color, roughness, metallic, normal, occlusion,
+		// emission, the clear coat's strength, roughness and normal, and transmission, the order Build resolves them in. A
+		// texture several maps name (one packed map) appears once for each.
+		static constexpr size_t c_TextureMapCount = 10;
 		std::array<AssetHandle, c_TextureMapCount> GetTextureMaps(const MaterialProperties& properties);
 
 		// Whether the material has a clear coat (Clearcoat above 0) and whether it is drawn as glass (Transmission above 0); unlit

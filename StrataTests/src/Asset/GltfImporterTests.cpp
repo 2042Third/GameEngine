@@ -663,7 +663,11 @@ TEST_SUITE("Asset.Gltf")
 		REQUIRE(colorTexture);
 		REQUIRE(dataTexture);
 		CHECK(properties.BaseColorMap == output.HandleOf("Texture/0/Color"));
-		CHECK(properties.MetallicRoughnessMap == output.HandleOf("Texture/0/Data"));
+		// glTF's packed metallic-roughness map: one texture in both maps, roughness in green and metallic in blue.
+		CHECK(properties.RoughnessMap == output.HandleOf("Texture/0/Data"));
+		CHECK(properties.MetallicMap == output.HandleOf("Texture/0/Data"));
+		CHECK(properties.RoughnessChannel == MaterialChannel::G);
+		CHECK(properties.MetallicChannel == MaterialChannel::B);
 		Ref<Texture> color = Texture::Deserialize(colorTexture->Data);
 		Ref<Texture> data = Texture::Deserialize(dataTexture->Data);
 		REQUIRE(color);

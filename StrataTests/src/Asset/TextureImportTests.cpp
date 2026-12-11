@@ -198,7 +198,20 @@ TEST_SUITE("Asset.TextureImport")
 		CHECK(grayData->GetSpecification().Grayscale);
 		CHECK(DecodeLevel(*grayData, 0)[0] == 200);
 		CHECK(Import(grayAlpha, data)->GetSpecification().Format == TextureFormat::BC7);
-		CHECK(Import(rgb, data)->GetSpecification().Format == TextureFormat::BC7);
+		// Data gray in its color channels (a texture library's roughness map saved as RGB, or opaque RGBA) is stored as one
+		// channel too; color that differs, or alpha that varies, keeps its channels.
+		const Ref<Texture> grayRGB = Import(rgb, data);
+		CHECK(grayRGB->GetSpecification().Format == TextureFormat::BC4);
+		CHECK(grayRGB->GetSpecification().Grayscale);
+		CHECK(DecodeLevel(*grayRGB, 0)[0] == 90);
+		CHECK(Import(Tests::CreateSolidPNG(8, 8, 70, 70, 70, 255), data)->GetSpecification().Format == TextureFormat::BC4);
+		CHECK(Import(Tests::CreateSolidPNG(8, 8, 70, 70, 70, 128), data)->GetSpecification().Format == TextureFormat::BC7);
+		const Ref<Texture> colored = Import(opaque, data);
+		CHECK(colored->GetSpecification().Format == TextureFormat::BC7);
+		CHECK_FALSE(colored->GetSpecification().Grayscale);
+		std::vector<uint8_t> almostGrayPixels(8 * 8 * 3, 90);
+		almostGrayPixels[8 * 8 * 3 - 1] = 91;
+		CHECK(Import(Tests::EncodePNG(8, 8, 3, almostGrayPixels), data)->GetSpecification().Format == TextureFormat::BC7);
 
 		// Uncompressed one-channel data keeps one byte per texel.
 		data.Compression = TextureCompression::Uncompressed;
@@ -207,6 +220,9 @@ TEST_SUITE("Asset.TextureImport")
 		CHECK(grayBytes->GetSpecification().Format == TextureFormat::R8);
 		CHECK(grayBytes->GetSpecification().Grayscale);
 		CHECK(grayBytes->GetMemoryUsage().Cpu == 8 * 8);
+		const Ref<Texture> grayRGBBytes = Import(rgb, data);
+		CHECK(grayRGBBytes->GetSpecification().Format == TextureFormat::R8);
+		CHECK(grayRGBBytes->GetMemoryUsage().Cpu == 8 * 8);
 
 		TextureImportSettings normalMap;
 		normalMap.Usage = TextureUsage::NormalMap;

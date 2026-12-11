@@ -20,6 +20,17 @@ namespace Strata
 		Blend  // Alpha-blended (rendered after opaque geometry, sorted back to front)
 	};
 
+	// The channel of a texture a material map reads its value from. A grayscale map reads the same in every channel (one-channel
+	// textures are sampled as (r, r, r, 1)), so only maps that pack several values need the right one: glTF's metallic-roughness
+	// map holds roughness in G and metallic in B, an ARM or ORM map occlusion in R, roughness in G and metallic in B.
+	enum class MaterialChannel : uint8_t
+	{
+		R = 0,
+		G,
+		B,
+		A
+	};
+
 	// PBR metallic-roughness parameters (glTF 2.0 model). Texture maps are optional; factors multiply them.
 	struct MaterialProperties
 	{
@@ -38,11 +49,18 @@ namespace Strata
 		glm::vec2 UVTiling = { 1.0f, 1.0f };
 		glm::vec2 UVOffset = { 0.0f, 0.0f };
 
-		AssetHandle BaseColorMap = UUID::Null();         // sRGB color (+ alpha)
-		AssetHandle MetallicRoughnessMap = UUID::Null(); // Linear: G = roughness, B = metallic (glTF packing)
-		AssetHandle NormalMap = UUID::Null();            // Tangent-space normal map
-		AssetHandle OcclusionMap = UUID::Null();         // Linear: R = ambient occlusion
-		AssetHandle EmissiveMap = UUID::Null();          // sRGB emissive color
+		// Roughness, metallic and occlusion each read one channel of their own map. The defaults follow glTF's packing, so one
+		// packed map (metallic-roughness, ARM, ORM) given to each slot reads right, and a grayscale map reads right in any channel.
+		// Shaders sample a texture two of these slots name once.
+		AssetHandle BaseColorMap = UUID::Null();  // sRGB color (+ alpha)
+		AssetHandle RoughnessMap = UUID::Null();  // Linear: roughness (times Roughness) in RoughnessChannel
+		MaterialChannel RoughnessChannel = MaterialChannel::G;
+		AssetHandle MetallicMap = UUID::Null();   // Linear: metallic (times Metallic) in MetallicChannel
+		MaterialChannel MetallicChannel = MaterialChannel::B;
+		AssetHandle NormalMap = UUID::Null();     // Tangent-space normal map
+		AssetHandle OcclusionMap = UUID::Null();  // Linear: ambient occlusion in OcclusionChannel
+		MaterialChannel OcclusionChannel = MaterialChannel::R;
+		AssetHandle EmissiveMap = UUID::Null();   // sRGB emissive color
 
 		// A clear coat over the base (KHR_materials_clearcoat): a second, dielectric specular layer (IOR 1.5) with its own
 		// roughness and normal; the light it reflects no longer reaches the base.
@@ -63,14 +81,17 @@ namespace Strata
 	};
 
 	// Material asset. Stored as JSON (".stmat"):
-	//   { "Strata": { "Format": "Material", "Version": 1 }, "Material": { "BaseColor": [1, 1, 1, 1], "Roughness": 0.5, ... } }
+	//   { "Strata": { "Format": "Material", "Version": 2 }, "Material": { "BaseColor": [1, 1, 1, 1], "Roughness": 0.5, ... } }
+	// Version 1 had one packed "MetallicRoughnessMap" (G = roughness, B = metallic), which reads as the same texture in
+	// RoughnessMap and MetallicMap with their default channels.
 	class Material : public Asset
 	{
 	public:
 		static AssetType GetStaticType() { return AssetType::Material; }
 		AssetType GetType() const override { return GetStaticType(); }
 
-		static constexpr uint32_t c_FormatVersion = 1;
+		// 2: separate roughness, metallic and occlusion maps, each with its channel.
+		static constexpr uint32_t c_FormatVersion = 2;
 
 		static Ref<Material> Create(const MaterialProperties& properties = {});
 		static Ref<Material> FromJson(const nlohmann::json& json, std::string* outError = nullptr, std::vector<std::string>* outWarnings = nullptr);
@@ -88,6 +109,7 @@ namespace Strata
 		// which is how renderers that keep a material's GPU data from frame to frame learn of them
 		// (SceneRenderer::MaterialResolution).
 		const MaterialProperties& GetProperties() const { return m_Properties; }
+		// The textures the material's maps name, each once.
 		std::vector<AssetHandle> GetTextureHandles() const;
 
 		// Reflection metadata of MaterialProperties (inspector, automation API, JSON conversion).

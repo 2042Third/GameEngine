@@ -2196,6 +2196,44 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.NormalMap.Warning").has_value());
 	}
 
+	TEST_CASE("The material editor flags a grayscale map in several slots, and its button keeps it only where its name says")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f }, WithFeatureProject("EditorAuthoringGrayscaleMaps"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle material = assets->FindAssetByPath("Materials/Feature.stmat");
+		REQUIRE(material.IsValid());
+		// A texture library's roughness map, put where glTF's packed map goes (both maps read it).
+		REQUIRE(FileSystem::WriteBytes(assets->GetAssetDirectory() / "Textures" / "Concrete_rough_1k.png",
+			Tests::EncodePNG(4, 4, 1, std::vector<uint8_t>(16, 120))));
+		assets->Scan();
+		const nlohmann::json set = editor.Run("material.set", { { "material", UUIDToJson(material) }, { "properties", {
+			{ "MetallicRoughnessMap", "Textures/Concrete_rough_1k.png" } } } });
+		REQUIRE(set["warnings"].size() == 1);
+		REQUIRE(editor.Context().SetInspectedAsset(material));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Fix").has_value(); }));
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> warning = UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning");
+		REQUIRE(warning.has_value());
+		CHECK(warning->Text == "Concrete_rough_1k is a grayscale image in Roughness Map and Metallic Map: each reads the same values, as if it were a "
+			"packed map (its values read as metalness too); keep it only in Roughness Map");
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.RoughnessMap.Warning").has_value());
+		// The channel rows read the maps: none without one.
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.RoughnessChannel.Inactive").has_value());
+
+		REQUIRE(editor.Click("AssetInspector.Material.MetallicMap.Fix"));
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const Ref<Material> loaded = AssetManager::GetAsset<Material>(material);
+			return loaded && !loaded->GetProperties().MetallicMap.IsValid();
+		}));
+		CHECK(AssetManager::GetAsset<Material>(material)->GetProperties().RoughnessMap == assets->FindAssetByPath("Textures/Concrete_rough_1k.png"));
+		UI::ItemProbe::Clear();
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning").has_value());
+		CHECK(UI::ItemProbe::Find("AssetInspector.Material.MetallicChannel.Inactive").has_value());
+	}
+
 	TEST_CASE("Clicking an asset in the Content Browser shows it in the Asset tab, and selecting an entity returns to the Inspector")
 	{
 		AuthoringEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAuthoringAssetTab"));

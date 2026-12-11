@@ -200,6 +200,12 @@ namespace Strata
 		if (type == AssetType::Material)
 		{
 			ScanProperties(Material::GetPropertyInfos(), *content, references);
+			// Version 1's packed map, which version 2 reads as its roughness and metallic maps.
+			if (const nlohmann::json* packed = JsonUtils::Find(*content, "MetallicRoughnessMap"))
+			{
+				if (const std::optional<UUID> handle = UUIDFromJson(*packed))
+					references.Add(*handle);
+			}
 		}
 		else if (type == AssetType::AnimationController)
 		{

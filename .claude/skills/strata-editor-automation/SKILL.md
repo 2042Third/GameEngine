@@ -500,10 +500,15 @@ everything collide again first; `scene.info` lists `physicsLayers`; `scene.setSe
 file and is one undo step (`edit.undo` restores the file and what entities show); entities using it show the change in
 the same frame. `"save": false` only previews the values in the loaded material (no file, no undo step) until a saving
 `material.set` saves them too; `material.get` says `"saved": false` meanwhile. Built-in materials and those imported
-with a model cannot be changed: make one with `material.create` and assign it. `material.set`, `material.create` and
-`material.get` return `warnings` for texture maps imported for another use than their slot reads (a Color texture as
-`NormalMap`, color in `MetallicRoughnessMap` or `OcclusionMap`): run each warning's `fix` (`{command, parameters}`, an
-`asset.setImportSettings` of the texture's `Usage`) and the warning is gone.
+with a model cannot be changed: make one with `material.create` and assign it. Roughness, metallic and occlusion each
+take their own map (`RoughnessMap`, `MetallicMap`, `OcclusionMap`) and the channel it is read from (`RoughnessChannel`
+G, `MetallicChannel` B, `OcclusionChannel` R by default: glTF's packing): a texture library's grayscale `_rough`,
+`_metal` and `_ao` maps go one into each, a packed `_arm` map into all three; a roughness or metallic map given to a
+material without one sets its factor to 1 unless the factor is given too (`MetallicRoughnessMap` sets both maps to glTF's
+packed map). `material.set`, `material.create` and `material.get` return `warnings`: `kind` `usage` for texture maps
+imported for another use than their slot reads (a Color texture as `NormalMap`, color in `RoughnessMap`), `grayscaleShared`
+for one grayscale image in several of the roughness, metallic and occlusion maps (each then reads the same values). Run
+each warning's `fix` (`{command, parameters}`) and the warning is gone.
 
 **Animation**: an imported model with skins or animations comes with a skeleton and clips as sub-assets; instantiated,
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,

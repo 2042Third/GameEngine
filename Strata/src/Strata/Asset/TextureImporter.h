@@ -85,8 +85,8 @@ namespace Strata
 
 		AssetType GetType() const override { return AssetType::Texture; }
 		std::vector<std::string> GetExtensions() const override;
-		// 5: FlipGreen.
-		uint32_t GetVersion() const override { return 5; }
+		// 5: FlipGreen. 6: data gray in its color channels is stored as one channel.
+		uint32_t GetVersion() const override { return 6; }
 		nlohmann::json GetDefaultSettings(const std::filesystem::path& sourcePath) const override;
 		// Usage, MaxSize, Filter, Wrap, GenerateMips, FlipVertically, FlipGreen, RemoveSun (TextureImportSettings).
 		std::vector<PropertyInfo> GetSettingsProperties() const override;
@@ -119,7 +119,8 @@ namespace Strata
 		// somewhere (`hasAlpha`):
 		//   Color      BC7SRGB; at Fast quality BC1SRGB when opaque (uncompressed: RGBA8SRGB)
 		//   NormalMap  BC5 (uncompressed: RGBA8)
-		//   Data       BC4 for one channel (grayscale), else BC7 (uncompressed: R8 for one channel, else RGBA8)
+		//   Data       BC4 for one channel (grayscale, or RGB(A) whose color channels are equal and which is opaque: Decode
+		//              stores those as one channel), else BC7 (uncompressed: R8 for one channel, else RGBA8)
 		//   HDR        RGBA16F
 		static TextureFormat ChooseFormat(const TextureImportSettings& settings, uint32_t channels, bool hasAlpha);
 	};

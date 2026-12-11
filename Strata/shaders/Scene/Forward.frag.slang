@@ -269,11 +269,11 @@ float3 ShadeGlobalIlluminationView(uint lightingView, SurfaceData surface, float
 // The lit surface's color: the sun with its shadow, the point and spot lights of the pixel's cluster (those with shadows
 // through their views, Include/LocalShadows.slang) and its rect lights (Include/AreaLights.slang, unshadowed), the reflection
 // probes' and the sky's image-based light (or the constant ambient)
-// and the emission, under the clear coat where the material has one. `roughness` is the perceptual roughness widened by
-// specular anti-aliasing (main); `diffuseWeight` is the share of the diffuse light the surface scatters (1 - its transmission
+// and the emission, under the clear coat where the material has one. `metallic` is the material's metalness times its map's,
+// `roughness` the perceptual roughness widened by specular anti-aliasing (main); `diffuseWeight` is the share of the diffuse light the surface scatters (1 - its transmission
 // in the glass variant; 1 elsewhere). The lighting debug views Indirect and AmbientOcclusion return only the indirect light and
 // the occlusion that darkens it.
-float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float4 metallicRoughness, float roughness, float3 shadingNormal, float occlusion,
+float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float metallic, float roughness, float3 shadingNormal, float occlusion,
 	MaterialData material, ClearcoatData coat, float diffuseWeight)
 {
 	SurfaceData surface;
@@ -282,7 +282,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float4 m
 	surface.View = GetViewVector(v_RelativePosition);
 	surface.Albedo = albedo;
 	surface.Alpha = baseAlpha;
-	surface.Metallic = clamp(material.Metallic * metallicRoughness.b, 0.0, 1.0);
+	surface.Metallic = metallic;
 	surface.Roughness = roughness;
 	surface.Occlusion = occlusion;
 	surface.Emissive = emissive;
@@ -540,14 +540,15 @@ void st_Main()
 #endif
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
-		float4 metallicRoughness = SampleMaterialTexture(material.MetallicRoughnessMap, uv);
+		MaterialMapValues maps = SampleMaterialMaps(material, uv, true);
+		float metallic = clamp(material.Metallic * maps.Metallic, 0.0, 1.0);
 		float3 shadingNormal = GetShadingNormal(material, uv, v_Normal, v_Tangent, st_FrontFacing);
 		// Specular anti-aliasing (MaterialParams.z): the lobe widened by the shading normal's change across the pixel. Derivatives
 		// only of the primitive's interpolants and textures, in a branch on its material (the same for a whole quad), before any
 		// discard: both draw paths shade alike.
-		float roughness = WidenRoughness(clamp(material.Roughness * metallicRoughness.g, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
+		float roughness = WidenRoughness(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
 			u_Frame.MaterialParams.z);
-		float occlusion = lerp(1.0, SampleMaterialTexture(material.OcclusionMap, uv).r, material.OcclusionStrength);
+		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength);
 		ClearcoatData coat;
 		coat.Strength = 0.0;
 		coat.Roughness = 0.0;
@@ -564,12 +565,11 @@ void st_Main()
 #ifdef ST_FORWARD_GLASS
 		float transmission = clamp(material.Transmission * SampleMaterialTexture(material.TransmissionMap, uv).r, 0.0, 1.0);
 		diffuseWeight = 1.0 - transmission;
-		float metallic = clamp(material.Metallic * metallicRoughness.b, 0.0, 1.0);
 		transmitted = TransmitLight(instance, material, shadingNormal, GetViewVector(v_RelativePosition), albedo, metallic, roughness, transmission);
 		if (coat.Strength > 0.0)
 			transmitted *= 1.0 - ClearcoatFresnel(coat, dot(coat.Normal, GetViewVector(v_RelativePosition)));
 #endif
-		color = ShadeLitSurface(albedo, baseColor.a, surfaceEmissive, metallicRoughness, roughness, shadingNormal, occlusion, material, coat,
+		color = ShadeLitSurface(albedo, baseColor.a, surfaceEmissive, metallic, roughness, shadingNormal, occlusion, material, coat,
 			diffuseWeight);
 	}
 	else if (lightingView == ST_LIGHTING_VIEW_AMBIENT_OCCLUSION || lightingView == ST_LIGHTING_VIEW_OPEN_SHARE)

@@ -20,6 +20,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 namespace Strata
 {
 
@@ -38,19 +40,23 @@ namespace Strata
 
 	}
 
-	const std::vector<TextureUsageMismatch>& MaterialEditor::GetMismatches(EditorContext& context, AssetHandle material, const MaterialProperties& properties)
+	const MaterialEditor::MismatchCache& MaterialEditor::GetWarnings(EditorContext& context, AssetHandle material, const MaterialProperties& properties)
 	{
 		const std::array<AssetHandle, MaterialGPU::c_TextureMapCount> maps = MaterialGPU::GetTextureMaps(properties);
-		const EditorAssetManager* assets = context.GetAssetManager();
+		EditorAssetManager* assets = context.GetAssetManager();
 		const uint64_t version = assets ? assets->GetChangeVersion() : 0;
-		if (m_Mismatches.Material != material || m_Mismatches.Maps != maps || m_Mismatches.AssetsVersion != version)
+		const uint64_t contentVersion = assets ? assets->GetContentVersion() : 0;
+		const bool loaded = !m_Mismatches.Shared.Pending.empty() && m_Mismatches.ContentVersion != contentVersion;
+		if (m_Mismatches.Material != material || m_Mismatches.Maps != maps || m_Mismatches.AssetsVersion != version || loaded)
 		{
 			m_Mismatches.Material = material;
 			m_Mismatches.Maps = maps;
 			m_Mismatches.AssetsVersion = version;
+			m_Mismatches.ContentVersion = contentVersion;
 			m_Mismatches.Mismatches = AssetEdit::FindTextureUsageMismatches(context, properties);
+			m_Mismatches.Shared = assets ? AssetEdit::FindGrayscaleSharedMaps(*assets, properties) : GrayscaleSharedMapCheck {};
 		}
-		return m_Mismatches.Mismatches;
+		return m_Mismatches;
 	}
 
 	void MaterialEditor::Draw(EditorPanelContext& panelContext, AssetHandle material, std::string_view probeKey)
@@ -95,14 +101,15 @@ namespace Strata
 
 		if (!UI::BeginPropertyTable("Material"))
 			return;
-		const std::vector<TextureUsageMismatch>& mismatches = GetMismatches(context, material, loaded->GetProperties());
+		const MismatchCache& warnings = GetWarnings(context, material, loaded->GetProperties());
 		for (const PropertyInfo& property : Material::GetPropertyInfos())
 		{
 			if (property.IsHidden() || property.IsTransient())
 				continue;
 			PropertyValue value = property.GetValue(&loaded->GetProperties());
 			const std::string probe = fmt::format("{}.{}", probeKey, property.Name);
-			UI::PropertyLabel(property.DisplayName, property.Tooltip, probe);
+			const std::string inactiveReason = property.GetInactiveReason(&loaded->GetProperties());
+			UI::PropertyLabel(property.DisplayName, property.Tooltip, probe, UI::PropertyLabelOptions { .InactiveReason = inactiveReason });
 			PropertyWidgetOptions options;
 			options.ProbeKey = probe;
 			ImGui::BeginDisabled(property.IsReadOnly() || imported);
@@ -128,7 +135,7 @@ namespace Strata
 			}
 
 			// A texture its slot reads as something else than it was imported as: what will go wrong, and the fix.
-			for (const TextureUsageMismatch& mismatch : mismatches)
+			for (const TextureUsageMismatch& mismatch : warnings.Mismatches)
 			{
 				if (mismatch.Property != property.Name || imported)
 					continue;
@@ -145,6 +152,34 @@ namespace Strata
 				{
 					RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "asset.setImportSettings",
 						{ { "asset", UUIDToJson(mismatch.Texture) }, { "settings", { { "Usage", TextureUsageToString(mismatch.Expected) } } } });
+				}
+			}
+
+			// A grayscale texture in several maps, under the first map it should leave: the fix keeps it only where it belongs.
+			for (const GrayscaleSharedMap& shared : warnings.Shared.Maps)
+			{
+				const auto first = std::find_if(shared.Properties.begin(), shared.Properties.end(), [&shared](const std::string& map) { return map != shared.Keep; });
+				if (imported || first == shared.Properties.end() || *first != property.Name)
+					continue;
+				const std::string message = AssetEdit::DescribeGrayscaleSharedMap(context, shared);
+				UI::PropertyLabel({});
+				ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
+				ImGui::TextWrapped("%s %s", Icons::TriangleAlert, message.c_str());
+				ImGui::PopStyleColor();
+				UI::ItemProbe::Record(fmt::format("{}.Warning", probe), true, 0, message);
+				const PropertyInfo* kept = FindMaterialProperty(shared.Keep);
+				const std::string fixLabel = fmt::format("Keep Only in {}", kept ? kept->DisplayName : shared.Keep);
+				const std::string fixId = fmt::format("{}.Fix", probe);
+				if (UI::ActionButton(fixId.c_str(), Icons::Eraser, fixLabel, "Clear the other maps that name this grayscale texture (material.set)"))
+				{
+					nlohmann::json cleared = nlohmann::json::object();
+					for (const std::string& map : shared.Properties)
+					{
+						if (map != shared.Keep)
+							cleared[map] = nullptr;
+					}
+					RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "material.set",
+						{ { "material", UUIDToJson(material) }, { "properties", std::move(cleared) } });
 				}
 			}
 		}

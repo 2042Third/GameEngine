@@ -35,9 +35,13 @@ TEST_SUITE("Renderer.Material")
 		properties.UVTiling = { 2.0f, 3.0f };
 		properties.UVOffset = { 0.5f, 0.25f };
 		properties.BaseColorMap = UUID(0x1001);
-		properties.MetallicRoughnessMap = UUID(0x1002);
+		properties.RoughnessMap = UUID(0x1002);
+		properties.RoughnessChannel = MaterialChannel::R;
+		properties.MetallicMap = UUID(0x100A);
+		properties.MetallicChannel = MaterialChannel::A;
 		properties.NormalMap = UUID(0x1003);
 		properties.OcclusionMap = UUID(0x1004);
+		properties.OcclusionChannel = MaterialChannel::G;
 		properties.EmissiveMap = UUID(0x1005);
 		properties.Clearcoat = 0.75f;
 		properties.ClearcoatRoughness = 0.125f;
@@ -78,10 +82,13 @@ TEST_SUITE("Renderer.Material")
 		CHECK(result.Thickness == properties.Thickness);
 		CHECK(result.AttenuationColor == properties.AttenuationColor);
 		CHECK(result.AttenuationDistance == properties.AttenuationDistance);
-		CHECK(loaded->GetTextureHandles() == std::vector<AssetHandle> { UUID(0x1001), UUID(0x1002), UUID(0x1003), UUID(0x1004), UUID(0x1005), UUID(0x1006),
-			UUID(0x1007), UUID(0x1008), UUID(0x1009) });
-		CHECK(MaterialGPU::GetTextureMaps(result) == std::array<AssetHandle, MaterialGPU::c_TextureMapCount> { UUID(0x1001), UUID(0x1002), UUID(0x1003),
-			UUID(0x1004), UUID(0x1005), UUID(0x1006), UUID(0x1007), UUID(0x1008), UUID(0x1009) });
+		CHECK(result.RoughnessChannel == MaterialChannel::R);
+		CHECK(result.MetallicChannel == MaterialChannel::A);
+		CHECK(result.OcclusionChannel == MaterialChannel::G);
+		CHECK(loaded->GetTextureHandles() == std::vector<AssetHandle> { UUID(0x1001), UUID(0x1002), UUID(0x100A), UUID(0x1003), UUID(0x1004), UUID(0x1005),
+			UUID(0x1006), UUID(0x1007), UUID(0x1008), UUID(0x1009) });
+		CHECK(MaterialGPU::GetTextureMaps(result) == std::array<AssetHandle, MaterialGPU::c_TextureMapCount> { UUID(0x1001), UUID(0x1002), UUID(0x100A),
+			UUID(0x1003), UUID(0x1004), UUID(0x1005), UUID(0x1006), UUID(0x1007), UUID(0x1008), UUID(0x1009) });
 		CHECK(loaded->Serialize() == source->Serialize());
 	}
 
@@ -169,6 +176,87 @@ TEST_SUITE("Renderer.Material")
 		CHECK(glm::vec3(data.Absorption) == glm::vec3(0.0f));
 		CHECK(data.Absorption.w == 0.04f); // Glass's F0, as every dielectric reflected before IOR set it
 		CHECK((MaterialGPU::GetFlags(loaded) & RenderData::c_CullMaterialTransparent) == 0u);
+	}
+
+	TEST_CASE("Version 1's packed metallic-roughness map reads as the same texture in both maps")
+	{
+		const nlohmann::json document = {
+			{ "Strata", { { "Format", "Material" }, { "Version", 1 } } },
+			{ "Material", { { "MetallicRoughnessMap", "0000000000002001" }, { "OcclusionMap", "0000000000002001" }, { "Roughness", 0.75f } } }
+		};
+		std::vector<std::string> warnings;
+		Ref<Material> material = Material::FromJson(document, nullptr, &warnings);
+		REQUIRE(material);
+		CHECK(warnings.empty());
+		const MaterialProperties& loaded = material->GetProperties();
+		CHECK(loaded.RoughnessMap == UUID(0x2001));
+		CHECK(loaded.MetallicMap == UUID(0x2001));
+		CHECK(loaded.OcclusionMap == UUID(0x2001));
+		// glTF's packing: roughness in green, metallic in blue, occlusion in red.
+		CHECK(loaded.RoughnessChannel == MaterialChannel::G);
+		CHECK(loaded.MetallicChannel == MaterialChannel::B);
+		CHECK(loaded.OcclusionChannel == MaterialChannel::R);
+		CHECK(loaded.Roughness == 0.75f);
+		// The texture is listed once, and what is saved now is version 2 without the packed slot.
+		CHECK(material->GetTextureHandles() == std::vector<AssetHandle> { UUID(0x2001) });
+		const nlohmann::json saved = material->Serialize();
+		CHECK(saved["Strata"]["Version"] == Material::c_FormatVersion);
+		CHECK_FALSE(saved["Material"].contains("MetallicRoughnessMap"));
+		CHECK(saved["Material"]["RoughnessChannel"] == "G");
+
+		// Version 2 has no packed slot: the name is an unknown property there.
+		nlohmann::json current = document;
+		current["Strata"]["Version"] = 2;
+		warnings.clear();
+		Ref<Material> unknown = Material::FromJson(current, nullptr, &warnings);
+		REQUIRE(unknown);
+		CHECK(warnings.size() == 1);
+		CHECK_FALSE(unknown->GetProperties().RoughnessMap.IsValid());
+
+		// A packed slot that names no texture leaves both maps empty; one that is not a handle is a warning.
+		nlohmann::json empty = document;
+		empty["Material"]["MetallicRoughnessMap"] = "0000000000000000";
+		warnings.clear();
+		Ref<Material> none = Material::FromJson(empty, nullptr, &warnings);
+		REQUIRE(none);
+		CHECK(warnings.empty());
+		CHECK_FALSE(none->GetProperties().RoughnessMap.IsValid());
+		CHECK_FALSE(none->GetProperties().MetallicMap.IsValid());
+		nlohmann::json broken = document;
+		broken["Material"]["MetallicRoughnessMap"] = { 1, 2 };
+		warnings.clear();
+		Ref<Material> brokenMaterial = Material::FromJson(broken, nullptr, &warnings);
+		REQUIRE(brokenMaterial);
+		CHECK(warnings.size() == 1);
+		CHECK_FALSE(brokenMaterial->GetProperties().RoughnessMap.IsValid());
+	}
+
+	TEST_CASE("The GPU data names each map and its channel")
+	{
+		MaterialProperties properties;
+		properties.RoughnessMap = UUID(0x3001);
+		properties.RoughnessChannel = MaterialChannel::R;
+		properties.MetallicMap = UUID(0x3002);
+		properties.MetallicChannel = MaterialChannel::A;
+		properties.OcclusionChannel = MaterialChannel::B;
+		Ref<Material> material = Material::Create(properties);
+		const RenderData::MaterialData data = MaterialGPU::Build(*material, [](AssetHandle handle, uint32_t missingIndex, uint32_t)
+		{
+			return handle.IsValid() ? static_cast<uint32_t>(static_cast<uint64_t>(handle) & 0xFFFFu) : missingIndex;
+		});
+		CHECK(data.RoughnessMap == 0x3001u);
+		CHECK(data.MetallicMap == 0x3002u);
+		CHECK(data.OcclusionMap == TextureTable::c_White);
+		CHECK(((data.MapChannels >> RenderData::c_MaterialRoughnessChannelShift) & 3u) == 0u);
+		CHECK(((data.MapChannels >> RenderData::c_MaterialMetallicChannelShift) & 3u) == 3u);
+		CHECK(((data.MapChannels >> RenderData::c_MaterialOcclusionChannelShift) & 3u) == 2u);
+
+		// Without maps every slot is the white texture (sampled once) and the channels are glTF's.
+		const RenderData::MaterialData plain = MaterialGPU::Build(*Material::Create(), [](AssetHandle, uint32_t missingIndex, uint32_t) { return missingIndex; });
+		CHECK(plain.RoughnessMap == TextureTable::c_White);
+		CHECK(plain.MetallicMap == TextureTable::c_White);
+		CHECK(plain.OcclusionMap == TextureTable::c_White);
+		CHECK(plain.MapChannels == ((1u << RenderData::c_MaterialRoughnessChannelShift) | (2u << RenderData::c_MaterialMetallicChannelShift)));
 	}
 
 	TEST_CASE("The clear coat and transmission keep to their ranges")
@@ -286,8 +374,8 @@ TEST_SUITE("Renderer.Material")
 	TEST_CASE("Material reflection describes every property")
 	{
 		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
-		CHECK(properties.size() == 29);
-		for (const char* name : { "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
+		CHECK(properties.size() == 33);
+		for (const char* name : { "RoughnessMap", "MetallicMap", "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
 		{
 			const PropertyInfo* map = FindProperty(properties, name);
 			REQUIRE(map);
@@ -305,5 +393,24 @@ TEST_SUITE("Renderer.Material")
 		CHECK(normalMap->Type == PropertyType::Asset);
 		CHECK(normalMap->AssetFilter == AssetType::Texture);
 		CHECK(FindProperty(properties, "Missing") == nullptr);
+		CHECK(FindProperty(properties, "MetallicRoughnessMap") == nullptr);
+
+		// Each map's channel: R, G, B or A, inactive without its map.
+		MaterialProperties values;
+		for (const auto& [channel, map] : { std::pair<const char*, AssetHandle MaterialProperties::*> { "RoughnessChannel", &MaterialProperties::RoughnessMap },
+			{ "MetallicChannel", &MaterialProperties::MetallicMap }, { "OcclusionChannel", &MaterialProperties::OcclusionMap } })
+		{
+			CAPTURE(channel);
+			const PropertyInfo* property = FindProperty(properties, channel);
+			REQUIRE(property);
+			CHECK(property->Type == PropertyType::Enum);
+			REQUIRE(property->EnumValues.size() == 4);
+			CHECK(property->EnumValues[3].Name == "A");
+			CHECK_FALSE(property->Tooltip.empty());
+			values.*map = UUID::Null();
+			CHECK_FALSE(property->GetInactiveReason(&values).empty());
+			values.*map = UUID(0x4001);
+			CHECK(property->GetInactiveReason(&values).empty());
+		}
 	}
 }
