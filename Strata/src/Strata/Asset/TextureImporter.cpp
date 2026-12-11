@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <span>
+#include <string_view>
 
 namespace Strata
 {
@@ -349,24 +351,48 @@ namespace Strata
 
 		bool directX = false;
 		const std::vector<std::string> tokens = GetNameTokens(FileSystem::ToUTF8(path.stem()), &directX);
-		auto any = [&tokens](std::initializer_list<std::string_view> names)
+		auto any = [&tokens](std::span<const std::string_view> names)
 		{
 			return std::any_of(tokens.begin(), tokens.end(), [names](const std::string& token)
 			{
 				return std::find(names.begin(), names.end(), std::string_view(token)) != names.end();
 			});
 		};
-		if (any({ "nor", "nrm", "norm", "normal", "normals", "normalmap", "nml", "normalgl", "normaldx" }) || (!tokens.empty() && tokens.back() == "n"))
+		constexpr std::string_view c_NormalNames[] = { "nor", "nrm", "norm", "normal", "normals", "normalmap", "nml", "normalgl", "normaldx" };
+		constexpr std::string_view c_DataNames[] = { "rough", "roughness", "metal", "metallic", "metalness", "occlusion", "ao", "orm", "arm", "rma", "mask",
+			"height", "displacement", "disp", "bump", "spec", "specular", "gloss", "glossiness" };
+		// The suffixes texture libraries end a map's name with for color ("metal_plate_diff_1k", "Bricks_Color", "T_Wall_BaseColor").
+		constexpr std::string_view c_ColorSuffixes[] = { "diff", "diffuse", "albedo", "col", "color", "colour", "basecolor", "emission",
+			"emissive" };
+		auto contains = [](std::span<const std::string_view> names, std::string_view token)
+		{
+			return std::find(names.begin(), names.end(), token) != names.end();
+		};
+		auto normal = [&settings, directX]()
 		{
 			settings.Usage = TextureUsage::NormalMap;
 			settings.FlipGreen = directX;
 			return settings;
-		}
-		if (any({ "rough", "roughness", "metal", "metallic", "metalness", "occlusion", "ao", "orm", "arm", "rma", "mask", "height", "displacement", "disp",
-			"bump", "spec", "specular", "gloss", "glossiness" }))
+		};
+		// The last token names the map ("metal_plate_diff_1k" is a color map of a metal plate): it wins over words inside the
+		// name. A name without a known suffix is read by any of its tokens.
+		if (!tokens.empty())
 		{
-			settings.Usage = TextureUsage::Data;
+			const std::string_view suffix = tokens.back();
+			if (contains(c_ColorSuffixes, suffix))
+				return settings;
+			if (contains(c_NormalNames, suffix) || suffix == "n")
+				return normal();
+			if (contains(c_DataNames, suffix))
+			{
+				settings.Usage = TextureUsage::Data;
+				return settings;
+			}
 		}
+		if (any(c_NormalNames))
+			return normal();
+		if (any(c_DataNames))
+			settings.Usage = TextureUsage::Data;
 		return settings;
 	}
 

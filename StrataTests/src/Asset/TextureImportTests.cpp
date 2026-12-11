@@ -605,7 +605,7 @@ TEST_SUITE("Asset.TextureImport")
 		CHECK_MESSAGE(stoppedAfter < 2.0, "The encode went on for ", stoppedAfter, " s after it was cancelled");
 	}
 
-	TEST_CASE("Texture names give their usage by their tokens, wherever they stand, and DirectX normal maps flip green")
+	TEST_CASE("Texture names give their usage by their suffix, else by any token, and DirectX normal maps flip green")
 	{
 		const struct
 		{
@@ -624,6 +624,26 @@ TEST_SUITE("Asset.TextureImport")
 			{ "wood_ao_1k.png", TextureUsage::Data, false },
 			{ "metal_plate_metallic_2048x2048.png", TextureUsage::Data, false },
 			{ "wood_diff_1k.png", TextureUsage::Color, false },
+			// The suffix wins over words inside the name (Poly Haven's and ambientCG's names).
+			{ "metal_plate_diff_1k.jpg", TextureUsage::Color, false },
+			{ "rusty_metal_grid_diff_1k.jpg", TextureUsage::Color, false },
+			{ "MetalPlates006_1K-JPG_Color.jpg", TextureUsage::Color, false },
+			{ "Metal_Mask_Albedo.png", TextureUsage::Color, false },
+			{ "rough_wood_col_2k.png", TextureUsage::Color, false },
+			{ "T_Normal_Stone_BaseColor.png", TextureUsage::Color, false },
+			{ "metal_plate_rough_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_metal_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_arm_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_ao_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_disp_4k.png", TextureUsage::Data, false },
+			{ "MetalPlates006_1K-JPG_AmbientOcclusion.jpg", TextureUsage::Data, false },
+			{ "MetalPlates006_1K-JPG_NormalGL.jpg", TextureUsage::NormalMap, false },
+			{ "metal_plate_nor_gl_1k.jpg", TextureUsage::NormalMap, false },
+			{ "metal_plate_nor_dx_1k.jpg", TextureUsage::NormalMap, true },
+			{ "Albedo_Normal.png", TextureUsage::NormalMap, false },
+			// Without a known suffix, any token still tells.
+			{ "Metal_Plate.png", TextureUsage::Data, false },
+			{ "Brick_Normal_01.png", TextureUsage::NormalMap, false },
 			{ "banner_1k.png", TextureUsage::Color, false },
 			{ "snow.png", TextureUsage::Color, false },
 			{ "n_logo.png", TextureUsage::Color, false }, // "n" counts only as the last token
