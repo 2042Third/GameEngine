@@ -133,6 +133,34 @@ that reads the keys themselves (`Input::IsKeyPressed`) still sees it. `Input::Ca
 `.strata/Saves` folder, beside the game's save files, and replace the project's bindings of those actions at every Play
 until the game saves others.
 
+## Saving the game
+
+`SaveData` (`#include "StrataScript/SaveData.h"`) keeps a game's progress in one save file, so you need no format of
+your own: values by key (ints, floats, strings and vectors) and records of entities (whether each is active, and where it
+is).
+
+```cpp
+SaveData save;
+save.SetInt("Level", level);
+save.SetVector("Checkpoint", player.GetTransform().GetWorldPosition());
+save.RecordEntities("Coin");                 // Every entity tagged Coin, and that these were all of them
+save.Write("Slot 1");
+
+SaveData loaded;
+if (loaded.Read("Slot 1"))                   // False, changing nothing, when there is no save (yet) or the file is damaged
+{
+	level = static_cast<int32_t>(loaded.GetInt("Level", 1)); // The fallback when the key is missing
+	loaded.RestoreEntities("Coin");          // Recorded coins as they were; coins collected before the save are removed
+}
+```
+
+Save at quiet moments (a checkpoint, a menu): writing and reading touch the disk before they return. `RecordEntity` and
+`RestoreEntities()` do the same for single entities (a door, a switch, a moved crate). Records find their entities by
+id, which the entities placed in the scene keep in every run; entities spawned while playing get new ids each run, so
+save what they stand for as values (how many, where). In the editor the saves are in the project's `.strata/Saves`
+folder; an exported game keeps them in the player's data folder. If your scripts already declare a `SaveData` of their
+own, rename it or write `::SaveData`: since 0.10.0 the SDK has one.
+
 ## Graphics options
 
 An options menu offers the project's Graphics Quality to players ([Graphics.md](Graphics.md)) through

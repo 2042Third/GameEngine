@@ -4,6 +4,7 @@
 #include "TestScripts.h"
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -337,6 +338,19 @@ public:
 			Expect(loaded.RestoreEntities() == 2, "RestoreEntities restores every recorded entity that exists");
 			Expect(loaded.RestoreEntities("Gem") == 0, "a tag the save never recorded changes nothing");
 			Expect(!loaded.RecordEntity(Entity()), "a null entity is not recorded");
+			// A tag list naming an entity without its record (text written elsewhere) leaves that entity as it is.
+			const Entity lone = Scene::CreateEntity("Lone");
+			lone.SetTag("Lone");
+			m_Lone = lone;
+			SaveData unrecorded;
+			std::array<char, 17> hex {};
+			const std::to_chars_result written = std::to_chars(hex.data(), hex.data() + 16, lone.GetID(), 16);
+			const std::string listOnly = "StrataSaveData 1\nt =Lone " + std::string(hex.data(), written.ptr) + "\n";
+			Expect(unrecorded.FromText(listOnly), "a tag list without records is read");
+			Expect(unrecorded.RestoreEntities("Lone") == 0, "a named entity without a record is not restored");
+			// The component handles' setters are const too, as the entity's are.
+			const Component transformValues = m_Kept.GetComponent("Transform");
+			Expect(transformValues.Set("Translation", glm::vec3(1.0f, 2.0f, 3.0f)), "a const component handle sets a property");
 
 			Expect(!loaded.Read("Missing") && loaded.GetInt("Coins", 0) == 2, "a missing save file changes nothing");
 			Expect(Game::WriteSaveFile("Damaged", std::string_view("StrataSaveData 1\ni =Coins x\n")), "WriteSaveFile(Damaged)");
@@ -346,6 +360,7 @@ public:
 		{
 			Expect(!m_Again.IsValid(), "the coin the save did not name is destroyed");
 			Expect(m_Kept.IsValid() && m_Hidden.IsValid(), "the recorded coins stay");
+			Expect(m_Lone.IsValid(), "an entity the save names without a record stays");
 			Done = true;
 		}
 	}
@@ -405,6 +420,7 @@ private:
 	Entity m_Hidden;
 	Entity m_Taken;
 	Entity m_Again;
+	Entity m_Lone;
 };
 
 ST_SCRIPT_CLASS(SaveDataChecks)
@@ -413,4 +429,54 @@ ST_SCRIPT_CLASS(SaveDataChecks)
 	ST_SCRIPT_FIELD(Failure);
 	ST_SCRIPT_FIELD(Frame);
 	ST_SCRIPT_FIELD(Done);
+}
+
+// SaveData across runs of one scene (the action audit's finding 11: collected coins stay gone after a restart). The first
+// run, without a save file, collects the coin named "Taken", pushes "Pushed" and saves; a fresh run of the scene restores
+// the save. The coins were made with the scene, so their ids are the same in both runs. Frame counts the updates.
+class SaveAcrossRuns : public CheckingScript
+{
+public:
+	int32_t Frame = 0;
+	bool Saved = false;
+	bool Restored = false;
+
+	void OnUpdate(float) override
+	{
+		Frame++;
+		if (Frame == 1)
+		{
+			SaveData loaded;
+			if (loaded.Read("AcrossRuns"))
+			{
+				Expect(loaded.RestoreEntities("Coin") == 2, "the second run restores the two coins the first one saved");
+				Restored = true;
+				return;
+			}
+			for (const Entity coin : Scene::FindEntitiesByTag("Coin"))
+			{
+				if (coin.GetName() == "Taken")
+					coin.Destroy();
+				else if (coin.GetName() == "Pushed")
+					coin.GetTransform().SetTranslation(glm::vec3(7.0f, 8.0f, 9.0f));
+			}
+		}
+		else if (Frame == 2 && !Restored)
+		{
+			// The collected coin is gone since the end of the last frame.
+			SaveData save;
+			Expect(save.RecordEntities("Coin") == 2, "the first run records the two coins left");
+			Expect(save.Write("AcrossRuns"), "the first run writes its save");
+			Saved = true;
+		}
+	}
+};
+
+ST_SCRIPT_CLASS(SaveAcrossRuns)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Frame);
+	ST_SCRIPT_FIELD(Saved);
+	ST_SCRIPT_FIELD(Restored);
 }

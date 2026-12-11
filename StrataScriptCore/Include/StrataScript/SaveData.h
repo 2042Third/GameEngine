@@ -126,20 +126,25 @@ namespace Strata
 		}
 
 		// Records every entity with the tag (RecordEntity), and that these were all of them: RestoreEntities(tag) removes the
-		// tag's entities the save does not name (a coin collected before the save). Returns how many it recorded.
+		// tag's entities the save does not name (a coin collected before the save). Every tagged entity is named, also one whose
+		// record could not be made (restoring leaves it as it is), so that restoring never removes an entity that existed.
+		// Recording the tag again replaces the list; records of entities that lost the tag since stay (Clear starts over).
+		// Returns how many it recorded.
 		size_t RecordEntities(std::string_view tag)
 		{
 			std::vector<uint64_t>& members = m_Tags[std::string(tag)];
 			members.clear();
+			size_t recorded = 0;
 			for (const Entity entity : Scene::FindEntitiesByTag(tag))
 			{
-				if (RecordEntity(entity))
-					members.push_back(entity.GetID());
+				members.push_back(entity.GetID());
+				recorded += RecordEntity(entity) ? 1 : 0;
 			}
-			return members.size();
+			return recorded;
 		}
 
-		// Gives every recorded entity that exists its recorded active state and local transform. Returns how many it restored.
+		// Gives every recorded entity that exists its recorded active state and local transform: every record this SaveData
+		// holds, those of entities recorded alone and through every tag. Returns how many it restored.
 		size_t RestoreEntities() const
 		{
 			size_t restored = 0;
@@ -148,8 +153,9 @@ namespace Strata
 			return restored;
 		}
 
-		// Restores the entities recorded with the tag and destroys (at the end of the frame) the entities with the tag that it
-		// did not record. Nothing happens for a tag the save never recorded. Returns how many it restored.
+		// Restores the entities recorded with the tag and destroys (at the end of the frame) the entities with the tag that the
+		// save does not name. A named entity without a record (RecordEntities could not make it, or text written elsewhere) stays
+		// as it is. Nothing happens for a tag the save never recorded. Returns how many it restored.
 		size_t RestoreEntities(std::string_view tag) const
 		{
 			const auto members = m_Tags.find(std::string(tag));
@@ -161,10 +167,13 @@ namespace Strata
 				bool listed = false;
 				for (const uint64_t id : members->second)
 					listed = listed || id == entity.GetID();
-				const auto record = m_Entities.find(entity.GetID());
-				if (!listed || record == m_Entities.end())
+				if (!listed)
+				{
 					entity.Destroy();
-				else
+					continue;
+				}
+				const auto record = m_Entities.find(entity.GetID());
+				if (record != m_Entities.end())
 					restored += Restore(entity, record->second) ? 1 : 0;
 			}
 			return restored;

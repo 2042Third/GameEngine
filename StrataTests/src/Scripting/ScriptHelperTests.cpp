@@ -5,6 +5,8 @@
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/SaveFiles.h"
 #include "Strata/Input/Input.h"
+#include "Strata/Scene/Components.h"
+#include "Strata/Scene/Scene.h"
 #include "TestHelpers.h"
 
 #include <filesystem>
@@ -44,13 +46,66 @@ TEST_SUITE("Scripting.Helpers")
 		RunFrames(scene, 4);
 		const ScriptSystem& system = GetScriptSystem(scene);
 		CHECK(GetField<bool>(system, entity, "SaveDataChecks", "Done"));
-		CheckScriptChecks(system, entity, "SaveDataChecks", 34);
+		CheckScriptChecks(system, entity, "SaveDataChecks", 38);
 		scene.OnRuntimeStop();
 
 		const std::optional<std::string> text = FileSystem::ReadText(root / "Saves" / "Progress.save");
 		REQUIRE(text);
 		CHECK(text->rfind("StrataSaveData 1\ni =Coins 2\ne ", 0) == 0);
 		CHECK(text->find("\nt =Coin ") != std::string::npos);
+	}
+
+	TEST_CASE("SaveData written in one run of a scene restores its entities in a fresh run: collected coins stay gone")
+	{
+		// The coins are the scene's own, so each run's copy gives them the same ids (the audit's restart after a save).
+		const std::filesystem::path root = CreateTemporaryDirectory("ScriptSaveAcrossRuns");
+		SaveDirectory saves(root / "Saves");
+		EngineServices::ScopedProvider<IGameSaves> provider(saves);
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Ref<Scene> edited = CreateRef<Scene>();
+		Entity saver = edited->CreateEntity("Saver");
+		AddScriptEntry(saver, "SaveAcrossRuns");
+		const glm::vec3 keptAt(1.0f, 0.0f, 0.0f);
+		Entity kept = edited->CreateEntity("Kept");
+		kept.GetComponent<TransformComponent>().Translation = keptAt;
+		kept.MarkModified<TransformComponent>();
+		Entity taken = edited->CreateEntity("Taken");
+		Entity pushed = edited->CreateEntity("Pushed");
+		for (Entity coin : { kept, taken, pushed })
+			coin.AddComponent<TagComponent>("Coin");
+
+		// The first run collects one coin, pushes another and saves.
+		{
+			Ref<Scene> play = Scene::Copy(edited);
+			play->OnRuntimeStart();
+			RunFrames(*play, 3);
+			const ScriptSystem& system = GetScriptSystem(*play);
+			const Entity script = play->GetEntityByUUID(saver.GetUUID());
+			CHECK(GetField<bool>(system, script, "SaveAcrossRuns", "Saved"));
+			CHECK_FALSE(GetField<bool>(system, script, "SaveAcrossRuns", "Restored"));
+			CheckScriptChecks(system, script, "SaveAcrossRuns", 2);
+			play->OnRuntimeStop();
+		}
+		REQUIRE(FileSystem::IsRegularFile(root / "Saves" / "AcrossRuns.save"));
+
+		// A fresh run starts with all three coins where the scene has them; the save takes it back to where it was.
+		Ref<Scene> play = Scene::Copy(edited);
+		REQUIRE(play->GetEntityByUUID(taken.GetUUID()));
+		play->OnRuntimeStart();
+		RunFrames(*play, 2);
+		const ScriptSystem& system = GetScriptSystem(*play);
+		const Entity script = play->GetEntityByUUID(saver.GetUUID());
+		CHECK(GetField<bool>(system, script, "SaveAcrossRuns", "Restored"));
+		CHECK_FALSE(GetField<bool>(system, script, "SaveAcrossRuns", "Saved"));
+		CheckScriptChecks(system, script, "SaveAcrossRuns", 1);
+		CHECK_FALSE(play->GetEntityByUUID(taken.GetUUID()));
+		const Entity pushedAgain = play->GetEntityByUUID(pushed.GetUUID());
+		REQUIRE(pushedAgain);
+		CHECK(pushedAgain.GetComponent<TransformComponent>().Translation == glm::vec3(7.0f, 8.0f, 9.0f));
+		const Entity keptAgain = play->GetEntityByUUID(kept.GetUUID());
+		REQUIRE(keptAgain);
+		CHECK(keptAgain.GetComponent<TransformComponent>().Translation == keptAt);
+		play->OnRuntimeStop();
 	}
 
 	TEST_CASE("Motion's LookAt and SmoothDamp behave as documented")
