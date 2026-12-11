@@ -100,7 +100,13 @@ namespace Strata::Math
 
 		// Below this cosine of the yaw (about 0.0006 degrees from +-90) the pitch and the roll turn about one axis: a float
 		// quaternion's rounding (about 1e-7 in each matrix element) would split them at random, so the pitch takes all of it.
+		// A larger threshold would steady the split further from 90, but giving the roll to the pitch changes the rotation by
+		// up to the yaw's distance from 90 times the roll (here at most 3e-5 radians): the angles must still give the rotation.
 		constexpr double c_GimbalCosine = 1e-5;
+
+		// Angles this close to +-180 degrees read as 180: a float quaternion's rounding puts a typed 180 a hair to either side,
+		// and -179.99999 would read as the opposite of what was typed (and narrow to -180.0f, outside (-180, 180]).
+		constexpr double c_HalfTurnSnapDegrees = 1e-4;
 
 		// An angle in degrees moved by whole turns into (-180, 180], without a negative zero.
 		double WrapDegrees(double angle)
@@ -108,6 +114,8 @@ namespace Strata::Math
 			double wrapped = angle - 360.0 * std::round(angle / 360.0);
 			if (wrapped <= -180.0)
 				wrapped += 360.0;
+			if (wrapped < -180.0 + c_HalfTurnSnapDegrees || wrapped > 180.0 - c_HalfTurnSnapDegrees)
+				wrapped = 180.0;
 			return wrapped + 0.0;
 		}
 

@@ -189,7 +189,7 @@ namespace Strata
 					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
 				transaction.TrackCreated(entity.GetUUID());
 				std::string error;
-				if (components && !ApplyComponents(entity, *components, &error))
+				if (components && !ApplyComponents(entity, *components, &error, &context.GetRotationHints()))
 					return RollBackEdit(transaction, error, EditorCommandError::InvalidParameters);
 				return FinishEdit(context, transaction, { { "id", UUIDToJson(entity.GetUUID()) } });
 			} });
@@ -749,7 +749,7 @@ namespace Strata
 				std::string error;
 				for (Entity entity : entities)
 				{
-					if (!ApplyComponents(entity, { { info->Name, values ? *values : nlohmann::json::object() } }, &error))
+					if (!ApplyComponents(entity, { { info->Name, values ? *values : nlohmann::json::object() } }, &error, &context.GetRotationHints()))
 						return RollBackEdit(transaction, error, EditorCommandError::InvalidParameters);
 				}
 				return FinishEdit(context, transaction);
@@ -836,7 +836,7 @@ namespace Strata
 				std::string error;
 				for (const Entity entity : entities)
 				{
-					if (!ApplyComponents(entity, { { info->Name, values } }, &error))
+					if (!ApplyComponents(entity, { { info->Name, values } }, &error, &context.GetRotationHints()))
 						return RollBackEdit(transaction, error, EditorCommandError::InvalidParameters);
 				}
 				const Entity first = entities.front();

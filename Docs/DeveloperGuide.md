@@ -4307,10 +4307,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   sets of them, and at a yaw of +-90 degrees only the difference of pitch and roll is defined, so the quaternion alone
   cannot say which were meant. `Math::QuatToEulerDegrees` reads them in double with atan2 forms (a yaw of 90 reads 90, not
   glm's 89.98), each within (-180, 180], choosing the set that turns least about X and Z (a yaw of 135 reads (0, 135, 0),
-  not (180, 45, 180)) and putting all of pitch - roll into the pitch at the lock. The angles last typed or dragged in the
-  Inspector are kept per entity and property (`EditorContext::GetRotationHints`, Unity's habit) and shown while they
-  still give the rotation (`RotationHints::Matches`, within 0.005 degrees): an undo, a gizmo or a script that turns the
-  entity otherwise shows its angles as read. `entity.get`'s `world.rotation.euler` and `input.sequence`'s world
+  not (180, 45, 180)) and putting all of pitch - roll into the pitch at the lock; a half turn reads 180, never -180. Near
+  the lock only pitch - roll is well defined from a float quaternion, so the angles as read may split it differently from
+  frame to frame while the rotation stays right. The angles last typed or dragged in the Inspector, and those commands
+  receive as Euler angles (`entity.create`, `component.add`, `component.set`, prefab instances' components: an agent's
+  typing, through `ApplyComponents`), are kept per entity and property (`EditorContext::GetRotationHints`, Unity's habit;
+  in memory only) and shown while they still give the rotation (`RotationHints::Matches`, within 0.005 degrees): an undo,
+  a gizmo or a script that turns the entity otherwise shows its angles as read. `entity.get`'s `world.rotation.euler` and `input.sequence`'s world
   observations report the same angles (`CommandUtils::DescribeWorldTransform(context, entity)`).
 - The inspectors show the selected entities or one asset (`EditorContext::SetInspectedAsset`, `selection.set {asset}`;
   the entities stay selected). Selecting an entity, deleting the asset or closing the project returns to the entities;

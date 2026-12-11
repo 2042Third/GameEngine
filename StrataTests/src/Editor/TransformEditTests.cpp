@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Editor/EditorContext.h"
+#include "Editor/RotationHints.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportToolSettings.h"
 
@@ -78,8 +79,49 @@ namespace
 
 }
 
+namespace
+{
+
+	constexpr uint64_t c_MaxHintsPlusOne = RotationHints::c_MaxHints + 1;
+
+}
+
 TEST_SUITE("Editor.TransformEdit")
 {
+	TEST_CASE("Rotation hints are found while their angles give the rotation, and dropped all at once at their cap")
+	{
+		RotationHints hints;
+		const UUID entity;
+		const glm::vec3 typed(45.0f, 90.0f, 45.0f);
+		const glm::quat rotation = Math::EulerDegreesToQuat(typed);
+		hints.Record(entity, "Transform", "Rotation", typed);
+		CHECK(hints.Find(entity, "Transform", "Rotation", rotation) == typed);
+		// Either sign of the quaternion, and within the match tolerance; not past it, nor for another property or entity.
+		CHECK(hints.Find(entity, "Transform", "Rotation", -rotation) == typed);
+		const auto turned = [&rotation](double degrees)
+		{
+			return glm::normalize(glm::angleAxis(static_cast<float>(glm::radians(degrees)), glm::vec3(1.0f, 0.0f, 0.0f)) * rotation);
+		};
+		CHECK(hints.Find(entity, "Transform", "Rotation", turned(RotationHints::c_MatchDegrees * 0.5)) == typed);
+		CHECK_FALSE(hints.Find(entity, "Transform", "Rotation", turned(RotationHints::c_MatchDegrees * 2.0)).has_value());
+		CHECK_FALSE(hints.Find(entity, "Transform", "Other", rotation).has_value());
+		CHECK_FALSE(hints.Find(UUID(), "Transform", "Rotation", rotation).has_value());
+		// Angles that are not numbers are never kept.
+		hints.Record(entity, "Transform", "Rotation", glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f));
+		CHECK(hints.Find(entity, "Transform", "Rotation", rotation) == typed);
+
+		// At the cap, a new entity's hint drops all the others (a session edits far fewer); an existing one's replaces it.
+		for (size_t index = 1; index < RotationHints::c_MaxHints; index++)
+			hints.Record(UUID(index), "Transform", "Rotation", glm::vec3(0.0f));
+		hints.Record(entity, "Transform", "Rotation", typed);
+		CHECK(hints.Find(entity, "Transform", "Rotation", rotation) == typed);
+		CHECK(hints.Find(UUID(1), "Transform", "Rotation", glm::quat(1.0f, 0.0f, 0.0f, 0.0f)).has_value());
+		hints.Record(UUID(c_MaxHintsPlusOne), "Transform", "Rotation", glm::vec3(0.0f));
+		CHECK_FALSE(hints.Find(entity, "Transform", "Rotation", rotation).has_value());
+		CHECK_FALSE(hints.Find(UUID(1), "Transform", "Rotation", glm::quat(1.0f, 0.0f, 0.0f, 0.0f)).has_value());
+		CHECK(hints.Find(UUID(c_MaxHintsPlusOne), "Transform", "Rotation", glm::quat(1.0f, 0.0f, 0.0f, 0.0f)).has_value());
+	}
+
 	TEST_CASE("World transforms convert to local ones under rotated and scaled parents")
 	{
 		const glm::mat4 world = Compose(glm::vec3(3.0f, -2.0f, 5.0f), glm::vec3(10.0f, 70.0f, -30.0f), glm::vec3(1.5f, 0.5f, 2.0f));

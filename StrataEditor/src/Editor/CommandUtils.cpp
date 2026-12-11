@@ -553,7 +553,7 @@ namespace Strata
 			return resolved;
 		}
 
-		bool ApplyComponents(Entity entity, const nlohmann::json& components, std::string* outError)
+		bool ApplyComponents(Entity entity, const nlohmann::json& components, std::string* outError, RotationHints* rotationHints)
 		{
 			auto fail = [outError](std::string message)
 			{
@@ -576,6 +576,7 @@ namespace Strata
 				// Validated like the inspector: no read-only or runtime properties; references must point at existing
 				// assets of the right type (handles or paths) and at entities of the scene. Null clears a reference.
 				nlohmann::json resolved = nlohmann::json::object();
+				std::vector<std::pair<std::string, glm::vec3>> eulerRotations;
 				for (const auto& [key, value] : values.items())
 				{
 					const PropertyInfo* property = info->FindProperty(key);
@@ -631,6 +632,12 @@ namespace Strata
 						if (const std::optional<PropertyValue> parsed = PropertyValueFromJson(*property, converted); parsed && !property->IsInRange(*parsed, &rangeError))
 							return fail(fmt::format("{}.{} {}", name, property->Name, rangeError));
 					}
+					if (property->Type == PropertyType::Quat)
+					{
+						const nlohmann::json* euler = value.is_object() && value.contains("Euler") ? &value["Euler"] : (value.is_array() && value.size() == 3 ? &value : nullptr);
+						if (euler && euler->is_array() && euler->size() == 3 && std::all_of(euler->begin(), euler->end(), [](const nlohmann::json& item) { return item.is_number(); }))
+							eulerRotations.emplace_back(property->Name, glm::vec3((*euler)[0].get<float>(), (*euler)[1].get<float>(), (*euler)[2].get<float>()));
+					}
 					resolved[property->Name] = std::move(converted);
 				}
 
@@ -640,6 +647,11 @@ namespace Strata
 				if (!ComponentAccess::Deserialize(*info, info->Get(registry, entity.GetHandle()), resolved, true, &error))
 					return fail(error);
 				info->MarkModified(registry, entity.GetHandle());
+				for (const auto& [property, angles] : eulerRotations)
+				{
+					if (rotationHints)
+						rotationHints->Record(entity.GetUUID(), info->Name, property, angles);
+				}
 			}
 			return true;
 		}

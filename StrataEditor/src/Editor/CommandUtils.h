@@ -29,6 +29,7 @@ namespace Strata
 	class EditorAssetManager;
 	class EditorContext;
 	class EntityTemplate;
+	class RotationHints;
 	class Scene;
 	class SceneEditTransaction;
 	struct AssetManagerStats;
@@ -91,8 +92,10 @@ namespace Strata
 
 		// Applies component values (as in scene files) to the entity, adding missing components. Validated like the
 		// inspector: unknown components or properties, read-only properties, invalid values and references to missing
-		// assets or entities fail (values before the failure may have been applied: roll back).
-		bool ApplyComponents(Entity entity, const nlohmann::json& components, std::string* outError);
+		// assets or entities fail (values before the failure may have been applied: roll back). Rotations given as Euler angles
+		// are recorded in `rotationHints` when given, so that entity.get and the Inspector read them back as sent (an agent's
+		// "typing").
+		bool ApplyComponents(Entity entity, const nlohmann::json& components, std::string* outError, RotationHints* rotationHints = nullptr);
 		// Instantiates a prefab or model as prefab.instantiate makes one instance (EditorPrefabCommands.cpp): under `parent`
 		// (null: the top level), its roots tracked as created by `transaction` and linked to the stored prefab
 		// (PrefabInstances::MarkSynced). Returns the roots; on failure none and the error (roll the transaction back).

@@ -8,6 +8,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <utility>
+
 using namespace Strata;
 
 namespace
@@ -104,6 +106,20 @@ TEST_SUITE("Math")
 				CHECK((read[axis] > -180.0f && read[axis] <= 180.0f));
 		}
 		CHECK(Math::QuatToEulerDegrees(glm::quat(0.0f, 0.0f, 0.0f, 0.0f)) == glm::vec3(0.0f));
+
+		// A half turn reads 180, never -180 (float rounding put a typed 180 just past it): the most common turn there is.
+		const std::pair<glm::vec3, glm::vec3> halfTurns[] = { { { 0.0f, 180.0f, 0.0f }, { 0.0f, 180.0f, 0.0f } }, { { 180.0f, 0.0f, 0.0f }, { 180.0f, 0.0f, 0.0f } },
+			{ { 0.0f, -180.0f, 0.0f }, { 0.0f, 180.0f, 0.0f } }, { { 0.0f, 0.0f, 180.0f }, { 0.0f, 0.0f, 180.0f } }, { { 0.0f, 0.0f, -180.0f }, { 0.0f, 0.0f, 180.0f } },
+			{ { 30.0f, 180.0f, 0.0f }, { 30.0f, 180.0f, 0.0f } } };
+		for (const auto& [angles, expected] : halfTurns)
+		{
+			CAPTURE(angles);
+			const glm::vec3 read = Math::QuatToEulerDegrees(Math::EulerDegreesToQuat(angles));
+			CAPTURE(read);
+			CHECK(Math::IsNearlyEqual(read, expected, 1e-3f));
+			for (glm::length_t axis = 0; axis < 3; axis++)
+				CHECK((read[axis] > -180.0f && read[axis] <= 180.0f));
+		}
 	}
 
 	TEST_CASE("LookRotation points -Z along the direction")

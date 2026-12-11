@@ -1386,6 +1386,55 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Z.Value") == "0");
 	}
 
+	TEST_CASE("Rotations typed for several entities, or sent as Euler angles by commands, read back as given; a child's world angles never take its local ones")
+	{
+		AuthoringEditor editor;
+		// Several entities typed together: each keeps the angles, which at a yaw of 90 only the hint gives back.
+		const std::vector<UUID> pair = { editor.Create("Left"), editor.Create("Right") };
+		editor.Context().SetSelection(pair);
+		editor.Frames(2);
+		editor.TypeNumber("Inspector.Transform.Rotation.X.Value", "45");
+		editor.TypeNumber("Inspector.Transform.Rotation.Y.Value", "90");
+		editor.TypeNumber("Inspector.Transform.Rotation.Z.Value", "45");
+		auto worldEuler = [&editor](UUID id)
+		{
+			const nlohmann::json euler = editor.Run("entity.get", { { "entity", UUIDToJson(id) }, { "world", true } })["world"]["rotation"]["euler"];
+			return glm::vec3(euler[0].get<float>(), euler[1].get<float>(), euler[2].get<float>());
+		};
+		for (UUID id : pair)
+		{
+			CAPTURE(id.ToString());
+			CHECK(Math::IsNearlyEqual(worldEuler(id), glm::vec3(45.0f, 90.0f, 45.0f), 1e-3f));
+		}
+
+		// An agent's component.set and entity.create with Euler angles are its typing.
+		const UUID lever = editor.Create("Lever", { { "components", { { "Transform", { { "Rotation", { { "Euler", { 30, 90, 15 } } } } } } } } });
+		CHECK(Math::IsNearlyEqual(worldEuler(lever), glm::vec3(30.0f, 90.0f, 15.0f), 1e-3f));
+		editor.Run("component.set", { { "entity", UUIDToJson(lever) }, { "component", "Transform" }, { "values", { { "Rotation", { 45, 90, 45 } } } } });
+		CHECK(Math::IsNearlyEqual(worldEuler(lever), glm::vec3(45.0f, 90.0f, 45.0f), 1e-3f));
+		editor.Context().Select(lever);
+		editor.Frames(2);
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.X.Value") == "45");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Z.Value") == "45");
+		// A quaternion sent is no typing: the angles are read from it (45 degrees about Y).
+		editor.Run("component.set", { { "entity", UUIDToJson(lever) }, { "component", "Transform" }, { "values", { { "Rotation", { 0, 0.38268343, 0, 0.92387953 } } } } });
+		CHECK(Math::IsNearlyEqual(worldEuler(lever), glm::vec3(0.0f, 45.0f, 0.0f), 1e-3f));
+
+		// A child keeps its typed local angles, but its world angles under a parent turned 30 degrees about X are its world
+		// rotation's own.
+		const UUID parent = editor.Create("Parent", { { "components", { { "Transform", { { "Rotation", { 30, 0, 0 } } } } } } });
+		const UUID child = editor.Create("Child", { { "parent", UUIDToJson(parent) }, { "components", { { "Transform", { { "Rotation", { 45, 90, 45 } } } } } } });
+		const glm::quat world = Math::EulerDegreesToQuat({ 30.0f, 0.0f, 0.0f }) * Math::EulerDegreesToQuat({ 45.0f, 90.0f, 45.0f });
+		const glm::vec3 childWorld = worldEuler(child);
+		CHECK(std::abs(glm::dot(Math::EulerDegreesToQuat(childWorld), world)) > 1.0f - 1e-5f);
+		CHECK_FALSE(Math::IsNearlyEqual(childWorld, glm::vec3(45.0f, 90.0f, 45.0f), 1.0f));
+		editor.Context().Select(child);
+		editor.Frames(2);
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.X.Value") == "45");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Y.Value") == "90");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Z.Value") == "45");
+	}
+
 	TEST_CASE("At a laptop's window size the Inspector shows values and labels whole")
 	{
 		// A maximized 1920x1080 display at 125%: a 1536x864 window of UI units, drawn at 1.5625 (the reviewers' check).
