@@ -286,7 +286,7 @@ namespace Strata
 			{
 				if (requests[index].TransformOnly || !requests[index].Components || roots[index].empty())
 					continue;
-				if (!ApplyComponents(roots[index].front(), *requests[index].Components, &error))
+				if (!ApplyComponents(roots[index].front(), *requests[index].Components, &error, &context.GetRotationHints()))
 					return RollBackEdit(transaction, fmt::format("Instance {}: {}", index, error), EditorCommandError::InvalidParameters);
 			}
 			SceneEdit::NameNumbers numbers;
@@ -379,7 +379,7 @@ namespace Strata
 				for (Entity root : roots)
 					ids.push_back(UUIDToJson(root.GetUUID()));
 				std::string error;
-				if (components && !roots.empty() && !ApplyComponents(roots.front(), *components, &error))
+				if (components && !roots.empty() && !ApplyComponents(roots.front(), *components, &error, &context.GetRotationHints()))
 					return RollBackEdit(transaction, error, EditorCommandError::InvalidParameters);
 				// A second instance among the same siblings: "Crate (1)". The root's name is the instance's own, so the number does not
 				// make it differ from its prefab.

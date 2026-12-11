@@ -11,6 +11,7 @@
 #include "Editor/ProjectMigration.h"
 #include "Editor/ProjectTemplates.h"
 #include "Editor/RecentProjects.h"
+#include "Editor/RotationHints.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ScriptBuild.h"
 #include "Editor/ScriptSources.h"
@@ -464,6 +465,9 @@ namespace Strata
 		//////////////////////////////////////////////////////////////////////////
 
 		UndoStack& GetUndoStack() { return m_UndoStack; }
+		// The Euler angles last typed or dragged for rotations, which the Inspector and entity.get read back as entered.
+		RotationHints& GetRotationHints() { return m_RotationHints; }
+		const RotationHints& GetRotationHints() const { return m_RotationHints; }
 		// The prefab instances of the edited scene and their prefabs (updates after prefab changes, modified marks).
 		PrefabSync& GetPrefabSync() { return m_PrefabSync; }
 		// What the world cook read this session (world.cook, exports), for the open project. Cooks share it: one that runs
@@ -942,6 +946,7 @@ namespace Strata
 		// Declared before the undo stack it observes, so the stack never outlives it.
 		Scope<SceneRecovery> m_Recovery;
 		UndoStack m_UndoStack;
+		RotationHints m_RotationHints;
 		PrefabSync m_PrefabSync;
 		OverrideUpkeepStats m_OverrideUpkeep;
 		Scope<ThumbnailCache> m_Thumbnails;

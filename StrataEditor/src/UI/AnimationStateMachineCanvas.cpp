@@ -20,6 +20,7 @@
 #include <cfloat>
 #include <cmath>
 #include <limits>
+#include <span>
 
 namespace Strata
 {
@@ -33,6 +34,10 @@ namespace Strata
 		constexpr float c_MinStateWidth = AnimationGraphEdit::c_MinStateWidth;
 		constexpr float c_EntryStripWidth = AnimationGraphEdit::c_EntryStripWidth;
 		constexpr float c_AnyStateGap = 80.0f;     // Between the "Any state" box and the states below it
+		constexpr float c_AnyStateInset = 20.0f;   // How far left of its target a transition from any state comes down
+		constexpr float c_RouteInset = 16.0f;      // How far beside its states a routed transition runs (right of them)
+		constexpr float c_RouteLeftInset = 40.0f;  // Left of them: beyond the lines transitions from any state come down
+		constexpr float c_RouteSpread = 6.0f;      // Between the lanes of routed transitions, so that they do not run as one
 		constexpr float c_ArrowWidth = 3.0f;       // Esoterica's s_transitionArrowWidth
 		constexpr float c_ArrowHeadLength = 10.0f;
 		constexpr float c_TransitionOffset = 8.0f; // Esoterica's s_transitionArrowOffset
@@ -72,6 +77,57 @@ namespace Strata
 			const float lengthSquared = glm::dot(segment, segment);
 			const float t = lengthSquared > 0.0f ? std::clamp(glm::dot(point - start, segment) / lengthSquared, 0.0f, 1.0f) : 0.0f;
 			return glm::length(point - (start + segment * t));
+		}
+
+		float DistanceToPath(const glm::vec2& point, std::span<const glm::vec2> path)
+		{
+			float distance = std::numeric_limits<float>::max();
+			for (size_t index = 1; index < path.size(); index++)
+				distance = std::min(distance, DistanceToSegment(point, path[index - 1], path[index]));
+			return distance;
+		}
+
+		// Whether the segment passes through the inside of the box (Liang-Barsky clipping); running along a border does not.
+		bool SegmentCrossesBox(const glm::vec2& start, const glm::vec2& end, const glm::vec2& min, const glm::vec2& max)
+		{
+			const glm::vec2 delta = end - start;
+			float enter = 0.0f;
+			float leave = 1.0f;
+			for (glm::length_t axis = 0; axis < 2; axis++)
+			{
+				if (std::abs(delta[axis]) < 1e-6f)
+				{
+					if (start[axis] <= min[axis] || start[axis] >= max[axis])
+						return false;
+					continue;
+				}
+				float atMin = (min[axis] - start[axis]) / delta[axis];
+				float atMax = (max[axis] - start[axis]) / delta[axis];
+				if (atMin > atMax)
+					std::swap(atMin, atMax);
+				enter = std::max(enter, atMin);
+				leave = std::min(leave, atMax);
+				if (enter >= leave)
+					return false;
+			}
+			return true;
+		}
+
+		// The point halfway along a route.
+		glm::vec2 GetPathMiddle(std::span<const glm::vec2> path)
+		{
+			float length = 0.0f;
+			for (size_t index = 1; index < path.size(); index++)
+				length += glm::length(path[index] - path[index - 1]);
+			float left = length * 0.5f;
+			for (size_t index = 1; index < path.size(); index++)
+			{
+				const float segment = glm::length(path[index] - path[index - 1]);
+				if (segment > 0.0f && left <= segment)
+					return path[index - 1] + (path[index] - path[index - 1]) * (left / segment);
+				left -= segment;
+			}
+			return path.empty() ? glm::vec2(0.0f) : path.back();
 		}
 
 		// Esoterica's ImGuiX::DrawArrow: a line with a filled head at its end.
@@ -153,10 +209,9 @@ namespace Strata
 		{
 			if (transition.Id != id)
 				continue;
-			glm::vec2 start;
-			glm::vec2 end;
-			GetArrow(transition, start, end);
-			return CanvasToScreen((start + end) * 0.5f);
+			std::array<glm::vec2, c_MaxPathPoints> path;
+			const size_t count = GetPath(transition, path);
+			return CanvasToScreen(GetPathMiddle(std::span<const glm::vec2>(path.data(), count)));
 		}
 		return std::nullopt;
 	}
@@ -173,6 +228,7 @@ namespace Strata
 		m_StateIndex.clear();
 		m_Transitions.clear();
 		m_Dragged.clear();
+		m_Routes.clear();
 		const float textToUnits = AnimationGraphCanvas::c_UnitsPerText / std::max(1.0f, ImGui::GetFontSize());
 		auto measure = [textToUnits](const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x * textToUnits; };
 
@@ -246,6 +302,17 @@ namespace Strata
 			minimum = glm::min(minimum, state.Position);
 			maximum = glm::max(maximum, state.Position + state.Size);
 		}
+		// Routes around the states (lanes below and beside them) are part of what is shown.
+		for (const TransitionLayout& transition : m_Transitions)
+		{
+			std::array<glm::vec2, c_MaxPathPoints> path;
+			const size_t count = GetPath(transition, path);
+			for (size_t corner = 0; corner < count; corner++)
+			{
+				minimum = glm::min(minimum, path[corner]);
+				maximum = glm::max(maximum, path[corner]);
+			}
+		}
 		if (m_States.empty())
 			minimum = maximum = glm::vec2(0.0f);
 		AnimationGraphCanvas::FitBox(minimum, maximum, canvasSize, m_Unit, view.Offset, view.Zoom);
@@ -254,7 +321,8 @@ namespace Strata
 	void AnimationStateMachineCanvas::GetArrow(const TransitionLayout& transition, glm::vec2& outStart, glm::vec2& outEnd) const
 	{
 		// Esoterica's GetConnectionPointsBetweenStateMachineNodes: the borders' points nearest the middle between the boxes,
-		// then the arrow moved to its left so that a transition back runs beside it.
+		// then the arrow moved to its left so that a transition back runs beside it, its ends kept on the borders (an arrow
+		// between corners, of states in other rows and columns, would otherwise end beside its target).
 		const glm::vec2 fromMin = GetStatePosition(transition.From);
 		const glm::vec2 fromMax = fromMin + m_States[transition.From].Size;
 		const glm::vec2 toMin = GetStatePosition(transition.To);
@@ -267,8 +335,177 @@ namespace Strata
 		if (length <= 0.0f)
 			return;
 		const glm::vec2 offset = glm::vec2(direction.y, -direction.x) / length * c_TransitionOffset;
-		outStart += offset;
-		outEnd += offset;
+		outStart = GetClosestPointOnBorder(fromMin, fromMax, outStart + offset);
+		outEnd = GetClosestPointOnBorder(toMin, toMax, outEnd + offset);
+	}
+
+	std::vector<ImVec2> AnimationStateMachineCanvas::FindTransitionPath(std::string_view id) const
+	{
+		std::vector<ImVec2> points;
+		for (const TransitionLayout& transition : m_Transitions)
+		{
+			if (transition.Id != id)
+				continue;
+			std::array<glm::vec2, c_MaxPathPoints> path;
+			const size_t count = GetPath(transition, path);
+			for (size_t corner = 0; corner < count; corner++)
+				points.push_back(CanvasToScreen(path[corner]));
+			break;
+		}
+		return points;
+	}
+
+	std::optional<std::pair<ImVec2, ImVec2>> AnimationStateMachineCanvas::FindStateBox(std::string_view id) const
+	{
+		const auto state = m_StateIndex.find(std::string(id));
+		if (state == m_StateIndex.end())
+			return std::nullopt;
+		const glm::vec2 min = GetStatePosition(state->second);
+		return std::make_pair(CanvasToScreen(min), CanvasToScreen(min + m_States[state->second].Size));
+	}
+
+	size_t AnimationStateMachineCanvas::GetPath(const TransitionLayout& transition, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const
+	{
+		bool stale = m_Routes.size() != m_Transitions.size() || m_RoutedPositions.size() != m_States.size();
+		for (size_t state = 0; state < m_States.size() && !stale; state++)
+			stale = GetStatePosition(state) != m_RoutedPositions[state];
+		if (stale)
+		{
+			ST_PROFILE_SCOPE("AnimationStateMachineCanvas::RouteTransitions");
+			m_RoutedPositions.resize(m_States.size());
+			for (size_t state = 0; state < m_States.size(); state++)
+				m_RoutedPositions[state] = GetStatePosition(state);
+			m_Routes.resize(m_Transitions.size());
+			for (size_t index = 0; index < m_Transitions.size(); index++)
+				m_Routes[index].Count = ComputePath(m_Transitions[index], m_Routes[index].Points);
+		}
+		const size_t index = static_cast<size_t>(&transition - m_Transitions.data());
+		outPoints = m_Routes[index].Points;
+		return m_Routes[index].Count;
+	}
+
+	bool AnimationStateMachineCanvas::CrossesOtherState(const std::array<glm::vec2, c_MaxPathPoints>& points, size_t count, uint32_t from, uint32_t to) const
+	{
+		for (size_t state = 0; state < m_States.size(); state++)
+		{
+			if (state == from || state == to)
+				continue;
+			// A unit inside the border: a route may run along it, not through.
+			const glm::vec2 min = GetStatePosition(state) + glm::vec2(1.0f);
+			const glm::vec2 max = GetStatePosition(state) + m_States[state].Size - glm::vec2(1.0f);
+			for (size_t corner = 1; corner < count; corner++)
+			{
+				if (SegmentCrossesBox(points[corner - 1], points[corner], min, max))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	size_t AnimationStateMachineCanvas::RouteAround(const TransitionLayout& transition, size_t ordinal, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const
+	{
+		const glm::vec2 fromMin = GetStatePosition(transition.From);
+		const glm::vec2 fromMax = fromMin + m_States[transition.From].Size;
+		const glm::vec2 toMin = GetStatePosition(transition.To);
+		const glm::vec2 toMax = toMin + m_States[transition.To].Size;
+		const float fromMiddle = (fromMin.y + fromMax.y) * 0.5f;
+		const float toMiddle = (toMin.y + toMax.y) * 0.5f;
+		// Routed transitions take lanes a little apart, so that two never run along one line.
+		const float spread = static_cast<float>(ordinal % 4) * c_RouteSpread;
+
+		// Beside both states: out of one side of the source, along a lane right (else left) of both, into the same side of the
+		// target (states of one column, such as a hit leading back to the state above it).
+		for (const bool right : { true, false })
+		{
+			const float lane = right ? std::max(fromMax.x, toMax.x) + c_RouteInset + spread : std::min(fromMin.x, toMin.x) - c_RouteLeftInset - spread;
+			outPoints[0] = glm::vec2(right ? fromMax.x : fromMin.x, fromMiddle);
+			outPoints[1] = glm::vec2(lane, fromMiddle);
+			outPoints[2] = glm::vec2(lane, toMiddle);
+			outPoints[3] = glm::vec2(right ? toMax.x : toMin.x, toMiddle);
+			if (!CrossesOtherState(outPoints, 4, transition.From, transition.To))
+				return 4;
+		}
+
+		// Under every state: out of the source's side, along a lane below the lowest state, and up beside the target into its
+		// side (a transition back to the first column across the states between).
+		float bottom = std::numeric_limits<float>::lowest();
+		for (size_t state = 0; state < m_States.size(); state++)
+		{
+			if (!m_States[state].IsAnyState)
+				bottom = std::max(bottom, GetStatePosition(state).y + m_States[state].Size.y);
+		}
+		const float lane = bottom + c_AnyStateGap * 0.5f + spread;
+		for (const bool exitRight : { true, false })
+		{
+			for (const bool enterRight : { false, true })
+			{
+				const float exitX = exitRight ? fromMax.x + c_RouteInset + spread : fromMin.x - c_RouteLeftInset - spread;
+				const float enterX = enterRight ? toMax.x + c_RouteInset + spread : toMin.x - c_RouteLeftInset - spread;
+				outPoints[0] = glm::vec2(exitRight ? fromMax.x : fromMin.x, fromMiddle);
+				outPoints[1] = glm::vec2(exitX, fromMiddle);
+				outPoints[2] = glm::vec2(exitX, lane);
+				outPoints[3] = glm::vec2(enterX, lane);
+				outPoints[4] = glm::vec2(enterX, toMiddle);
+				outPoints[5] = glm::vec2(enterRight ? toMax.x : toMin.x, toMiddle);
+				if (!CrossesOtherState(outPoints, 6, transition.From, transition.To))
+					return 6;
+			}
+		}
+		return 0;
+	}
+
+	size_t AnimationStateMachineCanvas::ComputePath(const TransitionLayout& transition, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const
+	{
+		if (!m_States[transition.From].IsAnyState)
+		{
+			GetArrow(transition, outPoints[0], outPoints[1]);
+			if (!CrossesOtherState(outPoints, 2, transition.From, transition.To))
+				return 2;
+			const size_t ordinal = static_cast<size_t>(&transition - m_Transitions.data());
+			if (const size_t routed = RouteAround(transition, ordinal, outPoints))
+				return routed;
+			// Nothing is clear (states packed around both): the arrow, as before.
+			GetArrow(transition, outPoints[0], outPoints[1]);
+			return 2;
+		}
+		// The "Any state" box sits above every state (RebuildLayout): its transitions leave its bottom for a lane between it and
+		// the states, as wires go around nodes, instead of cutting across the states between it and their targets.
+		const glm::vec2 anyMin = GetStatePosition(transition.From);
+		const glm::vec2 anyMax = anyMin + m_States[transition.From].Size;
+		const glm::vec2 toMin = GetStatePosition(transition.To);
+		const glm::vec2 toMax = toMin + m_States[transition.To].Size;
+		const float lane = anyMax.y + c_AnyStateGap * 0.5f;
+		const float start = (anyMin.x + anyMax.x) * 0.5f;
+		outPoints[0] = glm::vec2(start, anyMax.y);
+		outPoints[1] = glm::vec2(start, lane);
+		const float middle = (toMin.x + toMax.x) * 0.5f;
+		bool blocked = false;
+		for (size_t index = 0; index < m_States.size() && !blocked; index++)
+		{
+			if (index == transition.To || m_States[index].IsAnyState)
+				continue;
+			const glm::vec2 min = GetStatePosition(index);
+			const glm::vec2 max = min + m_States[index].Size;
+			blocked = middle >= min.x && middle <= max.x && max.y > lane && min.y < toMin.y;
+		}
+		if (!blocked)
+		{
+			outPoints[2] = glm::vec2(middle, lane);
+			outPoints[3] = glm::vec2(middle, toMin.y);
+			return 4;
+		}
+		const float side = toMin.x - c_AnyStateInset;
+		const float height = (toMin.y + toMax.y) * 0.5f;
+		outPoints[2] = glm::vec2(side, lane);
+		outPoints[3] = glm::vec2(side, height);
+		outPoints[4] = glm::vec2(toMin.x, height);
+		return 5;
+	}
+
+	void AnimationStateMachineCanvas::Tidy()
+	{
+		if (!m_MachineNode.empty())
+			Request("layout", { { "machine", m_MachineNode } });
 	}
 
 	void AnimationStateMachineCanvas::UpdateHover(const ImVec2& mouse)
@@ -289,12 +526,14 @@ namespace Strata
 		const float reach = c_HitDistance * std::max(1.0f, m_Unit);
 		for (size_t index = 0; index < m_Transitions.size(); index++)
 		{
-			glm::vec2 start;
-			glm::vec2 end;
-			GetArrow(m_Transitions[index], start, end);
-			const ImVec2 screenStart = CanvasToScreen(start);
-			const ImVec2 screenEnd = CanvasToScreen(end);
-			if (DistanceToSegment(point, glm::vec2(screenStart.x, screenStart.y), glm::vec2(screenEnd.x, screenEnd.y)) <= reach)
+			std::array<glm::vec2, c_MaxPathPoints> path;
+			const size_t count = GetPath(m_Transitions[index], path);
+			for (size_t corner = 0; corner < count; corner++)
+			{
+				const ImVec2 screen = CanvasToScreen(path[corner]);
+				path[corner] = glm::vec2(screen.x, screen.y);
+			}
+			if (DistanceToPath(point, std::span<const glm::vec2>(path.data(), count)) <= reach)
 			{
 				m_HoveredTransition = static_cast<int32_t>(index);
 				return;
@@ -530,12 +769,20 @@ namespace Strata
 		for (size_t index = 0; index < m_Transitions.size(); index++)
 		{
 			const TransitionLayout& transition = m_Transitions[index];
-			glm::vec2 start;
-			glm::vec2 end;
-			GetArrow(transition, start, end);
-			const ImVec2 from = CanvasToScreen(start);
-			const ImVec2 to = CanvasToScreen(end);
-			if (!Overlaps(ImMin(from, to), ImMax(from, to), m_CanvasMin, m_CanvasMax))
+			std::array<glm::vec2, c_MaxPathPoints> path;
+			const size_t count = GetPath(transition, path);
+			std::array<ImVec2, c_MaxPathPoints> points;
+			ImVec2 boundsMin(FLT_MAX, FLT_MAX);
+			ImVec2 boundsMax(-FLT_MAX, -FLT_MAX);
+			for (size_t corner = 0; corner < count; corner++)
+			{
+				points[corner] = CanvasToScreen(path[corner]);
+				boundsMin = ImMin(boundsMin, points[corner]);
+				boundsMax = ImMax(boundsMax, points[corner]);
+			}
+			const ImVec2 from = points[count - 2];
+			const ImVec2 to = points[count - 1];
+			if (!Overlaps(boundsMin, boundsMax, m_CanvasMin, m_CanvasMax))
 				continue;
 			m_DrawnTransitions++;
 			const bool selected = IsSelected(transition.Id);
@@ -546,6 +793,8 @@ namespace Strata
 			if (debug && !hovered && !selected)
 				color = colors.Success;
 			const bool wide = selected || debug.has_value();
+			for (size_t corner = 1; corner + 1 < count; corner++)
+				drawList.AddLine(points[corner - 1], points[corner], UI::ToColorU32(color), wide ? width * 1.5f : width);
 			DrawArrow(drawList, from, to, UI::ToColorU32(color), wide ? width * 1.5f : width, wide ? head * 1.5f : head);
 			if (!debugging)
 				continue;
@@ -557,7 +806,8 @@ namespace Strata
 				const auto result = fmt::format_to_n(text.data(), text.size() - 1, "progress {:.2f}", debug->Progress);
 				probe = std::string_view(text.data(), std::min<size_t>(static_cast<size_t>(result.size), text.size() - 1));
 				// The progress at the arrow's middle, on a plate.
-				const ImVec2 middle((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f);
+				const glm::vec2 halfway = GetPathMiddle(std::span<const glm::vec2>(path.data(), count));
+				const ImVec2 middle = CanvasToScreen(halfway);
 				const auto labelResult = fmt::format_to_n(labelText.data(), labelText.size() - 1, "{:.2f}", debug->Progress);
 				const std::string_view label(labelText.data(), std::min<size_t>(static_cast<size_t>(labelResult.size), labelText.size() - 1));
 				ImFont* font = ImGui::GetFont();
@@ -572,7 +822,7 @@ namespace Strata
 						label.data() + label.size());
 				}
 			}
-			UI::ItemProbe::RecordRect(transition.DebugProbe, ImMin(from, to), ImMax(from, to), true, debug ? UI::ToColorU32(colors.Success) : 0, probe);
+			UI::ItemProbe::RecordRect(transition.DebugProbe, boundsMin, boundsMax, true, debug ? UI::ToColorU32(colors.Success) : 0, probe);
 		}
 	}
 
@@ -858,6 +1108,8 @@ namespace Strata
 				m_Selection = { (*result)["id"].get<std::string>() };
 			else if (result && pending.Action == "removeNodes")
 				m_Selection.clear();
+			else if (result && pending.Action == "layout")
+				ResetView();
 			m_LayoutVersion = ~version;
 		}
 	}

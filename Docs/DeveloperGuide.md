@@ -969,8 +969,18 @@ and three conventions whose details are these:
   that output captured without colors still tells a warning from information: the sample tests fail on unexpected ones).
   The console and the log file are written by a thread of their own (`Core/BackgroundLogSink`): a log call
   waits for them only for warnings and errors (flushed before the call returns) and while 65,536 messages are queued (a
-  burst the writer cannot keep up with); what is queued is written at exit and by `Log::Shutdown`.
-- **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`.
+  burst the writer cannot keep up with); what is queued is written at exit and by `Log::Shutdown`. A run never truncates
+  the log of the run before it: `Log::Init` moves it to `<name>.1.log` first (`LogFiles::KeepPrevious`). On Windows a log
+  another process still has open cannot be moved, and the new run appends to it; on Linux and macOS the move succeeds, and
+  the other process goes on writing into `<name>.1.log` (two editors in one session directory: the second one's start
+  replaces the `.1.log` of the run before both). A log file whose path cannot be opened (a name the ANSI code page cannot
+  hold, on Windows) leaves the run without a file log, with the reason on stderr. The editor logs to `StrataEditor.log`
+  in `STRATA_SESSION_DIR` when it is set (`ChooseEditorLogFile`), so agents' and tests' editors never write the person's
+  `<user data>/Logs/StrataEditor.log`; the session directory is made private first (it holds the automation's tokens), and
+  one that cannot be is not logged into.
+- **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`. A
+  private file or directory needs a volume that keeps permissions (NTFS, ReFS: `FILE_PERSISTENT_ACLS`); on exFAT or FAT32
+  the checks fail first with `CheckVolumeKeepsPermissions`, whose error names the NTFS requirement.
 - **Frame stages:** `ST_PROFILE_STAGE("Stage.Name")` scopes feed the always-on `FrameProfiler`
   ([Frame profiler](Architecture.md#frame-profiler); `editor.perf` and `--perf-log` report it). A stage records its self
   time, so put it around a unit of the frame's work, not around calls that take nanoseconds
@@ -1695,7 +1705,9 @@ registration (and the tests'), and any a module registers. They hold for every p
 - A project's assets are the files under its asset directory (`Assets/`). Each file has a sidecar
   `<file>.meta` (JSON: handle + import settings) that is committed with it; moving or renaming must go
   through `EditorAssetManager::MoveAsset` or `MoveFolder` (or move the `.meta` along) so the handle survives, and the
-  editor deletes through `MoveToTrash`/`RestoreFromTrash`. Code that lists folders or asks what uses an asset reads the
+  editor deletes through `MoveToTrash`/`RestoreFromTrash`. A rename that changes only a name's case (`sounds` to
+  `Sounds`) goes through a temporary name in `FileSystem::Rename` and is checked on disk: exFAT reports such a rename
+  done and keeps the old name. Code that lists folders or asks what uses an asset reads the
   manager's indexes (`GetFolders`, `GetAssetsInFolder`, `GetReferencers`), rebuilt views only when `GetChangeVersion`
   changed; never walk the disk or parse documents per frame.
 - Scene, prefab and model documents stream (Architecture.md, "Scene documents"): code that writes one goes through
@@ -2023,9 +2035,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
 - Assets: `Assets::RequestLoad` pins the asset for the playing scene (`ScriptSystem::RequestAsset`; never evicted to meet
   memory budgets, see [Asset pipeline](#asset-pipeline), "Residency") until `Assets::Release` (host function
   `ReleaseAsset`, appended to ABI version 1) or the end of play; requests do not add up.
-- `Random`, `Timer` and `KeyRepeat` (`StrataScript/Gameplay.h`) run entirely in the module. The engine has classes named
-  `Random` and `Timer` too, so SDK helpers are tested inside a script module, never in an engine translation unit (that
-  would violate the one-definition rule).
+- `Random`, `Timer` and `KeyRepeat` (`StrataScript/Gameplay.h`) and `SaveData` (`StrataScript/SaveData.h`: keyed values
+  and entity records, as text over `Game::WriteSaveFile` and `ReadSaveText`; floats as their bits, so locales and
+  rounding never change a save; text that is not a save changes nothing) run entirely in the module. The engine has
+  classes named `Random` and `Timer` too, so SDK helpers are tested inside a script module, never in an engine
+  translation unit (that would violate the one-definition rule). The SDK's `Entity` and component handles are values
+  whose methods are all const: a const handle changes the entity as any copy of it does.
 
 ### ABI rules
 
@@ -2116,7 +2131,8 @@ Building and loading scripts:
   system compiler, Ninja or Make and CMake 3.25+ on Linux and macOS (modules only
   cross the C ABI, so another compiler of the platform builds them as well). Without one the build fails with what to
   install (its first diagnostic, which the Problems panel and the notification show; `script.status` -> `toolchain` says
-  what the next build uses). The configure step only runs when the build tree is new, the toolchain changed (the tree is
+  what the next build uses: until one is found, `detected` false, the state "not detected yet" and null tools, never the
+  paths of the machine that made the package). The configure step only runs when the build tree is new, the toolchain changed (the tree is
   then removed and made again) or files were added to, removed from or renamed in the script directory (configured again
   where it is: the tree's stamp, `StrataScriptBuild.json`, holds the sorted list of the files it was configured with,
   taken from the `StampScriptSources` listing `EditorContext` passes to `ScriptBuilder::Start`; a listing cut short
@@ -3564,6 +3580,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `Requires("UIRect")`, never in `Scene/Components.h`.
 - Coordinates are canvas units, +Y down, (0, 0) at the top left; colors are display (sRGB) colors. A root canvas maps units
   to pixels with its scale; commands and hit tests report pixels.
+- Every number a UI component takes (float and vector properties) states its unit in its description (canvas units,
+  pixels, texels, seconds, world units, a share of the font size), or "(unitless)" for shares and factors
+  (`GameUI.Components` checks it; `StrataTests/Architecture/ComponentSchema.json` follows through
+  `--strata-test-helper=write-component-schema`).
 - Text is measured and laid out with `ShapeText` on the font's `FontFace`; nothing in layout rasterizes glyphs.
 
 ### The UI contract
@@ -3968,7 +3988,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the journal records them as the batch's children; commands with `MayDefer`, unknown ones and nested batches are refused
   before anything runs (at most 1,000 steps). Their undo steps become one: `UndoStack::BeginGroup`/`EndGroup` collect what
   is recorded into an `EditorActionGroup` (applied as it comes, counted once recorded; undo and redo refused meanwhile),
-  and an atomic batch whose step fails reverts them with `CancelGroup` and fails naming the step's index. Replays
+  and an atomic batch whose step fails reverts them with `CancelGroup` and fails naming the step's index; its error's
+  data is the step's (`{step, command, kind, parameters, data}`: the step command's own schema when its parameters were
+  invalid, which `EditorAutomation::ToRpcResult` sends in place of the batch's schema). Replays
   (`BuildReplayScript`) repeat a batch's steps, with the values its references stood for, never the batch.
 
 ### Exporting games
@@ -4213,7 +4235,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   through (a Retina display's 2: even ones; `MatchWindowPixels` tells the two apart, and the message then names the
   nearest size the scale makes), logged and never in a dialog (a run with `--window-size` is a Console run):
   `StrataCLI launch` then fails at once, naming the editor's exit code (`LaunchEditor`). `--layout <file.ini>` keeps the
-  panel layout in that file instead of the user's; `StrataCLI launch --layout` passes it on, and a windowed launch
+  panel layout in that file instead of the user's; `StrataCLI launch --layout` passes it on (with `--headless` or
+  `--no-gpu`, which have no panels, it ignores it with a note on stderr, so agents may always pass it), and a windowed launch
   without it passes `EditorLayout.ini` in the launch's session directory (`STRATA_SESSION_DIR`, else the user's default
   one; `ResolveLayoutFile`), so an editor the CLI or its MCP server starts never changes the layout of the editor the
   user opens. Only the start is checked: the
@@ -4280,6 +4303,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   "through the scene's camera (Low, the player's; ...)" when a player chose it); the project's quality at 1080 rows
   before a frame; "No shadow maps: Cast Shadows is off" when no inspected light casts shadows) and a link to Graphics
   Quality.
+- **Rotations** are edited as Euler angles in degrees (Rz(roll) * Ry(yaw) * Rx(pitch), glm's order). A rotation has two
+  sets of them, and at a yaw of +-90 degrees only the difference of pitch and roll is defined, so the quaternion alone
+  cannot say which were meant. `Math::QuatToEulerDegrees` reads them in double with atan2 forms (a yaw of 90 reads 90, not
+  glm's 89.98), each within (-180, 180], choosing the set that turns least about X and Z (a yaw of 135 reads (0, 135, 0),
+  not (180, 45, 180)) and putting all of pitch - roll into the pitch at the lock; a half turn reads 180, never -180. Near
+  the lock only pitch - roll is well defined from a float quaternion, so the angles as read may split it differently from
+  frame to frame while the rotation stays right. The angles last typed or dragged in the Inspector, and those commands
+  receive as Euler angles (`entity.create`, `component.add`, `component.set`, prefab instances' components: an agent's
+  typing, through `ApplyComponents`), are kept per entity and property (`EditorContext::GetRotationHints`, Unity's habit;
+  in memory only) and shown while they still give the rotation (`RotationHints::Matches`, within 0.005 degrees): an undo,
+  a gizmo or a script that turns the entity otherwise shows its angles as read. `entity.get`'s `world.rotation.euler` and `input.sequence`'s world
+  observations report the same angles (`CommandUtils::DescribeWorldTransform(context, entity)`).
 - The inspectors show the selected entities or one asset (`EditorContext::SetInspectedAsset`, `selection.set {asset}`;
   the entities stay selected). Selecting an entity, deleting the asset or closing the project returns to the entities;
   `GetInspectionVersion` changes with every switch and every asset inspected (again), and the editor brings the
@@ -5154,9 +5189,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   values by name, an ID as its name or as `animation.info` reports it, `#` and 16 hex digits of its hash, a Vector as three
   numbers; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
-  `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show their skeleton's
-  rest pose, so skinned characters stand as in play before their first animation, or with `viewport.setSettings
-  {editPose: "clipStart"}` (the Scene view's camera chip) the first frame of what they play on start; attachments are drawn
+  `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show the first frame
+  of what they play on start (`ViewportToolSettings::EditPose`, the default since 0.10: a level looks as it will; a
+  viewport state file without `EditPoseKept`, written by older editors whose default was the rest pose, reads "rest" as
+  it), or with `viewport.setSettings {editPose: "rest"}` (the Scene view's camera chip, the Animator's Edit Pose row in
+  the Inspector) their skeleton's rest pose, as in play before their first animation; attachments are drawn
   at their joints through render transforms), which change
   no scene data and are dropped with the scene; the command answers once its own request's pose shows, and the viewport
   names the previews in a chip whose click stops them (`ViewportPanel::DrawPreviewChip`), so a pose is never taken for
@@ -5234,7 +5271,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   comment nodes) are translucent boxes behind the nodes, their text's first line as a title: the title bar selects and
   drags them, a drag of a comment moves the nodes wholly inside it in the same `moveNodes`, a box selects them only when
   it holds them whole, and they copy and delete with the nodes; the Properties panel edits their text and size
-  (`setComment`). The canvas never changes the document: it asks for edits, at most one per frame, which the panel runs
+  (`setComment`). A node without a name of its own whose type takes an asset (a Clip node's clip) shows the asset's name
+  after its type's, "Clip · Walking_A", shortened to the title bar and renamed with the asset (the registry's
+  `GetMetadataVersion`, no layout rebuild). The Tidy button beside Frame all asks for one `layout`
+  (`AnimationGraphEdit::LayOutFlowGraph`: columns left of the results by the longest chain of links to them, each centered
+  on the results in the order of what its nodes feed, nodes feeding no result leftmost) and frames the result. The canvas never changes the document: it asks for edits, at most one per frame, which the panel runs
   as the person's animgraph commands; a drag moves the nodes on the canvas only and asks for one `moveNodes` when it
   ends, so it is one undo step. Its layout is cached per document version (the panel counts a new loaded controller as
   one), graph and font size, and a frame draws only the nodes and links in view; the mouse is tested against the links
@@ -5251,7 +5292,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   navigation bar: the root graph, then machines, states and transitions by name, each a link back) over the flow canvas
   or, for a machine, `UI/AnimationStateMachineCanvas` (the state machine half of `NodeGraph_View`): states as boxes (the
   entry state with a strip of the accent), an "Any state" box above them, transitions as arrows between box borders,
-  offset so that both directions show. A drag moves states (one `moveNodes`), Alt and a drag from a state or a drag from
+  offset so that both directions show; transitions from any state run along a lane under the "Any state" box and come
+  down into their target's top, or beside its column into its left side when a state is above it, so they cross no
+  state (`GetPath`). Tidy asks for one `layout {machine}` (`AnimationGraphEdit::LayOutStateMachine`: a column per
+  transition step from the entry state, transitions from any state counting none, states it does not reach in columns
+  after it; the entry state keeps the states' top-left corner, so tidying twice changes nothing). A drag moves states (one `moveNodes`), Alt and a drag from a state or a drag from
   the "Any state" box adds a transition `AnimationGraphEdit::CheckTransition` allows (green while it would, red
   otherwise), a double click opens a state's or transition's graph (and on the flow canvas a state machine node's
   states), and the menus add states, set the entry state, add a transition from any state and delete. A location that
@@ -5402,7 +5447,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 
 - `ui.create`, `ui.layout` and `ui.hitTest` (`Editor/EditorUICommands.cpp`) build and inspect the game UI. `ui.create`
   makes a preset (`Editor/GameUIPresets`: the hierarchy of a canvas, panel, image, text, button, toggle, slider or layout
-  group, with a look of its own and no texture assets) in one `SceneEditTransaction`, under a new top-level canvas when
+  group, with a look of its own and no texture assets; buttons are neutral slate, framed, whose selectable tints brighten
+  them under the pointer and darken them when pressed) in one `SceneEditTransaction`, under a new top-level canvas when
   its parent is outside every canvas, and places it with an anchor preset (`Editor/UIRectEdit`, shared with the
   Inspector: the 16 presets, keeping a rect in place while its anchors change, margins along stretched axes).
 - Their screen is the game's (`UIRectEdit::GetGameScreen`): while playing the UI's input screen, in edit mode the

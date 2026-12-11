@@ -31,6 +31,14 @@ namespace Strata::WindowsFileSecurity
 	// IsNameSurrogate for an open handle; nullopt if its attributes cannot be read.
 	std::optional<bool> IsNameSurrogate(HANDLE handle);
 
+	// Whether the volume an open handle is on keeps file permissions (FILE_PERSISTENT_ACLS: NTFS, ReFS). FAT32 and exFAT keep
+	// none, so nothing on them can be private, and the checks above fail there with errors that do not say why; this one
+	// names the requirement in error. A volume that cannot be asked counts as keeping them (the other checks still run).
+	bool CheckVolumeKeepsPermissions(HANDLE handle, const std::string& name, std::string* error);
+	// The error CheckVolumeKeepsPermissions gives for a volume with these flags and file system name ("exFAT"), empty when
+	// the flags include FILE_PERSISTENT_ACLS.
+	std::string DescribeVolumeWithoutPermissions(DWORD volumeFlags, const std::wstring& fileSystem, const std::string& name);
+
 	// What an owner-only security descriptor is for. A directory passes its entry on to everything created inside it;
 	// a file has nothing to pass on.
 	enum class OwnerOnlyObject

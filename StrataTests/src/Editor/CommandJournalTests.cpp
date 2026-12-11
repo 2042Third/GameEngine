@@ -102,8 +102,9 @@ namespace
 	constexpr std::string_view c_EditCommands[] = {
 		"animation.createController", "animation.setController", "animation.upgradeController",
 		"animgraph.addComment", "animgraph.addNode", "animgraph.addState", "animgraph.addTransition", "animgraph.connect", "animgraph.create",
-		"animgraph.disconnect", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask", "animgraph.setBoneMask",
-		"animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters", "animgraph.setTransition",
+		"animgraph.disconnect", "animgraph.layout", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask",
+		"animgraph.setBoneMask", "animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters",
+		"animgraph.setTransition",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
 		"clip.addEvent", "clip.create", "clip.moveEvent", "clip.removeEvent", "clip.setEvents", "clip.setOptions", "clip.setSyncTrack",

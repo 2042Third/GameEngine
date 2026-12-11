@@ -923,7 +923,8 @@ namespace Strata
 			static glm::quat s_EulerRotation;
 			static glm::vec3 s_Euler;
 			const ImGuiID id = ImGui::GetID("##Euler");
-			glm::vec3 euler = s_EulerId == id && s_EulerRotation == rotation ? s_Euler : Math::QuatToEulerDegrees(rotation);
+			glm::vec3 euler = s_EulerId == id && s_EulerRotation == rotation ? s_Euler
+				: options.EulerHint ? *options.EulerHint : Math::QuatToEulerDegrees(rotation);
 			const glm::vec3 before = euler;
 			std::optional<glm::vec3> defaults;
 			if (options.DefaultValue && std::holds_alternative<glm::quat>(*options.DefaultValue))

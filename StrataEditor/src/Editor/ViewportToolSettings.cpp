@@ -87,6 +87,11 @@ namespace Strata
 		return pose == AnimationEditPose::ClipStart ? "clipStart" : "rest";
 	}
 
+	const char* GetEditPoseLabel(AnimationEditPose pose)
+	{
+		return pose == AnimationEditPose::ClipStart ? "First frame of the animation" : "Rest pose";
+	}
+
 	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text)
 	{
 		if (text == "rest")

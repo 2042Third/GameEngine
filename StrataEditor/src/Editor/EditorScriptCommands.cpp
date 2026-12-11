@@ -77,9 +77,30 @@ namespace Strata
 				{ "message", diagnostic.Message } };
 		}
 
+		// What script builds say before a toolchain is found on this machine (ScriptBuildSettings::FindToolchain).
+		constexpr const char* c_ToolchainNotDetected = "not detected yet: the first script build looks for one on this machine";
+
 		nlohmann::json DescribeToolchain(const ScriptBuildSettings& settings)
 		{
+			// An installed editor's settings name the tools of the machine that made the package until a build has found this
+			// machine's: those paths are not reported, they exist nowhere here.
+			if (settings.FindToolchain)
+			{
+				return {
+					{ "detected", false },
+					{ "state", c_ToolchainNotDetected },
+					{ "cmake", nullptr },
+					{ "generator", nullptr },
+					{ "platform", nullptr },
+					{ "toolset", nullptr },
+					{ "generatorInstance", nullptr },
+					{ "cxxCompiler", nullptr },
+					{ "makeProgram", nullptr },
+					{ "configuration", settings.Configuration },
+					{ "engineDirectory", FileSystem::ToUTF8(settings.EngineDirectory) } };
+			}
 			return {
+				{ "detected", true },
 				{ "cmake", FileSystem::ToUTF8(settings.CMake) },
 				{ "generator", settings.Generator },
 				{ "platform", settings.Platform },
@@ -161,7 +182,7 @@ namespace Strata
 				status["playBuildsFirst"] = playBuild ? nlohmann::json(*playBuild) : nlohmann::json(nullptr);
 			}
 			// The toolchain the next build uses. An installed editor's are only preferences until its first build found one on
-			// this machine (ScriptBuildSettings::FindToolchain): "found" is false until then.
+			// this machine (ScriptBuildSettings::FindToolchain): "found" (0.9.0's name of "detected") is false until then.
 			const ScriptBuildSettings& toolchain = context.GetScriptBuildSettings();
 			status["toolchain"] = DescribeToolchain(toolchain);
 			status["toolchain"]["found"] = !toolchain.FindToolchain;
@@ -248,7 +269,8 @@ namespace Strata
 			"The project's scripts: the loaded module (path, load count, hot reload), its classes with their fields (name, type, default) and "
 			"implemented callbacks, the current crash fault and the last one that stopped play mode, the running and last build (with "
 			"compiler diagnostics and the toolchain it used), and the toolchain the next build uses (an installed editor finds one on this "
-			"machine at its first build: toolchain.found).",
+			"machine at its first build: until then toolchain.detected is false and its tools are null, \"not detected yet\"; toolchain.found "
+			"is the same as detected, kept for older clients).",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{

@@ -4,12 +4,14 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/ScriptEdit.h"
+#include "Editor/ViewportToolSettings.h"
 #include "UI/ComponentDrawers.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
@@ -813,6 +815,8 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
+				DrawAnimatorEditPose(context, commands);
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
 				DrawAnimatorState(context, entities.front());
 			if (info.TypeId == entt::type_id<ReflectionProbeComponent>().hash())
@@ -1117,6 +1121,11 @@ namespace Strata
 		options.MixedComponents = shared->MixedComponents;
 		options.DefaultValue = defaultValue;
 		options.ProbeKey = probe;
+		// Rotations show the angles last typed or dragged for the entity while they still give its rotation (RotationHints).
+		std::optional<glm::vec3> rotationHint;
+		if (std::holds_alternative<glm::quat>(shared->Value))
+			rotationHint = context.GetRotationHints().Find(entities.front().GetUUID(), info.Name, property.Name, std::get<glm::quat>(shared->Value));
+		options.EulerHint = rotationHint ? &*rotationHint : nullptr;
 		PropertyValue value = shared->Value;
 		// An inactive property shows its value disabled: changing it would change nothing (its label says why).
 		ImGui::BeginDisabled(property.IsReadOnly() || !inactive.empty());
@@ -1134,7 +1143,11 @@ namespace Strata
 			const bool partial = std::any_of(result.ChangedComponents.begin(), result.ChangedComponents.end(), [](bool changed) { return changed; });
 			bool set = false;
 			if (entities.size() == 1)
+			{
 				set = SetPropertyWithUndo(context, entities.front(), info, property, value, &error);
+				if (set && property.Type == PropertyType::Quat)
+					context.GetRotationHints().Record(entities.front().GetUUID(), info.Name, property.Name, result.EulerAngles);
+			}
 			else if (partial && property.Type == PropertyType::Quat)
 				set = UpdateRotationEdit(context, entities, info, property, result, &error);
 			else if (partial)
@@ -1219,6 +1232,43 @@ namespace Strata
 			}
 		}
 		ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
+	}
+
+	void InspectorPanel::DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands)
+	{
+		// The editor's setting (ViewportToolSettings::EditPose, also in the Scene view's Camera menu), offered where animation is
+		// set up: a Blender user looks for it here, not under a chip named Camera. It is one setting for every character, which
+		// the note under it says without a hover (Blender's Pose Position belongs to one armature).
+		const Ref<Scene>& scene = context.GetActiveScene();
+		if ((scene && scene->IsRunning()) || !UI::BeginPropertyTable("Inspector.Animator.EditPose"))
+			return;
+		const AnimationEditPose pose = context.GetViewport().GetToolSettings().EditPose;
+		UI::PropertyLabel("Edit Pose", "What animated characters show while the scene does not play, in every view of it: the first frame of "
+			"what they play on start (their controller's default state, else the Animator's clip), or their skeleton's rest pose. An editor "
+			"setting for every character, not saved with the entity (viewport.setSettings editPose)", "Inspector.Animator.EditPose.Label");
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		const ImVec2 min = ImGui::GetCursorScreenPos();
+		const float width = ImGui::CalcItemWidth();
+		const bool open = ImGui::BeginCombo("##EditPose", GetEditPoseLabel(pose));
+		// The combo's own rectangle: while it is open, its list's items come after it.
+		UI::ItemProbe::RecordRect("Inspector.Animator.EditPose", min, ImVec2(min.x + width, min.y + ImGui::GetFrameHeight()), true, 0,
+			AnimationEditPoseToString(pose));
+		if (open)
+		{
+			for (const AnimationEditPose choice : c_EditPoses)
+			{
+				UI::PushSelectionColors(choice == pose);
+				// Through the command, as the person's (the activity journal shows the switch): a view setting, no undo step.
+				if (ImGui::Selectable(GetEditPoseLabel(choice), choice == pose) && choice != pose)
+					RunEditorCommand(context, commands, "viewport.setSettings", { { "editPose", AnimationEditPoseToString(choice) } });
+				UI::PopSelectionColors();
+				UI::ItemProbe::Record(fmt::format("Inspector.Animator.EditPose.{}", choice == AnimationEditPose::ClipStart ? "ClipStart" : "Rest"));
+			}
+			ImGui::EndCombo();
+		}
+		UI::EndPropertyTable();
+		ImGui::TextColored(UI::GetThemeColors().TextSecondary, "%s", "Edit Pose is an editor setting: it applies to every character.");
+		UI::ItemProbe::Record("Inspector.Animator.EditPose.Note");
 	}
 
 	void InspectorPanel::DrawAnimatorState(EditorContext& context, Entity entity)

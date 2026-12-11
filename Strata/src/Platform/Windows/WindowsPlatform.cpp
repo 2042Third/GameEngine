@@ -85,6 +85,8 @@ namespace Strata
 			if (handle == INVALID_HANDLE_VALUE)
 				return SetError(error, fmt::format("Cannot open '{}': {}", name, GetLastErrorMessage()));
 			const WindowsUtils::ScopedHandle handleGuard(handle);
+			if (!WindowsFileSecurity::CheckVolumeKeepsPermissions(handle, name, error))
+				return false;
 
 			BY_HANDLE_FILE_INFORMATION information = {};
 			if (!GetFileInformationByHandle(handle, &information))
@@ -119,6 +121,10 @@ namespace Strata
 				SetError(error, fmt::format("'{}' is not a regular file", name));
 				return std::nullopt;
 			}
+			// The volume first: on one that keeps no permissions (exFAT) the link check's own queries may fail with a message that
+			// does not say why.
+			if (requireTrusted && !WindowsFileSecurity::CheckVolumeKeepsPermissions(file, name, error))
+				return std::nullopt;
 			if (!CheckNotLink(file, name, error))
 				return std::nullopt;
 			if (requireTrusted && !WindowsFileSecurity::CheckHandleOwnerAndAccess(file, name, error))

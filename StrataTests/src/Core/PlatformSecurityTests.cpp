@@ -346,6 +346,27 @@ TEST_SUITE("Core.Platform")
 #endif
 
 #if defined(ST_PLATFORM_WINDOWS)
+	TEST_CASE("A private directory on a drive without file permissions (exFAT, FAT32) fails naming the NTFS requirement")
+	{
+		// exFAT answered "Cannot inspect '...': The parameter is incorrect" (the action audit's finding 16).
+		const std::string problem = WindowsFileSecurity::DescribeVolumeWithoutPermissions(FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK, L"exFAT",
+			"G:/Session");
+		CHECK(problem.find("'G:/Session'") != std::string::npos);
+		CHECK(problem.find("exFAT") != std::string::npos);
+		CHECK(problem.find("needs NTFS permissions") != std::string::npos);
+		CHECK(WindowsFileSecurity::DescribeVolumeWithoutPermissions(FILE_PERSISTENT_ACLS | FILE_CASE_PRESERVED_NAMES, L"NTFS", "C:/Session").empty());
+
+		// The temporary directory's drive keeps permissions: its private directories pass the check.
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("VolumePermissions") / "Private";
+		std::string error;
+		REQUIRE_MESSAGE(Platform::EnsurePrivateDirectory(directory, &error), error);
+		HANDLE handle = CreateFileW(directory.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+			FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+		REQUIRE(handle != INVALID_HANDLE_VALUE);
+		CHECK_MESSAGE(WindowsFileSecurity::CheckVolumeKeepsPermissions(handle, "Private", &error), error);
+		CloseHandle(handle);
+	}
+
 	TEST_CASE("Objects owned by the user, Administrators or SYSTEM are trusted whatever the elevation")
 	{
 		std::string error;

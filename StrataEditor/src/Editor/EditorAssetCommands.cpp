@@ -1075,7 +1075,8 @@ namespace Strata
 
 		registry.Register({ "asset.moveFolder",
 			"Moves or renames a folder of the asset directory with everything in it (files that are no assets too, such as a model's buffers); every "
-			"asset in it keeps its handle, so references stay valid. One undo step. Fails when the destination exists. Returns {path (the new one), "
+			"asset in it keeps its handle, so references stay valid. One undo step. Fails when the destination exists (a change of case only, \"sounds\" "
+			"to \"Sounds\", renames). Returns {path (the new one), "
 			"assets (how many assets moved)}.",
 			ObjectSchema({ { "path", StringSchema("Folder to move, relative to the asset directory") },
 				{ "to", StringSchema("Its new path relative to the asset directory, e.g. \"Art/Materials\"") } }, { "path", "to" }),

@@ -38,6 +38,9 @@ namespace Strata
 
 	// The edit pose as viewport settings and commands name it: "rest" or "clipStart".
 	const char* AnimationEditPoseToString(AnimationEditPose pose);
+	// The choices as the UI offers them (the Inspector's Animator row and the Scene view's Camera menu), in this order.
+	inline constexpr AnimationEditPose c_EditPoses[] = { AnimationEditPose::ClipStart, AnimationEditPose::Rest };
+	const char* GetEditPoseLabel(AnimationEditPose pose); // "First frame of the animation", "Rest pose"
 	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text);
 
 	// What moves snap to (Blender's Snap To): Increment moves by multiples of the step, Grid puts the moved position on
@@ -85,9 +88,10 @@ namespace Strata
 		float TranslateSnap = 0.5f;
 		float RotateSnap = 15.0f;
 		float ScaleSnap = 0.1f;
-		// What skinned characters of the edited scene show while it does not play (AnimationPreview::SetEditPose): their
-		// skeleton's rest pose, or the first frame of what they play on start. Every view of the edited scene follows it.
-		AnimationEditPose EditPose = AnimationEditPose::Rest;
+		// What skinned characters of the edited scene show while it does not play (AnimationPreview::SetEditPose): the first
+		// frame of what they play on start (a level looks as it will), or their skeleton's rest pose. Every view of the edited
+		// scene follows it; the Scene view's Camera menu and the Animator's Inspector offer it.
+		AnimationEditPose EditPose = AnimationEditPose::ClipStart;
 		// The Game view's image size.
 		GameViewSettings GameView;
 

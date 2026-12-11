@@ -29,6 +29,7 @@ namespace Strata
 	class EditorAssetManager;
 	class EditorContext;
 	class EntityTemplate;
+	class RotationHints;
 	class Scene;
 	class SceneEditTransaction;
 	struct AssetManagerStats;
@@ -73,8 +74,11 @@ namespace Strata
 		// {"id", "name", "parent", "children": [...], "components": {...}}
 		nlohmann::json DescribeEntity(Entity entity);
 		// A world transform as commands report it: {position, rotation: {euler (degrees, as the Inspector shows them),
-		// quaternion [x, y, z, w]}, scale}.
-		nlohmann::json DescribeWorldTransform(const glm::mat4& world);
+		// quaternion [x, y, z, w]}, scale}. `angles` (the entity's RotationHints) are the euler reported while they give the
+		// rotation (RotationHints::Matches): an entity without a turned parent reads back the angles last typed for it.
+		nlohmann::json DescribeWorldTransform(const glm::mat4& world, const std::optional<glm::vec3>& angles = std::nullopt);
+		// DescribeWorldTransform of an entity of the edited scene, with the angles last typed for its rotation.
+		nlohmann::json DescribeWorldTransform(const EditorContext& context, Entity entity);
 		// Bounds as commands report them: {min, max, size, center, pending}; null for invalid bounds.
 		nlohmann::json DescribeBounds(const AABB& bounds, bool pending);
 		// Three finite numbers ([x, y, z]); nullopt for anything else.
@@ -88,8 +92,10 @@ namespace Strata
 
 		// Applies component values (as in scene files) to the entity, adding missing components. Validated like the
 		// inspector: unknown components or properties, read-only properties, invalid values and references to missing
-		// assets or entities fail (values before the failure may have been applied: roll back).
-		bool ApplyComponents(Entity entity, const nlohmann::json& components, std::string* outError);
+		// assets or entities fail (values before the failure may have been applied: roll back). Rotations given as Euler angles
+		// are recorded in `rotationHints` when given, so that entity.get and the Inspector read them back as sent (an agent's
+		// "typing").
+		bool ApplyComponents(Entity entity, const nlohmann::json& components, std::string* outError, RotationHints* rotationHints = nullptr);
 		// Instantiates a prefab or model as prefab.instantiate makes one instance (EditorPrefabCommands.cpp): under `parent`
 		// (null: the top level), its roots tracked as created by `transaction` and linked to the stored prefab
 		// (PrefabInstances::MarkSynced). Returns the roots; on failure none and the error (roll the transaction back).

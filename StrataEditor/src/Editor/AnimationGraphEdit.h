@@ -52,6 +52,18 @@ namespace Strata
 		// the others by a gap (agents build graphs through commands; the canvases measure exactly).
 		glm::vec2 EstimateNodeSize(std::string_view title, std::span<const std::string> inputs);
 		glm::vec2 EstimateStateSize(std::string_view name);
+		// Tidy layouts (animgraph.layout, the graph editor's Tidy button), from the estimated sizes. A state machine's states go
+		// in columns by the fewest transitions from the entry state (transitions from any state count none); a state the entry
+		// state does not reach goes a column before the first state it leads to (the first column at least: a jump's start,
+		// a hit), and one that leads nowhere in the machine (a death) in a column after the others. Each column's states are
+		// stacked in the order of the mean row of the states they share transitions with (fewer crossings), the entry state at
+		// the top-left corner the states took. Arrows that would still pass through a state are routed around it by the
+		// canvas. Positions are in States' order.
+		std::vector<glm::vec2> LayOutStateMachine(const AnimationStateMachine& machine);
+		// A flow graph's nodes in columns left of its results by the longest chain of links to them, each column centered on
+		// the results and ordered as the nodes it feeds; nodes that feed no result go in a column of their own, leftmost. The
+		// results and comments stay. Positions are in Nodes' order (none for a graph that does not exist).
+		std::vector<glm::vec2> LayOutFlowGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph);
 
 		// An edit: its name (the command is "animgraph.<name>") and what it does, for agents.
 		struct Action

@@ -145,6 +145,8 @@ namespace Strata
 			const PropertyEditResult& result, std::string* outError);
 		void DrawMaterialSection(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// While the scene plays: what the entity's animator plays (state, time, blending) and its parameters, read-only.
+		// Edit mode: what animated characters show while the scene does not play (the editor's edit pose).
+		void DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands);
 		void DrawAnimatorState(EditorContext& context, Entity entity);
 		void DrawAddComponentPopup(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities);
 		// The scripts of the entity: fields edited through the same undoable path as script.setField, scripts added and

@@ -1,7 +1,8 @@
 #include "stpch.h"
 #include "Platform/Windows/WindowsFileSecurity.h"
-
 #include "Platform/Windows/WindowsUtils.h"
+
+#include "Strata/Core/FileSystem.h"
 
 #include <aclapi.h>
 
@@ -147,6 +148,30 @@ namespace Strata::WindowsFileSecurity
 		if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &information, sizeof(information)))
 			return std::nullopt;
 		return IsNameSurrogate(information.FileAttributes, information.ReparseTag);
+	}
+
+	bool CheckVolumeKeepsPermissions(HANDLE handle, const std::string& name, std::string* error)
+	{
+		DWORD flags = 0;
+		std::wstring fileSystem(MAX_PATH + 1, L'\0');
+		if (!GetVolumeInformationByHandleW(handle, nullptr, 0, nullptr, nullptr, &flags, fileSystem.data(), static_cast<DWORD>(fileSystem.size())))
+			return true;
+		fileSystem.resize(wcsnlen(fileSystem.c_str(), fileSystem.size()));
+		std::string problem = DescribeVolumeWithoutPermissions(flags, fileSystem, name);
+		if (problem.empty())
+			return true;
+		if (error)
+			*error = std::move(problem);
+		return false;
+	}
+
+	std::string DescribeVolumeWithoutPermissions(DWORD volumeFlags, const std::wstring& fileSystem, const std::string& name)
+	{
+		if ((volumeFlags & FILE_PERSISTENT_ACLS) != 0)
+			return {};
+		const std::string kind = fileSystem.empty() ? std::string("a file system") : FileSystem::ToUTF8(std::filesystem::path(fileSystem));
+		return fmt::format("'{}' is on a drive formatted {}, which keeps no file permissions, so nothing on it can be made private: this "
+			"needs NTFS permissions (use a folder on an NTFS drive)", name, kind);
 	}
 
 	bool OwnerOnlySecurity::Initialize(OwnerOnlyObject object, std::string& error)

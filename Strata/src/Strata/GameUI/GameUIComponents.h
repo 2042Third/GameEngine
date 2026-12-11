@@ -147,7 +147,7 @@ namespace Strata
 		bool Wrap = true; // Lines wrap at the rect's width (between words, inside words longer than a line)
 		UITextOverflow Overflow = UITextOverflow::Overflow;
 		float LineSpacing = 1.0f;  // Times the font's line height
-		float OutlineWidth = 0.0f; // Em
+		float OutlineWidth = 0.0f; // A share of the font size (an em), 0 to 0.1
 		glm::vec4 OutlineColor = { 0.0f, 0.0f, 0.0f, 1.0f };
 		bool RaycastTarget = false;
 	};

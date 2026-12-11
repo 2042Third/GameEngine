@@ -25,6 +25,10 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
    Graph**). Double-click it, or press **Edit Graph** in its Asset tab, to open it in the Animation Graph panel.
 4. **Give it to the character:** select the model's root and set the Animator's **Controller** to the graph.
 
+While you edit, characters stand at the first frame of what they play on start. The Animator's **Edit Pose** row in the
+Inspector can stand them in their skeleton's rest pose instead: it is an editor setting for every character in the
+scene, not a property of this one (the Scene view's **Camera** chip offers the same choice).
+
 ## The Animation Graph panel
 
 The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that
@@ -125,6 +129,10 @@ Double-click the node (or choose **Open states**) to see its states as boxes:
 - **Add state** (right-click empty space) makes a state with an empty graph of its own; double-click the state to build
   what it plays (often one Clip node into the result, or a blend). **Make entry state** chooses where the machine starts
   (a strip of the accent color marks it).
+- **Tidy** (the button beside Frame all, at the right of the path bar) lays the states out in columns from the entry
+  state, a column for each step along the transitions (a state only "any state" reaches goes just before the state it
+  leads to), and in a graph the nodes in columns leading into the result; it is one undo step. Arrows that would pass
+  through a state go around it. Clip nodes show the clip they play in their title ("Clip · Walking_A").
 - **Alt**-drag from one state to another adds a transition; drag from the **Any state** box for a transition from
   whatever state plays (a jump, a hit reaction). Double-click a transition's arrow to build its condition: a Bool into
   its `Condition` result. `ParameterConditions` tests parameters in one node (Speed greater than 0.1, Jump set) and
@@ -147,12 +155,12 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 
 ## Blends
 
-- `Blend1D` blends its sources by one number: give each source input a **Value** (right-click the node to add
+- **Blend 1D** (`Blend1D`) blends its sources by one number: give each source input a **Value** (right-click the node to add
   inputs) and link the number to **Parameter**. The robot's `Move` state has Idle at 0, Walking at 3 and Running at 6.5,
   driven by `Speed` in metres per second, so the clips blend as the robot speeds up. Its sources move through the blend
   of their sync tracks: give walk and run clip setups the same foot phases and their feet stay together.
 - `VelocityBlend` is a `Blend1D` that places each clip at its own root speed, so its parameter is the speed to move at.
-- `Blend2D` blends by two numbers (a direction: strafe and forward), each source at a point (**X**, **Y**). The
+- **Blend 2D** (`Blend2D`) blends by two numbers (a direction: strafe and forward), each source at a point (**X**, **Y**). The
   points are joined into triangles, and the three clips around the parameters' point blend in phase. Idle at the centre
   and walks in four directions around it is the usual set.
 - `FloatEase` smooths a number before a blend reads it (the robot eases `Speed` over a quarter second), `SpeedScale`

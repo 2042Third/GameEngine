@@ -828,7 +828,7 @@ namespace Strata
 	}
 
 	template<typename T>
-	T* Entity::AddScript()
+	T* Entity::AddScript() const
 	{
 		static_assert(std::is_base_of_v<Script, T>, "AddScript requires a script class");
 		const char* className = Detail::ClassSlot<T>::Name;

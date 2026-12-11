@@ -382,10 +382,16 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
 
 ## 6. Verify: play it and look at it
 
+Start scripted checks paused: game time runs between your calls (an enemy can win the fight while you set up the test),
+so `play.start {"paused": true}` stops before the first fixed step and `play.step {"steps": n}` runs exactly n steps,
+with the input you gave meanwhile. Play unpaused (`play.pause {"paused": false}`) only to watch it run.
+
 ```text
-play.start
-input.key {"key": "Left"}                 # tap: answers after the game saw the release; issue taps one after another
-input.key {"key": "Down", "steps": 20}    # held for 20 fixed steps (KeyRepeat repeats)
+play.start {"paused": true}               # nothing moves until you step
+input.key {"key": "Left"}                 # tap: answers at once while paused, arrives in the next step
+play.step {"steps": 30}                   # answers once 30 fixed steps ran
+input.key {"key": "Down", "steps": 20}    # held for the next 20 fixed steps (KeyRepeat repeats)
+play.step {"steps": 20}
 component.get {"entity": "<HUD id>", "component": "UIText"}    # -> {"values": {"Text": "Score: 209", ...}}
 log.read {"minLevel": "Info"}             # the script's Log::Info lines
 viewport.capture {"camera": "scene", "width": 1280, "height": 720}   # CLI: --save-image shot.png, then look at it
@@ -398,7 +404,7 @@ play.stop
 - Editor-camera captures in edit mode leave the HUD out (`hiddenScreenSpaceTexts`, `ui.hiddenCanvases`); the scene's camera
   and play mode show it.
 - **Play-test deterministically.** Gravity and other timers keep running between your calls (a call takes about 0.1 s),
-  and how many fixed steps run per frame depends on the machine. For exact results:
+  and how many fixed steps run per frame depends on the machine. Start paused, as above; for exact results:
   - `input.sequence` plays a whole script of input in the game's fixed steps and samples what happened: it pauses the
     game, runs exactly one step per frame with that step's events, resumes, and answers with the samples. For example
     W held for 60 steps, then a jump, watching the player:
@@ -406,8 +412,9 @@ play.stop
     {"step": 60, "key": "Space", "action": "tap"}], "observe": [{"entity": "<player>", "world": true, "every": 30},
     {"entity": "<game>", "script": "GameManager", "field": "Coins"}]}`. The same sequence gives the same samples at any
     frame rate, in a headless editor and in a window: assert on them in your regression script.
-  - `play.pause {"paused": true}` and `play.step {"steps": n}` answer once those n fixed steps ran (`fixedSteps` in the
-    result counts them); input given while paused arrives in the next step.
+  - `play.start {"paused": true}` (or `play.pause {"paused": true}` while playing) and `play.step {"steps": n}`, which
+    answers once those n fixed steps ran (`fixedSteps` in the result counts them); input given while paused arrives in
+    the next step.
   - Input durations (`input.key {"steps": 20}`, `{"seconds": 0.5}`) count the game's fixed steps, not frames: a key held
     for 60 steps moves a player the same distance however fast the editor draws.
     A pause menu at `Time::SetTimeScale(0)` runs no steps: taps then last frames instead, so `input.click` on its buttons
@@ -427,8 +434,9 @@ StrataEditor --no-gpu --no-automation --quit-after-commands --project <dir> --co
 [
 	{ "command": "script.build", "expect": { "/success": { "equals": true } } },
 	{ "command": "script.setField", "parameters": { "entity": "<board id>", "class": "TetrisBoard", "field": "StartInterval", "value": 100 } },
-	{ "command": "play.start" },
+	{ "command": "play.start", "parameters": { "paused": true } },
 	{ "command": "input.key", "parameters": { "key": "Space" } },
+	{ "command": "play.step", "parameters": { "steps": 1 } },
 	{ "command": "component.get", "parameters": { "entity": "<score id>", "component": "UIText" }, "expect": { "/values/Text": { "equals": "Score: 36" } } }
 ]
 ```

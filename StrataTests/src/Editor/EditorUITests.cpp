@@ -1379,13 +1379,14 @@ TEST_SUITE("Editor.UI")
 		// The camera chip opens the camera settings, which choose what skinned characters show while the scene is edited.
 		REQUIRE(editor.Click("Viewport.Camera"));
 		CHECK(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
-		CHECK(toolSettings.EditPose == AnimationEditPose::Rest);
-		REQUIRE(editor.Click("Viewport.EditPose.ClipStart"));
 		CHECK(toolSettings.EditPose == AnimationEditPose::ClipStart);
-		CHECK_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
-		REQUIRE(editor.Click("Viewport.Camera"));
 		REQUIRE(editor.Click("Viewport.EditPose.Rest"));
 		CHECK(toolSettings.EditPose == AnimationEditPose::Rest);
+		CHECK(editor.Context().GetJournal().GetEntries().back().Command == "viewport.setSettings");
+		CHECK_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+		REQUIRE(editor.Click("Viewport.Camera"));
+		REQUIRE(editor.Click("Viewport.EditPose.ClipStart"));
+		CHECK(toolSettings.EditPose == AnimationEditPose::ClipStart);
 	}
 
 	TEST_CASE("The quality chip shows the preset in effect and its popup sets the Scene view's quality")

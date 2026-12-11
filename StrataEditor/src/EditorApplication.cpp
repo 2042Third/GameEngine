@@ -18,6 +18,7 @@
 #include <Strata/Renderer/ImageReader.h>
 #include <Strata/Renderer/Renderer.h>
 
+#include "Editor/EditorLogFile.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "EditorHost.h"
@@ -347,10 +348,14 @@ namespace Strata
 
 		const std::filesystem::path userData = Platform::GetUserDataDirectory("Strata");
 
+		// The session directory is made private before the log goes into it (ChooseEditorLogFile).
+		const EditorLogFile logFile = ChooseEditorLogFile(userData);
 		LogSpecification logSpecification;
-		logSpecification.LogFile = userData / "Logs" / "StrataEditor.log";
+		logSpecification.LogFile = logFile.File;
 		Log::Init(logSpecification);
 		ST_INFO("Strata Editor {} ({})", c_EngineVersion, Platform::GetName());
+		if (!logFile.Problem.empty())
+			ST_WARN("{}", logFile.Problem);
 
 		EditorOptions options;
 		options.ShowImGuiDemo = commandLine.HasFlag("--imgui-demo");

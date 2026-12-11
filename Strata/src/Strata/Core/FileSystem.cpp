@@ -1,6 +1,8 @@
 #include "stpch.h"
 #include "Strata/Core/FileSystem.h"
 
+#include "Strata/Core/CaseOnlyRename.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -158,7 +160,10 @@ namespace Strata
 		CountThreadOperation();
 		std::error_code error;
 		const bool same = std::filesystem::equivalent(first, second, error);
-		return same && !error;
+		if (!error)
+			return same;
+		// File systems without file IDs (exFAT) cannot answer: the paths are the same file when they resolve to one name.
+		return CaseOnlyRename::ResolveToSameName(first, second);
 	}
 
 	bool FileSystem::IsDirectory(const std::filesystem::path& path)
@@ -197,6 +202,10 @@ namespace Strata
 		std::error_code error;
 		if (to.has_parent_path())
 			std::filesystem::create_directories(to.parent_path(), error);
+		// Where the file system ignores case, `to` names `from` itself (exFAT has no file IDs to tell, so the names decide). Some
+		// file systems (exFAT) report success for such a rename and keep the old name.
+		if (from.parent_path() == to.parent_path() && CaseOnlyRename::DifferOnlyInCase(from.filename(), to.filename()) && std::filesystem::exists(to, error))
+			return CaseOnlyRename::Rename(from, to, CaseOnlyRename::GetSystemOperations());
 		std::filesystem::rename(from, to, error);
 		return !error;
 	}

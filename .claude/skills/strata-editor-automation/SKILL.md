@@ -41,10 +41,12 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   `--idle-timeout <s>` when given; editors started through MCP close after 10 minutes without a client.
 - Several editors: pick one with `--project <dir>` on every call; otherwise the newest is used.
 - `STRATA_SESSION_DIR` moves the session directory; editor and clients must agree on it (tests use it). An editor
-  started with it keeps its recent projects and preferences there too, never the user's. An editor
+  started with it keeps its recent projects, preferences and log (`StrataEditor.log`) there too, never the user's. The
+  directory is private (it holds tokens), which **needs NTFS permissions on Windows**: on an exFAT or FAT32 drive the CLI
+  stops with exit 2 ("... keeps no file permissions ... needs NTFS permissions"), so put it on an NTFS drive. An editor
   `launch` (or MCP) starts with a window keeps its panel layout in `EditorLayout.ini` in the session directory (this one,
   or the user's default), never in the layout of the editor the user opens; `launch --layout <file.ini>` names another
-  file (refused with `--headless` and `--no-gpu`, which have no panels).
+  file (ignored with a note on stderr by `--headless` and `--no-gpu`, which have no panels).
 
 ## 2. Call commands
 
@@ -301,7 +303,8 @@ editor started with `--no-gpu` (use `--headless`):
   use `script.build`, `script.status`, `script.list` (the source files with the classes each registers), `script.add`,
   `script.setField`, `script.reload` (see the `strata-scripting` skill, "The workflow in a game project"). Builds need
   CMake and a C++ compiler on the machine (`script.status` -> `toolchain`: the engine's in a source checkout, one found
-  on the machine in a download); they work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
+  on the machine in a download, whose tools are null and `state` "not detected yet" until the first `script.build`); they
+  work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
 
@@ -556,9 +559,9 @@ animation.upgradeController {"controller": "Animations/Hero.stanimator"}
 Modes: `Greater`/`Less` (floats, with `Threshold`), `True`/`False` (bools), `Set` (triggers, consumed when the
 transition fires). `ExitTime` is the source state's normalized time (1: its end; below 1 on a looping state: that point
 of every loop). Previews change nothing in the scene and need no undo; play mode poses the running copy instead.
-Animators without a preview stand in their skeleton's rest pose while the scene is edited; `viewport.setSettings
-{"editPose": "clipStart"}` shows each one's first frame of what it plays on start instead (the camera chip offers both;
-saved with the project's editor state, no undo step). The Asset tab edits controllers as tables (one undo step per edit)
+Animators without a preview show the first frame of what they play on start while the scene is edited;
+`viewport.setSettings {"editPose": "rest"}` stands them in their skeleton's rest pose instead (the camera chip and the
+Animator's Inspector offer both; saved with the project's editor state, no undo step). The Asset tab edits controllers as tables (one undo step per edit)
 and shows skeletons and clips.
 
 **Animation graphs** (version 2 controllers, `.stanimator`): `animgraph.create {"path", "parameters"}` makes an empty
@@ -931,8 +934,8 @@ the scene has unsaved changes; `{"force": true}` discards them. The editor answe
 | A call times out (exit 4) | The command takes many frames (or the editor is busy): raise `--timeout`. The command still finishes in the editor; do not launch another one. |
 | Changes vanished after `play.stop` | They were made while playing; make them in edit mode. |
 | `scene.open`, `scene.new`, `project.*` or `editor.quit` fail with unsaved changes | `scene.save` / `scene.saveAs` first, or `{"force": true}` to discard them. |
-| Headless editor exits at once with code 1 | Its automation could not start (session directory not private, port in use); read its output or `<user data>/Logs/StrataEditor.log`. |
-| `launch` says the editor exited before its session became available (exit code 1) | It could not start (e.g. a `--window-size` the display cannot make); `<user data>/Logs/StrataEditor.log` says why. |
+| Headless editor exits at once with code 1 | Its automation could not start (session directory not private, port in use); read its output or its log: `StrataEditor.log` in `STRATA_SESSION_DIR` when that is set, else `<user data>/Logs/StrataEditor.log` (the run before keeps `StrataEditor.1.log`). |
+| `launch` says the editor exited before its session became available (exit code 1) | It could not start (e.g. a `--window-size` the display cannot make); its log (`StrataEditor.log` in `STRATA_SESSION_DIR`, else in `<user data>/Logs`) says why. |
 | The editor went away on its own | It was started with `--idle-timeout` (MCP: 10 minutes) and no client stayed connected; start it again. |
 | `viewport.*` / `camera.*` fail or are missing | The editor runs with `--no-gpu` (restart it with `--headless`), or this build has no viewport commands (check `editor.commands`). |
 | The capture is lit, but the game is dark | The capture says `"previewLighting": true`: the scene has no light of its own. Add a directional light and a sky light (or start from the `basic3d` template); check with `{"camera": "scene"}`. |

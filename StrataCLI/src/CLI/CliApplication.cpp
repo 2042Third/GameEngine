@@ -310,9 +310,12 @@ namespace Strata::CLI
 				return ReportUsageError("--window-size sizes the editor's window: it cannot be combined with --headless or --no-gpu", errorOutput);
 			specification.WindowSize = arguments.WindowSize.value_or(std::string());
 			specification.UIScale = arguments.UIScale;
+			// A layout is the window's panels, so an editor without a window has none to keep. Agents told to always pass
+			// --layout still get their editor: the option is ignored with a note on stderr (stdout stays the session).
 			if (arguments.Layout && (arguments.Headless || arguments.NoGpu))
-				return ReportUsageError("--layout is the editor window's panel layout: it cannot be combined with --headless or --no-gpu", errorOutput);
-			if (arguments.Layout)
+				errorOutput << "Note: --layout is ignored: an editor started with " << (arguments.NoGpu ? "--no-gpu" : "--headless")
+							<< " has no window, so no panel layout\n";
+			else if (arguments.Layout)
 				specification.LayoutFile = ToAbsolutePath(*arguments.Layout);
 			if (arguments.IdleTimeoutSeconds && *arguments.IdleTimeoutSeconds > 0)
 				specification.IdleTimeout = std::chrono::seconds(*arguments.IdleTimeoutSeconds);
@@ -651,7 +654,7 @@ namespace Strata::CLI
 			"           640x360) and --ui-scale draws the UI at that scale (1 is 100%) instead of the display's:\n"
 			"           with both, screenshots of the editor compare across machines. --layout keeps the panel\n"
 			"           layout in that file (default: EditorLayout.ini in STRATA_SESSION_DIR when it is set, else\n"
-			"           the user's layout)\n"
+			"           the user's layout; ignored with a note by --headless and --no-gpu, which have no panels)\n"
 			"  mcp      Serve the Model Context Protocol on stdin/stdout (for AI agents). Editors it starts close\n"
 			"           themselves after --idle-timeout seconds without a client (default 600, 0: never). Only the\n"
 			"           commands of --toolsets are tools (default core: about 30; all: every command); the tools\n"
@@ -675,7 +678,8 @@ namespace Strata::CLI
 			"  STRATA_EDITOR_PATH  Editor executable for launch/mcp (default: StrataEditor next to StrataCLI)\n"
 			"  STRATA_SESSION_DIR  Private directory of editor session files (default: %LOCALAPPDATA%\\Strata\\Sessions,\n"
 			"                      ~/.local/share/Strata/Sessions or ~/Library/Application Support/Strata/Sessions);\n"
-			"                      editors started with it set keep their recent projects and preferences there\n"
+			"                      editors started with it set keep their recent projects, preferences and log\n"
+			"                      (StrataEditor.log, the run before as StrataEditor.1.log) there\n"
 			"\n"
 			"Exit codes: 0 success; 1 the editor answered with an error; 2 no editor reachable or the connection\n"
 			"            was lost; 3 invalid command line; 4 no answer within --timeout (the command may still be\n"

@@ -145,11 +145,16 @@ namespace Strata
 			m_CrumbsLocation = state.GetLocation();
 		}
 		DrawBreadcrumbs(state);
-		// Frame all, at the bar's right end.
+		// Tidy and Frame all, at the bar's right end.
 		ImGui::SameLine();
-		const float frameAllX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight();
-		if (ImGui::GetCursorPosX() < frameAllX)
-			ImGui::SetCursorPosX(frameAllX);
+		const float buttonsX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() * 2.0f - ImGui::GetStyle().ItemSpacing.x;
+		if (ImGui::GetCursorPosX() < buttonsX)
+			ImGui::SetCursorPosX(buttonsX);
+		const bool tidy = UI::IconButton("AnimationGraph.Tidy", Icons::Workflow, state.GetLocation().IsStateMachine()
+			? "Tidy: lays the states out in columns from the entry state, a column per transition (one undo step)"
+			: "Tidy: lays the nodes out in columns left of the results, by how many links lead from them to the results (one undo step)",
+			static_cast<bool>(document.Edit));
+		ImGui::SameLine();
 		const bool frameAll = UI::IconButton("AnimationGraph.FrameAll", Icons::Scan,
 			KeymapInput::WithShortcut("Frame all: fits the graph into the view", KeymapActions::c_GraphFrameAll));
 
@@ -162,6 +167,8 @@ namespace Strata
 				m_Machine.SetSelection(state.GetSelection());
 			if (frameAll)
 				m_Machine.ResetView();
+			if (tidy)
+				m_Machine.Tidy();
 			if (!center.empty())
 				m_Machine.CenterOn(center);
 			m_Machine.SetDebugView(&state.GetDebugView());
@@ -179,6 +186,8 @@ namespace Strata
 				m_Canvas.SetSelection(state.GetSelection());
 			if (frameAll)
 				m_Canvas.ResetView();
+			if (tidy)
+				m_Canvas.Tidy();
 			if (!center.empty())
 				m_Canvas.CenterOn(center);
 			m_Canvas.SetDebugView(&state.GetDebugView());

@@ -462,4 +462,14 @@ TEST_SUITE("Animation.Graph.Values")
 		CHECK(graph.Get(0).Bool);
 		CHECK_FALSE(graph.Get(1).Bool);
 	}
+
+	TEST_CASE("Node types are titled as people read them: a blend's dimension is one word")
+	{
+		// PascalCaseToDisplayName splits before a capital after a digit ("Blend1 D", the F2 shots).
+		const AnimationNodeRegistry& registry = AnimationNodeRegistry::GetProcessRegistry();
+		REQUIRE(registry.Find("Blend1D"));
+		REQUIRE(registry.Find("Blend2D"));
+		CHECK(registry.Find("Blend1D")->DisplayName == "Blend 1D");
+		CHECK(registry.Find("Blend2D")->DisplayName == "Blend 2D");
+	}
 }

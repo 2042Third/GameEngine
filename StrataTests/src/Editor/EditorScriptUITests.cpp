@@ -478,6 +478,11 @@ TEST_SUITE("Editor.UI.Scripts")
 		const nlohmann::json before = editor.Run("script.status");
 		CHECK(before["toolchain"]["found"] == false);
 		CHECK(before["toolchain"]["searchesThisMachine"] == true);
+		// Not the tools of the machine that made the package (0.9.0 named its VS 2022 Enterprise compiler here).
+		CHECK(before["toolchain"]["detected"] == false);
+		CHECK(before["toolchain"]["state"].get<std::string>().rfind("not detected yet", 0) == 0);
+		for (const char* tool : { "cmake", "generator", "cxxCompiler", "makeProgram", "toolset", "platform", "generatorInstance" })
+			CHECK_MESSAGE(before["toolchain"][tool].is_null(), tool);
 
 		const ScriptBuilder& builder = editor.Context().GetScriptBuilder();
 		REQUIRE(editor.Click("Toolbar.BuildScripts"));
@@ -509,6 +514,9 @@ TEST_SUITE("Editor.UI.Scripts")
 		// script.status has the build's error and diagnostic, and still no toolchain.
 		const nlohmann::json status = editor.Run("script.status");
 		CHECK(status["toolchain"]["found"] == false);
+		CHECK(status["toolchain"]["cxxCompiler"].is_null());
+		CHECK(status["build"]["last"]["toolchain"]["detected"] == false);
+		CHECK(status["build"]["last"]["toolchain"]["cxxCompiler"].is_null());
 		CHECK(status["build"]["last"]["success"] == false);
 		CHECK(status["build"]["last"]["diagnostics"][0]["message"].get<std::string>().find(install) != std::string::npos);
 	}

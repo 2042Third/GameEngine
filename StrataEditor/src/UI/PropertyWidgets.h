@@ -57,6 +57,9 @@ namespace Strata
 		std::span<const AssetType> AcceptedAssetTypes;
 		// Asset properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its place.
 		std::string_view NoneLabel;
+		// Rotations: the Euler angles (degrees) to show for the value, which give it (the Inspector passes the angles last typed
+		// for the entity, RotationHints). Null: the angles Math::QuatToEulerDegrees reads from the value.
+		const glm::vec3* EulerHint = nullptr;
 	};
 
 	// Draws an editor widget for a reflected property and edits `value` in place, filling the width it is given:

@@ -3,6 +3,7 @@
 #include "Strata/Core/BackgroundLogSink.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Core/LogFiles.h"
 #include "Strata/Core/Process.h"
 #include "TestHelpers.h"
 
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -486,6 +488,63 @@ TEST_SUITE("Core.Log")
 		const std::optional<std::string> lateLog = FileSystem::ReadText(directory / "Late.log");
 		REQUIRE(lateLog);
 		CHECK(lateLog->find("Logged after exit") != std::string::npos);
+	}
+
+	TEST_CASE("A run keeps the previous run's log as <name>.1.log instead of truncating it")
+	{
+		// Through a run of the program (Log::Init in "log-after-exit"): its Main.log was the previous run's.
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("KeptLog");
+		REQUIRE(FileSystem::WriteText(directory / "Main.log", "The previous run's crash\n"));
+		REQUIRE(FileSystem::WriteText(directory / "Main.1.log", "An older run\n"));
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--strata-test-helper=log-after-exit", FileSystem::ToUTF8(directory) };
+		const Process::RunResult result = Process::Run(specification, std::chrono::milliseconds(60000));
+		INFO("Output: ", result.Output);
+		REQUIRE(result.Started);
+		CHECK(result.ExitCode == 0);
+		const std::optional<std::string> mainLog = FileSystem::ReadText(directory / "Main.log");
+		REQUIRE(mainLog);
+		CHECK(mainLog->find("Logged in main") != std::string::npos);
+		CHECK(mainLog->find("The previous run's crash") == std::string::npos);
+		CHECK(FileSystem::ReadText(directory / "Main.1.log") == "The previous run's crash\n");
+
+		// The names, and a file that does not exist yet starts afresh.
+		CHECK(LogFiles::GetPreviousFile(directory / "StrataEditor.log") == directory / "StrataEditor.1.log");
+		CHECK(LogFiles::GetPreviousFile(directory / "Game") == directory / "Game.1");
+		CHECK(LogFiles::KeepPrevious(directory / "New.log"));
+		CHECK_FALSE(FileSystem::Exists(directory / "New.1.log"));
+#if defined(_WIN32)
+		// A log another process still has open (Windows refuses to move it) is appended to, never truncated.
+		{
+			std::ofstream open(directory / "Open.log", std::ios::binary);
+			open << "Another editor's lines\n";
+			open.flush();
+			CHECK_FALSE(LogFiles::KeepPrevious(directory / "Open.log"));
+		}
+		CHECK(FileSystem::ReadText(directory / "Open.log") == "Another editor's lines\n");
+#endif
+	}
+
+	TEST_CASE("A log file whose name the code page cannot hold leaves the run without a file log, never ends it")
+	{
+		// On Windows the file sink takes a narrow name, which path::string() cannot make of Han characters on a Western code
+		// page: it threw, and the program ended before it logged anything (a session directory can be any folder).
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("UnmappableLog");
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--strata-test-helper=log-unmappable-name", FileSystem::ToUTF8(directory) };
+		const Process::RunResult result = Process::Run(specification, std::chrono::milliseconds(60000));
+		INFO("Output: ", result.Output);
+		REQUIRE(result.Started);
+		CHECK(result.ExitCode == 0);
+		CHECK(result.Output.find("went on") != std::string::npos);
+		// Where the code page holds the name (UTF-8, or not Windows), the log is written there.
+		const std::filesystem::path logFile = directory / FileSystem::FromUTF8("\xE6\x97\xA5\xE5\xBF\x97") / "Main.log";
+		if (FileSystem::Exists(logFile))
+			CHECK(FileSystem::ReadText(logFile).value_or(std::string()).find("Logged after the log file") != std::string::npos);
+		else
+			CHECK(result.Output.find("failed to open log file") != std::string::npos);
 	}
 
 	TEST_CASE("The engine's loggers write the console and the log file through the background writer")

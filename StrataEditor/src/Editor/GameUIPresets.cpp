@@ -39,6 +39,17 @@ namespace Strata::GameUIPresets
 		constexpr glm::vec4 c_CheckColor = { 0.40f, 0.68f, 1.0f, 1.0f };
 		constexpr glm::vec4 c_TextColor = { 0.95f, 0.96f, 1.0f, 1.0f };
 		constexpr glm::vec4 c_HintColor = { 0.55f, 0.58f, 0.68f, 1.0f };
+		// Buttons are neutral slate with a lighter frame, so they suit any game until it styles them. The selectable's tints
+		// multiply this color: the resting state dims it, the pointer brightens it, and keyboard or gamepad focus (the pause
+		// menu's selected button) shows it as it is, the brightest, so that a player navigating without a mouse sees which
+		// button is selected; pressing darkens it below rest.
+		constexpr glm::vec4 c_ButtonColor = { 0.42f, 0.44f, 0.485f, 0.96f };
+		constexpr glm::vec4 c_ButtonBorder = { 0.66f, 0.68f, 0.72f, 1.0f };
+		constexpr glm::vec4 c_ButtonNormalTint = { 0.64f, 0.64f, 0.64f, 1.0f };
+		constexpr glm::vec4 c_ButtonHoverTint = { 0.82f, 0.82f, 0.82f, 1.0f };
+		constexpr glm::vec4 c_ButtonPressedTint = { 0.48f, 0.48f, 0.48f, 1.0f };
+		constexpr glm::vec4 c_ButtonFocusedTint = { 1.0f, 1.0f, 1.0f, 1.0f };
+		constexpr glm::vec4 c_ButtonDisabledTint = { 0.55f, 0.55f, 0.55f, 0.5f };
 
 		UIRectComponent PointRect(const glm::vec2& size)
 		{
@@ -111,8 +122,15 @@ namespace Strata::GameUIPresets
 					return true;
 				case UIPresetType::Button:
 				{
-					AddImage(element, c_AccentColor, 8.0f);
-					element.AddComponent<UISelectableComponent>();
+					UIImageComponent& image = AddImage(element, c_ButtonColor, 8.0f);
+					image.BorderWidth = 1.5f;
+					image.BorderColor = c_ButtonBorder;
+					UISelectableComponent& selectable = element.AddComponent<UISelectableComponent>();
+					selectable.NormalColor = c_ButtonNormalTint;
+					selectable.HoverColor = c_ButtonHoverTint;
+					selectable.PressedColor = c_ButtonPressedTint;
+					selectable.FocusedColor = c_ButtonFocusedTint;
+					selectable.DisabledColor = c_ButtonDisabledTint;
 					element.AddComponent<UIButtonComponent>();
 					parts.Label = CreateElement(scene, element, "Label", FillRect(), parts);
 					if (!parts.Label)

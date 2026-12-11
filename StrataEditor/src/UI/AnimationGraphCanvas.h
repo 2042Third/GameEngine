@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Strata/Animation/Graph/AnimationGraphTypes.h>
+#include <Strata/Core/UUID.h>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -83,6 +84,8 @@ namespace Strata
 		// Fits the graph into the canvas when it is drawn next (FitBox): what a graph shown the first time gets, and Frame all
 		// (the F key on the canvas, the Graph panel's button).
 		void ResetView();
+		// Lays the graph's nodes out in columns left of its results (animgraph.layout, one undo step) and fits them into the view.
+		void Tidy();
 		// Centers the view on a canvas position at a zoom (within c_MinZoom and c_MaxZoom) when the graph is drawn next.
 		void SetView(const glm::vec2& center, float zoom);
 		// The update debug mode shows (null, or a view that shows nothing: off). The view must outlive the next Draw. Each node
@@ -100,6 +103,7 @@ namespace Strata
 		std::optional<std::pair<ImVec2, ImVec2>> FindNodeRect(std::string_view id) const;
 		// What a node without inputs shows in its row (the parameter it reads; "" for none), or null for no such node.
 		const std::string* FindNodeDetail(std::string_view id) const;
+		const std::string* FindNodeTitleText(std::string_view id) const; // What a node's title bar shows
 		// The canvas' rectangle in the latest frame.
 		ImVec2 GetCanvasMin() const { return m_CanvasMin; }
 		ImVec2 GetCanvasMax() const { return m_CanvasMax; }
@@ -149,6 +153,10 @@ namespace Strata
 			bool IsComment = false; // A comment box: Title is its text's first line, Text the rest
 			std::string Text;
 			std::string Detail; // A node without inputs: the parameter it reads, in its row (shortened to fit)
+			// A node of a type that plays an asset (a Clip node's clip) and has no name of its own shows the asset's name after
+			// its type's: "Clip · Walking_A", shortened to fit the title bar (RefreshAssetTitles).
+			std::string BaseTitle;
+			UUID TitleAsset = UUID::Null();
 			std::vector<PinLayout> Inputs;
 			std::string DebugProbe; // "AnimationGraph.Debug.Node.<id>"
 		};
@@ -195,6 +203,9 @@ namespace Strata
 		};
 
 		void RebuildLayout(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph);
+		// Gives the nodes that show an asset its current name (NodeLayout::TitleAsset): after a layout, and when the asset
+		// registry's names change (a rename, a scan that finished).
+		void RefreshAssetTitles();
 		void FitView(View& view, const glm::vec2& canvasSize) const;
 		glm::vec2 GetNodePosition(size_t node) const;
 		glm::vec2 GetInputPosition(size_t node, uint32_t input) const;
@@ -241,6 +252,7 @@ namespace Strata
 		float m_LayoutFontSize = 0.0f;
 		const AnimationNodeRegistry* m_LayoutRegistry = nullptr;
 		const AnimationGraphData* m_LayoutData = nullptr;
+		uint64_t m_TitleAssetsVersion = 0; // The asset metadata version the asset titles were made with
 		std::string m_Owner; // The graph's owner id ("": the root graph)
 
 		std::unordered_map<std::string, View> m_Views; // By the graph owner's id
