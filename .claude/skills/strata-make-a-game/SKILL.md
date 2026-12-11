@@ -45,7 +45,8 @@ StrataCLI list                       # the commands this build has; check that i
 `.gitignore` for the `.strata/` cache, and `Scripts/` with its `CMakeLists.txt` and an example `Spinner.cpp` (delete it if
 unused). With the `basic3d` template (`project.templates` lists them) it also saves a lit start scene,
 `Scenes/Main.stscene`, already set as the start scene: "Main Camera" (primary, audio listener), "Sun" (directional light,
-shadows; a 120,000 lux sun 40 degrees up), "Sky" (the physical atmosphere: the Clear preset), "Ground" (a 20 x 20 plane with the dark `Materials/Ground.stmat`, which you can
+shadows; a 120,000 lux sun 40 degrees up), "Sky" (the physical atmosphere: the Clear preset), "Height Fog" (a faint haze), "Ground" (a 1 km plane that reaches the
+horizon, with the dark `Materials/Ground.stmat`, which you can
 restyle with `material.set`, and a static box collider with its top at y = 0: dynamic bodies and character controllers rest
 on it) and "Post Process". Keep what fits your game and change or delete the rest
 (`entity.find {"name": "Ground"}` gives the IDs). Without a template the project has no scene.

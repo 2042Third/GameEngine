@@ -4700,8 +4700,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 
 - **Templates and recent projects:** `project.create {template}` and `scene.new {template}` start from
   `Editor/ProjectTemplates` (`project.templates` lists them): `empty` (the commands' default, what they always did) or
-  `basic3d` (a saved, lit start scene `Scenes/Main.stscene`: Main Camera with an audio listener, Sun shining from the
-  preview sun's direction, procedural Sky, Ground, Post Process with TAA; the editor UI and the skills use it). Its Ground has a
+  `basic3d` (a saved, lit start scene `Scenes/Main.stscene`: Main Camera with an audio listener, Sun and the physical
+  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it). Its
+  Ground, a kilometer across, reaches the horizon (beyond a 20 m plane the atmosphere's own ground showed as a beige band;
+  the sky's `GroundAlbedo` is the stone's 0.15, so the sliver below the horizon matches), and has a
   dark stone material of the project, `Materials/Ground.stmat` (made by `EditorContext::NewScene` when the project has
   none, the built-in default material without a project), so white boxes stand out against it, and a static box collider
   whose top is the plane (y = 0), so what falls on it stays there (`Editor.Templates` drops a crate on it). Every opened
