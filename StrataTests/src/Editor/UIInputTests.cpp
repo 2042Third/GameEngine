@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -166,7 +167,13 @@ TEST_SUITE("Editor.UI.Input")
 			{ { "events", { { { "key", "G" }, { "repeat", true } } } } },
 			{ { "events", { { { "button", "Button7" } } } } },
 			{ { "events", { { { "mouse", { -1, 10 } } } } } },
-			{ { "events", { { { "mouse", { display.x + 1.0f, 10 } } } } } },
+			{ { "events", { { { "mouse", { display.x, 10 } } } } } },
+			{ { "events", { { { "mouse", { 10, display.y } } } } } },
+			// Every event is read before any is given: a valid one before an invalid one gives nothing either.
+			{ { "events", { { { "mouse", { 10, 10 } } }, { { "key", "NoSuchKey" } } } } },
+			// Waits beyond a call's frames.
+			{ { "events", { { { "wait", 600 } }, { { "wait", 600 } }, { { "wait", 600 } }, { { "wait", 600 } }, { { "wait", 600 } }, { { "wait", 600 } } } },
+				{ "frames", 1 } },
 			{ { "events", { { { "mouse", { 10 } } } } } },
 			{ { "events", { { { "wheel", 1000 } } } } },
 			{ { "events", { { { "text", "" } } } } },
@@ -188,6 +195,82 @@ TEST_SUITE("Editor.UI.Input")
 		nlohmann::json tooMany = nlohmann::json::array();
 		for (size_t index = 0; index <= UIInput::c_MaxEvents; index++)
 			tooMany.push_back({ { "wait", 1 } });
-		CHECK_FALSE(editor.Layer->GetCommands().Execute(editor.Context(), "editor.uiInput", { { "events", tooMany } }).Success);
+		const EditorCommandResult refused = editor.Layer->GetCommands().Execute(editor.Context(), "editor.uiInput", { { "events", tooMany } });
+		CHECK_FALSE(refused.Success);
+		CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+
+		// The last pixel of the window is in it; a minute of frames in all is taken.
+		const nlohmann::json corner = editor.RunToCompletion("editor.uiInput", { { "events", { { { "mouse", { display.x - 1.0f, display.y - 1.0f } } } } },
+			{ "frames", 0 } });
+		CHECK(corner["events"] == 1);
+		CHECK(ImGui::GetIO().MousePos.x == doctest::Approx(display.x - 1.0f));
+		std::string error;
+		const std::optional<UIInput::Script> minute = UIInput::Parse({ { "events", { { { "wait", 600 } }, { { "wait", 600 } }, { { "wait", 600 } },
+			{ { "wait", 600 } }, { { "wait", 600 } }, { { "wait", 599 } } } }, { "frames", 0 } }, glm::vec2(display.x, display.y), error);
+		REQUIRE(minute.has_value());
+		CHECK(minute->TotalFrames == UIInput::c_MaxCallFrames);
+		// A wait is one step however long, not a step per frame.
+		CHECK(minute->Steps.size() == 6);
+	}
+
+	TEST_CASE("editor.uiInput gives positions in the window's pixels: on a display of two pixels a unit, ImGui gets half")
+	{
+		HarnessEditor editor;
+		editor.Frames(2);
+		ImGuiIO& io = ImGui::GetIO();
+		const ImVec2 scale = io.DisplayFramebufferScale;
+		io.DisplayFramebufferScale = ImVec2(2.0f, 2.0f);
+		UIInput::Step step;
+		UIInput::InputEvent event;
+		event.Type = UIInput::InputEvent::Kind::MousePosition;
+		event.Position = glm::vec2(200.0f, 100.0f);
+		step.Events.push_back(event);
+		UIInput::Apply(step);
+		editor.Frames(1);
+		io.DisplayFramebufferScale = scale;
+		CHECK(io.MousePos.x == doctest::Approx(100.0f));
+		CHECK(io.MousePos.y == doctest::Approx(50.0f));
+	}
+
+	TEST_CASE("What the interface does with an agent's editor.uiInput is the agent's in the activity journal, and the person's again afterwards")
+	{
+		ViewportKeys view;
+		HarnessEditor& editor = view.GetEditor();
+		editor.Host->Window = true;
+		const CommandJournal& journal = editor.Context().GetJournal();
+		auto findLatest = [&journal](std::string_view command) -> const CommandJournalEntry*
+		{
+			const std::deque<CommandJournalEntry>& entries = journal.GetEntries();
+			for (auto entry = entries.rbegin(); entry != entries.rend(); ++entry)
+			{
+				if (entry->Command == command)
+					return &*entry;
+			}
+			return nullptr;
+		};
+
+		// Ctrl+D in the Scene view (the Strata keys' Duplicate; a middle click gives the view the keyboard) runs entity.duplicate
+		// from the interface.
+		auto completed = std::make_shared<std::optional<EditorCommandResult>>();
+		editor.Layer->GetCommandRunner().Run(editor.Context(), editor.Layer->GetCommands(), "editor.uiInput",
+			{ { "events", { { { "mouse", ToPixels(view.GetPoint()) } }, { { "button", "Middle" } }, { { "key", "Ctrl+D" } } } } },
+			[completed](const EditorCommandResult& result) { *completed = result; }, CommandOrigin { CommandSource::Automation, "TestAgent" });
+		REQUIRE(editor.FramesUntil([&completed]() { return completed->has_value(); }));
+		REQUIRE((*completed)->Success);
+		const CommandJournalEntry* byAgent = findLatest("entity.duplicate");
+		REQUIRE(byAgent);
+		CHECK(byAgent->Source == CommandSource::Automation);
+		CHECK(byAgent->Client == "TestAgent");
+		CHECK(byAgent->Parent == 0);
+		CHECK(journal.GetInterfaceDriver() == 0);
+
+		// The person's own Ctrl+D afterwards is theirs.
+		view.Hover();
+		view.Tap(ImGuiKey_D, { ImGuiMod_Ctrl });
+		const CommandJournalEntry* byPerson = findLatest("entity.duplicate");
+		REQUIRE(byPerson);
+		CHECK(byPerson != byAgent);
+		CHECK(byPerson->Source == CommandSource::UI);
+		CHECK(byPerson->Client.empty());
 	}
 }

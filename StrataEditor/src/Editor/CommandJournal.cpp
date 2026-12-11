@@ -438,6 +438,13 @@ namespace Strata
 		{
 			entry.Source = origin.Source;
 			entry.Client = origin.Client;
+			// The interface's commands while an agent or script gives its input are theirs.
+			const CommandJournalEntry* driver = origin.Source == CommandSource::UI && m_InterfaceDriver != 0 ? Find(m_InterfaceDriver) : nullptr;
+			if (driver && driver->Status == CommandStatus::Pending)
+			{
+				entry.Source = m_InterfaceDriverOrigin.Source;
+				entry.Client = m_InterfaceDriverOrigin.Client;
+			}
 		}
 		entry.Command = command;
 		entry.Kind = kind;
@@ -534,6 +541,8 @@ namespace Strata
 	{
 		if (id == 0)
 			return;
+		if (id == m_InterfaceDriver)
+			m_InterfaceDriver = 0;
 		Suspend(id);
 		CommandJournalEntry* entry = FindMutable(id);
 		if (!entry || entry->Status != CommandStatus::Pending)
@@ -610,8 +619,15 @@ namespace Strata
 		}
 	}
 
+	void CommandJournal::SetInterfaceDriver(uint64_t id, CommandOrigin origin)
+	{
+		m_InterfaceDriver = id;
+		m_InterfaceDriverOrigin = id != 0 ? std::move(origin) : CommandOrigin {};
+	}
+
 	void CommandJournal::Clear()
 	{
+		m_InterfaceDriver = 0;
 		m_Entries.clear();
 		m_Bytes = 0;
 		m_Version++;

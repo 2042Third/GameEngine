@@ -20,9 +20,10 @@ namespace Strata
 	// person an interaction in progress (a modal move, a menu, a drag) or test one end to end. The input goes into ImGui's IO
 	// through the calls the platform backend (ImGuiPlatform) makes for the window's events, one event per frame, so that
 	// every event is seen in a frame of its own as with real hands (a key pressed is down for a frame, then up). Positions are
-	// the window's pixels, as editor.screenshot's regions are. The system's cursor and focus are left alone: while it runs,
-	// the backend cannot move the cursor (ImGuiBackendFlags_HasSetMousePos is cleared), so a modal move does not wrap it.
-	// Main thread only.
+	// the window's pixels, as editor.screenshot's regions are. The system's cursor and focus are left alone: from its first
+	// event until the person moves the real mouse over the window (ImGuiPlatform::HoldCursorForSyntheticInput), the backend
+	// cannot move the cursor, so a modal move does not wrap it, also when the move goes on across calls. What the interface
+	// does meanwhile is the caller's in the activity journal (CommandJournal::SetInterfaceDriver). Main thread only.
 	namespace UIInput
 	{
 
@@ -46,10 +47,11 @@ namespace Strata
 			std::string Text;
 		};
 
-		// The events given in one frame (none: a frame that only waits).
+		// The events given in one frame, or a wait of WaitFrames frames (without events).
 		struct Step
 		{
 			std::vector<InputEvent> Events;
+			uint32_t WaitFrames = 0;
 		};
 
 		// What a call of editor.uiInput gives, frame by frame.
@@ -58,19 +60,23 @@ namespace Strata
 			std::vector<Step> Steps;
 			uint32_t FramesAfter = 0; // Frames to wait after the last step before answering
 			size_t EventCount = 0;    // The events of the parameters (a key press is one, given in two steps)
+			uint32_t TotalFrames = 0; // The frames the call takes, its waits and the frames after included
 		};
 
-		// The most events, frames of one wait, frames after the events, and bytes of one text event a call takes.
+		// The most events, frames of one wait, frames after the events, frames of a whole call (a minute at 60 frames a second:
+		// one call never keeps the next waiting long) and bytes of one text event a call takes.
 		inline constexpr size_t c_MaxEvents = 512;
 		inline constexpr uint32_t c_MaxWaitFrames = 600;
 		inline constexpr uint32_t c_MaxFramesAfter = 600;
+		inline constexpr uint32_t c_MaxCallFrames = 3600;
 		inline constexpr size_t c_MaxTextBytes = 256;
 		inline constexpr uint32_t c_DefaultFramesAfter = 2;
 		// The most wheel steps of one event.
 		inline constexpr float c_MaxWheel = 100.0f;
 
 		// Reads editor.uiInput's parameters ({events, frames}) for a window of `windowPixels`: nullopt with the reason for
-		// anything it does not take (an unknown key or button, a position outside the window, too many events).
+		// anything it does not take (an unknown key or button, a position outside the window's pixels, 0 to width - 1 and 0
+		// to height - 1, too many events or frames).
 		std::optional<Script> Parse(const nlohmann::json& parameters, const glm::vec2& windowPixels, std::string& outError);
 		// Gives one step's events to the current ImGui context's IO, positions converted from the window's pixels to ImGui's
 		// units (DisplayFramebufferScale).

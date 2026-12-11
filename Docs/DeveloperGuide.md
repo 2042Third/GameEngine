@@ -3801,11 +3801,17 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     (`ImGuiMod_*`, as `ImGuiPlatform::OnKey` queues a modifier key; a key types no text), the wheel, typed text
     (`AddInputCharactersUTF8`) and waits. It parses every event first (`UIInput::Parse`: an invalid one fails the call,
     giving nothing), then its poll gives one step a frame (a press and its release are two), so every event is seen in a
-    frame of its own however ImGui trickles its queue, and answers `frames` (default 2) frames after the last. While it
-    runs it clears `ImGuiBackendFlags_HasSetMousePos`, so nothing moves the system's cursor (a modal move does not wrap),
-    and restores it after; focus is left alone. One call runs at a time; it needs a window, and what the input does goes
-    through the usual paths (commands the UI runs are journaled as the person's). Tests drive it through `HarnessEditor`
-    (`Editor.UI.Input`).
+    frame of its own however ImGui trickles its queue (a wait is one step of its frames), and answers `frames` (default 2)
+    frames after the last; a call takes at most `c_MaxCallFrames` (a minute at 60 frames a second), and positions lie in
+    0 to width - 1 and 0 to height - 1. From its first event `ImGuiPlatform::HoldCursorForSyntheticInput` clears
+    `ImGuiBackendFlags_HasSetMousePos` until the window reports the real cursor moving over it, so nothing moves the
+    system's cursor (a modal move does not wrap), also between calls while a move goes on; without the platform's backend
+    (the tests' harness) the flag is held while the call runs. Focus is left alone. One call runs at a time; it needs a
+    window, and what the input does goes through the usual paths, except that the commands the interface runs until the
+    call answers are journaled as its caller's (`CommandJournal::SetInterfaceDriver`: an agent's or a command script's
+    source and client), so the notifications that an agent discarded changes or deleted an asset still name it. Tests
+    drive it through `HarnessEditor` (`Editor.UI.Input`); the windowed `StrataEditor.FeatureCaptures` run deletes an
+    entity with Delete over the Scene view and checks the undo step.
 
 ### Changes go through commands
 

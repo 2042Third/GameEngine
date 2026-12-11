@@ -743,6 +743,8 @@ releases), `{"wheel": 1}`, `{"text": "2"}` (keys type no text: a typed amount is
 per frame. The Scene view's keys work with the pointer over it: move it there first. With the Blender preset,
 `[{"mouse": [800, 450]}, {"key": "G"}, {"key": "Z"}, {"text": "2"}]` then `editor.screenshot` shows a move with its
 header strip; `{"key": "Enter"}` confirms it, `{"key": "Escape"}` cancels it. Nothing moves on the person's screen.
+Positions run from 0 to the width - 1 and height - 1; a call takes at most 3,600 frames. What the interface does with
+your input (a menu's command, a dialog's Discard) is journaled as yours, not the person's.
 
 **Play it (simulated input)**: while the game runs (`play.start`), the `input.*` commands press keys and buttons the way a
 player would; scripts see them through `Input::IsKeyDown/IsKeyPressed/IsKeyReleased` (also while the viewport has no focus).

@@ -53,6 +53,13 @@ namespace Strata
 		// The ImGui key a key of the key events stands for (by its name in the US layout), ImGuiKey_None for keys ImGui has
 		// none for.
 		static ImGuiKey ToImGuiKey(KeyCode key);
+
+		// The pointer ImGui follows is not the system's cursor now (input given for an agent, the editor's editor.uiInput): the
+		// backend of the current ImGui context never places the system's cursor (it clears ImGuiBackendFlags_HasSetMousePos,
+		// so tools do not wrap the pointer either) until the window reports the cursor moving over it again, which gives the
+		// pointer back to the person. False, changing nothing, when the current context has no ImGuiPlatform backend.
+		static bool HoldCursorForSyntheticInput();
+		bool IsCursorHeld() const { return m_CursorHeld; }
 	private:
 		void OnKey(KeyCode key, bool down);
 		void UpdateCursorShape();
@@ -72,6 +79,8 @@ namespace Strata
 		std::array<ImGuiKey, c_MaxKeyCode> m_PressedKeys = {};
 		// The clipboard's text as last read for ImGui, which keeps the pointer until it asks again.
 		std::string m_ClipboardText;
+		// HoldCursorForSyntheticInput: the system's cursor is not ImGui's pointer until it moves over the window.
+		bool m_CursorHeld = false;
 	};
 
 }

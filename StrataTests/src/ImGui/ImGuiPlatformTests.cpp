@@ -279,6 +279,45 @@ TEST_SUITE("ImGui.Platform")
 		CHECK(imgui.Window.CursorPositions.size() == 1);
 	}
 
+	TEST_CASE("Input given for an agent holds the system's cursor until the window reports the real cursor moving")
+	{
+		PlatformContext imgui;
+		imgui.Frame();
+		REQUIRE((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) != 0);
+		CHECK(ImGuiPlatform::HoldCursorForSyntheticInput());
+		CHECK(imgui.Platform.IsCursorHeld());
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) == 0);
+		// Tools do not ask while the flag is off; a teleport asked anyway never reaches the system's cursor.
+		imgui.Frame([]() { ImGui::TeleportMousePos(ImVec2(20.0f, 40.0f)); });
+		imgui.Frame();
+		CHECK(imgui.Window.CursorPositions.empty());
+		// Leaving the window is no move of the person's: still held.
+		MouseLeaveEvent leave;
+		imgui.Send(leave);
+		imgui.Frame();
+		CHECK(imgui.Platform.IsCursorHeld());
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) == 0);
+		// The person moves the real mouse over the window: the pointer is theirs, and the backend places the cursor again.
+		MouseMovedEvent move(30.0f, 40.0f);
+		imgui.Send(move);
+		CHECK_FALSE(imgui.Platform.IsCursorHeld());
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) != 0);
+		imgui.Frame([]() { ImGui::TeleportMousePos(ImVec2(25.0f, 40.0f)); });
+		imgui.Frame();
+		CHECK(imgui.Window.CursorPositions.size() == 1);
+
+		// A window that cannot place the cursor gets no flag back.
+		imgui.Platform.Shutdown();
+		imgui.Window.CanMoveCursor = false;
+		imgui.Platform.Init(imgui.Window);
+		CHECK(ImGuiPlatform::HoldCursorForSyntheticInput());
+		imgui.Send(move);
+		CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasSetMousePos) == 0);
+		// Without the backend there is nothing to hold.
+		imgui.Platform.Shutdown();
+		CHECK_FALSE(ImGuiPlatform::HoldCursorForSyntheticInput());
+	}
+
 	TEST_CASE("The wheel scrolls both ways")
 	{
 		PlatformContext imgui;
