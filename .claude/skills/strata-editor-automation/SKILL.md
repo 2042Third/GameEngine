@@ -386,7 +386,8 @@ keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
 section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
-(`{"untilSettled": true}`: again until the pictures settle, at most 8 bakes). Every room needs a reflection probe, else
+(`{"untilSettled": true}`: again until the pictures settle, at most 8 bakes, only the last written; a `warning` in the
+result means eight bakes did not settle them). Every room needs a reflection probe, else
 the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
 makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
 fits an existing one. An emissive

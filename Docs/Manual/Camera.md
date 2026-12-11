@@ -45,9 +45,10 @@ What a scene meters against the directional light's gray card, and what the key 
 | Night under the moon (the moon is the directional light) | near the moon's card | about 0 |
 
 Walls do not block the sky light by themselves: a room without a reflection probe is lit by the open sky as though it
-stood outdoors and meters near the sun's card. Give every room a **Room Probe** (Lighting, "Interiors"): its walls then
-meter several stops below outdoors, as the table says. Agents read what the camera metered in the `renderStats`
-of `viewport.capture` and `editor.perf`: `exposure.ev100`, `exposure.keyStops` and `exposure.cardEv100` (the card).
+stood outdoors and meters near the sun's card. Give every room a **Room Probe**
+([Lighting: Interiors](Lighting.md#interiors)): its walls then meter several stops below outdoors, as the table says.
+Agents read what the camera metered in the `renderStats` of `viewport.capture` and `editor.perf`: `exposure.ev100`,
+`exposure.keyStops` and `exposure.cardEv100` (the card).
 
 ## Tone
 

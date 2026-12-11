@@ -303,7 +303,8 @@ a probe shows the scene as it was baked (a day-night cycle or a moving door is n
 - **Intensity** brightens or darkens what the probe shows.
 - At most 16 probes in view light a scene: those whose boxes hold the camera, then the nearest ones. The renderer
   prepares a probe's picture once, when the probe first comes into view (its reflections appear a few frames later), and
-  keeps it (about 1 MB of video memory each); afterwards a probe costs only a little shading where its box is on screen.
+  keeps it (about 1 MB of video memory each at Low and Medium, 4 MB at High and Ultra); afterwards a probe costs only a
+  little shading where its box is on screen.
 
 ### Times of day with baked probes
 
@@ -321,36 +322,52 @@ Walls block the sun (they cast its shadow) but not the sky's light: without a pr
 though it stood outdoors, its walls about as bright as the ground outside and its floor reflecting the blue sky. A
 reflection probe fitted to the room gives it the light that really reaches it, through its windows and doors.
 
-**One Room Probe per room, then Bake until settled.** Put the 3D cursor in the room (or point the mouse at its floor) and
-choose **Shift+A > Room Probe**: the editor places a reflection probe a meter above the floor, fits its box to the room
-and bakes it until its light settles; agents use `lighting.addRoomProbe`. For a probe you already have, **Fit to Room**
-and **Bake until settled** are in its section of the Inspector (`lighting.fitProbe`, `lighting.bakeProbes` with
+**One Room Probe per room, then Bake until settled.** In the Scene view, point the mouse at the room's floor and choose
+**Shift+A > Room Probe**: the editor places a reflection probe a meter off the surface under the mouse, fits its box to
+the room, selects it and bakes it until its light settles (the probe's Inspector section shows "Baking 2 of up to 8..."
+meanwhile). From the Hierarchy's Create menu the probe goes a meter above the 3D cursor (Shift+right-click on the floor
+puts it there), or without a 3D cursor a meter off the surface the view looks at. Agents use `lighting.addRoomProbe`.
+For a probe you already have, its section of the Inspector has **Fit to Room** (which fits and then bakes until
+settled), **Bake** (until settled) and **Bake once** (a single bake, to see a change of lights quickly); the Sky
+section's **Bake Reflection Probes** bakes every probe until settled (`lighting.fitProbe`, `lighting.bakeProbes` with
 `untilSettled`).
 
-- **Fit to Room** sends rays from the probe toward its box's six faces and puts each face in the middle of the wall it
-  meets, the bottom face in the middle of the floor slab and the top face in the ceiling's, then sets a blend distance
-  small enough that the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection. It
-  finds the walls past windows, doorways and furniture in the way. It refuses where a direction meets nothing within
-  50 m ("Not a closed room": a yard or a hall without a roof takes a probe whose box you size yourself) and where the
-  probe stands inside a wall or against a surface. The box follows the probe's rotation: turn the probe with the room
-  first. Fit and Room Probe are one step you can undo; the bakes are another.
+- **Fit to Room** sends rays from the probe toward its box's six faces and puts each face just short of the far side of
+  the wall it meets (the bottom face at the floor slab's underside, the top face at the ceiling's top), so a door set in
+  the wall's thickness, and a doorway's sides, take the room's light. It then sets a blend distance small enough that
+  the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection. It finds the walls
+  past windows, doorways and furniture in the way. A wall made of a plane (no far side) gets the face just beyond it.
+  It refuses where a direction meets nothing within 50 m ("Not a closed room": for a yard or a hall without a roof, add
+  an Empty, give it a Reflection Probe with Add Component and size its box yourself), where it meets only steep slopes
+  (a pitched roof: size the box yourself, or turn the probe to face them) and where the probe stands inside a wall or
+  against a surface. The box follows the probe's rotation: turn the probe with the room first. Fit and Room Probe are
+  one step you can undo; the bake is another.
 - **Bake until settled** starts the probe's picture from black and bakes again, each bake adding the light that bounces
-  once more around the room, until the picture changes by less than 1%, at most eight times; three to seven bakes are
-  usual (pale rooms take more). A single bake of a new probe would show the room lit by the sky, as though outdoors.
+  once more around the room, until no part of the picture changes by 1% or more, at most eight times; pale rooms take
+  the most. The bakes in between stay in memory: the view keeps the probe's earlier light until the last bake is done,
+  only the last is written into the project, and undo takes the whole bake back. When eight bakes still change the
+  picture, the editor says so in a warning: the room's surfaces reflect almost all the light (the default material is
+  pure white), so give them real materials and bake again. A single bake of a new probe would show the room lit by the
+  sky, as though outdoors.
 - **A doorway** lets the light of what lies beyond it in: the probe's picture shows the bright yard through the door, so the
   floor and the walls facing the doorway get its light and shiny floors reflect it, while walls beside it stay darker. A
   room with a large opening is brighter than a closed one, as it is in life.
+- **Two rooms through a doorway**: each Room Probe's box reaches to the far side of the wall between them, so the boxes
+  overlap across the wall's thickness and the doorway changes from one room's light to the other's within it.
 - **One probe lights a room as it is seen from the room's middle**: from everywhere in the room, the light comes from the
-  picture the probe took there. In a long room or an L-shaped one, or a room whose one end is lit by a window and the other
-  not, give each part its own Room Probe (each fits to the walls around it; where boxes overlap, the smaller one wins).
+  picture the probe took there. In a long room or an L-shaped one, or a room whose one end is lit by a window and the
+  other not, Fit to Room fits each probe to the whole room (the walls most of its rays meet), so give each part its own
+  probe and size the boxes by hand: each box covers its part and reaches about a meter into the next, with a Blend
+  Distance of about half a meter, so the light changes over that meter where they overlap (the smaller box wins there).
 - **Lamps show a pool of light** where their light outshines the room's light from the probe: a lamp's light falls off
   with the square of the distance, so a 600 lumen lamp's pool shows on the floor of a dim room, at dusk or by night, but
   hardly in a room lit by the midday sky through a large window, as in life. Bake the probe again after you add, move or
   switch lamps.
 - **With global illumination on**, a room without a probe is still lit by the sky beyond the reach of global
   illumination's light (it fades out from 7.5 m to 9.5 m around the camera at High): the far walls of a large room glow
-  with the sky's light while the near ones are dark. A Room Probe lights the far walls with the room's own light
-  instead; give every room one also with global illumination on.
+  with the sky's light while the near ones are dark. Give every room a Room Probe also with global illumination on: the
+  far walls then take the room's light from the probe. The two do not agree exactly yet, so a wall still reads about
+  one to two stops brighter from beyond global illumination's reach than up close.
 
 ## Screen-space reflections
 
