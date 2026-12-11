@@ -180,7 +180,16 @@ namespace Strata
 			else
 				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
 			const glm::vec3 position = surface.Point + surface.Normal * c_RoomProbeOffset;
-			RunEditorCommandDeferred(runner, context, commands, "lighting.addRoomProbe", { { "position", { position.x, position.y, position.z } } });
+			// Made and fitted at once, then selected (as every Create item), so its box and its bake's progress show while it bakes.
+			const nlohmann::json created = RunEditorCommand(context, commands, "lighting.addRoomProbe",
+				{ { "position", { position.x, position.y, position.z } }, { "bake", false } });
+			if (!created.is_object())
+				return;
+			const std::optional<UUID> id = UUIDFromJson(created["entity"]);
+			if (!id)
+				return;
+			context.Select(*id);
+			RunEditorCommandDeferred(runner, context, commands, "lighting.bakeProbes", { { "entities", { created["entity"] } }, { "untilSettled", true } });
 		}
 
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
@@ -313,7 +322,7 @@ namespace Strata
 			// A Room Probe follows the lights: a reflection probe fitted to the room and baked until settled, which takes frames.
 			if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
 			{
-				const std::string label = fmt::format("{}  Room Probe", Icons::ScanBox);
+				static const std::string label = fmt::format("{}  Room Probe", Icons::ScanBox); // Built once: the menu is drawn every frame it is open
 				const bool chosen = ImGui::MenuItem(label.c_str(), nullptr, false, !context.IsPlaying());
 				UI::ItemProbe::Record("Create.Room Probe");
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))

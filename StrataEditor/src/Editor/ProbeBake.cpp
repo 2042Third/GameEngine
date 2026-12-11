@@ -3,15 +3,21 @@
 #include <Strata/Core/Assert.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <system_error>
+#include <unordered_map>
 
 namespace Strata::ProbeBake
 {
@@ -159,21 +165,173 @@ namespace Strata::ProbeBake
 		const size_t size = static_cast<size_t>(c_SummaryWidth) * c_SummaryHeight;
 		if (previous.size() != size || next.size() != size)
 			return 1.0f;
-		double difference = 0.0;
-		double total = 0.0;
+		// The solid angle of an equirectangular row goes with the cosine of its latitude: the poles' rows cover little.
+		std::array<double, c_SummaryHeight> weights;
+		double weightSum = 0.0;
+		double mean = 0.0;
 		for (uint32_t row = 0; row < c_SummaryHeight; row++)
 		{
-			// The solid angle of an equirectangular row goes with the cosine of its latitude: the poles' rows cover little.
 			const double latitude = (0.5 - (row + 0.5) / c_SummaryHeight) * glm::pi<double>();
-			const double weight = std::cos(latitude);
+			weights[row] = std::cos(latitude);
 			for (uint32_t column = 0; column < c_SummaryWidth; column++)
 			{
 				const size_t index = static_cast<size_t>(row) * c_SummaryWidth + column;
-				difference += weight * std::abs(static_cast<double>(next[index]) - previous[index]);
-				total += weight * std::max(static_cast<double>(next[index]), static_cast<double>(previous[index]));
+				mean += weights[row] * std::max(static_cast<double>(next[index]), static_cast<double>(previous[index]));
+				weightSum += weights[row];
 			}
 		}
-		return total > 0.0 ? static_cast<float>(difference / total) : 0.0f;
+		mean /= weightSum;
+		if (!(mean > 0.0))
+			return 0.0f; // Two black pictures
+		const double dim = c_DimBlockShare * mean;
+		double change = 0.0;
+		for (uint32_t row = 0; row < c_SummaryHeight; row++)
+		{
+			for (uint32_t column = 0; column < c_SummaryWidth; column++)
+			{
+				const size_t index = static_cast<size_t>(row) * c_SummaryWidth + column;
+				const double before = previous[index];
+				const double after = next[index];
+				change += weights[row] * std::abs(after - before) / std::max({ before, after, dim });
+			}
+		}
+		return static_cast<float>(change / weightSum);
+	}
+
+	SettleState JudgeSettling(std::span<const float> changes, uint32_t bakes)
+	{
+		if (bakes >= 2 && !changes.empty() && changes.back() < c_SettledChange)
+			return SettleState::Settled;
+		return bakes >= c_MaxSettleBakes ? SettleState::GaveUp : SettleState::Continue;
+	}
+
+	Ref<Texture> CreateMemoryCapture(const std::vector<float>& image, std::string* outError)
+	{
+		const size_t texels = static_cast<size_t>(c_CaptureWidth) * c_CaptureHeight;
+		if (image.size() != texels * 3)
+		{
+			if (outError)
+				*outError = fmt::format("the image holds {} values, not the {} of a {} x {} capture", image.size(), texels * 3, c_CaptureWidth, c_CaptureHeight);
+			return nullptr;
+		}
+		// Every level down to 1 x 1, each the mean of four texels of the one above (the conversion reads a coarser level than the
+		// first at the lower qualities, as it does of an imported capture's).
+		std::vector<TextureMip> levels;
+		std::vector<float> rgba(texels * 4);
+		for (size_t texel = 0; texel < texels; texel++)
+		{
+			for (size_t channel = 0; channel < 3; channel++)
+				rgba[texel * 4 + channel] = image[texel * 3 + channel];
+			rgba[texel * 4 + 3] = 1.0f;
+		}
+		uint32_t width = c_CaptureWidth;
+		uint32_t height = c_CaptureHeight;
+		while (true)
+		{
+			TextureMip level;
+			level.Width = width;
+			level.Height = height;
+			level.Data.resize(static_cast<size_t>(width) * height * 4 * sizeof(uint16_t));
+			for (size_t value = 0; value < static_cast<size_t>(width) * height * 4; value++)
+			{
+				const uint16_t half = glm::packHalf1x16(rgba[value]);
+				std::memcpy(level.Data.data() + value * sizeof(uint16_t), &half, sizeof(half));
+			}
+			levels.push_back(std::move(level));
+			if (width == 1 && height == 1)
+				break;
+			const uint32_t nextWidth = std::max(width / 2, 1u);
+			const uint32_t nextHeight = std::max(height / 2, 1u);
+			std::vector<float> next(static_cast<size_t>(nextWidth) * nextHeight * 4, 0.0f);
+			for (uint32_t y = 0; y < nextHeight; y++)
+			{
+				for (uint32_t x = 0; x < nextWidth; x++)
+				{
+					for (uint32_t channel = 0; channel < 4; channel++)
+					{
+						float sum = 0.0f;
+						for (uint32_t dy = 0; dy < 2; dy++)
+						{
+							for (uint32_t dx = 0; dx < 2; dx++)
+							{
+								const uint32_t sx = std::min(x * 2 + dx, width - 1);
+								const uint32_t sy = std::min(y * 2 + dy, height - 1);
+								sum += rgba[(static_cast<size_t>(sy) * width + sx) * 4 + channel];
+							}
+						}
+						next[(static_cast<size_t>(y) * nextWidth + x) * 4 + channel] = 0.25f * sum;
+					}
+				}
+			}
+			rgba = std::move(next);
+			width = nextWidth;
+			height = nextHeight;
+		}
+		TextureSpecification specification;
+		specification.Format = TextureFormat::RGBA16F;
+		specification.Filter = TextureFilter::Linear;
+		specification.Wrap = TextureWrap::Clamp;
+		specification.DebugName = "ProbeBake.MemoryCapture";
+		return Texture::Create(specification, std::move(levels), outError);
+	}
+
+	Ref<Texture> CreateBlackCapture()
+	{
+		constexpr uint32_t c_Width = 4;
+		constexpr uint32_t c_Height = 2;
+		TextureMip level;
+		level.Width = c_Width;
+		level.Height = c_Height;
+		level.Data.assign(static_cast<size_t>(c_Width) * c_Height * 4 * sizeof(uint16_t), 0);
+		TextureSpecification specification;
+		specification.Format = TextureFormat::RGBA16F;
+		specification.Filter = TextureFilter::Linear;
+		specification.Wrap = TextureWrap::Clamp;
+		specification.DebugName = "ProbeBake.BlackCapture";
+		std::vector<TextureMip> levels;
+		levels.push_back(std::move(level));
+		Ref<Texture> texture = Texture::Create(specification, std::move(levels));
+		ST_CORE_VERIFY(texture, "A black capture of {} x {} could not be made", c_Width, c_Height);
+		return texture;
+	}
+
+	namespace
+	{
+
+		// The probes being baked (RunningBake), main thread.
+		std::unordered_map<UUID, BakeProgress> s_RunningBakes;
+
+	}
+
+	std::optional<BakeProgress> FindRunningBake(const UUID& probe)
+	{
+		const auto it = s_RunningBakes.find(probe);
+		if (it == s_RunningBakes.end())
+			return std::nullopt;
+		return it->second;
+	}
+
+	RunningBake::RunningBake(std::vector<UUID> probes, uint32_t maxBakes)
+		: m_Probes(std::move(probes))
+	{
+		for (const UUID& probe : m_Probes)
+			s_RunningBakes[probe] = BakeProgress { 1, maxBakes };
+	}
+
+	RunningBake::~RunningBake()
+	{
+		for (const UUID& probe : m_Probes)
+			s_RunningBakes.erase(probe);
+	}
+
+	void RunningBake::SetBake(uint32_t bake)
+	{
+		for (const UUID& probe : m_Probes)
+		{
+			const auto it = s_RunningBakes.find(probe);
+			if (it != s_RunningBakes.end())
+				it->second.Bake = bake;
+		}
 	}
 
 	JobHandle RemoveStaging(const std::filesystem::path& directory, const JobHandle& writer, const JobHandle& reader)

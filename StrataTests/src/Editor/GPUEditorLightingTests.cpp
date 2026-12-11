@@ -5,6 +5,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ProbeBake.h"
 #include "Editor/ProjectTemplates.h"
 #include "FeatureTest/FeatureTestUtils.h"
 #include "Editor/SaveTestUtils.h"
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -63,7 +65,9 @@ namespace
 		}
 
 		// Through the runner, one editor frame at a time inside device frames, as the editor runs it; the frames it took.
-		EditorCommandResult RunFrames(std::string_view name, const nlohmann::json& parameters, int* outFrames = nullptr)
+		// `betweenFrames` runs after each frame the command did not finish in (what a person does meanwhile).
+		EditorCommandResult RunFrames(std::string_view name, const nlohmann::json& parameters, int* outFrames = nullptr,
+			const std::function<void()>& betweenFrames = {})
 		{
 			auto completed = std::make_shared<std::optional<EditorCommandResult>>();
 			Runner.Run(Context, Commands, name, parameters, [completed](const EditorCommandResult& result) { *completed = result; });
@@ -76,6 +80,8 @@ namespace
 				Context.Update(Timestep(1.0f / 60.0f));
 				Runner.Update(Context);
 				DeviceFrames->GetDevice().EndFrame();
+				if (!*completed && betweenFrames)
+					betweenFrames();
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
 			REQUIRE(*completed);
@@ -103,6 +109,24 @@ namespace
 		{
 			return Run("component.get", { { "entity", entity }, { "component", "ReflectionProbe" } })["values"]["Capture"].get<std::string>();
 		}
+
+		// The files under a folder of the project (recursively; 0 when it does not exist): what bakes write and trash.
+		size_t CountFiles(const std::filesystem::path& folder) const
+		{
+			std::error_code error;
+			if (!std::filesystem::is_directory(folder, error))
+				return 0;
+			size_t count = 0;
+			for (auto it = std::filesystem::recursive_directory_iterator(folder, error); !error && it != std::filesystem::recursive_directory_iterator();
+				it.increment(error))
+			{
+				if (it->is_regular_file(error))
+					count++;
+			}
+			return count;
+		}
+
+		std::filesystem::path GetTrash() const { return Context.GetProject()->GetIntermediateDirectory() / "Trash"; }
 	};
 
 	// A bake result's entry of a probe.
@@ -995,6 +1019,10 @@ TEST_SUITE("GPU.Editor.Lighting")
 		const float open = MeasureRoomWalls(harness);
 		const std::string probe = harness.Run("entity.create", { { "name", "Probe" }, { "components", {
 			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } })["id"].get<std::string>();
+		// A second probe outdoors, baked in the same session.
+		const std::string outdoors = harness.Run("entity.create", { { "name", "Outdoors" }, { "components", {
+			{ "Transform", { { "Translation", { 9.0, 1.0, 0.0 } } } }, { "ReflectionProbe", { { "Extents", { 2, 2, 2 } } } } } } })["id"].get<std::string>();
+		const std::string before = harness.GetCapture(probe);
 		const size_t steps = harness.Context.GetUndoStack().GetPosition();
 		const nlohmann::json fit = harness.Run("lighting.fitProbe", { { "entity", probe } });
 		// The faces at the walls' far sides (4.3 m out, the floor slab's underside, the ceiling's top) less a margin.
@@ -1002,13 +1030,19 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(fit["extents"][1].get<float>() == doctest::Approx(1.8f - 0.012f).epsilon(0.002));
 		CHECK(fit["blendDistance"].get<float>() == doctest::Approx(0.8f * 0.15f).epsilon(0.05));
 
-		// From black captures (the probe had none), bake after bake until the light settles: one undo step for them all.
-		const nlohmann::json bake = harness.Bake({ { "entities", { probe } }, { "untilSettled", true } });
+		// From black captures (in memory), bake after bake until the light settles: only the last is written, one undo step.
+		const size_t trashed = harness.CountFiles(harness.GetTrash());
+		const nlohmann::json bake = harness.Bake({ { "entities", { probe, outdoors } }, { "untilSettled", true } });
 		CheckSettled(bake);
+		CHECK_FALSE(bake.contains("warning"));
 		CHECK(FindProbe(bake, probe)["previous"].is_null());
 		const std::string baked = FindProbe(bake, probe)["capture"].get<std::string>();
+		const std::string bakedOutdoors = FindProbe(bake, outdoors)["capture"].get<std::string>();
 		CHECK(harness.GetCapture(probe) == baked);
+		CHECK(harness.GetCapture(outdoors) == bakedOutdoors);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 2);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 4); // Two captures and their .meta files
+		CHECK(harness.CountFiles(harness.GetTrash()) == trashed);
 		const float fitted = MeasureRoomWalls(harness);
 		CAPTURE(open);
 		CAPTURE(fitted);
@@ -1016,10 +1050,24 @@ TEST_SUITE("GPU.Editor.Lighting")
 		MESSAGE("Fitted probe: the walls' p50 ", open, " EV100 without, ", fitted, " with; ", bake["bakes"].get<int>(), " bakes, changes ",
 			bake["changes"].dump());
 
-		// Undo takes every bake back at once (the probe without a capture), then the fit.
+		// Settled: one bake more (a bounce more) changes the walls by little.
+		const nlohmann::json more = harness.Bake({ { "entities", { probe } } });
+		const float again = MeasureRoomWalls(harness);
+		CAPTURE(again);
+		CHECK(std::abs(again - fitted) < 0.05f);
 		harness.Run("edit.undo");
-		CHECK(harness.GetCapture(probe) != baked);
+		CHECK(harness.GetCapture(probe) == baked);
+
+		// Undo takes the session back at once (the probes as before it, the files gone), then the fit; redo brings them back.
+		harness.Run("edit.undo");
+		CHECK(harness.GetCapture(probe) == before);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 0);
+		harness.Run("edit.redo");
+		CHECK(harness.GetCapture(probe) == baked);
+		CHECK(harness.GetCapture(outdoors) == bakedOutdoors);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 4);
+		harness.Run("edit.undo");
 		harness.Run("edit.undo");
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -1051,6 +1099,57 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A bake until settled that is stopped changes nothing: the probe keeps its capture, no file is written or trashed")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		LightingGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		BuildSealedRoom(harness, "GPUEditorSettleStopped");
+		const std::string probe = harness.Run("entity.create", { { "name", "Probe" }, { "components", {
+			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } })["id"].get<std::string>();
+		harness.Run("lighting.fitProbe", { { "entity", probe } });
+		const nlohmann::json once = harness.Bake({ { "entities", { probe } } });
+		const std::string capture = harness.GetCapture(probe);
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		const size_t files = harness.CountFiles(harness.GetAssetPath("Lighting/Room"));
+		const size_t trashed = harness.CountFiles(harness.GetTrash());
+
+		// Play starts once the second bake is under way; the bake is refused for the same probe meanwhile.
+		bool played = false;
+		std::optional<EditorCommandResult> refused;
+		const EditorCommandResult stopped = harness.RunFrames("lighting.bakeProbes", { { "entities", { probe } }, { "untilSettled", true } }, nullptr,
+			[&]()
+			{
+				const std::optional<ProbeBake::BakeProgress> running = ProbeBake::FindRunningBake(*UUIDFromJson(probe));
+				if (!refused && running)
+					refused = harness.Commands.Execute(harness.Context, "lighting.bakeProbes", { { "entities", { probe } } });
+				if (!played && running && running->Bake >= 2)
+				{
+					played = true;
+					harness.Runner.Run(harness.Context, harness.Commands, "play.start", { { "build", false } }, [](const EditorCommandResult& result)
+					{
+						CHECK(result.Success);
+					});
+				}
+			});
+		REQUIRE(played);
+		REQUIRE(refused);
+		CHECK_FALSE(refused->Success);
+		CHECK(refused->Error.find("is being baked already") != std::string::npos);
+		CHECK_FALSE(stopped.Success);
+		CHECK(stopped.Error.find("Play started") != std::string::npos);
+		CHECK(stopped.Error.find("nothing was changed") != std::string::npos);
+		harness.Run("play.stop");
+		CHECK(harness.GetCapture(probe) == capture);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == files);
+		CHECK(harness.CountFiles(harness.GetTrash()) == trashed);
+		CHECK_FALSE(ProbeBake::FindRunningBake(*UUIDFromJson(probe)));
+		CHECK(once["probes"].size() == 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("lighting.addRoomProbe makes, fits and bakes a probe until settled, in two undo steps")
 	{
 		Tests::GPUContext gpu;
@@ -1079,6 +1178,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 
 		harness.Run("edit.undo");
 		CHECK(harness.GetCapture(probe) != baked);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == 0);
 		harness.Run("edit.undo");
 		CHECK_FALSE(harness.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(probe)));
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
