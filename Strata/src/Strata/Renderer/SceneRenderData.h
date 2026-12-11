@@ -940,8 +940,10 @@ namespace Strata
 		// follow it with no trail where the probe's frames agree, and noisy probes (beside a small bright source) keep the frames
 		// they need not to flicker. Where a history that went on shortens (that, or a change) or a probe relocated, what is drawn
 		// still eases toward the first mean over c_GIHistoryOutputFrames frames (a weight of at most its inverse), so it never
-		// shows one frame's directions alone.
-		constexpr uint32_t c_GIHistoryMoverFrames = 3;
+		// shows one frame's directions alone. Eight frames, not three: with three the cascades' one set of rays a frame showed
+		// around a mover as notches, and a box crossing the Cornell box's probe rows stepped its floor's light by 4.2% (second
+		// differences; 3.6% at eight, the box's stop and hand-over unchanged within their bounds).
+		constexpr uint32_t c_GIHistoryMoverFrames = 8;
 		// A mover that stopped keeps its region (short histories about it) for c_GIHistoryMoverRestFrames frames: its probes then
 		// hold the light where it stands before their histories grow again. So does one handed over to the static layer at
 		// the end of its rest, after the fades (SceneRenderer::PrepareGlobalIllumination).

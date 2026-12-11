@@ -7329,16 +7329,19 @@ probe-field levels and local lights follow.
   - **Movers** (`GIHistoryRegion`, t61, at most `c_GIMaxHistoryRegions`): around the bounds of a mover that moved since
     the frame before, here and where it was, n is at most as long as the probe's own noise needs, (r /
     `c_GIHistoryMoverNoise`)^2 for a face's frame-to-frame spread r over its light, at least `c_GIHistoryMoverFrames`
-    (3), rising to the frame's longest from 2 to 6 spacings away (`c_GIHistoryMoverReach`). A mover keeps its region for
-    `c_GIHistoryMoverRestFrames` (8) frames after it stopped (a running mean forgets as 1 / n: a history that grew while
-    the shade came would keep a share of the approach for as long again), and so does a mover handed over to the static
-    layer at the end of its rest, while any fade runs and 8 frames after (the static voxels' light about it is not the
-    movers' layer's: a third more or less on the floor beside the Cornell box's prop). The regions are listed in order of
-    need, where movers are, where they were, then the hand-overs, with room for `c_GIMaxMoverBoxes` of each (192): only
-    hand-overs past that are left out (`GIHistoryRegions`, `GIHistoryRegionsLeftOut`; with room for two kinds and the
-    hand-overs first, 64 moving cubes' own boxes were the ones left out: "Movers' history regions keep the boxes where
-    movers are"). A probe that relocated
-    (`c_GIHistoryMove`) starts its mean again, and what is drawn still eases there over `c_GIHistoryOutputFrames` frames.
+    (8; wave 10, GI-1: with 3 the cascades' one set of rays a frame showed around a mover as notches, and the Cornell
+    box's sliding box stepped the floor before it by 4.25% in second differences, 3.61% at 8, its stop and hand-over
+    within their bounds), rising to the frame's longest from 2 to 6 spacings away (`c_GIHistoryMoverReach`). A mover
+    keeps its region for `c_GIHistoryMoverRestFrames` (8) frames after it stopped (a running mean forgets as 1 / n: a
+    history that grew while the shade came would keep a share of the approach for as long again), and so does a mover
+    handed over to the static layer at the end of its rest, while any fade runs and 8 frames after (the static voxels'
+    light about it is not the movers' layer's: a third more or less on the floor beside the Cornell box's prop). The
+    regions are listed in order of need, where movers are, where they were, then the hand-overs, with room for
+    `c_GIMaxMoverBoxes` of each (192): only hand-overs past that are left out (`GIHistoryRegions`,
+    `GIHistoryRegionsLeftOut`; with room for two kinds and the hand-overs first, 64 moving cubes' own boxes were the
+    ones left out: "Movers' history regions keep the boxes where movers are"). A probe that relocated
+    (`c_GIHistoryMove`) starts its mean again, and what is drawn still eases there over `c_GIHistoryOutputFrames`
+    frames.
   - **Light that changes** (`SettleGlobalIllumination`, `GlobalIllumination::GetLightChange`, in jumps: the sun's turn
     over `c_GIHistorySunJumpRadians`, its color's and the ambient light's change over `c_GIHistoryLightJump` of their
     largest component, the environment's intensity over `c_GIHistoryLightJump` of itself and its rotation over
@@ -7670,8 +7673,9 @@ probe-field levels and local lights follow.
   without the history), while it waits no frame steps a point by more than 3% (2.3%), through the handover no frame
   steps a point by more than 32% (8.5%; 27.6% without the history) nor does a point leave the range between the two
   forms' by more than 18% of its light (14.9%), faded it is a fresh renderer's within 0.67% (0.45%: the turns' weights
-  in histories of other lengths), and while it moves steadily the points' largest second difference stays under 6.4%
-  (4.3%; 19.1% without the history, before its leading face: a bound on a known fault, What it cannot do)),
+  in histories of other lengths), and while it moves steadily the points' largest second difference stays under 5.4%
+  (3.6%, 4.3% with movers' histories of 3 frames; 19.1% without the history, before its leading face: a bound on a known
+  fault, What it cannot do)),
   `GlobalIllumination`'s "A moved object leaves no trace", `Renderer.VoxelClipmap`'s "A moving proxy is listed for the
   dynamic layer, and nothing is while nothing moves", "A proxy that rested stays in the dynamic layer until its regions
   are taken", "Movers past the
@@ -7805,8 +7809,14 @@ probe-field levels and local lights follow.
   layer only cover them (lower their validity). That is another design: the placement pass run on the voxels with the
   layer put back, a pass for the layer's cover, and an answer for the two hand-overs, where the static voxels change
   in one frame under a fade (a probe the resting object had moved off its surface would step in the frame the object
-  starts). It is the movers' next step, with the fractions below. One lead was ruled out before: scaling the light of
-  the floor's layer under the box's edge by its own share of the occupancy left the 19.1% as it was.
+  starts). It is the movers' next step, with the fractions below. Measured in wave 10 (GI-1) and not kept: placement on
+  the static voxels alone, the layer only lowering validity, brought the closed room's second difference to 1.83% (3.61%
+  with the history's floor of 8 frames alone, 4.25% in 0.9.0), but the hand-overs broke as foreseen: the static layer
+  loses a starting prop in one frame, so a prop that starts stepped its points by 10.8% (bound 1%), a moving prop shaded
+  the ground beside it 1.38 times as much as at rest (bound 1.15) and the hand-over left the forms' range by 7.7-9%
+  (bound 4.5%). Its patch lies with the wave's plan (`captures/gi-1/p4a-static-placement.patch`). One lead was ruled out
+  before: scaling the light of the floor's layer under the box's edge by its own share of the occupancy left the 19.1%
+  as it was.
   What is left of the hand-over are single events a blend of voxels cannot divide: a probe the object covers changes
   its way out (the relocation takes the lowest of some occupancies; not that of cascade 0 alone: with those probes left
   in place, the experiment above, a frame of the Cornell box's hand-over still stepped a point by 30.7%), the sun's walk

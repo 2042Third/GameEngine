@@ -2508,8 +2508,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// grid (the look-dev's shot of the unit). Here every light is the field's, and what the box's two forms differ by shows
 		// more than under an open sky ("A prop that stops keeps its light to within its two forms' difference"):
 		// - While it moves steadily the light before its leading face is not smooth: the largest second difference over the
-		//   value is c_MoveSecond, 1.5 times the 4.3% measured at the floor 0.2 m right of the box with the field's history
-		//   (19.1% without it, at the floor 0.2 to 0.45 m before the face, 8.7% beside its corner, 3.4% on the tall box, under
+		//   value is c_MoveSecond, 1.5 times the 3.6% measured at the floor 0.2 m right of the box with the field's history
+		//   (4.3% while movers' histories kept at least 3 frames, not c_GIHistoryMoverFrames' 8; 19.1% without it, at the floor 0.2 to 0.45 m before the face, 8.7% beside its corner, 3.4% on the tall box, under
 		//   1.6% elsewhere; under the open sky, beside the box's way, 1.1%: "A moving prop occludes the ground beside it").
 		//   Without the history the floor's light there darkened as the face nears a row of cascade 0's probes (116.6 to 99.7
 		//   nits per albedo over six frames), rose for the four frames the face takes through the probes' voxel and fell when it
@@ -2526,7 +2526,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   that: measured 118, 1.38 times (before the orphan rays about four times: probes beside the box whose parents it hid
 		//   took the merge's dark).
 		//   The frame of the last step the box takes at least c_ShadeLeast of the resting box's shade, and at most
-		//   c_StoppedMost times the reference's: measured 1.85 times the resting box's, 2.54 times the reference's (none of it
+		//   c_StoppedMost times the reference's: measured 1.81 times the resting box's, 2.49 times the reference's (none of it
 		//   while it was out of the voxels until it rested), and a point is up to 25.4% of its light off the resting box's.
 		//   That is the forms' difference: the box's soft edge against the whole voxels its triangles make. Written as whole
 		//   voxels (every voxel the box overlaps full: an experiment, 2026-11-18, not kept, because whole voxels pop as the box
@@ -2552,7 +2552,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   to its end, both before the orphan rays).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		constexpr float c_MoveSecond = 0.064f;
+		constexpr float c_MoveSecond = 0.054f;
 		constexpr float c_ShadeLeast = 0.55f;
 		constexpr float c_RestingLeast = 0.5f;
 		constexpr float c_RestingMost = 2.0f;
