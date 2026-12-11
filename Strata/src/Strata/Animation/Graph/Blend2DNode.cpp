@@ -165,6 +165,8 @@ namespace Strata
 			"Blends the sources around the point (X, Y) of a 2D blend space: the three corners of the triangle holding it (the sources' points are "
 			"triangulated at load), or the two ends of the closest edge when it lies outside; synchronized as Blend1D is (strafing locomotion: X "
 			"sideways speed, Y forward speed)");
+		// Not "Blend2 D": the digit and the dimension are one word.
+		descriptor.DisplayName = "Blend 2D";
 		descriptor.Inputs = { { "X", GraphValueType::Float, true, "The point's first coordinate" },
 			{ "Y", GraphValueType::Float, true, "The point's second coordinate" } };
 		AnimationDynamicPins sources;

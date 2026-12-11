@@ -235,6 +235,8 @@ namespace Strata
 		AnimationNodeDescriptor descriptor = MakeAnimationNodeDescriptor<Blend1DNode>(Blend1DNode::c_TypeName, "Blends", GraphValueType::Pose,
 			"Blends the two sources whose Values bracket the Parameter (clamped to the smallest and largest Value), synchronized: the sources "
 			"move through one blended sync track, so they keep their phase (a walk and a run keep their feet in step)");
+		// Not "Blend1 D": the digit and the dimension are one word.
+		descriptor.DisplayName = "Blend 1D";
 		descriptor.Inputs = { { "Parameter", GraphValueType::Float, true, "The value that picks the sources and their blend" } };
 		AnimationDynamicPins sources;
 		sources.Prefix = "Source";

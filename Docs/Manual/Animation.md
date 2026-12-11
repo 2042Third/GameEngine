@@ -151,12 +151,12 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 
 ## Blends
 
-- `Blend1D` blends its sources by one number: give each source input a **Value** (right-click the node to add
+- **Blend 1D** (`Blend1D`) blends its sources by one number: give each source input a **Value** (right-click the node to add
   inputs) and link the number to **Parameter**. The robot's `Move` state has Idle at 0, Walking at 3 and Running at 6.5,
   driven by `Speed` in metres per second, so the clips blend as the robot speeds up. Its sources move through the blend
   of their sync tracks: give walk and run clip setups the same foot phases and their feet stay together.
 - `VelocityBlend` is a `Blend1D` that places each clip at its own root speed, so its parameter is the speed to move at.
-- `Blend2D` blends by two numbers (a direction: strafe and forward), each source at a point (**X**, **Y**). The
+- **Blend 2D** (`Blend2D`) blends by two numbers (a direction: strafe and forward), each source at a point (**X**, **Y**). The
   points are joined into triangles, and the three clips around the parameters' point blend in phase. Idle at the centre
   and walks in four directions around it is the usual set.
 - `FloatEase` smooths a number before a blend reads it (the robot eases `Speed` over a quarter second), `SpeedScale`
