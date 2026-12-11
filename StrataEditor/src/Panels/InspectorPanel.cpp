@@ -1720,13 +1720,22 @@ namespace Strata
 		{
 			const char* fitTooltip = playing ? "Stop playing to fit: it changes the edited scene"
 				: "Fit the box to the closed room the probe stands in: its faces into the middles of the walls, the floor slab and the ceiling, "
-				  "the probe to the box's center, a blend within the walls (one undo step). Bake it afterwards";
+				  "the probe to the box's center, a blend within the walls (one undo step). Bake until settled afterwards";
 			if (UI::ToolbarButton("Inspector.ReflectionProbe.Fit", Icons::ScanBox, "Fit to Room", fitTooltip))
 				RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.fitProbe", { { "entity", UUIDToJson(entities.front().GetUUID()) } });
 			ImGui::SameLine();
 		}
 		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", tooltip))
 			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes", { { "entities", ToJson(entities) } });
+		ImGui::SameLine();
+		const char* settleTooltip = playing ? "Stop playing to bake: the bake renders the edited scene"
+			: "Bake again and again, each bake lighting the next, until the captures change by less than 1% (three to seven bakes for a fitted "
+			  "room, at most eight): the light of the room settles. One undo step";
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.BakeSettled", Icons::Repeat, "Bake until settled", settleTooltip))
+		{
+			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes",
+				{ { "entities", ToJson(entities) }, { "untilSettled", true } });
+		}
 		ImGui::EndDisabled();
 	}
 

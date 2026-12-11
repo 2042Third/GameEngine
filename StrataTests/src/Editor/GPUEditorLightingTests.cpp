@@ -135,6 +135,69 @@ namespace
 		return texel;
 	}
 
+	// A room of 8 x 8 x 3 m inside, 0.3 m walls of plaster (albedo 0.5), under the atmosphere and a 100,000 lux sun, its only
+	// opening a 2 x 1.2 m window in the east wall, in a saved scene: without a probe the walls are lit by the open sky's
+	// environment as though they stood outdoors.
+	void BuildSealedRoom(LightingGPUHarness& harness, const char* name)
+	{
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory(name) / "Game";
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+		harness.Run("entity.create", { { "name", "Sky" }, { "components", { { "SkyLight", { { "Source", "Atmosphere" } } } } } });
+		harness.Run("entity.create", { { "name", "Sun" }, { "components", { { "Transform", { { "Rotation", { -40, -60, 0 } } } },
+			{ "DirectionalLight", { { "Intensity", 100000 } } } } } });
+		const std::string plaster = harness.Run("material.create", { { "path", "Materials/Plaster.stmat" },
+			{ "properties", { { "BaseColor", { 0.5, 0.5, 0.5, 1 } }, { "Roughness", 0.9 } } } })["asset"].get<std::string>();
+		const auto addBox = [&harness, &plaster](const char* box, const glm::vec3& low, const glm::vec3& high)
+		{
+			const glm::vec3 center = 0.5f * (low + high);
+			const glm::vec3 size = high - low;
+			harness.Run("entity.create", { { "name", box }, { "components", {
+				{ "Transform", { { "Translation", { center.x, center.y, center.z } }, { "Scale", { size.x, size.y, size.z } } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) }, { "Material", plaster } } } } } });
+		};
+		addBox("Floor", { -4.3f, -0.3f, -4.3f }, { 4.3f, 0.0f, 4.3f });
+		addBox("Ceiling", { -4.3f, 3.0f, -4.3f }, { 4.3f, 3.3f, 4.3f });
+		addBox("West", { -4.3f, 0.0f, -4.3f }, { -4.0f, 3.0f, 4.3f });
+		addBox("North", { -4.0f, 0.0f, -4.3f }, { 4.0f, 3.0f, -4.0f });
+		addBox("South", { -4.0f, 0.0f, 4.0f }, { 4.0f, 3.0f, 4.3f });
+		addBox("East Low", { 4.0f, 0.0f, -4.0f }, { 4.3f, 1.0f, 4.0f });
+		addBox("East High", { 4.0f, 2.2f, -4.0f }, { 4.3f, 3.0f, 4.0f });
+		addBox("East North", { 4.0f, 1.0f, -4.0f }, { 4.3f, 2.2f, -1.0f });
+		addBox("East South", { 4.0f, 1.0f, 1.0f }, { 4.3f, 2.2f, 4.0f });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Room.stscene" } });
+		harness.Run("camera.set", { { "position", { 0.0, 1.5, 3.0 } }, { "target", { 0.0, 1.5, -4.0 } }, { "fov", 70.0 } });
+	}
+
+	// The median exposure of the surfaces seen from the room's south end toward the north wall (the luminance view's p50).
+	float MeasureRoomWalls(LightingGPUHarness& harness)
+	{
+		nlohmann::json capture;
+		for (int attempt = 0; attempt < 100; attempt++)
+		{
+			const EditorCommandResult result = harness.RunFrames("viewport.capture", { { "width", 128 }, { "height", 128 }, { "overlays", false },
+				{ "debugView", "luminance" } });
+			INFO(result.Error);
+			REQUIRE(result.Success);
+			capture = result.Value;
+			if (capture["pendingAssets"] == 0 && capture["debugView"]["lightingPending"] == false)
+				break;
+		}
+		const nlohmann::json& lighting = capture["debugView"]["lighting"];
+		REQUIRE(lighting["surfaceEv100"]["p50"].is_number());
+		return lighting["surfaceEv100"]["p50"].get<float>();
+	}
+
+	// A bake until settled's report: settled within its bakes, the last change under 1%.
+	void CheckSettled(const nlohmann::json& bake)
+	{
+		CAPTURE(bake.dump());
+		CHECK(bake["settled"] == true);
+		CHECK(bake["bakes"].get<int>() >= 2);
+		CHECK(bake["bakes"].get<int>() <= 8);
+		REQUIRE(bake["changes"].size() == static_cast<size_t>(bake["bakes"].get<int>() - 1));
+		CHECK(bake["changes"].back().get<float>() < 0.01f);
+	}
+
 }
 
 TEST_SUITE("GPU.Editor.Lighting")
@@ -902,4 +965,44 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(brightest < 1e6f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+	TEST_CASE("Fit to Room and a bake until settled darken a sealed room's walls by at least three stops, in two undo steps")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		LightingGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		BuildSealedRoom(harness, "GPUEditorRoomFitBake");
+		const float open = MeasureRoomWalls(harness);
+		const std::string probe = harness.Run("entity.create", { { "name", "Probe" }, { "components", {
+			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } })["id"].get<std::string>();
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		const nlohmann::json fit = harness.Run("lighting.fitProbe", { { "entity", probe } });
+		CHECK(fit["extents"][0].get<float>() == doctest::Approx(4.15f).epsilon(0.02));
+		CHECK(fit["extents"][1].get<float>() == doctest::Approx(1.65f).epsilon(0.02));
+		CHECK(fit["blendDistance"].get<float>() == doctest::Approx(0.8f * 0.15f).epsilon(0.05));
+
+		// From black captures (the probe had none), bake after bake until the light settles: one undo step for them all.
+		const nlohmann::json bake = harness.Bake({ { "entities", { probe } }, { "untilSettled", true } });
+		CheckSettled(bake);
+		CHECK(FindProbe(bake, probe)["previous"].is_null());
+		const std::string baked = FindProbe(bake, probe)["capture"].get<std::string>();
+		CHECK(harness.GetCapture(probe) == baked);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 2);
+		const float fitted = MeasureRoomWalls(harness);
+		CAPTURE(open);
+		CAPTURE(fitted);
+		CHECK(fitted <= open - 3.0f);
+		MESSAGE("Fitted probe: the walls' p50 ", open, " EV100 without, ", fitted, " with; ", bake["bakes"].get<int>(), " bakes, changes ",
+			bake["changes"].dump());
+
+		// Undo takes every bake back at once (the probe without a capture), then the fit.
+		harness.Run("edit.undo");
+		CHECK(harness.GetCapture(probe) != baked);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		harness.Run("edit.undo");
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 }

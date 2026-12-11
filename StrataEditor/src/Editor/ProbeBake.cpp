@@ -132,6 +132,50 @@ namespace Strata::ProbeBake
 		return std::exp2(-stops);
 	}
 
+	std::vector<float> SummarizeLuminance(const std::vector<float>& image)
+	{
+		std::vector<float> summary(static_cast<size_t>(c_SummaryWidth) * c_SummaryHeight, 0.0f);
+		if (image.size() != static_cast<size_t>(c_CaptureWidth) * c_CaptureHeight * 3)
+			return summary;
+		constexpr uint32_t blockWidth = c_CaptureWidth / c_SummaryWidth;
+		constexpr uint32_t blockHeight = c_CaptureHeight / c_SummaryHeight;
+		constexpr float texels = static_cast<float>(blockWidth * blockHeight);
+		for (uint32_t y = 0; y < c_CaptureHeight; y++)
+		{
+			for (uint32_t x = 0; x < c_CaptureWidth; x++)
+			{
+				const float* rgb = image.data() + (static_cast<size_t>(y) * c_CaptureWidth + x) * 3;
+				// Rec. 709 luminance; a texel that is not finite (it never should be) counts as black.
+				const float luminance = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+				if (std::isfinite(luminance))
+					summary[static_cast<size_t>(y / blockHeight) * c_SummaryWidth + x / blockWidth] += luminance / texels;
+			}
+		}
+		return summary;
+	}
+
+	float CompareCaptures(const std::vector<float>& previous, const std::vector<float>& next)
+	{
+		const size_t size = static_cast<size_t>(c_SummaryWidth) * c_SummaryHeight;
+		if (previous.size() != size || next.size() != size)
+			return 1.0f;
+		double difference = 0.0;
+		double total = 0.0;
+		for (uint32_t row = 0; row < c_SummaryHeight; row++)
+		{
+			// The solid angle of an equirectangular row goes with the cosine of its latitude: the poles' rows cover little.
+			const double latitude = (0.5 - (row + 0.5) / c_SummaryHeight) * glm::pi<double>();
+			const double weight = std::cos(latitude);
+			for (uint32_t column = 0; column < c_SummaryWidth; column++)
+			{
+				const size_t index = static_cast<size_t>(row) * c_SummaryWidth + column;
+				difference += weight * std::abs(static_cast<double>(next[index]) - previous[index]);
+				total += weight * std::max(static_cast<double>(next[index]), static_cast<double>(previous[index]));
+			}
+		}
+		return total > 0.0 ? static_cast<float>(difference / total) : 0.0f;
+	}
+
 	JobHandle RemoveStaging(const std::filesystem::path& directory, const JobHandle& writer, const JobHandle& reader)
 	{
 		return JobSystem::SubmitIO([directory, writer, reader]()

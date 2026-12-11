@@ -42,6 +42,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -72,6 +73,7 @@ namespace Strata
 			std::array<ReadbackImage, 6> Faces;
 			std::vector<uint8_t> Bytes;
 			std::filesystem::path Staging; // The file the import copies from
+			std::vector<float> Luminance;  // ProbeBake::SummarizeLuminance of the capture: what a bake until settled compares
 			std::string Error;
 		};
 
@@ -109,6 +111,8 @@ namespace Strata
 			size_t NextProbe = 0;
 			std::chrono::steady_clock::time_point WaitDeadline; // The bake's start plus c_MaxBakeWait
 			BakeStage Stage = BakeStage::Render;
+			// Every capture black, nothing rendered: where a bake until settled starts (c_SettledChange says why).
+			bool Dark = false;
 			std::chrono::steady_clock::time_point Submitted;
 			JobHandle WriteJob;
 			Ref<ExternalImport> Import;
@@ -238,28 +242,34 @@ namespace Strata
 					continue;
 				}
 				done = false;
-				bool ready = true;
-				for (const Scope<TextureReadback>& readback : probe.Readbacks)
-					ready = ready && readback->IsReady();
-				if (!ready)
-				{
-					if (std::chrono::steady_clock::now() - state.Submitted > c_BakeReadbackTimeout)
-						return EditorCommandResult::Fail(fmt::format("The GPU did not finish the bake within {} seconds", c_BakeReadbackTimeout.count()));
-					continue;
-				}
 				Ref<BakeFile> file = CreateRef<BakeFile>();
-				for (uint32_t face = 0; face < 6; face++)
+				if (!state.Dark)
 				{
-					if (!probe.Readbacks[face]->GetResult(file->Faces[face]))
-						return EditorCommandResult::Fail(fmt::format("Reading what '{}' sees back failed: the staging memory could not be mapped", probe.Name));
+					bool ready = true;
+					for (const Scope<TextureReadback>& readback : probe.Readbacks)
+						ready = ready && readback->IsReady();
+					if (!ready)
+					{
+						if (std::chrono::steady_clock::now() - state.Submitted > c_BakeReadbackTimeout)
+							return EditorCommandResult::Fail(fmt::format("The GPU did not finish the bake within {} seconds", c_BakeReadbackTimeout.count()));
+						continue;
+					}
+					for (uint32_t face = 0; face < 6; face++)
+					{
+						if (!probe.Readbacks[face]->GetResult(file->Faces[face]))
+							return EditorCommandResult::Fail(fmt::format("Reading what '{}' sees back failed: the staging memory could not be mapped", probe.Name));
+					}
+					probe.Readbacks = {};
 				}
-				probe.Readbacks = {};
 				probe.File = file;
 				const float scale = 1.0f / state.PreExposure;
-				probe.EncodeJob = JobSystem::Submit([file, scale]()
+				probe.EncodeJob = JobSystem::Submit([file, scale, dark = state.Dark]()
 				{
+					std::vector<float> capture;
+					if (dark)
+						capture.assign(static_cast<size_t>(ProbeBake::c_CaptureWidth) * ProbeBake::c_CaptureHeight * 3, 0.0f);
 					std::array<std::vector<float>, 6> faces;
-					for (uint32_t face = 0; face < 6; face++)
+					for (uint32_t face = 0; face < 6 && !dark; face++)
 					{
 						const ReadbackImage& image = file->Faces[face];
 						if (image.Format != nvrhi::Format::RGBA16_FLOAT || image.Width != ProbeBake::c_FaceSize || image.Height != ProbeBake::c_FaceSize)
@@ -277,9 +287,11 @@ namespace Strata
 						}
 						file->Faces[face] = {};
 					}
-					const std::vector<float> image = ProbeBake::AssembleEquirect(faces, scale);
+					if (!dark)
+						capture = ProbeBake::AssembleEquirect(faces, scale);
+					file->Luminance = ProbeBake::SummarizeLuminance(capture);
 					std::string error;
-					std::optional<std::vector<uint8_t>> bytes = ImageWriter::EncodeHDR(ProbeBake::c_CaptureWidth, ProbeBake::c_CaptureHeight, image, &error);
+					std::optional<std::vector<uint8_t>> bytes = ImageWriter::EncodeHDR(ProbeBake::c_CaptureWidth, ProbeBake::c_CaptureHeight, capture, &error);
 					if (!bytes)
 						file->Error = error;
 					else
@@ -333,9 +345,105 @@ namespace Strata
 			}
 		}
 
+		// A bake's undo step. The bakes of one bake until settled (a session, lighting.bakeProbes {untilSettled}) become one step
+		// as a drag's edits do: UndoStack::Record asks the latest step to absorb the next, which happens only while nothing else
+		// was recorded between them (an edit made between two bakes keeps the bakes apart, each its own step). Undone, the merged
+		// step returns the captures and their files to what they were before the session's first bake.
+		class ProbeBakeStep : public EditorAction
+		{
+		public:
+			// `session` 0: a single bake, which merges with nothing.
+			ProbeBakeStep(uint64_t session, Scope<EditorActionGroup> bake)
+				: m_Session(session)
+			{
+				m_Bakes.push_back(Ref<EditorActionGroup>(std::move(bake)));
+			}
+
+			const std::string& GetName() const override { return m_Bakes.front()->GetName(); }
+
+			bool Execute(std::string* outError) override
+			{
+				for (size_t index = 0; index < m_Bakes.size(); index++)
+				{
+					if (!m_Bakes[index]->Execute(outError))
+					{
+						// As a whole or not at all, as EditorActionGroup.
+						for (size_t undone = index; undone > 0; undone--)
+						{
+							std::string error;
+							if (!m_Bakes[undone - 1]->Undo(&error))
+								ST_ERROR("Reverting bake {} of '{}' failed: {}", undone, GetName(), error);
+						}
+						return false;
+					}
+				}
+				return true;
+			}
+
+			bool Undo(std::string* outError) override
+			{
+				for (size_t index = m_Bakes.size(); index > 0; index--)
+				{
+					if (!m_Bakes[index - 1]->Undo(outError))
+					{
+						for (size_t redone = index; redone < m_Bakes.size(); redone++)
+						{
+							std::string error;
+							if (!m_Bakes[redone]->Execute(&error))
+								ST_ERROR("Applying bake {} of '{}' again failed: {}", redone + 1, GetName(), error);
+						}
+						return false;
+					}
+				}
+				return true;
+			}
+
+			// The next bake of the same session, when it set the captures of the same probes (a probe deleted between two bakes was
+			// a step of its own, so this holds whenever nothing came between them; it keeps the step's entity states exact).
+			bool MergeWith(const EditorAction& next) override
+			{
+				const auto* bake = dynamic_cast<const ProbeBakeStep*>(&next);
+				if (!bake || m_Session == 0 || bake->m_Session != m_Session)
+					return false;
+				const Ref<const std::vector<EntityState>> mine = m_Bakes.back()->GetEntityStates(false);
+				const Ref<const std::vector<EntityState>> theirs = bake->m_Bakes.front()->GetEntityStates(true);
+				if (!mine || !theirs || mine->size() != theirs->size())
+					return false;
+				for (size_t index = 0; index < mine->size(); index++)
+				{
+					if ((*mine)[index].ID != (*theirs)[index].ID)
+						return false;
+				}
+				// The groups are shared: `next` is dropped once it merged, its bakes live on here.
+				m_Bakes.insert(m_Bakes.end(), bake->m_Bakes.begin(), bake->m_Bakes.end());
+				return true;
+			}
+
+			bool ChangesScene() const override { return true; }
+
+			SceneChangeKind GetSceneChange() const override
+			{
+				const bool entities = std::all_of(m_Bakes.begin(), m_Bakes.end(), [](const Ref<EditorActionGroup>& bake)
+				{
+					return bake->GetSceneChange() == SceneChangeKind::Entities;
+				});
+				return entities ? SceneChangeKind::Entities : SceneChangeKind::Other;
+			}
+
+			// Before the first bake, after the last.
+			Ref<const std::vector<EntityState>> GetEntityStates(bool undone) const override
+			{
+				return undone ? m_Bakes.front()->GetEntityStates(true) : m_Bakes.back()->GetEntityStates(false);
+			}
+
+		private:
+			uint64_t m_Session = 0;
+			std::vector<Ref<EditorActionGroup>> m_Bakes;
+		};
+
 		// The new captures become the probes' Capture, the files earlier bakes made for them go to the trash when nothing else
-		// uses them: one undo step.
-		EditorCommandResult ApplyBake(EditorContext& context, BakeState& state, Scene& scene, EditorAssetManager& assets)
+		// uses them: one undo step (merged with the session's earlier bakes, ProbeBakeStep).
+		EditorCommandResult ApplyBake(EditorContext& context, BakeState& state, Scene& scene, EditorAssetManager& assets, uint64_t session)
 		{
 			Scope<EditorActionGroup> step = CreateScope<EditorActionGroup>("Bake Reflection Probes");
 			for (const BakeProbe& probe : state.Probes)
@@ -396,11 +504,11 @@ namespace Strata
 				}
 				probes.push_back(std::move(entry));
 			}
-			context.GetUndoStack().Record(std::move(step));
+			context.GetUndoStack().Record(CreateScope<ProbeBakeStep>(session, std::move(step)));
 			return EditorCommandResult::Ok({ { "directory", state.TargetDirectory }, { "probes", std::move(probes) } });
 		}
 
-		std::optional<EditorCommandResult> PollBake(EditorContext& context, BakeState& state)
+		std::optional<EditorCommandResult> PollBake(EditorContext& context, BakeState& state, uint64_t session)
 		{
 			const Ref<Scene> scene = state.EditScene.lock();
 			const Ref<AssetManagerBase> manager = state.Assets.lock();
@@ -469,12 +577,134 @@ namespace Strata
 						state.Probes[index].Capture = items[index].Assets.front();
 						state.Probes[index].Path = items[index].Path;
 					}
-					return ApplyBake(context, state, *scene, *assets);
+					return ApplyBake(context, state, *scene, *assets, session);
 				}
 			}
 			return EditorCommandResult::Fail("The bake is in an unknown state");
 		}
 
+		// A bake until settled stops once no probe's capture changed by this share from the bake before (ProbeBake::CompareCaptures),
+		// or after c_MaxSettleBakes rendered bakes. Each bake renders the room under the captures of the one before, so the light
+		// bounces once more each time. It starts from black captures (a dark bake, nothing rendered), so the light grows toward
+		// where it settles and the result does not depend on what the probes showed before: a probe without a capture, or one
+		// baked before its box was fitted to the walls, shows the room lit by the open sky, several stops too bright, and that
+		// excess fades only by the walls' albedo per bake (a white room kept 88% of it from bake to bake). From black, each bake
+		// leaves the light short by about the albedo times the shortfall before: three to seven bakes for rooms of stone or plaster.
+		constexpr float c_SettledChange = 0.01f;
+		constexpr uint32_t c_MaxSettleBakes = 8;
+		// Bake sessions (ProbeBakeStep): main thread only, as every command.
+		uint64_t s_BakeSessions = 0;
+
+		// lighting.bakeProbes on its way: one bake, or bakes until settled, each a BakeState started when the one before ended.
+		struct BakeSession
+		{
+			uint64_t Id = 0;                 // Merges the bakes' undo steps (ProbeBakeStep); 0 for a single bake
+			bool UntilSettled = false;
+			std::vector<UUID> Probes;        // As asked for (the probes deleted since are left out of later bakes)
+			Ref<BakeState> Bake;             // The bake in progress
+			uint32_t Bakes = 0;              // Bakes rendered and finished (the dark start is not counted)
+			bool Started = false;            // The dark start finished (bakes until settled)
+			std::vector<float> Changes;      // From the second bake on: the largest change of a probe's capture from the bake before
+			std::unordered_map<UUID, std::vector<float>> Summaries; // Each probe's latest capture (ProbeBake::SummarizeLuminance)
+			nlohmann::json First;            // The first bake's result: what the probes' captures were before the session
+		};
+
+		// A bake of the scene's probes (entities with a ReflectionProbe component) as they stand now. The caller checked that the
+		// project is open, the scene editable, nothing playing and the renderer running.
+		Ref<BakeState> CreateBake(EditorContext& context, const Ref<Scene>& scene, const std::vector<Entity>& entities, bool dark = false)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			Ref<BakeState> state = CreateRef<BakeState>();
+			state->EditScene = scene;
+			state->Assets = assets->weak_from_this();
+			state->TargetDirectory = GetCaptureDirectory(context, *scene);
+			state->StagingDirectory = context.GetProject()->GetIntermediateDirectory() / "Bake" / FileSystem::FromUTF8(UUID().ToString());
+			state->PreExposure = ProbeBake::ChoosePreExposure(*scene);
+			state->WaitDeadline = std::chrono::steady_clock::now() + c_MaxBakeWait;
+			// The background where nothing is drawn and no sky shows: the scene camera's, as the game shows it.
+			const Entity camera = scene->GetPrimaryCameraEntity();
+			state->ClearColor = camera ? SceneCamera::FromEntity(*scene, camera, 1.0f).ClearColor : SceneCamera().ClearColor;
+			for (const Entity entity : entities)
+			{
+				BakeProbe probe;
+				probe.Entity = entity.GetUUID();
+				probe.Name = entity.GetName();
+				// Where the probe stands now: the cached matrix follows only with the frame's update, and a command
+				// of this frame may have moved the probe (a script that moves it and bakes it baked the old place).
+				probe.Position = glm::vec3(scene->GetWorldTransform(entity)[3]);
+				state->Probes.push_back(std::move(probe));
+			}
+			if (dark)
+			{
+				state->Dark = true;
+				state->Stage = BakeStage::Encode;
+				state->Submitted = std::chrono::steady_clock::now();
+				return state;
+			}
+			state->Renderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForBake());
+			state->Renderer->SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
+			return state;
+		}
+
+		// The session's next bake, of its probes that still exist; a failure when none does or the editor cannot bake now.
+		std::optional<EditorCommandResult> StartNextBake(EditorContext& context, BakeSession& session)
+		{
+			const std::string done = session.Bakes == 0 ? std::string("after the dark start, whose black captures stay (undo or bake again)")
+				: fmt::format("after {} bake{}, whose captures stay", session.Bakes, session.Bakes == 1 ? "" : "s");
+			std::string error;
+			if (!context.GetAssetManager())
+				return EditorCommandResult::Fail(fmt::format("The project was closed {}", done));
+			if (context.IsPlaying())
+				return EditorCommandResult::Fail(fmt::format("Play started {}", done));
+			if (!context.CheckSceneEditable(&error))
+				return EditorCommandResult::Fail(fmt::format("{} ({})", error, done));
+			if (!Renderer::IsInitialized())
+				return EditorCommandResult::Fail(fmt::format("The renderer stopped {}", done));
+			const Ref<Scene>& scene = context.GetEditScene();
+			std::vector<Entity> entities;
+			for (const UUID id : session.Probes)
+			{
+				const Entity entity = scene->GetEntityByUUID(id);
+				if (entity && entity.HasComponent<ReflectionProbeComponent>())
+					entities.push_back(entity);
+			}
+			if (entities.empty())
+				return EditorCommandResult::Fail(fmt::format("The probes were deleted {}", done));
+			session.Bake = CreateBake(context, scene, entities);
+			return std::nullopt;
+		}
+
+		// A bake until settled's result: the last bake's, each probe's previous capture the one before the session, and how the
+		// bakes went.
+		EditorCommandResult FinishSession(BakeSession& session, nlohmann::json last, bool settled)
+		{
+			for (nlohmann::json& probe : last["probes"])
+			{
+				for (const nlohmann::json& first : session.First["probes"])
+				{
+					if (first["entity"] == probe["entity"])
+					{
+						probe["previous"] = first["previous"];
+						probe["trashed"] = first["trashed"];
+					}
+				}
+			}
+			last["bakes"] = session.Bakes;
+			last["settled"] = settled;
+			last["changes"] = session.Changes;
+			return EditorCommandResult::Ok(std::move(last));
+		}
+
+		Ref<BakeSession> CreateBakeSession(EditorContext& context, const Ref<Scene>& scene, const std::vector<Entity>& entities, bool untilSettled)
+		{
+			Ref<BakeSession> session = CreateRef<BakeSession>();
+			session->UntilSettled = untilSettled;
+			session->Id = untilSettled ? ++s_BakeSessions : 0;
+			for (const Entity entity : entities)
+				session->Probes.push_back(entity.GetUUID());
+			session->Bake = CreateBake(context, scene, entities, untilSettled);
+			return session;
+		}
 
 		// Writes a fit into the probe, tracked by the caller's transaction: it moves to the box's center (its rotation and scale
 		// kept), its Extents become the box's half sizes before its world scale, BlendDistance the fit's, BoxProjection on.
@@ -512,6 +742,60 @@ namespace Strata
 			return { { "entity", UUIDToJson(probe.GetUUID()) }, { "center", { box.Center.x, box.Center.y, box.Center.z } },
 				{ "extents", { component.Extents.x, component.Extents.y, component.Extents.z } }, { "blendDistance", component.BlendDistance },
 				{ "faces", std::move(faces) } };
+		}
+
+		std::optional<EditorCommandResult> PollBakeSession(EditorContext& context, BakeSession& session)
+		{
+			std::optional<EditorCommandResult> result = PollBake(context, *session.Bake, session.Id);
+			if (!result)
+				return std::nullopt;
+			if (!session.UntilSettled)
+				return result;
+			if (!result->Success)
+			{
+				if (session.Started)
+				{
+					result->Error = session.Bakes == 0
+						? fmt::format("The first bake of a bake until settled failed: {} (the probes' captures stay black: undo or bake again)", result->Error)
+						: fmt::format("Bake {} of a bake until settled failed: {} (the captures of bake {} stay)", session.Bakes + 1, result->Error, session.Bakes);
+				}
+				return result;
+			}
+			if (!session.Started)
+			{
+				// The dark start: its step holds what the captures were before the session.
+				session.Started = true;
+				session.First = result->Value;
+				session.Bake.reset();
+				if (std::optional<EditorCommandResult> failure = StartNextBake(context, session))
+					return failure;
+				return std::nullopt;
+			}
+			session.Bakes++;
+			float change = 0.0f;
+			bool compared = false;
+			for (const BakeProbe& probe : session.Bake->Probes)
+			{
+				if (!probe.File)
+					continue;
+				std::vector<float>& previous = session.Summaries[probe.Entity];
+				if (!previous.empty())
+				{
+					change = std::max(change, ProbeBake::CompareCaptures(previous, probe.File->Luminance));
+					compared = true;
+				}
+				previous = probe.File->Luminance;
+			}
+			if (compared)
+				session.Changes.push_back(change);
+			const bool settled = compared && change < c_SettledChange;
+			if (settled || session.Bakes >= c_MaxSettleBakes)
+				return FinishSession(session, std::move(result->Value), settled);
+			// The finished bake's renderer and staging files go with it; the next starts in this frame and renders from the next.
+			session.Bake.reset();
+			if (std::optional<EditorCommandResult> failure = StartNextBake(context, session))
+				return failure;
+			return std::nullopt;
 		}
 
 		// lighting.extractSun on its way: the map's source read on an I/O job, decoded and searched on a background thread (long
@@ -1141,12 +1425,18 @@ namespace Strata
 			"Assets/Lighting/<scene>/<probe id>.hdr (' (n)' added when the name is taken), and sets the probe's Capture to it. The capture "
 			"an earlier bake made for the probe goes to the trash once nothing else uses it (the open scene as it is in memory, even while its "
 			"saved file still names it); any other texture Capture named stays. One undo "
-			"step for the files and the captures. Answers once the textures are imported (a few frames; the editor keeps running). Needs a "
+			"step for the files and the captures. With untilSettled it starts the probes from black captures (nothing rendered) and bakes again "
+			"and again, each bake lighting the next, until no probe's capture changes by 1% or more from the bake before (at least two bakes, "
+			"at most eight; a fitted room settles in three to seven), so the light settles from below whatever the probes showed before; still one "
+			"undo step while nothing else is recorded between the bakes: use it after Fit to Room (lighting.fitProbe). Answers once the "
+			"textures are imported (a few frames a bake; the editor keeps running). Needs a "
 			"GPU; refused while playing (it renders and writes from the edited scene). Returns {directory, probes: [{entity, name, capture, "
 			"path, complete (false when something it sees was still loading after two minutes), previous (the capture before, or null), "
-			"trashed}]}.",
+			"trashed}]}, with untilSettled also bakes (how many), settled (false: eight bakes still changed the captures) and changes (from the "
+			"second bake on, the largest change of a capture from the bake before, 0.01 being 1%).",
 			ObjectSchema({ { "entities", EntityArraySchema("Probes to bake (entities with a ReflectionProbe component); default: every active "
-				"probe of the scene") } }),
+				"probe of the scene") },
+				{ "untilSettled", BoolSchema("Bake until the captures settle (default false: one bake)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
@@ -1159,6 +1449,7 @@ namespace Strata
 					return EditorCommandResult::Fail(std::move(error));
 				const Ref<Scene>& scene = context.GetEditScene();
 				CommandArguments arguments(parameters);
+				const bool untilSettled = arguments.GetBool("untilSettled", false);
 				std::vector<Entity> entities;
 				if (arguments.Has("entities"))
 				{
@@ -1187,32 +1478,11 @@ namespace Strata
 				if (!Renderer::IsInitialized())
 					return EditorCommandResult::Fail("lighting.bakeProbes needs a GPU: the renderer is not running");
 
-				Ref<BakeState> state = CreateRef<BakeState>();
-				state->EditScene = scene;
-				state->Assets = assets->weak_from_this();
-				state->TargetDirectory = GetCaptureDirectory(context, *scene);
-				state->StagingDirectory = context.GetProject()->GetIntermediateDirectory() / "Bake" / FileSystem::FromUTF8(UUID().ToString());
-				state->PreExposure = ProbeBake::ChoosePreExposure(*scene);
-				state->WaitDeadline = std::chrono::steady_clock::now() + c_MaxBakeWait;
-				// The background where nothing is drawn and no sky shows: the scene camera's, as the game shows it.
-				const Entity camera = scene->GetPrimaryCameraEntity();
-				state->ClearColor = camera ? SceneCamera::FromEntity(*scene, camera, 1.0f).ClearColor : SceneCamera().ClearColor;
-				for (const Entity entity : entities)
+				Ref<BakeSession> session = CreateBakeSession(context, scene, entities, untilSettled);
+				// The poll owns the session: the bake's renderer and staging files go with it, whatever ends it.
+				return EditorCommandResult::Defer([session](EditorContext& pollContext) -> std::optional<EditorCommandResult>
 				{
-					BakeProbe probe;
-					probe.Entity = entity.GetUUID();
-					probe.Name = entity.GetName();
-					// Where the probe stands now: the cached matrix follows only with the frame's update, and a command
-					// of this frame may have moved the probe (a script that moves it and bakes it baked the old place).
-					probe.Position = glm::vec3(scene->GetWorldTransform(entity)[3]);
-					state->Probes.push_back(std::move(probe));
-				}
-				state->Renderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForBake());
-				state->Renderer->SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
-				// The poll owns the state: the bake's renderer and staging files go with it, whatever ends it.
-				return EditorCommandResult::Defer([state](EditorContext& pollContext) -> std::optional<EditorCommandResult>
-				{
-					return PollBake(pollContext, *state);
+					return PollBakeSession(pollContext, *session);
 				});
 			} }));
 
@@ -1223,7 +1493,7 @@ namespace Strata
 			"thickness (at most 1 m; 0.2 m assumed when only other things are met). Each face goes into its wall's middle, the bottom face "
 			"into the floor slab's and the top face into the ceiling's, the probe moves to the box's center (keeping its rotation), "
 			"BlendDistance becomes 80% of half the thinnest of the walls, the floor slab and the ceiling (at least 0.01 m), so the room's "
-			"surfaces keep the probe's full weight, and BoxProjection turns on. One undo step. Bake it afterwards (lighting.bakeProbes {entities}). Fails, "
+			"surfaces keep the probe's full weight, and BoxProjection turns on. One undo step. Bake it afterwards (lighting.bakeProbes {entities, untilSettled: true}). Fails, "
 			"changing nothing, when a face finds nothing within 50 m (not a closed room), when the probe stands within 5 cm of a surface or "
 			"while a mesh around it is still loading; refused while playing. Returns {entity, center, extents (the component's, before the "
 			"entity's scale), blendDistance, faces: [{face (+X, -X, +Y, -Y, +Z, -Z of the probe's axes), distance (meters from where the probe "

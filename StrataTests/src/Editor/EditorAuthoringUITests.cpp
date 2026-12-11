@@ -1646,7 +1646,7 @@ TEST_SUITE("Editor.UI.Inspector")
 		REQUIRE(lastCommand());
 		CHECK(lastCommand()->Command == "lighting.bakeProbes");
 		CHECK(lastCommand()->Parameters["entities"] == nlohmann::json::array({ probe }));
-		// Fit to Room (lighting.fitProbe: here no room surrounds it, so it fails and changes nothing).
+		// Fit to Room (lighting.fitProbe: here no room surrounds it, so it fails and changes nothing) and Bake until settled.
 		const size_t beforeFit = editor.UndoPosition();
 		REQUIRE(editor.Click("Inspector.ReflectionProbe.Fit"));
 		editor.Frames(2);
@@ -1655,6 +1655,12 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(lastCommand()->Source == CommandSource::UI);
 		CHECK(lastCommand()->Parameters["entity"] == probe);
 		CHECK(editor.UndoPosition() == beforeFit);
+		REQUIRE(editor.Click("Inspector.ReflectionProbe.BakeSettled"));
+		editor.Frames(2);
+		REQUIRE(lastCommand());
+		CHECK(lastCommand()->Command == "lighting.bakeProbes");
+		CHECK(lastCommand()->Parameters["entities"] == nlohmann::json::array({ probe }));
+		CHECK(lastCommand()->Parameters["untilSettled"] == true);
 		editor.Context().ClearSelection();
 		editor.Frames(2);
 

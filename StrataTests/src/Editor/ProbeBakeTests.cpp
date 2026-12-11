@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -163,5 +164,49 @@ TEST_SUITE("Editor.ProbeBake")
 		CHECK(held.IsComplete());
 		CHECK(gate->Read == reading);
 		CHECK_FALSE(FileSystem::Exists(directory));
+	}
+
+	TEST_CASE("A bake until settled compares captures by their luminance over solid angle")
+	{
+		const size_t texels = static_cast<size_t>(ProbeBake::c_CaptureWidth) * ProbeBake::c_CaptureHeight;
+		// An even gray of 2 nits in green alone: luminance 0.7152 x 2 in every block.
+		std::vector<float> gray(texels * 3, 0.0f);
+		for (size_t texel = 0; texel < texels; texel++)
+			gray[texel * 3 + 1] = 2.0f;
+		const std::vector<float> summary = ProbeBake::SummarizeLuminance(gray);
+		REQUIRE(summary.size() == static_cast<size_t>(ProbeBake::c_SummaryWidth) * ProbeBake::c_SummaryHeight);
+		for (const float block : summary)
+			CHECK(block == doctest::Approx(0.7152f * 2.0f));
+		// An image of another size, and a texel that is not finite, count as nothing.
+		CHECK(ProbeBake::SummarizeLuminance(std::vector<float>(12, 1.0f)) == std::vector<float>(summary.size(), 0.0f));
+		std::vector<float> broken = gray;
+		broken[1] = std::numeric_limits<float>::infinity();
+		const std::vector<float> brokenSummary = ProbeBake::SummarizeLuminance(broken);
+		CHECK(std::isfinite(brokenSummary[0]));
+		CHECK(brokenSummary[0] < summary[0]);
+
+		// The same picture changes by 0, a uniformly 5% brighter one by 5% of the brighter one.
+		CHECK(ProbeBake::CompareCaptures(summary, summary) == 0.0f);
+		std::vector<float> brighter = summary;
+		for (float& block : brighter)
+			block *= 1.05f;
+		CHECK(ProbeBake::CompareCaptures(summary, brighter) == doctest::Approx(0.05f / 1.05f).epsilon(1e-4));
+		// A change at the pole's row covers little solid angle; the same change at the horizon's row covers the most.
+		std::vector<float> pole = summary;
+		std::vector<float> horizon = summary;
+		for (uint32_t column = 0; column < ProbeBake::c_SummaryWidth; column++)
+		{
+			pole[column] *= 2.0f;
+			horizon[static_cast<size_t>(ProbeBake::c_SummaryHeight / 2) * ProbeBake::c_SummaryWidth + column] *= 2.0f;
+		}
+		const float poleChange = ProbeBake::CompareCaptures(summary, pole);
+		const float horizonChange = ProbeBake::CompareCaptures(summary, horizon);
+		CHECK(poleChange > 0.0f);
+		CHECK(horizonChange > 10.0f * poleChange);
+		// Two black pictures are the same; summaries of other sizes differ wholly.
+		const std::vector<float> black(summary.size(), 0.0f);
+		CHECK(ProbeBake::CompareCaptures(black, black) == 0.0f);
+		CHECK(ProbeBake::CompareCaptures(black, summary) == doctest::Approx(1.0f));
+		CHECK(ProbeBake::CompareCaptures(summary, std::vector<float>(3, 0.0f)) == 1.0f);
 	}
 }

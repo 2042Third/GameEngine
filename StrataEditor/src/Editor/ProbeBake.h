@@ -40,6 +40,17 @@ namespace Strata
 		// (lux) to about 1, so sunlit surfaces stay well within half floats (1 for scenes lit by less).
 		float ChoosePreExposure(Scene& scene);
 
+		// What a bake until settled compares between two bakes of a probe (lighting.bakeProbes {untilSettled}): the capture's
+		// luminance (Rec. 709 of linear RGB, nits) averaged over blocks, c_SummaryWidth x c_SummaryHeight of them, rows top
+		// first. An image of another size gives zeros.
+		constexpr uint32_t c_SummaryWidth = 64;
+		constexpr uint32_t c_SummaryHeight = 32;
+		std::vector<float> SummarizeLuminance(const std::vector<float>& image);
+		// How much a capture changed from `previous` to `next` (summaries): the blocks' absolute differences over their
+		// luminance (the larger of the two), each weighted by the solid angle its row covers. 0 for two black images, 1 when a
+		// summary has another size.
+		float CompareCaptures(const std::vector<float>& previous, const std::vector<float>& next);
+
 		// Removes a bake's staging folder on an I/O job once `writer`, the job writing the bake's files into it, and `reader`, the
 		// import's copy reading them (EditorAssetManager's ImportExternal), have completed (either may be none). Run beside them
 		// on another I/O thread, the removal could come before the folder is made and leave it behind, delete files while they
