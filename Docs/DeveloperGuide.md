@@ -3818,7 +3818,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     an interaction in progress (a modal move's header, a menu open, a drag) with `editor.screenshot` and try one end to
     end: pointer moves (`mouse: [x, y]`, the window's pixels, divided by `DisplayFramebufferScale` into ImGui's units),
     mouse buttons, keys as `KeyChord::Parse` reads them with their modifiers queued before them and released after them
-    (`ImGuiMod_*`, as `ImGuiPlatform::OnKey` queues a modifier key; a key types no text), the wheel, typed text
+    (`ImGuiMod_*`, as `ImGuiPlatform::OnKey` queues a modifier key; a key types no text; with macOS behaviors a chord's
+    Ctrl is reported as Cmd, which ImGui swaps back, so that it is ImGui's Ctrl as in the keymap), the wheel, typed text
     (`AddInputCharactersUTF8`) and waits. It parses every event first (`UIInput::Parse`: an invalid one fails the call,
     giving nothing), then its poll gives one step a frame (a press and its release are two), so every event is seen in a
     frame of its own however ImGui trickles its queue (a wait is one step of its frames), and answers `frames` (default 2)

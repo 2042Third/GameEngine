@@ -37,6 +37,25 @@ namespace Strata::UIInput
 		constexpr std::array<ModifierKey, 4> c_ModifierKeys = { { { KeyModifier::Ctrl, ImGuiMod_Ctrl }, { KeyModifier::Shift, ImGuiMod_Shift },
 			{ KeyModifier::Alt, ImGuiMod_Alt }, { KeyModifier::Super, ImGuiMod_Super } } };
 
+		// The key to report so that ImGui sees the one named. With macOS behaviors (ImGui's default on Apple platforms)
+		// AddKeyEvent swaps Cmd and Ctrl as a platform backend reports them, so that Cmd acts as ImGui's Ctrl; a chord's
+		// Ctrl is ImGui's Ctrl, the shortcut modifier a person gives with Cmd there, so its key is reported as Cmd.
+		ImGuiKey ToReportedKey(ImGuiKey key, bool macBehaviors)
+		{
+			if (!macBehaviors)
+				return key;
+			switch (key)
+			{
+				case ImGuiMod_Ctrl: return ImGuiMod_Super;
+				case ImGuiMod_Super: return ImGuiMod_Ctrl;
+				case ImGuiKey_LeftCtrl: return ImGuiKey_LeftSuper;
+				case ImGuiKey_RightCtrl: return ImGuiKey_RightSuper;
+				case ImGuiKey_LeftSuper: return ImGuiKey_LeftCtrl;
+				case ImGuiKey_RightSuper: return ImGuiKey_RightCtrl;
+				default: return key;
+			}
+		}
+
 		InputEvent MakeKey(ImGuiKey key, bool down)
 		{
 			InputEvent event;
@@ -404,7 +423,7 @@ namespace Strata::UIInput
 					io.AddMouseButtonEvent(event.Button, event.Down);
 					break;
 				case InputEvent::Kind::Key:
-					io.AddKeyEvent(event.Key, event.Down);
+					io.AddKeyEvent(ToReportedKey(event.Key, io.ConfigMacOSXBehaviors), event.Down);
 					break;
 				case InputEvent::Kind::Wheel:
 					io.AddMouseWheelEvent(event.Position.x, event.Position.y);

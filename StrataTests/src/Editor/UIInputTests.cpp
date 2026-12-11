@@ -143,6 +143,27 @@ TEST_SUITE("Editor.UI.Input")
 		CHECK(waited["frames"] == 5 + 1 + 3 + 1);
 	}
 
+	TEST_CASE("With macOS behaviors a chord's Ctrl reaches ImGui as Ctrl, the shortcut modifier a person gives with Cmd")
+	{
+		HarnessEditor editor;
+		editor.Host->Window = true;
+		editor.Frames(2);
+		ImGuiIO& io = ImGui::GetIO();
+		const bool macBehaviors = io.ConfigMacOSXBehaviors;
+		io.ConfigMacOSXBehaviors = true;
+		editor.RunToCompletion("editor.uiInput", { { "events", { { { "key", "Ctrl+A" }, { "down", true } } } }, { "frames", 0 } });
+		const bool ctrl = io.KeyCtrl;
+		const bool super = io.KeySuper;
+		const bool aDown = ImGui::IsKeyDown(ImGuiKey_A);
+		editor.RunToCompletion("editor.uiInput", { { "events", { { { "key", "Ctrl+A" }, { "down", false } } } }, { "frames", 0 } });
+		const bool ctrlAfter = io.KeyCtrl;
+		io.ConfigMacOSXBehaviors = macBehaviors;
+		CHECK(ctrl);
+		CHECK_FALSE(super);
+		CHECK(aDown);
+		CHECK_FALSE(ctrlAfter);
+	}
+
 	TEST_CASE("editor.uiInput refuses invalid events, giving nothing, and works only in an editor with a window")
 	{
 		HarnessEditor editor;
