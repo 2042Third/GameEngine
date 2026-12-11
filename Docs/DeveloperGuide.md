@@ -7654,6 +7654,36 @@ probe-field levels and local lights follow.
   dynamic layer's bricks or boxes are left out", "Where a proxy starts to move or rests, the bricks around it fade by the
   clock" and "Movers come before fades in the dynamic layer's slots", and `PerfGPU.Renderer`'s "Global illumination's
   moving objects' cost at 3840x2160".
+- **Measures and references** (wave 10, GI-0; `research/gi-wave10.md` of the wave's plan, sections 5 and 6): what the GI
+  steps are scored by, each a GPU test whose bounds hold 0.9.0's values (a step that improves one tightens its bound).
+  - **The Cornell grid** (`GlobalIlluminationStitching`'s "The Cornell box's whole room against the path-traced reference"):
+    the gi view at 2,008 points 0.25 m apart on the back wall, floor, ceiling and colored walls (1,179 visible from the
+    look-dev camera) against `TraceCornellReference` (6,000 paths): mean |log2| 0.434, 60.9% within 1.25 times and 77.4%
+    within 1.5, 36 points under a quarter, the back band (z under -1.5) at p10 0.31 and median 0.79, the faces' medians
+    0.85 (back), 1.18 (floor), 1.08 (ceiling), 0.94 (red) and 1.02 (green).
+  - **The triangle tracer** (`StrataTests/src/Renderer/TriangleTracer.h`): a CPU path tracer over a scene's mesh triangles
+    (a median-split hierarchy; materials' base color times one minus metallic and their emission, no texture maps; the
+    brightest sun with shadow rays, a constant or procedural sky without the sun's disk; it refuses what it cannot model:
+    texture maps, transmission, atmospheres and environment maps). `Trace` returns E/pi from what a point's hemisphere sees
+    (the gi view's indirect light; direct sun excluded), with one bounce or every bounce, from cosine paths;
+    `ParallelFor` runs points on all cores. Checked (`GlobalIlluminationReference`'s "The triangle tracer agrees..."):
+    against `TraceCornellReference` (the same box as meshes: mean ratio 1.003, root mean square 0.07, the noise of both)
+    and against `SunRoomReference` at 512 x 512 directions with one bounce (walls and ceiling within 6%); its sky against
+    the field's on open ground: 1.00.
+  - **Gaps and wall feet** (`GlobalIlluminationReference`'s "The yard's gaps and the sun room's window wall..."): the yard's
+    ground in the car's 15 cm gap reads 1.06-1.26 of the reference 0.1 m in and 0.04-0.06 at 0.25 m in, 0.91-0.95 at its
+    edge, the lamp post 0.66-0.88, the sun room's window wall's foot 0.74-1.03.
+  - **Thin walls** (`BuildThinWallRoom`, 0.2 m walls; "The thin-wall room's walls from 8 m on both sides..."): the sunlit
+    west wall's outside reads 0.76 (median), the north wall's inside through the doorway 2.25 (the outside's light leaks
+    through the one voxel of level 1).
+  - **The audit rooms** (`BuildRuin`, `BuildPuzzleRoom`: the action audit's ruin and the puzzle audit's Room 1, each with
+    the box Fit to Room fits, baked three times as `lighting.bakeProbes` does; `StrataTests/src/Editor/GPUAuditRoomTests.cpp`,
+    "The audit rooms with their fitted probes against the triangle tracer"): the field, GI on and GI off (the diffuse view
+    over the albedo, sunlit points left out) against the tracer's every-bounce reference from 3.5 and 11.5 m. The walls'
+    medians from 3.5 m: the ruin 0.35 with GI on and 2.02 with GI off, Room 1 0.23 and 4.21; from 11.5 m the far wall lies
+    beyond High's field and GI on is the probe's light (2.10 and 4.59). The probe baked without GI is one and two stops too
+    bright: gate line 9 cannot hold by GI work alone. The case also prints the reference's light where the ruin's skeleton
+    and the knight stand (GI-1's measures).
 - **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is
   left is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads
   0.975 at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing closed box 5-9% low with
