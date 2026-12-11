@@ -837,6 +837,23 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		blender.Type("1");
 		view.Tap(ImGuiKey_Enter);
 		CHECK(blender.GetUndoCount() == steps + 2);
+
+		// A step something else records during the move (an agent's command) keeps the three apart: the duplicate, the move
+		// (recorded as the pointer moved, before the agent's step) and that step, so that undoing never takes the agent's edit
+		// with the duplicate.
+		const size_t beforeAgent = blender.GetUndoCount();
+		view.Tap(ImGuiKey_D, { ImGuiMod_Shift });
+		const std::string copied = blender.GetContext().GetUndoStack().GetUndoName();
+		blender.MoveBy(glm::vec2(70.0f, 0.0f));
+		blender.GetEditor().Run("entity.create", { { "name", "AgentEdit" } });
+		CHECK_FALSE(blender.GetHeader().empty());
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetHeader().empty());
+		const std::vector<std::string> history = blender.GetContext().GetUndoStack().GetHistory();
+		REQUIRE(history.size() == beforeAgent + 3);
+		CHECK(history[beforeAgent] == copied);
+		CHECK(history[beforeAgent + 1] == "Move Entity");
+		CHECK(history[beforeAgent + 2].find("AgentEdit") != std::string::npos);
 	}
 
 	TEST_CASE("Alt+G, Alt+R and Alt+S clear the selection's position, rotation and scale, one component.set each")
