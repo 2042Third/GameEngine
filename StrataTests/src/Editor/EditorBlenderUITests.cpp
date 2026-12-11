@@ -30,6 +30,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -461,6 +462,42 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		REQUIRE(blender.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_StrataPreset);
 		view.Tap(ImGuiKey_G);
 		CHECK(blender.GetHeader().empty());
+	}
+
+	TEST_CASE("In the quad view at 150%, the header of the longest Blender-axis move stays clear of every view's name label and inside its view")
+	{
+		ViewportKeys view(ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f });
+		HarnessEditor& editor = view.GetEditor();
+		ChoosePreset(editor, EditorKeymap::c_BlenderPreset);
+		editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		editor.Frames(3);
+		for (uint32_t slot = 1; slot <= 4; slot++)
+		{
+			CAPTURE(slot);
+			const ViewportImageArea image = view.GetPanel().GetImageArea(slot);
+			REQUIRE(image.Size.x > 0.0f);
+			editor.Harness.MoveMouse(ImVec2(image.Min.x + image.Size.x * 0.6f, image.Min.y + image.Size.y * 0.6f));
+			editor.Frames(2);
+			// G, Shift+Z twice (the selection's own ground plane) and a typed amount: "Move Local XY = Strata Local X and -Z: -1.25 m".
+			view.Tap(ImGuiKey_G);
+			view.Tap(ImGuiKey_Z, { ImGuiMod_Shift });
+			view.Tap(ImGuiKey_Z, { ImGuiMod_Shift });
+			editor.Harness.TypeText("-1.25");
+			editor.Frames(2);
+			const std::optional<UI::ItemProbe::Item> header = UI::ItemProbe::Find("Viewport.ModalHeader");
+			REQUIRE(header.has_value());
+			CHECK(header->Text.starts_with("Move Local XY = Strata Local X and -Z: "));
+			const std::optional<UI::ItemProbe::Item> text = UI::ItemProbe::Find("Viewport.ModalHeaderText");
+			const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find(fmt::format("Viewport.Label.{}", slot));
+			REQUIRE(text.has_value());
+			REQUIRE(label.has_value());
+			// Beside the label or on a line below it, never under it, and whole within the view.
+			CHECK((text->Min.x >= label->Max.x || text->Min.y >= label->Max.y));
+			CHECK(text->Min.x >= image.Min.x);
+			CHECK(text->Max.x <= image.Min.x + image.Size.x);
+			view.Tap(ImGuiKey_Escape);
+			CHECK_FALSE(UI::ItemProbe::Find("Viewport.ModalHeader").has_value());
+		}
 	}
 
 	TEST_CASE("In the orthographic Front view Blender's G Z follows the mouse up the screen; with Blender's axes off, Z is Strata's")

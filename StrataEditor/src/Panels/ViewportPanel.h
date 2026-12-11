@@ -140,8 +140,10 @@ namespace Strata
 			bool ToolsDrawn = false;
 			// Where its orbit drag turns around (Orbit Around Selection: the selection's center when the drag started).
 			std::optional<glm::vec3> OrbitPivot;
-			// Its name label's text, kept across frames (SceneViewMenu::DrawLabel).
+			// Its name label's text, kept across frames (SceneViewMenu::DrawLabel), and the label's bottom right corner this frame
+			// (ViewportToolContext::LabelMax).
 			std::string LabelText;
+			ImVec2 LabelMax = ImVec2(0.0f, 0.0f);
 		};
 
 		SubView& GetSubView(uint32_t slot);

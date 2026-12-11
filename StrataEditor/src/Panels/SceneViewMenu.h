@@ -44,6 +44,10 @@ namespace Strata
 		// through the scene's camera. A static string.
 		const char* GetLabel(const EditorCamera& camera, bool sceneCamera);
 
+		// The size of the name label DrawLabel draws for the camera (its box, in UI units), with the label's text into `text`
+		// (assigned, as DrawLabel's): tools drawing along the image's top edge start beside it.
+		ImVec2 MeasureLabel(const EditorCamera& camera, bool sceneCamera, std::string& text);
+
 		// The name label at `position` (the image's top left), a box with a chevron whose click opens the view menu: perspective
 		// or orthographic, the six axis views, the rotation lock, the view's own overlays (grid, outline, gizmos, stats), framing
 		// and the game camera, each with its key, so a keyboard without a numpad reaches them. `active`: the view is the active

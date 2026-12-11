@@ -366,16 +366,26 @@ namespace Strata
 				std::max(1.0f, fontSize * c_LineThicknessInFontSizes * 0.5f));
 		}
 
-		// The header strip across the image's top: what it does and by how much.
+		// The header strip across the image's top: what it does and by how much. Centered, and always clear of the view's name
+		// and menu in the top left corner (drawn over the image after the tools): beside the label where the rest of the strip
+		// holds the text, else on a line of its own below the label, so the operation and its axis are never covered.
 		const float padding = std::round(fontSize * c_HeaderPaddingInFontSizes);
-		const ImVec2 headerMax(max.x, min.y + ImGui::GetTextLineHeight() + padding * 2.0f);
-		drawList->AddRectFilled(min, headerMax, ImGui::GetColorU32(UI::WithAlpha(colors.Chrome, c_HeaderAlpha)));
-		// Centered, so that the view's name and menu in the top left corner (drawn over the image after the tools) leave the
-		// text readable; from the left edge when the view is too narrow for that.
+		const float lineHeight = ImGui::GetTextLineHeight();
 		const float textWidth = ImGui::CalcTextSize(m_Header.c_str()).x;
-		const float textX = std::max(min.x + padding * 2.0f, std::round((min.x + max.x - textWidth) * 0.5f));
-		drawList->AddText(ImVec2(textX, min.y + padding), ImGui::GetColorU32(colors.Text), m_Header.c_str());
-		UI::ItemProbe::RecordRect("Viewport.ModalHeaderText", ImVec2(textX, min.y + padding), ImVec2(textX + textWidth, min.y + padding + ImGui::GetTextLineHeight()));
+		const float centered = std::round((min.x + max.x - textWidth) * 0.5f);
+		const bool label = context.LabelMax.x > min.x && context.LabelMax.y > min.y;
+		const float besideLabel = label ? context.LabelMax.x + padding * 2.0f : min.x + padding * 2.0f;
+		float textX = std::max(besideLabel, centered);
+		float textY = min.y + padding;
+		if (label && textX + textWidth > max.x - padding * 2.0f)
+		{
+			textX = std::max(min.x + padding * 2.0f, centered);
+			textY = context.LabelMax.y + padding;
+		}
+		const ImVec2 headerMax(max.x, textY + lineHeight + padding);
+		drawList->AddRectFilled(min, headerMax, ImGui::GetColorU32(UI::WithAlpha(colors.Chrome, c_HeaderAlpha)));
+		drawList->AddText(ImVec2(textX, textY), ImGui::GetColorU32(colors.Text), m_Header.c_str());
+		UI::ItemProbe::RecordRect("Viewport.ModalHeaderText", ImVec2(textX, textY), ImVec2(textX + textWidth, textY + lineHeight));
 		drawList->PopClipRect();
 		UI::ItemProbe::RecordRect("Viewport.ModalHeader", min, headerMax, true, 0, m_Header);
 		return false;
