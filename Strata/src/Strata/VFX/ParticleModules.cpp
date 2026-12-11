@@ -49,6 +49,19 @@ namespace Strata
 			return true;
 		}
 
+		// Whether a Float or vector field's numbers are finite (other types: true; values and colors check their own when
+		// they are read).
+		bool IsFinite(const ParticleFieldValue& value)
+		{
+			if (const float* number = std::get_if<float>(&value))
+				return std::isfinite(*number);
+			if (const glm::vec2* vector2 = std::get_if<glm::vec2>(&value))
+				return std::isfinite(vector2->x) && std::isfinite(vector2->y);
+			if (const glm::vec3* vector3 = std::get_if<glm::vec3>(&value))
+				return std::isfinite(vector3->x) && std::isfinite(vector3->y) && std::isfinite(vector3->z);
+			return true;
+		}
+
 		// The variant alternative a field type holds.
 		size_t GetAlternative(ParticleFieldType type)
 		{
@@ -589,6 +602,56 @@ namespace Strata
 		return ReadField(field, json, nullptr, outError);
 	}
 
+	bool ParticleModuleRegistry::CheckFields(const ParticleModuleData& module, std::string* outError) const
+	{
+		const ParticleModuleDescriptor* descriptor = Find(module.Type);
+		if (!descriptor)
+		{
+			Fail(outError, fmt::format("\"{}\" is no module type of the registry", module.Type));
+			return false;
+		}
+		if (module.Fields.size() != descriptor->Fields.size())
+		{
+			Fail(outError, fmt::format("{} has {} fields, not {}", module.Type, module.Fields.size(), descriptor->Fields.size()));
+			return false;
+		}
+		for (size_t index = 0; index < descriptor->Fields.size(); index++)
+		{
+			const ParticleFieldDescriptor& field = descriptor->Fields[index];
+			const ParticleFieldValue& value = module.Fields[index];
+			if (value.index() != GetAlternative(field.Type))
+			{
+				Fail(outError, fmt::format("{}.{} holds no {}", module.Type, field.Name, ParticleFieldTypeToString(field.Type)));
+				return false;
+			}
+			if (!IsFinite(value))
+			{
+				Fail(outError, fmt::format("{}.{} is not finite", module.Type, field.Name));
+				return false;
+			}
+			if (field.Type != ParticleFieldType::List)
+				continue;
+			const std::vector<ParticleListItem>& items = std::get<std::vector<ParticleListItem>>(value);
+			if (items.size() > field.MaxItems)
+			{
+				Fail(outError, fmt::format("{}.{} has {} items (at most {})", module.Type, field.Name, items.size(), field.MaxItems));
+				return false;
+			}
+			for (const ParticleListItem& item : items)
+			{
+				bool valid = item.Fields.size() == field.Items.size();
+				for (size_t itemField = 0; valid && itemField < field.Items.size(); itemField++)
+					valid = item.Fields[itemField].index() == GetAlternative(field.Items[itemField].Type) && IsFinite(item.Fields[itemField]);
+				if (!valid)
+				{
+					Fail(outError, fmt::format("{}.{}: an item does not hold its {} fields, finite", module.Type, field.Name, field.Items.size()));
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	nlohmann::json ParticleModuleRegistry::FieldToJson(const ParticleFieldDescriptor& field, const ParticleFieldValue& value)
 	{
 		if (value.index() != GetAlternative(field.Type))
@@ -857,7 +920,7 @@ namespace Strata
 				BoolField("Prewarm", false, "Looping emitters start as if a cycle had already run (a fire burning from the first frame)"),
 				FloatField("StartDelay", 0.0f, 0.0f, 3600.0f, "Time before it starts spawning once played", "s"),
 				EnumField("Space", c_Spaces, "World", "World: particles stay where they spawned when the effect moves. Local: they move with the effect"),
-				FloatField("Speed", 1.0f, 0.0f, 100.0f, "Times the effect's time (the component's SimulationSpeed multiplies it)"),
+				FloatField("Speed", 1.0f, 0.0f, 100.0f, "Multiplies how fast the emitter runs (the component's SimulationSpeed multiplies it too)"),
 			}), [](Reader& read, GPUEmitterParams& params)
 			{
 				params.Simulation.Duration = read.Float("Duration");
@@ -979,7 +1042,7 @@ namespace Strata
 
 		Add(registry, MakeModule("Forces", "Forces", "Gravity (a multiple of the scene's; negative rises like flames), a constant force and drag.", false,
 			c_ModuleForces, {
-				ValueField("Gravity", one, -100.0f, 100.0f, "Times the scene's gravity (negative: particles rise)"),
+				ValueField("Gravity", one, -100.0f, 100.0f, "Multiplies the scene's gravity (negative: particles rise)"),
 				Vector3Field("Force", glm::vec3(0.0f), -100000.0f, 100000.0f, "A constant acceleration (wind)", "m/s^2"),
 				EnumField("Space", c_Spaces, "World", "The space of Force"),
 				ValueField("Drag", zero, 0.0f, 1000.0f, "The share of the velocity lost per second", "1/s"),
@@ -1072,9 +1135,9 @@ namespace Strata
 			});
 
 		Add(registry, MakeModule("SizeOverLife", "Size over Life", "Size over a particle's life, times its initial size.", false, c_ModuleSizeOverLife, {
-				ValueField("Size", one, 0.0f, 10000.0f, "Times the initial size, over the normalized age"),
+				ValueField("Size", one, 0.0f, 10000.0f, "Multiplies the initial size, over the normalized age"),
 				BoolField("SeparateAxes", false, "Whether SizeY scales its height"),
-				ValueField("SizeY", one, 0.0f, 10000.0f, "Times the initial height with SeparateAxes"),
+				ValueField("SizeY", one, 0.0f, 10000.0f, "Multiplies the initial height with SeparateAxes"),
 			}), [](Reader& read, GPUEmitterParams& params)
 			{
 				params.SizeOverLife.Size = read.Value("Size");
@@ -1168,7 +1231,7 @@ namespace Strata
 				EnumField("Lighting", { "Unlit", "Lit" }, "Unlit", "Unlit: emission only. Lit: the scene's light on Albedo, plus emission"),
 				Vector3Field("Albedo", glm::vec3(0.5f), 0.0f, 1.0f, "Lit particles' diffuse reflectance (linear; wood smoke 0.6, soot 0.1)"),
 				FloatField("Emission", 1000.0f, 0.0f, 10000000.0f, "Luminance of the particle's color and texture (flames about 15,000, sparks 50,000)", "nits"),
-				FloatField("AmbientScale", 1.0f, 0.0f, 10.0f, "Times the ambient light lit particles take (indoors without GI: below 1)"),
+				FloatField("AmbientScale", 1.0f, 0.0f, 10.0f, "Multiplies the ambient light lit particles take (indoors without GI: below 1)"),
 				FloatField("SoftDistance", 0.3f, 0.0f, 100.0f, "The fade where particles meet the scene's surfaces (0: hard cuts)", "m"),
 				FloatField("Curvature", 0.5f, 0.0f, 1.0f, "Lit particles' normals: 0 flat, 1 a sphere"),
 				Vector2Field("CameraFade", glm::vec2(0.3f, 1.0f), 0.0f, 10000.0f, "Distances from the camera where particles are invisible and whole", "m"),

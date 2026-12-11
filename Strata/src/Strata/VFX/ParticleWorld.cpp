@@ -24,6 +24,7 @@ namespace Strata
 		uint32_t Seed = 0;
 		std::vector<ParticleEmitterSpawn> Spawns;
 		std::vector<ParticleParameter> Parameters;
+		std::vector<std::string> EmitterNames; // For errors
 	};
 
 	namespace
@@ -63,6 +64,26 @@ namespace Strata
 			return result;
 		}
 
+		// The multiple of an asset's capacities an instance's ranges take: the power of two at or above its SpawnScale (so a
+		// SpawnScale that changes a little rebinds nothing), at least 1.
+		uint32_t GetCapacityFactor(float spawnScale)
+		{
+			uint32_t factor = 1;
+			while (factor < 128 && static_cast<float>(factor) < spawnScale)
+				factor *= 2;
+			return factor;
+		}
+
+		uint32_t ScaleCapacity(uint32_t capacity, uint32_t factor)
+		{
+			return static_cast<uint32_t>(std::min<uint64_t>(uint64_t(capacity) * factor, ParticleSystemAsset::c_MaxCapacity));
+		}
+
+		double Finite(double value)
+		{
+			return std::isfinite(value) ? value : 0.0;
+		}
+
 		// Grows an allocator (and the table it allocates in) until `size` units fit; false past `limit` units.
 		template<typename T>
 		uint32_t AllocateGrowing(RangeAllocator& allocator, std::vector<T>& table, uint32_t size, uint32_t unitSize, uint32_t limit)
@@ -92,12 +113,9 @@ namespace Strata
 		, m_CurveBlocks(256)
 		, m_GradientBlocks(256)
 	{
+		// The tables grow with the first binds (AllocateGrowing): a scene whose system runs without effects allocates none.
 		m_Settings.RecordedSteps = std::max(m_Settings.RecordedSteps, 1u);
 		m_Records.resize(m_Settings.RecordedSteps);
-		m_Emitters.resize(m_EmitterBlocks.GetCapacity());
-		m_Params.resize(m_ParamBlocks.GetCapacity());
-		m_Curves.resize(size_t(m_CurveBlocks.GetCapacity()) * ParticleGPU::c_CurveSamples);
-		m_Gradients.resize(size_t(m_GradientBlocks.GetCapacity()) * ParticleGPU::c_CurveSamples);
 	}
 
 	ParticleWorld::~ParticleWorld() = default;
@@ -114,6 +132,29 @@ namespace Strata
 		if (ParticleWorld* world = Find(scene))
 			return *world;
 		return scene.GetRegistry().ctx().emplace<ParticleWorld>();
+	}
+
+	void ParticleWorld::SetRecordedSteps(uint32_t steps)
+	{
+		steps = std::max(steps, 1u);
+		const uint32_t size = static_cast<uint32_t>(m_Records.size());
+		if (steps == size)
+			return;
+		// Oldest first into the new ring; the oldest records go when it shrinks below what it holds.
+		const uint32_t keep = std::min(m_RecordCount, steps);
+		std::vector<ParticleStepRecord> records(steps);
+		for (uint32_t age = 0; age < m_RecordCount; age++)
+		{
+			ParticleStepRecord& record = m_Records[(m_NextRecord + size - 1 - age) % size];
+			if (age < keep)
+				records[keep - 1 - age] = std::move(record);
+			else
+				m_EvictedThrough = std::max(m_EvictedThrough, record.Step);
+		}
+		m_Records = std::move(records);
+		m_RecordCount = keep;
+		m_NextRecord = keep % steps;
+		m_Settings.RecordedSteps = steps;
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -170,8 +211,7 @@ namespace Strata
 		instance = Instance();
 		instance.ID = (uint64_t(m_NextGeneration++) << c_SlotBits) | slot;
 		instance.Settings = settings;
-		instance.Seed = settings.Seed != 0 ? settings.Seed
-			: static_cast<uint64_t>(settings.Entity) != 0 ? HashUUID(settings.Entity) : ParticleGPU::PCGHash(static_cast<uint32_t>(NextPlayAtSeed()));
+		instance.Seed = ComputeSeed(settings);
 		instance.Pose = pose;
 		instance.PreviousPose = pose;
 		instance.HasPose = true;
@@ -180,6 +220,15 @@ namespace Strata
 		instance.Spawning = play;
 		m_InstanceCount++;
 		return instance.ID;
+	}
+
+	uint32_t ParticleWorld::ComputeSeed(const ParticleInstanceSettings& settings)
+	{
+		if (settings.Seed != 0)
+			return settings.Seed;
+		if (static_cast<uint64_t>(settings.Entity) != 0)
+			return HashUUID(settings.Entity);
+		return ParticleGPU::PCGHash(static_cast<uint32_t>(NextPlayAtSeed()));
 	}
 
 	bool ParticleWorld::Destroy(EffectInstanceID id)
@@ -206,15 +255,33 @@ namespace Strata
 		if (!instance || static_cast<uint64_t>(settings.Effect) == 0)
 			return false;
 		const bool otherEffect = settings.Effect != instance->Settings.Effect;
-		const bool otherSeed = settings.Seed != instance->Settings.Seed;
+		const bool otherSeed = settings.Seed != instance->Settings.Seed || settings.Entity != instance->Settings.Entity;
+		const bool otherScale = settings.SpawnScale != instance->Settings.SpawnScale;
 		instance->Settings = settings;
-		if (otherSeed && settings.Seed != 0)
-			instance->Seed = settings.Seed;
+		if (otherScale || otherEffect)
+		{
+			// Retried with the new settings even where the budget refused the old ones.
+			instance->RefusedBakeID = 0;
+			instance->RefusedFactor = 0;
+		}
+		if (otherSeed && (settings.Seed != 0 || static_cast<uint64_t>(settings.Entity) != 0))
+		{
+			// The seed a new instance of these settings takes: the same edit gives the same particles as a fresh run.
+			instance->Seed = ComputeSeed(settings);
+			if (instance->BakeID != 0)
+			{
+				const uint32_t assetSeed = ParticleGPU::PCGHash(FindBound(instance->BakeID)->Seed);
+				for (uint32_t index = 0; index < instance->Emitters.size(); index++)
+					m_Emitters[instance->EmitterBlock + index].Seed = ParticleGPU::PCGHash(instance->Seed ^ assetSeed ^ ParticleGPU::PCGHash(index + 1));
+				m_TablesVersion++;
+			}
+		}
 		if (otherEffect)
 		{
 			// Another effect: its particles go, and it plays from the start once the new asset is in.
 			Unbind(*instance, m_PendingCleared);
 			ResetTimes(*instance);
+			instance->LoadFailed = false;
 		}
 		return true;
 	}
@@ -256,10 +323,13 @@ namespace Strata
 		if (!instance)
 			return false;
 		// Stopped, or a one-shot that has finished, with nothing left alive: it plays again from the start.
-		if (instance->BakeID != 0 && !IsPlaying(id) && !IsAlive(id))
+		const BoundAsset* bound = FindBound(instance->BakeID);
+		if (bound && !IsAlive(*instance, bound))
 			ResetTimes(*instance);
 		instance->State = ParticleInstanceState::Playing;
 		instance->Spawning = true;
+		instance->RefusedBakeID = 0;
+		instance->RefusedFactor = 0;
 		return true;
 	}
 
@@ -301,6 +371,8 @@ namespace Strata
 		ResetTimes(*instance);
 		instance->State = ParticleInstanceState::Playing;
 		instance->Spawning = true;
+		instance->RefusedBakeID = 0;
+		instance->RefusedFactor = 0;
 		return true;
 	}
 
@@ -312,15 +384,15 @@ namespace Strata
 			Fail(outError, "no such effect instance");
 			return false;
 		}
-		if (instance->State == ParticleInstanceState::Paused)
+		if (instance->State == ParticleInstanceState::Paused || instance->Held)
 		{
-			Fail(outError, "the effect is paused");
+			Fail(outError, instance->Held ? "the effect's entity is inactive" : "the effect is paused");
 			return false;
 		}
 		const BoundAsset* bound = FindBound(instance->BakeID);
 		if (!bound)
 		{
-			Fail(outError, "the effect is still loading");
+			Fail(outError, instance->LoadFailed ? "the effect's asset failed to load" : "the effect is still loading");
 			return false;
 		}
 		if (emitter >= static_cast<int32_t>(bound->Spawns.size()) || emitter < -1)
@@ -330,13 +402,22 @@ namespace Strata
 		}
 		if (emitter >= 0 && bound->Spawns[static_cast<size_t>(emitter)].Child)
 		{
-			Fail(outError, "the emitter spawns only from sub-emitter events");
+			Fail(outError, fmt::format("the emitter \"{}\" spawns only from sub-emitter events", bound->EmitterNames[static_cast<size_t>(emitter)]));
+			return false;
+		}
+		if (emitter >= 0 && instance->Emitters[static_cast<size_t>(emitter)].FirstSlot == RangeAllocator::c_InvalidOffset)
+		{
+			Fail(outError, fmt::format("the emitter \"{}\" is disabled", bound->EmitterNames[static_cast<size_t>(emitter)]));
 			return false;
 		}
 		for (size_t index = 0; index < instance->Emitters.size(); index++)
 		{
-			if ((emitter < 0 || static_cast<size_t>(emitter) == index) && !bound->Spawns[index].Child)
-				instance->Emitters[index].PendingEmits += count;
+			EmitterState& state = instance->Emitters[index];
+			if ((emitter < 0 || static_cast<size_t>(emitter) == index) && !bound->Spawns[index].Child && state.FirstSlot != RangeAllocator::c_InvalidOffset)
+			{
+				// More than its slots would only replace what this step emits: saturated at its capacity.
+				state.PendingEmits = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(state.PendingEmits) + count, state.Capacity));
+			}
 		}
 		return true;
 	}
@@ -349,9 +430,28 @@ namespace Strata
 			Fail(outError, "no such effect instance");
 			return false;
 		}
+		if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z) || !std::isfinite(value.w))
+		{
+			Fail(outError, fmt::format("the value of \"{}\" is not finite", name));
+			return false;
+		}
 		const BoundAsset* bound = FindBound(instance->BakeID);
 		if (!bound)
 		{
+			// The latest value per name waits for the asset.
+			for (auto& [pendingName, pendingValue] : instance->PendingParameters)
+			{
+				if (pendingName == name)
+				{
+					pendingValue = value;
+					return true;
+				}
+			}
+			if (instance->PendingParameters.size() >= ParticleGPU::c_MaxParameters)
+			{
+				Fail(outError, fmt::format("an effect has at most {} parameters (still loading)", ParticleGPU::c_MaxParameters));
+				return false;
+			}
 			instance->PendingParameters.emplace_back(std::string(name), value);
 			return true;
 		}
@@ -372,8 +472,23 @@ namespace Strata
 		Instance* instance = FindInstance(id);
 		if (!instance || !std::isfinite(speed))
 			return false;
-		instance->Speed = std::max(speed, 0.0f);
+		instance->Speed = std::clamp(speed, 0.0f, c_MaxSpeed);
 		return true;
+	}
+
+	bool ParticleWorld::SetHeld(EffectInstanceID id, bool held)
+	{
+		Instance* instance = FindInstance(id);
+		if (!instance)
+			return false;
+		instance->Held = held;
+		return true;
+	}
+
+	bool ParticleWorld::IsHeld(EffectInstanceID id) const
+	{
+		const Instance* instance = FindInstance(id);
+		return instance && instance->Held;
 	}
 
 	ParticleInstanceState ParticleWorld::GetState(EffectInstanceID id) const
@@ -382,30 +497,37 @@ namespace Strata
 		return instance ? instance->State : ParticleInstanceState::Stopped;
 	}
 
-	bool ParticleWorld::IsPlaying(EffectInstanceID id) const
+	bool ParticleWorld::IsPlaying(const Instance& instance, const BoundAsset* bound) const
 	{
-		const Instance* instance = FindInstance(id);
-		if (!instance || instance->State == ParticleInstanceState::Stopped || !instance->Spawning)
+		if (instance.State == ParticleInstanceState::Stopped || !instance.Spawning)
 			return false;
-		const BoundAsset* bound = FindBound(instance->BakeID);
 		if (!bound)
-			return true; // Loading: it starts once its asset is in
+			return !instance.LoadFailed; // Loading: it starts once its asset is in
 		for (const ParticleEmitterSpawn& spawn : bound->Spawns)
 		{
 			if (!spawn.Enabled || spawn.Child)
 				continue;
-			if (spawn.Looping || (instance->Time - spawn.StartDelay) * spawn.Speed < spawn.Duration)
+			if (spawn.Looping || (instance.Time - spawn.StartDelay) * spawn.Speed < spawn.Duration)
 				return true;
 		}
 		return false;
 	}
 
+	bool ParticleWorld::IsAlive(const Instance& instance, const BoundAsset* bound) const
+	{
+		return IsPlaying(instance, bound) || instance.Time < instance.AliveUntil;
+	}
+
+	bool ParticleWorld::IsPlaying(EffectInstanceID id) const
+	{
+		const Instance* instance = FindInstance(id);
+		return instance && IsPlaying(*instance, FindBound(instance->BakeID));
+	}
+
 	bool ParticleWorld::IsAlive(EffectInstanceID id) const
 	{
 		const Instance* instance = FindInstance(id);
-		if (!instance)
-			return false;
-		return IsPlaying(id) || instance->Time < instance->AliveUntil;
+		return instance && IsAlive(*instance, FindBound(instance->BakeID));
 	}
 
 	double ParticleWorld::GetTime(EffectInstanceID id) const
@@ -455,7 +577,7 @@ namespace Strata
 		uint32_t pending = 0;
 		for (const Instance& instance : m_Instances)
 		{
-			if (instance.ID != 0 && instance.BakeID == 0 && instance.State == ParticleInstanceState::Playing)
+			if (instance.ID != 0 && instance.BakeID == 0 && !instance.LoadFailed && instance.State == ParticleInstanceState::Playing)
 				pending++;
 		}
 		return pending;
@@ -483,6 +605,9 @@ namespace Strata
 		bound->Seed = asset->GetData().Seed;
 		bound->Spawns = asset->GetEmitterSpawns();
 		bound->Parameters = asset->GetData().Parameters;
+		bound->EmitterNames.clear();
+		for (const ParticleEmitterData& emitter : asset->GetData().Emitters)
+			bound->EmitterNames.push_back(emitter.Name);
 		constexpr uint32_t c_TableLimit = 1u << 24;
 		if (emitterCount > 0)
 		{
@@ -538,7 +663,7 @@ namespace Strata
 		m_TablesVersion++;
 	}
 
-	bool ParticleWorld::Bind(Instance& instance, const Ref<const ParticleSystemAsset>& asset)
+	bool ParticleWorld::Bind(Instance& instance, const Ref<const ParticleSystemAsset>& asset, uint32_t factor)
 	{
 		const std::vector<ParticleEmitterSpawn>& spawns = asset->GetEmitterSpawns();
 		const uint32_t emitterCount = static_cast<uint32_t>(spawns.size());
@@ -560,7 +685,8 @@ namespace Strata
 		{
 			if (!spawns[index].Enabled)
 				continue;
-			emitters[index].FirstSlot = m_Pool.Allocate(spawns[index].Capacity, ParticleGPU::c_PoolAlignment);
+			emitters[index].Capacity = ScaleCapacity(spawns[index].Capacity, factor);
+			emitters[index].FirstSlot = m_Pool.Allocate(emitters[index].Capacity, ParticleGPU::c_PoolAlignment);
 			if (emitters[index].FirstSlot == RangeAllocator::c_InvalidOffset)
 			{
 				for (uint32_t allocated = 0; allocated < index; allocated++)
@@ -582,7 +708,7 @@ namespace Strata
 			ParticleGPU::GPUEmitter& emitter = m_Emitters[block + index];
 			emitter = ParticleGPU::GPUEmitter();
 			emitter.FirstSlot = emitters[index].FirstSlot;
-			emitter.Capacity = emitters[index].FirstSlot != RangeAllocator::c_InvalidOffset ? spawns[index].Capacity : 0;
+			emitter.Capacity = emitters[index].FirstSlot != RangeAllocator::c_InvalidOffset ? emitters[index].Capacity : 0;
 			emitter.Params = bound->ParamsOffset + index;
 			emitter.Instance = slot;
 			emitter.CurveBase = bound->CurveOffset != RangeAllocator::c_InvalidOffset ? bound->CurveOffset : 0;
@@ -592,6 +718,7 @@ namespace Strata
 			emitter.FirstChild = block;
 		}
 		instance.BakeID = bound->BakeID;
+		instance.CapacityFactor = factor;
 		instance.EmitterBlock = block;
 		instance.Emitters = std::move(emitters);
 		for (size_t index = 0; index < ParticleGPU::c_MaxParameters; index++)
@@ -670,14 +797,80 @@ namespace Strata
 	// Steps
 	////////////////////////////////////////////////////////////////////////////////
 
+	const ParticleAssetResolution& ParticleWorld::Resolve(AssetHandle handle, const ParticleAssetResolver& resolve)
+	{
+		for (const auto& [resolvedHandle, resolution] : m_Resolved)
+		{
+			if (resolvedHandle == handle)
+				return resolution;
+		}
+		m_Resolved.emplace_back(handle, resolve ? resolve(handle) : ParticleAssetResolution());
+		return m_Resolved.back().second;
+	}
+
+	bool ParticleWorld::FollowAsset(Instance& instance, const ParticleAssetResolution& resolution, ParticleStepRecord& record)
+	{
+		const bool oneShot = static_cast<uint64_t>(instance.Settings.Entity) == 0;
+		const Ref<const ParticleSystemAsset>& asset = resolution.Asset;
+		if (!asset)
+		{
+			// A failed asset is reported once; a one-shot of it goes, an entity's instance waits for its asset or settings to
+			// change (an edit, a reload).
+			if (resolution.Failed && instance.BakeID == 0)
+			{
+				if (!instance.LoadFailed)
+				{
+					ST_CORE_ERROR("Particle effect {:016X} failed to load: its instances do not play", static_cast<uint64_t>(instance.Settings.Effect));
+					instance.LoadFailed = true;
+				}
+				return !oneShot;
+			}
+			return true;
+		}
+		instance.LoadFailed = false;
+		const uint32_t factor = GetCapacityFactor(instance.Settings.SpawnScale);
+		const bool otherAsset = asset->GetBakeID() != instance.BakeID;
+		if (!otherAsset && factor <= instance.CapacityFactor)
+			return true;
+		if (asset->GetBakeID() == instance.RefusedBakeID && factor >= instance.RefusedFactor)
+			return !oneShot;
+
+		// Edited in place (the same emitters and capacities, room enough): the ranges keep their particles, the instance its
+		// times. More room for the same asset: new ranges, its times kept. Otherwise its particles go and it plays from the
+		// start.
+		const BoundAsset* old = FindBound(instance.BakeID);
+		bool sameShape = otherAsset && factor <= instance.CapacityFactor && old && old->Spawns.size() == asset->GetEmitterSpawns().size();
+		for (size_t index = 0; sameShape && index < old->Spawns.size(); index++)
+			sameShape = old->Spawns[index].Capacity == asset->GetEmitterSpawns()[index].Capacity
+				&& old->Spawns[index].Enabled == asset->GetEmitterSpawns()[index].Enabled;
+		if (sameShape && Rebind(instance, asset))
+			return true;
+		const uint32_t bindFactor = otherAsset ? factor : std::max(factor, instance.CapacityFactor);
+		Unbind(instance, record.ClearedRanges);
+		if (otherAsset)
+			ResetTimes(instance);
+		if (Bind(instance, asset, bindFactor))
+			return true;
+		m_Refused++;
+		instance.RefusedBakeID = asset->GetBakeID();
+		instance.RefusedFactor = bindFactor;
+		ST_CORE_ERROR("Particle effect {:016X} does not fit the scene's particle budget ({} particles): it is not played",
+			static_cast<uint64_t>(instance.Settings.Effect), m_Settings.MaxParticles);
+		instance.State = ParticleInstanceState::Stopped;
+		instance.Spawning = false;
+		return !oneShot;
+	}
+
 	void ParticleWorld::Step(uint64_t step, float seconds, const ParticleAssetResolver& resolve)
 	{
 		ST_PROFILE_FUNCTION();
+		m_Ended.clear();
 		if (IsIdle())
 			return;
-		// The oldest record is reused: its vectors keep their memory, so a step allocates nothing once the ring is warm (an
-		// idle scene steps its empty world every fixed step).
+		// The oldest record is reused: its vectors keep their memory, so a step allocates nothing once the ring is warm.
 		ParticleStepRecord& record = m_Records[m_NextRecord];
+		if (m_RecordCount == m_Records.size())
+			m_EvictedThrough = std::max(m_EvictedThrough, record.Step);
 		m_NextRecord = (m_NextRecord + 1) % static_cast<uint32_t>(m_Records.size());
 		m_RecordCount = std::min(m_RecordCount + 1, static_cast<uint32_t>(m_Records.size()));
 		record.Step = step;
@@ -688,55 +881,43 @@ namespace Strata
 		record.ClearedRanges.assign(m_PendingCleared.begin(), m_PendingCleared.end());
 		m_PendingCleared.clear();
 
-		std::unordered_map<AssetHandle, Ref<const ParticleSystemAsset>>& resolved = m_Resolved;
-		std::vector<EffectInstanceID>& finished = m_Finished;
 		for (uint32_t slot = 0; slot < m_Instances.size(); slot++)
 		{
 			Instance& instance = m_Instances[slot];
 			if (instance.ID == 0)
 				continue;
-			// Follow the asset: bind it once it is in, rebind it when it was replaced (an edit, a reload).
-			if (instance.State == ParticleInstanceState::Playing || instance.BakeID != 0)
+			// Every instance follows its asset, playing or not: Emit reaches a stopped one, Play starts at once.
+			if (!FollowAsset(instance, Resolve(instance.Settings.Effect, resolve), record))
 			{
-				auto found = resolved.find(instance.Settings.Effect);
-				if (found == resolved.end())
-					found = resolved.emplace(instance.Settings.Effect, resolve ? resolve(instance.Settings.Effect) : nullptr).first;
-				const Ref<const ParticleSystemAsset>& asset = found->second;
-				if (asset && asset->GetBakeID() != instance.BakeID)
-				{
-					const BoundAsset* old = FindBound(instance.BakeID);
-					bool sameShape = old && old->Spawns.size() == asset->GetEmitterSpawns().size();
-					for (size_t index = 0; sameShape && index < old->Spawns.size(); index++)
-						sameShape = old->Spawns[index].Capacity == asset->GetEmitterSpawns()[index].Capacity
-							&& old->Spawns[index].Enabled == asset->GetEmitterSpawns()[index].Enabled;
-					// Edited in place (the same emitters and capacities): the ranges keep their particles, the instance its times.
-					// Otherwise its particles go and it plays from the start.
-					if (!sameShape || !Rebind(instance, asset))
-					{
-						Unbind(instance, record.ClearedRanges);
-						ResetTimes(instance);
-						if (!Bind(instance, asset))
-						{
-							m_Refused++;
-							ST_CORE_ERROR("Particle effect {:016X} does not fit the scene's particle budget ({} particles): it is not played",
-								static_cast<uint64_t>(instance.Settings.Effect), m_Settings.MaxParticles);
-							instance.State = ParticleInstanceState::Stopped;
-							instance.Spawning = false;
-						}
-					}
-				}
-			}
-			if (instance.BakeID == 0)
+				m_Finished.push_back(instance.ID);
 				continue;
-			StepInstance(instance, slot, seconds, record);
-			if (static_cast<uint64_t>(instance.Settings.Entity) == 0 && !IsAlive(instance.ID))
-				finished.push_back(instance.ID);
+			}
+			const BoundAsset* bound = FindBound(instance.BakeID);
+			if (!bound)
+				continue;
+			bool pendingEmits = false;
+			for (const EmitterState& emitter : instance.Emitters)
+				pendingEmits = pendingEmits || emitter.PendingEmits > 0;
+			if (instance.PendingClear || pendingEmits || IsAlive(instance, bound))
+				StepInstance(instance, *bound, slot, seconds, record);
+			else
+			{
+				// Nothing to simulate: no record (the GPU holds nothing of it), and the next step starts its path here.
+				instance.PreviousPose = instance.Pose;
+				instance.Teleported = false;
+			}
+			const bool alive = IsAlive(instance, bound);
+			if (instance.WasAlive && !alive)
+				m_Ended.push_back(instance.ID);
+			instance.WasAlive = alive;
+			// One-shots without an entity go once they have nothing alive.
+			if (static_cast<uint64_t>(instance.Settings.Entity) == 0 && !alive)
+				m_Finished.push_back(instance.ID);
 		}
-		// One-shots without an entity go once they have nothing alive.
-		for (EffectInstanceID instance : finished)
+		for (EffectInstanceID instance : m_Finished)
 			Destroy(instance);
-		finished.clear();
-		resolved.clear();
+		m_Finished.clear();
+		m_Resolved.clear();
 		record.ClearedRanges.insert(record.ClearedRanges.end(), m_PendingCleared.begin(), m_PendingCleared.end());
 		m_PendingCleared.clear();
 	}
@@ -761,12 +942,11 @@ namespace Strata
 		return m_Records[(m_NextRecord + size - 1) % size].Step;
 	}
 
-	void ParticleWorld::StepInstance(Instance& instance, uint32_t slot, float seconds, ParticleStepRecord& record)
+	void ParticleWorld::StepInstance(Instance& instance, const BoundAsset& bound, uint32_t slot, float seconds, ParticleStepRecord& record)
 	{
-		const BoundAsset& bound = *FindBound(instance.BakeID);
-		const bool paused = instance.State == ParticleInstanceState::Paused;
-		const double instanceSpeed = std::max(0.0, double(instance.Settings.SimulationSpeed) * instance.Speed);
-		const double stepSeconds = paused ? 0.0 : double(seconds) * instanceSpeed;
+		const bool paused = instance.State == ParticleInstanceState::Paused || instance.Held;
+		const double instanceSpeed = std::clamp(double(instance.Settings.SimulationSpeed) * instance.Speed, 0.0, double(c_MaxSpeed));
+		const double stepSeconds = paused || !std::isfinite(instanceSpeed) ? 0.0 : double(seconds) * instanceSpeed;
 
 		// Rebase far from the origin, so that positions relative to it keep their precision.
 		instance.OriginShift = glm::vec3(0.0f);
@@ -791,6 +971,11 @@ namespace Strata
 		}
 		if (paused)
 			flags |= ParticleGPU::c_InstancePaused;
+		for (uint32_t index = 0; index < instance.Emitters.size(); index++)
+		{
+			if (bound.Spawns[index].Local && instance.Emitters[index].FirstSlot != RangeAllocator::c_InvalidOffset)
+				flags |= ParticleGPU::c_InstanceLocalSpace;
+		}
 
 		if (!paused)
 		{
@@ -801,39 +986,38 @@ namespace Strata
 				EmitterState& emitter = instance.Emitters[index];
 				if (emitter.FirstSlot == RangeAllocator::c_InvalidOffset)
 					continue;
-				if (spawn.Local)
-					flags |= ParticleGPU::c_InstanceLocalSpace;
-				if (!spawn.Child && instance.Spawning && stepSeconds > 0.0)
+				if (!spawn.Child && instance.Spawning && stepSeconds > 0.0 && spawn.Duration > 0.0f)
 				{
 					const double stepBegin = (begin - spawn.StartDelay) * spawn.Speed;
 					const double stepLength = stepSeconds * spawn.Speed;
 					if (stepLength > 0.0)
 					{
 						if (!instance.Started && spawn.Prewarm && spawn.Looping && spawn.StartDelay <= 0.0f)
-							SpawnWindow(instance, index, -std::min(double(spawn.Duration), double(spawn.MaxLifetime)), 0.0, stepBegin, stepLength, record);
+							SpawnWindow(instance, bound, index, -std::min(double(spawn.Duration), double(spawn.MaxLifetime)), 0.0, stepBegin, stepLength, record);
 						const double windowBegin = std::max(stepBegin, 0.0);
 						const double windowEnd = spawn.Looping ? stepBegin + stepLength : std::min(stepBegin + stepLength, double(spawn.Duration));
 						if (windowEnd > windowBegin)
 						{
-							SpawnWindow(instance, index, windowBegin, windowEnd, stepBegin, stepLength, record);
+							SpawnWindow(instance, bound, index, windowBegin, windowEnd, stepBegin, stepLength, record);
 							// Rate over distance: along the emitter's path over the step, evenly by distance.
 							const float distance = glm::length(instance.Pose.Position - instance.PreviousPose.Position);
-							if (distance > 0.0f)
+							if (distance > 0.0f && std::isfinite(distance))
 							{
 								const double cycle = spawn.Looping ? std::fmod(windowBegin, double(spawn.Duration)) : windowBegin;
 								const float random = ParticleGPU::ParticleRandom(m_Emitters[instance.EmitterBlock + index].Seed,
 									static_cast<uint32_t>(static_cast<int64_t>(std::floor(windowBegin / spawn.Duration))), ParticleGPU::RandomStream::SpawnRate);
-								const double perMeter = std::max(0.0f, ParticleGPU::EvaluateValue(spawn.RateOverDistance, static_cast<float>(cycle / spawn.Duration),
+								const double perMeter = Finite(std::max(0.0f, ParticleGPU::EvaluateValue(spawn.RateOverDistance, static_cast<float>(cycle / spawn.Duration),
 									random, m_Curves.data() + size_t(m_Emitters[instance.EmitterBlock + index].CurveBase) * ParticleGPU::c_CurveSamples,
-									instance.Parameters.data())) * instance.Settings.SpawnScale;
+									instance.Parameters.data())) * std::max(0.0f, instance.Settings.SpawnScale));
 								if (perMeter > 0.0)
 								{
 									const double start = emitter.DistanceAccumulator;
 									const double total = start + distance * perMeter;
-									const uint32_t count = static_cast<uint32_t>(std::floor(total));
-									emitter.DistanceAccumulator = total - count;
-									if (count > 0)
+									const double whole = std::floor(total);
+									emitter.DistanceAccumulator = total - whole;
+									if (whole >= 1.0)
 									{
+										const uint32_t count = static_cast<uint32_t>(std::min(whole, 4294967295.0));
 										const double step = 1.0 / (distance * perMeter);
 										AddRecord(instance, index, count, static_cast<float>((1.0 - start) * step), static_cast<float>(step), false,
 											begin + stepSeconds, record);
@@ -852,7 +1036,7 @@ namespace Strata
 			instance.Time = begin + stepSeconds;
 			instance.Started = true;
 		}
-		instance.AliveUntil = ComputeAliveUntil(instance);
+		instance.AliveUntil = ComputeAliveUntil(instance, bound);
 
 		ParticleGPU::GPUInstance gpu;
 		gpu.Origin = instance.Origin;
@@ -876,29 +1060,30 @@ namespace Strata
 		instance.Teleported = false;
 	}
 
-	void ParticleWorld::SpawnWindow(Instance& instance, uint32_t index, double begin, double end, double stepBegin, double stepLength, ParticleStepRecord& record)
+	void ParticleWorld::SpawnWindow(Instance& instance, const BoundAsset& bound, uint32_t index, double begin, double end, double stepBegin, double stepLength,
+		ParticleStepRecord& record)
 	{
-		const BoundAsset& bound = *FindBound(instance.BakeID);
 		const ParticleEmitterSpawn& spawn = bound.Spawns[index];
 		EmitterState& emitter = instance.Emitters[index];
 		const ParticleGPU::GPUEmitter& gpu = m_Emitters[instance.EmitterBlock + index];
 		const float* curves = m_Curves.data() + size_t(gpu.CurveBase) * ParticleGPU::c_CurveSamples;
 		const double duration = spawn.Duration;
+		const float spawnScale = std::max(0.0f, instance.Settings.SpawnScale);
 		auto toEffectTime = [&spawn](double local) { return spawn.StartDelay + local / spawn.Speed; };
 
 		// The rate of the cycle position at the window's start (a window never spans more than a step).
 		const int64_t cycle = static_cast<int64_t>(std::floor(begin / duration));
 		const double position = spawn.Looping ? (begin - double(cycle) * duration) / duration : begin / duration;
 		const float rateRandom = ParticleGPU::ParticleRandom(gpu.Seed, static_cast<uint32_t>(cycle), ParticleGPU::RandomStream::SpawnRate);
-		const double rate = std::max(0.0f, ParticleGPU::EvaluateValue(spawn.Rate, static_cast<float>(position), rateRandom, curves, instance.Parameters.data()))
-			* std::max(0.0f, instance.Settings.SpawnScale);
+		const double rate = Finite(std::max(0.0f, ParticleGPU::EvaluateValue(spawn.Rate, static_cast<float>(position), rateRandom, curves, instance.Parameters.data()))
+			* spawnScale);
 		if (rate > 0.0)
 		{
 			// Godot's fractional delta: spawn k lands where the accumulator crosses k + 1, not at the step's start.
 			const double start = emitter.RateAccumulator;
 			const double total = start + rate * (end - begin);
 			const double whole = std::floor(total);
-			emitter.RateAccumulator = total - whole;
+			emitter.RateAccumulator = Finite(total - whole);
 			if (whole >= 1.0)
 			{
 				const uint32_t count = static_cast<uint32_t>(std::min(whole, 4294967295.0));
@@ -909,35 +1094,54 @@ namespace Strata
 			}
 		}
 
+		// Bursts. Only the newest fires can matter: those older than the longest lifetime before the window's end are dead by
+		// then, and beyond Capacity particles the ring keeps only the newest. So fires are found from the window's end
+		// backwards (at most c_MaxBurstFiresPerStep a burst, whatever the speeds) and recorded oldest first; the others never
+		// spawn. Random numbers are keyed by the cycle and the fire within it.
+		const double oldest = std::max(begin, end - double(spawn.MaxLifetime));
+		const uint32_t capacity = std::max(gpu.Capacity, 1u);
 		for (uint32_t burstIndex = 0; burstIndex < spawn.Bursts.size(); burstIndex++)
 		{
 			const ParticleBurst& burst = spawn.Bursts[burstIndex];
-			const int64_t firstCycle = spawn.Looping ? static_cast<int64_t>(std::floor(begin / duration)) : 0;
+			if (!(burst.Interval > 0.0f))
+				continue;
+			const int64_t firstCycle = spawn.Looping ? static_cast<int64_t>(std::floor(oldest / duration)) : 0;
 			const int64_t lastCycle = spawn.Looping ? static_cast<int64_t>(std::ceil(end / duration)) - 1 : 0;
 			const uint32_t burstSeed = gpu.Seed ^ ParticleGPU::PCGHash(burstIndex + 1);
-			for (int64_t cycleIndex = firstCycle; cycleIndex <= lastCycle; cycleIndex++)
+			m_BurstFires.clear();
+			uint64_t kept = 0;
+			uint32_t considered = 0;
+			for (int64_t cycleIndex = lastCycle; cycleIndex >= firstCycle && kept < capacity && considered < c_MaxBurstFiresPerStep; cycleIndex--)
 			{
 				const double base = double(cycleIndex) * duration;
-				const double firstFire = std::max(0.0, std::ceil((begin - base - burst.Time) / burst.Interval));
-				for (double fire = firstFire;; fire += 1.0)
+				// Fires k at base + Time + k * Interval in [oldest, end), within the cycle and its Cycles.
+				const double lowFire = std::max(0.0, std::ceil((oldest - base - burst.Time) / burst.Interval));
+				double highFire = std::min(std::ceil((end - base - burst.Time) / burst.Interval), std::ceil((duration - burst.Time) / burst.Interval)) - 1.0;
+				if (burst.Cycles > 0)
+					highFire = std::min(highFire, double(burst.Cycles) - 1.0);
+				const uint32_t cycleSeed = burstSeed ^ ParticleGPU::PCGHash(static_cast<uint32_t>(cycleIndex));
+				for (double fire = highFire; fire >= lowFire && kept < capacity && considered < c_MaxBurstFiresPerStep; fire -= 1.0)
 				{
+					considered++;
 					const double within = burst.Time + fire * burst.Interval;
 					const double time = base + within;
-					if (time >= end || within >= duration || (burst.Cycles > 0 && fire >= burst.Cycles))
-						break;
-					if (time < begin)
+					if (time >= end || time < oldest || within >= duration)
 						continue;
-					const uint32_t key = static_cast<uint32_t>(cycleIndex) * 4096u + static_cast<uint32_t>(fire);
-					if (burst.Probability < 1.0f && ParticleGPU::ParticleRandom(burstSeed, key, ParticleGPU::RandomStream::BurstProbability) >= burst.Probability)
+					const uint32_t key = static_cast<uint32_t>(fire);
+					if (burst.Probability < 1.0f && ParticleGPU::ParticleRandom(cycleSeed, key, ParticleGPU::RandomStream::BurstProbability) >= burst.Probability)
 						continue;
-					const float countRandom = ParticleGPU::ParticleRandom(burstSeed, key, ParticleGPU::RandomStream::BurstCount);
-					const double count = std::max(0.0f, ParticleGPU::EvaluateValue(burst.Count, static_cast<float>(within / duration), countRandom, curves,
-						instance.Parameters.data())) * std::max(0.0f, instance.Settings.SpawnScale);
+					const float countRandom = ParticleGPU::ParticleRandom(cycleSeed, key, ParticleGPU::RandomStream::BurstCount);
+					const double count = Finite(std::max(0.0f, ParticleGPU::EvaluateValue(burst.Count, static_cast<float>(within / duration), countRandom, curves,
+						instance.Parameters.data())) * spawnScale);
 					const uint32_t rounded = static_cast<uint32_t>(std::min(std::round(count), 4294967295.0));
-					if (rounded > 0)
-						AddRecord(instance, index, rounded, static_cast<float>((time - stepBegin) / stepLength), 0.0f, true, toEffectTime(time), record);
+					if (rounded == 0)
+						continue;
+					m_BurstFires.push_back({ time, rounded });
+					kept += rounded;
 				}
 			}
+			for (auto fire = m_BurstFires.rbegin(); fire != m_BurstFires.rend(); ++fire)
+				AddRecord(instance, index, fire->Count, static_cast<float>((fire->Time - stepBegin) / stepLength), 0.0f, true, toEffectTime(fire->Time), record);
 		}
 	}
 
@@ -957,6 +1161,7 @@ namespace Strata
 		ParticleGPU::GPUSpawnRecord spawn;
 		spawn.Emitter = instance.EmitterBlock + index;
 		spawn.FirstSpawn = static_cast<uint32_t>(emitter.SpawnCount);
+		spawn.FirstRingSlot = gpu.Capacity > 0 ? static_cast<uint32_t>(emitter.SpawnCount % gpu.Capacity) : 0;
 		spawn.Count = count;
 		spawn.Burst = burst ? 1u : 0u;
 		spawn.FirstOffset = firstOffset;
@@ -968,17 +1173,14 @@ namespace Strata
 		emitter.LastSpawn = std::max(emitter.LastSpawn, lastSpawnTime);
 	}
 
-	double ParticleWorld::ComputeAliveUntil(const Instance& instance) const
+	double ParticleWorld::ComputeAliveUntil(const Instance& instance, const BoundAsset& bound) const
 	{
-		const BoundAsset* bound = FindBound(instance.BakeID);
-		if (!bound)
-			return 0.0;
 		double until = 0.0;
 		for (size_t index = 0; index < instance.Emitters.size(); index++)
 		{
 			const EmitterState& emitter = instance.Emitters[index];
 			if (emitter.LastSpawn > -1.0e29)
-				until = std::max(until, emitter.LastSpawn + bound->Spawns[index].TrailingSeconds);
+				until = std::max(until, emitter.LastSpawn + bound.Spawns[index].TrailingSeconds);
 		}
 		return until;
 	}

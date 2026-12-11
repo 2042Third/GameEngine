@@ -15,6 +15,7 @@
 #include "Strata/VFX/ParticleValues.h"
 #include "Strata/VFX/ParticleWorld.h"
 #include "Strata/VFX/VFXComponents.h"
+#include "TestHelpers.h"
 #include "VFX/ParticleFixtures.h"
 
 #include <doctest/doctest.h>
@@ -25,6 +26,7 @@
 #include <cstddef>
 #include <cstring>
 #include <set>
+#include <span>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -618,7 +620,8 @@ TEST_SUITE("VFX.Asset")
 		CHECK(asset->GetTotalCapacity() == 64);
 		CHECK(asset->GetMaxLifetime() == doctest::Approx(1.0f));
 
-		// 100 a second for two seconds and a burst of 30 every half second (four alive at once): 320, rounded to 320.
+		// 100 a second for two seconds and a burst of 30 every half second (five fires alive at once: one at each end of the
+		// two seconds): 200 + 150 = 350, rounded to 384.
 		nlohmann::json content = MakeSimpleContent(100.0f, 2.0f, true, 4.0f);
 		content["Emitters"][0]["Modules"][0]["Bursts"] = { { { "Time", 0 }, { "Count", 30 }, { "Cycles", 0 }, { "Interval", 0.5 } } };
 		asset = CreateEffect(content);
@@ -673,19 +676,43 @@ TEST_SUITE("VFX.Asset")
 
 TEST_SUITE("VFX.Asset.Sweep")
 {
-	TEST_CASE("Truncated and corrupted documents are refused or loaded, never crash")
+	TEST_CASE("Truncated and corrupted documents are refused or load as valid effects that run")
 	{
 		const std::vector<uint8_t> bytes = ToBytes(MakeDocument(MakeEveryModuleContent()));
-		uint32_t loaded = 0;
-		for (size_t length = 0; length < bytes.size(); length += 7)
+		// What loads is a valid effect: it reads back the same, its tables are finite, its capacities aligned, and a world
+		// runs it.
+		const auto check = [](std::span<const uint8_t> document)
 		{
 			std::string error;
-			if (ParticleSystemAsset::Deserialize(std::span<const uint8_t>(bytes.data(), length), &error))
-				loaded++;
-		}
-		CHECK(loaded == 0);
+			std::vector<std::string> warnings;
+			const Ref<ParticleSystemAsset> asset = ParticleSystemAsset::Deserialize(document, &error, &warnings);
+			if (!asset)
+			{
+				CHECK_FALSE(error.empty());
+				return;
+			}
+			const Ref<ParticleSystemAsset> again = ParticleSystemAsset::FromJson(asset->Serialize(), ParticleModuleRegistry::GetProcessRegistry(), &error);
+			REQUIRE(again);
+			CHECK(again->GetData() == asset->GetData());
+			for (const float sample : asset->GetCurveRows())
+				CHECK(std::isfinite(sample));
+			for (const glm::vec4& sample : asset->GetGradientRows())
+				CHECK(std::isfinite(sample.x + sample.y + sample.z + sample.w));
+			for (const ParticleEmitterSpawn& spawn : asset->GetEmitterSpawns())
+				CHECK(spawn.Capacity % ParticleGPU::c_PoolAlignment == 0);
+			ParticleWorld world;
+			const EffectInstanceID instance = world.Create(Settings(), ParticlePose(), true);
+			REQUIRE(instance != 0);
+			for (uint64_t step = 1; step <= 120; step++)
+				world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+			CHECK(std::isfinite(world.GetTime(instance)));
+		};
+		for (const size_t length : Tests::SelectSweepOffsets(bytes.size(), {}, 0, 256))
+			check(std::span<const uint8_t>(bytes.data(), length));
+		check(bytes);
 		uint32_t state = 12345;
-		for (int round = 0; round < 400; round++)
+		const uint32_t rounds = Tests::SelectSweepIterations(64, 400);
+		for (uint32_t round = 0; round < rounds; round++)
 		{
 			std::vector<uint8_t> corrupted = bytes;
 			for (int flip = 0; flip < 3; flip++)
@@ -693,10 +720,7 @@ TEST_SUITE("VFX.Asset.Sweep")
 				state = ParticleGPU::PCGHash(state);
 				corrupted[state % corrupted.size()] = static_cast<uint8_t>(ParticleGPU::PCGHash(state + 1));
 			}
-			std::string error;
-			std::vector<std::string> warnings;
-			const Ref<ParticleSystemAsset> asset = ParticleSystemAsset::Deserialize(corrupted, &error, &warnings);
-			CHECK((asset != nullptr || !error.empty()));
+			check(corrupted);
 		}
 	}
 }
@@ -1045,7 +1069,7 @@ TEST_SUITE("VFX.System")
 	TEST_CASE("The Effects system keeps an instance per component, steps it at fixed steps and applies stop actions")
 	{
 		Ref<FakeAssetManager> manager = CreateRef<FakeAssetManager>();
-		AssetManager::SetActive(manager);
+		ActiveAssetManagerScope active(manager);
 		manager->AddStored(static_cast<uint64_t>(c_Effect), AssetType::ParticleSystem, ToBytes(MakeDocument(MakeSimpleContent(60.0f, 0.25f, false, 0.25f))),
 			"Effects/Puff.stparticles");
 		REQUIRE(manager->LoadAssetSync(c_Effect));
@@ -1101,7 +1125,6 @@ TEST_SUITE("VFX.System")
 			scene.OnRuntimeStop();
 			CHECK(world.GetInstanceCount() == 0);
 		}
-		AssetManager::SetActive(nullptr);
 	}
 
 	TEST_CASE("The ParticleSystem component is registered with its properties")

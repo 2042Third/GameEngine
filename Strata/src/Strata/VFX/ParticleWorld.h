@@ -11,11 +11,13 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -29,7 +31,9 @@ namespace Strata
 	{
 		uint32_t MaxParticles = 1u << 20; // Pool slots of all instances together
 		uint32_t MaxInstances = 4096;     // Effect instances at once
-		uint32_t RecordedSteps = 8;       // Steps of records kept for the GPU to catch up (ParticleWorld::FindStep)
+		// Steps of records kept (ParticleWorld::FindStep): at least the steps one scene update runs plus one, so that no
+		// renderer misses a record of an ordinary update (the Effects system raises it to Scene::GetMaxFixedSteps() + 1).
+		uint32_t RecordedSteps = 8;
 	};
 
 	// Where an effect is at a step's end, in world space.
@@ -71,25 +75,58 @@ namespace Strata
 		uint64_t Step = 0;     // The scene's fixed step count after it
 		float Seconds = 0.0f;  // The scene's fixed step
 		std::vector<ParticleGPU::GPUSpawnRecord> Spawns;
-		std::vector<ParticleGPU::GPUInstance> Instances; // Every instance with emitters, as of the step's end (Index: its slot)
+		// The bound instances with something to simulate, as of the step's end (Index: its slot): playing, paused or held
+		// with particles alive, or clearing. A finished or stopped instance with nothing alive is left out (the GPU has
+		// nothing of it to simulate) until it plays or emits again.
+		std::vector<ParticleGPU::GPUInstance> Instances;
 		std::vector<glm::vec4> Parameters;                // c_MaxParameters per entry of Instances (GPUInstance::ParameterBase)
 		std::vector<glm::uvec2> ClearedRanges;            // Pool ranges (first slot, count) that hold no particle from this step on
 	};
 
-	// Loaded effect assets by handle; null while one is loading (or is not a particle system). Called once per handle per step.
-	using ParticleAssetResolver = std::function<Ref<const ParticleSystemAsset>(AssetHandle)>;
+	// What a resolver answers for an effect's handle: the loaded asset, or none yet (loading), or Failed: it will not load (its
+	// load failed, it is missing or it is no particle system).
+	struct ParticleAssetResolution
+	{
+		Ref<const ParticleSystemAsset> Asset;
+		bool Failed = false;
+
+		ParticleAssetResolution() = default;
+		// Implicit: resolvers that only know loaded assets return them (or null) as they are.
+		ParticleAssetResolution(Ref<const ParticleSystemAsset> asset, bool failed = false)
+			: Asset(std::move(asset))
+			, Failed(failed)
+		{
+		}
+		ParticleAssetResolution(std::nullptr_t)
+		{
+		}
+	};
+
+	// Effect assets by handle (Scene::GetAssetManager's state). Called once per handle per step.
+	using ParticleAssetResolver = std::function<ParticleAssetResolution(AssetHandle)>;
 
 	// The CPU bookkeeping of a scene's particle effects (it lives in the scene's registry context): effect instances, their
 	// times and play states, the spawns of every step (rates with fractional offsets, rate over distance, bursts, prewarm,
 	// script emits), the pool ranges of their emitters (RangeAllocator; spawn index i of an emitter is slot FirstSlot +
-	// i % Capacity) and the scene's tables of emitter parameters, curve and gradient rows. Nothing here touches the GPU or
-	// reads it back: whether an effect plays or lives is answered from its timings, so it is exact headless too.
-	// Deterministic: the same steps, poses and calls give the same records. Main thread only, like the scene.
+	// i % Capacity, GPUSpawnRecord::FirstRingSlot) and the scene's tables of emitter parameters, curve and gradient rows.
+	// Nothing here touches the GPU or reads it back: whether an effect plays or lives is answered from its timings, so it is
+	// exact headless too. Deterministic: the same steps, poses and calls give the same records. Main thread only, like the
+	// scene.
+	//
+	// Every instance whose effect is set is bound once its asset is in, playing or not (so Emit reaches a stopped one). An
+	// instance's emitters get the asset's capacities times the power of two at or above its SpawnScale (at least 1), so a
+	// larger SpawnScale never replaces particles early; a SpawnScale that needs more room rebinds it (its particles are
+	// cleared, its times kept). A bind the budget refuses, or an asset that fails to load, is logged once: a one-shot (no
+	// entity) is then destroyed, an entity's instance waits for its asset or settings to change.
 	class ParticleWorld
 	{
 	public:
 		// Instances further from their origin than this are rebased (GPUInstance::OriginShift).
 		static constexpr float c_RebaseDistance = 1024.0f;
+		// The fastest an instance's time runs (its SimulationSpeed times SetSpeed's), as the component's range allows.
+		static constexpr float c_MaxSpeed = 100.0f;
+		// Burst fires one step considers per burst at most, newest first (only the newest can still be alive).
+		static constexpr uint32_t c_MaxBurstFiresPerStep = 4096;
 
 		explicit ParticleWorld(ParticleWorldSettings settings = {});
 		~ParticleWorld();
@@ -98,11 +135,14 @@ namespace Strata
 		ParticleWorld(const ParticleWorld&) = delete;
 		ParticleWorld& operator=(const ParticleWorld&) = delete;
 
-		// The scene's world, or null before any effect played in it; Ensure makes it.
+		// The scene's world, or null before the Effects system tracked a component of it (or GetWorld was asked); Ensure
+		// makes it.
 		static ParticleWorld* Find(Scene& scene);
 		static ParticleWorld& Ensure(Scene& scene);
 
 		const ParticleWorldSettings& GetSettings() const { return m_Settings; }
+		// Resizes the ring of step records (at least 1), keeping the newest records.
+		void SetRecordedSteps(uint32_t steps);
 
 		//////////////////////////////////////////////////////////////////////////
 		// Instances
@@ -114,7 +154,8 @@ namespace Strata
 		bool Destroy(EffectInstanceID instance);
 		bool Exists(EffectInstanceID instance) const;
 
-		// Changed properties take effect at the next step; another effect asset restarts the instance.
+		// Changed properties take effect at the next step; another effect asset restarts the instance. A seed edit applies at
+		// once (0: the entity's, as a new instance takes it).
 		bool SetSettings(EffectInstanceID instance, const ParticleInstanceSettings& settings);
 		const ParticleInstanceSettings* GetInstanceSettings(EffectInstanceID instance) const;
 		// The pose at the coming step's end; `teleport` (or the first pose) moves without a path: no rate over distance and
@@ -127,17 +168,23 @@ namespace Strata
 		bool Stop(EffectInstanceID instance, bool clear);
 		bool Pause(EffectInstanceID instance);
 		bool Restart(EffectInstanceID instance);
-		// `count` particles at the next step's end from one emitter (-1: each), playing or not. False for an emitter the
-		// effect lacks (once loaded) or a paused instance.
+		// `count` particles at the next step's end from one emitter (-1: each enabled one), playing or not; what a step
+		// emits is capped at the emitter's capacity. False with the reason while the asset loads, for an emitter the effect
+		// lacks, a disabled or sub-emitter-only one, or a paused or held instance.
 		bool Emit(EffectInstanceID instance, uint32_t count, int32_t emitter, std::string* outError = nullptr);
-		// A parameter by name: applied at once when the asset is in, else once it loads (a name it lacks is dropped then,
-		// with a log line). False with the reason for a loaded asset without the parameter.
+		// A parameter by name: applied at once when the asset is in, else once it loads (the latest value per name waits; a
+		// name it lacks is dropped then, with a log line). False with the reason for a value that is not finite or a loaded
+		// asset without the parameter.
 		bool SetParameter(EffectInstanceID instance, std::string_view name, const glm::vec4& value, std::string* outError = nullptr);
-		// Times the effect's time on top of the settings' SimulationSpeed; at least 0.
+		// Multiplies the effect's time on top of the settings' SimulationSpeed; clamped to [0, c_MaxSpeed] (the product too).
 		bool SetSpeed(EffectInstanceID instance, float speed);
+		// Holds the instance still while its entity is inactive (the Effects system's hold, apart from Pause): its time and
+		// particles stand still in every play state, and Play, Pause and Stop still apply underneath.
+		bool SetHeld(EffectInstanceID instance, bool held);
+		bool IsHeld(EffectInstanceID instance) const;
 
 		ParticleInstanceState GetState(EffectInstanceID instance) const;
-		// Spawning or about to (start delay, asset loading). Exact from the CPU's timings.
+		// Spawning or about to (start delay, asset loading; not once its asset failed). Exact from the CPU's timings.
 		bool IsPlaying(EffectInstanceID instance) const;
 		// Playing, or particles (or their children) may still be alive.
 		bool IsAlive(EffectInstanceID instance) const;
@@ -164,11 +211,18 @@ namespace Strata
 		// the GPU has nothing to simulate) and a scene without effects pays nothing per fixed step.
 		bool IsIdle() const { return m_InstanceCount == 0 && m_PendingCleared.empty(); }
 
-		// The records of a recent step, or null once it left the ring (the GPU then catches up: ParticleSceneGPU). Valid until
-		// the next Step, which reuses the oldest record (its vectors keep their memory, so steps allocate nothing once warm).
+		// The records of a recent step, or null. Valid until the next Step, which reuses the oldest record (its vectors keep
+		// their memory). A step after GetEvictedThrough() without a record was idle: nothing to simulate. One at or before it
+		// may have had a record that left the ring: the GPU catches its instances up (ParticleSceneGPU).
 		const ParticleStepRecord* FindStep(uint64_t step) const;
 		// The newest recorded step (0: none yet).
 		uint64_t GetLatestStep() const;
+		// The newest step whose record left the ring (0: none).
+		uint64_t GetEvictedThrough() const { return m_EvictedThrough; }
+		// Instances that were alive (bound, playing or with particles) after the step before and are not after the latest
+		// one: their effect finished or was stopped (the Effects system applies stop actions to these). Valid until the next
+		// Step.
+		const std::vector<EffectInstanceID>& GetEndedInstances() const { return m_Ended; }
 
 		// The scene's tables (indices of GPUEmitter, GPUEmitterParams, rows), changing only when GetTablesVersion does.
 		const std::vector<ParticleGPU::GPUEmitter>& GetEmitters() const { return m_Emitters; }
@@ -194,6 +248,7 @@ namespace Strata
 			double DistanceAccumulator = 0.0;
 			double LastSpawn = -1.0e30; // Effect time of its latest spawn
 			uint32_t FirstSlot = RangeAllocator::c_InvalidOffset;
+			uint32_t Capacity = 0;      // Its range's slots (the asset's capacity times the instance's factor)
 			uint32_t PendingEmits = 0;
 		};
 
@@ -211,6 +266,9 @@ namespace Strata
 			bool Started = false;     // Has stepped since it last (re)started: prewarm runs at the first step
 			bool HasPose = false;
 			bool Teleported = true;
+			bool Held = false;        // SetHeld: still while its entity is inactive
+			bool LoadFailed = false;  // Its asset failed to load (logged once)
+			bool WasAlive = false;    // Alive (and bound) after the latest step: GetEndedInstances
 			float Speed = 1.0f;       // Scripts' speed (SetSpeed)
 			double Time = 0.0;        // Effect seconds since it (re)started
 			double AliveUntil = 0.0;  // Effect time until which its particles may live
@@ -219,6 +277,9 @@ namespace Strata
 			glm::vec3 Origin = glm::vec3(0.0f);
 			glm::vec3 OriginShift = glm::vec3(0.0f);
 			uint64_t BakeID = 0;       // The bound asset's (0: none)
+			uint32_t CapacityFactor = 1; // Its ranges' multiple of the asset's capacities (a power of two)
+			uint64_t RefusedBakeID = 0;  // The asset the budget refused at RefusedFactor (not retried until either changes)
+			uint32_t RefusedFactor = 0;
 			uint32_t EmitterBlock = RangeAllocator::c_InvalidOffset;
 			std::vector<EmitterState> Emitters;
 			std::array<glm::vec4, ParticleGPU::c_MaxParameters> Parameters {};
@@ -228,21 +289,30 @@ namespace Strata
 		Instance* FindInstance(EffectInstanceID instance);
 		const Instance* FindInstance(EffectInstanceID instance) const;
 		const BoundAsset* FindBound(uint64_t bakeID) const;
-		// Binds the instance to a loaded asset (allocating its emitters and pool ranges); false when there is no room.
-		bool Bind(Instance& instance, const Ref<const ParticleSystemAsset>& asset);
+		uint32_t ComputeSeed(const ParticleInstanceSettings& settings);
+		// Binds the instance to a loaded asset (allocating its emitters and pool ranges at `factor` times the asset's
+		// capacities); false when there is no room.
+		bool Bind(Instance& instance, const Ref<const ParticleSystemAsset>& asset, uint32_t factor);
 		// Moves a bound instance to an edited asset of the same emitters and capacities, keeping its ranges and times.
 		bool Rebind(Instance& instance, const Ref<const ParticleSystemAsset>& asset);
 		void Unbind(Instance& instance, std::vector<glm::uvec2>& clearedRanges);
 		BoundAsset* AcquireAsset(const Ref<const ParticleSystemAsset>& asset);
 		void ReleaseAsset(uint64_t bakeID);
 		void ResetTimes(Instance& instance);
-		void StepInstance(Instance& instance, uint32_t slot, float seconds, ParticleStepRecord& record);
+		// Follows the instance's asset: binds it once in, rebinds it when replaced or when it needs more room; false when
+		// the instance is done (a one-shot whose asset failed or was refused).
+		bool FollowAsset(Instance& instance, const ParticleAssetResolution& resolution, ParticleStepRecord& record);
+		void StepInstance(Instance& instance, const BoundAsset& bound, uint32_t slot, float seconds, ParticleStepRecord& record);
 		// Spawns of an emitter over its local time [begin, end) (rate and bursts) as records, with offsets as fractions of the
 		// step, which spans local times [stepBegin, stepBegin + stepLength).
-		void SpawnWindow(Instance& instance, uint32_t emitter, double begin, double end, double stepBegin, double stepLength, ParticleStepRecord& record);
+		void SpawnWindow(Instance& instance, const BoundAsset& bound, uint32_t emitter, double begin, double end, double stepBegin, double stepLength,
+			ParticleStepRecord& record);
 		void AddRecord(Instance& instance, uint32_t emitter, uint32_t count, float firstOffset, float offsetStep, bool burst, double lastSpawnTime,
 			ParticleStepRecord& record);
-		double ComputeAliveUntil(const Instance& instance) const;
+		double ComputeAliveUntil(const Instance& instance, const BoundAsset& bound) const;
+		bool IsPlaying(const Instance& instance, const BoundAsset* bound) const;
+		bool IsAlive(const Instance& instance, const BoundAsset* bound) const;
+		const ParticleAssetResolution& Resolve(AssetHandle handle, const ParticleAssetResolver& resolve);
 
 	private:
 		ParticleWorldSettings m_Settings;
@@ -264,8 +334,17 @@ namespace Strata
 		std::vector<ParticleStepRecord> m_Records; // A ring of RecordedSteps records, the oldest at m_NextRecord once full
 		uint32_t m_NextRecord = 0;
 		uint32_t m_RecordCount = 0;
-		std::unordered_map<AssetHandle, Ref<const ParticleSystemAsset>> m_Resolved; // A step's resolved assets, empty between steps
-		std::vector<EffectInstanceID> m_Finished;                                  // A step's finished one-shots, empty between steps
+		uint64_t m_EvictedThrough = 0;
+		// A step's resolved assets (a scene has few effects: searched in order), empty between steps; keeps its memory.
+		std::vector<std::pair<AssetHandle, ParticleAssetResolution>> m_Resolved;
+		std::vector<EffectInstanceID> m_Finished; // A step's finished one-shots, empty between steps
+		std::vector<EffectInstanceID> m_Ended;    // GetEndedInstances
+		struct BurstFire
+		{
+			double Time = 0.0;
+			uint32_t Count = 0;
+		};
+		std::vector<BurstFire> m_BurstFires; // SpawnWindow's newest fires of a burst, newest first
 		std::vector<glm::uvec2> m_PendingCleared; // Ranges freed between steps
 		uint64_t m_PlayAtCount = 0;
 		uint64_t m_Refused = 0;

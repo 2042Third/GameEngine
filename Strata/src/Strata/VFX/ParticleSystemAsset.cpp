@@ -309,7 +309,11 @@ namespace Strata
 				}
 				for (const nlohmann::json& entry : value)
 				{
-					const std::string where = fmt::format("Emitters[{}]", data.Emitters.size());
+					// Errors name the emitter as the document does, once it has a name.
+					const nlohmann::json* name = entry.is_object() ? JsonUtils::Find(entry, "Name") : nullptr;
+					const std::string where = name && name->is_string()
+						? fmt::format("Emitters[{}] (\"{}\")", data.Emitters.size(), name->get_ref<const std::string&>())
+						: fmt::format("Emitters[{}]", data.Emitters.size());
 					if (!entry.is_object())
 					{
 						Fail(outError, fmt::format("{} must be an object", where));
@@ -452,7 +456,8 @@ namespace Strata
 		std::optional<ParticleSystemData> data = DataFromJson(*content, registry, &warnings, outError);
 		if (!data)
 			return nullptr;
-		Ref<ParticleSystemAsset> asset = Create(std::move(*data), registry, outError, &warnings);
+		// Read and clamped by the reader already: built without Create's second reading.
+		Ref<ParticleSystemAsset> asset = Build(std::move(*data), registry, outError, &warnings);
 		if (!asset)
 			return nullptr;
 		asset->m_Warnings = warnings;
@@ -509,15 +514,49 @@ namespace Strata
 	Ref<ParticleSystemAsset> ParticleSystemAsset::Create(ParticleSystemData data, const ParticleModuleRegistry& registry, std::string* outError,
 		std::vector<std::string>* outWarnings)
 	{
+		if (!CheckStructure(data, registry, outError))
+			return nullptr;
+		// Data built in code (commands, the editor, tests) is read as a document is: every field of its module's type (the
+		// typed reads and the JSON form need it), then through its JSON form, read strictly, which refuses what is not finite
+		// and clamps every range and count as a document's reader does.
+		for (const ParticleEmitterData& emitter : data.Emitters)
+		{
+			for (const ParticleModuleData* module : { &emitter.Simulation, &emitter.Renderer })
+			{
+				std::string error;
+				if (!registry.CheckFields(*module, &error))
+				{
+					Fail(outError, fmt::format("Emitter \"{}\": {}", emitter.Name, error));
+					return nullptr;
+				}
+			}
+			for (const ParticleModuleData& module : emitter.Modules)
+			{
+				std::string error;
+				if (!registry.CheckFields(module, &error))
+				{
+					Fail(outError, fmt::format("Emitter \"{}\": {}", emitter.Name, error));
+					return nullptr;
+				}
+			}
+		}
+		std::optional<ParticleSystemData> normalized = DataFromJson(DataToJson(data, registry), registry, nullptr, outError);
+		if (!normalized)
+			return nullptr;
+		return Build(std::move(*normalized), registry, outError, outWarnings);
+	}
+
+	bool ParticleSystemAsset::CheckStructure(const ParticleSystemData& data, const ParticleModuleRegistry& registry, std::string* outError)
+	{
 		if (data.Parameters.size() > ParticleGPU::c_MaxParameters)
 		{
 			Fail(outError, fmt::format("A particle system has at most {} parameters", ParticleGPU::c_MaxParameters));
-			return nullptr;
+			return false;
 		}
 		if (data.Emitters.size() > ParticleGPU::c_MaxEmitters)
 		{
 			Fail(outError, fmt::format("A particle system has at most {} emitters", ParticleGPU::c_MaxEmitters));
-			return nullptr;
+			return false;
 		}
 		std::unordered_set<std::string> names;
 		for (const ParticleParameter& parameter : data.Parameters)
@@ -525,21 +564,21 @@ namespace Strata
 			if (!IsValidName(parameter.Name) || !names.insert(parameter.Name).second)
 			{
 				Fail(outError, fmt::format("The parameter name \"{}\" is empty, too long or taken", parameter.Name));
-				return nullptr;
+				return false;
 			}
 		}
 		names.clear();
-		for (ParticleEmitterData& emitter : data.Emitters)
+		for (const ParticleEmitterData& emitter : data.Emitters)
 		{
 			if (!IsValidName(emitter.Name) || !names.insert(emitter.Name).second)
 			{
 				Fail(outError, fmt::format("The emitter name \"{}\" is empty, too long or taken", emitter.Name));
-				return nullptr;
+				return false;
 			}
 			if (emitter.Capacity > c_MaxCapacity)
 			{
 				Fail(outError, fmt::format("Emitter \"{}\": the capacity is at most {}", emitter.Name, c_MaxCapacity));
-				return nullptr;
+				return false;
 			}
 			// Modules in the registry's order, each type once; every module of a type the registry has, with its fields.
 			for (const ParticleModuleData* module : { &emitter.Simulation, &emitter.Renderer })
@@ -548,13 +587,13 @@ namespace Strata
 				if (!descriptor || !descriptor->Section || module->Fields.size() != descriptor->Fields.size())
 				{
 					Fail(outError, fmt::format("Emitter \"{}\": its {} section does not match the registry", emitter.Name, module->Type));
-					return nullptr;
+					return false;
 				}
 			}
 			if (emitter.Simulation.Type != "Simulation" || emitter.Renderer.Type != "Renderer")
 			{
 				Fail(outError, fmt::format("Emitter \"{}\": its sections are not Simulation and Renderer", emitter.Name));
-				return nullptr;
+				return false;
 			}
 			for (const ParticleModuleData& module : emitter.Modules)
 			{
@@ -562,14 +601,25 @@ namespace Strata
 				if (!descriptor || descriptor->Section || module.Fields.size() != descriptor->Fields.size())
 				{
 					Fail(outError, fmt::format("Emitter \"{}\": the module \"{}\" is no module type of the registry", emitter.Name, module.Type));
-					return nullptr;
+					return false;
 				}
 				if (std::count_if(emitter.Modules.begin(), emitter.Modules.end(), [&module](const ParticleModuleData& other) { return other.Type == module.Type; }) > 1)
 				{
 					Fail(outError, fmt::format("Emitter \"{}\": the module {} is there twice", emitter.Name, module.Type));
-					return nullptr;
+					return false;
 				}
 			}
+		}
+		return true;
+	}
+
+	Ref<ParticleSystemAsset> ParticleSystemAsset::Build(ParticleSystemData data, const ParticleModuleRegistry& registry, std::string* outError,
+		std::vector<std::string>* outWarnings)
+	{
+		if (!CheckStructure(data, registry, outError))
+			return nullptr;
+		for (ParticleEmitterData& emitter : data.Emitters)
+		{
 			std::stable_sort(emitter.Modules.begin(), emitter.Modules.end(),
 				[&registry](const ParticleModuleData& a, const ParticleModuleData& b) { return registry.GetOrder(a.Type) < registry.GetOrder(b.Type); });
 		}
@@ -655,6 +705,14 @@ namespace Strata
 			return slot;
 		});
 		const ParticleModuleBakeContext context { tables, [this](std::string_view name) { return FindEmitter(name); } };
+		// Derived capacities take a value's parameter at its default (a larger value at run time replaces the oldest particles
+		// early; instances scale their ranges by SpawnScale themselves).
+		auto largestWithDefault = [this](const ParticleGPU::GPUValue& value, const std::vector<float>& rows)
+		{
+			const float largest = GetLargest(value, rows);
+			const uint32_t slot = (value.Mode >> 8u) & 0xFFu;
+			return slot < m_Data.Parameters.size() ? largest * std::max(0.0f, m_Data.Parameters[slot].Default.x) : largest;
+		};
 
 		m_Params.assign(emitterCount, ParticleGPU::GPUEmitterParams());
 		m_Spawns.assign(emitterCount, ParticleEmitterSpawn());
@@ -736,7 +794,7 @@ namespace Strata
 					return false;
 				}
 			}
-			spawn.MaxLifetime = std::max(GetLargest(params.Initial.Lifetime, tables.GetCurveRows()), 0.001f);
+			spawn.MaxLifetime = std::max(largestWithDefault(params.Initial.Lifetime, tables.GetCurveRows()), 0.001f);
 		}
 
 		// Derived capacities: the peak rate (the rate's largest value, and rate over distance at c_AssumedEmitterSpeed) times
@@ -750,13 +808,14 @@ namespace Strata
 			const std::vector<float>& rows = tables.GetCurveRows();
 			if (!spawn.Child)
 			{
-				peakRate[index] = std::max(0.0f, GetLargest(spawn.Rate, rows)) + std::max(0.0f, GetLargest(spawn.RateOverDistance, rows)) * c_AssumedEmitterSpeed;
+				peakRate[index] = std::max(0.0f, largestWithDefault(spawn.Rate, rows))
+					+ std::max(0.0f, largestWithDefault(spawn.RateOverDistance, rows)) * c_AssumedEmitterSpeed;
 				for (const ParticleBurst& burst : spawn.Bursts)
 				{
 					const double firesPerCycle = burst.Cycles > 0 ? burst.Cycles : std::ceil(spawn.Duration / burst.Interval);
 					const double cyclesAlive = spawn.Looping ? std::floor(spawn.MaxLifetime / spawn.Duration) + 1.0 : 1.0;
 					const double firesAlive = std::min(firesPerCycle * cyclesAlive, std::floor(spawn.MaxLifetime / burst.Interval) + 1.0);
-					peakBurst[index] += std::max(0.0f, GetLargest(burst.Count, rows)) * firesAlive;
+					peakBurst[index] += std::max(0.0f, largestWithDefault(burst.Count, rows)) * firesAlive;
 				}
 			}
 			const double alive = peakRate[index] * spawn.MaxLifetime + peakBurst[index];

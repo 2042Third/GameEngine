@@ -129,8 +129,10 @@ namespace Strata
 		// Rate over distance has no peak of its own: derived capacities assume emitters move at most this fast.
 		static constexpr float c_AssumedEmitterSpeed = 10.0f;
 
-		// Validates and bakes (null with the first problem). Modules are kept in the registry's order. Warnings (an override
-		// capacity below the derived one, a child emitter's unused Spawn module) go to outWarnings.
+		// Validates and bakes (null with the first problem): every module's fields of their types, then the data through its
+		// JSON form, read strictly (refusing what is not finite and clamping ranges and counts as documents are). Modules are
+		// kept in the registry's order. Warnings (an override capacity below the derived one, a child emitter's unused Spawn
+		// module) go to outWarnings.
 		static Ref<ParticleSystemAsset> Create(ParticleSystemData data, const ParticleModuleRegistry& registry = ParticleModuleRegistry::GetProcessRegistry(),
 			std::string* outError = nullptr, std::vector<std::string>* outWarnings = nullptr);
 
@@ -173,6 +175,11 @@ namespace Strata
 		std::optional<uint32_t> FindEmitter(std::string_view name) const;
 
 	private:
+		// Names, counts and module types (Create and the document reader's data alike).
+		static bool CheckStructure(const ParticleSystemData& data, const ParticleModuleRegistry& registry, std::string* outError);
+		// Bakes data whose fields are valid (Create's or the document reader's).
+		static Ref<ParticleSystemAsset> Build(ParticleSystemData data, const ParticleModuleRegistry& registry, std::string* outError,
+			std::vector<std::string>* outWarnings);
 		bool Bake(const ParticleModuleRegistry& registry, std::vector<std::string>* outWarnings, std::string* outError);
 
 	private:

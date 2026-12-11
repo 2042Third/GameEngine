@@ -4,6 +4,7 @@
 // registered module and value kind), small effects for bookkeeping tests, and a pool filled on the CPU in the GPU layouts,
 // which the renderer's tests upload until the GPU simulation fills pools itself.
 
+#include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/VFX/ParticleModules.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
@@ -140,6 +141,16 @@ namespace Strata::Tests::VFX
 		}
 		return count;
 	}
+
+	// Makes a manager the active one for its scope (and none afterwards, also when a check fails).
+	class ActiveAssetManagerScope
+	{
+	public:
+		explicit ActiveAssetManagerScope(const Ref<AssetManagerBase>& manager) { AssetManager::SetActive(manager); }
+		~ActiveAssetManagerScope() { AssetManager::SetActive(nullptr); }
+		ActiveAssetManagerScope(const ActiveAssetManagerScope&) = delete;
+		ActiveAssetManagerScope& operator=(const ActiveAssetManagerScope&) = delete;
+	};
 
 	// A scene's particle state filled on the CPU in the GPU layouts: what the GPU simulation's buffers hold
 	// (ParticleSceneBuffers), for renderer tests that upload it themselves. Emitter 0 of instance 0 holds the particles

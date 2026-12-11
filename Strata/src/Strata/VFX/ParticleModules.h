@@ -146,6 +146,11 @@ namespace Strata
 		// defaults; unknown keys are warnings (appended to outWarnings), never errors, so documents of a newer engine load.
 		std::optional<ParticleModuleData> ModuleFromJson(const nlohmann::json& object, std::string_view sectionType, std::vector<std::string>* outWarnings,
 			std::string* outError) const;
+		// Whether a module's fields fit its type's descriptor: one value per field, each of its type's alternative (floats and
+		// vectors finite), list items within MaxItems with one value of the right alternative per item field. False with the
+		// first mismatch (ranges are not checked here: ModuleFromJson clamps them). ModuleToJson and the typed reads need this
+		// to hold.
+		bool CheckFields(const ParticleModuleData& module, std::string* outError) const;
 		// One field's value from its JSON form (vfx.set): clamped, nullopt with the reason for the wrong type.
 		static std::optional<ParticleFieldValue> FieldFromJson(const ParticleFieldDescriptor& field, const nlohmann::json& json, std::string* outError);
 		static nlohmann::json FieldToJson(const ParticleFieldDescriptor& field, const ParticleFieldValue& value);

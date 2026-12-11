@@ -460,12 +460,15 @@ namespace Strata::ParticleGPU
 	struct GPUSpawnRecord
 	{
 		uint32_t Emitter = 0;    // GPUEmitter index
-		uint32_t FirstSpawn = 0; // Spawn index of the first (low 32 bits)
+		uint32_t FirstSpawn = 0; // Spawn index of the first (low 32 bits: random numbers, never slots)
 		uint32_t Count = 0;
 		uint32_t Burst = 0;      // 1 for a burst (every spawn at FirstOffset)
 		float FirstOffset = 0.0f;
 		float OffsetStep = 0.0f;
-		uint32_t Padding[2] = {};
+		// The first's slot within its emitter's range: its 64-bit spawn index modulo GPUEmitter::Capacity. Spawn k of the record
+		// takes slot FirstSlot + (FirstRingSlot + k) % Capacity, so the ring keeps its order when 32-bit indices wrap.
+		uint32_t FirstRingSlot = 0;
+		uint32_t Padding = 0;
 		GPUPose Start;
 		GPUPose End;
 	};

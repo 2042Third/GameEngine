@@ -16,6 +16,9 @@ namespace Strata
 	namespace
 	{
 
+		// The largest magnitude a baked curve sample takes (finite in every sum the simulation makes of a few of them).
+		constexpr float c_MaxBakedValue = 1.0e30f;
+
 		void Fail(std::string* outError, std::string message)
 		{
 			if (outError)
@@ -534,8 +537,19 @@ namespace Strata
 		const size_t first = m_Curves.size();
 		m_Curves.resize(first + ParticleGPU::c_CurveSamples);
 		curve.Sample(std::span<float>(m_Curves.data() + first, ParticleGPU::c_CurveSamples));
+		// Tangents may overshoot between the keys (which the reader clamped to their field's range): a curve whose keys are
+		// all at or above 0 (lifetimes, sizes, rates) never bakes below 0, and no sample leaves the finite floats.
+		bool nonNegative = true;
+		for (const FloatCurve::Point& point : curve.GetPoints())
+			nonNegative = nonNegative && point.Value >= 0.0f;
 		for (size_t sample = first; sample < m_Curves.size(); sample++)
-			m_Curves[sample] *= scale;
+		{
+			float value = m_Curves[sample] * scale;
+			if (!std::isfinite(value))
+				value = value > 0.0f ? c_MaxBakedValue : (value < 0.0f ? -c_MaxBakedValue : 0.0f);
+			value = std::clamp(value, nonNegative ? 0.0f : -c_MaxBakedValue, c_MaxBakedValue);
+			m_Curves[sample] = value;
+		}
 		return row;
 	}
 
