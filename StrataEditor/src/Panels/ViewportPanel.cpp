@@ -544,6 +544,15 @@ namespace Strata
 
 		if (view)
 			DrawAgentFlash(sub, *view);
+		// The view's name label goes in its top left corner after the tools (over them): where it ends, so that the tools' strips
+		// along the top edge (the modal transform's header) start beside it.
+		const float margin = style.ItemSpacing.x;
+		sub.LabelMax = ImVec2(sub.Image.Min.x, sub.Image.Min.y);
+		if (!canvas)
+		{
+			const ImVec2 labelSize = SceneViewMenu::MeasureLabel(sceneView.GetCamera(), view && view->FromScene, sub.LabelText);
+			sub.LabelMax = ImVec2(sub.Image.Min.x + margin + labelSize.x, sub.Image.Min.y + margin + labelSize.y);
+		}
 		// The tools draw over the image through the view's final camera: the gizmo first.
 		const bool overToolHandle = view && !canvas && DrawTools(panelContext, sub, *view);
 		sub.OverToolHandle = overToolHandle;
@@ -556,7 +565,6 @@ namespace Strata
 		if (rendered && settings.DebugView != ViewportDebugView::None)
 			DrawDebugViewLegend(context, sub);
 		// The view's name in its top left corner, with the view menu (the axes without a numpad). A click on it is never a pick.
-		const float margin = style.ItemSpacing.x;
 		float overlayTop = imageMin.y + margin;
 		if (!canvas)
 		{
@@ -1507,7 +1515,8 @@ namespace Strata
 			.GizmoEnabled = owner && sub.Drag == CameraDrag::None && !sub.ToolClaims.Mouse && !otherOperation && !IsOtherSubViewBusy(sub),
 			.MouseClaimed = sub.ToolClaims.Mouse || otherOperation,
 			.KeysClaimed = sub.ToolClaims.Keys || otherOperation,
-			.DrawList = ImGui::GetWindowDrawList()
+			.DrawList = ImGui::GetWindowDrawList(),
+			.LabelMax = glm::vec2(sub.LabelMax.x, sub.LabelMax.y)
 		};
 	}
 

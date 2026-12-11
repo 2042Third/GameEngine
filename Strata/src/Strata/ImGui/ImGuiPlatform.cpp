@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <iterator>
+#include <string_view>
 
 namespace Strata
 {
@@ -17,6 +18,8 @@ namespace Strata
 	namespace
 	{
 
+		// The name the backend gives ImGui (io.BackendPlatformName), by which HoldCursorForSyntheticInput finds it.
+		constexpr const char* c_BackendName = "Strata";
 		// The time step of the first frame, which has no frame before it.
 		constexpr double c_FirstFrameSeconds = 1.0 / 60.0;
 		// ImGui needs a positive time step: two frames within the clock's resolution are this far apart.
@@ -67,11 +70,12 @@ namespace Strata
 		ST_CORE_ASSERT(!m_Window && !io.BackendPlatformUserData, "ImGui already has a platform backend");
 		m_Window = &window;
 		m_Time = 0.0;
+		m_CursorHeld = false;
 		m_AppliedCursor.reset();
 		m_ModifierKeys = {};
 		m_PressedKeys.fill(ImGuiKey_None);
 
-		io.BackendPlatformName = "Strata";
+		io.BackendPlatformName = c_BackendName;
 		io.BackendPlatformUserData = this;
 		io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;
 		// ImGui::TeleportMousePos (a tool wrapping the cursor around a view) moves the system's cursor where it can.
@@ -125,6 +129,13 @@ namespace Strata
 				break;
 			case EventType::MouseMoved:
 			{
+				// The person moved the real cursor: the pointer is theirs again, which the backend may place.
+				if (m_CursorHeld)
+				{
+					m_CursorHeld = false;
+					if (m_Window->CanSetCursorPosition())
+						io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;
+				}
 				const MouseMovedEvent& move = static_cast<const MouseMovedEvent&>(event);
 				io.AddMousePosEvent(move.GetX(), move.GetY());
 				break;
@@ -160,6 +171,22 @@ namespace Strata
 			default:
 				break;
 		}
+	}
+
+	bool ImGuiPlatform::HoldCursorForSyntheticInput()
+	{
+		if (!ImGui::GetCurrentContext())
+			return false;
+		ImGuiIO& io = ImGui::GetIO();
+		// Only this backend sets its name; another backend's user data is not an ImGuiPlatform.
+		if (!io.BackendPlatformUserData || !io.BackendPlatformName || std::string_view(io.BackendPlatformName) != c_BackendName)
+			return false;
+		ImGuiPlatform* platform = static_cast<ImGuiPlatform*>(io.BackendPlatformUserData);
+		if (!platform->m_Window)
+			return false;
+		platform->m_CursorHeld = true;
+		io.BackendFlags &= ~ImGuiBackendFlags_HasSetMousePos;
+		return true;
 	}
 
 	void ImGuiPlatform::OnKey(KeyCode key, bool down)

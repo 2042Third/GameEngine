@@ -138,14 +138,8 @@ namespace Strata
 		return camera.IsOrthographic() ? "Orthographic" : "Perspective";
 	}
 
-	SceneViewRequest SceneViewMenu::DrawLabel(uint32_t slot, const ImVec2& position, EditorCamera& camera, ViewportSettings& settings, bool sceneCamera,
-		bool autoPerspective, bool hasSelection, bool active, std::string& text, float& outBottom)
+	ImVec2 SceneViewMenu::MeasureLabel(const EditorCamera& camera, bool sceneCamera, std::string& text)
 	{
-		SceneViewRequest request;
-		ImGui::PushID(static_cast<int>(slot));
-		// The name (with the lock of a locked view) and a chevron, in a box as the other overlays are (the image's colors never
-		// hide it), with a button under it that opens the menu: a click on it is the label's, never a pick of what is behind it
-		// (ImGui counts the button as the hovered item).
 		text.clear();
 		if (camera.IsRotationLocked() && !sceneCamera)
 		{
@@ -157,7 +151,21 @@ namespace Strata
 		const ImVec2 padding = style.FramePadding;
 		const float textWidth = ImGui::CalcTextSize(text.c_str()).x;
 		const float chevronWidth = ImGui::CalcTextSize(Icons::ChevronDown).x;
-		const ImVec2 size(textWidth + style.ItemInnerSpacing.x + chevronWidth + padding.x * 2.0f, ImGui::GetTextLineHeightWithSpacing() + padding.y * 2.0f);
+		return ImVec2(textWidth + style.ItemInnerSpacing.x + chevronWidth + padding.x * 2.0f, ImGui::GetTextLineHeightWithSpacing() + padding.y * 2.0f);
+	}
+
+	SceneViewRequest SceneViewMenu::DrawLabel(uint32_t slot, const ImVec2& position, EditorCamera& camera, ViewportSettings& settings, bool sceneCamera,
+		bool autoPerspective, bool hasSelection, bool active, std::string& text, float& outBottom)
+	{
+		SceneViewRequest request;
+		ImGui::PushID(static_cast<int>(slot));
+		// The name (with the lock of a locked view) and a chevron, in a box as the other overlays are (the image's colors never
+		// hide it), with a button under it that opens the menu: a click on it is the label's, never a pick of what is behind it
+		// (ImGui counts the button as the hovered item).
+		const ImVec2 size = MeasureLabel(camera, sceneCamera, text);
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const ImVec2 padding = style.FramePadding;
+		const float textWidth = ImGui::CalcTextSize(text.c_str()).x;
 		ImGui::SetCursorScreenPos(position);
 		const bool clicked = ImGui::InvisibleButton("ViewLabel", size);
 		const bool hovered = ImGui::IsItemHovered();

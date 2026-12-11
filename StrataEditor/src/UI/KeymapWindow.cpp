@@ -2,6 +2,8 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymap.h"
+#include "Editor/EditorKeymapSettings.h"
+#include "Editor/EditorPreferences.h"
 #include "UI/EditorActions.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -175,11 +177,47 @@ namespace Strata
 					ImGui::SetItemDefaultFocus();
 			}
 			ImGui::EndCombo();
-			// The person's preference: the editor applies it to its keymap as the preferences change.
+			// The person's preference: the editor applies it to its keymap as the preferences change. The section's other fields
+			// stay as they are (preferences.set replaces the whole value).
 			if (!chosen.empty())
 			{
-				RunEditorCommand(context.Context, context.Commands, "preferences.set",
-					{ { "section", EditorKeymapSettings::c_SettingsSection }, { "value", { { EditorKeymapSettings::c_PresetField, chosen } } } });
+				RunEditorCommand(context.Context, context.Commands, "preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+					{ "value", EditorKeymapSettings::WithField(context.Context.GetPreferences(), EditorKeymapSettings::c_PresetField, chosen) } });
+			}
+		}
+
+		// Blender's axis keys belong to its preset: the choice shows only there.
+		if (keymap.GetPreset() == EditorKeymap::c_BlenderPreset)
+		{
+			const EditorPreferences& preferences = context.Context.GetPreferences();
+			bool axisKeys = EditorKeymapSettings::UsesBlenderAxisKeys(preferences, keymap);
+			const bool changed = ImGui::Checkbox("X, Y and Z keys use Blender's axes (Z up)", &axisKeys);
+			UI::ItemProbe::Record(fmt::format("{}.BlenderAxisKeys", prefix), true, 0, axisKeys ? "on" : "off");
+			if (UI::IsTooltipDue())
+			{
+				ImGui::SetTooltip("%s", "On: X, Y and Z during G, R and S name Blender's axes (G Z lifts, R Z turns about the vertical, G Y moves "
+					"along Strata's -Z). Off: they name Strata's, where Y is up. The gizmo and the Inspector show Strata's axes either way.");
+			}
+			// What it does not change, in view beside it where the row has room (the tooltip says it everywhere): a Blender hand
+			// would take "Z up" for the whole editor.
+			const char* note = axisKeys ? "Inspector and gizmo stay Y-up" : "G Y lifts, as in Strata";
+			const float spacing = ImGui::GetStyle().ItemSpacing.x;
+			ImGui::SameLine();
+			if (ImGui::GetContentRegionAvail().x >= ImGui::CalcTextSize(note).x + spacing)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
+				ImGui::TextUnformatted(note);
+				ImGui::PopStyleColor();
+				UI::ItemProbe::Record(fmt::format("{}.BlenderAxisKeys.Note", prefix), true, 0, note);
+			}
+			else
+			{
+				ImGui::NewLine();
+			}
+			if (changed)
+			{
+				RunEditorCommand(context.Context, context.Commands, "preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+					{ "value", EditorKeymapSettings::WithField(preferences, EditorKeymapSettings::c_BlenderAxisKeysField, axisKeys) } });
 			}
 		}
 		ImGui::PopID();

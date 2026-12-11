@@ -88,7 +88,7 @@ namespace Strata
 	}
 
 	std::optional<ModalTransform> ModalTransform::Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
-		const glm::vec2& mouse, const ModalTransformSteps& steps, TransformPivot pivot, const std::optional<glm::vec3>& point)
+		const glm::vec2& mouse, const ModalTransformSteps& steps, TransformPivot pivot, const std::optional<glm::vec3>& point, ModalAxisKeys axisKeys)
 	{
 		std::optional<TransformDrag> drag = TransformDrag::Begin(context, operation, pivot, point);
 		if (!drag)
@@ -97,6 +97,7 @@ namespace Strata
 		transform.m_Operation = operation;
 		transform.m_View = view;
 		transform.m_Steps = steps;
+		transform.m_AxisKeys = axisKeys;
 		// A grab follows the mouse over the selection and snaps the selection, whatever the pivot (the cursor only turns and
 		// scales).
 		transform.m_Pivot = operation == GizmoOperation::Translate ? transform.m_Drag.GetMoveBase() : transform.m_Drag.GetCenter();
@@ -115,12 +116,12 @@ namespace Strata
 		return transform;
 	}
 
-	void ModalTransform::Cycle(ModalConstraint constraint, uint32_t axis)
+	void ModalTransform::Cycle(ModalConstraint constraint, uint32_t key)
 	{
-		if (axis > 2)
+		if (key > 2)
 			return;
 		m_Version++;
-		if (m_Constraint == constraint && m_Axis == axis)
+		if (m_Constraint == constraint && m_Key == key)
 		{
 			// World, then the entity's own axes, then free again.
 			if (!m_Local)
@@ -135,18 +136,53 @@ namespace Strata
 			return;
 		}
 		m_Constraint = constraint;
-		m_Axis = axis;
+		m_Key = key;
+		m_Axis = MapKey(key).Axis;
 		m_Local = false;
 	}
 
-	void ModalTransform::ConstrainAxis(uint32_t axis)
+	void ModalTransform::ConstrainAxis(uint32_t key)
 	{
-		Cycle(ModalConstraint::Axis, axis);
+		Cycle(ModalConstraint::Axis, key);
 	}
 
-	void ModalTransform::ConstrainPlane(uint32_t axis)
+	void ModalTransform::ConstrainPlane(uint32_t key)
 	{
-		Cycle(ModalConstraint::Plane, axis);
+		Cycle(ModalConstraint::Plane, key);
+	}
+
+	ModalTransform::KeyAxis ModalTransform::MapKey(uint32_t key) const
+	{
+		if (m_AxisKeys != ModalAxisKeys::Blender)
+			return { key, 1.0f };
+		// Blender's (x, y, z) is Strata's (x, z, -y), as glTF export maps it. The same holds for an entity's own axes.
+		switch (key)
+		{
+			case 1:  return { 2, -1.0f };
+			case 2:  return { 1, 1.0f };
+			default: return { 0, 1.0f };
+		}
+	}
+
+	glm::vec3 ModalTransform::GetKeyDirection(uint32_t key) const
+	{
+		const KeyAxis mapped = MapKey(key);
+		return GetAxisDirection(mapped.Axis) * mapped.Sign;
+	}
+
+	float ModalTransform::SnapToGridAlong(uint32_t key, float amount) const
+	{
+		// The grid is the world's: snap the move along the Strata axis, then give it back along the key's direction.
+		const KeyAxis mapped = MapKey(key);
+		return mapped.Sign * TransformEdit::SnapOffsetToGrid(m_Pivot[static_cast<int>(mapped.Axis)], mapped.Sign * amount, m_Steps.Translate);
+	}
+
+	std::string ModalTransform::GetStrataAxisName(uint32_t key) const
+	{
+		const KeyAxis mapped = MapKey(key);
+		// A scale along an axis is the same along its opposite: no sign.
+		const bool negative = mapped.Sign < 0.0f && m_Operation != GizmoOperation::Scale;
+		return std::string(negative ? "-" : "") + c_AxisNames[mapped.Axis];
 	}
 
 	bool ModalTransform::Type(char character)
@@ -254,7 +290,7 @@ namespace Strata
 				if (m_Constraint == ModalConstraint::Axis)
 				{
 					// Along the axis as far as the mouse moved along the axis's line on the screen, per unit at the pivot.
-					const glm::vec3 axis = GetAxisDirection(m_Axis);
+					const glm::vec3 axis = GetKeyDirection(m_Key);
 					const std::optional<glm::vec2> origin = ToScreen(m_Pivot);
 					const std::optional<glm::vec2> tip = ToScreen(m_Pivot + axis);
 					float amount = 0.0f;
@@ -266,7 +302,7 @@ namespace Strata
 							amount = glm::dot(m_Mouse - m_StartMouse, unit) / unitSquared;
 					}
 					if (snap && m_Steps.Grid && !m_Local)
-						m_Amount = TransformEdit::SnapOffsetToGrid(m_Pivot[m_Axis], amount, m_Steps.Translate);
+						m_Amount = SnapToGridAlong(m_Key, amount);
 					else
 						m_Amount = snap ? RoundToStep(amount, m_Steps.Translate) : amount;
 					m_Offset = axis * m_Amount;
@@ -282,18 +318,18 @@ namespace Strata
 				glm::vec3 offset = *to - *from;
 				if (m_Constraint == ModalConstraint::Plane)
 				{
-					const auto [first, second] = GetPlaneAxes(m_Axis);
-					m_PlaneAmounts = glm::vec2(glm::dot(offset, GetAxisDirection(first)), glm::dot(offset, GetAxisDirection(second)));
+					// The plane's two axes as the keys name them (Blender's Shift+Z: its X and Y, Strata's X and -Z).
+					const auto [first, second] = GetPlaneAxes(m_Key);
+					m_PlaneAmounts = glm::vec2(glm::dot(offset, GetKeyDirection(first)), glm::dot(offset, GetKeyDirection(second)));
 					if (snap && m_Steps.Grid && !m_Local)
 					{
-						m_PlaneAmounts = glm::vec2(TransformEdit::SnapOffsetToGrid(m_Pivot[first], m_PlaneAmounts.x, m_Steps.Translate),
-							TransformEdit::SnapOffsetToGrid(m_Pivot[second], m_PlaneAmounts.y, m_Steps.Translate));
+						m_PlaneAmounts = glm::vec2(SnapToGridAlong(first, m_PlaneAmounts.x), SnapToGridAlong(second, m_PlaneAmounts.y));
 					}
 					else if (snap)
 					{
 						m_PlaneAmounts = glm::vec2(RoundToStep(m_PlaneAmounts.x, m_Steps.Translate), RoundToStep(m_PlaneAmounts.y, m_Steps.Translate));
 					}
-					offset = GetAxisDirection(first) * m_PlaneAmounts.x + GetAxisDirection(second) * m_PlaneAmounts.y;
+					offset = GetKeyDirection(first) * m_PlaneAmounts.x + GetKeyDirection(second) * m_PlaneAmounts.y;
 				}
 				else if (snap && m_Steps.Grid)
 				{
@@ -311,7 +347,7 @@ namespace Strata
 				// The mouse's angle around the pivot turns the entities as it turns on the screen: around the view's axis, or
 				// around the constraint's axis in the direction that matches the screen (the axis may point away).
 				float degrees = glm::degrees(m_ScreenAngle);
-				if (m_Constraint != ModalConstraint::None && glm::dot(GetAxisDirection(m_Axis), GetTowardCamera()) < 0.0f)
+				if (m_Constraint != ModalConstraint::None && glm::dot(GetKeyDirection(m_Key), GetTowardCamera()) < 0.0f)
 					degrees = -degrees;
 				m_Amount = snap ? RoundToStep(degrees, m_Steps.Rotate) : degrees;
 				break;
@@ -349,11 +385,11 @@ namespace Strata
 				m_Offset = GetWorldAxis(0) * amount;
 				break;
 			case ModalConstraint::Axis:
-				m_Offset = GetAxisDirection(m_Axis) * amount;
+				m_Offset = GetKeyDirection(m_Key) * amount;
 				break;
 			case ModalConstraint::Plane:
 				m_PlaneAmounts = glm::vec2(amount, 0.0f);
-				m_Offset = GetAxisDirection(GetPlaneAxes(m_Axis).first) * amount;
+				m_Offset = GetKeyDirection(GetPlaneAxes(m_Key).first) * amount;
 				break;
 		}
 	}
@@ -368,7 +404,7 @@ namespace Strata
 				break;
 			case GizmoOperation::Rotate:
 			{
-				const glm::vec3 axis = m_Constraint == ModalConstraint::None ? GetTowardCamera() : GetAxisDirection(m_Axis);
+				const glm::vec3 axis = m_Constraint == ModalConstraint::None ? GetTowardCamera() : GetKeyDirection(m_Key);
 				if (m_Amount != 0.0f)
 					delta.Rotation = glm::angleAxis(glm::radians(m_Amount), axis);
 				break;
@@ -396,6 +432,7 @@ namespace Strata
 						break;
 					case ModalConstraint::Plane:
 					{
+						// The plane without the constrained Strata axis: the same two axes whichever keys name them.
 						const auto [first, second] = GetPlaneAxes(m_Axis);
 						delta.Scale[static_cast<int>(first)] = m_Amount;
 						delta.Scale[static_cast<int>(second)] = m_Amount;
@@ -492,18 +529,33 @@ namespace Strata
 					label = " X";
 				break;
 			case ModalConstraint::Axis:
-				label = std::string(space) + c_AxisNames[m_Axis];
+				label = std::string(space) + c_AxisNames[m_Key];
+				if (m_AxisKeys == ModalAxisKeys::Blender)
+				{
+					// The keys name Blender's axes: where Strata names the axis otherwise, the header names both frames before Enter,
+					// so the Inspector's numbers and the gizmo's colors (Strata's) never contradict it. X is the same in both.
+					if (!m_Local && m_Key == 2)
+						label += " (up)";
+					if (MapKey(m_Key).Axis != m_Key)
+						label += fmt::format(" = Strata{}{}", space, GetStrataAxisName(m_Key));
+				}
 				// Strata's up is Y and its Z points to the front (Blender's are Z and -Y): the header names both world axes before
 				// Enter, where hands used to Blender's G Z or R Z look for it. X is the same in both.
-				if (!m_Local && m_Axis == 1)
+				else if (!m_Local && m_Key == 1)
+				{
 					label += " (up)";
-				else if (!m_Local && m_Axis == 2)
+				}
+				else if (!m_Local && m_Key == 2)
+				{
 					label += " (front)";
+				}
 				break;
 			case ModalConstraint::Plane:
 			{
-				const auto [first, second] = GetPlaneAxes(m_Axis);
+				const auto [first, second] = GetPlaneAxes(m_Key);
 				label = std::string(space) + c_AxisNames[first] + c_AxisNames[second];
+				if (m_AxisKeys == ModalAxisKeys::Blender && (MapKey(first).Axis != first || MapKey(second).Axis != second))
+					label += fmt::format(" = Strata{}{} and {}", space, GetStrataAxisName(first), GetStrataAxisName(second));
 				break;
 			}
 		}
@@ -511,8 +563,15 @@ namespace Strata
 		std::string value;
 		if (IsTyping())
 			value = (m_Negative ? "-" : "") + (m_Typed.empty() ? std::string(m_Operation == GizmoOperation::Scale ? "1" : "0") : m_Typed);
+		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::None && m_AxisKeys == ModalAxisKeys::Blender)
+		{
+			// Hands used to Blender read a bare triple as its X, Y, Z (Z up): the numbers are the Inspector's, so they say whose.
+			value = fmt::format("Strata X {}, Y (up) {}, Z {}", FormatAmount(m_Offset.x), FormatAmount(m_Offset.y), FormatAmount(m_Offset.z));
+		}
 		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::None)
+		{
 			value = fmt::format("{}, {}, {}", FormatAmount(m_Offset.x), FormatAmount(m_Offset.y), FormatAmount(m_Offset.z));
+		}
 		else if (m_Operation == GizmoOperation::Translate && m_Constraint == ModalConstraint::Plane)
 			value = fmt::format("{}, {}", FormatAmount(m_PlaneAmounts.x), FormatAmount(m_PlaneAmounts.y));
 		else

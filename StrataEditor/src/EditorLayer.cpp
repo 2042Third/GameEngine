@@ -44,6 +44,7 @@
 #include "UI/TextFormat.h"
 #include "UI/Theme.h"
 #include "UI/TransformToolbar.h"
+#include "UI/UIInput.h"
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationController.h>
@@ -486,6 +487,13 @@ namespace Strata
 				}
 				return EditorCommandResult::Defer([this, capture](EditorContext&) { return PollScreenshot(capture); });
 			}, EditorCommandKind::Query }));
+
+		UIInput::RegisterCommand(m_Commands, [this]() -> std::optional<std::string>
+		{
+			if (m_Options.Headless || !m_Host->HasWindow())
+				return std::string("This editor runs without a window (--headless or --no-gpu): it has no UI to give input to");
+			return std::nullopt;
+		});
 
 		m_Commands.Register({ "editor.showDialog",
 			"Opens a dialog of the editor's window for the person at it, e.g. to show what you are about to do or for a screenshot: export (the "
@@ -1190,6 +1198,7 @@ namespace Strata
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
+		m_CreatePrefabDialog.Draw(m_Context, m_Commands);
 		// Closed with changes still on offer ("Later"): a toast says where they are.
 		const bool recoveryOpen = m_RecoveryDialog.IsOpen();
 		if (m_RecoveryDialogWasOpen && !recoveryOpen && RecoveryDialog::HasOffer(m_Context))
@@ -1734,6 +1743,11 @@ namespace Strata
 			return;
 		if (ContentBrowserPanel* contentBrowser = m_Panels.Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser))
 			contentBrowser->RevealAsset(m_Context, asset);
+	}
+
+	void EditorLayer::RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created)
+	{
+		m_CreatePrefabDialog.Request(m_Context, m_Commands, std::move(entities), std::move(path), std::move(created));
 	}
 
 	void EditorLayer::BuildScripts()

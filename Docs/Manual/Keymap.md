@@ -30,19 +30,25 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   frees it; **Shift+X**, **Shift+Y** or **Shift+Z** keeps it in the plane without that axis. A colored line shows the
   axis. A world axis scales along the world: S X on a wall turned a quarter stretches it along world X, whichever of
   its own axes lies there.
-- **Strata's up is Y, Blender's is Z.** The keys name Strata's axes, as the Inspector and the gizmo's colors do: **G Y**
-  lifts, **R Y** turns about the vertical, **Shift+Y** slides on the ground. Strata's Z points to the front (Blender's
-  -Y), so **R Z** tips things over. The strip names both before Enter ("Move Y (up): 2 m", "Rotate Z (front): 90°"),
-  and the selection already shows the change.
+- **The keys name Blender's axes: Z is up.** **G Z** lifts, **R Z** turns about the vertical, **Shift+Z** slides on
+  the ground, and in the Front view **G X** and **G Z** move right and up on the screen, as in Blender. Strata itself is
+  Y-up with its Z pointing to the front, so Blender's Y is Strata's -Z (as a Blender model exported to glTF lands). The
+  gizmo, the Inspector, commands and scripts keep Strata's axes and colors, and the line drawn during the move does
+  too (green for up). The strip names both before Enter ("Move Z (up) = Strata Y: 2 m", "Rotate Y = Strata -Z: 90°"),
+  and the selection already shows the change. To have the keys name Strata's axes instead (G Y lifts, "Move Y (up)"),
+  turn off **X, Y and Z keys use Blender's axes (Z up)** under **File > Preferences... > Keymap**. A free move (G without
+  an axis) shows Strata's numbers, named: "Move: Strata X 0.5, Y (up) 1, Z -0.2 m". Editors before 0.10 do not read
+  keymap preferences that 0.10 saved: they start with Strata's keys until the preset is chosen again there.
 - Type an amount instead of moving the pointer: digits, a decimal point and a minus (metres, degrees or a factor),
-  **Backspace** to take one back. G X 2 Enter moves two metres along X; R Y 90 Enter turns a quarter about the
-  vertical; R Z 90 Enter tips it a quarter about Z; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed
-  scale never reaches 0 (0 scales to a ten-thousandth).
+  **Backspace** to take one back. G X 2 Enter moves two metres along X; G Z 2 Enter lifts it two metres; R Z 90 Enter
+  turns a quarter about the vertical; S 0.5 Enter halves the size, S X -1 mirrors it along X. A typed scale never
+  reaches 0 (0 scales to a ten-thousandth).
 - **Ctrl** inverts snapping while held; **Shift** makes the pointer ten times slower from where it is.
 - **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
 - While moving, the pointer wraps around the view's edges, so a long move never runs out of screen (where the system
   lets programs place the pointer: not on Wayland, where the move goes on past the view's edge instead).
-- **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made.
+- **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made. The duplicate and
+  its move are one undo step: Ctrl+Z takes the copies away.
 - **Alt+G**, **Alt+R** and **Alt+S** clear the position, rotation and scale.
 
 ## Pivot and snapping

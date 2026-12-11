@@ -25,7 +25,8 @@ namespace Strata::EditorKeymapSettings
 		section.Description = "Which keys and mouse buttons do what in the editor. A preset applies at once; Help > Keyboard Shortcuts "
 			"lists every key with a search field.";
 		section.Scope = SettingsScope::User;
-		section.Version = 1;
+		// Version 2 added BlenderAxisKeys (a version 1 value takes its default).
+		section.Version = 2;
 
 		SettingsField preset;
 		preset.Name = c_PresetField;
@@ -37,6 +38,16 @@ namespace Strata::EditorKeymapSettings
 			preset.Options.push_back(name);
 		preset.Default = std::string(EditorKeymap::c_StrataPreset);
 		section.Fields.push_back(std::move(preset));
+
+		SettingsField axisKeys;
+		axisKeys.Name = c_BlenderAxisKeysField;
+		axisKeys.Title = "Blender's Axes";
+		axisKeys.Description = "Blender preset only: whether X, Y and Z during a move, turn or scale (G, R, S) name Blender's axes, where Z is "
+			"up and Y points away from the front (true, the default: G Z lifts, R Z turns about the vertical, G Y moves along Strata's -Z), "
+			"or Strata's, where Y is up (false). The gizmo, the Inspector, commands and scripts use Strata's axes either way.";
+		axisKeys.Type = SettingsFieldType::Bool;
+		axisKeys.Default = true;
+		section.Fields.push_back(std::move(axisKeys));
 		return section;
 	}
 
@@ -61,6 +72,23 @@ namespace Strata::EditorKeymapSettings
 			return false;
 		// The section's options are the keymap's presets, so a validated value is always one of them.
 		return keymap.SetPreset(preset);
+	}
+
+	bool UsesBlenderAxisKeys(const EditorPreferences& preferences, const EditorKeymap& keymap)
+	{
+		if (keymap.GetPreset() != EditorKeymap::c_BlenderPreset)
+			return false;
+		const nlohmann::json* value = preferences.FindSection(c_SettingsSection);
+		const nlohmann::json* axisKeys = value ? JsonUtils::Find(*value, c_BlenderAxisKeysField) : nullptr;
+		return !axisKeys || !axisKeys->is_boolean() || axisKeys->get<bool>();
+	}
+
+	nlohmann::json WithField(const EditorPreferences& preferences, std::string_view field, const nlohmann::json& value)
+	{
+		const nlohmann::json* stored = preferences.FindSection(c_SettingsSection);
+		nlohmann::json result = stored && stored->is_object() ? *stored : MakeSettingsSection().GetDefault();
+		result[std::string(field)] = value;
+		return result;
 	}
 
 	std::vector<Binding> ListBindings(const EditorKeymap& keymap, std::string_view preset)

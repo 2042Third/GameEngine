@@ -158,7 +158,8 @@ namespace Strata
 		static constexpr size_t c_MaxResultIds = 1024;
 
 		// Starts an entry and returns its id (0 while the journal is disabled). A command begun while another one runs is
-		// that one's child, from source Internal, whatever origin it was given.
+		// that one's child, from source Internal, whatever origin it was given. A command of the interface (source UI) begun
+		// while an interface driver gives the window input (SetInterfaceDriver) is the driver's: its source and client.
 		uint64_t Begin(const CommandOrigin& origin, std::string_view command, EditorCommandKind kind, EditorCommandResults results,
 			const nlohmann::json& parameters, bool playing);
 		// Notes the undo step a command recorded: when `undo` recorded or merged a step since `recordCountBefore`
@@ -178,6 +179,12 @@ namespace Strata
 		uint64_t RecordEvent(std::string_view name, const nlohmann::json& details, bool playing);
 		// A deferred command was polled once more.
 		void NotePoll(uint64_t id);
+		// The pending entry `id` (editor.uiInput, for an automation client or a command script: `origin`) gives the editor's
+		// window input as a person gives it: until it completes, the commands the interface runs are recorded as `origin`'s, so
+		// that what an agent does through the interface is never the person's (the notifications that tell the person an agent
+		// discarded changes or deleted an asset count on it). 0 ends it; Complete of the entry ends it too.
+		void SetInterfaceDriver(uint64_t id, CommandOrigin origin = {});
+		uint64_t GetInterfaceDriver() const { return m_InterfaceDriver; }
 		// Ends the entry (only the first call counts) and, for a command begun with Begin, ends it as the running command.
 		void Complete(uint64_t id, const EditorCommandResult& result);
 		// A deferred command's handler returned: it is no longer the running command (its entry stays pending).
@@ -228,6 +235,8 @@ namespace Strata
 	private:
 		std::deque<CommandJournalEntry> m_Entries; // Oldest first, ids increasing
 		std::vector<uint64_t> m_Running;           // The commands whose handlers run, innermost last
+		uint64_t m_InterfaceDriver = 0;            // SetInterfaceDriver's entry (0: the interface is the person's)
+		CommandOrigin m_InterfaceDriverOrigin;      // And whom it gives the input for
 		uint64_t m_NextId = 1;
 		uint64_t m_SeenUndoRecords = 0;            // UndoStack::GetRecordCount when the journal last looked
 		uint64_t m_SeenUndoSteps = 0;              // UndoStack::GetStepCount then

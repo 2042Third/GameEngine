@@ -83,16 +83,25 @@ namespace Strata
 		bool Undo(std::string* outError) override;
 		bool ChangesScene() const override;
 		// The scene change of its one member that changes the scene (the others edit files: prefab.apply's prefab, the asset
-		// prefab.create writes), whose entity states are the group's; several such members changed the scene together in a
-		// way only a snapshot captures (Other).
+		// prefab.create writes), whose entity states are the group's. Several such members that all describe their change as
+		// entity states (Shift+D's duplicate and move, UndoStack::CombineLatest) are Entities too: per entity, the state before
+		// the first member that touches it and after the last one. Any other mix changed the scene together in a way only a
+		// snapshot captures (Other).
 		SceneChangeKind GetSceneChange() const override;
 		Ref<const std::vector<EntityState>> GetEntityStates(bool undone) const override;
 	private:
 		// The member that changes the scene when exactly one does; null otherwise.
 		const EditorAction* GetSceneMember() const;
+		// Whether more than one member changes the scene and every one of them describes it as entity states.
+		bool HasOnlyEntityMembers() const;
+		// The members' entity states joined (HasOnlyEntityMembers), both directions naming the same entities in the same order.
+		void MergeEntityStates() const;
 	private:
 		std::string m_Name;
 		std::vector<Scope<EditorAction>> m_Actions;
+		// The joined states, made when first asked for (Add forgets them); shared and never changed once made.
+		mutable Ref<const std::vector<EntityState>> m_MergedBefore;
+		mutable Ref<const std::vector<EntityState>> m_MergedAfter;
 	};
 
 	// Linear undo history with redo, a capacity limit and save-point tracking (for "modified" indicators).
@@ -151,6 +160,13 @@ namespace Strata
 
 		// The next recorded action starts a new undo step even if it could merge (e.g. the mouse was released).
 		void BreakMerge() { m_MergeBroken = true; }
+		// Makes the steps from the one with `firstSerial` to the latest one step, an EditorActionGroup named `name` with the
+		// latest step's serial (Shift+D: the duplicate and the move after it, as Blender's history has them). Nothing is applied
+		// or undone and observers hear nothing: the scene is as the steps left it. The states after the steps before the latest
+		// no longer exist: a save point among them, marked or still being saved (SavePoint), is no longer in the history, so
+		// the scene stays modified. False, changing nothing, while a group is open, when the step is not in the history, is
+		// undone (the history must end with the latest) or is the latest alone.
+		bool CombineLatest(uint64_t firstSerial, std::string name);
 
 		// Collects what is recorded from now on (Execute, Record) into one step, an EditorActionGroup named `name`, which
 		// EndGroup records: editor.batch makes its steps one undo step. The collected actions are applied as they come (the

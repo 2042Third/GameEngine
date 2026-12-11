@@ -85,7 +85,8 @@ namespace Strata
 				SceneHierarchyPanel::EntityMenuHooks hooks;
 				if (EditorShell* shell = context.Panel.Shell)
 					hooks.Rename = [shell](UUID id) { shell->RenameEntity(id); };
-				SceneHierarchyPanel::DrawEntityMenuItems(editor, context.Panel.Commands, context.Panel.Runner, scene, primary, {}, "ViewportMenu", hooks);
+				SceneHierarchyPanel::DrawEntityMenuItems(editor, context.Panel.Commands, context.Panel.Runner, scene, primary, {}, "ViewportMenu",
+					context.Panel.Shell, hooks);
 			}
 			else
 			{

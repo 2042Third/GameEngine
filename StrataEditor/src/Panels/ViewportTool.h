@@ -48,6 +48,10 @@ namespace Strata
 		bool KeysClaimed = false;
 		// The view's window draw list.
 		ImDrawList* DrawList = nullptr;
+		// The bottom right corner of the view's name label in the image's top left corner (SceneViewMenu::DrawLabel, drawn over
+		// the tools), so that what a tool draws along the image's top edge starts beside it or below it; the image's top left
+		// when the view shows no label (the canvas mode).
+		glm::vec2 LabelMax = glm::vec2(0.0f);
 
 		EditorContext& GetEditor() const;
 		const glm::mat4& GetViewMatrix() const { return View.Camera.View; }

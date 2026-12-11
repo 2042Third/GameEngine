@@ -2,6 +2,8 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorKeymapSettings.h"
+#include "Editor/UndoStack.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
@@ -94,6 +96,7 @@ namespace Strata
 		}
 
 		std::optional<GizmoOperation> operation;
+		uint64_t duplicateSerial = 0;
 		if (IsKeyPressed(c_ModalMove))
 			operation = GizmoOperation::Translate;
 		else if (IsKeyPressed(c_ModalRotate))
@@ -104,13 +107,23 @@ namespace Strata
 		{
 			// The copies are selected, and the move takes them from where the mouse is: Esc keeps them where they were made. A
 			// duplicate that failed moves nothing (the originals stay where they are).
+			const UndoStack& undo = editor.GetUndoStack();
+			const uint64_t steps = undo.GetStepCount();
 			if (!EditorActions::DuplicateSelection(editor, context.Panel.Commands))
 				return { false, true };
 			operation = GizmoOperation::Translate;
+			// While playing the copies are the running game's: no step to join.
+			if (undo.GetStepCount() == steps + 1)
+				duplicateSerial = undo.GetLatestSerial();
 		}
 		if (!operation)
 			return {};
 		Start(context, *operation);
+		if (m_Transform)
+		{
+			m_DuplicateSerial = duplicateSerial;
+			m_DuplicateStepCount = editor.GetUndoStack().GetStepCount();
+		}
 		return { true, true };
 	}
 
@@ -130,7 +143,10 @@ namespace Strata
 		steps.Scale = settings.ScaleSnap;
 		steps.Grid = settings.SnapTo == SnapTarget::Grid;
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
-		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot);
+		// The keys name Blender's axes in its preset unless the person turned that off (Editor.Keymap's BlenderAxisKeys).
+		const ModalAxisKeys axisKeys = EditorKeymapSettings::UsesBlenderAxisKeys(editor.GetPreferences(), editor.GetKeymap()) ? ModalAxisKeys::Blender
+			: ModalAxisKeys::Strata;
+		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot, std::nullopt, axisKeys);
 		if (!m_Transform)
 			return;
 		m_Mouse = glm::vec2(mouse.x, mouse.y);
@@ -266,6 +282,12 @@ namespace Strata
 		if (confirm)
 		{
 			m_Transform->Confirm(context);
+			// Shift+D is one step, as in Blender: the move joins the duplicate when it recorded the one step since (nothing else
+			// was recorded meanwhile, e.g. by automation) and the history ends with the two.
+			UndoStack& undo = context.GetUndoStack();
+			const std::optional<size_t> duplicate = m_DuplicateSerial != 0 ? undo.FindSerial(m_DuplicateSerial) : std::nullopt;
+			if (duplicate && undo.GetStepCount() == m_DuplicateStepCount + 1 && undo.GetPosition() == *duplicate + 2)
+				undo.CombineLatest(m_DuplicateSerial, fmt::format("{} and Move", undo.GetAction(*duplicate).GetName()));
 		}
 		else
 		{
@@ -275,6 +297,8 @@ namespace Strata
 		}
 		m_Transform.reset();
 		m_Header.clear();
+		m_DuplicateSerial = 0;
+		m_DuplicateStepCount = 0;
 	}
 
 	void ViewportModalTool::Reset(EditorContext& context)
@@ -342,11 +366,26 @@ namespace Strata
 				std::max(1.0f, fontSize * c_LineThicknessInFontSizes * 0.5f));
 		}
 
-		// The header strip across the image's top: what it does and by how much.
+		// The header strip across the image's top: what it does and by how much. Centered, and always clear of the view's name
+		// and menu in the top left corner (drawn over the image after the tools): beside the label where the rest of the strip
+		// holds the text, else on a line of its own below the label, so the operation and its axis are never covered.
 		const float padding = std::round(fontSize * c_HeaderPaddingInFontSizes);
-		const ImVec2 headerMax(max.x, min.y + ImGui::GetTextLineHeight() + padding * 2.0f);
+		const float lineHeight = ImGui::GetTextLineHeight();
+		const float textWidth = ImGui::CalcTextSize(m_Header.c_str()).x;
+		const float centered = std::round((min.x + max.x - textWidth) * 0.5f);
+		const bool label = context.LabelMax.x > min.x && context.LabelMax.y > min.y;
+		const float besideLabel = label ? context.LabelMax.x + padding * 2.0f : min.x + padding * 2.0f;
+		float textX = std::max(besideLabel, centered);
+		float textY = min.y + padding;
+		if (label && textX + textWidth > max.x - padding * 2.0f)
+		{
+			textX = std::max(min.x + padding * 2.0f, centered);
+			textY = context.LabelMax.y + padding;
+		}
+		const ImVec2 headerMax(max.x, textY + lineHeight + padding);
 		drawList->AddRectFilled(min, headerMax, ImGui::GetColorU32(UI::WithAlpha(colors.Chrome, c_HeaderAlpha)));
-		drawList->AddText(ImVec2(min.x + padding * 2.0f, min.y + padding), ImGui::GetColorU32(colors.Text), m_Header.c_str());
+		drawList->AddText(ImVec2(textX, textY), ImGui::GetColorU32(colors.Text), m_Header.c_str());
+		UI::ItemProbe::RecordRect("Viewport.ModalHeaderText", ImVec2(textX, textY), ImVec2(textX + textWidth, textY + lineHeight));
 		drawList->PopClipRect();
 		UI::ItemProbe::RecordRect("Viewport.ModalHeader", min, headerMax, true, 0, m_Header);
 		return false;

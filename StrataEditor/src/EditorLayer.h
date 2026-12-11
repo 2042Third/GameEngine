@@ -9,6 +9,7 @@
 #include "EditorHost.h"
 #include "UI/AboutDialog.h"
 #include "UI/AnimationGraphEditor.h"
+#include "UI/CreatePrefabDialog.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
 #include "UI/ExportDialog.h"
@@ -204,6 +205,8 @@ namespace Strata
 		void ShowActivity(uint64_t entry) override;
 		void ShowRecoveryDialog() override;
 		void ShowAsset(AssetHandle asset) override;
+		void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) override;
+		const CreatePrefabDialog& GetCreatePrefabDialog() const { return m_CreatePrefabDialog; }
 		EditorEnvironment GetEnvironment() const override;
 		EditorAutomationState GetAutomationState() const override;
 	private:
@@ -339,6 +342,7 @@ namespace Strata
 		uint64_t m_ShownProblemsRequests = 0;
 		// Like the Export dialog, its completions refer to it.
 		RecoveryDialog m_RecoveryDialog;
+		CreatePrefabDialog m_CreatePrefabDialog;
 		bool m_ScreenshotRequested = false;
 		std::vector<std::shared_ptr<ScreenshotCapture>> m_ScreenshotsToRead; // Armed by their polls (editor.screenshot)
 		bool m_RecoveryDialogWasOpen = false; // Closed with an offer left: a toast says where to find it

@@ -4,6 +4,7 @@
 #include "Editor/AssetBrowserView.h"
 #include "Editor/EditorNotifications.h"
 #include "Editor/HarnessEditor.h"
+#include "EditorLayer.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/SceneHierarchyPanel.h"
@@ -407,6 +408,37 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		editor.Run("edit.undo");
 		CHECK_FALSE(editor.Assets().FindAssetByPath("Materials/Lamp.stprefab").IsValid());
 		CHECK(editor.Run("prefab.status", { { "entity", lamp } })["linked"] == false);
+	}
+
+	TEST_CASE("Dragging a group holding a prefab's instance onto a folder asks first; Make It Anyway makes the prefab there and selects it")
+	{
+		BrowserEditor editor("ContentBrowserPrefabDropGuard");
+		const std::string crate = editor.Run("entity.create", { { "name", "DropCrate" } })["id"].get<std::string>();
+		const nlohmann::json crates = editor.Run("prefab.create", { { "entities", { crate } }, { "path", "Prefabs/DropCrate.stprefab" } });
+		const std::string room = editor.Run("entity.create", { { "name", "Room" } })["id"].get<std::string>();
+		editor.Run("entity.setParent", { { "entity", crate }, { "parent", room } });
+		editor.Run("selection.set", { { "entities", { room } } });
+		editor.Frames(3);
+		SceneHierarchyPanel* hierarchy = editor.Layer->GetPanels().Get<SceneHierarchyPanel>(EditorPanels::c_Hierarchy);
+		REQUIRE(hierarchy);
+		const std::optional<SceneHierarchyPanel::RowRect> row = hierarchy->FindRowRect(*UUIDFromJson(room));
+		REQUIRE(row.has_value());
+
+		editor.DragTo(ImVec2((row->Min.x + row->Max.x) * 0.5f, (row->Min.y + row->Max.y) * 0.5f), editor.FolderCenter("Materials"));
+		editor.Frames(2);
+		const CreatePrefabDialog& dialog = editor.Layer->GetCreatePrefabDialog();
+		REQUIRE(dialog.IsOpen());
+		CHECK(dialog.GetQuestion().starts_with("'Room / DropCrate' is a placed copy of the prefab DropCrate. The new prefab Materials/Room will hold"));
+		CHECK_FALSE(editor.Assets().FindAssetByPath("Materials/Room.stprefab").IsValid());
+		CHECK(editor.Run("prefab.status", { { "entity", crate } })["prefab"] == crates["asset"]);
+
+		REQUIRE(editor.Click("CreatePrefab.Confirm"));
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+		const AssetHandle prefab = editor.Assets().FindAssetByPath("Materials/Room.stprefab");
+		REQUIRE(prefab.IsValid());
+		CHECK(editor.Run("prefab.status", { { "entity", room } })["prefab"] == UUIDToJson(prefab));
+		CHECK(editor.Browser().GetSelectedAsset() == prefab);
 	}
 
 	TEST_CASE("A short browser lowers its tiles' pictures so that a whole tile with its name shows, keeping the names' width")

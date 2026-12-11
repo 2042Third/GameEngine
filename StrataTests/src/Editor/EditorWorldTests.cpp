@@ -7,6 +7,7 @@
 #include "Editor/EditorWorld.h"
 #include "Editor/GameExport.h"
 #include "Editor/SceneRaycast.h"
+#include "Editor/UndoStack.h"
 #include "Editor/WorldProjectUtils.h"
 #include "EditorLayer.h"
 #include "Panels/StreamingPanel.h"
@@ -908,6 +909,46 @@ TEST_SUITE("Editor.World")
 		project.Run("scene.open", { { "scene", UUIDToJson(project.Persistent) }, { "force", true } });
 		Settle(project);
 		CHECK(CellOf(project.Context, id) == project.GetCell(1, 0));
+	}
+
+	TEST_CASE("Undoing a duplicate joined with its move (Shift+D) marks only where the copy is, not every loaded cell")
+	{
+		GridWorldProject project("EditorWorldDuplicateMove", 3);
+		project.Run("scene.open", { { "scene", UUIDToJson(project.Persistent) } });
+		LookFrom(project, glm::vec3(30.0f, 10.0f, 14.0f));
+		Settle(project);
+		const Entity box = project.FindBox(0, 0);
+		REQUIRE(box);
+		UndoStack& undo = project.Context.GetUndoStack();
+		const glm::vec3 start = box.GetComponent<TransformComponent>().Translation;
+
+		// The duplicate (in the edit layer, the persistent scene by default), then its move, joined as Shift+D joins them.
+		const nlohmann::json duplicated = project.Run("entity.duplicate", { { "entities", nlohmann::json::array({ UUIDToJson(box.GetUUID()) }) } });
+		const uint64_t duplicate = undo.GetLatestSerial();
+		REQUIRE(duplicated["entities"].size() == 1);
+		const std::optional<UUID> copy = UUIDFromJson(duplicated["entities"][0]);
+		REQUIRE(copy.has_value());
+		project.Run("component.set", { { "entity", UUIDToJson(*copy) }, { "component", "Transform" },
+			{ "values", { { "Translation", { start.x + 0.5f, start.y, start.z + 0.5f } } } } });
+		REQUIRE(undo.CombineLatest(duplicate, "Duplicate and Move"));
+		REQUIRE(CellOf(project.Context, *copy) == UUID::Null());
+		CHECK(undo.GetAction(undo.GetPosition() - 1).GetSceneChange() == SceneChangeKind::Entities);
+		project.Run("scene.save");
+		REQUIRE(project.Context.GetWorld()->GetDirtyCells().empty());
+		REQUIRE_FALSE(project.Context.GetWorld()->IsPersistentDirty());
+		// Cells are loaded: a step only a snapshot captures would mark them all.
+		size_t loaded = 0;
+		for (const SubSceneStatus& status : project.Context.GetEditScene()->GetSubScenes())
+			loaded += status.State == SubSceneState::Loaded ? 1 : 0;
+		REQUIRE(loaded > 1);
+
+		project.Run("edit.undo");
+		CHECK_FALSE(project.Context.GetEditScene()->GetEntityByUUID(*copy));
+		CHECK(project.Context.GetWorld()->IsPersistentDirty());
+		CHECK(project.Context.GetWorld()->GetDirtyCells().empty());
+		project.Run("edit.redo");
+		CHECK(CellOf(project.Context, *copy) == UUID::Null());
+		CHECK(project.Context.GetWorld()->GetDirtyCells().empty());
 	}
 
 	TEST_CASE("New entities go into the edit layer's cell, new cells are written at the save, and entities move between layers")

@@ -33,8 +33,9 @@ namespace Strata::Tests
 	class ViewportKeys
 	{
 	public:
-		ViewportKeys()
-			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f })
+		// The display's size and UI scale: 1920 x 1080 at 100% unless given (the owner's display: 2400 x 1350 at 150%).
+		explicit ViewportKeys(const ImGuiHarness::Specification& specification = ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f })
+			: m_Editor(specification)
 		{
 			m_Editor.Frames(1);
 			const std::filesystem::path directory = CreateTemporaryDirectory("EditorKeymap") / "Keys";

@@ -3814,6 +3814,24 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
     scale the display's, or `--ui-scale`'s: pictures that compare across machines need both (`StrataCLI launch` takes both).
     Glyphs a font lacks show as its fallback glyph: draw color swatches as rectangles (the monospaced font has no
     icons), and check panels with `ImGuiHarness::CountFallbackGlyphs`.
+    `editor.uiInput {events, frames?}` (`UI/UIInput`) gives the window input as a person gives it, so that agents can show
+    an interaction in progress (a modal move's header, a menu open, a drag) with `editor.screenshot` and try one end to
+    end: pointer moves (`mouse: [x, y]`, the window's pixels, divided by `DisplayFramebufferScale` into ImGui's units),
+    mouse buttons, keys as `KeyChord::Parse` reads them with their modifiers queued before them and released after them
+    (`ImGuiMod_*`, as `ImGuiPlatform::OnKey` queues a modifier key; a key types no text), the wheel, typed text
+    (`AddInputCharactersUTF8`) and waits. It parses every event first (`UIInput::Parse`: an invalid one fails the call,
+    giving nothing), then its poll gives one step a frame (a press and its release are two), so every event is seen in a
+    frame of its own however ImGui trickles its queue (a wait is one step of its frames), and answers `frames` (default 2)
+    frames after the last; a call takes at most `c_MaxCallFrames` (a minute at 60 frames a second), and positions lie in
+    0 to width - 1 and 0 to height - 1. From its first event `ImGuiPlatform::HoldCursorForSyntheticInput` clears
+    `ImGuiBackendFlags_HasSetMousePos` until the window reports the real cursor moving over it, so nothing moves the
+    system's cursor (a modal move does not wrap), also between calls while a move goes on; without the platform's backend
+    (the tests' harness) the flag is held while the call runs. Focus is left alone. One call runs at a time; it needs a
+    window, and what the input does goes through the usual paths, except that the commands the interface runs until the
+    call answers are journaled as its caller's (`CommandJournal::SetInterfaceDriver`: an agent's or a command script's
+    source and client), so the notifications that an agent discarded changes or deleted an asset still name it. Tests
+    drive it through `HarnessEditor` (`Editor.UI.Input`); the windowed `StrataEditor.FeatureCaptures` run deletes an
+    entity with Delete over the Scene view and checks the undo step.
 
 ### Changes go through commands
 
@@ -3840,6 +3858,13 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 
 - **Prefab instances stay linked** (`Scene/PrefabInstances`, `Editor/PrefabSync`, `Editor/EditorPrefabCommands.cpp`):
   `prefab.instantiate` and `prefab.create` (unless `link: false`) link entities to their prefab (`PrefabInstanceComponent`);
+  prefabs do not nest, so a linking `prefab.create` over instances of other prefabs or models (`PrefabLinks::FindReplaced`,
+  each instance's root once) fails, changing nothing, with error data `{unlinked}`, unless `force`, and answers `unlinked`;
+  the UI asks first (`EditorShell::RequestCreatePrefab`, `UI/CreatePrefabDialog`: the Hierarchy's and the Scene view's
+  Create Prefab and the Content Browser's drop) in `PrefabLinks::Describe`'s words (by kind and file, the entities' places
+  in the hierarchy when they are few, counts by what they follow when many, so the question stays a few lines), and
+  passes `force` only on its confirm ("Make It Anyway", for models only "Make Prefab") when the links are still those it
+  asked about (else it asks again);
   `prefab.instantiate {instances: [{parent?, components?}]}` makes many in one undo step (checked before anything is made;
   instances that give only a Transform go through `EntityTemplate::InstantiateMany` per parent, the others one by one with
   their components applied after; one version and content hash for all, `MarkSynced(root, version, hash)`);
@@ -4476,9 +4501,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   another operation's keys keep G, R and S from starting one). It moves, turns or scales the selection from where the mouse
   is: X, Y or Z constrains it to the world axis, the same key again to the primary entity's own axis, a third time frees
   it (`transform.axisX`...; with any modifiers, so Ctrl snaps meanwhile), Shift+X, Y or Z to the plane without the axis
-  (`transform.plane*`); the header names the world's Y "Y (up)" and Z "Z (front)" (Strata is Y-up with +Z to the front,
-  Blender Z-up with -Y to the front: the keys name Strata's axes, as the Inspector and the gizmo's colors do, and the
-  header warns before Enter). Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
+  (`transform.plane*`). Which axes the keys name is `ModalAxisKeys`: Strata is Y-up with +Z to the front, Blender Z-up
+  with -Y to the front, so in the Blender preset the keys name Blender's axes as glTF export maps them (X to X, Y to
+  Strata's -Z, Z to Strata's Y, also for an entity's own axes; `ModalTransform::MapKey`), unless the `Editor.Keymap`
+  preference's `BlenderAxisKeys` (on by default, version 2 of the section; a checkbox of the preset choice, shown only
+  with the Blender preset) is off (`EditorKeymapSettings::UsesBlenderAxisKeys`, read when a transform starts). A key that
+  names a negative Strata axis moves and turns along it (G Y 2 moves 2 along Strata's -Z; grid snapping snaps the
+  Strata coordinate, `SnapToGridAlong`); a scale ignores the sign. Only the keys and the header change: the gizmo, the
+  Inspector, commands and scripts stay in Strata's one frame, and the drawn line keeps the Strata axis's color
+  (`GetConstraintAxis` is Strata's axis, `GetConstraintKey` the key's). The header names both frames where they differ
+  ("Move Z (up) = Strata Y: 2 m", "Move XY = Strata X and -Z: 1, 2 m"); with Strata's keys it names the world's Y "Y
+  (up)" and Z "Z (front)", warning Blender hands before Enter. The preset choice and the launcher's question send the
+  section's whole value (`EditorKeymapSettings::WithField`), since `preferences.set` replaces it. Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
   instead of the mouse (metres, degrees or a factor, read in the classic locale: "5." and ".5" are numbers; without a
   constraint a typed move goes along X; a typed scale is 1 before a digit, so a lone minus mirrors, and 0 scales by
   0.0001; Backspace: `transform.erase`);
@@ -4504,7 +4538,11 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   pointer left it: ImGui's -FLT_MAX is no movement), draws the constraint's line in its axis color and a header strip
   across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
   `entity.duplicate` (`EditorActions::DuplicateSelection`) and, only when that made copies, moves them (Esc leaves them
-  where they were made); Alt+G, Alt+R and Alt+S clear the
+  where they were made). A confirmed move joins the duplicate's step as one undo step, "<duplicate> and Move", as
+  Blender's history has it (`UndoStack::CombineLatest`, which gives the joined step the latest step's serial, so that a
+  save point taken between the two never marks the joined state saved, and records nothing new; the group reports the
+  members' entity states joined, so recovery and a world's dirty cells follow it as one entity step), when
+  the move recorded the one step since the duplicate and the history ends with the two; Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered

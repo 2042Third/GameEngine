@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Strata
 {
@@ -91,6 +92,10 @@ namespace Strata
 		virtual void ShowRecoveryDialog() = 0;
 		// An asset in the Asset tab, which comes forward, and in the Content Browser (e.g. a toast's Show Asset).
 		virtual void ShowAsset(AssetHandle asset) = 0;
+		// Makes a prefab of entities at `path` (prefab.create, they become its instance): at once, or once the person answered
+		// the question when instances of other prefabs among them would stop following theirs (CreatePrefabDialog). `created`
+		// gets the new prefab.
+		virtual void RequestCreatePrefab(std::vector<UUID> entities, std::string path, std::function<void(AssetHandle)> created) = 0;
 
 		virtual EditorEnvironment GetEnvironment() const = 0;
 		virtual EditorAutomationState GetAutomationState() const = 0;

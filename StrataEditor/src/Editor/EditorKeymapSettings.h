@@ -2,6 +2,8 @@
 
 #include <Strata/Core/SettingsRegistry.h>
 
+#include <nlohmann/json.hpp>
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -14,8 +16,9 @@ namespace Strata
 	class EditorPreferences;
 	enum class KeymapScope : uint8_t;
 
-	// Which keymap preset the person's hands know: the Editor.Keymap preference section (Preset: "Strata" or "Blender"). A
-	// simple section with a page of its own (UI/KeymapWindow: the preset, the active map and its conflicts). The editor makes
+	// Which keymap preset the person's hands know: the Editor.Keymap preference section (Preset: "Strata" or "Blender";
+	// BlenderAxisKeys: whether the Blender preset's X, Y and Z keys name Blender's Z-up axes, on by default). A simple section
+	// with a page of its own (UI/KeymapWindow: the preset, the axis keys, the active map and its conflicts). The editor makes
 	// the chosen preset its keymap's whenever the preferences change (ApplyPreset); the launcher asks once while the section is
 	// not stored (IsChosen).
 	namespace EditorKeymapSettings
@@ -23,6 +26,7 @@ namespace Strata
 
 		inline constexpr const char* c_SettingsSection = "Editor.Keymap";
 		inline constexpr const char* c_PresetField = "Preset";
+		inline constexpr const char* c_BlenderAxisKeysField = "BlenderAxisKeys";
 
 		// The section (a user section, registered by EditorPreferences::RegisterSections). Its Preset's options are the keymap's
 		// built-in presets.
@@ -34,6 +38,12 @@ namespace Strata
 		bool IsChosen(const EditorPreferences& preferences);
 		// Makes the preferences' preset the keymap's active one when it is not already. True when it changed the keymap.
 		bool ApplyPreset(const EditorPreferences& preferences, EditorKeymap& keymap);
+		// Whether the X, Y and Z keys of a modal transform name Blender's axes (ModalAxisKeys::Blender): the keymap's active
+		// preset is Blender's and the preferences leave BlenderAxisKeys on (its default).
+		bool UsesBlenderAxisKeys(const EditorPreferences& preferences, const EditorKeymap& keymap);
+		// The section's value with one field changed and the others as the preferences hold them (defaults where unset): what
+		// preferences.set takes, which replaces the whole value.
+		nlohmann::json WithField(const EditorPreferences& preferences, std::string_view field, const nlohmann::json& value);
 
 		// An action of a preset as the lists of shortcuts show it (editor.shortcuts, Help > Keyboard Shortcuts and the Keymap
 		// page draw the same rows).

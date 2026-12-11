@@ -1,8 +1,11 @@
 #include "Editor/UndoStack.h"
 
+#include "Editor/SceneEdit.h"
+
 #include <Strata/Core/Log.h>
 
 #include <algorithm>
+#include <unordered_map>
 
 namespace Strata
 {
@@ -237,6 +240,36 @@ namespace Strata
 		return true;
 	}
 
+	bool UndoStack::CombineLatest(uint64_t firstSerial, std::string name)
+	{
+		if (m_Group || m_Position != m_Entries.size())
+			return false;
+		const std::optional<size_t> first = FindSerial(firstSerial);
+		if (!first || *first + 1 >= m_Position)
+			return false;
+		// The combined step takes the latest step's serial: a serial names the state after its step (SavePoint), and the state
+		// after the combined step is the latest's. The serials of the steps before it go with the states they named, so that a
+		// save taken among them (finishing later) never marks the combined step saved.
+		const uint64_t latestSerial = m_Entries.back().Serial;
+		Scope<EditorActionGroup> group = CreateScope<EditorActionGroup>(std::move(name));
+		for (size_t index = *first; index < m_Entries.size(); index++)
+		{
+			// What was recorded last is in the combined step now.
+			if (m_LastRecordedSerial == m_Entries[index].Serial)
+				m_LastRecordedSerial = latestSerial;
+			group->Add(std::move(m_Entries[index].Action));
+		}
+		m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(*first), m_Entries.end());
+		m_Entries.push_back({ std::move(group), latestSerial });
+		// The state after the latest step is the combined step's; those in between no longer exist.
+		if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > *first)
+			m_SavedPosition = m_SavedPosition == m_Position ? *first + 1 : c_NoSavePoint;
+		m_Position = m_Entries.size();
+		m_MergeBroken = true;
+		m_Version++;
+		return true;
+	}
+
 	std::optional<size_t> UndoStack::FindSerial(uint64_t serial) const
 	{
 		// The step just recorded is the latest: found without a search through the history.
@@ -335,8 +368,11 @@ namespace Strata
 
 	void EditorActionGroup::Add(Scope<EditorAction> action)
 	{
-		if (action)
-			m_Actions.push_back(std::move(action));
+		if (!action)
+			return;
+		m_Actions.push_back(std::move(action));
+		m_MergedBefore = nullptr;
+		m_MergedAfter = nullptr;
 	}
 
 	bool EditorActionGroup::Execute(std::string* outError)
@@ -402,10 +438,70 @@ namespace Strata
 		return member;
 	}
 
+	bool EditorActionGroup::HasOnlyEntityMembers() const
+	{
+		size_t members = 0;
+		for (const Scope<EditorAction>& action : m_Actions)
+		{
+			const SceneChangeKind kind = action->GetSceneChange();
+			if (kind == SceneChangeKind::None)
+				continue;
+			if (kind != SceneChangeKind::Entities || !action->GetEntityStates(false) || !action->GetEntityStates(true))
+				return false;
+			members++;
+		}
+		return members > 1;
+	}
+
+	void EditorActionGroup::MergeEntityStates() const
+	{
+		// The entities in the order the members first name them; before: the first member's state (the scene before the group),
+		// after: the last member's (the scene after it). A member's two lists name the same entities, so both orders agree.
+		std::vector<EntityState> before;
+		std::vector<EntityState> after;
+		std::unordered_map<UUID, size_t> indexes;
+		for (const Scope<EditorAction>& action : m_Actions)
+		{
+			if (action->GetSceneChange() == SceneChangeKind::None)
+				continue;
+			const std::vector<EntityState>& memberBefore = *action->GetEntityStates(true);
+			const std::vector<EntityState>& memberAfter = *action->GetEntityStates(false);
+			for (size_t index = 0; index < memberAfter.size(); index++)
+			{
+				const EntityState& state = memberAfter[index];
+				const auto [found, added] = indexes.try_emplace(state.ID, after.size());
+				if (added)
+				{
+					if (index < memberBefore.size())
+					{
+						before.push_back(memberBefore[index]);
+					}
+					else
+					{
+						EntityState missing;
+						missing.ID = state.ID;
+						before.push_back(std::move(missing));
+					}
+					after.push_back(state);
+				}
+				else
+				{
+					after[found->second] = state;
+				}
+			}
+		}
+		// An entity made and moved into another cell is undone from the cell it ends in.
+		SceneEdit::LinkCells(before, after);
+		m_MergedBefore = CreateRef<const std::vector<EntityState>>(std::move(before));
+		m_MergedAfter = CreateRef<const std::vector<EntityState>>(std::move(after));
+	}
+
 	SceneChangeKind EditorActionGroup::GetSceneChange() const
 	{
 		if (const EditorAction* member = GetSceneMember())
 			return member->GetSceneChange();
+		if (HasOnlyEntityMembers())
+			return SceneChangeKind::Entities;
 		const bool any = std::any_of(m_Actions.begin(), m_Actions.end(), [](const Scope<EditorAction>& action)
 		{
 			return action->GetSceneChange() != SceneChangeKind::None;
@@ -415,8 +511,13 @@ namespace Strata
 
 	Ref<const std::vector<EntityState>> EditorActionGroup::GetEntityStates(bool undone) const
 	{
-		const EditorAction* member = GetSceneMember();
-		return member ? member->GetEntityStates(undone) : nullptr;
+		if (const EditorAction* member = GetSceneMember())
+			return member->GetEntityStates(undone);
+		if (!HasOnlyEntityMembers())
+			return nullptr;
+		if (!m_MergedAfter)
+			MergeEntityStates();
+		return undone ? m_MergedBefore : m_MergedAfter;
 	}
 
 }

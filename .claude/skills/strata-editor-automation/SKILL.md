@@ -451,7 +451,9 @@ Many edits in one call and one undo step: `editor.batch {"steps": [{"command": "
 failed step undoes the ones before it unless `"atomic": false`; commands that take frames, such as `scene.open`,
 `scene.save`, `play.step` or `viewport.capture`, are refused: run them on their own).
 `prefab.create {"entities": ["<id>"], "path": "Prefabs/Block.stprefab"}` (the entities become an instance of it; `"link":
-false` leaves them alone), then
+false` leaves them alone; prefabs do not nest, so when the entities hold instances of other prefabs or models it fails
+with `unlinked: [{entity, name, path, prefab, prefabPath, model}]`, the instances that would stop following theirs, and
+an error in words you can relay: ask the person, then pass `"force": true`), then
 `prefab.instantiate {"prefab": "Prefabs/Block.stprefab", "components": {"Transform": {"Translation": [2, 0, 0]}}}`
 (returns `id`, the instance's root; many at once, in one undo step: `{"prefab", "instances": [{"components": {"Transform":
 {"Translation": [0, 0, 0]}}}, {"parent": "<id>"}, ...]}` returns `instances: [{id, entities}]`, fastest when they give only
@@ -470,7 +472,7 @@ write its older values over the newer ones) unless `"force": true`: `prefab.reve
 `prefab.unpack {"entity"}` makes its entities plain ones, `prefab.select {"entity", "asset"?}` selects the root or shows
 the prefab. While playing, revert and unpack change the running copy (their answers carry a `warning`) and apply is
 refused; while a scene is being opened, apply, revert, unpack and a linking `prefab.create` are refused like every edit. The root's transform and name always stay the instance's own. Imported models are instantiated the same way
-but cannot be applied to (unpack them, or make a prefab of the instance).
+but cannot be applied to (unpack them, or make a prefab of the instance with `"force": true`).
 
 **Placing**: `entity.create` and `prefab.instantiate` put an entity where its `Transform` says (the origin, or the
 prefab's own place, without one); the editor's own menus put new entities on the surface under the view's pivot (the
@@ -743,6 +745,15 @@ at least 640x360, within the display and, on a Retina display, even, else the ed
 compare across machines, and bring a panel to the front with `editor.showPanel` first (a closed panel or one behind
 another tab fails). Panels lie as the layout file has them: a launched editor's never are the user's, and pictures that
 must compare get their own (`--layout`, or a private `STRATA_SESSION_DIR`).
+`editor.uiInput {"events": [...], "frames"?}` gives the window input as the person would, to show an interaction in
+progress before a screenshot: `{"mouse": [x, y]}` (the window's pixels, as the screenshot's image has them),
+`{"button": "Left"}`, `{"key": "G"}` or `{"key": "Shift+D"}` (a press and a release; `"down": true` or `false` holds or
+releases), `{"wheel": 1}`, `{"text": "2"}` (keys type no text: a typed amount is text) and `{"wait": frames}`, one event
+per frame. The Scene view's keys work with the pointer over it: move it there first. With the Blender preset,
+`[{"mouse": [800, 450]}, {"key": "G"}, {"key": "Z"}, {"text": "2"}]` then `editor.screenshot` shows a move with its
+header strip; `{"key": "Enter"}` confirms it, `{"key": "Escape"}` cancels it. Nothing moves on the person's screen.
+Positions run from 0 to the width - 1 and height - 1; a call takes at most 3,600 frames. What the interface does with
+your input (a menu's command, a dialog's Discard) is journaled as yours, not the person's.
 
 **Play it (simulated input)**: while the game runs (`play.start`), the `input.*` commands press keys and buttons the way a
 player would; scripts see them through `Input::IsKeyDown/IsKeyPressed/IsKeyReleased` (also while the viewport has no focus).
