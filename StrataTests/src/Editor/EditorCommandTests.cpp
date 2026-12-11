@@ -442,6 +442,12 @@ TEST_SUITE("Editor.Commands")
 		EditorCommandResult result = harness.Commands.Execute(harness.Context, "editor.batch", { { "steps", failing } });
 		CHECK_FALSE(result.Success);
 		CHECK(result.Error.starts_with("Step 2 (entity.rename) failed: "));
+		// The error's data names the step, and for invalid parameters gives that step's own schema, not the batch's.
+		CHECK(result.ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(result.ErrorData["step"] == 2);
+		CHECK(result.ErrorData["command"] == "entity.rename");
+		CHECK(result.ErrorData["kind"] == "InvalidParameters");
+		CHECK(result.ErrorData["parameters"] == harness.Commands.Find("entity.rename")->Parameters);
 		CHECK(harness.SceneSnapshot() == before);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == position);
 		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Never"));

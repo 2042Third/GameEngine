@@ -223,7 +223,10 @@ namespace Strata
 			case EditorCommandError::UnknownCommand:
 				return RpcResult::Failure(JsonRpc::ErrorCode::MethodNotFound, result.Error);
 			case EditorCommandError::InvalidParameters:
-				// The schema lets a client correct its request without another round trip.
+				// The schema lets a client correct its request without another round trip; a command that knows better (a batch
+				// names its failing step and that step's schema) gives its own data.
+				if (result.ErrorData.is_object())
+					return RpcResult::Failure(JsonRpc::ErrorCode::InvalidParams, result.Error, result.ErrorData);
 				return RpcResult::Failure(JsonRpc::ErrorCode::InvalidParams, result.Error, { { "command", command }, { "parameters", parameterSchema } });
 			case EditorCommandError::Cancelled:
 				return RpcResult::Failure(JsonRpc::ErrorCode::Cancelled, result.Error);

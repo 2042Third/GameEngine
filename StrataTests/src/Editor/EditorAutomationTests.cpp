@@ -295,6 +295,16 @@ TEST_SUITE("Editor.Automation")
 		CHECK(cancelled.GetError().Code == JsonRpc::ErrorCode::Cancelled);
 		CHECK(cancelled.GetError().Message == "Closing");
 		CHECK(EditorAutomation::ToRpcResult(EditorCommandResult::Ok(nullptr), "x.y", {}).IsSuccess());
+		// Invalid parameters carry the command's schema, unless the command gives data of its own (a batch's failing step).
+		const nlohmann::json schema = { { "type", "object" } };
+		const RpcResult invalid = EditorAutomation::ToRpcResult(EditorCommandResult::InvalidParameters("Parameter 'x': no"), "x.y", schema);
+		CHECK(invalid.GetError().Code == JsonRpc::ErrorCode::InvalidParams);
+		CHECK(invalid.GetError().Data == nlohmann::json({ { "command", "x.y" }, { "parameters", schema } }));
+		const nlohmann::json step = { { "step", 3 }, { "command", "entity.rename" }, { "parameters", { { "type", "object" }, { "required", { "entity" } } } } };
+		const RpcResult batch = EditorAutomation::ToRpcResult(EditorCommandResult::Fail("Step 3 failed", step, EditorCommandError::InvalidParameters),
+			"editor.batch", schema);
+		CHECK(batch.GetError().Code == JsonRpc::ErrorCode::InvalidParams);
+		CHECK(batch.GetError().Data == step);
 	}
 
 	TEST_CASE("Deferred commands answer when they complete")

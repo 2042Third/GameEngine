@@ -3976,7 +3976,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   the journal records them as the batch's children; commands with `MayDefer`, unknown ones and nested batches are refused
   before anything runs (at most 1,000 steps). Their undo steps become one: `UndoStack::BeginGroup`/`EndGroup` collect what
   is recorded into an `EditorActionGroup` (applied as it comes, counted once recorded; undo and redo refused meanwhile),
-  and an atomic batch whose step fails reverts them with `CancelGroup` and fails naming the step's index. Replays
+  and an atomic batch whose step fails reverts them with `CancelGroup` and fails naming the step's index; its error's
+  data is the step's (`{step, command, kind, parameters, data}`: the step command's own schema when its parameters were
+  invalid, which `EditorAutomation::ToRpcResult` sends in place of the batch's schema). Replays
   (`BuildReplayScript`) repeat a batch's steps, with the values its references stood for, never the batch.
 
 ### Exporting games
