@@ -219,11 +219,14 @@ namespace Strata::RenderData
 		// 1 while the frame shows the culled debug view: the view's counting passes record each proxy they leave out by its size
 		// or behind what the view draws (u_CulledViewList, an entry each: c_CulledReasonShift).
 		uint32_t CulledView = 0;
-		// SceneRenderOptions::ExcludeProxyBits: proxies whose visibility bits (RenderSceneGPU's visibility buffer, by proxy)
-		// meet these are left out of the view, the cascades and the local shadow views, and give no feedback (0: none).
+		// The frame's ProxyVisibilityFilter (SceneRenderOptions::ExcludeProxyBits, RequireProxyBits): proxies whose visibility
+		// bits (RenderSceneGPU's visibility buffer, by proxy) meet ExcludeProxyBits or lack a bit of RequireProxyBits are left
+		// out of the view, the cascades and the local shadow views, and give no feedback (both 0: none, no bits read).
 		uint32_t ExcludeProxyBits = 0;
+		uint32_t RequireProxyBits = 0;
+		uint32_t Reserved[3] = {};
 	};
-	static_assert(sizeof(CullConstants) == 6 * 16 + 3 * 16 + 64 + 64 + 16 + 2 * c_CullMaxCascades * 16 + 64 + 2 * 16);
+	static_assert(sizeof(CullConstants) == 6 * 16 + 3 * 16 + 64 + 64 + 16 + 2 * c_CullMaxCascades * 16 + 64 + 3 * 16);
 
 	// An entry of the culled debug view's list (SceneRenderOptions::ShowCulled): the proxy's index in its low bits, above
 	// c_CulledReasonShift why the frame left it out (Scene/Cull.comp's ST_CULLED_* and Overlay/CulledView.vert agree).

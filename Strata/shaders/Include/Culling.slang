@@ -128,6 +128,8 @@ struct CullConstants
 	uint FirstLocalBucket;   // The dense index of the first local shadow view bucket (they come last)
 	uint CulledView;         // 1: the view's counting passes record the proxies they leave out (u_CulledViewList)
 	uint ExcludeProxyBits;   // Proxies whose u_ProxyVisibility meets these are left out (SceneRenderOptions::ExcludeProxyBits)
+	uint RequireProxyBits;   // And those whose u_ProxyVisibility lacks one of these (SceneRenderOptions::RequireProxyBits)
+	uint3 Reserved;
 };
 
 // A point or spot light's shadow view (RenderData::CullLocalShadowView).
@@ -206,11 +208,14 @@ StructuredBuffer<CullLocalShadowView> u_LocalShadowViews : register(t11);
 // its 64 bytes.
 StructuredBuffer<uint> u_ProxyVisibility : register(t12);
 
-// Whether the frame leaves the proxy out by its visibility bits (u_Cull.ExcludeProxyBits): as if it were not there. Frames that
-// exclude nothing read no bits.
+// Whether the frame leaves the proxy out by its visibility bits (ProxyVisibilityFilter: u_Cull.ExcludeProxyBits and
+// RequireProxyBits): as if it were not there. Frames that filter nothing read no bits (a branch on uniforms).
 bool IsProxyExcluded(uint proxyIndex)
 {
-	return u_Cull.ExcludeProxyBits != 0u && (u_ProxyVisibility[proxyIndex] & u_Cull.ExcludeProxyBits) != 0u;
+	if (u_Cull.ExcludeProxyBits == 0u && u_Cull.RequireProxyBits == 0u)
+		return false;
+	uint bits = u_ProxyVisibility[proxyIndex];
+	return (bits & u_Cull.ExcludeProxyBits) != 0u || (bits & u_Cull.RequireProxyBits) != u_Cull.RequireProxyBits;
 }
 
 #define ST_LOD_RELATIVE_ERROR(record) u_GeometryLODs[record].RelativeError

@@ -31,6 +31,7 @@ namespace Strata
 		uint64_t InstanceBytes = 0;  // Instance data (RenderData::InstanceData)
 		uint32_t InstanceRanges = 0; // Separate ranges of it
 		uint64_t ProxyBytes = 0;     // Culling records (RenderData::GPUProxy)
+		uint64_t VisibilityBytes = 0; // Proxies' visibility bits (RenderScene::GetProxyVisibility)
 		uint64_t PaletteBytes = 0;   // Joint matrices of posed skinned proxies
 		uint32_t NewProxies = 0;     // Proxies that became drawable (resident)
 		uint32_t MeshesChecked = 0;  // Mesh slots whose table entry was worked out again (content changes, new slots)
@@ -215,6 +216,8 @@ namespace Strata
 		// Adds runs of the marked elements (sorted, each once) as upload regions: elements close together go in one run.
 		void AddRuns(std::vector<uint32_t>& marks, nvrhi::IBuffer* buffer, const uint8_t* data, uint32_t elementSize, uint32_t gap, uint32_t* outRuns);
 		void MarkRecord(uint32_t proxy);
+		// Marks the proxy's visibility bits for the update when they differ from what the GPU holds (or `always`).
+		void MarkVisibility(const RenderScene& renderScene, uint32_t proxy, bool always);
 		void MarkInstances(uint32_t first, uint32_t count);
 		// Whether the asset tables may have to change: another manager, content changes or slot changes since the last update.
 		bool AssetTablesChanged(const RenderScene& renderScene, const Ref<AssetManagerBase>& assets) const;
@@ -258,9 +261,13 @@ namespace Strata
 		std::vector<uint32_t> m_LightMarks;
 
 		// Per proxy: its record as uploaded (or to be uploaded this update), whether it is resident, whether it waits in
-		// m_Pending, and the update that last looked at it (each proxy once per update).
+		// m_Pending, and the update that last looked at it (each proxy once per update). A changed resident proxy uploads its
+		// record and its bits only when they differ from these (a change of its bits alone uploads 4 bytes).
 		std::vector<RenderData::GPUProxy> m_Records;
-		std::vector<uint32_t> m_Visibility; // Per proxy its visibility bits as uploaded with its record
+		std::vector<uint32_t> m_Visibility; // Per proxy its visibility bits as uploaded (or to be uploaded this update)
+		// The latest update's upload failed: what the two lists above hold may not be on the GPU, so the next update (which
+		// reads the same changes again) uploads every change it reads.
+		bool m_UploadFailed = false;
 		std::vector<uint8_t> m_Resident;
 		std::vector<uint8_t> m_Queued;
 		std::vector<uint32_t> m_Seen;
@@ -313,6 +320,7 @@ namespace Strata
 		// Scratch of an update, reused.
 		std::vector<uint32_t> m_Changes;
 		std::vector<uint32_t> m_RecordMarks;
+		std::vector<uint32_t> m_VisibilityMarks;
 		std::vector<uint32_t> m_InstanceMarks;
 		std::vector<uint32_t> m_Promoted; // Proxies the update made resident
 		std::vector<std::pair<uint32_t, uint32_t>> m_PaletteRanges;

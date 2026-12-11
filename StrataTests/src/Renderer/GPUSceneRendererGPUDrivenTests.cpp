@@ -9,6 +9,7 @@
 #include "Strata/Renderer/MeshFactory.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
+#include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/Renderer/TextureStreamer.h"
 
@@ -82,8 +83,10 @@ namespace
 		SceneRenderer CPU;
 		SceneRenderer GPU;
 		DrawnCounts LastReference; // The CPU path's counts of the latest Check
-		// The debug views both paths draw in a Check (SceneRenderOptions' ShowWireframe and ShowCulled, with their colors), and
-		// the proxies both leave out (ExcludeProxyBits).
+		PathFrame LastCPU;         // The CPU path's frame of the latest Check
+		PathFrame ShownCPU;        // The CPU path's first frame of the latest CheckShownAgain
+		// The debug views both paths draw in a Check (SceneRenderOptions' ShowWireframe and ShowCulled, with their colors), the
+		// entities they outline (SelectedEntities) and those they leave out (ExcludeProxyBits, RequireProxyBits).
 		SceneRenderOptions DebugViews;
 
 		// `everyLocalShadowView`: every shadow view of every shadowed point and spot light drawn every frame (neither spread
@@ -124,7 +127,9 @@ namespace
 			options.WireframeColor = debugViews.WireframeColor;
 			options.ShowCulled = debugViews.ShowCulled;
 			options.CulledColors = debugViews.CulledColors;
+			options.SelectedEntities = debugViews.SelectedEntities;
 			options.ExcludeProxyBits = debugViews.ExcludeProxyBits;
+			options.RequireProxyBits = debugViews.RequireProxyBits;
 			options.MotionVectors = true;
 			options.PreExposure = 1.0f; // Both paths' images at one scale, whatever each one metered
 			// Both paths step the same time, so neither path's automatic exposure follows its own frame times.
@@ -165,6 +170,7 @@ namespace
 				CHECK(frame.Counts.SkinnedInstances <= reference.Counts.SkinnedInstances);
 			}
 			LastReference = reference.Counts;
+			LastCPU = reference;
 			if (GPU.GetGPUStats().OccludedCasters == 0 && GPU.GetStats().CachedCascadeMask == 0)
 			{
 				// The same casters. A caster a cascade did not draw the frame before (one the turned camera brings into its square)
@@ -200,6 +206,7 @@ namespace
 			CHECK(MaxDifference(reference.Color, frame.Color) <= 1);
 			CHECK(CountDifferentIDs(reference.IDs, frame.IDs) == 0);
 			CHECK(frame.Counts.Instances == reference.Counts.Instances);
+			ShownCPU = reference;
 			Check(scene, camera);
 			return frame;
 		}
@@ -848,7 +855,7 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Proxies a view excludes by their visibility bits are absent from its image, entity IDs and shadows on both paths, and only there")
+	TEST_CASE("Entities a view excludes by their visibility bits are absent from its image, entity IDs, outline and shadows on both paths, and only there")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -860,92 +867,188 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 		const AssetHandle groundMaterial = LitMaterial(assets, glm::vec4(0.7f, 0.7f, 0.7f, 1.0f));
 		const AssetHandle otherMaterial = LitMaterial(assets, glm::vec4(0.2f, 0.4f, 0.8f, 1.0f));
 		const AssetHandle hiddenMaterial = LitMaterial(assets, glm::vec4(0.8f, 0.3f, 0.2f, 1.0f));
-		// The scene, with or without the crate an editor view hides (made last, so that every other entity has the same handle
-		// in both): a sun and a shadowed point light both cast its shadow on the ground.
+		MaterialProperties blended;
+		blended.BaseColor = glm::vec4(0.9f, 0.8f, 0.2f, 0.45f);
+		blended.AlphaMode = MaterialAlphaMode::Blend;
+		const AssetHandle transparentMaterial = assets.AddMaterial(blended);
+		MaterialProperties transmissive;
+		transmissive.BaseColor = glm::vec4(0.8f, 0.95f, 0.9f, 1.0f);
+		transmissive.Roughness = 0.2f;
+		transmissive.Transmission = 1.0f;
+		transmissive.Thickness = 0.5f;
+		const AssetHandle glassMaterial = assets.AddMaterial(transmissive);
+		const AssetHandle tube = assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 4, .Sides = 12, .JointLength = 0.5f, .Radius = 0.15f }), "Tube");
+		TestSkinningPoses poses;
+		// The scene, with or without what an editor view hides (made last, so that every other entity has the same handle in
+		// both): an opaque crate, a transparent and a glass box, a posed skinned arm and a world-space label. A sun and a
+		// shadowed point light both cast their shadows on the ground.
+		struct Built
+		{
+			Entity Ground;
+			Entity Other;
+			std::vector<Entity> Hidden;
+		};
 		const auto build = [&](Scene& scene, bool withHidden)
 		{
+			Built built;
 			AddNeutralPostProcess(scene);
 			AddSun(scene, glm::normalize(glm::vec3(-0.5f, -1.0f, -0.3f)), 3.0f);
 			Entity lamp = AddPointLight(scene, glm::vec3(3.0f, 2.5f, 1.5f), glm::vec3(1.0f, 0.8f, 0.6f), 60.0f, 12.0f);
 			lamp.GetComponent<PointLightComponent>().CastShadows = true;
-			Entity ground = AddMesh(scene, BuiltinAssets::CubeMesh, groundMaterial, glm::vec3(0.0f, -0.5f, 0.0f), "Ground");
-			ground.GetComponent<TransformComponent>().Scale = glm::vec3(20.0f, 1.0f, 20.0f);
-			AddMesh(scene, BuiltinAssets::CubeMesh, otherMaterial, glm::vec3(-2.0f, 0.5f, 0.0f), "Other");
-			return withHidden ? AddMesh(scene, BuiltinAssets::CubeMesh, hiddenMaterial, glm::vec3(1.0f, 0.5f, 0.0f), "Hidden") : Entity();
+			built.Ground = AddMesh(scene, BuiltinAssets::CubeMesh, groundMaterial, glm::vec3(0.0f, -0.5f, 0.0f), "Ground");
+			built.Ground.GetComponent<TransformComponent>().Scale = glm::vec3(20.0f, 1.0f, 20.0f);
+			built.Other = AddMesh(scene, BuiltinAssets::CubeMesh, otherMaterial, glm::vec3(-2.0f, 0.5f, 0.0f), "Other");
+			REQUIRE(scene.RegisterService<ISkinningPoses>(poses));
+			if (!withHidden)
+				return built;
+			built.Hidden.push_back(AddMesh(scene, BuiltinAssets::CubeMesh, hiddenMaterial, glm::vec3(1.0f, 0.5f, 0.0f), "Hidden"));
+			built.Hidden.push_back(AddMesh(scene, BuiltinAssets::CubeMesh, transparentMaterial, glm::vec3(0.0f, 0.5f, 1.5f), "HiddenTransparent"));
+			built.Hidden.push_back(AddMesh(scene, BuiltinAssets::CubeMesh, glassMaterial, glm::vec3(-1.0f, 0.5f, 2.2f), "HiddenGlass"));
+			Entity arm = AddMesh(scene, tube, hiddenMaterial, glm::vec3(2.2f, 0.15f, 1.6f), "HiddenArm");
+			arm.AddComponent<SkinComponent>().Animator = arm.GetComponent<IDComponent>().ID;
+			poses.Poses[arm.GetHandle()] = BentChain(3, 1);
+			poses.Version++;
+			built.Hidden.push_back(arm);
+			Entity label = scene.CreateEntity("HiddenLabel");
+			label.GetComponent<TransformComponent>().Translation = glm::vec3(-1.0f, 2.0f, 0.5f);
+			TextComponent& text = label.AddComponent<TextComponent>();
+			text.Text = "Hidden";
+			text.ScreenSpace = false;
+			text.FontSize = 0.6f;
+			built.Hidden.push_back(label);
+			return built;
 		};
 		Scene scene;
-		const Entity hidden = build(scene, true);
+		const Built present = build(scene, true);
 		Scene absentScene;
-		build(absentScene, false);
+		const Built absent = build(absentScene, false);
+		REQUIRE(absent.Other.GetHandle() == present.Other.GetHandle());
 		const SceneCamera camera = View(glm::vec3(0.0f, 6.0f, 8.0f), glm::vec3(0.0f, 0.0f, 0.0f));
 		RenderScene& renderScene = RenderScene::Get(scene);
-		const uint32_t hiddenID = static_cast<uint32_t>(hidden.GetHandle()) + 1;
-		const auto countHidden = [hiddenID](const ReadbackImage& ids)
+		const auto countIDs = [](const ReadbackImage& ids, uint32_t wanted)
 		{
 			uint32_t count = 0;
 			for (size_t offset = 0; offset + sizeof(uint32_t) <= ids.Pixels.size(); offset += sizeof(uint32_t))
 			{
 				uint32_t id = 0;
 				std::memcpy(&id, ids.Pixels.data() + offset, sizeof(id));
-				count += id == hiddenID ? 1u : 0u;
+				count += id == wanted ? 1u : 0u;
 			}
 			return count;
 		};
-		// Frames until the point light's shadow has faded in (SceneRenderer::c_LocalShadowFadeSeconds), on both paths.
+		const uint32_t hiddenID = static_cast<uint32_t>(present.Hidden[0].GetHandle()) + 1;
+		const uint32_t groundID = static_cast<uint32_t>(present.Ground.GetHandle()) + 1;
+		// Frames until the point light's shadow has faded in (SceneRenderer::c_LocalShadowFadeSeconds) and every shadow view is
+		// drawn, on both paths: a condition, with a cap.
 		const auto settle = [&camera](Comparison& comparison, Scene& settled)
 		{
-			for (int frame = 0; frame < 30; frame++)
+			bool done = false;
+			for (int frame = 0; frame < 240 && !done; frame++)
 			{
 				Comparison::Capture(comparison.CPU, settled, camera, comparison.DebugViews);
 				Comparison::Capture(comparison.GPU, settled, camera, comparison.DebugViews);
+				done = frame >= 2;
+				for (const SceneRenderer* renderer : { &comparison.CPU, &comparison.GPU })
+				{
+					const SceneRendererStats& stats = renderer->GetStats();
+					done = done && stats.LocalShadowLights == 1 && stats.LocalShadowFading == 0 && stats.LocalShadowFadingIn == 0 && stats.LocalShadowViewsPending == 0;
+				}
 			}
+			REQUIRE(done);
 		};
+		// Selected in every view: the hidden crate and the other one (the absent scene: the other one).
+		const std::vector<Entity> selection = { present.Hidden[0], present.Other };
+		const std::vector<Entity> absentSelection = { absent.Other };
 
 		Comparison view(IndirectDrawMode::Auto);
+		view.DebugViews.SelectedEntities = selection;
 		settle(view, scene);
 		const PathFrame before = view.Check(scene, camera);
-		REQUIRE(countHidden(before.IDs) > 0);
-		REQUIRE(view.CPU.GetStats().LocalShadowLights == 1);
+		const PathFrame cpuBefore = view.LastCPU;
+		REQUIRE(countIDs(before.IDs, hiddenID) > 0);
+		CHECK(view.GPU.GetStats().Texts == 1);
 		Comparison absentView(IndirectDrawMode::Auto);
+		absentView.DebugViews.SelectedEntities = absentSelection;
 		settle(absentView, absentScene);
-		const PathFrame absent = absentView.Check(absentScene, camera);
-		REQUIRE(absent.Color.Pixels != before.Color.Pixels);
+		const PathFrame absentFrame = absentView.Check(absentScene, camera);
+		const DrawnCounts absentCounts = absentView.LastReference;
+		REQUIRE(absentFrame.Color.Pixels != before.Color.Pixels);
+		// The hidden things' shadows fall on the ground where nothing of theirs is drawn: the shadow checks below have teeth.
+		uint32_t shadowedGround = 0;
+		for (size_t pixel = 0; pixel * sizeof(uint32_t) < before.IDs.Pixels.size(); pixel++)
+		{
+			uint32_t beforeID = 0;
+			uint32_t absentID = 0;
+			std::memcpy(&beforeID, before.IDs.Pixels.data() + pixel * sizeof(uint32_t), sizeof(uint32_t));
+			std::memcpy(&absentID, absentFrame.IDs.Pixels.data() + pixel * sizeof(uint32_t), sizeof(uint32_t));
+			if (beforeID == groundID && absentID == groundID && std::memcmp(before.Color.Pixels.data() + pixel * 4, absentFrame.Color.Pixels.data() + pixel * 4, 4) != 0)
+				shadowedGround++;
+		}
+		REQUIRE(shadowedGround > 20);
 		// The game's view of the scene (it excludes nothing), beside the editor's.
 		Comparison gameView(IndirectDrawMode::Auto);
+		gameView.DebugViews.SelectedEntities = selection;
 		settle(gameView, scene);
 		const PathFrame gameBefore = gameView.Check(scene, camera);
 		CHECK(gameBefore.Color.Pixels == before.Color.Pixels);
 
-		// Hidden for editing, the editor's view leaves it out as if it were not there: the scene without it, its shadows in the
-		// sun's cascades and the point light's views gone too, and no entity ID.
-		renderScene.SetVisibilityBits(hidden.GetHandle(), ProxyVisibilityBits::EditorHidden);
-		CHECK(renderScene.GetVisibilityBits(hidden.GetHandle()) == ProxyVisibilityBits::EditorHidden);
+		// An editor view's exclusion that no entity has costs nothing and changes nothing: the cached shadows stay.
+		REQUIRE(view.GPU.GetStats().LocalShadowViewsDrawn == 0);
+		REQUIRE(view.GPU.GetStats().CachedCascadeMask != 0);
+		const uint32_t cachedCascades = view.GPU.GetStats().CachedCascadeMask;
 		view.DebugViews.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
 		PathFrame editor = view.Check(scene, camera);
-		CHECK(countHidden(editor.IDs) == 0);
-		CHECK(editor.Color.Pixels == absent.Color.Pixels);
-		CHECK(editor.IDs.Pixels == absent.IDs.Pixels);
-		CHECK(editor.Counts.Instances + 1 == before.Counts.Instances);
-		// The game's view of the same frame draws it as before, to the bit.
+		CHECK(editor.Color.Pixels == before.Color.Pixels);
+		CHECK(view.GPU.GetStats().LocalShadowViewsDrawn == 0);
+		CHECK(view.CPU.GetStats().LocalShadowViewsDrawn == 0);
+		CHECK(view.GPU.GetStats().CachedCascadeMask == cachedCascades);
+
+		// Hidden for editing, the editor's view leaves them out as if they were not there: the scene without them, their
+		// shadows in the sun's cascades and the point light's views gone too, no entity ID, no outline, no text.
+		for (const Entity& entity : present.Hidden)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		CHECK(renderScene.GetVisibilityBits(present.Hidden[0].GetHandle()) == ProxyVisibilityBits::EditorHidden);
+		editor = view.Check(scene, camera);
+		CHECK(countIDs(editor.IDs, hiddenID) == 0);
+		CHECK(editor.Color.Pixels == absentFrame.Color.Pixels);
+		CHECK(editor.IDs.Pixels == absentFrame.IDs.Pixels);
+		CHECK(view.LastCPU.Color.Pixels == absentView.LastCPU.Color.Pixels);
+		CHECK(view.LastReference.Instances == absentCounts.Instances);
+		CHECK(view.LastReference.SkinnedInstances == absentCounts.SkinnedInstances);
+		CHECK(view.LastReference.ShadowCasters == absentCounts.ShadowCasters);
+		// (The point light's casters count only in frames that draw its views: the absent scene's are cached by now, the editor
+		// view's were drawn again for the change. The image above holds their shadows.)
+		CHECK(view.GPU.GetStats().ExcludedTexts == 1);
+		CHECK(view.GPU.GetStats().Texts == 0);
+		// The game's view of the same frame draws them as before, to the bit.
 		const PathFrame game = gameView.Check(scene, camera);
 		CHECK(game.Color.Pixels == gameBefore.Color.Pixels);
 		CHECK(game.IDs.Pixels == gameBefore.IDs.Pixels);
-		CHECK(countHidden(game.IDs) > 0);
+		CHECK(countIDs(game.IDs, hiddenID) > 0);
+		CHECK(gameView.GPU.GetStats().Texts == 1);
+		CHECK(gameView.GPU.GetStats().ExcludedTexts == 0);
 
-		// Shown again by its bits (a proxy change the cached shadows follow): the image comes back to the bit.
-		renderScene.SetVisibilityBits(hidden.GetHandle(), 0);
+		// Shown again by their bits (a proxy change the cached shadows follow): the image comes back to the bit, on both paths.
+		for (const Entity& entity : present.Hidden)
+			renderScene.SetVisibilityBits(entity.GetHandle(), 0);
 		CHECK(renderScene.GetVisibilityEntityCount() == 0);
 		PathFrame shown = view.CheckShownAgain(scene, camera);
 		CHECK(shown.Color.Pixels == before.Color.Pixels);
 		CHECK(shown.IDs.Pixels == before.IDs.Pixels);
+		CHECK(view.ShownCPU.Color.Pixels == cpuBefore.Color.Pixels);
+		CHECK(view.ShownCPU.IDs.Pixels == cpuBefore.IDs.Pixels);
+		CHECK(view.LastCPU.Color.Pixels == cpuBefore.Color.Pixels);
 		// Hidden again, then the view stops excluding (a change of what the shadow caches hold): back to the bit as well.
-		renderScene.SetVisibilityBits(hidden.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		for (const Entity& entity : present.Hidden)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
 		editor = view.Check(scene, camera);
-		CHECK(editor.Color.Pixels == absent.Color.Pixels);
+		CHECK(editor.Color.Pixels == absentFrame.Color.Pixels);
 		view.DebugViews.ExcludeProxyBits = 0;
 		shown = view.CheckShownAgain(scene, camera);
 		CHECK(shown.Color.Pixels == before.Color.Pixels);
 		CHECK(shown.IDs.Pixels == before.IDs.Pixels);
+		CHECK(view.ShownCPU.Color.Pixels == cpuBefore.Color.Pixels);
+		CHECK(view.LastCPU.Color.Pixels == cpuBefore.Color.Pixels);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -966,21 +1069,19 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 		for (int index = 0; index < 5; index++)
 			crates.push_back(AddMesh(scene, BuiltinAssets::CubeMesh, material, glm::vec3(static_cast<float>(index) * 1.5f - 3.0f, 0.5f, 0.0f), "Crate"));
 		const SceneCamera camera = View(glm::vec3(0.0f, 5.0f, 7.0f), glm::vec3(0.0f));
+		// Two panes of the Scene view, each hiding what is hidden for editing.
 		Comparison first(IndirectDrawMode::Auto);
 		Comparison second(IndirectDrawMode::Auto);
-		first.DebugViews.ExcludeProxyBits = ProxyVisibilityBits::OutsideLocalView(0);
-		second.DebugViews.ExcludeProxyBits = ProxyVisibilityBits::OutsideLocalView(1);
+		first.DebugViews.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
+		second.DebugViews.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
 		const PathFrame firstBefore = first.Check(scene, camera);
 		const PathFrame secondBefore = second.Check(scene, camera);
 		CHECK(firstBefore.Color.Pixels == secondBefore.Color.Pixels);
 
-		// The second view isolates the middle crate: every other one is outside its local view.
+		// The second pane isolates the middle crate: only it is marked, and the pane requires the mark.
 		RenderScene& renderScene = RenderScene::Get(scene);
-		for (size_t index = 0; index < crates.size(); index++)
-		{
-			if (index != 2)
-				renderScene.SetVisibilityBits(crates[index].GetHandle(), ProxyVisibilityBits::OutsideLocalView(1));
-		}
+		renderScene.SetVisibilityBits(crates[2].GetHandle(), ProxyVisibilityBits::InLocalView(1));
+		second.DebugViews.RequireProxyBits = ProxyVisibilityBits::InLocalView(1);
 		const PathFrame firstAfter = first.Check(scene, camera);
 		const PathFrame secondAfter = second.Check(scene, camera);
 		CHECK(firstAfter.Color.Pixels == firstBefore.Color.Pixels);
@@ -988,18 +1089,30 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 		CHECK(secondAfter.Color.Pixels != secondBefore.Color.Pixels);
 		CHECK(secondAfter.Counts.Instances == 1);
 
-		// An entity's bits reach a proxy made after them (its mesh renderer added later), and leave with ClearVisibilityBits.
+		// A proxy made while the second pane leaves it out (no mark) is never seen by that pane, so only the GPU path's second
+		// phases (CullSecondPhase, CullShadowSecondPhase) can draw it: this arms their exclusion.
 		Entity late = scene.CreateEntity("Late");
 		late.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 2.0f);
-		renderScene.SetVisibilityBits(late.GetHandle(), ProxyVisibilityBits::OutsideLocalView(1));
 		late.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
 		CHECK(second.Check(scene, camera).Counts.Instances == 1);
 		CHECK(first.CheckShownAgain(scene, camera).Counts.Instances == 6);
+		// An entity's bits reach a proxy made after them (its mesh renderer added later).
+		Entity marked = scene.CreateEntity("Marked");
+		marked.GetComponent<TransformComponent>().Translation = glm::vec3(1.5f, 0.5f, 2.0f);
+		renderScene.SetVisibilityBits(marked.GetHandle(), ProxyVisibilityBits::InLocalView(1));
+		marked.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		CHECK(second.CheckShownAgain(scene, camera).Counts.Instances == 2);
+		CHECK(first.CheckShownAgain(scene, camera).Counts.Instances == 7);
 		std::string error;
 		CHECK_MESSAGE(renderScene.Validate(&error), error);
+		// Cleared while the pane still requires its mark: nothing has it, so the pane draws nothing; leaving the local view
+		// draws everything again.
 		renderScene.ClearVisibilityBits();
 		CHECK(renderScene.GetVisibilityEntityCount() == 0);
-		CHECK(second.CheckShownAgain(scene, camera).Counts.Instances == 6);
+		CHECK(second.Check(scene, camera).Counts.Instances == 0);
+		second.DebugViews.RequireProxyBits = 0;
+		CHECK(second.CheckShownAgain(scene, camera).Counts.Instances == 7);
+		CHECK(first.Check(scene, camera).Counts.Instances == 7);
 		CHECK_MESSAGE(renderScene.Validate(&error), error);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

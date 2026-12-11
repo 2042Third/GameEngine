@@ -2370,7 +2370,7 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
 - **The GPU copy** (`Renderer/RenderSceneGPU.h`). The instances, the palettes and a 64-byte culling record per proxy
   (`RenderData::GPUProxy`: local and world bounds, instance range, mesh slot, flags), with the proxies' editor visibility
   bits in a buffer beside them (`RenderScene::SetVisibilityBits`; frames leave out what meets
-  `SceneRenderOptions::ExcludeProxyBits` on both paths), live in buffers of a mirror per
+  `SceneRenderOptions::ExcludeProxyBits` or lacks `RequireProxyBits`, on both paths), live in buffers of a mirror per
   render scene, which every renderer of the scene shares (`Renderer::GetRenderSceneGPUs`, keyed by
   `RenderScene::GetId`, not in the registry context: scenes die on background jobs). `Update` follows the three change
   logs and uploads what changed through staging (`GPUUploadQueue::RecordSceneUpload`, counted as the frame's

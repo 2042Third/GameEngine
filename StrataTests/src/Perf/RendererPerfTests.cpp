@@ -581,6 +581,126 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Render cost of 100,000 cubes in an editor view that leaves out what is hidden for editing, on both paths")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		// Render100kCubes' scene in a Scene view's renderer, which always asks to leave out what is hidden for editing
+		// (SceneRenderOptions::ExcludeProxyBits): with nothing hidden (the mask is then free: no proxy has the bit) and with
+		// one cube in a hundred hidden, on the GPU-driven path and on the CPU's (GPUDrivenMode::Off). Provisional: the
+		// reference machine sets the budgets.
+		constexpr size_t c_Count = 100'000;
+		Scene scene("EditorHiddenCubes");
+		Perf::AddCameraAndLight(scene);
+		const std::vector<Entity> cubes = Perf::CreateCubeGrid(scene, c_Count);
+		RenderScene& renderScene = RenderScene::Get(scene);
+		const SceneCamera camera = GridView(c_Count);
+		SceneRenderOptions options;
+		options.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
+		const bool measuresGPU = Perf::MeasuresGPU();
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Auto, GPUDrivenMode::Off })
+		{
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.GPUDriven = mode;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Width, c_Height);
+			for (const bool hiding : { false, true })
+			{
+				CAPTURE(hiding);
+				for (size_t index = 0; index < cubes.size(); index += 100)
+					renderScene.SetVisibilityBits(cubes[index].GetHandle(), hiding ? ProxyVisibilityBits::EditorHidden : 0u);
+				const size_t hidden = hiding ? (c_Count + 99) / 100 : 0;
+				const std::string key = std::string("PerfGPU.Renderer.Render100kCubesEditorHidden") + (mode == GPUDrivenMode::Off ? "CPUPath" : "")
+					+ (hiding ? "1Percent" : "");
+				std::vector<std::string> keys = { key };
+				if (measuresGPU)
+					keys.push_back(key + "GPU");
+				Perf::CheckBudgetsConfirmed(keys, [&]
+				{
+					const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&]
+					{
+						REQUIRE(renderer.Render(scene, camera, nullptr, options));
+					});
+					MESSAGE(key, ": ", measurement.CPU.MedianMs, " ms median, GPU ", measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy (",
+						std::string(renderer.GetStats().GPUDriven ? "GPU-driven, " : "CPU path, "), hidden, " hidden)");
+					CHECK(renderer.GetStats().GPUDriven == (mode != GPUDrivenMode::Off));
+					CHECK(GetDrawnCounts(renderer).Instances == c_Count - hidden);
+					Perf::MetricValues values { { key, measurement.CPU.MedianMs } };
+					if (measuresGPU)
+						values.emplace(key + "GPU", Perf::MeasureGPU(measurement));
+					return values;
+				});
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Main-thread cost of hiding and showing 10,000 of 100,000 cubes, and of the frame that follows")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		// Hide (H) on a tenth of Render100kCubes' scene, then showing it again: the marking (RenderScene::SetVisibilityBits
+		// on each entity) and the next frame of a Scene view and of a Game view beside it (which excludes nothing), whose GPU
+		// copy uploads only the changed bits. Provisional: the reference machine sets the budgets.
+		constexpr size_t c_Count = 100'000;
+		constexpr size_t c_Hidden = 10'000;
+		Scene scene("HideTenth");
+		Perf::AddCameraAndLight(scene);
+		const std::vector<Entity> cubes = Perf::CreateCubeGrid(scene, c_Count);
+		RenderScene& renderScene = RenderScene::Get(scene);
+		const SceneCamera camera = GridView(c_Count);
+		SceneRenderer sceneView(Perf::MeasuredRendererSpecification());
+		SceneRenderer gameView(Perf::MeasuredRendererSpecification());
+		sceneView.SetViewportSize(c_Width, c_Height);
+		gameView.SetViewportSize(c_Width, c_Height);
+		SceneRenderOptions editorOptions;
+		editorOptions.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
+		const auto frame = [&]()
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			REQUIRE(sceneView.Render(scene, camera, nullptr, editorOptions));
+			REQUIRE(gameView.Render(scene, camera));
+			gpu.GetDevice().EndFrame();
+		};
+		for (int warmup = 0; warmup < c_WarmupFrames; warmup++)
+			frame();
+		const std::string key = "PerfGPU.Renderer.Hide10kOf100k";
+		Perf::CheckBudgetsConfirmed({ key, key + "Frame" }, [&]
+		{
+			std::vector<double> marking;
+			std::vector<double> frames;
+			for (int round = 0; round < 10; round++)
+			{
+				const bool hiding = round % 2 == 0;
+				const auto start = std::chrono::steady_clock::now();
+				for (size_t index = 0; index < c_Hidden; index++)
+					renderScene.SetVisibilityBits(cubes[index * (c_Count / c_Hidden)].GetHandle(), hiding ? ProxyVisibilityBits::EditorHidden : 0u);
+				marking.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+				const auto frameStart = std::chrono::steady_clock::now();
+				frame();
+				frames.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count());
+				// The scene view's GPU copy took the bits alone (the game view shares the copy): no record, 4 bytes a proxy over
+				// the changed range (changes a few proxies apart merge into one copy).
+				CHECK(sceneView.GetStats().ProxyBytesUploaded == 0);
+				CHECK(sceneView.GetStats().VisibilityBytesUploaded >= c_Hidden * sizeof(uint32_t));
+				CHECK(sceneView.GetStats().VisibilityBytesUploaded <= c_Count * sizeof(uint32_t));
+				CHECK(GetDrawnCounts(sceneView).Instances == (hiding ? c_Count - c_Hidden : c_Count));
+				CHECK(GetDrawnCounts(gameView).Instances == c_Count);
+			}
+			std::sort(marking.begin(), marking.end());
+			std::sort(frames.begin(), frames.end());
+			MESSAGE(key, ": marking ", marking[marking.size() / 2], " ms median, ", marking.back(), " ms slowest; the frame after (both views) ",
+				frames[frames.size() / 2], " ms median, ", frames.back(), " ms slowest");
+			return Perf::MetricValues { { key, marking[marking.size() / 2] }, { key + "Frame", frames[frames.size() / 2] } };
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("32,768 moving cubes cost a step frame's proxy work in every interpolated frame")
 	{
 		// The cube grid, each cube moved every fixed step (1/64 s) as physics writes its poses back, under the sun's shadows. A

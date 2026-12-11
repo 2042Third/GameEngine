@@ -318,6 +318,15 @@ namespace Strata
 		m_RecordMarks.push_back(proxy);
 	}
 
+	void RenderSceneGPU::MarkVisibility(const RenderScene& renderScene, uint32_t proxy, bool always)
+	{
+		const uint32_t bits = renderScene.GetProxyVisibility(proxy);
+		if (!always && !m_UploadFailed && bits == m_Visibility[proxy])
+			return;
+		m_Visibility[proxy] = bits;
+		m_VisibilityMarks.push_back(proxy);
+	}
+
 	void RenderSceneGPU::MarkInstances(uint32_t first, uint32_t count)
 	{
 		for (uint32_t index = 0; index < count; index++)
@@ -674,6 +683,7 @@ namespace Strata
 			m_UpdateStamp = 1;
 		}
 		m_RecordMarks.clear();
+		m_VisibilityMarks.clear();
 		m_InstanceMarks.clear();
 		m_Regions.clear();
 		m_Promoted.clear();
@@ -696,8 +706,12 @@ namespace Strata
 			{
 				// Its record is cleared at once; a proxy that takes its index later is a new one.
 				m_Records[proxy] = RenderData::GPUProxy {};
-				m_Visibility[proxy] = 0;
 				MarkRecord(proxy);
+				if (m_Visibility[proxy] != 0 || m_UploadFailed)
+				{
+					m_Visibility[proxy] = 0;
+					m_VisibilityMarks.push_back(proxy);
+				}
 				m_Resident[proxy] = 0;
 				continue;
 			}
@@ -707,9 +721,14 @@ namespace Strata
 				m_InstanceOwners[first + index] = proxy;
 			if (m_Resident[proxy])
 			{
-				m_Records[proxy] = MakeRecord(renderScene, proxy);
-				m_Visibility[proxy] = renderScene.GetProxyVisibility(proxy);
-				MarkRecord(proxy);
+				// What differs from the GPU's copy uploads: a proxy hidden or shown for editing sends its bits alone.
+				const RenderData::GPUProxy record = MakeRecord(renderScene, proxy);
+				if (m_UploadFailed || std::memcmp(&record, &m_Records[proxy], sizeof(record)) != 0)
+				{
+					m_Records[proxy] = record;
+					MarkRecord(proxy);
+				}
+				MarkVisibility(renderScene, proxy, false);
 			}
 			else if (!m_Queued[proxy])
 			{
@@ -759,8 +778,8 @@ namespace Strata
 			m_Resident[proxy] = 1;
 			m_Promoted.push_back(proxy);
 			m_Records[proxy] = MakeRecord(renderScene, proxy);
-			m_Visibility[proxy] = renderScene.GetProxyVisibility(proxy);
 			MarkRecord(proxy);
+			MarkVisibility(renderScene, proxy, true);
 			MarkInstances(renderScene.GetFirstInstance(proxy), count);
 			update.NewProxies++;
 			m_PendingHead++;
@@ -857,8 +876,10 @@ namespace Strata
 		AddRuns(m_RecordMarks, m_Proxies.Buffer, reinterpret_cast<const uint8_t*>(m_Records.data()), sizeof(RenderData::GPUProxy), c_RecordRunGap, nullptr);
 		for (size_t index = recordRegions; index < m_Regions.size(); index++)
 			update.ProxyBytes += m_Regions[index].Size;
-		// Each record's visibility bits beside it (the marks are sorted and unique now; ProxyBytes counts the records alone).
-		AddRuns(m_RecordMarks, m_ProxyVisibility.Buffer, reinterpret_cast<const uint8_t*>(m_Visibility.data()), sizeof(uint32_t), c_RecordRunGap, nullptr);
+		const size_t visibilityRegions = m_Regions.size();
+		AddRuns(m_VisibilityMarks, m_ProxyVisibility.Buffer, reinterpret_cast<const uint8_t*>(m_Visibility.data()), sizeof(uint32_t), c_RecordRunGap, nullptr);
+		for (size_t index = visibilityRegions; index < m_Regions.size(); index++)
+			update.VisibilityBytes += m_Regions[index].Size;
 		const size_t instanceRegions = m_Regions.size();
 		AddRuns(m_InstanceMarks, m_Instances.Buffer, reinterpret_cast<const uint8_t*>(instances.data()), sizeof(RenderData::InstanceData), c_InstanceRunGap,
 			&update.InstanceRanges);
@@ -873,6 +894,7 @@ namespace Strata
 		m_Device->executeCommandList(m_CommandList);
 		if (uploaded)
 			RecordWrites();
+		m_UploadFailed = !uploaded;
 		m_Regions.clear();
 		if (!uploaded)
 		{

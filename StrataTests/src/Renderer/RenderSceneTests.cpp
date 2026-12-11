@@ -1084,6 +1084,7 @@ TEST_SUITE("Renderer.RenderScene")
 		CHECK(renderScene.GetProxyVisibility(proxyB) == 0);
 		CHECK(renderScene.GetVisibilityVersion() != version);
 		CHECK(renderScene.GetVisibilityEntityCount() == 1);
+		CHECK(renderScene.GetVisibilityBitsInUse() == ProxyVisibilityBits::EditorHidden);
 		std::vector<uint32_t> changes;
 		REQUIRE(renderScene.GetProxyChanges(reader.Version, changes));
 		CHECK(changes == std::vector<uint32_t> { proxyA });
@@ -1098,13 +1099,14 @@ TEST_SUITE("Renderer.RenderScene")
 		CheckProxies(renderScene);
 
 		// An entity without a proxy keeps its bits for the proxy it gets, through its mesh renderer's removal and return.
-		renderScene.SetVisibilityBits(later.GetHandle(), ProxyVisibilityBits::OutsideLocalView(2));
-		CHECK(renderScene.GetVisibilityBits(later.GetHandle()) == ProxyVisibilityBits::OutsideLocalView(2));
+		renderScene.SetVisibilityBits(later.GetHandle(), ProxyVisibilityBits::InLocalView(2));
+		CHECK(renderScene.GetVisibilityBits(later.GetHandle()) == ProxyVisibilityBits::InLocalView(2));
+		CHECK(renderScene.GetVisibilityBitsInUse() == (ProxyVisibilityBits::EditorHidden | ProxyVisibilityBits::InLocalView(2)));
 		later.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
 		renderScene.Sync(nullptr);
 		uint32_t proxyLater = renderScene.FindProxy(later.GetHandle());
 		REQUIRE(proxyLater != RenderScene::c_InvalidIndex);
-		CHECK(renderScene.GetProxyVisibility(proxyLater) == ProxyVisibilityBits::OutsideLocalView(2));
+		CHECK(renderScene.GetProxyVisibility(proxyLater) == ProxyVisibilityBits::InLocalView(2));
 		CheckProxies(renderScene);
 		later.RemoveComponent<MeshRendererComponent>();
 		renderScene.Sync(nullptr);
@@ -1114,7 +1116,7 @@ TEST_SUITE("Renderer.RenderScene")
 		renderScene.Sync(nullptr);
 		proxyLater = renderScene.FindProxy(later.GetHandle());
 		REQUIRE(proxyLater != RenderScene::c_InvalidIndex);
-		CHECK(renderScene.GetProxyVisibility(proxyLater) == ProxyVisibilityBits::OutsideLocalView(2));
+		CHECK(renderScene.GetProxyVisibility(proxyLater) == ProxyVisibilityBits::InLocalView(2));
 		reader.Update(renderScene);
 		reader.Check(renderScene);
 
@@ -1123,7 +1125,7 @@ TEST_SUITE("Renderer.RenderScene")
 		RenderScene* clone = RenderScene::Find(*copy);
 		REQUIRE(clone != nullptr);
 		CHECK(clone->GetProxyVisibility(proxyA) == ProxyVisibilityBits::EditorHidden);
-		CHECK(clone->GetVisibilityBits(later.GetHandle()) == ProxyVisibilityBits::OutsideLocalView(2));
+		CHECK(clone->GetVisibilityBits(later.GetHandle()) == ProxyVisibilityBits::InLocalView(2));
 		clone->SetVisibilityBits(b.GetHandle(), ProxyVisibilityBits::EditorHidden);
 		CHECK(renderScene.GetProxyVisibility(proxyB) == 0);
 		clone->Sync(nullptr);
@@ -1132,11 +1134,78 @@ TEST_SUITE("Renderer.RenderScene")
 		// Cleared: every proxy shows again, each logged.
 		renderScene.ClearVisibilityBits();
 		CHECK(renderScene.GetVisibilityEntityCount() == 0);
+		CHECK(renderScene.GetVisibilityBitsInUse() == 0);
 		CHECK(renderScene.GetProxyVisibility(proxyA) == 0);
 		CHECK(renderScene.GetProxyVisibility(proxyLater) == 0);
 		reader.Update(renderScene);
 		reader.Check(renderScene);
 		CheckProxies(renderScene);
+	}
+
+	TEST_CASE("An entity's visibility bits go with it when it is destroyed, and an index recycled later starts without them")
+	{
+		Ref<Scene> scene = CreateRef<Scene>("VisibilityDestroyed");
+		Entity hidden = AddCube(*scene, glm::vec3(0.0f));
+		Entity label = scene->CreateEntity("Label"); // No mesh renderer: bits without a proxy (a world-space text)
+		RenderScene& renderScene = RenderScene::Get(*scene);
+		renderScene.Sync(nullptr);
+		renderScene.SetVisibilityBits(hidden.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		renderScene.SetVisibilityBits(label.GetHandle(), ProxyVisibilityBits::EditorHidden | ProxyVisibilityBits::InLocalView(1));
+		CHECK(renderScene.GetVisibilityEntityCount() == 2);
+		CHECK(renderScene.GetVisibilityBitsInUse() == (ProxyVisibilityBits::EditorHidden | ProxyVisibilityBits::InLocalView(1)));
+
+		// Destroyed: its bits go with it, and the bits it alone had are no longer in use.
+		const entt::entity hiddenHandle = hidden.GetHandle();
+		const entt::entity labelHandle = label.GetHandle();
+		scene->DestroyEntity(hidden);
+		renderScene.Sync(nullptr);
+		CHECK(renderScene.GetVisibilityEntityCount() == 1);
+		CHECK(renderScene.GetVisibilityBits(hiddenHandle) == 0);
+		CHECK(renderScene.GetVisibilityBitsInUse() == (ProxyVisibilityBits::EditorHidden | ProxyVisibilityBits::InLocalView(1)));
+		scene->DestroyEntity(label);
+		CHECK(renderScene.GetVisibilityEntityCount() == 0);
+		CHECK(renderScene.GetVisibilityBitsInUse() == 0);
+		// A dead entity gets none.
+		renderScene.SetVisibilityBits(hiddenHandle, ProxyVisibilityBits::EditorHidden);
+		CHECK(renderScene.GetVisibilityEntityCount() == 0);
+
+		// New entities take the freed indices: they and their proxies start without bits.
+		const Entity first = AddCube(*scene, glm::vec3(1.0f, 0.0f, 0.0f));
+		const Entity second = AddCube(*scene, glm::vec3(2.0f, 0.0f, 0.0f));
+		const auto sameIndex = [](entt::entity a, entt::entity b) { return entt::to_entity(a) == entt::to_entity(b); };
+		CHECK((sameIndex(first.GetHandle(), hiddenHandle) || sameIndex(second.GetHandle(), hiddenHandle)));
+		CHECK((sameIndex(first.GetHandle(), labelHandle) || sameIndex(second.GetHandle(), labelHandle)));
+		renderScene.Sync(nullptr);
+		for (const Entity& entity : { first, second })
+		{
+			CHECK(renderScene.GetVisibilityBits(entity.GetHandle()) == 0);
+			const uint32_t proxy = renderScene.FindProxy(entity.GetHandle());
+			REQUIRE(proxy != RenderScene::c_InvalidIndex);
+			CHECK(renderScene.GetProxyVisibility(proxy) == 0);
+		}
+		CheckProxies(renderScene);
+	}
+
+	TEST_CASE("A visibility filter leaves out what has an excluded bit or lacks a required one; local views past the fourth have no bit")
+	{
+		static_assert(ProxyVisibilityBits::InLocalView(0) == 1u << 1);
+		static_assert(ProxyVisibilityBits::InLocalView(3) == 1u << 4);
+		CHECK(ProxyVisibilityBits::InLocalView(ProxyVisibilityBits::LocalViewCount) == 0);
+		CHECK(ProxyVisibilityBits::InLocalView(31) == 0);
+		CHECK(ProxyVisibilityBits::InLocalView(1000) == 0);
+		CHECK((ProxyVisibilityBits::EditorHidden & ProxyVisibilityBits::InLocalView(0)) == 0);
+
+		const ProxyVisibilityFilter none;
+		CHECK_FALSE(none.IsActive());
+		CHECK_FALSE(none.Excludes(ProxyVisibilityBits::EditorHidden));
+		// A pane in local view 1 that hides what is hidden for editing.
+		const ProxyVisibilityFilter local { ProxyVisibilityBits::EditorHidden, ProxyVisibilityBits::InLocalView(1) };
+		CHECK(local.IsActive());
+		CHECK(local.Excludes(0));
+		CHECK(local.Excludes(ProxyVisibilityBits::InLocalView(0)));
+		CHECK_FALSE(local.Excludes(ProxyVisibilityBits::InLocalView(1)));
+		CHECK_FALSE(local.Excludes(ProxyVisibilityBits::InLocalView(1) | ProxyVisibilityBits::InLocalView(2)));
+		CHECK(local.Excludes(ProxyVisibilityBits::InLocalView(1) | ProxyVisibilityBits::EditorHidden));
 	}
 
 	TEST_CASE("A copied scene gets a clone of its render scene with the same indices, and each diverges on its own")

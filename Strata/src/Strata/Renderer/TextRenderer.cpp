@@ -5,6 +5,7 @@
 #include "Strata/Renderer/DebugDraw.h"
 #include "Strata/Renderer/Font.h"
 #include "Strata/Renderer/FontAtlasCache.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneOverlay.h"
@@ -100,7 +101,7 @@ namespace Strata
 	}
 
 	bool TextRenderer::Prepare(Scene& scene, const glm::uvec2& viewportSize, bool drawScreenSpace, const glm::vec3& cameraPosition, nvrhi::ICommandList* commandList,
-		TextRenderStats& outStats, const SceneScreenView& screenView)
+		TextRenderStats& outStats, const SceneScreenView& screenView, const ProxyVisibilityFilter& visibility, const RenderScene* renderScene)
 	{
 		// World-space text is placed where its entity is drawn (a no-op after the render scene's sync of the frame).
 		scene.UpdateDrawnTransforms();
@@ -125,6 +126,11 @@ namespace Strata
 			if (text.ScreenSpace && !drawScreenSpace)
 			{
 				outStats.HiddenScreenSpaceTexts++;
+				continue;
+			}
+			if (!text.ScreenSpace && renderScene && visibility.IsActive() && visibility.Excludes(renderScene->GetVisibilityBits(entity)))
+			{
+				outStats.ExcludedTexts++;
 				continue;
 			}
 

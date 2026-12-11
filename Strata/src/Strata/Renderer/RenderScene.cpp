@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -139,6 +140,7 @@ namespace Strata
 		registry.on_destroy<SkinComponent>().connect<&RenderScene::OnSkinChanged>(*this);
 		registry.on_construct<LightSurfaceComponent>().connect<&RenderScene::OnLightSurfaceChanged>(*this);
 		registry.on_destroy<LightSurfaceComponent>().connect<&RenderScene::OnLightSurfaceChanged>(*this);
+		registry.on_destroy<IDComponent>().connect<&RenderScene::OnEntityDestroyed>(*this);
 		m_Lights.Connect(registry);
 	}
 
@@ -159,7 +161,8 @@ namespace Strata
 			&RenderScene::m_LocalBounds, &RenderScene::m_WorldBounds, &RenderScene::m_MeshHandles, &RenderScene::m_MeshSlots,
 			&RenderScene::m_MeshUserPositions, &RenderScene::m_MaterialOverrides, &RenderScene::m_OverrideSlots, &RenderScene::m_OverrideUserPositions,
 			&RenderScene::m_FirstInstances, &RenderScene::m_InstanceCounts, &RenderScene::m_ProxyByEntityIndex, &RenderScene::m_PendingPositions,
-			&RenderScene::m_Index, &RenderScene::m_Instances, &RenderScene::m_ProxyLoggedVersions, &RenderScene::m_SkinIndices);
+			&RenderScene::m_Index, &RenderScene::m_Instances, &RenderScene::m_ProxyLoggedVersions, &RenderScene::m_SkinIndices,
+			&RenderScene::m_VisibilityByEntityIndex);
 		clone->m_Id = s_NextRenderSceneId.fetch_add(1, std::memory_order_relaxed);
 		clone->m_Scene = &destination;
 		clone->m_CloneSource = from->m_Id;
@@ -270,16 +273,31 @@ namespace Strata
 	{
 		if (entity == entt::null)
 			return;
-		const auto found = m_VisibilityByEntity.find(entity);
-		const uint32_t previous = found != m_VisibilityByEntity.end() ? found->second : 0u;
+		const size_t index = static_cast<size_t>(entt::to_entity(entity));
+		const bool held = index < m_VisibilityByEntityIndex.size() && m_VisibilityByEntityIndex[index].Entity == entity;
+		const uint32_t previous = held ? m_VisibilityByEntityIndex[index].Bits : 0u;
 		if (previous == bits)
 			return;
+		// A dead entity gets no bits (its entry would outlive it); clearing needs no living entity (OnEntityDestroyed).
+		if (bits != 0 && !m_Scene->GetRegistry().valid(entity))
+			return;
+		if (index >= m_VisibilityByEntityIndex.size())
+			m_VisibilityByEntityIndex.resize(index + 1);
+		EntityVisibility& entry = m_VisibilityByEntityIndex[index];
+		if (!held && entry.Entity != entt::null)
+		{
+			// The index's earlier entity is gone without its destruction being seen (only a registry cleared without its
+			// signals): its bits go now.
+			CountVisibilityBits(entry.Bits, -1);
+			m_VisibilityEntityCount--;
+		}
+		CountVisibilityBits(previous, -1);
+		CountVisibilityBits(bits, 1);
+		if (previous == 0)
+			m_VisibilityEntityCount++;
 		if (bits == 0)
-			m_VisibilityByEntity.erase(found);
-		else if (found != m_VisibilityByEntity.end())
-			found->second = bits;
-		else
-			m_VisibilityByEntity.emplace(entity, bits);
+			m_VisibilityEntityCount--;
+		entry = bits != 0 ? EntityVisibility { entity, bits } : EntityVisibility {};
 		m_VisibilityVersion++;
 		const uint32_t proxy = FindProxy(entity);
 		if (proxy != c_InvalidIndex)
@@ -291,24 +309,53 @@ namespace Strata
 
 	uint32_t RenderScene::GetVisibilityBits(entt::entity entity) const
 	{
-		const auto found = m_VisibilityByEntity.find(entity);
-		return found != m_VisibilityByEntity.end() ? found->second : 0u;
+		const size_t index = static_cast<size_t>(entt::to_entity(entity));
+		if (entity == entt::null || index >= m_VisibilityByEntityIndex.size())
+			return 0;
+		const EntityVisibility& entry = m_VisibilityByEntityIndex[index];
+		return entry.Entity == entity ? entry.Bits : 0u;
 	}
 
 	void RenderScene::ClearVisibilityBits()
 	{
-		if (m_VisibilityByEntity.empty())
+		if (m_VisibilityByEntityIndex.empty())
 			return;
-		for (const auto& [entity, bits] : m_VisibilityByEntity)
+		for (const EntityVisibility& entry : m_VisibilityByEntityIndex)
 		{
-			const uint32_t proxy = FindProxy(entity);
+			if (entry.Entity == entt::null)
+				continue;
+			const uint32_t proxy = FindProxy(entry.Entity);
 			if (proxy == c_InvalidIndex)
 				continue;
 			m_ProxyVisibility[proxy] = 0;
 			RecordProxyChange(proxy);
 		}
-		m_VisibilityByEntity.clear();
+		m_VisibilityByEntityIndex.clear();
+		m_VisibilityEntityCount = 0;
+		m_VisibilityBitEntities = {};
+		m_VisibilityBitsInUse = 0;
 		m_VisibilityVersion++;
+	}
+
+	void RenderScene::OnEntityDestroyed(entt::registry&, entt::entity entity)
+	{
+		if (m_VisibilityEntityCount > 0)
+			SetVisibilityBits(entity, 0);
+	}
+
+	void RenderScene::CountVisibilityBits(uint32_t bits, int sign)
+	{
+		while (bits != 0)
+		{
+			const int bit = std::countr_zero(bits);
+			bits &= bits - 1;
+			uint32_t& entities = m_VisibilityBitEntities[static_cast<size_t>(bit)];
+			entities = sign > 0 ? entities + 1 : entities - 1;
+			if (entities == 0)
+				m_VisibilityBitsInUse &= ~(1u << bit);
+			else
+				m_VisibilityBitsInUse |= 1u << bit;
+		}
 	}
 
 	glm::mat4 RenderScene::GetWorldTransform(uint32_t proxy) const

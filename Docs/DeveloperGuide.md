@@ -5837,18 +5837,27 @@ lights, Post Process and the sky), and never a resolution below the output's.
   stale data that the CPU path does not. Data a feature adds per instance goes into a buffer of its own, parallel to the
   instances (as the LOD cross-fades' `RenderData::LODFadeState` per instance), so `RenderData::InstanceData`, which every
   pass reads per instance, stays 64 bytes.
-- **Visibility bits** (`RenderScene::SetVisibilityBits`, `ProxyVisibilityBits`): the editor marks entities hidden for
-  editing (`EditorHidden`) or outside the local view of one of its four views (`OutsideLocalView(view)`). The bits are
-  kept per entity (an entity without a proxy keeps them for the proxy it gets, a clone keeps them) and copied onto its
-  proxy (`GetProxyVisibility`), whose change is a logged proxy change; the GPU copy keeps them in a buffer parallel to the
-  proxies' records (`RenderSceneGPU::GetProxyVisibilityBuffer`, `Cull.comp`'s `t12`), so `GPUProxy` stays 64 bytes. A frame
-  leaves out the proxies whose bits meet `SceneRenderOptions::ExcludeProxyBits` as if they were not in the scene, on both
-  paths alike: not drawn, not in the entity IDs (no outline either), casting no shadow in the sun's cascades or the point
-  and spot lights' views, and neither requested nor prefetched. A game view, captures and thumbnails pass 0 and draw
-  everything; GI's voxels and reflection probes' captures still see what an editor view hides (they are the world's
-  light, not the view's). The option is part of what the cached cascades and local shadow views compare, and bit
-  changes reach them through the proxy log, so turning hiding off restores the image to the bit. With 0 (nothing
-  excluded) the CPU path tests no proxy and `Cull.comp` reads no bits (a branch on a uniform).
+- **Visibility bits** (`RenderScene::SetVisibilityBits`, `Renderer/ProxyVisibility.h`): the editor marks entities
+  hidden for editing (`EditorHidden`) or in the local view of one of its four views (`InLocalView(view)`: local view
+  marks only what it isolates, never the rest of the scene). The bits are kept per live entity, in a vector by entity
+  index (an entity without a proxy keeps them for the proxy it gets, a clone keeps them, a destroyed entity's go with it
+  and a recycled index starts without them; the editor keeps its own record by UUID for undo and reloads), and copied
+  onto its proxy (`GetProxyVisibility`), whose change is a logged proxy change; the GPU copy keeps them in a buffer
+  parallel to the proxies' records (`RenderSceneGPU::GetProxyVisibilityBuffer`, `Cull.comp`'s `t12`), so `GPUProxy`
+  stays 64 bytes, and a change of bits alone uploads the bits (4 bytes a proxy; changes a few proxies apart merge into
+  one copy), never the record (`SceneRendererStats::VisibilityBytesUploaded`). A frame leaves out the proxies whose bits meet `SceneRenderOptions::ExcludeProxyBits` or
+  lack one of `RequireProxyBits` (`ProxyVisibilityFilter`) as if they were not in the scene, on both paths alike: not
+  drawn (opaque, transparent, transmissive and skinned alike), not in the entity IDs (no outline either), casting no
+  shadow in the sun's cascades or the point, spot and rect lights' views, and neither requested nor prefetched (but a
+  mesh whose bounds are not known yet is requested while any proxy of it is active, to learn them); world-space text of
+  an excluded entity is not drawn either (`ExcludedTexts`), and a pass that draws entities outside the proxies tests
+  their bits the same way (`RenderScene::GetVisibilityBits`). A Scene view, and its captures, pass the view's bits; the
+  Game view, game captures, thumbnails and games pass 0 and draw everything. Lights, GI's voxels and reflection probes'
+  captures still see what an editor view hides (they are the world's light, not the view's). The frame's filter excludes only bits some entity has
+  (`RenderScene::GetVisibilityBitsInUse`), so a view with nothing hidden runs exactly the unfiltered path; the filter is
+  part of what the cached cascades and local shadow views compare, and bit changes reach them through the proxy log, so
+  turning hiding off restores the image to the bit. With nothing to filter the CPU path tests no proxy and `Cull.comp`
+  reads no bits (a branch on a uniform). Cost: `PerfGPU.Renderer.Render100kCubesEditorHidden*`, `Hide10kOf100k`.
 - The mirror also keeps the mesh table and the material data and flags by slot (both paths read materials from it;
   `MaterialGPU::Build` is the one place material data is made). They follow the asset manager's content changes and the
   scene's slots, never a frame's requests: what is loaded is drawn. A change that alters what a material's GPU data
