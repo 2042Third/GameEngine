@@ -2041,7 +2041,7 @@ namespace Strata
 
 		if (ImGui::BeginMenu("Entity"))
 		{
-			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, UUID::Null());
+			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
 			ImGui::EndMenu();
 		}
 

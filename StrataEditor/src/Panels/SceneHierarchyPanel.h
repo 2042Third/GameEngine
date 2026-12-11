@@ -55,9 +55,10 @@ namespace Strata
 		// Menu items creating entity presets (entity.create) under `parent` (null: top level). With `schedule`, the
 		// chosen action is handed to it instead of running immediately (callers that are iterating the scene). A top-level
 		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the 3D cursor while it shows,
-		// else on the surface under the view's pivot.
-		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent, const MenuSchedule& schedule = {},
-			const std::optional<EditorPlacement::Surface>& at = std::nullopt);
+		// else on the surface under the view's pivot. At the top level, Room Probe (after the lights) adds a reflection probe a
+		// meter off that surface, fitted to the room and baked until settled (lighting.addRoomProbe, through `runner`).
+		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
+			const MenuSchedule& schedule = {}, const std::optional<EditorPlacement::Surface>& at = std::nullopt);
 
 		// What only the Hierarchy offers in the entity menu: renaming in place and expanding a row's subtree (empty: the
 		// items are left out).
@@ -109,8 +110,8 @@ namespace Strata
 		void DrawWorldStrip(EditorContext& context, const EditorCommandRegistry& commands);
 		// Gives the view the world's cells for its "l:" and "cell:" terms, and has it look again when the world changes.
 		void UpdateCellResolver(EditorContext& context);
-		void DrawHeader(EditorContext& context, const EditorCommandRegistry& commands);
-		void DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands);
+		void DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
+		void DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
 		void DrawRows(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene);
 		void DrawRow(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, size_t row);
 		void DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right);

@@ -1005,4 +1005,37 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("lighting.addRoomProbe makes, fits and bakes a probe until settled, in two undo steps")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		LightingGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		BuildSealedRoom(harness, "GPUEditorRoomProbe");
+		const float open = MeasureRoomWalls(harness);
+
+		// Shift+A > Room Probe: at the cursor a meter above the floor, fitted and baked until its light settles.
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		int frames = 0;
+		const EditorCommandResult added = harness.RunFrames("lighting.addRoomProbe", { { "position", { -1.0, 1.0, 0.5 } } }, &frames);
+		INFO(added.Error);
+		REQUIRE(added.Success);
+		CHECK(frames >= 2);
+		const std::string probe = added.Value["entity"].get<std::string>();
+		CHECK(added.Value["fit"]["extents"][0].get<float>() == doctest::Approx(4.15f).epsilon(0.02));
+		const nlohmann::json& bake = added.Value["bake"];
+		CheckSettled(bake);
+		const std::string baked = FindProbe(bake, probe)["capture"].get<std::string>();
+		CHECK(harness.GetCapture(probe) == baked);
+		// The creation with its fit, then the bakes.
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 2);
+		CHECK(MeasureRoomWalls(harness) <= open - 3.0f);
+
+		harness.Run("edit.undo");
+		CHECK(harness.GetCapture(probe) != baked);
+		harness.Run("edit.undo");
+		CHECK_FALSE(harness.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(probe)));
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 }

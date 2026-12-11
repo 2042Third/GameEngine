@@ -695,6 +695,18 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const ComponentInfo* rectInfo = ComponentRegistry::Find("RectLight");
 		REQUIRE(rectInfo);
 		CHECK(std::string(UI::GetComponentIcon(*rectInfo)) == Icons::LampCeiling);
+		// A Room Probe follows the lights: lighting.addRoomProbe a meter off the surface a preset would rest on (with no mesh in
+		// the scene, the view's pivot).
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		REQUIRE(editor.Click("Create.Room Probe"));
+		editor.Frames(2);
+		const auto& journal = editor.Context().GetJournal().GetEntries();
+		const auto roomProbe = std::find_if(journal.rbegin(), journal.rend(), [](const CommandJournalEntry& entry) { return !entry.Event; });
+		REQUIRE(roomProbe != journal.rend());
+		CHECK(roomProbe->Command == "lighting.addRoomProbe");
+		CHECK(roomProbe->Source == CommandSource::UI);
+		REQUIRE(roomProbe->Parameters["position"].is_array());
+		CHECK(roomProbe->Parameters["position"][1].get<float>() == doctest::Approx(editor.Context().GetViewport().GetCamera().GetTarget().y + 1.0f));
 
 		// A right click selects the row and opens its menu.
 		editor.Pause();

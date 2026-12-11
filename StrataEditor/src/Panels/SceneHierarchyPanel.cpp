@@ -162,6 +162,27 @@ namespace Strata
 			}
 		}
 
+		// The last light of the Create menu, after which Room Probe goes.
+		constexpr std::string_view c_LastLightPreset = "Sky Light";
+		// How far off the surface it is made on a Room Probe starts (a meter above the floor): Fit to Room then centers it.
+		constexpr float c_RoomProbeOffset = 1.0f;
+
+		// A Room Probe (lighting.addRoomProbe) where a preset would go (PlacePreset's surface), a meter off it into the room.
+		void CreateRoomProbe(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner,
+			const std::optional<EditorPlacement::Surface>& at)
+		{
+			const SceneCursor& cursor = context.GetSceneCursor();
+			EditorPlacement::Surface surface;
+			if (at)
+				surface = *at;
+			else if (cursor.Visible)
+				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
+			else
+				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+			const glm::vec3 position = surface.Point + surface.Normal * c_RoomProbeOffset;
+			RunEditorCommandDeferred(runner, context, commands, "lighting.addRoomProbe", { { "position", { position.x, position.y, position.z } } });
+		}
+
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
 		const char* GetUIPresetIcon(UIPresetType type)
 		{
@@ -267,8 +288,8 @@ namespace Strata
 
 	}
 
-	void SceneHierarchyPanel::DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, UUID parent, const MenuSchedule& schedule,
-		const std::optional<EditorPlacement::Surface>& at)
+	void SceneHierarchyPanel::DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
+		const MenuSchedule& schedule, const std::optional<EditorPlacement::Surface>& at)
 	{
 		// One creation menu is open at a time: its items are recorded as "Create.<Preset>", the submenu's as
 		// "Create.MeshOnly.<Preset>".
@@ -289,6 +310,27 @@ namespace Strata
 		for (const EntityPreset& preset : GetPresets())
 		{
 			drawItem(preset, "Create");
+			// A Room Probe follows the lights: a reflection probe fitted to the room and baked until settled, which takes frames.
+			if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
+			{
+				const std::string label = fmt::format("{}  Room Probe", Icons::ScanBox);
+				const bool chosen = ImGui::MenuItem(label.c_str(), nullptr, false, !context.IsPlaying());
+				UI::ItemProbe::Record("Create.Room Probe");
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				{
+					ImGui::SetTooltip("%s", context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
+						: "A reflection probe that lights the room it stands in: fitted to the walls, floor and ceiling, then baked until "
+						  "its light settles");
+				}
+				if (chosen)
+				{
+					auto action = [&context, &commands, &runner, at]() { CreateRoomProbe(context, commands, runner, at); };
+					if (schedule)
+						schedule(std::move(action));
+					else
+						action();
+				}
+			}
 			// The plain meshes follow the ones with colliders.
 			if (std::string_view(preset.Label) != meshes.back().Label)
 				continue;
@@ -384,7 +426,7 @@ namespace Strata
 		const bool readOnly = DrawSceneLoadBanner("Hierarchy.SceneLoadBanner", context);
 		ImGui::BeginDisabled(readOnly);
 		DrawWorldStrip(context, commands);
-		DrawHeader(context, commands);
+		DrawHeader(context, commands, panelContext.Runner);
 
 		// While the panel (or its list) has the keyboard focus.
 		if (!readOnly)
@@ -396,7 +438,7 @@ namespace Strata
 		}
 
 		if (m_View.GetRows().empty() && !m_View.IsFiltering())
-			DrawEmptyScene(context, commands);
+			DrawEmptyScene(context, commands, panelContext.Runner);
 		else
 			DrawRows(context, commands, panelContext.Runner, scene);
 		ImGui::EndDisabled();
@@ -563,14 +605,14 @@ namespace Strata
 		m_ReloadSearch = true;
 	}
 
-	void SceneHierarchyPanel::DrawHeader(EditorContext& context, const EditorCommandRegistry& commands)
+	void SceneHierarchyPanel::DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();
 		if (UI::ToolbarButton("Hierarchy.Create", Icons::Plus, nullptr, "Create an entity"))
 			ImGui::OpenPopup("CreateEntity");
 		if (ImGui::BeginPopup("CreateEntity"))
 		{
-			DrawCreateMenu(context, commands, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
 			ImGui::EndPopup();
 		}
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
@@ -593,7 +635,7 @@ namespace Strata
 		}
 	}
 
-	void SceneHierarchyPanel::DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands)
+	void SceneHierarchyPanel::DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const ImGuiStyle& style = ImGui::GetStyle();
@@ -660,7 +702,7 @@ namespace Strata
 		AcceptBackgroundDrops(context, commands, *context.GetActiveScene());
 		if (ImGui::BeginPopupContextWindow("HierarchyBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			DrawCreateMenu(context, commands, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
 			ImGui::EndPopup();
 		}
 	}
@@ -737,7 +779,7 @@ namespace Strata
 		AcceptBackgroundDrops(context, commands, scene);
 		if (ImGui::BeginPopupContextWindow("HierarchyBackground", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
-			DrawCreateMenu(context, commands, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
+			DrawCreateMenu(context, commands, runner, UUID::Null(), [this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); });
 			ImGui::EndPopup();
 		}
 		ImGui::EndChild();
@@ -1006,7 +1048,7 @@ namespace Strata
 		UI::ItemProbe::Record(fmt::format("{}.CreateChild", probePrefix));
 		if (open)
 		{
-			DrawCreateMenu(context, commands, id, schedule);
+			DrawCreateMenu(context, commands, runner, id, schedule);
 			ImGui::EndMenu();
 		}
 		if (item("Create Empty Child", nullptr, "CreateEmptyChild"))

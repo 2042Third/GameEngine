@@ -1522,6 +1522,75 @@ namespace Strata
 				return FinishEdit(context, transaction, DescribeRoomFit(probe, *fit.Box));
 			} });
 
+		registry.Register(MayDefer({ "lighting.addRoomProbe",
+			"Adds a Room Probe: a reflection probe at `position` (a point in the room's open space; the editor's Create menu uses the 3D "
+			"cursor, a meter above the floor it rests on), fitted to the room it stands in (lighting.fitProbe) in one undo step with its "
+			"creation, then baked until settled (lighting.bakeProbes {untilSettled: true}, one more undo step) unless bake is false. Fails, "
+			"creating nothing, where Fit to Room fails (not a closed room); refused while playing; baking needs a project and a GPU (checked "
+			"before anything is made). A bake that fails leaves the fitted probe. Returns {entity, fit (as lighting.fitProbe's), bake (as "
+			"lighting.bakeProbes's, or null)}.",
+			ObjectSchema({ { "position", Vec3Schema("Where the probe stands, in the world [x, y, z]: inside the room, clear of its surfaces") },
+				{ "name", StringSchema("The entity's name (default 'Room Probe')") },
+				{ "bake", BoolSchema("Bake it until settled once fitted (default true)") } }, { "position" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (context.IsPlaying())
+					return EditorCommandResult::Fail("Stop playing first: lighting.addRoomProbe changes the edited scene");
+				std::string error;
+				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(std::move(error));
+				const Ref<Scene>& scene = context.GetEditScene();
+				CommandArguments arguments(parameters);
+				const std::string name = arguments.GetString("name", "Room Probe");
+				const bool bake = arguments.GetBool("bake", true);
+				const auto positionIt = parameters.find("position");
+				const std::optional<glm::vec3> position = positionIt != parameters.end() ? ReadVec3(*positionIt) : std::nullopt;
+				if (arguments.IsValid() && !position)
+					arguments.SetError("Parameter 'position': an array of three finite numbers [x, y, z]");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (bake && !context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open to bake into (project.open or project.create; or pass bake: false)");
+				if (bake && !Renderer::IsInitialized())
+					return EditorCommandResult::Fail("Baking needs a GPU: the renderer is not running (pass bake: false to only fit the probe)");
+
+				SceneEditTransaction transaction(*scene, fmt::format("Create {}", SceneEdit::QuoteName(name)), {});
+				Entity probe = scene->CreateEntity(name);
+				if (!probe)
+					return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
+				transaction.TrackCreated(probe.GetUUID());
+				probe.GetComponent<TransformComponent>().Translation = *position;
+				probe.MarkModified<TransformComponent>();
+				probe.AddComponent<ReflectionProbeComponent>();
+				const RoomFit::FitResult fit = RoomFit::FitProbe(*scene, probe);
+				if (!fit.Box)
+					return RollBackEdit(transaction, fit.Error, EditorCommandError::Failed);
+				ApplyRoomFit(*scene, probe, *fit.Box);
+				const UUID id = probe.GetUUID();
+				nlohmann::json described = DescribeRoomFit(probe, *fit.Box);
+				EditorCommandResult created = FinishEdit(context, transaction, nlohmann::json { { "entity", UUIDToJson(id) } });
+				if (!created.Success)
+					return created;
+				nlohmann::json value = { { "entity", UUIDToJson(id) }, { "fit", std::move(described) }, { "bake", nullptr } };
+				if (!bake)
+					return EditorCommandResult::Ok(std::move(value));
+				Ref<BakeSession> session = CreateBakeSession(context, scene, { scene->GetEntityByUUID(id) }, true);
+				return EditorCommandResult::Defer([session, value](EditorContext& pollContext) -> std::optional<EditorCommandResult>
+				{
+					std::optional<EditorCommandResult> result = PollBakeSession(pollContext, *session);
+					if (!result)
+						return std::nullopt;
+					if (!result->Success)
+					{
+						result->Error = fmt::format("The Room Probe was made and fitted, but its bake failed: {}", result->Error);
+						return result;
+					}
+					nlohmann::json done = value;
+					done["bake"] = std::move(result->Value);
+					return EditorCommandResult::Ok(std::move(done));
+				});
+			} }));
+
 		registry.Register({ "lighting.applySkyPreset",
 			"Lights the scene with a sun and sky preset: Clear (the physical atmosphere, a 120,000 lux sun 40 degrees up: sunny, deep blue "
 			"shadows), Hazy (thicker air, a paler sky and softer contrast), Overcast (an even gray sky of about 7,700 lux and a faint, very soft "

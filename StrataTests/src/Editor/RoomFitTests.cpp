@@ -246,4 +246,30 @@ TEST_SUITE("Editor.RoomFit")
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
 	}
 
+	TEST_CASE("lighting.addRoomProbe makes a fitted probe in one undo step, and nothing where Fit to Room fails")
+	{
+		RoomHarness harness("RoomFitAdd");
+		BuildRuin(harness);
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		const nlohmann::json added = harness.Run("lighting.addRoomProbe", { { "position", { -2.0, 1.15, -1.0 } }, { "bake", false } });
+		CHECK(added["bake"].is_null());
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		const std::string probe = added["entity"].get<std::string>();
+		CHECK(harness.Find(probe).GetName() == "Room Probe");
+		CHECK(added["fit"]["faces"].size() == 6);
+		CheckFaces(harness, probe, { -6.2f, 0.075f, -5.2f }, { 6.2f, 4.35f, 5.2f });
+		harness.Run("edit.undo");
+		CHECK_FALSE(harness.Find(probe));
+
+		// Outside the ruin, beside it on the open ground: nothing is made.
+		const size_t before = harness.Context.GetUndoStack().GetPosition();
+		const size_t entities = harness.GetScene().GetRegistry().view<IDComponent>().size();
+		const EditorCommandResult outside = harness.Try("lighting.addRoomProbe", { { "position", { 20.0, 1.0, 0.0 } }, { "bake", false } });
+		CHECK_FALSE(outside.Success);
+		CHECK(outside.Error.find("Not a closed room") != std::string::npos);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == before);
+		CHECK(harness.GetScene().GetRegistry().view<IDComponent>().size() == entities);
+		const EditorCommandResult badPosition = harness.Try("lighting.addRoomProbe", { { "position", { 1.0, "up" } }, { "bake", false } });
+		CHECK(badPosition.ErrorKind == EditorCommandError::InvalidParameters);
+	}
 }
