@@ -65,6 +65,14 @@ namespace Strata::Tests
 	// shadow): what the lit image shows of a diffuse surface there.
 	glm::vec3 SunRoomRadiance(const SunRoomOptions& options, const glm::vec3& point, const glm::vec3& normal);
 
+	// A room of 0.2 m plaster walls and roof on the ground (gate line 3's thin walls), inside 6 x 7 x 3 m (x -3 to 3, z -4 to 3),
+	// a doorway 2 x 2.2 m in its south wall, under a sun 35 degrees up in the south-west that lights its west wall's outside and
+	// reaches in through the doorway. No probe.
+	void BuildThinWallRoom(Scene& scene, SceneTestAssets& assets);
+	// The audit rooms' sky: the procedural gradient of the yard's colors at a clear day's luminance (about 6,600 nits at the
+	// horizon), without the sun's disk.
+	void AddAuditSky(Scene& scene, float intensity = 7000.0f);
+
 	// The fence strafe: from (-3.5, 1.7, -9.5) toward (2.5, 1.0, -0.5), both moving +x by 0.02 m times `speed` a frame, a
 	// vertical field of view of 55 degrees.
 	SceneCamera YardStrafe(uint32_t frame, float speed, float aspectRatio);
@@ -128,6 +136,26 @@ namespace Strata::Tests
 	// Renders a still camera's view (RenderGIFrame) until the GI says it settled with nothing left to load (at least three frames,
 	// at most `maxFrames`, failing the case when it does not); the frames rendered.
 	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames);
+
+	// A settled image of a lighting view and the world position each of its pixels shows: what the measures against the triangle
+	// tracer read (Docs/DeveloperGuide.md, "Global illumination": Measures and references).
+	struct MeasuredView
+	{
+		ReadbackImage Image;
+		std::vector<std::optional<glm::vec3>> Positions;
+		SceneCamera Camera;
+		float PreExposure = 1.0f;
+
+		// The view's RGB (nits) at a surface point facing along `normal`: the pixel it projects to, when that pixel shows the point
+		// (its position within 1 cm of the point's plane and 3 cm of the point along it), else none.
+		std::optional<glm::vec3> Read(const glm::vec3& point, const glm::vec3& normal) const;
+	};
+	// Renders until settled (at least three frames: the GI settled when it runs, nothing loading, every probe converted; at most
+	// `maxFrames`, failing the case when it does not) and reads the HDR image and the positions. `options` must ask for HDR output
+	// at a fixed pre-exposure.
+	MeasuredView RenderMeasuredView(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames);
+	// A camera from `position` toward `target`, `verticalDegrees` high, for an image of `size`, near 0.05 m.
+	SceneCamera MeasureCamera(const glm::vec3& position, const glm::vec3& target, float verticalDegrees, glm::uvec2 size);
 
 	// How a set of ratios to a reference (measured / reference) spreads (Docs/DeveloperGuide.md, "Global illumination": Measures and
 	// references): their 10th, 50th and 90th percentiles, the mean of |log2 ratio| (0 is perfect, 0.415 a mean error of 1.33
