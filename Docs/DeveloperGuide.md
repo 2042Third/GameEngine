@@ -7720,7 +7720,8 @@ probe-field levels and local lights follow.
   - **The triangle tracer** (`StrataTests/src/Renderer/TriangleTracer.h`): a CPU path tracer over a scene's mesh triangles
     (a median-split hierarchy; materials' base color times one minus metallic and their emission, no texture maps; the
     brightest sun with shadow rays, a constant or procedural sky without the sun's disk; it refuses what it cannot model:
-    texture maps, transmission, atmospheres and environment maps). `Trace` returns E/pi from what a point's hemisphere sees
+    texture maps, transmission, atmospheres, environment maps, active point, spot and rect lights, skinned meshes and
+    meshes that cast no shadow, each named; `Renderer.TriangleTracer`). `Trace` returns E/pi from what a point's hemisphere sees
     (the gi view's indirect light; direct sun excluded), with one bounce or every bounce, from cosine paths;
     `ParallelFor` runs points on all cores. Checked (`GlobalIlluminationReference`'s "The triangle tracer agrees..."):
     against `TraceCornellReference` (the same box as meshes: mean ratio 1.003, root mean square 0.07, the noise of both)
