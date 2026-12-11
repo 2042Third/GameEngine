@@ -2,7 +2,7 @@
 	"Handle": "F7A0000000000004",
 	"ImportSettings": {
 		"BaseColorFactorsAreSRGB": true,
-		"ExcludeNodes": "",
+		"ExcludeNodes": "LeftOut",
 		"GenerateLODs": true,
 		"ImportCameras": true,
 		"ImportLights": true,

@@ -17,7 +17,8 @@
 			"name": "Platform",
 			"mesh": 0,
 			"children": [
-				1
+				1,
+				2
 			]
 		},
 		{
@@ -27,6 +28,15 @@
 				0.0,
 				0.25,
 				0.0
+			]
+		},
+		{
+			"name": "LeftOut",
+			"mesh": 1,
+			"translation": [
+				1.5,
+				0.25,
+				1.5
 			]
 		}
 	],
@@ -77,6 +87,9 @@
 					"clearcoatTexture": {
 						"index": 0
 					}
+				},
+				"KHR_materials_specular": {
+					"specularFactor": 0.5
 				}
 			}
 		},
@@ -120,7 +133,8 @@
 		"KHR_materials_clearcoat",
 		"KHR_materials_transmission",
 		"KHR_materials_volume",
-		"KHR_materials_ior"
+		"KHR_materials_ior",
+		"KHR_materials_specular"
 	],
 	"textures": [
 		{
