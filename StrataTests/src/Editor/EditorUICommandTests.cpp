@@ -166,6 +166,11 @@ TEST_SUITE("Editor.UICommands")
 		CHECK(buttonImage.BorderWidth > 0.0f);
 		CHECK(buttonTints.HoverColor.r > buttonTints.NormalColor.r);
 		CHECK(buttonTints.PressedColor.r < buttonTints.NormalColor.r);
+		// Keyboard and gamepad focus is the brightest, well apart from rest and from hover (the person review measured focus
+		// 11 levels from rest): at least 24 of 255 brighter than rest and 16 than hover, before the display's encoding.
+		CHECK(buttonTints.FocusedColor.r > buttonTints.HoverColor.r);
+		CHECK((buttonTints.FocusedColor.r - buttonTints.NormalColor.r) * buttonImage.Color.r * 255.0f >= 24.0f);
+		CHECK((buttonTints.FocusedColor.r - buttonTints.HoverColor.r) * buttonImage.Color.r * 255.0f >= 16.0f);
 		// At the default screen (1920x1080) the 1920x1080 canvas has one unit per pixel: a 220x56 button in the middle.
 		CHECK(ToRect(button["rect"]) == glm::vec4(850.0f, 512.0f, 220.0f, 56.0f));
 		harness.Run("edit.undo");

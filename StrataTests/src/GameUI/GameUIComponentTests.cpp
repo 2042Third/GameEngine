@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -83,13 +84,13 @@ TEST_SUITE("GameUI.Components")
 	TEST_CASE("Every number a GameUI component takes states its unit in its description, or that it has none")
 	{
 		// UIText.OutlineWidth said "Em" and took 0 to 0.1: an agent tried 2 (the action audit's finding 14). The GameUI
-		// module's components are the UI category's whose names start with "UI".
-		const char* units[] = { "canvas unit", "pixels", "texels", "seconds", "world units", "font size", "(unitless" };
+		// module's components are c_UIComponents (the next case checks that it names every UI component).
+		const char* units[] = { "canvas unit", "pixels", "texels", "seconds", "world units", "font size", "(unitless", "the game's own units" };
 		size_t checked = 0;
-		for (const ComponentInfo* info : ComponentRegistry::GetAll())
+		for (const char* name : c_UIComponents)
 		{
-			if (info->Category != "UI" || !info->Name.starts_with("UI"))
-				continue;
+			const ComponentInfo* info = ComponentRegistry::Find(name);
+			REQUIRE_MESSAGE(info, name);
 			for (const PropertyInfo& property : info->Properties)
 			{
 				const bool number = property.Type == PropertyType::Float || property.Type == PropertyType::Vec2 || property.Type == PropertyType::Vec3
@@ -126,6 +127,16 @@ TEST_SUITE("GameUI.Components")
 		}
 		CHECK(ComponentRegistry::Find<UIImageComponent>() == ComponentRegistry::Find("UIImage"));
 		CHECK(ComponentRegistry::Find("UIImage")->DisplayName == "UI Image");
+		// The list is the whole module: every component that requires the rect (as UI components do) is on it, so that the
+		// checks driven by it (units, among others) miss none.
+		for (const ComponentInfo* info : ComponentRegistry::GetAll())
+		{
+			const bool requiresRect = std::find(info->Requires.begin(), info->Requires.end(), "UIRect") != info->Requires.end();
+			if (!requiresRect && info->Name != "UIRect")
+				continue;
+			const bool listed = std::any_of(std::begin(c_UIComponents), std::end(c_UIComponents), [info](const char* name) { return info->Name == name; });
+			CHECK_MESSAGE(listed, info->Name);
+		}
 	}
 
 	TEST_CASE("UI properties another property turns off say why, following the code that reads them")

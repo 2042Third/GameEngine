@@ -3557,7 +3557,7 @@
 					"Min": 1.0,
 					"Name": "FontSize",
 					"Speed": 0.5,
-					"Tooltip": "The em (the font's size), in canvas units",
+					"Tooltip": "The font's size, in canvas units",
 					"Type": "Float"
 				},
 				{
@@ -4073,7 +4073,7 @@
 					"Min": -1000000.0,
 					"Name": "MinValue",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "The value at the slider's start (unitless: the game's own)",
+					"Tooltip": "The value at the slider's start (in the game's own units)",
 					"Type": "Float"
 				},
 				{
@@ -4085,7 +4085,7 @@
 					"Min": -1000000.0,
 					"Name": "MaxValue",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "The value at the slider's end (unitless: the game's own)",
+					"Tooltip": "The value at the slider's end (in the game's own units)",
 					"Type": "Float"
 				},
 				{
@@ -4097,7 +4097,7 @@
 					"Min": -1000000.0,
 					"Name": "Value",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Between Min Value and Max Value (unitless: the game's own)",
+					"Tooltip": "Between Min Value and Max Value (in the game's own units)",
 					"Type": "Float"
 				},
 				{
