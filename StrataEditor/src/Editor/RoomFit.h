@@ -15,12 +15,13 @@ namespace Strata
 
 	class Scene;
 
-	// Fit to Room (lighting.fitProbe, lighting.addRoomProbe): the box of a reflection probe standing in a closed room, its faces
-	// in the middles of the room's walls, its floor slab and its ceiling (DeveloperGuide "Reflections"). A box drawn to the
-	// room's inner surfaces fades out on them (BlendDistance), so the sky lights the walls; a box whose faces lie inside the
-	// walls lights them with the probe alone. Rays from the probe toward each face of its box (along the box's axis and at
-	// slopes toward the face's edges, so a window or a doorway on the axis does not hide the wall) find the inner surface each
-	// face looks at; a ray back from beyond each hit measures the wall's thickness there.
+	// Fit to Room (lighting.fitProbe, lighting.addRoomProbe): the box of a reflection probe standing in a closed room, each face at
+	// the far side of the wall, floor slab or ceiling it looks at, a margin short of it (DeveloperGuide "Reflections"). A box
+	// drawn to the room's inner surfaces fades out on them (BlendDistance), so the sky lights the walls; a face in the middle of
+	// a wall leaves what stands in the wall's thickness (a door, a doorway's jambs) half lit by the sky. Rays from the probe
+	// toward each face of its box (along the box's axis and at slopes toward the face's edges, so a window or a doorway on the
+	// axis does not hide the wall) find the inner surface each face looks at; a ray back from beyond the wall measures its
+	// thickness there.
 	namespace RoomFit
 	{
 
@@ -30,6 +31,7 @@ namespace Strata
 		constexpr float c_MinThickness = 0.02f;     // Meters: a thinner wall counts as this thick
 		constexpr float c_BlendShare = 0.8f;        // BlendDistance: this share of the thinnest wall's half thickness...
 		constexpr float c_MinBlendDistance = 0.01f; // ...and at least this (meters)
+		constexpr float c_FaceMarginShare = 0.1f;   // A face lies this share of BlendDistance short of its wall's far side
 		constexpr float c_MinClearance = 0.05f;     // Meters a surface must be from the probe: closer, the probe stands in it
 		constexpr uint32_t c_FaceCount = 6;
 
@@ -37,7 +39,7 @@ namespace Strata
 		struct FaceFit
 		{
 			float Inner = 0.0f;     // Meters from the probe to the surface the face looks at, along the face's axis
-			float Thickness = 0.0f; // Meters, of the wall there
+			float Thickness = 0.0f; // Meters, of the wall there: 0 for a wall without a far side (a plane, a one-sided mesh)
 			uint32_t Rays = 0;      // Rays that met that surface
 		};
 

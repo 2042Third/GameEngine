@@ -138,7 +138,7 @@ namespace
 	// A room of 8 x 8 x 3 m inside, 0.3 m walls of plaster (albedo 0.5), under the atmosphere and a 100,000 lux sun, its only
 	// opening a 2 x 1.2 m window in the east wall, in a saved scene: without a probe the walls are lit by the open sky's
 	// environment as though they stood outdoors.
-	void BuildSealedRoom(LightingGPUHarness& harness, const char* name)
+	void BuildSealedRoom(LightingGPUHarness& harness, const char* name, bool door = false)
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory(name) / "Game";
 		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
@@ -158,33 +158,52 @@ namespace
 		addBox("Floor", { -4.3f, -0.3f, -4.3f }, { 4.3f, 0.0f, 4.3f });
 		addBox("Ceiling", { -4.3f, 3.0f, -4.3f }, { 4.3f, 3.3f, 4.3f });
 		addBox("West", { -4.3f, 0.0f, -4.3f }, { -4.0f, 3.0f, 4.3f });
-		addBox("North", { -4.0f, 0.0f, -4.3f }, { 4.0f, 3.0f, -4.0f });
+		if (door)
+		{
+			// A doorway 1 m wide and 2.1 m high, closed by a 0.12 m door in the middle of the wall's thickness.
+			addBox("North West", { -4.0f, 0.0f, -4.3f }, { -0.5f, 3.0f, -4.0f });
+			addBox("North East", { 0.5f, 0.0f, -4.3f }, { 4.0f, 3.0f, -4.0f });
+			addBox("Lintel", { -0.5f, 2.1f, -4.3f }, { 0.5f, 3.0f, -4.0f });
+			addBox("Door", { -0.5f, 0.0f, -4.21f }, { 0.5f, 2.1f, -4.09f });
+		}
+		else
+		{
+			addBox("North", { -4.0f, 0.0f, -4.3f }, { 4.0f, 3.0f, -4.0f });
+		}
 		addBox("South", { -4.0f, 0.0f, 4.0f }, { 4.0f, 3.0f, 4.3f });
 		addBox("East Low", { 4.0f, 0.0f, -4.0f }, { 4.3f, 1.0f, 4.0f });
 		addBox("East High", { 4.0f, 2.2f, -4.0f }, { 4.3f, 3.0f, 4.0f });
 		addBox("East North", { 4.0f, 1.0f, -4.0f }, { 4.3f, 2.2f, -1.0f });
 		addBox("East South", { 4.0f, 1.0f, 1.0f }, { 4.3f, 2.2f, 4.0f });
 		harness.Run("scene.saveAs", { { "path", "Scenes/Room.stscene" } });
-		harness.Run("camera.set", { { "position", { 0.0, 1.5, 3.0 } }, { "target", { 0.0, 1.5, -4.0 } }, { "fov", 70.0 } });
 	}
 
-	// The median exposure of the surfaces seen from the room's south end toward the north wall (the luminance view's p50).
-	float MeasureRoomWalls(LightingGPUHarness& harness)
+	// The median exposure of the surfaces the editor camera sees (the luminance view's p50), once nothing it shows is pending
+	// (by the clock: slow machines take many frames).
+	float MeasureView(LightingGPUHarness& harness)
 	{
 		nlohmann::json capture;
-		for (int attempt = 0; attempt < 100; attempt++)
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+		do
 		{
 			const EditorCommandResult result = harness.RunFrames("viewport.capture", { { "width", 128 }, { "height", 128 }, { "overlays", false },
 				{ "debugView", "luminance" } });
 			INFO(result.Error);
 			REQUIRE(result.Success);
 			capture = result.Value;
-			if (capture["pendingAssets"] == 0 && capture["debugView"]["lightingPending"] == false)
-				break;
-		}
+		} while ((capture["pendingAssets"] != 0 || capture["debugView"]["lightingPending"] != false) && std::chrono::steady_clock::now() < deadline);
+		REQUIRE(capture["pendingAssets"] == 0);
+		REQUIRE(capture["debugView"]["lightingPending"] == false);
 		const nlohmann::json& lighting = capture["debugView"]["lighting"];
 		REQUIRE(lighting["surfaceEv100"]["p50"].is_number());
 		return lighting["surfaceEv100"]["p50"].get<float>();
+	}
+
+	// The median exposure of the surfaces seen from the room's south end toward the north wall.
+	float MeasureRoomWalls(LightingGPUHarness& harness)
+	{
+		harness.Run("camera.set", { { "position", { 0.0, 1.5, 3.0 } }, { "target", { 0.0, 1.5, -4.0 } }, { "fov", 70.0 } });
+		return MeasureView(harness);
 	}
 
 	// A bake until settled's report: settled within its bakes, the last change under 1%.
@@ -978,8 +997,9 @@ TEST_SUITE("GPU.Editor.Lighting")
 			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } })["id"].get<std::string>();
 		const size_t steps = harness.Context.GetUndoStack().GetPosition();
 		const nlohmann::json fit = harness.Run("lighting.fitProbe", { { "entity", probe } });
-		CHECK(fit["extents"][0].get<float>() == doctest::Approx(4.15f).epsilon(0.02));
-		CHECK(fit["extents"][1].get<float>() == doctest::Approx(1.65f).epsilon(0.02));
+		// The faces at the walls' far sides (4.3 m out, the floor slab's underside, the ceiling's top) less a margin.
+		CHECK(fit["extents"][0].get<float>() == doctest::Approx(4.3f - 0.012f).epsilon(0.002));
+		CHECK(fit["extents"][1].get<float>() == doctest::Approx(1.8f - 0.012f).epsilon(0.002));
 		CHECK(fit["blendDistance"].get<float>() == doctest::Approx(0.8f * 0.15f).epsilon(0.05));
 
 		// From black captures (the probe had none), bake after bake until the light settles: one undo step for them all.
@@ -1005,6 +1025,32 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A door set in a wall's thickness takes the fitted room's light, not the sky's")
+	{
+		// A 0.12 m door in the middle of the 0.3 m north wall's doorway: a face in the wall's middle left it half lit by the sky,
+		// several stops brighter than the wall; with the faces at the walls' far sides it reads as the wall does.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		LightingGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		BuildSealedRoom(harness, "GPUEditorRoomDoor", true);
+		const std::string probe = harness.Run("entity.create", { { "name", "Probe" }, { "components", {
+			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } })["id"].get<std::string>();
+		harness.Run("lighting.fitProbe", { { "entity", probe } });
+		const nlohmann::json bake = harness.Bake({ { "entities", { probe } }, { "untilSettled", true } });
+		CheckSettled(bake);
+		// The door alone fills the view; then the wall beside it, from as far.
+		harness.Run("camera.set", { { "position", { 0.0, 1.0, -2.5 } }, { "target", { 0.0, 1.0, -4.1 } }, { "fov", 20.0 } });
+		const float door = MeasureView(harness);
+		harness.Run("camera.set", { { "position", { 2.5, 1.0, -2.5 } }, { "target", { 2.5, 1.0, -4.0 } }, { "fov", 20.0 } });
+		const float wall = MeasureView(harness);
+		CAPTURE(door);
+		CAPTURE(wall);
+		CHECK(std::abs(door - wall) < 1.0f);
+		MESSAGE("Door in the wall: ", door, " EV100, the wall beside it ", wall);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("lighting.addRoomProbe makes, fits and bakes a probe until settled, in two undo steps")
 	{
 		Tests::GPUContext gpu;
@@ -1022,7 +1068,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 		REQUIRE(added.Success);
 		CHECK(frames >= 2);
 		const std::string probe = added.Value["entity"].get<std::string>();
-		CHECK(added.Value["fit"]["extents"][0].get<float>() == doctest::Approx(4.15f).epsilon(0.02));
+		CHECK(added.Value["fit"]["extents"][0].get<float>() == doctest::Approx(4.3f - 0.012f).epsilon(0.002));
 		const nlohmann::json& bake = added.Value["bake"];
 		CheckSettled(bake);
 		const std::string baked = FindProbe(bake, probe)["capture"].get<std::string>();

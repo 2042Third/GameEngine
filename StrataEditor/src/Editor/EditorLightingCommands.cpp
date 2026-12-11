@@ -1490,12 +1490,16 @@ namespace Strata
 			"Fit to Room: fits a reflection probe's box to the closed room it stands in, so the room is lit by the probe and not the sky. Rays "
 			"from the probe along its box's axes and tilted toward each face's edges find the walls, the floor and the ceiling (the surface most "
 			"rays of a face meet: a window, a doorway or furniture takes only a few); a ray back from beyond each hit measures the wall's "
-			"thickness (at most 1 m; 0.2 m assumed when only other things are met). Each face goes into its wall's middle, the bottom face "
-			"into the floor slab's and the top face into the ceiling's, the probe moves to the box's center (keeping its rotation), "
-			"BlendDistance becomes 80% of half the thinnest of the walls, the floor slab and the ceiling (at least 0.01 m), so the room's "
-			"surfaces keep the probe's full weight, and BoxProjection turns on. One undo step. Bake it afterwards (lighting.bakeProbes {entities, untilSettled: true}). Fails, "
-			"changing nothing, when a face finds nothing within 50 m (not a closed room), when the probe stands within 5 cm of a surface or "
-			"while a mesh around it is still loading; refused while playing. Returns {entity, center, extents (the component's, before the "
+			"thickness (at most 1 m; 0.2 m assumed when only other things are met; none for a plane or a one-sided mesh). Each face goes to "
+			"its wall's far side, a margin short of it (the bottom face to the floor slab's underside, the top face to the ceiling's top), so "
+			"what stands in a wall's thickness (a door, a doorway's jambs) takes the room's light and two rooms fitted through a doorway "
+			"overlap; a face whose wall has no far side lies the blend beyond it. The probe moves to the box's center (keeping its "
+			"rotation), BlendDistance becomes 80% of half the thinnest of the walls, the floor slab and the ceiling (at least 0.01 m), so the "
+			"room's surfaces keep the probe's full weight, and BoxProjection turns on. One undo step. Bake it afterwards "
+			"(lighting.bakeProbes {entities, untilSettled: true}). Fails, "
+			"changing nothing, when a face finds nothing within 50 m (not a closed room) or only surfaces sloped 26 to 60 degrees from it "
+			"(a pitched roof: size such a box by hand), when the probe stands inside a solid or within 5 cm of a surface, or while a mesh "
+			"around it is still loading; refused while playing. Returns {entity, center, extents (the component's, before the "
 			"entity's scale), blendDistance, faces: [{face (+X, -X, +Y, -Y, +Z, -Z of the probe's axes), distance (meters from where the probe "
 			"stood to the surface), thickness, rays}]}.",
 			ObjectSchema({ { "entity", EntitySchema("The probe: an entity with a ReflectionProbe component, standing in the room") } }, { "entity" }),
@@ -1564,7 +1568,12 @@ namespace Strata
 				probe.AddComponent<ReflectionProbeComponent>();
 				const RoomFit::FitResult fit = RoomFit::FitProbe(*scene, probe);
 				if (!fit.Box)
-					return RollBackEdit(transaction, fit.Error, EditorCommandError::Failed);
+				{
+					// The probe is not made: say where it was tried and what decides the place.
+					return RollBackEdit(transaction, fmt::format("No Room Probe was made at ({:.2f}, {:.2f}, {:.2f}): {}. Put the 3D cursor on the "
+						"room's floor (Shift+right-click), or point the mouse at the floor in the Scene view, and add the Room Probe again", position->x,
+						position->y, position->z, fit.Error), EditorCommandError::Failed);
+				}
 				ApplyRoomFit(*scene, probe, *fit.Box);
 				const UUID id = probe.GetUUID();
 				nlohmann::json described = DescribeRoomFit(probe, *fit.Box);
