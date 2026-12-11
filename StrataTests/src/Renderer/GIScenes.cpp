@@ -478,10 +478,26 @@ namespace Strata::Tests
 			return assets.AddMaterial(properties);
 		}
 
+		void AddCenteredBox(Scene& scene, AssetHandle material, const glm::vec3& center, const glm::vec3& size)
+		{
+			AddBox(scene, material, center - 0.5f * size, center + 0.5f * size);
+		}
+
 		void AddGround(Scene& scene, AssetHandle material, float height, float size)
 		{
 			Entity ground = AddMesh(scene, BuiltinAssets::PlaneMesh, material, glm::vec3(0.0f, height, 0.0f), "Ground");
 			ground.GetComponent<TransformComponent>().Scale = glm::vec3(size, 1.0f, size);
+		}
+
+		Entity AddFittedProbe(Scene& scene, const AuditRoom& room)
+		{
+			Entity entity = scene.CreateEntity("Room Probe");
+			entity.GetComponent<TransformComponent>().Translation = 0.5f * (room.BoxMinimum + room.BoxMaximum);
+			ReflectionProbeComponent& probe = entity.AddComponent<ReflectionProbeComponent>();
+			probe.Extents = 0.5f * (room.BoxMaximum - room.BoxMinimum);
+			probe.BlendDistance = room.BlendDistance;
+			probe.BoxProjection = true;
+			return entity;
 		}
 
 	}
@@ -495,6 +511,70 @@ namespace Strata::Tests
 		sky.GroundColor = glm::vec3(0.20f, 0.18f, 0.15f);
 		sky.SunIntensity = 0.0f;
 		sky.Intensity = intensity;
+	}
+
+	AuditRoom BuildRuin(Scene& scene, SceneTestAssets& assets, bool fittedProbe)
+	{
+		AddNeutralPostProcess(scene);
+		const AssetHandle brick = AddDiffuse(assets, { 0.45f, 0.36f, 0.30f });
+		const AssetHandle rock = AddDiffuse(assets, { 0.35f, 0.33f, 0.31f });
+		AddGround(scene, AddDiffuse(assets, { 0.20f, 0.27f, 0.12f }), 0.0f, 70.0f);
+		AddCenteredBox(scene, AddDiffuse(assets, { 0.40f, 0.30f, 0.20f }), { 0.0f, 0.075f, -21.0f }, { 12.0f, 0.15f, 10.0f }); // RuinFloor
+		AddCenteredBox(scene, brick, { 0.0f, 2.0f, -25.8f }, { 12.0f, 4.0f, 0.4f });     // WallBack
+		AddCenteredBox(scene, brick, { -5.8f, 2.0f, -21.0f }, { 0.4f, 4.0f, 9.2f });     // WallLeft
+		AddCenteredBox(scene, brick, { 5.8f, 0.6f, -21.0f }, { 0.4f, 1.2f, 9.2f });      // WallRightLow
+		AddCenteredBox(scene, brick, { 5.8f, 3.3f, -21.0f }, { 0.4f, 1.4f, 9.2f });      // WallRightHigh
+		AddCenteredBox(scene, brick, { 5.8f, 1.9f, -24.05f }, { 0.4f, 1.4f, 3.1f });     // WallRightBack
+		AddCenteredBox(scene, brick, { 5.8f, 1.9f, -17.95f }, { 0.4f, 1.4f, 3.1f });     // WallRightFront
+		AddCenteredBox(scene, brick, { -3.6f, 2.0f, -16.2f }, { 4.8f, 4.0f, 0.4f });     // WallFrontLeft
+		AddCenteredBox(scene, brick, { 3.6f, 2.0f, -16.2f }, { 4.8f, 4.0f, 0.4f });      // WallFrontRight
+		AddCenteredBox(scene, brick, { 0.0f, 3.3f, -16.2f }, { 2.4f, 1.4f, 0.4f });      // Lintel
+		AddCenteredBox(scene, rock, { 0.0f, 4.2f, -21.0f }, { 12.8f, 0.4f, 10.8f });     // Roof
+		AddSun(scene, glm::normalize(glm::vec3(-0.8297f, -0.4695f, -0.3020f)), 100000.0f).GetComponent<DirectionalLightComponent>().Color =
+			glm::vec3(1.0f, 0.95f, 0.88f);
+		AddAuditSky(scene);
+		AuditRoom room;
+		room.Minimum = glm::vec3(-5.6f, 0.15f, -25.6f);
+		room.Maximum = glm::vec3(5.6f, 4.0f, -16.4f);
+		room.BoxMinimum = glm::vec3(-5.8f, 0.075f, -25.8f);
+		room.BoxMaximum = glm::vec3(5.8f, 4.2f, -16.2f);
+		room.BlendDistance = 0.8f * 0.075f; // The floor slab's half thickness
+		room.NearCamera = glm::vec3(0.0f, 1.85f, -22.1f);
+		room.FarCamera = glm::vec3(0.0f, 1.85f, -14.1f);
+		room.CameraTarget = glm::vec3(0.0f, 1.85f, -25.6f);
+		if (fittedProbe)
+			room.Probe = AddFittedProbe(scene, room);
+		return room;
+	}
+
+	AuditRoom BuildPuzzleRoom(Scene& scene, SceneTestAssets& assets, bool fittedProbe)
+	{
+		AddNeutralPostProcess(scene);
+		const AssetHandle concrete = AddDiffuse(assets, { 0.50f, 0.50f, 0.48f });
+		AddGround(scene, AddDiffuse(assets, { 0.25f, 0.24f, 0.22f }), -0.3f, 60.0f);
+		AddCenteredBox(scene, AddDiffuse(assets, { 0.38f, 0.37f, 0.35f }), { 0.0f, -0.15f, 0.0f }, { 12.0f, 0.3f, 12.0f }); // Floor tiles
+		AddCenteredBox(scene, concrete, { 0.0f, 4.15f, 0.0f }, { 12.0f, 0.3f, 12.0f });   // Ceiling tiles
+		AddCenteredBox(scene, concrete, { 0.0f, 2.15f, -6.15f }, { 12.6f, 4.3f, 0.3f });  // North wall, its door shut
+		AddCenteredBox(scene, concrete, { 0.0f, 2.15f, 6.15f }, { 12.6f, 4.3f, 0.3f });   // South wall
+		AddCenteredBox(scene, concrete, { -6.15f, 2.15f, 0.0f }, { 0.3f, 4.3f, 12.0f });  // West wall
+		AddCenteredBox(scene, concrete, { 6.15f, 2.15f, -4.25f }, { 0.3f, 4.3f, 3.5f });  // East wall, north of the window
+		AddCenteredBox(scene, concrete, { 6.15f, 1.1f, 0.0f }, { 0.3f, 2.2f, 5.0f });     // Below it
+		AddCenteredBox(scene, concrete, { 6.15f, 3.9f, 0.0f }, { 0.3f, 0.8f, 5.0f });     // Above it
+		AddCenteredBox(scene, concrete, { 6.15f, 2.15f, 4.25f }, { 0.3f, 4.3f, 3.5f });   // South of it
+		AddSun(scene, SunRoomDirection(-12.0f, 0.0f), 40000.0f).GetComponent<DirectionalLightComponent>().Color = glm::vec3(1.0f, 0.8f, 0.6f);
+		AddAuditSky(scene, 4000.0f);
+		AuditRoom room;
+		room.Minimum = glm::vec3(-6.0f, 0.0f, -6.0f);
+		room.Maximum = glm::vec3(6.0f, 4.0f, 6.0f);
+		room.BoxMinimum = glm::vec3(-6.15f, -0.15f, -6.15f);
+		room.BoxMaximum = glm::vec3(6.15f, 4.15f, 6.15f);
+		room.BlendDistance = 0.8f * 0.15f;
+		room.NearCamera = glm::vec3(0.0f, 1.7f, -2.5f);
+		room.FarCamera = glm::vec3(0.0f, 1.7f, 5.5f);
+		room.CameraTarget = glm::vec3(0.0f, 1.7f, -6.0f);
+		if (fittedProbe)
+			room.Probe = AddFittedProbe(scene, room);
+		return room;
 	}
 
 	void BuildThinWallRoom(Scene& scene, SceneTestAssets& assets)

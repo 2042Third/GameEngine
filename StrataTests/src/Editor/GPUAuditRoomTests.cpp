@@ -1,0 +1,394 @@
+#include "Editor/ProbeBake.h"
+#include "Renderer/GIScenes.h"
+#include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/TriangleTracer.h"
+#include "Strata/Renderer/DeferredReleaseQueue.h"
+#include "Strata/Renderer/Renderer.h"
+#include "Strata/Renderer/Texture.h"
+#include "Strata/Renderer/TextureFormat.h"
+
+#include <glm/gtc/packing.hpp>
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+
+// The rooms of wave 10's game-making audits (GIScenes' BuildRuin and BuildPuzzleRoom), each with the probe Fit to Room fits and
+// baked as lighting.bakeProbes bakes it, against the triangle tracer (Docs/DeveloperGuide.md, "Global illumination": Measures
+// and references): the field alone (the gi view), and the diffuse light the lit image takes with GI on and with GI off (the
+// probe's), from 3.5 m and from 11.5 m. The bounds hold what 0.9.0 measures (gate line 9, research/gi-wave10.md section 6, is
+// wave 10's goal: every wall within one stop of the reference and of GI off, floors at least half). Here because the bake is the
+// editor's (ProbeBake).
+
+namespace
+{
+
+	constexpr float c_AuditPreExposure = 1.0f / 8192.0f;
+	constexpr glm::uvec2 c_AuditSize { 960, 540 };
+	constexpr uint32_t c_AuditBakes = 3; // Bake 2 is within 0.02 EV of the result, bakes 3-4 change nothing (the plan's critique)
+	constexpr uint32_t c_AuditPaths = 4096;
+	// The diffuse view's share of a dielectric's light: the rest (F0 0.04) is the specular's.
+	constexpr float c_DiffuseShare = 0.96f;
+
+	float Luminance(const glm::vec3& color)
+	{
+		return 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
+	}
+
+	SceneRendererSpecification AuditSpecification()
+	{
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.Quality.GlobalIllumination = GlobalIlluminationLevel::High;
+		specification.GlobalIllumination.VoxelizeTrianglesOnCut = 0;
+		specification.GlobalIllumination.BounceGain = 1.0f;
+		return specification;
+	}
+
+	// An equirectangular capture (RGBA16F with its levels, as the reflection probe tests make them) of linear RGB floats.
+	Ref<Texture> CreateCapture(const std::vector<float>& rgb, uint32_t width, uint32_t height)
+	{
+		REQUIRE(rgb.size() == static_cast<size_t>(width) * height * 3);
+		TextureMip level0;
+		level0.Width = width;
+		level0.Height = height;
+		level0.Data.resize(static_cast<size_t>(width) * height * 8);
+		for (size_t texel = 0; texel < static_cast<size_t>(width) * height; texel++)
+		{
+			const uint16_t value[4] = { glm::packHalf1x16(rgb[texel * 3]), glm::packHalf1x16(rgb[texel * 3 + 1]), glm::packHalf1x16(rgb[texel * 3 + 2]),
+				glm::packHalf1x16(1.0f) };
+			std::memcpy(level0.Data.data() + texel * sizeof(value), value, sizeof(value));
+		}
+		std::vector<TextureMip> mips = { level0 };
+		REQUIRE(TextureUtils::GenerateMips(mips, TextureFormat::RGBA16F, false));
+		TextureSpecification specification;
+		specification.Format = TextureFormat::RGBA16F;
+		specification.Wrap = TextureWrap::Clamp;
+		specification.DebugName = "AuditProbeCapture";
+		Ref<Texture> texture = Texture::Create(specification, std::move(mips));
+		REQUIRE(texture);
+		return texture;
+	}
+
+	// What lighting.bakeProbes does for one probe (EditorLightingCommands.cpp): six views from its place, rendered by a renderer
+	// of SceneRendererSpecification::ForBake at ProbeBake::ChoosePreExposure until nothing is pending, put together into its
+	// equirectangular capture (ProbeBake::AssembleEquirect); `bakes` times, each seeing the capture before it.
+	void BakeProbe(Scene& scene, SceneTestAssets& assets, Entity probe, uint32_t bakes)
+	{
+		const glm::vec3 position = glm::vec3(scene.GetWorldTransform(probe)[3]);
+		const float preExposure = ProbeBake::ChoosePreExposure(scene);
+		for (uint32_t bake = 0; bake < bakes; bake++)
+		{
+			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(SceneRendererSpecification::ForBake());
+			renderer->SetViewportSize(ProbeBake::c_FaceSize, ProbeBake::c_FaceSize);
+			SceneRenderOptions options;
+			options.HDROutput = true;
+			options.PreExposure = preExposure;
+			options.ProbeCapture = true;
+			std::array<std::vector<float>, 6> faces;
+			for (uint32_t face = 0; face < 6; face++)
+			{
+				const SceneCamera camera = ProbeBake::GetFaceCamera(position, face);
+				bool complete = false;
+				for (uint32_t frame = 0; frame < 8 && !complete; frame++)
+				{
+					REQUIRE(renderer->Render(scene, camera, nullptr, options));
+					const SceneRendererStats& stats = renderer->GetStats();
+					complete = stats.PendingAssets == 0 && stats.DeferredProxies == 0 && stats.LocalShadowViewsPending == 0 && stats.ReflectionProbesPending == 0;
+				}
+				REQUIRE(complete);
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
+				REQUIRE(image.Format == nvrhi::Format::RGBA16_FLOAT);
+				REQUIRE(image.Width == ProbeBake::c_FaceSize);
+				REQUIRE(image.Height == ProbeBake::c_FaceSize);
+				faces[face].resize(static_cast<size_t>(image.Width) * image.Height * 3);
+				for (uint32_t y = 0; y < image.Height; y++)
+				{
+					for (uint32_t x = 0; x < image.Width; x++)
+					{
+						const glm::vec4 texel = ReadHalfTexel(image, x, y);
+						const size_t index = (static_cast<size_t>(y) * image.Width + x) * 3;
+						faces[face][index] = texel.r;
+						faces[face][index + 1] = texel.g;
+						faces[face][index + 2] = texel.b;
+					}
+				}
+			}
+			renderer.reset();
+			Renderer::GetDeferredReleases().Collect();
+			const std::vector<float> equirect = ProbeBake::AssembleEquirect(faces, 1.0f / preExposure);
+			const AssetHandle capture = assets.Add(CreateCapture(equirect, ProbeBake::c_CaptureWidth, ProbeBake::c_CaptureHeight), "Capture");
+			probe.GetComponent<ReflectionProbeComponent>().Capture = capture;
+			scene.GetRegistry().patch<ReflectionProbeComponent>(probe);
+		}
+	}
+
+	void SetGlobalIllumination(Scene& scene, bool asked)
+	{
+		GetPostProcess(scene).GlobalIllumination = asked;
+		auto view = scene.GetRegistry().view<PostProcessComponent>();
+		scene.GetRegistry().patch<PostProcessComponent>(view.front());
+	}
+
+	// The points of the room's inside faces, 0.5 m apart and 0.25 m in from their edges, where the tracer finds the face (not in
+	// the window or the doorway).
+	struct AuditPoint
+	{
+		const char* Face = "";
+		TracePoint Point;
+		glm::vec3 Albedo { 0.0f };
+		bool Sunlit = false;
+	};
+
+	std::vector<AuditPoint> GetAuditPoints(const TriangleTracer& tracer, const AuditRoom& room)
+	{
+		struct Face
+		{
+			const char* Name;
+			int Axis;
+			bool AtMaximum;
+		};
+		const Face faces[] = { { "north wall", 2, false }, { "south wall", 2, true }, { "west wall", 0, false }, { "east wall", 0, true },
+			{ "floor", 1, false }, { "ceiling", 1, true } };
+		constexpr float c_Spacing = 0.5f;
+		constexpr float c_Inset = 0.25f;
+		std::vector<AuditPoint> points;
+		for (const Face& face : faces)
+		{
+			const int first = face.Axis == 0 ? 1 : 0;
+			const int second = face.Axis == 2 ? 1 : 2;
+			glm::vec3 normal(0.0f);
+			normal[face.Axis] = face.AtMaximum ? -1.0f : 1.0f;
+			const int firstCount = static_cast<int>((room.Maximum[first] - room.Minimum[first] - 2.0f * c_Inset) / c_Spacing + 1e-3f);
+			const int secondCount = static_cast<int>((room.Maximum[second] - room.Minimum[second] - 2.0f * c_Inset) / c_Spacing + 1e-3f);
+			for (int i = 0; i <= firstCount; i++)
+			{
+				for (int j = 0; j <= secondCount; j++)
+				{
+					glm::vec3 point(0.0f);
+					point[face.Axis] = face.AtMaximum ? room.Maximum[face.Axis] : room.Minimum[face.Axis];
+					point[first] = room.Minimum[first] + c_Inset + c_Spacing * static_cast<float>(i);
+					point[second] = room.Minimum[second] + c_Inset + c_Spacing * static_cast<float>(j);
+					const TracePoint traced { point, normal };
+					const std::optional<TraceHit> surface = tracer.FindSurface(traced);
+					if (surface)
+						points.push_back({ face.Name, traced, surface->Albedo, tracer.IsSunlit(traced) });
+				}
+			}
+		}
+		return points;
+	}
+
+	enum class AuditLight : uint8_t
+	{
+		Field = 0, // The gi view: the field alone (today's light beyond its reach)
+		GIOn,      // The diffuse view over the albedo, the scene asking for GI: what the lit image takes
+		GIOff      // The same without GI: the fitted probe's light
+	};
+	constexpr const char* c_AuditLightNames[] = { "field", "GI on", "GI off" };
+
+	struct AuditMeasure
+	{
+		std::string Text;
+		// Per light, per camera (near, far): every face's ratios together, and the walls' and the floor's.
+		std::vector<float> All[3][2];
+		std::vector<float> Walls[3][2];
+		std::vector<float> Floor[3][2];
+	};
+
+	AuditMeasure MeasureAuditRoom(Scene& scene, SceneTestAssets& assets, const AuditRoom& room, const std::string& roomName)
+	{
+		std::string error;
+		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+		INFO(error);
+		REQUIRE(tracer.has_value());
+		const std::vector<AuditPoint> points = GetAuditPoints(*tracer, room);
+		REQUIRE(points.size() >= 100);
+		REQUIRE(room.Probe);
+		BakeProbe(scene, assets, room.Probe, c_AuditBakes);
+
+		const SceneCamera cameras[2] = { MeasureCamera(room.NearCamera, room.CameraTarget, 70.0f, c_AuditSize),
+			MeasureCamera(room.FarCamera, room.CameraTarget, 70.0f, c_AuditSize) };
+		// values[light][camera][point]: the reading, when the view shows the point.
+		std::vector<std::optional<glm::vec3>> values[3][2];
+		for (uint32_t light = 0; light < 3; light++)
+		{
+			SetGlobalIllumination(scene, light != static_cast<uint32_t>(AuditLight::GIOff));
+			SceneRenderOptions options;
+			options.LightingView = light == static_cast<uint32_t>(AuditLight::Field) ? SceneLightingView::GlobalIllumination : SceneLightingView::Diffuse;
+			options.HDROutput = true;
+			options.PreExposure = c_AuditPreExposure;
+			for (uint32_t camera = 0; camera < 2; camera++)
+			{
+				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
+				renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
+				const MeasuredView view = RenderMeasuredView(*renderer, scene, cameras[camera], options, RenderData::c_GIMaxSettleFrames + 4);
+				REQUIRE(renderer->GetStats().GlobalIllumination == (light != static_cast<uint32_t>(AuditLight::GIOff)));
+				renderer.reset();
+				Renderer::GetDeferredReleases().Collect();
+				for (const AuditPoint& point : points)
+					values[light][camera].push_back(view.Read(point.Point.Point, point.Point.Normal));
+			}
+		}
+		SetGlobalIllumination(scene, false);
+
+		// The reference where some view shows the point.
+		std::vector<size_t> shown;
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			bool any = false;
+			for (uint32_t light = 0; light < 3; light++)
+				any = any || values[light][0][index].has_value() || values[light][1][index].has_value();
+			if (any)
+				shown.push_back(index);
+		}
+		std::vector<TracePoint> traced;
+		for (const size_t index : shown)
+			traced.push_back(points[index].Point);
+		const std::vector<glm::vec3> references = tracer->TraceAll(traced, TriangleTracer::c_EveryBounce, c_AuditPaths, 1);
+
+		AuditMeasure measure;
+		measure.Text = fmt::format("{}: {} points of {} triangles, {} shown, the probe baked {} times", roomName, points.size(), tracer->GetTriangleCount(),
+			shown.size(), c_AuditBakes);
+		const char* faceNames[] = { "north wall", "south wall", "west wall", "east wall", "floor", "ceiling" };
+		for (uint32_t light = 0; light < 3; light++)
+		{
+			for (uint32_t camera = 0; camera < 2; camera++)
+			{
+				std::vector<float> byFace[6];
+				for (size_t entry = 0; entry < shown.size(); entry++)
+				{
+					const size_t index = shown[entry];
+					const AuditPoint& point = points[index];
+					const std::optional<glm::vec3>& value = values[light][camera][index];
+					const float reference = Luminance(references[entry]);
+					// The diffuse view holds the sun's direct light where it falls, and the albedo: the light is the view over the albedo.
+					if (!value || !(reference > 0.0f) || (light != static_cast<uint32_t>(AuditLight::Field) && point.Sunlit))
+						continue;
+					const glm::vec3 light3 = light == static_cast<uint32_t>(AuditLight::Field)
+						? *value
+						: *value / (c_DiffuseShare * glm::max(point.Albedo, glm::vec3(1e-3f)));
+					const float ratio = Luminance(light3) / reference;
+					for (size_t face = 0; face < 6; face++)
+					{
+						if (std::string(point.Face) == faceNames[face])
+							byFace[face].push_back(ratio);
+					}
+					measure.All[light][camera].push_back(ratio);
+					if (std::string(point.Face).ends_with("wall"))
+						measure.Walls[light][camera].push_back(ratio);
+					else if (std::string(point.Face) == "floor")
+						measure.Floor[light][camera].push_back(ratio);
+				}
+				measure.Text += fmt::format("\n{}, from {} m:", c_AuditLightNames[light], camera == 0 ? "3.5" : "11.5");
+				for (size_t face = 0; face < 6; face++)
+				{
+					if (!byFace[face].empty())
+						measure.Text += "\n  " + FormatRatioStatistics(faceNames[face], GetRatioStatistics(byFace[face]));
+				}
+				measure.Text += "\n  " + FormatRatioStatistics("walls", GetRatioStatistics(measure.Walls[light][camera]));
+			}
+		}
+		// The reference itself, per face: its median over the points some view shows, sunlit ones left out.
+		measure.Text += "\nthe reference's median E / pi:";
+		for (const char* face : faceNames)
+		{
+			std::vector<float> nits;
+			for (size_t entry = 0; entry < shown.size(); entry++)
+			{
+				if (std::string(points[shown[entry]].Face) == face && !points[shown[entry]].Sunlit)
+					nits.push_back(Luminance(references[entry]));
+			}
+			if (!nits.empty())
+			{
+				std::nth_element(nits.begin(), nits.begin() + static_cast<std::ptrdiff_t>(nits.size() / 2), nits.end());
+				measure.Text += fmt::format(" {} {:.1f} nits,", face, nits[nits.size() / 2]);
+			}
+		}
+		return measure;
+	}
+
+	// The reference's light at points of space (E / pi on each axis' side, every bounce), for the characters' measures.
+	std::string DescribeReferenceAt(const TriangleTracer& tracer, const std::string& name, const glm::vec3& position)
+	{
+		const glm::vec3 normals[] = { { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, -1.0f }, { 0.0f, 1.0f, 0.0f } };
+		std::vector<TracePoint> points;
+		for (const glm::vec3& normal : normals)
+			points.push_back({ position, normal });
+		const std::vector<glm::vec3> values = tracer.TraceAll(points, TriangleTracer::c_EveryBounce, 16384, 101);
+		return fmt::format("\n{} at ({:.2f}, {:.2f}, {:.2f}): E / pi toward +x {:.1f}, -x {:.1f}, +z {:.1f}, -z {:.1f}, up {:.1f} nits", name, position.x,
+			position.y, position.z, Luminance(values[0]), Luminance(values[1]), Luminance(values[2]), Luminance(values[3]), Luminance(values[4]));
+	}
+
+}
+
+TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
+{
+	TEST_CASE("The audit rooms with their fitted probes against the triangle tracer")
+	{
+		// Each room's walls (the far one from 3.5 m; it, and the side walls beyond, from 11.5 m) and floor, in the three lights.
+		// 0.9.0 measures the field at a third (the ruin) and a fifth (Room 1) of the reference from 3.5 m, and the probe baked
+		// without GI at twice and four times it; from 11.5 m the far wall lies beyond High's field (7.5 m at full weight and a 2 m
+		// fade around the camera), so GI on there is the probe's light. The bounds hold those values (gate line 9 asks within one
+		// stop of the reference and of GI off).
+		struct Bounds
+		{
+			float MinNearWalls;    // GI on from 3.5 m: the walls' median ratio at least
+			float MinNearFloor;    // and the floor's
+			float MaxFarWalls;     // GI on from 11.5 m: the walls' median at most
+			float ProbeWalls[2];   // GI off from 3.5 m: the walls' median within
+		};
+		const auto check = [](const AuditMeasure& measure, const Bounds& bounds)
+		{
+			constexpr uint32_t on = static_cast<uint32_t>(AuditLight::GIOn);
+			constexpr uint32_t off = static_cast<uint32_t>(AuditLight::GIOff);
+			const RatioStatistics nearWalls = GetRatioStatistics(measure.Walls[on][0]);
+			const RatioStatistics nearFloor = GetRatioStatistics(measure.Floor[on][0]);
+			const RatioStatistics farWalls = GetRatioStatistics(measure.Walls[on][1]);
+			const RatioStatistics probeWalls = GetRatioStatistics(measure.Walls[off][0]);
+			CHECK(nearWalls.Count >= 100);
+			CHECK(nearFloor.Count >= 20);
+			CHECK(farWalls.Count >= 100);
+			CHECK(nearWalls.Median >= bounds.MinNearWalls);
+			CHECK(nearFloor.Median >= bounds.MinNearFloor);
+			CHECK(farWalls.Median <= bounds.MaxFarWalls);
+			CHECK(probeWalls.Median >= bounds.ProbeWalls[0]);
+			CHECK(probeWalls.Median <= bounds.ProbeWalls[1]);
+		};
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		std::string text;
+		{
+			SceneTestAssets assets;
+			Scene scene;
+			const AuditRoom room = BuildRuin(scene, assets);
+			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "the ruin");
+			text += measure.Text;
+			std::string error;
+			const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+			REQUIRE(tracer.has_value());
+			// GI-1's measures of the characters (the plan): the reference where they stand, for the field's irradiance there.
+			text += DescribeReferenceAt(*tracer, "a skeleton inside the ruin (Skeleton (2))", { -3.0f, 1.0f, -22.0f });
+			text += DescribeReferenceAt(*tracer, "the knight at its start, outside", { 0.0f, 1.0f, 8.0f });
+			check(measure, { 0.30f, 0.29f, 2.3f, { 1.75f, 2.15f } });
+		}
+		{
+			SceneTestAssets assets;
+			Scene scene;
+			const AuditRoom room = BuildPuzzleRoom(scene, assets);
+			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "\nthe puzzle's Room 1");
+			text += measure.Text;
+			check(measure, { 0.20f, 0.21f, 5.0f, { 3.65f, 4.45f } });
+		}
+		MESSAGE(text);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
