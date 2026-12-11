@@ -1700,7 +1700,9 @@ registration (and the tests'), and any a module registers. They hold for every p
 - A project's assets are the files under its asset directory (`Assets/`). Each file has a sidecar
   `<file>.meta` (JSON: handle + import settings) that is committed with it; moving or renaming must go
   through `EditorAssetManager::MoveAsset` or `MoveFolder` (or move the `.meta` along) so the handle survives, and the
-  editor deletes through `MoveToTrash`/`RestoreFromTrash`. Code that lists folders or asks what uses an asset reads the
+  editor deletes through `MoveToTrash`/`RestoreFromTrash`. A rename that changes only a name's case (`sounds` to
+  `Sounds`) goes through a temporary name in `FileSystem::Rename` and is checked on disk: exFAT reports such a rename
+  done and keeps the old name. Code that lists folders or asks what uses an asset reads the
   manager's indexes (`GetFolders`, `GetAssetsInFolder`, `GetReferencers`), rebuilt views only when `GetChangeVersion`
   changed; never walk the disk or parse documents per frame.
 - Scene, prefab and model documents stream (Architecture.md, "Scene documents"): code that writes one goes through

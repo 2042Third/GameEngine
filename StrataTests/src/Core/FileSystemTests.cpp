@@ -17,6 +17,26 @@ using namespace Strata;
 
 TEST_SUITE("Core.FileSystem")
 {
+	TEST_CASE("Renames that change only the case of a file or folder show the new name on disk")
+	{
+		// exFAT reported success for a case-only rename and kept the old name ("sounds" stayed, the puzzle audit's finding 8);
+		// they go through a temporary name and are checked on disk. On file systems that keep case apart they are renames.
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("CaseRename");
+		REQUIRE(FileSystem::WriteText(directory / "sounds" / "click.wav", "RIFF"));
+		REQUIRE(FileSystem::WriteText(directory / "crate.txt", "wood"));
+		REQUIRE(FileSystem::Rename(directory / "sounds", directory / "Sounds"));
+		REQUIRE(FileSystem::Rename(directory / "crate.txt", directory / "Crate.txt"));
+
+		std::vector<std::string> names;
+		std::error_code error;
+		for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
+			names.push_back(FileSystem::ToUTF8(it->path().filename()));
+		std::sort(names.begin(), names.end());
+		CHECK(names == std::vector<std::string> { "Crate.txt", "Sounds" });
+		CHECK(FileSystem::ReadText(directory / "Sounds" / "click.wav") == "RIFF");
+		CHECK(FileSystem::ReadText(directory / "Crate.txt") == "wood");
+	}
+
 	TEST_CASE("Text and binary files round trip")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("FileSystem");

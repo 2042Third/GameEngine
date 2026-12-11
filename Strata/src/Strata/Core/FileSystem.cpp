@@ -14,6 +14,64 @@ namespace Strata
 
 		thread_local uint64_t t_FileOperations = 0;
 
+		// Whether the directory holds an entry of exactly this name (where the file system ignores case, an entry that differs
+		// only in case is found by name, but is not it).
+		bool HasEntryNamed(const std::filesystem::path& directory, const std::filesystem::path& name)
+		{
+			std::error_code error;
+			for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
+			{
+				if (it->path().filename() == name)
+					return true;
+			}
+			return false;
+		}
+
+		// Whether two names differ only in the case of ASCII letters.
+		bool DifferOnlyInCase(const std::filesystem::path& first, const std::filesystem::path& second)
+		{
+			const std::string a = FileSystem::ToUTF8(first);
+			const std::string b = FileSystem::ToUTF8(second);
+			if (a == b || a.size() != b.size())
+				return false;
+			for (size_t index = 0; index < a.size(); index++)
+			{
+				const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+				if (lower(a[index]) != lower(b[index]))
+					return false;
+			}
+			return true;
+		}
+
+		// A rename that changes only the case of the last name, where the file system ignores case (`to` names `from` itself;
+		// exFAT has no file IDs to tell, so the names decide). Some file systems (exFAT) report success for it and keep the old
+		// name, so it goes through a temporary name, and the new name is checked on disk.
+		bool RenameCaseOnly(const std::filesystem::path& from, const std::filesystem::path& to)
+		{
+			std::error_code error;
+			std::filesystem::path temporary;
+			for (int attempt = 0; attempt < 100 && temporary.empty(); attempt++)
+			{
+				std::filesystem::path candidate = from;
+				candidate += fmt::format(".rename-{}", attempt);
+				if (!std::filesystem::exists(candidate, error) && !error)
+					temporary = std::move(candidate);
+			}
+			if (temporary.empty())
+				return false;
+			std::filesystem::rename(from, temporary, error);
+			if (error)
+				return false;
+			std::filesystem::rename(temporary, to, error);
+			if (error)
+			{
+				std::error_code restoreError;
+				std::filesystem::rename(temporary, from, restoreError);
+				return false;
+			}
+			return HasEntryNamed(to.parent_path(), to.filename());
+		}
+
 	}
 
 	uint64_t FileSystem::GetThreadOperationCount()
@@ -158,7 +216,14 @@ namespace Strata
 		CountThreadOperation();
 		std::error_code error;
 		const bool same = std::filesystem::equivalent(first, second, error);
-		return same && !error;
+		if (!error)
+			return same;
+		// File systems without file IDs (exFAT) cannot answer: the paths are the same file when they resolve to one name.
+		std::error_code firstError;
+		std::error_code secondError;
+		const std::filesystem::path firstResolved = std::filesystem::canonical(first, firstError);
+		const std::filesystem::path secondResolved = std::filesystem::canonical(second, secondError);
+		return !firstError && !secondError && firstResolved == secondResolved;
 	}
 
 	bool FileSystem::IsDirectory(const std::filesystem::path& path)
@@ -197,6 +262,8 @@ namespace Strata
 		std::error_code error;
 		if (to.has_parent_path())
 			std::filesystem::create_directories(to.parent_path(), error);
+		if (from.parent_path() == to.parent_path() && DifferOnlyInCase(from.filename(), to.filename()) && std::filesystem::exists(to, error))
+			return RenameCaseOnly(from, to);
 		std::filesystem::rename(from, to, error);
 		return !error;
 	}
