@@ -1,5 +1,5 @@
 // Scripts of the Scripting.Helpers tests (StrataTests/src/Scripting/ScriptHelperTests.cpp): the SDK's gameplay helpers
-// (Random, Timer, KeyRepeat and Motion in StrataScript/Gameplay.h).
+// (Random, Timer, KeyRepeat and Motion in StrataScript/Gameplay.h, SaveData in StrataScript/SaveData.h).
 
 #include "TestScripts.h"
 
@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 
 using namespace Strata;
@@ -279,4 +280,137 @@ private:
 ST_SCRIPT_CLASS(KeyRepeatProbe)
 {
 	ST_SCRIPT_FIELD(Fires);
+}
+
+// SaveData: values round trip through its text bit-exactly, text that is not a save changes nothing (checked in OnCreate);
+// over three updates, entities tagged "Coin" are made, recorded and written to a save file, then changed and restored from
+// it, and the coin the save did not name is gone. The entity and transform handles it changes are const: their methods
+// are.
+class SaveDataChecks : public CheckingScript
+{
+public:
+	int32_t Frame = 0;
+	bool Done = false;
+
+	void OnCreate() override
+	{
+		CheckValues();
+	}
+
+	void OnUpdate(float) override
+	{
+		Frame++;
+		if (Frame == 1)
+		{
+			m_Kept = MakeCoin("Kept", glm::vec3(1.0f, 2.0f, 3.0f));
+			m_Hidden = MakeCoin("Hidden", glm::vec3(4.0f, 0.0f, 0.0f));
+			const Entity taken = MakeCoin("Taken", glm::vec3(5.0f, 0.0f, 0.0f));
+			taken.Destroy();
+			m_Taken = taken;
+		}
+		else if (Frame == 2)
+		{
+			Expect(!m_Taken.IsValid(), "a coin destroyed is gone the next frame");
+			const Entity hidden = m_Hidden;
+			hidden.SetActive(false);
+			SaveData save;
+			save.SetInt("Coins", 2);
+			Expect(save.RecordEntities("Coin") == 2, "RecordEntities records the tag's two coins");
+			Expect(save.HasEntity(m_Kept) && save.HasEntity(m_Hidden), "HasEntity");
+			Expect(save.Write("Progress"), "Write");
+
+			// What changes after the save: the kept coin moves and grows, the hidden one shows, and a coin appears where the save
+			// had none (as the taken coin is back in a fresh run of the scene).
+			const TransformComponent transform = m_Kept.GetTransform();
+			transform.SetTranslation(glm::vec3(9.0f));
+			transform.SetScale(glm::vec3(2.0f));
+			hidden.SetActive(true);
+			m_Again = MakeCoin("Again", glm::vec3(5.0f, 0.0f, 0.0f));
+
+			SaveData loaded;
+			Expect(loaded.Read("Progress"), "Read");
+			Expect(loaded.ToText() == save.ToText(), "the save file holds the save");
+			Expect(loaded.GetInt("Coins", 0) == 2, "a value read back");
+			Expect(loaded.RestoreEntities("Coin") == 2, "RestoreEntities(tag) restores the two recorded coins");
+			Expect(transform.GetTranslation() == glm::vec3(1.0f, 2.0f, 3.0f) && transform.GetScale() == glm::vec3(1.0f), "the kept coin is back as it was");
+			Expect(!m_Hidden.IsActive(), "the hidden coin is hidden again");
+			Expect(loaded.RestoreEntities() == 2, "RestoreEntities restores every recorded entity that exists");
+			Expect(loaded.RestoreEntities("Gem") == 0, "a tag the save never recorded changes nothing");
+			Expect(!loaded.RecordEntity(Entity()), "a null entity is not recorded");
+
+			Expect(!loaded.Read("Missing") && loaded.GetInt("Coins", 0) == 2, "a missing save file changes nothing");
+			Expect(Game::WriteSaveFile("Damaged", std::string_view("StrataSaveData 1\ni =Coins x\n")), "WriteSaveFile(Damaged)");
+			Expect(!loaded.Read("Damaged") && loaded.GetInt("Coins", 0) == 2, "a damaged save file changes nothing");
+		}
+		else if (Frame == 3 && !Done)
+		{
+			Expect(!m_Again.IsValid(), "the coin the save did not name is destroyed");
+			Expect(m_Kept.IsValid() && m_Hidden.IsValid(), "the recorded coins stay");
+			Done = true;
+		}
+	}
+private:
+	static Entity MakeCoin(std::string_view name, const glm::vec3& position)
+	{
+		const Entity coin = Scene::CreateEntity(name);
+		coin.SetTag("Coin");
+		coin.GetTransform().SetTranslation(position);
+		return coin;
+	}
+
+	void CheckValues()
+	{
+		SaveData save;
+		save.SetInt("Level", 3);
+		save.SetInt("Lowest", std::numeric_limits<int64_t>::min());
+		save.SetFloat("Tenth", 0.1f);
+		save.SetFloat("Negative zero", -0.0f);
+		save.SetFloat("Tiny", std::numeric_limits<float>::denorm_min());
+		save.SetString("Name with spaces %", "line one\nline two = 100%");
+		save.SetString("Empty", "");
+		save.SetVector("Checkpoint", glm::vec3(1.5f, -2.25f, 1e-30f));
+		const std::string text = save.ToText();
+		Expect(text.rfind("StrataSaveData 1\n", 0) == 0, "the text starts with its header");
+
+		SaveData copy;
+		Expect(copy.FromText(text), "FromText reads ToText");
+		Expect(copy.ToText() == text, "the same data gives the same text");
+		Expect(copy.GetInt("Level") == std::optional<int64_t>(3) && copy.GetInt("Lowest") == std::numeric_limits<int64_t>::min(), "ints read back");
+		Expect(copy.GetFloat("Tenth", 0.0f) == 0.1f && copy.GetFloat("Tiny", 0.0f) == std::numeric_limits<float>::denorm_min(), "floats read back exactly");
+		Expect(std::signbit(copy.GetFloat("Negative zero", 1.0f)), "negative zero keeps its sign");
+		Expect(copy.GetString("Name with spaces %", "") == "line one\nline two = 100%", "keys and strings with spaces, newlines and % read back");
+		Expect(copy.GetString("Empty") == std::optional<std::string>(std::string()), "an empty string reads back");
+		Expect(copy.GetVector("Checkpoint", glm::vec3(0.0f)) == glm::vec3(1.5f, -2.25f, 1e-30f), "vectors read back");
+		Expect(!copy.GetInt("Tenth") && !copy.GetFloat("Level") && !copy.GetString("Checkpoint"), "a key of another type reads as nothing");
+		Expect(copy.GetInt("Missing", 7) == 7 && !copy.Has("Missing"), "a missing key gives the fallback");
+
+		save.SetString("Level", "three");
+		Expect(!save.GetInt("Level") && save.GetString("Level", "") == "three", "setting a key replaces its type");
+		Expect(save.Remove("Level") && !save.Has("Level") && !save.Remove("Level"), "Remove");
+
+		// Text that is not a save (or is cut short) changes nothing.
+		bool refused = true;
+		for (const char* bad : { "", "hello\n", "StrataSaveData 2\n", "StrataSaveData 1\ni =A 1", "StrataSaveData 1\ni =A x\n", "StrataSaveData 1\nf =A 3f80\n",
+				 "StrataSaveData 1\ns A b\n", "StrataSaveData 1\ns =A =%4\n", "StrataSaveData 1\ne 12 1\n", "StrataSaveData 1\nq =A 1\n",
+				 "StrataSaveData 1\nt =Coin XYZ\n", "StrataSaveData 1\nv =A 00000000 00000000\n" })
+			refused = refused && !copy.FromText(bad) && copy.ToText() == text;
+		Expect(refused, "text that is not a save changes nothing");
+		Expect(copy.FromText("StrataSaveData 1\n") && copy.ToText() == "StrataSaveData 1\n", "an empty save");
+		copy.SetInt("Again", 1);
+		copy.Clear();
+		Expect(copy.ToText() == "StrataSaveData 1\n", "Clear");
+	}
+
+	Entity m_Kept;
+	Entity m_Hidden;
+	Entity m_Taken;
+	Entity m_Again;
+};
+
+ST_SCRIPT_CLASS(SaveDataChecks)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Frame);
+	ST_SCRIPT_FIELD(Done);
 }

@@ -565,6 +565,29 @@ game and to `<project>/.strata/Saves` in the editor. Names are 1 to 64 ASCII let
 (not first or last), without `..` (no paths); the calls read and write the disk before they return, so save at quiet
 moments (checkpoints, menus) and keep saves small.
 
+`SaveData` (StrataScript/SaveData.h, runs in the module over those calls) is a game's progress as one save file, so you
+need no format of your own: keyed ints, floats, strings and vectors, plus records of entities (active state and local
+transform).
+
+```cpp
+SaveData save;
+save.SetInt("Level", level);
+save.SetVector("Checkpoint", player.GetTransform().GetWorldPosition());
+save.RecordEntities("Coin");                     // Every entity tagged Coin, and that these were all of them
+save.Write("Slot 1");
+
+SaveData loaded;
+if (loaded.Read("Slot 1"))                       // False, changing nothing, for no file or one that holds no save
+{
+	level = static_cast<int32_t>(loaded.GetInt("Level", 1)); // Fallbacks for absent keys (or keys of another type)
+	loaded.RestoreEntities("Coin");              // Recorded coins as they were; coins collected before the save are destroyed
+}
+```
+
+`RecordEntity(entity)` and `RestoreEntities()` do the same for single entities (doors, switches, moved crates). Records
+are by entity id: the entities a scene was made with keep their ids in every run, spawned ones do not (save what they
+stand for as values). Floats are written bit-exactly.
+
 ### Text, spawning and other building blocks
 
 - On-screen text (score, lives, messages): a `UIText` element on a UI canvas (it scales with the screen); change it with

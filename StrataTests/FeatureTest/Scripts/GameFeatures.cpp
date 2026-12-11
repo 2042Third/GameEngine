@@ -1,4 +1,4 @@
-// The gameplay helpers (Random, Timer, KeyRepeat), scene streaming (a sub-scene loaded and unloaded, a model instantiated
+// The gameplay helpers (Random, Timer, KeyRepeat, SaveData), scene streaming (a sub-scene loaded and unloaded, a model instantiated
 // many times once everything it uses is in), the game's window, save files and graphics options, and the game flow (Game)
 // on "Game Features". Every runner provides a window (the editor records the requests, the runtime applies them after the
 // frame or, headless, reports them), a save directory (the editor's project, the runners' temporary directories, a shipped
@@ -166,6 +166,31 @@ private:
 		Expect(listed("Feature Progress") && listed("Feature.bin"), "Game::ListSaveFiles");
 		Expect(Game::DeleteSaveFile("Feature Progress") && Game::DeleteSaveFile("Feature.bin"), "Game::DeleteSaveFile");
 		Expect(!Game::ReadSaveText("Feature Progress") && !Game::DeleteSaveFile("Feature.bin"), "deleted saves are gone");
+
+		// SaveData: a value and this entity's record through a save file, restored into the entity as it was.
+		const Entity self = GetEntity();
+		const glm::vec3 position = self.GetTransform().GetTranslation();
+		SaveData save;
+		save.SetInt("QuitCode", QuitCode);
+		save.SetFloat("Volume", 0.8f);
+		save.SetString("Name", "Feature Hero");
+		save.SetVector("Checkpoint", position);
+		save.SetInt("Scratch", 1);
+		Expect(save.Has("Scratch") && save.Remove("Scratch") && !save.Has("Scratch"), "SaveData::Has, Remove");
+		Expect(save.RecordEntity(self) && save.HasEntity(self), "SaveData::RecordEntity, HasEntity");
+		Expect(save.RecordEntities("Feature SaveData Nothing") == 0, "SaveData::RecordEntities of a tag no entity has");
+		Expect(save.Write("Feature SaveData"), "SaveData::Write");
+		SaveData loaded;
+		Expect(loaded.Read("Feature SaveData") && loaded.GetInt("QuitCode", 0) == QuitCode, "SaveData::Read, GetInt");
+		Expect(loaded.GetFloat("Volume", 0.0f) == 0.8f && loaded.GetString("Name", "") == "Feature Hero" && loaded.GetVector("Checkpoint", glm::vec3(0.0f)) == position,
+			"SaveData::GetFloat, GetString, GetVector");
+		Expect(loaded.RestoreEntities("Feature SaveData Nothing") == 0, "SaveData::RestoreEntities of the tag");
+		Expect(loaded.RestoreEntities() == 1 && self.GetTransform().GetTranslation() == position && self.IsActive(), "SaveData::RestoreEntities");
+		SaveData copy;
+		Expect(copy.FromText(loaded.ToText()) && copy.ToText() == save.ToText(), "SaveData::ToText, FromText");
+		copy.Clear();
+		Expect(!copy.Has("QuitCode"), "SaveData::Clear");
+		Expect(Game::DeleteSaveFile("Feature SaveData"), "the SaveData file is deleted");
 	}
 
 	// The players' graphics options over the feature project's Custom quality (FeatureTest.stproj: 3 cascades of 1024).

@@ -2030,9 +2030,12 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
 - Assets: `Assets::RequestLoad` pins the asset for the playing scene (`ScriptSystem::RequestAsset`; never evicted to meet
   memory budgets, see [Asset pipeline](#asset-pipeline), "Residency") until `Assets::Release` (host function
   `ReleaseAsset`, appended to ABI version 1) or the end of play; requests do not add up.
-- `Random`, `Timer` and `KeyRepeat` (`StrataScript/Gameplay.h`) run entirely in the module. The engine has classes named
-  `Random` and `Timer` too, so SDK helpers are tested inside a script module, never in an engine translation unit (that
-  would violate the one-definition rule).
+- `Random`, `Timer` and `KeyRepeat` (`StrataScript/Gameplay.h`) and `SaveData` (`StrataScript/SaveData.h`: keyed values
+  and entity records, as text over `Game::WriteSaveFile` and `ReadSaveText`; floats as their bits, so locales and
+  rounding never change a save; text that is not a save changes nothing) run entirely in the module. The engine has
+  classes named `Random` and `Timer` too, so SDK helpers are tested inside a script module, never in an engine
+  translation unit (that would violate the one-definition rule). The SDK's `Entity` and component handles are values
+  whose methods are all const: a const handle changes the entity as any copy of it does.
 
 ### ABI rules
 

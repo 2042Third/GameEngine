@@ -24,7 +24,9 @@ namespace Strata
 	class TransformComponent;
 
 	// Reference to an entity of the scene the script runs in, by UUID. A plain value: copy it freely and store it in
-	// fields. Every operation on an entity that no longer exists is a harmless no-op that returns an empty result.
+	// fields. Every operation on an entity that no longer exists is a harmless no-op that returns an empty result. Its
+	// methods are const, as are those of the component handles below: a const Entity changes the entity it names as any
+	// copy of it does.
 	class Entity
 	{
 	public:
@@ -41,27 +43,27 @@ namespace Strata
 		bool operator==(const Entity& other) const = default;
 
 		std::string GetName() const;
-		void SetName(std::string_view name);
+		void SetName(std::string_view name) const;
 		// Gameplay label (empty when the entity has none). Setting an empty tag removes it.
 		std::string GetTag() const;
-		void SetTag(std::string_view tag);
+		void SetTag(std::string_view tag) const;
 
 		bool IsActive() const;
 		bool IsActiveInHierarchy() const;
-		void SetActive(bool active);
+		void SetActive(bool active) const;
 
 		Entity GetParent() const;
 		// A null parent makes the entity a root. Returns false if the change would create a cycle.
-		bool SetParent(Entity parent, bool keepWorldTransform = true);
+		bool SetParent(Entity parent, bool keepWorldTransform = true) const;
 		std::vector<Entity> GetChildren() const;
 
 		// Destroys the entity and its descendants at the end of the frame.
-		void Destroy();
+		void Destroy() const;
 
 		// Components by registered name ("Camera", "MeshRenderer", ...), case-insensitive.
 		bool HasComponent(std::string_view component) const;
-		bool AddComponent(std::string_view component);
-		bool RemoveComponent(std::string_view component);
+		bool AddComponent(std::string_view component) const;
+		bool RemoveComponent(std::string_view component) const;
 		Component GetComponent(std::string_view component) const;
 
 		// Reflected property of a component. T: bool, int32_t, uint32_t, int64_t, float, glm::vec2/3/4, glm::quat,
@@ -69,7 +71,7 @@ namespace Strata
 		template<typename T>
 		std::optional<T> GetProperty(std::string_view component, std::string_view property) const;
 		template<typename T>
-		bool SetProperty(std::string_view component, std::string_view property, const T& value);
+		bool SetProperty(std::string_view component, std::string_view property, const T& value) const;
 
 		TransformComponent GetTransform() const;
 		// The entity's physics body (see Physics.h).
@@ -87,10 +89,10 @@ namespace Strata
 		template<typename T>
 		T* GetScript() const;
 		template<typename T>
-		T* AddScript();
+		T* AddScript() const;
 		bool HasScript(std::string_view className) const;
-		bool AddScript(std::string_view className);
-		bool RemoveScript(std::string_view className);
+		bool AddScript(std::string_view className) const;
+		bool RemoveScript(std::string_view className) const;
 	private:
 		uint64_t m_ID = 0;
 	};
@@ -148,7 +150,7 @@ namespace Strata
 		}
 
 		template<typename T>
-		bool Set(std::string_view property, const T& value)
+		bool Set(std::string_view property, const T& value) const
 		{
 			return m_Entity.SetProperty<T>(m_Name, property, value);
 		}
@@ -174,23 +176,23 @@ namespace Strata
 		// Local rotation as Euler angles in radians (pitch, yaw, roll).
 		glm::vec3 GetEulerAngles() const { return glm::eulerAngles(GetRotation()); }
 
-		bool SetTranslation(const glm::vec3& translation)
+		bool SetTranslation(const glm::vec3& translation) const
 		{
 			StrataScriptTransform transform = {};
 			Detail::ToABIVector3(translation, transform.Translation);
 			return SetLocal(transform, StrataScriptTransformPart_Translation);
 		}
 
-		bool SetRotation(const glm::quat& rotation)
+		bool SetRotation(const glm::quat& rotation) const
 		{
 			StrataScriptTransform transform = {};
 			Detail::ToABIQuat(rotation, transform.Rotation);
 			return SetLocal(transform, StrataScriptTransformPart_Rotation);
 		}
 
-		bool SetEulerAngles(const glm::vec3& radians) { return SetRotation(glm::quat(radians)); }
+		bool SetEulerAngles(const glm::vec3& radians) const { return SetRotation(glm::quat(radians)); }
 
-		bool SetScale(const glm::vec3& scale)
+		bool SetScale(const glm::vec3& scale) const
 		{
 			StrataScriptTransform transform = {};
 			Detail::ToABIVector3(scale, transform.Scale);
@@ -207,16 +209,16 @@ namespace Strata
 		glm::quat GetDrawnRotation() const { return Detail::FromABIQuat(GetDrawn().Rotation); }
 		// Draws the entity and its descendants where they are until the next fixed step moves them: after moving it far by
 		// setting its transform in OnFixedUpdate. False only for an entity that does not exist (or an engine without it).
-		bool ResetInterpolation();
+		bool ResetInterpolation() const;
 
-		bool SetWorldPosition(const glm::vec3& position)
+		bool SetWorldPosition(const glm::vec3& position) const
 		{
 			StrataScriptTransform transform = {};
 			Detail::ToABIVector3(position, transform.Translation);
 			return SetWorld(transform, StrataScriptTransformPart_Translation);
 		}
 
-		bool SetWorldRotation(const glm::quat& rotation)
+		bool SetWorldRotation(const glm::quat& rotation) const
 		{
 			StrataScriptTransform transform = {};
 			Detail::ToABIQuat(rotation, transform.Rotation);
@@ -230,14 +232,14 @@ namespace Strata
 
 		// Whole local or world transform in one call.
 		bool GetLocalTransform(glm::vec3& translation, glm::quat& rotation, glm::vec3& scale) const;
-		bool SetLocalTransform(const glm::vec3& translation, const glm::quat& rotation, const glm::vec3& scale);
+		bool SetLocalTransform(const glm::vec3& translation, const glm::quat& rotation, const glm::vec3& scale) const;
 	private:
 		StrataScriptTransform GetLocal() const;
 		StrataScriptTransform GetWorld() const;
 		// The drawn transform; the world transform on an engine without GetDrawnTransform.
 		StrataScriptTransform GetDrawn() const;
-		bool SetLocal(const StrataScriptTransform& transform, uint32_t parts);
-		bool SetWorld(const StrataScriptTransform& transform, uint32_t parts);
+		bool SetLocal(const StrataScriptTransform& transform, uint32_t parts) const;
+		bool SetWorld(const StrataScriptTransform& transform, uint32_t parts) const;
 	private:
 		Entity m_Entity;
 	};
@@ -260,7 +262,7 @@ namespace Strata
 		return Detail::ReadHostString([&](char* buffer, uint64_t capacity) { return host->GetEntityName(Detail::GetContext(), m_ID, buffer, capacity); });
 	}
 
-	inline void Entity::SetName(std::string_view name)
+	inline void Entity::SetName(std::string_view name) const
 	{
 		if (const StrataScriptHostAPI* host = Detail::GetHost(); host && m_ID != 0)
 			host->SetEntityName(Detail::GetContext(), m_ID, Detail::ToABIString(name));
@@ -274,7 +276,7 @@ namespace Strata
 		return Detail::ReadHostString([&](char* buffer, uint64_t capacity) { return host->GetEntityTag(Detail::GetContext(), m_ID, buffer, capacity); });
 	}
 
-	inline void Entity::SetTag(std::string_view tag)
+	inline void Entity::SetTag(std::string_view tag) const
 	{
 		if (const StrataScriptHostAPI* host = Detail::GetHost(); host && m_ID != 0)
 			host->SetEntityTag(Detail::GetContext(), m_ID, Detail::ToABIString(tag));
@@ -292,7 +294,7 @@ namespace Strata
 		return host && m_ID != 0 && host->IsEntityActiveInHierarchy(Detail::GetContext(), m_ID);
 	}
 
-	inline void Entity::SetActive(bool active)
+	inline void Entity::SetActive(bool active) const
 	{
 		if (const StrataScriptHostAPI* host = Detail::GetHost(); host && m_ID != 0)
 			host->SetEntityActive(Detail::GetContext(), m_ID, active);
@@ -306,7 +308,7 @@ namespace Strata
 		return Entity(host->GetParent(Detail::GetContext(), m_ID));
 	}
 
-	inline bool Entity::SetParent(Entity parent, bool keepWorldTransform)
+	inline bool Entity::SetParent(Entity parent, bool keepWorldTransform) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_ID != 0 && host->SetParent(Detail::GetContext(), m_ID, parent.GetID(), keepWorldTransform);
@@ -326,7 +328,7 @@ namespace Strata
 		return children;
 	}
 
-	inline void Entity::Destroy()
+	inline void Entity::Destroy() const
 	{
 		if (const StrataScriptHostAPI* host = Detail::GetHost(); host && m_ID != 0)
 			host->DestroyEntity(Detail::GetContext(), m_ID);
@@ -338,13 +340,13 @@ namespace Strata
 		return host && m_ID != 0 && host->HasComponent(Detail::GetContext(), m_ID, Detail::ToABIString(component));
 	}
 
-	inline bool Entity::AddComponent(std::string_view component)
+	inline bool Entity::AddComponent(std::string_view component) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_ID != 0 && host->AddComponent(Detail::GetContext(), m_ID, Detail::ToABIString(component));
 	}
 
-	inline bool Entity::RemoveComponent(std::string_view component)
+	inline bool Entity::RemoveComponent(std::string_view component) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_ID != 0 && host->RemoveComponent(Detail::GetContext(), m_ID, Detail::ToABIString(component));
@@ -385,7 +387,7 @@ namespace Strata
 	}
 
 	template<typename T>
-	bool Entity::SetProperty(std::string_view component, std::string_view property, const T& value)
+	bool Entity::SetProperty(std::string_view component, std::string_view property, const T& value) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		if (!host || m_ID == 0)
@@ -405,13 +407,13 @@ namespace Strata
 		return host && m_ID != 0 && host->HasScript(Detail::GetContext(), m_ID, Detail::ToABIString(className));
 	}
 
-	inline bool Entity::AddScript(std::string_view className)
+	inline bool Entity::AddScript(std::string_view className) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_ID != 0 && host->AddScript(Detail::GetContext(), m_ID, Detail::ToABIString(className));
 	}
 
-	inline bool Entity::RemoveScript(std::string_view className)
+	inline bool Entity::RemoveScript(std::string_view className) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_ID != 0 && host->RemoveScript(Detail::GetContext(), m_ID, Detail::ToABIString(className));
@@ -448,19 +450,19 @@ namespace Strata
 		return transform;
 	}
 
-	inline bool TransformComponent::ResetInterpolation()
+	inline bool TransformComponent::ResetInterpolation() const
 	{
 		const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(ResetInterpolation);
 		return host && m_Entity.GetID() != 0 && host->ResetInterpolation(Detail::GetContext(), m_Entity.GetID());
 	}
 
-	inline bool TransformComponent::SetLocal(const StrataScriptTransform& transform, uint32_t parts)
+	inline bool TransformComponent::SetLocal(const StrataScriptTransform& transform, uint32_t parts) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_Entity.GetID() != 0 && host->SetTransform(Detail::GetContext(), m_Entity.GetID(), &transform, parts);
 	}
 
-	inline bool TransformComponent::SetWorld(const StrataScriptTransform& transform, uint32_t parts)
+	inline bool TransformComponent::SetWorld(const StrataScriptTransform& transform, uint32_t parts) const
 	{
 		const StrataScriptHostAPI* host = Detail::GetHost();
 		return host && m_Entity.GetID() != 0 && host->SetWorldTransform(Detail::GetContext(), m_Entity.GetID(), &transform, parts);
@@ -478,7 +480,7 @@ namespace Strata
 		return true;
 	}
 
-	inline bool TransformComponent::SetLocalTransform(const glm::vec3& translation, const glm::quat& rotation, const glm::vec3& scale)
+	inline bool TransformComponent::SetLocalTransform(const glm::vec3& translation, const glm::quat& rotation, const glm::vec3& scale) const
 	{
 		StrataScriptTransform transform = {};
 		Detail::ToABIVector3(translation, transform.Translation);
