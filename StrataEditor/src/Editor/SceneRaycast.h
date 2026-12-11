@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -32,9 +33,10 @@ namespace Strata
 	{
 
 		// The nearest hit within maxDistance of the ray's origin, leaving out the listed entities and their descendants (what
-		// is being placed). nullopt when the ray hits nothing.
+		// is being placed) and the entities `exclude` returns true for (what is hidden for editing; SceneQueryExclude). nullopt
+		// when the ray hits nothing.
 		std::optional<SceneRayHit> Cast(Scene& scene, const Ray& ray, float maxDistance = std::numeric_limits<float>::max(),
-			std::span<const Entity> ignore = {});
+			std::span<const Entity> ignore = {}, const std::function<bool(Entity)>& exclude = {});
 
 	}
 

@@ -4026,8 +4026,10 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   the mesh renderers of a scene: the scene's `RenderScene` (synced first) answers which boxes lie along the ray (its
   spatial index, asked for a thin prism of planes around the segment), nearest first, and each is hit on its loaded mesh's
   triangles (positions and indices stay on the CPU; submesh bounds skip what the ray misses) or, while the mesh is not
-  loaded, on its bounds; the entities being placed (and their children) are left out; meshes come from the scene's asset
-  manager. `EditorPlacement` turns that into where content goes: `Place` (where an asset with given bounds lands for a
+  loaded, on its bounds; the entities being placed (and their children) and those a predicate excludes are left out;
+  meshes come from the scene's asset manager. `Editor/SceneQuery.h` asks the same index the editor's other questions: every
+  hit along a ray (`CastAll`), what a screen rectangle's frustum touches (`QueryFrustum`, exact on triangles) and the
+  vertex or edge nearest a screen point (`FindNearestFeature`). `EditorPlacement` turns that into where content goes: `Place` (where an asset with given bounds lands for a
   request: the surface a ray hits, else the grid plane y = 0 within 500 m, else in front of the camera; or a given point;
   snapped along the surface, rotated and scaled), `MakeViewRay` (a view camera's ray through a point of its image,
   camera-relative), `MakeRayRequest` (the one request `asset.place {ray}` and the drag's preview both build),
