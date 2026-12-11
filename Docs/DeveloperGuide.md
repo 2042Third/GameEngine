@@ -7738,15 +7738,22 @@ probe-field levels and local lights follow.
     over the albedo, sunlit points left out) against the tracer's every-bounce reference from 3.5 and 11.5 m. The walls'
     medians from 3.5 m: the ruin 0.35 with GI on and 2.02 with GI off, Room 1 0.23 and 4.21; from 11.5 m the far wall lies
     beyond High's field and GI on is the probe's light (2.10 and 4.59). The probe baked without GI is one and two stops too
-    bright: gate line 9 cannot hold by GI work alone. The case also prints the reference's light where the ruin's skeleton
-    and the knight stand (GI-1's measures).
-  - **The ruin's characters** (`GPUAuditRoomTests.cpp`, "The ruin's floor and its characters' places against the triangle
-    tracer, and their specular with GI on and off"; wave 10, GI-1): a gray sphere (0.4 m, roughness 0.35) where the knight
-    stood in the action audit's shot 11 and one where Skeleton (2) stands, each from a camera in the ruin, their sides out
-    of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.88 and 1.75), the ruin's floor
-    0.34; their specular is the same with GI on and off (30.3 and 19.1 nits). The plan's half of the reference is not met
-    by the gather: the merge reads the ruin's sky through its openings at about a fifth of the tracer's (GI-2's step), and
-    the never-black floor leaves it as it was.
+    bright: gate line 9 cannot hold by GI work alone. The floor in the field (the gi view) from 3.5 m reads 0.33 in the
+    ruin and 0.24 in Room 1, as their walls do (bounded at 0.29 and 0.21); with GI on 0.34 and 0.24 (bounded at 0.30
+    and 0.21; GI-0's and GI-1's logs both read 0.34 for the ruin, the 0.32 of GI-0's report was no logged value). The case also prints the reference's light
+    where the ruin's skeleton and the knight stand (GI-1's measures).
+  - **The ruin's characters** (`GPUAuditRoomTests.cpp`, "The ruin's characters' places against the triangle tracer, at
+    rest and moving, and their specular with GI on and off"; wave 10, GI-1): a gray sphere (0.4 m, roughness 0.35) where
+    the knight stood in the action audit's shot 11 and one where Skeleton (2) stands, each from a camera in the ruin,
+    their sides out of the sun against the tracer: GI on 0.35 and 0.27 (the field 0.36 and 0.28, GI off 0.88 and 1.75);
+    moving (oscillating a centimetre a frame, so in the dynamic layer as an oriented box, as a walking character is; the
+    audit's characters are skinned, which it does not measure) 0.32 and 0.27; their specular is the same with GI on and
+    off (30.3 and 19.1 nits). The plan's half of the reference is not met by the gather: the merge reads the ruin's sky
+    through its openings at about a fifth of the tracer's (GI-2's step), and the never-black floor leaves it as it was.
+    The sample's own ruin (KnightsRuin, in the editor, from inside its doorway, GI on): its floor reads a median of 30
+    of 255 in the gi view with the scene's screen-space occlusion, 30 without it and 27 with the walls' material instead
+    of the wood (no pixel under 10): neither the occlusion nor the floor's maps darken it; the field's light there is
+    the merge's.
   - **The thin gap against the tracer** ("A thin gap takes field light beyond the finest voxels", above): the tracer's
     light 0.02-0.2, 0.2-0.5 and 0.5-1 m under the yard's car, 0.30, 0.093 and 0.053 of the open ground's, bounds High's
     inner bands from both sides.

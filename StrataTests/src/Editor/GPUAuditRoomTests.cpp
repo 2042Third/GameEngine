@@ -26,8 +26,9 @@ using namespace Strata::Tests;
 // baked as lighting.bakeProbes bakes it, against the triangle tracer (Docs/DeveloperGuide.md, "Global illumination": Measures
 // and references): the field alone (the gi view), and the diffuse light the lit image takes with GI on and with GI off (the
 // probe's), from 3.5 m and from 11.5 m. The bounds hold what 0.9.0 measures (gate line 9, research/gi-wave10.md section 6, is
-// wave 10's goal: every wall within one stop of the reference and of GI off, floors at least half). Here because the bake is the
-// editor's (ProbeBake).
+// wave 10's goal: every wall within one stop of the reference and of GI off, floors at least half). Here, in the editor's tests,
+// because the bake is the editor's (ProbeBake); the suite is the GI reference cases' (GPU.SceneRenderer.GlobalIlluminationReference),
+// so a run of that suite links the editor's core and bakes probes.
 
 namespace
 {
@@ -330,12 +331,14 @@ namespace
 	}
 
 	// A character's stand-in in an audit room: a gray dielectric sphere (the knight's and the skeletons' armor) whose sides the
-	// camera sees, measured as MeasureAuditRoom measures the room's faces, and its specular light, GI on and off.
+	// camera sees, measured as MeasureAuditRoom measures the room's faces, and its specular light, GI on and off. A static sphere,
+	// voxelized from its triangles: the audit's characters are skinned and move, which the moving measure (MeasureMovingCharacter)
+	// stands in for with the sphere kept in the dynamic layer (a box); skinned meshes themselves are not measured.
 	struct CharacterMeasure
 	{
 		std::vector<float> Ratios[3]; // Per AuditLight: the shaded points' E / pi over the reference's
-		float Specular[2] {};         // The specular view's luminance summed over the sphere's pixels, GI off and on
-		size_t SpecularPixels = 0;
+		float Specular[2] {};         // The specular view's mean luminance over the sphere's pixels, GI off and on
+		size_t SpecularPixels[2] {};  // And over how many pixels, GI off and on
 		std::string Text;
 	};
 
@@ -355,10 +358,8 @@ namespace
 		return sphere;
 	}
 
-	// The sphere at `center` from `cameraPosition`: its points within 70 degrees of the camera's side, every 20 degrees, that the
-	// sun does not reach, against the tracer with every bounce; and its specular. The room's probe is baked.
-	CharacterMeasure MeasureCharacter(Scene& scene, const TriangleTracer& tracer, const std::string& name, const glm::vec3& center,
-		const glm::vec3& cameraPosition)
+	// The sphere's points within 70 degrees of the camera's side, every 20 degrees, that the sun does not reach.
+	std::vector<TracePoint> GetCharacterPoints(const TriangleTracer& tracer, const glm::vec3& center, const glm::vec3& cameraPosition)
 	{
 		const glm::vec3 toCamera = glm::normalize(cameraPosition - center);
 		std::vector<TracePoint> points;
@@ -377,6 +378,15 @@ namespace
 			}
 		}
 		REQUIRE(points.size() >= 8);
+		return points;
+	}
+
+	// The sphere at `center` from `cameraPosition` (GetCharacterPoints) against the tracer with every bounce, in the three
+	// lights; and its specular. The room's probe is baked.
+	CharacterMeasure MeasureCharacter(Scene& scene, const TriangleTracer& tracer, const std::string& name, const glm::vec3& center,
+		const glm::vec3& cameraPosition)
+	{
+		const std::vector<TracePoint> points = GetCharacterPoints(tracer, center, cameraPosition);
 		const std::vector<glm::vec3> references = tracer.TraceAll(points, TriangleTracer::c_EveryBounce, c_AuditPaths, 7);
 		const SceneCamera camera = MeasureCamera(cameraPosition, center, 40.0f, c_AuditSize);
 		CharacterMeasure measure;
@@ -421,14 +431,72 @@ namespace
 				}
 				const size_t on = light == static_cast<uint32_t>(AuditLight::GIOn) ? 1 : 0;
 				measure.Specular[on] = pixels > 0 ? sum / static_cast<float>(pixels) : 0.0f;
-				measure.SpecularPixels = pixels;
+				measure.SpecularPixels[on] = pixels;
 			}
 			renderer.reset();
 			Renderer::GetDeferredReleases().Collect();
 		}
 		SetGlobalIllumination(scene, false);
-		measure.Text += fmt::format("\n  specular over {} pixels: GI on {:.1f}, off {:.1f} nits", measure.SpecularPixels, measure.Specular[1], measure.Specular[0]);
+		measure.Text += fmt::format("\n  specular: GI on {:.1f} nits over {} pixels, off {:.1f} over {}", measure.Specular[1], measure.SpecularPixels[1],
+			measure.Specular[0], measure.SpecularPixels[0]);
 		return measure;
+	}
+
+	// The diffuse light with GI on (as MeasureCharacter's GIOn) of `character`, a sphere at `center`, while it moves: settled at rest,
+	// then stepped c_CharacterStep along x and back every frame of c_CharacterFrameSeconds for c_CharacterMovingFrames frames, so
+	// it stays in the dynamic layer (as an oriented box, its static voxels faded out) with its probes' histories short; read in the
+	// last frame, where it stands at `center` again. The ratios against the tracer's light at rest.
+	constexpr float c_CharacterStep = 0.01f;
+	constexpr float c_CharacterFrameSeconds = 1.0f / 60.0f;
+	constexpr uint32_t c_CharacterMovingFrames = 40; // Two thirds of a second: past c_GIMoverFadeSeconds and the histories' turn
+
+	std::vector<float> MeasureMovingCharacter(Scene& scene, const TriangleTracer& tracer, Entity character, const glm::vec3& center,
+		const glm::vec3& cameraPosition, std::string& text)
+	{
+		const std::vector<TracePoint> points = GetCharacterPoints(tracer, center, cameraPosition);
+		const std::vector<glm::vec3> references = tracer.TraceAll(points, TriangleTracer::c_EveryBounce, c_AuditPaths, 7);
+		const SceneCamera camera = MeasureCamera(cameraPosition, center, 40.0f, c_AuditSize);
+		SetGlobalIllumination(scene, true);
+		SceneRenderOptions options;
+		options.LightingView = SceneLightingView::Diffuse;
+		options.HDROutput = true;
+		options.PreExposure = c_AuditPreExposure;
+		options.AdaptationSeconds = c_CharacterFrameSeconds;
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
+		renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
+		RenderMeasuredView(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+		static_assert(c_CharacterMovingFrames % 2 == 0, "the last frame puts the sphere back at its center");
+		for (uint32_t frame = 1; frame <= c_CharacterMovingFrames; frame++)
+		{
+			character.GetComponent<TransformComponent>().Translation = center + glm::vec3(frame % 2 == 1 ? c_CharacterStep : 0.0f, 0.0f, 0.0f);
+			character.MarkModified<TransformComponent>();
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
+		}
+		CHECK(renderer->GetStats().GIMovingProxies >= 1);
+		MeasuredView view;
+		view.Camera = camera;
+		view.PreExposure = c_AuditPreExposure;
+		REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), view.Image));
+		REQUIRE(view.Image.Format == nvrhi::Format::RGBA16_FLOAT);
+		view.Positions = ReadRelativePositions(*renderer, camera);
+		for (std::optional<glm::vec3>& position : view.Positions)
+		{
+			if (position)
+				*position += camera.Position;
+		}
+		std::vector<float> ratios;
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			const std::optional<glm::vec3> value = view.Read(points[index].Point, points[index].Normal);
+			const float reference = Luminance(references[index]);
+			if (value && reference > 0.0f)
+				ratios.push_back(Luminance(*value / (c_DiffuseShare * c_CharacterAlbedo)) / reference);
+		}
+		renderer.reset();
+		Renderer::GetDeferredReleases().Collect();
+		SetGlobalIllumination(scene, false);
+		text += "\n  " + FormatRatioStatistics("GI on, moving", GetRatioStatistics(ratios));
+		return ratios;
 	}
 
 }
@@ -441,11 +509,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// 0.9.0 measures the field at a third (the ruin) and a fifth (Room 1) of the reference from 3.5 m, and the probe baked
 		// without GI at twice and four times it; from 11.5 m the far wall lies beyond High's field (7.5 m at full weight and a 2 m
 		// fade around the camera), so GI on there is the probe's light. The bounds hold those values (gate line 9 asks within one
-		// stop of the reference and of GI off).
+		// stop of the reference and of GI off). The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
+		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it.
 		struct Bounds
 		{
 			float MinNearWalls;    // GI on from 3.5 m: the walls' median ratio at least
 			float MinNearFloor;    // and the floor's
+			float MinFieldFloor;   // The field from 3.5 m (the gi view): the floor's median at least
 			float MaxFarWalls;     // GI on from 11.5 m: the walls' median at most
 			float ProbeWalls[2];   // GI off from 3.5 m: the walls' median within
 		};
@@ -455,6 +525,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			constexpr uint32_t off = static_cast<uint32_t>(AuditLight::GIOff);
 			const RatioStatistics nearWalls = GetRatioStatistics(measure.Walls[on][0]);
 			const RatioStatistics nearFloor = GetRatioStatistics(measure.Floor[on][0]);
+			const RatioStatistics fieldFloor = GetRatioStatistics(measure.Floor[static_cast<uint32_t>(AuditLight::Field)][0]);
 			const RatioStatistics farWalls = GetRatioStatistics(measure.Walls[on][1]);
 			const RatioStatistics probeWalls = GetRatioStatistics(measure.Walls[off][0]);
 			CHECK(nearWalls.Count >= 100);
@@ -462,6 +533,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			CHECK(farWalls.Count >= 100);
 			CHECK(nearWalls.Median >= bounds.MinNearWalls);
 			CHECK(nearFloor.Median >= bounds.MinNearFloor);
+			CHECK(fieldFloor.Count >= 20);
+			CHECK(fieldFloor.Median >= bounds.MinFieldFloor);
 			CHECK(farWalls.Median <= bounds.MaxFarWalls);
 			CHECK(probeWalls.Median >= bounds.ProbeWalls[0]);
 			CHECK(probeWalls.Median <= bounds.ProbeWalls[1]);
@@ -481,7 +554,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			// GI-1's measures of the characters (the plan): the reference where they stand, for the field's irradiance there.
 			text += DescribeReferenceAt(*tracer, "a skeleton inside the ruin (Skeleton (2))", { -3.0f, 1.0f, -22.0f });
 			text += DescribeReferenceAt(*tracer, "the knight at its start, outside", { 0.0f, 1.0f, 8.0f });
-			check(measure, { 0.30f, 0.29f, 2.3f, { 1.75f, 2.15f } });
+			check(measure, { 0.30f, 0.30f, 0.29f, 2.3f, { 1.75f, 2.15f } });
 		}
 		{
 			SceneTestAssets assets;
@@ -489,24 +562,34 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			const AuditRoom room = BuildPuzzleRoom(scene, assets);
 			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "\nthe puzzle's Room 1");
 			text += measure.Text;
-			check(measure, { 0.20f, 0.21f, 5.0f, { 3.65f, 4.45f } });
+			check(measure, { 0.20f, 0.21f, 0.21f, 5.0f, { 3.65f, 4.45f } });
 		}
 		MESSAGE(text);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("The ruin's floor and its characters' places against the triangle tracer, and their specular with GI on and off")
+	TEST_CASE("The ruin's characters' places against the triangle tracer, at rest and moving, and their specular with GI on and off")
 	{
-		// The plan's measures of the action audit's ruin (shots 08, 11 and 12): the floor slab, and a character where the knight
-		// stood in shot 11 and where Skeleton (2) stands, each a gray sphere 1 m up (a chest), from a camera inside the ruin. The
-		// goal is the floor and the characters at least half the reference with GI on, and their specular with GI on within a
-		// stop of GI off's. The field's light comes from the merge, which reads the ruin's sky through its doorway and window
-		// at a fifth of the tracer's (research/gi-wave10.md, P2: GI-2's step); GI-1's never-black floor leaves it as it was.
-		// Measured (medians against the tracer): the floor 0.34 with GI on (MeasureAuditRoom's, from 3.5 m); the knight's place
-		// 0.36 in the field, 0.35 with GI on and 0.88 with GI off; the skeleton's 0.28, 0.27 and 1.75; the specular with GI on
-		// over GI off 1.00 at both (30.3 and 19.1 nits: GI changes no specular). The bounds hold those values.
-		constexpr float c_MinCharacter = 0.25f;
-		constexpr float c_SpecularStops = 1.0f;
+		// The plan's measures of the action audit's characters (shots 08, 11 and 12): a character where the knight stood in shot
+		// 11 and where Skeleton (2) stands, each a gray sphere 1 m up (a chest), from a camera inside the ruin. The goal is the
+		// characters at least half the reference with GI on, and their specular with GI on within a stop of GI off's. (The
+		// floor slab's measure is the audit rooms' case's.) The field's light comes from the merge, which reads the ruin's sky
+		// through its doorway and window at a fifth of the tracer's (research/gi-wave10.md, P2: GI-2's step); the never-black
+		// floor leaves it as it was.
+		// Measured (medians against the tracer): the knight's place 0.36 in the field, 0.35 with GI on and 0.88 with GI off; the
+		// skeleton's 0.28, 0.27 and 1.75. Each is bounded at about 0.9 of its own measure.
+		// Moving (MeasureMovingCharacter: the sphere in the dynamic layer, an oriented box, as a walking character is; the
+		// audit's are skinned, which this does not measure): the knight's place 0.32 and the skeleton's 0.27 with GI on, so the
+		// movers' boxes add 0.03 of the reference to "characters dark" at the knight's place and none at the skeleton's (GI-3's
+		// movers' shapes); bounded at about 0.9 of the measure.
+		// The specular: GI changes none today (the forward join keeps the specular light, Scene/Forward.frag.slang), so GI on
+		// over GI off is 1.00 at both places (30.3 and 19.1 nits) by design: c_MaxSpecularChange guards later joins (a stop is
+		// the plan's line; a few percent shows a change long before it).
+		constexpr float c_MinKnight = 0.31f;
+		constexpr float c_MinSkeleton = 0.24f;
+		constexpr float c_MinKnightMoving = 0.28f;
+		constexpr float c_MinSkeletonMoving = 0.24f;
+		constexpr float c_MaxSpecularChange = 0.03f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
@@ -514,8 +597,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		const AuditRoom room = BuildRuin(scene, assets);
 		const glm::vec3 knight(1.0f, 1.0f, -19.5f);
 		const glm::vec3 skeleton(-3.0f, 1.0f, -22.0f);
-		AddCharacter(scene, assets, knight);
-		AddCharacter(scene, assets, skeleton);
+		const glm::vec3 knightCamera(2.6f, 1.6f, -17.2f);
+		const glm::vec3 skeletonCamera(-1.4f, 1.6f, -19.7f);
+		const Entity knightEntity = AddCharacter(scene, assets, knight);
+		const Entity skeletonEntity = AddCharacter(scene, assets, skeleton);
 		REQUIRE(room.Probe);
 		BakeProbe(scene, assets, room.Probe, c_AuditBakes);
 		std::string error;
@@ -523,21 +608,32 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		INFO(error);
 		REQUIRE(tracer.has_value());
 		std::string text = "the ruin's characters' places:";
-		const CharacterMeasure measures[] = { MeasureCharacter(scene, *tracer, "the knight's place in shot 11", knight, { 2.6f, 1.6f, -17.2f }),
-			MeasureCharacter(scene, *tracer, "Skeleton (2)'s place", skeleton, { -1.4f, 1.6f, -19.7f }) };
+		const CharacterMeasure measures[] = { MeasureCharacter(scene, *tracer, "the knight's place in shot 11", knight, knightCamera),
+			MeasureCharacter(scene, *tracer, "Skeleton (2)'s place", skeleton, skeletonCamera) };
 		for (const CharacterMeasure& measure : measures)
 			text += measure.Text;
+		text += "\nthe knight's place, moving:";
+		const RatioStatistics knightMoving = GetRatioStatistics(MeasureMovingCharacter(scene, *tracer, knightEntity, knight, knightCamera, text));
+		text += "\nSkeleton (2)'s place, moving:";
+		const RatioStatistics skeletonMoving = GetRatioStatistics(MeasureMovingCharacter(scene, *tracer, skeletonEntity, skeleton, skeletonCamera, text));
 		MESSAGE(text);
-		for (const CharacterMeasure& measure : measures)
+		const float minimums[] = { c_MinKnight, c_MinSkeleton };
+		for (size_t index = 0; index < 2; index++)
 		{
+			const CharacterMeasure& measure = measures[index];
 			const RatioStatistics on = GetRatioStatistics(measure.Ratios[static_cast<uint32_t>(AuditLight::GIOn)]);
 			CHECK(on.Count >= 8);
-			CHECK(on.Median >= c_MinCharacter);
-			CHECK(measure.SpecularPixels >= 1000);
+			CHECK(on.Median >= minimums[index]);
+			CHECK(measure.SpecularPixels[0] >= 1000);
+			CHECK(measure.SpecularPixels[1] >= 1000);
 			REQUIRE(measure.Specular[0] > 0.0f);
 			REQUIRE(measure.Specular[1] > 0.0f);
-			CHECK(std::abs(std::log2(measure.Specular[1] / measure.Specular[0])) <= c_SpecularStops);
+			CHECK(std::abs(measure.Specular[1] / measure.Specular[0] - 1.0f) <= c_MaxSpecularChange);
 		}
+		CHECK(knightMoving.Count >= 8);
+		CHECK(skeletonMoving.Count >= 8);
+		CHECK(knightMoving.Median >= c_MinKnightMoving);
+		CHECK(skeletonMoving.Median >= c_MinSkeletonMoving);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
