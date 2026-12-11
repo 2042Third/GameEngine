@@ -969,7 +969,10 @@ and three conventions whose details are these:
   that output captured without colors still tells a warning from information: the sample tests fail on unexpected ones).
   The console and the log file are written by a thread of their own (`Core/BackgroundLogSink`): a log call
   waits for them only for warnings and errors (flushed before the call returns) and while 65,536 messages are queued (a
-  burst the writer cannot keep up with); what is queued is written at exit and by `Log::Shutdown`.
+  burst the writer cannot keep up with); what is queued is written at exit and by `Log::Shutdown`. A run never truncates
+  the log of the run before it: `Log::Init` moves it to `<name>.1.log` first (`LogFiles::KeepPrevious`), and appends to a
+  log another process still has open. The editor logs to `StrataEditor.log` in `STRATA_SESSION_DIR` when it is set
+  (`GetEditorLogFile`), so agents' and tests' editors never write the person's `<user data>/Logs/StrataEditor.log`.
 - **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`.
 - **Frame stages:** `ST_PROFILE_STAGE("Stage.Name")` scopes feed the always-on `FrameProfiler`
   ([Frame profiler](Architecture.md#frame-profiler); `editor.perf` and `--perf-log` report it). A stage records its self

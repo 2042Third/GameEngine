@@ -18,6 +18,7 @@
 #include <Strata/Renderer/ImageReader.h>
 #include <Strata/Renderer/Renderer.h>
 
+#include "Editor/EditorLogFile.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "EditorHost.h"
@@ -348,7 +349,7 @@ namespace Strata
 		const std::filesystem::path userData = Platform::GetUserDataDirectory("Strata");
 
 		LogSpecification logSpecification;
-		logSpecification.LogFile = userData / "Logs" / "StrataEditor.log";
+		logSpecification.LogFile = GetEditorLogFile(userData);
 		Log::Init(logSpecification);
 		ST_INFO("Strata Editor {} ({})", c_EngineVersion, Platform::GetName());
 

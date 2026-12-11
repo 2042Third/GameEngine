@@ -6,6 +6,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorFrameRate.h"
 #include "Editor/EditorInterface.h"
+#include "Editor/EditorLogFile.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/ExternalEditor.h"
 #include "Editor/HarnessEditor.h"
@@ -124,8 +125,11 @@ TEST_SUITE("Editor.Preferences")
 			const std::optional<std::filesystem::path> settings = ExternalEditor::GetDefaultSettingsFile();
 			REQUIRE(settings);
 			CHECK(*settings == session / "EditorSettings.json");
+			// Its editors log there too, never into the person's log.
+			CHECK(GetEditorLogFile("UserData") == session / "StrataEditor.log");
 		}
 		Tests::ScopedEnvironmentVariable unset("STRATA_SESSION_DIR", "");
+		CHECK(GetEditorLogFile("UserData") == std::filesystem::path("UserData") / "Logs" / "StrataEditor.log");
 		if (const std::optional<std::filesystem::path> userData = Platform::FindUserDataDirectory("Strata"))
 		{
 			CHECK(EditorPreferences::GetDefaultFile() == *userData / "Preferences.json");

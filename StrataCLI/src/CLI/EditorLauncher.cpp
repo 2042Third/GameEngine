@@ -166,7 +166,11 @@ namespace Strata::CLI
 			}
 			else if (const std::optional<int> exitCode = process.GetExitCode())
 			{
-				result.Error += fmt::format(" (exit code {}: the editor's log, Logs/StrataEditor.log in the user's Strata data folder, says why)", *exitCode);
+				// The editor logs into STRATA_SESSION_DIR when it is set (it inherits this process's environment).
+				const std::optional<std::filesystem::path> sessionOverride = EditorSession::GetSessionDirectoryOverride();
+				const std::string log = sessionOverride ? FileSystem::ToUTF8(*sessionOverride / "StrataEditor.log")
+					: std::string("Logs/StrataEditor.log in the user's Strata data folder");
+				result.Error += fmt::format(" (exit code {}: the editor's log, {}, says why)", *exitCode, log);
 			}
 			return result;
 		}
