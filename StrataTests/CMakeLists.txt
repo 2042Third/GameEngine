@@ -382,8 +382,8 @@ set_tests_properties(StrataTools.LTCTable PROPERTIES LABELS "tools" TIMEOUT 120)
 
 # The perf lock (Tools/PerfLock.py) gives the commands it runs its standard streams and ends with their exit codes, also
 # a windowed program's on Windows (the editor and the runtime are ones), and serves its waiters and the build semaphore's
-# in a fair queue (arrival, priority, promotion, dead tickets, a fifth build): under private locks that wait for no
-# measurement, with short times.
+# in a fair queue (arrival, priority, promotion, dead tickets, a fifth build), and never lets a command outlive its lock:
+# under private locks that wait for no measurement, with short times.
 if(Python3_Interpreter_FOUND)
 	add_test(NAME StrataTools.PerfLock
 		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/PerfLock.py" --selftest)

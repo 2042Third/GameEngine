@@ -16,21 +16,27 @@ Two kinds of lock:
   Windows), so it is released whenever its holder ends, also when it crashes. A holder file beside it names who holds
   it, since when and what runs, for --status. Copies of this tool without tickets lock the same file, so they and this
   one never hold it together (they only compete outside the queue).
-- `--kind build`: a semaphore of four slots (--slots overrides the count) in StrataBuildLock, one locked file a slot,
-  for every build. --slots-all takes every slot (a perf hour with no build beside it).
+- `--kind build`: a semaphore of four slots in StrataBuildLock, one locked file a slot, for every build. --slots-all
+  takes every slot (a perf hour with no build beside it). --slots changes the count only of a private semaphore
+  (--build-lock-directory), so that every caller of the shared one counts four.
 
 Waiters are served fairly: each writes a ticket (arrival time, pid, label, class) into the lock's directory and keeps
 it locked while it lives; only the first live ticket tries to take the lock. Tickets with --priority (the GI lane, the
-lander) come before the others; within a class tickets go by arrival; a normal ticket that has waited two hours counts
-as priority (it then goes by its arrival among them), so nobody starves. The tickets of processes that ended without
-removing theirs (their file lock is free) are skipped and removed.
+lander) come before the others; within a class tickets go by arrival; a normal ticket that has waited an hour counts as
+priority (it then goes by its arrival among them), so nobody starves: a waiter with a --wait longer than an hour (the
+documented GPU and build commands) is served before every priority ticket that arrives after its promotion. The tickets
+of processes that ended without removing theirs (their file lock is free) are skipped and removed.
 
 - Waits up to --wait minutes (30 by default), then exits 75 without running the command.
 - Ends the command after --limit minutes (25 by default) and exits 124; otherwise exits with the command's exit code.
-  The command runs in a process group of its own, which is ended whole (also what it leaves running, and when the lock
-  is interrupted) before the lock is released, so nothing it started measures afterwards.
-- Prints a line to stderr when it has to wait, naming the holders and how many tickets are ahead, and when it starts the
-  command.
+- The command never outlives the lock it runs under: it runs in a process group of its own (Linux, macOS) or a job
+  object (Windows), which is ended whole when it runs out of time or the lock is interrupted. If this process is killed
+  without a chance to clean up, Windows ends the job with it, and on Linux and macOS the command keeps the lock (it holds
+  the lock's descriptor) until it ends. After a GPU command ends, what it left running is ended too, so nothing it
+  started measures afterwards; after a build on Windows it stays (MSBuild's nodes and the PDB server, which later builds
+  share).
+- Prints a line to stderr when it has to wait and whenever its place in the queue changes, naming the holders and how
+  many tickets are ahead, and when it starts the command.
 - Gives the command its own standard streams, also to a windowed program on Windows (StrataEditor, StrataRuntime), which
   Windows would otherwise start without any: `PerfLock.py ... -- StrataEditor --version > file` writes the line.
 - --status lists both locks: their holders and the tickets waiting, in the order they will be served.
@@ -39,23 +45,28 @@ removing theirs (their file lock is free) are skipped and removed.
   and the exit codes with a console and, on Windows, a windowed Python (pythonw beside the interpreter), and the
   queue's order, under private locks.
 
-Exit codes: the command's, 75 when the lock was not acquired in time, 124 when the command ran out of time, 130 when it
-was interrupted, 2 for usage errors. Only the standard library is used.
+Exit codes: the command's, 75 when the lock was not acquired in time (or no ticket could be written), 124 when the
+command ran out of time, 130 when it was interrupted, 2 for usage errors. Only the standard library is used.
 """
 
 import argparse
+import io
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 if os.name == 'nt':
+    import ctypes
     import msvcrt
+    from ctypes import wintypes
 else:
     import fcntl
 
@@ -68,7 +79,9 @@ c_LockFileName = 'perf.lock'
 c_HolderFileName = 'holder.json'
 c_DefaultBuildSlots = 4
 c_DefaultPollSeconds = 1.0
-c_DefaultPromoteMinutes = 120.0
+# Below the documented waits (--wait 120 for GPU runs, 240 for builds), so that a normal waiter is promoted while it
+# still waits; at the end of its wait it would only give up and queue again at the back.
+c_DefaultPromoteMinutes = 60.0
 c_TicketPrefix = 'ticket-'
 c_TicketSuffix = '.json'
 # Windows locks byte ranges, and a locked byte cannot be read by others: a ticket locks one byte far past its content,
@@ -123,27 +136,225 @@ def standard_stream(descriptor):
         return None
 
 
-def start(command):
-    """Starts the command in a process group of its own, so that it can be ended with everything it starts."""
-    if os.name == 'nt':
-        # Windows hands a console program this process's standard handles by itself, but a windowed (GUI-subsystem) one
-        # only those passed explicitly: without them StrataEditor --version would print nowhere.
-        return subprocess.Popen(command, stdin=standard_stream(0), stdout=standard_stream(1), stderr=standard_stream(2),
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-    return subprocess.Popen(command, start_new_session=True)
+# Windows job objects ---------------------------------------------------------------------------------------------------
 
+if os.name == 'nt':
+    class JobBasicLimits(ctypes.Structure):
+        _fields_ = [('PerProcessUserTimeLimit', ctypes.c_int64), ('PerJobUserTimeLimit', ctypes.c_int64),
+            ('LimitFlags', wintypes.DWORD), ('MinimumWorkingSetSize', ctypes.c_size_t),
+            ('MaximumWorkingSetSize', ctypes.c_size_t), ('ActiveProcessLimit', wintypes.DWORD),
+            ('Affinity', ctypes.c_size_t), ('PriorityClass', wintypes.DWORD), ('SchedulingClass', wintypes.DWORD)]
 
-def end_tree(process):
-    """Ends the command and every process it started, so that none of them measures after the lock is released."""
-    if os.name == 'nt':
-        if process.poll() is None:
-            subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
+    class IOCounters(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in ('ReadOperationCount', 'WriteOperationCount',
+            'OtherOperationCount', 'ReadTransferCount', 'WriteTransferCount', 'OtherTransferCount')]
+
+    class JobExtendedLimits(ctypes.Structure):
+        _fields_ = [('BasicLimitInformation', JobBasicLimits), ('IoInfo', IOCounters),
+            ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
+            ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
+
+    class ThreadEntry(ctypes.Structure):
+        _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ThreadID', wintypes.DWORD),
+            ('th32OwnerProcessID', wintypes.DWORD), ('tpBasePri', wintypes.LONG), ('tpDeltaPri', wintypes.LONG),
+            ('dwFlags', wintypes.DWORD)]
+
+    c_Kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    c_Kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    c_Kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    c_Kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    c_Kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    c_Kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    c_Kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    c_Kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    c_Kernel32.TerminateJobObject.restype = wintypes.BOOL
+    c_Kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    c_Kernel32.OpenProcess.restype = wintypes.HANDLE
+    c_Kernel32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    c_Kernel32.OpenThread.restype = wintypes.HANDLE
+    c_Kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+    c_Kernel32.ResumeThread.restype = wintypes.DWORD
+    c_Kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    c_Kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    c_Kernel32.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry)]
+    c_Kernel32.Thread32First.restype = wintypes.BOOL
+    c_Kernel32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry)]
+    c_Kernel32.Thread32Next.restype = wintypes.BOOL
+    c_Kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    c_Kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    c_Kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    c_Kernel32.CloseHandle.restype = wintypes.BOOL
+
+    c_JobObjectExtendedLimitInformation = 9
+    c_JobLimitKillOnJobClose = 0x2000
+    c_ProcessTerminate = 0x0001
+    c_ProcessSetQuota = 0x0100
+    c_Synchronize = 0x00100000
+    c_ThreadSuspendResume = 0x0002
+    c_SnapshotThreads = 0x00000004
+    c_InvalidHandle = wintypes.HANDLE(-1).value
+    c_WaitTimeout = 0x102
+    c_CreateSuspended = 0x00000004
+
+    def windows_error(what):
+        return OSError('%s failed: %s' % (what, ctypes.FormatError(ctypes.get_last_error()).strip()))
+
+    class CommandJob:
+        """A job object holding the command and everything it starts (children join their parent's job). It ends them all
+        when its last handle closes, which this process holds alone (the handle is not inheritable): also when this
+        process is killed without running any code, so a command never runs on after the lock it holds was freed."""
+
+        def __init__(self):
+            self.handle = c_Kernel32.CreateJobObjectW(None, None)
+            if not self.handle:
+                raise windows_error('CreateJobObject')
+            if not self.set_kill_on_close(True):
+                error = windows_error('SetInformationJobObject')
+                c_Kernel32.CloseHandle(self.handle)
+                self.handle = None
+                raise error
+
+        def set_kill_on_close(self, kill):
+            limits = JobExtendedLimits()
+            limits.BasicLimitInformation.LimitFlags = c_JobLimitKillOnJobClose if kill else 0
+            return bool(c_Kernel32.SetInformationJobObject(self.handle, c_JobObjectExtendedLimitInformation,
+                ctypes.byref(limits), ctypes.sizeof(limits)))
+
+        def assign(self, pid):
+            process = c_Kernel32.OpenProcess(c_ProcessSetQuota | c_ProcessTerminate, False, pid)
+            if not process:
+                raise windows_error('OpenProcess')
+            try:
+                if not c_Kernel32.AssignProcessToJobObject(self.handle, process):
+                    raise windows_error('AssignProcessToJobObject')
+            finally:
+                c_Kernel32.CloseHandle(process)
+
+        def terminate(self):
+            """Ends every process of the job (the command and what it left running)."""
+            if self.handle:
+                c_Kernel32.TerminateJobObject(self.handle, 1)
+
+        def close(self, end_processes):
+            """Closes the job; what still runs in it is ended only when asked (else it runs on, outside any lock)."""
+            if not self.handle:
+                return
+            if end_processes:
+                self.terminate()
+            elif not self.set_kill_on_close(False):
+                print('PerfLock: %s; what the command left running is ended' % windows_error('SetInformationJobObject'),
+                    file=sys.stderr)
+            c_Kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+    def resume_process(pid):
+        """Resumes the threads of a process started suspended (it has its first thread only)."""
+        snapshot = c_Kernel32.CreateToolhelp32Snapshot(c_SnapshotThreads, 0)
+        if snapshot == c_InvalidHandle or not snapshot:
+            raise windows_error('CreateToolhelp32Snapshot')
+        resumed = 0
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-    process.wait()
+            entry = ThreadEntry()
+            entry.dwSize = ctypes.sizeof(entry)
+            found = c_Kernel32.Thread32First(snapshot, ctypes.byref(entry))
+            while found:
+                if entry.th32OwnerProcessID == pid:
+                    thread = c_Kernel32.OpenThread(c_ThreadSuspendResume, False, entry.th32ThreadID)
+                    if not thread:
+                        raise windows_error('OpenThread')
+                    try:
+                        if c_Kernel32.ResumeThread(thread) == 0xFFFFFFFF:
+                            raise windows_error('ResumeThread')
+                        resumed += 1
+                    finally:
+                        c_Kernel32.CloseHandle(thread)
+                found = c_Kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+        finally:
+            c_Kernel32.CloseHandle(snapshot)
+        if resumed == 0:
+            raise OSError('no thread of process %d was found to resume' % pid)
+
+
+def process_alive(pid):
+    """Whether the process runs (the self-test's checks of what a killed holder leaves)."""
+    if os.name == 'nt':
+        handle = c_Kernel32.OpenProcess(c_Synchronize, False, pid)
+        if not handle:
+            return False
+        try:
+            return c_Kernel32.WaitForSingleObject(handle, 0) == c_WaitTimeout
+        finally:
+            c_Kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# Running a command -----------------------------------------------------------------------------------------------------
+
+class RunningCommand:
+    """The command, started in a process group of its own (POSIX) or a job object (Windows), so that it can be ended
+    with everything it starts, and so that it never outlives the lock (see CommandJob; on POSIX it holds the lock's
+    descriptors, `keep`, so that its lock stays taken while it runs whatever happens to this process)."""
+
+    def __init__(self, command, keep):
+        self.job = None
+        if os.name != 'nt':
+            self.process = subprocess.Popen(command, start_new_session=True, pass_fds=keep)
+            return
+        try:
+            self.job = CommandJob()
+        except OSError as error:
+            print('PerfLock: %s; the command is not tied to the lock' % error, file=sys.stderr)
+        # Windows hands a console program this process's standard handles by itself, but a windowed (GUI-subsystem) one
+        # only those passed explicitly: without them StrataEditor --version would print nowhere. The command starts
+        # suspended, so that it starts nothing before it is in the job.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | (c_CreateSuspended if self.job else 0)
+        try:
+            self.process = subprocess.Popen(command, stdin=standard_stream(0), stdout=standard_stream(1),
+                stderr=standard_stream(2), creationflags=flags)
+        except OSError:
+            self.close_job(end_processes=True)
+            raise
+        if not self.job:
+            return
+        try:
+            self.job.assign(self.process.pid)
+        except OSError as error:
+            print('PerfLock: %s; the command is not tied to the lock' % error, file=sys.stderr)
+            self.close_job(end_processes=False)
+        try:
+            resume_process(self.process.pid)
+        except OSError:
+            self.process.kill()
+            self.process.wait()
+            self.close_job(end_processes=True)
+            raise
+
+    def close_job(self, end_processes):
+        if self.job:
+            self.job.close(end_processes)
+            self.job = None
+
+    def end(self, everything):
+        """Ends the command and every process it started. A finished build keeps what it left running on Windows when
+        `everything` is False (servers later builds share)."""
+        if os.name == 'nt':
+            if self.job:
+                self.close_job(end_processes=everything or self.process.poll() is None)
+            elif self.process.poll() is None:
+                subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.process.pid)], stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+        else:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        self.process.wait()
 
 
 def read_json(path):
@@ -159,9 +370,12 @@ def read_holder(directory):
 
 
 def describe(holder):
-    if not holder:
+    if not isinstance(holder, dict):
         return 'unknown holder'
     started = time.strftime('%H:%M:%S', time.localtime(holder.get('started', 0)))
+    if holder.get('waiting'):
+        return '%s (pid %s, keeps it since %s while it waits for every slot)' % (holder.get('label', '?'),
+            holder.get('pid', '?'), started)
     return '%s (pid %s, since %s): %s' % (holder.get('label', '?'), holder.get('pid', '?'), started, ' '.join(holder.get('command', [])))
 
 
@@ -241,13 +455,14 @@ def probe_ticket(directory, name):
 
 
 def list_tickets(directory, now, own=None):
-    """The live tickets of the directory in the order they are served; removes dead ones. The caller's own ticket is
-    taken as it is (it holds the ticket's lock, so probing it would only show it held)."""
+    """The live tickets of the directory in the order they are served, or None when the directory cannot be read;
+    removes dead ones. The caller's own ticket is taken as it is (it holds the ticket's lock, so probing it would only
+    show it held)."""
     tickets = []
     try:
         names = os.listdir(directory)
     except OSError:
-        names = []
+        return None
     for name in names:
         if not (name.startswith(c_TicketPrefix) and name.endswith(c_TicketSuffix)):
             continue
@@ -265,9 +480,14 @@ class Ticket:
     """A waiter's place in a queue: a file in the lock's directory that the waiter keeps locked while it lives."""
 
     def __init__(self, directory, data):
+        self.directory = directory
         self.data = data
+        self.handle = None
+        self.create()
+
+    def create(self):
         self.name = '%s%020d-%d-%s%s' % (c_TicketPrefix, time.time_ns(), os.getpid(), secrets.token_hex(4), c_TicketSuffix)
-        self.path = os.path.join(directory, self.name)
+        self.path = os.path.join(self.directory, self.name)
         descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600)
         self.handle = os.fdopen(descriptor, 'r+b')
         try:
@@ -278,13 +498,24 @@ class Ticket:
                     raise OSError('cannot lock the ticket %s' % self.path)
                 time.sleep(0.01)
             self.handle.seek(0)
-            self.handle.write(json.dumps(data).encode('utf-8'))
+            self.handle.write(json.dumps(self.data).encode('utf-8'))
             self.handle.flush()
         except OSError:
             self.handle.close()
             self.handle = None
             remove_quietly(self.path, attempts=20)
             raise
+
+    def renew(self):
+        """Writes the ticket again after its file was removed by someone else (a cleaner of the temporary directory on
+        POSIX; Windows removes no open file), keeping its arrival and so its place. False when that failed."""
+        self.leave()
+        try:
+            self.create()
+            return True
+        except OSError as error:
+            print('PerfLock: cannot write the ticket again: %s' % error, file=sys.stderr)
+            return False
 
     def leave(self):
         """Removes the ticket (more than once does nothing). POSIX removes it while it is locked, so no waiter sees it
@@ -303,11 +534,11 @@ class Ticket:
             remove_quietly(self.path, attempts=20)
 
 
-def take_ticket(directory, options, command):
-    arrival = time.time()
-    return Ticket(directory, {'label': options.label, 'pid': os.getpid(), 'arrival': arrival,
+def ticket_data(options, command, arrival):
+    """What a waiter's ticket records: who, when it arrived and is promoted, its class and what it will run."""
+    return {'label': options.label, 'pid': os.getpid(), 'arrival': arrival,
         'promote_at': arrival + options.promote_minutes * 60.0, 'priority': bool(options.priority), 'kind': options.kind,
-        'command': command})
+        'command': command}
 
 
 def describe_ticket(ticket, now):
@@ -330,12 +561,18 @@ class GPULock:
         self.held = try_lock(self.handle)
         return self.held
 
+    def yield_partial(self):
+        """Nothing to give back: the lock is taken whole or not at all."""
+
     def describe_holders(self):
         return describe(read_holder(self.directory))
 
     def write_holder(self, holder):
         with open(os.path.join(self.directory, c_HolderFileName), 'w', encoding='utf-8') as file:
             json.dump(holder, file)
+
+    def descriptors(self):
+        return [self.handle.fileno()]
 
     def release(self):
         if self.held:
@@ -355,12 +592,14 @@ def slot_holder_path(directory, index):
 
 class BuildSlots:
     """The build semaphore: a locked file a slot. A builder takes one free slot; --slots-all takes every one, keeping
-    those it has while it waits for the rest (it is first in the queue, so no other builder takes them)."""
+    those it has while it waits for the rest as long as it is first in the queue (no other builder takes them then), and
+    giving them back when another ticket comes first (a priority or promoted one), so that two never block each other."""
 
-    def __init__(self, directory, count, take_all):
+    def __init__(self, directory, count, take_all, label):
         self.directory = directory
         self.count = count
         self.take_all = take_all
+        self.label = label
         self.held = {}
 
     def try_acquire(self):
@@ -372,19 +611,35 @@ class BuildSlots:
                 self.held[index] = handle
                 if not self.take_all:
                     return True
+                self.write_slot_holder(index, {'label': self.label, 'pid': os.getpid(), 'started': time.time(), 'waiting': True})
             else:
                 handle.close()
         return len(self.held) == self.count
 
+    def yield_partial(self):
+        if self.held and len(self.held) < self.count:
+            self.release()
+
     def describe_holders(self):
-        holders = [read_json(slot_holder_path(self.directory, index)) for index in range(self.count) if index not in self.held]
-        return '%d of %d slots: %s' % (self.count - len(self.held), self.count,
-            '; '.join(describe(holder) for holder in holders) or 'none')
+        """The slots other processes hold now (free ones are not holders)."""
+        held = [index for index in range(self.count) if index not in self.held and is_file_locked(slot_lock_path(self.directory, index))]
+        return '%d of %d slots: %s' % (len(held), self.count,
+            '; '.join(describe(read_json(slot_holder_path(self.directory, index))) for index in held) or 'none')
+
+    def write_slot_holder(self, index, holder):
+        """The holder file is for --status only: a slot is held by its lock, so failing to write it changes nothing."""
+        try:
+            with open(slot_holder_path(self.directory, index), 'w', encoding='utf-8') as file:
+                json.dump(dict(holder, slot=index), file)
+        except OSError as error:
+            print('PerfLock: cannot write the holder of slot %d: %s' % (index, error), file=sys.stderr)
 
     def write_holder(self, holder):
         for index in self.held:
-            with open(slot_holder_path(self.directory, index), 'w', encoding='utf-8') as file:
-                json.dump(dict(holder, slot=index), file)
+            self.write_slot_holder(index, holder)
+
+    def descriptors(self):
+        return [handle.fileno() for handle in self.held.values()]
 
     def release(self):
         for index, handle in self.held.items():
@@ -399,83 +654,107 @@ class BuildSlots:
 def wait_for_turn(options, directory, resource, ticket):
     """Waits until the ticket is first and the lock is taken; False when --wait ran out."""
     deadline = time.monotonic() + options.wait * 60.0
-    announced = False
+    announced = None
     while True:
         now = time.time()
         tickets = list_tickets(directory, now, own=ticket)
-        position = next((index for index, entry in enumerate(tickets) if entry['name'] == ticket.name), 0)
+        position = None  # Not known: the queue could not be read, or the ticket was written again
+        if tickets is not None:
+            position = next((index for index, entry in enumerate(tickets) if entry['name'] == ticket.name), None)
+            if position is None:
+                print('PerfLock: the ticket %s was removed; writing it again' % ticket.name, file=sys.stderr)
+                ticket.renew()
         if position == 0 and resource.try_acquire():
             return True
+        if position != 0:
+            resource.yield_partial()
         if time.monotonic() >= deadline:
             print('PerfLock: not acquired within %g minutes, held by %s' % (options.wait, resource.describe_holders()), file=sys.stderr)
+            if not options.priority and options.wait <= options.promote_minutes:
+                print('PerfLock: a normal ticket is promoted after %g minutes; a --wait longer than that is served before '
+                    'later priority tickets' % options.promote_minutes, file=sys.stderr)
             return False
-        if not announced:
+        if position is not None and position != announced:
             print('PerfLock: waiting for %s; %d ahead in the queue' % (resource.describe_holders(), position), file=sys.stderr)
             sys.stderr.flush()
-            announced = True
+            announced = position
         time.sleep(options.poll_seconds)
 
 
-def run_command(options, command):
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def run_command(options, command, resource):
     print('PerfLock: %s runs %s' % (options.label, ' '.join(command)), file=sys.stderr)
     # What this process printed comes before the command's output in a file both write to.
     sys.stderr.flush()
     sys.stdout.flush()
     try:
-        process = start(command)
+        running = RunningCommand(command, resource.descriptors())
     except OSError as error:
         print('PerfLock: cannot run %s: %s' % (command[0], error), file=sys.stderr)
         return 2
     # The command's group no longer gets the terminal's Ctrl+C: an interrupt or termination of the lock ends it.
-    def interrupt(signum, frame):
-        raise KeyboardInterrupt
-    signals = [signal.SIGINT, signal.SIGBREAK if os.name == 'nt' else signal.SIGTERM]
-    previous = {number: signal.signal(number, interrupt) for number in signals}
     try:
-        code = process.wait(timeout=options.limit * 60.0)
-        end_tree(process)  # What the command left running is ended too
+        code = running.process.wait(timeout=options.limit * 60.0)
+        running.end(everything=options.kind == 'gpu')  # What a GPU command left running is ended too
         return code
     except subprocess.TimeoutExpired:
-        end_tree(process)
+        running.end(everything=True)
         print('PerfLock: the command ran longer than %g minutes and was ended' % options.limit, file=sys.stderr)
         return c_ExitTimedOut
     except KeyboardInterrupt:
-        end_tree(process)
+        running.end(everything=True)
         print('PerfLock: interrupted; the command was ended', file=sys.stderr)
         return c_ExitInterrupted
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
 
 
 def run_locked(options, command):
-    if options.kind == 'build':
-        directory = options.build_lock_directory
-        os.makedirs(directory, exist_ok=True)
-        resource = BuildSlots(directory, options.slots, options.slots_all)
-    else:
-        directory = options.lock_directory
-        os.makedirs(directory, exist_ok=True)
-        resource = GPULock(directory)
+    """Queues, waits for the lock and runs the command under it. Ctrl+C, Ctrl+Break (Windows) and SIGTERM (POSIX) end the
+    wait or the command, and the ticket and the lock are given back."""
+    signals = [signal.SIGINT, signal.SIGBREAK if os.name == 'nt' else signal.SIGTERM]
+    previous = {number: signal.signal(number, interrupt) for number in signals}
+    resource = None
+    ticket = None
     try:
+        if options.kind == 'build':
+            directory = options.build_lock_directory
+        else:
+            directory = options.lock_directory
         try:
-            ticket = take_ticket(directory, options, command)
+            os.makedirs(directory, exist_ok=True)
+            if options.kind == 'build':
+                resource = BuildSlots(directory, options.slots, options.slots_all, options.label)
+            else:
+                resource = GPULock(directory)
+            ticket = Ticket(directory, ticket_data(options, command, time.time()))
         except OSError as error:
             print('PerfLock: cannot queue in %s: %s' % (directory, error), file=sys.stderr)
             return c_ExitNotAcquired
         try:
-            if not wait_for_turn(options, directory, resource, ticket):
-                return c_ExitNotAcquired
-        except KeyboardInterrupt:
-            print('PerfLock: interrupted while waiting', file=sys.stderr)
-            return c_ExitInterrupted
+            acquired = wait_for_turn(options, directory, resource, ticket)
         finally:
             ticket.leave()
-        resource.write_holder({'label': options.label, 'pid': os.getpid(), 'started': time.time(), 'command': command,
-            'priority': bool(options.priority)})
-        return run_command(options, command)
+        if not acquired:
+            return c_ExitNotAcquired
+        holder = {'label': options.label, 'pid': os.getpid(), 'started': time.time(), 'command': command,
+            'priority': bool(options.priority)}
+        try:
+            resource.write_holder(holder)
+        except OSError as error:
+            print('PerfLock: cannot write the holder file (only --status reads it): %s' % error, file=sys.stderr)
+        return run_command(options, command, resource)
+    except KeyboardInterrupt:
+        print('PerfLock: interrupted before the command ran', file=sys.stderr)
+        return c_ExitInterrupted
     finally:
-        resource.release()
+        if ticket is not None:
+            ticket.leave()
+        if resource is not None:
+            resource.release()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 def print_status(options):
@@ -495,6 +774,9 @@ def print_status(options):
 
 
 def print_queue(tickets, now):
+    if tickets is None:
+        print('  queue: the directory cannot be read')
+        return
     if not tickets:
         print('  queue: empty')
         return
@@ -534,19 +816,31 @@ def selftest_streams(work):
             failures.append('%s: stdout was %r' % (name, printed))
         if 'err of %s\n' % name not in errors or 'PerfLock: selftest runs ' not in errors:
             failures.append('%s: stderr was %r' % (name, errors))
+        if 'not tied to the lock' in errors:
+            failures.append('%s: the command ran outside a job: %r' % (name, errors))
         if os.path.exists(os.path.join(work, 'Lock', c_HolderFileName)):
             failures.append('%s: the holder file stayed after the run' % name)
     return failures, [name for name, _ in programs]
 
 
-# A command of the queue tests: appends its name to the log, then waits until its release file exists (when given).
+# A command of the queue tests: writes its pid beside the log, appends its name to the log, then waits until its release
+# file exists (when given).
 c_QueueCommand = '''import os, sys, time
 log, name, release = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(os.path.join(os.path.dirname(log), name + ".pid"), "w") as file:
+    file.write(str(os.getpid()))
 with open(log, "a") as file:
     file.write(name + "\\n")
 deadline = time.monotonic() + 120
 while release and not os.path.exists(release) and time.monotonic() < deadline:
     time.sleep(0.02)
+'''
+
+# A command that starts a process which outlives it, writes that process's pid to the file it is given, and ends.
+c_LeavingCommand = '''import subprocess, sys
+child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"])
+with open(sys.argv[1], "w") as file:
+    file.write(str(child.pid))
 '''
 
 
@@ -576,7 +870,7 @@ class QueueTest:
         open(os.path.join(self.work, 'release-' + name), 'w').close()
 
     def queued(self, directory):
-        return [ticket['label'] for ticket in list_tickets(directory, time.time())]
+        return [ticket['label'] for ticket in list_tickets(directory, time.time()) or []]
 
     def wait_queued(self, directory, name):
         """Waits until the waiter's ticket is in the queue, so that the next one arrives after it."""
@@ -588,6 +882,21 @@ class QueueTest:
                 return file.read().split()
         except OSError:
             return []
+
+    def command_pid(self, name):
+        """The pid of the waiter's command, once it started (None before)."""
+        try:
+            with open(os.path.join(self.work, name + '.pid'), encoding='utf-8') as file:
+                return int(file.read())
+        except (OSError, ValueError):
+            return None
+
+    def status(self, *arguments):
+        """What --status prints about the test's locks."""
+        result = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--status', '--lock-directory',
+            self.gpu_directory, '--build-lock-directory', self.build_directory] + list(arguments),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        return result.returncode, result.stdout.decode('utf-8', 'replace').replace('\r\n', '\n')
 
     def finish(self):
         """Waits for every waiter (releasing what still waits for its file); returns their exit codes by name."""
@@ -648,31 +957,146 @@ def check_served(test, failures, case, expected, codes=None):
             failures.append('%s: %s stayed in %s' % (case, left, directory))
 
 
+def make_parser():
+    parser = argparse.ArgumentParser(description='Runs a command under the perf lock or a build slot of the user\'s temporary directory.')
+    parser.add_argument('--label', help='who measures or builds (an agent\'s stream key, a person\'s name)')
+    parser.add_argument('--kind', choices=['gpu', 'build'], default='gpu',
+        help='gpu: the perf lock, one holder (default); build: one of the build semaphore\'s slots')
+    parser.add_argument('--priority', action='store_true', help='wait in the priority class (the GI lane, the lander)')
+    parser.add_argument('--slots', type=int,
+        help='slots of a private build semaphore, with --build-lock-directory (the shared one has %d)' % c_DefaultBuildSlots)
+    parser.add_argument('--slots-all', action='store_true', help='take every build slot (no build runs beside the command)')
+    parser.add_argument('--wait', type=float, default=30.0, help='minutes to wait for the lock (default 30)')
+    parser.add_argument('--limit', type=float, default=25.0, help='minutes the command may run (default 25)')
+    parser.add_argument('--status', action='store_true', help='print the holders and queues of both locks and exit')
+    parser.add_argument('--lock-directory', default=c_LockDirectory,
+        help='the perf lock\'s directory (default: StrataPerfLock in the user\'s temporary directory, which every measurement shares)')
+    parser.add_argument('--build-lock-directory', default=c_BuildLockDirectory,
+        help='the build semaphore\'s directory (default: StrataBuildLock in the user\'s temporary directory)')
+    parser.add_argument('--poll-seconds', type=float, default=c_DefaultPollSeconds,
+        help='seconds between looks at the queue while waiting (default %g)' % c_DefaultPollSeconds)
+    parser.add_argument('--promote-minutes', type=float, default=c_DefaultPromoteMinutes,
+        help='minutes after which a normal ticket counts as priority (default %g)' % c_DefaultPromoteMinutes)
+    parser.add_argument('--selftest', action='store_true', help='check the standard streams, the exit codes and the queue')
+    parser.add_argument('command', nargs=argparse.REMAINDER, help='-- <command> [arguments...]')
+    return parser
+
+
+def same_directory(first, second):
+    return os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second))
+
+
+def check_options(options):
+    """The usage error of the options, or None; fills in the slot count and the command."""
+    if options.slots is not None and options.slots < 1:
+        return '--slots must be at least 1'
+    if options.kind != 'build' and not options.status and (options.slots is not None or options.slots_all):
+        return '--slots and --slots-all need --kind build'
+    if options.slots is not None and same_directory(options.build_lock_directory, c_BuildLockDirectory):
+        # Every caller of the shared semaphore must count the same slots, or a fifth build would run beside four.
+        return '--slots changes the count of a private semaphore only (--build-lock-directory); the shared one has %d' % c_DefaultBuildSlots
+    if options.poll_seconds <= 0 or options.promote_minutes < 0:
+        return '--poll-seconds must be positive and --promote-minutes not negative'
+    options.slots = c_DefaultBuildSlots if options.slots is None else options.slots
+    options.command = options.command[1:] if options.command[:1] == ['--'] else options.command
+    if not options.status and (not options.command or not options.label):
+        return '--label and a command after -- are required'
+    return None
+
+
 def selftest_order():
-    """The queue's order without processes: classes, arrival, promotion at exactly two hours."""
+    """The queue's order without processes: the default promotion time of a ticket made from the default options, the
+    classes, arrival, and promotion at exactly an hour and not a second before."""
     failures = []
+    options = make_parser().parse_args(['--label', 'order', '--', 'command'])
+    problem = check_options(options)
+    if problem:
+        return ['order: the default options are refused: %s' % problem]
     hour = 3600.0
-    tickets = [
-        {'name': 'a', 'arrival': 0.0, 'promote_at': 2 * hour, 'priority': False},
-        {'name': 'b', 'arrival': 10.0, 'promote_at': 10.0 + 2 * hour, 'priority': False},
-        {'name': 'p', 'arrival': 1.5 * hour, 'promote_at': 3.5 * hour, 'priority': True},
-    ]
+    first = dict(ticket_data(options, options.command, 0.0), name='a')
+    if first['promote_at'] - first['arrival'] != hour or first['priority']:
+        failures.append('order: a default ticket is promoted %g s after its arrival (priority %s), expected %g s'
+            % (first['promote_at'] - first['arrival'], first['priority'], hour))
+    later = dict(ticket_data(options, options.command, 10.0), name='b')
+    options.priority = True
+    urgent = dict(ticket_data(options, options.command, 0.5 * hour), name='p')
+    tickets = [first, later, urgent]
     def order(now):
         return [ticket['name'] for ticket in sorted(tickets, key=lambda ticket: ticket_order(ticket, now))]
-    if order(2 * hour - 1.0) != ['p', 'a', 'b']:
-        failures.append('order: a priority ticket did not come first before the promotion: %s' % order(2 * hour - 1.0))
-    if order(2 * hour) != ['a', 'p', 'b']:
-        failures.append('order: the ticket waiting two hours was not promoted before a later priority one: %s' % order(2 * hour))
-    if order(2 * hour + 10.0) != ['a', 'b', 'p']:
-        failures.append('order: promoted tickets did not keep their arrival order: %s' % order(2 * hour + 10.0))
+    if order(hour - 1.0) != ['p', 'a', 'b']:
+        failures.append('order: a priority ticket did not come first before the promotion: %s' % order(hour - 1.0))
+    if order(hour) != ['a', 'p', 'b']:
+        failures.append('order: the ticket waiting an hour was not promoted before a later priority one: %s' % order(hour))
+    if order(hour + 10.0) != ['a', 'b', 'p']:
+        failures.append('order: promoted tickets did not keep their arrival order: %s' % order(hour + 10.0))
+    return failures
+
+
+def selftest_usage(work):
+    """Usage errors exit 2 with their reason, and a lock directory that cannot be made exits 75 with it."""
+    failures = []
+    script = os.path.abspath(__file__)
+    blocker = os.path.join(work, 'NotADirectory')
+    open(blocker, 'w').close()
+    cases = [
+        (['--kind', 'build', '--slots', '0', '--build-lock-directory', os.path.join(work, 'Usage')], 2, 'at least 1'),
+        (['--slots', '2', '--build-lock-directory', os.path.join(work, 'Usage')], 2, 'need --kind build'),
+        (['--kind', 'build', '--slots', '2'], 2, 'private semaphore only'),
+        (['--poll-seconds', '0'], 2, '--poll-seconds must be positive'),
+        (['--lock-directory', os.path.join(blocker, 'Lock'), '--wait', '0.01'], c_ExitNotAcquired, 'cannot queue'),
+    ]
+    for arguments, expected, message in cases:
+        result = subprocess.run([sys.executable, '-I', script, '--label', 'usage'] + arguments + ['--', sys.executable, '-c', 'pass'],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        errors = result.stderr.decode('utf-8', 'replace')
+        if result.returncode != expected or message not in errors:
+            failures.append('usage: %s exited %d, expected %d with %r: %r' % (arguments, result.returncode, expected, message, errors))
+    return failures
+
+
+def selftest_interrupt(work):
+    """An interrupt while waiting (Ctrl+C; Ctrl+Break on Windows, SIGTERM on POSIX) exits 130 and removes the ticket. It
+    runs in this process: a thread raises the signal once the ticket is queued, as the console or a harness would."""
+    failures = []
+    signals = [('SIGINT', signal.SIGINT), ('SIGBREAK', signal.SIGBREAK) if os.name == 'nt' else ('SIGTERM', signal.SIGTERM)]
+    for name, number in signals:
+        directory = os.path.join(work, 'Interrupt' + name)
+        os.makedirs(directory)
+        options = make_parser().parse_args(['--label', 'interrupt', '--wait', '1', '--poll-seconds', '0.05',
+            '--lock-directory', directory, '--build-lock-directory', os.path.join(directory, 'Build'), '--',
+            sys.executable, '-c', 'pass'])
+        check_options(options)
+        holder = hold_gpu_lock(directory)
+        def raise_when_queued():
+            if wait_until(lambda: [ticket['label'] for ticket in list_tickets(directory, time.time()) or []] == ['interrupt'], timeout=30):
+                signal.raise_signal(number)
+        thread = threading.Thread(target=raise_when_queued)
+        errors = io.StringIO()
+        saved = sys.stderr
+        sys.stderr = errors
+        try:
+            thread.start()
+            code = run_locked(options, options.command)
+        except KeyboardInterrupt:
+            code = None
+        finally:
+            sys.stderr = saved
+            thread.join()
+            holder.close()
+        if code != c_ExitInterrupted or 'interrupted' not in errors.getvalue():
+            failures.append('interrupt: %s while waiting gave %s, expected %d: %r' % (name, code, c_ExitInterrupted, errors.getvalue()))
+        left = [entry for entry in os.listdir(directory) if entry.startswith(c_TicketPrefix)]
+        if left:
+            failures.append('interrupt: %s left %s' % (name, left))
     return failures
 
 
 def selftest_queue(work):
     """The queue with real processes, under private locks and short polls."""
-    failures = selftest_order()
+    failures = selftest_order() + selftest_usage(work) + selftest_interrupt(work)
 
-    # Three waiters are served in the order they arrived, while a holder without a ticket keeps the lock.
+    # Three waiters are served in the order they arrived, while a holder without a ticket keeps the lock; --status lists
+    # them in that order.
     test = QueueTest(work, 'Arrival')
     holder = hold_gpu_lock(test.gpu_directory)
     for name in ('first', 'second', 'third'):
@@ -681,6 +1105,10 @@ def selftest_queue(work):
             failures.append('arrival: %s never queued: %r' % (name, test.errors(name)))
     if test.served():
         failures.append('arrival: %s ran while another process held the lock' % test.served())
+    code, printed = test.status()
+    places = [printed.find('\n    %d. %s (pid ' % (position, name)) for position, name in enumerate(('first', 'second', 'third'), 1)]
+    if code != 0 or 'held by unknown holder\n  queue:\n' not in printed or -1 in places or places != sorted(places):
+        failures.append('status: the GPU queue was printed as %r (exit code %d)' % (printed, code))
     release_after_polls(holder)
     check_served(test, failures, 'arrival', ['first', 'second', 'third'])
 
@@ -694,21 +1122,29 @@ def selftest_queue(work):
     release_after_polls(holder)
     check_served(test, failures, 'priority', ['priority', 'normal'])
 
-    # A normal waiter that has waited its promotion time (two hours, here 1.2 seconds) goes before a later priority one.
+    # A normal waiter whose --wait is longer than its promotion time (an hour, here 6 seconds) goes before a later
+    # priority one once promoted. Before the promotion the priority one is first; that is checked only while the patient
+    # ticket's promotion is still ahead (a slow start of the second waiter on a loaded machine can take longer).
     test = QueueTest(work, 'Promotion')
     holder = hold_gpu_lock(test.gpu_directory)
-    test.start('patient', '--promote-minutes', '0.02')
+    test.start('patient', '--promote-minutes', '0.1')
     test.wait_queued(test.gpu_directory, 'patient')
     test.start('priority', '--priority')
     test.wait_queued(test.gpu_directory, 'priority')
-    if test.queued(test.gpu_directory)[:1] != ['priority']:
-        failures.append('promotion: the priority ticket was not first before the promotion: %s' % test.queued(test.gpu_directory))
+    now = time.time()
+    tickets = list_tickets(test.gpu_directory, now) or []
+    patient = next((ticket for ticket in tickets if ticket['label'] == 'patient'), None)
+    if patient is None:
+        failures.append('promotion: the patient ticket is not queued: %s' % [ticket['label'] for ticket in tickets])
+    elif now < patient['promote_at'] and [ticket['label'] for ticket in tickets][:1] != ['priority']:
+        failures.append('promotion: the priority ticket was not first before the promotion: %s' % [ticket['label'] for ticket in tickets])
     if not wait_until(lambda: test.queued(test.gpu_directory)[:1] == ['patient'], timeout=30):
         failures.append('promotion: the patient ticket never came first: %s' % test.queued(test.gpu_directory))
     release_after_polls(holder)
     check_served(test, failures, 'promotion', ['patient', 'priority'])
 
-    # The ticket of a waiter that was killed (it removed nothing) is skipped and removed.
+    # The ticket of a waiter that was killed (it removed nothing) is skipped and removed, and so is an old ticket that
+    # never got content (its owner died between creating and writing it); a new one without content is being written.
     test = QueueTest(work, 'Dead')
     holder = hold_gpu_lock(test.gpu_directory)
     dead = test.start('dead')
@@ -718,6 +1154,17 @@ def selftest_queue(work):
     test.waiters.pop('dead')[1].close()
     if not any(name.startswith(c_TicketPrefix) for name in os.listdir(test.gpu_directory)):
         failures.append('dead: the killed waiter left no ticket, so the case tests nothing')
+    unwritten = os.path.join(test.gpu_directory, c_TicketPrefix + '0-unwritten' + c_TicketSuffix)
+    writing = os.path.join(test.gpu_directory, c_TicketPrefix + '1-writing' + c_TicketSuffix)
+    open(unwritten, 'w').close()
+    open(writing, 'w').close()
+    old = time.time() - c_UnwrittenTicketSeconds - 1.0
+    os.utime(unwritten, (old, old))
+    list_tickets(test.gpu_directory, time.time())
+    if os.path.exists(unwritten) or not os.path.exists(writing):
+        failures.append('dead: an old ticket without content stayed (%s) or a new one was removed (%s)'
+            % (os.path.exists(unwritten), not os.path.exists(writing)))
+    remove_quietly(writing)
     test.start('alive')
     test.wait_queued(test.gpu_directory, 'alive')
     release_after_polls(holder)
@@ -733,7 +1180,8 @@ def selftest_queue(work):
         failures.append('timeout: exit code %d, expected %d: %r' % (code, c_ExitNotAcquired, test.errors('impatient')))
     check_served(test, failures, 'timeout', [], codes={})
 
-    # A fifth build waits until one of four ends, and --status lists it.
+    # A fifth build waits until one of four ends, a later priority build goes before it, and --status lists the slots'
+    # holders and the queue.
     test = QueueTest(work, 'Builds')
     for index in range(1, 5):
         test.start('build%d' % index, '--kind', 'build', release=True)
@@ -741,18 +1189,24 @@ def selftest_queue(work):
             failures.append('builds: build%d did not start beside %s: %r' % (index, test.served(), test.errors('build%d' % index)))
     test.start('build5', '--kind', 'build', release=True)
     test.wait_queued(test.build_directory, 'build5')
-    time.sleep(0.5)  # Ten polls of the fifth build: it must still wait
-    if 'build5' in test.served():
+    test.start('build6', '--kind', 'build', '--priority', release=True)
+    test.wait_queued(test.build_directory, 'build6')
+    time.sleep(0.5)  # Ten polls of the waiting builds: they must still wait
+    if 'build5' in test.served() or 'build6' in test.served():
         failures.append('builds: a fifth build ran beside four')
-    status = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--status', '--lock-directory', test.gpu_directory,
-        '--build-lock-directory', test.build_directory], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-    printed = status.stdout.decode('utf-8', 'replace')
-    if status.returncode != 0 or 'GPU lock' not in printed or '4 of 4 held' not in printed or '1. build5 (' not in printed:
-        failures.append('status: exit code %d, printed %r' % (status.returncode, printed))
+    code, printed = test.status()
+    slots = re.findall(r'  slot (\d): (build\d) \(', printed)
+    if code != 0 or 'GPU lock' not in printed or '4 of 4 held' not in printed or len(slots) != 4 or \
+            not re.search(r'\n    1\. build6 \(pid \d+, priority, ', printed) or not re.search(r'\n    2\. build5 \(pid \d+, normal, ', printed):
+        failures.append('status: exit code %d, printed %r' % (code, printed))
     test.release('build2')
+    if not wait_until(lambda: 'build6' in test.served()):
+        failures.append('builds: the priority build did not start when one of four ended')
+    time.sleep(0.3)
+    test.release('build3')
     if not wait_until(lambda: 'build5' in test.served()):
-        failures.append('builds: the fifth build did not start when one of four ended')
-    check_served(test, failures, 'builds', ['build1', 'build2', 'build3', 'build4', 'build5'])
+        failures.append('builds: the fifth build did not start when another of four ended')
+    check_served(test, failures, 'builds', ['build1', 'build2', 'build3', 'build4', 'build6', 'build5'])
 
     # --slots-all waits for every slot, and builders that arrive after it wait for it although slots are free.
     test = QueueTest(work, 'SlotsAll')
@@ -767,6 +1221,66 @@ def selftest_queue(work):
         failures.append('slots-all: %s ran while a build held one of two slots' % test.served()[1:])
     test.release('build')
     check_served(test, failures, 'slots-all', ['build', 'perf', 'later'])
+
+    # A --slots-all waiter that is no longer first gives back the slots it took, so that the one before it (here a
+    # later priority one) gets every slot and both are served, the first long before the second's wait runs out.
+    test = QueueTest(work, 'SlotsAllYield')
+    test.start('build', '--kind', 'build', '--slots', '2', release=True)
+    wait_until(lambda: test.served() == ['build'])
+    test.start('first', '--kind', 'build', '--slots', '2', '--slots-all')
+    if not wait_until(lambda: is_file_locked(slot_lock_path(test.build_directory, 1)), timeout=30):
+        failures.append('slots-all yield: the first --slots-all waiter never took the free slot')
+    code, printed = test.status('--slots', '2')
+    if 'first (pid' not in printed or 'while it waits for every slot' not in printed:
+        failures.append('slots-all yield: --status did not name the waiter keeping a slot: %r' % printed)
+    test.start('urgent', '--kind', 'build', '--slots', '2', '--slots-all', '--priority')
+    test.wait_queued(test.build_directory, 'urgent')
+    started = time.monotonic()
+    test.release('build')
+    if not wait_until(lambda: test.served()[:2] == ['build', 'urgent'], timeout=30):
+        failures.append('slots-all yield: the priority waiter was not served after %.1f s: %s'
+            % (time.monotonic() - started, test.served()))
+    check_served(test, failures, 'slots-all yield', ['build', 'urgent', 'first'])
+
+    # Killing the holder alone (not its command) never frees its slot while the command runs: Windows ends the command
+    # with its holder (the job), POSIX keeps the slot held by the command (it holds the lock's descriptor).
+    test = QueueTest(work, 'Orphan')
+    holder = test.start('first', '--kind', 'build', '--slots', '1', release=True)
+    if not wait_until(lambda: test.command_pid('first') is not None):
+        failures.append('orphan: the first build never ran: %r' % test.errors('first'))
+    else:
+        pid = test.command_pid('first')
+        holder.kill()
+        holder.wait()
+        test.waiters.pop('first')[1].close()
+        test.start('second', '--kind', 'build', '--slots', '1')
+        wait_until(lambda: 'second' in test.served() or not process_alive(pid), timeout=10)
+        time.sleep(0.5)
+        if 'second' in test.served() and process_alive(pid):
+            failures.append('orphan: a second build ran beside the command of a killed holder')
+        test.release('first')
+        if not wait_until(lambda: 'second' in test.served()):
+            failures.append('orphan: the second build never ran: %r' % test.errors('second'))
+        if not wait_until(lambda: not process_alive(pid), timeout=30):
+            failures.append('orphan: the command of the killed holder still runs')
+        check_served(test, failures, 'orphan', ['first', 'second'])
+
+    # What a GPU command leaves running is ended with it. Its output goes to a file: what is left would keep a pipe open.
+    leftover = os.path.join(work, 'leftover.pid')
+    with open(os.path.join(work, 'leftover.err'), 'wb') as error:
+        code = subprocess.call([sys.executable, '-I', os.path.abspath(__file__), '--label', 'leftover', '--wait', '1',
+            '--limit', '2', '--lock-directory', os.path.join(work, 'Leftover'), '--', sys.executable, '-I', '-c',
+            c_LeavingCommand, leftover], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error, timeout=120)
+    try:
+        with open(leftover, encoding='utf-8') as file:
+            pid = int(file.read())
+    except (OSError, ValueError):
+        pid = None
+    if code != 0 or pid is None:
+        with open(os.path.join(work, 'leftover.err'), 'rb') as file:
+            failures.append('leftover: exit code %d, pid %s: %r' % (code, pid, file.read().decode('utf-8', 'replace')))
+    elif not wait_until(lambda: not process_alive(pid), timeout=10):
+        failures.append('leftover: what the command left running (pid %d) still runs' % pid)
     return failures
 
 
@@ -784,52 +1298,19 @@ def selftest():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Runs a command under the perf lock or a build slot of the user\'s temporary directory.')
-    parser.add_argument('--label', help='who measures or builds (an agent\'s stream key, a person\'s name)')
-    parser.add_argument('--kind', choices=['gpu', 'build'], default='gpu',
-        help='gpu: the perf lock, one holder (default); build: one of the build semaphore\'s slots')
-    parser.add_argument('--priority', action='store_true', help='wait in the priority class (the GI lane, the lander)')
-    parser.add_argument('--slots', type=int, help='slots of the build semaphore (default %d)' % c_DefaultBuildSlots)
-    parser.add_argument('--slots-all', action='store_true', help='take every build slot (no build runs beside the command)')
-    parser.add_argument('--wait', type=float, default=30.0, help='minutes to wait for the lock (default 30)')
-    parser.add_argument('--limit', type=float, default=25.0, help='minutes the command may run (default 25)')
-    parser.add_argument('--status', action='store_true', help='print the holders and queues of both locks and exit')
-    parser.add_argument('--lock-directory', default=c_LockDirectory,
-        help='the perf lock\'s directory (default: StrataPerfLock in the user\'s temporary directory, which every measurement shares)')
-    parser.add_argument('--build-lock-directory', default=c_BuildLockDirectory,
-        help='the build semaphore\'s directory (default: StrataBuildLock in the user\'s temporary directory)')
-    parser.add_argument('--poll-seconds', type=float, default=c_DefaultPollSeconds,
-        help='seconds between looks at the queue while waiting (default %g)' % c_DefaultPollSeconds)
-    parser.add_argument('--promote-minutes', type=float, default=c_DefaultPromoteMinutes,
-        help='minutes after which a normal ticket counts as priority (default %g)' % c_DefaultPromoteMinutes)
-    parser.add_argument('--selftest', action='store_true', help='check the standard streams, the exit codes and the queue')
-    parser.add_argument('command', nargs=argparse.REMAINDER, help='-- <command> [arguments...]')
+    parser = make_parser()
     options = parser.parse_args()
-
     if options.selftest:
         return selftest()
-    if options.slots is not None and options.slots < 1:
+    problem = check_options(options)
+    if problem:
         parser.print_usage(sys.stderr)
-        print('PerfLock.py: --slots must be at least 1', file=sys.stderr)
+        print('PerfLock.py: %s' % problem, file=sys.stderr)
         return 2
-    if options.kind != 'build' and not options.status and (options.slots is not None or options.slots_all):
-        parser.print_usage(sys.stderr)
-        print('PerfLock.py: --slots and --slots-all need --kind build', file=sys.stderr)
-        return 2
-    if options.poll_seconds <= 0 or options.promote_minutes < 0:
-        parser.print_usage(sys.stderr)
-        print('PerfLock.py: --poll-seconds must be positive and --promote-minutes not negative', file=sys.stderr)
-        return 2
-    options.slots = c_DefaultBuildSlots if options.slots is None else options.slots
     if options.status:
         print_status(options)
         return 0
-    command = options.command[1:] if options.command[:1] == ['--'] else options.command
-    if not command or not options.label:
-        parser.print_usage(sys.stderr)
-        print('PerfLock.py: --label and a command after -- are required', file=sys.stderr)
-        return 2
-    return run_locked(options, command)
+    return run_locked(options, options.command)
 
 
 if __name__ == '__main__':
