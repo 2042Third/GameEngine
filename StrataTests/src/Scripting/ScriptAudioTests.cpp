@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -55,23 +56,30 @@ namespace
 	public:
 		ScopedWithoutAudioSystem()
 		{
-			const std::vector<SceneSystemDescriptor>& descriptors = SceneSystemRegistry::GetAll();
-			// Re-registering appends, which keeps the order only for the last system.
-			REQUIRE_FALSE(descriptors.empty());
-			REQUIRE(descriptors.back().Name == "Audio");
-			m_Descriptor = descriptors.back();
-			REQUIRE(SceneSystemRegistry::Unregister("Audio"));
+			// Re-registering appends: the systems that update after Audio (Effects) go too and come back after it in their
+			// order, so that the update order ends as it was.
+			const std::vector<SceneSystemDescriptor> descriptors = SceneSystemRegistry::GetAll();
+			const auto audio = std::find_if(descriptors.begin(), descriptors.end(), [](const SceneSystemDescriptor& descriptor) { return descriptor.Name == "Audio"; });
+			REQUIRE(audio != descriptors.end());
+			m_Descriptors.assign(audio, descriptors.end());
+			for (auto descriptor = m_Descriptors.rbegin(); descriptor != m_Descriptors.rend(); ++descriptor)
+				REQUIRE(SceneSystemRegistry::Unregister(descriptor->Name));
+			for (size_t index = 1; index < m_Descriptors.size(); index++)
+				REQUIRE(SceneSystemRegistry::Register(m_Descriptors[index]));
 		}
 
 		~ScopedWithoutAudioSystem()
 		{
-			CHECK(SceneSystemRegistry::Register(m_Descriptor));
+			for (size_t index = 1; index < m_Descriptors.size(); index++)
+				CHECK(SceneSystemRegistry::Unregister(m_Descriptors[index].Name));
+			for (const SceneSystemDescriptor& descriptor : m_Descriptors)
+				CHECK(SceneSystemRegistry::Register(descriptor));
 		}
 
 		ScopedWithoutAudioSystem(const ScopedWithoutAudioSystem&) = delete;
 		ScopedWithoutAudioSystem& operator=(const ScopedWithoutAudioSystem&) = delete;
 	private:
-		SceneSystemDescriptor m_Descriptor;
+		std::vector<SceneSystemDescriptor> m_Descriptors; // Audio, then the systems registered after it
 	};
 
 	// Plays `className` on the speaker for one frame and checks its checks.

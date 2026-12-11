@@ -14,6 +14,9 @@
 	#include "Strata/Animation/AnimationClipSetup.h"
 	#include "Strata/Animation/AnimationController.h"
 #endif
+#if ST_WITH_VFX
+	#include "Strata/VFX/ParticleSystemAsset.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -57,6 +60,7 @@ namespace Strata
 				case AssetType::AnimationController: return "AnimationController";
 				case AssetType::World:               return "World";
 				case AssetType::AnimationClipSetup:  return "AnimationClipSetup";
+				case AssetType::ParticleSystem:      return "ParticleSystem";
 				default:                             return {};
 			}
 		}
@@ -228,6 +232,21 @@ namespace Strata
 #else
 			if (outError)
 				*outError = "animation clip setups cannot be read: the engine has no animation module";
+			return false;
+#endif
+		}
+		else if (type == AssetType::ParticleSystem)
+		{
+#if ST_WITH_VFX
+			// The textures its emitters draw with.
+			std::vector<AssetHandle> effectReferences;
+			if (!ParticleSystemAsset::CollectReferences(document, effectReferences, outError))
+				return false;
+			for (AssetHandle handle : effectReferences)
+				references.Add(handle);
+#else
+			if (outError)
+				*outError = "particle systems cannot be read: the engine has no VFX module";
 			return false;
 #endif
 		}

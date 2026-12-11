@@ -26,6 +26,10 @@
 	#include "Strata/Animation/AnimationRegistration.h"
 	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
 #endif
+#if ST_WITH_VFX
+	#include "Strata/VFX/ParticleModules.h"
+	#include "Strata/VFX/VFXRegistration.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -75,6 +79,9 @@ namespace Strata::Engine
 			{ "Scripting", RegisterScriptingModule },
 			{ "World", RegisterWorldModule },
 			{ "GameUI", RegisterGameUIModule },
+#if ST_WITH_VFX
+			{ "VFX", RegisterVFXModule },
+#endif
 		};
 
 		// Every engine has these: every program reads input, and the others reach the scene and the renderer directly.
@@ -162,6 +169,10 @@ namespace Strata::Engine
 #if ST_WITH_ANIMATION
 		// Graph node types register with the modules (games' through Extra); loaders read the registry on any thread after this.
 		AnimationNodeRegistry::GetProcessRegistry().Freeze();
+#endif
+#if ST_WITH_VFX
+		// Particle module types likewise: effect loaders read the registry on any thread after this.
+		ParticleModuleRegistry::GetProcessRegistry().Freeze();
 #endif
 		s_State.store(RegistrationState::Registered, std::memory_order_release);
 

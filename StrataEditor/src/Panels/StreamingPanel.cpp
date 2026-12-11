@@ -263,6 +263,8 @@ namespace Strata
 			return "Lookup";
 		if (type == AssetType::AnimationClipSetup)
 			return "Clip";
+		if (type == AssetType::ParticleSystem)
+			return "Effect";
 		return AssetTypeToString(type);
 	}
 

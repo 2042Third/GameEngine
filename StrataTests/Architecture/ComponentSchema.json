@@ -819,6 +819,156 @@
 		},
 		{
 			"Category": "Lighting",
+			"Description": "Rectangle light shining along the entity's forward (-Z) direction from its X-Y plane, lighting every pixel with its face's diffuse light and highlight; its intensity is the luminance of its face in nits, or its power in lumens",
+			"DisplayName": "Rect Light",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "RectLight",
+			"Properties": [
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Color",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Color",
+					"Speed": 0.0,
+					"Tooltip": "Linear color of the light, times Intensity",
+					"Type": "Color3"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Intensity",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "Intensity",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Luminance of the face in nits (cd/m²), times Color, with Units Nits (an LED ceiling panel about 3,000, a lit sign 1,000, a softbox 10,000); its power in lumens with Units Lumens (an LED panel of 60 x 60 cm about 3,600 lm)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Units",
+					"EnumValues": [
+						{
+							"DisplayName": "",
+							"Name": "Nits",
+							"Value": 0
+						},
+						{
+							"DisplayName": "",
+							"Name": "Lumens",
+							"Value": 1
+						}
+					],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Units",
+					"Speed": 0.0,
+					"Tooltip": "Nits: Intensity is the face's luminance, as an emissive material's (resizing keeps its brightness); Lumens: the power the light emits, spread over its face (resizing keeps its power; a two-sided light shares it between its faces)",
+					"Type": "Enum"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Width",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0010000000474974513,
+					"Name": "Width",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters along the entity's X axis, times its scale",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Height",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0010000000474974513,
+					"Name": "Height",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters along the entity's Y axis, times its scale",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Two Sided",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "TwoSided",
+					"Speed": 0.0,
+					"Tooltip": "Emits from both faces. Nits: each face has the Intensity's luminance (twice the power); Lumens: the faces share the power (each half as bright)",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Range",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.009999999776482582,
+					"Name": "Range",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Light fades to zero at this distance from the rectangle",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Cast Shadows",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "CastShadows",
+					"Speed": 0.0,
+					"Tooltip": "Soft shadows, filtered with the light's own size: sharp where an object meets the floor, wider further away. Takes six views of the local shadow atlas (five for a one-sided ceiling panel) from Max Shadowed Local Lights' budget",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Shadow Bias",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 10.0,
+					"Min": 0.0,
+					"Name": "ShadowBias",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Depth offset toward the light, in texels of the light's shadow tiles: raise it if lit surfaces show stripes of shadow (acne)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Shadow Normal Bias",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 10.0,
+					"Min": 0.0,
+					"Name": "ShadowNormalBias",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Offset along the surface normal, in texels of the light's shadow tiles: raise it against acne on surfaces lit at grazing angles; too much detaches shadows from their casters",
+					"Type": "Float"
+				}
+			]
+		},
+		{
+			"Category": "Lighting",
+			"Description": "Marks this emissive mesh as the face of an area light (Make Area Light adds it): screen-space reflections, reflection probe captures and area lights' shadows leave its emission out, so the panel is not counted twice. The mesh still draws, casts the sun's and other lights' shadows and is picked as before",
+			"DisplayName": "Light Surface",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "LightSurface",
+			"Properties": []
+		},
+		{
+			"Category": "Lighting",
 			"Description": "Image-based lighting and sky background from an HDR environment map, a procedural sky or a physical atmosphere lit by the directional light; its radiance is luminance in nits (cd/m²) times its intensity (the atmosphere's: per lux of the light's illuminance)",
 			"DisplayName": "Sky Light",
 			"Extra": false,
@@ -4476,6 +4626,152 @@
 					"Speed": 0.5,
 					"Tooltip": "Canvas units over which the children fade out toward the clip rect's edges (0: a hard edge)",
 					"Type": "Float"
+				}
+			]
+		},
+		{
+			"Category": "Effects",
+			"Description": "",
+			"DisplayName": "Particle System",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "ParticleSystem",
+			"Properties": [
+				{
+					"AssetFilter": 15,
+					"DisplayName": "Effect",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Effect",
+					"Speed": 0.0,
+					"Tooltip": "The particle effect it plays (.stparticles)",
+					"Type": "Asset"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Play On Start",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "PlayOnStart",
+					"Speed": 0.0,
+					"Tooltip": "Plays when the scene starts running",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Seed",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Seed",
+					"Speed": 0.0,
+					"Tooltip": "Its random numbers; 0: from the entity, so effects differ but repeat run to run",
+					"Type": "UInt"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Simulation Speed",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "SimulationSpeed",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Times the effect's time",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Spawn Scale",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "SpawnScale",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Times every spawn rate and burst count",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Size Scale",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "SizeScale",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Times every particle's size",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Tint",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Tint",
+					"Speed": 0.0,
+					"Tooltip": "Times every particle's color (linear) and alpha",
+					"Type": "Color4"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Brightness",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "Brightness",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Times every particle's emission",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Cull Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "CullDistance",
+					"Speed": 1.0,
+					"Tooltip": "Meters from the camera beyond which it neither simulates nor draws; 0: the effect's own",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Stop Action",
+					"EnumValues": [
+						{
+							"DisplayName": "None",
+							"Name": "None",
+							"Value": 0
+						},
+						{
+							"DisplayName": "Deactivate",
+							"Name": "Deactivate",
+							"Value": 1
+						},
+						{
+							"DisplayName": "Destroy",
+							"Name": "Destroy",
+							"Value": 2
+						}
+					],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "StopAction",
+					"Speed": 0.0,
+					"Tooltip": "What happens to the entity once the effect has finished: nothing, deactivated, or destroyed",
+					"Type": "Enum"
 				}
 			]
 		}

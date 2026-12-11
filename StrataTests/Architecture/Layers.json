@@ -110,17 +110,24 @@
 			"MayInclude": [ "Core", "Input", "App", "Renderer" ]
 		},
 		{
+			"Name": "VFX",
+			"Option": "STRATA_WITH_VFX",
+			"Notes": "Particle effects: the ParticleSystem asset and component, the module stack (ParticleModuleRegistry), the CPU bookkeeping of a scene's effects (ParticleWorld), the Effects scene system, the GPU layouts and the effect passes. The renderer reaches it only through SceneEffectRegistry (Renderer/SceneEffect.h), scripts through the scene service IParticleControl; only Engine (and the asset pipeline's dependency scanner) include it.",
+			"Paths": [ "Strata/VFX/**" ],
+			"MayInclude": [ "Core", "Asset", "Reflection", "Scene", "Renderer" ]
+		},
+		{
 			"Name": "AssetPipeline",
 			"Tooling": true,
-			"Notes": "Importers, the texture cooker and its BC7 encoder, the finder of an HDR sky's sun (HDRSun), the editor's asset database, the dependency scanner and the pack writer (tooling, never in shipped games: games only read packs, so they link no compressor). Animation is a proven downward dependency: the glTF importer writes the stored forms of skeletons and clips, and the dependency scanner reads the clips an animation controller plays. World is one too: the dependency scanner reads the persistent scene and the cells of world documents.",
+			"Notes": "Importers, the texture cooker and its BC7 encoder, the finder of an HDR sky's sun (HDRSun), the editor's asset database, the dependency scanner and the pack writer (tooling, never in shipped games: games only read packs, so they link no compressor). Animation is a proven downward dependency: the glTF importer writes the stored forms of skeletons and clips, and the dependency scanner reads the clips an animation controller plays. World is one too: the dependency scanner reads the persistent scene and the cells of world documents, and VFX the textures particle systems name.",
 			"Paths": [ "Strata/Asset/EditorAssetManager.*", "Strata/Asset/AssetImporter.*", "Strata/Asset/AssetImporters.cpp", "Strata/Asset/GltfImporter.*", "Strata/Asset/TextureImporter.*", "Strata/Asset/HDRSun.*", "Strata/Asset/TextureCooker.*", "Strata/Asset/BC7Encoder.*", "Strata/Asset/AssetPackWriter.*", "Strata/Asset/AssetDependencies.*", "Strata/Asset/ImportRecordStore.*", "Strata/Asset/AssetRegistration.*", "Strata/Asset/AssetPackCook.*", "Strata/Asset/ColorLookupImporter.*" ],
-			"MayInclude": [ "Core", "Asset", "Reflection", "Scene", "Renderer", "Audio", "Animation", "World" ]
+			"MayInclude": [ "Core", "Asset", "Reflection", "Scene", "Renderer", "Audio", "Animation", "World", "VFX" ]
 		},
 		{
 			"Name": "Engine",
 			"Notes": "The composition root (Engine/BuiltinModules) and the entry point that calls it (Engine/EntryPoint.h, ApplicationLaunch.h). Both are part of every program, shipped games included, so they name only the modules a game contains: tools hand the asset pipeline in (ModuleRegistrationOptions::AssetPipeline), and programs list their engine modules (ApplicationSpecification::Modules), so the importers, the network and ImGui stay out of games.",
 			"Paths": [ "Strata/Engine/**" ],
-			"MayInclude": [ "Core", "Input", "App", "Asset", "Reflection", "Scene", "Renderer", "Physics", "Audio", "Animation", "Scripting", "World", "GameUI" ]
+			"MayInclude": [ "Core", "Input", "App", "Asset", "Reflection", "Scene", "Renderer", "Physics", "Audio", "Animation", "Scripting", "World", "GameUI", "VFX" ]
 		}
 	],
 	"ExternalOwners": [
