@@ -180,7 +180,6 @@ TEST_SUITE("CLI.Commands")
 		EditorLaunchSpecification noGpu;
 		noGpu.NoGpu = true;
 		CHECK(ResolveLayoutFile(noGpu, sessionDirectory).empty());
-		// launch ignores a layout for an editor without a window with a note ("launch reports a missing editor executable").
 
 		std::optional<CliArguments> scan = ParseCliArguments({ "launch", "--stall-timeout", "90", "--no-wait-scan" }, error);
 		REQUIRE_MESSAGE(scan.has_value(), error);

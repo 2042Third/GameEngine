@@ -128,6 +128,12 @@ TEST_SUITE("Editor.Scripts")
 		CHECK(status["build"]["running"] == false);
 		CHECK(status["build"]["last"].is_null());
 		CHECK(status["fault"].is_null());
+		// A source checkout's toolchain is the one the engine was configured with: detected, its tools named.
+		CHECK(status["toolchain"]["detected"] == true);
+		CHECK(status["toolchain"]["found"] == true);
+		CHECK_FALSE(status["toolchain"].contains("state"));
+		CHECK(status["toolchain"]["cmake"].is_string());
+		CHECK_FALSE(status["toolchain"]["cmake"].get<std::string>().empty());
 
 		// script.init only writes what is missing.
 		CHECK(harness.Run("script.init", { { "example", true } })["created"].empty());

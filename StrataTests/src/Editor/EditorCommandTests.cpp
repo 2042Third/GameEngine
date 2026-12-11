@@ -479,6 +479,13 @@ TEST_SUITE("Editor.Commands")
 			CHECK_FALSE(result.Success);
 			CHECK(result.ErrorKind == EditorCommandError::InvalidParameters);
 			CHECK(harness.Context.GetEditScene()->GetEntityCount() == entities);
+			// A step refused before anything runs is named in the error's data, as a step that fails while running is.
+			if (refused.size() == 2)
+			{
+				CHECK(result.ErrorData["step"] == 1);
+				CHECK(result.ErrorData["command"] == refused[1]["command"]);
+				CHECK(result.ErrorData["kind"] == "InvalidParameters");
+			}
 		}
 		CHECK(harness.Commands.Execute(harness.Context, "editor.batch", { { "steps", nlohmann::json::array() } }).ErrorKind == EditorCommandError::InvalidParameters);
 		nlohmann::json tooMany = nlohmann::json::array();
