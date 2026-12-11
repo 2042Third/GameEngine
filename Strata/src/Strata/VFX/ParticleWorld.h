@@ -12,7 +12,6 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -159,13 +158,17 @@ namespace Strata
 		//////////////////////////////////////////////////////////////////////////
 
 		// One fixed step of `seconds`: binds loaded assets, advances times, counts spawns and records the step. `step` is the
-		// scene's fixed step count after it.
+		// scene's fixed step count after it. An idle world (IsIdle) records nothing and returns at once.
 		void Step(uint64_t step, float seconds, const ParticleAssetResolver& resolve);
+		// No instance and no pool range left to clear: a step has nothing to do, so it records no step (FindStep finds none;
+		// the GPU has nothing to simulate) and a scene without effects pays nothing per fixed step.
+		bool IsIdle() const { return m_InstanceCount == 0 && m_PendingCleared.empty(); }
 
-		// The records of a recent step, or null once it left the ring (the GPU then catches up: ParticleSceneGPU).
+		// The records of a recent step, or null once it left the ring (the GPU then catches up: ParticleSceneGPU). Valid until
+		// the next Step, which reuses the oldest record (its vectors keep their memory, so steps allocate nothing once warm).
 		const ParticleStepRecord* FindStep(uint64_t step) const;
 		// The newest recorded step (0: none yet).
-		uint64_t GetLatestStep() const { return m_Records.empty() ? 0 : m_Records.back().Step; }
+		uint64_t GetLatestStep() const;
 
 		// The scene's tables (indices of GPUEmitter, GPUEmitterParams, rows), changing only when GetTablesVersion does.
 		const std::vector<ParticleGPU::GPUEmitter>& GetEmitters() const { return m_Emitters; }
@@ -258,7 +261,11 @@ namespace Strata
 		std::vector<float> m_Curves;
 		std::vector<glm::vec4> m_Gradients;
 		uint64_t m_TablesVersion = 1;
-		std::deque<ParticleStepRecord> m_Records;
+		std::vector<ParticleStepRecord> m_Records; // A ring of RecordedSteps records, the oldest at m_NextRecord once full
+		uint32_t m_NextRecord = 0;
+		uint32_t m_RecordCount = 0;
+		std::unordered_map<AssetHandle, Ref<const ParticleSystemAsset>> m_Resolved; // A step's resolved assets, empty between steps
+		std::vector<EffectInstanceID> m_Finished;                                  // A step's finished one-shots, empty between steps
 		std::vector<glm::uvec2> m_PendingCleared; // Ranges freed between steps
 		uint64_t m_PlayAtCount = 0;
 		uint64_t m_Refused = 0;

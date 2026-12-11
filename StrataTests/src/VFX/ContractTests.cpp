@@ -1004,7 +1004,7 @@ TEST_SUITE("VFX.World")
 		CHECK(first.GetLatestStep() == 120);
 	}
 
-	TEST_CASE("Effects far from the origin are rebased, and one-shots without an entity go once finished")
+	TEST_CASE("Effects far from the origin are rebased, one-shots without an entity go once finished, idle worlds record nothing")
 	{
 		ParticleWorld world;
 		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(60.0f, 0.1f, false, 0.1f));
@@ -1028,6 +1028,15 @@ TEST_SUITE("VFX.World")
 			world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
 		CHECK_FALSE(world.Exists(instance));
 		CHECK(world.GetAllocatedParticles() == 0);
+		// The step it went in records its freed ranges; then the world is idle and steps record nothing.
+		const uint64_t last = world.GetLatestStep();
+		CHECK(last == step);
+		REQUIRE(world.FindStep(last));
+		CHECK_FALSE(world.FindStep(last)->ClearedRanges.empty());
+		CHECK(world.IsIdle());
+		world.Step(++step, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.FindStep(step) == nullptr);
+		CHECK(world.GetLatestStep() == last);
 	}
 }
 

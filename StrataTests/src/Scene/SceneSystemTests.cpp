@@ -374,9 +374,9 @@ TEST_SUITE("Scene.Systems")
 		CHECK(typeless.CallsPausedUpdate);
 
 #if ST_TESTS_HAVE_EVERY_MODULE
-		// The built-ins take part in twelve calls of an idle frame: Scripting in all three phases, Animation in OnUpdate and
+		// The built-ins take part in eleven calls of an idle frame: Scripting in all three phases, Animation in OnUpdate and
 		// OnLateUpdate (graphs finished after physics), World and UI in OnUpdate, Physics in OnUpdate and OnFixedUpdate, Audio in
-		// OnLateUpdate, Effects in OnFixedUpdate and OnLateUpdate; a paused frame calls Animation alone.
+		// OnLateUpdate, Effects in OnFixedUpdate; a paused frame calls Animation alone.
 		const std::vector<SceneSystemDescriptor>& builtins = SceneSystemRegistry::GetAll();
 		REQUIRE(builtins.size() == 7);
 		CHECK(builtins[0].Name == "UI");
@@ -387,7 +387,7 @@ TEST_SUITE("Scene.Systems")
 		CHECK((builtins[3].CallsUpdate && !builtins[3].CallsFixedUpdate && !builtins[3].CallsLateUpdate && !builtins[3].CallsPausedUpdate));
 		CHECK((builtins[4].CallsUpdate && builtins[4].CallsFixedUpdate && !builtins[4].CallsLateUpdate && !builtins[4].CallsPausedUpdate));
 		CHECK((!builtins[5].CallsUpdate && !builtins[5].CallsFixedUpdate && builtins[5].CallsLateUpdate && !builtins[5].CallsPausedUpdate));
-		CHECK((!builtins[6].CallsUpdate && builtins[6].CallsFixedUpdate && builtins[6].CallsLateUpdate && !builtins[6].CallsPausedUpdate));
+		CHECK((!builtins[6].CallsUpdate && builtins[6].CallsFixedUpdate && !builtins[6].CallsLateUpdate && !builtins[6].CallsPausedUpdate));
 #endif
 
 		// The scene calls what the descriptors ask for, in frames and in steps of a paused scene.

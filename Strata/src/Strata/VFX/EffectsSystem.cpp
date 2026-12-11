@@ -141,6 +141,8 @@ namespace Strata
 	{
 		ST_PROFILE_FUNCTION();
 		SyncComponents();
+		if (m_World->IsIdle())
+			return;
 		for (const auto& [handle, instance] : m_Instances)
 		{
 			Entity entity(handle, &m_Scene);
@@ -160,12 +162,12 @@ namespace Strata
 		{
 			return assets ? assets->GetAsset<ParticleSystemAsset>(handle) : nullptr;
 		});
+		ApplyStopActions();
 	}
 
-	void EffectsSystem::OnLateUpdate(Timestep)
+	void EffectsSystem::ApplyStopActions()
 	{
-		SyncComponents();
-		// Stop actions of effects that played and have finished.
+		// Stop actions of effects that played and have finished. Destroying defers to the end of the scene's update.
 		std::vector<Entity> deactivate;
 		std::vector<Entity> destroy;
 		for (const auto& [handle, instance] : m_Instances)

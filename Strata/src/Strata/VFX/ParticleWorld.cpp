@@ -93,6 +93,7 @@ namespace Strata
 		, m_GradientBlocks(256)
 	{
 		m_Settings.RecordedSteps = std::max(m_Settings.RecordedSteps, 1u);
+		m_Records.resize(m_Settings.RecordedSteps);
 		m_Emitters.resize(m_EmitterBlocks.GetCapacity());
 		m_Params.resize(m_ParamBlocks.GetCapacity());
 		m_Curves.resize(size_t(m_CurveBlocks.GetCapacity()) * ParticleGPU::c_CurveSamples);
@@ -672,14 +673,23 @@ namespace Strata
 	void ParticleWorld::Step(uint64_t step, float seconds, const ParticleAssetResolver& resolve)
 	{
 		ST_PROFILE_FUNCTION();
-		ParticleStepRecord record;
+		if (IsIdle())
+			return;
+		// The oldest record is reused: its vectors keep their memory, so a step allocates nothing once the ring is warm (an
+		// idle scene steps its empty world every fixed step).
+		ParticleStepRecord& record = m_Records[m_NextRecord];
+		m_NextRecord = (m_NextRecord + 1) % static_cast<uint32_t>(m_Records.size());
+		m_RecordCount = std::min(m_RecordCount + 1, static_cast<uint32_t>(m_Records.size()));
 		record.Step = step;
 		record.Seconds = seconds;
-		record.ClearedRanges = std::move(m_PendingCleared);
+		record.Spawns.clear();
+		record.Instances.clear();
+		record.Parameters.clear();
+		record.ClearedRanges.assign(m_PendingCleared.begin(), m_PendingCleared.end());
 		m_PendingCleared.clear();
 
-		std::unordered_map<AssetHandle, Ref<const ParticleSystemAsset>> resolved;
-		std::vector<EffectInstanceID> finished;
+		std::unordered_map<AssetHandle, Ref<const ParticleSystemAsset>>& resolved = m_Resolved;
+		std::vector<EffectInstanceID>& finished = m_Finished;
 		for (uint32_t slot = 0; slot < m_Instances.size(); slot++)
 		{
 			Instance& instance = m_Instances[slot];
@@ -725,22 +735,30 @@ namespace Strata
 		// One-shots without an entity go once they have nothing alive.
 		for (EffectInstanceID instance : finished)
 			Destroy(instance);
+		finished.clear();
+		resolved.clear();
 		record.ClearedRanges.insert(record.ClearedRanges.end(), m_PendingCleared.begin(), m_PendingCleared.end());
 		m_PendingCleared.clear();
-
-		m_Records.push_back(std::move(record));
-		while (m_Records.size() > m_Settings.RecordedSteps)
-			m_Records.pop_front();
 	}
 
 	const ParticleStepRecord* ParticleWorld::FindStep(uint64_t step) const
 	{
-		for (const ParticleStepRecord& record : m_Records)
+		const uint32_t size = static_cast<uint32_t>(m_Records.size());
+		for (uint32_t age = 0; age < m_RecordCount; age++)
 		{
+			const ParticleStepRecord& record = m_Records[(m_NextRecord + size - 1 - age) % size];
 			if (record.Step == step)
 				return &record;
 		}
 		return nullptr;
+	}
+
+	uint64_t ParticleWorld::GetLatestStep() const
+	{
+		if (m_RecordCount == 0)
+			return 0;
+		const uint32_t size = static_cast<uint32_t>(m_Records.size());
+		return m_Records[(m_NextRecord + size - 1) % size].Step;
 	}
 
 	void ParticleWorld::StepInstance(Instance& instance, uint32_t slot, float seconds, ParticleStepRecord& record)

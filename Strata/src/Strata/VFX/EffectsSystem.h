@@ -32,8 +32,9 @@ namespace Strata
 
 		void OnRuntimeStart() override;
 		void OnRuntimeStop() override;
+		// Steps the world, then applies the stop actions of effects that finished: lives change only at steps (CPU timings),
+		// so the system takes part in no other phase and an idle frame of a scene without effects calls it once per step.
 		void OnFixedUpdate(float timestep) override;
-		void OnLateUpdate(Timestep timestep) override;
 		void OnEntityDestroying(const Entity& entity) override;
 
 		ParticleWorld& GetWorld() { return *m_World; }
@@ -50,6 +51,7 @@ namespace Strata
 		void SyncComponents();
 		void Track(entt::entity entity);
 		void Untrack(entt::entity entity);
+		void ApplyStopActions();
 
 	private:
 		Scene& m_Scene;

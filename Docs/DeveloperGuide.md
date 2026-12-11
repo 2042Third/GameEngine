@@ -3684,7 +3684,9 @@ the simulation, the renderer, the editor and scripts build on.
 - **Particles never write the scene.** The scene's `ParticleWorld` (in the registry's context: `ParticleWorld::Find`)
   keeps instances (one per component, plus `PlayAt` one-shots), their pool ranges, times and spawn bookkeeping, and
   records per fixed step what the GPU does (`ParticleStepRecord`: spawn records with fractional offsets, instance
-  records, parameters, cleared ranges; the last `RecordedSteps` steps). It steps only at the scene's fixed step
+  records, parameters, cleared ranges; the last `RecordedSteps` steps, in a ring whose records keep their memory). An
+  idle world (`IsIdle`: no instance, nothing to clear) records no step, so a scene without effects pays nothing per
+  step and the GPU side simulates nothing for steps without a record. It steps only at the scene's fixed step
   (`Scene::GetFixedStepCount`), never per frame, so the same steps and calls record the same bytes whatever the frame
   rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and stream, never a stateful
   generator. Effects more than `ParticleWorld::c_RebaseDistance` from their origin are rebased (`OriginShift`).
