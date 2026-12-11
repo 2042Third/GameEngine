@@ -75,6 +75,9 @@ namespace Strata
 		float Transmission = 0.0f;                  // The share of light passed through, times TransmissionMap's red channel
 		AssetHandle TransmissionMap = UUID::Null(); // Linear: R = transmission
 		float IOR = 1.5f;                           // Index of refraction (1: no bending; glass 1.5, water 1.33, diamond 2.42)
+		// Scales the dielectric's head-on reflectance from the IOR (KHR_materials_specular's factor times its color's
+		// luminance): 0 reflects nothing head-on, 2 twice the IOR's; the result is at most 1. Metals reflect their albedo.
+		float Specular = 1.0f;
 		float Thickness = 0.0f;                     // Of the volume behind the surface, in the mesh's units along its normal (0: a thin wall)
 		glm::vec3 AttenuationColor = { 1.0f, 1.0f, 1.0f }; // Linear color white light has after AttenuationDistance in the volume
 		float AttenuationDistance = 0.0f;           // World units; 0: the volume absorbs nothing

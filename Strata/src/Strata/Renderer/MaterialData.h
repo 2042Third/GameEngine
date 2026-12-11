@@ -40,6 +40,8 @@ namespace Strata
 		// How much a dielectric reflects head-on (its F0) from its IOR: ((n - 1) / (n + 1))^2 with n within [1, 3] (water 1.33:
 		// 0.02, glass 1.5: 0.04, diamond 2.42: 0.17, 1: nothing). 0.04 exactly at 1.5 and for values that are not finite, so
 		// materials at the default shade as before bit for bit (the formula gives 0.040000003 there).
+		// The dielectric's head-on reflectance: ((IOR - 1) / (IOR + 1))^2 (IOR within [1, 3], 0.04 at 1.5) times Specular, at
+		// most 1.
 		float GetDielectricF0(const MaterialProperties& properties);
 
 		// The texture table index of one of a material's maps (TextureTable): given the map's handle, the index to use where it

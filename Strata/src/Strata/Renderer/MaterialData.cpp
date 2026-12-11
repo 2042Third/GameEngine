@@ -51,11 +51,17 @@ namespace Strata::MaterialGPU
 	float GetDielectricF0(const MaterialProperties& properties)
 	{
 		constexpr float c_DefaultF0 = 0.04f; // Glass (1.5): written out, as the formula rounds it to 0.040000003
-		if (properties.IOR == 1.5f || !std::isfinite(properties.IOR))
-			return c_DefaultF0;
-		const float index = std::clamp(properties.IOR, 1.0f, 3.0f);
-		const float ratio = (index - 1.0f) / (index + 1.0f);
-		return ratio * ratio;
+		float f0 = c_DefaultF0;
+		if (properties.IOR != 1.5f && std::isfinite(properties.IOR))
+		{
+			const float index = std::clamp(properties.IOR, 1.0f, 3.0f);
+			const float ratio = (index - 1.0f) / (index + 1.0f);
+			f0 = ratio * ratio;
+		}
+		// The default 1 leaves it as it is, bit for bit.
+		if (properties.Specular == 1.0f || !std::isfinite(properties.Specular))
+			return f0;
+		return std::min(f0 * std::max(properties.Specular, 0.0f), 1.0f);
 	}
 
 	RenderData::MaterialData Build(const Material& material, const TextureIndexResolver& textureIndex)

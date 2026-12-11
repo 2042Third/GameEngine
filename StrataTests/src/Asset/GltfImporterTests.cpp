@@ -1191,7 +1191,7 @@ TEST_SUITE("Asset.Gltf")
 		CHECK(HasWarningContaining(transformed.Result, "TEXCOORD_2"));
 	}
 
-	TEST_CASE("Clear coat, transmission, volume and index of refraction import from their extensions")
+	TEST_CASE("Clear coat, transmission, volume, index of refraction and specular import from their extensions")
 	{
 		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfMaterialExtensions");
 		// The test model's material with one extension's values (its textures name the model's one image).
@@ -1252,6 +1252,23 @@ TEST_SUITE("Asset.Gltf")
 		const ImportOutput zero = import("ZeroIOR.gltf", "KHR_materials_ior", { { "ior", 0.0 } });
 		CHECK(properties(zero).IOR == 1.5f);
 		CHECK(HasWarningContaining(zero.Result, "index of refraction 0"));
+
+		// KHR_materials_specular: its factor times its color's luminance scale the F0, without a warning for plain values.
+		const ImportOutput dull = import("Dull.gltf", "KHR_materials_specular", { { "specularColorFactor", { 0.5, 0.5, 0.5 } } });
+		CHECK(properties(dull).Specular == doctest::Approx(0.5f));
+		CHECK_FALSE(HasWarningContaining(dull.Result, "KHR_materials_specular"));
+		CHECK(properties(import("Default.gltf", "KHR_materials_specular", nlohmann::json::object())).Specular == 1.0f);
+		const ImportOutput bright = import("Bright.gltf", "KHR_materials_specular", { { "specularColorFactor", { 2.0, 2.0, 2.0 } } });
+		CHECK(properties(bright).Specular == doctest::Approx(2.0f));
+		const ImportOutput tinted = import("Tinted.gltf", "KHR_materials_specular", { { "specularFactor", 0.5 },
+			{ "specularColorFactor", { 1.0, 0.0, 0.0 } }, { "specularTexture", { { "index", 0 } } } });
+		CHECK(properties(tinted).Specular == doctest::Approx(0.5f * 0.2126f));
+		CHECK(HasWarningContaining(tinted.Result, "specular color tint"));
+		CHECK(HasWarningContaining(tinted.Result, "specular factor at grazing angles"));
+		CHECK(HasWarningContaining(tinted.Result, "specular textures"));
+		const ImportOutput negative = import("Negative.gltf", "KHR_materials_specular", { { "specularFactor", -1.0 } });
+		CHECK(properties(negative).Specular == 1.0f);
+		CHECK(HasWarningContaining(negative.Result, "not finite or negative"));
 
 		// Material extensions the importer does not read still warn.
 		nlohmann::json document = ParseDocument(CreateGltf({}));

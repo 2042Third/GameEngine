@@ -49,7 +49,7 @@ namespace Strata
 		// are read by cgltf's unpacking.
 		constexpr const char* c_SupportedExtensions[] = {
 			"KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_clearcoat", "KHR_materials_transmission",
-			"KHR_materials_volume", "KHR_materials_ior", "KHR_texture_transform", "KHR_mesh_quantization", "EXT_meshopt_compression"
+			"KHR_materials_volume", "KHR_materials_ior", "KHR_materials_specular", "KHR_texture_transform", "KHR_mesh_quantization", "EXT_meshopt_compression"
 		};
 		// The largest index of refraction a material takes (MaterialProperties::IOR's range).
 		constexpr float c_MaxImportedIOR = 3.0f;
@@ -899,6 +899,31 @@ namespace Strata
 					else
 						m_SkippedFeatures.insert(fmt::format("index of refraction {} (KHR_materials_ior; 1 to {} are imported)", ior, c_MaxImportedIOR));
 				}
+				if (source.has_specular)
+					ImportSpecular(source.specular, properties);
+			}
+
+			// KHR_materials_specular scales the dielectric's F0 by its color and its factor the whole specular lobe: Specular
+			// takes their product (the color by its luminance), which keeps the head-on reflectance; its maps, a tint and the
+			// factor's darkening of grazing angles are not modeled.
+			void ImportSpecular(const cgltf_specular& specular, MaterialProperties& properties)
+			{
+				const glm::vec3 color = glm::make_vec3(specular.specular_color_factor);
+				const float factor = specular.specular_factor;
+				if (!std::isfinite(factor) || !std::isfinite(color.r) || !std::isfinite(color.g) || !std::isfinite(color.b) || factor < 0.0f
+					|| glm::any(glm::lessThan(color, glm::vec3(0.0f))))
+				{
+					m_SkippedFeatures.insert("specular factors that are not finite or negative (KHR_materials_specular)");
+					return;
+				}
+				const float luminance = glm::dot(color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+				properties.Specular = std::min(factor * luminance, 25.0f);
+				if (color.r != color.g || color.g != color.b)
+					m_SkippedFeatures.insert("specular color tint (KHR_materials_specular; its luminance is used)");
+				if (factor != 1.0f)
+					m_SkippedFeatures.insert("specular factor at grazing angles (KHR_materials_specular; head-on only)");
+				if (specular.specular_texture.texture || specular.specular_color_texture.texture)
+					m_SkippedFeatures.insert("specular textures (KHR_materials_specular)");
 			}
 
 			AssetHandle GetMaterialHandle(const cgltf_material* material) const

@@ -166,6 +166,7 @@ TEST_SUITE("Renderer.Material")
 		CHECK(loaded.Thickness == 0.0f);
 		CHECK(loaded.AttenuationColor == glm::vec3(1.0f));
 		CHECK(loaded.AttenuationDistance == 0.0f);
+		CHECK(loaded.Specular == 1.0f); // Documents from before it reflect as the IOR says
 		CHECK(defaults.IOR == 1.5f);
 
 		// Drawn as before: no coat, no glass, nothing absorbed.
@@ -265,7 +266,7 @@ TEST_SUITE("Renderer.Material")
 			{ "Strata", { { "Format", "Material" }, { "Version", 1 } } },
 			{ "Material", {
 				{ "Clearcoat", 2.0f }, { "ClearcoatRoughness", -1.0f }, { "Transmission", 1.5f }, { "IOR", 0.5f }, { "Thickness", -2.0f },
-				{ "AttenuationDistance", -1.0f }
+				{ "AttenuationDistance", -1.0f }, { "Specular", -1.0f }
 			} }
 		};
 		std::vector<std::string> warnings;
@@ -279,6 +280,7 @@ TEST_SUITE("Renderer.Material")
 		CHECK(loaded.IOR == 1.0f);
 		CHECK(loaded.Thickness == 0.0f);
 		CHECK(loaded.AttenuationDistance == 0.0f);
+		CHECK(loaded.Specular == 0.0f);
 
 		// Values set in code (an importer, a test) are bounded where the GPU data is built.
 		MaterialProperties outside;
@@ -369,12 +371,36 @@ TEST_SUITE("Renderer.Material")
 		water.IOR = 1.33f;
 		CHECK(MaterialGPU::Build(*Material::Create(water), missing).Absorption.w == f0(1.33f));
 		CHECK(MaterialGPU::Build(*Material::Create(MaterialProperties()), missing).Absorption.w == 0.04f);
+
+		// Specular scales it (KHR_materials_specular), at most to 1; the default leaves it bit for bit.
+		const auto scaled = [](float ior, float specular)
+		{
+			MaterialProperties properties;
+			properties.IOR = ior;
+			properties.Specular = specular;
+			return MaterialGPU::GetDielectricF0(properties);
+		};
+		CHECK(MaterialProperties().Specular == 1.0f);
+		CHECK(scaled(1.5f, 1.0f) == 0.04f);
+		CHECK(scaled(1.5f, 0.5f) == doctest::Approx(0.02f));
+		CHECK(scaled(1.5f, 0.0f) == 0.0f);
+		CHECK(scaled(1.33f, 2.0f) == doctest::Approx(2.0f * f0(1.33f)));
+		CHECK(scaled(3.0f, 25.0f) == 1.0f);
+		CHECK(scaled(1.5f, -1.0f) == 0.0f);
+		CHECK(scaled(1.5f, std::numeric_limits<float>::quiet_NaN()) == 0.04f);
+		MaterialProperties dull;
+		dull.Specular = 0.25f;
+		CHECK(MaterialGPU::Build(*Material::Create(dull), missing).Absorption.w == doctest::Approx(0.01f));
+		// Stored and read back.
+		const Ref<Material> loaded = Material::FromJson(Material::Create(dull)->Serialize());
+		REQUIRE(loaded);
+		CHECK(loaded->GetProperties().Specular == 0.25f);
 	}
 
 	TEST_CASE("Material reflection describes every property")
 	{
 		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
-		CHECK(properties.size() == 33);
+		CHECK(properties.size() == 34);
 		for (const char* name : { "RoughnessMap", "MetallicMap", "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
 		{
 			const PropertyInfo* map = FindProperty(properties, name);
@@ -382,7 +408,8 @@ TEST_SUITE("Renderer.Material")
 			CHECK(map->Type == PropertyType::Asset);
 			CHECK(map->AssetFilter == AssetType::Texture);
 		}
-		for (const char* name : { "Clearcoat", "ClearcoatRoughness", "Transmission", "IOR", "Thickness", "AttenuationColor", "AttenuationDistance" })
+		for (const char* name : { "Clearcoat", "ClearcoatRoughness", "Transmission", "IOR", "Specular", "Thickness", "AttenuationColor",
+			"AttenuationDistance" })
 		{
 			const PropertyInfo* property = FindProperty(properties, name);
 			REQUIRE(property);
