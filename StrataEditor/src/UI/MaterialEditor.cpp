@@ -55,6 +55,40 @@ namespace Strata
 			m_Mismatches.ContentVersion = contentVersion;
 			m_Mismatches.Mismatches = AssetEdit::FindTextureUsageMismatches(context, properties);
 			m_Mismatches.Shared = assets ? AssetEdit::FindGrayscaleSharedMaps(*assets, properties) : GrayscaleSharedMapCheck {};
+			// The texts drawn every frame, made once.
+			m_Mismatches.SharedTexts.clear();
+			for (const GrayscaleSharedMap& shared : m_Mismatches.Shared.Maps)
+			{
+				const PropertyInfo* kept = FindMaterialProperty(shared.Keep);
+				m_Mismatches.SharedTexts.push_back({ AssetEdit::DescribeGrayscaleSharedMap(context, shared),
+					fmt::format("Keep Only in {}", kept ? kept->DisplayName : shared.Keep) });
+			}
+			// The line above the properties that says where the warnings are: at 150% the rows under the maps are far below.
+			m_Mismatches.Summary.clear();
+			std::vector<std::string> rows;
+			auto addRow = [&rows](const std::string& property)
+			{
+				const PropertyInfo* info = FindMaterialProperty(property);
+				const std::string name = info ? info->DisplayName : property;
+				if (std::find(rows.begin(), rows.end(), name) == rows.end())
+					rows.push_back(name);
+			};
+			for (const TextureUsageMismatch& mismatch : m_Mismatches.Mismatches)
+				addRow(mismatch.Property);
+			for (const GrayscaleSharedMap& shared : m_Mismatches.Shared.Maps)
+			{
+				const auto first = std::find_if(shared.Properties.begin(), shared.Properties.end(), [&shared](const std::string& map) { return map != shared.Keep; });
+				if (first != shared.Properties.end())
+					addRow(*first);
+			}
+			const size_t count = m_Mismatches.Mismatches.size() + m_Mismatches.Shared.Maps.size();
+			if (count > 0)
+			{
+				std::string where;
+				for (size_t index = 0; index < rows.size(); index++)
+					where += (index == 0 ? "" : index + 1 == rows.size() ? " and " : ", ") + rows[index];
+				m_Mismatches.Summary = fmt::format("{} {} below, under {}", count, count == 1 ? "warning" : "warnings", where);
+			}
 		}
 		return m_Mismatches;
 	}
@@ -99,9 +133,17 @@ namespace Strata
 			ImGui::PopStyleColor();
 		}
 
+		const MismatchCache& warnings = GetWarnings(context, material, loaded->GetProperties());
+		if (!warnings.Summary.empty() && !imported)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
+			ImGui::TextWrapped("%s %s", Icons::TriangleAlert, warnings.Summary.c_str());
+			ImGui::PopStyleColor();
+			UI::ItemProbe::Record(fmt::format("{}.Warnings", probeKey), true, 0, warnings.Summary);
+		}
+
 		if (!UI::BeginPropertyTable("Material"))
 			return;
-		const MismatchCache& warnings = GetWarnings(context, material, loaded->GetProperties());
 		for (const PropertyInfo& property : Material::GetPropertyInfos())
 		{
 			if (property.IsHidden() || property.IsTransient())
@@ -156,30 +198,24 @@ namespace Strata
 			}
 
 			// A grayscale texture in several maps, under the first map it should leave: the fix keeps it only where it belongs.
-			for (const GrayscaleSharedMap& shared : warnings.Shared.Maps)
+			for (size_t index = 0; index < warnings.Shared.Maps.size(); index++)
 			{
+				const GrayscaleSharedMap& shared = warnings.Shared.Maps[index];
 				const auto first = std::find_if(shared.Properties.begin(), shared.Properties.end(), [&shared](const std::string& map) { return map != shared.Keep; });
 				if (imported || first == shared.Properties.end() || *first != property.Name)
 					continue;
-				const std::string message = AssetEdit::DescribeGrayscaleSharedMap(context, shared);
+				const auto& [message, fixLabel] = warnings.SharedTexts[index];
 				UI::PropertyLabel({});
 				ImGui::PushStyleColor(ImGuiCol_Text, colors.Warning);
 				ImGui::TextWrapped("%s %s", Icons::TriangleAlert, message.c_str());
 				ImGui::PopStyleColor();
 				UI::ItemProbe::Record(fmt::format("{}.Warning", probe), true, 0, message);
-				const PropertyInfo* kept = FindMaterialProperty(shared.Keep);
-				const std::string fixLabel = fmt::format("Keep Only in {}", kept ? kept->DisplayName : shared.Keep);
 				const std::string fixId = fmt::format("{}.Fix", probe);
-				if (UI::ActionButton(fixId.c_str(), Icons::Eraser, fixLabel, "Clear the other maps that name this grayscale texture (material.set)"))
+				if (UI::ActionButton(fixId.c_str(), Icons::Eraser, fixLabel, "Clear the other maps that name this grayscale texture, and put a factor "
+					"of 1 they stood behind back to its default (material.set)"))
 				{
-					nlohmann::json cleared = nlohmann::json::object();
-					for (const std::string& map : shared.Properties)
-					{
-						if (map != shared.Keep)
-							cleared[map] = nullptr;
-					}
 					RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "material.set",
-						{ { "material", UUIDToJson(material) }, { "properties", std::move(cleared) } });
+						AssetEdit::MakeGrayscaleSharedFix(material, shared));
 				}
 			}
 		}

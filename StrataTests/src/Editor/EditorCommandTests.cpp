@@ -212,6 +212,7 @@ TEST_SUITE("Editor.Commands")
 		const nlohmann::json set = harness.Run("material.set", { { "material", "Materials/Rocks.stmat" }, { "properties", { { "NormalMap", texture } } } });
 		REQUIRE(set["warnings"].size() == 1);
 		const nlohmann::json& warning = set["warnings"][0];
+		CHECK(warning["kind"] == "usage");
 		CHECK(warning["property"] == "NormalMap");
 		CHECK(warning["texture"] == texture);
 		CHECK(warning["usage"] == "Color");
@@ -243,7 +244,7 @@ TEST_SUITE("Editor.Commands")
 		CommandHarness harness;
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("EditorSeparateMaps") / "Game";
 		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
-		// A texture library's grayscale roughness and metalness maps saved as RGB, and a packed ARM map.
+		// A texture library's grayscale maps saved as RGB, and a packed ARM map.
 		auto image = [](int channelsDiffer)
 		{
 			std::vector<uint8_t> pixels;
@@ -255,18 +256,42 @@ TEST_SUITE("Editor.Commands")
 			return Tests::EncodePNG(4, 4, pixels);
 		};
 		REQUIRE(FileSystem::CreateDirectories(directory / "Assets" / "Textures"));
-		REQUIRE(FileSystem::WriteBytes(directory / "Assets" / "Textures" / "concrete_rough_1k.png", image(0)));
-		REQUIRE(FileSystem::WriteBytes(directory / "Assets" / "Textures" / "plate_metal_1k.png", image(0)));
+		for (const char* gray : { "concrete_rough_1k.png", "plate_metal_1k.png", "metal_plate_rough_1k.png", "wall_ao_1k.png", "noise_mask.png" })
+			REQUIRE(FileSystem::WriteBytes(directory / "Assets" / "Textures" / gray, image(0)));
 		REQUIRE(FileSystem::WriteBytes(directory / "Assets" / "Textures" / "plate_arm_1k.png", image(5)));
+		// Bytes no image decoder reads: its import fails.
+		REQUIRE(FileSystem::WriteBytes(directory / "Assets" / "Textures" / "broken_rough.png", std::vector<uint8_t> { 'n', 'o', 't', ' ', 'P', 'N', 'G' }));
 		harness.Context.GetAssetManager()->Scan();
 		EditorAssetManager& assets = *harness.Context.GetAssetManager();
-		const std::string rough = UUIDToJson(assets.FindAssetByPath("Textures/concrete_rough_1k.png")).get<std::string>();
-		const std::string metal = UUIDToJson(assets.FindAssetByPath("Textures/plate_metal_1k.png")).get<std::string>();
-		const std::string arm = UUIDToJson(assets.FindAssetByPath("Textures/plate_arm_1k.png")).get<std::string>();
+		auto handleOf = [&assets](const char* path) { return UUIDToJson(assets.FindAssetByPath(path)).get<std::string>(); };
+		const std::string rough = handleOf("Textures/concrete_rough_1k.png");
+		const std::string metal = handleOf("Textures/plate_metal_1k.png");
+		const std::string arm = handleOf("Textures/plate_arm_1k.png");
 
-		// The audit's mistake: the roughness map in glTF's packed slot. Both maps read it; the warning says which to keep.
-		const nlohmann::json concrete = harness.Run("material.create", { { "path", "Materials/Concrete.stmat" }, { "properties", {
+		// The audit's mistake, the roughness map in glTF's packed slot: it sets both maps and leaves the factors as version 1
+		// did, so with Metallic 0 the map reads as roughness only. Nothing to flag.
+		const nlohmann::json legacy = harness.Run("material.create", { { "path", "Materials/Legacy.stmat" }, { "properties", {
 			{ "MetallicRoughnessMap", "Textures/concrete_rough_1k.png" } } } });
+		CHECK(legacy["warnings"].empty());
+		const nlohmann::json legacyValues = harness.Run("material.get", { { "material", "Materials/Legacy.stmat" } })["values"];
+		CHECK(legacyValues["RoughnessMap"] == rough);
+		CHECK(legacyValues["MetallicMap"] == rough);
+		CHECK(legacyValues["RoughnessChannel"] == "G");
+		CHECK(legacyValues["MetallicChannel"] == "B");
+		CHECK(legacyValues["Roughness"] == 0.5);
+		CHECK(legacyValues["Metallic"] == 0.0);
+		// With Metallic raised the map reads as metal too: material.get flags it, and its fix keeps the raised value.
+		harness.Run("material.set", { { "material", "Materials/Legacy.stmat" }, { "properties", { { "Metallic", 0.8 } } } });
+		const nlohmann::json raised = harness.Run("material.get", { { "material", "Materials/Legacy.stmat" } });
+		REQUIRE(raised["warnings"].size() == 1);
+		CHECK(raised["warnings"][0]["kind"] == "grayscaleShared");
+		CHECK(raised["warnings"][0]["fix"]["parameters"]["properties"] == nlohmann::json { { "MetallicMap", nullptr } });
+		CHECK_FALSE(raised.contains("warningsPending"));
+
+		// Dropped into both maps, the map takes both factors to 1: flagged, with the fix that keeps it where its name says and
+		// puts Metallic back to 0.
+		const nlohmann::json concrete = harness.Run("material.create", { { "path", "Materials/Concrete.stmat" }, { "properties", {
+			{ "RoughnessMap", rough }, { "MetallicMap", rough } } } });
 		REQUIRE(concrete["warnings"].size() == 1);
 		const nlohmann::json& warning = concrete["warnings"][0];
 		CHECK(warning["kind"] == "grayscaleShared");
@@ -274,38 +299,63 @@ TEST_SUITE("Editor.Commands")
 		CHECK(warning["properties"] == nlohmann::json { "RoughnessMap", "MetallicMap" });
 		CHECK(warning["keep"] == "RoughnessMap");
 		CHECK(warning["texture"] == rough);
-		CHECK(warning["message"] == "concrete_rough_1k is a grayscale image in Roughness Map and Metallic Map: each reads the same values, as if it were a "
-			"packed map (its values read as metalness too); keep it only in Roughness Map");
+		CHECK(warning["message"] == "concrete_rough_1k is one grayscale map in Roughness Map and Metallic Map, so its bright areas look like metal. Keep "
+			"it only in Roughness Map (Metallic goes back to 0)");
 		const nlohmann::json values = harness.Run("material.get", { { "material", "Materials/Concrete.stmat" } })["values"];
-		CHECK(values["RoughnessMap"] == rough);
-		CHECK(values["MetallicMap"] == rough);
-		CHECK(values["RoughnessChannel"] == "G");
-		CHECK(values["MetallicChannel"] == "B");
-		// The maps took their factors to 1: the map's values are used as they are.
 		CHECK(values["Roughness"] == 1.0);
 		CHECK(values["Metallic"] == 1.0);
-
-		// The fix clears the map it should leave.
 		CHECK(warning["fix"]["command"] == "material.set");
+		CHECK(warning["fix"]["parameters"]["properties"] == nlohmann::json { { "MetallicMap", nullptr }, { "Metallic", 0.0 } });
 		const nlohmann::json fixed = harness.Run(warning["fix"]["command"].get<std::string>(), warning["fix"]["parameters"]);
 		CHECK(fixed["warnings"].empty());
 		CHECK(fixed["values"]["RoughnessMap"] == rough);
 		CHECK_FALSE(UUIDFromJson(fixed["values"]["MetallicMap"])->IsValid());
+		CHECK(fixed["values"]["Metallic"] == 0.0);
+		CHECK(fixed["values"]["Roughness"] == 1.0);
 
-		// A grayscale map named for metalness belongs in Metallic Map; occlusion counts too.
-		const nlohmann::json plate = harness.Run("material.create", { { "path", "Materials/Plate.stmat" }, { "properties", {
-			{ "RoughnessMap", metal }, { "MetallicMap", metal }, { "OcclusionMap", metal } } } });
-		REQUIRE(plate["warnings"].size() == 1);
-		CHECK(plate["warnings"][0]["keep"] == "MetallicMap");
-		CHECK(plate["warnings"][0]["property"] == "RoughnessMap");
-		CHECK(plate["warnings"][0]["fix"]["parameters"]["properties"] == nlohmann::json { { "RoughnessMap", nullptr }, { "OcclusionMap", nullptr } });
+		// The suffix names the map ("metal_plate_rough_1k" is a roughness map of a metal plate); a grayscale map named for
+		// metalness belongs in Metallic Map, one named for occlusion in Occlusion Map, and one named for none in the first.
+		auto keepOf = [&](const char* path, const char* texture, std::initializer_list<const char*> maps)
+		{
+			nlohmann::json properties = nlohmann::json::object();
+			for (const char* map : maps)
+				properties[map] = handleOf(texture);
+			const nlohmann::json created = harness.Run("material.create", { { "path", path }, { "properties", properties } });
+			REQUIRE(created["warnings"].size() == 1);
+			return created["warnings"][0];
+		};
+		CHECK(keepOf("Materials/MetalPlate.stmat", "Textures/metal_plate_rough_1k.png", { "RoughnessMap", "MetallicMap" })["keep"] == "RoughnessMap");
+		const nlohmann::json plate = keepOf("Materials/Plate.stmat", "Textures/plate_metal_1k.png", { "RoughnessMap", "MetallicMap", "OcclusionMap" });
+		CHECK(plate["keep"] == "MetallicMap");
+		CHECK(plate["property"] == "RoughnessMap");
+		CHECK(plate["fix"]["parameters"]["properties"] == nlohmann::json { { "RoughnessMap", nullptr }, { "OcclusionMap", nullptr }, { "Roughness", 0.5 } });
+		CHECK(plate["message"] == "plate_metal_1k is one grayscale map in Roughness Map, Metallic Map and Occlusion Map, so it changes how rough the "
+			"surface looks and its dark areas look shadowed. Keep it only in Metallic Map (Roughness goes back to 0.5)");
+		CHECK(keepOf("Materials/Wall.stmat", "Textures/wall_ao_1k.png", { "RoughnessMap", "OcclusionMap" })["keep"] == "OcclusionMap");
+		CHECK(keepOf("Materials/Noise.stmat", "Textures/noise_mask.png", { "MetallicMap", "OcclusionMap" })["keep"] == "MetallicMap");
 
 		// A packed ARM map in every slot is what it is for: no warning.
 		const nlohmann::json packed = harness.Run("material.create", { { "path", "Materials/Packed.stmat" }, { "properties", {
 			{ "RoughnessMap", arm }, { "MetallicMap", arm }, { "OcclusionMap", arm } } } });
 		CHECK(packed["warnings"].empty());
 
-		// A factor given with the map stays; a map replacing another keeps the factor; clearing a map keeps it too.
+		// A texture whose import fails, and a handle the project does not know (a texture deleted outside the editor), are not
+		// waited for: the answer comes at once, without warningsPending.
+		const nlohmann::json broken = harness.Run("material.create", { { "path", "Materials/Broken.stmat" }, { "properties", {
+			{ "RoughnessMap", "Textures/broken_rough.png" }, { "MetallicMap", "Textures/broken_rough.png" } } } });
+		CHECK(broken["warnings"].empty());
+		CHECK_FALSE(broken.contains("warningsPending"));
+		const nlohmann::json dangling = { { "Strata", { { "Format", "Material" }, { "Version", 2 } } },
+			{ "Material", { { "Metallic", 1.0 }, { "RoughnessMap", "00000000DEADBEEF" }, { "MetallicMap", "00000000DEADBEEF" } } } };
+		REQUIRE(FileSystem::WriteText(directory / "Assets" / "Materials" / "Dangling.stmat", dangling.dump()));
+		assets.Scan();
+		const EditorCommandResult danglingGet = harness.Commands.Execute(harness.Context, "material.get", { { "material", "Materials/Dangling.stmat" } });
+		REQUIRE(danglingGet.Success);
+		CHECK_FALSE(static_cast<bool>(danglingGet.Pending));
+		CHECK(danglingGet.Value["warnings"].empty());
+
+		// A factor given with the map stays; a map replacing another keeps the factor; clearing a map keeps a factor set to
+		// another value than 1, and puts 1 back to the default.
 		const nlohmann::json given = harness.Run("material.create", { { "path", "Materials/Given.stmat" }, { "properties", {
 			{ "RoughnessMap", rough }, { "Roughness", 0.3 } } } });
 		const nlohmann::json givenValues = harness.Run("material.get", { { "material", given["asset"] } })["values"];
@@ -316,13 +366,23 @@ TEST_SUITE("Editor.Commands")
 			== doctest::Approx(0.4));
 		CHECK(harness.Run("material.set", { { "material", given["asset"] }, { "properties", { { "RoughnessMap", nullptr } } } })["values"]["Roughness"].get<double>()
 			== doctest::Approx(0.4));
+		const nlohmann::json linked = harness.Run("material.set", { { "material", given["asset"] }, { "properties", { { "MetallicMap", metal } } } });
+		CHECK(linked["values"]["Metallic"] == 1.0);
+		const nlohmann::json unlinked = harness.Run("material.set", { { "material", given["asset"] }, { "properties", { { "MetallicMap", nullptr } } } });
+		CHECK(unlinked["values"]["Metallic"] == 0.0);
 
-		// The packed slot and the maps it sets cannot both be given.
-		const EditorCommandResult both = harness.Commands.Execute(harness.Context, "material.create", { { "path", "Materials/Both.stmat" }, { "properties", {
-			{ "MetallicRoughnessMap", arm }, { "RoughnessMap", arm } } } });
-		CHECK_FALSE(both.Success);
-		CHECK(both.ErrorKind == EditorCommandError::InvalidParameters);
-		CHECK_FALSE(assets.FindAssetByPath("Materials/Both.stmat").IsValid());
+		// The packed slot and the maps or channels it sets cannot both be given.
+		for (const char* other : { "RoughnessMap", "MetallicChannel" })
+		{
+			CAPTURE(other);
+			nlohmann::json properties = { { "MetallicRoughnessMap", arm } };
+			properties[other] = std::string(other) == "MetallicChannel" ? nlohmann::json("R") : nlohmann::json(arm);
+			const EditorCommandResult both = harness.Commands.Execute(harness.Context, "material.create", { { "path", "Materials/Both.stmat" },
+				{ "properties", properties } });
+			CHECK_FALSE(both.Success);
+			CHECK(both.ErrorKind == EditorCommandError::InvalidParameters);
+			CHECK_FALSE(assets.FindAssetByPath("Materials/Both.stmat").IsValid());
+		}
 	}
 
 	TEST_CASE("Saving a scene records what it references as its file shows")

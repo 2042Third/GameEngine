@@ -8653,11 +8653,17 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   surface target: it samples a texture two of the maps name once (the white texture of missing maps included), so only
   materials with separate maps pay for more samples. Material format version 2 has no packed slot: version 1's
   `MetallicRoughnessMap` reads as one texture in `RoughnessMap` and `MetallicMap`, and `material.create`/`set` still accept
-  the name for that. A roughness or metallic map given there to a material without one sets its factor to 1 unless the
-  factor is given too (`AssetEdit::BuildMaterialDocument`: the map's values as they are, as Blender reads a linked input).
-  One grayscale texture in several of the three maps is flagged (`AssetEdit::FindGrayscaleSharedMaps`, kind
-  `grayscaleShared`, in the commands' answers and the Inspector, with a fix that keeps it in the map its name says it
-  holds); whether a texture is grayscale is known once it is loaded, so the commands wait for it (deferred).
+  the name for that, as version 1 read it: it sets both maps and their channels G and B and leaves the factors alone. A
+  roughness or metallic map given to a material without one sets its factor to 1 unless the factor is given too
+  (`AssetEdit::BuildMaterialDocument`: the map's values as they are, as Blender reads a linked input), and clearing the map
+  puts a factor of exactly 1 back to its default (Roughness 0.5, Metallic 0), as unlinking does there. One grayscale
+  texture in several of the three maps whose factors let it show (Metallic 0 shows no metal whatever the map holds; unlit
+  materials read none) is flagged (`AssetEdit::FindGrayscaleSharedMaps`, kind `grayscaleShared`, in the commands' answers
+  and the Inspector, with a line above the properties saying under which rows), with a fix
+  (`AssetEdit::MakeGrayscaleSharedFix`) that keeps it in the map its name's suffix says it holds and puts a factor of 1
+  behind the maps it clears back to its default. Whether a texture is grayscale is known once it is loaded, so the commands
+  wait for it (deferred; handles the project does not know, and textures that fail, are not waited for). Extraction
+  resolves and streams a texture several maps name once (`SceneRenderer::ResolveMaterialTextures`).
 - `RenderData::MaterialData` (160 bytes, `Include/Scene.slang`) holds the clear coat's strength and roughness, the
   transmission, `IOR`, `Thickness` and the volume's absorption per world unit (`MaterialGPU::GetAbsorption`: Beer's law
   from `AttenuationColor` and `AttenuationDistance`, 0 for none); its flags `c_MaterialClearcoat` (16) and

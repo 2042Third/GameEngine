@@ -223,6 +223,12 @@ TEST_SUITE("Renderer.Material")
 		CHECK(warnings.empty());
 		CHECK_FALSE(none->GetProperties().RoughnessMap.IsValid());
 		CHECK_FALSE(none->GetProperties().MetallicMap.IsValid());
+		empty["Material"]["MetallicRoughnessMap"] = nullptr;
+		Ref<Material> null = Material::FromJson(empty, nullptr, &warnings);
+		REQUIRE(null);
+		CHECK(warnings.empty());
+		CHECK_FALSE(null->GetProperties().RoughnessMap.IsValid());
+		CHECK_FALSE(null->GetProperties().MetallicMap.IsValid());
 		nlohmann::json broken = document;
 		broken["Material"]["MetallicRoughnessMap"] = { 1, 2 };
 		warnings.clear();

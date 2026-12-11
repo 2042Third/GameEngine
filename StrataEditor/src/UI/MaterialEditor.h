@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -50,6 +51,8 @@ namespace Strata
 			uint64_t ContentVersion = UINT64_MAX;
 			std::vector<TextureUsageMismatch> Mismatches;
 			GrayscaleSharedMapCheck Shared;
+			std::vector<std::pair<std::string, std::string>> SharedTexts; // Per entry of Shared.Maps: its message and its button's label
+			std::string Summary; // "2 warnings below, under Metallic Map and Normal Map"; empty without warnings
 		};
 		// The warnings of the material shown, found again only when the material, its maps or the project's assets changed, or
 		// (while a texture the grayscale check needs loads) what is loaded.

@@ -44,7 +44,8 @@ namespace Strata
 		// The answer of a material command with the material's warnings: textures whose import usage does not fit their map
 		// (AssetEdit::FindTextureUsageMismatches) and grayscale textures in several of its roughness, metallic and occlusion
 		// maps (AssetEdit::FindGrayscaleSharedMaps). That a texture is grayscale is known once it is loaded: the answer waits
-		// for those the check requested, at most c_MaxBoundsFrames frames, then answers with "warningsPending": true.
+		// for those the check requested, at most c_MaxBoundsFrames frames, then answers with "warningsPending": true (also when
+		// the project closes meanwhile: an edit the command made is saved by then).
 		EditorCommandResult AnswerWithMaterialWarnings(EditorContext& context, AssetHandle material, const MaterialProperties& properties, nlohmann::json result)
 		{
 			auto finish = [material](EditorContext& context, const MaterialProperties& properties, nlohmann::json result, bool pending)
@@ -69,7 +70,12 @@ namespace Strata
 			{
 				EditorAssetManager* assets = context.GetAssetManager();
 				if (!assets)
-					return EditorCommandResult::Fail("The project was closed before the material's textures loaded", EditorCommandError::Cancelled);
+				{
+					// What material.set and material.create changed is saved: only the warnings are not known.
+					result["warnings"] = nlohmann::json::array();
+					result["warningsPending"] = true;
+					return EditorCommandResult::Ok(std::move(result));
+				}
 				const bool loading = std::any_of(pending.begin(), pending.end(), [assets](AssetHandle texture)
 				{
 					const AssetState state = assets->GetAssetState(texture);
@@ -1335,9 +1341,9 @@ namespace Strata
 			"not saved. \"warnings\" lists [{kind, property, texture, message, fix: {command, parameters}}]: kind \"usage\", texture maps whose "
 			"import usage does not fit their slot (a Color texture as the normal map, color in Roughness, Metallic or Occlusion, a normal map or "
 			"data as color; with usage and expected), fixed by asset.setImportSettings importing the texture as the slot reads it; kind "
-			"\"grayscaleShared\", a grayscale texture in two or more of the roughness, metallic and occlusion maps, which then all read the same "
-			"values (with properties, the maps naming it, and keep, the one its name says it belongs in), fixed by a material.set clearing the "
-			"others. Whether a texture is grayscale is known once it is loaded: the answer waits for that (then warningsPending: true if it "
+			"\"grayscaleShared\", a grayscale texture in two or more of the roughness, metallic and occlusion maps whose factors let it show "
+			"(Metallic above 0...), which then all read the same values (with properties, the maps naming it, and keep, the one its name says it "
+			"belongs in), fixed by a material.set clearing the others (and putting a Roughness or Metallic of 1 back to its default). Whether a texture is grayscale is known once it is loaded: the answer waits for that (then warningsPending: true if it "
 			"never loaded).",
 			ObjectSchema({ { "material", AssetSchema("Material: handle, path or Builtin/DefaultMaterial") } }, { "material" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -1362,7 +1368,8 @@ namespace Strata
 			"texture library's set goes in as BaseColorMap (_diff, _albedo, _col), NormalMap (_nor_gl), RoughnessMap (_rough), MetallicMap "
 			"(_metal) and OcclusionMap (_ao), or a packed _arm map in RoughnessMap, MetallicMap and OcclusionMap; a roughness or metallic map "
 			"sets its factor (Roughness, Metallic) to 1 unless the factor is given too. MetallicRoughnessMap (glTF's packed map) sets "
-			"RoughnessMap and MetallicMap with channels G and B. Returns {asset, warnings} (see material.get).",
+			"RoughnessMap and MetallicMap with channels G and B and leaves the factors as they are. Returns {asset, warnings} (see "
+			"material.get).",
 			ObjectSchema({
 				{ "path", StringSchema("Path relative to the asset directory, e.g. \"Materials/Red.stmat\"") },
 				{ "properties", AnyObjectSchema(fmt::format("Property values, e.g. {{\"BaseColor\": [1, 0, 0, 1], \"Roughness\": 0.3, \"BaseColorMap\": "
@@ -1398,8 +1405,9 @@ namespace Strata
 			"material (one undo step, edit.undo restores the file and the loaded values); save: false only previews the values in the loaded material "
 			"(no file is written, no undo step), e.g. while a value is dragged, until a saving material.set (which saves them too), an undo or a "
 			"reload replaces them. A roughness or metallic map given to a material without one sets its factor (Roughness, Metallic) to 1 unless "
-			"the factor is given too; MetallicRoughnessMap (glTF's packed map) sets RoughnessMap and MetallicMap with channels G and B. Returns the "
-			"material's values and warnings, each with the command that fixes it (see material.get).",
+			"the factor is given too, and clearing the map (null) puts a factor of 1 back to its default (Roughness 0.5, Metallic 0); "
+			"MetallicRoughnessMap (glTF's packed map) sets RoughnessMap and MetallicMap with channels G and B and leaves the factors as they are. "
+			"Returns the material's values and warnings, each with the command that fixes it (see material.get).",
 			ObjectSchema({
 				{ "material", AssetSchema("Material") },
 				{ "properties", AnyObjectSchema(fmt::format("Property values to change, e.g. {{\"BaseColor\": [1, 0, 0, 1]}}. Properties: {} (material.get "

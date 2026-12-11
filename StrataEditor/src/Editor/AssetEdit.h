@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -38,7 +39,7 @@ namespace Strata
 		TextureUsage Expected = TextureUsage::Color; // What the slot reads it as
 	};
 
-	// A grayscale texture in two or more of a material's roughness, metallic and occlusion maps
+	// A grayscale texture in two or more of a material's roughness, metallic and occlusion maps whose factors let it show
 	// (AssetEdit::FindGrayscaleSharedMaps): read as if it packed several values, each of those maps reads the same ones (the
 	// roughness as metalness too).
 	struct GrayscaleSharedMap
@@ -46,6 +47,9 @@ namespace Strata
 		AssetHandle Texture = UUID::Null();
 		std::vector<std::string> Properties; // The maps that read it, of "RoughnessMap", "MetallicMap" and "OcclusionMap", in that order
 		std::string Keep;                    // The one of them it belongs in: what its name says it holds, else the first
+		// The factors the fix puts back to their default with the maps it clears: a Roughness or Metallic of 1, which a map
+		// given to the material set (AssetEdit::BuildMaterialDocument).
+		std::vector<std::pair<std::string, float>> Resets;
 	};
 
 	// What FindGrayscaleSharedMaps found, and the textures it could not look at yet (they are not loaded; it requested them).
@@ -77,9 +81,11 @@ namespace Strata
 		// A material document: `base` (a material's Material::Serialize) with the given property values applied, validated by
 		// the loader and written in the canonical form (tabs, a final newline). Unknown properties fail with the list of known
 		// ones and invalid values with the loader's message; both are InvalidParameters errors. "MetallicRoughnessMap" (glTF's
-		// packed map, version 1 documents' slot) sets RoughnessMap and MetallicMap with their channels G and B. A roughness or
-		// metallic map given to a material that had none sets its factor (Roughness, Metallic) to 1 unless the values give the
-		// factor too: the map's values are then used as they are, as a texture linked to an input is in Blender.
+		// packed map, version 1 documents' slot) sets RoughnessMap and MetallicMap with their channels G and B and leaves the
+		// factors as they are, as version 1 did. Otherwise a roughness or metallic map given to a material that had none sets
+		// its factor (Roughness, Metallic) to 1 unless the values give the factor too: the map's values are then used as they
+		// are, as a texture linked to an input is in Blender. Clearing the map puts a factor of 1 back to its default (Roughness
+		// 0.5, Metallic 0), as unlinking the texture does there.
 		std::optional<std::string> BuildMaterialDocument(const nlohmann::json& base, const nlohmann::json* properties, std::string* outError = nullptr,
 			EditorCommandError* outErrorKind = nullptr);
 
@@ -123,14 +129,17 @@ namespace Strata
 
 		// The grayscale textures (TextureSpecification::Grayscale: one channel) the material names in two or more of its
 		// roughness, metallic and occlusion maps, the mistake of a texture library's single map put where a packed map goes.
-		// Whether a texture is grayscale is known once it is loaded: those not loaded are requested and listed as pending.
+		// Maps whose factor is 0 (Metallic 0: no metal, whatever the map holds) and unlit materials show nothing of it and do not
+		// count. Whether a texture is grayscale is known once it is loaded: those not loaded are requested and listed as pending;
+		// handles the project does not know are skipped.
 		GrayscaleSharedMapCheck FindGrayscaleSharedMaps(AssetManagerBase& assets, const MaterialProperties& properties);
-		// What material.get, material.set and material.create report for them: [{property (the first map it should leave),
-		// properties, texture, keep, message, fix: {command: "material.set", parameters: {material, properties: {<the other
-		// maps>: null}}}}].
+		// The material.set parameters that fix it: {material, properties: {<the other maps>: null, <the factors in Resets>}}.
+		nlohmann::json MakeGrayscaleSharedFix(AssetHandle material, const GrayscaleSharedMap& map);
+		// What material.get, material.set and material.create report for them: [{kind: "grayscaleShared", property (the first map
+		// it should leave), properties, texture, keep, message, fix: {command: "material.set", parameters (MakeGrayscaleSharedFix)}}].
 		nlohmann::json DescribeGrayscaleSharedMaps(EditorContext& context, AssetHandle material, const std::vector<GrayscaleSharedMap>& maps);
-		// "concrete_rough_1k is a grayscale image in Roughness Map and Metallic Map: each reads the same values, as if it were a
-		// packed map (its values read as metalness too); keep it only in Roughness Map".
+		// "concrete_rough_1k is one grayscale map in Roughness Map and Metallic Map, so its bright areas look like metal. Keep it
+		// only in Roughness Map (Metallic goes back to 0)".
 		std::string DescribeGrayscaleSharedMap(EditorContext& context, const GrayscaleSharedMap& map);
 
 		// An animation controller document (".stanimator") with `data` as its content, validated (AnimationController::Create)

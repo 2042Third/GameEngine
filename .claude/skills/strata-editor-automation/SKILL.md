@@ -505,11 +505,12 @@ with a model cannot be changed: make one with `material.create` and assign it. R
 take their own map (`RoughnessMap`, `MetallicMap`, `OcclusionMap`) and the channel it is read from (`RoughnessChannel`
 G, `MetallicChannel` B, `OcclusionChannel` R by default: glTF's packing): a texture library's grayscale `_rough`,
 `_metal` and `_ao` maps go one into each, a packed `_arm` map into all three; a roughness or metallic map given to a
-material without one sets its factor to 1 unless the factor is given too (`MetallicRoughnessMap` sets both maps to glTF's
-packed map). `material.set`, `material.create` and `material.get` return `warnings`: `kind` `usage` for texture maps
-imported for another use than their slot reads (a Color texture as `NormalMap`, color in `RoughnessMap`), `grayscaleShared`
-for one grayscale image in several of the roughness, metallic and occlusion maps (each then reads the same values). Run
-each warning's `fix` (`{command, parameters}`) and the warning is gone.
+material without one sets its factor to 1 unless the factor is given too, and clearing it (`null`) puts a factor of 1
+back to its default (`MetallicRoughnessMap` sets both maps to glTF's packed map and leaves the factors). `material.set`,
+`material.create` and `material.get` return `warnings`: `kind` `usage` for texture maps imported for another use than
+their slot reads (a Color texture as `NormalMap`, color in `RoughnessMap`), `grayscaleShared` for one grayscale image in
+several of the roughness, metallic and occlusion maps whose factors let it show (each then reads the same values: a
+roughness map reads as metal). Run each warning's `fix` (`{command, parameters}`) and the warning is gone.
 
 **Animation**: an imported model with skins or animations comes with a skeleton and clips as sub-assets; instantiated,
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,
