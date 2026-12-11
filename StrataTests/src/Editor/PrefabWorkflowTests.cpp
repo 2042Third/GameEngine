@@ -362,6 +362,49 @@ TEST_SUITE("Editor.Prefab")
 		CHECK_FALSE(harness.IsLinked(plain));
 	}
 
+	TEST_CASE("prefab.create over instances of another prefab names them in unlinked and makes nothing unless forced")
+	{
+		PrefabHarness harness("PrefabCreateUnlinked");
+		LampSetup setup(harness);
+		harness.Run("entity.rename", { { "entity", setup.First }, { "name", "Lamp (1)" } });
+		const std::string corner = harness.Create("Corner");
+		harness.Run("entity.setParent", { { "entity", setup.First }, { "parent", corner } });
+		const std::vector<std::string> before = harness.History();
+
+		// Refused, changing nothing: no file, the instance still follows Lamp, no undo step.
+		const nlohmann::json parameters = { { "entities", { corner } }, { "path", "Prefabs/Corner.stprefab" } };
+		const EditorCommandResult refused = harness.Fail("prefab.create", parameters);
+		CHECK(refused.Error.find("Lamp (1) is an instance of Lamp. Corner will hold a copy that no longer follows Lamp.") != std::string::npos);
+		CHECK(refused.Error.find("force: true") != std::string::npos);
+		REQUIRE(refused.ErrorData.contains("unlinked"));
+		const nlohmann::json expected = nlohmann::json::array({ { { "entity", setup.First }, { "name", "Lamp (1)" }, { "prefab", setup.Prefab },
+			{ "prefabPath", "Prefabs/Lamp.stprefab" } } });
+		CHECK(refused.ErrorData["unlinked"] == expected);
+		CHECK_FALSE(FileSystem::Exists(harness.Directory / "Assets" / "Prefabs" / "Corner.stprefab"));
+		CHECK(harness.Status(setup.First)["prefab"] == setup.Prefab);
+		CHECK(harness.History() == before);
+
+		// A child of the instance alone names the instance's root too; link: false links nothing and so drops nothing.
+		CHECK(harness.Fail("prefab.create", { { "entities", { harness.ChildOf(setup.First) } }, { "path", "Prefabs/Bulb.stprefab" } })
+			.ErrorData["unlinked"][0]["entity"] == setup.First);
+		const nlohmann::json copy = harness.Run("prefab.create", { { "entities", { corner } }, { "path", "Prefabs/Copy.stprefab" }, { "link", false } });
+		CHECK(copy["unlinked"].empty());
+		CHECK(harness.Status(setup.First)["prefab"] == setup.Prefab);
+
+		// Forced: made, and the answer names what stopped following Lamp; one undo step gives the link back.
+		nlohmann::json forced = parameters;
+		forced["force"] = true;
+		const nlohmann::json created = harness.Run("prefab.create", forced);
+		CHECK(created["unlinked"] == expected);
+		CHECK(harness.Status(setup.First)["prefab"] == created["asset"]);
+		harness.Run("edit.undo");
+		CHECK(harness.Status(setup.First)["prefab"] == setup.Prefab);
+		CHECK(harness.Status(setup.First)["root"] == setup.First);
+
+		// Plain entities name nothing.
+		CHECK(harness.Run("prefab.create", { { "entities", { harness.Create("Plain") } }, { "path", "Prefabs/Plain.stprefab" } })["unlinked"].empty());
+	}
+
 	TEST_CASE("prefab.instantiate returns the root's id, and the instance is linked and unmodified")
 	{
 		PrefabHarness harness("PrefabInstantiateId");

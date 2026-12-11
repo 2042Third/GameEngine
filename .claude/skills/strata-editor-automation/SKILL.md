@@ -442,7 +442,9 @@ Many edits in one call and one undo step: `editor.batch {"steps": [{"command": "
 failed step undoes the ones before it unless `"atomic": false`; commands that take frames, such as `scene.open`,
 `scene.save`, `play.step` or `viewport.capture`, are refused: run them on their own).
 `prefab.create {"entities": ["<id>"], "path": "Prefabs/Block.stprefab"}` (the entities become an instance of it; `"link":
-false` leaves them alone), then
+false` leaves them alone; prefabs do not nest, so when the entities hold instances of other prefabs or models it fails
+with `unlinked: [{entity, name, prefab, prefabPath}]`, the instances that would stop following theirs: ask the person,
+then pass `"force": true`), then
 `prefab.instantiate {"prefab": "Prefabs/Block.stprefab", "components": {"Transform": {"Translation": [2, 0, 0]}}}`
 (returns `id`, the instance's root; many at once, in one undo step: `{"prefab", "instances": [{"components": {"Transform":
 {"Translation": [0, 0, 0]}}}, {"parent": "<id>"}, ...]}` returns `instances: [{id, entities}]`, fastest when they give only
@@ -461,7 +463,7 @@ write its older values over the newer ones) unless `"force": true`: `prefab.reve
 `prefab.unpack {"entity"}` makes its entities plain ones, `prefab.select {"entity", "asset"?}` selects the root or shows
 the prefab. While playing, revert and unpack change the running copy (their answers carry a `warning`) and apply is
 refused; while a scene is being opened, apply, revert, unpack and a linking `prefab.create` are refused like every edit. The root's transform and name always stay the instance's own. Imported models are instantiated the same way
-but cannot be applied to (unpack them, or make a prefab of the instance).
+but cannot be applied to (unpack them, or make a prefab of the instance with `"force": true`).
 
 **Placing**: `entity.create` and `prefab.instantiate` put an entity where its `Transform` says (the origin, or the
 prefab's own place, without one); the editor's own menus put new entities on the surface under the view's pivot (the

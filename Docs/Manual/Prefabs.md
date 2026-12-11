@@ -12,6 +12,11 @@ Select the entities in the Hierarchy and drag them into a folder of the Content 
 **Create Prefab** (it goes to the project's `Prefabs` folder). The entities become the prefab's first instance (they keep
 their place in the scene).
 
+Prefabs do not nest yet. When the entities hold an instance of another prefab or model (a group with a Crate in it), the
+new prefab holds a copy of it that no longer follows the Crate, so the editor asks first: "Crate (1) is an instance of
+Crate. Corner will hold a copy that no longer follows Crate. Make it anyway?" **Make It Anyway** makes it; **Cancel** (or
+Escape) makes nothing. Edit > Undo takes the new prefab back and gives the Crate its link again.
+
 ## Place instances
 
 Drag the prefab from the Content Browser into the Scene view: while you drag, a box shows where it will land, resting on

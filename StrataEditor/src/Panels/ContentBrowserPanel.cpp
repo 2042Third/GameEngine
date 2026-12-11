@@ -487,7 +487,8 @@ namespace Strata
 			if (moved != folder && AssetBrowserView::GetParentFolder(moved) != folder)
 				RunEditorCommand(context, commands, "asset.moveFolder", { { "path", moved }, { "to", destination } });
 		}
-		// Entities dragged from the Hierarchy become a prefab in the folder, named after the first, which they are an instance of.
+		// Entities dragged from the Hierarchy become a prefab in the folder, named after the first, which they are an instance of
+		// (the window asks first when that drops another prefab's links).
 		if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::c_Entities); payload && assets && !context.IsPlaying())
 		{
 			std::vector<UUID> dropped(static_cast<size_t>(payload->DataSize) / sizeof(UUID));
@@ -497,15 +498,23 @@ namespace Strata
 			const Entity first = dropped.empty() || !scene ? Entity() : scene->GetEntityByUUID(dropped.front());
 			if (first)
 			{
-				nlohmann::json entities = nlohmann::json::array();
-				for (UUID id : dropped)
-					entities.push_back(UUIDToJson(id));
 				const std::string path = CommandUtils::MakeUniqueAssetPath(*assets, folder, first.GetName(), ".stprefab", "Prefab");
-				const nlohmann::json created = RunEditorCommand(context, commands, "prefab.create", { { "entities", std::move(entities) }, { "path", path } });
-				if (created.is_object())
+				auto select = [this](AssetHandle prefab) { m_Selected = prefab; };
+				if (panelContext.Shell)
 				{
-					if (const std::optional<UUID> prefab = UUIDFromJson(created.value("asset", nlohmann::json())))
-						m_Selected = *prefab;
+					panelContext.Shell->RequestCreatePrefab(std::move(dropped), path, select);
+				}
+				else
+				{
+					nlohmann::json entities = nlohmann::json::array();
+					for (UUID id : dropped)
+						entities.push_back(UUIDToJson(id));
+					const nlohmann::json created = RunEditorCommand(context, commands, "prefab.create", { { "entities", std::move(entities) }, { "path", path } });
+					if (created.is_object())
+					{
+						if (const std::optional<UUID> prefab = UUIDFromJson(created.value("asset", nlohmann::json())))
+							select(*prefab);
+					}
 				}
 			}
 		}

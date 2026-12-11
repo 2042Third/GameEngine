@@ -20,6 +20,7 @@ namespace Strata
 	class EditorCommandRegistry;
 	class EditorCommandRunner;
 	class EditorContext;
+	class EditorShell;
 	class Entity;
 	class Scene;
 
@@ -70,12 +71,14 @@ namespace Strata
 		// the selection first as in Blender's object menu: Rename, Duplicate, Copy, Cut, Paste, the selection's Select submenu
 		// (Children, Hierarchy, Parent, Deselect All), Group, Parent to Active, Clear Parent, then Create Child, Create Empty
 		// Child, the prefab items, Make Area Light and Delete. The items act on the selection (which holds the entity); recorded
-		// as "<probePrefix>.<Item>" (the prefab items as "<probePrefix>.Prefab.<Item>").
+		// as "<probePrefix>.<Item>" (the prefab items as "<probePrefix>.Prefab.<Item>"). `shell`, the editor window around the
+		// menu, asks before Create Prefab drops another prefab's links (EditorShell::RequestCreatePrefab; without one, Create
+		// Prefab runs prefab.create, which then refuses).
 		static void DrawEntityMenuItems(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene,
-			Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, const EntityMenuHooks& hooks = {});
+			Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, EditorShell* shell, const EntityMenuHooks& hooks = {});
 		// Create Prefab, and for entities of prefab instances Apply, Revert, Unpack, Select Prefab Root and Show Prefab Asset.
 		static void DrawPrefabMenuItems(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, Entity entity,
-			const MenuSchedule& schedule, std::string_view probePrefix);
+			const MenuSchedule& schedule, std::string_view probePrefix, EditorShell* shell);
 
 		// Starts renaming an entity in place: its row is revealed and shows a text field from the next frame on.
 		void BeginRename(UUID entity);
@@ -136,6 +139,7 @@ namespace Strata
 		std::function<void()> m_ShowCellMap;
 		// Actions chosen while the rows are drawn run after them, so the scene never changes while they are drawn.
 		std::vector<std::function<void()>> m_Deferred;
+		EditorShell* m_Shell = nullptr; // The window around the panel this frame (EditorPanelContext::Shell)
 
 		// The primary selection when the panel last looked: another one (picked in the viewport, chosen by a tool) is revealed.
 		UUID m_LastPrimary = UUID::Null();

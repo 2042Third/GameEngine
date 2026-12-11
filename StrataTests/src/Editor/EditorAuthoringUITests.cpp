@@ -1008,6 +1008,81 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK(editor.Hierarchy().FindPrefabBadge(lamp) == Badge::None);
 	}
 
+	TEST_CASE("Create Prefab over a group holding an instance of another prefab asks first; Cancel makes nothing, Make It Anyway makes it")
+	{
+		AuthoringEditor editor;
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("HierarchyPrefabGuard") / "Game") }, { "name", "Game" } });
+		const UUID crate = editor.Create("Crate");
+		const AssetHandle prefab = *UUIDFromJson(editor.Run("prefab.create", { { "entities", { UUIDToJson(crate) } }, { "path", "Prefabs/Crate.stprefab" } })["asset"]);
+		const UUID corner = editor.Create("Corner");
+		const UUID instance = *UUIDFromJson(editor.Run("prefab.instantiate", { { "prefab", UUIDToJson(prefab) }, { "parent", UUIDToJson(corner) } })["id"]);
+		editor.Run("entity.rename", { { "entity", UUIDToJson(instance) }, { "name", "Crate (1)" } });
+		editor.Run("selection.set", { { "entities", { UUIDToJson(corner) } } });
+		editor.Frames(2);
+		const CreatePrefabDialog& dialog = editor.Layer->GetCreatePrefabDialog();
+		auto choose = [&editor, corner]()
+		{
+			editor.Pause();
+			editor.Harness.MoveMouse(AuthoringEditor::Center(editor.Row(corner)));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			editor.Frames(2);
+			REQUIRE(editor.Click("Hierarchy.Prefab.Create"));
+			editor.Frames(3);
+		};
+		const size_t before = editor.UndoPosition();
+		const std::filesystem::path file = editor.Context().GetProject()->GetAssetDirectory() / "Prefabs" / "Corner.stprefab";
+
+		choose();
+		REQUIRE(dialog.IsOpen());
+		CHECK(dialog.GetQuestion() == "Crate (1) is an instance of Crate. Corner will hold a copy that no longer follows Crate.");
+		REQUIRE(UI::ItemProbe::Find("CreatePrefab.Confirm").has_value());
+		CHECK(UI::ItemProbe::Find("CreatePrefab.Cancel")->Max.x < UI::ItemProbe::Find("CreatePrefab.Confirm")->Min.x);
+		CHECK_FALSE(FileSystem::Exists(file));
+		REQUIRE(editor.Click("CreatePrefab.Cancel"));
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+		CHECK_FALSE(FileSystem::Exists(file));
+		CHECK(editor.UndoPosition() == before);
+		CHECK(editor.Run("prefab.status", { { "entity", UUIDToJson(instance) } })["prefab"] == UUIDToJson(prefab));
+
+		// Escape cancels too.
+		choose();
+		REQUIRE(dialog.IsOpen());
+		editor.Press(ImGuiKey_Escape);
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+		CHECK_FALSE(FileSystem::Exists(file));
+
+		choose();
+		REQUIRE(editor.Click("CreatePrefab.Confirm"));
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+		CHECK(FileSystem::Exists(file));
+		CHECK(editor.UndoPosition() == before + 1);
+		const AssetHandle made = editor.Context().GetAssetManager()->FindAssetByPath("Prefabs/Corner.stprefab");
+		CHECK(editor.Run("prefab.status", { { "entity", UUIDToJson(instance) } })["prefab"] == UUIDToJson(made));
+		CHECK(editor.Context().GetInspectedAsset() == made);
+
+		// A plain entity asks nothing.
+		const UUID plain = editor.Create("Plain");
+		editor.Run("selection.set", { { "entities", { UUIDToJson(plain) } } });
+		editor.Frames(2);
+		editor.Pause();
+		editor.Harness.MoveMouse(AuthoringEditor::Center(editor.Row(plain)));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		REQUIRE(editor.Click("Hierarchy.Prefab.Create"));
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+		CHECK(editor.Context().GetAssetManager()->FindAssetByPath("Prefabs/Plain.stprefab").IsValid());
+	}
+
 	TEST_CASE("A banner tops the Hierarchy and the Inspector while playing")
 	{
 		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringPlay"));

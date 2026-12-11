@@ -10,6 +10,7 @@
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneCursor.h"
 #include "UI/EditorActions.h"
+#include "UI/EditorShell.h"
 #include "UI/EditorFonts.h"
 #include "UI/EntityIcons.h"
 #include "UI/Icons.h"
@@ -365,6 +366,7 @@ namespace Strata
 	{
 		EditorContext& context = panelContext.Context;
 		const EditorCommandRegistry& commands = panelContext.Commands;
+		m_Shell = panelContext.Shell;
 		m_Deferred.clear();
 		m_VisibleRows.clear();
 		Scene& scene = *context.GetActiveScene();
@@ -945,12 +947,12 @@ namespace Strata
 			hooks.SetExpanded = [this, &scene](UUID entity, bool expanded) { m_View.SetSubtreeExpanded(scene, entity, expanded); };
 		}
 		DrawEntityMenuItems(context, commands, runner, scene, Entity(row.Handle, &scene),
-			[this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); }, "Hierarchy", hooks);
+			[this](std::function<void()> action) { m_Deferred.push_back(std::move(action)); }, "Hierarchy", m_Shell, hooks);
 		ImGui::EndPopup();
 	}
 
 	void SceneHierarchyPanel::DrawEntityMenuItems(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene,
-		Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, const EntityMenuHooks& hooks)
+		Entity entity, const MenuSchedule& schedule, std::string_view probePrefix, EditorShell* shell, const EntityMenuHooks& hooks)
 	{
 		const UUID id = entity.GetUUID();
 		const auto run = [&schedule](std::function<void()> action)
@@ -1012,7 +1014,7 @@ namespace Strata
 		if (item("Create Empty Child", nullptr, "CreateEmptyChild"))
 			run([&context, &commands]() { EditorActions::CreateEmptyChild(context, commands); });
 		ImGui::Separator();
-		DrawPrefabMenuItems(context, commands, scene, entity, schedule, probePrefix);
+		DrawPrefabMenuItems(context, commands, scene, entity, schedule, probePrefix, shell);
 		ImGui::Separator();
 		// An emissive panel made a real light (lighting.makeAreaLight): a child Rect Light on its face, the panel tagged.
 		const bool makesLight = !playing && entity.HasComponent<MeshRendererComponent>();
@@ -1034,7 +1036,7 @@ namespace Strata
 	}
 
 	void SceneHierarchyPanel::DrawPrefabMenuItems(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, Entity entity,
-		const MenuSchedule& schedule, std::string_view probePrefix)
+		const MenuSchedule& schedule, std::string_view probePrefix, EditorShell* shell)
 	{
 		// The menu's items, recorded for UI tests as "<probePrefix>.Prefab.<Item>".
 		auto item = [probePrefix](const char* label, const char* probe, bool enabled = true)
@@ -1056,18 +1058,24 @@ namespace Strata
 		if (item("Create Prefab", "Create", assets && !playing))
 		{
 			// The selected entities (those below another selected one go with it), or the row's, as a prefab in Prefabs/ that
-			// they become an instance of.
+			// they become an instance of; the window asks first when that drops another prefab's links.
 			const std::vector<UUID> roots = context.IsSelected(rowId) ? HierarchyView::GetTopmostInHierarchyOrder(scene, context.GetSelection())
 				: std::vector<UUID> { rowId };
 			const std::string& name = entity.GetName();
 			const std::string path = CommandUtils::MakeUniqueAssetPath(*assets, "Prefabs", name, ".stprefab", "Prefab");
-			run([&context, &commands, roots, path]()
+			run([&context, &commands, shell, roots, path]()
 			{
+				auto inspect = [&context](AssetHandle prefab) { context.SetInspectedAsset(prefab); };
+				if (shell)
+				{
+					shell->RequestCreatePrefab(roots, path, inspect);
+					return;
+				}
 				const nlohmann::json created = RunEditorCommand(context, commands, "prefab.create", { { "entities", ToJson(roots) }, { "path", path } });
 				if (!created.is_object())
 					return;
 				if (const std::optional<UUID> prefab = UUIDFromJson(created.value("asset", nlohmann::json())))
-					context.SetInspectedAsset(*prefab);
+					inspect(*prefab);
 			});
 		}
 

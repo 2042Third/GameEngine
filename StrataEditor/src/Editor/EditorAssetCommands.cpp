@@ -7,6 +7,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/GameExport.h"
 #include "Editor/ModelSize.h"
+#include "Editor/PrefabLinks.h"
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectSettingsAction.h"
 #include "Editor/ProjectTemplates.h"
@@ -1297,10 +1298,16 @@ namespace Strata
 		registry.Register({ "prefab.create",
 			"Saves entities and their descendants as a new prefab asset (.stprefab). With link (the default) they become an instance of it, linked as "
 			"prefab.instantiate's instances are (prefab.apply, prefab.revert, prefab.status); one undo step for the file and the link (edit.undo moves "
-			"the file to the trash and unlinks them). Links of another prefab they had are replaced. Returns {asset, path, linked}.",
+			"the file to the trash and unlinks them). Prefabs do not nest: linking replaces the links of instances of other prefabs or models "
+			"among the entities, which then hold copies that no longer follow their prefab. So with link, when the entities hold such instances "
+			"(or are one), it fails, changing nothing, with error data {unlinked: [{entity, name, prefab, prefabPath}]} naming each instance's "
+			"root: ask the person, or pass force: true to make it anyway (link: false keeps their links). Returns {asset, path, linked, "
+			"unlinked}.",
 			ObjectSchema({ { "entities", EntityArraySchema("Root entities of the prefab") }, { "path", StringSchema("Path relative to the asset directory") },
 				{ "link", BoolSchema("Make the entities an instance of the new prefab (default true; not while playing; refused while a scene is being "
-					"opened)") } }, { "entities", "path" }),
+					"opened)") },
+				{ "force", BoolSchema("With link, make it even though instances of other prefabs among the entities stop following them (they are "
+					"listed in unlinked)") } }, { "entities", "path" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
@@ -1312,12 +1319,20 @@ namespace Strata
 				const std::vector<Entity> entities = arguments.GetEntities(scene, "entities");
 				const std::string path = arguments.GetString("path");
 				const bool link = arguments.GetBool("link", true) && !context.IsPlaying();
+				const bool force = arguments.GetBool("force", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				// Linking changes the scene, recorded outside CommitEdit: refused while a scene is being opened (without the link
 				// the entities are only read).
 				if (link && !context.CheckSceneEditable(&error))
 					return EditorCommandResult::Fail(fmt::format("{} (prefab.create with link: false only writes the prefab)", error));
+				// Never drop another prefab's links silently: the person (or the agent) says so first.
+				const std::vector<PrefabLinks::ReplacedLink> unlinked = link ? PrefabLinks::FindReplaced(entities, assets) : std::vector<PrefabLinks::ReplacedLink>();
+				if (!unlinked.empty() && !force)
+				{
+					return EditorCommandResult::Fail(fmt::format("{} Pass force: true to make it anyway, or link: false to keep their links",
+						PrefabLinks::Describe(unlinked, PrefabLinks::GetAssetName(path))), { { "unlinked", PrefabLinks::ToJson(unlinked) } });
+				}
 				Ref<Prefab> prefab = Prefab::CreateFromEntities(scene, entities);
 				if (!prefab)
 					return EditorCommandResult::Fail("Capturing the entities failed");
@@ -1349,7 +1364,8 @@ namespace Strata
 				}
 				if (!context.IsPlaying())
 					context.GetUndoStack().Record(std::move(step));
-				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "path", created }, { "linked", link } });
+				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "path", created }, { "linked", link },
+					{ "unlinked", PrefabLinks::ToJson(unlinked) } });
 			} });
 	}
 

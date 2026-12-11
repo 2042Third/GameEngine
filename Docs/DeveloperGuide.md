@@ -3832,6 +3832,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 
 - **Prefab instances stay linked** (`Scene/PrefabInstances`, `Editor/PrefabSync`, `Editor/EditorPrefabCommands.cpp`):
   `prefab.instantiate` and `prefab.create` (unless `link: false`) link entities to their prefab (`PrefabInstanceComponent`);
+  prefabs do not nest, so a linking `prefab.create` over instances of other prefabs or models (`PrefabLinks::FindReplaced`,
+  each instance's root once) fails, changing nothing, with error data `{unlinked}`, unless `force`, and answers `unlinked`;
+  the UI asks first (`EditorShell::RequestCreatePrefab`, `UI/CreatePrefabDialog`: the Hierarchy's and the Scene view's
+  Create Prefab and the Content Browser's drop) and passes `force` only on "Make It Anyway";
   `prefab.instantiate {instances: [{parent?, components?}]}` makes many in one undo step (checked before anything is made;
   instances that give only a Transform go through `EntityTemplate::InstantiateMany` per parent, the others one by one with
   their components applied after; one version and content hash for all, `MarkSynced(root, version, hash)`);
