@@ -3086,7 +3086,7 @@
 					"Min": 0.0,
 					"Name": "MatchWidthOrHeight",
 					"Speed": 0.0,
-					"Tooltip": "Scale With Screen: 0 follows the screen's width, 1 its height, between them both",
+					"Tooltip": "Scale With Screen: 0 follows the screen's width, 1 its height, between them both (unitless)",
 					"Type": "Float"
 				},
 				{
@@ -3098,7 +3098,7 @@
 					"Min": 0.009999999776482582,
 					"Name": "ScaleFactor",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Multiplies the scale of the constant modes",
+					"Tooltip": "Multiplies the scale of the constant modes (unitless)",
 					"Type": "Float"
 				},
 				{
@@ -3215,7 +3215,7 @@
 					"Min": 0.0,
 					"Name": "AnchorMin",
 					"Speed": 0.004999999888241291,
-					"Tooltip": "Lower anchor in the parent's rect (0, 0 is its top-left corner)",
+					"Tooltip": "Lower anchor, a share of the parent's rect (unitless: 0, 0 is its top-left corner)",
 					"Type": "Vec2"
 				},
 				{
@@ -3227,7 +3227,7 @@
 					"Min": 0.0,
 					"Name": "AnchorMax",
 					"Speed": 0.004999999888241291,
-					"Tooltip": "Upper anchor in the parent's rect (1, 1 is its bottom-right corner)",
+					"Tooltip": "Upper anchor, a share of the parent's rect (unitless: 1, 1 is its bottom-right corner)",
 					"Type": "Vec2"
 				},
 				{
@@ -3239,7 +3239,7 @@
 					"Min": 0.0,
 					"Name": "Pivot",
 					"Speed": 0.004999999888241291,
-					"Tooltip": "The point of the rect Position places, in the rect (0, 0 is its top-left corner)",
+					"Tooltip": "The point of the rect Position places, a share of the rect (unitless: 0, 0 is its top-left corner)",
 					"Type": "Vec2"
 				},
 				{
@@ -3382,7 +3382,7 @@
 					"Min": -1000000.0,
 					"Name": "UVRect",
 					"Speed": 0.004999999888241291,
-					"Tooltip": "The part of the texture shown: u0, v0, u1, v1",
+					"Tooltip": "The part of the texture shown: u0, v0, u1, v1, shares of the texture (unitless)",
 					"Type": "Vec4"
 				},
 				{
@@ -3418,7 +3418,7 @@
 					"Min": 0.0,
 					"Name": "FillAmount",
 					"Speed": 0.0,
-					"Tooltip": "Filled: the fraction shown",
+					"Tooltip": "Filled: the fraction shown (unitless)",
 					"Type": "Float"
 				},
 				{
@@ -3557,7 +3557,7 @@
 					"Min": 1.0,
 					"Name": "FontSize",
 					"Speed": 0.5,
-					"Tooltip": "Canvas units per em",
+					"Tooltip": "The em (the font's size), in canvas units",
 					"Type": "Float"
 				},
 				{
@@ -3677,7 +3677,7 @@
 					"Min": 0.5,
 					"Name": "LineSpacing",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Times the font's line height",
+					"Tooltip": "Times the font's line height (unitless)",
 					"Type": "Float"
 				},
 				{
@@ -3689,7 +3689,7 @@
 					"Min": 0.0,
 					"Name": "OutlineWidth",
 					"Speed": 0.0010000000474974513,
-					"Tooltip": "Em",
+					"Tooltip": "A share of the font size (0.05: a twentieth of an em), at most 0.1",
 					"Type": "Float"
 				},
 				{
@@ -4073,7 +4073,7 @@
 					"Min": -1000000.0,
 					"Name": "MinValue",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "",
+					"Tooltip": "The value at the slider's start (unitless: the game's own)",
 					"Type": "Float"
 				},
 				{
@@ -4085,7 +4085,7 @@
 					"Min": -1000000.0,
 					"Name": "MaxValue",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "",
+					"Tooltip": "The value at the slider's end (unitless: the game's own)",
 					"Type": "Float"
 				},
 				{
@@ -4097,7 +4097,7 @@
 					"Min": -1000000.0,
 					"Name": "Value",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "",
+					"Tooltip": "Between Min Value and Max Value (unitless: the game's own)",
 					"Type": "Float"
 				},
 				{
@@ -4178,7 +4178,7 @@
 					"Min": 0.0,
 					"Name": "KeyboardStep",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "The navigation keys' step; 0: a tenth of the range",
+					"Tooltip": "The navigation keys' step, in the slider's values (unitless); 0: a tenth of the range",
 					"Type": "Float"
 				},
 				{

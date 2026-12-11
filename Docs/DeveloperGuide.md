@@ -3572,6 +3572,10 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `Requires("UIRect")`, never in `Scene/Components.h`.
 - Coordinates are canvas units, +Y down, (0, 0) at the top left; colors are display (sRGB) colors. A root canvas maps units
   to pixels with its scale; commands and hit tests report pixels.
+- Every number a UI component takes (float and vector properties) states its unit in its description (canvas units,
+  pixels, texels, seconds, world units, a share of the font size), or "(unitless)" for shares and factors
+  (`GameUI.Components` checks it; `StrataTests/Architecture/ComponentSchema.json` follows through
+  `--strata-test-helper=write-component-schema`).
 - Text is measured and laid out with `ShapeText` on the font's `FontFace`; nothing in layout rasterizes glyphs.
 
 ### The UI contract

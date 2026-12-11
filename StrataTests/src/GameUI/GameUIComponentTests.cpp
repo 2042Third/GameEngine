@@ -9,6 +9,8 @@
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneSerializer.h"
 
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -78,6 +80,35 @@ namespace
 
 TEST_SUITE("GameUI.Components")
 {
+	TEST_CASE("Every number a GameUI component takes states its unit in its description, or that it has none")
+	{
+		// UIText.OutlineWidth said "Em" and took 0 to 0.1: an agent tried 2 (the action audit's finding 14). The GameUI
+		// module's components are the UI category's whose names start with "UI".
+		const char* units[] = { "canvas unit", "pixels", "texels", "seconds", "world units", "font size", "(unitless" };
+		size_t checked = 0;
+		for (const ComponentInfo* info : ComponentRegistry::GetAll())
+		{
+			if (info->Category != "UI" || !info->Name.starts_with("UI"))
+				continue;
+			for (const PropertyInfo& property : info->Properties)
+			{
+				const bool number = property.Type == PropertyType::Float || property.Type == PropertyType::Vec2 || property.Type == PropertyType::Vec3
+					|| property.Type == PropertyType::Vec4;
+				if (!number)
+					continue;
+				std::string tooltip = property.Tooltip;
+				std::transform(tooltip.begin(), tooltip.end(), tooltip.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				const bool stated = std::any_of(std::begin(units), std::end(units), [&tooltip](const char* unit) { return tooltip.find(unit) != std::string::npos; });
+				CAPTURE(info->Name);
+				CAPTURE(property.Name);
+				CAPTURE(property.Tooltip);
+				CHECK(stated);
+				checked++;
+			}
+		}
+		CHECK(checked >= 25);
+	}
+
 	TEST_CASE("Every UI component is registered in the UI category and every one but the rect requires the rect")
 	{
 		for (const char* name : c_UIComponents)

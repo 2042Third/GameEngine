@@ -220,8 +220,8 @@ namespace Strata
 			.Property("ReferenceResolution", &UICanvasComponent::ReferenceResolution,
 				WithTooltip(Range(1.0f, 16384.0f, 1.0f), "Scale With Screen: the screen size in pixels the layout is designed for"))
 			.Property("MatchWidthOrHeight", &UICanvasComponent::MatchWidthOrHeight,
-				WithTooltip(Slider(0.0f, 1.0f), "Scale With Screen: 0 follows the screen's width, 1 its height, between them both"))
-			.Property("ScaleFactor", &UICanvasComponent::ScaleFactor, WithTooltip(Range(0.01f, 100.0f, 0.01f), "Multiplies the scale of the constant modes"))
+				WithTooltip(Slider(0.0f, 1.0f), "Scale With Screen: 0 follows the screen's width, 1 its height, between them both (unitless)"))
+			.Property("ScaleFactor", &UICanvasComponent::ScaleFactor, WithTooltip(Range(0.01f, 100.0f, 0.01f), "Multiplies the scale of the constant modes (unitless)"))
 			.Property("SafeAreaPadding", &UICanvasComponent::SafeAreaPadding,
 				WithTooltip(Range(0.0f, c_Unbounded, 1.0f), "Left, top, right and bottom insets of the canvas's rect, in canvas units"))
 			.Property("SortOrder", &UICanvasComponent::SortOrder, WithTooltip({}, "Canvases with a higher order draw over the others and get input first"))
@@ -245,9 +245,9 @@ namespace Strata
 			.DisplayName("UI Rect")
 			.Category(c_Category)
 			.Description("The rectangle of a UI element: anchored in its parent's rect, offset and sized in canvas units")
-			.Property("AnchorMin", &UIRectComponent::AnchorMin, WithTooltip(Range(0.0f, 1.0f, 0.005f), "Lower anchor in the parent's rect (0, 0 is its top-left corner)"))
-			.Property("AnchorMax", &UIRectComponent::AnchorMax, WithTooltip(Range(0.0f, 1.0f, 0.005f), "Upper anchor in the parent's rect (1, 1 is its bottom-right corner)"))
-			.Property("Pivot", &UIRectComponent::Pivot, WithTooltip(Range(0.0f, 1.0f, 0.005f), "The point of the rect Position places, in the rect (0, 0 is its top-left corner)"))
+			.Property("AnchorMin", &UIRectComponent::AnchorMin, WithTooltip(Range(0.0f, 1.0f, 0.005f), "Lower anchor, a share of the parent's rect (unitless: 0, 0 is its top-left corner)"))
+			.Property("AnchorMax", &UIRectComponent::AnchorMax, WithTooltip(Range(0.0f, 1.0f, 0.005f), "Upper anchor, a share of the parent's rect (unitless: 1, 1 is its bottom-right corner)"))
+			.Property("Pivot", &UIRectComponent::Pivot, WithTooltip(Range(0.0f, 1.0f, 0.005f), "The point of the rect Position places, a share of the rect (unitless: 0, 0 is its top-left corner)"))
 			.Property("Position", &UIRectComponent::Position, WithTooltip(Range(0.0f, 0.0f, 1.0f), "The pivot's offset from the anchor point, in canvas units (+Y down)"))
 			.Property("Size", &UIRectComponent::Size, WithTooltip(Range(0.0f, 0.0f, 1.0f), "Added to the span between the anchors, in canvas units"))
 			.EnumProperty("FitContent", &UIRectComponent::FitContent, { { "None", 0 }, { "Width", 1 }, { "Height", 2 }, { "Both", 3 } },
@@ -263,10 +263,10 @@ namespace Strata
 			.Property("Color", &UIImageComponent::Color, WithTooltip(Color(), "Tints the texture (display color)"))
 			.EnumProperty("Type", &UIImageComponent::Type, { { "Simple", 0 }, { "Sliced", 1 }, { "Filled", 2 } },
 				{ .Tooltip = "Sliced: nine-slice, the borders keep their size; Filled: cut to Fill Amount (health bars)" })
-			.Property("UVRect", &UIImageComponent::UVRect, WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.005f), "The part of the texture shown: u0, v0, u1, v1"))
+			.Property("UVRect", &UIImageComponent::UVRect, WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.005f), "The part of the texture shown: u0, v0, u1, v1, shares of the texture (unitless)"))
 			.Property("SliceBorders", &UIImageComponent::SliceBorders, WithTooltip(Range(0.0f, c_Unbounded, 1.0f), "Sliced: left, top, right and bottom borders in texels"))
 			.Property("SliceScale", &UIImageComponent::SliceScale, WithTooltip(Range(0.001f, 1000.0f, 0.01f), "Sliced: canvas units per border texel"))
-			.Property("FillAmount", &UIImageComponent::FillAmount, WithTooltip(Slider(0.0f, 1.0f), "Filled: the fraction shown"))
+			.Property("FillAmount", &UIImageComponent::FillAmount, WithTooltip(Slider(0.0f, 1.0f), "Filled: the fraction shown (unitless)"))
 			.EnumProperty("FillDirection", &UIImageComponent::FillDirection, FillDirections(), { .Tooltip = "Filled: where the shown part starts" })
 			.Property("PreserveAspect", &UIImageComponent::PreserveAspect, WithTooltip({}, "Keeps the texture's aspect ratio, centered in the rect"))
 			.Property("CornerRadius", &UIImageComponent::CornerRadius, WithTooltip(Range(0.0f, c_Unbounded, 0.5f), "Canvas units"))
@@ -286,15 +286,15 @@ namespace Strata
 			.Requires(c_RectName)
 			.Property("Text", &UITextComponent::Text, { .Flags = PropertyFlags::MultiLine })
 			.AssetProperty("Font", &UITextComponent::Font, AssetType::Font, { .Tooltip = "None: the engine's default font" })
-			.Property("FontSize", &UITextComponent::FontSize, WithTooltip(Range(1.0f, 1024.0f, 0.5f), "Canvas units per em"))
+			.Property("FontSize", &UITextComponent::FontSize, WithTooltip(Range(1.0f, 1024.0f, 0.5f), "The em (the font's size), in canvas units"))
 			.Property("Color", &UITextComponent::Color, Color())
 			.EnumProperty("Alignment", &UITextComponent::Alignment, { { "Left", 0 }, { "Center", 1 }, { "Right", 2 } })
 			.EnumProperty("VerticalAlignment", &UITextComponent::VerticalAlignment, { { "Top", 0 }, { "Middle", 1 }, { "Bottom", 2 } })
 			.Property("Wrap", &UITextComponent::Wrap, WithTooltip({}, "Lines wrap at the rect's width"))
 			.EnumProperty("Overflow", &UITextComponent::Overflow, { { "Overflow", 0 }, { "Truncate", 1 }, { "Ellipsis", 2 } },
 				{ .Tooltip = "Lines beyond the rect's height: drawn outside it, left out, or left out with \"...\" ending the last line shown" })
-			.Property("LineSpacing", &UITextComponent::LineSpacing, WithTooltip(Range(0.5f, 3.0f, 0.01f), "Times the font's line height"))
-			.Property("OutlineWidth", &UITextComponent::OutlineWidth, WithTooltip(Range(0.0f, 0.1f, 0.001f), "Em"))
+			.Property("LineSpacing", &UITextComponent::LineSpacing, WithTooltip(Range(0.5f, 3.0f, 0.01f), "Times the font's line height (unitless)"))
+			.Property("OutlineWidth", &UITextComponent::OutlineWidth, WithTooltip(Range(0.0f, 0.1f, 0.001f), "A share of the font size (0.05: a twentieth of an em), at most 0.1"))
 			.Property("OutlineColor", &UITextComponent::OutlineColor, Color())
 			.Property("RaycastTarget", &UITextComponent::RaycastTarget, WithTooltip({}, "Hit by the pointer, so the game does not get clicks on it"));
 		SetInactiveReasons<UITextComponent>({ "OutlineColor" }, &WithOutline);
@@ -352,14 +352,14 @@ namespace Strata
 			.Category(c_Category)
 			.Description("A value between a minimum and a maximum, dragged with the pointer or stepped with the navigation keys")
 			.Requires(c_RectName)
-			.Property("MinValue", &UISliderComponent::MinValue, Range(-c_Unbounded, c_Unbounded, 0.01f))
-			.Property("MaxValue", &UISliderComponent::MaxValue, Range(-c_Unbounded, c_Unbounded, 0.01f))
-			.Property("Value", &UISliderComponent::Value, Range(-c_Unbounded, c_Unbounded, 0.01f))
+			.Property("MinValue", &UISliderComponent::MinValue, WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.01f), "The value at the slider's start (unitless: the game's own)"))
+			.Property("MaxValue", &UISliderComponent::MaxValue, WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.01f), "The value at the slider's end (unitless: the game's own)"))
+			.Property("Value", &UISliderComponent::Value, WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.01f), "Between Min Value and Max Value (unitless: the game's own)"))
 			.Property("WholeNumbers", &UISliderComponent::WholeNumbers)
 			.EnumProperty("Direction", &UISliderComponent::Direction, FillDirections(), { .Tooltip = "Where the minimum is" })
 			.EntityProperty("Fill", &UISliderComponent::Fill, { .Tooltip = "An element anchored from the slider's start to the value" })
 			.EntityProperty("Handle", &UISliderComponent::Handle, { .Tooltip = "An element anchored at the value" })
-			.Property("KeyboardStep", &UISliderComponent::KeyboardStep, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "The navigation keys' step; 0: a tenth of the range"))
+			.Property("KeyboardStep", &UISliderComponent::KeyboardStep, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "The navigation keys' step, in the slider's values (unitless); 0: a tenth of the range"))
 			.EntityProperty("EventTarget", &UISliderComponent::EventTarget, { .Tooltip = "Its scripts get the slider's events too" });
 
 		ComponentRegistry::Register<UILayoutComponent>("UILayout")
