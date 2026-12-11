@@ -151,6 +151,12 @@ namespace Strata
 
 		// The next recorded action starts a new undo step even if it could merge (e.g. the mouse was released).
 		void BreakMerge() { m_MergeBroken = true; }
+		// Makes the steps from the one with `firstSerial` to the latest one step, an EditorActionGroup named `name` that keeps
+		// firstSerial (Shift+D: the duplicate and the move after it, as Blender's history has them). Nothing is applied or
+		// undone and observers hear nothing: the scene is as the steps left it. A save point among them (after the first, before
+		// the latest) is no longer in the history. False, changing nothing, while a group is open, when the step is not in the
+		// history, is undone (the history must end with the latest) or is the latest alone.
+		bool CombineLatest(uint64_t firstSerial, std::string name);
 
 		// Collects what is recorded from now on (Execute, Record) into one step, an EditorActionGroup named `name`, which
 		// EndGroup records: editor.batch makes its steps one undo step. The collected actions are applied as they come (the

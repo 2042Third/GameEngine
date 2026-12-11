@@ -4491,7 +4491,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   pointer left it: ImGui's -FLT_MAX is no movement), draws the constraint's line in its axis color and a header strip
   across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
   `entity.duplicate` (`EditorActions::DuplicateSelection`) and, only when that made copies, moves them (Esc leaves them
-  where they were made); Alt+G, Alt+R and Alt+S clear the
+  where they were made). A confirmed move joins the duplicate's step as one undo step, "<duplicate> and Move", as
+  Blender's history has it (`UndoStack::CombineLatest`, which keeps the duplicate's serial and records nothing new), when
+  the move recorded the one step since the duplicate and the history ends with the two; Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered

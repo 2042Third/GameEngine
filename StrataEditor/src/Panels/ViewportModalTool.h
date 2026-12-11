@@ -62,6 +62,10 @@ namespace Strata
 		bool m_HeaderSnap = false;
 		float m_HeaderSnapStep = 0.0f;
 		SnapTarget m_HeaderSnapTo = SnapTarget::Increment;
+		// A duplicate and move (Shift+D): the duplicate's undo step and the steps recorded when the move began, so that a
+		// confirmed move joins it as one step (0: the move did not start with a duplicate).
+		uint64_t m_DuplicateSerial = 0;
+		uint64_t m_DuplicateStepCount = 0;
 	};
 
 }

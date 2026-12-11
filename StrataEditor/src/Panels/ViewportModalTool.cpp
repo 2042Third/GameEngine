@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorKeymapSettings.h"
+#include "Editor/UndoStack.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
@@ -95,6 +96,7 @@ namespace Strata
 		}
 
 		std::optional<GizmoOperation> operation;
+		uint64_t duplicateSerial = 0;
 		if (IsKeyPressed(c_ModalMove))
 			operation = GizmoOperation::Translate;
 		else if (IsKeyPressed(c_ModalRotate))
@@ -105,13 +107,23 @@ namespace Strata
 		{
 			// The copies are selected, and the move takes them from where the mouse is: Esc keeps them where they were made. A
 			// duplicate that failed moves nothing (the originals stay where they are).
+			const UndoStack& undo = editor.GetUndoStack();
+			const uint64_t steps = undo.GetStepCount();
 			if (!EditorActions::DuplicateSelection(editor, context.Panel.Commands))
 				return { false, true };
 			operation = GizmoOperation::Translate;
+			// While playing the copies are the running game's: no step to join.
+			if (undo.GetStepCount() == steps + 1)
+				duplicateSerial = undo.GetLatestSerial();
 		}
 		if (!operation)
 			return {};
 		Start(context, *operation);
+		if (m_Transform)
+		{
+			m_DuplicateSerial = duplicateSerial;
+			m_DuplicateStepCount = editor.GetUndoStack().GetStepCount();
+		}
 		return { true, true };
 	}
 
@@ -270,6 +282,12 @@ namespace Strata
 		if (confirm)
 		{
 			m_Transform->Confirm(context);
+			// Shift+D is one step, as in Blender: the move joins the duplicate when it recorded the one step since (nothing else
+			// was recorded meanwhile, e.g. by automation) and the history ends with the two.
+			UndoStack& undo = context.GetUndoStack();
+			const std::optional<size_t> duplicate = m_DuplicateSerial != 0 ? undo.FindSerial(m_DuplicateSerial) : std::nullopt;
+			if (duplicate && undo.GetStepCount() == m_DuplicateStepCount + 1 && undo.GetPosition() == *duplicate + 2)
+				undo.CombineLatest(m_DuplicateSerial, fmt::format("{} and Move", undo.GetAction(*duplicate).GetName()));
 		}
 		else
 		{
@@ -279,6 +297,8 @@ namespace Strata
 		}
 		m_Transform.reset();
 		m_Header.clear();
+		m_DuplicateSerial = 0;
+		m_DuplicateStepCount = 0;
 	}
 
 	void ViewportModalTool::Reset(EditorContext& context)

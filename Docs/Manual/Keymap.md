@@ -45,7 +45,8 @@ selection follows the pointer from where it is, and a strip at the top of the vi
 - **Enter** or a left click keeps the change (one undo step); **Esc** or a right click puts everything back.
 - While moving, the pointer wraps around the view's edges, so a long move never runs out of screen (where the system
   lets programs place the pointer: not on Wayland, where the move goes on past the view's edge instead).
-- **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made.
+- **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made. The duplicate and
+  its move are one undo step: Ctrl+Z takes the copies away.
 - **Alt+G**, **Alt+R** and **Alt+S** clear the position, rotation and scale.
 
 ## Pivot and snapping

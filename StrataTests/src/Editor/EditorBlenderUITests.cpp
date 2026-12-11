@@ -771,7 +771,7 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(run.Blender.GetTransform().Translation.x == doctest::Approx(run.Start));
 	}
 
-	TEST_CASE("Shift+D duplicates and moves the copy; Esc leaves the copy where it was made, one undo step")
+	TEST_CASE("Shift+D duplicates and moves the copy in one undo step; Esc leaves the copy where it was made")
 	{
 		BlenderView blender;
 		ViewportKeys& view = blender.GetView();
@@ -797,22 +797,40 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		REQUIRE(blender.GetContext().Undo());
 		CHECK(view.CountEntities() == entities);
 
-		// Confirmed, the copy stays where it was moved: undo takes the move back, then the copy. (The undone copy was the
-		// selection: the original is selected again.)
+		// Confirmed, the copy stays where it was moved, and the duplicate and the move are one step, as in Blender: one undo
+		// takes the copy away, one redo brings it back where it was moved. (The undone copy was the selection: the original is
+		// selected again.)
 		blender.GetEditor().Run("selection.set", { { "entities", nlohmann::json::array({ view.GetEntity() }) } });
 		view.Hover();
 		view.Tap(ImGuiKey_D, { ImGuiMod_Shift });
+		const std::string duplicated = blender.GetContext().GetUndoStack().GetUndoName();
 		blender.MoveBy(glm::vec2(70.0f, 0.0f));
+		view.Tap(ImGuiKey_X);
+		blender.Type("2");
 		view.Tap(ImGuiKey_Enter);
 		const Entity moved = blender.GetContext().GetPrimarySelection();
 		REQUIRE(moved);
 		CHECK(moved != original);
-		CHECK(moved.GetComponent<TransformComponent>().Translation != start);
-		CHECK(blender.GetUndoCount() == steps + 2);
-		REQUIRE(blender.GetContext().Undo());
-		CHECK(moved.GetComponent<TransformComponent>().Translation == start);
+		const UUID movedId = moved.GetUUID();
+		CHECK(moved.GetComponent<TransformComponent>().Translation == start + glm::vec3(2.0f, 0.0f, 0.0f));
+		CHECK(blender.GetUndoCount() == steps + 1);
+		CHECK(blender.GetContext().GetUndoStack().GetUndoName() == duplicated + " and Move");
 		REQUIRE(blender.GetContext().Undo());
 		CHECK(view.CountEntities() == entities);
+		REQUIRE(blender.GetContext().Redo());
+		CHECK(view.CountEntities() == entities + 1);
+		const Entity redone = blender.GetContext().GetActiveScene()->GetEntityByUUID(movedId);
+		REQUIRE(redone);
+		CHECK(redone.GetComponent<TransformComponent>().Translation == start + glm::vec3(2.0f, 0.0f, 0.0f));
+
+		// A G move after it is a step of its own.
+		blender.GetEditor().Run("selection.set", { { "entities", nlohmann::json::array({ UUIDToJson(movedId) }) } });
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_X);
+		blender.Type("1");
+		view.Tap(ImGuiKey_Enter);
+		CHECK(blender.GetUndoCount() == steps + 2);
 	}
 
 	TEST_CASE("Alt+G, Alt+R and Alt+S clear the selection's position, rotation and scale, one component.set each")

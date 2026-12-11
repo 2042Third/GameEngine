@@ -222,6 +222,64 @@ TEST_SUITE("Editor.Undo")
 		CHECK(stack.GetCount() == 0);
 	}
 
+	TEST_CASE("CombineLatest makes the steps from one to the latest one step that keeps its serial, and moves a save point after them")
+	{
+		int value = 0;
+		UndoStack stack;
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 1)));
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 10)));
+		const uint64_t first = stack.GetLatestSerial();
+		CHECK_FALSE(stack.CombineLatest(first, "Alone")); // The latest alone: nothing to combine
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 100, true)));
+		stack.Record(CreateScope<AddAction>(value, 0, true)); // Merges into the step before
+		const uint64_t version = stack.GetVersion();
+		const uint64_t steps = stack.GetStepCount();
+		stack.MarkSaved();
+		CHECK_FALSE(stack.CombineLatest(12345, "Unknown"));
+
+		CHECK(stack.CombineLatest(first, "Add 10 and Move"));
+		CHECK(value == 111);
+		CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1", "Add 10 and Move" });
+		CHECK(stack.GetLatestSerial() == first);
+		CHECK(stack.GetLastRecordedSerial() == first);
+		CHECK(stack.GetStepCount() == steps);
+		CHECK(stack.GetVersion() > version);
+		CHECK_FALSE(stack.IsModified()); // Saved after the latest: still saved
+		// The next record starts a step of its own (no merge into the combined one).
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 5, true)));
+		CHECK(stack.GetCount() == 3);
+		CHECK(stack.Undo());
+		CHECK(value == 111);
+
+		CHECK(stack.Undo());
+		CHECK(value == 1);
+		CHECK(stack.IsModified());
+		CHECK(stack.Redo());
+		CHECK(value == 111);
+		CHECK_FALSE(stack.IsModified());
+
+		// Undone steps, or an open group, refuse.
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 1000)));
+		const uint64_t later = stack.GetLatestSerial();
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 2000)));
+		CHECK(stack.Undo());
+		CHECK_FALSE(stack.CombineLatest(later, "Undone"));
+		CHECK(stack.Redo());
+		REQUIRE(stack.BeginGroup("Group"));
+		CHECK_FALSE(stack.CombineLatest(later, "Grouping"));
+		CHECK_FALSE(stack.EndGroup());
+
+		// A save point between the combined steps is no longer in the history.
+		CHECK(stack.Undo());
+		stack.MarkSaved();
+		CHECK(stack.Redo());
+		CHECK(stack.CombineLatest(later, "Add 1000 and 2000"));
+		CHECK(stack.IsModified());
+		CHECK(stack.Undo());
+		CHECK(value == 111);
+		CHECK(stack.IsModified());
+	}
+
 	TEST_CASE("Actions are undone and redone in order")
 	{
 		int value = 0;

@@ -237,6 +237,31 @@ namespace Strata
 		return true;
 	}
 
+	bool UndoStack::CombineLatest(uint64_t firstSerial, std::string name)
+	{
+		if (m_Group || m_Position != m_Entries.size())
+			return false;
+		const std::optional<size_t> first = FindSerial(firstSerial);
+		if (!first || *first + 1 >= m_Position)
+			return false;
+		Scope<EditorActionGroup> group = CreateScope<EditorActionGroup>(std::move(name));
+		for (size_t index = *first; index < m_Entries.size(); index++)
+		{
+			if (m_LastRecordedSerial == m_Entries[index].Serial)
+				m_LastRecordedSerial = firstSerial;
+			group->Add(std::move(m_Entries[index].Action));
+		}
+		m_Entries.erase(m_Entries.begin() + static_cast<std::ptrdiff_t>(*first), m_Entries.end());
+		m_Entries.push_back({ std::move(group), firstSerial });
+		// The state after the latest step is the combined step's; those in between no longer exist.
+		if (m_SavedPosition != c_NoSavePoint && m_SavedPosition > *first)
+			m_SavedPosition = m_SavedPosition == m_Position ? *first + 1 : c_NoSavePoint;
+		m_Position = m_Entries.size();
+		m_MergeBroken = true;
+		m_Version++;
+		return true;
+	}
+
 	std::optional<size_t> UndoStack::FindSerial(uint64_t serial) const
 	{
 		// The step just recorded is the latest: found without a search through the history.
