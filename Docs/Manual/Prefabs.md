@@ -12,10 +12,14 @@ Select the entities in the Hierarchy and drag them into a folder of the Content 
 **Create Prefab** (it goes to the project's `Prefabs` folder). The entities become the prefab's first instance (they keep
 their place in the scene).
 
-Prefabs do not nest yet. When the entities hold an instance of another prefab or model (a group with a Crate in it), the
-new prefab holds a copy of it that no longer follows the Crate, so the editor asks first: "Crate (1) is an instance of
-Crate. Corner will hold a copy that no longer follows Crate. Make it anyway?" **Make It Anyway** makes it; **Cancel** (or
-Escape) makes nothing. Edit > Undo takes the new prefab back and gives the Crate its link again.
+Prefabs do not nest yet. When the entities hold a placed copy of another prefab or of a model (a group with a Crate in
+it, or a barrel imported from Blender), the new prefab holds its own copy, which later changes to the Crate (or a new
+export of the barrel) no longer reach, so the editor asks first: "'Corner / Crate (1)' is a placed copy of the prefab
+Crate. The new prefab Prefabs/Corner will hold its own copy, which later changes to Crate will not reach. Make it
+anyway?" A room full of props is counted ("The entities hold 80 placed copies of the prefab Crate and 2 of the model
+barrel.glb...") rather than listed. **Make It Anyway** (for models alone, **Make Prefab**: that is how a prefab of a
+model is made) makes it; **Cancel** (or Escape) makes nothing. Edit > Undo removes the new prefab and links the copies
+again.
 
 ## Place instances
 

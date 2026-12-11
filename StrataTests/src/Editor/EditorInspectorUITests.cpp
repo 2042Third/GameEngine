@@ -793,6 +793,29 @@ TEST_SUITE("Editor.UI.Daily.ViewMenus")
 		CHECK_FALSE(selection.empty());
 	}
 
+	TEST_CASE("The Scene view menu's Create Prefab over a group holding another prefab's instance asks first")
+	{
+		InspectorEditor editor;
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("ViewportPrefabGuard") / "Game") }, { "name", "Game" } });
+		const UUID crate = editor.Create("Crate", CubeComponents(0.0f));
+		const nlohmann::json crates = editor.Run("prefab.create", { { "entities", { UUIDToJson(crate) } }, { "path", "Prefabs/Crate.stprefab" } });
+		const UUID corner = editor.Create("Corner");
+		editor.Run("entity.setParent", { { "entity", UUIDToJson(crate) }, { "parent", UUIDToJson(corner) } });
+		editor.Context().Select(corner);
+		editor.Frames(5);
+
+		RightClickAt(editor, ViewPoint(editor));
+		REQUIRE(editor.Click("ViewportMenu.Prefab.Create"));
+		editor.Frames(3);
+		const CreatePrefabDialog& dialog = editor.Layer->GetCreatePrefabDialog();
+		REQUIRE(dialog.IsOpen());
+		CHECK(dialog.GetQuestion().starts_with("'Corner / Crate' is a placed copy of the prefab Crate."));
+		CHECK(editor.Run("prefab.status", { { "entity", UUIDToJson(crate) } })["prefab"] == crates["asset"]);
+		REQUIRE(editor.Click("CreatePrefab.Cancel"));
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+	}
+
 	TEST_CASE("Shift+A opens nothing while a field types (its A goes into the text) or while the view flies")
 	{
 		InspectorEditor editor;

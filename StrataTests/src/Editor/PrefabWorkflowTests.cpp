@@ -7,6 +7,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorPlacement.h"
+#include "Editor/PrefabLinks.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/SceneBounds.h"
@@ -374,11 +375,12 @@ TEST_SUITE("Editor.Prefab")
 		// Refused, changing nothing: no file, the instance still follows Lamp, no undo step.
 		const nlohmann::json parameters = { { "entities", { corner } }, { "path", "Prefabs/Corner.stprefab" } };
 		const EditorCommandResult refused = harness.Fail("prefab.create", parameters);
-		CHECK(refused.Error.find("Lamp (1) is an instance of Lamp. Corner will hold a copy that no longer follows Lamp.") != std::string::npos);
+		CHECK(refused.Error.find("'Corner / Lamp (1)' is a placed copy of the prefab Lamp. The new prefab Prefabs/Corner will hold its own copy, which "
+			"later changes to Lamp will not reach.") != std::string::npos);
 		CHECK(refused.Error.find("force: true") != std::string::npos);
 		REQUIRE(refused.ErrorData.contains("unlinked"));
-		const nlohmann::json expected = nlohmann::json::array({ { { "entity", setup.First }, { "name", "Lamp (1)" }, { "prefab", setup.Prefab },
-			{ "prefabPath", "Prefabs/Lamp.stprefab" } } });
+		const nlohmann::json expected = nlohmann::json::array({ { { "entity", setup.First }, { "name", "Lamp (1)" }, { "path", "Corner / Lamp (1)" },
+			{ "prefab", setup.Prefab }, { "prefabPath", "Prefabs/Lamp.stprefab" }, { "model", false } } });
 		CHECK(refused.ErrorData["unlinked"] == expected);
 		CHECK_FALSE(FileSystem::Exists(harness.Directory / "Assets" / "Prefabs" / "Corner.stprefab"));
 		CHECK(harness.Status(setup.First)["prefab"] == setup.Prefab);
@@ -403,6 +405,48 @@ TEST_SUITE("Editor.Prefab")
 
 		// Plain entities name nothing.
 		CHECK(harness.Run("prefab.create", { { "entities", { harness.Create("Plain") } }, { "path", "Prefabs/Plain.stprefab" } })["unlinked"].empty());
+	}
+
+	TEST_CASE("The prefab question names a model by its file, counts many instances by what they follow, and names at most three assets")
+	{
+		auto link = [](uint64_t entity, std::string path, uint64_t prefab, std::string prefabPath)
+		{
+			PrefabLinks::ReplacedLink replaced;
+			replaced.Entity = UUID(entity);
+			replaced.Path = path;
+			replaced.Name = path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 2);
+			replaced.Prefab = UUID(prefab);
+			replaced.PrefabPath = std::move(prefabPath);
+			replaced.Model = !replaced.PrefabPath.ends_with(".stprefab");
+			return replaced;
+		};
+
+		// A placed model, the Blender path: kinds and files tell the three barrels apart.
+		const std::vector<PrefabLinks::ReplacedLink> barrel = { link(1, "barrel", 100, "Models/barrel.glb") };
+		CHECK(PrefabLinks::Describe(barrel, "Prefabs/barrel.stprefab") == "'barrel' is a placed copy of the model barrel.glb. The new prefab "
+			"Prefabs/barrel will hold its own copy, which later changes to barrel.glb (a new export from your 3D program included) will not reach.");
+		CHECK_FALSE(PrefabLinks::HasPrefabs(barrel));
+
+		// Two of one prefab and one model, named with their places.
+		const std::vector<PrefabLinks::ReplacedLink> few = { link(1, "Room / Crate", 200, "Prefabs/Crate.stprefab"),
+			link(2, "Room / Crate (1)", 200, "Prefabs/Crate.stprefab"), link(3, "Room / barrel", 100, "Models/barrel.glb") };
+		CHECK(PrefabLinks::Describe(few, "Room.stprefab") == "'Room / Crate' and 'Room / Crate (1)' are placed copies of the prefab Crate. "
+			"'Room / barrel' is a placed copy of the model barrel.glb. The new prefab Room will hold its own copies, which later changes to Crate and "
+			"barrel.glb (a new export from your 3D program included) will not reach.");
+		CHECK(PrefabLinks::HasPrefabs(few));
+
+		// Many, of five kinds: counted, three named, the rest summed up.
+		std::vector<PrefabLinks::ReplacedLink> many;
+		for (uint64_t index = 0; index < 80; index++)
+			many.push_back(link(10 + index, "Storeroom / Crate", 200, "Prefabs/Crate.stprefab"));
+		many.push_back(link(100, "Storeroom / barrel", 100, "Models/barrel.glb"));
+		many.push_back(link(101, "Storeroom / barrel (1)", 100, "Models/barrel.glb"));
+		many.push_back(link(102, "Storeroom / Lamp", 300, "Prefabs/Lamp.stprefab"));
+		many.push_back(link(103, "Storeroom / Shelf", 400, "Prefabs/Shelf.stprefab"));
+		many.push_back(link(104, "Storeroom / Box", 500, "Prefabs/Box.stprefab"));
+		CHECK(PrefabLinks::Describe(many, "Prefabs/Storeroom.stprefab") == "The entities hold 80 placed copies of the prefab Crate, 2 of the model "
+			"barrel.glb, 1 of the prefab Lamp and copies of 2 more prefabs and models. The new prefab Prefabs/Storeroom will hold its own copies, which "
+			"later changes to Crate, barrel.glb, Lamp and the others (a new export from your 3D program included) will not reach.");
 	}
 
 	TEST_CASE("prefab.instantiate returns the root's id, and the instance is linked and unmodified")

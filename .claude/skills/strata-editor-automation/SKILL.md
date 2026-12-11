@@ -443,8 +443,8 @@ failed step undoes the ones before it unless `"atomic": false`; commands that ta
 `scene.save`, `play.step` or `viewport.capture`, are refused: run them on their own).
 `prefab.create {"entities": ["<id>"], "path": "Prefabs/Block.stprefab"}` (the entities become an instance of it; `"link":
 false` leaves them alone; prefabs do not nest, so when the entities hold instances of other prefabs or models it fails
-with `unlinked: [{entity, name, prefab, prefabPath}]`, the instances that would stop following theirs: ask the person,
-then pass `"force": true`), then
+with `unlinked: [{entity, name, path, prefab, prefabPath, model}]`, the instances that would stop following theirs, and
+an error in words you can relay: ask the person, then pass `"force": true`), then
 `prefab.instantiate {"prefab": "Prefabs/Block.stprefab", "components": {"Transform": {"Translation": [2, 0, 0]}}}`
 (returns `id`, the instance's root; many at once, in one undo step: `{"prefab", "instances": [{"components": {"Transform":
 {"Translation": [0, 0, 0]}}}, {"parent": "<id>"}, ...]}` returns `instances: [{id, entities}]`, fastest when they give only

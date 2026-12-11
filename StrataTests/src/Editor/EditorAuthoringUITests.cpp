@@ -1037,7 +1037,9 @@ TEST_SUITE("Editor.UI.Hierarchy")
 
 		choose();
 		REQUIRE(dialog.IsOpen());
-		CHECK(dialog.GetQuestion() == "Crate (1) is an instance of Crate. Corner will hold a copy that no longer follows Crate.");
+		CHECK(dialog.GetQuestion() == "'Corner / Crate (1)' is a placed copy of the prefab Crate. The new prefab Prefabs/Corner will hold its own copy, "
+			"which later changes to Crate will not reach.");
+		CHECK(std::string_view(dialog.GetConfirmLabel()) == "Make It Anyway");
 		REQUIRE(UI::ItemProbe::Find("CreatePrefab.Confirm").has_value());
 		CHECK(UI::ItemProbe::Find("CreatePrefab.Cancel")->Max.x < UI::ItemProbe::Find("CreatePrefab.Confirm")->Min.x);
 		CHECK_FALSE(FileSystem::Exists(file));
@@ -1081,6 +1083,70 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		editor.Frames(2);
 		CHECK_FALSE(dialog.IsOpen());
 		CHECK(editor.Context().GetAssetManager()->FindAssetByPath("Prefabs/Plain.stprefab").IsValid());
+	}
+
+	TEST_CASE("At 150%, the question over a room of 60 instances counts them in one line and keeps its buttons in the window")
+	{
+		AuthoringEditor editor(ImGuiHarness::Specification { ImVec2(2400.0f, 1350.0f), 1.5f });
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("HierarchyPrefabGuardMany") / "Game") }, { "name", "Game" } });
+		const UUID crate = editor.Create("Crate");
+		const AssetHandle prefab = *UUIDFromJson(editor.Run("prefab.create", { { "entities", { UUIDToJson(crate) } }, { "path", "Prefabs/Crate.stprefab" } })["asset"]);
+		const UUID room = editor.Create("Storeroom");
+		for (int index = 0; index < 60; index++)
+			editor.Run("prefab.instantiate", { { "prefab", UUIDToJson(prefab) }, { "parent", UUIDToJson(room) } });
+		editor.Run("selection.set", { { "entities", { UUIDToJson(room) } } });
+		editor.Frames(2);
+		editor.Layer->RequestCreatePrefab({ room }, "Prefabs/Storeroom.stprefab", nullptr);
+		editor.Frames(3);
+		const CreatePrefabDialog& dialog = editor.Layer->GetCreatePrefabDialog();
+		REQUIRE(dialog.IsOpen());
+		CHECK(dialog.GetQuestion() == "The entities hold 60 placed copies of the prefab Crate. The new prefab Prefabs/Storeroom will hold its own copies, "
+			"which later changes to Crate will not reach.");
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		for (const char* button : { "CreatePrefab.Confirm", "CreatePrefab.Cancel" })
+		{
+			CAPTURE(button);
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(button);
+			REQUIRE(item.has_value());
+			CHECK(item->Min.x >= 0.0f);
+			CHECK(item->Min.y >= 0.0f);
+			CHECK(item->Max.x <= display.x);
+			CHECK(item->Max.y <= display.y);
+		}
+		REQUIRE(editor.Click("CreatePrefab.Cancel"));
+		editor.Frames(2);
+	}
+
+	TEST_CASE("When the links in question change while it is open, the confirm asks again about them instead of forcing what was not asked")
+	{
+		AuthoringEditor editor;
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("HierarchyPrefabGuardChanged") / "Game") }, { "name", "Game" } });
+		const UUID crate = editor.Create("Crate");
+		const AssetHandle crates = *UUIDFromJson(editor.Run("prefab.create", { { "entities", { UUIDToJson(crate) } }, { "path", "Prefabs/Crate.stprefab" } })["asset"]);
+		const UUID lamp = editor.Create("Lamp");
+		const AssetHandle lamps = *UUIDFromJson(editor.Run("prefab.create", { { "entities", { UUIDToJson(lamp) } }, { "path", "Prefabs/Lamp.stprefab" } })["asset"]);
+		const UUID corner = editor.Create("Corner");
+		editor.Run("prefab.instantiate", { { "prefab", UUIDToJson(crates) }, { "parent", UUIDToJson(corner) } });
+		editor.Layer->RequestCreatePrefab({ corner }, "Prefabs/Corner.stprefab", nullptr);
+		editor.Frames(3);
+		const CreatePrefabDialog& dialog = editor.Layer->GetCreatePrefabDialog();
+		REQUIRE(dialog.IsOpen());
+		CHECK(dialog.GetQuestion().find("Lamp") == std::string::npos);
+
+		// An agent places a Lamp in the corner meanwhile: the confirm makes nothing and asks about the Lamp too.
+		const UUID placed = *UUIDFromJson(editor.Run("prefab.instantiate", { { "prefab", UUIDToJson(lamps) }, { "parent", UUIDToJson(corner) } })["id"]);
+		REQUIRE(editor.Click("CreatePrefab.Confirm"));
+		editor.Frames(2);
+		CHECK(dialog.IsOpen());
+		CHECK(dialog.GetQuestion().find("the prefab Lamp") != std::string::npos);
+		CHECK_FALSE(editor.Context().GetAssetManager()->FindAssetByPath("Prefabs/Corner.stprefab").IsValid());
+		CHECK(editor.Run("prefab.status", { { "entity", UUIDToJson(placed) } })["prefab"] == UUIDToJson(lamps));
+
+		// Answered again, it is made.
+		REQUIRE(editor.Click("CreatePrefab.Confirm"));
+		editor.Frames(2);
+		CHECK_FALSE(dialog.IsOpen());
+		CHECK(editor.Context().GetAssetManager()->FindAssetByPath("Prefabs/Corner.stprefab").IsValid());
 	}
 
 	TEST_CASE("A banner tops the Hierarchy and the Inspector while playing")

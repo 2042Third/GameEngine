@@ -1300,9 +1300,9 @@ namespace Strata
 			"prefab.instantiate's instances are (prefab.apply, prefab.revert, prefab.status); one undo step for the file and the link (edit.undo moves "
 			"the file to the trash and unlinks them). Prefabs do not nest: linking replaces the links of instances of other prefabs or models "
 			"among the entities, which then hold copies that no longer follow their prefab. So with link, when the entities hold such instances "
-			"(or are one), it fails, changing nothing, with error data {unlinked: [{entity, name, prefab, prefabPath}]} naming each instance's "
-			"root: ask the person, or pass force: true to make it anyway (link: false keeps their links). Returns {asset, path, linked, "
-			"unlinked}.",
+			"(or are one), it fails, changing nothing, with error data {unlinked: [{entity, name, path (in the hierarchy), prefab, prefabPath, "
+			"model}]} naming each instance's root, and an error that says it in the person's words: ask the person, or pass force: true to make "
+			"it anyway (link: false keeps their links). Returns {asset, path, linked, unlinked}.",
 			ObjectSchema({ { "entities", EntityArraySchema("Root entities of the prefab") }, { "path", StringSchema("Path relative to the asset directory") },
 				{ "link", BoolSchema("Make the entities an instance of the new prefab (default true; not while playing; refused while a scene is being "
 					"opened)") },
@@ -1331,7 +1331,7 @@ namespace Strata
 				if (!unlinked.empty() && !force)
 				{
 					return EditorCommandResult::Fail(fmt::format("{} Pass force: true to make it anyway, or link: false to keep their links",
-						PrefabLinks::Describe(unlinked, PrefabLinks::GetAssetName(path))), { { "unlinked", PrefabLinks::ToJson(unlinked) } });
+						PrefabLinks::Describe(unlinked, path)), { { "unlinked", PrefabLinks::ToJson(unlinked) } });
 				}
 				Ref<Prefab> prefab = Prefab::CreateFromEntities(scene, entities);
 				if (!prefab)
