@@ -18,6 +18,7 @@
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneSerializer.h>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -155,6 +156,16 @@ TEST_SUITE("Editor.UICommands")
 		CHECK(play.GetParent() == canvas);
 		CHECK((play.HasComponent<UIButtonComponent>() && play.HasComponent<UISelectableComponent>() && play.HasComponent<UIImageComponent>()));
 		CHECK(harness.Find(button["parts"]["label"]).GetComponent<UITextComponent>().Text == "Play");
+		// A neutral look rather than a saturated accent (the action audit's pause menu): a grey, framed button whose tints
+		// brighten it under the pointer and darken it when pressed.
+		const UIImageComponent& buttonImage = play.GetComponent<UIImageComponent>();
+		const UISelectableComponent& buttonTints = play.GetComponent<UISelectableComponent>();
+		const float saturation = std::max({ buttonImage.Color.r, buttonImage.Color.g, buttonImage.Color.b })
+			- std::min({ buttonImage.Color.r, buttonImage.Color.g, buttonImage.Color.b });
+		CHECK(saturation < 0.08f);
+		CHECK(buttonImage.BorderWidth > 0.0f);
+		CHECK(buttonTints.HoverColor.r > buttonTints.NormalColor.r);
+		CHECK(buttonTints.PressedColor.r < buttonTints.NormalColor.r);
 		// At the default screen (1920x1080) the 1920x1080 canvas has one unit per pixel: a 220x56 button in the middle.
 		CHECK(ToRect(button["rect"]) == glm::vec4(850.0f, 512.0f, 220.0f, 56.0f));
 		harness.Run("edit.undo");

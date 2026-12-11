@@ -5416,7 +5416,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
 
 - `ui.create`, `ui.layout` and `ui.hitTest` (`Editor/EditorUICommands.cpp`) build and inspect the game UI. `ui.create`
   makes a preset (`Editor/GameUIPresets`: the hierarchy of a canvas, panel, image, text, button, toggle, slider or layout
-  group, with a look of its own and no texture assets) in one `SceneEditTransaction`, under a new top-level canvas when
+  group, with a look of its own and no texture assets; buttons are neutral slate, framed, whose selectable tints brighten
+  them under the pointer and darken them when pressed) in one `SceneEditTransaction`, under a new top-level canvas when
   its parent is outside every canvas, and places it with an anchor preset (`Editor/UIRectEdit`, shared with the
   Inspector: the 16 presets, keeping a rect in place while its anchors change, margins along stretched axes).
 - Their screen is the game's (`UIRectEdit::GetGameScreen`): while playing the UI's input screen, in edit mode the

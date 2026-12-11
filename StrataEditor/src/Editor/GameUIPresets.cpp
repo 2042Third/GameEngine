@@ -39,6 +39,15 @@ namespace Strata::GameUIPresets
 		constexpr glm::vec4 c_CheckColor = { 0.40f, 0.68f, 1.0f, 1.0f };
 		constexpr glm::vec4 c_TextColor = { 0.95f, 0.96f, 1.0f, 1.0f };
 		constexpr glm::vec4 c_HintColor = { 0.55f, 0.58f, 0.68f, 1.0f };
+		// Buttons are neutral slate with a lighter frame, so they suit any game until it styles them. The selectable's tints
+		// multiply this color: hovered shows it as it is, the resting state dims it, pressing darkens it further.
+		constexpr glm::vec4 c_ButtonColor = { 0.33f, 0.345f, 0.38f, 0.96f };
+		constexpr glm::vec4 c_ButtonBorder = { 0.66f, 0.68f, 0.72f, 1.0f };
+		constexpr glm::vec4 c_ButtonNormalTint = { 0.8f, 0.8f, 0.8f, 1.0f };
+		constexpr glm::vec4 c_ButtonHoverTint = { 1.0f, 1.0f, 1.0f, 1.0f };
+		constexpr glm::vec4 c_ButtonPressedTint = { 0.6f, 0.6f, 0.6f, 1.0f };
+		constexpr glm::vec4 c_ButtonFocusedTint = { 0.92f, 0.92f, 0.92f, 1.0f };
+		constexpr glm::vec4 c_ButtonDisabledTint = { 0.7f, 0.7f, 0.7f, 0.5f };
 
 		UIRectComponent PointRect(const glm::vec2& size)
 		{
@@ -111,8 +120,15 @@ namespace Strata::GameUIPresets
 					return true;
 				case UIPresetType::Button:
 				{
-					AddImage(element, c_AccentColor, 8.0f);
-					element.AddComponent<UISelectableComponent>();
+					UIImageComponent& image = AddImage(element, c_ButtonColor, 8.0f);
+					image.BorderWidth = 1.5f;
+					image.BorderColor = c_ButtonBorder;
+					UISelectableComponent& selectable = element.AddComponent<UISelectableComponent>();
+					selectable.NormalColor = c_ButtonNormalTint;
+					selectable.HoverColor = c_ButtonHoverTint;
+					selectable.PressedColor = c_ButtonPressedTint;
+					selectable.FocusedColor = c_ButtonFocusedTint;
+					selectable.DisabledColor = c_ButtonDisabledTint;
 					element.AddComponent<UIButtonComponent>();
 					parts.Label = CreateElement(scene, element, "Label", FillRect(), parts);
 					if (!parts.Label)
