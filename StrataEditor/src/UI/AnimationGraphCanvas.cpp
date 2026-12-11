@@ -12,6 +12,7 @@
 
 #include <Strata/Animation/Graph/AnimationGraphData.h>
 #include <Strata/Animation/Graph/AnimationNodeRegistry.h>
+#include <Strata/Asset/AssetManager.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Profiling.h>
 
@@ -40,6 +41,9 @@ namespace Strata
 		constexpr float c_RowHeight = AnimationGraphEdit::c_NodeRowHeight;
 		constexpr float c_Padding = AnimationGraphEdit::c_NodePadding;
 		constexpr float c_MinNodeWidth = AnimationGraphEdit::c_MinNodeWidth;
+		// A node that names its asset ("Clip · Walking_A") grows to this width at most, then shortens the name: placement and
+		// Tidy estimate a Clip node's width from its input labels and keep a link's gap (80) beside it.
+		constexpr float c_MaxAssetTitleNodeWidth = c_MinNodeWidth * 2.0f;
 		constexpr float c_PinRadius = 5.0f;      // Esoterica's 6 pixels at its 14 pixel font
 		constexpr float c_PinHoverExtra = 4.0f;  // Pins are hit a little outside their circle
 		constexpr float c_GridSpacing = 30.0f;   // Esoterica's grid
@@ -193,6 +197,12 @@ namespace Strata
 		return node != m_NodeIndex.end() ? &m_Nodes[node->second].Detail : nullptr;
 	}
 
+	const std::string* AnimationGraphCanvas::FindNodeTitleText(std::string_view id) const
+	{
+		const auto node = m_NodeIndex.find(std::string(id));
+		return node != m_NodeIndex.end() ? &m_Nodes[node->second].Title : nullptr;
+	}
+
 	AnimationGraphCanvas::View& AnimationGraphCanvas::CurrentView()
 	{
 		return m_Views[m_Owner];
@@ -318,6 +328,16 @@ namespace Strata
 			node.DynamicInputs = graphNode.DynamicInputs;
 			const AnimationNodeDescriptor* descriptor = registry.Find(graphNode.Type);
 			node.Title = !graphNode.Name.empty() ? graphNode.Name : descriptor ? descriptor->DisplayName : graphNode.Type;
+			node.BaseTitle = node.Title;
+			for (size_t property = 0; descriptor && graphNode.Name.empty() && property < descriptor->Properties.size() && property < graphNode.Properties.size();
+				 property++)
+			{
+				const UUID* asset = std::get_if<UUID>(&graphNode.Properties[property]);
+				if (descriptor->Properties[property].Info.Type != PropertyType::Asset || !asset || !asset->IsValid())
+					continue;
+				node.TitleAsset = *asset;
+				break;
+			}
 			if (descriptor)
 			{
 				node.Output = descriptor->Output;
@@ -353,6 +373,8 @@ namespace Strata
 			m_NodeIndex.emplace(node.Id, m_Nodes.size());
 			m_Nodes.push_back(std::move(node));
 		}
+
+		RefreshAssetTitles();
 
 		NodeLayout result;
 		result.Id = std::string(c_Result);
@@ -1337,6 +1359,39 @@ namespace Strata
 		DrawNodeTypes(registry, fits, item);
 	}
 
+	void AnimationGraphCanvas::RefreshAssetTitles()
+	{
+		const Ref<AssetManagerBase>& assets = AssetManager::GetActive();
+		m_TitleAssetsVersion = assets ? assets->GetMetadataVersion() : 0;
+		const float textToUnits = c_UnitsPerText / std::max(1.0f, ImGui::GetFontSize());
+		auto measure = [textToUnits](std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x * textToUnits; };
+		for (NodeLayout& node : m_Nodes)
+		{
+			if (!node.TitleAsset.IsValid())
+				continue;
+			float labels = 0.0f;
+			for (const PinLayout& pin : node.Inputs)
+				labels = std::max(labels, pin.LabelWidth);
+			const float plain = AnimationGraphEdit::GetNodeWidth(measure(node.BaseTitle), labels);
+			node.Size.x = plain;
+			node.Title = node.BaseTitle;
+			const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(node.TitleAsset) : std::nullopt;
+			if (!metadata)
+				continue;
+			const std::string& name = metadata->Name.empty() ? metadata->Path : metadata->Name;
+			const std::string title = fmt::format("{} \xC2\xB7 {}", node.BaseTitle, name);
+			// The node grows to show the name, up to a width placement and Tidy leave room for; the title bar's room is what
+			// AnimationGraphEdit::GetNodeWidth gives the title, in the font's pixels.
+			node.Size.x = std::max(plain, std::min(AnimationGraphEdit::GetNodeWidth(measure(title), labels), c_MaxAssetTitleNodeWidth));
+			node.Title = UI::ElideEnd(title, (node.Size.x - c_Padding * 3.0f) / textToUnits);
+		}
+	}
+
+	void AnimationGraphCanvas::Tidy()
+	{
+		Request("layout", { { "graph", m_Owner } });
+	}
+
 	void AnimationGraphCanvas::Draw(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph, uint64_t version, const EditFunction& edit,
 		const ImVec2& size)
 	{
@@ -1372,6 +1427,10 @@ namespace Strata
 				m_Drag = DragMode::None;
 				m_LeftPressed = false;
 			}
+		}
+		else if (const Ref<AssetManagerBase>& assets = AssetManager::GetActive(); assets && assets->GetMetadataVersion() != m_TitleAssetsVersion)
+		{
+			RefreshAssetTitles();
 		}
 		m_SelectionGiven = false;
 
@@ -1471,6 +1530,8 @@ namespace Strata
 			}
 			else if (result && pending.Action == "removeNodes")
 				m_Selection.clear();
+			else if (result && pending.Action == "layout")
+				ResetView();
 			// The next frame draws the edited document (or, refused, the one the edit was asked of).
 			m_LayoutVersion = ~version;
 		}

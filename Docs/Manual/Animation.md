@@ -125,6 +125,9 @@ Double-click the node (or choose **Open states**) to see its states as boxes:
 - **Add state** (right-click empty space) makes a state with an empty graph of its own; double-click the state to build
   what it plays (often one Clip node into the result, or a blend). **Make entry state** chooses where the machine starts
   (a strip of the accent color marks it).
+- **Tidy** (the button beside Frame all, at the right of the path bar) lays the states out in columns from the entry
+  state, a column for each step along the transitions, and in a graph the nodes in columns leading into the result; it
+  is one undo step. Clip nodes show the clip they play in their title ("Clip · Walking_A").
 - **Alt**-drag from one state to another adds a transition; drag from the **Any state** box for a transition from
   whatever state plays (a jump, a hit reaction). Double-click a transition's arrow to build its condition: a Bool into
   its `Condition` result. `ParameterConditions` tests parameters in one node (Speed greater than 0.1, Jump set) and

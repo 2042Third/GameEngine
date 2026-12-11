@@ -51,6 +51,10 @@ namespace Strata
 				"match and links make no cycle; the input's earlier link goes, and a pose output moves from the input it fed." },
 			{ "disconnect", "Removes the link into a node's input, or into a result of a graph (to: \"$Result\", with graph)." },
 			{ "moveNodes", "Moves nodes, comments, states or a graph's results (\"$Result\", with graph) to positions on the graph's canvas." },
+			{ "layout", "Tidies a layout as the graph editor's Tidy button does. With machine: the state machine's states in columns from its entry "
+				"state, one per transition step (transitions from any state count none; states the entry state does not reach come after). With "
+				"graph (or neither: the root graph): the graph's nodes in columns left of its results by the longest chain of links to them. "
+				"Returns the new positions by id." },
 			{ "addState", "Adds a state, with an empty graph of its own, to a state machine node. Returns the state's id." },
 			{ "addTransition", "Adds a transition between two states of a state machine node (or from any state to one), with an empty condition "
 				"graph of its own. Returns the transition's id." },
@@ -1681,6 +1685,65 @@ namespace Strata
 			return true;
 		}
 
+		bool Layout(EditContext& edit)
+		{
+			if (edit.Has("machine") && edit.Has("graph"))
+				return edit.Fail("Give machine (to tidy a state machine's states) or graph (to tidy a graph's nodes), not both");
+			nlohmann::json positions = nlohmann::json::object();
+			auto write = [&positions](nlohmann::json& item, const std::string& id, const glm::vec2& position)
+			{
+				const nlohmann::json value = nlohmann::json::array({ std::round(position.x), std::round(position.y) });
+				item["Position"] = value;
+				positions[id] = value;
+			};
+			if (edit.Has("machine"))
+			{
+				nlohmann::json* machine = edit.ReadMachine("machine");
+				if (!machine)
+					return false;
+				const std::string node = edit.Parameters["machine"].get<std::string>();
+				const std::optional<uint32_t> index = AnimationGraphEdit::FindStateMachine(edit.Data, node);
+				if (!index)
+					return edit.Fail(fmt::format("'{}' holds no state machine", node));
+				const AnimationStateMachine& typed = edit.Data.StateMachines[*index];
+				const std::vector<glm::vec2> placed = AnimationGraphEdit::LayOutStateMachine(typed);
+				const auto states = machine->find("States");
+				for (size_t state = 0; state < typed.States.size() && states != machine->end() && states->is_array(); state++)
+				{
+					for (nlohmann::json& item : *states)
+					{
+						if (item.is_object() && HasId(item, typed.States[state].Id))
+							write(item, typed.States[state].Id, placed[state]);
+					}
+				}
+				edit.Out.Description = fmt::format("Tidy the states of '{}'", node);
+			}
+			else
+			{
+				nlohmann::json* graph = nullptr;
+				std::string owner;
+				if (!edit.ReadGraph(graph, owner))
+					return false;
+				const std::optional<uint32_t> index = AnimationGraphEdit::FindGraph(edit.Data, owner);
+				if (!index)
+					return edit.Fail(fmt::format("No state or transition '{}' owns a graph", owner));
+				const AnimationFlowGraph& flow = edit.Data.Graphs[*index];
+				const std::vector<glm::vec2> placed = AnimationGraphEdit::LayOutFlowGraph(edit.Data, edit.Registry, *index);
+				const auto nodes = graph->find("Nodes");
+				for (size_t node = 0; node < flow.Nodes.size() && node < placed.size() && nodes != graph->end() && nodes->is_array(); node++)
+				{
+					for (nlohmann::json& item : *nodes)
+					{
+						if (item.is_object() && HasId(item, flow.Nodes[node].Id))
+							write(item, flow.Nodes[node].Id, placed[node]);
+					}
+				}
+				edit.Out.Description = owner.empty() ? std::string("Tidy the graph") : fmt::format("Tidy the graph of '{}'", owner);
+			}
+			edit.Out.Value["positions"] = std::move(positions);
+			return true;
+		}
+
 		using ActionFunction = bool (*)(EditContext&);
 
 		ActionFunction FindActionFunction(std::string_view action)
@@ -1689,7 +1752,7 @@ namespace Strata
 				{ "setNodeProperties", &SetNodeProperties }, { "connect", &Connect }, { "disconnect", &Disconnect }, { "moveNodes", &MoveNodes },
 				{ "addState", &AddState }, { "addTransition", &AddTransition }, { "setTransition", &SetTransition }, { "setEntryState", &SetEntryState },
 				{ "setParameters", &SetParameters }, { "setBoneMask", &SetBoneMask }, { "renameBoneMask", &RenameBoneMask }, { "addComment", &AddComment },
-				{ "setComment", &SetComment }, { "paste", &Paste } };
+				{ "setComment", &SetComment }, { "paste", &Paste }, { "layout", &Layout } };
 			for (const auto& [name, function] : s_Functions)
 			{
 				if (name == action)
@@ -1764,6 +1827,11 @@ namespace Strata
 			{
 				return MakeObjectSchema({ { "to", StringSchema("The node whose input loses its link, or \"$Result\"") }, { "pin", StringSchema("The input's or result's name") },
 					{ "graph", GraphOwnerSchema() } }, { "to", "pin" });
+			}
+			if (action == "layout")
+			{
+				return MakeObjectSchema({ { "machine", StringSchema("A state machine node's id: lays its states out") },
+					{ "graph", GraphOwnerSchema() } }, {});
 			}
 			if (action == "moveNodes")
 			{
@@ -2106,6 +2174,202 @@ namespace Strata
 		{
 			const float width = static_cast<float>(name.size()) * c_EstimatedCharacterWidth + c_StatePadding * 2.0f + c_EntryStripWidth;
 			return glm::vec2(std::max(c_MinStateWidth, width), c_StateHeight);
+		}
+
+		std::vector<glm::vec2> LayOutStateMachine(const AnimationStateMachine& machine)
+		{
+			const size_t count = machine.States.size();
+			std::vector<glm::vec2> positions(count, glm::vec2(0.0f));
+			if (count == 0)
+				return positions;
+			std::unordered_map<std::string_view, size_t> index;
+			glm::vec2 origin(std::numeric_limits<float>::max());
+			for (size_t state = 0; state < count; state++)
+			{
+				index.emplace(machine.States[state].Id, state);
+				origin = glm::min(origin, machine.States[state].Position);
+			}
+			// Where each state leads (transitions from any state lead from nowhere in particular: they set no column).
+			std::vector<std::vector<size_t>> next(count);
+			for (const AnimationGraphTransition& transition : machine.Transitions)
+			{
+				const auto from = transition.From.empty() ? index.end() : index.find(transition.From);
+				const auto to = index.find(transition.To);
+				if (from != index.end() && to != index.end() && from->second != to->second)
+					next[from->second].push_back(to->second);
+			}
+
+			// Breadth first from the sources, so a state's column is its fewest steps from them.
+			std::vector<int32_t> column(count, -1);
+			std::vector<std::vector<size_t>> columns;
+			auto reach = [&](const std::vector<size_t>& sources)
+			{
+				const int32_t first = static_cast<int32_t>(columns.size());
+				std::vector<size_t> queue;
+				for (size_t source : sources)
+				{
+					column[source] = first;
+					queue.push_back(source);
+				}
+				for (size_t read = 0; read < queue.size(); read++)
+				{
+					const size_t state = queue[read];
+					const size_t at = static_cast<size_t>(column[state]);
+					if (columns.size() <= at)
+						columns.resize(at + 1);
+					columns[at].push_back(state);
+					for (size_t target : next[state])
+					{
+						if (column[target] >= 0)
+							continue;
+						column[target] = column[state] + 1;
+						queue.push_back(target);
+					}
+				}
+			};
+			const auto entry = index.find(machine.EntryState);
+			reach({ entry != index.end() ? entry->second : 0 });
+			// What the entry state does not reach (states only transitions from any state go to): from those no other unreached
+			// state leads to, together; a ring of them from its first state.
+			while (std::any_of(column.begin(), column.end(), [](int32_t value) { return value < 0; }))
+			{
+				std::vector<bool> ledTo(count, false);
+				for (size_t state = 0; state < count; state++)
+				{
+					if (column[state] >= 0)
+						continue;
+					for (size_t target : next[state])
+						ledTo[target] = ledTo[target] || target != state;
+				}
+				std::vector<size_t> sources;
+				for (size_t state = 0; state < count; state++)
+				{
+					if (column[state] < 0 && !ledTo[state])
+						sources.push_back(state);
+				}
+				if (sources.empty())
+					sources.push_back(static_cast<size_t>(std::find(column.begin(), column.end(), -1) - column.begin()));
+				reach(sources);
+			}
+
+			float x = origin.x;
+			for (const std::vector<size_t>& states : columns)
+			{
+				float width = 0.0f;
+				for (size_t row = 0; row < states.size(); row++)
+				{
+					positions[states[row]] = glm::vec2(x, origin.y + static_cast<float>(row) * (c_StateHeight + c_PlacementGap));
+					width = std::max(width, EstimateStateSize(machine.States[states[row]].Name).x);
+				}
+				x += width + c_LinkGap;
+			}
+			return positions;
+		}
+
+		std::vector<glm::vec2> LayOutFlowGraph(const AnimationGraphData& data, const AnimationNodeRegistry& registry, uint32_t graph)
+		{
+			if (graph >= data.Graphs.size())
+				return {};
+			const AnimationFlowGraph& flow = data.Graphs[graph];
+			const size_t count = flow.Nodes.size();
+			const std::vector<PlacedBox> boxes = GetGraphBoxes(data, registry, graph);
+			std::unordered_map<std::string_view, size_t> index;
+			for (size_t node = 0; node < count; node++)
+				index.emplace(flow.Nodes[node].Id, node);
+
+			// The longest chain of links from each node to the results, from the results outwards: a node's column is known
+			// once every node it feeds has its own (links make no cycle).
+			std::vector<int32_t> column(count, -1);
+			std::vector<uint32_t> waiting(count, 0);
+			std::vector<std::vector<size_t>> feeders(count);
+			for (const AnimationGraphLink& link : flow.Links)
+			{
+				const auto from = index.find(link.From);
+				if (from == index.end())
+					continue;
+				if (link.To == AnimationGraphData::c_ResultNode)
+				{
+					column[from->second] = std::max(column[from->second], 0);
+					continue;
+				}
+				const auto to = index.find(link.To);
+				if (to == index.end())
+					continue;
+				waiting[from->second]++;
+				feeders[to->second].push_back(from->second);
+			}
+			std::vector<size_t> ready;
+			for (size_t node = 0; node < count; node++)
+			{
+				if (waiting[node] == 0)
+					ready.push_back(node);
+			}
+			for (size_t read = 0; read < ready.size(); read++)
+			{
+				const size_t node = ready[read];
+				for (size_t feeder : feeders[node])
+				{
+					if (column[node] >= 0)
+						column[feeder] = std::max(column[feeder], column[node] + 1);
+					if (--waiting[feeder] == 0)
+						ready.push_back(feeder);
+				}
+			}
+			int32_t columnCount = 0;
+			for (int32_t value : column)
+				columnCount = std::max(columnCount, value + 1);
+			std::vector<std::vector<size_t>> columns(static_cast<size_t>(columnCount) + 1);
+			for (size_t node = 0; node < count; node++)
+				columns[column[node] >= 0 ? static_cast<size_t>(column[node]) : static_cast<size_t>(columnCount)].push_back(node);
+
+			// Each column in the order of what its nodes feed (already placed: the column right of it, or the results).
+			const PlacedBox& results = boxes.back();
+			std::vector<glm::vec2> positions(count, glm::vec2(0.0f));
+			std::vector<bool> placed(count, false);
+			auto feedsAt = [&](size_t node)
+			{
+				float y = std::numeric_limits<float>::max();
+				for (const AnimationGraphLink& link : flow.Links)
+				{
+					if (link.From != flow.Nodes[node].Id)
+						continue;
+					if (link.To == AnimationGraphData::c_ResultNode)
+						y = std::min(y, results.Min.y);
+					else if (const auto to = index.find(link.To); to != index.end() && placed[to->second])
+						y = std::min(y, positions[to->second].y);
+				}
+				return y;
+			};
+			float right = results.Min.x;
+			const float middle = (results.Min.y + results.Max.y) * 0.5f;
+			for (std::vector<size_t>& nodes : columns)
+			{
+				if (nodes.empty())
+					continue;
+				std::vector<std::pair<float, size_t>> order;
+				for (size_t node : nodes)
+					order.emplace_back(feedsAt(node), node);
+				std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+				float width = 0.0f;
+				float height = 0.0f;
+				for (const auto& [key, node] : order)
+				{
+					const glm::vec2 size = boxes[node].Max - boxes[node].Min;
+					width = std::max(width, size.x);
+					height += size.y;
+				}
+				height += c_PlacementGap * static_cast<float>(order.size() - 1);
+				float y = middle - height * 0.5f;
+				const float x = right - c_LinkGap - width;
+				for (const auto& [key, node] : order)
+				{
+					positions[node] = glm::vec2(x, y);
+					placed[node] = true;
+					y += boxes[node].Max.y - boxes[node].Min.y + c_PlacementGap;
+				}
+				right = x;
+			}
+			return positions;
 		}
 
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base)

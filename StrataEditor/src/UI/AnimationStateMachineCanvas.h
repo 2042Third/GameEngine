@@ -7,6 +7,8 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -63,6 +65,8 @@ namespace Strata
 		// Fits the machine's states into the canvas when it is drawn next (AnimationGraphCanvas::FitBox): what a machine shown
 		// the first time gets, and Frame all (the F key on the canvas, the Graph panel's button).
 		void ResetView();
+		// Lays the states out in layers from the entry state (animgraph.layout, one undo step) and fits them into the view.
+		void Tidy();
 		// The update debug mode shows (null, or a view that shows nothing: off); it must outlive the next Draw. States drawn
 		// record the probes "AnimationGraph.Debug.State.<id>" (text "active <weight>", "<weight>" or "inactive"), transitions
 		// "AnimationGraph.Debug.Transition.<id>" ("progress <fraction>" while under way, else "idle").
@@ -73,6 +77,8 @@ namespace Strata
 		glm::vec2 ScreenToCanvas(const ImVec2& position) const;
 		std::optional<ImVec2> FindState(std::string_view id) const; // The middle of a state's box (c_AnyState: the "Any state" box)
 		std::optional<ImVec2> FindTransition(std::string_view id) const; // The middle of a transition's arrow
+		std::vector<ImVec2> FindTransitionPath(std::string_view id) const; // The corners of a transition's route (empty: none)
+		std::optional<std::pair<ImVec2, ImVec2>> FindStateBox(std::string_view id) const; // A state's box: its corners
 		ImVec2 GetCanvasMin() const { return m_CanvasMin; }
 		ImVec2 GetCanvasMax() const { return m_CanvasMax; }
 		uint32_t GetDrawnStateCount() const { return m_DrawnStates; }
@@ -127,6 +133,11 @@ namespace Strata
 		glm::vec2 GetStatePosition(size_t state) const;
 		// The arrow of a transition between the borders of its states, in canvas units.
 		void GetArrow(const TransitionLayout& transition, glm::vec2& outStart, glm::vec2& outEnd) const;
+		// The route a transition is drawn along (canvas units), its head at the last point: the arrow between its states, or
+		// from the "Any state" box along a lane above the states and down into its target, beside the column when another
+		// state is above the target, so that it crosses no state. Returns how many points it has.
+		static constexpr size_t c_MaxPathPoints = 5;
+		size_t GetPath(const TransitionLayout& transition, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const;
 		void UpdateHover(const ImVec2& mouse);
 		void HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse);
 		void DrawTransitions(ImDrawList& drawList);

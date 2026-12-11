@@ -11,9 +11,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -180,7 +182,7 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 	TEST_CASE("Every action has a schema naming its parameters, with the registry's node types")
 	{
 		const AnimationNodeRegistry& registry = GetTestNodeRegistry();
-		CHECK(AnimationGraphEdit::GetActions().size() == 16);
+		CHECK(AnimationGraphEdit::GetActions().size() == 17);
 		for (const AnimationGraphEdit::Action& action : AnimationGraphEdit::GetActions())
 		{
 			CAPTURE(action.Name);
@@ -796,5 +798,100 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		}
 		CHECK(machine.States[1].Position.x > machine.States[0].Position.x);
 		CHECK(machine.States[1].Position.y == machine.States[0].Position.y);
+	}
+
+	TEST_CASE("layout puts a machine's states in columns from its entry state, and a graph's nodes in columns left of its results")
+	{
+		// A machine built by commands in one row, as the action audit's knight was: Move, its jump cycle, an attack and two
+		// states only transitions from any state go to.
+		AnimationGraphData data = MakeDocument();
+		Edit(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Locomotion" } });
+		float x = 200.0f;
+		for (const char* name : { "Jump", "Air", "Land", "Attack", "Hit", "Death" })
+		{
+			Edit(data, "addState", { { "machine", "Locomotion" }, { "name", name }, { "id", name }, { "position", { x, 0 } } });
+			x += 200.0f;
+		}
+		for (const auto& [from, to] : { std::pair("State", "Jump"), std::pair("Jump", "Air"), std::pair("Air", "Land"), std::pair("Land", "State"),
+				 std::pair("State", "Attack"), std::pair("Attack", "State"), std::pair("Hit", "State") })
+			Edit(data, "addTransition", { { "machine", "Locomotion" }, { "from", from }, { "to", to } });
+		Edit(data, "addTransition", { { "machine", "Locomotion" }, { "anyState", true }, { "to", "Hit" } });
+		Edit(data, "addTransition", { { "machine", "Locomotion" }, { "anyState", true }, { "to", "Death" } });
+		glm::vec2 corner(std::numeric_limits<float>::max());
+		for (const AnimationGraphState& state : data.StateMachines[0].States)
+			corner = glm::min(corner, state.Position);
+
+		const nlohmann::json value = Edit(data, "layout", { { "machine", "Locomotion" } });
+		const AnimationStateMachine& machine = data.StateMachines[0];
+		auto at = [&machine](std::string_view id)
+		{
+			const auto state = std::find_if(machine.States.begin(), machine.States.end(), [id](const AnimationGraphState& item) { return item.Id == id; });
+			REQUIRE(state != machine.States.end());
+			return state->Position;
+		};
+		CHECK(value["positions"].size() == 7);
+		CHECK(value["positions"]["Hit"] == nlohmann::json::array({ at("Hit").x, at("Hit").y }));
+		// The entry state keeps the corner; a column per step from it, the states of a step stacked in the order reached.
+		CHECK(at("State") == corner);
+		CHECK(at("Jump").x > at("State").x);
+		CHECK(at("Attack").x == at("Jump").x);
+		CHECK(at("Attack").y > at("Jump").y);
+		CHECK(at("Air").x > at("Jump").x);
+		CHECK(at("Land").x > at("Air").x);
+		for (std::string_view id : { "Jump", "Air", "Land" })
+			CHECK(at(id).y == corner.y);
+		// Hit and Death, reached from no state, share the column after the last one.
+		CHECK(at("Hit").x > at("Land").x);
+		CHECK(at("Death").x == at("Hit").x);
+		CHECK(at("Death").y > at("Hit").y);
+		// No two states overlap, by the sizes placement estimates.
+		for (const AnimationGraphState& first : machine.States)
+		{
+			for (const AnimationGraphState& second : machine.States)
+			{
+				if (&first == &second)
+					continue;
+				const glm::vec2 firstMax = first.Position + AnimationGraphEdit::EstimateStateSize(first.Name);
+				const glm::vec2 secondMax = second.Position + AnimationGraphEdit::EstimateStateSize(second.Name);
+				const bool overlaps = first.Position.x < secondMax.x && second.Position.x < firstMax.x && first.Position.y < secondMax.y
+					&& second.Position.y < firstMax.y;
+				CHECK_FALSE_MESSAGE(overlaps, first.Id, " overlaps ", second.Id);
+			}
+		}
+		// Tidy is tidy: again, nothing moves.
+		const nlohmann::json tidied = Content(data);
+		Edit(data, "layout", { { "machine", "Locomotion" } });
+		CHECK(Content(data) == tidied);
+
+		Refuse(data, "layout", { { "machine", "Locomotion" }, { "graph", "" } });
+		Refuse(data, "layout", { { "machine", "Missing" } });
+		Refuse(data, "layout", { { "graph", "Missing" } });
+
+		// A graph: clocks into a blend into the results, and a node that feeds nothing.
+		AnimationGraphData flow = MakeDocument();
+		Edit(flow, "addNode", { { "type", "Test.Blend" }, { "id", "Blend" }, { "position", { 0, 0 } } });
+		Edit(flow, "addNode", { { "type", "Test.Clock" }, { "id", "A" }, { "position", { 0, 0 } } });
+		Edit(flow, "addNode", { { "type", "Test.Clock" }, { "id", "B" }, { "position", { 0, 0 } } });
+		Edit(flow, "addNode", { { "type", "Test.ConstFloat" }, { "id", "Loose" }, { "position", { 0, 0 } } });
+		Edit(flow, "connect", { { "from", "A" }, { "to", "Blend" }, { "pin", "Source0" } });
+		Edit(flow, "connect", { { "from", "B" }, { "to", "Blend" }, { "pin", "Source1" } });
+		Edit(flow, "connect", { { "from", "Blend" }, { "to", "$Result" }, { "pin", "Pose" } });
+		const glm::vec2 results = flow.Graphs[0].ResultPosition;
+		Edit(flow, "layout", nlohmann::json::object());
+		auto node = [&flow](std::string_view id)
+		{
+			const AnimationGraphNode* found = flow.FindNode(id);
+			REQUIRE(found);
+			return found->Position;
+		};
+		CHECK(flow.Graphs[0].ResultPosition == results);
+		CHECK(node("Blend").x < results.x);
+		CHECK(node("A").x < node("Blend").x);
+		CHECK(node("B").x == node("A").x);
+		CHECK(node("B").y > node("A").y);
+		CHECK(node("Loose").x < node("A").x);
+		const nlohmann::json graphTidied = Content(flow);
+		Edit(flow, "layout", { { "graph", "" } });
+		CHECK(Content(flow) == graphTidied);
 	}
 }

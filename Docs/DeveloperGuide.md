@@ -5240,7 +5240,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   comment nodes) are translucent boxes behind the nodes, their text's first line as a title: the title bar selects and
   drags them, a drag of a comment moves the nodes wholly inside it in the same `moveNodes`, a box selects them only when
   it holds them whole, and they copy and delete with the nodes; the Properties panel edits their text and size
-  (`setComment`). The canvas never changes the document: it asks for edits, at most one per frame, which the panel runs
+  (`setComment`). A node without a name of its own whose type takes an asset (a Clip node's clip) shows the asset's name
+  after its type's, "Clip · Walking_A", shortened to the title bar and renamed with the asset (the registry's
+  `GetMetadataVersion`, no layout rebuild). The Tidy button beside Frame all asks for one `layout`
+  (`AnimationGraphEdit::LayOutFlowGraph`: columns left of the results by the longest chain of links to them, each centered
+  on the results in the order of what its nodes feed, nodes feeding no result leftmost) and frames the result. The canvas never changes the document: it asks for edits, at most one per frame, which the panel runs
   as the person's animgraph commands; a drag moves the nodes on the canvas only and asks for one `moveNodes` when it
   ends, so it is one undo step. Its layout is cached per document version (the panel counts a new loaded controller as
   one), graph and font size, and a frame draws only the nodes and links in view; the mouse is tested against the links
@@ -5257,7 +5261,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   navigation bar: the root graph, then machines, states and transitions by name, each a link back) over the flow canvas
   or, for a machine, `UI/AnimationStateMachineCanvas` (the state machine half of `NodeGraph_View`): states as boxes (the
   entry state with a strip of the accent), an "Any state" box above them, transitions as arrows between box borders,
-  offset so that both directions show. A drag moves states (one `moveNodes`), Alt and a drag from a state or a drag from
+  offset so that both directions show; transitions from any state run along a lane under the "Any state" box and come
+  down into their target's top, or beside its column into its left side when a state is above it, so they cross no
+  state (`GetPath`). Tidy asks for one `layout {machine}` (`AnimationGraphEdit::LayOutStateMachine`: a column per
+  transition step from the entry state, transitions from any state counting none, states it does not reach in columns
+  after it; the entry state keeps the states' top-left corner, so tidying twice changes nothing). A drag moves states (one `moveNodes`), Alt and a drag from a state or a drag from
   the "Any state" box adds a transition `AnimationGraphEdit::CheckTransition` allows (green while it would, red
   otherwise), a double click opens a state's or transition's graph (and on the flow canvas a state machine node's
   states), and the menus add states, set the entry state, add a transition from any state and delete. A location that
