@@ -13,7 +13,9 @@
 
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -22,6 +24,7 @@
 #include <Strata/Scene/PrefabInstances.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -874,6 +877,87 @@ namespace Strata
 					return EditorCommandResult::Ok(std::move(result));
 				});
 			}, EditorCommandKind::Query, EditorCommandResults::Content, true }));
+
+		registry.Register(MayDefer({ "asset.modelNodes",
+			"The node hierarchy of a glTF model's file, for choosing the parts an import keeps: {nodes, unmatched, imported, leftOut}. nodes "
+			"go depth first, each {name, parent (its position in the list; null for roots), depth, mesh, camera, light, selection}: what an import "
+			"with the model's settings makes of it, imported, placed (only its transform, for imported nodes under it) or leftOut (with everything "
+			"under it). settings (IncludeNodes, ExcludeNodes: node names separated by commas, * and ? as wildcards) preview other lists before "
+			"asset.setImportSettings applies them; unmatched names their patterns that match no node. Reads the file in the background: answers in "
+			"a few frames.",
+			ObjectSchema({ { "asset", AssetSchema("Model asset of a .gltf or .glb file") },
+				{ "settings", ObjectSchema({ { "IncludeNodes", StringSchema("Import only these nodes, with everything under them (empty: every node)") },
+					{ "ExcludeNodes", StringSchema("Leave these nodes out, with everything under them") } }) } },
+				{ "asset" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = ResolveAsset(context, arguments, "asset", AssetType::Model);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				EditorAssetManager* assets = context.GetAssetManager();
+				const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(handle) : std::nullopt;
+				if (!metadata || metadata->IsSubAsset() || !dynamic_cast<const GltfImporter*>(assets->GetImporter(handle)))
+					return EditorCommandResult::Fail("Parameter 'asset' must name a glTF model file (.gltf or .glb)", EditorCommandError::InvalidParameters);
+				nlohmann::json settings = assets->GetImportSettings(handle);
+				if (const nlohmann::json* preview = JsonUtils::Find(parameters, "settings"))
+				{
+					if (!preview->is_object())
+						return EditorCommandResult::Fail("Parameter 'settings' must be an object", EditorCommandError::InvalidParameters);
+					for (const auto& [key, value] : preview->items())
+					{
+						if ((key != "IncludeNodes" && key != "ExcludeNodes") || !value.is_string())
+						{
+							return EditorCommandResult::Fail(fmt::format("Parameter 'settings' takes IncludeNodes and ExcludeNodes, as strings, not '{}'", key),
+								EditorCommandError::InvalidParameters);
+						}
+						settings[key] = value;
+					}
+				}
+
+				// The file is read and parsed on an I/O job; the poll answers once it is done.
+				struct NodesRead
+				{
+					std::atomic<bool> Done = false;
+					std::vector<GltfNodeInfo> Nodes;
+					std::vector<std::string> Unmatched;
+					std::string Error;
+				};
+				const Ref<NodesRead> read = CreateRef<NodesRead>();
+				JobSystem::SubmitIO([read, reader = assets->MakeProjectFileReader(assets->GetAbsolutePath(handle)), settings = std::move(settings)]()
+				{
+					const std::optional<std::vector<uint8_t>> bytes = reader();
+					if (!bytes)
+						read->Error = "The model's file cannot be read";
+					else if (GltfImporter::ReadNodes(*bytes, read->Nodes, &read->Error))
+						read->Unmatched = GltfImporter::SelectNodes(read->Nodes, settings);
+					read->Done.store(true, std::memory_order_release);
+				});
+				return EditorCommandResult::Defer([read](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					if (!context.GetAssetManager())
+						return EditorCommandResult::Fail("The project was closed before the model's file was read", EditorCommandError::Cancelled);
+					if (!read->Done.load(std::memory_order_acquire))
+						return std::nullopt;
+					if (!read->Error.empty())
+						return EditorCommandResult::Fail(read->Error);
+					nlohmann::json nodes = nlohmann::json::array();
+					uint32_t imported = 0;
+					uint32_t leftOut = 0;
+					for (const GltfNodeInfo& node : read->Nodes)
+					{
+						const char* selection = node.Selection == GltfNodeSelection::Imported ? "imported"
+							: node.Selection == GltfNodeSelection::Placed ? "placed" : "leftOut";
+						imported += node.Selection == GltfNodeSelection::Imported ? 1 : 0;
+						leftOut += node.Selection == GltfNodeSelection::LeftOut ? 1 : 0;
+						nodes.push_back({ { "name", node.Name },
+							{ "parent", node.Parent == GltfNodeInfo::c_NoParent ? nlohmann::json() : nlohmann::json(node.Parent) },
+							{ "depth", node.Depth }, { "mesh", node.Mesh }, { "camera", node.Camera }, { "light", node.Light }, { "selection", selection } });
+					}
+					return EditorCommandResult::Ok({ { "nodes", std::move(nodes) }, { "unmatched", read->Unmatched }, { "imported", imported },
+						{ "leftOut", leftOut } });
+				});
+			}, EditorCommandKind::Query }));
 
 		registry.Register(MayDefer({ "asset.import",
 			"Copies external files and folders into the project and imports them in the background: the editor keeps running, and the command answers "

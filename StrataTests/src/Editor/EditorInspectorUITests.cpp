@@ -628,6 +628,56 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["Scale"].get<double>() == doctest::Approx(0.01));
 	}
 
+	TEST_CASE("A model's import settings show its size under Scale and list its parts, whose check boxes leave them out")
+	{
+		// Tall enough for the Asset tab's Apply under the settings and the parts.
+		ImGuiHarness::Specification specification;
+		specification.DisplaySize = ImVec2(1600.0f, 2400.0f);
+		InspectorEditor editor(specification);
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("InspectorModelParts");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		REQUIRE(FileSystem::WriteBytes(root / "Figure.glb", Tests::CreateArmedFigureGlb()));
+		const nlohmann::json imported = editor.Run("asset.import", { { "file", FileSystem::ToUTF8(root / "Figure.glb") } });
+		const AssetHandle model = *UUIDFromJson(imported["asset"]);
+		editor.Context().SetInspectedAsset(model);
+		auto waitForText = [&](const char* probe, std::string_view text)
+		{
+			return Tests::WaitUntil([&]()
+			{
+				editor.Frames(1);
+				const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probe);
+				return item && item->Text.find(text) != std::string::npos;
+			}, std::chrono::seconds(30));
+		};
+		REQUIRE(waitForText("AssetInspector.Import.Size", "7 m"));
+		REQUIRE(waitForText("AssetInspector.Parts.Sword", "Imported"));
+		CHECK(editor.Probe("AssetInspector.Parts.Round_Shield").Text == "Imported");
+		CHECK(editor.Probe("AssetInspector.Parts.Hand").Text == "Imported");
+		CHECK(editor.Probe("AssetInspector.Parts").Text == "4 of 4");
+
+		// Clearing the sword edits the draft's Exclude Nodes; Apply imports the model without it.
+		REQUIRE(editor.Click("AssetInspector.Parts.Sword"));
+		editor.Frames(2);
+		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Left out");
+		CHECK(editor.Probe("AssetInspector.Parts").Text == "3 of 4");
+		CHECK(editor.Probe("AssetInspector.Apply").Enabled);
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		const bool applied = waitForText("AssetInspector.Import.Size", "4 m");
+		const std::optional<UI::ItemProbe::Item> size = UI::ItemProbe::Find("AssetInspector.Import.Size");
+		INFO((size ? size->Text : std::string("no size")));
+		INFO(editor.Run("asset.info", { { "asset", imported["asset"] } }).dump());
+		REQUIRE(applied);
+		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["ExcludeNodes"] == "Sword");
+		// Checking it again takes it out of the list.
+		REQUIRE(waitForText("AssetInspector.Parts.Sword", "Left out"));
+		REQUIRE(editor.Click("AssetInspector.Parts.Sword"));
+		editor.Frames(2);
+		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Imported");
+		REQUIRE(editor.Click("AssetInspector.Revert"));
+		editor.Frames(2);
+		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Left out");
+	}
+
 	TEST_CASE("A model dropped on the Content Browser whose size looks wrong is logged, toasted and shown in the Asset tab")
 	{
 		InspectorEditor editor;

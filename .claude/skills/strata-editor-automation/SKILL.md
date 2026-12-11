@@ -403,8 +403,9 @@ again, unless `"keepOnFailure": true`; the result lists `items` with their `asse
 settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Compression`, `Quality`, `MaxSize`,
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
-`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`; audio `LoadMode`; fonts and the engine's own files
-have none). `asset.setImportSettings {"asset", "settings":
+`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
+separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
+lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
 when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and

@@ -103,6 +103,11 @@ namespace Strata
 		return Add(std::move(name), PropertyType::Float, PropertyValue(defaultValue), min, max);
 	}
 
+	ImportSettingsBuilder& ImportSettingsBuilder::String(std::string name, std::string defaultValue)
+	{
+		return Add(std::move(name), PropertyType::String, PropertyValue(std::move(defaultValue)), 0.0f, 0.0f);
+	}
+
 	ImportSettingsBuilder& ImportSettingsBuilder::Enum(std::string name, const std::vector<std::string>& choices, std::string_view defaultValue)
 	{
 		ST_CORE_ASSERT(std::find(choices.begin(), choices.end(), defaultValue) != choices.end(), "Import setting '{}': the default '{}' is no choice", name,

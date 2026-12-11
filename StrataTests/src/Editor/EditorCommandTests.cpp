@@ -2,6 +2,7 @@
 
 #include "Animation/SkinnedGltf.h"
 
+#include "Editor/BoxModel.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -97,6 +98,56 @@ namespace
 
 TEST_SUITE("Editor.Commands")
 {
+	TEST_CASE("asset.modelNodes lists a model's parts and previews node lists; asset.info's bounds follow the parts kept")
+	{
+		CommandHarness harness;
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("EditorModelNodes") / "Game";
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" } });
+		REQUIRE(FileSystem::CreateDirectories(directory / "Assets" / "Models"));
+		REQUIRE(FileSystem::WriteBytes(directory / "Assets" / "Models" / "Figure.glb", Tests::CreateArmedFigureGlb()));
+		harness.Context.GetAssetManager()->Scan();
+
+		const nlohmann::json all = harness.Run("asset.modelNodes", { { "asset", "Models/Figure.glb" } });
+		REQUIRE(all["nodes"].size() == 4);
+		CHECK(all["nodes"][0] == nlohmann::json { { "name", "Knight" }, { "parent", nullptr }, { "depth", 0 }, { "mesh", true }, { "camera", false },
+			{ "light", false }, { "selection", "imported" } });
+		CHECK(all["nodes"][2]["name"] == "Sword");
+		CHECK(all["nodes"][2]["parent"] == 1);
+		CHECK(all["nodes"][2]["depth"] == 2);
+		CHECK(all["imported"] == 4);
+		CHECK(all["leftOut"] == 0);
+		CHECK(all["unmatched"].empty());
+		// A preview of other lists, before they apply.
+		const nlohmann::json preview = harness.Run("asset.modelNodes", { { "asset", "Models/Figure.glb" }, { "settings", { { "ExcludeNodes", "sword, axe" } } } });
+		CHECK(preview["nodes"][2]["selection"] == "leftOut");
+		CHECK(preview["nodes"][3]["selection"] == "imported");
+		CHECK(preview["unmatched"] == nlohmann::json { "axe" });
+		CHECK(harness.Run("asset.modelNodes", { { "asset", "Models/Figure.glb" }, { "settings", { { "IncludeNodes", "Round*" } } } })["nodes"][0]["selection"]
+			== "placed");
+		// Invalid requests fail without side effects.
+		CHECK(harness.Error("asset.modelNodes", { { "asset", "Models/Figure.glb" }, { "settings", { { "Scale", 2 } } } }).find("not 'Scale'")
+			!= std::string::npos);
+		CHECK(harness.Error("asset.modelNodes", { { "asset", "Models/Figure.glb" }, { "settings", { { "ExcludeNodes", 2 } } } }).find("as strings")
+			!= std::string::npos);
+		CHECK_FALSE(harness.Error("asset.modelNodes", { { "asset", UUIDToJson(BuiltinAssets::CubeMesh) } }).empty());
+
+		// The figure is 7 m wide with its sword and shield, 4 m without the sword, 1 m without either.
+		auto width = [&]()
+		{
+			const nlohmann::json info = harness.Run("asset.info", { { "asset", "Models/Figure.glb" } });
+			REQUIRE(info["bounds"].is_object());
+			return info["bounds"]["size"][0].get<double>();
+		};
+		CHECK(width() == doctest::Approx(7.0));
+		harness.Run("asset.setImportSettings", { { "asset", "Models/Figure.glb" }, { "settings", { { "ExcludeNodes", "Sword" } } } });
+		CHECK(width() == doctest::Approx(4.0));
+		harness.Run("asset.setImportSettings", { { "asset", "Models/Figure.glb" }, { "settings", { { "ExcludeNodes", "Sword, *shield" } } } });
+		CHECK(width() == doctest::Approx(1.0));
+		const nlohmann::json applied = harness.Run("asset.modelNodes", { { "asset", "Models/Figure.glb" } });
+		CHECK(applied["leftOut"] == 2);
+		CHECK(applied["nodes"][1]["selection"] == "imported"); // The hand holds nothing more, but stays
+	}
+
 	TEST_CASE("asset.info gives the bounds of meshes, models (at their import scale, standing) and prefabs")
 	{
 		CommandHarness harness;

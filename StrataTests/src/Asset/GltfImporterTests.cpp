@@ -1489,6 +1489,164 @@ TEST_SUITE("Asset.Gltf")
 		CHECK_FALSE(importer.FindExternalFiles(std::vector<uint8_t> { 'n', 'o' }, files, &error));
 	}
 
+	TEST_CASE("Node patterns match names with wildcards in either case and select the nodes under them")
+	{
+		CHECK(GltfImporter::MatchNodePattern("*shield", "Round_Shield"));
+		CHECK(GltfImporter::MatchNodePattern("1H_Sword", "1h_sword"));
+		CHECK_FALSE(GltfImporter::MatchNodePattern("1H_Sword", "1H_Sword_Offhand"));
+		CHECK(GltfImporter::MatchNodePattern("1H_Sword*", "1H_Sword_Offhand"));
+		CHECK(GltfImporter::MatchNodePattern("?H_*", "2H_Sword"));
+		CHECK(GltfImporter::MatchNodePattern("*", ""));
+		CHECK_FALSE(GltfImporter::MatchNodePattern("", "a"));
+		CHECK(GltfImporter::MatchNodePattern("a*b*c", "aXbYbZc"));
+		CHECK_FALSE(GltfImporter::MatchNodePattern("a*b*c", "aXbYbZ"));
+		CHECK(GltfImporter::MatchNodePattern("**a**", "bab"));
+		CHECK_FALSE(GltfImporter::MatchNodePattern("a?", "a"));
+
+		CHECK(GltfImporter::ParseNodePatterns(" a, b ,,a,\tc*\n") == std::vector<std::string> { "a", "b", "c*" });
+		CHECK(GltfImporter::ParseNodePatterns("").empty());
+		CHECK(GltfImporter::ParseNodePatterns(" , ,").empty());
+		bool ignored = true;
+		CHECK(GltfImporter::ParseNodePatterns("Sword", &ignored).size() == 1);
+		CHECK_FALSE(ignored);
+		std::string many;
+		for (int index = 0; index < 300; index++)
+			many += fmt::format("Node{},", index);
+		CHECK(GltfImporter::ParseNodePatterns(many, &ignored).size() == GltfImporter::c_MaxNodePatterns);
+		CHECK(ignored);
+		CHECK(GltfImporter::ParseNodePatterns(std::string(GltfImporter::c_MaxNodePatternLength + 1, 'x') + ",Sword", &ignored) == std::vector<std::string> { "Sword" });
+		CHECK(ignored);
+
+		// Rig > Hand > (Sword, Round_Shield); Rig > Body.
+		const std::vector<GltfNodeInfo> figure = {
+			{ .Name = "Rig", .Index = 0, .Parent = GltfNodeInfo::c_NoParent, .Depth = 0 },
+			{ .Name = "Hand", .Index = 1, .Parent = 0, .Depth = 1 },
+			{ .Name = "Sword", .Index = 2, .Parent = 1, .Depth = 2, .Mesh = true },
+			{ .Name = "Round_Shield", .Index = 3, .Parent = 1, .Depth = 2, .Mesh = true },
+			{ .Name = "Body", .Index = 4, .Parent = 0, .Depth = 1, .Mesh = true } };
+		using Selection = GltfNodeSelection;
+		auto select = [&](std::vector<std::string> include, std::vector<std::string> exclude, std::vector<std::string> unmatched)
+		{
+			std::vector<GltfNodeInfo> nodes = figure;
+			CHECK(GltfImporter::SelectNodes(nodes, include, exclude) == unmatched);
+			std::vector<Selection> selections;
+			for (const GltfNodeInfo& node : nodes)
+				selections.push_back(node.Selection);
+			return selections;
+		};
+		CHECK(select({}, {}, {}) == std::vector<Selection>(5, Selection::Imported));
+		CHECK(select({}, { "*shield" }, {}) == std::vector<Selection> { Selection::Imported, Selection::Imported, Selection::Imported, Selection::LeftOut,
+			Selection::Imported });
+		// Included nodes keep what is under them; their ancestors only place them.
+		CHECK(select({ "Sword" }, {}, {}) == std::vector<Selection> { Selection::Placed, Selection::Placed, Selection::Imported, Selection::LeftOut,
+			Selection::LeftOut });
+		CHECK(select({ "Hand" }, { "Sword", "Missing" }, { "Missing" }) == std::vector<Selection> { Selection::Placed, Selection::Imported,
+			Selection::LeftOut, Selection::Imported, Selection::LeftOut });
+		// Exclusion wins, also over what an included node holds.
+		CHECK(select({ "Sword" }, { "Hand" }, {}) == std::vector<Selection>(5, Selection::LeftOut));
+		CHECK(select({ "Nothing*" }, {}, { "Nothing*" }) == std::vector<Selection>(5, Selection::LeftOut));
+		// As import settings: values that are no strings name nothing.
+		std::vector<GltfNodeInfo> nodes = figure;
+		CHECK(GltfImporter::SelectNodes(nodes, nlohmann::json { { "ExcludeNodes", "body, hand" }, { "IncludeNodes", 3 } }).empty());
+		CHECK(nodes[0].Selection == Selection::Imported);
+		CHECK(nodes[2].Selection == Selection::LeftOut);
+		CHECK(nodes[4].Selection == Selection::LeftOut);
+	}
+
+	TEST_CASE("Include Nodes and Exclude Nodes leave parts of a model out at import, with what is under them")
+	{
+		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfNodeFilters");
+		const std::vector<uint8_t> file = CreateGltf({});
+		// The file's nodes, as asset.modelNodes lists them: Body (with Lamp under it), Cam and Strip.
+		std::vector<GltfNodeInfo> nodes;
+		std::string error;
+		REQUIRE_MESSAGE(GltfImporter::ReadNodes(file, nodes, &error), error);
+		REQUIRE(nodes.size() == 4);
+		CHECK(nodes[0].Name == "Body");
+		CHECK(nodes[0].Mesh);
+		CHECK(nodes[1].Name == "Lamp");
+		CHECK(nodes[1].Parent == 0);
+		CHECK(nodes[1].Depth == 1);
+		CHECK(nodes[1].Light);
+		CHECK(nodes[2].Name == "Cam");
+		CHECK(nodes[2].Camera);
+		CHECK(nodes[3].Name == "Strip");
+		CHECK(nodes[3].Parent == GltfNodeInfo::c_NoParent);
+		const std::vector<uint8_t> garbage = { 'n', 'o', 't', ' ', 'g', 'l', 'T', 'F' };
+		CHECK_FALSE(GltfImporter::ReadNodes(garbage, nodes, &error));
+		CHECK_FALSE(error.empty());
+
+		Entity root;
+		// The strip is left out, and its mesh is not imported.
+		const ImportOutput noStrip = RunImport(assets, "NoStrip.gltf", file, { { "ExcludeNodes", "strip" } });
+		REQUIRE_MESSAGE(noStrip.Success, noStrip.Error);
+		CHECK(noStrip.Find("Mesh/0"));
+		CHECK_FALSE(noStrip.Find("Mesh/1"));
+		Ref<Scene> scene = InstantiateModel(noStrip, root);
+		CHECK(FindChild(FindChild(root, "Body"), "Lamp"));
+		CHECK(FindChild(root, "Cam"));
+		CHECK_FALSE(FindChild(root, "Strip"));
+		CHECK_FALSE(HasWarningContaining(noStrip.Result, "matches no node"));
+
+		// A left-out node takes what is under it; a pattern that matches nothing warns.
+		const ImportOutput noBody = RunImport(assets, "NoBody.gltf", file, { { "ExcludeNodes", " B*dy , nothing*" } });
+		REQUIRE_MESSAGE(noBody.Success, noBody.Error);
+		scene = InstantiateModel(noBody, root);
+		CHECK_FALSE(FindChild(root, "Body"));
+		CHECK(root.GetChildren().size() == 2);
+		CHECK_FALSE(noBody.Find("Mesh/0"));
+		CHECK(noBody.Find("Mesh/1"));
+		CHECK(HasWarningContaining(noBody.Result, "\"nothing*\" matches no node"));
+
+		// Only the lamp: its parent keeps its transform, not its mesh.
+		const ImportOutput lampOnly = RunImport(assets, "LampOnly.gltf", file, { { "IncludeNodes", "Lamp" } });
+		REQUIRE_MESSAGE(lampOnly.Success, lampOnly.Error);
+		scene = InstantiateModel(lampOnly, root);
+		REQUIRE(root.GetChildren().size() == 1);
+		const Entity body = FindChild(root, "Body");
+		REQUIRE(body);
+		CHECK_FALSE(body.HasComponent<MeshRendererComponent>());
+		CHECK(body.GetComponent<TransformComponent>().Translation == glm::vec3(1.0f, 2.0f, 3.0f));
+		const Entity lamp = FindChild(body, "Lamp");
+		REQUIRE(lamp);
+		CHECK(lamp.HasComponent<PointLightComponent>());
+		CHECK_FALSE(lampOnly.Find("Mesh/"));
+
+		// Exclusion wins over inclusion.
+		const ImportOutput bodyAlone = RunImport(assets, "BodyAlone.gltf", file, { { "IncludeNodes", "Body" }, { "ExcludeNodes", "Lamp" } });
+		REQUIRE_MESSAGE(bodyAlone.Success, bodyAlone.Error);
+		scene = InstantiateModel(bodyAlone, root);
+		REQUIRE(FindChild(root, "Body"));
+		CHECK(FindChild(root, "Body").HasComponent<MeshRendererComponent>());
+		CHECK(FindChild(root, "Body").GetChildren().empty());
+		CHECK(root.GetChildren().size() == 1);
+
+		// Everything left out: an empty model, which says so.
+		const ImportOutput empty = RunImport(assets, "Empty.gltf", file, { { "ExcludeNodes", "*" } });
+		REQUIRE_MESSAGE(empty.Success, empty.Error);
+		scene = InstantiateModel(empty, root);
+		CHECK(root.GetChildren().empty());
+		CHECK(HasWarningContaining(empty.Result, "leave out every node"));
+
+		// A value that is no string is ignored, with a warning.
+		const ImportOutput number = RunImport(assets, "Number.gltf", file, { { "ExcludeNodes", 5 } });
+		REQUIRE_MESSAGE(number.Success, number.Error);
+		scene = InstantiateModel(number, root);
+		CHECK(root.GetChildren().size() == 3);
+		CHECK(HasWarningContaining(number.Result, "ExcludeNodes must be node names"));
+
+		// The settings are described for editors and agents.
+		GltfImporter importer;
+		const nlohmann::json defaults = importer.GetDefaultSettings("Model.gltf");
+		CHECK(defaults["IncludeNodes"] == "");
+		CHECK(defaults["ExcludeNodes"] == "");
+		const std::vector<PropertyInfo> properties = importer.GetSettingsProperties();
+		CHECK(std::count_if(properties.begin(), properties.end(), [](const PropertyInfo& property)
+		{
+			return (property.Name == "IncludeNodes" || property.Name == "ExcludeNodes") && property.Type == PropertyType::String;
+		}) == 2);
+	}
+
 	TEST_CASE("A cancelled import stops at its next check and fails")
 	{
 		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfCancel") / "Assets";
@@ -1544,5 +1702,66 @@ TEST_SUITE("Asset.Gltf")
 			return subAsset.Type == AssetType::Texture || subAsset.Type == AssetType::Mesh;
 		}));
 		CHECK(stopped.Data.empty());
+	}
+}
+
+TEST_SUITE("Asset.Gltf.Sweep")
+{
+	TEST_CASE("Damaged node lists in a model's settings import it, never fail or crash")
+	{
+		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfNodeFilterSweep");
+		const std::vector<uint8_t> file = CreateGltf({});
+		std::vector<GltfNodeInfo> listed;
+		REQUIRE(GltfImporter::ReadNodes(file, listed));
+		// Random lists of the characters that mean something (separators, wildcards, spaces) and of others (control bytes,
+		// broken UTF-8, the nodes' letters), some long; and values that are no strings.
+		const std::string alphabet = std::string("*?,, \t\nBodyLampCamStrip") + '\0' + "\x80\xC3\xFF";
+		uint64_t state = 0x9E3779B97F4A7C15ull;
+		auto next = [&state]()
+		{
+			state ^= state << 13;
+			state ^= state >> 7;
+			state ^= state << 17;
+			return state;
+		};
+		auto randomList = [&]()
+		{
+			std::string list;
+			const size_t length = next() % 8 == 0 ? 4096 : next() % 40;
+			for (size_t index = 0; index < length; index++)
+				list.push_back(alphabet[next() % alphabet.size()]);
+			return list;
+		};
+		const std::vector<nlohmann::json> notStrings = { nullptr, 5, -1.5, true, nlohmann::json::array({ "Body" }), nlohmann::json::object() };
+		const uint32_t iterations = Tests::SelectSweepIterations(48, 1024);
+		for (uint32_t iteration = 0; iteration < iterations; iteration++)
+		{
+			CAPTURE(iteration);
+			nlohmann::json settings = { { "IncludeNodes", randomList() }, { "ExcludeNodes", randomList() } };
+			if (iteration % 5 == 0)
+				settings[iteration % 2 ? "IncludeNodes" : "ExcludeNodes"] = notStrings[(iteration / 5) % notStrings.size()];
+			CAPTURE(settings.dump(-1, ' ', true, nlohmann::json::error_handler_t::replace));
+			const ImportOutput output = RunImport(assets, "Figure.gltf", file, settings);
+			REQUIRE_MESSAGE(output.Success, output.Error);
+			// The model holds what the selection keeps, never more.
+			std::vector<GltfNodeInfo> nodes = listed;
+			GltfImporter::SelectNodes(nodes, settings);
+			size_t kept = 0;
+			for (const GltfNodeInfo& node : nodes)
+				kept += node.Selection != GltfNodeSelection::LeftOut ? 1 : 0;
+			Entity root;
+			Ref<Scene> scene = InstantiateModel(output, root);
+			size_t entities = 0;
+			std::vector<Entity> stack = root.GetChildren();
+			while (!stack.empty())
+			{
+				const Entity entity = stack.back();
+				stack.pop_back();
+				entities++;
+				for (Entity child : entity.GetChildren())
+					stack.push_back(child);
+			}
+			CHECK(entities == kept);
+		}
 	}
 }

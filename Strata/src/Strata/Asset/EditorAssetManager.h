@@ -266,6 +266,10 @@ namespace Strata
 
 		// Source file of an asset (sub-assets: their parent's file). Empty for unknown and built-in assets. Thread-safe.
 		std::filesystem::path GetAbsolutePath(AssetHandle handle) const;
+		// A function that reads a file of the project under the shared file lock, as imports read it (so that moving or
+		// deleting it never fails because of the read): for a job, which may call it after the manager closed (it reads
+		// nothing then). Null when the file cannot be read. Thread-safe.
+		std::function<std::optional<std::vector<uint8_t>>()> MakeProjectFileReader(const std::filesystem::path& absolutePath) const;
 		// Thread-safe. Accepts absolute paths inside the asset directory.
 		AssetHandle FindAssetByAbsolutePath(const std::filesystem::path& path) const;
 		// Import state of a source asset (sub-assets report their parent's).

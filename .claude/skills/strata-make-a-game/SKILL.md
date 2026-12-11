@@ -108,6 +108,9 @@ Design the code for verification before writing it:
     m tall; a model 100 times too large was authored in centimeters: set its import `Scale` (`asset.setImportSettings
     {"asset", "settings": {"Scale": 0.01}}`). The scale is baked into the model's content (the root keeps scale 1), and
     instances placed before keep their size.
+  - Parts: a character pack's figure often holds every weapon it can carry. `asset.modelNodes {"asset"}` lists the
+    model's nodes; `asset.setImportSettings {"asset", "settings": {"ExcludeNodes": "1H_Sword_Offhand, *_Shield"}}`
+    imports it without them (names separated by commas, `*` and `?` as wildcards; `IncludeNodes` keeps only those named).
   - Facing: glTF models face +Z, while `GetForward()` (cameras, lights, scripts) is -Z. A character that walks
     backwards needs its facing computed for +Z (below) or a child entity turned 180 degrees holding the model.
   - Textures: normal maps and roughness maps import by their name tokens (`_normal`, `_n`, `_rough`...); `material.get`

@@ -21,6 +21,7 @@
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Audio/AudioClip.h>
 #include <Strata/Audio/AudioClipAsset.h>
 #include <Strata/Audio/AudioEngine.h>
@@ -33,14 +34,19 @@
 #include <Strata/World/WorldAsset.h>
 
 #include <imgui.h>
+#include <imgui_internal.h> // ImGuiItemFlags_MixedValue: a part kept only as the place of others
 #include <nlohmann/json.hpp>
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Strata
 {
@@ -442,9 +448,18 @@ namespace Strata
 				}
 				ImGui::EndDisabled();
 				UI::ItemProbe::Record(probe + ".Active", inactive.empty(), 0, inactive);
+				// A model's size beside its Scale: what checking units looks at.
+				if (property.Name == "Scale" && metadata.Type == AssetType::Model)
+					DrawImportedSize(context, assets, metadata);
 			}
 			ImGui::EndDisabled();
 			UI::EndPropertyTable();
+		}
+		if (metadata.Type == AssetType::Model && dynamic_cast<const GltfImporter*>(&importer))
+		{
+			ImGui::BeginDisabled(importing);
+			DrawModelParts(panelContext, assets, metadata);
+			ImGui::EndDisabled();
 		}
 
 		// Revert and Apply at the right; what the import does at the left.
@@ -677,6 +692,8 @@ namespace Strata
 			return view;
 		}
 		const glm::vec3 size = measured.Bounds.Max - measured.Bounds.Min;
+		view.Measured = true;
+		view.Size = size;
 		view.SizeText = ModelSize::FormatSize(size);
 		view.Warning = ModelSize::Check(size, JsonUtils::GetFloat(assets.GetImportSettings(handle), "Scale", 1.0f));
 		if (view.Warning && view.Warning->SuggestedScale)
@@ -686,6 +703,221 @@ namespace Strata
 				ModelSize::FormatScale(*view.Warning->SuggestedScale), ModelSize::FormatSize(size * view.Warning->ScaleFactor));
 		}
 		return view;
+	}
+
+	void AssetInspectorPanel::DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		const ModelSizeView& view = GetModelSize(context, assets, metadata.Handle);
+		const float saved = JsonUtils::GetFloat(m_Draft.Saved, "Scale", 1.0f);
+		const float edited = JsonUtils::GetFloat(m_Draft.Edited, "Scale", 1.0f);
+		ImportedSizeText& text = m_ImportedSize;
+		if (text.Handle != metadata.Handle || text.SizeText != view.SizeText || text.Saved != saved || text.Edited != edited)
+		{
+			text = { metadata.Handle, view.SizeText, saved, edited, view.SizeText };
+			// The scale is baked into the content, so the size follows it in proportion.
+			if (view.Measured && edited != saved && saved > 0.0f && std::isfinite(edited) && edited > 0.0f)
+				text.Text = fmt::format("{} after Apply", ModelSize::FormatSize(view.Size * (edited / saved)));
+		}
+		UI::PropertyLabel("Size", "Width, height and depth of what an instance draws, in metres, at this Scale and with the parts listed "
+			"under Parts", "AssetInspector.Import.Size");
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(text.Text.c_str());
+		UI::ItemProbe::Record("AssetInspector.Import.Size", true, 0, text.Text);
+	}
+
+	void AssetInspectorPanel::DrawModelParts(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)
+	{
+		EditorContext& context = panelContext.Context;
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		ModelParts& parts = *m_Parts;
+
+		// The file's nodes, read again when the model or its file changes.
+		const uint64_t stamp = assets.GetContentStamp(metadata.Handle);
+		if (parts.Asset != metadata.Handle || parts.Stamp != stamp)
+		{
+			const uint64_t request = parts.Request + 1;
+			parts = ModelParts {};
+			parts.Asset = metadata.Handle;
+			parts.Stamp = stamp;
+			parts.Request = request;
+			parts.Reading = true;
+			panelContext.Runner.Run(context, panelContext.Commands, "asset.modelNodes", { { "asset", UUIDToJson(metadata.Handle) } },
+				[state = m_Parts, request](const EditorCommandResult& result)
+			{
+				if (state->Request != request)
+					return;
+				state->Reading = false;
+				if (!result.Success)
+				{
+					state->Error = result.Error;
+					return;
+				}
+				const nlohmann::json* nodes = JsonUtils::Find(result.Value, "nodes");
+				if (!nodes || !nodes->is_array())
+					return;
+				for (const nlohmann::json& entry : *nodes)
+				{
+					GltfNodeInfo& node = state->Nodes.emplace_back();
+					node.Name = JsonUtils::GetString(entry, "name", "");
+					const nlohmann::json* parent = JsonUtils::Find(entry, "parent");
+					node.Parent = parent && parent->is_number_unsigned() ? parent->get<uint32_t>() : GltfNodeInfo::c_NoParent;
+					node.Depth = static_cast<uint32_t>(JsonUtils::GetUInt(entry, "depth", 0));
+					node.Mesh = JsonUtils::GetBool(entry, "mesh", false);
+					node.Camera = JsonUtils::GetBool(entry, "camera", false);
+					node.Light = JsonUtils::GetBool(entry, "light", false);
+				}
+				// Nodes with something to draw, or with such nodes under them, are listed (children come after their parents).
+				const size_t count = state->Nodes.size();
+				state->Listed.assign(count, 0);
+				state->HasChildren.assign(count, 0);
+				state->Collapsed.assign(count, 0);
+				for (size_t index = count; index > 0; index--)
+				{
+					const GltfNodeInfo& node = state->Nodes[index - 1];
+					if (node.Mesh || node.Camera || node.Light)
+						state->Listed[index - 1] = 1;
+					if (state->Listed[index - 1] && node.Parent < index - 1)
+					{
+						state->Listed[node.Parent] = 1;
+						state->HasChildren[node.Parent] = 1;
+					}
+				}
+			});
+		}
+
+		// What the draft's node lists make of the nodes.
+		const std::string include = JsonUtils::GetString(m_Draft.Edited, "IncludeNodes", "");
+		const std::string exclude = JsonUtils::GetString(m_Draft.Edited, "ExcludeNodes", "");
+		const std::string selectedFor = include + '\n' + exclude;
+		if (!parts.Reading && parts.SelectedFor != selectedFor)
+		{
+			parts.SelectedFor = selectedFor;
+			GltfImporter::SelectNodes(parts.Nodes, m_Draft.Edited);
+			parts.Imported = 0;
+			parts.ListedCount = 0;
+			for (size_t index = 0; index < parts.Nodes.size(); index++)
+			{
+				if (!parts.Listed[index])
+					continue;
+				parts.ListedCount++;
+				parts.Imported += parts.Nodes[index].Selection == GltfNodeSelection::Imported ? 1 : 0;
+			}
+			parts.Summary = fmt::format("{} of {}", parts.Imported, parts.ListedCount);
+		}
+		if (parts.RowsStale && !parts.Reading)
+		{
+			parts.Rows.clear();
+			uint32_t hiddenBelow = std::numeric_limits<uint32_t>::max(); // Rows deeper than a collapsed node are hidden
+			for (size_t index = 0; index < parts.Nodes.size(); index++)
+			{
+				const GltfNodeInfo& node = parts.Nodes[index];
+				if (node.Depth > hiddenBelow)
+					continue;
+				hiddenBelow = std::numeric_limits<uint32_t>::max();
+				if (!parts.Listed[index])
+					continue;
+				parts.Rows.push_back(static_cast<uint32_t>(index));
+				if (parts.Collapsed[index])
+					hiddenBelow = node.Depth;
+			}
+			parts.RowsStale = false;
+		}
+
+		ImGui::Spacing();
+		if (!UI::SectionHeader("AssetInspector.Parts", (std::string(Icons::Boxes) + "  Parts").c_str(), ImGuiTreeNodeFlags_DefaultOpen, parts.Summary))
+			return;
+		if (parts.Reading || !parts.Error.empty() || parts.Rows.empty())
+		{
+			const char* message = parts.Reading ? "Reading the model's nodes..." : !parts.Error.empty() ? parts.Error.c_str() : "The model draws nothing";
+			ImGui::PushStyleColor(ImGuiCol_Text, parts.Error.empty() ? colors.TextSecondary : colors.Error);
+			ImGui::TextWrapped("%s", message);
+			ImGui::PopStyleColor();
+			UI::ItemProbe::Record("AssetInspector.Parts.Message", true, 0, message);
+			return;
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+		ImGui::TextWrapped("Clear a part to leave it out of the import (Exclude Nodes), then Apply.");
+		ImGui::PopStyleColor();
+
+		// A scrolling list of at most 14 rows; only the rows in view are drawn.
+		const float rowHeight = ImGui::GetFrameHeightWithSpacing();
+		const float height = rowHeight * std::min(static_cast<float>(parts.Rows.size()), 14.0f) + ImGui::GetStyle().WindowPadding.y * 2.0f;
+		if (ImGui::BeginChild("Parts", ImVec2(-FLT_MIN, height), ImGuiChildFlags_Borders))
+		{
+			const float indent = ImGui::GetFontSize();
+			const float startX = ImGui::GetCursorPosX();
+			const std::vector<std::string> excluded = GltfImporter::ParseNodePatterns(exclude);
+			ImGuiListClipper clipper;
+			clipper.Begin(static_cast<int>(parts.Rows.size()), rowHeight);
+			std::optional<std::pair<std::string, bool>> toggle; // A node name and whether it goes into Exclude Nodes
+			while (clipper.Step())
+			{
+				for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+				{
+					const uint32_t index = parts.Rows[static_cast<size_t>(row)];
+					const GltfNodeInfo& node = parts.Nodes[index];
+					ImGui::PushID(static_cast<int>(index));
+					ImGui::SetCursorPosX(startX + indent * static_cast<float>(node.Depth));
+					if (parts.HasChildren[index])
+					{
+						const bool collapsed = parts.Collapsed[index] != 0;
+						if (UI::IconButton("Expand", collapsed ? Icons::ChevronRight : Icons::ChevronDown, collapsed ? "Show the parts under it" : "Hide the parts under it"))
+						{
+							parts.Collapsed[index] = collapsed ? 0 : 1;
+							parts.RowsStale = true;
+						}
+					}
+					else
+					{
+						ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+					}
+					ImGui::SameLine();
+					// Clearing an imported node adds its name to Exclude Nodes; checking one listed there removes it. Nodes a
+					// wildcard, Include Nodes or a parent leave out change through those lists.
+					const bool imported = node.Selection == GltfNodeSelection::Imported;
+					const bool listed = std::find(excluded.begin(), excluded.end(), node.Name) != excluded.end();
+					const bool hasComma = node.Name.find(',') != std::string::npos;
+					const bool canToggle = !hasComma && (imported || listed);
+					std::string reason;
+					if (hasComma)
+						reason = "Its name holds a comma, which separates the names of Exclude Nodes";
+					else if (!canToggle)
+						reason = node.Selection == GltfNodeSelection::Placed ? "Kept only as the place of the parts under it (Include Nodes)"
+							: "Left out by Include Nodes, a pattern of Exclude Nodes or a part above it";
+					bool checked = imported;
+					ImGui::BeginDisabled(!canToggle);
+					if (node.Selection == GltfNodeSelection::Placed)
+						ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
+					if (ImGui::Checkbox("##Import", &checked))
+						toggle = std::make_pair(node.Name, !checked);
+					if (node.Selection == GltfNodeSelection::Placed)
+						ImGui::PopItemFlag();
+					ImGui::EndDisabled();
+					if (!reason.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+						ImGui::SetTooltip("%s", reason.c_str());
+					const char* selectionText = imported ? "Imported" : node.Selection == GltfNodeSelection::Placed ? "Placed" : "Left out";
+					UI::ItemProbe::Record("AssetInspector.Parts." + node.Name, canToggle, 0, selectionText);
+					ImGui::SameLine();
+					const char* icon = node.Mesh ? Icons::Box : node.Camera ? Icons::Camera : node.Light ? Icons::Lightbulb : Icons::Folder;
+					ImGui::AlignTextToFramePadding();
+					ImGui::TextColored(imported ? colors.Text : colors.TextSecondary, "%s  %s", icon, node.Name.c_str());
+					ImGui::PopID();
+				}
+			}
+			if (toggle)
+			{
+				std::vector<std::string> names = excluded;
+				if (toggle->second)
+					names.push_back(toggle->first);
+				else
+					names.erase(std::remove(names.begin(), names.end(), toggle->first), names.end());
+				std::string list;
+				for (const std::string& name : names)
+					list += (list.empty() ? "" : ", ") + name;
+				m_Draft.Edited["ExcludeNodes"] = list;
+			}
+		}
+		ImGui::EndChild();
 	}
 
 	void AssetInspectorPanel::DrawModelSize(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata)

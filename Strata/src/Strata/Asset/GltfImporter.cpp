@@ -82,7 +82,31 @@ namespace Strata
 			uint32_t MaxTextureSize = 0;
 			TextureCompression Compression = TextureCompression::Auto; // Of the model's textures
 			TextureQuality Quality = TextureQuality::High;
+			std::vector<std::string> IncludeNodes; // GltfImporter::SelectNodes
+			std::vector<std::string> ExcludeNodes;
 		};
+
+		// The patterns of a node list setting; a value that is no string reads as none (with a warning when asked for).
+		std::vector<std::string> ReadNodePatterns(const nlohmann::json& settings, const char* key, std::vector<std::string>* warnings)
+		{
+			const nlohmann::json* value = JsonUtils::Find(settings, key);
+			if (!value)
+				return {};
+			if (!value->is_string())
+			{
+				if (warnings)
+					warnings->push_back(fmt::format("{} must be node names separated by commas; ignored", key));
+				return {};
+			}
+			bool ignored = false;
+			std::vector<std::string> patterns = GltfImporter::ParseNodePatterns(value->get_ref<const std::string&>(), &ignored);
+			if (ignored && warnings)
+			{
+				warnings->push_back(fmt::format("{}: only the first {} names of at most {} characters are used", key, GltfImporter::c_MaxNodePatterns,
+					GltfImporter::c_MaxNodePatternLength));
+			}
+			return patterns;
+		}
 
 		ImportSettings ReadSettings(const nlohmann::json& json, std::vector<std::string>& warnings)
 		{
@@ -116,6 +140,8 @@ namespace Strata
 				else
 					warnings.push_back("TextureQuality must be High or Fast; using High");
 			}
+			settings.IncludeNodes = ReadNodePatterns(json, "IncludeNodes", &warnings);
+			settings.ExcludeNodes = ReadNodePatterns(json, "ExcludeNodes", &warnings);
 			return settings;
 		}
 
@@ -200,6 +226,73 @@ namespace Strata
 			std::free(data);
 		}
 
+		// A node's name as its entity is named.
+		std::string GetNodeName(const char* name, cgltf_size index)
+		{
+			return name && name[0] ? std::string(name) : fmt::format("Node{}", index);
+		}
+
+		// The nodes the model's hierarchy starts from: the scene's (or, without one, every node without a parent).
+		std::vector<const cgltf_node*> FindRootNodes(const cgltf_data& data)
+		{
+			std::vector<const cgltf_node*> roots;
+			const cgltf_scene* gltfScene = data.scene ? data.scene : (data.scenes_count > 0 ? &data.scenes[0] : nullptr);
+			if (gltfScene)
+			{
+				for (cgltf_size index = 0; index < gltfScene->nodes_count; index++)
+					roots.push_back(gltfScene->nodes[index]);
+			}
+			else
+			{
+				for (cgltf_size index = 0; index < data.nodes_count; index++)
+				{
+					if (!data.nodes[index].parent)
+						roots.push_back(&data.nodes[index]);
+				}
+			}
+			return roots;
+		}
+
+		// The hierarchy in the order the import walks it (GltfImport::AddHierarchy): depth first from the roots, each node once
+		// (a node listed again is skipped), no deeper than c_MaxHierarchyDepth levels (deeper files fail to import).
+		std::vector<GltfNodeInfo> ListNodes(const cgltf_data& data)
+		{
+			struct PendingNode
+			{
+				const cgltf_node* Node;
+				uint32_t Parent;
+				uint32_t Depth;
+			};
+			std::vector<GltfNodeInfo> nodes;
+			std::vector<PendingNode> stack;
+			const std::vector<const cgltf_node*> roots = FindRootNodes(data);
+			for (auto it = roots.rbegin(); it != roots.rend(); ++it)
+				stack.push_back(PendingNode { *it, GltfNodeInfo::c_NoParent, 0 });
+			std::vector<uint8_t> visited(data.nodes_count, 0);
+			while (!stack.empty())
+			{
+				const PendingNode pending = stack.back();
+				stack.pop_back();
+				const cgltf_size index = cgltf_node_index(&data, pending.Node);
+				if (index >= data.nodes_count || visited[index] || pending.Depth >= c_MaxHierarchyDepth)
+					continue;
+				visited[index] = 1;
+				const cgltf_node& node = *pending.Node;
+				GltfNodeInfo& info = nodes.emplace_back();
+				info.Name = GetNodeName(node.name, index);
+				info.Index = static_cast<uint32_t>(index);
+				info.Parent = pending.Parent;
+				info.Depth = pending.Depth;
+				info.Mesh = node.mesh != nullptr;
+				info.Camera = node.camera != nullptr;
+				info.Light = node.light != nullptr;
+				const uint32_t row = static_cast<uint32_t>(nodes.size() - 1);
+				for (cgltf_size child = node.children_count; child > 0; child--)
+					stack.push_back(PendingNode { node.children[child - 1], row, pending.Depth + 1 });
+			}
+			return nodes;
+		}
+
 		struct CgltfDataDeleter
 		{
 			void operator()(cgltf_data* data) const { cgltf_free(data); }
@@ -255,6 +348,8 @@ namespace Strata
 				{
 					if (m_Context.IsCancelled())
 						return Fail(outError, "cancelled");
+					if (m_MeshLeftOut[index])
+						continue;
 					// One mesh per skin it is drawn with (glTF lets nodes draw a mesh with different skins, or without one).
 					const std::vector<const cgltf_skin*>& skins = m_MeshSkins[index];
 					for (size_t use = 0; use < skins.size(); use++)
@@ -325,6 +420,7 @@ namespace Strata
 				std::string structureError;
 				if (!DecodeCompressedViews(structureError) || !ValidateLayout(structureError))
 					return Fail(outError, structureError);
+				SelectNodes();
 				CollectMeshSkins();
 				if (!ValidateGeometryBudget(structureError) || !ValidateHierarchy(structureError))
 					return Fail(outError, structureError);
@@ -527,6 +623,8 @@ namespace Strata
 				uint64_t elements = 0;
 				for (cgltf_size meshIndex = 0; meshIndex < m_Data->meshes_count; meshIndex++)
 				{
+					if (m_MeshLeftOut[meshIndex])
+						continue;
 					const cgltf_mesh& mesh = m_Data->meshes[meshIndex];
 					// At most one per skin plus one without: bounded by the file's skins, so the product cannot overflow.
 					const uint64_t uses = m_MeshSkins[meshIndex].size();
@@ -938,25 +1036,32 @@ namespace Strata
 			// Skeleton and skins
 			////////////////////////////////////////////////////////////////////////////////
 
-			// The nodes the model's hierarchy starts from: the scene's (or, without one, every node without a parent).
 			std::vector<const cgltf_node*> GetRootNodes() const
 			{
-				std::vector<const cgltf_node*> roots;
-				const cgltf_scene* gltfScene = m_Data->scene ? m_Data->scene : (m_Data->scenes_count > 0 ? &m_Data->scenes[0] : nullptr);
-				if (gltfScene)
+				return FindRootNodes(*m_Data);
+			}
+
+			// What IncludeNodes and ExcludeNodes make of each node of the file (GltfImporter::SelectNodes); nodes outside the
+			// hierarchy are imported, as before the settings existed.
+			void SelectNodes()
+			{
+				std::vector<GltfNodeInfo> nodes = ListNodes(*m_Data);
+				for (const std::string& pattern : GltfImporter::SelectNodes(nodes, m_Settings.IncludeNodes, m_Settings.ExcludeNodes))
+					Warn(fmt::format("Include Nodes and Exclude Nodes: \"{}\" matches no node", pattern));
+				m_NodeSelection.assign(m_Data->nodes_count, GltfNodeSelection::Imported);
+				bool anyImported = nodes.empty();
+				for (const GltfNodeInfo& node : nodes)
 				{
-					for (cgltf_size index = 0; index < gltfScene->nodes_count; index++)
-						roots.push_back(gltfScene->nodes[index]);
+					m_NodeSelection[node.Index] = node.Selection;
+					anyImported = anyImported || node.Selection == GltfNodeSelection::Imported;
 				}
-				else
-				{
-					for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
-					{
-						if (!m_Data->nodes[index].parent)
-							roots.push_back(&m_Data->nodes[index]);
-					}
-				}
-				return roots;
+				if (!anyImported)
+					Warn("Include Nodes and Exclude Nodes leave out every node: the model is empty");
+			}
+
+			GltfNodeSelection GetSelection(const cgltf_node& node) const
+			{
+				return m_NodeSelection[cgltf_node_index(m_Data.get(), &node)];
 			}
 
 			static bool HasSkinAttributes(const cgltf_mesh& mesh)
@@ -977,6 +1082,8 @@ namespace Strata
 			void CollectMeshSkins()
 			{
 				m_MeshSkins.assign(m_Data->meshes_count, {});
+				// A mesh that only nodes left out draw is not imported (one that no node draws still is).
+				m_MeshLeftOut.assign(m_Data->meshes_count, 0);
 				std::vector<int8_t> skinnable(m_Data->meshes_count, -1); // -1: not known yet
 				for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
 				{
@@ -984,6 +1091,12 @@ namespace Strata
 					if (!node.mesh)
 						continue;
 					const cgltf_size meshIndex = cgltf_mesh_index(m_Data.get(), node.mesh);
+					if (m_NodeSelection[index] != GltfNodeSelection::Imported)
+					{
+						m_MeshLeftOut[meshIndex] = m_MeshSkins[meshIndex].empty() ? 1 : 0;
+						continue;
+					}
+					m_MeshLeftOut[meshIndex] = 0;
 					if (skinnable[meshIndex] < 0)
 						skinnable[meshIndex] = HasSkinAttributes(*node.mesh) ? 1 : 0;
 #if ST_WITH_ANIMATION
@@ -1776,9 +1889,10 @@ namespace Strata
 				return mesh != m_MeshHandles.end() ? &mesh->second : nullptr;
 			}
 
-			void SetupEntity(Entity entity, const cgltf_node& node)
+			// `content`: the node's mesh, camera and light too (an imported node), or only its transform (a placed one).
+			void SetupEntity(Entity entity, const cgltf_node& node, bool content)
 			{
-				const MeshImport* mesh = FindMeshImport(node);
+				const MeshImport* mesh = content ? FindMeshImport(node) : nullptr;
 				TransformComponent& transform = entity.GetComponent<TransformComponent>();
 				if (mesh && mesh->Skinned)
 				{
@@ -1814,12 +1928,12 @@ namespace Strata
 
 				if (mesh)
 					entity.AddComponent<MeshRendererComponent>().Mesh = mesh->Handle;
-				if (node.has_mesh_gpu_instancing)
+				if (content && node.has_mesh_gpu_instancing)
 					m_SkippedFeatures.insert("GPU instancing (EXT_mesh_gpu_instancing)");
 
 				// Distances in components are world units; the import scale applies to them like to the geometry.
 				const float scale = m_Settings.Scale;
-				if (node.camera && m_Settings.ImportCameras)
+				if (content && node.camera && m_Settings.ImportCameras)
 				{
 					CameraComponent& camera = entity.AddComponent<CameraComponent>();
 					camera.Primary = false; // The scene's camera stays in charge
@@ -1844,7 +1958,7 @@ namespace Strata
 					}
 				}
 
-				if (node.light && m_Settings.ImportLights)
+				if (content && node.light && m_Settings.ImportLights)
 					AddLight(entity, *node.light);
 			}
 
@@ -1896,14 +2010,17 @@ namespace Strata
 			}
 
 			// Whether a joint has something the scene needs as an entity: a rigid mesh, a camera or light that is imported, or a
-			// child outside the skeleton (whose transform is relative to it). Joints without any are only part of the pose.
+			// child outside the skeleton (whose transform is relative to it) that is not left out. Joints without any are only
+			// part of the pose.
 			bool HasEntityContent(const cgltf_node& node) const
 			{
-				if (node.mesh || (node.camera && m_Settings.ImportCameras) || (node.light && m_Settings.ImportLights))
+				const bool imported = GetSelection(node) == GltfNodeSelection::Imported;
+				if (imported && (node.mesh || (node.camera && m_Settings.ImportCameras) || (node.light && m_Settings.ImportLights)))
 					return true;
 				for (cgltf_size child = 0; child < node.children_count; child++)
 				{
-					if (GetNodeJoint(*node.children[child]) == c_NoJoint)
+					const cgltf_node& childNode = *node.children[child];
+					if (GetNodeJoint(childNode) == c_NoJoint && GetSelection(childNode) != GltfNodeSelection::LeftOut)
 						return true;
 				}
 				return false;
@@ -1943,7 +2060,12 @@ namespace Strata
 
 					const cgltf_node& node = *pending.Node;
 					const cgltf_size nodeIndex = cgltf_node_index(m_Data.get(), &node);
-					const MeshImport* mesh = FindMeshImport(node);
+					// Left out with everything under it (joints among them stay in the skeleton).
+					const GltfNodeSelection selection = m_NodeSelection[nodeIndex];
+					if (selection == GltfNodeSelection::LeftOut)
+						continue;
+					const bool content = selection == GltfNodeSelection::Imported;
+					const MeshImport* mesh = content ? FindMeshImport(node) : nullptr;
 					const bool skinned = mesh && mesh->Skinned;
 					const JointIndex joint = skinned ? c_NoJoint : GetNodeJoint(node);
 					if (joint != c_NoJoint && !HasEntityContent(node))
@@ -1963,7 +2085,7 @@ namespace Strata
 					// Skinned meshes are placed by their joints and joints by the pose, both relative to the model's root (the
 					// animator), whatever their place in the file's hierarchy.
 					scene.SetParent(entity, skinned || joint != c_NoJoint ? parent : pending.Parent, false);
-					SetupEntity(entity, node);
+					SetupEntity(entity, node, content);
 #if ST_WITH_ANIMATION
 					if (skinned)
 						entity.AddComponent<SkinComponent>().Animator = parent.GetUUID();
@@ -2032,6 +2154,8 @@ namespace Strata
 			const ImportContext& m_Context;
 			ImportResult& m_Result;
 			ImportSettings m_Settings;
+			std::vector<GltfNodeSelection> m_NodeSelection; // Per node of the file (SelectNodes)
+			std::vector<uint8_t> m_MeshLeftOut;             // Per mesh: only nodes left out draw it (CollectMeshSkins)
 			FileReadContext m_FileContext;
 			cgltf_options m_Options = {};
 			std::vector<uint8_t> m_FileData; // Declared before m_Data: destroyed after it
@@ -2067,7 +2191,9 @@ namespace Strata
 			{ "ImportLights", true },
 			{ "MaxTextureSize", 0 },
 			{ "TextureCompression", TextureCompressionToString(TextureCompression::Auto) },
-			{ "TextureQuality", TextureQualityToString(TextureQuality::High) }
+			{ "TextureQuality", TextureQualityToString(TextureQuality::High) },
+			{ "IncludeNodes", "" },
+			{ "ExcludeNodes", "" }
 		};
 	}
 
@@ -2117,8 +2243,158 @@ namespace Strata
 			.Bool("ImportCameras", defaults.ImportCameras)
 				.Tooltip("Import the model's cameras as camera components")
 			.Bool("ImportLights", defaults.ImportLights)
-				.Tooltip("Import the model's punctual lights (KHR_lights_punctual) as light components");
+				.Tooltip("Import the model's punctual lights (KHR_lights_punctual) as light components")
+			.String("IncludeNodes", "").DisplayName("Include Nodes")
+				.Tooltip("Import only these nodes, with everything under them (their parents keep only their transforms): node names "
+					"separated by commas, * for any run of characters and ? for one, in either case. Empty: every node")
+			.String("ExcludeNodes", "").DisplayName("Exclude Nodes")
+				.Tooltip("Leave these nodes out, with everything under them (e.g. a character's spare weapons): node names separated by "
+					"commas, * for any run of characters and ? for one, in either case. Meshes only they draw are not imported");
 		return properties;
+	}
+
+	std::vector<std::string> GltfImporter::ParseNodePatterns(std::string_view list, bool* outIgnored)
+	{
+		std::vector<std::string> patterns;
+		bool ignored = false;
+		size_t start = 0;
+		while (start <= list.size())
+		{
+			const size_t comma = list.find(',', start);
+			const size_t end = comma == std::string_view::npos ? list.size() : comma;
+			std::string_view pattern = list.substr(start, end - start);
+			start = end + 1;
+			const size_t first = pattern.find_first_not_of(" \t\r\n");
+			if (first == std::string_view::npos)
+				continue;
+			pattern = pattern.substr(first, pattern.find_last_not_of(" \t\r\n") - first + 1);
+			if (std::find(patterns.begin(), patterns.end(), pattern) != patterns.end())
+				continue;
+			if (pattern.size() > c_MaxNodePatternLength || patterns.size() >= c_MaxNodePatterns)
+			{
+				ignored = true;
+				continue;
+			}
+			patterns.emplace_back(pattern);
+		}
+		if (outIgnored)
+			*outIgnored = ignored;
+		return patterns;
+	}
+
+	bool GltfImporter::MatchNodePattern(std::string_view pattern, std::string_view name)
+	{
+		auto lower = [](char character)
+		{
+			return character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a') : character;
+		};
+		// Greedy, going back only to the last '*': a later star covers whatever an earlier one's other choices would, so the
+		// match takes at most the product of the lengths.
+		size_t patternAt = 0;
+		size_t nameAt = 0;
+		size_t star = std::string_view::npos;
+		size_t starName = 0;
+		while (nameAt < name.size())
+		{
+			if (patternAt < pattern.size() && pattern[patternAt] == '*')
+			{
+				star = patternAt++;
+				starName = nameAt;
+			}
+			else if (patternAt < pattern.size() && (pattern[patternAt] == '?' || lower(pattern[patternAt]) == lower(name[nameAt])))
+			{
+				patternAt++;
+				nameAt++;
+			}
+			else if (star != std::string_view::npos)
+			{
+				patternAt = star + 1;
+				nameAt = ++starName;
+			}
+			else
+			{
+				return false;
+			}
+		}
+		while (patternAt < pattern.size() && pattern[patternAt] == '*')
+			patternAt++;
+		return patternAt == pattern.size();
+	}
+
+	std::vector<std::string> GltfImporter::SelectNodes(std::span<GltfNodeInfo> nodes, std::span<const std::string> include, std::span<const std::string> exclude)
+	{
+		std::vector<uint8_t> matched(include.size() + exclude.size(), 0);
+		auto matches = [&](std::span<const std::string> patterns, size_t first, std::string_view name)
+		{
+			bool any = false;
+			for (size_t index = 0; index < patterns.size(); index++)
+			{
+				if (MatchNodePattern(patterns[index], name))
+				{
+					matched[first + index] = 1;
+					any = true;
+				}
+			}
+			return any;
+		};
+
+		// Parents come before their children, so a node's state follows from its parent's.
+		std::vector<uint8_t> excluded(nodes.size(), 0);
+		std::vector<uint8_t> included(nodes.size(), 0);
+		for (size_t row = 0; row < nodes.size(); row++)
+		{
+			GltfNodeInfo& node = nodes[row];
+			const bool hasParent = node.Parent < row;
+			const bool excludedHere = matches(exclude, include.size(), node.Name);
+			const bool includedHere = matches(include, 0, node.Name);
+			excluded[row] = excludedHere || (hasParent && excluded[node.Parent]);
+			included[row] = include.empty() || includedHere || (hasParent && included[node.Parent]);
+			node.Selection = !excluded[row] && included[row] ? GltfNodeSelection::Imported : GltfNodeSelection::LeftOut;
+		}
+		// The ancestors of what is kept are placed (children come after their parents, so backwards each is final when seen),
+		// unless they are excluded, which leaves out everything under them anyway.
+		for (size_t row = nodes.size(); row > 0; row--)
+		{
+			const GltfNodeInfo& node = nodes[row - 1];
+			if (node.Selection == GltfNodeSelection::LeftOut || node.Parent >= row - 1)
+				continue;
+			GltfNodeInfo& parent = nodes[node.Parent];
+			if (parent.Selection == GltfNodeSelection::LeftOut && !excluded[node.Parent])
+				parent.Selection = GltfNodeSelection::Placed;
+		}
+
+		std::vector<std::string> unmatched;
+		for (size_t index = 0; index < matched.size(); index++)
+		{
+			const std::string& pattern = index < include.size() ? include[index] : exclude[index - include.size()];
+			if (!matched[index] && std::find(unmatched.begin(), unmatched.end(), pattern) == unmatched.end())
+				unmatched.push_back(pattern);
+		}
+		return unmatched;
+	}
+
+	std::vector<std::string> GltfImporter::SelectNodes(std::span<GltfNodeInfo> nodes, const nlohmann::json& settings)
+	{
+		const std::vector<std::string> include = ReadNodePatterns(settings, "IncludeNodes", nullptr);
+		const std::vector<std::string> exclude = ReadNodePatterns(settings, "ExcludeNodes", nullptr);
+		return SelectNodes(nodes, include, exclude);
+	}
+
+	bool GltfImporter::ReadNodes(std::span<const uint8_t> fileData, std::vector<GltfNodeInfo>& outNodes, std::string* outError)
+	{
+		// Parsing reads no other file and decodes no buffer (cgltf_load_buffers would).
+		cgltf_options options = {};
+		cgltf_data* parsed = nullptr;
+		const cgltf_result result = cgltf_parse(&options, fileData.data(), fileData.size(), &parsed);
+		const std::unique_ptr<cgltf_data, CgltfDataDeleter> document(parsed);
+		if (result != cgltf_result_success)
+		{
+			if (outError)
+				*outError = fmt::format("the file is no glTF model: parsing failed ({})", ResultToString(result));
+			return false;
+		}
+		outNodes = ListNodes(*document);
+		return true;
 	}
 
 	bool GltfImporter::Import(const ImportContext& context, ImportResult& result, std::string* outError) const

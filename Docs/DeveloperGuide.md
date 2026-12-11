@@ -4362,6 +4362,11 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   0.01" button (`asset.setImportSettings` through the runner; its error under it), worked out again only when the asset
   manager's change or content version moves (`AssetInspectorPanel::GetModelSize`). Files dropped on the Content Browser
   report the warnings (`ContentBrowserPanel::ReportImportWarnings`: logged, a toast, the first such model inspected).
+  The import settings show the size again under Scale, at the draft's Scale (`DrawImportedSize`), and a glTF model's
+  Parts: the file's nodes that draw something or hold such nodes, read by `asset.modelNodes` on an I/O job
+  (`GltfImporter::ReadNodes`, under the asset manager's file lock through `MakeProjectFileReader`) again when the asset's
+  content stamp moves, selected by the draft's `IncludeNodes` and `ExcludeNodes` (`GltfImporter::SelectNodes`, which the
+  importer uses too), drawn through `ImGuiListClipper`; a box edits the draft's Exclude Nodes by exact name.
   A material's Asset tab shows its lit preview (`ThumbnailCache`) above
   its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
   documents). The manual's page is `Docs/Manual/Importing.md`.
