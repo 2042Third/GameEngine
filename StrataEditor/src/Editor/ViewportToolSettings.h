@@ -85,9 +85,10 @@ namespace Strata
 		float TranslateSnap = 0.5f;
 		float RotateSnap = 15.0f;
 		float ScaleSnap = 0.1f;
-		// What skinned characters of the edited scene show while it does not play (AnimationPreview::SetEditPose): their
-		// skeleton's rest pose, or the first frame of what they play on start. Every view of the edited scene follows it.
-		AnimationEditPose EditPose = AnimationEditPose::Rest;
+		// What skinned characters of the edited scene show while it does not play (AnimationPreview::SetEditPose): the first
+		// frame of what they play on start (a level looks as it will), or their skeleton's rest pose. Every view of the edited
+		// scene follows it; the Scene view's Camera menu and the Animator's Inspector offer it.
+		AnimationEditPose EditPose = AnimationEditPose::ClipStart;
 		// The Game view's image size.
 		GameViewSettings GameView;
 

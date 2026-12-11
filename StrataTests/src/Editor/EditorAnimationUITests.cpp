@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
@@ -10,6 +11,7 @@
 
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/AnimationEditPose.h>
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Asset/AssetManager.h>
@@ -282,14 +284,25 @@ TEST_SUITE("Editor.UI.Inspector")
 		editor.Run("component.set", { { "entity", rig }, { "component", "Animator" }, { "values", { { "PlayOnStart", true } } } });
 		editor.Run("selection.set", { { "entities", { rig } } });
 		editor.Frames(2);
-		// Editing: no live state.
+		// Editing: no live state, and the edit pose (the editor's setting) where animation is set up, the first frame by default.
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Animator.State").has_value());
+		REQUIRE(UI::ItemProbe::Find("Inspector.Animator.EditPose").has_value());
+		CHECK(UI::ItemProbe::Find("Inspector.Animator.EditPose")->Text == "clipStart");
+		REQUIRE(editor.Click("Inspector.Animator.EditPose"));
+		REQUIRE(editor.Click("Inspector.Animator.EditPose.Rest"));
+		CHECK(editor.Context().GetViewport().GetToolSettings().EditPose == AnimationEditPose::Rest);
+		editor.Frames(1);
+		CHECK(UI::ItemProbe::Find("Inspector.Animator.EditPose")->Text == "rest");
+		REQUIRE(editor.Click("Inspector.Animator.EditPose"));
+		REQUIRE(editor.Click("Inspector.Animator.EditPose.ClipStart"));
+		CHECK(editor.Context().GetViewport().GetToolSettings().EditPose == AnimationEditPose::ClipStart);
 
 		LoadAllAssets(*editor.Context().GetAssetManager());
 		editor.Run("play.start");
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Inspector.Animator.State").has_value()
 			&& UI::ItemProbe::Find("Inspector.Animator.State")->Text == "Wave"; }));
 		CHECK(UI::ItemProbe::Find("Inspector.Animator.Time.Label").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Animator.EditPose").has_value());
 		// The controller's parameters under a heading of their own (the component's Speed is not the parameter Speed).
 		CHECK(UI::ItemProbe::Find("Inspector.Animator.Parameters").has_value());
 

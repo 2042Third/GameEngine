@@ -553,9 +553,9 @@ animation.upgradeController {"controller": "Animations/Hero.stanimator"}
 Modes: `Greater`/`Less` (floats, with `Threshold`), `True`/`False` (bools), `Set` (triggers, consumed when the
 transition fires). `ExitTime` is the source state's normalized time (1: its end; below 1 on a looping state: that point
 of every loop). Previews change nothing in the scene and need no undo; play mode poses the running copy instead.
-Animators without a preview stand in their skeleton's rest pose while the scene is edited; `viewport.setSettings
-{"editPose": "clipStart"}` shows each one's first frame of what it plays on start instead (the camera chip offers both;
-saved with the project's editor state, no undo step). The Asset tab edits controllers as tables (one undo step per edit)
+Animators without a preview show the first frame of what they play on start while the scene is edited;
+`viewport.setSettings {"editPose": "rest"}` stands them in their skeleton's rest pose instead (the camera chip and the
+Animator's Inspector offer both; saved with the project's editor state, no undo step). The Asset tab edits controllers as tables (one undo step per edit)
 and shows skeletons and clips.
 
 **Animation graphs** (version 2 controllers, `.stanimator`): `animgraph.create {"path", "parameters"}` makes an empty

@@ -735,6 +735,7 @@ TEST_SUITE("Editor.Viewport")
 		nlohmann::json saved = settings;
 		saved["Pivot"] = "Median";
 		saved["SnapTo"] = "Increment";
+		saved["EditPoseKept"] = true;
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
 		CHECK(viewport.ToJson()["Settings"] == saved);
 		CHECK(viewport.GetSettingsJson() == saved);
@@ -747,6 +748,35 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(error.find("Gizmo") != std::string::npos);
 		CHECK(viewport.GetSettings().ShowStats);
 		CHECK(viewport.GetSettingsJson() == saved);
+	}
+
+	TEST_CASE("Characters show the first frame of their animation while editing, also in projects older editors saved with the rest pose")
+	{
+		// The action audit's knights stood in their rest pose, arms out, while the level was built.
+		CHECK(ViewportToolSettings().EditPose == AnimationEditPose::ClipStart);
+		CHECK(EditorViewport().GetToolSettings().EditPose == AnimationEditPose::ClipStart);
+		// Editors before 0.10 saved their default, the rest pose: such a file reads as the new default.
+		const nlohmann::json old = { { "Strata", { { "Format", "EditorViewport" }, { "Version", 1 } } }, { "Settings", { { "EditPose", "rest" } } } };
+		EditorViewport viewport;
+		std::string error;
+		REQUIRE_MESSAGE(viewport.FromJson(old, &error), error);
+		CHECK(viewport.GetToolSettings().EditPose == AnimationEditPose::ClipStart);
+		// The rest pose chosen since is kept.
+		viewport.GetToolSettings().EditPose = AnimationEditPose::Rest;
+		const nlohmann::json saved = viewport.ToJson();
+		CHECK(saved["Settings"]["EditPoseKept"] == true);
+		EditorViewport reopened;
+		REQUIRE_MESSAGE(reopened.FromJson(saved, &error), error);
+		CHECK(reopened.GetToolSettings().EditPose == AnimationEditPose::Rest);
+		// The command sets either, whatever the file said.
+		REQUIRE_MESSAGE(reopened.GetToolSettings().ApplyCommandParameters({ { "editPose", "clipStart" } }, &error), error);
+		CHECK(reopened.GetToolSettings().EditPose == AnimationEditPose::ClipStart);
+		REQUIRE_MESSAGE(reopened.GetToolSettings().ApplyCommandParameters({ { "editPose", "rest" } }, &error), error);
+		CHECK(reopened.GetToolSettings().EditPose == AnimationEditPose::Rest);
+		nlohmann::json damaged = saved;
+		damaged["Settings"]["EditPoseKept"] = "yes";
+		CHECK_FALSE(reopened.FromJson(damaged, &error));
+		CHECK(error.find("EditPoseKept") != std::string::npos);
 	}
 
 	TEST_CASE("Older editors read the state file: the Resize tool saves the tool T returns to, axis views a pitch within 89 degrees")
@@ -792,7 +822,7 @@ TEST_SUITE("Editor.Viewport")
 		// Every value and its parameter name, as the commands returned them when every setting was ViewportSettings' (and the view
 		// they belong to, a parameter too).
 		const nlohmann::json defaults = {
-			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "rest" },
+			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
 			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
@@ -1028,7 +1058,7 @@ TEST_SUITE("Editor.Viewport")
 			CHECK(settings.size() == 23);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
-			CHECK(settings["editPose"] == "rest");
+			CHECK(settings["editPose"] == "clipStart");
 			CHECK(settings["gameView"] == nlohmann::json { { "mode", "free" }, { "width", 1280 }, { "height", 720 } });
 			CHECK(settings["pilotGameCamera"] == false);
 			CHECK(settings["cellBounds"] == false);

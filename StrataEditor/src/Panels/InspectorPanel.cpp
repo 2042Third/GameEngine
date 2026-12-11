@@ -4,11 +4,13 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/ScriptEdit.h"
+#include "Editor/ViewportToolSettings.h"
 #include "UI/ComponentDrawers.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
@@ -812,6 +814,8 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
+				DrawAnimatorEditPose(context);
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
 				DrawAnimatorState(context, entities.front());
 			if (info.TypeId == entt::type_id<ReflectionProbeComponent>().hash())
@@ -1227,6 +1231,42 @@ namespace Strata
 			}
 		}
 		ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
+	}
+
+	void InspectorPanel::DrawAnimatorEditPose(EditorContext& context)
+	{
+		// The editor's setting (ViewportToolSettings::EditPose, also in the Scene view's Camera menu), offered where animation is
+		// set up: a Blender user looks for it here, not under a chip named Camera.
+		const Ref<Scene>& scene = context.GetActiveScene();
+		if ((scene && scene->IsRunning()) || !UI::BeginPropertyTable("Inspector.Animator.EditPose"))
+			return;
+		AnimationEditPose& pose = context.GetViewport().GetToolSettings().EditPose;
+		UI::PropertyLabel("Edit Pose", "What animated characters show while the scene does not play, in every view of it: the first frame of "
+			"what they play on start (their controller's default state, else the Animator's clip), or their skeleton's rest pose. An editor "
+			"setting, not saved with the entity", "Inspector.Animator.EditPose.Label");
+		constexpr std::pair<AnimationEditPose, const char*> c_Poses[] = { { AnimationEditPose::ClipStart, "First frame of the animation" },
+			{ AnimationEditPose::Rest, "Rest pose" } };
+		const char* current = pose == AnimationEditPose::ClipStart ? c_Poses[0].second : c_Poses[1].second;
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		const ImVec2 min = ImGui::GetCursorScreenPos();
+		const float width = ImGui::CalcItemWidth();
+		const bool open = ImGui::BeginCombo("##EditPose", current);
+		// The combo's own rectangle: while it is open, its list's items come after it.
+		UI::ItemProbe::RecordRect("Inspector.Animator.EditPose", min, ImVec2(min.x + width, min.y + ImGui::GetFrameHeight()), true, 0,
+			AnimationEditPoseToString(pose));
+		if (open)
+		{
+			for (const auto& [choice, label] : c_Poses)
+			{
+				UI::PushSelectionColors(choice == pose);
+				if (ImGui::Selectable(label, choice == pose))
+					pose = choice;
+				UI::PopSelectionColors();
+				UI::ItemProbe::Record(fmt::format("Inspector.Animator.EditPose.{}", choice == AnimationEditPose::ClipStart ? "ClipStart" : "Rest"));
+			}
+			ImGui::EndCombo();
+		}
+		UI::EndPropertyTable();
 	}
 
 	void InspectorPanel::DrawAnimatorState(EditorContext& context, Entity entity)

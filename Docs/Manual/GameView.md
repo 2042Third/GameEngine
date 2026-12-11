@@ -30,9 +30,9 @@ A scene without a primary camera shows a notice in the Game view, as an exported
 tick **Primary**. A scene without a camera that has a UI canvas (a main menu) shows its UI over black instead, as the game
 does.
 
-While you edit, animated characters stand in their skeleton's rest pose, as the game shows them before their first
-animation. The Scene view's **Camera** chip can show them at the first frame of what they play on start instead
-(**First frame of their animation**); the choice is saved with the project and changes nothing in the scene.
+While you edit, animated characters show the first frame of what they play on start, so the level looks as it will.
+The **Edit Pose** row of an Animator in the Inspector, and the Scene view's **Camera** chip, can stand them in their
+skeleton's rest pose instead (**Rest pose**); the choice is saved with the project and changes nothing in the scene.
 
 ## Resolution
 

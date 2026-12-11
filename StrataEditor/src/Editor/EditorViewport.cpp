@@ -26,6 +26,10 @@ namespace Strata
 		constexpr int64_t c_StateVersion = 1;
 		// In "Settings": the Resize tool is on, and "Gizmo" names the operation T returns to.
 		constexpr const char* c_ResizeToolKey = "ResizeTool";
+		// Editors before 0.10 stood characters in their rest pose by default and saved "rest" whether or not the person chose
+		// it; this key marks files whose EditPose was written since the first frame became the default, and in files without
+		// it "rest" reads as that default.
+		constexpr const char* c_EditPoseKeptKey = "EditPoseKept";
 
 	}
 
@@ -555,6 +559,7 @@ namespace Strata
 	{
 		nlohmann::json settings = GetView(1).GetSettings().ToJson();
 		m_ToolSettings.WriteJson(settings);
+		settings[c_EditPoseKeptKey] = true;
 		// Older editors know no Resize gizmo and would reject the whole file: they read the tool T returns to, this one
 		// "ResizeTool" too.
 		if (m_ToolSettings.Gizmo == GizmoOperation::Resize)
@@ -595,6 +600,11 @@ namespace Strata
 		}
 		if (const nlohmann::json* settingsJson = JsonUtils::Find(json, "Settings"))
 		{
+			const nlohmann::json* kept = JsonUtils::Find(*settingsJson, c_EditPoseKeptKey);
+			if (kept && !kept->is_boolean())
+				return fail(fmt::format("settings: '{}' must be true or false", c_EditPoseKeptKey));
+			if (JsonUtils::Find(*settingsJson, "EditPose") && !(kept && kept->get<bool>()) && toolSettings.EditPose == AnimationEditPose::Rest)
+				toolSettings.EditPose = AnimationEditPose::ClipStart;
 			if (const nlohmann::json* resize = JsonUtils::Find(*settingsJson, c_ResizeToolKey))
 			{
 				if (!resize->is_boolean())

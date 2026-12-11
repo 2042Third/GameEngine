@@ -5160,9 +5160,11 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   values by name, an ID as its name or as `animation.info` reports it, `#` and 16 hex digits of its hash, a Vector as three
   numbers; `live`: the graph keeps playing at the editor's frame rate):
   poses of the edited scene's animators through the `EditorContext`'s `AnimationPreview` (the edited scene's
-  `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show their skeleton's
-  rest pose, so skinned characters stand as in play before their first animation, or with `viewport.setSettings
-  {editPose: "clipStart"}` (the Scene view's camera chip) the first frame of what they play on start; attachments are drawn
+  `ISkinningPoses` while it does not play, made with every edited scene: animators no request poses show the first frame
+  of what they play on start (`ViewportToolSettings::EditPose`, the default since 0.10: a level looks as it will; a
+  viewport state file without `EditPoseKept`, written by older editors whose default was the rest pose, reads "rest" as
+  it), or with `viewport.setSettings {editPose: "rest"}` (the Scene view's camera chip, the Animator's Edit Pose row in
+  the Inspector) their skeleton's rest pose, as in play before their first animation; attachments are drawn
   at their joints through render transforms), which change
   no scene data and are dropped with the scene; the command answers once its own request's pose shows, and the viewport
   names the previews in a chip whose click stops them (`ViewportPanel::DrawPreviewChip`), so a pose is never taken for
