@@ -17,11 +17,30 @@ namespace Strata::ReflectionProbeOrder
 		return a.Entity < b.Entity;
 	}
 
+	namespace
+	{
+
+		// The distance the keeping order compares: a held probe's less its margin.
+		double GetKeepDistance(const Rank& rank)
+		{
+			if (!rank.Held)
+				return rank.Distance;
+			return std::max(rank.Distance - std::max(c_KeepMarginMeters, c_KeepMarginShare * rank.Distance), 0.0);
+		}
+
+	}
+
 	bool IsKeptBefore(const Rank& a, const Rank& b)
 	{
-		// Boxes holding the camera are at distance 0: they come first, then the nearer ones.
-		if (a.Distance != b.Distance)
-			return a.Distance < b.Distance;
+		// Boxes holding the camera (at distance 0) come first, then the nearer ones.
+		const bool aInside = a.Distance <= 0.0;
+		const bool bInside = b.Distance <= 0.0;
+		if (aInside != bInside)
+			return aInside;
+		const double aDistance = GetKeepDistance(a);
+		const double bDistance = GetKeepDistance(b);
+		if (aDistance != bDistance)
+			return aDistance < bDistance;
 		return IsStronger(a, b);
 	}
 

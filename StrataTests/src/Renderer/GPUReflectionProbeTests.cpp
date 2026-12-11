@@ -296,6 +296,61 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The list keeps the shading order when the camera stands in the weaker of two overlapping boxes")
+	{
+		// The keeping order puts the box holding the camera first; the shading list must still put the stronger probe over the
+		// weaker (0.9.0's image): the camera stands outside the red box (x from -10 to 0), inside the green one only.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const glm::vec3 red(0.8f, 0.0f, 0.0f);
+		const glm::vec3 green(0.0f, 0.8f, 0.0f);
+		AddProbe(scene, AddCapture(assets, red), glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(5.0f, 20.0f, 20.0f), 2.0f, 1);
+		AddProbe(scene, AddCapture(assets, green), glm::vec3(0.0f), glm::vec3(20.0f), 0.0f, 0);
+		AddMirrorBall(scene, assets, glm::vec3(-1.0f, 0.0f, 0.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.5f, 0.0f, 4.0f), glm::vec3(-1.0f, 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage image = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbes == 2);
+		// The ball's front at x = -1 lies halfway into the red box's blend: red takes half, green half of the rest.
+		const glm::vec3 pixel = LinearPixel(image, ProjectToPixel(camera, glm::vec3(-1.0f, 0.0f, 0.5f), c_Size));
+		CAPTURE(pixel);
+		CHECK(pixel.r == doctest::Approx(0.5f * red.r).epsilon(0.1));
+		CHECK(pixel.g == doctest::Approx(0.5f * green.g).epsilon(0.1));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The probe whose box holds the camera converts its capture first")
+	{
+		// Four probes of priority 1 in view, the camera's own box of priority -1 last in the shading order: spread over frames
+		// (two conversions a frame), the camera's room lights in the first frame, not the third.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		for (int index = 0; index < 4; index++)
+		{
+			AddProbe(scene, AddCapture(assets, glm::vec3(0.0f, 0.0f, 0.2f * static_cast<float>(index + 1))),
+				glm::vec3(static_cast<float>(index) * 1.5f - 2.25f, 0.0f, 0.0f), glm::vec3(0.6f), 0.0f, 1);
+		}
+		const glm::vec3 red(0.8f, 0.0f, 0.0f);
+		AddProbe(scene, AddCapture(assets, red), glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(1.0f), 0.0f, -1);
+		AddMirrorBall(scene, assets, glm::vec3(0.0f, 0.0f, 5.4f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 6.9f), glm::vec3(0.0f, 0.0f, 5.4f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage first = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 2);
+		const glm::vec3 ball = LinearPixel(first, glm::uvec2(c_Size / 2, c_Size / 2));
+		CAPTURE(ball);
+		CHECK(ball.r > 0.5f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Box projection reflects a capture's walls where they are")
 	{
 		// The capture is green toward +X and red toward -X, as seen from the box's center. A mirror near the box's -X face,

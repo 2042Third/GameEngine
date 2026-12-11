@@ -304,7 +304,7 @@ namespace Strata
 		// RenderData::c_MaxReflectionProbes; ReflectionProbeOrder: the boxes holding the camera, then the nearest, then by
 		// priority and the smaller box), each capture converted into a slot of its cube
 		// array (made with the first probe in view, released with the render targets or once the scene has none: about 1 MiB a
-		// slot). 0: no probes.
+		// slot at a ReflectionProbeResolution of 128, 4 MiB at 256). 0: no probes.
 		uint32_t MaxReflectionProbes = RenderData::c_MaxReflectionProbes;
 		// Global illumination's tuning (Docs/DeveloperGuide.md, "Global illumination"): the triangles its voxel clipmap
 		// voxelizes per frame, and on a frame that rebuilds or jumps a window; 0 for no limit (renderers of single images: their

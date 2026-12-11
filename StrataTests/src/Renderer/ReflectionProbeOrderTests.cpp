@@ -81,4 +81,42 @@ TEST_SUITE("Renderer.ReflectionProbeOrder")
 		CHECK_FALSE(ReflectionProbeOrder::IsKeptBefore(equal[0], equal[0]));
 		CHECK(ReflectionProbeOrder::Select(equal, 0).empty());
 	}
+	TEST_CASE("Under the cap a probe already in a slot stays until a newcomer is clearly nearer")
+	{
+		// 17 rooms 10 m apart along a corridor; the 16 kept hold slots. As the camera steps toward the 17th, the farthest kept one
+		// stays until the newcomer is nearer by the margin (2 m, or a quarter of the distance), so no step swaps them back and forth.
+		const auto ranks = [](double cameraX, uint32_t heldUpTo)
+		{
+			std::vector<ReflectionProbeOrder::Rank> result;
+			for (uint32_t index = 0; index < 17; index++)
+			{
+				const double distance = std::max(std::abs(10.0 * index - cameraX) - 4.0, 0.0);
+				result.push_back({ 0, 64.0, index, distance, index < heldUpTo });
+			}
+			return result;
+		};
+		const auto keeps = [](const std::vector<uint32_t>& kept, uint32_t index) { return std::find(kept.begin(), kept.end(), index) != kept.end(); };
+		// Halfway (x = 80): rooms 0 and 16 are equally far (76 m); the held room 0 stays.
+		CHECK(keeps(ReflectionProbeOrder::Select(ranks(80.0, 16), 16), 0));
+		CHECK_FALSE(keeps(ReflectionProbeOrder::Select(ranks(80.0, 16), 16), 16));
+		// One centimeter on, still: room 16 is nearer by 2 cm only.
+		CHECK(keeps(ReflectionProbeOrder::Select(ranks(80.01, 16), 16), 0));
+		// Room 0 at 86 m, room 16 at 66 m: nearer by more than a quarter of 86 m (21.5 m)? No: it stays.
+		CHECK(keeps(ReflectionProbeOrder::Select(ranks(90.0, 16), 16), 0));
+		// Room 0 at 96 m less 24 m = 72 m against room 16's 56 m: room 16 is kept, room 0 dropped.
+		CHECK(keeps(ReflectionProbeOrder::Select(ranks(100.0, 16), 16), 16));
+		CHECK_FALSE(keeps(ReflectionProbeOrder::Select(ranks(100.0, 16), 16), 0));
+		// Stepping back once room 16 holds the slot (held 1 to 16): room 0 must again be clearly nearer.
+		std::vector<ReflectionProbeOrder::Rank> back = ranks(90.0, 0);
+		for (ReflectionProbeOrder::Rank& rank : back)
+			rank.Held = rank.Entity >= 1;
+		CHECK(keeps(ReflectionProbeOrder::Select(back, 16), 16));
+		CHECK_FALSE(keeps(ReflectionProbeOrder::Select(back, 16), 0));
+		// A box holding the camera comes first whatever is held.
+		std::vector<ReflectionProbeOrder::Rank> inside = ranks(80.0, 16);
+		inside[16].Distance = 0.0;
+		inside[16].Held = false;
+		CHECK(keeps(ReflectionProbeOrder::Select(inside, 16), 16));
+		CHECK(ReflectionProbeOrder::IsKeptBefore(inside[16], inside[0]));
+	}
 }
