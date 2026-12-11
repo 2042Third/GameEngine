@@ -510,7 +510,8 @@ back to its default (`MetallicRoughnessMap` sets both maps to glTF's packed map 
 `material.create` and `material.get` return `warnings`: `kind` `usage` for texture maps imported for another use than
 their slot reads (a Color texture as `NormalMap`, color in `RoughnessMap`), `grayscaleShared` for one grayscale image in
 several of the roughness, metallic and occlusion maps whose factors let it show (each then reads the same values: a
-roughness map reads as metal). Run each warning's `fix` (`{command, parameters}`) and the warning is gone.
+roughness map reads as metal). Run each warning's `fix` (`{command, parameters}`) and the warning is gone. The three
+wait for the textures they name to load (to know which are grayscale), so `editor.batch` refuses them.
 
 **Animation**: an imported model with skins or animations comes with a skeleton and clips as sub-assets; instantiated,
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,

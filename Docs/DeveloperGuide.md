@@ -8667,7 +8667,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   and the Inspector, with a line above the properties saying under which rows), with a fix
   (`AssetEdit::MakeGrayscaleSharedFix`) that keeps it in the map its name's suffix says it holds and puts a factor of 1
   behind the maps it clears back to its default. Whether a texture is grayscale is known once it is loaded, so the commands
-  wait for it (deferred; handles the project does not know, and textures that fail, are not waited for). Extraction
+  wait for it (deferred, so `editor.batch` refuses them; handles the project does not know, and textures that fail, are not
+  waited for). Extraction
   resolves and streams a texture several maps name once (`SceneRenderer::ResolveMaterialTextures`).
 - `RenderData::MaterialData` (160 bytes, `Include/Scene.slang`) holds the clear coat's strength and roughness, the
   transmission, `IOR`, `Thickness` and the volume's absorption per world unit (`MaterialGPU::GetAbsorption`: Beer's law
