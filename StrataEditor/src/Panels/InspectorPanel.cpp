@@ -1715,6 +1715,16 @@ namespace Strata
 		const char* tooltip = playing ? "Stop playing to bake: the bake renders the edited scene"
 			: "Render what the probe sees into a new HDR texture and make it the Capture (one undo step; the earlier bake's file goes "
 			  "to the trash)";
+		// Fit to Room fits one probe's box to the room around it (lighting.fitProbe); a bake until settled follows it.
+		if (entities.size() == 1)
+		{
+			const char* fitTooltip = playing ? "Stop playing to fit: it changes the edited scene"
+				: "Fit the box to the closed room the probe stands in: its faces into the middles of the walls, the floor slab and the ceiling, "
+				  "the probe to the box's center, a blend within the walls (one undo step). Bake it afterwards";
+			if (UI::ToolbarButton("Inspector.ReflectionProbe.Fit", Icons::ScanBox, "Fit to Room", fitTooltip))
+				RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.fitProbe", { { "entity", UUIDToJson(entities.front().GetUUID()) } });
+			ImGui::SameLine();
+		}
 		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", tooltip))
 			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes", { { "entities", ToJson(entities) } });
 		ImGui::EndDisabled();

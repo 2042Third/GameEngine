@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ProbeBake.h"
+#include "Editor/RoomFit.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/UndoStack.h"
 
@@ -474,6 +475,44 @@ namespace Strata
 			return EditorCommandResult::Fail("The bake is in an unknown state");
 		}
 
+
+		// Writes a fit into the probe, tracked by the caller's transaction: it moves to the box's center (its rotation and scale
+		// kept), its Extents become the box's half sizes before its world scale, BlendDistance the fit's, BoxProjection on.
+		void ApplyRoomFit(Scene& scene, Entity probe, const RoomFit::BoxFit& box)
+		{
+			const glm::mat4 world = scene.GetWorldTransform(probe);
+			const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+			ReflectionProbeComponent& component = probe.GetComponent<ReflectionProbeComponent>();
+			component.Extents = glm::max(box.HalfSize / scale, glm::vec3(ReflectionProbeComponent::c_MinExtent));
+			component.BlendDistance = box.BlendDistance;
+			component.BoxProjection = true;
+			probe.MarkModified<ReflectionProbeComponent>();
+			if (!probe.GetParent())
+			{
+				probe.GetComponent<TransformComponent>().Translation = box.Center;
+				probe.MarkModified<TransformComponent>();
+			}
+			else
+			{
+				glm::mat4 moved = world;
+				moved[3] = glm::vec4(box.Center, 1.0f);
+				scene.SetWorldTransform(probe, moved);
+			}
+		}
+
+		nlohmann::json DescribeRoomFit(Entity probe, const RoomFit::BoxFit& box)
+		{
+			const ReflectionProbeComponent& component = probe.GetComponent<ReflectionProbeComponent>();
+			nlohmann::json faces = nlohmann::json::array();
+			for (uint32_t face = 0; face < RoomFit::c_FaceCount; face++)
+			{
+				const RoomFit::FaceFit& fit = box.Faces[face];
+				faces.push_back({ { "face", RoomFit::GetFaceName(face) }, { "distance", fit.Inner }, { "thickness", fit.Thickness }, { "rays", fit.Rays } });
+			}
+			return { { "entity", UUIDToJson(probe.GetUUID()) }, { "center", { box.Center.x, box.Center.y, box.Center.z } },
+				{ "extents", { component.Extents.x, component.Extents.y, component.Extents.z } }, { "blendDistance", component.BlendDistance },
+				{ "faces", std::move(faces) } };
+		}
 
 		// lighting.extractSun on its way: the map's source read on an I/O job, decoded and searched on a background thread (long
 		// work no frame waits for, as an import's).
@@ -1176,6 +1215,42 @@ namespace Strata
 					return PollBake(pollContext, *state);
 				});
 			} }));
+
+		registry.Register({ "lighting.fitProbe",
+			"Fit to Room: fits a reflection probe's box to the closed room it stands in, so the room is lit by the probe and not the sky. Rays "
+			"from the probe along its box's axes and tilted toward each face's edges find the walls, the floor and the ceiling (the surface most "
+			"rays of a face meet: a window, a doorway or furniture takes only a few); a ray back from beyond each hit measures the wall's "
+			"thickness (at most 1 m; 0.2 m assumed when only other things are met). Each face goes into its wall's middle, the bottom face "
+			"into the floor slab's and the top face into the ceiling's, the probe moves to the box's center (keeping its rotation), "
+			"BlendDistance becomes 80% of half the thinnest of the walls, the floor slab and the ceiling (at least 0.01 m), so the room's "
+			"surfaces keep the probe's full weight, and BoxProjection turns on. One undo step. Bake it afterwards (lighting.bakeProbes {entities}). Fails, "
+			"changing nothing, when a face finds nothing within 50 m (not a closed room), when the probe stands within 5 cm of a surface or "
+			"while a mesh around it is still loading; refused while playing. Returns {entity, center, extents (the component's, before the "
+			"entity's scale), blendDistance, faces: [{face (+X, -X, +Y, -Y, +Z, -Z of the probe's axes), distance (meters from where the probe "
+			"stood to the surface), thickness, rays}]}.",
+			ObjectSchema({ { "entity", EntitySchema("The probe: an entity with a ReflectionProbe component, standing in the room") } }, { "entity" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (context.IsPlaying())
+					return EditorCommandResult::Fail("Stop playing first: lighting.fitProbe changes the edited scene");
+				std::string error;
+				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(std::move(error));
+				const Ref<Scene>& scene = context.GetEditScene();
+				CommandArguments arguments(parameters);
+				Entity probe = arguments.GetEntity(*scene, "entity");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!probe.HasComponent<ReflectionProbeComponent>())
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'entity': '{}' has no ReflectionProbe component", probe.GetName()));
+				const RoomFit::FitResult fit = RoomFit::FitProbe(*scene, probe);
+				if (!fit.Box)
+					return EditorCommandResult::Fail(fit.Error);
+				SceneEditTransaction transaction(*scene, fmt::format("Fit {} to Room", SceneEdit::QuoteName(probe.GetName())), {});
+				transaction.Track(probe.GetUUID());
+				ApplyRoomFit(*scene, probe, *fit.Box);
+				return FinishEdit(context, transaction, DescribeRoomFit(probe, *fit.Box));
+			} });
 
 		registry.Register({ "lighting.applySkyPreset",
 			"Lights the scene with a sun and sky preset: Clear (the physical atmosphere, a 120,000 lux sun 40 degrees up: sunny, deep blue "

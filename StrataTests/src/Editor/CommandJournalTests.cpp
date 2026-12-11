@@ -113,7 +113,7 @@ namespace
 		"entity.create", "entity.delete", "entity.dropToGround", "entity.duplicate", "entity.group", "entity.moveTo", "entity.paste", "entity.rename", "entity.resize", "entity.setActive",
 		"entity.setParent",
 		"inputActions.setAction", "inputActions.setMap",
-		"lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.makeAreaLight",
+		"lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitProbe", "lighting.makeAreaLight",
 		"material.create", "material.set",
 		"prefab.apply", "prefab.create", "prefab.instantiate", "prefab.revert", "prefab.unpack",
 		"project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",

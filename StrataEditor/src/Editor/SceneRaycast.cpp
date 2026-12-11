@@ -83,9 +83,10 @@ namespace Strata
 						continue;
 					glm::vec3 normal = glm::transpose(glm::mat3(inverse)) * glm::cross(positions[b] - positions[a], positions[c] - positions[a]);
 					normal = glm::length(normal) > 0.0f ? glm::normalize(normal) : -ray.Direction;
-					if (glm::dot(normal, ray.Direction) > 0.0f)
+					const bool backFace = glm::dot(normal, ray.Direction) > 0.0f;
+					if (backFace)
 						normal = -normal;
-					best = SceneRayHit { Entity(), point, normal, distance, true };
+					best = SceneRayHit { Entity(), point, normal, distance, true, backFace };
 				}
 			}
 			return best;
