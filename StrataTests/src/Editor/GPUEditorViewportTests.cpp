@@ -44,6 +44,7 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1274,9 +1275,22 @@ TEST_SUITE("GPU.Editor.Viewport")
 		const DecodedImage image = harness.CaptureLoaded(nlohmann::json::object(), &result);
 		CHECK(result["previewLighting"] == false); // The template's own sun and sky light it
 		const LumaStats luma = MeasureLuma(image);
-		MESSAGE("basic3d capture: mean luma ", luma.Mean, ", standard deviation ", luma.StandardDeviation);
+		// The sky above the horizon is brighter than the ground below it: the top and bottom fifths of the rows.
+		constexpr int bandCount = 5;
+		std::array<double, bandCount> bands = {};
+		const double pixelsPerBand = static_cast<double>(image.Width) * static_cast<double>(image.Height) / bandCount;
+		for (int y = 0; y < image.Height; y++)
+		{
+			for (int x = 0; x < image.Width; x++)
+				bands[static_cast<size_t>(y * bandCount / image.Height)] += GetLuma(image.At(x, y)) / pixelsPerBand;
+		}
+		MESSAGE("basic3d capture: mean luma ", luma.Mean, ", standard deviation ", luma.StandardDeviation, ", top fifth ", bands.front(),
+			", bottom fifth ", bands.back());
 		CHECK(luma.Mean >= 60.0);
-		CHECK(luma.StandardDeviation >= 15.0);
+		// Not flat: measured 12.6 and a sky 25 over the ground, the ground's haze softening the horizon (the 20 m ground's
+		// light band of the atmosphere's own ground gave 15 and more).
+		CHECK(luma.StandardDeviation >= 8.0);
+		CHECK(bands.front() - bands.back() >= 15.0);
 		// The game's view, through the template's camera, is lit the same way.
 		const DecodedImage game = harness.Capture({ { "camera", "scene" } }, &result);
 		CHECK(MeasureLuma(game).Mean >= 60.0);
