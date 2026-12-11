@@ -351,6 +351,57 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A probe shows a capture the frame was given in place of its own, also without one of its own")
+	{
+		// What the editor's bake until settled shows its probes with: textures in memory, not assets of the scene.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity own = AddProbe(scene, AddCapture(assets, glm::vec3(0.8f, 0.0f, 0.0f)), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.9f));
+		Entity none = AddProbe(scene, AssetHandle(0), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.9f));
+		AddMirrorBall(scene, assets, glm::vec3(-1.0f, 0.0f, 0.0f));
+		AddMirrorBall(scene, assets, glm::vec3(1.0f, 0.0f, 0.0f));
+		// The given captures: uploaded (as a memory asset, which finalizes the texture), named by keys of their own.
+		const Ref<Texture> green = CreateCapture([](const glm::vec3&) { return glm::vec3(0.0f, 0.8f, 0.0f); }, 64);
+		const Ref<Texture> blue = CreateCapture([](const glm::vec3&) { return glm::vec3(0.0f, 0.0f, 0.8f); }, 64);
+		assets.Add(green, "Green");
+		assets.Add(blue, "Blue");
+		REQUIRE(green->GetGPUTexture());
+		const std::vector<ReflectionProbeCaptureOverride> captures = { { own, green, AssetHandle() }, { none, blue, AssetHandle() } };
+		SceneRenderOptions options;
+		options.ReflectionProbeCaptures = captures;
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage given = RenderToImage(renderer, scene, camera, options);
+		CHECK(renderer.GetStats().ReflectionProbes == 2);
+		const glm::vec3 left = LinearPixel(given, ProjectToPixel(camera, glm::vec3(-1.0f, 0.0f, 0.5f), c_Size));
+		const glm::vec3 right = LinearPixel(given, ProjectToPixel(camera, glm::vec3(1.0f, 0.0f, 0.5f), c_Size));
+		CAPTURE(left);
+		CAPTURE(right);
+		CHECK(left.g > 0.5f);
+		CHECK(left.r < 0.05f);
+		CHECK(right.b > 0.5f);
+
+		// Without them the probe shows its own capture again, the other nothing.
+		const ReadbackImage plain = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbes == 1);
+		const glm::vec3 own2 = LinearPixel(plain, ProjectToPixel(camera, glm::vec3(-1.0f, 0.0f, 0.5f), c_Size));
+		CAPTURE(own2);
+		CHECK(own2.r > 0.5f);
+
+		// A given capture not uploaded yet: the probe waits, counted as pending, and is shaded by nothing.
+		const Ref<Texture> waiting = CreateCapture([](const glm::vec3&) { return glm::vec3(0.8f); }, 64);
+		const std::vector<ReflectionProbeCaptureOverride> later = { { none, waiting, AssetHandle() } };
+		options.ReflectionProbeCaptures = later;
+		RenderToImage(renderer, scene, camera, options);
+		CHECK(renderer.GetStats().ReflectionProbesPending == 1);
+		CHECK(renderer.GetStats().ReflectionProbes == 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Box projection reflects a capture's walls where they are")
 	{
 		// The capture is green toward +X and red toward -X, as seen from the box's center. A mirror near the box's -X face,

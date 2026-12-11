@@ -53,6 +53,7 @@ namespace Strata
 			double Volume = 0.0;
 			uint32_t Entity = 0;
 			AssetHandle Capture = 0;
+			int32_t Override = -1; // Its capture's index among the frame's ReflectionProbeCaptures, or -1: its own Capture
 			glm::dvec3 Center = glm::dvec3(0.0);
 			double Distance = 0.0; // From the camera to the box (0 inside it)
 			bool Held = false;     // A slot of the shown cubes holds its capture
@@ -192,7 +193,7 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::GatherReflectionProbes(Scene& scene, const SceneCamera& camera)
+	bool SceneRenderer::GatherReflectionProbes(Scene& scene, const SceneCamera& camera, std::span<const ReflectionProbeCaptureOverride> captures)
 	{
 		ST_PROFILE_FUNCTION();
 		m_ReflectionProbeList.clear();
@@ -205,13 +206,20 @@ namespace Strata
 		const Frustum frustum(camera.Projection * camera.View);
 		for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
 		{
-			if (maxProbes == 0 || !world.ActiveInHierarchy || !probe.Capture.IsValid())
+			int32_t replaced = -1;
+			for (size_t index = 0; index < captures.size() && replaced < 0; index++)
+			{
+				if (captures[index].Probe.GetScene() == &scene && captures[index].Probe.GetHandle() == entity && captures[index].Capture)
+					replaced = static_cast<int32_t>(index);
+			}
+			if (maxProbes == 0 || !world.ActiveInHierarchy || (replaced < 0 && !probe.Capture.IsValid()))
 				continue;
 			sceneHasProbes = true;
 			ProbeCandidate candidate;
 			candidate.Priority = probe.Priority;
 			candidate.Entity = static_cast<uint32_t>(entity);
-			candidate.Capture = probe.Capture;
+			candidate.Capture = replaced >= 0 ? captures[replaced].Key : probe.Capture;
+			candidate.Override = replaced;
 			// The box follows the entity: its axes are the world matrix's, its extents scaled with them.
 			bool valid = true;
 			for (int axis = 0; axis < 3; axis++)
@@ -309,7 +317,11 @@ namespace Strata
 		};
 		std::array<Ref<Texture>, RenderData::c_MaxReflectionProbes> textures;
 		for (const size_t index : placed)
-			textures[index] = m_Assets.Resolve<Texture>(candidates[index].Capture, AssetPriority::High);
+		{
+			const ProbeCandidate& candidate = candidates[index];
+			textures[index] = candidate.Override >= 0 ? captures[candidate.Override].Capture
+				: m_Assets.Resolve<Texture>(candidate.Capture, AssetPriority::High);
+		}
 
 		// A capture's slot in a set of cubes: the one holding it, else a free one, else the least recently used one this gather
 		// does not use.
@@ -345,9 +357,12 @@ namespace Strata
 			streamer->Hold(held.Hold);
 		};
 
-		// Holds a capture whole until it is converted, counted as pending for the frame's resolve cache while levels are missing.
+		// Holds a capture whole until it is converted, counted as pending for the frame's resolve cache while levels are missing
+		// (a capture the frame was given is no asset: it is uploaded whole by whoever made it).
 		const auto holdWhole = [&](const ProbeCandidate& candidate, const Ref<Texture>& texture)
 		{
+			if (candidate.Override >= 0)
+				return;
 			hold(candidate.Capture);
 			if (texture && texture->GetResidentLevel() > 0)
 				m_Assets.CountPending(candidate.Capture);
