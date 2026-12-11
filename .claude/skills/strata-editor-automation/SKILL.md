@@ -46,7 +46,7 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   stops with exit 2 ("... keeps no file permissions ... needs NTFS permissions"), so put it on an NTFS drive. An editor
   `launch` (or MCP) starts with a window keeps its panel layout in `EditorLayout.ini` in the session directory (this one,
   or the user's default), never in the layout of the editor the user opens; `launch --layout <file.ini>` names another
-  file (refused with `--headless` and `--no-gpu`, which have no panels).
+  file (ignored with a note on stderr by `--headless` and `--no-gpu`, which have no panels).
 
 ## 2. Call commands
 

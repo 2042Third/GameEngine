@@ -4230,7 +4230,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   through (a Retina display's 2: even ones; `MatchWindowPixels` tells the two apart, and the message then names the
   nearest size the scale makes), logged and never in a dialog (a run with `--window-size` is a Console run):
   `StrataCLI launch` then fails at once, naming the editor's exit code (`LaunchEditor`). `--layout <file.ini>` keeps the
-  panel layout in that file instead of the user's; `StrataCLI launch --layout` passes it on, and a windowed launch
+  panel layout in that file instead of the user's; `StrataCLI launch --layout` passes it on (with `--headless` or
+  `--no-gpu`, which have no panels, it ignores it with a note on stderr, so agents may always pass it), and a windowed launch
   without it passes `EditorLayout.ini` in the launch's session directory (`STRATA_SESSION_DIR`, else the user's default
   one; `ResolveLayoutFile`), so an editor the CLI or its MCP server starts never changes the layout of the editor the
   user opens. Only the start is checked: the

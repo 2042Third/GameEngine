@@ -180,10 +180,7 @@ TEST_SUITE("CLI.Commands")
 		EditorLaunchSpecification noGpu;
 		noGpu.NoGpu = true;
 		CHECK(ResolveLayoutFile(noGpu, sessionDirectory).empty());
-		// launch refuses a layout for an editor without a window.
-		const CliRun headlessLayout = Run({ "launch", "--headless", "--layout", "Layout.ini" });
-		CHECK(headlessLayout.ExitCode == ExitCode::UsageError);
-		CHECK(headlessLayout.ErrorOutput.find("--layout") != std::string::npos);
+		// launch ignores a layout for an editor without a window with a note ("launch reports a missing editor executable").
 
 		std::optional<CliArguments> scan = ParseCliArguments({ "launch", "--stall-timeout", "90", "--no-wait-scan" }, error);
 		REQUIRE_MESSAGE(scan.has_value(), error);
@@ -539,6 +536,17 @@ TEST_SUITE("CLI.Commands")
 		const CliRun sized = Run({ "launch", "--headless", "--window-size", "800x450", "--editor", FileSystem::ToUTF8(project / "NoSuchEditor.exe") });
 		CHECK(sized.ExitCode != ExitCode::Success);
 		CHECK(sized.ErrorOutput.find("cannot be combined with --headless or --no-gpu") != std::string::npos);
+
+		// A layout without a window is ignored with a note, and the launch goes on (here to the missing editor): agents
+		// told to always pass --layout were refused (the puzzle audit).
+		for (const char* windowless : { "--headless", "--no-gpu" })
+		{
+			const CliRun laidOut = Run({ "launch", windowless, "--layout", "Layout.ini", "--editor", FileSystem::ToUTF8(project / "NoSuchEditor.exe"), "--wait-timeout", "500" });
+			CHECK(laidOut.ExitCode == ExitCode::ConnectionFailure);
+			CHECK(laidOut.ErrorOutput.find(std::string("Note: --layout is ignored: an editor started with ") + windowless + " has no window") != std::string::npos);
+			CHECK(laidOut.ErrorOutput.find("not found") != std::string::npos);
+			CHECK(laidOut.Output.empty());
+		}
 	}
 
 	TEST_CASE("launch starts the editor and prints its session without the token")
