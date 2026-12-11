@@ -479,6 +479,12 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		view.Tap(ImGuiKey_G);
 		view.Tap(ImGuiKey_Z);
 		CHECK(blender.GetHeader().starts_with("Move Z (up) = Strata Y: "));
+		// The header's text clears the view's name and menu in its top left corner.
+		const std::optional<UI::ItemProbe::Item> headerText = UI::ItemProbe::Find("Viewport.ModalHeaderText");
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Label.1");
+		REQUIRE(headerText.has_value());
+		REQUIRE(label.has_value());
+		CHECK(headerText->Min.x > label->Max.x);
 		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisY) > 0);
 		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisZ) == 0);
 		blender.MoveBy(glm::vec2(0.0f, -80.0f));

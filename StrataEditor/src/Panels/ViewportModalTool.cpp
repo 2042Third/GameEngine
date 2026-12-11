@@ -370,7 +370,12 @@ namespace Strata
 		const float padding = std::round(fontSize * c_HeaderPaddingInFontSizes);
 		const ImVec2 headerMax(max.x, min.y + ImGui::GetTextLineHeight() + padding * 2.0f);
 		drawList->AddRectFilled(min, headerMax, ImGui::GetColorU32(UI::WithAlpha(colors.Chrome, c_HeaderAlpha)));
-		drawList->AddText(ImVec2(min.x + padding * 2.0f, min.y + padding), ImGui::GetColorU32(colors.Text), m_Header.c_str());
+		// Centered, so that the view's name and menu in the top left corner (drawn over the image after the tools) leave the
+		// text readable; from the left edge when the view is too narrow for that.
+		const float textWidth = ImGui::CalcTextSize(m_Header.c_str()).x;
+		const float textX = std::max(min.x + padding * 2.0f, std::round((min.x + max.x - textWidth) * 0.5f));
+		drawList->AddText(ImVec2(textX, min.y + padding), ImGui::GetColorU32(colors.Text), m_Header.c_str());
+		UI::ItemProbe::RecordRect("Viewport.ModalHeaderText", ImVec2(textX, min.y + padding), ImVec2(textX + textWidth, min.y + padding + ImGui::GetTextLineHeight()));
 		drawList->PopClipRect();
 		UI::ItemProbe::RecordRect("Viewport.ModalHeader", min, headerMax, true, 0, m_Header);
 		return false;
