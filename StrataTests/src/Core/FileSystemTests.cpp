@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Strata/Core/AtomicFileWriter.h"
+#include "Strata/Core/CaseOnlyRename.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Log.h"
 #include "TestHelpers.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -15,12 +17,65 @@
 
 using namespace Strata;
 
+namespace
+{
+
+	// A folder of a file system that ignores case and, like exFAT, reports success for a rename that changes only the case
+	// of a name while it keeps the old one. Entries by name as stored.
+	struct CaseBlindFolder
+	{
+		std::vector<std::string> Names;
+		int FailRenamesFrom = -1; // The rename (counted from 0) from which renames fail
+		int Renames = 0;
+
+		static std::string Lower(std::string text)
+		{
+			for (char& c : text)
+				c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+			return text;
+		}
+
+		std::vector<std::string>::iterator Find(const std::filesystem::path& path)
+		{
+			const std::string name = Lower(FileSystem::ToUTF8(path.filename()));
+			return std::find_if(Names.begin(), Names.end(), [&name](const std::string& item) { return Lower(item) == name; });
+		}
+
+		CaseOnlyRename::Operations GetOperations()
+		{
+			CaseOnlyRename::Operations operations;
+			operations.Exists = [this](const std::filesystem::path& path) { return Find(path) != Names.end(); };
+			operations.Rename = [this](const std::filesystem::path& from, const std::filesystem::path& to)
+			{
+				if (FailRenamesFrom >= 0 && Renames++ >= FailRenamesFrom)
+					return false;
+				const auto source = Find(from);
+				if (source == Names.end())
+					return false;
+				const auto target = Find(to);
+				if (target == source)
+					return true; // The name differs only in case: "done", and the old name stays
+				if (target != Names.end())
+					return false;
+				*source = FileSystem::ToUTF8(to.filename());
+				return true;
+			};
+			operations.HasEntryNamed = [this](const std::filesystem::path&, const std::filesystem::path& name)
+			{
+				return std::find(Names.begin(), Names.end(), FileSystem::ToUTF8(name)) != Names.end();
+			};
+			return operations;
+		}
+	};
+
+}
+
 TEST_SUITE("Core.FileSystem")
 {
 	TEST_CASE("Renames that change only the case of a file or folder show the new name on disk")
 	{
-		// exFAT reported success for a case-only rename and kept the old name ("sounds" stayed, the puzzle audit's finding 8);
-		// they go through a temporary name and are checked on disk. On file systems that keep case apart they are renames.
+		// On the file systems tests run on (NTFS, APFS, ext4) a plain rename already does this: the case-only path must do no
+		// harm there. Its exFAT behaviour is checked with a stand-in above.
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("CaseRename");
 		REQUIRE(FileSystem::WriteText(directory / "sounds" / "click.wav", "RIFF"));
 		REQUIRE(FileSystem::WriteText(directory / "crate.txt", "wood"));
@@ -35,6 +90,84 @@ TEST_SUITE("Core.FileSystem")
 		CHECK(names == std::vector<std::string> { "Crate.txt", "Sounds" });
 		CHECK(FileSystem::ReadText(directory / "Sounds" / "click.wav") == "RIFF");
 		CHECK(FileSystem::ReadText(directory / "Crate.txt") == "wood");
+	}
+
+	TEST_CASE("A case-only rename on a file system that reports success and keeps the old name (exFAT) goes through a hidden name")
+	{
+		// The puzzle audit's finding 8 on this machine's exFAT drive: asset.moveFolder "sounds" to "Sounds" succeeded and the
+		// folder stayed "sounds". A plain rename on such a folder keeps the name, as the stand-in shows first.
+		CaseBlindFolder plain;
+		plain.Names = { "sounds", "crate.png" };
+		CHECK(plain.GetOperations().Rename("Assets/sounds", "Assets/Sounds"));
+		CHECK(plain.Names == std::vector<std::string> { "sounds", "crate.png" });
+
+		CaseBlindFolder folder;
+		folder.Names = { "sounds", ".sounds.strata-rename-0", "crate.png" };
+		CHECK(CaseOnlyRename::Rename("Assets/sounds", "Assets/Sounds", folder.GetOperations()));
+		// Through the first free hidden name (the scanner skips names that start with a dot).
+		CHECK(folder.Names == std::vector<std::string> { "Sounds", ".sounds.strata-rename-0", "crate.png" });
+		CHECK(CaseOnlyRename::GetTemporaryName("Assets/sounds", 1) == std::filesystem::path("Assets") / ".sounds.strata-rename-1");
+
+		// The second step and the restore fail: the rename fails, and the log says where the item is.
+		const Tests::LogCapture log;
+		CaseBlindFolder stranded;
+		stranded.Names = { "crate.png" };
+		stranded.FailRenamesFrom = 1;
+		CHECK_FALSE(CaseOnlyRename::Rename("Assets/crate.png", "Assets/Crate.png", stranded.GetOperations()));
+		CHECK(stranded.Names == std::vector<std::string> { ".crate.png.strata-rename-0" });
+		bool named = false;
+		for (const LogEntry& entry : log.GetEntries())
+			named = named || (entry.Level == LogLevel::Error && entry.Message.find(".crate.png.strata-rename-0") != std::string::npos);
+		CHECK_MESSAGE(named, "a failed restore names where the item is");
+
+		// Only the second step fails: the item gets its name back.
+		CaseBlindFolder restored;
+		restored.Names = { "crate.png" };
+		auto operations = restored.GetOperations();
+		int renames = 0;
+		const auto rename = operations.Rename;
+		operations.Rename = [&renames, rename](const std::filesystem::path& from, const std::filesystem::path& to)
+		{
+			return renames++ == 1 ? false : rename(from, to);
+		};
+		CHECK_FALSE(CaseOnlyRename::Rename("Assets/crate.png", "Assets/Crate.png", operations));
+		CHECK(restored.Names == std::vector<std::string> { "crate.png" });
+
+		// The new name not found on disk after both steps "succeeded": false.
+		CaseBlindFolder unchecked;
+		unchecked.Names = { "sounds" };
+		auto blind = unchecked.GetOperations();
+		blind.HasEntryNamed = [](const std::filesystem::path&, const std::filesystem::path&) { return false; };
+		CHECK_FALSE(CaseOnlyRename::Rename("Assets/sounds", "Assets/Sounds", blind));
+
+		// No free temporary name: nothing is renamed.
+		CaseBlindFolder full;
+		full.Names = { "a" };
+		auto taken = full.GetOperations();
+		taken.Exists = [](const std::filesystem::path&) { return true; };
+		CHECK_FALSE(CaseOnlyRename::Rename("Assets/a", "Assets/A", taken));
+		CHECK(full.Names == std::vector<std::string> { "a" });
+
+		CHECK(CaseOnlyRename::DifferOnlyInCase("sounds", "Sounds"));
+		CHECK_FALSE(CaseOnlyRename::DifferOnlyInCase("sounds", "sounds"));
+		CHECK_FALSE(CaseOnlyRename::DifferOnlyInCase("sounds", "noises"));
+	}
+
+	TEST_CASE("Paths that resolve to one name are one file where the file system has no file IDs to compare")
+	{
+		// IsSameFile's answer when std::filesystem::equivalent cannot give one (exFAT).
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("ResolvedNames");
+		REQUIRE(FileSystem::WriteText(directory / "sounds" / "click.wav", "RIFF"));
+		REQUIRE(FileSystem::WriteText(directory / "other.txt", "x"));
+		CHECK(CaseOnlyRename::ResolveToSameName(directory / "sounds", directory / "sounds"));
+		CHECK(CaseOnlyRename::ResolveToSameName(directory / "sounds" / ".." / "other.txt", directory / "other.txt"));
+		CHECK_FALSE(CaseOnlyRename::ResolveToSameName(directory / "sounds", directory / "other.txt"));
+		CHECK_FALSE(CaseOnlyRename::ResolveToSameName(directory / "missing", directory / "missing"));
+#if defined(ST_PLATFORM_WINDOWS)
+		// Windows file systems ignore case: both names resolve to the one on disk.
+		CHECK(CaseOnlyRename::ResolveToSameName(directory / "sounds", directory / "Sounds"));
+		CHECK(FileSystem::IsSameFile(directory / "sounds", directory / "Sounds"));
+#endif
 	}
 
 	TEST_CASE("Text and binary files round trip")

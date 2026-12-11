@@ -121,10 +121,13 @@ namespace Strata
 				SetError(error, fmt::format("'{}' is not a regular file", name));
 				return std::nullopt;
 			}
+			// The volume first: on one that keeps no permissions (exFAT) the link check's own queries may fail with a message that
+			// does not say why.
+			if (requireTrusted && !WindowsFileSecurity::CheckVolumeKeepsPermissions(file, name, error))
+				return std::nullopt;
 			if (!CheckNotLink(file, name, error))
 				return std::nullopt;
-			if (requireTrusted && (!WindowsFileSecurity::CheckVolumeKeepsPermissions(file, name, error)
-				|| !WindowsFileSecurity::CheckHandleOwnerAndAccess(file, name, error)))
+			if (requireTrusted && !WindowsFileSecurity::CheckHandleOwnerAndAccess(file, name, error))
 				return std::nullopt;
 
 			const uint64_t size = (static_cast<uint64_t>(information.nFileSizeHigh) << 32) | information.nFileSizeLow;
