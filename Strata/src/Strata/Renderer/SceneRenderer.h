@@ -300,8 +300,9 @@ namespace Strata
 		// SceneRenderer::c_ReflectionProbeConversionsPerFrame captures are converted per frame, else every one in view at once
 		// (SceneRendererStats::ReflectionProbesPending then counts only captures still loading).
 		bool SpreadLightingUpdates = true;
-		// Reflection probes (ReflectionProbeComponent): the renderer keeps the strongest this many in view (at most
-		// RenderData::c_MaxReflectionProbes; by priority, then the smaller box), each capture converted into a slot of its cube
+		// Reflection probes (ReflectionProbeComponent): the renderer keeps this many in view (at most
+		// RenderData::c_MaxReflectionProbes; ReflectionProbeOrder: the boxes holding the camera, then the nearest, then by
+		// priority and the smaller box), each capture converted into a slot of its cube
 		// array (made with the first probe in view, released with the render targets or once the scene has none: about 1 MiB a
 		// slot). 0: no probes.
 		uint32_t MaxReflectionProbes = RenderData::c_MaxReflectionProbes;

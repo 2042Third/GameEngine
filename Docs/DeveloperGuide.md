@@ -8386,9 +8386,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   ruin, 7 in `GPU.Editor.Lighting`'s plaster room). A session that fails after the dark start leaves its black captures
   (one undo step takes them back).
 - Each frame the renderer gathers the active probes with a capture (a registry view, so worlds' cells' probes count as
-  their entities do), tests their boxes' bounding spheres against the view and keeps the strongest
-  `SceneRendererSpecification::MaxReflectionProbes` (16 at most, `RenderData::c_MaxReflectionProbes`): the higher
-  `Priority`, then the smaller box (the more specific place), then the entity. `Scene/Forward.frag` walks that list
+  their entities do), tests their boxes' bounding spheres against the view and keeps
+  `SceneRendererSpecification::MaxReflectionProbes` (16 at most, `RenderData::c_MaxReflectionProbes`) of them
+  (`Renderer/ReflectionProbeOrder.h`): the boxes that contain the camera, then the nearest boxes, then the stronger, so in
+  a building of fitted rooms the room the viewer stands in and those around it keep their probes. The list is uploaded in
+  the shading order, the strongest first: the higher `Priority`, then the smaller box (the more specific place), then the
+  entity, so 16 or fewer probes in view give 0.9.0's image to the bit. Captures are requested, placed and converted in
+  the keeping order: after a load the camera's room lights first. `Scene/Forward.frag` walks that list
   (`Include/ReflectionProbes.slang`: at most 16 box tests per pixel, opaque and transparent surfaces alike) and blends the
   first two whose boxes hold the pixel: the stronger takes its weight, the weaker its weight of the rest.
 - **The probe cache**: a renderer's cube array (RGBA16F, `RendererQualitySettings::ReflectionProbeResolution` texels

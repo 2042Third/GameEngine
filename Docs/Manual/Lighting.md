@@ -301,9 +301,9 @@ a probe shows the scene as it was baked (a day-night cycle or a moving door is n
 - **Blend Distance** fades the probe out over that many meters before its box's faces, into the sky's lighting or a
   weaker probe's. Where boxes overlap, the higher **Priority** wins, then the smaller box; two probes blend at most.
 - **Intensity** brightens or darkens what the probe shows.
-- At most 16 probes in view light a scene, the strongest ones. The renderer prepares a probe's picture once, when the
-  probe first comes into view (its reflections appear a few frames later), and keeps it (about 1 MB of video memory
-  each); afterwards a probe costs only a little shading where its box is on screen.
+- At most 16 probes in view light a scene: those whose boxes hold the camera, then the nearest ones. The renderer
+  prepares a probe's picture once, when the probe first comes into view (its reflections appear a few frames later), and
+  keeps it (about 1 MB of video memory each); afterwards a probe costs only a little shading where its box is on screen.
 
 ### Times of day with baked probes
 

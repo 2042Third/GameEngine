@@ -192,7 +192,8 @@ namespace Strata
 	// box follows the entity's position, rotation and scale; inside it, surfaces reflect the capture (projected onto the box's
 	// faces with BoxProjection, as the walls of a room are) and are lit by its irradiance, fading toward the sky's lighting
 	// over BlendDistance before the box's faces. Where boxes overlap, the two strongest blend: higher Priority first, then the
-	// smaller box. The renderer keeps the strongest probes in view (SceneRendererSpecification::MaxReflectionProbes).
+	// smaller box. The renderer keeps the probes in view whose boxes hold the camera, then the nearest
+	// (SceneRendererSpecification::MaxReflectionProbes, ReflectionProbeOrder).
 	struct ReflectionProbeComponent
 	{
 		AssetHandle Capture = 0;                    // Equirectangular HDR texture of the scene around the probe (nits)

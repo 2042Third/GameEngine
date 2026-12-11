@@ -3,6 +3,7 @@
 
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/ReflectionProbeOrder.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
@@ -14,10 +15,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 // Reflection probes (ReflectionProbeComponent; DeveloperGuide "Reflections"). Each frame the renderer gathers the probes in
-// view, keeps the strongest SceneRendererSpecification::MaxReflectionProbes (higher priority, then the smaller box) and
-// shades with those whose capture is in its cube array. A capture (an equirectangular HDR texture asset) is requested
+// view, keeps SceneRendererSpecification::MaxReflectionProbes of them (ReflectionProbeOrder: the boxes holding the camera, then
+// the nearest) and shades with those whose capture is in its cube array, listed in the shading order (higher priority, then the
+// smaller box). A capture (an equirectangular HDR texture asset) is requested
 // through the frame's resolve cache, held whole in the texture streamer until it is converted (TextureStreamer::Hold: nothing
 // draws it, so nothing else would raise its levels), then converted on the GPU into a slot: a cube with its levels, filtered
 // into the slot's prefiltered levels as the sky's environment is, and projected onto the slot's irradiance coefficients. The
@@ -49,6 +52,7 @@ namespace Strata
 			uint32_t Entity = 0;
 			AssetHandle Capture = 0;
 			glm::dvec3 Center = glm::dvec3(0.0);
+			double Distance = 0.0; // From the camera to the box (0 inside it)
 			glm::vec3 Axes[3] = {};
 			glm::vec3 Extents = glm::vec3(0.0f);
 			float BlendDistance = 0.0f;
@@ -56,14 +60,9 @@ namespace Strata
 			bool BoxProjection = true;
 		};
 
-		// The strongest first: the higher priority, then the smaller box (the more specific place), then the entity.
-		bool IsStronger(const ProbeCandidate& a, const ProbeCandidate& b)
+		ReflectionProbeOrder::Rank GetRank(const ProbeCandidate& candidate)
 		{
-			if (a.Priority != b.Priority)
-				return a.Priority > b.Priority;
-			if (a.Volume != b.Volume)
-				return a.Volume < b.Volume;
-			return a.Entity < b.Entity;
+			return ReflectionProbeOrder::Rank { candidate.Priority, candidate.Volume, candidate.Entity, candidate.Distance };
 		}
 
 		bool IsFinite(const glm::vec3& value)
@@ -248,9 +247,27 @@ namespace Strata
 			m_Stats.ReflectionProbesPending = static_cast<uint32_t>(std::min<size_t>(candidates.size(), maxProbes));
 			return false;
 		}
-		std::sort(candidates.begin(), candidates.end(), IsStronger);
-		if (candidates.size() > maxProbes)
-			candidates.resize(maxProbes);
+		// The probes kept (the boxes holding the camera, then the nearest: ReflectionProbeOrder), in the shading order. Their
+		// captures are requested, placed and converted in the keeping order, so after a load the room the camera stands in lights
+		// first (conversions are spread over frames).
+		const glm::dvec3 cameraPosition = glm::dvec3(camera.Position);
+		std::vector<ReflectionProbeOrder::Rank> ranks;
+		ranks.reserve(candidates.size());
+		for (ProbeCandidate& candidate : candidates)
+		{
+			candidate.Distance = ReflectionProbeOrder::DistanceToBox(cameraPosition, candidate.Center, candidate.Axes, candidate.Extents);
+			ranks.push_back(GetRank(candidate));
+		}
+		const std::vector<uint32_t> kept = ReflectionProbeOrder::Select(ranks, maxProbes);
+		std::vector<ProbeCandidate> keptCandidates;
+		keptCandidates.reserve(kept.size());
+		for (const uint32_t index : kept)
+			keptCandidates.push_back(candidates[index]);
+		candidates = std::move(keptCandidates);
+		std::vector<size_t> placement(candidates.size());
+		std::iota(placement.begin(), placement.end(), size_t(0));
+		std::sort(placement.begin(), placement.end(),
+			[&candidates](size_t a, size_t b) { return ReflectionProbeOrder::IsKeptBefore(GetRank(candidates[a]), GetRank(candidates[b])); });
 
 		const uint64_t gather = ++m_ReflectionProbeGathers;
 		const Ref<AssetManagerBase>& manager = AssetManager::GetActive();
@@ -271,10 +288,9 @@ namespace Strata
 			const uint32_t slot = findSlot(state, capture);
 			return texture && slot != c_NoSlot && state.Slots[slot].Source.lock() == texture;
 		};
-		std::vector<Ref<Texture>> textures;
-		textures.reserve(candidates.size());
-		for (const ProbeCandidate& candidate : candidates)
-			textures.push_back(m_Assets.Resolve<Texture>(candidate.Capture, AssetPriority::High));
+		std::vector<Ref<Texture>> textures(candidates.size());
+		for (const size_t index : placement)
+			textures[index] = m_Assets.Resolve<Texture>(candidates[index].Capture, AssetPriority::High);
 
 		// A capture's slot in a set of cubes: the one holding it, else a free one, else the least recently used one this gather
 		// does not use.
@@ -332,8 +348,13 @@ namespace Strata
 			m_ReflectionProbeConversions.push_back(ReflectionProbeConversion { slot, texture });
 			return true;
 		};
-		const glm::dvec3 cameraPosition = glm::dvec3(camera.Position);
-		const auto list = [&](const ProbeCandidate& candidate, uint32_t slot)
+		// The slot each kept probe shades from this frame (c_NoSlot: it waits), listed in the shading order once all are placed.
+		std::vector<uint32_t> listed(candidates.size(), c_NoSlot);
+		const auto list = [&](size_t index, uint32_t slot)
+		{
+			listed[index] = slot;
+		};
+		const auto emit = [&](const ProbeCandidate& candidate, uint32_t slot)
 		{
 			RenderData::ReflectionProbeData data;
 			data.CenterBlend = glm::vec4(glm::vec3(candidate.Center - cameraPosition), candidate.BlendDistance);
@@ -352,7 +373,7 @@ namespace Strata
 			cubes.Slots[slot].LastUsed = gather;
 			if (convert(cubes, slot, textures[index]))
 			{
-				list(candidates[index], slot);
+				list(index, slot);
 			}
 			else
 			{
@@ -368,7 +389,7 @@ namespace Strata
 		const bool filling = m_ReflectionProbesNext.has_value();
 		bool filled = true;
 		std::vector<size_t> waiting;
-		for (size_t index = 0; index < candidates.size(); index++)
+		for (const size_t index : placement)
 		{
 			const ProbeCandidate& candidate = candidates[index];
 			const Ref<Texture>& texture = textures[index];
@@ -397,7 +418,7 @@ namespace Strata
 				holdWhole(candidate.Capture, texture);
 				filled = false;
 			}
-			list(candidate, slot);
+			list(index, slot);
 		}
 		if (filling && filled)
 		{
@@ -413,12 +434,17 @@ namespace Strata
 		else if (filling)
 		{
 			// Every probe in view waits for the new cubes: those shaded with the old ones too, so captures wait for the change.
-			m_Stats.ReflectionProbesPending += static_cast<uint32_t>(m_ReflectionProbeList.size());
+			m_Stats.ReflectionProbesPending += static_cast<uint32_t>(std::count_if(listed.begin(), listed.end(), [](uint32_t slot) { return slot != c_NoSlot; }));
 			for (size_t index : waiting)
 			{
 				holdWhole(candidates[index].Capture, textures[index]);
 				m_Stats.ReflectionProbesPending++;
 			}
+		}
+		for (size_t index = 0; index < candidates.size(); index++)
+		{
+			if (listed[index] != c_NoSlot)
+				emit(candidates[index], listed[index]);
 		}
 		// Captures converted (or no longer wanted) are held no more once no view of this frame or the previous one waited for
 		// them: their levels may drop to their tail.
