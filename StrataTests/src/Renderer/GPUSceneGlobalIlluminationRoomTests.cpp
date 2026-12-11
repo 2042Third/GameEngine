@@ -5088,11 +5088,15 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// coarse voxels (0.2 m and more) whose merge parents behind its walls see nothing: its probes went black there (3138
 		// pixels at High, 3608 at Ultra) until rays whose parents see too little march on through the coarse voxels (the orphan
 		// rays, GIMarch.slang's MarchOrphanRay): measured, none at High and Ultra (131 and 137 pixels at contacts). Low's coarser
-		// probes still lie in solids along every wall: 21254 pixels (1188 at contacts), bounded at the measurement over 0.9.
+		// probes still lie in solids along every wall: 21254 pixels (1188 at contacts).
+		// The gather's never-black floor (Include/GIFieldGrid.slang's GatherFloor: at least a share of the light of the probes
+		// toward the viewer, as far as they see) lifts the contacts too: none at High and Ultra, and at Low 6776 pixels elsewhere
+		// and 5 at contacts. High and Ultra keep none at contacts (c_MaxContactBlack); Low is bounded at the measurement over 0.9.
 		constexpr float c_Black = 0.02f;
 		constexpr float c_Contact = 0.25f;
 		constexpr size_t c_MaxBlack = 0;
-		constexpr size_t c_LowMaxBlack = 23600;
+		constexpr size_t c_MaxContactBlack = 0;
+		constexpr size_t c_LowMaxBlack = 7530;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Low })
@@ -5141,6 +5145,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 				<< c_Black << " of the room's median " << median << " (elsewhere within " << minimum.x << ", " << minimum.y << ", " << minimum.z
 				<< " to " << maximum.x << ", " << maximum.y << ", " << maximum.z << ")");
 			CHECK(elsewhere <= (level == GlobalIlluminationLevel::Low ? c_LowMaxBlack : c_MaxBlack));
+			if (level != GlobalIlluminationLevel::Low)
+				CHECK(contacts <= c_MaxContactBlack);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -5384,33 +5390,71 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// From below: from 4 m each band keeps at least c_MinNear of the open ground's light, from 6 m the first band at least
 		// c_MinEdge, and every band from 6 m at least c_MinShare of what it keeps from 4 m (without the gaps' light the two inner
 		// bands are black from 6 m). The lower bounds are about 0.9 of the converged light measured below.
-		// From above: no band is brighter than the open ground (c_MaxEdge), and the inner bands keep at most c_MaxOpening times
-		// what the ground under a gap this tall sees of its opening (0.04 and 0.01 of the open ground's light by the view
-		// factor), from either distance. The gap's light not darkened by the way in reads 0.91 in both inner bands from 6 m and
-		// fails; the bounds leave the measured light a factor of 1.8 and 2.0.
-		// Measured at High: 0.411, 0.0587 and 0.00478 from 4 m; 0.906, 0.0666 and 0.0149 from 6 m (0.057 and 0.012 while the way
-		// out was counted in whole steps).
+		// From above: no band is brighter than the open ground (c_MaxEdge), and the inner bands keep at most c_MaxReference times
+		// the triangle tracer's light there (every bounce, at the bands' middles: 0.30, 0.093 and 0.053 of the open ground's),
+		// from either distance. The gap's light not darkened by the way in reads 0.91 in both inner bands from 6 m and fails.
+		// (These bounds were 3 times the view factor of the gap's opening, 0.04 and 0.01 of the open ground's light, until the
+		// tracer showed the light deep in the gap five times the view factor's: bounces between the ground and the car's floor.)
+		// From 6 m, where no probe lives in the gap, the inner bands keep at least c_MinReference of the tracer's: the gather's
+		// never-black floor (GatherFloor: the probes toward the viewer) holds the band 0.5-1 m in, which the gap's light alone
+		// left at 0.28 of it.
+		// Measured at High: 0.411, 0.0587 and 0.0532 from 4 m (0.00478 without the floor, where level 0's probes in the gap see
+		// it dark); 0.906, 0.0666 and 0.0563 from 6 m (0.0149 in the last band with the gap's light alone, 0.057 and 0.012 in
+		// the inner bands while the way out was counted in whole steps).
 		// At Low (0.2 m voxels, probes 1 m apart) the probes beside the car light the first 0.5 m under its edge as they light
 		// the open ground, with the gaps' light or without (0.97-0.99 from both distances); the band 0.5-1 m in, black without
-		// the gaps' light, keeps 0.016 from 4 m and 0.048 from 6 m, where the voxels are 0.4 m and the gap they stand for twice
-		// as tall: between c_LowMinimum and c_LowMaximum (undarkened: 0.95 and 0.96).
+		// the gaps' light, keeps 0.057 from 4 m and 0.061 from 6 m (0.016 and 0.048 before the never-black floor), where the
+		// voxels are 0.4 m and the gap they stand for twice as tall: between c_LowMinimum and c_LowMaximum (undarkened: 0.95 and
+		// 0.96).
 		// Every bounce, settled.
 		constexpr float c_MinNear[] = { 0.37f, 0.053f, 0.0043f };
 		constexpr float c_MinEdge = 0.8f;
 		constexpr float c_MinShare = 0.5f;
 		constexpr float c_MaxEdge = 1.05f;
-		constexpr float c_MaxOpening = 3.0f;
+		constexpr float c_MaxReference = 1.25f;
+		constexpr float c_MinReference = 0.5f;
 		constexpr float c_LowMinimum = 0.014f;
 		constexpr float c_LowMaximum = 0.1f;
 		constexpr uint32_t c_Bands = 3;
 		const float bandDepths[c_Bands + 1] = { 0.02f, 0.2f, 0.5f, 1.0f };
-		// The inner bands' share of the open ground's light by the view factor of the gap's opening.
-		const float openingShares[c_Bands] = { 0.22f, 0.04f, 0.01f };
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		Scene scene;
 		BuildYard(scene, assets);
+		// The triangle tracer's light (every bounce) at the bands' middles and on the open ground, along the car's near edge.
+		float referenceShares[c_Bands] = {};
+		{
+			std::string error;
+			const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+			INFO(error);
+			REQUIRE(tracer.has_value());
+			std::vector<TracePoint> points;
+			for (const float x : { -4.0f, -3.5f, -3.0f, -2.5f, -2.0f })
+			{
+				points.push_back({ { x, 0.0f, -4.5f }, { 0.0f, 1.0f, 0.0f } });
+				for (uint32_t band = 0; band < c_Bands; band++)
+					points.push_back({ { x, 0.0f, -4.0f + 0.5f * (bandDepths[band] + bandDepths[band + 1]) }, { 0.0f, 1.0f, 0.0f } });
+			}
+			const std::vector<glm::vec3> references = tracer->TraceAll(points, TriangleTracer::c_EveryBounce, 16384, 3);
+			float open = 0.0f;
+			float bands[c_Bands] = {};
+			for (size_t index = 0; index < points.size(); index++)
+			{
+				const size_t kind = index % (c_Bands + 1);
+				const float value = Luminance(references[index]);
+				if (kind == 0)
+					open += value;
+				else
+					bands[kind - 1] += value;
+			}
+			REQUIRE(open > 0.0f);
+			for (uint32_t band = 0; band < c_Bands; band++)
+			{
+				referenceShares[band] = bands[band] / open;
+				MESSAGE("the tracer, " << bandDepths[band] << "-" << bandDepths[band + 1] << " m under the car: " << referenceShares[band] << " of the open ground's");
+			}
+		}
 		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
 		{
 			const bool high = level == GlobalIlluminationLevel::High;
@@ -5454,7 +5498,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 						<< bands[band].size() << " points, their median " << shares[view][band] << " of the open ground's " << openMedian);
 					CHECK(shares[view][band] <= c_MaxEdge);
 					if (high && band > 0)
-						CHECK(shares[view][band] <= c_MaxOpening * openingShares[band]);
+						CHECK(shares[view][band] <= c_MaxReference * referenceShares[band]);
+					if (high && band > 0 && view == 1)
+						CHECK(shares[view][band] >= c_MinReference * referenceShares[band]);
 					if (high && view == 0)
 						CHECK(shares[view][band] >= c_MinNear[band]);
 				}
@@ -5484,7 +5530,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// step of up to 1.5 times between two neighboring pixels at each. The yard's car from 6.5 m through a 4 degree lens (a
 		// pixel 0.9 mm wide and 13 mm deep on the ground), at High: among the pixels of the ground 0.02-0.9 m under its edge that
 		// take their light from the gap (the probes alone give at most c_ProbesShare of it) and at least c_Darkest of the open
-		// ground's, no two neighbors differ by more than c_MaxStep (1.12; the light falls by 1.04 a pixel on average there).
+		// ground's, no two neighbors differ by more than c_MaxStep (1.12; the light falls by 1.04 a pixel on average there; 1.06
+		// with the gather's never-black floor, which a floor of the share the probes do not see alone stepped by 5.5 there).
 		// The probes' own light ends 0.25 m under the edge in a hard line, with the gaps' light or without (the release notes'
 		// known issues): its pixels do not count here.
 		constexpr float c_MaxStep = 1.25f;

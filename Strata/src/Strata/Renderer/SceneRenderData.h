@@ -860,6 +860,16 @@ namespace Strata
 		constexpr uint32_t c_GIGatherExitSteps = 24;
 		constexpr float c_GIGatherExitOccupancy = 0.2f;
 		constexpr float c_GIGatherGapVoxels = 0.75f;
+		// Never black (Include/GIFieldGrid.slang's SampleIrradiance and GatherFloor): a drawn point takes at least
+		// c_GIGatherNeverBlack of the light of the probes about the point c_GIGatherFloorReach meters from it toward the viewer
+		// (no further than the camera), as far as they see that point, normalized by no less than c_GIGatherFloorWeight (it
+		// fades out where they are dead). Bounces carry light deep into a gap: the triangle tracer has 0.093 and 0.053 of the
+		// open ground's light 0.2-0.5 and 0.5-1 m under the yard's car, where the gap's light (the opening's view factor) gave
+		// 0.067 and 0.015 from 6 m, and 0.9.0 left points black where the way out's probes were dead too, or where the search
+		// found no way out. 0.05: about the tracer's 0.053 there (0.08 read 1.4 times it from 4 m).
+		constexpr float c_GIGatherNeverBlack = 0.05f;
+		constexpr float c_GIGatherFloorWeight = 0.25f;
+		constexpr float c_GIGatherFloorReach = 2.0f;
 		constexpr uint32_t c_GIFieldFaces = 6;           // The field's faces per probe: +X, -X, +Y, -Y, +Z, -Z
 		// Each cascade-0 probe's distances to the first hit (GI/FieldReduce.comp): an octahedral tile of this many texels a side, a
 		// one-texel border around one texel per ray of its c_GIFieldDirections (8 x 8), of the mean distance and its variance

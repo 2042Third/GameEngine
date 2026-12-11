@@ -7505,11 +7505,30 @@ probe-field levels and local lights follow.
   shows it; and d is continuous only where the occupancy toward the camera falls through the threshold once. Where a
   sample lies at the threshold and the voxels close again further on, the search jumps: just open, it ends there (at
   the first sample with no depth at all, the opening's light whole); just closed, it marches on to an opening far away,
-  or finds none and keeps what the probes give. That is a crisp edge inside one voxel level, which interpolating d does
-  not remove (one fold of ThirdPerson's ground steps by 14-16 of 255 in the GI view since the gap's light came; whether
-  this jump is what draws that edge is not established). A search that weighs every opening on the way would be
-  continuous: another design. `GlobalIlluminationSettings::GapLight` (true) turns the gap's light off: the tests compare
-  with it.
+  or finds none and keeps what the probes give (and the floor below). That is a crisp edge inside one voxel level, which
+  interpolating d does not remove (one fold of ThirdPerson's ground steps by 14-16 of 255 in the GI view since the gap's
+  light came; whether this jump is what draws that edge is not established). A search that weighs every opening on the
+  way would be continuous: another design. **Never black** (wave 10, GI-1; `GatherFloor`): a drawn point takes at least
+  `c_GIGatherNeverBlack` (0.05) of the light of the probes about the point `c_GIGatherFloorReach` (2 m) from it toward
+  the viewer (no further than the camera), each by its trilinear weight there, its facing from the surface, its validity
+  and the guard's transmittance from it to that point (a probe beyond a wall gives nothing: the sealed cases hold),
+  normalized by no less than `c_GIGatherFloorWeight` (0.25), so it fades out, continuously, where those probes are dead
+  too (more than about two meters into a gap at High); their ambient cubes, not their harmonics (three reads a probe,
+  not twelve). The camera sees the point, so that way is open. It floors the whole light, not the share the probes do
+  not see: that share switches where the guard's depth test flips, and a floor under it alone stepped the ground under
+  the yard's car 5.5 times between two rows of pixels, where the probes in the gap saw it dark (0.014 of the open
+  ground) beside where they did not; normalized by the weights' sum alone, the last live probe's light stood whole until
+  its weight reached zero (the same step). Where the gather's light is at least the floor's share of every probe's about
+  that point, in every channel, nothing is marched (the floor cannot raise it); the sky share is not floored (only the
+  gi view's sky mode reads it, and comparing it too marched the floor in every pixel indoors). Why: 0.9.0 left points
+  black where the way out's probes were dead too or the search found none (the ground under the car: 10,622 pixels of
+  the look-dev yard's gi view under 10 of 255; the floor at the Cornell sphere's contact: 131 pixels under a fiftieth of
+  the room's median), and the triangle tracer shows bounces carry light deep into a gap: 0.30, 0.093 and 0.053 of the
+  open ground's light 0.02-0.2, 0.2-0.5 and 0.5-1 m under the car, where the gap's light gave 0.91, 0.067 and 0.015 from
+  6 m. The share is a guess, not a measure: about the tracer's 0.5-1 m under the car (0.08 read 1.4 times it from 4 m).
+  The reach is in meters: four spacings reached 4 m at Low and darkened its creases against the light farther from them.
+  An unguarded floor (the probes about the point, unweighted by what they see) lit the sealed rooms through their walls.
+  `GlobalIlluminationSettings::GapLight` (true) turns the gap's light and the floor off: the tests compare with it.
   Only drawn surfaces: re-injection's points inside walls would take a wall's far side. A point no level holds, beyond a
   valid box a scroll left short, takes today's light; within 2 m of the field's edge it fades to today's light.
   `SceneLightingView::GlobalIllumination` (`gi`) shades white and returns the diffuse indirect light (the field inside,
@@ -7533,20 +7552,25 @@ probe-field levels and local lights follow.
   the red wall by the ceiling), and the crease (the light averaged along a junction at each centimetre from it, against
   0.1 m farther) keeps 0.77 at its deepest (0.862: the walls by the ceiling fall evenly over the 0.2 m; the side walls by
   the back wall are darkest 1 cm from it, 0.907 and 0.920 by the red wall, a crease a few centimetres wide). "No surface
-  of the Cornell box is black in its gi view" counts the pixels darker than a fiftieth of the room's median away from the
-  floor's contacts with the sphere and the box: none at High and Ultra since the orphan rule (3138 and 3608 of 512898
-  before it, all in the nook between the tall box, the red wall and the back wall), Low 21254 along every wall, bounded at
-  0 and 23600; "The Cornell box's nook keeps its light as the camera walks up to it" reads the nook's back wall from 7.35,
-  5.75 and 4.25 m against `TraceCornellReference` (at least 0.25 of it, at most twice from one camera to the next). "A
-  thin gap takes field light beyond the finest voxels" checks the yard's car from 4 and 6 m at High and Low (above: from 4 m at High the three bands keep at least 0.37, 0.053 and 0.0043 of the open ground's light, from 6 m the
-  band under its edge 0.8 and every band half of what it keeps from 4 m; no band is brighter than the open ground,
-  High's two inner bands keep at most three times the view factor's share, 0.12 and 0.03, and Low's innermost
-  0.014-0.1: the gap's light not darkened by the way in reads 0.91 and fails). "The light of a thin gap
-  falls off without bands" checks that through a 4 degree lens no two neighboring pixels of the gap's light differ by
-  more than 1.25 times (1.12; 1.50 in whole steps), and "The light of a thin gap darkens no point" that no pixel of the
-  car from 4 and 6 m or of the Cornell box is darker with the gap's light than without it (blended: 42 pixels from 6 m,
-  the darkest at 0.18 of itself, and one in the box). `Renderer`'s "Dead probes" checks relocation: in
-  a 2 m block the probes 0.05 m inside a face move out, live, those deeper stay dead and are the ones counted.
+  of the Cornell box is black in its gi view" counts the pixels darker than a fiftieth of the room's median away from
+  the floor's contacts with the sphere and the box: none at High and Ultra since the orphan rule (3138 and 3608 of
+  512898 before it, all in the nook between the tall box, the red wall and the back wall), Low 21254 along every wall;
+  since the never-black floor none at contacts either at High and Ultra (131 and 137 before), Low 6776 and 5 at
+  contacts, bounded at 0, 0 at contacts, and 7530; "The Cornell box's nook keeps its light as the camera walks up to it"
+  reads the nook's back wall from 7.35, 5.75 and 4.25 m against `TraceCornellReference` (at least 0.25 of it, at most
+  twice from one camera to the next). "A thin gap takes field light beyond the finest voxels" checks the yard's car from
+  4 and 6 m at High and Low (above: from 4 m at High the three bands keep at least 0.37, 0.053 and 0.0043 of the open
+  ground's light, from 6 m the band under its edge 0.8 and every band half of what it keeps from 4 m; no band is
+  brighter than the open ground, High's two inner bands keep at most 1.25 times the triangle tracer's light there (0.093
+  and 0.053 of the open ground's, traced by the case; three times the opening's view factor before the tracer showed
+  bounces carry five times that deep in) and from 6 m at least half of it (0.067 and 0.056), and Low's innermost
+  0.014-0.1: the gap's light not darkened by the way in reads 0.91 and fails). "The light of a thin gap falls off
+  without bands" checks that through a 4 degree lens no two neighboring pixels of the gap's light differ by more than
+  1.25 times (1.06; 1.12 before the never-black floor, 1.50 in whole steps), and "The light of a thin gap darkens no
+  point" that no pixel of the car from 4 and 6 m or of the Cornell box is darker with the gap's light than without it
+  (blended: 42 pixels from 6 m, the darkest at 0.18 of itself, and one in the box). `Renderer`'s "Dead probes" checks
+  relocation: in a 2 m block the probes 0.05 m inside a face move out, live, those deeper stay dead and are the ones
+  counted.
 
 - **Sampling** (`Include/GlobalIllumination.slang`): a point reads the finest level whose valid box holds it with
   `c_GILevelGuardVoxels` to spare, blended into the next over `c_GILevelBlendVoxels` by its distance from the camera (not
@@ -7684,6 +7708,9 @@ probe-field levels and local lights follow.
     beyond High's field and GI on is the probe's light (2.10 and 4.59). The probe baked without GI is one and two stops too
     bright: gate line 9 cannot hold by GI work alone. The case also prints the reference's light where the ruin's skeleton
     and the knight stand (GI-1's measures).
+  - **The thin gap against the tracer** ("A thin gap takes field light beyond the finest voxels", above): the tracer's
+    light 0.02-0.2, 0.2-0.5 and 0.5-1 m under the yard's car, 0.30, 0.093 and 0.053 of the open ground's, bounds High's
+    inner bands from both sides.
 - **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is
   left is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads
   0.975 at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing closed box 5-9% low with
@@ -7693,19 +7720,24 @@ probe-field levels and local lights follow.
   handed over to the static layer takes about 20 frames to show the static voxels' light. Neither amortization measured
   (half of cascade 0's probes a frame, one sub-ray in the middle cascades) was kept: History, above.
   The field resolves no more than its probes, 0.5 m apart at High and 1 m at Low (Ultra's near probes 0.25 m within about
-  5 m of the camera: Near probes, above). In the
-  Cornell box at High a row of small hard-edged black notches (the voxels' edges) remains where the sphere meets the floor,
-  with soft lighter streaks at its left, and the floor in the gap between the tall box's back-left corner and the red wall
-  falls to 0.22 of its neighbour's light within a voxel (the stitching case reports it); since the finest voxels' window
-  moved down, a soft dark patch also lies on the floor along that box's left face (0.6 m by 0.2 m of it under half of what
-  the lit picture read before, the darkest 0.26; the cause is not established: the release notes' Known issues), and the
-  floor 0.3 to 0.6 m from the sphere's contact is darker than it was. The nook between the tall box, the red wall and the
-  back wall, pure black up to about 2 m from the look-dev's camera (7 m in front of the back wall) until the orphan rule
-  (The light, above), reads 0.29-0.43 of a path-traced reference (`TraceCornellReference`) from there and about 0.5-0.6 from
-  4-6 m. What stays is the merge's parallax: against the reference, cascade 0's probes in the room's back read 2.5-4 times
-  too dark and those in front 1.2-2.7 times too bright (their faces, 2026-12-04), which no history changes (it averages the
-  rays' turns, not the parents' places). The yard's ground under its car (15 cm clear: under two voxels) stays black, as
-  before the history. The notches are floor the camera
+  5 m of the camera: Near probes, above). In the Cornell box at High a row of small hard-edged dark notches (the voxels'
+  edges; black until the never-black floor) remains where the sphere meets the floor, with soft lighter streaks at its
+  left, and the floor in the gap between the tall box's back-left corner and the red wall falls to 0.22 of its
+  neighbour's light within a voxel (the stitching case reports it); since the finest voxels' window moved down, a soft
+  dark patch also lies on the floor along that box's left face (0.6 m by 0.2 m of it under half of what the lit picture
+  read before, the darkest 0.26; the cause is not established: the release notes' Known issues), and the floor 0.3 to
+  0.6 m from the sphere's contact is darker than it was. The nook between the tall box, the red wall and the back wall,
+  pure black up to about 2 m from the look-dev's camera (7 m in front of the back wall) until the orphan rule (The
+  light, above), reads 0.29-0.43 of a path-traced reference (`TraceCornellReference`) from there and about 0.5-0.6 from
+  4-6 m. What stays is the merge's parallax: against the reference, cascade 0's probes in the room's back read 2.5-4
+  times too dark and those in front 1.2-2.7 times too bright (their faces, 2026-12-04), which no history changes (it
+  averages the rays' turns, not the parents' places). The yard's ground under its car (15 cm clear: under two voxels)
+  keeps the never-black floor's light (about the triangle tracer's 0.5-1 m in), but the look-dev's gi view still draws
+  the strip of it the camera sees nearly black: 8,688 pixels under 10 of 255 (10,622 before), about 2% of the open
+  ground's where the yard's case reads 5.6-6.7% from 4 and 6 m. The gi view shows the field under the diffuse occlusion,
+  and the look-dev yard runs the screen-space ambient occlusion (its Post Process's default), which a gap that thin
+  takes toward zero: the likely cause, not traced further (the cases render without it). The notches are floor the
+  camera
   sees through a gap of 6-15 cm under the sphere (0.3-0.5 m from its contact), thinner than a voxel: the sphere's voxels
   (every voxel a face reaches into is solid) rest on the floor's there, so no probe sees those points, and the view ray from
   them grazes the sphere's voxels for more than 0.6 m (measured: retesting each probe against where the view ray leaves the

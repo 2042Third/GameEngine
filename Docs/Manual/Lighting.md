@@ -447,11 +447,11 @@ averaged again from there; a sun that keeps moving trails a little behind.
     dark ceiling there. Low's coarser probes would let bounced light into a closed room's corners; High bounces on.
   - A surface that the probes around it see little of gets little indirect light, darker than without global
     illumination: gaps, recesses and ledges thinner than about two voxels (20 cm at High, 40 cm at Low) and the bases of
-    walls beside bright patches can go nearly black (a gap that no probe sees keeps a few percent of the light at its
-    opening). Outdoors this shows at the foot of large boxes on the ground and on ThirdPerson's ledges, fence rails and
-    ground folds; indoors as a dark band where the floor meets a wall below a sunlit window, under low overhangs (the
-    floor under a ball's rim), in narrow gaps between an object and a wall and on the floor along the foot of a tall
-    box beside a wall.
+    walls beside bright patches can go dark (never black: a gap that no probe sees keeps about a twentieth of the light
+    of the probes on the camera's side of it, about what bounces carry that far in). Outdoors this shows at the foot of
+    large boxes on the ground and on ThirdPerson's ledges, fence rails and ground folds; indoors as a dark band where
+    the floor meets a wall below a sunlit window, under low overhangs (the floor under a ball's rim), in narrow gaps
+    between an object and a wall and on the floor along the foot of a tall box beside a wall.
   - Low is too dark.
   - Its light fades out from 7.5 m to 9.5 m around the camera and from 5.5 m to 7.5 m above and below it at High
     (Low: 7 m to 9 m, and 2.8 m to 4.8 m), and outdoors that edge can show.

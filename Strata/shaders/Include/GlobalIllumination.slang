@@ -50,6 +50,9 @@
 #define ST_GI_GATHER_EXIT_STEPS 24u       // c_GIGatherExitSteps
 #define ST_GI_GATHER_EXIT_OCCUPANCY 0.2   // c_GIGatherExitOccupancy
 #define ST_GI_GATHER_GAP_VOXELS 0.75      // c_GIGatherGapVoxels
+#define ST_GI_GATHER_NEVER_BLACK 0.05     // c_GIGatherNeverBlack
+#define ST_GI_GATHER_FLOOR_WEIGHT 0.25    // c_GIGatherFloorWeight
+#define ST_GI_GATHER_FLOOR_REACH 2.0      // c_GIGatherFloorReach
 #define ST_GI_MAX_BOUNCE_ALBEDO 0.9       // c_GIMaxBounceAlbedo
 #define ST_GI_FIELD_DEPTH_TEXELS 10       // c_GIFieldDepthTexels
 #define ST_GI_FIELD_DIRECTIONS 64u        // c_GIFieldDirections

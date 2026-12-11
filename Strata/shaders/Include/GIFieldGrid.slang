@@ -131,6 +131,69 @@ float4 ST_GI_GRID(GatherProbes)(SamplerState repeat, float3 biased, float3 posit
 	return sum;
 }
 
+// SampleIrradiance's never-black floor: the light of the eight probes about `viewerPoint` (a point in the open between the
+// surface and the camera) as they would light the point at `position`, each by its trilinear weight there, its facing from the
+// point, its validity and what it sees of viewerPoint (GetFieldTransmittance: a probe beyond a wall gives nothing), normalized
+// by the weights' sum but by no less than ST_GI_GATHER_FLOOR_WEIGHT (irradiance over pi). Their ambient cubes, not their
+// harmonics: a floor needs no more, and the cubes are three reads a probe where the harmonics are nine more. Where it fades:
+// as the weights fall, continuously (normalized by the sum alone, the last live probe's light stood whole until its weight
+// reached zero, and the floor stepped five times between two rows of pixels under the yard's car). False, and nothing marched,
+// where `light` (the gather's irradiance) is at least ST_GI_GATHER_NEVER_BLACK of every probe's in every channel: the floor, a
+// weighted mean of no more than the probes' light, cannot raise it there, so skipping it changes nothing. The sky share is not
+// floored: only the gi view's sky mode reads it, and comparing it too marched the floor in every pixel indoors (no sky seen).
+bool ST_GI_GRID(GatherFloor)(SamplerState repeat, float3 viewerPoint, float3 position, float3 geometricNormal, float3 shadingNormal, float3 light,
+	out float3 floorLight)
+{
+	floorLight = float3(0.0, 0.0, 0.0);
+	float spacing = ST_GI_GRID_SPACING;
+	int3 grid = ST_GI_GRID_SIZE;
+	float3 coordinate = (viewerPoint - ST_GI_GRID_ORIGIN) / spacing - 0.5;
+	int3 base = int3(floor(coordinate));
+	float3 fraction = coordinate - float3(base);
+	float weights[8];
+	float3 positions[8];
+	float3 lights[8];
+	float3 brightest = float3(0.0, 0.0, 0.0);
+	[loop]
+	for (uint corner = 0u; corner < 8u; corner++)
+	{
+		weights[corner] = 0.0;
+		positions[corner] = float3(0.0, 0.0, 0.0);
+		lights[corner] = float3(0.0, 0.0, 0.0);
+		int3 offset = int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
+		int3 probe = base + offset;
+		if (any(probe < int3(0, 0, 0)) || any(probe >= grid))
+			continue;
+		float4 validity4 = ST_GI_GRID_VALIDITY.Load(int4(probe, 0));
+		float3 probePosition = ST_GI_GRID_ORIGIN + (float3(probe) + 0.5) * spacing + DecodeProbeMove(validity4, spacing);
+		float3 toProbe = probePosition - position;
+		float facing = smoothstep(-0.05, 0.25, dot(toProbe * rsqrt(max(dot(toProbe, toProbe), 1e-8)), geometricNormal));
+		float3 trilinear3 = select(offset != int3(0, 0, 0), fraction, 1.0 - fraction);
+		float weight = trilinear3.x * trilinear3.y * trilinear3.z * facing * validity4.r;
+		if (weight <= 0.0)
+			continue;
+		weights[corner] = weight;
+		positions[corner] = probePosition;
+		lights[corner] = ST_GI_GRID(ReadStoredAmbientCube)(ST_GI_GRID(GetTexelProbe)(probe), shadingNormal).rgb;
+		brightest = max(brightest, lights[corner]);
+	}
+	if (all(light >= ST_GI_GATHER_NEVER_BLACK * brightest))
+		return false;
+	float3 sum = float3(0.0, 0.0, 0.0);
+	float total = 0.0;
+	[loop]
+	for (uint corner = 0u; corner < 8u; corner++)
+	{
+		if (weights[corner] <= 0.0)
+			continue;
+		float weight = weights[corner] * GetFieldTransmittance(repeat, positions[corner], viewerPoint);
+		sum += weight * lights[corner];
+		total += weight;
+	}
+	floorLight = sum / max(total, ST_GI_GATHER_FLOOR_WEIGHT);
+	return true;
+}
+
 // The grid's irradiance over pi at a camera-relative surface point for a shading normal (luminance, times ST_GI_RADIANCE_SCALE),
 // .a the field's weight there (0 outside it, while pending or where no voxel level holds the point). The eight probes around the
 // point moved ST_GI_GRID_NORMAL_BIAS along its geometric normal, each weighted trilinearly, by its validity, by whether it lies in
@@ -142,8 +205,9 @@ float4 ST_GI_GRID(GatherProbes)(SamplerState repeat, float3 biased, float3 posit
 // point under the Cornell box's sphere, beside its tall box), and the light there went black. Where the live probes in front of
 // the point see less of it than ST_GI_GATHER_MIN_VISIBLE of the weight they would give it (a junction, a wall between), the light
 // fades with what they see rather than giving the few that see it full weight; dead probes take no part (a probe inside an
-// object over a contact says nothing about the floor beside it); a point no probe sees takes no field light (dark, never the
-// sky), but where a gap its voxels close hides it from them, the light of the gap's opening toward the viewer (below). Every
+// object over a contact says nothing about the floor beside it); a point no probe sees takes no field light of its own (never
+// the sky), but where a gap its voxels close hides it from them, the light of the gap's opening toward the viewer, and every
+// drawn point at least the never-black floor of the probes toward the viewer (both below). Every
 // weight is continuous, so the light has no bands at cell borders; where the probes cannot resolve a contact the voxels' edges
 // still show (under the Cornell box's sphere a row of small hard-edged dark notches, with lighter streaks beside them).
 // openShare receives the cosine-weighted share of the sky it sees. viewDirection points toward the viewer (the normal where there
@@ -187,7 +251,7 @@ float4 ST_GI_GRID(SampleIrradiance)(SamplerState repeat, float3 position, float3
 	// finds none. That is a crisp edge inside one voxel level (the release notes' known issues); a search that weighs every
 	// opening on the way would be continuous and is another design. Where the point's level ends the voxel doubles, and with it
 	// the steps, the gap and the guard's samples: a gap that crosses a level's edge shows it. Nothing found within
-	// ST_GI_GATHER_EXIT_STEPS: what the probes give.
+	// ST_GI_GATHER_EXIT_STEPS: what the probes give, and the floor below.
 	if (pushOut && u_GIField.VoxelDimensions.w > 0.0 && (total < minimum || total <= 0.0))
 	{
 		float h = u_GIField.VoxelOrigin[level].w;
@@ -230,6 +294,25 @@ float4 ST_GI_GRID(SampleIrradiance)(SamplerState repeat, float3 position, float3
 				openShare = lerp(exitLight.a / fallbackTotal * opening, openShare, seenShare);
 			}
 		}
+	}
+	// Never black: a drawn point takes at least ST_GI_GATHER_NEVER_BLACK of the light of the probes about the point
+	// ST_GI_GATHER_FLOOR_REACH meters from it toward the viewer (no further than the camera), as far as they see that point
+	// (GatherFloor). The camera sees the surface, so that way is open, and a probe beyond a wall there gives nothing (sealed rooms
+	// stay dark). 0.9.0 left points black where the gap's way out had dead probes too or the search found none (the ground deep
+	// under the yard's car, the floor at the Cornell sphere's contact), and darker than bounces leave them deep in a gap: under
+	// the yard's car the triangle tracer has 0.093 and 0.053 of the open ground's light 0.2-0.5 and 0.5-1 m in, where the gap's
+	// light (the opening's view factor) gave 0.067 and 0.015 from 6 m. A floor of the whole light, not of the share the probes
+	// do not see, which switches where the guard's depth test flips (a floor under that share alone stepped the ground under the
+	// car five times between two rows of pixels); its own weights do not depend on what the probes see of the surface, so it is
+	// continuous. Where the probes toward the viewer are dead too (more than about two meters into a gap) it fades out. The share
+	// is a guess, not a measure: about the tracer's 0.5-1 m under the car (0.08 read 1.4 times it there). The reach is in meters,
+	// not spacings: four spacings reached 4 m at Low and darkened its creases against the light farther from them.
+	if (pushOut && u_GIField.VoxelDimensions.w > 0.0)
+	{
+		float toward = min(ST_GI_GATHER_FLOOR_REACH, length(position));
+		float3 floorLight;
+		if (ST_GI_GRID(GatherFloor)(repeat, biased + viewDirection * toward, position, geometricNormal, shadingNormal, irradiance, floorLight))
+			irradiance = max(irradiance, floorLight * ST_GI_GATHER_NEVER_BLACK);
 	}
 	return float4(irradiance, fieldWeight);
 }
