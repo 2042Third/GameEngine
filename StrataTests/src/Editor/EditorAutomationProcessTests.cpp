@@ -434,6 +434,11 @@ TEST_SUITE("EndToEnd.EditorAutomation")
 		CHECK(EditorSession::FindSessions(environment.SessionDirectory).empty());
 		CHECK_FALSE(FileSystem::Exists(EditorSession::GetProjectSessionFilePath(projectDirectory)));
 		CHECK(editor.OutputContains("Automation: #")); // Requests are logged
+		// Into the session directory, not the user's data folder: the editor's own log, which the launcher names when an editor
+		// exits early.
+		const std::optional<std::string> log = FileSystem::ReadText(environment.SessionDirectory / "StrataEditor.log");
+		REQUIRE(log.has_value());
+		CHECK(log->find("Automation: #") != std::string::npos);
 	}
 
 	TEST_CASE("The MCP server exposes the editor's commands as tools")

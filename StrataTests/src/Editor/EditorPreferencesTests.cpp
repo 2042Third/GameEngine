@@ -126,15 +126,46 @@ TEST_SUITE("Editor.Preferences")
 			REQUIRE(settings);
 			CHECK(*settings == session / "EditorSettings.json");
 			// Its editors log there too, never into the person's log.
-			CHECK(GetEditorLogFile("UserData") == session / "StrataEditor.log");
+			const EditorLogFile log = ChooseEditorLogFile("UserData");
+			CHECK(log.File == session / "StrataEditor.log");
+			CHECK(log.Problem.empty());
 		}
 		Tests::ScopedEnvironmentVariable unset("STRATA_SESSION_DIR", "");
-		CHECK(GetEditorLogFile("UserData") == std::filesystem::path("UserData") / "Logs" / "StrataEditor.log");
+		CHECK(ChooseEditorLogFile("UserData").File == std::filesystem::path("UserData") / "Logs" / "StrataEditor.log");
+		CHECK(ChooseEditorLogFile("UserData").Problem.empty());
 		if (const std::optional<std::filesystem::path> userData = Platform::FindUserDataDirectory("Strata"))
 		{
 			CHECK(EditorPreferences::GetDefaultFile() == *userData / "Preferences.json");
 			CHECK(ExternalEditor::GetDefaultSettingsFile() == *userData / "EditorSettings.json");
 		}
+	}
+
+	TEST_CASE("A missing session directory is created private before the editor logs into it, and one that cannot be is not logged into")
+	{
+		// The log is the editor's first file: created with default permissions, the session directory (it holds the automation's
+		// tokens) would inherit what its parent grants, and the automation would then refuse it on Windows.
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("LogSession");
+		const std::filesystem::path session = root / "Missing" / "Session";
+		{
+			Tests::ScopedEnvironmentVariable variable("STRATA_SESSION_DIR", FileSystem::ToUTF8(session));
+			const EditorLogFile log = ChooseEditorLogFile(root / "UserData");
+			CHECK(log.File == session / "StrataEditor.log");
+			CHECK(log.Problem.empty());
+			REQUIRE(FileSystem::IsDirectory(session));
+			std::string error;
+			CHECK_MESSAGE(Platform::EnsurePrivateDirectory(session, &error), error);
+#if defined(ST_PLATFORM_POSIX)
+			std::error_code statusError;
+			CHECK((std::filesystem::status(session, statusError).permissions() & std::filesystem::perms::all) == std::filesystem::perms::owner_all);
+#endif
+		}
+
+		// A session "directory" that is a file: the log goes to the user's Logs, and the reason is kept for the log.
+		REQUIRE(FileSystem::WriteText(root / "NotADirectory", "x"));
+		Tests::ScopedEnvironmentVariable variable("STRATA_SESSION_DIR", FileSystem::ToUTF8(root / "NotADirectory"));
+		const EditorLogFile log = ChooseEditorLogFile(root / "UserData");
+		CHECK(log.File == root / "UserData" / "Logs" / "StrataEditor.log");
+		CHECK(log.Problem.find("NotADirectory") != std::string::npos);
 	}
 
 	TEST_CASE("The frame rate section is a user section with 0.7.0's defaults")

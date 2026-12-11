@@ -526,6 +526,27 @@ TEST_SUITE("Core.Log")
 #endif
 	}
 
+	TEST_CASE("A log file whose name the code page cannot hold leaves the run without a file log, never ends it")
+	{
+		// On Windows the file sink takes a narrow name, which path::string() cannot make of Han characters on a Western code
+		// page: it threw, and the program ended before it logged anything (a session directory can be any folder).
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("UnmappableLog");
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--strata-test-helper=log-unmappable-name", FileSystem::ToUTF8(directory) };
+		const Process::RunResult result = Process::Run(specification, std::chrono::milliseconds(60000));
+		INFO("Output: ", result.Output);
+		REQUIRE(result.Started);
+		CHECK(result.ExitCode == 0);
+		CHECK(result.Output.find("went on") != std::string::npos);
+		// Where the code page holds the name (UTF-8, or not Windows), the log is written there.
+		const std::filesystem::path logFile = directory / FileSystem::FromUTF8("\xE6\x97\xA5\xE5\xBF\x97") / "Main.log";
+		if (FileSystem::Exists(logFile))
+			CHECK(FileSystem::ReadText(logFile).value_or(std::string()).find("Logged after the log file") != std::string::npos);
+		else
+			CHECK(result.Output.find("failed to open log file") != std::string::npos);
+	}
+
 	TEST_CASE("The engine's loggers write the console and the log file through the background writer")
 	{
 		// Log::Init (the test runner logs to the console): the console and the file sinks sit behind a BackgroundLogSink, so

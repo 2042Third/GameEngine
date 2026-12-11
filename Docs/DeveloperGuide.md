@@ -970,9 +970,14 @@ and three conventions whose details are these:
   The console and the log file are written by a thread of their own (`Core/BackgroundLogSink`): a log call
   waits for them only for warnings and errors (flushed before the call returns) and while 65,536 messages are queued (a
   burst the writer cannot keep up with); what is queued is written at exit and by `Log::Shutdown`. A run never truncates
-  the log of the run before it: `Log::Init` moves it to `<name>.1.log` first (`LogFiles::KeepPrevious`), and appends to a
-  log another process still has open. The editor logs to `StrataEditor.log` in `STRATA_SESSION_DIR` when it is set
-  (`GetEditorLogFile`), so agents' and tests' editors never write the person's `<user data>/Logs/StrataEditor.log`.
+  the log of the run before it: `Log::Init` moves it to `<name>.1.log` first (`LogFiles::KeepPrevious`). On Windows a log
+  another process still has open cannot be moved, and the new run appends to it; on Linux and macOS the move succeeds, and
+  the other process goes on writing into `<name>.1.log` (two editors in one session directory: the second one's start
+  replaces the `.1.log` of the run before both). A log file whose path cannot be opened (a name the ANSI code page cannot
+  hold, on Windows) leaves the run without a file log, with the reason on stderr. The editor logs to `StrataEditor.log`
+  in `STRATA_SESSION_DIR` when it is set (`ChooseEditorLogFile`), so agents' and tests' editors never write the person's
+  `<user data>/Logs/StrataEditor.log`; the session directory is made private first (it holds the automation's tokens), and
+  one that cannot be is not logged into.
 - **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`. A
   private file or directory needs a volume that keeps permissions (NTFS, ReFS: `FILE_PERSISTENT_ACLS`); on exFAT or FAT32
   the checks fail first with `CheckVolumeKeepsPermissions`, whose error names the NTFS requirement.

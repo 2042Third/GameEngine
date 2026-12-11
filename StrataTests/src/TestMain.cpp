@@ -729,6 +729,21 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		s_LateLogProbe.Arm(directory / "Late.log");
 		return 0;
 	}
+	if (mode == "log-unmappable-name" && argc > 2)
+	{
+		// <directory>: logs into <directory>/<Han characters>/Main.log, a name Western code pages cannot hold (on Windows the
+		// narrow name spdlog takes cannot be made), and prints that it went on.
+		const std::filesystem::path directory = Strata::FileSystem::FromUTF8(argv[2]) / Strata::FileSystem::FromUTF8("\xE6\x97\xA5\xE5\xBF\x97");
+		Strata::LogSpecification specification;
+		specification.ConsoleOutput = false;
+		specification.LogFile = directory / "Main.log";
+		Strata::Log::Init(specification);
+		ST_CORE_INFO("Logged after the log file");
+		Strata::Log::Shutdown();
+		std::printf("went on\n");
+		std::fflush(stdout);
+		return 0;
+	}
 	if (mode == "active-engine-at-exit")
 	{
 		// <module path>: leaves an engine with a loaded module active, so it is destroyed - unloading the module - while

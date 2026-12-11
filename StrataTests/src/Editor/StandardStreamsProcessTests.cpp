@@ -428,6 +428,10 @@ TEST_SUITE("GPU.Startup")
 		INFO(output);
 		CHECK(run.ExitCode == CLI::ExitCode::ConnectionFailure);
 		CHECK(Contains(run.ErrorOutput, "exited before its session became available (exit code 1: the editor's log"));
+		// The log the editor wrote: the one in the session directory it inherited, not the user's.
+		const std::filesystem::path log = directory / "Sessions" / "StrataEditor.log";
+		CHECK(Contains(run.ErrorOutput, FileSystem::ToUTF8(log)));
+		CHECK(FileSystem::IsRegularFile(log));
 		CHECK_FALSE(ReadDialog(dialog));
 		// It did not wait for the session's timeout.
 		CHECK(elapsed < waitTimeout);

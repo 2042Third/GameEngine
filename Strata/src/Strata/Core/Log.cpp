@@ -2,6 +2,7 @@
 #include "Strata/Core/Log.h"
 
 #include "Strata/Core/BackgroundLogSink.h"
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/LogFiles.h"
 
 #include <spdlog/sinks/base_sink.h>
@@ -229,9 +230,11 @@ namespace Strata
 				writtenSinks.push_back(fileSink);
 				data.LogFile = specification.LogFile;
 			}
-			catch (const spdlog::spdlog_ex& exception)
+			catch (const std::exception& exception)
 			{
-				std::fprintf(stderr, "Strata: failed to open log file '%s': %s\n", specification.LogFile.string().c_str(), exception.what());
+				// spdlog's errors, and on Windows the narrow name of a path the ANSI code page cannot hold (path::string throws):
+				// the run goes on without a file log.
+				std::fprintf(stderr, "Strata: failed to open log file '%s': %s\n", FileSystem::ToUTF8(specification.LogFile).c_str(), exception.what());
 			}
 		}
 
