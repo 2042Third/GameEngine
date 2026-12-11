@@ -5826,6 +5826,18 @@ lights, Post Process and the sky), and never a resolution below the output's.
   stale data that the CPU path does not. Data a feature adds per instance goes into a buffer of its own, parallel to the
   instances (as the LOD cross-fades' `RenderData::LODFadeState` per instance), so `RenderData::InstanceData`, which every
   pass reads per instance, stays 64 bytes.
+- **Visibility bits** (`RenderScene::SetVisibilityBits`, `ProxyVisibilityBits`): the editor marks entities hidden for
+  editing (`EditorHidden`) or outside the local view of one of its four views (`OutsideLocalView(view)`). The bits are
+  kept per entity (an entity without a proxy keeps them for the proxy it gets, a clone keeps them) and copied onto its
+  proxy (`GetProxyVisibility`), whose change is a logged proxy change; the GPU copy keeps them in a buffer parallel to the
+  proxies' records (`RenderSceneGPU::GetProxyVisibilityBuffer`, `Cull.comp`'s `t12`), so `GPUProxy` stays 64 bytes. A frame
+  leaves out the proxies whose bits meet `SceneRenderOptions::ExcludeProxyBits` as if they were not in the scene, on both
+  paths alike: not drawn, not in the entity IDs (no outline either), casting no shadow in the sun's cascades or the point
+  and spot lights' views, and neither requested nor prefetched. A game view, captures and thumbnails pass 0 and draw
+  everything; GI's voxels and reflection probes' captures still see what an editor view hides (they are the world's
+  light, not the view's). The option is part of what the cached cascades and local shadow views compare, and bit
+  changes reach them through the proxy log, so turning hiding off restores the image to the bit. With 0 (nothing
+  excluded) the CPU path tests no proxy and `Cull.comp` reads no bits (a branch on a uniform).
 - The mirror also keeps the mesh table and the material data and flags by slot (both paths read materials from it;
   `MaterialGPU::Build` is the one place material data is made). They follow the asset manager's content changes and the
   scene's slots, never a frame's requests: what is loaded is drawn. A change that alters what a material's GPU data

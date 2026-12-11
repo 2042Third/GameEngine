@@ -3319,6 +3319,8 @@ namespace Strata
 		m_Stats.GPUCulled = m_GPUCullFrame;
 		// The culled view's list: the GPU's culling or the CPU's extraction record into it (frames without it record nothing).
 		m_CulledViewFrame = options.ShowCulled && !options.HDROutput;
+		// What the frame leaves out by the proxies' visibility bits (both paths, and the shadow caches' content).
+		m_ExcludeProxyBits = options.ExcludeProxyBits;
 		m_CulledProxies.clear();
 		CollectLights(scene, renderScene, camera, preview, frame);
 		const auto extractionStart = std::chrono::steady_clock::now();

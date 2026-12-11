@@ -41,7 +41,9 @@ namespace Strata
 	};
 
 	// The GPU's copy of a render scene (RenderScene), shared by every renderer of the scene: its instance data, a culling
-	// record per proxy (RenderData::GPUProxy) and the palettes of posed skinned proxies, in buffers that persist between frames.
+	// record per proxy (RenderData::GPUProxy) with its visibility bits beside it (RenderScene::GetProxyVisibility, in a buffer
+	// of its own so that the record keeps its 64 bytes) and the palettes of posed skinned proxies, in buffers that persist
+	// between frames.
 	// Update follows the scene's change logs (GetProxyChanges, GetInstanceChanges, GetPaletteChanges) and uploads what changed
 	// through staging (GPUUploadQueue::RecordSceneUpload), never all of it again: a frame that changes nothing uploads
 	// nothing, and a second renderer of the scene finds everything uploaded.
@@ -67,7 +69,7 @@ namespace Strata
 		// one (RenderSceneGPUCache): TakeBuffers, AdoptBuffers.
 		struct BufferSet
 		{
-			static constexpr size_t c_Count = 7;
+			static constexpr size_t c_Count = 8;
 			std::array<nvrhi::BufferHandle, c_Count> Buffers;
 			std::array<uint64_t, c_Count> ElementCounts = {};
 			uint64_t Version = 0;
@@ -116,10 +118,13 @@ namespace Strata
 		// Whether every buffer exists (a failed update keeps those an earlier one made): renderers draw only then.
 		bool HasBuffers() const
 		{
-			return m_Instances.Buffer && m_Proxies.Buffer && m_Palette.Buffer && m_MeshTableBuffer.Buffer && m_MaterialBuffer.Buffer && m_MaterialFlagBuffer.Buffer;
+			return m_Instances.Buffer && m_Proxies.Buffer && m_ProxyVisibility.Buffer && m_Palette.Buffer && m_MeshTableBuffer.Buffer && m_MaterialBuffer.Buffer
+				&& m_MaterialFlagBuffer.Buffer;
 		}
 		nvrhi::IBuffer* GetInstanceBuffer() const { return m_Instances.Buffer; }
 		nvrhi::IBuffer* GetProxyBuffer() const { return m_Proxies.Buffer; }
+		// Per proxy its visibility bits (uint32), uploaded with its record: what Scene/Cull.comp leaves proxies out by.
+		nvrhi::IBuffer* GetProxyVisibilityBuffer() const { return m_ProxyVisibility.Buffer; }
 		nvrhi::IBuffer* GetPaletteBuffer() const { return m_Palette.Buffer; }
 		nvrhi::IBuffer* GetMeshTableBuffer() const { return m_MeshTableBuffer.Buffer; }
 		nvrhi::IBuffer* GetMaterialBuffer() const { return m_MaterialBuffer.Buffer; }
@@ -220,7 +225,8 @@ namespace Strata
 		void BuildMaterial(uint32_t slot, AssetHandle material, const AssetManagerBase* assets);
 		void SetMaterialFlags(uint32_t slot, uint32_t flags);
 		void RemoveTextureUsers(uint32_t slot);
-		// The buffers in BufferSet's order: instances, proxies, palette, mesh table, materials, material flags, light records.
+		// The buffers in BufferSet's order: instances, proxies, palette, mesh table, materials, material flags, light records,
+		// proxy visibility.
 		std::array<GrowingBuffer*, BufferSet::c_Count> GetGrowingBuffers();
 		// Every member as the source has it (CreateClone then gives the clone buffers and a command list of its own).
 		RenderSceneGPU(const RenderSceneGPU& source) = default;
@@ -230,6 +236,7 @@ namespace Strata
 		nvrhi::CommandListHandle m_CommandList;
 		GrowingBuffer m_Instances;
 		GrowingBuffer m_Proxies;
+		GrowingBuffer m_ProxyVisibility;
 		GrowingBuffer m_Palette;
 		uint64_t m_BufferVersion = 0;
 		uint64_t m_WriteVersion = 0;
@@ -253,6 +260,7 @@ namespace Strata
 		// Per proxy: its record as uploaded (or to be uploaded this update), whether it is resident, whether it waits in
 		// m_Pending, and the update that last looked at it (each proxy once per update).
 		std::vector<RenderData::GPUProxy> m_Records;
+		std::vector<uint32_t> m_Visibility; // Per proxy its visibility bits as uploaded with its record
 		std::vector<uint8_t> m_Resident;
 		std::vector<uint8_t> m_Queued;
 		std::vector<uint32_t> m_Seen;

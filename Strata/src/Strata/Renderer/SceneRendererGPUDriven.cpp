@@ -215,6 +215,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(9),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(10),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(11),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(12), // The proxies' visibility bits (ExcludeProxyBits)
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(2),
@@ -767,6 +768,7 @@ namespace Strata
 		constants.ShadowPyramidLevels = m_ShadowPyramidLevels;
 		constants.FirstLocalBucket = firstLocalBucket;
 		constants.CulledView = m_CulledViewFrame ? 1u : 0u;
+		constants.ExcludeProxyBits = m_ExcludeProxyBits;
 		// The bucket table's second part: each dense bucket's draw slots.
 		for (const uint32_t bucket : m_CullBuckets)
 			m_CullBucketTable.push_back(GetBucketSlots(bucket));
@@ -889,6 +891,7 @@ namespace Strata
 			nvrhi::BindingSetItem::Texture_SRV(9, m_ShadowPyramid ? m_ShadowPyramid.Get() : m_DummyShadowPyramid.Get()),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_CascadeBuffer),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(11, m_CullLocalViewBuffer),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(12, m_SceneGPU->GetProxyVisibilityBuffer()),
 			nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_CullCountBuffer),
 			nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_CullOffsetBuffer),
 			nvrhi::BindingSetItem::StructuredBuffer_UAV(2, m_CullArgumentBuffer),
@@ -1342,6 +1345,7 @@ namespace Strata
 		content.TablesVersion = m_SceneGPU->GetTablesVersion();
 		content.PoolContentVersion = Renderer::GetGeometryPool()->GetContentVersion();
 		content.TextureUploadVersion = m_SceneGPU->HasAlphaMaskedMaterials() ? Renderer::GetTextureTable().GetUploadVersion() : 0;
+		content.ExcludeProxyBits = m_ExcludeProxyBits;
 		content.ShadowMap = m_ShadowMap.Get();
 		for (uint32_t cascade = 0; cascade < m_CascadeCount; cascade++)
 		{

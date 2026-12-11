@@ -70,6 +70,7 @@ namespace
 		uint32_t MeshSlot = RenderScene::c_InvalidIndex;
 		uint32_t FirstInstance = 0;
 		uint32_t InstanceCount = 0;
+		uint32_t Visibility = 0;
 
 		bool operator==(const ProxyRecord&) const = default;
 	};
@@ -93,6 +94,7 @@ namespace
 			record.MeshSlot = renderScene.GetMeshSlot(proxy);
 			record.FirstInstance = renderScene.GetFirstInstance(proxy);
 			record.InstanceCount = renderScene.GetInstanceCount(proxy);
+			record.Visibility = renderScene.GetProxyVisibility(proxy);
 			return record;
 		}
 
@@ -1058,6 +1060,83 @@ TEST_SUITE("Renderer.RenderScene")
 		CheckProxies(renderScene);
 		CHECK(renderScene.FindMaterialSlot(AssetHandle(0xB2)) == RenderScene::c_InvalidIndex);
 		CHECK(users({ c_Override }) == sorted({ overridden }));
+	}
+
+	TEST_CASE("Visibility bits follow their entities onto proxies, are logged as proxy changes and are kept by clones")
+	{
+		Ref<Scene> scene = CreateRef<Scene>("Visibility");
+		const Entity a = AddCube(*scene, glm::vec3(0.0f));
+		const Entity b = AddCube(*scene, glm::vec3(2.0f, 0.0f, 0.0f));
+		Entity later = scene->CreateEntity("Later");
+		RenderScene& renderScene = RenderScene::Get(*scene);
+		renderScene.Sync(nullptr);
+		ProxyLogReader reader;
+		reader.Update(renderScene);
+		const uint32_t proxyA = renderScene.FindProxy(a.GetHandle());
+		const uint32_t proxyB = renderScene.FindProxy(b.GetHandle());
+		REQUIRE(proxyA != RenderScene::c_InvalidIndex);
+		CHECK(renderScene.GetProxyVisibility(proxyA) == 0);
+
+		// Set: on the proxy at once, logged, counted; the same bits again change nothing.
+		const uint64_t version = renderScene.GetVisibilityVersion();
+		renderScene.SetVisibilityBits(a.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		CHECK(renderScene.GetProxyVisibility(proxyA) == ProxyVisibilityBits::EditorHidden);
+		CHECK(renderScene.GetProxyVisibility(proxyB) == 0);
+		CHECK(renderScene.GetVisibilityVersion() != version);
+		CHECK(renderScene.GetVisibilityEntityCount() == 1);
+		std::vector<uint32_t> changes;
+		REQUIRE(renderScene.GetProxyChanges(reader.Version, changes));
+		CHECK(changes == std::vector<uint32_t> { proxyA });
+		reader.Update(renderScene);
+		reader.Check(renderScene);
+		const uint64_t setVersion = renderScene.GetVisibilityVersion();
+		const uint64_t proxyVersion = renderScene.GetProxyVersion();
+		renderScene.SetVisibilityBits(a.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		renderScene.SetVisibilityBits(entt::null, ProxyVisibilityBits::EditorHidden);
+		CHECK(renderScene.GetVisibilityVersion() == setVersion);
+		CHECK(renderScene.GetProxyVersion() == proxyVersion);
+		CheckProxies(renderScene);
+
+		// An entity without a proxy keeps its bits for the proxy it gets, through its mesh renderer's removal and return.
+		renderScene.SetVisibilityBits(later.GetHandle(), ProxyVisibilityBits::OutsideLocalView(2));
+		CHECK(renderScene.GetVisibilityBits(later.GetHandle()) == ProxyVisibilityBits::OutsideLocalView(2));
+		later.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		renderScene.Sync(nullptr);
+		uint32_t proxyLater = renderScene.FindProxy(later.GetHandle());
+		REQUIRE(proxyLater != RenderScene::c_InvalidIndex);
+		CHECK(renderScene.GetProxyVisibility(proxyLater) == ProxyVisibilityBits::OutsideLocalView(2));
+		CheckProxies(renderScene);
+		later.RemoveComponent<MeshRendererComponent>();
+		renderScene.Sync(nullptr);
+		CHECK(renderScene.FindProxy(later.GetHandle()) == RenderScene::c_InvalidIndex);
+		CHECK(renderScene.GetProxyVisibility(proxyLater) == 0); // The free proxy keeps none
+		later.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		renderScene.Sync(nullptr);
+		proxyLater = renderScene.FindProxy(later.GetHandle());
+		REQUIRE(proxyLater != RenderScene::c_InvalidIndex);
+		CHECK(renderScene.GetProxyVisibility(proxyLater) == ProxyVisibilityBits::OutsideLocalView(2));
+		reader.Update(renderScene);
+		reader.Check(renderScene);
+
+		// A clone keeps them, and each changes its own.
+		Ref<Scene> copy = Scene::Copy(scene);
+		RenderScene* clone = RenderScene::Find(*copy);
+		REQUIRE(clone != nullptr);
+		CHECK(clone->GetProxyVisibility(proxyA) == ProxyVisibilityBits::EditorHidden);
+		CHECK(clone->GetVisibilityBits(later.GetHandle()) == ProxyVisibilityBits::OutsideLocalView(2));
+		clone->SetVisibilityBits(b.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		CHECK(renderScene.GetProxyVisibility(proxyB) == 0);
+		clone->Sync(nullptr);
+		CheckProxies(*clone);
+
+		// Cleared: every proxy shows again, each logged.
+		renderScene.ClearVisibilityBits();
+		CHECK(renderScene.GetVisibilityEntityCount() == 0);
+		CHECK(renderScene.GetProxyVisibility(proxyA) == 0);
+		CHECK(renderScene.GetProxyVisibility(proxyLater) == 0);
+		reader.Update(renderScene);
+		reader.Check(renderScene);
+		CheckProxies(renderScene);
 	}
 
 	TEST_CASE("A copied scene gets a clone of its render scene with the same indices, and each diverges on its own")

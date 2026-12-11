@@ -219,7 +219,9 @@ namespace Strata::RenderData
 		// 1 while the frame shows the culled debug view: the view's counting passes record each proxy they leave out by its size
 		// or behind what the view draws (u_CulledViewList, an entry each: c_CulledReasonShift).
 		uint32_t CulledView = 0;
-		uint32_t Reserved2 = 0;
+		// SceneRenderOptions::ExcludeProxyBits: proxies whose visibility bits (RenderSceneGPU's visibility buffer, by proxy)
+		// meet these are left out of the view, the cascades and the local shadow views, and give no feedback (0: none).
+		uint32_t ExcludeProxyBits = 0;
 	};
 	static_assert(sizeof(CullConstants) == 6 * 16 + 3 * 16 + 64 + 64 + 16 + 2 * c_CullMaxCascades * 16 + 64 + 2 * 16);
 

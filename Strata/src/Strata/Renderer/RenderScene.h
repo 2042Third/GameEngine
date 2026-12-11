@@ -50,6 +50,16 @@ namespace Strata
 		constexpr uint32_t LightSurface = 1u << 7;
 	}
 
+	// Visibility bits of a render proxy (RenderScene::SetVisibilityBits): a renderer leaves out the proxies whose bits meet its
+	// SceneRenderOptions::ExcludeProxyBits. The editor's meanings; games and the Game view exclude none.
+	namespace ProxyVisibilityBits
+	{
+		constexpr uint32_t EditorHidden = 1u << 0; // Hidden for editing (H): left out of every Scene view
+		constexpr uint32_t LocalViewCount = 4;     // The Scene view's panes, each with a local view of its own
+		// Outside pane `view`'s local view (Numpad /): left out of that pane only.
+		constexpr uint32_t OutsideLocalView(uint32_t view) { return 1u << (1u + view); }
+	}
+
 	struct RenderSceneStats
 	{
 		uint32_t Proxies = 0;          // Entities with a MeshRendererComponent
@@ -212,6 +222,22 @@ namespace Strata
 		uint32_t GetInstanceCount(uint32_t proxy) const { return m_InstanceCounts[proxy]; }
 
 		const SpatialIndex& GetSpatialIndex() const { return m_Index; }
+
+		// Visibility bits by entity (ProxyVisibilityBits), which renderers leave proxies out by (SceneRenderOptions::
+		// ExcludeProxyBits): never part of the scene (not saved, not copied into its documents), but kept by its clones
+		// (CopyIntoScene), so a play copy's Scene view hides what the edited scene's did. An entity's bits apply to its proxy
+		// whenever it has one (also one made later, or made again after its MeshRendererComponent was removed and added);
+		// bits 0 forget the entity. A change of a proxy's bits is a proxy change (GetProxyChanges): the GPU copy and the
+		// shadow caches follow it. Main thread. The owner of the bits sets them back to 0 (or calls ClearVisibilityBits) for
+		// entities it no longer marks; a destroyed entity's bits are never another entity's (handles carry their version).
+		void SetVisibilityBits(entt::entity entity, uint32_t bits);
+		uint32_t GetVisibilityBits(entt::entity entity) const;
+		void ClearVisibilityBits();
+		// The bits of a proxy (0 for free ones).
+		uint32_t GetProxyVisibility(uint32_t proxy) const { return m_ProxyVisibility[proxy]; }
+		// Entities with bits, and a version that changes whenever an entity's bits do.
+		uint32_t GetVisibilityEntityCount() const { return static_cast<uint32_t>(m_VisibilityByEntity.size()); }
+		uint64_t GetVisibilityVersion() const { return m_VisibilityVersion; }
 
 		// The scene's point and spot lights (synced with the proxies): what the GPU-driven path culls into the light clusters,
 		// and the CPU path walks.
@@ -474,6 +500,7 @@ namespace Strata
 		std::vector<entt::entity> m_Entities;
 		std::vector<uint32_t> m_EntityIDs;
 		std::vector<uint32_t> m_Flags;
+		std::vector<uint32_t> m_ProxyVisibility; // ProxyVisibilityBits, from m_VisibilityByEntity
 		std::vector<RenderData::AffineTransform> m_Transforms;
 		std::vector<uint64_t> m_UpdateStamps; // The sync that last updated the proxy (each proxy counts once per sync)
 		std::vector<AABB> m_LocalBounds;
@@ -489,6 +516,9 @@ namespace Strata
 		std::vector<uint32_t> m_FreeProxies;
 		std::vector<uint32_t> m_ProxyByEntityIndex; // By entt::to_entity of the entity
 		SpatialIndex m_Index;
+		// SetVisibilityBits: the entities with bits (other than 0)
+		std::unordered_map<entt::entity, uint32_t> m_VisibilityByEntity;
+		uint64_t m_VisibilityVersion = 0;
 
 		std::vector<MeshEntry> m_Meshes;
 		std::vector<uint32_t> m_FreeMeshes;

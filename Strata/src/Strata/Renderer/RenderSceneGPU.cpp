@@ -72,7 +72,7 @@ namespace Strata
 		ST_PROFILE_FUNCTION();
 		// Member-wise, the per-proxy records and states copied in parallel (a large scene's bytes).
 		Scope<RenderSceneGPU> clone = CloneWithParallelMembers(source, [&source]() { return Scope<RenderSceneGPU>(new RenderSceneGPU(source)); },
-			&RenderSceneGPU::m_Records, &RenderSceneGPU::m_Resident, &RenderSceneGPU::m_Queued, &RenderSceneGPU::m_Seen, &RenderSceneGPU::m_InstanceOwners);
+			&RenderSceneGPU::m_Records, &RenderSceneGPU::m_Visibility, &RenderSceneGPU::m_Resident, &RenderSceneGPU::m_Queued, &RenderSceneGPU::m_Seen, &RenderSceneGPU::m_InstanceOwners);
 		clone->m_RenderSceneId = renderSceneId;
 		// The source's logs hold what the clone's buffers went through up to now; its later versions do not.
 		clone->m_CloneSourceId = source.m_RenderSceneId;
@@ -82,8 +82,7 @@ namespace Strata
 			return nullptr;
 		clone->m_CommandList->open();
 		bool created = true;
-		for (GrowingBuffer* buffer : { &clone->m_Instances, &clone->m_Proxies, &clone->m_Palette, &clone->m_MeshTableBuffer, &clone->m_MaterialBuffer,
-			&clone->m_MaterialFlagBuffer, &clone->m_LightRecords })
+		for (GrowingBuffer* buffer : clone->GetGrowingBuffers())
 		{
 			if (!buffer->Buffer)
 				continue;
@@ -119,7 +118,8 @@ namespace Strata
 	uint64_t RenderSceneGPU::GetBufferBytes() const
 	{
 		uint64_t bytes = 0;
-		for (const GrowingBuffer* buffer : { &m_Instances, &m_Proxies, &m_Palette, &m_MeshTableBuffer, &m_MaterialBuffer, &m_MaterialFlagBuffer, &m_LightRecords })
+		for (const GrowingBuffer* buffer : { &m_Instances, &m_Proxies, &m_Palette, &m_MeshTableBuffer, &m_MaterialBuffer, &m_MaterialFlagBuffer, &m_LightRecords,
+			&m_ProxyVisibility })
 			bytes += buffer->Buffer ? buffer->Buffer->getDesc().byteSize : 0;
 		return bytes;
 	}
@@ -134,7 +134,7 @@ namespace Strata
 
 	std::array<RenderSceneGPU::GrowingBuffer*, RenderSceneGPU::BufferSet::c_Count> RenderSceneGPU::GetGrowingBuffers()
 	{
-		return { &m_Instances, &m_Proxies, &m_Palette, &m_MeshTableBuffer, &m_MaterialBuffer, &m_MaterialFlagBuffer, &m_LightRecords };
+		return { &m_Instances, &m_Proxies, &m_Palette, &m_MeshTableBuffer, &m_MaterialBuffer, &m_MaterialFlagBuffer, &m_LightRecords, &m_ProxyVisibility };
 	}
 
 	RenderSceneGPU::BufferSet RenderSceneGPU::TakeBuffers()
@@ -634,7 +634,7 @@ namespace Strata
 		{
 			// Buffers taken over from a released mirror hold its scene: those that start cleared when new (EnsureCapacity's
 			// `clear`) are cleared now, before anything is written into them.
-			for (GrowingBuffer* buffer : { &m_Proxies, &m_MeshTableBuffer, &m_MaterialBuffer, &m_MaterialFlagBuffer, &m_LightRecords })
+			for (GrowingBuffer* buffer : { &m_Proxies, &m_ProxyVisibility, &m_MeshTableBuffer, &m_MaterialBuffer, &m_MaterialFlagBuffer, &m_LightRecords })
 			{
 				if (!buffer->Buffer)
 					continue;
@@ -645,6 +645,7 @@ namespace Strata
 			m_ClearAdopted = false;
 		}
 		const bool buffersReady = EnsureCapacity(m_Proxies, proxyCount, sizeof(RenderData::GPUProxy), "Proxies", true)
+			&& EnsureCapacity(m_ProxyVisibility, proxyCount, sizeof(uint32_t), "ProxyVisibility", true)
 			&& EnsureCapacity(m_Instances, instances.size(), sizeof(RenderData::InstanceData), "Instances", false)
 			&& EnsureCapacity(m_Palette, palette.size(), sizeof(RenderData::AffineTransform), "Palette", false)
 			&& EnsureCapacity(m_MeshTableBuffer, renderScene.GetMeshSlotCapacity(), sizeof(uint32_t), "MeshTable", true)
@@ -662,6 +663,7 @@ namespace Strata
 			return false;
 		}
 		m_Records.resize(proxyCount);
+		m_Visibility.resize(proxyCount, 0u);
 		m_Resident.resize(proxyCount, 0);
 		m_Queued.resize(proxyCount, 0);
 		m_Seen.resize(proxyCount, 0);
@@ -694,6 +696,7 @@ namespace Strata
 			{
 				// Its record is cleared at once; a proxy that takes its index later is a new one.
 				m_Records[proxy] = RenderData::GPUProxy {};
+				m_Visibility[proxy] = 0;
 				MarkRecord(proxy);
 				m_Resident[proxy] = 0;
 				continue;
@@ -705,6 +708,7 @@ namespace Strata
 			if (m_Resident[proxy])
 			{
 				m_Records[proxy] = MakeRecord(renderScene, proxy);
+				m_Visibility[proxy] = renderScene.GetProxyVisibility(proxy);
 				MarkRecord(proxy);
 			}
 			else if (!m_Queued[proxy])
@@ -755,6 +759,7 @@ namespace Strata
 			m_Resident[proxy] = 1;
 			m_Promoted.push_back(proxy);
 			m_Records[proxy] = MakeRecord(renderScene, proxy);
+			m_Visibility[proxy] = renderScene.GetProxyVisibility(proxy);
 			MarkRecord(proxy);
 			MarkInstances(renderScene.GetFirstInstance(proxy), count);
 			update.NewProxies++;
@@ -852,6 +857,8 @@ namespace Strata
 		AddRuns(m_RecordMarks, m_Proxies.Buffer, reinterpret_cast<const uint8_t*>(m_Records.data()), sizeof(RenderData::GPUProxy), c_RecordRunGap, nullptr);
 		for (size_t index = recordRegions; index < m_Regions.size(); index++)
 			update.ProxyBytes += m_Regions[index].Size;
+		// Each record's visibility bits beside it (the marks are sorted and unique now; ProxyBytes counts the records alone).
+		AddRuns(m_RecordMarks, m_ProxyVisibility.Buffer, reinterpret_cast<const uint8_t*>(m_Visibility.data()), sizeof(uint32_t), c_RecordRunGap, nullptr);
 		const size_t instanceRegions = m_Regions.size();
 		AddRuns(m_InstanceMarks, m_Instances.Buffer, reinterpret_cast<const uint8_t*>(instances.data()), sizeof(RenderData::InstanceData), c_InstanceRunGap,
 			&update.InstanceRanges);

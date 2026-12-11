@@ -155,7 +155,7 @@ namespace Strata
 		// source lends them for the copy (main thread: nothing else reads it meanwhile) and has them back afterwards.
 		RenderScene& lender = const_cast<RenderScene&>(*from);
 		Scope<RenderScene> clone = CloneWithParallelMembers(lender, [&lender]() { return Scope<RenderScene>(new RenderScene(lender)); },
-			&RenderScene::m_Entities, &RenderScene::m_EntityIDs, &RenderScene::m_Flags, &RenderScene::m_Transforms, &RenderScene::m_UpdateStamps,
+			&RenderScene::m_Entities, &RenderScene::m_EntityIDs, &RenderScene::m_Flags, &RenderScene::m_ProxyVisibility, &RenderScene::m_Transforms, &RenderScene::m_UpdateStamps,
 			&RenderScene::m_LocalBounds, &RenderScene::m_WorldBounds, &RenderScene::m_MeshHandles, &RenderScene::m_MeshSlots,
 			&RenderScene::m_MeshUserPositions, &RenderScene::m_MaterialOverrides, &RenderScene::m_OverrideSlots, &RenderScene::m_OverrideUserPositions,
 			&RenderScene::m_FirstInstances, &RenderScene::m_InstanceCounts, &RenderScene::m_ProxyByEntityIndex, &RenderScene::m_PendingPositions,
@@ -264,6 +264,51 @@ namespace Strata
 			return c_InvalidIndex;
 		const uint32_t proxy = m_ProxyByEntityIndex[index];
 		return proxy != c_InvalidIndex && m_Entities[proxy] == entity ? proxy : c_InvalidIndex;
+	}
+
+	void RenderScene::SetVisibilityBits(entt::entity entity, uint32_t bits)
+	{
+		if (entity == entt::null)
+			return;
+		const auto found = m_VisibilityByEntity.find(entity);
+		const uint32_t previous = found != m_VisibilityByEntity.end() ? found->second : 0u;
+		if (previous == bits)
+			return;
+		if (bits == 0)
+			m_VisibilityByEntity.erase(found);
+		else if (found != m_VisibilityByEntity.end())
+			found->second = bits;
+		else
+			m_VisibilityByEntity.emplace(entity, bits);
+		m_VisibilityVersion++;
+		const uint32_t proxy = FindProxy(entity);
+		if (proxy != c_InvalidIndex)
+		{
+			m_ProxyVisibility[proxy] = bits;
+			RecordProxyChange(proxy);
+		}
+	}
+
+	uint32_t RenderScene::GetVisibilityBits(entt::entity entity) const
+	{
+		const auto found = m_VisibilityByEntity.find(entity);
+		return found != m_VisibilityByEntity.end() ? found->second : 0u;
+	}
+
+	void RenderScene::ClearVisibilityBits()
+	{
+		if (m_VisibilityByEntity.empty())
+			return;
+		for (const auto& [entity, bits] : m_VisibilityByEntity)
+		{
+			const uint32_t proxy = FindProxy(entity);
+			if (proxy == c_InvalidIndex)
+				continue;
+			m_ProxyVisibility[proxy] = 0;
+			RecordProxyChange(proxy);
+		}
+		m_VisibilityByEntity.clear();
+		m_VisibilityVersion++;
 	}
 
 	glm::mat4 RenderScene::GetWorldTransform(uint32_t proxy) const
@@ -573,6 +618,7 @@ namespace Strata
 			m_Entities.push_back(entt::null);
 			m_EntityIDs.push_back(0);
 			m_Flags.push_back(0);
+			m_ProxyVisibility.push_back(0);
 			m_Transforms.emplace_back();
 			m_UpdateStamps.push_back(0);
 			m_LocalBounds.emplace_back();
@@ -590,6 +636,7 @@ namespace Strata
 		m_Entities[proxy] = entity;
 		m_EntityIDs[proxy] = static_cast<uint32_t>(entity) + 1;
 		m_Flags[proxy] = 0;
+		m_ProxyVisibility[proxy] = GetVisibilityBits(entity);
 		m_Transforms[proxy] = RenderData::AffineTransform::FromMatrix(glm::mat4(1.0f));
 		m_LocalBounds[proxy] = AABB();
 		m_WorldBounds[proxy] = AABB();
@@ -638,6 +685,7 @@ namespace Strata
 		if ((m_Flags[proxy] & RenderProxyFlags::Mirrored) != 0)
 			m_Stats.MirroredProxies--;
 		m_Flags[proxy] = 0;
+		m_ProxyVisibility[proxy] = 0;
 		m_FreeProxies.push_back(proxy);
 		m_Stats.Proxies--;
 		MarkUpdated(proxy);
@@ -1541,6 +1589,9 @@ namespace Strata
 			if (m_MeshHandles[proxy] != renderer.Mesh || m_MaterialOverrides[proxy] != renderer.Material
 				|| ((m_Flags[proxy] & RenderProxyFlags::CastShadows) != 0) != renderer.CastShadows)
 				return fail(fmt::format("the proxy of entity {} has another mesh, material or shadow setting than its MeshRendererComponent", static_cast<uint32_t>(entity)));
+			if (m_ProxyVisibility[proxy] != GetVisibilityBits(entity))
+				return fail(fmt::format("the proxy of entity {} has visibility bits {:#x}, the entity {:#x}", static_cast<uint32_t>(entity), m_ProxyVisibility[proxy],
+					GetVisibilityBits(entity)));
 			const bool lightSurface = registry.all_of<LightSurfaceComponent>(entity);
 			if (((m_Flags[proxy] & RenderProxyFlags::LightSurface) != 0) != lightSurface)
 				return fail(fmt::format("the proxy of entity {} has another light surface tag than the entity", static_cast<uint32_t>(entity)));
