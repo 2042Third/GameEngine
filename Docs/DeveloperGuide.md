@@ -4362,11 +4362,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   0.01" button (`asset.setImportSettings` through the runner; its error under it), worked out again only when the asset
   manager's change or content version moves (`AssetInspectorPanel::GetModelSize`). Files dropped on the Content Browser
   report the warnings (`ContentBrowserPanel::ReportImportWarnings`: logged, a toast, the first such model inspected).
-  The import settings show the size again under Scale, at the draft's Scale (`DrawImportedSize`), and a glTF model's
-  Parts: the file's nodes that draw something or hold such nodes, read by `asset.modelNodes` on an I/O job
-  (`GltfImporter::ReadNodes`, under the asset manager's file lock through `MakeProjectFileReader`) again when the asset's
+  The line at the top shows only with such a warning; the size itself is under Scale in the import settings, at the
+  draft's Scale and with its sides named (`DrawImportedSize`: "W 2.69 m, H 2.47 m, D 2.58 m", "after Apply" while the
+  draft's Scale or parts differ from the saved ones). A glTF model's Parts: the file's nodes that draw something or hold
+  such nodes, read by `asset.modelNodes` on an I/O job (`GltfImporter::ReadNodeDocument`: a .glb's JSON chunk only, under
+  the asset manager's file lock through `MakeProjectFileReader`; then `GltfImporter::ReadNodes`) again when the asset's
   content stamp moves, selected by the draft's `IncludeNodes` and `ExcludeNodes` (`GltfImporter::SelectNodes`, which the
-  importer uses too), drawn through `ImGuiListClipper`; a box edits the draft's Exclude Nodes by exact name.
+  importer uses too) when they change, drawn through `ImGuiListClipper`. A box edits the draft's Exclude Nodes by exact
+  name; names Exclude Nodes reads as patterns, and names other nodes share in either case, get none (the list would leave
+  out others). The summary counts the parts that draw, and patterns that match nothing or lists that leave every part
+  out show under it before Apply.
   A material's Asset tab shows its lit preview (`ThumbnailCache`) above
   its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
   documents). The manual's page is `Docs/Manual/Importing.md`.

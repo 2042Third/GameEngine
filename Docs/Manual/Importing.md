@@ -50,7 +50,10 @@ size: the warning changes nothing.
 
 Character packs often ship a figure holding every weapon and shield it can carry. The model's import settings list its
 parts under **Parts**: clear a part's box, then Apply, and the model is imported without it (and without the meshes only
-it draws). The Size row under **Scale** shows the size the model will have. The boxes edit **Exclude Nodes**, which also
+it draws). The Size row under **Scale** shows the model's width, height and depth; parts you clear change it once you
+Apply (it says "parts: after Apply" until then). A name that is wrong in a list (`*_Sheild`), or a list that leaves every
+part out, shows under the parts before you Apply. Parts that share a name have no box: Exclude Nodes compares names, so
+write a pattern, or clear the part above them. The boxes edit **Exclude Nodes**, which also
 takes wildcards (`*Shield, 2H_*`; `*` stands for any run of characters, `?` for one, and letters match in either case);
 **Include Nodes** imports only the parts named there, with what is under them. A part left out takes everything under
 it with it. From the command line: `asset.modelNodes {"asset"}` lists the parts and what the settings make of them,

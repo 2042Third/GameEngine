@@ -112,6 +112,7 @@ namespace Strata
 			std::string SizeText;
 			float Saved = 0.0f;
 			float Edited = 0.0f;
+			bool PartsEdited = false;
 			std::string Text;
 		};
 		ImportedSizeText m_ImportedSize;
@@ -120,6 +121,10 @@ namespace Strata
 		// them are not listed; a collapsed node hides what is under it). Shared with the command's completion.
 		struct ModelParts
 		{
+			// Why a row has no check box (Unlistable): its name reads as a pattern, or other nodes share it.
+			static constexpr uint8_t c_PatternName = 1;
+			static constexpr uint8_t c_SharedName = 2;
+
 			AssetHandle Asset = UUID::Null();
 			uint64_t Stamp = 0;
 			uint64_t Request = 0; // Completions of older requests are dropped
@@ -129,12 +134,17 @@ namespace Strata
 			std::vector<uint8_t> Listed;      // Per node: it or a node under it has a mesh, camera or light
 			std::vector<uint8_t> HasChildren; // Per node: listed nodes under it
 			std::vector<uint8_t> Collapsed;
+			std::vector<uint8_t> Unlistable;     // Per node: 0, c_PatternName or c_SharedName
+			std::vector<std::string> ProbeKeys;  // Per node: "AssetInspector.Parts.<name>"
 			std::vector<uint32_t> Rows; // Positions in Nodes of the rows shown
 			bool RowsStale = true;
-			std::string SelectedFor; // The node lists the selections were made for
-			uint32_t Imported = 0;   // Listed nodes imported
-			uint32_t ListedCount = 0;
-			std::string Summary;
+			// The node lists the selections were made for, and Exclude Nodes' patterns.
+			bool Selected = false;
+			std::string IncludeFor;
+			std::string ExcludeFor;
+			std::vector<std::string> Excluded;
+			std::string Summary;  // "<imported> of <parts>": the nodes that draw (a mesh, camera or light)
+			std::string Problems; // Patterns that match no node, and lists that leave nothing; empty without
 		};
 		Ref<ModelParts> m_Parts = CreateRef<ModelParts>();
 		// The last world.cook the Cook button started, shared with its completion.
