@@ -17,6 +17,7 @@ namespace Strata
 	class GPUPassTimer;
 	class Scene;
 	struct VisibleTextureUse;
+	enum class SceneLightingView : uint8_t;
 
 	// What a renderer's effect passes did in a frame (SceneRendererStats::Effects), as the passes report it in
 	// ISceneEffectPass::ContributeStats. Counts the GPU makes (particles alive, drawn) arrive frames later, as the passes
@@ -66,6 +67,11 @@ namespace Strata
 		float StepAlpha = 1.0f;
 		// The forward pass joins global illumination's field this frame (the scene set's field is valid).
 		bool GlobalIlluminationField = false;
+		// The frame's options (SceneRenderOptions) a pass may draw differently for: an HDR image as the result (bakes and
+		// captures: nothing is post-processed) and the lighting debug view (Lighting and Indirect shade without albedo,
+		// the others replace the image). Probe captures (ProbeCapture) call no pass: effects are never baked into probes.
+		bool HDROutput = false;
+		SceneLightingView LightingView {};
 
 		// The scene's binding layout and set (space 0 of every forward pipeline: the frame constants, lights, clusters,
 		// cascades, local shadows, the environment and the GI field) and the bindless texture table (space 1). Visible to
@@ -83,7 +89,8 @@ namespace Strata
 
 		nvrhi::ICommandList* CommandList = nullptr; // Open: Prepare records its uploads here
 		// The renderer's GPU timer of the frame (GPUProfiler.h). A pass times its work as GPU stages of its own (registered
-		// by its module): Next(its stage) before it. The renderer starts its next stage after every hook, which ends it.
+		// by its module): Next(its stage) before it. After each hook the renderer goes back to the stage it was in, so the
+		// renderer's stages never count a pass's work.
 		GPUPassTimer* GPUTimer = nullptr;
 		// Textures drawn, appended with their on-screen sizes for mip streaming (SceneRenderer::GetVisibleTextures).
 		std::vector<VisibleTextureUse>* VisibleTextures = nullptr;
@@ -93,8 +100,8 @@ namespace Strata
 	// reflections (depth, light clusters, shadows and the GI field are ready), drawing after the blended submeshes of the
 	// transparent pass, all before temporal anti-aliasing, bloom and tone mapping. The renderer knows nothing of the module:
 	// modules register factories (SceneEffectRegistry) and each renderer makes one pass per factory when it is constructed.
-	// A renderer calls RecordCompute and DrawTranslucent only in frames whose Prepare returned true, and always calls
-	// ContributeStats. Main thread only.
+	// A renderer calls RecordCompute and DrawTranslucent only in frames whose Prepare returned true, and calls ContributeStats
+	// in every frame but probe captures (SceneRenderOptions::ProbeCapture), which call no pass. Main thread only.
 	class ISceneEffectPass
 	{
 	public:

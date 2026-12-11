@@ -2189,8 +2189,8 @@ namespace Strata
 		bool RenderOverlays(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool drawText,
 			bool drawOverlayPasses);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
-		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const RenderData::FrameConstants& frame, nvrhi::ICommandList* commandList,
-			GPUPassTimer& gpuTimer);
+		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
+			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
 		// Prepare of every overlay pass (SceneOverlayRegistry); whether any draws.
 		bool PrepareOverlayPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
 			GPUPassTimer& gpuTimer);

@@ -3591,7 +3591,9 @@ namespace Strata
 		}
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
-		const bool effectWork = !m_EffectPasses.empty() && PrepareEffectPasses(scene, camera, frame, commandList, gpuTimer);
+		// Probe captures call none: effects are never baked into a probe.
+		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture;
+		const bool effectWork = effectPasses && PrepareEffectPasses(scene, camera, options, frame, commandList, gpuTimer);
 
 		if (m_GPUDrivenFrame)
 		{
@@ -3758,11 +3760,13 @@ namespace Strata
 		if (effectWork)
 		{
 			commandList->beginMarker("Effects");
+			const FrameStageID stage = gpuTimer.GetStage();
 			for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
 			{
 				if (m_EffectPassesPrepared[pass])
 					m_EffectPasses[pass]->RecordCompute(commandList);
 			}
+			gpuTimer.Next(stage);
 			commandList->endMarker();
 		}
 		gpuTimer.Next(gpuStages.Opaque);
@@ -3821,15 +3825,20 @@ namespace Strata
 		if (effectWork)
 		{
 			commandList->beginMarker("Effects");
+			const FrameStageID stage = gpuTimer.GetStage();
 			for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
 			{
 				if (m_EffectPassesPrepared[pass])
 					m_EffectPasses[pass]->DrawTranslucent(commandList, m_EffectFramebuffer);
 			}
+			gpuTimer.Next(stage);
 			commandList->endMarker();
 		}
-		for (const Scope<ISceneEffectPass>& pass : m_EffectPasses)
-			pass->ContributeStats(m_Stats.Effects);
+		if (effectPasses)
+		{
+			for (const Scope<ISceneEffectPass>& pass : m_EffectPasses)
+				pass->ContributeStats(m_Stats.Effects);
+		}
 
 		// After every pass that reads the history: it now holds this frame for the next.
 		if (m_MotionFrame)
@@ -3851,7 +3860,7 @@ namespace Strata
 		{
 			// The HDR image is the result: what loads counts as for any frame, nothing is post-processed or composed.
 			const AssetResolveStats& assetStats = m_Assets.GetStats();
-			m_Stats.PendingAssets = assetStats.Pending;
+			m_Stats.PendingAssets = assetStats.Pending + m_Stats.Effects.PendingAssets;
 			m_Stats.RequestsByVisibility = assetStats.Requested;
 			m_Stats.PrefetchRequests = assetStats.Prefetched;
 			m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
@@ -4262,8 +4271,8 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const RenderData::FrameConstants& frame, nvrhi::ICommandList* commandList,
-		GPUPassTimer& gpuTimer)
+	bool SceneRenderer::PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
+		nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer)
 	{
 		SceneEffectFrame effectFrame;
 		effectFrame.EffectScene = &scene;
@@ -4282,6 +4291,8 @@ namespace Strata
 		effectFrame.PreExposure = m_PreExposure;
 		effectFrame.StepAlpha = scene.GetStepAlpha();
 		effectFrame.GlobalIlluminationField = m_FieldFrame;
+		effectFrame.HDROutput = options.HDROutput;
+		effectFrame.LightingView = options.LightingView;
 		effectFrame.SceneBindingLayout = m_SceneBindingLayout;
 		effectFrame.SceneBindingSet = m_SceneBindingSet;
 		effectFrame.BindlessLayout = Renderer::GetBindlessTextures().GetLayout();
@@ -4292,12 +4303,14 @@ namespace Strata
 		effectFrame.GPUTimer = &gpuTimer;
 		effectFrame.VisibleTextures = &m_VisibleTextures;
 		bool work = false;
+		const FrameStageID stage = gpuTimer.GetStage();
 		for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
 		{
 			const bool prepared = m_EffectPasses[pass]->Prepare(effectFrame);
 			m_EffectPassesPrepared[pass] = prepared ? 1 : 0;
 			work = work || prepared;
 		}
+		gpuTimer.Next(stage);
 		return work;
 	}
 
