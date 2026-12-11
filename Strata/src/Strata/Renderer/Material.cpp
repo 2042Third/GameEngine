@@ -91,7 +91,8 @@ namespace Strata
 						.Speed = 0.01f })
 				.Property("Specular", &MaterialProperties::Specular,
 					PropertyOptions { .Tooltip = "Scales how much a dielectric reflects head-on, from what its IOR gives (1: the IOR's; 0: no "
-						"head-on reflection; 2: twice); metals reflect their base color", .Min = 0.0f, .Max = 25.0f, .Speed = 0.01f })
+						"head-on reflection; 2: twice); metals reflect their base color. Blender's Specular IOR Level times 2 (its 0.5 is 1 here); "
+						"grazing angles keep their full reflection", .Min = 0.0f, .Max = 25.0f, .Speed = 0.01f })
 				.Property("Thickness", &MaterialProperties::Thickness,
 					PropertyOptions { .Tooltip = "Thickness of the volume behind a transmissive surface, in the mesh's units along its normal (1: "
 						"a whole built-in cube, however scaled): how far what lies behind it is displaced and how much the volume absorbs (0: a thin "
@@ -103,6 +104,22 @@ namespace Strata
 					PropertyOptions { .Tooltip = "World units after which light in a transmissive volume has the attenuation color (0: the volume "
 						"absorbs nothing)", .Min = 0.0f, .Max = c_Unbounded, .Speed = 0.01f });
 
+			// Specular scales the dielectric's reflection only: an unlit material reflects nothing, and a fully metallic one without
+			// a metallic map is all metal.
+			for (PropertyInfo& property : properties)
+			{
+				if (property.Name != "Specular")
+					continue;
+				property.InactiveReason = [](const void* material)
+				{
+					const MaterialProperties& values = *static_cast<const MaterialProperties*>(material);
+					if (values.Unlit)
+						return std::string("Unlit materials reflect no light");
+					if (values.Metallic >= 1.0f && !values.MetallicMap.IsValid())
+						return std::string("A fully metallic surface reflects its base color: Specular scales only what is not metal");
+					return std::string();
+				};
+			}
 			// A channel has nothing to read without its map.
 			const std::pair<const char*, AssetHandle MaterialProperties::*> channelMaps[] = { { "RoughnessChannel", &MaterialProperties::RoughnessMap },
 				{ "MetallicChannel", &MaterialProperties::MetallicMap }, { "OcclusionChannel", &MaterialProperties::OcclusionMap } };

@@ -1264,8 +1264,16 @@ TEST_SUITE("Asset.Gltf")
 			{ "specularColorFactor", { 1.0, 0.0, 0.0 } }, { "specularTexture", { { "index", 0 } } } });
 		CHECK(properties(tinted).Specular == doctest::Approx(0.5f * 0.2126f));
 		CHECK(HasWarningContaining(tinted.Result, "specular color tint"));
-		CHECK(HasWarningContaining(tinted.Result, "specular factor at grazing angles"));
 		CHECK(HasWarningContaining(tinted.Result, "specular textures"));
+		// The factor alone (Blender's Specular IOR Level) comes through without a warning: grazing angles are not named.
+		const ImportOutput level = import("Level.gltf", "KHR_materials_specular", { { "specularFactor", 0.25 } });
+		CHECK(properties(level).Specular == doctest::Approx(0.25f));
+		CHECK_FALSE(HasWarningContaining(level.Result, "KHR_materials_specular"));
+		// At most 25; a color map alone is named.
+		CHECK(properties(import("Hot.gltf", "KHR_materials_specular", { { "specularColorFactor", { 30.0, 30.0, 30.0 } } })).Specular == 25.0f);
+		const ImportOutput colorMap = import("ColorMap.gltf", "KHR_materials_specular", { { "specularColorTexture", { { "index", 0 } } } });
+		CHECK(properties(colorMap).Specular == 1.0f);
+		CHECK(HasWarningContaining(colorMap.Result, "specular textures"));
 		const ImportOutput negative = import("Negative.gltf", "KHR_materials_specular", { { "specularFactor", -1.0 } });
 		CHECK(properties(negative).Specular == 1.0f);
 		CHECK(HasWarningContaining(negative.Result, "not finite or negative"));

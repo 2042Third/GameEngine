@@ -1002,8 +1002,10 @@ namespace Strata
 			}
 
 			// KHR_materials_specular scales the dielectric's F0 by its color and its factor the whole specular lobe: Specular
-			// takes their product (the color by its luminance), which keeps the head-on reflectance; its maps, a tint and the
-			// factor's darkening of grazing angles are not modeled.
+			// takes their product (the color by its luminance), which keeps the head-on reflectance. Its maps and a tint, which
+			// change what one sees, are named as skipped; the factor's darkening of grazing angles is not modeled either, but
+			// is not named: Blender writes a factor for any Specular IOR Level, and the head-on reflectance, what that level
+			// sets, comes through.
 			void ImportSpecular(const cgltf_specular& specular, MaterialProperties& properties)
 			{
 				const glm::vec3 color = glm::make_vec3(specular.specular_color_factor);
@@ -1018,8 +1020,6 @@ namespace Strata
 				properties.Specular = std::min(factor * luminance, 25.0f);
 				if (color.r != color.g || color.g != color.b)
 					m_SkippedFeatures.insert("specular color tint (KHR_materials_specular; its luminance is used)");
-				if (factor != 1.0f)
-					m_SkippedFeatures.insert("specular factor at grazing angles (KHR_materials_specular; head-on only)");
 				if (specular.specular_texture.texture || specular.specular_color_texture.texture)
 					m_SkippedFeatures.insert("specular textures (KHR_materials_specular)");
 			}

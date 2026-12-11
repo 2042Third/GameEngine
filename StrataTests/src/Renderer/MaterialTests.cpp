@@ -445,5 +445,17 @@ TEST_SUITE("Renderer.Material")
 			values.*map = UUID(0x4001);
 			CHECK(property->GetInactiveReason(&values).empty());
 		}
+
+		// Specular scales the dielectric's reflection: nothing to scale on an unlit or an all-metal surface.
+		const PropertyInfo* specular = FindProperty(properties, "Specular");
+		REQUIRE(specular);
+		MaterialProperties surface;
+		CHECK(specular->GetInactiveReason(&surface).empty());
+		surface.Metallic = 1.0f;
+		CHECK_FALSE(specular->GetInactiveReason(&surface).empty());
+		surface.MetallicMap = UUID(0x4002);
+		CHECK(specular->GetInactiveReason(&surface).empty());
+		surface.Unlit = true;
+		CHECK_FALSE(specular->GetInactiveReason(&surface).empty());
 	}
 }
