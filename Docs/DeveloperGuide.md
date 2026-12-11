@@ -973,7 +973,9 @@ and three conventions whose details are these:
   the log of the run before it: `Log::Init` moves it to `<name>.1.log` first (`LogFiles::KeepPrevious`), and appends to a
   log another process still has open. The editor logs to `StrataEditor.log` in `STRATA_SESSION_DIR` when it is set
   (`GetEditorLogFile`), so agents' and tests' editors never write the person's `<user data>/Logs/StrataEditor.log`.
-- **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`.
+- **Private files:** Windows security descriptors and their checks live in `Platform/Windows/WindowsFileSecurity`. A
+  private file or directory needs a volume that keeps permissions (NTFS, ReFS: `FILE_PERSISTENT_ACLS`); on exFAT or FAT32
+  the checks fail first with `CheckVolumeKeepsPermissions`, whose error names the NTFS requirement.
 - **Frame stages:** `ST_PROFILE_STAGE("Stage.Name")` scopes feed the always-on `FrameProfiler`
   ([Frame profiler](Architecture.md#frame-profiler); `editor.perf` and `--perf-log` report it). A stage records its self
   time, so put it around a unit of the frame's work, not around calls that take nanoseconds

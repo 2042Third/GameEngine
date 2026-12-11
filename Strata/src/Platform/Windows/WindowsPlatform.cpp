@@ -85,6 +85,8 @@ namespace Strata
 			if (handle == INVALID_HANDLE_VALUE)
 				return SetError(error, fmt::format("Cannot open '{}': {}", name, GetLastErrorMessage()));
 			const WindowsUtils::ScopedHandle handleGuard(handle);
+			if (!WindowsFileSecurity::CheckVolumeKeepsPermissions(handle, name, error))
+				return false;
 
 			BY_HANDLE_FILE_INFORMATION information = {};
 			if (!GetFileInformationByHandle(handle, &information))
@@ -121,7 +123,8 @@ namespace Strata
 			}
 			if (!CheckNotLink(file, name, error))
 				return std::nullopt;
-			if (requireTrusted && !WindowsFileSecurity::CheckHandleOwnerAndAccess(file, name, error))
+			if (requireTrusted && (!WindowsFileSecurity::CheckVolumeKeepsPermissions(file, name, error)
+				|| !WindowsFileSecurity::CheckHandleOwnerAndAccess(file, name, error)))
 				return std::nullopt;
 
 			const uint64_t size = (static_cast<uint64_t>(information.nFileSizeHigh) << 32) | information.nFileSizeLow;
