@@ -4631,10 +4631,10 @@
 		},
 		{
 			"Category": "Effects",
-			"Description": "",
+			"Description": "Plays a particle effect (.stparticles) at the entity: fire, smoke, sparks, dust. Its particles are not entities",
 			"DisplayName": "Particle System",
 			"Extra": false,
-			"Flags": 0,
+			"Flags": 1,
 			"Name": "ParticleSystem",
 			"Properties": [
 				{
@@ -4658,7 +4658,7 @@
 					"Min": 0.0,
 					"Name": "PlayOnStart",
 					"Speed": 0.0,
-					"Tooltip": "Plays when the scene starts running",
+					"Tooltip": "Plays when the scene starts running, and again when its entity is activated after the effect finished",
 					"Type": "Bool"
 				},
 				{
@@ -4670,7 +4670,7 @@
 					"Min": 0.0,
 					"Name": "Seed",
 					"Speed": 0.0,
-					"Tooltip": "Its random numbers; 0: from the entity, so effects differ but repeat run to run",
+					"Tooltip": "The seed of its random numbers; 0 takes one from the entity, so copies differ but every run repeats",
 					"Type": "UInt"
 				},
 				{
@@ -4682,7 +4682,7 @@
 					"Min": 0.0,
 					"Name": "SimulationSpeed",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Times the effect's time",
+					"Tooltip": "Multiplies how fast the effect runs (2: twice as fast, 0: frozen)",
 					"Type": "Float"
 				},
 				{
@@ -4694,7 +4694,7 @@
 					"Min": 0.0,
 					"Name": "SpawnScale",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Times every spawn rate and burst count",
+					"Tooltip": "Multiplies every spawn rate and burst count",
 					"Type": "Float"
 				},
 				{
@@ -4706,7 +4706,7 @@
 					"Min": 0.0,
 					"Name": "SizeScale",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Times every particle's size",
+					"Tooltip": "Multiplies every particle's size",
 					"Type": "Float"
 				},
 				{
@@ -4718,7 +4718,7 @@
 					"Min": 0.0,
 					"Name": "Tint",
 					"Speed": 0.0,
-					"Tooltip": "Times every particle's color (linear) and alpha",
+					"Tooltip": "Multiplies every particle's color (linear) and alpha",
 					"Type": "Color4"
 				},
 				{
@@ -4730,7 +4730,7 @@
 					"Min": 0.0,
 					"Name": "Brightness",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Times every particle's emission",
+					"Tooltip": "Multiplies every particle's emission",
 					"Type": "Float"
 				},
 				{
@@ -4770,7 +4770,7 @@
 					"Min": 0.0,
 					"Name": "StopAction",
 					"Speed": 0.0,
-					"Tooltip": "What happens to the entity once the effect has finished: nothing, deactivated, or destroyed",
+					"Tooltip": "What happens to the entity once the effect has finished (looping effects finish only once stopped): nothing, deactivated (activating it plays it again), or destroyed",
 					"Type": "Enum"
 				}
 			]

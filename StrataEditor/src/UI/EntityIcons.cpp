@@ -11,6 +11,7 @@
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/SceneHierarchy.h>
 #include <Strata/Scripting/ScriptingComponents.h>
+#include <Strata/VFX/VFXComponents.h>
 
 #include <string_view>
 
@@ -49,6 +50,7 @@ namespace Strata::UI
 			{ "CharacterController", Icons::PersonStanding },
 			{ "AudioSource", Icons::Volume2 },
 			{ "AudioListener", Icons::Ear },
+			{ "ParticleSystem", Icons::Flame },
 			{ "Skin", Icons::PersonStanding },
 			{ "Animator", Icons::Bone },
 			{ "AttachToJoint", Icons::Link },
@@ -95,6 +97,9 @@ namespace Strata::UI
 			return Icons::CloudSun;
 		if (registry.all_of<PostProcessComponent>(entity))
 			return Icons::Aperture;
+		// An effect with a mesh (a torch, a brazier) still reads as its effect.
+		if (registry.all_of<ParticleSystemComponent>(entity))
+			return Icons::Flame;
 		// UI elements by the widget they are (a button with a script or a click sound is still a button), as the Hierarchy's
 		// UI presets show them; a rect alone, a container, falls through to the plain icons.
 		if (registry.all_of<UICanvasComponent>(entity))

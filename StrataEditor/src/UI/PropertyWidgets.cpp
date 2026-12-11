@@ -1656,7 +1656,7 @@ namespace Strata
 				case AssetType::World:     return "World";
 				case AssetType::ColorLookup: return "Color Lookup";
 				case AssetType::AnimationClipSetup: return "Clip Setup";
-				case AssetType::ParticleSystem: return "Particle System";
+				case AssetType::ParticleSystem: return "Particle Effect";
 				case AssetType::None:      break;
 			}
 			return "Asset";
