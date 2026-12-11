@@ -650,4 +650,174 @@ TEST_SUITE("Editor.ModalTransform")
 		CHECK(Near(rotate->GetPivot(), glm::vec3(0.37f, 0.12f, 0.0f)));
 		REQUIRE(rotate->Cancel(context));
 	}
+
+	TEST_CASE("With Blender's axis keys G Z 2 lifts, G Y 2 moves along Strata's -Z, R Z 90 turns about the vertical, and the header names both frames")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Crate", glm::vec3(1.0f, 2.0f, 3.0f));
+		context.Select(entity.GetUUID());
+		const ModalTransformView view = Perspective(glm::vec3(6.0f, 8.0f, 14.0f));
+		auto begin = [&context, &view](GizmoOperation operation)
+		{
+			return ModalTransform::Begin(context, operation, view, c_Center, {}, TransformPivot::ActiveElement, std::nullopt, ModalAxisKeys::Blender);
+		};
+
+		std::optional<ModalTransform> grab = begin(GizmoOperation::Translate);
+		REQUIRE(grab);
+		CHECK(grab->GetAxisKeys() == ModalAxisKeys::Blender);
+		grab->ConstrainAxis(2);
+		CHECK(grab->GetConstraintKey() == 2);
+		CHECK(grab->GetConstraintAxis() == 1);
+		TypeText(*grab, "2");
+		Update(context, *grab, c_Center);
+		CHECK(grab->GetHeader() == "Move Z (up) = Strata Y: 2 m");
+		grab->Confirm(context);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.0f, 4.0f, 3.0f)));
+
+		grab = begin(GizmoOperation::Translate);
+		REQUIRE(grab);
+		grab->ConstrainAxis(1);
+		CHECK(grab->GetConstraintAxis() == 2);
+		TypeText(*grab, "2");
+		Update(context, *grab, c_Center);
+		CHECK(grab->GetHeader() == "Move Y = Strata -Z: 2 m");
+		grab->Confirm(context);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(1.0f, 4.0f, 1.0f)));
+
+		// X is the same axis in both frames: the header says nothing more.
+		grab = begin(GizmoOperation::Translate);
+		REQUIRE(grab);
+		grab->ConstrainAxis(0);
+		TypeText(*grab, "2");
+		Update(context, *grab, c_Center);
+		CHECK(grab->GetHeader() == "Move X: 2 m");
+		REQUIRE(grab->Cancel(context));
+		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+
+		// R Z 90 turns about Strata's up: its X turns to Strata's -Z, as Blender's X turns to its Y. R Y 90 turns about Strata's
+		// -Z (Blender's Y): its X turns to Strata's -Y (Blender's -Z).
+		std::optional<ModalTransform> rotate = begin(GizmoOperation::Rotate);
+		REQUIRE(rotate);
+		rotate->ConstrainAxis(2);
+		TypeText(*rotate, "90");
+		Update(context, *rotate, c_Center + glm::vec2(30.0f, 10.0f));
+		CHECK(rotate->GetHeader() == "Rotate Z (up) = Strata Y: 90" + c_Degrees);
+		rotate->Confirm(context);
+		CHECK(Near(WorldAxis(scene, entity, 0), glm::vec3(0.0f, 0.0f, -1.0f)));
+		CHECK(Near(WorldAxis(scene, entity, 1), glm::vec3(0.0f, 1.0f, 0.0f)));
+		REQUIRE(context.Undo());
+		rotate = begin(GizmoOperation::Rotate);
+		REQUIRE(rotate);
+		rotate->ConstrainAxis(1);
+		TypeText(*rotate, "90");
+		Update(context, *rotate, c_Center);
+		CHECK(rotate->GetHeader() == "Rotate Y = Strata -Z: 90" + c_Degrees);
+		rotate->Confirm(context);
+		CHECK(Near(WorldAxis(scene, entity, 0), glm::vec3(0.0f, -1.0f, 0.0f)));
+		CHECK(Near(WorldAxis(scene, entity, 2), glm::vec3(0.0f, 0.0f, 1.0f)));
+		REQUIRE(context.Undo());
+
+		// Z twice: the entity's own up (its Y). Turned a quarter about X, that points along world +Z.
+		TransformComponent& transform = entity.GetComponent<TransformComponent>();
+		transform.Rotation = Math::EulerDegreesToQuat(glm::vec3(90.0f, 0.0f, 0.0f));
+		entity.MarkModified<TransformComponent>();
+		const glm::vec3 start = WorldPosition(scene, entity);
+		grab = begin(GizmoOperation::Translate);
+		REQUIRE(grab);
+		grab->ConstrainAxis(2);
+		grab->ConstrainAxis(2);
+		REQUIRE(grab->IsLocal());
+		TypeText(*grab, "1");
+		Update(context, *grab, c_Center);
+		CHECK(grab->GetHeader() == "Move Local Z = Strata Local Y: 1 m");
+		CHECK(Near(WorldPosition(scene, entity), start + glm::vec3(0.0f, 0.0f, 1.0f)));
+		REQUIRE(grab->Cancel(context));
+
+		// S Y 2 scales along Strata's Z; a scale names no sign.
+		std::optional<ModalTransform> scale = begin(GizmoOperation::Scale);
+		REQUIRE(scale);
+		scale->ConstrainAxis(1);
+		TypeText(*scale, "2");
+		Update(context, *scale, c_Center);
+		CHECK(scale->GetHeader() == "Scale Y = Strata Z: 2");
+		CHECK(scale->GetDelta().Scale == glm::vec3(1.0f, 1.0f, 2.0f));
+		REQUIRE(scale->Cancel(context));
+	}
+
+	TEST_CASE("With Blender's axis keys Shift+Z keeps a move at its height, and a typed amount goes along X")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Crate", glm::vec3(0.0f, 1.0f, 0.0f));
+		context.Select(entity.GetUUID());
+		const ModalTransformView view = Perspective(glm::vec3(6.0f, 8.0f, 14.0f));
+		std::optional<ModalTransform> grab = ModalTransform::Begin(context, GizmoOperation::Translate, view, c_Center, {}, TransformPivot::ActiveElement,
+			std::nullopt, ModalAxisKeys::Blender);
+		REQUIRE(grab);
+		grab->ConstrainPlane(2);
+		CHECK(grab->GetConstraint() == ModalConstraint::Plane);
+		CHECK(grab->GetConstraintAxis() == 1);
+		Update(context, *grab, c_Center + glm::vec2(60.0f, 40.0f));
+		const glm::vec3 moved = WorldPosition(scene, entity);
+		CHECK(moved.y == doctest::Approx(1.0f));
+		CHECK(glm::length(glm::vec2(moved.x, moved.z)) > 0.1f);
+		// The amounts are Blender's X and Y: Y is Strata's -Z.
+		CHECK(grab->GetHeader().starts_with("Move XY = Strata X and -Z: "));
+		TypeText(*grab, "3");
+		Update(context, *grab, c_Center + glm::vec2(60.0f, 40.0f));
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(3.0f, 1.0f, 0.0f)));
+		REQUIRE(grab->Cancel(context));
+
+		// Shift+X: Blender's Y and Z, Strata's -Z and Y; Shift+Y: X and Z, Strata's X and Y.
+		grab = ModalTransform::Begin(context, GizmoOperation::Translate, view, c_Center, {}, TransformPivot::ActiveElement, std::nullopt, ModalAxisKeys::Blender);
+		REQUIRE(grab);
+		grab->ConstrainPlane(0);
+		CHECK(grab->GetHeader().starts_with("Move YZ = Strata -Z and Y: "));
+		TypeText(*grab, "2");
+		Update(context, *grab, c_Center);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(0.0f, 1.0f, -2.0f)));
+		grab->ConstrainPlane(1);
+		CHECK(grab->GetHeader().starts_with("Move XZ = Strata X and Y: "));
+		REQUIRE(grab->Cancel(context));
+	}
+
+	TEST_CASE("In an orthographic front view, Blender's G Z follows the mouse up the screen and grid snapping holds along a negative axis")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		Scene& scene = *context.GetEditScene();
+		Entity entity = CreateEntity(scene, "Crate", glm::vec3(0.0f, 0.0f, 0.3f));
+		context.Select(entity.GetUUID());
+		const ModalTransformView front = Orthographic(glm::vec3(0.0f, 0.0f, 30.0f));
+
+		// Strata's Z looks along the front view: Strata's keys move nothing on the screen; Blender's lift it with the mouse.
+		std::optional<ModalTransform> grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center);
+		REQUIRE(grab);
+		grab->ConstrainAxis(2);
+		CHECK(grab->GetHeader() == "Move Z (front): 0 m");
+		grab->Update(context, c_Center + glm::vec2(0.0f, -20.0f), false, false);
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(0.0f, 0.0f, 0.3f)));
+		REQUIRE(grab->Cancel(context));
+		grab = ModalTransform::Begin(context, GizmoOperation::Translate, front, c_Center, {}, TransformPivot::ActiveElement, std::nullopt, ModalAxisKeys::Blender);
+		REQUIRE(grab);
+		grab->ConstrainAxis(2);
+		Update(context, *grab, c_Center + glm::vec2(0.0f, -20.0f));
+		CHECK(grab->GetHeader() == "Move Z (up) = Strata Y: 2 m");
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(0.0f, 2.0f, 0.3f)));
+		REQUIRE(grab->Cancel(context));
+
+		// From the top (screen up is Strata's -Z, Blender's Y), G Y with grid snapping lands Strata's Z on the grid: 0.3 moved 1.2
+		// up the screen is -0.9, snapped to -1, a move of 1.3 along Blender's Y.
+		const ModalTransformView top = Orthographic(glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+		ModalTransformSteps steps;
+		steps.Translate = 0.5f;
+		steps.Grid = true;
+		grab = ModalTransform::Begin(context, GizmoOperation::Translate, top, c_Center, steps, TransformPivot::ActiveElement, std::nullopt, ModalAxisKeys::Blender);
+		REQUIRE(grab);
+		grab->ConstrainAxis(1);
+		Update(context, *grab, c_Center + glm::vec2(0.0f, -12.0f), true);
+		CHECK(grab->GetHeader() == "Move Y = Strata -Z: 1.3 m");
+		CHECK(Near(WorldPosition(scene, entity), glm::vec3(0.0f, 0.0f, -1.0f)));
+		grab->Confirm(context);
+	}
 }

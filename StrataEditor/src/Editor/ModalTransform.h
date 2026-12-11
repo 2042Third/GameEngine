@@ -45,9 +45,19 @@ namespace Strata
 		Plane
 	};
 
+	// Which axes the X, Y and Z keys name. Strata's: its own (Y is up, +Z the front). Blender's: Blender's Z-up frame as glTF
+	// export maps it, (x, y, z) to Strata's (x, z, -y): X is X, Y is Strata's -Z and Z is Strata's Y (up). The gizmo, the
+	// Inspector and the drawn lines keep Strata's axes and colors either way; only the keys and the header's names change.
+	enum class ModalAxisKeys : uint8_t
+	{
+		Strata = 0,
+		Blender
+	};
+
 	// Blender's modal transform, without the UI: G, R or S starts moving, turning or scaling the selection with the mouse,
-	// from where the mouse was, until confirmed or cancelled. X, Y or Z constrains it to that world axis, the same key again
-	// to the primary entity's own axis, a third time frees it; with Shift, to the plane that excludes the axis. Typed digits,
+	// from where the mouse was, until confirmed or cancelled. X, Y or Z constrains it to that world axis (as ModalAxisKeys
+	// names it), the same key again to the primary entity's own axis, a third time frees it; with Shift, to the plane that
+	// excludes the axis. Typed digits,
 	// a decimal point and a minus give the amount instead of the mouse (metres, degrees or a factor; Backspace takes them back;
 	// without a constraint a typed move is along X). Snapping rounds the amount to the steps, precision makes the mouse ten
 	// times slower from where it is. Rotation follows the mouse's signed angle around the pivot on the screen (whole turns
@@ -60,16 +70,17 @@ namespace Strata
 	{
 	public:
 		// Starts on the context's selection: nullopt without a primary selection or for GizmoOperation::None and Resize. Nothing moves
-		// until Update.
+		// until Update. `axisKeys` says which axes the keys of ConstrainAxis and ConstrainPlane name.
 		static std::optional<ModalTransform> Begin(EditorContext& context, GizmoOperation operation, const ModalTransformView& view,
 			const glm::vec2& mouse, const ModalTransformSteps& steps = {}, TransformPivot pivot = TransformPivot::ActiveElement,
-			const std::optional<glm::vec3>& point = std::nullopt);
+			const std::optional<glm::vec3>& point = std::nullopt, ModalAxisKeys axisKeys = ModalAxisKeys::Strata);
 
-		// X, Y or Z (0, 1, 2): the world axis, again the primary entity's own, a third time none. A key of another axis starts
-		// over at its world axis.
-		void ConstrainAxis(uint32_t axis);
-		// Shift+X, Shift+Y or Shift+Z: the plane without that axis, cycled as ConstrainAxis cycles.
-		void ConstrainPlane(uint32_t axis);
+		// The X, Y or Z key (0, 1, 2): the axis it names (GetAxisKeys), again the primary entity's own, a third time none. A key
+		// of another axis starts over at its world axis. A key that names a negative Strata axis (Blender's Y, Strata's -Z)
+		// moves and turns along it: G Y 2 moves 2 along Strata's -Z.
+		void ConstrainAxis(uint32_t key);
+		// Shift+X, Shift+Y or Shift+Z: the plane without the key's axis, cycled as ConstrainAxis cycles.
+		void ConstrainPlane(uint32_t key);
 		// A typed character: a digit or a decimal point adds to the amount, a minus negates it. False for other characters (and
 		// a second decimal point), which change nothing. Before a digit, a typed scale is 1 (so a lone minus mirrors); a typed
 		// scale of 0 scales by 0.0001 instead, as Blender's does.
@@ -88,8 +99,12 @@ namespace Strata
 
 		GizmoOperation GetOperation() const { return m_Operation; }
 		ModalConstraint GetConstraint() const { return m_Constraint; }
-		// The constrained axis (the plane's excluded one); meaningful unless GetConstraint is None.
+		ModalAxisKeys GetAxisKeys() const { return m_AxisKeys; }
+		// The constrained axis (the plane's excluded one) as Strata names it, what the drawn line and its color show; meaningful
+		// unless GetConstraint is None.
 		uint32_t GetConstraintAxis() const { return m_Axis; }
+		// The key that constrained it (0, 1, 2 for X, Y, Z), which names GetConstraintAxis through GetAxisKeys.
+		uint32_t GetConstraintKey() const { return m_Key; }
 		// Whether the constraint is along the primary entity's own axes (the key pressed twice).
 		bool IsLocal() const { return m_Local; }
 		// The world direction of an axis (0, 1, 2) in the constraint's space (the world's or the primary entity's).
@@ -98,8 +113,9 @@ namespace Strata
 		const glm::vec3& GetPivot() const { return m_Pivot; }
 		// Something was typed: the amount is the typed one, not the mouse's.
 		bool IsTyping() const { return !m_Typed.empty() || m_Negative; }
-		// The header a person reads while it runs, e.g. "Move X: 2.5 m", "Rotate Local Z: 90°", "Scale XY: 0.5"; the world's
-		// Y axis is named "Y (up)" (Strata is Y-up, Blender Z-up).
+		// The header a person reads while it runs, e.g. "Move X: 2.5 m", "Rotate Local Z: 90°", "Scale XY: 0.5". With Strata's
+		// keys the world's Y is named "Y (up)" and Z "Z (front)" (Strata is Y-up, Blender Z-up); with Blender's, a key that names
+		// another Strata axis names both frames: "Move Z (up) = Strata Y: 2 m", "Rotate Y = Strata -Z: 90°".
 		std::string GetHeader() const;
 		// Changes whenever what GetHeader shows may have changed (the constraint, the typed text, the amount): a header is
 		// built again only then.
@@ -110,7 +126,21 @@ namespace Strata
 	private:
 		explicit ModalTransform(TransformDrag drag);
 
-		void Cycle(ModalConstraint constraint, uint32_t axis);
+		// The Strata axis a key names and its sign (-1 where the key's axis is Strata's negative one).
+		struct KeyAxis
+		{
+			uint32_t Axis = 0;
+			float Sign = 1.0f;
+		};
+
+		void Cycle(ModalConstraint constraint, uint32_t key);
+		KeyAxis MapKey(uint32_t key) const;
+		// The world direction of the key's axis, signed, in the constraint's space.
+		glm::vec3 GetKeyDirection(uint32_t key) const;
+		// A move of `amount` along a key's world axis snapped so that the pivot lands on the grid (TransformEdit::SnapOffsetToGrid).
+		float SnapToGridAlong(uint32_t key, float amount) const;
+		// The key's axis as the header names it in Strata's frame ("Y", "-Z"; without the sign for a scale).
+		std::string GetStrataAxisName(uint32_t key) const;
 		std::optional<double> GetTypedValue() const;
 		std::optional<glm::vec2> ToScreen(const glm::vec3& world) const;
 		glm::vec3 GetTowardCamera() const;
@@ -125,8 +155,10 @@ namespace Strata
 		ModalTransformSteps m_Steps;
 		glm::vec3 m_Pivot = glm::vec3(0.0f);
 		glm::mat3 m_LocalAxes = glm::mat3(1.0f); // The primary entity's own axes at the start, normalized
+		ModalAxisKeys m_AxisKeys = ModalAxisKeys::Strata;
 		ModalConstraint m_Constraint = ModalConstraint::None;
-		uint32_t m_Axis = 0;
+		uint32_t m_Key = 0;  // The key that constrained it
+		uint32_t m_Axis = 0; // The Strata axis it names
 		bool m_Local = false;
 
 		glm::vec2 m_StartMouse = glm::vec2(0.0f);

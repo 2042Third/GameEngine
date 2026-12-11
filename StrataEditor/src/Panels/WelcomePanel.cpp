@@ -801,8 +801,8 @@ namespace Strata
 		{
 			if (UI::ActionButton(answer.Id, Icons::Keyboard, answer.Label, answer.Tooltip, {}, -1.0f))
 			{
-				const nlohmann::json set = RunEditorCommand(context.Context, context.Commands, "preferences.set",
-					{ { "section", EditorKeymapSettings::c_SettingsSection }, { "value", { { EditorKeymapSettings::c_PresetField, answer.Preset } } } });
+				const nlohmann::json set = RunEditorCommand(context.Context, context.Commands, "preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+					{ "value", EditorKeymapSettings::WithField(context.Context.GetPreferences(), EditorKeymapSettings::c_PresetField, answer.Preset) } });
 				if (!set.is_null())
 				{
 					const bool blender = std::string_view(answer.Preset) == EditorKeymap::c_BlenderPreset;

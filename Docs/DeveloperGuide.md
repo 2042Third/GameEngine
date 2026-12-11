@@ -4438,9 +4438,18 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   another operation's keys keep G, R and S from starting one). It moves, turns or scales the selection from where the mouse
   is: X, Y or Z constrains it to the world axis, the same key again to the primary entity's own axis, a third time frees
   it (`transform.axisX`...; with any modifiers, so Ctrl snaps meanwhile), Shift+X, Y or Z to the plane without the axis
-  (`transform.plane*`); the header names the world's Y "Y (up)" and Z "Z (front)" (Strata is Y-up with +Z to the front,
-  Blender Z-up with -Y to the front: the keys name Strata's axes, as the Inspector and the gizmo's colors do, and the
-  header warns before Enter). Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
+  (`transform.plane*`). Which axes the keys name is `ModalAxisKeys`: Strata is Y-up with +Z to the front, Blender Z-up
+  with -Y to the front, so in the Blender preset the keys name Blender's axes as glTF export maps them (X to X, Y to
+  Strata's -Z, Z to Strata's Y, also for an entity's own axes; `ModalTransform::MapKey`), unless the `Editor.Keymap`
+  preference's `BlenderAxisKeys` (on by default, version 2 of the section; a checkbox of the preset choice, shown only
+  with the Blender preset) is off (`EditorKeymapSettings::UsesBlenderAxisKeys`, read when a transform starts). A key that
+  names a negative Strata axis moves and turns along it (G Y 2 moves 2 along Strata's -Z; grid snapping snaps the
+  Strata coordinate, `SnapToGridAlong`); a scale ignores the sign. Only the keys and the header change: the gizmo, the
+  Inspector, commands and scripts stay in Strata's one frame, and the drawn line keeps the Strata axis's color
+  (`GetConstraintAxis` is Strata's axis, `GetConstraintKey` the key's). The header names both frames where they differ
+  ("Move Z (up) = Strata Y: 2 m", "Move XY = Strata X and -Z: 1, 2 m"); with Strata's keys it names the world's Y "Y
+  (up)" and Z "Z (front)", warning Blender hands before Enter. The preset choice and the launcher's question send the
+  section's whole value (`EditorKeymapSettings::WithField`), since `preferences.set` replaces it. Typed digits, a decimal point and a minus (the characters ImGui queued) give the amount
   instead of the mouse (metres, degrees or a factor, read in the classic locale: "5." and ".5" are numbers; without a
   constraint a typed move goes along X; a typed scale is 1 before a digit, so a lone minus mirrors, and 0 scales by
   0.0001; Backspace: `transform.erase`);

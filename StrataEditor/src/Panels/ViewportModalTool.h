@@ -20,7 +20,7 @@ namespace Strata
 	// view, G, R or S (viewport.modalMove, modalRotate, modalScale; the Blender preset's) starts moving, turning or scaling
 	// the selection from where the mouse is, and Shift+D (viewport.duplicateMove) duplicates it (entity.duplicate) and moves
 	// the copy. While it runs it owns the view's mouse and keys: X, Y, Z and Shift+X, Y, Z constrain it (transform.axis*,
-	// transform.plane*), typed digits, a decimal point and a minus give the amount (Backspace: transform.erase), Ctrl inverts
+	// transform.plane*; Blender's Z-up axes unless the Editor.Keymap preference's BlenderAxisKeys is off), typed digits, a decimal point and a minus give the amount (Backspace: transform.erase), Ctrl inverts
 	// snapping (viewport.snapInvert), Shift makes the mouse precise (transform.precise), Enter or a left press confirms it
 	// (viewport.confirmOperation) and Esc or a right press cancels it (viewport.cancelOperation). Where the platform can place
 	// the cursor (ImGuiBackendFlags_HasSetMousePos), a move wraps it around the view's edges; positions the system reports from

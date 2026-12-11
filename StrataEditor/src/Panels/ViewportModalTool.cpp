@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorKeymapSettings.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
@@ -130,7 +131,10 @@ namespace Strata
 		steps.Scale = settings.ScaleSnap;
 		steps.Grid = settings.SnapTo == SnapTarget::Grid;
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
-		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot);
+		// The keys name Blender's axes in its preset unless the person turned that off (Editor.Keymap's BlenderAxisKeys).
+		const ModalAxisKeys axisKeys = EditorKeymapSettings::UsesBlenderAxisKeys(editor.GetPreferences(), editor.GetKeymap()) ? ModalAxisKeys::Blender
+			: ModalAxisKeys::Strata;
+		m_Transform = ModalTransform::Begin(editor, operation, view, glm::vec2(mouse.x, mouse.y), steps, settings.Pivot, std::nullopt, axisKeys);
 		if (!m_Transform)
 			return;
 		m_Mouse = glm::vec2(mouse.x, mouse.y);

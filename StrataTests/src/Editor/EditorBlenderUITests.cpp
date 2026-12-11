@@ -256,6 +256,8 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		// Most of the window's height: a couple of dozen rows at 1080p, not a dozen.
 		CHECK(CheckTable(&table, listed, "Keymap") >= 24);
 		CHECK(UI::ItemProbe::Find("Keymap.Preset")->Text == EditorKeymap::c_StrataPreset);
+		// Blender's axes belong to its preset: Strata's offers no such choice.
+		CHECK_FALSE(UI::ItemProbe::Find("Keymap.BlenderAxisKeys").has_value());
 
 		// The dialog's preset choice runs preferences.set; the table follows in the next frame.
 		REQUIRE(editor.Click("Keymap.Preset"));
@@ -286,11 +288,27 @@ TEST_SUITE("Editor.UI.Keymap.Blender")
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.Conflicts")->Text == "0");
 		CHECK(UI::ItemProbe::Find("Preferences.Keymap.Preset")->Text == EditorKeymap::c_BlenderPreset);
 		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 3);
+
+		// Blender's axes are on by default with its preset; the page turns them off through preferences.set.
+		const EditorPreferences& preferences = editor.Context().GetPreferences();
+		CHECK(EditorKeymapSettings::UsesBlenderAxisKeys(preferences, editor.Context().GetKeymap()));
+		CHECK(UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys")->Text == "on");
+		REQUIRE(editor.Click("Preferences.Keymap.BlenderAxisKeys"));
+		editor.Frames(2);
+		CHECK_FALSE(EditorKeymapSettings::UsesBlenderAxisKeys(preferences, editor.Context().GetKeymap()));
+		CHECK(UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys")->Text == "off");
+		CHECK(editor.Run("preferences.get", { { "section", EditorKeymapSettings::c_SettingsSection } })["sections"][0]["value"]
+			== nlohmann::json({ { EditorKeymapSettings::c_PresetField, EditorKeymap::c_BlenderPreset }, { EditorKeymapSettings::c_BlenderAxisKeysField, false } }));
+
+		// Choosing another preset keeps the choice for when Blender's comes back.
 		REQUIRE(editor.Click("Preferences.Keymap.Preset"));
 		editor.Frames(1);
 		REQUIRE(editor.Click("Preferences.Keymap.Preset.Strata"));
 		editor.Frames(2);
 		CHECK(editor.Context().GetKeymap().GetPreset() == EditorKeymap::c_StrataPreset);
+		CHECK_FALSE(UI::ItemProbe::Find("Preferences.Keymap.BlenderAxisKeys").has_value());
+		CHECK(editor.Run("preferences.get", { { "section", EditorKeymapSettings::c_SettingsSection } })["sections"][0]["value"]
+			== nlohmann::json({ { EditorKeymapSettings::c_PresetField, EditorKeymap::c_StrataPreset }, { EditorKeymapSettings::c_BlenderAxisKeysField, false } }));
 		listed = editor.Run("editor.shortcuts", nlohmann::json::object());
 		editor.Frames(1);
 		CHECK(CheckTable(nullptr, listed, "Preferences.Keymap") >= 3);
@@ -413,28 +431,29 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetTransform().Translation.y == doctest::Approx(start.y));
 		CHECK(blender.GetUndoCount() == steps + 1);
 
-		// R Z 90 turns it a quarter about Z; S 0.5 halves it; each is one step.
+		// R Z 90 turns it a quarter about the vertical (Blender's Z is Strata's Y); S 0.5 halves it; each is one step.
 		view.Tap(ImGuiKey_R);
 		view.Tap(ImGuiKey_Z);
 		blender.Type("90");
-		CHECK(blender.GetHeader() == "Rotate Z (front): 90\xc2\xb0");
+		CHECK(blender.GetHeader() == "Rotate Z (up) = Strata Y: 90\xc2\xb0");
 		view.Tap(ImGuiKey_KeypadEnter);
-		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(blender.GetTransform().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1e-4f));
 		view.Tap(ImGuiKey_S);
 		blender.Type("0.5");
 		view.Tap(ImGuiKey_Enter);
 		CHECK(Math::IsNearlyEqual(blender.GetTransform().Scale, glm::vec3(0.5f), 1e-5f));
 		CHECK(blender.GetUndoCount() == steps + 3);
 
-		// Shift+Z keeps a mouse move in the XY plane.
+		// Shift+Z keeps a mouse move at its height: Blender's XY plane, Strata's XZ.
 		const glm::vec3 before = blender.GetTransform().Translation;
 		view.Tap(ImGuiKey_G);
 		view.Tap(ImGuiKey_Z, { ImGuiMod_Shift });
-		CHECK(blender.GetHeader().starts_with("Move XY: "));
+		CHECK(blender.GetHeader().starts_with("Move XY = Strata X and -Z: "));
 		blender.MoveBy(glm::vec2(80.0f, 50.0f));
 		view.Tap(ImGuiKey_Enter);
-		CHECK(blender.GetTransform().Translation.z == doctest::Approx(before.z));
-		CHECK(glm::length(glm::vec2(blender.GetTransform().Translation) - glm::vec2(before)) > 0.01f);
+		CHECK(blender.GetTransform().Translation.y == doctest::Approx(before.y));
+		const glm::vec3 slid = blender.GetTransform().Translation - before;
+		CHECK(glm::length(glm::vec2(slid.x, slid.z)) > 0.01f);
 
 		// Strata's keys have no modal transform: G does nothing there.
 		ChoosePreset(blender.GetEditor(), EditorKeymap::c_StrataPreset);
@@ -442,6 +461,47 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		REQUIRE(blender.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_StrataPreset);
 		view.Tap(ImGuiKey_G);
 		CHECK(blender.GetHeader().empty());
+	}
+
+	TEST_CASE("In the orthographic Front view Blender's G Z follows the mouse up the screen; with Blender's axes off, Z is Strata's")
+	{
+		BlenderView blender;
+		ViewportKeys& view = blender.GetView();
+		HarnessEditor& editor = blender.GetEditor();
+		view.GetCamera().SetAxisView(SceneViewAxis::Front);
+		editor.Frames(2);
+		REQUIRE(view.GetCamera().IsOrthographic());
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const glm::vec3 start = blender.GetTransform().Translation;
+
+		// G Z, then the mouse up the screen: the selection goes up with it, along the green (Strata's Y) line.
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_Z);
+		CHECK(blender.GetHeader().starts_with("Move Z (up) = Strata Y: "));
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisY) > 0);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisZ) == 0);
+		blender.MoveBy(glm::vec2(0.0f, -80.0f));
+		view.Tap(ImGuiKey_Enter);
+		const glm::vec3 lifted = blender.GetTransform().Translation;
+		CHECK(lifted.y > start.y + 0.1f);
+		CHECK(lifted.x == doctest::Approx(start.x));
+		CHECK(lifted.z == doctest::Approx(start.z));
+
+		// Turned off, the keys name Strata's axes as before: Z looks along the view, so the mouse moves nothing.
+		const EditorPreferences& preferences = editor.Context().GetPreferences();
+		editor.Run("preferences.set", { { "section", EditorKeymapSettings::c_SettingsSection },
+			{ "value", EditorKeymapSettings::WithField(preferences, EditorKeymapSettings::c_BlenderAxisKeysField, false) } });
+		editor.Frames(1);
+		REQUIRE(blender.GetContext().GetKeymap().GetPreset() == EditorKeymap::c_BlenderPreset);
+		view.Hover();
+		view.Tap(ImGuiKey_G);
+		view.Tap(ImGuiKey_Z);
+		CHECK(blender.GetHeader() == "Move Z (front): 0 m");
+		blender.MoveBy(glm::vec2(0.0f, -80.0f));
+		CHECK(blender.GetHeader() == "Move Z (front): 0 m");
+		view.Tap(ImGuiKey_Escape);
+		CHECK(blender.GetTransform().Translation == lifted);
 	}
 
 	TEST_CASE("A running move writes nothing while the mouse holds still, and its lines cross the whole view")
@@ -475,11 +535,11 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(header->Max.x == doctest::Approx(image.Min.x + image.Size.x));
 		CHECK(header->Min.y == doctest::Approx(image.Min.y));
 
-		// Shift+Z: the XY plane's two lines.
+		// Shift+Z: the ground plane's two lines (Blender's XY), in Strata's colors: X and Z.
 		view.Tap(ImGuiKey_Z, { ImGuiMod_Shift });
 		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisX) > 0);
-		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisY) > 0);
-		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisZ) == 0);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisY) == 0);
+		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisZ) > 0);
 		view.Tap(ImGuiKey_Escape);
 		CHECK(CountVerticesOutsideImage(editor, view.GetPanel(), colors.AxisX) == 0);
 	}
@@ -568,13 +628,14 @@ TEST_SUITE("Editor.UI.Gizmo.Modal")
 		CHECK(blender.GetUndoCount() == steps);
 		blender.Type("2");
 		view.Tap(ImGuiKey_Enter);
-		CHECK(blender.GetTransform().Translation.z == doctest::Approx(moved.z + 2.0f));
+		// Blender's Z: Strata's up.
+		CHECK(blender.GetTransform().Translation.y == doctest::Approx(moved.y + 2.0f));
 		CHECK(blender.GetUndoCount() == steps + 1);
 
 		// Once it ended, Ctrl+Z undoes again: the move along Z first.
 		view.Tap(ImGuiKey_Z, { ImGuiMod_Ctrl });
 		CHECK(view.HasRun("edit.undo"));
-		CHECK(blender.GetTransform().Translation.z == doctest::Approx(moved.z));
+		CHECK(blender.GetTransform().Translation.y == doctest::Approx(moved.y));
 	}
 
 	TEST_CASE("Esc or a right click cancels a modal move exactly; a left click confirms it and picks nothing")
@@ -809,8 +870,8 @@ TEST_SUITE("Editor.UI.Gizmo.Pivot")
 		CHECK(CountRuns(blender.GetEditor(), "viewport.setSettings") == ++settingsRuns);
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.PivotMenu.IndividualOrigins").has_value());
 
-		// Two entities 4 apart along X: R Z 90 turns each in place with individual origins, both around their median with
-		// Median.
+		// Two entities 4 apart along X: R Z 90 (about the vertical) turns each in place with individual origins, both around
+		// their median with Median.
 		const Entity first = blender.GetEntity();
 		const glm::vec3 start = first.GetComponent<TransformComponent>().Translation;
 		const nlohmann::json created = blender.GetEditor().Run("entity.create", { { "name", "Second" },
@@ -830,7 +891,7 @@ TEST_SUITE("Editor.UI.Gizmo.Pivot")
 		turnQuarter();
 		CHECK(Math::IsNearlyEqual(first.GetComponent<TransformComponent>().Translation, start, 1e-4f));
 		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Translation, start + glm::vec3(4.0f, 0.0f, 0.0f), 1e-4f));
-		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Rotation * glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 1e-4f));
 		REQUIRE(blender.GetContext().Undo());
 
 		view.Hover();
@@ -839,8 +900,8 @@ TEST_SUITE("Editor.UI.Gizmo.Pivot")
 		blender.GetEditor().Frames(2);
 		CHECK(tools.Pivot == TransformPivot::Median);
 		turnQuarter();
-		CHECK(Math::IsNearlyEqual(first.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, -2.0f, 0.0f), 1e-4f));
-		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, 2.0f, 0.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(first.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, 0.0f, 2.0f), 1e-4f));
+		CHECK(Math::IsNearlyEqual(second.GetComponent<TransformComponent>().Translation, start + glm::vec3(2.0f, 0.0f, -2.0f), 1e-4f));
 	}
 }
 
