@@ -25,6 +25,10 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
    Graph**). Double-click it, or press **Edit Graph** in its Asset tab, to open it in the Animation Graph panel.
 4. **Give it to the character:** select the model's root and set the Animator's **Controller** to the graph.
 
+While you edit, characters stand at the first frame of what they play on start. The Animator's **Edit Pose** row in the
+Inspector can stand them in their skeleton's rest pose instead: it is an editor setting for every character in the
+scene, not a property of this one (the Scene view's **Camera** chip offers the same choice).
+
 ## The Animation Graph panel
 
 The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that

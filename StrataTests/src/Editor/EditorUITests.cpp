@@ -1382,6 +1382,7 @@ TEST_SUITE("Editor.UI")
 		CHECK(toolSettings.EditPose == AnimationEditPose::ClipStart);
 		REQUIRE(editor.Click("Viewport.EditPose.Rest"));
 		CHECK(toolSettings.EditPose == AnimationEditPose::Rest);
+		CHECK(editor.Context().GetJournal().GetEntries().back().Command == "viewport.setSettings");
 		CHECK_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
 		REQUIRE(editor.Click("Viewport.Camera"));
 		REQUIRE(editor.Click("Viewport.EditPose.ClipStart"));

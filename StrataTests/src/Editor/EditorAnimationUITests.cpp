@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
@@ -288,11 +289,21 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Animator.State").has_value());
 		REQUIRE(UI::ItemProbe::Find("Inspector.Animator.EditPose").has_value());
 		CHECK(UI::ItemProbe::Find("Inspector.Animator.EditPose")->Text == "clipStart");
+		// An editor without a viewport state file poses its characters at their first frame: the preview has the setting.
+		REQUIRE(editor.Context().FindAnimationPreview() != nullptr);
+		CHECK(editor.Context().FindAnimationPreview()->GetEditPose() == AnimationEditPose::ClipStart);
+		// The row says without a hover that the setting is every character's.
+		CHECK(UI::ItemProbe::Find("Inspector.Animator.EditPose.Note").has_value());
 		REQUIRE(editor.Click("Inspector.Animator.EditPose"));
 		REQUIRE(editor.Click("Inspector.Animator.EditPose.Rest"));
 		CHECK(editor.Context().GetViewport().GetToolSettings().EditPose == AnimationEditPose::Rest);
+		// Through viewport.setSettings, as the person's: the activity journal shows the switch.
+		const CommandJournalEntry& switched = editor.Context().GetJournal().GetEntries().back();
+		CHECK(switched.Command == "viewport.setSettings");
+		CHECK(switched.Source == CommandSource::UI);
 		editor.Frames(1);
 		CHECK(UI::ItemProbe::Find("Inspector.Animator.EditPose")->Text == "rest");
+		CHECK(editor.Context().FindAnimationPreview()->GetEditPose() == AnimationEditPose::Rest);
 		REQUIRE(editor.Click("Inspector.Animator.EditPose"));
 		REQUIRE(editor.Click("Inspector.Animator.EditPose.ClipStart"));
 		CHECK(editor.Context().GetViewport().GetToolSettings().EditPose == AnimationEditPose::ClipStart);

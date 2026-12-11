@@ -38,6 +38,9 @@ namespace Strata
 
 	// The edit pose as viewport settings and commands name it: "rest" or "clipStart".
 	const char* AnimationEditPoseToString(AnimationEditPose pose);
+	// The choices as the UI offers them (the Inspector's Animator row and the Scene view's Camera menu), in this order.
+	inline constexpr AnimationEditPose c_EditPoses[] = { AnimationEditPose::ClipStart, AnimationEditPose::Rest };
+	const char* GetEditPoseLabel(AnimationEditPose pose); // "First frame of the animation", "Rest pose"
 	std::optional<AnimationEditPose> AnimationEditPoseFromString(std::string_view text);
 
 	// What moves snap to (Blender's Snap To): Increment moves by multiples of the step, Grid puts the moved position on

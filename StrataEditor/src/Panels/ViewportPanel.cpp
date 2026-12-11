@@ -673,16 +673,18 @@ namespace Strata
 				camera.Reset();
 			// What skinned characters of the edited scene show while it does not play (ViewportToolSettings::EditPose).
 			ImGui::SeparatorText("Characters while editing");
-			AnimationEditPose& editPose = viewport.GetToolSettings().EditPose;
-			if (ImGui::MenuItem("Rest pose", nullptr, editPose == AnimationEditPose::Rest))
-				editPose = AnimationEditPose::Rest;
-			UI::ItemProbe::Record("Viewport.EditPose.Rest");
-			ImGui::SetItemTooltip("Skinned characters stand in their skeleton's rest pose");
-			if (ImGui::MenuItem("First frame of their animation", nullptr, editPose == AnimationEditPose::ClipStart))
-				editPose = AnimationEditPose::ClipStart;
-			UI::ItemProbe::Record("Viewport.EditPose.ClipStart");
-			ImGui::SetItemTooltip("Skinned characters show what they play on start at its first frame (their controller's default state, else "
-				"their Animator's clip), as the game shows them before its first update");
+			// Through the command, as the person's (the activity journal shows the switch); the Animator's Inspector offers the
+			// same choices in the same order and words.
+			const AnimationEditPose editPose = viewport.GetToolSettings().EditPose;
+			for (const AnimationEditPose choice : c_EditPoses)
+			{
+				const bool clipStart = choice == AnimationEditPose::ClipStart;
+				if (ImGui::MenuItem(GetEditPoseLabel(choice), nullptr, editPose == choice) && editPose != choice)
+					RunEditorCommand(context, panelContext.Commands, "viewport.setSettings", { { "editPose", AnimationEditPoseToString(choice) } });
+				UI::ItemProbe::Record(clipStart ? "Viewport.EditPose.ClipStart" : "Viewport.EditPose.Rest");
+				ImGui::SetItemTooltip("%s", clipStart ? "Skinned characters show what they play on start at its first frame (their controller's default "
+					"state, else their Animator's clip), as the game shows them before its first update" : "Skinned characters stand in their skeleton's rest pose");
+			}
 			ImGui::EndPopup();
 		}
 
