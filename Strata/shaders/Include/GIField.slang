@@ -23,7 +23,8 @@ struct GIFieldConstants
 	int4 VoxelValidMinimum[3];   // xyz: the valid box's first voxel, relative to the window's minimum corner
 	int4 VoxelValidMaximum[3];   // xyz: one past its last voxel
 	float4 VoxelDimensions;      // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light
-	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal)
+	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when
+	                             // drawn points take the never-black floor (ApplyNeverBlack)
 #ifdef ST_GI_FIELD_NEAR_PROBES
 	float4 NearOrigin;           // The near probes: xyz their grid's minimum corner, camera-relative; w their spacing
 	float4 NearSize;             // xyz: the near probes per axis; w: 1 when they are used this frame
@@ -46,6 +47,9 @@ Texture3D<float4> u_GIFieldVoxels0 : register(t38);
 Texture3D<float4> u_GIFieldVoxels1 : register(t39);
 Texture3D<float4> u_GIFieldVoxels2 : register(t40);
 Texture3D<uint> u_GIFieldDepth : register(t54); // Two halves a texel (PackHalf2x16): the mean and the variance
+// Each probe of cascade 0's bound for the never-black floor (FieldReduce.comp: GetFieldBound of its faces' largest luminance), a
+// texel a probe where the faces' textures hold it (toroidal, GetTexelProbe), written with its faces.
+Texture3D<float> u_GIFieldBound : register(t65);
 #ifdef ST_GI_FIELD_NEAR_PROBES
 Texture3D<float4> u_GINearHarmonics : register(t61);
 Texture3D<float4> u_GINearCubes : register(t62);
@@ -174,6 +178,83 @@ float3 PushOutOfSolid(SamplerState repeat, float3 position)
 float4 ReadAmbientCube(int3 gridProbe, float3 normal)
 {
 	return ST_GI_GRID(ReadStoredAmbientCube)(ST_GI_GRID(GetTexelProbe)(gridProbe), normal);
+}
+
+// Never black (Docs/DeveloperGuide.md, "Global illumination": Never black): `light`, the field's irradiance at a drawn point as the
+// join draws it (SampleIrradianceField's, times the screen-space occlusion), raised to at least ST_GI_GATHER_NEVER_BLACK of the
+// light of cascade 0's eight probes about the point ST_GI_GATHER_FLOOR_REACH meters from it toward the viewer (no further than the
+// camera), as they would light the point: each by its trilinear weight there, its facing from the point, its validity and what it
+// sees of that point (GetFieldTransmittance: a probe beyond a wall gives nothing, so sealed rooms stay dark), read along the shading
+// normal from its ambient cube, normalized by the weights' sum but by no less than ST_GI_GATHER_FLOOR_WEIGHT (so the floor fades
+// out continuously where those probes are dead: more than about two meters into a gap). The camera sees the surface, so the way
+// toward it is open.
+// - After the screen-space occlusion, not before: the floor stands for the light bounces leave deep in a gap (the triangle
+//   tracer's 0.053 of the open ground's light 0.5-1 m under the yard's car), occlusion and all, and occluded again by the
+//   screen's AO it left the strip under the car black in the lit frame. The material's occlusion (crevices below a pixel) still
+//   darkens it.
+// - By luminance: `light` keeps its color and takes the floor's for the part the floor adds (light + floor (1 - L(light) /
+//   L(floor)) has the floor's luminance and meets `light` where their luminances meet), so a corner lit by a saturated bounce
+//   keeps its hue.
+// - Once, on cascade 0's probes: in the near twins the near probes' blend gives the light, and a floor of a twentieth needs no
+//   finer probes (cascade 0's grid holds every point the near probes hold).
+// - Exactly skipped where it cannot raise anything: the floor is a weighted mean of no more than its probes' light, each at most
+//   its probe's bound (u_GIFieldBound), so where L(light) is at least ST_GI_GATHER_NEVER_BLACK of the eight bounds the result is
+//   `light` and the probes' cubes, weights and marches are not read. That leaves eight reads of one texel a pixel; the
+//   first form read every probe's validity and cube in every pixel, and cost 0.36-0.5 ms of the opaque pass at 3840x2160.
+// The share is a guess, not a measure: about the tracer's light 0.5-1 m under the car (0.08 read 1.4 times it there). The reach
+// is in meters, not spacings: four spacings reached 4 m at Low and darkened its creases against the light farther from them.
+// GlobalIlluminationSettings::NeverBlack (FieldTexel.w 0) turns it off.
+float3 ApplyNeverBlack(SamplerState repeat, float3 position, float3 geometricNormal, float3 shadingNormal, float3 viewDirection, float3 light)
+{
+	if (u_GIField.FieldTexel.w <= 0)
+		return light;
+	float spacing = ST_GI_GRID_SPACING;
+	int3 grid = ST_GI_GRID_SIZE;
+	float toward = min(ST_GI_GATHER_FLOOR_REACH, length(position));
+	float3 viewerPoint = position + geometricNormal * ST_GI_GRID_NORMAL_BIAS(spacing) + viewDirection * toward;
+	float3 coordinate = (viewerPoint - ST_GI_GRID_ORIGIN) / spacing - 0.5;
+	int3 base = int3(floor(coordinate));
+	float brightest = 0.0;
+	[unroll]
+	for (uint corner = 0u; corner < 8u; corner++)
+	{
+		int3 probe = base + int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
+		if (all(probe >= int3(0, 0, 0)) && all(probe < grid))
+			brightest = max(brightest, u_GIFieldBound.Load(int4(ST_GI_GRID(GetTexelProbe)(probe), 0)));
+	}
+	float lightLuminance = GetFieldLuminance(light);
+	if (lightLuminance >= ST_GI_GATHER_NEVER_BLACK * brightest)
+		return light;
+	float3 fraction = coordinate - float3(base);
+	float3 sum = float3(0.0, 0.0, 0.0);
+	float total = 0.0;
+	[loop]
+	for (uint corner = 0u; corner < 8u; corner++)
+	{
+		int3 offset = int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
+		int3 probe = base + offset;
+		if (any(probe < int3(0, 0, 0)) || any(probe >= grid))
+			continue;
+		int3 stored = ST_GI_GRID(GetTexelProbe)(probe);
+		float4 validity4 = ST_GI_GRID_VALIDITY.Load(int4(probe, 0));
+		float3 probePosition = ST_GI_GRID_ORIGIN + (float3(probe) + 0.5) * spacing + DecodeProbeMove(validity4, spacing);
+		float3 toProbe = probePosition - position;
+		float facing = smoothstep(-0.05, 0.25, dot(toProbe * rsqrt(max(dot(toProbe, toProbe), 1e-8)), geometricNormal));
+		float3 trilinear3 = select(offset != int3(0, 0, 0), fraction, 1.0 - fraction);
+		float weight = trilinear3.x * trilinear3.y * trilinear3.z * facing * validity4.r;
+		if (weight <= 0.0)
+			continue;
+		weight *= GetFieldTransmittance(repeat, probePosition, viewerPoint);
+		if (weight <= 0.0)
+			continue;
+		sum += weight * ST_GI_GRID(ReadStoredAmbientCube)(stored, shadingNormal).rgb;
+		total += weight;
+	}
+	float3 floorLight = sum * (ST_GI_GATHER_NEVER_BLACK / max(total, ST_GI_GATHER_FLOOR_WEIGHT));
+	float floorLuminance = GetFieldLuminance(floorLight);
+	if (lightLuminance >= floorLuminance)
+		return light;
+	return light + floorLight * (1.0 - lightLuminance / floorLuminance);
 }
 
 #undef ST_GI_GRID

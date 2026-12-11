@@ -242,17 +242,18 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	inputs.FieldWeight = 0.0;
 	inputs.FieldIrradiance = float3(0.0);
 	inputs.FieldOpen = 1.0;
+	inputs.FieldOcclusion = 1.0;
 	return inputs;
 }
 
 #ifdef ST_FORWARD_FIELD
 // The GI's views (SceneLightingView::GlobalIllumination, OpenShare): inside the field its diffuse light on a white surface (absolute
-// luminance, under the diffuse occlusion as the join will carry it) or the share of the sky it sees; beyond it, blended over the
-// field's fade, today's diffuse light on white (every form of Include/IndirectLight.slang) or 1 (today's light counts all open).
-// `field` and `openShare` are SampleIrradianceField's at the surface (ShadeLitSurface samples the field once for these views
-// and the join).
-float3 ShadeGlobalIlluminationView(uint lightingView, SurfaceData surface, float4 field, float openShare, float3 geometricNormal, float3 f0, float2 dfg,
-	float NoV, float diffuseOcclusion, float diffuseWeight)
+// luminance, under the occlusion and the never-black floor as the join will carry it) or the share of the sky it sees; beyond it,
+// blended over the field's fade, today's diffuse light on white (every form of Include/IndirectLight.slang) or 1 (today's light
+// counts all open). `field` and `openShare` are SampleIrradianceField's at the surface, `fieldLight` its light under the
+// screen-space occlusion and the floor (ShadeLitSurface samples the field once for these views and the join).
+float3 ShadeGlobalIlluminationView(uint lightingView, SurfaceData surface, float4 field, float3 fieldLight, float openShare, float3 geometricNormal, float3 f0,
+	float2 dfg, float NoV, float diffuseOcclusion, float diffuseWeight)
 {
 	if (lightingView == ST_LIGHTING_VIEW_OPEN_SHARE)
 		return float3(openShare * field.a + (1.0 - field.a));
@@ -262,7 +263,7 @@ float3 ShadeGlobalIlluminationView(uint lightingView, SurfaceData surface, float
 	IndirectInputs inputs = GetIndirectInputs(white, f0, dfg, NoV, geometricNormal, st_FragCoord.xy, diffuseOcclusion, float3(diffuseOcclusion), diffuseWeight);
 	inputs.SpecularColor = float3(0.0);
 	float3 today = ComposeIndirect(inputs, GatherIndirectDiffuse(inputs, white), float3(0.0));
-	return field.rgb * (diffuseOcclusion / ST_GI_RADIANCE_SCALE) * field.a + today * (1.0 - field.a);
+	return fieldLight * (surface.Occlusion / ST_GI_RADIANCE_SCALE) * field.a + today * (1.0 - field.a);
 }
 #endif
 
@@ -432,14 +433,20 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float4 m
 		// where one of them reads it, after today's inputs as the join always sampled it.
 		float openShare;
 		float4 field = SampleIrradianceField(u_Samplers[0], surface.Position, surfaceGeometricNormal, surface.Normal, surface.View, true, openShare);
+		// The screen-space occlusion first, then the never-black floor (Include/GIField.slang), only where the field lights.
+		float3 fieldLight = field.rgb * screenOcclusion;
+		if (field.a > 0.0)
+			fieldLight = ApplyNeverBlack(u_Samplers[0], surface.Position, surfaceGeometricNormal, surface.Normal, surface.View, fieldLight);
 		if (globalIlluminationView)
-			return ShadeGlobalIlluminationView(lightingView, surface, field, openShare, surfaceGeometricNormal, f0, dfg, NoV, diffuseOcclusion, diffuseWeight);
+			return ShadeGlobalIlluminationView(lightingView, surface, field, fieldLight, openShare, surfaceGeometricNormal, f0, dfg, NoV, diffuseOcclusion,
+				diffuseWeight);
 		// Global illumination joined (the scene asked, the field is used; .z the intensity): inside the field its diffuse light
 		// replaces today's (box probes, the sky or the constant ambient), blended over the field's fade; specular stays today's.
 		// Where the field's weight is 0 this is today's light exactly (x * 1 and + 0).
 		indirectInputs.FieldWeight = field.a;
-		indirectInputs.FieldIrradiance = field.rgb * (u_Frame.ReflectionParams.z / ST_GI_RADIANCE_SCALE);
+		indirectInputs.FieldIrradiance = fieldLight * (u_Frame.ReflectionParams.z / ST_GI_RADIANCE_SCALE);
 		indirectInputs.FieldOpen = openShare;
+		indirectInputs.FieldOcclusion = surface.Occlusion;
 		if (lightingView == ST_LIGHTING_VIEW_SPECULAR)
 			indirect = ComposeIndirect(indirectInputs, float3(0.0), GatherIndirectSpecular(indirectInputs));
 		else if (lightingView == ST_LIGHTING_VIEW_DIFFUSE)

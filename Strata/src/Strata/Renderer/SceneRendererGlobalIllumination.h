@@ -110,6 +110,7 @@ namespace Strata
 		nvrhi::TextureHandle FrameField;      // RGBA16F: the latest frame's faces alone, laid out as Field (what re-injection reads; a texel where the layout does not bounce)
 		nvrhi::TextureHandle FieldMean;       // RGBA32F: the history's first running mean of the faces, laid out as Field
 		nvrhi::TextureHandle FieldIrradianceMean; // RGBA32F: the history's first running mean of the harmonics, laid out as FieldIrradiance
+		nvrhi::TextureHandle FieldBound; // R32F: each cascade-0 probe's bound for the never-black floor, a texel at its storage probe (FieldReduce.comp)
 		// The near probes (GlobalIlluminationLayout::NearProbes; none when the layout has none): per near cascade its validity,
 		// weights over its parents and rays (but the finest's, which go straight into its field), and what FieldReduce keeps of
 		// cascade 0's probes, laid out alike for the finest near cascade, but the frame's faces (Unused, a texel, is bound in their

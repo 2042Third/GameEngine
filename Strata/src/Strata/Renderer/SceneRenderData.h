@@ -860,13 +860,14 @@ namespace Strata
 		constexpr uint32_t c_GIGatherExitSteps = 24;
 		constexpr float c_GIGatherExitOccupancy = 0.2f;
 		constexpr float c_GIGatherGapVoxels = 0.75f;
-		// Never black (Include/GIFieldGrid.slang's SampleIrradiance and GatherFloor): a drawn point takes at least
-		// c_GIGatherNeverBlack of the light of the probes about the point c_GIGatherFloorReach meters from it toward the viewer
-		// (no further than the camera), as far as they see that point, normalized by no less than c_GIGatherFloorWeight (it
-		// fades out where they are dead). Bounces carry light deep into a gap: the triangle tracer has 0.093 and 0.053 of the
-		// open ground's light 0.2-0.5 and 0.5-1 m under the yard's car, where the gap's light (the opening's view factor) gave
-		// 0.067 and 0.015 from 6 m, and 0.9.0 left points black where the way out's probes were dead too, or where the search
-		// found no way out. 0.05: about the tracer's 0.053 there (0.08 read 1.4 times it from 4 m).
+		// Never black (Include/GIField.slang's ApplyNeverBlack, in the forward join after the screen-space occlusion): a drawn
+		// point's field light takes at least the luminance of c_GIGatherNeverBlack of the light of cascade 0's probes about the
+		// point c_GIGatherFloorReach meters from it toward the viewer (no further than the camera), as far as they see that
+		// point, normalized by no less than c_GIGatherFloorWeight (it fades out where they are dead). Bounces carry light deep
+		// into a gap: the triangle tracer has 0.093 and 0.053 of the open ground's light 0.2-0.5 and 0.5-1 m under the yard's car,
+		// where the gap's light (the opening's view factor) gave 0.067 and 0.015 from 6 m, and 0.9.0 left points black where the
+		// way out's probes were dead too, or where the search found no way out. 0.05: about the tracer's 0.053 there (0.08 read
+		// 1.4 times it from 4 m).
 		constexpr float c_GIGatherNeverBlack = 0.05f;
 		constexpr float c_GIGatherFloorWeight = 0.25f;
 		constexpr float c_GIGatherFloorReach = 2.0f;
@@ -1123,7 +1124,7 @@ namespace Strata
 			glm::ivec4 VoxelValidMinimum[3]; // xyz: the valid box's first voxel, relative to the window's minimum corner
 			glm::ivec4 VoxelValidMaximum[3]; // xyz: one past its last voxel
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
-			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w unused
+			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when drawn points take the never-black floor (GlobalIlluminationSettings::NeverBlack)
 			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
 			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing
 			glm::vec4 NearSize;           // xyz: the near probes per axis; w: 1 when they are used this frame (updated, not pending)

@@ -856,7 +856,6 @@ namespace Strata::Tests
 		return maxFrames;
 	}
 
-
 	std::optional<glm::vec3> MeasuredView::Read(const glm::vec3& point, const glm::vec3& normal) const
 	{
 		// The point itself, not lifted along its normal: at grazing views a lift moves the pixel centimeters along the surface.

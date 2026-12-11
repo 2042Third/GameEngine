@@ -32,10 +32,13 @@ struct IndirectInputs
 	float ScreenReflectionOcclusion; // From the material's occlusion alone (Lagarde): what screen-space reflections keep
 	// Global illumination joined (ReflectionParams.y; Include/GIField.slang): the field's weight at the surface (0 outside it, in
 	// its fade between, and while it is pending or not joined), its irradiance over pi along the shading normal (absolute
-	// luminance, the scene's intensity applied) and the share of the sky the surface sees (1 when not joined).
+	// luminance, the scene's intensity applied; the screen-space occlusion and the never-black floor applied too:
+	// GIField.slang's ApplyNeverBlack), the share of the sky the surface sees (1 when not joined) and the occlusion its light still
+	// takes (the material's).
 	float FieldWeight;
 	float3 FieldIrradiance;
 	float FieldOpen;
+	float FieldOcclusion;
 };
 
 // The share of its diffuse light a surface scatters: transmissive surfaces pass the rest through (the glass variant). The other
@@ -108,13 +111,14 @@ float3 GatherIndirectSpecular(IndirectInputs inputs)
 
 // The field's diffuse light (global illumination joined; Docs/DeveloperGuide.md, "Global illumination"): its irradiance over pi
 // on the surface's diffuse albedo, leaving what the specular gather takes in every form but the constant ambient's (which has no
-// specular), scattered and under the diffuse occlusion without the multi-bounce fit (the field's bounce is the real one). It
-// already holds the sky's intensity. The caller weighs it by FieldWeight and today's diffuse light by the rest.
+// specular), scattered and under the material's occlusion (FieldOcclusion; the screen-space occlusion is in FieldIrradiance
+// already, under the never-black floor) without the multi-bounce fit (the field's bounce is the real one). It already holds the
+// sky's intensity. The caller weighs it by FieldWeight and today's diffuse light by the rest.
 float3 GatherIndirectField(IndirectInputs inputs, SurfaceData surface)
 {
 	float3 unreflected = inputs.Form == ST_INDIRECT_AMBIENT ? float3(1.0) : 1.0 - inputs.SpecularColor;
 	float3 diffuse = inputs.FieldIrradiance * surface.Albedo * (1.0 - surface.Metallic) * unreflected;
-	return ScatterDiffuse(diffuse, inputs.DiffuseWeight) * inputs.DiffuseOcclusion;
+	return ScatterDiffuse(diffuse, inputs.DiffuseWeight) * inputs.FieldOcclusion;
 }
 
 // The base's indirect light from the two gathers, each form's scale where 0.7.0 applied it (the sky's intensity on the sum of

@@ -71,6 +71,22 @@ float3 DecodeProbeMove(float4 validity, float spacing)
 	return (round(validity.gba * 255.0) - 128.0) / 127.0 * (0.5 * spacing);
 }
 
+// The luminance of the field's light (Rec. 709, as Include/Exposure.slang's Luminance): what the never-black floor compares and
+// what FieldReduce.comp bounds each probe's faces by (GIField.slang, ApplyNeverBlack).
+float GetFieldLuminance(float3 light)
+{
+	return dot(light, float3(0.2126, 0.7152, 0.0722));
+}
+
+// A probe's bound for the never-black floor (FieldReduce.comp writes it, GIField.slang's ApplyNeverBlack reads it): the largest
+// luminance of its six faces as drawn, raised by a thousandth and 1e-7 so it stays above the faces after their rounding to halves
+// (the faces are stored as RGBA16F, rounded to nearest or toward zero by the device, at most 2^-11 of them up). A read of the
+// ambient cube along a unit normal is n.x^2 of one face plus n.y^2 and n.z^2 of two others: at most the largest face.
+float GetFieldBound(float largestFaceLuminance)
+{
+	return largestFaceLuminance * 1.001 + 1e-7;
+}
+
 // The octahedral direction of a point of [-1, 1]^2: the engine's OctahedralDecode (Include/Scene.slang), written out so this header
 // needs nothing of Scene.slang.
 float3 DecodeOctahedral(float2 encoded)
