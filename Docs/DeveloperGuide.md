@@ -4492,7 +4492,9 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   across the image ("Move X: 2.5 m", probe `Viewport.ModalHeader`). Shift+D (`viewport.duplicateMove`) runs
   `entity.duplicate` (`EditorActions::DuplicateSelection`) and, only when that made copies, moves them (Esc leaves them
   where they were made). A confirmed move joins the duplicate's step as one undo step, "<duplicate> and Move", as
-  Blender's history has it (`UndoStack::CombineLatest`, which keeps the duplicate's serial and records nothing new), when
+  Blender's history has it (`UndoStack::CombineLatest`, which gives the joined step the latest step's serial, so that a
+  save point taken between the two never marks the joined state saved, and records nothing new; the group reports the
+  members' entity states joined, so recovery and a world's dirty cells follow it as one entity step), when
   the move recorded the one step since the duplicate and the history ends with the two; Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,

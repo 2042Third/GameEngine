@@ -99,6 +99,30 @@ namespace
 		int& m_Value;
 	};
 
+	// An edit with given entity states before and after it.
+	class EntityStatesAction final : public EditorAction
+	{
+	public:
+		EntityStatesAction(std::vector<EntityState> before, std::vector<EntityState> after)
+			: m_Before(CreateRef<const std::vector<EntityState>>(std::move(before))), m_After(CreateRef<const std::vector<EntityState>>(std::move(after)))
+		{
+		}
+
+		const std::string& GetName() const override
+		{
+			static const std::string s_Name = "Entity states";
+			return s_Name;
+		}
+
+		bool Execute(std::string*) override { return true; }
+		bool Undo(std::string*) override { return true; }
+		SceneChangeKind GetSceneChange() const override { return SceneChangeKind::Entities; }
+		Ref<const std::vector<EntityState>> GetEntityStates(bool undone) const override { return undone ? m_Before : m_After; }
+	private:
+		Ref<const std::vector<EntityState>> m_Before;
+		Ref<const std::vector<EntityState>> m_After;
+	};
+
 	// An edit that describes its effect on the scene as entity states, as scene edits do (SceneEditAction).
 	class StatesAction final : public EditorAction
 	{
@@ -222,7 +246,7 @@ TEST_SUITE("Editor.Undo")
 		CHECK(stack.GetCount() == 0);
 	}
 
-	TEST_CASE("CombineLatest makes the steps from one to the latest one step that keeps its serial, and moves a save point after them")
+	TEST_CASE("CombineLatest makes the steps from one to the latest one step with the latest's serial, and moves a save point after them")
 	{
 		int value = 0;
 		UndoStack stack;
@@ -237,11 +261,13 @@ TEST_SUITE("Editor.Undo")
 		stack.MarkSaved();
 		CHECK_FALSE(stack.CombineLatest(12345, "Unknown"));
 
+		const uint64_t latest = stack.GetLatestSerial();
 		CHECK(stack.CombineLatest(first, "Add 10 and Move"));
 		CHECK(value == 111);
 		CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1", "Add 10 and Move" });
-		CHECK(stack.GetLatestSerial() == first);
-		CHECK(stack.GetLastRecordedSerial() == first);
+		CHECK(stack.GetLatestSerial() == latest);
+		CHECK(stack.GetLastRecordedSerial() == latest);
+		CHECK_FALSE(stack.FindSerial(first).has_value());
 		CHECK(stack.GetStepCount() == steps);
 		CHECK(stack.GetVersion() > version);
 		CHECK_FALSE(stack.IsModified()); // Saved after the latest: still saved
@@ -277,6 +303,32 @@ TEST_SUITE("Editor.Undo")
 		CHECK(stack.IsModified());
 		CHECK(stack.Undo());
 		CHECK(value == 111);
+		CHECK(stack.IsModified());
+	}
+
+	TEST_CASE("A save taken between steps that CombineLatest joins, finishing after it, leaves the scene modified")
+	{
+		// A background save took its point after the first step (Shift+D's duplicate) and finishes once the move joined it:
+		// the file holds the state after the duplicate alone, which the history no longer has.
+		int value = 0;
+		UndoStack stack;
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 1)));
+		const uint64_t duplicate = stack.GetLatestSerial();
+		stack.BreakMerge();
+		const UndoStack::SavePoint saving = stack.GetSavePoint();
+		CHECK(stack.Execute(CreateScope<AddAction>(value, 10)));
+		REQUIRE(stack.CombineLatest(duplicate, "Add 1 and Move"));
+		const UndoStack::SavePoint now = stack.GetSavePoint();
+		// An export waiting for the save of the current state (EditorContext::FindSaveOfCurrentState) never takes this one.
+		CHECK_FALSE(now == saving);
+		stack.MarkSaved(saving);
+		CHECK(stack.IsModified());
+		// A save of the combined state marks it saved.
+		stack.MarkSaved(now);
+		CHECK_FALSE(stack.IsModified());
+		CHECK(stack.Undo());
+		CHECK(stack.IsModified());
+		stack.MarkSaved(saving);
 		CHECK(stack.IsModified());
 	}
 
@@ -737,5 +789,48 @@ TEST_SUITE("Editor.Undo")
 		files.Add(CreateScope<OutsideAction>(outside));
 		CHECK(files.GetSceneChange() == SceneChangeKind::None);
 		CHECK(files.GetEntityStates(false) == nullptr);
+	}
+
+	TEST_CASE("A group of several entity edits (Shift+D's duplicate and move) is an entity step: each entity before the first, after the last")
+	{
+		const UUID copy(0x10);
+		const UUID other(0x20);
+		const AssetHandle cellA(0xA);
+		const AssetHandle cellB(0xB);
+		auto state = [](UUID id, bool exists, float x, AssetHandle cell)
+		{
+			EntityState entity;
+			entity.ID = id;
+			entity.Exists = exists;
+			entity.Components = { { "x", x } };
+			entity.Cell = cell;
+			return entity;
+		};
+		// The duplicate makes the copy in cell A; the move takes it to x 2 in cell B and moves another entity too.
+		EditorActionGroup group("Duplicate 'Crate' and Move");
+		group.Add(CreateScope<EntityStatesAction>(std::vector<EntityState> { state(copy, false, 0.0f, cellA) },
+			std::vector<EntityState> { state(copy, true, 0.0f, cellA) }));
+		group.Add(CreateScope<EntityStatesAction>(std::vector<EntityState> { state(copy, true, 0.0f, cellA), state(other, true, 5.0f, cellA) },
+			std::vector<EntityState> { state(copy, true, 2.0f, cellB), state(other, true, 6.0f, cellA) }));
+		CHECK(group.GetSceneChange() == SceneChangeKind::Entities);
+		const Ref<const std::vector<EntityState>> after = group.GetEntityStates(false);
+		const Ref<const std::vector<EntityState>> before = group.GetEntityStates(true);
+		REQUIRE(after);
+		REQUIRE(before);
+		// Asked again: the same shared lists.
+		CHECK(group.GetEntityStates(false) == after);
+		REQUIRE(after->size() == 2);
+		REQUIRE(before->size() == 2);
+		CHECK((*after)[0] == state(copy, true, 2.0f, cellB));
+		CHECK((*after)[1] == state(other, true, 6.0f, cellA));
+		// The copy did not exist before; undoing the step removes it from the cell it ends in.
+		CHECK((*before)[0] == state(copy, false, 0.0f, cellB));
+		CHECK((*before)[1] == state(other, true, 5.0f, cellA));
+
+		// A member that changes the scene some other way: only a snapshot captures it.
+		int value = 0;
+		group.Add(CreateScope<AddAction>(value, 1));
+		CHECK(group.GetSceneChange() == SceneChangeKind::Other);
+		CHECK(group.GetEntityStates(false) == nullptr);
 	}
 }
