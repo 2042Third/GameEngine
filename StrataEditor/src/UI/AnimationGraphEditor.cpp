@@ -150,7 +150,7 @@ namespace Strata
 		const float buttonsX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() * 2.0f - ImGui::GetStyle().ItemSpacing.x;
 		if (ImGui::GetCursorPosX() < buttonsX)
 			ImGui::SetCursorPosX(buttonsX);
-		const bool tidy = UI::IconButton("AnimationGraph.Tidy", Icons::Network, state.GetLocation().IsStateMachine()
+		const bool tidy = UI::IconButton("AnimationGraph.Tidy", Icons::Workflow, state.GetLocation().IsStateMachine()
 			? "Tidy: lays the states out in columns from the entry state, a column per transition (one undo step)"
 			: "Tidy: lays the nodes out in columns left of the results, by how many links lead from them to the results (one undo step)",
 			static_cast<bool>(document.Edit));

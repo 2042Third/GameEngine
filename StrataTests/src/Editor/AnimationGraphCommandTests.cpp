@@ -150,6 +150,32 @@ TEST_SUITE("Editor.AnimationGraph")
 		CHECK(harness.GetHistory() == settled);
 	}
 
+	TEST_CASE("animgraph.layout records one undo step that restores the file byte for byte, and none when nothing moves")
+	{
+		GraphHarness harness;
+		// Out of place first, so that the layout moves it.
+		harness.Run("animgraph.moveNodes", With({ { "positions", { { "Rest", { 4321, -987 } } } } }));
+		const std::string moved = harness.ReadFile(c_ArmGraph);
+		const size_t history = harness.GetHistory();
+
+		const nlohmann::json tidied = harness.Run("animgraph.layout", With(nlohmann::json::object()));
+		CHECK(tidied["positions"].contains("Rest"));
+		CHECK(harness.GetHistory() == history + 1);
+		CHECK(harness.Context.GetUndoStack().GetHistory().back().find("Tidy the graph") != std::string::npos);
+		const std::string laidOut = harness.ReadFile(c_ArmGraph);
+		CHECK(laidOut != moved);
+
+		harness.Run("edit.undo");
+		CHECK(harness.ReadFile(c_ArmGraph) == moved);
+		harness.Run("edit.redo");
+		CHECK(harness.ReadFile(c_ArmGraph) == laidOut);
+
+		// Tidy again: nothing moves, nothing is recorded.
+		harness.Run("animgraph.layout", With({ { "graph", "" } }));
+		CHECK(harness.GetHistory() == history + 1);
+		CHECK(harness.ReadFile(c_ArmGraph) == laidOut);
+	}
+
 	TEST_CASE("animgraph commands refuse invalid input without writing or recording anything")
 	{
 		GraphHarness harness;

@@ -133,11 +133,21 @@ namespace Strata
 		glm::vec2 GetStatePosition(size_t state) const;
 		// The arrow of a transition between the borders of its states, in canvas units.
 		void GetArrow(const TransitionLayout& transition, glm::vec2& outStart, glm::vec2& outEnd) const;
-		// The route a transition is drawn along (canvas units), its head at the last point: the arrow between its states, or
-		// from the "Any state" box along a lane above the states and down into its target, beside the column when another
-		// state is above the target, so that it crosses no state. Returns how many points it has.
-		static constexpr size_t c_MaxPathPoints = 5;
+		// The route a transition is drawn along (canvas units), its head at the last point, so that it crosses no other state
+		// (an arrow through a state would read as transitions that do not exist):
+		//  - between two states, the arrow between their borders; where it would pass through a third state, a route beside
+		//    both (a lane right, else left, of them), else out of the source's side, along a lane below every state and up
+		//    beside the target (the arrow, when no route is clear);
+		//  - from the "Any state" box, along a lane above the states and down into its target, beside the column when another
+		//    state is above the target.
+		// Routes are kept until a state moves (GetRoute). Returns how many points it has.
+		static constexpr size_t c_MaxPathPoints = 6;
 		size_t GetPath(const TransitionLayout& transition, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const;
+		size_t ComputePath(const TransitionLayout& transition, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const;
+		// Whether a route passes through a state other than `from` and `to` (touching a border does not count).
+		bool CrossesOtherState(const std::array<glm::vec2, c_MaxPathPoints>& points, size_t count, uint32_t from, uint32_t to) const;
+		// A route around the states for a transition whose arrow passes through one; 0 when no candidate is clear.
+		size_t RouteAround(const TransitionLayout& transition, size_t ordinal, std::array<glm::vec2, c_MaxPathPoints>& outPoints) const;
 		void UpdateHover(const ImVec2& mouse);
 		void HandleInput(const AnimationGraphData& data, bool hovered, const ImVec2& mouse);
 		void DrawTransitions(ImDrawList& drawList);
@@ -184,6 +194,16 @@ namespace Strata
 		glm::vec2 m_DragStartOffset = glm::vec2(0.0f);
 		glm::vec2 m_DragOffset = glm::vec2(0.0f);
 		std::vector<bool> m_Dragged; // Per state: moved by the drag
+
+		struct Route
+		{
+			std::array<glm::vec2, c_MaxPathPoints> Points = {};
+			size_t Count = 0;
+		};
+		// Each transition's route (ComputePath), made for the states' positions in m_RoutedPositions: made again when a state
+		// moves (a drag, a layout), never per frame otherwise.
+		mutable std::vector<Route> m_Routes;
+		mutable std::vector<glm::vec2> m_RoutedPositions;
 
 		bool m_OpenMenu = false;
 		// What the menu opened on, by id (a layout rebuilt while it is open reorders the arrays): a state, or a transition.

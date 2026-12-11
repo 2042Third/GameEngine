@@ -800,6 +800,45 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		CHECK(machine.States[1].Position.y == machine.States[0].Position.y);
 	}
 
+	TEST_CASE("layout puts the action audit's knight in reading order: a jump's start before the air, a hit beside the state it leads to")
+	{
+		// The knight's Locomotion machine as the action audit built it (ANY: transitions from any state). Before, the states
+		// only any-state transitions reach went after the last column, so the jump ran backwards across the machine.
+		AnimationGraphData data = MakeDocument();
+		Edit(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Locomotion" } });
+		float x = 200.0f;
+		for (const char* name : { "JumpStart", "Air", "Land", "Attack", "Hit", "Death" })
+		{
+			Edit(data, "addState", { { "machine", "Locomotion" }, { "name", name }, { "id", name }, { "position", { x, 0 } } });
+			x += 200.0f;
+		}
+		for (const auto& [from, to] : { std::pair("JumpStart", "Air"), std::pair("State", "Air"), std::pair("Air", "Land"), std::pair("Land", "State"),
+				 std::pair("State", "Attack"), std::pair("Attack", "State"), std::pair("Hit", "State") })
+			Edit(data, "addTransition", { { "machine", "Locomotion" }, { "from", from }, { "to", to } });
+		for (const char* to : { "JumpStart", "Hit", "Death" })
+			Edit(data, "addTransition", { { "machine", "Locomotion" }, { "anyState", true }, { "to", to } });
+
+		Edit(data, "layout", { { "machine", "Locomotion" } });
+		const AnimationStateMachine& machine = data.StateMachines[0];
+		auto at = [&machine](std::string_view id)
+		{
+			const auto state = std::find_if(machine.States.begin(), machine.States.end(), [id](const AnimationGraphState& item) { return item.Id == id; });
+			REQUIRE(state != machine.States.end());
+			return state->Position;
+		};
+		// The flow reads left to right: State and JumpStart, then Air and Attack, then Land.
+		CHECK(at("JumpStart").x == at("State").x);
+		CHECK(at("JumpStart").x < at("Air").x);
+		CHECK(at("Air").x < at("Land").x);
+		CHECK(at("Attack").x == at("Air").x);
+		CHECK(at("Hit").x == at("State").x);
+		CHECK(at("Death").x > at("Land").x);
+		// Rows by the states each shares transitions with: JumpStart, which leads to Air, sits level with it.
+		CHECK(at("JumpStart").y == at("Air").y);
+		CHECK(at("State").y < at("JumpStart").y);
+		CHECK(at("JumpStart").y < at("Hit").y);
+	}
+
 	TEST_CASE("layout puts a machine's states in columns from its entry state, and a graph's nodes in columns left of its results")
 	{
 		// A machine built by commands in one row, as the action audit's knight was: Move, its jump cycle, an attack and two
@@ -840,10 +879,12 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		CHECK(at("Land").x > at("Air").x);
 		for (std::string_view id : { "Jump", "Air", "Land" })
 			CHECK(at(id).y == corner.y);
-		// Hit and Death, reached from no state, share the column after the last one.
-		CHECK(at("Hit").x > at("Land").x);
-		CHECK(at("Death").x == at("Hit").x);
-		CHECK(at("Death").y > at("Hit").y);
+		// Hit, reached from no state, goes a column before the state it leads to (the first: below the entry state), so its
+		// arrow does not run back across the machine; Death, which leads nowhere, after the others.
+		CHECK(at("Hit").x == at("State").x);
+		CHECK(at("Hit").y > at("State").y);
+		CHECK(at("Death").x > at("Land").x);
+		CHECK(at("Death").y == corner.y);
 		// No two states overlap, by the sizes placement estimates.
 		for (const AnimationGraphState& first : machine.States)
 		{
@@ -864,6 +905,33 @@ TEST_SUITE("Editor.AnimationGraphEdit")
 		CHECK(Content(data) == tidied);
 
 		Refuse(data, "layout", { { "machine", "Locomotion" }, { "graph", "" } });
+
+		// Edge cases: an entry state that names no state starts from the first one; a ring the entry state does not reach, which
+		// leads nowhere else, goes after the others from its first state; a machine without states lays out nothing.
+		AnimationStateMachine edge;
+		for (const char* id : { "A", "B", "C", "D" })
+		{
+			AnimationGraphState state;
+			state.Id = id;
+			state.Name = id;
+			state.Position = glm::vec2(500.0f, 300.0f);
+			edge.States.push_back(state);
+		}
+		edge.EntryState = "Missing";
+		for (const auto& [from, to] : { std::pair("A", "B"), std::pair("C", "D"), std::pair("D", "C") })
+		{
+			AnimationGraphTransition transition;
+			transition.From = from;
+			transition.To = to;
+			edge.Transitions.push_back(transition);
+		}
+		const std::vector<glm::vec2> edgePlaced = AnimationGraphEdit::LayOutStateMachine(edge);
+		REQUIRE(edgePlaced.size() == 4);
+		CHECK(edgePlaced[0] == glm::vec2(500.0f, 300.0f));
+		CHECK(edgePlaced[1].x > edgePlaced[0].x);
+		CHECK(edgePlaced[2].x > edgePlaced[1].x);
+		CHECK(edgePlaced[3].x > edgePlaced[2].x);
+		CHECK(AnimationGraphEdit::LayOutStateMachine(AnimationStateMachine()).empty());
 		Refuse(data, "layout", { { "machine", "Missing" } });
 		Refuse(data, "layout", { { "graph", "Missing" } });
 

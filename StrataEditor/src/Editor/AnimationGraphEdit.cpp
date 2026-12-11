@@ -52,7 +52,8 @@ namespace Strata
 			{ "disconnect", "Removes the link into a node's input, or into a result of a graph (to: \"$Result\", with graph)." },
 			{ "moveNodes", "Moves nodes, comments, states or a graph's results (\"$Result\", with graph) to positions on the graph's canvas." },
 			{ "layout", "Tidies a layout as the graph editor's Tidy button does. With machine: the state machine's states in columns from its entry "
-				"state, one per transition step (transitions from any state count none; states the entry state does not reach come after). With "
+				"state, one per transition step (transitions from any state count none; a state the entry state does not reach goes a column before "
+				"the first state it leads to, or after the others when it leads nowhere), each column ordered to cut crossings. With "
 				"graph (or neither: the root graph): the graph's nodes in columns left of its results by the longest chain of links to them. "
 				"Returns the new positions by id." },
 			{ "addState", "Adds a state, with an empty graph of its own, to a state machine node. Returns the state's id." },
@@ -2189,57 +2190,81 @@ namespace Strata
 				index.emplace(machine.States[state].Id, state);
 				origin = glm::min(origin, machine.States[state].Position);
 			}
-			// Where each state leads (transitions from any state lead from nowhere in particular: they set no column).
+			// Where each state leads, and what it shares a transition with (transitions from any state lead from nowhere in
+			// particular: they set no column).
 			std::vector<std::vector<size_t>> next(count);
+			std::vector<std::vector<size_t>> neighbours(count);
 			for (const AnimationGraphTransition& transition : machine.Transitions)
 			{
 				const auto from = transition.From.empty() ? index.end() : index.find(transition.From);
 				const auto to = index.find(transition.To);
-				if (from != index.end() && to != index.end() && from->second != to->second)
-					next[from->second].push_back(to->second);
+				if (from == index.end() || to == index.end() || from->second == to->second)
+					continue;
+				next[from->second].push_back(to->second);
+				neighbours[from->second].push_back(to->second);
+				neighbours[to->second].push_back(from->second);
 			}
 
-			// Breadth first from the sources, so a state's column is its fewest steps from them.
+			// Columns: breadth first from the sources, so a state's column is its fewest steps from them. `placed` keeps the
+			// order states got theirs, which their rows start from.
 			std::vector<int32_t> column(count, -1);
-			std::vector<std::vector<size_t>> columns;
-			auto reach = [&](const std::vector<size_t>& sources)
+			std::vector<size_t> placed;
+			auto spread = [&](size_t source)
 			{
-				const int32_t first = static_cast<int32_t>(columns.size());
-				std::vector<size_t> queue;
-				for (size_t source : sources)
-				{
-					column[source] = first;
-					queue.push_back(source);
-				}
+				std::vector<size_t> queue = { source };
 				for (size_t read = 0; read < queue.size(); read++)
 				{
-					const size_t state = queue[read];
-					const size_t at = static_cast<size_t>(column[state]);
-					if (columns.size() <= at)
-						columns.resize(at + 1);
-					columns[at].push_back(state);
-					for (size_t target : next[state])
+					for (size_t target : next[queue[read]])
 					{
 						if (column[target] >= 0)
 							continue;
-						column[target] = column[state] + 1;
+						column[target] = column[queue[read]] + 1;
+						placed.push_back(target);
 						queue.push_back(target);
 					}
 				}
 			};
-			const auto entry = index.find(machine.EntryState);
-			reach({ entry != index.end() ? entry->second : 0 });
-			// What the entry state does not reach (states only transitions from any state go to): from those no other unreached
-			// state leads to, together; a ring of them from its first state.
+			const auto entryFound = index.find(machine.EntryState);
+			const size_t entry = entryFound != index.end() ? entryFound->second : 0;
+			column[entry] = 0;
+			placed.push_back(entry);
+			spread(entry);
+			// States the entry state does not reach but that lead into the machine (those transitions from any state go to, such
+			// as a jump's start or a hit): a column before the first state they lead to (the first column at least), so that
+			// their arrows run forward into the machine instead of back across it.
+			for (bool progress = true; progress;)
+			{
+				progress = false;
+				for (size_t state = 0; state < count; state++)
+				{
+					if (column[state] >= 0)
+						continue;
+					int32_t first = std::numeric_limits<int32_t>::max();
+					for (size_t target : next[state])
+					{
+						if (column[target] >= 0)
+							first = std::min(first, column[target]);
+					}
+					if (first == std::numeric_limits<int32_t>::max())
+						continue;
+					column[state] = std::max(0, first - 1);
+					placed.push_back(state);
+					spread(state);
+					progress = true;
+				}
+			}
+			// What leads nowhere in the machine (a death): columns of their own after the last, from those no other such state
+			// leads to, together; a ring of them from its first state.
 			while (std::any_of(column.begin(), column.end(), [](int32_t value) { return value < 0; }))
 			{
+				const int32_t after = *std::max_element(column.begin(), column.end()) + 1;
 				std::vector<bool> ledTo(count, false);
 				for (size_t state = 0; state < count; state++)
 				{
 					if (column[state] >= 0)
 						continue;
 					for (size_t target : next[state])
-						ledTo[target] = ledTo[target] || target != state;
+						ledTo[target] = true;
 				}
 				std::vector<size_t> sources;
 				for (size_t state = 0; state < count; state++)
@@ -2249,17 +2274,64 @@ namespace Strata
 				}
 				if (sources.empty())
 					sources.push_back(static_cast<size_t>(std::find(column.begin(), column.end(), -1) - column.begin()));
-				reach(sources);
+				for (size_t source : sources)
+				{
+					column[source] = after;
+					placed.push_back(source);
+				}
+				for (size_t source : sources)
+					spread(source);
+			}
+
+			std::vector<std::vector<size_t>> columns(static_cast<size_t>(*std::max_element(column.begin(), column.end())) + 1);
+			for (size_t state : placed)
+				columns[static_cast<size_t>(column[state])].push_back(state);
+			// Rows: each column ordered by the mean row of the states its states share transitions with in other columns (two
+			// sweeps, a barycenter ordering), so that fewer arrows cross; ties keep the order reached, and the entry state stays
+			// at the top of the first column.
+			std::vector<float> row(count, 0.0f);
+			auto number = [&](const std::vector<size_t>& states)
+			{
+				for (size_t at = 0; at < states.size(); at++)
+					row[states[at]] = static_cast<float>(at);
+			};
+			for (const std::vector<size_t>& states : columns)
+				number(states);
+			for (int sweep = 0; sweep < 2; sweep++)
+			{
+				for (std::vector<size_t>& states : columns)
+				{
+					std::vector<std::pair<float, size_t>> keyed;
+					keyed.reserve(states.size());
+					for (size_t state : states)
+					{
+						float sum = 0.0f;
+						uint32_t others = 0;
+						for (size_t neighbour : neighbours[state])
+						{
+							if (column[neighbour] == column[state])
+								continue;
+							sum += row[neighbour];
+							others++;
+						}
+						const float key = state == entry ? std::numeric_limits<float>::lowest() : (others > 0 ? sum / static_cast<float>(others) : row[state]);
+						keyed.emplace_back(key, state);
+					}
+					std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+					for (size_t at = 0; at < keyed.size(); at++)
+						states[at] = keyed[at].second;
+					number(states);
+				}
 			}
 
 			float x = origin.x;
 			for (const std::vector<size_t>& states : columns)
 			{
 				float width = 0.0f;
-				for (size_t row = 0; row < states.size(); row++)
+				for (size_t at = 0; at < states.size(); at++)
 				{
-					positions[states[row]] = glm::vec2(x, origin.y + static_cast<float>(row) * (c_StateHeight + c_PlacementGap));
-					width = std::max(width, EstimateStateSize(machine.States[states[row]].Name).x);
+					positions[states[at]] = glm::vec2(x, origin.y + static_cast<float>(at) * (c_StateHeight + c_PlacementGap));
+					width = std::max(width, EstimateStateSize(machine.States[states[at]].Name).x);
 				}
 				x += width + c_LinkGap;
 			}

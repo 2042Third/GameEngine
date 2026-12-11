@@ -36,6 +36,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -512,6 +513,114 @@ TEST_SUITE("Editor.UI.AnimationGraph")
 		const std::vector<ImVec2> death = machine.FindTransitionPath("AnyToDeath");
 		editor.Click(ImVec2((death[3].x + death[4].x) * 0.5f, (death[3].y + death[4].y) * 0.5f));
 		CHECK(editor.State.GetSelection() == std::vector<std::string> { "AnyToDeath" });
+	}
+
+	TEST_CASE("After Tidy no transition of the action audit's knight is drawn through a state, and none reads as one that does not exist")
+	{
+		// The knight's machine (the person review's grid): straight arrows along a row ran through the states between, and
+		// Land -> Move through Air read as "Air -> Move".
+		AnimationGraphData data = MakeDocument();
+		Apply(data, "addNode", { { "type", "Test.StateMachine" }, { "id", "Locomotion" } });
+		float x = 200.0f;
+		for (const char* name : { "JumpStart", "Air", "Land", "Attack", "Hit", "Death" })
+		{
+			Apply(data, "addState", { { "machine", "Locomotion" }, { "name", name }, { "id", name }, { "position", { x, 0 } } });
+			x += 200.0f;
+		}
+		std::vector<std::tuple<std::string, std::string, std::string>> transitions = { { "JumpStart", "Air", "" }, { "State", "Air", "" },
+			{ "Air", "Land", "" }, { "Land", "State", "" }, { "State", "Attack", "" }, { "Attack", "State", "" }, { "Hit", "State", "" } };
+		for (auto& [from, to, id] : transitions)
+		{
+			id = from + "To" + to;
+			Apply(data, "addTransition", { { "machine", "Locomotion" }, { "from", from }, { "to", to }, { "id", id } });
+		}
+		for (const char* to : { "JumpStart", "Hit", "Death" })
+		{
+			Apply(data, "addTransition", { { "machine", "Locomotion" }, { "anyState", true }, { "to", to }, { "id", fmt::format("AnyTo{}", to) } });
+			transitions.emplace_back(std::string(AnimationStateMachineCanvas::c_AnyState), to, fmt::format("AnyTo{}", to));
+		}
+		GraphEditorHarness editor(std::move(data));
+		editor.State.SetLocation({ {}, "Locomotion" });
+		editor.Frames(2);
+		editor.Click("AnimationGraph.Tidy");
+		editor.Frames(2);
+		REQUIRE(editor.Edits == std::vector<std::string> { "layout" });
+
+		const AnimationStateMachineCanvas& machine = editor.View.GetStateMachineCanvas();
+		const std::string_view ids[] = { "State", "JumpStart", "Air", "Land", "Attack", "Hit", "Death", AnimationStateMachineCanvas::c_AnyState };
+		size_t routed = 0;
+		for (const auto& [from, to, id] : transitions)
+		{
+			CAPTURE(id);
+			const std::vector<ImVec2> path = machine.FindTransitionPath(id);
+			REQUIRE(path.size() >= 2);
+			routed += path.size() > 2 && from != AnimationStateMachineCanvas::c_AnyState ? 1 : 0;
+			for (const std::string_view state : ids)
+			{
+				if (state == from || state == to)
+					continue;
+				const std::optional<std::pair<ImVec2, ImVec2>> box = machine.FindStateBox(state);
+				REQUIRE(box.has_value());
+				for (size_t corner = 1; corner < path.size(); corner++)
+				{
+					for (int step = 0; step <= 64; step++)
+					{
+						const float t = static_cast<float>(step) / 64.0f;
+						const ImVec2 point(path[corner - 1].x + (path[corner].x - path[corner - 1].x) * t, path[corner - 1].y + (path[corner].y - path[corner - 1].y) * t);
+						const bool inside = point.x > box->first.x + 1.0f && point.x < box->second.x - 1.0f && point.y > box->first.y + 1.0f
+							&& point.y < box->second.y - 1.0f;
+						CHECK_FALSE_MESSAGE(inside, "passes through ", std::string(state));
+					}
+				}
+			}
+			// The arrow's head ends on its target's border.
+			const std::optional<std::pair<ImVec2, ImVec2>> target = machine.FindStateBox(to);
+			REQUIRE(target.has_value());
+			const ImVec2 end = path.back();
+			const bool onBorder = end.x >= target->first.x - 1.5f && end.x <= target->second.x + 1.5f && end.y >= target->first.y - 1.5f
+				&& end.y <= target->second.y + 1.5f;
+			CHECK(onBorder);
+		}
+		// Land -> State and Hit -> State go around the states between them; the others are straight.
+		CHECK(routed == 2);
+		CHECK(machine.FindTransitionPath("LandToState").size() > 2);
+		CHECK(machine.FindTransitionPath("HitToState").size() > 2);
+		// A routed transition is what the mouse hits along its route: a click on its middle leg selects it.
+		const std::vector<ImVec2> land = machine.FindTransitionPath("LandToState");
+		const size_t middle = land.size() / 2;
+		editor.Click(ImVec2((land[middle - 1].x + land[middle].x) * 0.5f, (land[middle - 1].y + land[middle].y) * 0.5f));
+		CHECK(editor.State.GetSelection() == std::vector<std::string> { "LandToState" });
+	}
+
+	TEST_CASE("Tidy in a state's graph lays its nodes out in columns left of the results in one edit")
+	{
+		AnimationGraphData data = MakeMachineDocument();
+		for (const char* id : { "Blend", "A", "B" })
+			Apply(data, "addNode", { { "type", std::string_view(id) == "Blend" ? "Test.Blend" : "Test.Clock" }, { "id", id }, { "graph", "Run" }, { "position", { 0, 0 } } });
+		Apply(data, "connect", { { "from", "A" }, { "to", "Blend" }, { "pin", "Source0" } });
+		Apply(data, "connect", { { "from", "B" }, { "to", "Blend" }, { "pin", "Source1" } });
+		Apply(data, "connect", { { "from", "Blend" }, { "to", "$Result" }, { "pin", "Pose" } });
+		GraphEditorHarness editor(std::move(data));
+		editor.State.SetLocation({ "Run", {} });
+		editor.Frames(2);
+		editor.Click("AnimationGraph.Tidy");
+		editor.Frames(2);
+		CHECK(editor.Edits == std::vector<std::string> { "layout" });
+		const std::optional<uint32_t> graph = AnimationGraphEdit::FindGraph(editor.Data, "Run");
+		REQUIRE(graph.has_value());
+		const AnimationFlowGraph& flow = editor.Data.Graphs[*graph];
+		auto at = [&flow](std::string_view id)
+		{
+			const auto node = std::find_if(flow.Nodes.begin(), flow.Nodes.end(), [id](const AnimationGraphNode& item) { return item.Id == id; });
+			REQUIRE(node != flow.Nodes.end());
+			return node->Position;
+		};
+		CHECK(at("Blend").x < flow.ResultPosition.x);
+		CHECK(at("A").x < at("Blend").x);
+		CHECK(at("B").x == at("A").x);
+		CHECK(at("B").y > at("A").y);
+		// The view fits the tidied graph: every node and the result are drawn.
+		CHECK(editor.View.GetCanvas().GetDrawnNodeCount() == flow.Nodes.size() + 1);
 	}
 
 	TEST_CASE("Ctrl+C and Ctrl+V copy the selection and paste it at the mouse with new ids, selected")
