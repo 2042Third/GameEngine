@@ -27,8 +27,11 @@ namespace Strata::Math
 	// Reversed-Z orthographic projection; nearClip/farClip are distances along -Z in view space.
 	glm::mat4 OrthographicReverseZ(float left, float right, float bottom, float top, float nearClip, float farClip);
 
-	// Euler angles in degrees (pitch about X, yaw about Y, roll about Z), matching glm's quaternion conversions.
+	// Euler angles in degrees (pitch about X, yaw about Y, roll about Z), composed as glm's quaternion constructor does.
 	glm::quat EulerDegreesToQuat(const glm::vec3& eulerDegrees);
+	// The angles of a rotation, each within (-180, 180]: of its two sets, the one that turns least about X and Z (a yaw of
+	// 135 reads (0, 135, 0), not (180, 45, 180)); at a yaw of +-90 degrees the roll is 0. Accurate to about 1e-4 degrees
+	// for float quaternions, also near a yaw of 90.
 	glm::vec3 QuatToEulerDegrees(const glm::quat& rotation);
 
 	inline glm::vec3 GetForwardDirection(const glm::quat& rotation) { return rotation * glm::vec3(0.0f, 0.0f, -1.0f); }

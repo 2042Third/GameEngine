@@ -4280,6 +4280,15 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   "through the scene's camera (Low, the player's; ...)" when a player chose it); the project's quality at 1080 rows
   before a frame; "No shadow maps: Cast Shadows is off" when no inspected light casts shadows) and a link to Graphics
   Quality.
+- **Rotations** are edited as Euler angles in degrees (Rz(roll) * Ry(yaw) * Rx(pitch), glm's order). A rotation has two
+  sets of them, and at a yaw of +-90 degrees only the difference of pitch and roll is defined, so the quaternion alone
+  cannot say which were meant. `Math::QuatToEulerDegrees` reads them in double with atan2 forms (a yaw of 90 reads 90, not
+  glm's 89.98), each within (-180, 180], choosing the set that turns least about X and Z (a yaw of 135 reads (0, 135, 0),
+  not (180, 45, 180)) and putting all of pitch - roll into the pitch at the lock. The angles last typed or dragged in the
+  Inspector are kept per entity and property (`EditorContext::GetRotationHints`, Unity's habit) and shown while they
+  still give the rotation (`RotationHints::Matches`, within 0.005 degrees): an undo, a gizmo or a script that turns the
+  entity otherwise shows its angles as read. `entity.get`'s `world.rotation.euler` and `input.sequence`'s world
+  observations report the same angles (`CommandUtils::DescribeWorldTransform(context, entity)`).
 - The inspectors show the selected entities or one asset (`EditorContext::SetInspectedAsset`, `selection.set {asset}`;
   the entities stay selected). Selecting an entity, deleting the asset or closing the project returns to the entities;
   `GetInspectionVersion` changes with every switch and every asset inspected (again), and the editor brings the

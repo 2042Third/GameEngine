@@ -164,17 +164,27 @@ namespace Strata
 			};
 		}
 
-		nlohmann::json DescribeWorldTransform(const glm::mat4& world)
+		nlohmann::json DescribeWorldTransform(const glm::mat4& world, const std::optional<glm::vec3>& angles)
 		{
 			glm::vec3 position(0.0f);
 			glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
 			glm::vec3 scale(1.0f);
 			Math::DecomposeTransform(world, position, rotation, scale);
-			const glm::vec3 euler = Math::QuatToEulerDegrees(rotation);
+			const glm::vec3 euler = angles && RotationHints::Matches(*angles, rotation) ? *angles : Math::QuatToEulerDegrees(rotation);
 			return {
 				{ "position", { position.x, position.y, position.z } },
 				{ "rotation", { { "euler", { euler.x, euler.y, euler.z } }, { "quaternion", { rotation.x, rotation.y, rotation.z, rotation.w } } } },
 				{ "scale", { scale.x, scale.y, scale.z } } };
+		}
+
+		nlohmann::json DescribeWorldTransform(const EditorContext& context, Entity entity)
+		{
+			Scene& scene = *entity.GetScene();
+			const TransformComponent& transform = entity.GetComponent<TransformComponent>();
+			const ComponentInfo* info = ComponentRegistry::Find<TransformComponent>();
+			const std::optional<glm::vec3> angles = info ? context.GetRotationHints().Find(entity.GetUUID(), info->Name, "Rotation", transform.Rotation)
+				: std::nullopt;
+			return DescribeWorldTransform(scene.GetWorldTransform(entity), angles);
 		}
 
 		nlohmann::json DescribeBounds(const AABB& bounds, bool pending)

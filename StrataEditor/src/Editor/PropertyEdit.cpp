@@ -29,8 +29,8 @@ namespace Strata
 		}
 
 		// The Euler angles (degrees) of a rotation closest to `reference`. A rotation has two sets of them, (x, y, z) and
-		// (x + 180, 180 - y, z + 180), each up to whole turns; reading them back from the quaternion always gives the one
-		// with a yaw (y) within [-90, 90], so an edit of several entities that went past 90 degrees of yaw would fold back.
+		// (x + 180, 180 - y, z + 180), each up to whole turns; reading them back from the quaternion gives the one that turns
+		// least about X and Z, so an edit of several entities that dragged a pitch past 90 degrees would flip.
 		glm::vec3 GetEulerDegreesNear(const glm::quat& rotation, const glm::vec3& reference)
 		{
 			const glm::vec3 read = Math::QuatToEulerDegrees(rotation);
@@ -405,6 +405,8 @@ namespace Strata
 
 		// What the entities hold now (the property may have adjusted a value), which the next update must find.
 		m_Angles = std::move(updated);
+		for (size_t index = 0; index < entities.size(); index++)
+			context.GetRotationHints().Record(m_Entities[index], m_Component, m_Property, m_Angles[index]);
 		for (size_t index = 0; index < entities.size(); index++)
 		{
 			const std::optional<PropertyValue> written = ComponentAccess::GetProperty(entities[index], component, property);

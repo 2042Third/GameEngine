@@ -393,7 +393,7 @@ namespace Strata
 				{
 					std::vector<AssetHandle> pending;
 					const AABB bounds = SceneBounds::GetEntityBounds(scene, entity, true, &pending);
-					value["world"] = DescribeWorldTransform(scene.GetWorldTransform(entity));
+					value["world"] = DescribeWorldTransform(context, entity);
 					value["bounds"] = DescribeBounds(bounds, !pending.empty());
 				}
 				return EditorCommandResult::Ok(std::move(value));

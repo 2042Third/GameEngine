@@ -65,6 +65,47 @@ TEST_SUITE("Math")
 		CHECK(Math::IsNearlyEqual(Math::GetForwardDirection(Math::EulerDegreesToQuat({ 0.0f, 90.0f, 0.0f })), glm::vec3(-1.0f, 0.0f, 0.0f), 1e-5f));
 	}
 
+	TEST_CASE("Euler angles read back as typed: a yaw of 90 exactly, and past 90 without turning about X and Z")
+	{
+		// glm::eulerAngles read (0, 90, 0) as 89.98 and a yaw of 135 as (180, 45, 180).
+		const glm::vec3 typed[] = { { 0.0f, 90.0f, 0.0f }, { 0.0f, 91.0f, 0.0f }, { 0.0f, 135.0f, 0.0f }, { 0.0f, -135.0f, 0.0f }, { 30.0f, 135.0f, 0.0f },
+			{ 0.0f, -90.0f, 0.0f }, { 10.0f, 20.0f, 30.0f }, { -45.0f, 89.0f, 60.0f }, { 20.0f, -10.0f, -100.0f } };
+		for (const glm::vec3& angles : typed)
+		{
+			CAPTURE(angles);
+			const glm::vec3 read = Math::QuatToEulerDegrees(Math::EulerDegreesToQuat(angles));
+			CAPTURE(read);
+			CHECK(Math::IsNearlyEqual(read, angles, 1e-3f));
+		}
+
+		// The set read is the one that turns least about X and Z, and every angle is within (-180, 180].
+		const glm::vec3 folded = Math::QuatToEulerDegrees(Math::EulerDegreesToQuat({ 180.0f, 45.0f, 180.0f }));
+		CHECK(Math::IsNearlyEqual(folded, glm::vec3(0.0f, 135.0f, 0.0f), 1e-3f));
+		// At a yaw of 90 only the difference of pitch and roll counts: the pitch takes it, the roll is 0.
+		const glm::quat locked = Math::EulerDegreesToQuat({ 40.0f, 90.0f, 10.0f });
+		const glm::vec3 lockedRead = Math::QuatToEulerDegrees(locked);
+		CHECK(Math::IsNearlyEqual(lockedRead, glm::vec3(30.0f, 90.0f, 0.0f), 1e-3f));
+		CHECK(std::abs(glm::dot(Math::EulerDegreesToQuat(lockedRead), locked)) == doctest::Approx(1.0f).epsilon(1e-6));
+
+		// Any rotation reads back as angles that give it again.
+		uint32_t state = 12345u;
+		auto next = [&state]()
+		{
+			state = state * 1664525u + 1013904223u;
+			return static_cast<float>(state >> 8) / static_cast<float>(1u << 24) * 360.0f - 180.0f;
+		};
+		for (int sample = 0; sample < 500; sample++)
+		{
+			const glm::quat rotation = Math::EulerDegreesToQuat({ next(), next() * 0.5f, next() });
+			const glm::vec3 read = Math::QuatToEulerDegrees(rotation);
+			CAPTURE(read);
+			CHECK(std::abs(glm::dot(Math::EulerDegreesToQuat(read), rotation)) > 1.0f - 1e-6f);
+			for (glm::length_t axis = 0; axis < 3; axis++)
+				CHECK((read[axis] > -180.0f && read[axis] <= 180.0f));
+		}
+		CHECK(Math::QuatToEulerDegrees(glm::quat(0.0f, 0.0f, 0.0f, 0.0f)) == glm::vec3(0.0f));
+	}
+
 	TEST_CASE("LookRotation points -Z along the direction")
 	{
 		const glm::vec3 directions[] = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 1.0f, 2.0f, -3.0f }, { 0.0f, -1.0f, 0.0f } };

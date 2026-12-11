@@ -1341,6 +1341,51 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(angles.z == doctest::Approx(0.0f).epsilon(0.0001));
 	}
 
+	TEST_CASE("Typed rotations read back as typed in the Inspector and entity.get, also at a yaw of 90 and after another entity's edit")
+	{
+		AuthoringEditor editor;
+		const UUID id = editor.Create("Lever");
+		const UUID other = editor.Create("Door");
+		editor.Context().Select(id);
+		editor.Frames(2);
+		// At a yaw of 90 only pitch - roll counts: (45, 90, 45) is the rotation (0, 90, 0), which reading it alone gives.
+		editor.TypeNumber("Inspector.Transform.Rotation.X.Value", "45");
+		editor.TypeNumber("Inspector.Transform.Rotation.Y.Value", "90");
+		editor.TypeNumber("Inspector.Transform.Rotation.Z.Value", "45");
+		const glm::quat rotation = editor.Get(id).GetComponent<TransformComponent>().Rotation;
+		CHECK(Math::IsNearlyEqual(Math::QuatToEulerDegrees(rotation), glm::vec3(0.0f, 90.0f, 0.0f), 1e-3f));
+
+		// Another entity's edit, then the lever again: its fields show the angles typed for it.
+		editor.Context().Select(other);
+		editor.Frames(2);
+		editor.TypeNumber("Inspector.Transform.Rotation.Y.Value", "135");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.X.Value") == "0");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Y.Value") == "135");
+		editor.Context().Select(id);
+		editor.Frames(2);
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.X.Value") == "45");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Y.Value") == "90");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Z.Value") == "45");
+
+		// entity.get agrees with the Inspector, for both entities.
+		const nlohmann::json euler = editor.Run("entity.get", { { "entity", UUIDToJson(id) }, { "world", true } })["world"]["rotation"]["euler"];
+		CHECK(euler[0].get<float>() == doctest::Approx(45.0f));
+		CHECK(euler[1].get<float>() == doctest::Approx(90.0f));
+		CHECK(euler[2].get<float>() == doctest::Approx(45.0f));
+		const nlohmann::json door = editor.Run("entity.get", { { "entity", UUIDToJson(other) }, { "world", true } })["world"]["rotation"]["euler"];
+		CHECK(door[0].get<float>() == doctest::Approx(0.0f));
+		CHECK(door[1].get<float>() == doctest::Approx(135.0f));
+
+		// Once the rotation changes otherwise (an undo of the roll), the angles are read from it again.
+		REQUIRE(editor.Context().Undo());
+		REQUIRE(editor.Context().Undo());
+		editor.Context().Select(id);
+		editor.Frames(2);
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.X.Value") == "45");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Y.Value") == "90");
+		CHECK(editor.ProbeText("Inspector.Transform.Rotation.Z.Value") == "0");
+	}
+
 	TEST_CASE("At a laptop's window size the Inspector shows values and labels whole")
 	{
 		// A maximized 1920x1080 display at 125%: a 1536x864 window of UI units, drawn at 1.5625 (the reviewers' check).

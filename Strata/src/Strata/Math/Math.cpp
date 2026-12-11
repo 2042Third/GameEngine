@@ -95,9 +95,71 @@ namespace Strata::Math
 		return glm::quat(glm::radians(eulerDegrees));
 	}
 
+	namespace
+	{
+
+		// Below this cosine of the yaw (about 0.0006 degrees from +-90) the pitch and the roll turn about one axis: a float
+		// quaternion's rounding (about 1e-7 in each matrix element) would split them at random, so the pitch takes all of it.
+		constexpr double c_GimbalCosine = 1e-5;
+
+		// An angle in degrees moved by whole turns into (-180, 180], without a negative zero.
+		double WrapDegrees(double angle)
+		{
+			double wrapped = angle - 360.0 * std::round(angle / 360.0);
+			if (wrapped <= -180.0)
+				wrapped += 360.0;
+			return wrapped + 0.0;
+		}
+
+	}
+
 	glm::vec3 QuatToEulerDegrees(const glm::quat& rotation)
 	{
-		return glm::degrees(glm::eulerAngles(rotation));
+		// In double and with atan2 forms only: glm::eulerAngles takes the yaw's asin, whose slope near 90 degrees turns a float
+		// quaternion's rounding into 0.02 degrees (a yaw of 90 read back as 89.98).
+		double w = rotation.w;
+		double x = rotation.x;
+		double y = rotation.y;
+		double z = rotation.z;
+		const double length = std::sqrt(w * w + x * x + y * y + z * z);
+		if (!std::isfinite(length) || length < 1e-30)
+			return glm::vec3(0.0f);
+		w /= length;
+		x /= length;
+		y /= length;
+		z /= length;
+
+		// The rotation matrix's elements (row, column) the angles are read from; it is Rz(roll) * Ry(yaw) * Rx(pitch), the
+		// order EulerDegreesToQuat (glm::quat's Euler constructor) composes.
+		const double r00 = 1.0 - 2.0 * (y * y + z * z);
+		const double r10 = 2.0 * (x * y + w * z);
+		const double r20 = 2.0 * (x * z - w * y);
+		const double r21 = 2.0 * (y * z + w * x);
+		const double r22 = 1.0 - 2.0 * (x * x + y * y);
+		const double cosYaw = std::sqrt(r00 * r00 + r10 * r10);
+		const double yaw = std::atan2(-r20, cosYaw);
+		double pitch = 0.0;
+		double roll = 0.0;
+		if (cosYaw > c_GimbalCosine)
+		{
+			pitch = std::atan2(r21, r22);
+			roll = std::atan2(r10, r00);
+		}
+		else
+		{
+			// At a yaw of +-90 degrees only pitch - roll (or pitch + roll) is defined: the roll is 0 and the pitch takes it.
+			const double r11 = 1.0 - 2.0 * (x * x + z * z);
+			const double r12 = 2.0 * (y * z - w * x);
+			pitch = std::atan2(-r12, r11);
+		}
+
+		// Every rotation has two sets of angles, (x, y, z) and (x + 180, 180 - y, z + 180). The one with the yaw within
+		// [-90, 90] reads a yaw of 135 as (180, 45, 180); the one that turns least about X and Z is the one people type.
+		const double degrees = 180.0 / glm::pi<double>();
+		const glm::dvec3 first(WrapDegrees(pitch * degrees), WrapDegrees(yaw * degrees), WrapDegrees(roll * degrees));
+		const glm::dvec3 second(WrapDegrees(first.x + 180.0), WrapDegrees(180.0 - first.y), WrapDegrees(first.z + 180.0));
+		const bool secondTurnsLess = std::abs(second.x) + std::abs(second.z) < std::abs(first.x) + std::abs(first.z) - 1e-9;
+		return glm::vec3(secondTurnsLess ? second : first);
 	}
 
 	glm::quat LookRotation(const glm::vec3& direction, const glm::vec3& up)

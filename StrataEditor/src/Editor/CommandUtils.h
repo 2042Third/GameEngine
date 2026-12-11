@@ -73,8 +73,11 @@ namespace Strata
 		// {"id", "name", "parent", "children": [...], "components": {...}}
 		nlohmann::json DescribeEntity(Entity entity);
 		// A world transform as commands report it: {position, rotation: {euler (degrees, as the Inspector shows them),
-		// quaternion [x, y, z, w]}, scale}.
-		nlohmann::json DescribeWorldTransform(const glm::mat4& world);
+		// quaternion [x, y, z, w]}, scale}. `angles` (the entity's RotationHints) are the euler reported while they give the
+		// rotation (RotationHints::Matches): an entity without a turned parent reads back the angles last typed for it.
+		nlohmann::json DescribeWorldTransform(const glm::mat4& world, const std::optional<glm::vec3>& angles = std::nullopt);
+		// DescribeWorldTransform of an entity of the edited scene, with the angles last typed for its rotation.
+		nlohmann::json DescribeWorldTransform(const EditorContext& context, Entity entity);
 		// Bounds as commands report them: {min, max, size, center, pending}; null for invalid bounds.
 		nlohmann::json DescribeBounds(const AABB& bounds, bool pending);
 		// Three finite numbers ([x, y, z]); nullopt for anything else.

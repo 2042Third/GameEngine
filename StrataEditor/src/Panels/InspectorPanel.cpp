@@ -1116,6 +1116,11 @@ namespace Strata
 		options.MixedComponents = shared->MixedComponents;
 		options.DefaultValue = defaultValue;
 		options.ProbeKey = probe;
+		// Rotations show the angles last typed or dragged for the entity while they still give its rotation (RotationHints).
+		std::optional<glm::vec3> rotationHint;
+		if (std::holds_alternative<glm::quat>(shared->Value))
+			rotationHint = context.GetRotationHints().Find(entities.front().GetUUID(), info.Name, property.Name, std::get<glm::quat>(shared->Value));
+		options.EulerHint = rotationHint ? &*rotationHint : nullptr;
 		PropertyValue value = shared->Value;
 		// An inactive property shows its value disabled: changing it would change nothing (its label says why).
 		ImGui::BeginDisabled(property.IsReadOnly() || !inactive.empty());
@@ -1133,7 +1138,11 @@ namespace Strata
 			const bool partial = std::any_of(result.ChangedComponents.begin(), result.ChangedComponents.end(), [](bool changed) { return changed; });
 			bool set = false;
 			if (entities.size() == 1)
+			{
 				set = SetPropertyWithUndo(context, entities.front(), info, property, value, &error);
+				if (set && property.Type == PropertyType::Quat)
+					context.GetRotationHints().Record(entities.front().GetUUID(), info.Name, property.Name, result.EulerAngles);
+			}
 			else if (partial && property.Type == PropertyType::Quat)
 				set = UpdateRotationEdit(context, entities, info, property, result, &error);
 			else if (partial)

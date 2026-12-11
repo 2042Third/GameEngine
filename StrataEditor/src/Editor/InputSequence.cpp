@@ -171,7 +171,7 @@ namespace Strata
 				return value ? ScriptEdit::FieldValueToJson(*value, field->Type) : nlohmann::json(nullptr);
 			}
 			case ObservationType::World:
-				return CommandUtils::DescribeWorldTransform(scene.GetWorldTransform(entity));
+				return CommandUtils::DescribeWorldTransform(context, entity);
 		}
 		return nullptr;
 	}

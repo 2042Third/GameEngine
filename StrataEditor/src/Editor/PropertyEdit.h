@@ -59,10 +59,11 @@ namespace Strata
 		const PropertyValue& value, const PropertyComponentMask& components, std::string* outError = nullptr);
 	// One edit of a rotation that several entities share, as Euler angles (degrees, as the inspector shows them): the drag of
 	// an angle's field, a typed value or an axis label's reset. Each entity's own angles are read once, when the edit begins,
-	// and every update replaces the edited angles in them. Reading them from the rotations again on every update would turn
-	// the entities the wrong way: reading gives the set of angles with a yaw within [-90, 90] (a rotation has two), so a yaw
-	// dragged past 90 degrees would fold back, and a rotation whose yaw is exactly 90 degrees keeps only the difference of
-	// its pitch and roll, so a drag through 90 would lose them. Main thread only.
+	// and every update replaces the edited angles in them (and records them as the entities' RotationHints). Reading them
+	// from the rotations again on every update would turn the entities the wrong way: a rotation has two sets of angles and
+	// reading gives the one that turns least about X and Z, so a pitch dragged past 90 degrees would flip, and a rotation
+	// whose yaw is exactly 90 degrees keeps only the difference of its pitch and roll, so a drag through 90 would lose them.
+	// Main thread only.
 	class RotationAnglesEdit
 	{
 	public:
