@@ -4319,7 +4319,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   page (`Inspector.GraphicsQuality`), bodies and controllers choosing their layer among layer 0 and the named ones; how
   many entities sub-scenes create per frame) and sky (with an "Extract Sun" button for environment-map skies, an "Add
   Height Fog" button while the scene has no height fog, and "Bake Reflection Probes" while it has probes; a probe's own
-  section has Bake, both running `lighting.bakeProbes` through the runner) with nothing selected, in sections that start
+  section has Fit to Room (`lighting.fitProbe`, with one probe selected), Bake and Bake until settled, the bakes running
+  `lighting.bakeProbes` through the runner) with nothing selected, in sections that start
   closed with a summary on their headers (`UI::SectionHeader`'s summary: live widgets cost frame time while they are
   drawn); the Asset tab edits materials (`UI/MaterialEditor`: a drag previews, its release is one undo step) and import
   settings (Apply runs `asset.setImportSettings` through the runner; why the last import failed, and its warnings, show
@@ -4560,7 +4561,17 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - **`lighting.bakeProbes`** (`Editor/EditorLightingCommands.cpp`, deferred: it renders, reads back, encodes, writes and
   imports over frames) bakes reflection probes' captures into texture assets and sets them, in one undo step (Rendering,
   "Reflections"); refused while playing, as `prefab.apply` is, because it renders and writes from the edited scene; needs
-  a GPU.
+  a GPU. With `untilSettled` it first sets black captures (a dark start: nothing rendered), then bakes again until no
+  probe's picture changes by 1% (`ProbeBake::CompareCaptures`), at most 8 rendered bakes, and answers the last bake's
+  result with `bakes` (the rendered ones), `settled` and `changes` (each bake's largest change); the bakes merge into one
+  undo step (`ProbeBakeStep::MergeWith`, by the session's id) unless another step came between them.
+- **`lighting.fitProbe`** (`Editor/RoomFit.h`, not deferred: rays against the CPU copies of meshes) fits a reflection
+  probe's box to the room around it (Rendering, "Reflections"), moving the entity to the box's center, in one undo step;
+  fails without side effects with "Not a closed room" when a direction meets nothing within 50 m, when the probe stands
+  in a wall or touches a surface, and while a mesh around it is loading (its bounds only). **`lighting.addRoomProbe`**
+  (`MayDefer`) creates a "Room Probe" at `position`, fits it in the same undo step as its creation (nothing is made when
+  the fit fails) and then, unless `bake` is false, bakes it until settled (a second undo step); the Create menu's Room
+  Probe (Shift+A) runs it a meter off the surface a preset would rest on.
 - **`lighting.extractSun`** (`Editor/EditorLightingCommands.cpp`, deferred: the sky's map is read on an I/O job and
   searched on a background thread, `HDRSun`) writes the sun of the sky's environment map into the scene's directional light (`light`,
   else the brightest active one, the renderer's, else a new "Sun"), in one undo step (none when the light already is that
@@ -8356,6 +8367,24 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   where they are) and their diffuse light from its irradiance (9 RGB spherical-harmonic coefficients), both times
   `Intensity`. Inside the box the probe fades out over `BlendDistance` before the faces; the sky (or the constant
   ambient) fills in what probes leave. Probes are not captured at run time: their captures are baked in the editor.
+- **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
+  six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
+  in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
+  triangles); a hit counts when the surface faces back at the probe (within 25 degrees), and the face's surface is the
+  largest cluster of hits within 5 cm (the nearer on a tie), its median distance taken. A back ray from 1 m beyond each
+  hit measures the wall's thickness (capped at 1 m; 0.2 m when the back ray meets another entity first, a wall against
+  another), and the face goes to the wall's middle, the bottom face into the floor slab's, the top face into the
+  ceiling's: a surface on a face would get the sky's light through the fade. `BlendDistance` is 80% of the thinnest
+  half thickness of all six (at least 0.01 m), slab and ceiling included: the walls' 0.16 m on a 0.15 m slab turned the
+  floor sky blue again through the fade, which then reached past the slab's surface. `BoxProjection` turns on.
+- **Bake until settled**: a bake draws every probe's present picture, so each bake adds a bounce. A fitted room's first bake
+  from the sky-lit picture is too bright, and its excess shrinks only by the walls' albedo a bake (a white room kept 88%
+  of it a bake: eight bakes did not settle it). `lighting.bakeProbes {untilSettled}` therefore starts dark (black
+  captures, imported without rendering), so the light converges from below, then compares 64x32 block means of each
+  capture's luminance, weighted by solid angle (`ProbeBake::SummarizeLuminance`, made on the encode job), with the
+  previous bake's, and stops once every probe changed by less than 1%, at most 8 rendered bakes (3 in Room 1, 4 in the
+  ruin, 7 in `GPU.Editor.Lighting`'s plaster room). A session that fails after the dark start leaves its black captures
+  (one undo step takes them back).
 - Each frame the renderer gathers the active probes with a capture (a registry view, so worlds' cells' probes count as
   their entities do), tests their boxes' bounding spheres against the view and keeps the strongest
   `SceneRendererSpecification::MaxReflectionProbes` (16 at most, `RenderData::c_MaxReflectionProbes`): the higher
