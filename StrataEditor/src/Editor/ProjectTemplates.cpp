@@ -23,9 +23,9 @@ namespace Strata
 		constexpr std::array<ProjectTemplate, 2> c_Templates = { {
 			{ ProjectTemplates::c_Empty, "Empty", "A project with no scene: start from nothing." },
 			{ ProjectTemplates::c_Basic3D, "Basic 3D",
-				"A lit 3D start scene: a main camera with an audio listener, a sun and the physical atmosphere, a 20 x 20 ground plane of dark "
-				"stone (Materials/Ground.stmat) with a box collider, so bodies and characters stand on it, and post-processing (Filmic tone mapping, "
-				"automatic exposure)." }
+				"A lit 3D start scene: a main camera with an audio listener, a sun and the physical atmosphere, a faint height fog, a ground "
+				"plane of dark stone (Materials/Ground.stmat) a kilometer across, out to the horizon, with a box collider, so bodies and "
+				"characters stand on it, and post-processing (Filmic tone mapping, automatic exposure)." }
 		} };
 
 		constexpr glm::vec3 c_Basic3DCameraPosition = { 0.0f, 2.0f, 6.0f };
@@ -41,8 +41,16 @@ namespace Strata
 		// The ground: a dark, warm stone (linear color), rough enough that the sky's reflection does not wash it out.
 		constexpr glm::vec4 c_GroundColor = { 0.16f, 0.15f, 0.14f, 1.0f };
 		constexpr float c_GroundRoughness = 0.9f;
-		constexpr float c_Basic3DGroundSize = 20.0f;
-		// The ground's collider: a box under the plane (the plane's own space, scaled with it to 20 x 20), its top flush with
+		// The ground reaches the horizon: beyond a smaller plane (0.9.0's was 20 m) the atmosphere's own ground showed as a band
+		// of a lighter, beige stone between the plane's edge and the sky. Its albedo is the stone's, so the sliver of it that
+		// still shows below the horizon, and the light it sends up into the sky, match the plane.
+		constexpr float c_Basic3DGroundSize = 1000.0f;
+		constexpr float c_Basic3DSkyGroundAlbedo = 0.15f;
+		// A faint height fog (HeightFogComponent's other values: its defaults): the air's haze over the kilometer of ground, so
+		// its far edge melts into the horizon's sky. About a tenth of the light is lost to it over 50 m at eye height.
+		constexpr float c_Basic3DFogDensity = 0.002f;
+		constexpr float c_Basic3DFogHeightFalloff = 0.1f;
+		// The ground's collider: a box under the plane (the plane's own space, scaled with it to 1000 x 1000), its top flush with
 		// the surface at y = 0, a meter thick so that fast bodies do not tunnel through.
 		constexpr float c_Basic3DGroundColliderHalfThickness = 0.5f;
 
@@ -71,15 +79,20 @@ namespace Strata
 			sky.Intensity = preset.SkyIntensity;
 			sky.AtmosphereDensity = preset.AtmosphereDensity;
 			sky.AtmosphereHaze = preset.AtmosphereHaze;
-			sky.GroundAlbedo = preset.GroundAlbedo;
+			sky.GroundAlbedo = c_Basic3DSkyGroundAlbedo;
 			sky.SunSize = preset.SunSize;
+
+			HeightFogComponent& fog = scene.CreateEntity("Height Fog").AddComponent<HeightFogComponent>();
+			fog.Density = c_Basic3DFogDensity;
+			fog.HeightFalloff = c_Basic3DFogHeightFalloff;
 
 			Entity ground = scene.CreateEntity("Ground");
 			ground.GetComponent<TransformComponent>().Scale = glm::vec3(c_Basic3DGroundSize, 1.0f, c_Basic3DGroundSize);
 			MeshRendererComponent& renderer = ground.AddComponent<MeshRendererComponent>();
 			renderer.Mesh = BuiltinAssets::PlaneMesh;
 			renderer.Material = assets.GroundMaterial;
-			// A collider without a rigid body is a static body of its own: what falls on the ground stays on it.
+			// A collider without a rigid body is a static body of its own: what falls on the ground stays on it (the box scales
+			// with the plane).
 			BoxColliderComponent& collider = ground.AddComponent<BoxColliderComponent>();
 			collider.HalfExtents = glm::vec3(0.5f, c_Basic3DGroundColliderHalfThickness, 0.5f);
 			collider.Offset = glm::vec3(0.0f, -c_Basic3DGroundColliderHalfThickness, 0.0f);

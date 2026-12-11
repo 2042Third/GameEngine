@@ -5,6 +5,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ViewportRenderer.h"
@@ -1709,15 +1710,55 @@ namespace Strata
 
 	void InspectorPanel::DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
-		// Baking renders and writes from the edited scene: not while playing (lighting.bakeProbes refuses it too).
+		// Baking renders and writes from the edited scene: not while playing (lighting.bakeProbes refuses it too), nor while a bake
+		// of these probes runs (it refuses that too: its result would be overwritten). The running bake shows its progress.
 		const bool playing = panelContext.Context.IsPlaying();
-		ImGui::BeginDisabled(playing);
-		const char* tooltip = playing ? "Stop playing to bake: the bake renders the edited scene"
-			: "Render what the probe sees into a new HDR texture and make it the Capture (one undo step; the earlier bake's file goes "
-			  "to the trash)";
-		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", tooltip))
-			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes", { { "entities", ToJson(entities) } });
+		std::optional<ProbeBake::BakeProgress> running;
+		for (const Entity entity : entities)
+		{
+			if (!running)
+				running = ProbeBake::FindRunningBake(entity.GetUUID());
+		}
+		const char* busy = playing ? "Stop playing to bake: the bake renders the edited scene" : "Baking: wait until the bake finishes";
+		ImGui::BeginDisabled(playing || running.has_value());
+		const nlohmann::json probes = ToJson(entities);
+		// Fit to Room fits one probe's box to the room around it (lighting.fitProbe), then bakes it until settled.
+		if (entities.size() == 1)
+		{
+			const char* fitTooltip = playing || running ? busy
+				: "Fit the box to the closed room the probe stands in (its faces at the far sides of the walls, the floor slab and the "
+				  "ceiling, the probe at the box's center, a blend within the walls; one undo step), then bake it until its light settles "
+				  "(one more)";
+			if (UI::ToolbarButton("Inspector.ReflectionProbe.Fit", Icons::ScanBox, "Fit to Room", fitTooltip)
+				&& !RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.fitProbe", { { "entity", probes.front() } }).is_null())
+			{
+				RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes",
+					{ { "entities", probes }, { "untilSettled", true } });
+			}
+			ImGui::SameLine();
+		}
+		// Bake: until the light settles, what a room needs; Bake once: a single bake, which adds one bounce.
+		const char* settleTooltip = playing || running ? busy
+			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to seven bakes for a "
+			  "fitted room, at most eight): the light of the room settles. Only the last bake is written; one undo step";
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", settleTooltip))
+		{
+			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes",
+				{ { "entities", probes }, { "untilSettled", true } });
+		}
+		ImGui::SameLine();
+		const char* onceTooltip = playing || running ? busy
+			: "Bake once: render what the probe sees, its current capture included, into a new HDR texture and make it the Capture (one "
+			  "undo step; the earlier bake's file goes to the trash). In a room one bake adds one bounce of light: use Bake";
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.BakeOnce", Icons::Repeat, "Bake once", onceTooltip))
+			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes", { { "entities", probes } });
 		ImGui::EndDisabled();
+		if (running)
+		{
+			const std::string progress = running->MaxBakes > 1 ? fmt::format("Baking {} of up to {}...", running->Bake, running->MaxBakes) : std::string("Baking...");
+			ImGui::TextDisabled("%s", progress.c_str());
+			UI::ItemProbe::Record("Inspector.ReflectionProbe.Progress");
+		}
 	}
 
 	void InspectorPanel::DrawSky(EditorPanelContext& panelContext)
@@ -1836,8 +1877,8 @@ namespace Strata
 			const bool playing = context.IsPlaying();
 			ImGui::BeginDisabled(playing);
 			if (UI::ToolbarButton("Inspector.BakeProbes", Icons::Aperture, "Bake Reflection Probes", playing ? "Stop playing to bake: the bake renders the edited scene"
-					: "Render what every active reflection probe sees into its Capture (one undo step)"))
-				RunEditorCommandDeferred(panelContext.Runner, context, commands, "lighting.bakeProbes");
+					: "Bake every active reflection probe until its light settles (after the sky or the lamps changed; one undo step)"))
+				RunEditorCommandDeferred(panelContext.Runner, context, commands, "lighting.bakeProbes", { { "untilSettled", true } });
 			ImGui::EndDisabled();
 		}
 	}

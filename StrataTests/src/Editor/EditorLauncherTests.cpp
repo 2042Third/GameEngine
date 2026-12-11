@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Editor/HarnessEditor.h"
+#include "Editor/ProjectTemplates.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
 #include "Panels/WelcomePanel.h"
@@ -153,7 +154,10 @@ TEST_SUITE("Editor.Launcher")
 			const std::filesystem::path projectFile = location / "Launcher Game" / "Launcher Game.stproj";
 			CHECK(editor.Context().GetProject()->GetProjectFile() == projectFile);
 			CHECK(FileSystem::IsRegularFile(location / "Launcher Game" / "Assets" / "Scenes" / "Main.stscene"));
-			CHECK(editor.Context().GetEditScene()->GetEntityCount() == 5);
+			// As many entities as the template makes (ProjectTemplates::Populate), so a change of the template changes no test here.
+			Scene templateScene;
+			REQUIRE(ProjectTemplates::Populate(ProjectTemplates::c_Basic3D, templateScene));
+			CHECK(editor.Context().GetEditScene()->GetEntityCount() == templateScene.GetEntityCount());
 			CHECK_FALSE(editor.Layer->IsLauncherShown());
 			CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
 			CHECK(editor.Run("editor.recentProjects")["projects"][0]["name"] == "Launcher Game");

@@ -71,11 +71,11 @@ namespace
 		return assets->FindAssetByAbsolutePath(assets->GetAssetDirectory() / FileSystem::FromUTF8(std::string(ProjectTemplates::c_GroundMaterialPath)));
 	}
 
-	// The basic3d template's scene: exactly the five entities with their components and values.
+	// The basic3d template's scene: exactly the six entities with their components and values.
 	void CheckBasic3DScene(Scene& scene, AssetHandle groundMaterial)
 	{
-		CHECK(scene.GetEntityCount() == 5);
-		CHECK(GetEntityNames(scene) == std::set<std::string> { "Main Camera", "Sun", "Sky", "Ground", "Post Process" });
+		CHECK(scene.GetEntityCount() == 6);
+		CHECK(GetEntityNames(scene) == std::set<std::string> { "Main Camera", "Sun", "Sky", "Height Fog", "Ground", "Post Process" });
 
 		Entity camera = scene.FindEntityByName("Main Camera");
 		REQUIRE(camera);
@@ -104,7 +104,8 @@ namespace
 		CHECK_FALSE(Math::IsNearlyEqual(ProjectTemplates::GetBasic3DSunDirection(), SceneRenderer::GetPreviewSunDirection(), 1e-3f));
 		CHECK(std::asin(ProjectTemplates::GetBasic3DSunDirection().y) == doctest::Approx(glm::radians(40.0f)));
 
-		// The physical atmosphere with the Clear preset's (the component's default) air.
+		// The physical atmosphere with the Clear preset's (the component's default) air, its planet's ground as dark as the template's,
+		// so no band of a lighter ground shows between the plane's far edge and the sky.
 		Entity sky = scene.FindEntityByName("Sky");
 		REQUIRE(sky);
 		REQUIRE(sky.HasComponent<SkyLightComponent>());
@@ -112,20 +113,31 @@ namespace
 		CHECK(skyLight.Source == SkyLightSource::Atmosphere);
 		CHECK(skyLight.AtmosphereDensity == 1.0f);
 		CHECK(skyLight.AtmosphereHaze == 1.0f);
-		CHECK(skyLight.GroundAlbedo == doctest::Approx(0.3f));
+		CHECK(skyLight.GroundAlbedo == doctest::Approx(0.15f));
+
+		// A faint height fog: haze over the ground's far reaches, nothing near the camera.
+		Entity fog = scene.FindEntityByName("Height Fog");
+		REQUIRE(fog);
+		REQUIRE(fog.HasComponent<HeightFogComponent>());
+		const HeightFogComponent& haze = fog.GetComponent<HeightFogComponent>();
+		CHECK(haze.Density == doctest::Approx(0.002f));
+		CHECK(haze.HeightFalloff == doctest::Approx(0.1f));
+		CHECK(haze.ColorFromSky);
+		CHECK(SceneRenderer::FindHeightFog(scene) == &haze);
 
 		Entity ground = scene.FindEntityByName("Ground");
 		REQUIRE(ground);
 		REQUIRE(ground.HasComponent<MeshRendererComponent>());
 		CHECK(ground.GetComponent<MeshRendererComponent>().Mesh == BuiltinAssets::PlaneMesh);
 		CHECK(ground.GetComponent<MeshRendererComponent>().Material == groundMaterial);
-		CHECK(Math::IsNearlyEqual(ground.GetComponent<TransformComponent>().Scale, glm::vec3(20.0f, 1.0f, 20.0f), 1e-6f));
-		// A static box collider (no rigid body) under the plane, scaled with it: 20 x 20 with its top at y = 0.
+		// A kilometer across: the ground reaches the horizon.
+		CHECK(Math::IsNearlyEqual(ground.GetComponent<TransformComponent>().Scale, glm::vec3(1000.0f, 1.0f, 1000.0f), 1e-6f));
+		// A static box collider (no rigid body) under the plane, scaled with it: 1000 x 1000 with its top at y = 0.
 		REQUIRE(ground.HasComponent<BoxColliderComponent>());
 		CHECK_FALSE(ground.HasComponent<RigidBodyComponent>());
 		const BoxColliderComponent& collider = ground.GetComponent<BoxColliderComponent>();
-		CHECK(collider.HalfExtents.x * 20.0f == doctest::Approx(10.0f));
-		CHECK(collider.HalfExtents.z * 20.0f == doctest::Approx(10.0f));
+		CHECK(collider.HalfExtents.x * 1000.0f == doctest::Approx(500.0f));
+		CHECK(collider.HalfExtents.z * 1000.0f == doctest::Approx(500.0f));
 		CHECK(collider.Offset.y + collider.HalfExtents.y == doctest::Approx(0.0f));
 		CHECK(collider.HalfExtents.y > 0.0f);
 
@@ -220,7 +232,7 @@ TEST_SUITE("Editor.Templates")
 		}
 	}
 
-	TEST_CASE("project.create with basic3d saves a lit start scene with exactly five entities")
+	TEST_CASE("project.create with basic3d saves a lit start scene with exactly six entities")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("Basic3D") / "Lit";
 		std::string startScene;
@@ -268,7 +280,7 @@ TEST_SUITE("Editor.Templates")
 			harness.Run("play.stop");
 		}
 
-		// Reopened, the start scene is the same five entities and keeps its camera.
+		// Reopened, the start scene is the same six entities and keeps its camera.
 		TemplateHarness harness;
 		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(directory) } });
 		CHECK(harness.Context.GetSceneHandle() == *UUIDFromJson(startScene));

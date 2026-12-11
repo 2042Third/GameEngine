@@ -300,10 +300,11 @@ namespace Strata
 		// SceneRenderer::c_ReflectionProbeConversionsPerFrame captures are converted per frame, else every one in view at once
 		// (SceneRendererStats::ReflectionProbesPending then counts only captures still loading).
 		bool SpreadLightingUpdates = true;
-		// Reflection probes (ReflectionProbeComponent): the renderer keeps the strongest this many in view (at most
-		// RenderData::c_MaxReflectionProbes; by priority, then the smaller box), each capture converted into a slot of its cube
+		// Reflection probes (ReflectionProbeComponent): the renderer keeps this many in view (at most
+		// RenderData::c_MaxReflectionProbes; ReflectionProbeOrder: the boxes holding the camera, then the nearest, then by
+		// priority and the smaller box), each capture converted into a slot of its cube
 		// array (made with the first probe in view, released with the render targets or once the scene has none: about 1 MiB a
-		// slot). 0: no probes.
+		// slot at a ReflectionProbeResolution of 128, 4 MiB at 256). 0: no probes.
 		uint32_t MaxReflectionProbes = RenderData::c_MaxReflectionProbes;
 		// Global illumination's tuning (Docs/DeveloperGuide.md, "Global illumination"): the triangles its voxel clipmap
 		// voxelizes per frame, and on a frame that rebuilds or jumps a window; 0 for no limit (renderers of single images: their
@@ -420,6 +421,16 @@ namespace Strata
 		float SunToSkyRatio = 0.0f;
 	};
 
+	// A reflection probe's capture for one frame in place of its ReflectionProbeComponent::Capture
+	// (SceneRenderOptions::ReflectionProbeCaptures): the editor's bake until settled lights each bake with the captures of the
+	// bake before, held in memory, never in the project.
+	struct ReflectionProbeCaptureOverride
+	{
+		Entity Probe;         // An entity of the rendered scene with a ReflectionProbe component
+		Ref<Texture> Capture; // An equirectangular HDR texture, uploaded whole (until then the probe waits, counted as pending)
+		AssetHandle Key;      // Names the capture in the renderer's cube slots: a new one for every new texture
+	};
+
 	// How a scene is shown, beyond its own data: mainly editor views. With the defaults a scene renders exactly as a game
 	// shows it.
 	struct SceneRenderOptions
@@ -467,6 +478,9 @@ namespace Strata
 		// wrong place (lookdev.patch). (The procedural sky's disk is part of its environment cube, as for every surface's image
 		// light, and surfaces keep the image light's specular.)
 		bool ProbeCapture = false;
+		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay
+		// valid during Render.
+		std::span<const ReflectionProbeCaptureOverride> ReflectionProbeCaptures;
 		// The time since this renderer's previous frame: what automatic exposure adapts over, point and spot shadows fade over
 		// (SceneRenderer::c_LocalShadowFadeSeconds) and global illumination's moving objects rest and fade by
 		// (RenderData::c_GIMoverRestSeconds, c_GIMoverFadeSeconds); unset, the wall clock between its frames (at most 0.25 s, so
@@ -1672,7 +1686,7 @@ namespace Strata
 		// with (those whose capture is converted, or is this frame; after a new resolution, those the old cubes show until the
 		// new ones take over: m_ReflectionProbesNext).
 		// False (reported) when its resources cannot be made: the scene is then lit without probes.
-		bool GatherReflectionProbes(Scene& scene, const SceneCamera& camera);
+		bool GatherReflectionProbes(Scene& scene, const SceneCamera& camera, std::span<const ReflectionProbeCaptureOverride> captures);
 		// The cube array at the quality's resolution and the conversion's pipeline: false (reported) when they cannot be made.
 		// After a new resolution the array is made as m_ReflectionProbesNext beside the shown one (which keeps shading if the new
 		// one cannot be made).

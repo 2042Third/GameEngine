@@ -22,6 +22,7 @@ namespace Strata
 		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f); // World normal of the surface there (facing the ray's origin)
 		float Distance = 0.0f;                      // Along the ray
 		bool OnTriangle = false;                    // The mesh's triangles were hit (false: its bounds, the mesh not loaded)
+		bool BackFace = false;                      // The triangle's back was hit (its counter-clockwise side faces away): from inside a closed mesh
 	};
 
 	// Rays against the surfaces the editor places content on: the mesh renderers of a scene, found through its render

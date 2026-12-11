@@ -166,13 +166,13 @@ TEST_SUITE("Editor.Placement")
 		CHECK(placed->Translation.y == doctest::Approx(0.5f).epsilon(1e-4));
 		CHECK_FALSE(placed->Snapped);
 
-		// Past the 20 m ground: where the ray meets y = 0, 50 m away.
-		placed = EditorPlacement::Place(scene, EditorPlacement::MakeRayRequest(glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(50.0f, -10.0f, 0.0f), unlimited, 10.0f,
+		// Past the 1 km ground's edge (x = 500): where the ray meets y = 0, 50 m on.
+		placed = EditorPlacement::Place(scene, EditorPlacement::MakeRayRequest(glm::vec3(490.0f, 10.0f, 0.0f), glm::vec3(50.0f, -10.0f, 0.0f), unlimited, 10.0f,
 			std::nullopt), cube);
 		REQUIRE(placed);
 		CHECK(placed->Source == EditorPlacement::PlacementSource::Grid);
 		CHECK_FALSE(placed->HitEntity);
-		CHECK(placed->RestingOn.Point.x == doctest::Approx(50.0f).epsilon(1e-4));
+		CHECK(placed->RestingOn.Point.x == doctest::Approx(540.0f).epsilon(1e-4));
 		CHECK(placed->RestingOn.Point.y == doctest::Approx(0.0f));
 		CHECK(placed->Translation.y == doctest::Approx(0.5f).epsilon(1e-4));
 
@@ -266,11 +266,11 @@ TEST_SUITE("Editor.Placement")
 		CHECK(placed->RestingOn.Point.y == doctest::Approx(1.0f));
 		CHECK(placed->RestingOn.Point.z == doctest::Approx(5.0f));
 
-		// Snapped beyond the ground's edge (x = 10), over nothing: the hit's height stays.
-		placed = down(glm::vec3(9.5f, 0.0f, 0.0f), 13.0f);
+		// Snapped beyond the ground's edge (x = 500), over nothing: the hit's height stays.
+		placed = down(glm::vec3(499.8f, 0.0f, 0.0f), 3.0f);
 		REQUIRE(placed);
 		CHECK(placed->Snapped);
-		CHECK(placed->RestingOn.Point.x == doctest::Approx(13.0f));
+		CHECK(placed->RestingOn.Point.x == doctest::Approx(501.0f));
 		CHECK(placed->RestingOn.Point.y == doctest::Approx(0.0f).epsilon(1e-4));
 	}
 
@@ -1020,8 +1020,8 @@ TEST_SUITE("Editor.UI.Placement")
 	{
 		CrateEditor setup("PlacementUIGrid");
 		HarnessEditor& editor = setup.Editor;
-		// Looking past the ground's edge (x = 10): the top of the view meets y = 0 beyond it.
-		editor.Run("camera.set", { { "position", { 14.0, 4.0, 0.0 } }, { "target", { 30.0, 0.0, 0.0 } } });
+		// Looking past the 1 km ground's edge (x = 500): the view meets y = 0 beyond it.
+		editor.Run("camera.set", { { "position", { 504.0, 4.0, 0.0 } }, { "target", { 520.0, 0.0, 0.0 } } });
 		const ImVec2 from = setup.ShowTile(setup.Crate, "Prefabs");
 		DragAsset(editor, from, setup.ImagePoint(0.5f, 0.55f), 6);
 		REQUIRE(setup.GetPreview().GetKind() == PlacementPreview::Kind::Place);

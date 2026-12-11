@@ -296,6 +296,112 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The list keeps the shading order when the camera stands in the weaker of two overlapping boxes")
+	{
+		// The keeping order puts the box holding the camera first; the shading list must still put the stronger probe over the
+		// weaker (0.9.0's image): the camera stands outside the red box (x from -10 to 0), inside the green one only.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const glm::vec3 red(0.8f, 0.0f, 0.0f);
+		const glm::vec3 green(0.0f, 0.8f, 0.0f);
+		AddProbe(scene, AddCapture(assets, red), glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(5.0f, 20.0f, 20.0f), 2.0f, 1);
+		AddProbe(scene, AddCapture(assets, green), glm::vec3(0.0f), glm::vec3(20.0f), 0.0f, 0);
+		AddMirrorBall(scene, assets, glm::vec3(-1.0f, 0.0f, 0.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.5f, 0.0f, 4.0f), glm::vec3(-1.0f, 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage image = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbes == 2);
+		// The ball's front at x = -1 lies halfway into the red box's blend: red takes half, green half of the rest.
+		const glm::vec3 pixel = LinearPixel(image, ProjectToPixel(camera, glm::vec3(-1.0f, 0.0f, 0.5f), c_Size));
+		CAPTURE(pixel);
+		CHECK(pixel.r == doctest::Approx(0.5f * red.r).epsilon(0.1));
+		CHECK(pixel.g == doctest::Approx(0.5f * green.g).epsilon(0.1));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The probe whose box holds the camera converts its capture first")
+	{
+		// Four probes of priority 1 in view, the camera's own box of priority -1 last in the shading order: spread over frames
+		// (two conversions a frame), the camera's room lights in the first frame, not the third.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		for (int index = 0; index < 4; index++)
+		{
+			AddProbe(scene, AddCapture(assets, glm::vec3(0.0f, 0.0f, 0.2f * static_cast<float>(index + 1))),
+				glm::vec3(static_cast<float>(index) * 1.5f - 2.25f, 0.0f, 0.0f), glm::vec3(0.6f), 0.0f, 1);
+		}
+		const glm::vec3 red(0.8f, 0.0f, 0.0f);
+		AddProbe(scene, AddCapture(assets, red), glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(1.0f), 0.0f, -1);
+		AddMirrorBall(scene, assets, glm::vec3(0.0f, 0.0f, 5.4f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 6.9f), glm::vec3(0.0f, 0.0f, 5.4f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage first = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbeConversions == 2);
+		const glm::vec3 ball = LinearPixel(first, glm::uvec2(c_Size / 2, c_Size / 2));
+		CAPTURE(ball);
+		CHECK(ball.r > 0.5f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A probe shows a capture the frame was given in place of its own, also without one of its own")
+	{
+		// What the editor's bake until settled shows its probes with: textures in memory, not assets of the scene.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity own = AddProbe(scene, AddCapture(assets, glm::vec3(0.8f, 0.0f, 0.0f)), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.9f));
+		Entity none = AddProbe(scene, AssetHandle(0), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.9f));
+		AddMirrorBall(scene, assets, glm::vec3(-1.0f, 0.0f, 0.0f));
+		AddMirrorBall(scene, assets, glm::vec3(1.0f, 0.0f, 0.0f));
+		// The given captures: uploaded (as a memory asset, which finalizes the texture), named by keys of their own.
+		const Ref<Texture> green = CreateCapture([](const glm::vec3&) { return glm::vec3(0.0f, 0.8f, 0.0f); }, 64);
+		const Ref<Texture> blue = CreateCapture([](const glm::vec3&) { return glm::vec3(0.0f, 0.0f, 0.8f); }, 64);
+		assets.Add(green, "Green");
+		assets.Add(blue, "Blue");
+		REQUIRE(green->GetGPUTexture());
+		const std::vector<ReflectionProbeCaptureOverride> captures = { { own, green, AssetHandle() }, { none, blue, AssetHandle() } };
+		SceneRenderOptions options;
+		options.ReflectionProbeCaptures = captures;
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage given = RenderToImage(renderer, scene, camera, options);
+		CHECK(renderer.GetStats().ReflectionProbes == 2);
+		const glm::vec3 left = LinearPixel(given, ProjectToPixel(camera, glm::vec3(-1.0f, 0.0f, 0.5f), c_Size));
+		const glm::vec3 right = LinearPixel(given, ProjectToPixel(camera, glm::vec3(1.0f, 0.0f, 0.5f), c_Size));
+		CAPTURE(left);
+		CAPTURE(right);
+		CHECK(left.g > 0.5f);
+		CHECK(left.r < 0.05f);
+		CHECK(right.b > 0.5f);
+
+		// Without them the probe shows its own capture again, the other nothing.
+		const ReadbackImage plain = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbes == 1);
+		const glm::vec3 own2 = LinearPixel(plain, ProjectToPixel(camera, glm::vec3(-1.0f, 0.0f, 0.5f), c_Size));
+		CAPTURE(own2);
+		CHECK(own2.r > 0.5f);
+
+		// A given capture not uploaded yet: the probe waits, counted as pending, and is shaded by nothing.
+		const Ref<Texture> waiting = CreateCapture([](const glm::vec3&) { return glm::vec3(0.8f); }, 64);
+		const std::vector<ReflectionProbeCaptureOverride> later = { { none, waiting, AssetHandle() } };
+		options.ReflectionProbeCaptures = later;
+		RenderToImage(renderer, scene, camera, options);
+		CHECK(renderer.GetStats().ReflectionProbesPending == 1);
+		CHECK(renderer.GetStats().ReflectionProbes == 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Box projection reflects a capture's walls where they are")
 	{
 		// The capture is green toward +X and red toward -X, as seen from the box's center. A mirror near the box's -X face,
@@ -443,14 +549,15 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("With more probes in view than slots the strongest are kept")
+	TEST_CASE("With more probes in view than slots the nearest are kept, the stronger of equally near ones")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		Scene scene;
 		AddNeutralPostProcess(scene);
-		// Three probes side by side, each around a mirror ball; the weakest (lowest priority) is left out.
+		// Three probes side by side, each around a mirror ball, the camera in front of the middle one: the nearest box, kept
+		// although it is the weakest (the lowest priority). The two beside it are as near as each other: the weaker is left out.
 		const glm::vec3 colors[3] = { glm::vec3(0.8f, 0.0f, 0.0f), glm::vec3(0.0f, 0.8f, 0.0f), glm::vec3(0.0f, 0.0f, 0.8f) };
 		const float positions[3] = { -1.2f, 0.0f, 1.2f };
 		const int32_t priorities[3] = { 2, 0, 1 };
@@ -473,11 +580,41 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 			const glm::uvec2 pixel = ProjectToPixel(camera, glm::vec3(positions[index], 0.0f, 0.4f), c_Size);
 			const glm::vec3 color = LinearPixel(image, pixel);
 			CAPTURE(color);
-			if (priorities[index] == 0)
+			if (priorities[index] == 1)
 				CHECK(color.r + color.g + color.b < 0.05f); // No probe and no sky: only the dim constant ambient
 			else
 				CHECK(glm::dot(color, glm::normalize(colors[index])) > 0.4f);
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("With more probes in view than slots the one holding the camera is kept, whatever its priority")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		// The camera's room: a large box of the lowest priority around the camera and a mirror ball. 29 rooms of a higher
+		// priority beyond it, in view. By priority alone the camera's room would be left out and the ball go dark.
+		const glm::vec3 green(0.0f, 0.8f, 0.0f);
+		const glm::vec3 red(0.8f, 0.0f, 0.0f);
+		AddProbe(scene, AddCapture(assets, green), glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(3.0f), 0.0f, -1);
+		const AssetHandle redCapture = AddCapture(assets, red);
+		for (int index = 0; index < 29; index++)
+			AddProbe(scene, redCapture, glm::vec3((static_cast<float>(index) - 14.0f) * 0.9f, 0.0f, -20.0f), glm::vec3(0.4f), 0.0f, 5);
+		AddMirrorBall(scene, assets, glm::vec3(0.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.SpreadLightingUpdates = false;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		const ReadbackImage image = RenderToImage(renderer, scene, camera);
+		CHECK(renderer.GetStats().ReflectionProbes == RenderData::c_MaxReflectionProbes);
+		const glm::vec3 pixel = LinearPixel(image, glm::uvec2(c_Size / 2, c_Size / 2));
+		CAPTURE(pixel);
+		CHECK(pixel.g == doctest::Approx(green.g).epsilon(0.06));
+		CHECK(pixel.r < 0.01f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

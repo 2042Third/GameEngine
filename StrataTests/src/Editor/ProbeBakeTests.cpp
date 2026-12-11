@@ -9,17 +9,23 @@
 #include <Strata/Math/Math.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneRenderer.h>
+#include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
+#include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -163,5 +169,148 @@ TEST_SUITE("Editor.ProbeBake")
 		CHECK(held.IsComplete());
 		CHECK(gate->Read == reading);
 		CHECK_FALSE(FileSystem::Exists(directory));
+	}
+
+	TEST_CASE("A bake until settled compares captures by their luminance over solid angle")
+	{
+		const size_t texels = static_cast<size_t>(ProbeBake::c_CaptureWidth) * ProbeBake::c_CaptureHeight;
+		// An even gray of 2 nits in green alone: luminance 0.7152 x 2 in every block.
+		std::vector<float> gray(texels * 3, 0.0f);
+		for (size_t texel = 0; texel < texels; texel++)
+			gray[texel * 3 + 1] = 2.0f;
+		const std::vector<float> summary = ProbeBake::SummarizeLuminance(gray);
+		REQUIRE(summary.size() == static_cast<size_t>(ProbeBake::c_SummaryWidth) * ProbeBake::c_SummaryHeight);
+		for (const float block : summary)
+			CHECK(block == doctest::Approx(0.7152f * 2.0f));
+		// An image of another size, and a texel that is not finite, count as nothing.
+		CHECK(ProbeBake::SummarizeLuminance(std::vector<float>(12, 1.0f)) == std::vector<float>(summary.size(), 0.0f));
+		std::vector<float> broken = gray;
+		broken[1] = std::numeric_limits<float>::infinity();
+		const std::vector<float> brokenSummary = ProbeBake::SummarizeLuminance(broken);
+		CHECK(std::isfinite(brokenSummary[0]));
+		CHECK(brokenSummary[0] < summary[0]);
+
+		// The same picture changes by 0, a uniformly 5% brighter one by 5% of the brighter one.
+		CHECK(ProbeBake::CompareCaptures(summary, summary) == 0.0f);
+		std::vector<float> brighter = summary;
+		for (float& block : brighter)
+			block *= 1.05f;
+		CHECK(ProbeBake::CompareCaptures(summary, brighter) == doctest::Approx(0.05f / 1.05f).epsilon(1e-4));
+		// A change at the pole's row covers little solid angle; the same change at the horizon's row covers the most.
+		std::vector<float> pole = summary;
+		std::vector<float> horizon = summary;
+		for (uint32_t column = 0; column < ProbeBake::c_SummaryWidth; column++)
+		{
+			pole[column] *= 2.0f;
+			horizon[static_cast<size_t>(ProbeBake::c_SummaryHeight / 2) * ProbeBake::c_SummaryWidth + column] *= 2.0f;
+		}
+		const float poleChange = ProbeBake::CompareCaptures(summary, pole);
+		const float horizonChange = ProbeBake::CompareCaptures(summary, horizon);
+		CHECK(poleChange > 0.0f);
+		CHECK(horizonChange > 10.0f * poleChange);
+		// Two black pictures are the same; summaries of other sizes differ wholly.
+		const std::vector<float> black(summary.size(), 0.0f);
+		CHECK(ProbeBake::CompareCaptures(black, black) == 0.0f);
+		CHECK(ProbeBake::CompareCaptures(black, summary) == doctest::Approx(1.0f));
+		CHECK(ProbeBake::CompareCaptures(summary, std::vector<float>(3, 0.0f)) == 1.0f);
+	}
+	TEST_CASE("A bake until settled sees a room's change past the bright window that does not change")
+	{
+		// A tenth of the blocks a window 100 times as bright as the room, which does not change; the room 5% brighter. Weighted
+		// by luminance the change would read 0.5%; block by block it reads what a viewer sees of the room.
+		std::vector<float> before(static_cast<size_t>(ProbeBake::c_SummaryWidth) * ProbeBake::c_SummaryHeight, 1.0f);
+		for (size_t block = 0; block < before.size(); block += 10)
+			before[block] = 100.0f;
+		std::vector<float> after = before;
+		for (float& block : after)
+		{
+			if (block < 100.0f)
+				block *= 1.05f;
+		}
+		const float change = ProbeBake::CompareCaptures(before, after);
+		CHECK(change > 0.04f);
+		CHECK(change < 0.05f);
+		// Near-black blocks count as dim as 1% of the picture's mean: their noise does not keep a bake going.
+		std::vector<float> dark(before.size(), 0.0f);
+		dark[0] = 100.0f;
+		std::vector<float> noisy = dark;
+		noisy[5] = 1.0e-6f;
+		CHECK(ProbeBake::CompareCaptures(dark, noisy) < 1.0e-3f);
+	}
+
+	TEST_CASE("A bake until settled stops below 1% from the second bake on, and gives up after eight")
+	{
+		using ProbeBake::SettleState;
+		CHECK(ProbeBake::JudgeSettling({}, 1) == SettleState::Continue);
+		const std::vector<float> falling = { 0.3f, 0.1f, 0.009f };
+		CHECK(ProbeBake::JudgeSettling(std::span<const float>(falling.data(), 1), 2) == SettleState::Continue);
+		CHECK(ProbeBake::JudgeSettling(std::span<const float>(falling.data(), 2), 3) == SettleState::Continue);
+		CHECK(ProbeBake::JudgeSettling(falling, 4) == SettleState::Settled);
+		// An outdoor probe barely changes from its first bake: two bakes.
+		const std::vector<float> outdoors = { 0.002f };
+		CHECK(ProbeBake::JudgeSettling(outdoors, 2) == SettleState::Settled);
+		// Still 1% or more after eight bakes: it gives up (the result carries a warning), never a ninth.
+		const std::vector<float> pale = { 0.46f, 0.3f, 0.23f, 0.18f, 0.15f, 0.13f, 0.11f };
+		CHECK(ProbeBake::JudgeSettling(std::span<const float>(pale.data(), 6), 7) == SettleState::Continue);
+		CHECK(ProbeBake::JudgeSettling(pale, ProbeBake::c_MaxSettleBakes) == SettleState::GaveUp);
+		const std::vector<float> exactly = { 0.01f };
+		CHECK(ProbeBake::JudgeSettling(exactly, 2) == SettleState::Continue);
+	}
+
+	TEST_CASE("A bake until settled's captures are held in memory as half floats with every level")
+	{
+		const size_t texels = static_cast<size_t>(ProbeBake::c_CaptureWidth) * ProbeBake::c_CaptureHeight;
+		std::vector<float> image(texels * 3, 0.0f);
+		for (size_t texel = 0; texel < texels; texel++)
+		{
+			image[texel * 3 + 0] = 2.0f;
+			image[texel * 3 + 1] = texel % 2 == 0 ? 0.0f : 4.0f; // Columns alternate: the next level averages them
+			image[texel * 3 + 2] = 0.5f;
+		}
+		const Ref<Texture> capture = ProbeBake::CreateMemoryCapture(image);
+		REQUIRE(capture);
+		CHECK(capture->GetWidth() == ProbeBake::c_CaptureWidth);
+		CHECK(capture->GetHeight() == ProbeBake::c_CaptureHeight);
+		CHECK(capture->GetSpecification().Format == TextureFormat::RGBA16F);
+		CHECK(capture->GetSpecification().Wrap == TextureWrap::Clamp);
+		CHECK(capture->GetMipCount() == 11); // 1024 x 512 down to 1 x 1
+		const auto texel = [&capture](uint32_t level, size_t index, size_t channel)
+		{
+			const std::span<const uint8_t> data = capture->GetMipData(level);
+			uint16_t half = 0;
+			std::memcpy(&half, data.data() + (index * 4 + channel) * sizeof(uint16_t), sizeof(half));
+			return glm::unpackHalf1x16(half);
+		};
+		CHECK(texel(0, 0, 0) == 2.0f);
+		CHECK(texel(0, 0, 1) == 0.0f);
+		CHECK(texel(0, 1, 1) == 4.0f);
+		CHECK(texel(0, 0, 3) == 1.0f);
+		CHECK(texel(1, 0, 1) == 2.0f);
+		CHECK(texel(10, 0, 0) == 2.0f);
+		std::string error;
+		CHECK_FALSE(ProbeBake::CreateMemoryCapture(std::vector<float>(12, 1.0f), &error));
+		CHECK(error.find("not the") != std::string::npos);
+		const Ref<Texture> black = ProbeBake::CreateBlackCapture();
+		REQUIRE(black);
+		CHECK(black->GetMipData(0).size() == static_cast<size_t>(black->GetWidth()) * black->GetHeight() * 8);
+		for (const uint8_t byte : black->GetMipData(0))
+			CHECK(byte == 0);
+	}
+
+	TEST_CASE("The probes a bake holds are known while it runs, and only then")
+	{
+		const UUID first;
+		const UUID second;
+		CHECK_FALSE(ProbeBake::FindRunningBake(first));
+		{
+			ProbeBake::RunningBake bake({ first, second }, ProbeBake::c_MaxSettleBakes);
+			REQUIRE(ProbeBake::FindRunningBake(first));
+			CHECK(ProbeBake::FindRunningBake(first)->Bake == 1);
+			CHECK(ProbeBake::FindRunningBake(second)->MaxBakes == ProbeBake::c_MaxSettleBakes);
+			bake.SetBake(3);
+			CHECK(ProbeBake::FindRunningBake(second)->Bake == 3);
+		}
+		CHECK_FALSE(ProbeBake::FindRunningBake(first));
+		CHECK_FALSE(ProbeBake::FindRunningBake(second));
 	}
 }

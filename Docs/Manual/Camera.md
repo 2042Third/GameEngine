@@ -44,9 +44,11 @@ What a scene meters against the directional light's gray card, and what the key 
 | Interior lit through windows | 5 to 7 stops below the card | 0.6 to 0.85 stops darker |
 | Night under the moon (the moon is the directional light) | near the moon's card | about 0 |
 
-The sky light still reaches into closed rooms (walls do not block it yet), so Strata's interiors meter brighter than
-real ones and the key darkens them less than the table says. Agents read what the camera metered in the `renderStats`
-of `viewport.capture` and `editor.perf`: `exposure.ev100`, `exposure.keyStops` and `exposure.cardEv100` (the card).
+Walls do not block the sky light by themselves: a room without a reflection probe is lit by the open sky as though it
+stood outdoors and meters near the sun's card. Give every room a **Room Probe**
+([Lighting: Interiors](Lighting.md#interiors)): its walls then meter several stops below outdoors, as the table says.
+Agents read what the camera metered in the `renderStats` of `viewport.capture` and `editor.perf`: `exposure.ev100`,
+`exposure.keyStops` and `exposure.cardEv100` (the card).
 
 ## Tone
 

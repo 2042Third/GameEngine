@@ -544,13 +544,18 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("A click in the quad's Top view picks what it shows there, and a click on its empty ground clears")
+	TEST_CASE("A click in the quad's Top view picks what it shows there, and a click where it shows nothing clears")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		ViewsEditor views(gpu, "TopPick");
 		EditorViewport& viewport = views.Editor.Context().GetViewport();
 		views.Editor.Run("viewport.setLayout", { { "layout", "quad" } });
+		// The template's ground reaches the horizon, and a click on it would pick it: without it, the click beside the cube
+		// meets nothing.
+		const Entity ground = views.Editor.Context().GetEditScene()->FindEntityByName("Ground");
+		REQUIRE(ground);
+		views.Editor.Run("entity.delete", { { "entities", { UUIDToJson(ground.GetUUID()) } } });
 		const glm::vec3 position(40.0f, 0.5f, -30.0f);
 		const nlohmann::json cube = views.Editor.Run("entity.create", { { "name", "Cube" }, { "components", {
 			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },

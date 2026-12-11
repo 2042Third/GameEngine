@@ -364,7 +364,8 @@ editor started with `--no-gpu` (use `--headless`):
 
 **New game from scratch**: start from the `basic3d` template. It saves a lit start scene `Scenes/Main.stscene` (set as
 the start scene) with "Main Camera" (primary, with an audio listener, at (0, 2, 6) looking at the origin), "Sun" (a
-directional light with shadows), "Sky" (a procedural sky light), "Ground" (a 20 x 20 plane with the dark stone material
+directional light with shadows), "Sky" (a procedural sky light), "Height Fog" (a faint haze), "Ground" (a 1 km plane that
+reaches the horizon, with the dark stone material
 `Materials/Ground.stmat`, which the template adds to the project, and a static `BoxCollider` whose top is the plane at y = 0,
 so dynamic bodies and character controllers stand on it) and "Post Process"; the result names it in `startScene`. Without
 `template` the project is `empty` (no scene; build and save one yourself).
@@ -384,7 +385,12 @@ sun with `component.set` (find their IDs with `entity.find {"name": "Main Camera
 keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in the background, a few frames; one undo
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
-section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is. An emissive
+section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
+(`{"untilSettled": true}`: again until the pictures settle, at most 8 bakes, only the last written; a `warning` in the
+result means eight bakes did not settle them). Every room needs a reflection probe, else
+the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
+makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
+fits an existing one. An emissive
 panel (a box or plane with an emissive material) lights the room only through GI until it is made a light:
 `lighting.makeAreaLight {"entity": <id>, "side"?: "auto" | "+X" | ... | "-Z", "twoSided"?, "castShadows"?, "offset"?}`
 adds a child Rect Light on its face with its luminance and size and tags the panel `LightSurface` (one undo step;

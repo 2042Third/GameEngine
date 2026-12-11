@@ -3422,7 +3422,7 @@ namespace Strata
 		if (m_GIFrame)
 			PrepareGlobalIllumination(renderScene, assets, camera, options);
 		// After the materials' lookups (which a still frame replays): the probes' captures, and the conversions of the frame.
-		if (!GatherReflectionProbes(scene, camera))
+		if (!GatherReflectionProbes(scene, camera, options.ReflectionProbeCaptures))
 			degraded = true;
 		GatherDraws(renderScene, camera, !m_GPUDrivenFrame);
 		// Glass reads a copy of the frame before its transparent surfaces; without one it would show black behind it.

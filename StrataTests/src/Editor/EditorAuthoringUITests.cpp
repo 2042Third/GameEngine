@@ -672,6 +672,55 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK(icon(group) == Icons::Folder);
 	}
 
+	TEST_CASE("Create > Room Probe at the 3D cursor makes, fits and selects the probe, then bakes it until settled")
+	{
+		AuthoringEditor editor;
+		// A closed room of 6 x 3 x 6 m inside, its floor at y = 0 around x = 40, the 3D cursor on its floor.
+		const glm::vec3 room(40.0f, 0.0f, 0.0f);
+		const auto box = [&editor, &room](const char* name, const glm::vec3& low, const glm::vec3& high)
+		{
+			const glm::vec3 center = room + 0.5f * (low + high);
+			const glm::vec3 size = high - low;
+			editor.Run("entity.create", { { "name", name }, { "components", {
+				{ "Transform", { { "Translation", { center.x, center.y, center.z } }, { "Scale", { size.x, size.y, size.z } } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } });
+		};
+		box("Floor", { -3.2f, -0.2f, -3.2f }, { 3.2f, 0.0f, 3.2f });
+		box("Ceiling", { -3.2f, 3.0f, -3.2f }, { 3.2f, 3.2f, 3.2f });
+		box("West", { -3.2f, 0.0f, -3.0f }, { -3.0f, 3.0f, 3.0f });
+		box("East", { 3.0f, 0.0f, -3.0f }, { 3.2f, 3.0f, 3.0f });
+		box("North", { -3.2f, 0.0f, -3.2f }, { 3.2f, 3.0f, -3.0f });
+		box("South", { -3.2f, 0.0f, 3.0f }, { 3.2f, 3.0f, 3.2f });
+		editor.Context().GetSceneCursor().Position = room + glm::vec3(1.0f, 0.0f, -1.0f);
+		editor.Context().GetSceneCursor().Visible = true;
+		editor.Frames(1);
+
+		const size_t before = editor.UndoPosition();
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		REQUIRE(editor.Click("Create.Room Probe"));
+		editor.Frames(2);
+		// Made a meter above the cursor and fitted (one undo step), then selected as every Create item, its box at the walls.
+		CHECK(editor.UndoPosition() == before + 1);
+		const Entity probe = editor.Context().GetPrimarySelection();
+		REQUIRE(probe);
+		CHECK(probe.GetName() == "Room Probe");
+		REQUIRE(probe.HasComponent<ReflectionProbeComponent>());
+		const glm::vec3 center = probe.GetComponent<TransformComponent>().Translation;
+		CHECK(center.x == doctest::Approx(room.x).epsilon(0.01));
+		CHECK(center.y == doctest::Approx(1.5f).epsilon(0.01));
+		CHECK(probe.GetComponent<ReflectionProbeComponent>().BoxProjection);
+		// Its bake until settled (lighting.bakeProbes, through the runner; without a GPU here it fails and changes nothing).
+		const auto& journal = editor.Context().GetJournal().GetEntries();
+		const auto bake = std::find_if(journal.rbegin(), journal.rend(), [](const CommandJournalEntry& entry) { return !entry.Event; });
+		REQUIRE(bake != journal.rend());
+		CHECK(bake->Command == "lighting.bakeProbes");
+		CHECK(bake->Source == CommandSource::UI);
+		CHECK(bake->Parameters["entities"] == nlohmann::json::array({ UUIDToJson(probe.GetUUID()) }));
+		CHECK(bake->Parameters["untilSettled"] == true);
+		CHECK(editor.UndoPosition() == before + 1);
+		editor.Context().GetSceneCursor().Visible = false;
+	}
+
 	TEST_CASE("The create button and a row's context menu create entities")
 	{
 		AuthoringEditor editor;
@@ -695,6 +744,21 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const ComponentInfo* rectInfo = ComponentRegistry::Find("RectLight");
 		REQUIRE(rectInfo);
 		CHECK(std::string(UI::GetComponentIcon(*rectInfo)) == Icons::LampCeiling);
+		// A Room Probe follows the lights: lighting.addRoomProbe a meter off the surface a preset would rest on (with no mesh in
+		// the scene, the view's pivot; no room surrounds it, so nothing is made).
+		const size_t beforeRoomProbe = editor.UndoPosition();
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		REQUIRE(editor.Click("Create.Room Probe"));
+		editor.Frames(2);
+		CHECK(editor.UndoPosition() == beforeRoomProbe);
+		const auto& journal = editor.Context().GetJournal().GetEntries();
+		const auto roomProbe = std::find_if(journal.rbegin(), journal.rend(), [](const CommandJournalEntry& entry) { return !entry.Event; });
+		REQUIRE(roomProbe != journal.rend());
+		CHECK(roomProbe->Command == "lighting.addRoomProbe");
+		CHECK(roomProbe->Source == CommandSource::UI);
+		REQUIRE(roomProbe->Parameters["position"].is_array());
+		CHECK(roomProbe->Parameters["position"][1].get<float>() == doctest::Approx(editor.Context().GetViewport().GetCamera().GetTarget().y + 1.0f));
+		CHECK(roomProbe->Parameters["bake"] == false);
 
 		// A right click selects the row and opens its menu.
 		editor.Pause();
@@ -1638,14 +1702,30 @@ TEST_SUITE("Editor.UI.Inspector")
 		REQUIRE(lastCommand());
 		CHECK(lastCommand()->Command == "lighting.bakeProbes");
 		CHECK(lastCommand()->Source == CommandSource::UI);
-		CHECK(lastCommand()->Parameters.empty());
+		CHECK(lastCommand()->Parameters == nlohmann::json { { "untilSettled", true } });
 		editor.Context().Select(*UUIDFromJson(probe));
 		editor.Frames(2);
+		// Bake: until settled; Bake once: a single bake.
 		REQUIRE(editor.Click("Inspector.ReflectionProbe.Bake"));
 		editor.Frames(2);
 		REQUIRE(lastCommand());
 		CHECK(lastCommand()->Command == "lighting.bakeProbes");
 		CHECK(lastCommand()->Parameters["entities"] == nlohmann::json::array({ probe }));
+		CHECK(lastCommand()->Parameters["untilSettled"] == true);
+		REQUIRE(editor.Click("Inspector.ReflectionProbe.BakeOnce"));
+		editor.Frames(2);
+		REQUIRE(lastCommand());
+		CHECK(lastCommand()->Command == "lighting.bakeProbes");
+		CHECK(lastCommand()->Parameters == nlohmann::json { { "entities", nlohmann::json::array({ probe }) } });
+		// Fit to Room (lighting.fitProbe: here no room surrounds it, so it fails, changes nothing and bakes nothing).
+		const size_t beforeFit = editor.UndoPosition();
+		REQUIRE(editor.Click("Inspector.ReflectionProbe.Fit"));
+		editor.Frames(2);
+		REQUIRE(lastCommand());
+		CHECK(lastCommand()->Command == "lighting.fitProbe");
+		CHECK(lastCommand()->Source == CommandSource::UI);
+		CHECK(lastCommand()->Parameters["entity"] == probe);
+		CHECK(editor.UndoPosition() == beforeFit);
 		editor.Context().ClearSelection();
 		editor.Frames(2);
 

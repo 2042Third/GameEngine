@@ -57,10 +57,10 @@ namespace Strata
 		bool HasStartScene(std::string_view id);
 		// Adds the template's entities to a scene. "basic3d": a primary "Main Camera" (with an audio listener) at (0, 2, 6)
 		// looking at the origin, a "Sun" directional light (the Clear sky preset's: 120,000 lux above the air, shadows of a
-		// 0.53 degree sun) shining from GetBasic3DSunDirection, a "Sky" with the physical atmosphere (the Clear preset's), a
-		// 20 x 20 "Ground" plane with the assets' ground material, and a "Post Process" entity (Filmic, automatic exposure with
-		// the start scene's compensation, TAA; the rest of the look the component's defaults). "empty" adds nothing. False for
-		// an unknown id.
+		// 0.53 degree sun) shining from GetBasic3DSunDirection, a "Sky" with the physical atmosphere (the Clear preset's,
+		// its ground's albedo the stone's), a faint "Height Fog", a 1 km "Ground" plane with the assets' ground material, and a
+		// "Post Process" entity (Filmic, automatic exposure with the start scene's compensation, TAA; the rest of the look the
+		// component's defaults). "empty" adds nothing. False for an unknown id.
 		bool Populate(std::string_view id, Scene& scene, const TemplateAssets& assets = {});
 		// Whether the template's scene uses TemplateAssets::GroundMaterial.
 		bool UsesGroundMaterial(std::string_view id);

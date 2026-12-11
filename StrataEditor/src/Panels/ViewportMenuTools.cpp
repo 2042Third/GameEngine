@@ -44,7 +44,7 @@ namespace Strata
 		{
 			ImGui::TextDisabled("Create");
 			ImGui::Separator();
-			SceneHierarchyPanel::DrawCreateMenu(context.GetEditor(), context.Panel.Commands, UUID::Null(), {}, surface);
+			SceneHierarchyPanel::DrawCreateMenu(context.GetEditor(), context.Panel.Commands, context.Panel.Runner, UUID::Null(), {}, surface);
 		}
 
 	}
