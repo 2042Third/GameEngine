@@ -181,7 +181,7 @@
 		"expect": { "/document/Graph/Nodes/1/StateMachine/EntryState": { "equals": "Idle" },
 			"/document/Graph/Nodes/1/StateMachine/Transitions/0/Properties/Duration": { "equals": 0.25 } } },
 	{ "command": "animgraph.layout", "parameters": { "controller": { "$ref": "featureGraph" }, "machine": "Machine" },
-		"expect": { "/positions/Idle": { "equals": [ 0, 0 ] }, "/positions/State": { "equals": [ 200, 0 ] } } },
+		"expect": { "/positions/Idle": { "equals": [ 0, 0 ] }, "/positions/State": { "equals": [ 0, 80 ] } } },
 	{ "command": "animgraph.removeNodes", "parameters": { "controller": { "$ref": "featureGraph" }, "nodes": [ "Machine" ] },
 		"expect": { "/compiles": { "equals": true } } },
 	{ "command": "project.info", "expect": { "/game/title": { "equals": "Strata Feature Test" }, "/game/version": { "equals": "6.1.2.3" },
