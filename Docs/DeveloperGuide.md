@@ -7329,9 +7329,10 @@ probe-field levels and local lights follow.
   - **Movers** (`GIHistoryRegion`, t61, at most `c_GIMaxHistoryRegions`): around the bounds of a mover that moved since
     the frame before, here and where it was, n is at most as long as the probe's own noise needs, (r /
     `c_GIHistoryMoverNoise`)^2 for a face's frame-to-frame spread r over its light, at least `c_GIHistoryMoverFrames`
-    (8; wave 10, GI-1: with 3 the cascades' one set of rays a frame showed around a mover as notches, and the Cornell
-    box's sliding box stepped the floor before it by 4.25% in second differences, 3.61% at 8, its stop and hand-over
-    within their bounds), rising to the frame's longest from 2 to 6 spacings away (`c_GIHistoryMoverReach`). A mover
+    (3; wave 10, GI-1, measured 8 and did not keep it: the Cornell box's sliding box went from 4.25% to 3.61% in second
+    differences, but under an open sky they tripled, 0.53% to 1.54% beside a moving prop and 0.50% to 1.45% for a prop
+    that stops, and the moving red box's bounce rose from 1.07 to 1.19 times the resting one's, near its bound of 1.25),
+    rising to the frame's longest from 2 to 6 spacings away (`c_GIHistoryMoverReach`). A mover
     keeps its region for `c_GIHistoryMoverRestFrames` (8) frames after it stopped (a running mean forgets as 1 / n: a
     history that grew while the shade came would keep a share of the approach for as long again), and so does a mover
     handed over to the static layer at the end of its rest, while any fade runs and 8 frames after (the static voxels'
@@ -7673,9 +7674,9 @@ probe-field levels and local lights follow.
   without the history), while it waits no frame steps a point by more than 3% (2.3%), through the handover no frame
   steps a point by more than 32% (8.5%; 27.6% without the history) nor does a point leave the range between the two
   forms' by more than 18% of its light (14.9%), faded it is a fresh renderer's within 0.67% (0.45%: the turns' weights
-  in histories of other lengths), and while it moves steadily the points' largest second difference stays under 5.4%
-  (3.6%, 4.3% with movers' histories of 3 frames; 19.1% without the history, before its leading face: a bound on a known
-  fault, What it cannot do)),
+  in histories of other lengths), and while it moves steadily the points' largest second difference stays under 6.4%
+  (4.3%; 3.6% with movers' histories of at least 8 frames, not kept; 19.1% without the history, before its leading face: a
+  bound on a known fault, What it cannot do)),
   `GlobalIllumination`'s "A moved object leaves no trace", `Renderer.VoxelClipmap`'s "A moving proxy is listed for the
   dynamic layer, and nothing is while nothing moves", "A proxy that rested stays in the dynamic layer until its regions
   are taken", "Movers past the
@@ -7818,7 +7819,7 @@ probe-field levels and local lights follow.
   in one frame under a fade (a probe the resting object had moved off its surface would step in the frame the object
   starts). It is the movers' next step, with the fractions below. Measured in wave 10 (GI-1) and not kept: placement on
   the static voxels alone, the layer only lowering validity, brought the closed room's second difference to 1.83% (3.61%
-  with the history's floor of 8 frames alone, 4.25% in 0.9.0), but the hand-overs broke as foreseen: the static layer
+  with a history's floor of 8 frames alone, also not kept, 4.25% in 0.9.0), but the hand-overs broke as foreseen: the static layer
   loses a starting prop in one frame, so a prop that starts stepped its points by 10.8% (bound 1%), a moving prop shaded
   the ground beside it 1.38 times as much as at rest (bound 1.15) and the hand-over left the forms' range by 7.7-9%
   (bound 4.5%). Its patch lies with the wave's plan (`captures/gi-1/p4a-static-placement.patch`). One lead was ruled out
