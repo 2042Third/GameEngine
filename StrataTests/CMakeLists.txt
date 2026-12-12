@@ -321,10 +321,16 @@ if(STRATA_TESTS_HAVE_EVERY_MODULE)
 	set_tests_properties(StrataTests.FeatureTest PROPERTIES LABELS "feature")
 endif()
 
+# The GI suites trace reference images on the CPU and take as long in Debug as every other GPU suite together: they run in
+# a CTest of their own beside StrataTests.GPU, so that ctest -j keeps the GPU label within one GPU-lock hold.
 add_test(NAME StrataTests.GPU
-	COMMAND StrataTests --test-suite=GPU* --no-intro=true
+	COMMAND StrataTests --test-suite=GPU* --test-suite-exclude=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU PROPERTIES LABELS "gpu")
+add_test(NAME StrataTests.GPU.GlobalIllumination
+	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
+	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
 
 # The Dock icon (Platform.DockIcon) needs the window server but no GPU: a test of its own on the Mac, labelled gpu like the
 # other tests that need a display.

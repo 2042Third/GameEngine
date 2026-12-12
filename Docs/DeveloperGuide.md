@@ -419,7 +419,9 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 ### Shards, sweeps and locks
 
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
-  `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
+  `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`; the GI suites `GPU.SceneRenderer.GlobalIllumination*`,
+  which trace reference images and take as long in Debug as the other `GPU*` suites together, run in
+  `StrataTests.GPU.GlobalIllumination` beside `StrataTests.GPU`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
   LoaderFaults, Renderer, Network, Samples, VFX, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets,
   EditorUIPanels, EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration,
