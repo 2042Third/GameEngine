@@ -14,7 +14,9 @@
 #include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
+#include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -385,6 +387,73 @@ TEST_SUITE("Editor.RoomFit")
 		CHECK_FALSE(notAProbe.Success);
 		CHECK(notAProbe.ErrorKind == EditorCommandError::InvalidParameters);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
+	}
+
+	TEST_CASE("Fit to Room waits for a mesh still loading and is refused while playing, changing nothing")
+	{
+		// Meshes not loaded yet: the rays meet their bounds (RenderScene's placeholder boxes), which are no surfaces to fit to.
+		RoomHarness harness("RoomFitLoading");
+		BuildRoom1(harness);
+		Scene& scene = harness.GetScene();
+		const AssetHandle unknown = UUID(0x5EEDF00Dull);
+		for (const entt::entity handle : scene.GetRegistry().view<MeshRendererComponent>())
+			scene.GetRegistry().patch<MeshRendererComponent>(handle, [unknown](MeshRendererComponent& renderer) { renderer.Mesh = unknown; });
+		const std::string probe = harness.AddProbe({ -2.0f, 3.0f, 0.4f });
+		const RoomFit::FitResult fit = RoomFit::FitProbe(scene, harness.Find(probe));
+		CHECK(fit.Loading);
+		CHECK_FALSE(fit.Box);
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		const EditorCommandResult loading = harness.Try("lighting.fitProbe", { { "entity", probe } });
+		CHECK_FALSE(loading.Success);
+		CHECK(loading.Error.find("still loading") != std::string::npos);
+		CHECK(loading.Error.find("fit it again once it has loaded") != std::string::npos);
+		CHECK(harness.Find(probe).GetComponent<ReflectionProbeComponent>().Extents == glm::vec3(5.0f));
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps);
+
+		// While playing both commands are refused before anything is fitted or made.
+		RoomHarness playing("RoomFitPlaying");
+		BuildRoom1(playing);
+		const std::string edited = playing.AddProbe({ -2.0f, 3.0f, 0.4f });
+		const size_t entities = playing.GetScene().GetRegistry().view<IDComponent>().size();
+		const size_t playSteps = playing.Context.GetUndoStack().GetPosition();
+		playing.Run("play.start");
+		REQUIRE(playing.Context.IsPlaying());
+		const EditorCommandResult fitPlaying = playing.Try("lighting.fitProbe", { { "entity", edited } });
+		CHECK_FALSE(fitPlaying.Success);
+		CHECK(fitPlaying.Error.find("Stop playing first") != std::string::npos);
+		const EditorCommandResult addPlaying = playing.Try("lighting.addRoomProbe", { { "position", { -2.0, 3.0, 0.4 } }, { "bake", false } });
+		CHECK_FALSE(addPlaying.Success);
+		CHECK(addPlaying.Error.find("Stop playing first") != std::string::npos);
+		playing.Run("play.stop");
+		CHECK(playing.GetScene().GetRegistry().view<IDComponent>().size() == entities);
+		CHECK(playing.Find(edited).GetComponent<ReflectionProbeComponent>().Extents == glm::vec3(5.0f));
+		CHECK(playing.Context.GetUndoStack().GetPosition() == playSteps);
+	}
+
+	TEST_CASE("Fit to Room assumes a wall 0.2 m thick when the ray back from beyond it meets only other things")
+	{
+		// Panels 2 cm thick stand behind Room 1's 0.3 m east wall, 0.1 m apart. The ray back from a meter beyond the wall's inner
+		// surface passes up to four other things: past four panels it still finds the wall's far side, past five it gives up and
+		// assumes 0.2 m, which makes the thinnest wall and so the blend.
+		for (const int panels : { 4, 5 })
+		{
+			CAPTURE(panels);
+			RoomHarness harness(fmt::format("RoomFitPanels{}", panels));
+			BuildRoom1(harness);
+			for (int panel = 0; panel < panels; panel++)
+			{
+				const float x = 6.4f + 0.1f * static_cast<float>(panel);
+				harness.AddBox({ x, 0.0f, -6.3f }, { x + 0.02f, 4.0f, 6.3f }, "Panel");
+			}
+			const std::string probe = harness.AddProbe({ -2.0f, 1.5f, -3.0f });
+			const nlohmann::json fit = harness.Run("lighting.fitProbe", { { "entity", probe } });
+			REQUIRE(fit["faces"].size() == 6);
+			CHECK(fit["faces"][0]["face"] == "+X");
+			const float thickness = fit["faces"][0]["thickness"].get<float>();
+			const float expected = panels == 4 ? 0.3f : RoomFit::c_AssumedThickness;
+			CHECK(thickness == doctest::Approx(expected).epsilon(0.01));
+			CHECK(fit["blendDistance"].get<float>() == doctest::Approx(RoomFit::c_BlendShare * 0.5f * std::min(expected, 0.3f)).epsilon(0.01));
+		}
 	}
 
 	TEST_CASE("lighting.addRoomProbe makes a fitted probe in one undo step, and nothing where Fit to Room fails")
