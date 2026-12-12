@@ -1344,8 +1344,8 @@ namespace Strata
 			"data as color; with usage and expected), fixed by asset.setImportSettings importing the texture as the slot reads it; kind "
 			"\"grayscaleShared\", a grayscale texture in two or more of the roughness, metallic and occlusion maps whose factors let it show "
 			"(Metallic above 0...), which then all read the same values (with properties, the maps naming it, and keep, the one its name says it "
-			"belongs in), fixed by a material.set clearing the others (and putting a Roughness or Metallic of 1 back to its default). Whether a texture is grayscale is known once it is loaded: the answer waits for that (then warningsPending: true if it "
-			"never loaded).",
+			"belongs in), fixed by a material.set clearing the others (and putting a Roughness or Metallic of 1 back to its default). Whether a "
+			"texture is grayscale is known once it is loaded: the answer waits for that (then warningsPending: true if it never loaded).",
 			ObjectSchema({ { "material", AssetSchema("Material: handle, path or Builtin/DefaultMaterial") } }, { "material" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
