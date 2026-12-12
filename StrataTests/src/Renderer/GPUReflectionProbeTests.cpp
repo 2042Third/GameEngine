@@ -100,6 +100,40 @@ namespace
 		return glm::vec3(ToLinear(color.r), ToLinear(color.g), ToLinear(color.b));
 	}
 
+	// The irradiance over pi a surface facing `normal` receives from the radiance `radiance` gives, integrated by brute force over
+	// the directions of an equirectangular grid `width` texels across (CreateCapture's), each weighted by its solid angle and
+	// clamped cosine.
+	glm::vec3 IntegrateIrradiance(const std::function<glm::vec3(const glm::vec3&)>& radiance, const glm::vec3& normal, uint32_t width)
+	{
+		const uint32_t height = width / 2;
+		const double rowAngle = glm::pi<double>() / static_cast<double>(height);
+		const double columnAngle = glm::two_pi<double>() / static_cast<double>(width);
+		glm::dvec3 sum(0.0);
+		for (uint32_t y = 0; y < height; y++)
+		{
+			const double theta = (static_cast<double>(y) + 0.5) * rowAngle;
+			for (uint32_t x = 0; x < width; x++)
+			{
+				const double phi = ((static_cast<double>(x) + 0.5) / static_cast<double>(width) - 0.5) * glm::two_pi<double>();
+				const glm::dvec3 direction(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
+				const double cosine = glm::dot(glm::dvec3(normal), direction);
+				if (cosine > 0.0)
+					sum += glm::dvec3(radiance(glm::vec3(direction))) * (cosine * std::sin(theta) * rowAngle * columnAngle);
+			}
+		}
+		return glm::vec3(sum / glm::pi<double>());
+	}
+
+	// The rotation that turns +Z into the unit vector `normal`.
+	glm::quat RotationFromZ(const glm::vec3& normal)
+	{
+		const glm::vec3 z(0.0f, 0.0f, 1.0f);
+		const float cosine = glm::dot(z, normal);
+		if (cosine < -0.9999f)
+			return glm::angleAxis(glm::pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		return glm::normalize(glm::quat(1.0f + cosine, glm::cross(z, normal)));
+	}
+
 	void RunFrame(GPUContext& gpu, const Ref<AssetManagerBase>& manager, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera)
 	{
 		AssetManager::SetActive(manager);
@@ -497,6 +531,100 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 			}
 		}
 		CHECK(compared > 100);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A probe's irradiance is the brute-force integral of a capture lit through a small window")
+	{
+		// A room's capture holds nearly all its light in its window. Spherical harmonics of bands 0 to 2 rang there: the
+		// surfaces facing away from the window read 1.5 to 2.5 times their light (DeveloperGuide "Reflections"). A matte cube's
+		// face turned toward each direction, seen head-on in the diffuse view, reads the probe's irradiance over pi times the
+		// diffuse share the same face reads under a uniform capture of radiance 1 (the white furnace, the same for every
+		// direction and as the sky's irradiance map gives it); divided by that, it must be within 10% of the integral.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		constexpr uint32_t width = 512;
+		// A window 24 degrees wide and 20 high toward +X, from the horizon up, of radiance 30; walls 0.04, the floor 0.06.
+		const auto window = [](const glm::vec3& direction)
+		{
+			const float elevation = glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f)));
+			const float azimuth = glm::degrees(std::atan2(direction.z, direction.x));
+			if (std::abs(azimuth) < 12.0f && elevation >= 0.0f && elevation <= 20.0f)
+				return glm::vec3(30.0f);
+			return glm::vec3(direction.y < 0.0f ? 0.06f : 0.04f);
+		};
+		const auto uniform = [](const glm::vec3&) { return glm::vec3(1.0f); };
+		const AssetHandle windowCapture = assets.Add(CreateCapture(window, width), "Window");
+		const AssetHandle furnaceCapture = assets.Add(CreateCapture(uniform, width), "Furnace");
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Metallic = 0.0f;
+		matte.Roughness = 1.0f;
+		const AssetHandle material = assets.AddMaterial(matte);
+
+		Scene skyLit;
+		AddNeutralPostProcess(skyLit);
+		SkyLightComponent& sky = skyLit.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+		sky.EnvironmentMap = furnaceCapture;
+		sky.ShowBackground = false;
+		Entity skyCube = AddMesh(skyLit, BuiltinAssets::CubeMesh, material, glm::vec3(0.0f), "Cube");
+		Scene probeLit;
+		AddNeutralPostProcess(probeLit);
+		Entity probe = AddProbe(probeLit, windowCapture, glm::vec3(0.0f), glm::vec3(10.0f));
+		Entity cube = AddMesh(probeLit, BuiltinAssets::CubeMesh, material, glm::vec3(0.0f), "Cube");
+
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		SceneRenderOptions options;
+		options.LightingView = SceneLightingView::Diffuse;
+		options.HDROutput = true;
+		options.PreExposure = 1.0f;
+		// The diffuse view's light at the image's center (a 3 x 3 mean): the face turned toward `normal`, seen along it.
+		const auto measure = [&](Scene& scene, Entity face, const glm::vec3& normal)
+		{
+			face.GetComponent<TransformComponent>().Rotation = RotationFromZ(normal);
+			face.MarkModified<TransformComponent>();
+			REQUIRE(renderer.Render(scene, LookAt(normal * 3.0f, glm::vec3(0.0f)), nullptr, options));
+			ReadbackImage image;
+			REQUIRE(Strata::Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			glm::vec3 sum(0.0f);
+			for (uint32_t y = c_Size / 2 - 1; y <= c_Size / 2 + 1; y++)
+			{
+				for (uint32_t x = c_Size / 2 - 1; x <= c_Size / 2 + 1; x++)
+					sum += glm::vec3(ReadHalfTexel(image, x, y));
+			}
+			return sum / 9.0f;
+		};
+
+		// The six axes, which a room's walls, floor and ceiling face, then directions between them.
+		const glm::vec3 normals[] = { { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+			{ 0.0f, 0.0f, -1.0f }, glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f)), glm::normalize(glm::vec3(1.0f, 0.0f, 1.0f)),
+			glm::normalize(glm::vec3(-1.0f, 1.0f, 1.0f)), glm::normalize(glm::vec3(1.0f, -1.0f, -1.0f)), glm::normalize(glm::vec3(0.5f, 1.0f, -1.0f)),
+			glm::normalize(glm::vec3(-1.0f, -0.3f, 0.4f)) };
+		for (const glm::vec3& normal : normals)
+		{
+			CAPTURE(normal.x);
+			CAPTURE(normal.y);
+			CAPTURE(normal.z);
+			probe.GetComponent<ReflectionProbeComponent>().Capture = furnaceCapture;
+			const glm::vec3 furnace = measure(probeLit, cube, normal);
+			CHECK(renderer.GetStats().ReflectionProbes == 1);
+			const glm::vec3 skyFurnace = measure(skyLit, skyCube, normal);
+			REQUIRE(furnace.g > 0.1f);
+			// The white furnace: a uniform capture gives the probe's light exactly as the sky's irradiance map gives it. Relative
+			// tolerances (scale 0): Approx's default scale of 1 would make them absolute for values under 1.
+			CHECK(furnace.g == doctest::Approx(skyFurnace.g).epsilon(0.02).scale(0.0));
+
+			probe.GetComponent<ReflectionProbeComponent>().Capture = windowCapture;
+			const glm::vec3 lit = measure(probeLit, cube, normal);
+			CHECK(renderer.GetStats().ReflectionProbes == 1);
+			const glm::vec3 expected = IntegrateIrradiance(window, normal, width);
+			const float measured = lit.g / furnace.g;
+			CAPTURE(lit.g);
+			CAPTURE(furnace.g);
+			CHECK(measured == doctest::Approx(expected.g).epsilon(0.1).scale(0.0));
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

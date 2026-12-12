@@ -8489,9 +8489,25 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   surfaces inside its influence box (`Extents`, half sizes along the entity's axes, times its scale): their specular
   reflections from its prefiltered cube (box-projected with `BoxProjection`: the reflected ray meets the box's faces and
   the lookup goes from the box's center, where the capture was taken, to that point, so walls near the faces reflect
-  where they are) and their diffuse light from its irradiance (9 RGB spherical-harmonic coefficients), both times
-  `Intensity`. Inside the box the probe fades out over `BlendDistance` before the faces; the sky (or the constant
-  ambient) fills in what probes leave. Probes are not captured at run time: their captures are baked in the editor.
+  where they are) and their diffuse light from its irradiance cube (below), both times `Intensity`. Inside the box the
+  probe fades out over `BlendDistance` before the faces; the sky (or the constant ambient) fills in what probes leave.
+  Probes are not captured at run time: their captures are baked in the editor.
+- **A probe's irradiance** is a cube of `RenderData::c_ReflectionProbeIrradianceSize` (17) texels across per slot
+  (RGBA16F, an array beside the prefiltered cubes, scene set SRV 53), sampled by the surface's normal with the seamless
+  bilinear filter (`EvaluateProbeIrradiance`). `IBL/ProbeIrradiance.comp` integrates it by brute force, a work group per
+  texel over every texel of the capture's cube at its 32-texel level (2.8 degrees each: 2 at 128, 3 at 256), each
+  weighted by its solid angle and clamped cosine and divided by the cosines' sum, so a uniform capture gives itself
+  exactly (the white furnace). Why not spherical harmonics, as until 0.10.0: a room's capture holds nearly all its light
+  in its window (the brightest 1% of Room 1's texels carry 90%), and bands 0 to 2 of so small a source ring: the
+  surfaces facing away from the window (the window wall, the ceiling) read 1.35 to 2.3 times the brute-force integral,
+  up to 1.5 stops. Sloan's windows (Hanning, Lanczos sigma factors) only trade that for a wider lobe: on the audit
+  captures they left the dark axes 2.3 to 4.5 times over and the window-facing wall 6 to 29% under. The cube's size is
+  odd so a texel's center lies on each axis, which walls, floors and ceilings face: those read the integral itself;
+  between texels the filter interpolates within 0.6 to 6.6% at the 95th percentile of all directions in the audit and
+  synthetic window captures (16 texels read 12% over on an axis beside a window's edge; 32 cost four times the work for
+  2%). 10.7 million terms a conversion; 13.5 KiB a slot. `GPU.SceneRenderer.ReflectionProbes` checks a capture lit
+  through a small window against the brute-force integral (12 directions within 10%) and the furnace against the sky's
+  irradiance map (2%).
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -8555,7 +8571,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   the row's size with its levels (the capture's level 0 for 256 faces of a 1024x512 capture, level 1 for 128: no re-bake),
   `IBL/Prefilter.comp` into the slot's six levels (`RendererQuality::GetProbePrefilterSamples`: 256 samples, 128 for levels
   1 and 2 at 256, so a conversion at 256 filters 2.1 times the samples of one at 128, not 4), `IBL/ProbeIrradiance.comp`
-  (one work group over the cube's 32-texel level: 2 at 128, 3 at 256) into the slot's coefficients in the probe buffer.
+  into the slot's irradiance cube (above).
   With `SpreadLightingUpdates` (`c_ReflectionProbeConversionsPerFrame`, 2) at most two captures convert per frame and a
   probe waiting for its capture lights nothing meanwhile; without it (captures, thumbnails, the bake) every loaded one
   converts in the frame. After `SetQuality` changed the resolution (nothing is released then, and the change alone returns
@@ -8564,8 +8580,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   spread as always (a capture that dropped to its tail streams in whole first), and the new cubes take over in the frame that
   converts the last of them, so the boxes in view never fall to the sky; every probe in view counts as pending until then,
   and the others wait for the takeover. A probe out of view at the change converts when it comes into view, as on its first
-  appearance. Two conversions take at most 0.46 ms of `GPU.Reflections` at 128 and 0.38 ms at 256
-  on the reference machine's temporary memory (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
+  appearance. Two conversions take at most 0.49 ms of `GPU.Reflections` at 128 and 0.42 ms at 256 (0.45 and 0.39 with the
+  spherical harmonics before 0.10.0, in the same session) on the reference machine's temporary memory
+  (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
   target 2 ms; the stage holds only the conversions, and an unmeasured pass of each first changes neither reading). The
   conversions leave most of the GPU idle, so their time follows each texel's chain of prefilter samples, not their
   total: 1,280 at 128 (256 on each of levels 1 to 5) and 1,024 at 256 (128 on levels 1 and 2). With 256 on every level, 256

@@ -1,29 +1,30 @@
 #include "Include/Common.slang"
 
-#include "Include/Common.slang"
-#include "Include/SphericalHarmonics.slang"
+#include "Include/IBL.slang"
 
-// Projects a reflection probe's capture (a level of the cube it was converted into) onto the real spherical harmonics of
-// bands 0 to 2 and writes its slot's irradiance coefficients: each radiance coefficient times the clamped cosine's band
-// factor (1, 2/3, 1/4 of pi, over pi), so that EvaluateProbeIrradiance gives the irradiance over pi. One work group.
+// A reflection probe's irradiance cube: for each texel of the slot's small cube (OutputSize across), the irradiance over pi a
+// surface facing the texel's direction receives from the capture, integrated over every texel of a level of the cube the
+// capture was converted into (SourceSize across) by brute force, each weighted by its solid angle and clamped cosine. The sum
+// is divided by the cosines' own sum (pi up to the texels' discretization), so a uniform capture gives itself exactly (the
+// white furnace). Spherical harmonics of bands 0 to 2 cannot hold a capture whose light comes through a small window: they
+// rang 1 to 1.5 stops over the truth on the surfaces facing away from it (DeveloperGuide "Reflections", probe irradiance).
+// A work group per output texel (OutputSize x OutputSize x 6 groups).
 
 #define ST_GROUP_SIZE 64u
-#define ST_REFLECTION_PROBE_SH 9u
 
 Texture2DArray<float4> u_Source : register(t0);
-RWStructuredBuffer<float4> o_ProbeIrradiance : register(u0);
+[vk::image_format("rgba16f")] RWTexture2DArray<float4> o_Irradiance : register(u0); // The slot's six faces
 
 struct Parameters
 {
 	uint SourceSize;
-	uint Slot;
+	uint OutputSize;
 	uint Padding0;
 	uint Padding1;
 };
 [[vk::push_constant]] ConstantBuffer<Parameters> u_Parameters;
 
-groupshared float3 s_Sums[ST_GROUP_SIZE][9];
-groupshared float s_Weights[ST_GROUP_SIZE];
+groupshared float4 s_Sums[ST_GROUP_SIZE];
 
 // The direction through a texel's center of cube face `face` (+X, -X, +Y, -Y, +Z, -Z), unnormalized, as IBL.slang lays faces out.
 float3 FaceDirection(float2 st, uint face)
@@ -42,12 +43,12 @@ float3 FaceDirection(float2 st, uint face)
 void st_Main()
 {
 	uint thread = st_LocalInvocationIndex;
+	uint3 output = st_WorkGroupID;
+	float3 normal = CubeTexelDirection(output.xy, output.z, u_Parameters.OutputSize);
 	uint size = u_Parameters.SourceSize;
 	uint texels = size * size * 6u;
-	float3 sums[9];
-	for (uint index = 0u; index < 9u; index++)
-		sums[index] = float3(0.0);
-	float weight = 0.0;
+	// rgb: the radiance times the solid angle and the cosine, w: the solid angle times the cosine.
+	float4 sum = float4(0.0);
 	for (uint texel = thread; texel < texels; texel += ST_GROUP_SIZE)
 	{
 		uint face = texel / (size * size);
@@ -55,34 +56,28 @@ void st_Main()
 		uint2 xy = uint2(inFace % size, inFace / size);
 		float2 st = (float2(xy) + 0.5) / float(size) * 2.0 - 1.0;
 		float3 direction = FaceDirection(st, face);
-		// The texel's solid angle: its area on the face over the cube of its distance from the center.
 		float distanceSquared = dot(direction, direction);
-		float solidAngle = (4.0 / float(size * size)) / (distanceSquared * sqrt(distanceSquared));
-		float3 radiance = u_Source.Load(int4(int3(xy, face), 0)).rgb;
-		float basis[9];
-		ProbeSHBasis(direction * (1.0 / sqrt(distanceSquared)), basis);
-		for (uint index = 0u; index < 9u; index++)
-			sums[index] += radiance * (basis[index] * solidAngle);
-		weight += solidAngle;
+		float inverseDistance = 1.0 / sqrt(distanceSquared);
+		float cosine = dot(normal, direction) * inverseDistance;
+		if (cosine <= 0.0)
+			continue;
+		// The texel's solid angle: its area on the face over the cube of its distance from the center.
+		float solidAngle = (4.0 / float(size * size)) * inverseDistance / distanceSquared;
+		float weight = cosine * solidAngle;
+		sum += float4(u_Source.Load(int4(int3(xy, face), 0)).rgb * weight, weight);
 	}
-	for (uint index = 0u; index < 9u; index++)
-		s_Sums[thread][index] = sums[index];
-	s_Weights[thread] = weight;
+	s_Sums[thread] = sum;
 	GroupMemoryBarrierWithGroupSync();
-
-	if (thread < 9u)
+	for (uint stride = ST_GROUP_SIZE / 2u; stride > 0u; stride /= 2u)
 	{
-		float3 sum = float3(0.0);
-		float total = 0.0;
-		for (uint other = 0u; other < ST_GROUP_SIZE; other++)
-		{
-			sum += s_Sums[other][thread];
-			total += s_Weights[other];
-		}
-		// The texels' solid angles sum to about 4 pi: normalized to it exactly. Then the clamped cosine's band factors.
-		sum *= (4.0 * PI) / max(total, 1e-6);
-		float band = thread == 0u ? 1.0 : (thread < 4u ? 2.0 / 3.0 : 0.25);
-		o_ProbeIrradiance[u_Parameters.Slot * ST_REFLECTION_PROBE_SH + thread] = float4(sum * band, 0.0);
+		if (thread < stride)
+			s_Sums[thread] += s_Sums[thread + stride];
+		GroupMemoryBarrierWithGroupSync();
+	}
+	if (thread == 0u)
+	{
+		float4 total = s_Sums[0];
+		o_Irradiance[int3(int2(output.xy), int(output.z))] = float4(total.rgb / max(total.w, 1e-6), 1.0);
 	}
 }
 
