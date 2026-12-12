@@ -193,9 +193,11 @@ TEST_SUITE("Scripting.API")
 		std::unordered_set<std::string> probedComponents;
 		for (const ComponentInfo* info : ComponentRegistry::GetAll())
 		{
-			// Scripts cannot add components only the engine adds (the probe's AddComponent fails), but their properties
-			// must still be reachable on entities that have them.
-			if (HasFlag(info->Flags, ComponentFlags::EngineAdded) && !info->Has(scene.GetRegistry(), probe.GetHandle()))
+			// Scripts cannot add components only the engine adds or hidden ones (the probe's AddComponent fails), but their
+			// properties must still be reachable on entities that have them. Components without properties are left off:
+			// Inactive (hidden) would deactivate the probe itself.
+			const bool scriptCannotAdd = HasFlag(info->Flags, ComponentFlags::EngineAdded) || info->IsHidden();
+			if (scriptCannotAdd && !info->Properties.empty() && !info->Has(scene.GetRegistry(), probe.GetHandle()))
 				info->Add(scene.GetRegistry(), probe.GetHandle());
 
 			for (const PropertyInfo& property : info->Properties)
