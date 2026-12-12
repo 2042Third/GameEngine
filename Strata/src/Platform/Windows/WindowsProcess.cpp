@@ -3,6 +3,12 @@
 
 #include "Platform/Windows/WindowsUtils.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
 namespace Strata
 {
 
@@ -115,6 +121,63 @@ namespace Strata
 				return nullptr;
 			}
 			return job;
+		}
+
+		// Opens the processes of a job (to wait for them), each checked to be in it: a listed id may be reused once its process
+		// has ended.
+		std::vector<HANDLE> OpenJobProcesses(HANDLE job)
+		{
+			std::vector<HANDLE> processes;
+			std::vector<ULONG_PTR> storage;
+			DWORD capacity = 64;
+			for (int attempt = 0; attempt < 4; ++attempt)
+			{
+				// The list's header and its ids, in ULONG_PTR units so that the buffer is aligned for the structure.
+				storage.assign(2 + capacity, 0);
+				auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(storage.data());
+				const DWORD bytes = static_cast<DWORD>(offsetof(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) + capacity * sizeof(ULONG_PTR));
+				const bool listed = QueryInformationJobObject(job, JobObjectBasicProcessIdList, list, bytes, nullptr) != FALSE;
+				if (!listed && ::GetLastError() != ERROR_MORE_DATA)
+					return processes;
+				if (!listed || list->NumberOfProcessIdsInList < list->NumberOfAssignedProcesses)
+				{
+					capacity = std::max(capacity * 2, list->NumberOfAssignedProcesses + 16);
+					continue;
+				}
+				for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i)
+				{
+					HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(list->ProcessIdList[i]));
+					if (!process)
+						continue; // Already gone
+					BOOL inJob = FALSE;
+					if (IsProcessInJob(process, job, &inJob) && inJob)
+						processes.push_back(process);
+					else
+						CloseHandle(process);
+				}
+				return processes;
+			}
+			return processes;
+		}
+
+		// Ends every process of a tree's job and waits, at most the timeout, until each is gone. Ending a job (TerminateJobObject,
+		// or closing a JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE job's last handle) only starts the processes' ends: one finishing an
+		// I/O request, e.g. a file write a virus scanner holds, runs on for a while and still completes that write.
+		bool EndJobProcesses(HANDLE job, std::chrono::milliseconds timeout)
+		{
+			const std::vector<HANDLE> processes = OpenJobProcesses(job);
+			const bool terminated = TerminateJobObject(job, 1) != FALSE;
+			const auto deadline = std::chrono::steady_clock::now() + timeout;
+			for (HANDLE process : processes)
+			{
+				if (terminated)
+				{
+					const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+					WaitForSingleObject(process, static_cast<DWORD>(std::max<int64_t>(remaining.count(), 0)));
+				}
+				CloseHandle(process);
+			}
+			return terminated;
 		}
 
 	}
@@ -364,8 +427,13 @@ namespace Strata
 		if (!m_ProcessHandle || m_ExitCode)
 			return false;
 
-		// A process tree ends as a whole: its job holds the child and every process the child started.
-		if (m_JobHandle ? !TerminateJobObject(static_cast<HANDLE>(m_JobHandle), 1) : !TerminateProcess(static_cast<HANDLE>(m_ProcessHandle), 1))
+		// A process tree ends as a whole: its job holds the child and every process the child started, all gone on return.
+		if (m_JobHandle)
+		{
+			if (!EndJobProcesses(static_cast<HANDLE>(m_JobHandle), std::chrono::milliseconds(5000)))
+				return false;
+		}
+		else if (!TerminateProcess(static_cast<HANDLE>(m_ProcessHandle), 1))
 			return false;
 
 		Wait(std::chrono::milliseconds(5000));
@@ -426,9 +494,11 @@ namespace Strata
 			CloseHandle(static_cast<HANDLE>(m_ProcessHandle));
 			m_ProcessHandle = nullptr;
 		}
-		// Closing the job's last handle ends the processes still in it (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).
+		// Closing the job's last handle would end the processes still in it (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) but return
+		// while they still run; ending them first means none of them writes anything once Close returns.
 		if (m_JobHandle)
 		{
+			EndJobProcesses(static_cast<HANDLE>(m_JobHandle), std::chrono::milliseconds(5000));
 			CloseHandle(static_cast<HANDLE>(m_JobHandle));
 			m_JobHandle = nullptr;
 		}

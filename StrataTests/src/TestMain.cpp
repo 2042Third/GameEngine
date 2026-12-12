@@ -473,13 +473,16 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "spawn-heartbeat" && argc > 3)
 	{
-		// <file> <stop file>: starts a "heartbeat" child (a grandchild of the test) and waits (see KeepHelperRunning).
+		// <file> <stop file>: starts a "heartbeat" child (a grandchild of the test), writes its process id and a line end to
+		// "<file>.pid" and waits (see KeepHelperRunning).
 		Strata::ProcessSpecification specification;
 		specification.Executable = Strata::Platform::GetExecutablePath();
 		specification.Arguments = { "--strata-test-helper=heartbeat", argv[2], argv[3] };
 		specification.Output = Strata::ProcessOutputMode::Discard;
 		Strata::Process heartbeat;
 		if (!heartbeat.Start(specification))
+			return 1;
+		if (!Strata::FileSystem::WriteText(Strata::FileSystem::FromUTF8(std::string(argv[2]) + ".pid"), std::to_string(heartbeat.GetProcessID()) + "\n"))
 			return 1;
 		const std::filesystem::path stop = Strata::FileSystem::FromUTF8(argv[3]);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);

@@ -10,6 +10,7 @@
 #include "Strata/Core/Timer.h"
 #include "TestHelpers.h"
 
+#include <charconv>
 #include <chrono>
 #include <climits>
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -682,15 +684,27 @@ TEST_SUITE("Core.Platform")
 			~StopHelpers() { FileSystem::WriteText(File, "stop"); }
 		} stopHelpers { stop };
 
-		auto startTree = [&](Process& process, const std::filesystem::path& beats)
+		// Starts the tree and returns the grandchild's process id once it beats.
+		auto startTree = [&](Process& process, const std::filesystem::path& beats) -> uint32_t
 		{
 			ProcessSpecification specification = HelperProcess({ "--strata-test-helper=spawn-heartbeat", FileSystem::ToUTF8(beats), FileSystem::ToUTF8(stop) });
 			specification.TerminateTree = true;
 			REQUIRE(process.Start(specification));
+			const std::filesystem::path pidFile = FileSystem::FromUTF8(FileSystem::ToUTF8(beats) + ".pid");
+			uint32_t grandchild = 0;
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-			while (FileSystem::GetFileSize(beats).value_or(0) == 0 && std::chrono::steady_clock::now() < deadline)
+			while ((grandchild == 0 || FileSystem::GetFileSize(beats).value_or(0) == 0) && std::chrono::steady_clock::now() < deadline)
+			{
+				// The helper ends the id with a line end, so a line end means the whole id is there.
+				const std::string text = FileSystem::ReadText(pidFile).value_or(std::string());
+				if (grandchild == 0 && !text.empty() && text.back() == '\n'
+					&& std::from_chars(text.data(), text.data() + text.size(), grandchild).ec != std::errc())
+					grandchild = 0;
 				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			}
+			REQUIRE(grandchild != 0);
 			REQUIRE(FileSystem::GetFileSize(beats).value_or(0) > 0);
+			return grandchild;
 		};
 		// After a grace period for a beat in flight, a dead grandchild writes nothing more (a live one writes ~50 times).
 		auto beatsStopped = [](const std::filesystem::path& beats)
@@ -703,17 +717,28 @@ TEST_SUITE("Core.Platform")
 
 		const std::filesystem::path terminated = directory / "Terminated.txt";
 		Process process;
-		startTree(process, terminated);
+		// On Windows the whole job is gone when Terminate() or the destructor returns: ending it only starts the processes'
+		// ends, and one finishing a write (a virus scanner can hold it for long) would still add a beat after the grace period.
+		// On POSIX the group is only signalled (and an ended grandchild stays a zombie until reaped): the grace period is all
+		// there is.
+		[[maybe_unused]] const uint32_t terminatedGrandchild = startTree(process, terminated);
 		CHECK(process.Terminate());
+#if defined(ST_PLATFORM_WINDOWS)
+		CHECK_FALSE(Platform::IsProcessAlive(terminatedGrandchild));
+#endif
 		CHECK_FALSE(process.IsRunning());
 		CHECK(beatsStopped(terminated));
 
 		// Destroying the Process object while the child runs ends the tree as well.
 		const std::filesystem::path destroyed = directory / "Destroyed.txt";
+		[[maybe_unused]] uint32_t destroyedGrandchild = 0;
 		{
 			Process scoped;
-			startTree(scoped, destroyed);
+			destroyedGrandchild = startTree(scoped, destroyed);
 		}
+#if defined(ST_PLATFORM_WINDOWS)
+		CHECK_FALSE(Platform::IsProcessAlive(destroyedGrandchild));
+#endif
 		CHECK(beatsStopped(destroyed));
 	}
 

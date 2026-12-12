@@ -39,8 +39,10 @@ namespace Strata
 		// The child and every process it starts form one unit (for build tools, whose compilers and linkers must not
 		// outlive a cancelled build): Terminate() ends all of them, and so does destroying the Process object (or starting
 		// it again) while the child runs. On Windows the unit is a job object, which also ends processes that outlive the
-		// child when the Process object is destroyed or this process exits; processes that explicitly break away from it
-		// (shared servers) may. On POSIX it is the child's own process group; processes that leave it are not ended.
+		// child when the Process object is destroyed or this process exits, and Terminate() and the destructor return once
+		// every process of it is gone; processes that explicitly break away from it (shared servers) may outlive it. On POSIX
+		// it is the child's own process group, signalled (its grandchildren end shortly after); processes that leave it are
+		// not ended.
 		bool TerminateTree = false;
 	};
 
