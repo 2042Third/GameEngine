@@ -184,6 +184,83 @@ TEST_SUITE("GPU.SceneRenderer.Feedback")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("What a view leaves out by visibility bits is neither requested in view nor prefetched, on both paths, until it shows again")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!DeviceDrawsGPUDriven())
+			return;
+		FeedbackWorld world;
+		SceneRenderer feedback(Specification(true));
+		SceneRenderer marks(Specification(false));
+		feedback.SetViewportSize(c_Size, c_Size);
+		marks.SetViewportSize(c_Size, c_Size);
+		const SceneCamera camera = View(glm::vec3(0.0f, 7.0f, 9.0f), glm::vec3(0.0f, 0.0f, -8.0f));
+		const Frustum frustum(camera.Projection * camera.View);
+		// The cubes' bounds from their placement (roots, unturned): no frame has computed their world transforms yet.
+		const auto getBounds = [&world](uint32_t index)
+		{
+			const glm::vec3 position = world.Cubes[index].GetComponent<TransformComponent>().Translation;
+			return AABB(position - glm::vec3(0.5f), position + glm::vec3(0.5f));
+		};
+		// A cube the view shows and one only within the prefetch distance, hidden for editing before anything is requested
+		// (each cube has a material of its own, loaded only when something asks for it).
+		uint32_t inView = c_Materials;
+		uint32_t nearby = c_Materials;
+		for (uint32_t index = 0; index < c_Materials; index++)
+		{
+			const AABB bounds = getBounds(index);
+			const bool visible = frustum.IsAABBVisible(bounds);
+			if (visible && inView == c_Materials)
+				inView = index;
+			if (!visible && nearby == c_Materials && SpatialIndex::IntersectsSphere(bounds, camera.Position, c_PrefetchDistance))
+				nearby = index;
+		}
+		REQUIRE(inView < c_Materials);
+		REQUIRE(nearby < c_Materials);
+		RenderScene& renderScene = RenderScene::Get(world.World);
+		renderScene.SetVisibilityBits(world.Cubes[inView].GetHandle(), ProxyVisibilityBits::EditorHidden);
+		renderScene.SetVisibilityBits(world.Cubes[nearby].GetHandle(), ProxyVisibilityBits::EditorHidden);
+		SceneRenderOptions options;
+		options.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
+		const auto settle = [&]()
+		{
+			bool settled = false;
+			for (int frame = 0; frame < 600 && !settled; frame++)
+			{
+				REQUIRE(gpu.GetDevice().BeginFrame());
+				Renderer::BeginFrame();
+				world.Manager->Update();
+				REQUIRE(feedback.Render(world.World, camera, nullptr, options));
+				REQUIRE(marks.Render(world.World, camera, nullptr, options));
+				gpu.GetDevice().EndFrame();
+				feedback.ResolveGPUStats(true);
+				settled = feedback.GetStats().FeedbackRequests && feedback.GetStats().PendingAssets == 0 && marks.GetStats().PendingAssets == 0
+					&& !world.Manager->HasPendingLoads();
+			}
+			REQUIRE(settled);
+		};
+		settle();
+		REQUIRE(feedback.GetStats().FeedbackRequests);
+		CHECK(feedback.GetStats().PrefetchRequests == marks.GetStats().PrefetchRequests);
+		for (uint32_t index = 0; index < c_Materials; index++)
+		{
+			CAPTURE(index);
+			const AABB bounds = getBounds(index);
+			const bool wanted = (frustum.IsAABBVisible(bounds) || SpatialIndex::IntersectsSphere(bounds, camera.Position, c_PrefetchDistance))
+				&& index != inView && index != nearby;
+			CHECK((world.Manager->GetAssetState(world.Materials[index]) != AssetState::Unloaded) == wanted);
+		}
+
+		// Shown again: requested by the view and by the prefetch.
+		renderScene.SetVisibilityBits(world.Cubes[inView].GetHandle(), 0);
+		renderScene.SetVisibilityBits(world.Cubes[nearby].GetHandle(), 0);
+		settle();
+		CHECK(world.Manager->GetAssetState(world.Materials[inView]) != AssetState::Unloaded);
+		CHECK(world.Manager->GetAssetState(world.Materials[nearby]) != AssetState::Unloaded);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Feedback marks the casters of point and spot lights' shadow views outside the view as the CPU's walk does")
 	{
 		GPUContext gpu;

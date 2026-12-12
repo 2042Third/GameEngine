@@ -2368,7 +2368,9 @@ ReleaseFrameAssets               (when Render returns, however it ends) every re
   a read) and the palettes. Shaders find an instance through the frame's draw list (`u_DrawList[st_InstanceIndex]`, from
   `SV_VulkanInstanceID`, which includes the base instance) and derive the normal matrix from the 3x4 rows.
 - **The GPU copy** (`Renderer/RenderSceneGPU.h`). The instances, the palettes and a 64-byte culling record per proxy
-  (`RenderData::GPUProxy`: local and world bounds, instance range, mesh slot, flags) live in buffers of a mirror per
+  (`RenderData::GPUProxy`: local and world bounds, instance range, mesh slot, flags), with the proxies' editor visibility
+  bits in a buffer beside them (`RenderScene::SetVisibilityBits`; frames leave out what meets
+  `SceneRenderOptions::ExcludeProxyBits` or lacks `RequireProxyBits`, on both paths), live in buffers of a mirror per
   render scene, which every renderer of the scene shares (`Renderer::GetRenderSceneGPUs`, keyed by
   `RenderScene::GetId`, not in the registry context: scenes die on background jobs). `Update` follows the three change
   logs and uploads what changed through staging (`GPUUploadQueue::RecordSceneUpload`, counted as the frame's
@@ -4024,8 +4026,11 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   the mesh renderers of a scene: the scene's `RenderScene` (synced first) answers which boxes lie along the ray (its
   spatial index, asked for a thin prism of planes around the segment), nearest first, and each is hit on its loaded mesh's
   triangles (positions and indices stay on the CPU; submesh bounds skip what the ray misses) or, while the mesh is not
-  loaded, on its bounds; the entities being placed (and their children) are left out; meshes come from the scene's asset
-  manager. `EditorPlacement` turns that into where content goes: `Place` (where an asset with given bounds lands for a
+  loaded, on its bounds; the entities being placed (and their children) and those a predicate excludes are left out;
+  meshes come from the scene's asset manager. `Editor/SceneQuery.h` asks the same index the editor's other questions: every
+  hit along a ray (`CastAll`), what a screen rectangle's frustum touches (`QueryFrustum`, exact on triangles) and the
+  vertex or edge nearest a screen point (`FindNearestFeature`, as seen or through what hides it); all of them leave out
+  what the view's visibility filter leaves out (`SceneQueryFilter`). `EditorPlacement` turns that into where content goes: `Place` (where an asset with given bounds lands for a
   request: the surface a ray hits, else the grid plane y = 0 within 500 m, else in front of the camera; or a given point;
   snapped along the surface, rotated and scaled), `MakeViewRay` (a view camera's ray through a point of its image,
   camera-relative), `MakeRayRequest` (the one request `asset.place {ray}` and the drag's preview both build),

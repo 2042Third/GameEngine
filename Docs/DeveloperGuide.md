@@ -4865,7 +4865,25 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `GetPlacementBounds`), and `entity.dropToGround {entities}` (End) moves entities down onto what is below them, one
   undo step. Rays hit the mesh renderers through the render scene's spatial index and the loaded meshes' triangles,
   reaching meshes through `Scene::GetAssetManager()`: code that needs what is under a point uses `SceneRaycast::Cast`,
-  never a loop over the scene's entities.
+  never a loop over the scene's entities. `Cast` takes the entities to leave out with their descendants (what is being
+  placed) and a `SceneQueryFilter`: the view's visibility filter (`ProxyVisibilityFilter`, the bits its renderer leaves
+  out and requires, read from the proxies before anything else) and a predicate for what the bits do not say (locks).
+- **Scene queries** (`Editor/SceneQuery`): the editor's other questions about what is where go through the same spatial
+  index and loaded triangles, never a loop over entities. `SceneQuery::CastAll` returns every mesh renderer a ray crosses,
+  nearest first (cycling through stacked objects, picking through what is in front); `QueryFrustum` the mesh renderers a
+  screen rectangle of a view touches (box selection; a lasso is a later query), sorted by handle: the rectangle's
+  frustum (perspective or orthographic, camera-relative, as rays are) culls boxes, then a box entirely inside is taken
+  and one that straddles a side is taken only when a triangle of its mesh's first level reaches inside (the planes are
+  carried into the mesh's space once per proxy; rotated and mirrored meshes alike); a mesh still loading is taken by its
+  bounds. `FindNearestFeature` finds the vertex, edge or edge midpoint (a mask chooses) of the meshes nearest a screen
+  point within a radius in pixels (snapping; callers scale the radius with the UI scale), welding a mesh's vertices by
+  position, leaving out the diagonals of flat quads and features behind the camera, preferring the nearer one at equal
+  pixel distance. As seen (`SceneFeatureOcclusion::AsSeen`, the default) it takes the best feature that nothing the
+  filter keeps hides (a ray from the camera, at most `c_MaxOcclusionTests` of them), so a vertex behind a wall is not
+  snapped to; `Through` (an X-ray view) takes it. Every query takes the same `SceneQueryFilter` as `Cast`, so what a
+  view leaves out is neither hit, selected nor snapped to. The queries see mesh renderers only (callers test icons
+  and lights by their origins) and skinned meshes in their bind pose; they reuse per-thread scratch, so a query every
+  frame allocates nothing once warm (`PerfGPU.Editor.QueryFrustum100kCubes`, `SnapVertex100kCubes`).
 - **Placing along a ray** (`EditorPlacement::Place`): one function decides where an asset lands, for `asset.place` and
   the Scene view's drop alike. A request is a ray (`MakeRayRequest`, which both build from the same floats, so the drop
   lands exactly where its ghost stood) or a point with a normal (`At`), with `MaxDistance`, `Snap`, `Rotation` and
@@ -5924,6 +5942,27 @@ lights, Post Process and the sky), and never a resolution below the output's.
   stale data that the CPU path does not. Data a feature adds per instance goes into a buffer of its own, parallel to the
   instances (as the LOD cross-fades' `RenderData::LODFadeState` per instance), so `RenderData::InstanceData`, which every
   pass reads per instance, stays 64 bytes.
+- **Visibility bits** (`RenderScene::SetVisibilityBits`, `Renderer/ProxyVisibility.h`): the editor marks entities
+  hidden for editing (`EditorHidden`) or in the local view of one of its four views (`InLocalView(view)`: local view
+  marks only what it isolates, never the rest of the scene). The bits are kept per live entity, in a vector by entity
+  index (an entity without a proxy keeps them for the proxy it gets, a clone keeps them, a destroyed entity's go with it
+  and a recycled index starts without them; the editor keeps its own record by UUID for undo and reloads), and copied
+  onto its proxy (`GetProxyVisibility`), whose change is a logged proxy change; the GPU copy keeps them in a buffer
+  parallel to the proxies' records (`RenderSceneGPU::GetProxyVisibilityBuffer`, `Cull.comp`'s `t12`), so `GPUProxy`
+  stays 64 bytes, and a change of bits alone uploads the bits (4 bytes a proxy; changes a few proxies apart merge into
+  one copy), never the record (`SceneRendererStats::VisibilityBytesUploaded`). A frame leaves out the proxies whose bits meet `SceneRenderOptions::ExcludeProxyBits` or
+  lack one of `RequireProxyBits` (`ProxyVisibilityFilter`) as if they were not in the scene, on both paths alike: not
+  drawn (opaque, transparent, transmissive and skinned alike), not in the entity IDs (no outline either), casting no
+  shadow in the sun's cascades or the point, spot and rect lights' views, and neither requested nor prefetched (but a
+  mesh whose bounds are not known yet is requested while any proxy of it is active, to learn them); world-space text of
+  an excluded entity is not drawn either (`ExcludedTexts`), and a pass that draws entities outside the proxies tests
+  their bits the same way (`RenderScene::GetVisibilityBits`). A Scene view, and its captures, pass the view's bits; the
+  Game view, game captures, thumbnails and games pass 0 and draw everything. Lights, GI's voxels and reflection probes'
+  captures still see what an editor view hides (they are the world's light, not the view's). The frame's filter excludes only bits some entity has
+  (`RenderScene::GetVisibilityBitsInUse`), so a view with nothing hidden runs exactly the unfiltered path; the filter is
+  part of what the cached cascades and local shadow views compare, and bit changes reach them through the proxy log, so
+  turning hiding off restores the image to the bit. With nothing to filter the CPU path tests no proxy and `Cull.comp`
+  reads no bits (a branch on a uniform). Cost: `PerfGPU.Renderer.Render100kCubesEditorHidden*`, `Hide10kOf100k`.
 - The mirror also keeps the mesh table and the material data and flags by slot (both paths read materials from it;
   `MaterialGPU::Build` is the one place material data is made). They follow the asset manager's content changes and the
   scene's slots, never a frame's requests: what is loaded is drawn. A change that alters what a material's GPU data

@@ -13,6 +13,7 @@
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/PostProcessMath.h"
+#include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/SceneOverlay.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -450,6 +451,18 @@ namespace Strata
 		// The scene whose overlay passes (the game UI) are drawn, when not the rendered scene's: GameRenderer shows a scene
 		// without a camera as its UI over an empty frame. Must stay valid during Render.
 		Scene* OverlayScene = nullptr;
+		// Entities whose visibility bits (RenderScene::SetVisibilityBits, ProxyVisibilityBits) meet ExcludeProxyBits, or lack a
+		// bit of RequireProxyBits (ProxyVisibilityFilter), are left out of the frame as if they were not there: their mesh
+		// renderers are not drawn (opaque, transparent, glass, skinned), cast no shadow in the cascades or the point, spot and
+		// rect lights' views, write no entity ID (so no pick and no outline) and request nothing (but for meshes whose bounds
+		// are not known yet, requested while any proxy of them is active); their world-space text is not drawn. Lights, global
+		// illumination and reflection probe captures are the scene's and stay: a hidden light still lights, a hidden object
+		// still bounces light. A Scene view passes its own (EditorHidden, and InLocalView(pane) as RequireProxyBits while the
+		// pane is in local view), and so does a capture of it; the Game view, game captures, thumbnails and games pass 0.
+		// Exclusions no entity has cost nothing (RenderScene::GetVisibilityBitsInUse). A change of these, or of an entity's
+		// bits, redraws the cached shadows it reaches.
+		uint32_t ExcludeProxyBits = 0;
+		uint32_t RequireProxyBits = 0;
 		// Motion vectors: the frame writes each opaque or alpha-masked surface's motion since the renderer's previous frame into
 		// the velocity target (SceneRenderer::GetVelocityTexture): its unjittered position in this frame's UV space minus its
 		// position in the previous frame's (moved entities, skinned poses and the camera alike; nothing is written where nothing
@@ -631,6 +644,7 @@ namespace Strata
 		uint64_t InstanceBytesUploaded = 0;  // Instance data and draw lists uploaded this frame (nothing when nothing changed)
 		uint32_t InstanceUploadRanges = 0;   // Separate ranges of instance data uploaded
 		uint64_t ProxyBytesUploaded = 0;     // Culling records of the render scene's GPU copy uploaded this frame (RenderData::GPUProxy)
+		uint64_t VisibilityBytesUploaded = 0; // Proxies' visibility bits uploaded to the GPU copy this frame (RenderScene::GetProxyVisibility)
 		// New proxies whose records and instances wait for a later frame's upload (NewInstanceBytesPerFrame): not drawn yet.
 		uint64_t DeferredInstanceBytes = 0;
 		uint32_t DeferredProxies = 0;
@@ -688,6 +702,7 @@ namespace Strata
 		uint32_t Texts = 0;               // Text components drawn
 		uint32_t ScreenSpaceTexts = 0;    // Of those, screen-space ones (the HUD)
 		uint32_t HiddenScreenSpaceTexts = 0; // Screen-space text left out (SceneRenderOptions::DrawScreenSpaceText is off)
+		uint32_t ExcludedTexts = 0;       // World-space text left out by its entity's visibility bits (ExcludeProxyBits)
 		uint32_t TextGlyphs = 0;
 		uint32_t PendingTextGlyphs = 0;   // Glyphs waiting for rasterization (budgeted per frame), drawn on a later frame
 		uint32_t RasterizedTextGlyphs = 0; // Glyphs added to font atlases this frame (see TextRenderer::c_FrameRasterBudget)
@@ -1507,6 +1522,7 @@ namespace Strata
 			uint64_t TextureEntryVersion = 0;  // While the scene has alpha-masked materials (0 otherwise)
 			uint64_t DeferredFrame = 0;        // The frame while the scene's GPU copy defers new proxies (0 otherwise)
 			float LODErrorPixels = 0.0f;       // The quality's (SetQuality): the views chose their casters' levels by it
+			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
 			bool operator==(const LocalShadowContent&) const = default;
 		};
 
@@ -2098,6 +2114,15 @@ namespace Strata
 		// The level drawn of a submesh of a mesh at a screen fraction, by the frame's m_LODCriteria (LODSelection::SelectLOD).
 		uint32_t SelectLOD(const Mesh& mesh, const Submesh& submesh, float screenFraction) const;
 		static float GetScreenFraction(const SceneCamera& camera, const glm::vec3& center, float radius);
+		// Whether the frame leaves the proxy out by its visibility bits (`visibility`: RenderScene::GetProxyVisibilities;
+		// SceneRenderOptions::ExcludeProxyBits; Scene/Cull.comp's IsProxyExcluded on the GPU path). Frames that filter nothing
+		// read no bits.
+		bool IsProxyExcluded(std::span<const uint32_t> visibility, uint32_t proxy) const
+		{
+			return m_ProxyFilter.IsActive() && m_ProxyFilter.Excludes(visibility[proxy]);
+		}
+		// Drops the proxies the frame leaves out from a list (nothing when it leaves none out).
+		void RemoveExcludedProxies(const RenderScene& renderScene, std::vector<uint32_t>& proxies) const;
 		void DrawBatches(nvrhi::ICommandList* commandList, Pass pass, bool transparent);
 		void DrawShadows(nvrhi::ICommandList* commandList, uint32_t cascadeCount);
 		// Whether batches are drawn by one indirect call per bucket (SceneRendererSpecification::IndirectMode and the device).
@@ -2902,6 +2927,8 @@ namespace Strata
 		bool m_GPUDrivenFrame = false;  // The frame being rendered culls on the GPU
 		bool m_GPUCullFrame = false;    // And its render scene has proxies to cull (SceneRendererStats::GPUCulled)
 		bool m_CulledViewFrame = false; // The frame shows the culled debug view: its culling records what it leaves out
+		// The frame's SceneRenderOptions::ExcludeProxyBits (those some entity has) and RequireProxyBits
+		ProxyVisibilityFilter m_ProxyFilter;
 		nvrhi::BindingLayoutHandle m_CullBindingLayout;
 		nvrhi::ComputePipelineHandle m_CullViewPipeline;
 		nvrhi::ComputePipelineHandle m_CullShadowPipeline;
@@ -3034,6 +3061,7 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureUploadVersion = 0; // While the scene has alpha-masked materials (0 otherwise)
+			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
 			nvrhi::ITexture* ShadowMap = nullptr;
 			bool operator==(const ShadowCacheContent&) const = default;
 		};

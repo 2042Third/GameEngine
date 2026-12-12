@@ -63,13 +63,14 @@ namespace
 		return records;
 	}
 
-	// The mirror's buffers hold every resident proxy's record and instances as the render scene has them, and a record of
-	// zeros for every other proxy.
+	// The mirror's buffers hold every resident proxy's record, visibility bits and instances as the render scene has them,
+	// and a record and bits of zeros for every other proxy.
 	void CheckMirror(GPUContext& gpu, const RenderScene& renderScene, const RenderSceneGPU& mirror)
 	{
 		gpu.GetDevice().WaitForIdle();
 		const uint32_t proxies = renderScene.GetProxyCapacity();
 		const std::vector<RenderData::GPUProxy> records = ReadRecords<RenderData::GPUProxy>(gpu, mirror.GetProxyBuffer(), proxies);
+		const std::vector<uint32_t> visibility = ReadRecords<uint32_t>(gpu, mirror.GetProxyVisibilityBuffer(), proxies);
 		const std::span<const RenderData::InstanceData> instances = renderScene.GetInstances();
 		const std::vector<RenderData::InstanceData> gpuInstances = ReadRecords<RenderData::InstanceData>(gpu, mirror.GetInstanceBuffer(), instances.size());
 		for (uint32_t proxy = 0; proxy < proxies; proxy++)
@@ -77,6 +78,7 @@ namespace
 			CAPTURE(proxy);
 			const RenderData::GPUProxy expected = mirror.IsResident(proxy) ? RenderSceneGPU::MakeRecord(renderScene, proxy) : RenderData::GPUProxy {};
 			REQUIRE(std::memcmp(&records[proxy], &expected, sizeof(expected)) == 0);
+			REQUIRE(visibility[proxy] == (mirror.IsResident(proxy) ? renderScene.GetProxyVisibility(proxy) : 0u));
 			if (!mirror.IsResident(proxy))
 				continue;
 			for (uint32_t index = 0; index < renderScene.GetInstanceCount(proxy); index++)
@@ -238,7 +240,7 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 			for (int edit = 0; edit < 25; edit++)
 			{
 				std::erase_if(entities, [](const Entity& entity) { return !entity.IsValid(); });
-				switch (pick(6))
+				switch (pick(7))
 				{
 					case 0:
 					case 1:
@@ -273,6 +275,14 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 						if (!entities.empty())
 							entities[pick(entities.size())].SetActive(pick(2) == 0);
 						break;
+					case 6:
+						// Visibility bits, set and cleared (their GPU copy uploads with the proxies' and alone).
+						if (!entities.empty())
+						{
+							const uint32_t bits = pick(3) == 0 ? 0u : static_cast<uint32_t>(1 + pick(31));
+							RenderScene::Get(scene).SetVisibilityBits(entities[pick(entities.size())].GetHandle(), bits);
+						}
+						break;
 				}
 			}
 			REQUIRE(renderer.Render(scene, camera));
@@ -292,6 +302,9 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		Scene scene;
 		AddNeutralPostProcess(scene);
 		const std::vector<Entity> cubes = AddCubeRow(scene, 1000);
+		// Bits on proxies the budget defers, which reach the GPU with their records.
+		for (size_t index = 0; index < cubes.size(); index += 97)
+			RenderScene::Get(scene).SetVisibilityBits(cubes[index].GetHandle(), ProxyVisibilityBits::EditorHidden);
 		const SceneCamera camera = ViewOfRows();
 		SceneRendererSpecification specification;
 		constexpr uint64_t c_ProxyBytes = sizeof(RenderData::GPUProxy) + sizeof(RenderData::InstanceData);
@@ -404,7 +417,10 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		{
 			Scope<Scene> scene = CreateScope<Scene>("First");
 			AddNeutralPostProcess(*scene);
-			AddCubeRow(*scene, 40);
+			const std::vector<Entity> cubes = AddCubeRow(*scene, 40);
+			// Bits the second scene's copy must not inherit with the buffers.
+			for (const Entity& cube : cubes)
+				RenderScene::Get(*scene).SetVisibilityBits(cube.GetHandle(), ProxyVisibilityBits::EditorHidden);
 			return scene;
 		};
 		const auto makeSecond = []()
@@ -709,6 +725,8 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		Ref<Scene> source = CreateRef<Scene>("Source");
 		AddNeutralPostProcess(*source);
 		const std::vector<Entity> cubes = AddCubeRow(*source, 500);
+		// Hidden for editing in the source (no view of these renderers excludes it): the copy's GPU copy has its bits too.
+		RenderScene::Get(*source).SetVisibilityBits(cubes[7].GetHandle(), ProxyVisibilityBits::EditorHidden);
 		const SceneCamera camera = ViewOfRows();
 		SceneRenderer renderer;
 		renderer.SetViewportSize(c_Size, c_Size);
@@ -747,6 +765,16 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		CHECK(renderer.GetStats().ProxyBytesUploaded == sizeof(RenderData::GPUProxy));
 		CheckMirror(gpu, RenderScene::Get(*copy), *cloneMirror);
 		CheckMirror(gpu, RenderScene::Get(*source), *sourceMirror);
+		// Bits that change alone upload alone: no record.
+		RenderScene::Get(*copy).SetVisibilityBits(moved.GetHandle(), ProxyVisibilityBits::InLocalView(0));
+		RenderScene::Get(*copy).SetVisibilityBits(copy->GetEntityByUUID(cubes[7].GetUUID()).GetHandle(), 0);
+		REQUIRE(renderer.Render(*copy, camera));
+		CHECK(renderer.GetStats().ProxyBytesUploaded == 0);
+		// The bits of cubes 3 to 7: changes a few proxies apart merge into one copy.
+		CHECK(renderer.GetStats().VisibilityBytesUploaded == 5 * sizeof(uint32_t));
+		CheckMirror(gpu, RenderScene::Get(*copy), *cloneMirror);
+		CheckMirror(gpu, RenderScene::Get(*source), *sourceMirror);
+		CHECK(RenderScene::Get(*source).GetProxyVisibility(RenderScene::Get(*source).FindProxy(cubes[7].GetHandle())) == ProxyVisibilityBits::EditorHidden);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

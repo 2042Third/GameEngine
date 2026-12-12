@@ -473,7 +473,8 @@ void CullProxy(uint proxyIndex)
 {
 	GPUProxy proxy = u_Proxies[proxyIndex];
 	const uint drawable = ST_PROXY_ACTIVE | ST_PROXY_INDEXED;
-	if ((proxy.Flags & drawable) != drawable || proxy.MeshSlot >= u_Cull.MeshSlotCount)
+	// Left out by its visibility bits: not drawn, no shadow, no feedback (SceneRenderer::IsProxyExcluded on the CPU path).
+	if ((proxy.Flags & drawable) != drawable || proxy.MeshSlot >= u_Cull.MeshSlotCount || IsProxyExcluded(proxyIndex))
 		return;
 	bool feedback = IsCounting() && u_Cull.Feedback != 0u;
 	uint mesh;
@@ -550,7 +551,8 @@ void CullSecondPhase(uint proxyIndex)
 	uint mesh = 0u;
 	GeometryEntry entry = GeometryEntry(0u, 0u, 0u, 0u);
 	const uint drawable = ST_PROXY_ACTIVE | ST_PROXY_INDEXED;
-	bool tested = (proxy.Flags & drawable) == drawable && proxy.MeshSlot < u_Cull.MeshSlotCount && IsDrawable(proxy, mesh, entry);
+	bool tested = (proxy.Flags & drawable) == drawable && proxy.MeshSlot < u_Cull.MeshSlotCount && !IsProxyExcluded(proxyIndex)
+		&& IsDrawable(proxy, mesh, entry);
 	float3 center = (proxy.WorldMin + proxy.WorldMax) * 0.5;
 	float3 extents = (proxy.WorldMax - proxy.WorldMin) * 0.5;
 	float fraction = GetScreenFraction(center, length(extents));
@@ -588,7 +590,8 @@ void CullShadowSecondPhase(uint proxyIndex)
 	uint mesh = 0u;
 	GeometryEntry entry = GeometryEntry(0u, 0u, 0u, 0u);
 	const uint drawable = ST_PROXY_ACTIVE | ST_PROXY_INDEXED | ST_PROXY_CAST_SHADOWS | ST_PROXY_MESH_BOUNDS;
-	bool tested = (proxy.Flags & drawable) == drawable && proxy.MeshSlot < u_Cull.MeshSlotCount && IsDrawable(proxy, mesh, entry);
+	bool tested = (proxy.Flags & drawable) == drawable && proxy.MeshSlot < u_Cull.MeshSlotCount && !IsProxyExcluded(proxyIndex)
+		&& IsDrawable(proxy, mesh, entry);
 	if (tested)
 	{
 		float3 lightMin;

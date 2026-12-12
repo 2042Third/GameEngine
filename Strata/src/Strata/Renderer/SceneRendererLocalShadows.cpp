@@ -708,6 +708,7 @@ namespace Strata
 		// New proxies whose upload waits (NewInstanceBytesPerFrame) appear later without a change of their own.
 		content.DeferredFrame = m_SceneGPU->GetDeferredProxies() > 0 ? m_RenderCount + 1 : 0;
 		content.LODErrorPixels = m_Specification.Quality.LODErrorPixels;
+		content.Visibility = m_ProxyFilter;
 		const bool contentChanged = !(content == m_LocalShadowContent);
 		m_LocalShadowContent = content;
 
@@ -1200,7 +1201,7 @@ namespace Strata
 					// (their shadows may move).
 					for (const uint32_t proxy : job.Candidates)
 					{
-						if (skins && renderScene.GetSkinAnimator(proxy) != entt::null)
+						if (skins && renderScene.GetSkinAnimator(proxy) != entt::null && !IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy))
 							job.Animators.push_back(renderScene.GetSkinAnimator(proxy));
 					}
 					continue;
@@ -1214,7 +1215,8 @@ namespace Strata
 				{
 					const uint32_t flags = renderScene.GetProxyFlags(proxy);
 					const uint32_t required = RenderProxyFlags::Active | RenderProxyFlags::Indexed | RenderProxyFlags::CastShadows | RenderProxyFlags::MeshBounds;
-					if ((flags & required) != required || renderScene.GetInstanceCount(proxy) == 0 || (area && (flags & RenderProxyFlags::LightSurface) != 0))
+					if ((flags & required) != required || renderScene.GetInstanceCount(proxy) == 0 || (area && (flags & RenderProxyFlags::LightSurface) != 0)
+						|| IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy))
 						continue;
 					const AABB& bounds = renderScene.GetWorldBounds(proxy);
 					const glm::vec3 relativeMin = bounds.Min - cameraPosition;

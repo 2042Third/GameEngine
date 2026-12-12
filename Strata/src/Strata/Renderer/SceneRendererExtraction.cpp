@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
 
 // What a frame draws, from the scene's render proxies (RenderScene): the proxies in the view frustum and the shadow
 // cascades come from the spatial index; the meshes and materials they use are resolved once each, at the priority their
@@ -246,6 +247,14 @@ namespace Strata
 		m_MaterialUsage[slot] |= usage;
 	}
 
+	void SceneRenderer::RemoveExcludedProxies(const RenderScene& renderScene, std::vector<uint32_t>& proxies) const
+	{
+		if (!m_ProxyFilter.IsActive())
+			return;
+		const std::span<const uint32_t> visibility = renderScene.GetProxyVisibilities();
+		proxies.erase(std::remove_if(proxies.begin(), proxies.end(), [&](uint32_t proxy) { return IsProxyExcluded(visibility, proxy); }), proxies.end());
+	}
+
 	void SceneRenderer::CullView(RenderScene& renderScene, const SceneCamera& camera, const Frustum& frustum)
 	{
 		ST_PROFILE_FUNCTION();
@@ -253,6 +262,8 @@ namespace Strata
 		const SpatialIndex& index = renderScene.GetSpatialIndex();
 		m_VisibleProxies.clear();
 		index.QueryFrustum(frustum, m_VisibleProxies);
+		// Proxies left out by their visibility bits are not there for this frame: not drawn, marked or requested.
+		RemoveExcludedProxies(renderScene, m_VisibleProxies);
 		MarkVisibleProxies(renderScene, camera);
 		MarkMeshesWithoutBounds(renderScene);
 
@@ -263,7 +274,7 @@ namespace Strata
 		index.QuerySphere(camera.Position, m_Specification.PrefetchDistance, m_QueryScratch);
 		for (const uint32_t proxy : m_QueryScratch)
 		{
-			if (m_ProxyStamps[proxy] == m_FrameStamp)
+			if (m_ProxyStamps[proxy] == m_FrameStamp || IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy))
 				continue;
 			const uint32_t overrideSlot = renderScene.GetOverrideMaterialSlot(proxy);
 			MarkMesh(renderScene.GetMeshSlot(proxy), c_UsePrefetch | (overrideSlot == RenderScene::c_InvalidIndex ? c_UsePrefetch << c_SubmeshMaterialsShift : 0u));
@@ -378,7 +389,8 @@ namespace Strata
 		m_VisibleProxies.clear();
 		for (const uint32_t proxy : m_UserScratch)
 		{
-			if ((renderScene.GetProxyFlags(proxy) & RenderProxyFlags::Indexed) != 0 && frustum.IsAABBVisible(renderScene.GetWorldBounds(proxy)))
+			if ((renderScene.GetProxyFlags(proxy) & RenderProxyFlags::Indexed) != 0 && !IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy)
+				&& frustum.IsAABBVisible(renderScene.GetWorldBounds(proxy)))
 				m_VisibleProxies.push_back(proxy);
 		}
 		MarkVisibleProxies(renderScene, camera);
@@ -512,7 +524,8 @@ namespace Strata
 				const uint32_t proxy = renderScene.GetSkinProxy(index);
 				const uint32_t flags = renderScene.GetProxyFlags(proxy);
 				if ((flags & RenderProxyFlags::CastShadows) == 0 || (flags & RenderProxyFlags::MeshBounds) == 0 || renderScene.GetInstanceCount(proxy) == 0
-					|| m_ProxyStamps[proxy] == m_FrameStamp || renderScene.GetSkinAnimator(proxy) == entt::null)
+					|| m_ProxyStamps[proxy] == m_FrameStamp || renderScene.GetSkinAnimator(proxy) == entt::null
+					|| IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy))
 					continue;
 				const AABB lightBounds = renderScene.GetLocalBounds(proxy).Transformed(m_LightView * renderScene.GetWorldTransform(proxy));
 				if (GetCascadeMask(lightBounds, subTexel) != 0 && CanShadowView(renderScene.GetWorldBounds(proxy), lightDirection, receivers, viewPlanes))
@@ -580,7 +593,8 @@ namespace Strata
 			{
 				const uint32_t proxy = m_CasterCandidates[item];
 				const uint32_t flags = renderScene.GetProxyFlags(proxy);
-				if ((flags & RenderProxyFlags::CastShadows) == 0 || (flags & RenderProxyFlags::MeshBounds) == 0 || renderScene.GetInstanceCount(proxy) == 0)
+				if ((flags & RenderProxyFlags::CastShadows) == 0 || (flags & RenderProxyFlags::MeshBounds) == 0 || renderScene.GetInstanceCount(proxy) == 0
+					|| IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy))
 					continue;
 				const AABB lightBounds = renderScene.GetLocalBounds(proxy).Transformed(m_LightView * renderScene.GetWorldTransform(proxy));
 				const uint32_t cascadeMask = GetCascadeMask(lightBounds, subTexel);
@@ -878,7 +892,8 @@ namespace Strata
 			if (entity.GetScene() != &scene || !entity.IsValid())
 				continue;
 			const uint32_t proxy = renderScene.FindProxy(entity.GetHandle());
-			if (proxy != RenderScene::c_InvalidIndex)
+			// What the frame leaves out shows no outline either (its entity IDs are not in the buffer).
+			if (proxy != RenderScene::c_InvalidIndex && !IsProxyExcluded(renderScene.GetProxyVisibilities(), proxy))
 				m_SelectionProxies.push_back(proxy);
 		}
 		std::sort(m_SelectionProxies.begin(), m_SelectionProxies.end());

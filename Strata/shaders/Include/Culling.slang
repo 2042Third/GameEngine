@@ -127,7 +127,9 @@ struct CullConstants
 	uint CachedCascades;     // The cascades that keep their layer: nothing is drawn into them
 	uint FirstLocalBucket;   // The dense index of the first local shadow view bucket (they come last)
 	uint CulledView;         // 1: the view's counting passes record the proxies they leave out (u_CulledViewList)
-	uint Reserved2;
+	uint ExcludeProxyBits;   // Proxies whose u_ProxyVisibility meets these are left out (SceneRenderOptions::ExcludeProxyBits)
+	uint RequireProxyBits;   // And those whose u_ProxyVisibility lacks one of these (SceneRenderOptions::RequireProxyBits)
+	uint3 Reserved;
 };
 
 // A point or spot light's shadow view (RenderData::CullLocalShadowView).
@@ -202,6 +204,19 @@ Texture2DArray<float4> u_ShadowPyramid : register(t9);
 StructuredBuffer<CullCascade> u_CullCascades : register(t10);
 // The frame's local shadow views (those it draws), in the order of their batches.
 StructuredBuffer<CullLocalShadowView> u_LocalShadowViews : register(t11);
+// Per proxy its visibility bits (RenderScene::GetProxyVisibility, ProxyVisibilityBits): parallel to u_Proxies, so GPUProxy keeps
+// its 64 bytes.
+StructuredBuffer<uint> u_ProxyVisibility : register(t12);
+
+// Whether the frame leaves the proxy out by its visibility bits (ProxyVisibilityFilter: u_Cull.ExcludeProxyBits and
+// RequireProxyBits): as if it were not there. Frames that filter nothing read no bits (a branch on uniforms).
+bool IsProxyExcluded(uint proxyIndex)
+{
+	if (u_Cull.ExcludeProxyBits == 0u && u_Cull.RequireProxyBits == 0u)
+		return false;
+	uint bits = u_ProxyVisibility[proxyIndex];
+	return (bits & u_Cull.ExcludeProxyBits) != 0u || (bits & u_Cull.RequireProxyBits) != u_Cull.RequireProxyBits;
+}
 
 #define ST_LOD_RELATIVE_ERROR(record) u_GeometryLODs[record].RelativeError
 #include "Include/LODSelection.slang"

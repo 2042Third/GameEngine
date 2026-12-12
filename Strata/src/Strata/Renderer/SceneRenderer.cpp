@@ -3123,6 +3123,7 @@ namespace Strata
 		m_Stats.InstanceBytesUploaded += sceneUpload.InstanceBytes;
 		m_Stats.InstanceUploadRanges += sceneUpload.InstanceRanges;
 		m_Stats.ProxyBytesUploaded = sceneUpload.ProxyBytes;
+		m_Stats.VisibilityBytesUploaded = sceneUpload.VisibilityBytes;
 		m_Stats.PaletteBytesUploaded = sceneUpload.PaletteBytes;
 		m_Stats.MaterialBytesUploaded = sceneUpload.MaterialBytes;
 		m_Stats.DeferredInstanceBytes = m_SceneGPU->GetDeferredBytes();
@@ -3319,6 +3320,10 @@ namespace Strata
 		m_Stats.GPUCulled = m_GPUCullFrame;
 		// The culled view's list: the GPU's culling or the CPU's extraction record into it (frames without it record nothing).
 		m_CulledViewFrame = options.ShowCulled && !options.HDROutput;
+		// What the frame leaves out by the proxies' visibility bits (both paths, the text and the shadow caches' content):
+		// exclusions no entity has are dropped, so a Scene view with nothing hidden filters nothing and costs what a game's
+		// frame does.
+		m_ProxyFilter = ProxyVisibilityFilter { options.ExcludeProxyBits & renderScene.GetVisibilityBitsInUse(), options.RequireProxyBits };
 		m_CulledProxies.clear();
 		CollectLights(scene, renderScene, camera, preview, frame);
 		const auto extractionStart = std::chrono::steady_clock::now();
@@ -3880,10 +3885,12 @@ namespace Strata
 
 		TextRenderStats textStats;
 		m_FontAtlases->BeginFrame(TextRenderer::c_FrameRasterBudget);
-		const bool text = m_TextRenderer->Prepare(scene, m_ViewportSize, options.DrawScreenSpaceText, camera.Position, commandList, textStats, options.ScreenView);
+		const bool text = m_TextRenderer->Prepare(scene, m_ViewportSize, options.DrawScreenSpaceText, camera.Position, commandList, textStats, options.ScreenView,
+			m_ProxyFilter, &renderScene);
 		m_Stats.Texts = textStats.Texts;
 		m_Stats.ScreenSpaceTexts = textStats.ScreenSpaceTexts;
 		m_Stats.HiddenScreenSpaceTexts = textStats.HiddenScreenSpaceTexts;
+		m_Stats.ExcludedTexts = textStats.ExcludedTexts;
 		m_Stats.TextGlyphs = textStats.Glyphs;
 		m_Stats.PendingTextGlyphs = textStats.PendingGlyphs;
 		m_Stats.RasterizedTextGlyphs = textStats.RasterizedGlyphs;

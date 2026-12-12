@@ -3,6 +3,7 @@
 #include "Strata/Core/Base.h"
 #include "Strata/Core/ErrorThrottle.h"
 #include "Strata/Renderer/FontAtlas.h"
+#include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/SceneOverlay.h"
 #include "Strata/Renderer/TextLayout.h"
 
@@ -18,6 +19,7 @@ namespace Strata
 
 	class Font;
 	class FontAtlasCache;
+	class RenderScene;
 	class Scene;
 
 	struct TextRenderStats
@@ -25,6 +27,7 @@ namespace Strata
 		uint32_t Texts = 0;            // Text components drawn
 		uint32_t ScreenSpaceTexts = 0; // Of those, screen-space ones
 		uint32_t HiddenScreenSpaceTexts = 0; // Screen-space text left out (Prepare without drawScreenSpace)
+		uint32_t ExcludedTexts = 0;    // World-space text left out by its entity's visibility bits (Prepare's `visibility`)
 		uint32_t Glyphs = 0;           // Glyph quads drawn
 		uint32_t PendingFonts = 0;     // Text drawn with the default font while its own font loads
 		uint32_t PendingGlyphs = 0;    // Glyphs left out while they wait for rasterization (drawn on a later frame)
@@ -55,10 +58,13 @@ namespace Strata
 		// Lays out the scene's active text and uploads glyphs and vertices with the command list. Without drawScreenSpace
 		// only world-space text is prepared (screen-space text is counted as hidden, and its glyphs are not rasterized).
 		// World-space text is placed relative to `cameraPosition` (the scene shaders' camera-relative space), screen-space text
-		// on the screen `screenView` puts in the image (the whole image by default). Returns false when there is nothing to
-		// draw (or the upload failed, which is logged).
+		// on the screen `screenView` puts in the image (the whole image by default). World-space text whose entity's
+		// visibility bits (`renderScene`'s, RenderScene::GetVisibilityBits) `visibility` excludes is left out, as the frame
+		// leaves out its mesh renderers; screen-space text is the game's HUD and always drawn. Returns false when there is
+		// nothing to draw (or the upload failed, which is logged).
 		bool Prepare(Scene& scene, const glm::uvec2& viewportSize, bool drawScreenSpace, const glm::vec3& cameraPosition, nvrhi::ICommandList* commandList,
-			TextRenderStats& outStats, const SceneScreenView& screenView = {});
+			TextRenderStats& outStats, const SceneScreenView& screenView = {}, const ProxyVisibilityFilter& visibility = {},
+			const RenderScene* renderScene = nullptr);
 		// Draws the prepared world-space or screen-space text into a framebuffer whose depth attachment holds the scene
 		// depth (world-space text is hidden behind it; `jitteredDepth`: that depth has temporal anti-aliasing's jitter, and
 		// the test is biased, SetJitteredDepthBias).
