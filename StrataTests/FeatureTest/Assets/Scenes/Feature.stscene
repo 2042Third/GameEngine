@@ -5857,6 +5857,80 @@
 					}
 				},
 				"ID": "F7E000000000006A"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Effect Fire"
+					},
+					"ParticleSystem": {
+						"Brightness": 2,
+						"CullDistance": 80,
+						"Effect": "F7A00000000EF001",
+						"PlayOnStart": true,
+						"Seed": 7,
+						"SimulationSpeed": 0.5,
+						"SizeScale": 1.5,
+						"SpawnScale": 2,
+						"StopAction": "Deactivate",
+						"Tint": [
+							1,
+							0.8,
+							0.6,
+							0.9
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							3,
+							0.5,
+							-2
+						]
+					}
+				},
+				"ID": "F7E00000000EF001"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Effect Idle"
+					},
+					"ParticleSystem": {
+						"Effect": "F7A00000000EF001",
+						"PlayOnStart": false,
+						"StopAction": "Destroy"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							-3,
+							0.5,
+							-2
+						]
+					}
+				},
+				"ID": "F7E00000000EF002"
 			}
 		],
 		"Name": "Feature",

@@ -34,6 +34,10 @@
 	#include "Strata/Animation/RootMotion.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
+#if ST_WITH_VFX
+	#include "Strata/VFX/ParticleModules.h"
+	#include "Strata/VFX/ParticleSystemAsset.h"
+#endif
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -353,6 +357,66 @@ TEST_SUITE("FeatureTest")
 		CHECK(glm::distance(position("Shoulder"), position("Elbow")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 	}
 
+#endif
+
+#if ST_WITH_VFX
+	TEST_CASE("Every registered particle module and every value kind is used by an effect of the feature project")
+	{
+		LogCapture log;
+		FeatureProject project;
+		const Ref<EditorAssetManager>& manager = project.GetAssetManager();
+		std::set<std::string> modules;
+		std::set<ParticleValueMode> valueModes;
+		std::set<ParticleColorMode> colorModes;
+		uint32_t effects = 0;
+		for (const AssetMetadata& metadata : manager->GetAllMetadata(AssetType::ParticleSystem))
+		{
+			INFO("Effect ", metadata.Path);
+			const Ref<ParticleSystemAsset> effect = std::dynamic_pointer_cast<ParticleSystemAsset>(manager->LoadAssetSync(metadata.Handle));
+			REQUIRE(effect);
+			CHECK(effect->GetWarnings().empty());
+			effects++;
+			for (const ParticleEmitterData& emitter : effect->GetData().Emitters)
+			{
+				std::vector<const ParticleModuleData*> all = { &emitter.Simulation, &emitter.Renderer };
+				for (const ParticleModuleData& module : emitter.Modules)
+					all.push_back(&module);
+				for (const ParticleModuleData* module : all)
+				{
+					const ParticleModuleDescriptor* descriptor = ParticleModuleRegistry::GetProcessRegistry().Find(module->Type);
+					REQUIRE(descriptor);
+					if (module->Enabled)
+						modules.insert(module->Type);
+					for (size_t field = 0; field < descriptor->Fields.size() && field < module->Fields.size(); field++)
+					{
+						if (const ParticleValue* value = std::get_if<ParticleValue>(&module->Fields[field]))
+							valueModes.insert(value->Mode);
+						if (const ParticleColorValue* color = std::get_if<ParticleColorValue>(&module->Fields[field]))
+						{
+							colorModes.insert(color->Mode);
+							if (color->Mode == ParticleColorMode::Temperature)
+								valueModes.insert(color->Temperature.Mode);
+						}
+					}
+				}
+			}
+		}
+		CHECK(effects > 0);
+		for (const ParticleModuleDescriptor* descriptor : ParticleModuleRegistry::GetProcessRegistry().GetAll())
+		{
+			INFO("Particle module ", descriptor->Type, ": use it, enabled, in an effect (.stparticles) of StrataTests/FeatureTest/Assets");
+			CHECK(modules.contains(descriptor->Type));
+		}
+		for (ParticleValueMode mode : { ParticleValueMode::Constant, ParticleValueMode::Range, ParticleValueMode::Curve, ParticleValueMode::CurveRange })
+			CHECK(valueModes.contains(mode));
+		for (ParticleColorMode mode : { ParticleColorMode::Color, ParticleColorMode::Gradient, ParticleColorMode::RandomFromGradient, ParticleColorMode::Temperature })
+			CHECK(colorModes.contains(mode));
+		for (const LogEntry& entry : log.GetEntries())
+		{
+			if (entry.Level >= LogLevel::Warn)
+				FAIL_CHECK("Unexpected ", std::string(LogLevelToString(entry.Level)), " from ", entry.Logger, ": ", entry.Message);
+		}
+	}
 #endif
 
 	TEST_CASE("Every registered project section is set in FeatureTest.stproj with a non-default value")

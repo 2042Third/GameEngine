@@ -29,8 +29,10 @@
 // ICharacterControl and IPhysicsCapacity; AudioSystem offers IAudioPlayback; the World module's system offers
 // IWorldStreaming; the Animation module's system offers ISkinningPoses, IAnimatorControl and IAnimationEventSource (the
 // editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system offers
-// IUIEvents and IUIControl. All services are main thread only, like the scene. IAudioOutput, defined here too, is an
-// engine service (Core/EngineServices.h): it belongs to the process, not to a scene.
+// IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes (the
+// editor's effect preview provides ICollisionShapes for edited scenes). All services are main thread only, like the
+// scene. IAudioOutput, defined here too, is an engine service (Core/EngineServices.h): it belongs to the process, not to a
+// scene.
 namespace Strata
 {
 
@@ -605,6 +607,102 @@ namespace Strata
 		// The master volume, like a game's sound option: 0 silences, 1 is full volume (see AudioEngine::SetMasterVolume).
 		virtual void SetMasterVolume(float volume) = 0;
 		virtual float GetMasterVolume() = 0;
+	};
+
+	//////////////////////////////////////////////////////////////////////////
+	// Particle effects
+	//////////////////////////////////////////////////////////////////////////
+
+	// An effect played without an entity (IParticleControl::PlayAt): impacts, muzzle flashes. 0 is none.
+	using EffectInstanceID = uint64_t;
+
+	// The particle effects of a running scene for gameplay code (the script host), offered by the VFX module's "Effects"
+	// system. The entity functions act on an entity's ParticleSystem component and fail (false, with the reason in outError
+	// when given) for an invalid entity or one without the component. Whether an effect plays and lives is answered from the
+	// CPU's timings (durations, the longest lifetimes), never from the GPU, so it is exact headless too. What a call changes
+	// takes effect at the next fixed step.
+	class IParticleControl
+	{
+	public:
+		virtual ~IParticleControl() = default;
+
+		// Starts the effect, or resumes it after Pause; an effect whose asset is still loading starts once it is in.
+		virtual bool Play(Entity entity, std::string* outError = nullptr) = 0;
+		// Stops spawning; the particles live out their lives, or vanish at once with `clear`.
+		virtual bool Stop(Entity entity, bool clear, std::string* outError = nullptr) = 0;
+		// Freezes the effect's time and particles until Play.
+		virtual bool Pause(Entity entity, std::string* outError = nullptr) = 0;
+		// Clears the particles and plays from the start (with the start delay and prewarm).
+		virtual bool Restart(Entity entity, std::string* outError = nullptr) = 0;
+		// Spawns `count` particles now from the emitter of that index (-1: from every emitter), playing or not.
+		virtual bool Emit(Entity entity, uint32_t count, int32_t emitter, std::string* outError = nullptr) = 0;
+		// Spawning, or about to (its start delay running, its asset loading).
+		virtual bool IsPlaying(Entity entity) = 0;
+		// Spawning, or particles still alive.
+		virtual bool IsAlive(Entity entity) = 0;
+		// A user parameter of the effect's asset by name (Float: x; Vector3: xyz; Color: rgba).
+		virtual bool SetParameter(Entity entity, std::string_view name, const glm::vec4& value, std::string* outError = nullptr) = 0;
+		// Times the effect's time (and the component's SimulationSpeed); at least 0.
+		virtual bool SetSimulationSpeed(Entity entity, float speed, std::string* outError = nullptr) = 0;
+
+		// Plays a ParticleSystem asset at a world pose without an entity, once (looping effects play until stopped); 0 when it
+		// cannot (not a particle system, the scene's instance limit). Its seed comes from the scene's play-at count, so a
+		// play-through repeats.
+		virtual EffectInstanceID PlayAt(AssetHandle effect, const glm::vec3& position, const glm::quat& rotation, float scale,
+			std::string* outError = nullptr) = 0;
+		virtual bool StopInstance(EffectInstanceID instance, bool clear, std::string* outError = nullptr) = 0;
+		virtual bool IsInstanceAlive(EffectInstanceID instance) = 0;
+
+		// Transient decals (bullet holes, footprints): a ring per scene, the oldest replaced, fading out over their last
+		// fadeSeconds of `lifetime` seconds. A material asset projected along the rotation's -Y over `size` meters. A
+		// provider whose renderer keeps no transient decals fails these.
+		virtual bool SpawnDecal(AssetHandle material, const glm::vec3& position, const glm::quat& rotation, const glm::vec3& size, float lifetime,
+			float fadeSeconds, std::string* outError = nullptr) = 0;
+		virtual void ClearDecals() = 0;
+	};
+
+	enum class CollisionShapeKind : uint8_t
+	{
+		Sphere = 0,
+		Capsule, // Along its local Y axis
+		Box
+	};
+
+	// A collider's shape as particles collide with it (ICollisionShapes), in world space.
+	struct CollisionShape
+	{
+		CollisionShapeKind Kind = CollisionShapeKind::Sphere;
+		glm::vec3 Center = glm::vec3(0.0f);
+		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		glm::vec3 HalfExtents = glm::vec3(0.0f); // Box
+		float Radius = 0.0f;                     // Sphere, capsule
+		float HalfHeight = 0.0f;                 // Capsule: from its center to each cap's center
+		uint32_t Layer = 0;                      // Collision layer (RigidBodyComponent::Layer)
+		UUID EntityID = UUID::Null();            // The entity owning the collider
+		// A convex hull given as its oriented bounding box: particles collide with the box. Mesh colliders are never given
+		// (the depth buffer stands in for them).
+		bool Approximate = false;
+		// The collider moves (dynamic and kinematic bodies): gathered again every step. Static ones may be kept while
+		// GetStaticVersion stays.
+		bool Moving = false;
+
+		bool operator==(const CollisionShape&) const = default;
+	};
+
+	// The collider shapes near a region, for particle collision on the GPU: PhysicsSystem's in Play and Simulate, the
+	// editor's effect preview's (from the colliders' components) in edited scenes. Particles never push bodies.
+	class ICollisionShapes
+	{
+	public:
+		virtual ~ICollisionShapes() = default;
+
+		// Appends to outShapes at most maxShapes shapes of the colliders on a layer `layerMask` accepts (bit i: layer i) that
+		// overlap the world-space box, nearest to its center first (ties by entity, then by shape: the same scene gives the
+		// same list), and returns how many it appended. Triggers are left out.
+		virtual uint32_t GatherShapes(const glm::vec3& center, const glm::vec3& halfExtents, uint32_t layerMask, uint32_t maxShapes,
+			std::vector<CollisionShape>& outShapes) = 0;
+		// Changes whenever a static collider is added, removed, moved or reshaped.
+		virtual uint64_t GetStaticVersion() const = 0;
 	};
 
 }

@@ -659,6 +659,13 @@ namespace Strata
 			if (Scope<ISceneOverlayPass> pass = entry.Factory(SceneOverlayPassContext { m_Specification.DebugName }))
 				m_OverlayPasses.push_back(std::move(pass));
 		}
+		// Modules above the renderer (particle effects) simulate and draw inside the HDR frame through passes they register.
+		for (const SceneEffectRegistry::Entry& entry : SceneEffectRegistry::GetAll())
+		{
+			if (Scope<ISceneEffectPass> pass = entry.Factory(SceneEffectPassContext { m_Specification.DebugName, m_Device }))
+				m_EffectPasses.push_back(std::move(pass));
+		}
+		m_EffectPassesPrepared.assign(m_EffectPasses.size(), 0);
 	}
 
 	void SceneRenderer::CreateIBLResources()
@@ -2349,6 +2356,7 @@ namespace Strata
 		release(m_PrepassFramebuffer);
 		release(m_ForwardFramebuffer);
 		release(m_GlassFramebuffer);
+		release(m_EffectFramebuffer);
 		release(m_OutputFramebuffer);
 		ReleasePostTargets(released);
 		release(m_SceneBindingSet); // References the ambient occlusion texture
@@ -2463,7 +2471,14 @@ namespace Strata
 			glassDesc.addColorAttachment(m_EntityIDTexture);
 		glassDesc.setDepthAttachment(m_DepthTexture);
 		m_GlassFramebuffer = m_Device->createFramebuffer(glassDesc);
-		if (!m_PrepassFramebuffer || !m_ForwardFramebuffer || !m_GlassFramebuffer)
+		// Effects test against the depth and may sample it while they draw (soft particles): attached read-only.
+		if (!m_EffectPasses.empty())
+		{
+			m_EffectFramebuffer = m_Device->createFramebuffer(nvrhi::FramebufferDesc()
+				.addColorAttachment(m_HDRTexture)
+				.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(m_DepthTexture).setReadOnly(true)));
+		}
+		if (!m_PrepassFramebuffer || !m_ForwardFramebuffer || !m_GlassFramebuffer || (!m_EffectPasses.empty() && !m_EffectFramebuffer))
 			return fail("framebuffers");
 		if (!CreateDepthPyramid())
 			return fail("depth pyramid");
@@ -3581,6 +3596,11 @@ namespace Strata
 			commandList->writeBuffer(m_LightShapeBuffer, m_LightShapes.data(), m_LightShapes.size() * sizeof(RenderData::LightShape));
 			commandList->writeBuffer(m_LightBoundsBuffer, m_LightBounds.data(), m_LightBounds.size() * sizeof(RenderData::LightBounds));
 		}
+		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
+		// passes, or whose passes have nothing to do, records nothing more.
+		// Probe captures call none: effects are never baked into a probe.
+		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture;
+		const bool effectWork = effectPasses && PrepareEffectPasses(scene, camera, options, frame, commandList, gpuTimer);
 
 		if (m_GPUDrivenFrame)
 		{
@@ -3743,6 +3763,19 @@ namespace Strata
 				TraceScreenReflections(commandList, postProcess);
 			commandList->endMarker();
 		}
+		// The effects' compute work, with the depth, the light clusters, the shadows and the GI field ready.
+		if (effectWork)
+		{
+			commandList->beginMarker("Effects");
+			const FrameStageID stage = gpuTimer.GetStage();
+			for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
+			{
+				if (m_EffectPassesPrepared[pass])
+					m_EffectPasses[pass]->RecordCompute(commandList);
+			}
+			gpuTimer.Next(stage);
+			commandList->endMarker();
+		}
 		gpuTimer.Next(gpuStages.Opaque);
 		commandList->beginMarker("Opaque");
 		if (m_GPUDrivenFrame)
@@ -3795,6 +3828,24 @@ namespace Strata
 		commandList->beginMarker("Transparent");
 		DrawBatches(commandList, Pass::Transparent, true);
 		commandList->endMarker();
+		// Effects draw after the blended submeshes, into the HDR target with the depth read-only.
+		if (effectWork)
+		{
+			commandList->beginMarker("Effects");
+			const FrameStageID stage = gpuTimer.GetStage();
+			for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
+			{
+				if (m_EffectPassesPrepared[pass])
+					m_EffectPasses[pass]->DrawTranslucent(commandList, m_EffectFramebuffer);
+			}
+			gpuTimer.Next(stage);
+			commandList->endMarker();
+		}
+		if (effectPasses)
+		{
+			for (const Scope<ISceneEffectPass>& pass : m_EffectPasses)
+				pass->ContributeStats(m_Stats.Effects);
+		}
 
 		// After every pass that reads the history: it now holds this frame for the next.
 		if (m_MotionFrame)
@@ -3816,7 +3867,7 @@ namespace Strata
 		{
 			// The HDR image is the result: what loads counts as for any frame, nothing is post-processed or composed.
 			const AssetResolveStats& assetStats = m_Assets.GetStats();
-			m_Stats.PendingAssets = assetStats.Pending;
+			m_Stats.PendingAssets = assetStats.Pending + m_Stats.Effects.PendingAssets;
 			m_Stats.RequestsByVisibility = assetStats.Requested;
 			m_Stats.PrefetchRequests = assetStats.Prefetched;
 			m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
@@ -3900,7 +3951,7 @@ namespace Strata
 		// Requested before the statistics count what is pending: a color lookup that loads leaves the frame incomplete.
 		nvrhi::ITexture* colorLookup = ResolveColorLookup(postProcess);
 		const AssetResolveStats& assetStats = m_Assets.GetStats();
-		m_Stats.PendingAssets = assetStats.Pending + textStats.PendingFonts + m_Stats.Overlays.PendingAssets;
+		m_Stats.PendingAssets = assetStats.Pending + textStats.PendingFonts + m_Stats.Overlays.PendingAssets + m_Stats.Effects.PendingAssets;
 		m_Stats.RequestsByVisibility = assetStats.Requested;
 		m_Stats.PrefetchRequests = assetStats.Prefetched;
 		m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
@@ -4227,6 +4278,49 @@ namespace Strata
 		DrawBuckets(commandList, state, m_SelectionBatches, firstArgument,
 			[](const SceneDrawBatch& batch) { return PipelineKey { Pass::SelectionMask, batch.DoubleSided, batch.Mirrored, batch.Skinned }; }, nullptr, nullptr);
 		return true;
+	}
+
+	bool SceneRenderer::PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
+		nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer)
+	{
+		SceneEffectFrame effectFrame;
+		effectFrame.EffectScene = &scene;
+		effectFrame.DeviceFrame = Renderer::GetFrameNumber();
+		effectFrame.ViewportSize = m_ViewportSize;
+		effectFrame.CameraPosition = camera.Position;
+		effectFrame.CameraForward = glm::vec3(frame.CameraForward);
+		effectFrame.Near = camera.Near;
+		effectFrame.Far = camera.Far;
+		effectFrame.Orthographic = camera.Orthographic;
+		effectFrame.View = frame.View;
+		effectFrame.Projection = frame.Projection;
+		effectFrame.ViewProjection = frame.ViewProjection;
+		effectFrame.UnjitteredViewProjection = frame.UnjitteredViewProjection;
+		effectFrame.TemporalFrame = m_TemporalFrame;
+		effectFrame.PreExposure = m_PreExposure;
+		effectFrame.StepAlpha = scene.GetStepAlpha();
+		effectFrame.GlobalIlluminationField = m_FieldFrame;
+		effectFrame.HDROutput = options.HDROutput;
+		effectFrame.LightingView = options.LightingView;
+		effectFrame.SceneBindingLayout = m_SceneBindingLayout;
+		effectFrame.SceneBindingSet = m_SceneBindingSet;
+		effectFrame.BindlessLayout = Renderer::GetBindlessTextures().GetLayout();
+		effectFrame.BindlessTable = Renderer::GetBindlessTextures().GetTable();
+		effectFrame.DepthTexture = m_DepthTexture;
+		effectFrame.TranslucentFramebuffer = m_EffectFramebuffer;
+		effectFrame.CommandList = commandList;
+		effectFrame.GPUTimer = &gpuTimer;
+		effectFrame.VisibleTextures = &m_VisibleTextures;
+		bool work = false;
+		const FrameStageID stage = gpuTimer.GetStage();
+		for (size_t pass = 0; pass < m_EffectPasses.size(); pass++)
+		{
+			const bool prepared = m_EffectPasses[pass]->Prepare(effectFrame);
+			m_EffectPassesPrepared[pass] = prepared ? 1 : 0;
+			work = work || prepared;
+		}
+		gpuTimer.Next(stage);
+		return work;
 	}
 
 	bool SceneRenderer::PrepareOverlayPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,

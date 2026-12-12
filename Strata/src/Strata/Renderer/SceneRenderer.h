@@ -15,6 +15,7 @@
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/SceneEffect.h"
 #include "Strata/Renderer/SceneOverlay.h"
 #include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/SceneVertexLayouts.h"
@@ -707,6 +708,7 @@ namespace Strata
 		uint32_t PendingTextGlyphs = 0;   // Glyphs waiting for rasterization (budgeted per frame), drawn on a later frame
 		uint32_t RasterizedTextGlyphs = 0; // Glyphs added to font atlases this frame (see TextRenderer::c_FrameRasterBudget)
 		SceneOverlayStats Overlays;       // The overlay passes (the game UI); their PendingAssets count in PendingAssets too
+		SceneEffectStats Effects;         // The effect passes (particles); their PendingAssets count in PendingAssets too
 		// Motion (SceneRenderOptions::MotionVectors): whether the frame had the renderer's previous frame to compare with, and
 		// what it copied into the motion history at its end: instances and joint matrices, all of them (MotionFullCopy) without
 		// a history or when the scene's GPU copy wrote more since the previous frame than its write log remembers.
@@ -2225,6 +2227,9 @@ namespace Strata
 		// Draws the overlays into the output texture (which must hold the finished image); false when GPU resources failed.
 		bool RenderOverlays(nvrhi::ICommandList* commandList, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool drawText,
 			bool drawOverlayPasses);
+		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
+		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
+			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
 		// Prepare of every overlay pass (SceneOverlayRegistry); whether any draws.
 		bool PrepareOverlayPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
 			GPUPassTimer& gpuTimer);
@@ -2863,6 +2868,11 @@ namespace Strata
 		Scope<FontAtlasCache> m_FontAtlases; // Glyph atlases of the text and the overlay passes (one per font)
 		Scope<TextRenderer> m_TextRenderer; // TextComponents, drawn with the overlays
 		std::vector<Scope<ISceneOverlayPass>> m_OverlayPasses; // One per SceneOverlayRegistry factory, drawn after the text
+		// One per SceneEffectRegistry factory, in the HDR frame (SceneEffect.h). m_EffectFramebuffer is the HDR target with the
+		// depth attached read-only, made with the render targets only when the renderer has passes.
+		std::vector<Scope<ISceneEffectPass>> m_EffectPasses;
+		std::vector<uint8_t> m_EffectPassesPrepared; // Per pass: its Prepare returned true this frame
+		nvrhi::FramebufferHandle m_EffectFramebuffer;
 
 		// Lights gathered per frame (kept between frames to reuse the allocations)
 		std::vector<RenderData::LightData> m_Lights;

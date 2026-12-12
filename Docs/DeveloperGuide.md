@@ -75,6 +75,7 @@ stays under 40,000 characters (the test `Docs.AgentGuide` fails beyond). How the
   - [The UI contract](#the-ui-contract)
   - [The UI pass](#the-ui-pass)
   - [UI input](#ui-input)
+- [VFX](#vfx)
 - [Editor](#editor)
   - [Editor UI rules](#editor-ui-rules)
   - [Changes go through commands](#changes-go-through-commands)
@@ -183,7 +184,7 @@ Useful CMake options: `-DSTRATA_BUILD_EDITOR=OFF`, `-DSTRATA_BUILD_RUNTIME=OFF`,
 `-DSTRATA_BUILD_CLI=OFF`, `-DSTRATA_BUILD_TESTS=OFF`, `-DSTRATA_ENABLE_TRACY=ON`,
 `-DSTRATA_WARNINGS_AS_ERRORS=OFF` (local experiments only — CI always builds with warnings as errors),
 `-DSTRATA_PRECOMPILED_HEADERS=OFF` (builds without precompiled headers, below), `-DSTRATA_COMPILER_CACHE=ON` (below),
-`-DSTRATA_WITH_PHYSICS=OFF`, `-DSTRATA_WITH_AUDIO=OFF`, `-DSTRATA_WITH_ANIMATION=OFF` (games without a module:
+`-DSTRATA_WITH_PHYSICS=OFF`, `-DSTRATA_WITH_AUDIO=OFF`, `-DSTRATA_WITH_ANIMATION=OFF`, `-DSTRATA_WITH_VFX=OFF` (games without a module:
 [Optional modules](#optional-modules)).
 
 **Instruction sets.** Every engine object is compiled for the instruction sets of the `STRATA_USE_*` options
@@ -265,17 +266,17 @@ compile time of the editor's and the tests' objects by about 40%.
 
 ### Optional modules
 
-`-DSTRATA_WITH_PHYSICS=OFF`, `-DSTRATA_WITH_AUDIO=OFF` and `-DSTRATA_WITH_ANIMATION=OFF` build the engine without a module,
+`-DSTRATA_WITH_PHYSICS=OFF`, `-DSTRATA_WITH_AUDIO=OFF`, `-DSTRATA_WITH_ANIMATION=OFF` and `-DSTRATA_WITH_VFX=OFF` build the engine without a module,
 for games that do not need it: its layer's library (the layer's `"Option"` in `Layers.json`) and its vendor library (box3d,
 miniaudio) are not built, and nothing links them. The editor is a tool with every module: leaving one out needs
 `-DSTRATA_BUILD_EDITOR=OFF`, or the configure fails saying so. Scripting is always built.
 
-- **Code** reads the build's modules from `ST_WITH_PHYSICS`, `ST_WITH_AUDIO` and `ST_WITH_ANIMATION` (1 or 0), definitions
+- **Code** reads the build's modules from `ST_WITH_PHYSICS`, `ST_WITH_AUDIO`, `ST_WITH_ANIMATION` and `ST_WITH_VFX` (1 or 0), definitions
   every target that links the engine gets from `Strata_Core`: never from a header, so that no file reads one as 0 for want
   of an include. `#if ST_WITH_<MODULE>` appears only in the composition root (`Engine/BuiltinModules.cpp`, the module
   table), the asset pipeline (`AssetImporters.cpp`: the audio importer and animation controllers; `GltfImporter.cpp`:
   without animation, skins and animations are not imported and the import says so; `AssetDependencies.cpp`: controller
-  clips), the runtime program's engine modules (`StrataRuntime`) and tests. Other modules reach an optional one only
+  clips, particle systems' textures), the runtime program's engine modules (`StrataRuntime`) and tests. Other modules reach an optional one only
   through scene and engine services, which are absent without it: they need no guard.
 - **What a game without a module does:** scenes keep its components as unknown components and save them back unchanged;
   the other modules' soft constraints ignore its system; scripts calling into its services are told that "the scene
@@ -420,11 +421,11 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
-  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets, EditorUIPanels,
-  EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration, EditorWorlds,
-  EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a minute at most;
-  `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more). EditorGizmo
-  holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
+  LoaderFaults, Renderer, Network, Samples, VFX, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets,
+  EditorUIPanels, EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration,
+  EditorWorlds, EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a
+  minute at most; `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more).
+  EditorGizmo holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
   `Editor.UI.Keymap` (the keymap and the keys and drags it binds, pressed in a Scene view) and EditorShaping
   `Editor.Shaping` and `Editor.UI.Shaping` (resizing from one side and the 3D cursor), which EditorUI and Editor leave
   out. Settling holds `Physics.Settling`, whose settle scenes alone take most of a minute in Debug. LoaderFaults holds
@@ -3713,6 +3714,87 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
 - Tests drive the UI with simulated input (`Input::SimulateMouseMove`/`SimulateMouseButton`/`SimulateKey`) and an input
   frame (`Input::BeginFrame`) before each `OnUpdateRuntime` (`GameUIInputTests.cpp`); `GameUIHitTester` alone checks hit
   tests against a layout.
+
+## VFX
+
+Particle effects live in the VFX module (`Strata/src/Strata/VFX/`, layer `VFX`, CMake option `STRATA_WITH_VFX`, on by
+default), registered by `RegisterVFXModule`: the `ParticleSystem` component, the `ParticleSystem` asset (`.stparticles`,
+loaded as JSON, references scanned by `AssetDependencies`), the particle module types and the "Effects" scene system
+(after Physics and Animation, in simulate mode too; profile stage `Scene.Effects`). This section holds the contract
+the simulation, the renderer, the editor and scripts build on.
+
+- **Documents.** An effect is emitters (at most `ParticleGPU::c_MaxEmitters`), each a `Simulation` section, modules and a
+  `Renderer` section; module types are descriptors of `ParticleModuleRegistry` (`ParticleModules.h`: fields with types,
+  ranges, units, descriptions, defaults and a bake into the emitter's GPU parameters). A new module type is one
+  `Add(...)` in `RegisterBuiltinParticleModules` with its `GPUFlag`; the process registry is frozen by
+  `Engine::RegisterBuiltinModules`, and the feature test fails until an effect of the feature project uses it.
+  Unknown members, fields and module types load with warnings (`ParticleSystemAsset::GetWarnings`); commands read
+  strictly (no warnings vector) and refuse them. Fields that take a number are `ParticleValue`s (constant, range, curve,
+  curve range, optionally times a Float parameter), colors are `ParticleColorValue`s (color, gradient, random from a
+  gradient, blackbody temperature, optionally times a Color parameter); curves are `FloatCurve`s (Esoterica's Hermite
+  curve) and gradients `ColorGradient`s, baked into rows of `ParticleGPU::c_CurveSamples` samples. Emission is in nits.
+- **Data in code.** `ParticleSystemAsset::Create` (commands, the editor, tests) checks every module's fields against
+  their descriptors' types and list items (`ParticleModuleRegistry::CheckFields`), then reads the data through its JSON
+  form as strictly as a command reads a document: values that are not finite are refused, ranges and counts clamped (a
+  Duration or Interval of 0 takes its field's minimum). Errors name the emitter (`Emitters[1] ("Embers")`). Baked curve
+  samples stay finite, and a curve whose keys are all at or above 0 never bakes below 0 (tangents overshoot).
+- **Capacities** are derived (peak rate times the longest lifetime plus bursts alive at once, children from their
+  parents' rates and counts; a value times a Float parameter counts at the parameter's default), rounded up to
+  `ParticleGPU::c_PoolAlignment`; an override (`Capacity`) is rounded the same way and kept, with a warning when it is
+  below the derived capacity (the oldest particles are replaced early). An instance whose `SpawnScale` is above 1 takes
+  ranges that many times larger, by powers of two (at most 128 times, at most `c_MaxCapacity` an emitter): growing keeps
+  its time, shrinking keeps the room.
+- **Particles never write the scene.** The scene's `ParticleWorld` (in the registry's context: `ParticleWorld::Find`)
+  keeps instances (one per component, plus `PlayAt` one-shots), their pool ranges, times and spawn bookkeeping, and
+  records per fixed step what the GPU does (`ParticleStepRecord`: spawn records with fractional offsets, instance
+  records, parameters, cleared ranges; the last `RecordedSteps` steps, in a ring whose records keep their memory). An
+  idle world (`IsIdle`: no instance, nothing to clear) records no step, so a scene without effects pays nothing per
+  step and the GPU side simulates nothing for steps without a record. The Effects system keeps the ring at
+  `Scene::GetMaxFixedSteps() + 1` records (at least 8), so no renderer misses a step of an ordinary update; a step after
+  `GetEvictedThrough()` without a record was idle, one at or before it may have left the ring (the GPU side catches its
+  instances up). A step's `Instances` are the bound instances with something to simulate: finished or stopped ones
+  with nothing alive are left out until they play or emit again, and `GetEndedInstances` lists those that ended in the
+  step (stop actions follow it). Every instance is bound once its asset loads, playing or not. An asset that failed to
+  load (or is not an effect) is logged once and stops its instances; an instance that does not fit the particle budget
+  is refused once (`GetRefusedCount`), and stopped. One-shots (`PlayAt`) in either case are destroyed, never left
+  waiting. `Emit` spawns from stopped and finished instances (capped per step at the emitter's capacity) and is
+  refused while the asset loads or failed, for a disabled or sub-emitter-only emitter and for paused or held
+  instances; `SetParameter` refuses values that are not finite, and `SetSpeed` (times SimulationSpeed) is clamped to
+  `ParticleWorld::c_MaxSpeed`. Bursts are fired newest first from the oldest fire that can still be alive, at most
+  `c_MaxBurstFiresPerStep` per burst and step, and the rate and each burst record at most the emitter's capacity in a
+  step (the newest: the ring keeps no more), so no speed or step length makes a step's work unbounded. It steps only at
+  the scene's fixed step (`Scene::GetFixedStepCount`), never per frame, so the same steps and calls record the same
+  bytes whatever the frame rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and
+  stream, never a stateful generator. Effects more than `ParticleWorld::c_RebaseDistance` from their origin are rebased
+  (`OriginShift`).
+- **Activity.** An inactive entity holds its effect (`ParticleWorld::SetHeld`: time and particles still in every play
+  state, the GPU told so); Pause, Play and Stop apply underneath, and a held instance stays paused when Pause was asked.
+  When the entity is activated again an effect with PlayOnStart that finished meanwhile plays from the start, so
+  `StopAction` Deactivate and reactivating pools one-shots. An entity moving faster than `Scene::c_MaxInterpolatedSpeed`
+  in a step teleported: its effect spawns nothing along the jump. Seed edits apply at once (0: from the entity).
+- **The renderer's seam** is `ISceneEffectPass` (`Renderer/SceneEffect.h`), made per `SceneRenderer` by factories of
+  `SceneEffectRegistry`: `Prepare` after the lights' upload (return false and the frame records nothing else for it),
+  `RecordCompute` after reflections and before the opaque pass (the frame's depth is finished), `DrawTranslucent` into
+  the HDR target after the transparent draws (depth read-only), `ContributeStats` every frame
+  (`SceneRendererStats::Effects`, whose `PendingAssets` count in the frame's, HDR frames too). Probe captures
+  (`SceneRenderOptions::ProbeCapture`) call no pass: effects are never baked into probes. `SceneEffectFrame` tells a pass
+  the frame's `HDROutput` and `LightingView`. A pass times its work as GPU stages of its own; the renderer returns to
+  its stage after each hook. A frame with no pass registered costs one empty-list check (`GPU.SceneEffect` checks the
+  order, a pass's real work in the frame, probe captures, two renderers and two passes, and that a no-op pass leaves
+  the image unchanged).
+- **Frozen layouts.** `ParticleSceneGPU.h` holds the structured buffers' layouts (`GPUParticle` 80 bytes,
+  `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
+  `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
+- **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
+  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes.
+- **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
+  Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
+  renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the
+  effect editor. Names: the component is a "Particle System" (it plays an effect), the asset a "Particle Effect" in
+  asset pickers and the Streaming panel's "Effect" group; documents are `.stparticles`.
+- **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
+  in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
+  for renderer tests) are shared by the VFX tests.
 
 ## Editor
 
@@ -9257,7 +9339,7 @@ described in `.claude/skills/strata-editor-automation/SKILL.md`.
   (`scene.`, `entity.`, `component.`, `prefab.`, `selection.`, `edit.`, `lighting.`, and `asset.place` by its exact name, so
   an agent placing props gets `scene.raycast`, `asset.place`, `prefab.instantiate` and `entity.dropToGround` together),
   `assets` (`asset.`, `material.`, `project.`),
-  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `viewport`
+  `play` (`play.`, `input.`, `audio.`: game-ui's `input.click` and `input.type` too), `scripts`, `animation` (`animation.`, `animgraph.`), `vfx` (`vfx.`: particle effects), `viewport`
   (`viewport.`, `camera.`), `streaming` (`asset.stats`, `asset.setBudget`), `perf` (`editor.perf`), `editor` (`editor.`,
   `log.`), `ui` (`ui.create`, `ui.layout`, `ui.hitTest`), `world` (`world.`, `physics.`) and `settings` (the project's
   settings: `project.settings`, `project.setSettings`, `project.setCollisionLayers`, `project.setGameInfo`, `project.save`, the project's other

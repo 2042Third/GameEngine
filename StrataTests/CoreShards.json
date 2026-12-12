@@ -21,6 +21,7 @@
 		{ "Name": "Settling", "Suites": [ "Physics.Settling" ] },
 		{ "Name": "LoaderFaults", "Suites": [ "Scripting.LoaderFaults" ] },
 		{ "Name": "Renderer", "Suites": [ "Renderer*", "ImGui*", "Runtime*", "GameUI*" ] },
+		{ "Name": "VFX", "Suites": [ "VFX*" ] },
 		{ "Name": "Network", "Suites": [ "Network*", "CLI*" ] },
 		{ "Name": "Samples", "Suites": [ "Samples*" ] },
 		{
