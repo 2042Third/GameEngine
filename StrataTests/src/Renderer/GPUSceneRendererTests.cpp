@@ -818,7 +818,7 @@ TEST_SUITE("GPU.SceneRenderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Metallic-roughness, emissive, occlusion and base color maps modulate their factors")
+	TEST_CASE("Metallic, roughness, emissive, occlusion and base color maps modulate their factors")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -844,9 +844,9 @@ TEST_SUITE("GPU.SceneRenderer")
 		// Ambient light only reaches the diffuse part: the metallic map (blue channel) turns it off.
 		MaterialProperties metal;
 		metal.Metallic = 1.0f;
-		metal.MetallicRoughnessMap = assets.AddSolidTexture({ 0, 255, 0, 255 }, TextureFormat::RGBA8);
+		metal.MetallicMap = assets.AddSolidTexture({ 0, 255, 0, 255 }, TextureFormat::RGBA8);
 		const glm::u8vec4 dielectric = renderCenter(metal);
-		metal.MetallicRoughnessMap = assets.AddSolidTexture({ 0, 255, 255, 255 }, TextureFormat::RGBA8);
+		metal.MetallicMap = assets.AddSolidTexture({ 0, 255, 255, 255 }, TextureFormat::RGBA8);
 		CHECK(dielectric.r > 100);
 		CHECK(renderCenter(metal) == glm::u8vec4(0, 0, 0, 255));
 
@@ -874,11 +874,195 @@ TEST_SUITE("GPU.SceneRenderer")
 		MaterialProperties shiny;
 		shiny.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
 		shiny.Roughness = 1.0f;
-		shiny.MetallicRoughnessMap = assets.AddSolidTexture({ 0, 255, 0, 255 }, TextureFormat::RGBA8);
+		shiny.RoughnessMap = assets.AddSolidTexture({ 0, 255, 0, 255 }, TextureFormat::RGBA8);
 		const int rough = renderCenter(shiny).r;
-		shiny.MetallicRoughnessMap = assets.AddSolidTexture({ 0, 40, 0, 255 }, TextureFormat::RGBA8);
+		shiny.RoughnessMap = assets.AddSolidTexture({ 0, 40, 0, 255 }, TextureFormat::RGBA8);
 		const int smooth = renderCenter(shiny).r;
 		CHECK(smooth > rough + 50);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Separate roughness, metallic and occlusion maps shade as the packed map of the same data, on both draw paths")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+
+		// 4 x 4 texels of occlusion, roughness and metallic that all differ: a texture library's three grayscale maps, and
+		// the same data packed as glTF and ARM maps pack it (occlusion in red, roughness in green, metallic in blue), or with
+		// roughness in alpha as some engines' mask maps hold it.
+		constexpr uint32_t c_Texels = 4;
+		std::vector<uint8_t> occlusion;
+		std::vector<uint8_t> roughness;
+		std::vector<uint8_t> metallic;
+		std::vector<uint8_t> packed;
+		std::vector<uint8_t> alphaPacked;
+		std::vector<uint8_t> swappedPacked; // Metallic in red, occlusion in blue
+		for (uint32_t texel = 0; texel < c_Texels * c_Texels; texel++)
+		{
+			occlusion.push_back(static_cast<uint8_t>(96 + texel * 9));
+			roughness.push_back(static_cast<uint8_t>(30 + (texel * 37) % 200));
+			metallic.push_back(static_cast<uint8_t>((texel * 71) % 256));
+			AppendPixel(packed, occlusion.back(), roughness.back(), metallic.back(), 255);
+			AppendPixel(alphaPacked, occlusion.back(), 0, metallic.back(), roughness.back());
+			AppendPixel(swappedPacked, metallic.back(), roughness.back(), occlusion.back(), 255);
+		}
+		const AssetHandle packedMap = assets.AddTexture(c_Texels, c_Texels, packed, TextureFormat::RGBA8);
+		const AssetHandle alphaMap = assets.AddTexture(c_Texels, c_Texels, alphaPacked, TextureFormat::RGBA8);
+		const AssetHandle swappedMap = assets.AddTexture(c_Texels, c_Texels, swappedPacked, TextureFormat::RGBA8);
+		const AssetHandle occlusionMap = assets.AddGrayscaleTexture(c_Texels, c_Texels, occlusion);
+		const AssetHandle roughnessMap = assets.AddGrayscaleTexture(c_Texels, c_Texels, roughness);
+		const AssetHandle metallicMap = assets.AddGrayscaleTexture(c_Texels, c_Texels, metallic);
+
+		MaterialProperties packedMaterial;
+		packedMaterial.BaseColor = glm::vec4(0.8f, 0.5f, 0.3f, 1.0f);
+		packedMaterial.Metallic = 1.0f;
+		packedMaterial.Roughness = 1.0f;
+		packedMaterial.RoughnessMap = packedMap;
+		packedMaterial.MetallicMap = packedMap;
+		packedMaterial.OcclusionMap = packedMap;
+		MaterialProperties separate = packedMaterial;
+		separate.RoughnessMap = roughnessMap;
+		separate.MetallicMap = metallicMap;
+		separate.OcclusionMap = occlusionMap;
+		// Grayscale maps read the same in any channel: the defaults (G, B, R) and R alike.
+		MaterialProperties separateRed = separate;
+		separateRed.RoughnessChannel = MaterialChannel::R;
+		separateRed.MetallicChannel = MaterialChannel::R;
+		MaterialProperties alphaRoughness = packedMaterial;
+		alphaRoughness.RoughnessMap = alphaMap;
+		alphaRoughness.MetallicMap = alphaMap;
+		alphaRoughness.OcclusionMap = alphaMap;
+		alphaRoughness.RoughnessChannel = MaterialChannel::A;
+		// Partly packed, as texture libraries and glTF files mix them: glTF's metallic-roughness map with a separate occlusion
+		// map; an ARM map for metallic and occlusion with a separate roughness map; one for roughness and occlusion with a
+		// separate metallic map.
+		MaterialProperties separateOcclusion = packedMaterial;
+		separateOcclusion.OcclusionMap = occlusionMap;
+		MaterialProperties separateRoughness = packedMaterial;
+		separateRoughness.RoughnessMap = roughnessMap;
+		MaterialProperties separateMetallic = packedMaterial;
+		separateMetallic.MetallicMap = metallicMap;
+		// Channels other than glTF's: metallic read from red, occlusion from blue.
+		MaterialProperties swapped = packedMaterial;
+		swapped.RoughnessMap = swappedMap;
+		swapped.MetallicMap = swappedMap;
+		swapped.OcclusionMap = swappedMap;
+		swapped.MetallicChannel = MaterialChannel::R;
+		swapped.OcclusionChannel = MaterialChannel::B;
+		const MaterialProperties variants[] = { packedMaterial, separate, separateRed, alphaRoughness, separateOcclusion, separateRoughness, separateMetallic,
+			swapped };
+
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity quad = AddMesh(scene, BuiltinAssets::QuadMesh, UUID::Null(), glm::vec3(0.0f), "Quad");
+		quad.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f);
+		SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+		sky.AmbientColor = glm::vec3(0.5f);
+		AddSun(scene, glm::normalize(glm::vec3(0.3f, -0.2f, -1.0f)), 3.0f, false);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f));
+
+		auto render = [&](const MaterialProperties& properties, GPUDrivenMode mode)
+		{
+			SceneRendererSpecification specification = ExactSpecification();
+			specification.GPUDriven = mode;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			quad.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
+			quad.MarkModified<MeshRendererComponent>();
+			REQUIRE(renderer.Render(scene, camera));
+			if (mode == GPUDrivenMode::Auto)
+				REQUIRE(renderer.IsGPUDriven());
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			return image;
+		};
+		// The largest difference of two renders, relative to the brightest value of the first.
+		auto difference = [](const ReadbackImage& expected, const ReadbackImage& actual)
+		{
+			float peak = 0.0f;
+			float worst = 0.0f;
+			for (uint32_t y = 0; y < expected.Height; y++)
+			{
+				for (uint32_t x = 0; x < expected.Width; x++)
+				{
+					const glm::vec4 a = ReadHalfTexel(expected, x, y);
+					const glm::vec4 b = ReadHalfTexel(actual, x, y);
+					peak = std::max(peak, std::max(a.r, std::max(a.g, a.b)));
+					const glm::vec3 delta = glm::abs(glm::vec3(a) - glm::vec3(b));
+					worst = std::max(worst, std::max(delta.r, std::max(delta.g, delta.b)));
+				}
+			}
+			REQUIRE(peak > 0.0f);
+			return worst / peak;
+		};
+
+		const ReadbackImage reference = render(packedMaterial, GPUDrivenMode::Off);
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			for (size_t variant = 0; variant < std::size(variants); variant++)
+			{
+				CAPTURE(variant);
+				CHECK(difference(reference, render(variants[variant], mode)) <= 1.0e-3f);
+			}
+		}
+
+		// The depth prepass reads them too: the roughness and metallic it writes for screen-space reflections (its surface
+		// target, which temporal anti-aliasing with the reflections on makes) are the packed map's.
+		PostProcessComponent& postProcess = GetPostProcess(scene);
+		postProcess.AntiAliasing = true;
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+		postProcess.ScreenSpaceReflections = true;
+		auto renderSurface = [&](const MaterialProperties& properties, GPUDrivenMode mode)
+		{
+			SceneRendererSpecification specification = ExactSpecification();
+			specification.GPUDriven = mode;
+			specification.Quality.AntiAliasing = AntiAliasingChoice::TAA;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			quad.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
+			quad.MarkModified<MeshRendererComponent>();
+			for (int frame = 0; frame < 2; frame++)
+				REQUIRE(renderer.Render(scene, camera));
+			REQUIRE(renderer.GetSurfaceTexture());
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetSurfaceTexture(), image));
+			return image;
+		};
+		const ReadbackImage surfaceReference = renderSurface(packedMaterial, GPUDrivenMode::Off);
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(static_cast<int>(mode));
+			for (size_t variant = 0; variant < std::size(variants); variant++)
+			{
+				CAPTURE(variant);
+				const ReadbackImage surface = renderSurface(variants[variant], mode);
+				float worst = 0.0f;
+				float metallicPeak = 0.0f;
+				for (uint32_t y = 0; y < surface.Height; y++)
+				{
+					for (uint32_t x = 0; x < surface.Width; x++)
+					{
+						const glm::vec4 a = ReadHalfTexel(surfaceReference, x, y);
+						const glm::vec4 b = ReadHalfTexel(surface, x, y);
+						worst = std::max(worst, std::max(std::abs(a.z - b.z), std::abs(a.w - b.w)));
+						metallicPeak = std::max(metallicPeak, a.w);
+					}
+				}
+				CHECK(metallicPeak > 0.5f); // The quad fills the view with the map's metallic values
+				CHECK(worst <= 1.0e-3f);
+			}
+		}
+		postProcess.AntiAliasing = false;
+		postProcess.ScreenSpaceReflections = false;
+
+		// The maps are read: the same material without them looks different.
+		MaterialProperties unmapped = packedMaterial;
+		unmapped.RoughnessMap = UUID::Null();
+		unmapped.MetallicMap = UUID::Null();
+		unmapped.OcclusionMap = UUID::Null();
+		CHECK(difference(reference, render(unmapped, GPUDrivenMode::Off)) > 0.05f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

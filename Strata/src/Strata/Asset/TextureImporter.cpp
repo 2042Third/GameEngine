@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <span>
+#include <string_view>
 
 namespace Strata
 {
@@ -105,6 +107,33 @@ namespace Strata
 					return true;
 			}
 			return false;
+		}
+
+		// Whether an RGB or RGBA image has the same value in red, green and blue everywhere, and is opaque.
+		bool IsOpaqueGray(const TextureCooker::Image& image)
+		{
+			if (image.Channels != 3 && image.Channels != 4)
+				return false;
+			for (size_t index = 0; index + image.Channels <= image.Pixels.size(); index += image.Channels)
+			{
+				const uint8_t* pixel = image.Pixels.data() + index;
+				if (pixel[0] != pixel[1] || pixel[0] != pixel[2] || (image.Channels == 4 && pixel[3] != 255))
+					return false;
+			}
+			return true;
+		}
+
+		// The red channel of an image whose color channels are equal (IsOpaqueGray).
+		TextureCooker::Image ToOneChannel(const TextureCooker::Image& image)
+		{
+			TextureCooker::Image gray;
+			gray.Width = image.Width;
+			gray.Height = image.Height;
+			gray.Channels = 1;
+			gray.Pixels.resize(image.Pixels.size() / image.Channels);
+			for (size_t pixel = 0; pixel < gray.Pixels.size(); pixel++)
+				gray.Pixels[pixel] = image.Pixels[pixel * image.Channels];
+			return gray;
 		}
 
 		// Size after applying the size limit, preserving the aspect ratio.
@@ -322,24 +351,48 @@ namespace Strata
 
 		bool directX = false;
 		const std::vector<std::string> tokens = GetNameTokens(FileSystem::ToUTF8(path.stem()), &directX);
-		auto any = [&tokens](std::initializer_list<std::string_view> names)
+		auto any = [&tokens](std::span<const std::string_view> names)
 		{
 			return std::any_of(tokens.begin(), tokens.end(), [names](const std::string& token)
 			{
 				return std::find(names.begin(), names.end(), std::string_view(token)) != names.end();
 			});
 		};
-		if (any({ "nor", "nrm", "norm", "normal", "normals", "normalmap", "nml", "normalgl", "normaldx" }) || (!tokens.empty() && tokens.back() == "n"))
+		constexpr std::string_view c_NormalNames[] = { "nor", "nrm", "norm", "normal", "normals", "normalmap", "nml", "normalgl", "normaldx" };
+		constexpr std::string_view c_DataNames[] = { "rough", "roughness", "metal", "metallic", "metalness", "occlusion", "ao", "orm", "arm", "rma", "mask",
+			"height", "displacement", "disp", "bump", "spec", "specular", "gloss", "glossiness" };
+		// The suffixes texture libraries end a map's name with for color ("metal_plate_diff_1k", "Bricks_Color", "T_Wall_BaseColor").
+		constexpr std::string_view c_ColorSuffixes[] = { "diff", "diffuse", "albedo", "col", "color", "colour", "basecolor", "emission",
+			"emissive" };
+		auto contains = [](std::span<const std::string_view> names, std::string_view token)
+		{
+			return std::find(names.begin(), names.end(), token) != names.end();
+		};
+		auto normal = [&settings, directX]()
 		{
 			settings.Usage = TextureUsage::NormalMap;
 			settings.FlipGreen = directX;
 			return settings;
-		}
-		if (any({ "rough", "roughness", "metal", "metallic", "metalness", "occlusion", "ao", "orm", "arm", "rma", "mask", "height", "displacement", "disp",
-			"bump", "spec", "specular", "gloss", "glossiness" }))
+		};
+		// The last token names the map ("metal_plate_diff_1k" is a color map of a metal plate): it wins over words inside the
+		// name. A name without a known suffix is read by any of its tokens.
+		if (!tokens.empty())
 		{
-			settings.Usage = TextureUsage::Data;
+			const std::string_view suffix = tokens.back();
+			if (contains(c_ColorSuffixes, suffix))
+				return settings;
+			if (contains(c_NormalNames, suffix) || suffix == "n")
+				return normal();
+			if (contains(c_DataNames, suffix))
+			{
+				settings.Usage = TextureUsage::Data;
+				return settings;
+			}
 		}
+		if (any(c_NormalNames))
+			return normal();
+		if (any(c_DataNames))
+			settings.Usage = TextureUsage::Data;
 		return settings;
 	}
 
@@ -571,7 +624,7 @@ namespace Strata
 		{
 			// Only the channels the stored format needs are decoded: color keeps RGB or RGBA (gray becomes RGB, as sRGB
 			// formats are color), normal maps XYZ, data its own channels (gray and alpha become RGBA).
-			const uint32_t channels = GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
+			uint32_t channels = GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
 			std::unique_ptr<stbi_uc, StbImageDeleter> decoded(stbi_load_from_memory(data, length, &decodedWidth, &decodedHeight, &ignoredChannels,
 				static_cast<int>(channels)));
 			if (!decoded)
@@ -609,6 +662,15 @@ namespace Strata
 			{
 				for (size_t pixel = 1; pixel < level0.Pixels.size(); pixel += channels)
 					level0.Pixels[pixel] = static_cast<uint8_t>(255 - level0.Pixels[pixel]);
+			}
+
+			// Data that is gray in color channels (a texture library's roughness map saved as RGB) is stored as one channel, as a
+			// grayscale image is: half of BC7's bytes, and marked grayscale (sampled as (r, r, r, 1)), which tells material slots
+			// it holds one value (AssetEdit::FindGrayscaleSharedMaps).
+			if (settings.Usage == TextureUsage::Data && IsOpaqueGray(level0))
+			{
+				level0 = ToOneChannel(level0);
+				channels = 1;
 			}
 
 			const bool hasAlpha = channels == 4 && HasTranslucentTexels(level0);

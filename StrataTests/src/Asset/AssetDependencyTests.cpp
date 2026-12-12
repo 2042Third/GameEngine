@@ -362,6 +362,24 @@ TEST_SUITE("Asset.Dependencies")
 		CHECK_FALSE(manager->ReadStoredData(UUID(0x9999), whole, &error));
 	}
 
+	TEST_CASE("A version 1 material's packed metallic-roughness map is among its references")
+	{
+		// Version 2 has no such property: only the reader of version 1 documents knows the key.
+		NativeProject project("NativeReferencesVersion1");
+		auto version1 = [](const nlohmann::json& packed)
+		{
+			return nlohmann::json { { "Strata", { { "Format", "Material" }, { "Version", 1 } } },
+				{ "Material", { { "BaseColorMap", UUIDToJson(UUID(0x9302)) }, { "MetallicRoughnessMap", packed } } } };
+		};
+		project.Write("Materials/Packed.stmat", 0x5101, version1(UUIDToJson(UUID(0x9301))));
+		project.Write("Materials/Null.stmat", 0x5102, version1(nullptr));
+		project.Write("Materials/Broken.stmat", 0x5103, version1(nlohmann::json::array({ 1, 2 })));
+		Ref<EditorAssetManager> manager = project.Open();
+		CHECK(manager->GetDependencies(UUID(0x5101)) == Handles({ 0x9302, 0x9301 }));
+		CHECK(manager->GetDependencies(UUID(0x5102)) == Handles({ 0x9302 }));
+		CHECK(manager->GetDependencies(UUID(0x5103)) == Handles({ 0x9302 }));
+	}
+
 	TEST_CASE("A record never vouches for a file time that another write in the same timestamp tick keeps")
 	{
 		// File systems keep times at a resolution (exFAT: 10 ms): two writes in one tick leave one time. Here the tick is made

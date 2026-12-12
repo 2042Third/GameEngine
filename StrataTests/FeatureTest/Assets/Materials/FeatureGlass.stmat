@@ -30,12 +30,17 @@
 		"EmissiveMap": "0000000000000000",
 		"IOR": 1.45,
 		"Metallic": 0.0,
-		"MetallicRoughnessMap": "0000000000000000",
+		"MetallicChannel": "B",
+		"MetallicMap": "0000000000000000",
 		"NormalMap": "0000000000000000",
 		"NormalScale": 1.0,
+		"OcclusionChannel": "R",
 		"OcclusionMap": "0000000000000000",
 		"OcclusionStrength": 1.0,
 		"Roughness": 0.05,
+		"RoughnessChannel": "G",
+		"RoughnessMap": "0000000000000000",
+		"Specular": 1.0,
 		"Thickness": 0.1,
 		"Transmission": 1.0,
 		"TransmissionMap": "0000000000000000",
@@ -51,6 +56,6 @@
 	},
 	"Strata": {
 		"Format": "Material",
-		"Version": 1
+		"Version": 2
 	}
 }

@@ -21,6 +21,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -693,9 +694,13 @@ namespace Strata
 	uint32_t SceneRenderer::ResolveMaterialTextures(const Material& material, bool residentOnly, std::vector<ResolvedTexture>* resolved)
 	{
 		uint32_t appended = 0;
-		for (const AssetHandle handle : MaterialGPU::GetTextureMaps(material.GetProperties()))
+		const std::array<AssetHandle, MaterialGPU::c_TextureMapCount> maps = MaterialGPU::GetTextureMaps(material.GetProperties());
+		for (size_t index = 0; index < maps.size(); index++)
 		{
-			if (!handle.IsValid())
+			const AssetHandle handle = maps[index];
+			// A packed map several slots name (roughness and metallic, an ARM map's occlusion too) is one texture to resolve
+			// and stream.
+			if (!handle.IsValid() || std::find(maps.begin(), maps.begin() + index, handle) != maps.begin() + index)
 				continue;
 			const Ref<Texture> texture = residentOnly ? m_Assets.FindResident<Texture>(handle) : m_Assets.Resolve<Texture>(handle, AssetPriority::Normal);
 			if (!texture)

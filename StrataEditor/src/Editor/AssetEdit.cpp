@@ -12,8 +12,10 @@
 #include <Strata/Core/Log.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/Material.h>
+#include <Strata/Renderer/Texture.h>
 
 #include <algorithm>
+#include <tuple>
 
 namespace Strata
 {
@@ -139,7 +141,52 @@ namespace Strata
 			{
 				if (!properties->is_object())
 					return fail("Material properties must be an object of the form {\"PropertyName\": value}");
-				for (const auto& [name, value] : properties->items())
+				// glTF's packed map, as version 1 documents had it: roughness in green, metallic in blue. It sets the maps and their
+				// channels only, and leaves the factors as version 1 did (a grayscale map given to it keeps Metallic at its value).
+				nlohmann::json values = *properties;
+				bool packedForm = false;
+				if (const auto packed = values.find("MetallicRoughnessMap"); packed != values.end())
+				{
+					if (values.contains("RoughnessMap") || values.contains("MetallicMap"))
+						return fail("MetallicRoughnessMap sets RoughnessMap and MetallicMap: give either it or them");
+					if (values.contains("RoughnessChannel") || values.contains("MetallicChannel"))
+						return fail("MetallicRoughnessMap reads roughness from G and metallic from B: give RoughnessMap and MetallicMap to choose the channels");
+					const nlohmann::json map = *packed;
+					values.erase(packed);
+					values["RoughnessMap"] = map;
+					values["MetallicMap"] = map;
+					values["RoughnessChannel"] = "G";
+					values["MetallicChannel"] = "B";
+					packedForm = true;
+				}
+				// A roughness or metallic map given to a material without one sets its factor to 1 (unless the factor is given too):
+				// a texture library's map then reads as it is, as a texture linked to an input does in Blender. Clearing the map puts
+				// a factor of 1 back to the default (Roughness 0.5, Metallic 0), as unlinking the texture does there; a factor set to
+				// another value stays.
+				if (!packedForm)
+				{
+					const MaterialProperties defaults;
+					const nlohmann::json* before = JsonUtils::Find(base, "Material");
+					const std::tuple<const char*, const char*, float> factors[] = { { "RoughnessMap", "Roughness", defaults.Roughness },
+						{ "MetallicMap", "Metallic", defaults.Metallic } };
+					for (const auto& [map, factor, defaultValue] : factors)
+					{
+						const auto given = values.find(map);
+						if (given == values.end() || values.contains(factor))
+							continue;
+						// A path names a texture as a handle does; the null handle (or null) clears the map.
+						const std::optional<UUID> givenHandle = UUIDFromJson(*given);
+						const bool clears = givenHandle && !givenHandle->IsValid();
+						const nlohmann::json* previous = before ? JsonUtils::Find(*before, map) : nullptr;
+						const std::optional<UUID> previousHandle = previous ? UUIDFromJson(*previous) : std::nullopt;
+						const bool hadMap = previousHandle && previousHandle->IsValid();
+						if (!clears && !hadMap)
+							values[factor] = 1.0f;
+						else if (clears && hadMap && JsonUtils::GetFloat(*before, factor, defaultValue) == 1.0f)
+							values[factor] = defaultValue;
+					}
+				}
+				for (const auto& [name, value] : values.items())
 				{
 					const PropertyInfo* property = FindMaterialProperty(name);
 					if (!property)
@@ -283,7 +330,8 @@ namespace Strata
 				bool ColorSlot; // Reads color: only normal maps and data there are mistakes
 			} slots[] = {
 				{ "BaseColorMap", properties.BaseColorMap, TextureUsage::Color, true },
-				{ "MetallicRoughnessMap", properties.MetallicRoughnessMap, TextureUsage::Data, false },
+				{ "RoughnessMap", properties.RoughnessMap, TextureUsage::Data, false },
+				{ "MetallicMap", properties.MetallicMap, TextureUsage::Data, false },
 				{ "NormalMap", properties.NormalMap, TextureUsage::NormalMap, false },
 				{ "OcclusionMap", properties.OcclusionMap, TextureUsage::Data, false },
 				{ "EmissiveMap", properties.EmissiveMap, TextureUsage::Color, true },
@@ -329,6 +377,7 @@ namespace Strata
 			for (const TextureUsageMismatch& mismatch : mismatches)
 			{
 				warnings.push_back({
+					{ "kind", "usage" },
 					{ "property", mismatch.Property },
 					{ "texture", UUIDToJson(mismatch.Texture) },
 					{ "usage", TextureUsageToString(mismatch.Usage) },
@@ -336,6 +385,158 @@ namespace Strata
 					{ "message", DescribeTextureUsageMismatch(context, mismatch) },
 					{ "fix", { { "command", "asset.setImportSettings" },
 						{ "parameters", { { "asset", UUIDToJson(mismatch.Texture) }, { "settings", { { "Usage", TextureUsageToString(mismatch.Expected) } } } } } } } });
+			}
+			return warnings;
+		}
+
+		GrayscaleSharedMapCheck FindGrayscaleSharedMaps(AssetManagerBase& assets, const MaterialProperties& properties)
+		{
+			GrayscaleSharedMapCheck check;
+			// An unlit material reads none of these maps.
+			if (properties.Unlit)
+				return check;
+			// Only maps whose factor lets them show count: with Metallic 0 a metallic map reads as nothing, whatever it holds.
+			struct Slot
+			{
+				const char* Name;
+				AssetHandle Texture;
+			};
+			const Slot maps[] = { { "RoughnessMap", properties.Roughness > 0.0f ? properties.RoughnessMap : UUID::Null() },
+				{ "MetallicMap", properties.Metallic > 0.0f ? properties.MetallicMap : UUID::Null() },
+				{ "OcclusionMap", properties.OcclusionStrength > 0.0f ? properties.OcclusionMap : UUID::Null() } };
+			for (size_t index = 0; index < std::size(maps); index++)
+			{
+				const AssetHandle texture = maps[index].Texture;
+				// Each texture once, from the first map that names it.
+				if (!texture.IsValid() || std::any_of(maps, maps + index, [texture](const Slot& earlier) { return earlier.Texture == texture; }))
+					continue;
+				GrayscaleSharedMap shared;
+				shared.Texture = texture;
+				for (size_t other = index; other < std::size(maps); other++)
+				{
+					if (maps[other].Texture == texture)
+						shared.Properties.push_back(maps[other].Name);
+				}
+				if (shared.Properties.size() < 2)
+					continue;
+				// Only textures of the project can load: a handle it does not know (a texture deleted outside the editor) is never
+				// pending.
+				const std::optional<AssetMetadata> metadata = assets.GetMetadata(texture);
+				if (!metadata || metadata->Type != AssetType::Texture)
+					continue;
+				const AssetState state = assets.GetAssetState(texture);
+				if (state == AssetState::Failed)
+					continue;
+				const Ref<Texture> loaded = state == AssetState::Ready ? assets.PeekLoadedAsset<Texture>(texture) : nullptr;
+				if (!loaded)
+				{
+					assets.RequestLoad(texture, AssetPriority::Normal);
+					check.Pending.push_back(texture);
+					continue;
+				}
+				if (!loaded->GetSpecification().Grayscale)
+					continue;
+				// The map its name says it is for: texture libraries end a single map's name with what it holds
+				// ("metal_plate_rough_1k" is a roughness map), so the last token that names a map wins.
+				shared.Keep = shared.Properties.front();
+				const std::vector<std::string> tokens = TextureImportSettings::GetNameTokens(FileSystem::ToUTF8(FileSystem::FromUTF8(metadata->Path).stem()));
+				auto mapOf = [](std::string_view token) -> const char*
+				{
+					auto any = [token](std::initializer_list<std::string_view> names) { return std::find(names.begin(), names.end(), token) != names.end(); };
+					return any({ "rough", "roughness", "rgh" }) ? "RoughnessMap"
+						: any({ "metal", "metallic", "metalness", "met" }) ? "MetallicMap"
+						: any({ "ao", "occlusion", "ambientocclusion", "occ" }) ? "OcclusionMap" : nullptr;
+				};
+				for (auto token = tokens.rbegin(); token != tokens.rend(); ++token)
+				{
+					const char* hinted = mapOf(*token);
+					if (!hinted)
+						continue;
+					if (std::find(shared.Properties.begin(), shared.Properties.end(), hinted) != shared.Properties.end())
+						shared.Keep = hinted;
+					break;
+				}
+				// The fix clears the others; a factor of 1 that the map's own value stood behind goes back to its default.
+				const MaterialProperties defaults;
+				for (const std::string& property : shared.Properties)
+				{
+					if (property == shared.Keep)
+						continue;
+					if (property == "RoughnessMap" && properties.Roughness == 1.0f)
+						shared.Resets.emplace_back("Roughness", defaults.Roughness);
+					else if (property == "MetallicMap" && properties.Metallic == 1.0f)
+						shared.Resets.emplace_back("Metallic", defaults.Metallic);
+				}
+				check.Maps.push_back(std::move(shared));
+			}
+			return check;
+		}
+
+		std::string DescribeGrayscaleSharedMap(EditorContext& context, const GrayscaleSharedMap& map)
+		{
+			const EditorAssetManager* assets = context.GetAssetManager();
+			const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(map.Texture) : std::nullopt;
+			const std::string name = metadata ? FileSystem::ToUTF8(FileSystem::FromUTF8(metadata->Path).stem()) : map.Texture.ToString();
+			auto displayName = [](const std::string& property)
+			{
+				const PropertyInfo* info = FindMaterialProperty(property);
+				return info ? info->DisplayName : property;
+			};
+			auto join = [](const std::vector<std::string>& parts, const char* last)
+			{
+				std::string joined;
+				for (size_t index = 0; index < parts.size(); index++)
+					joined += (index == 0 ? "" : index + 1 == parts.size() ? last : ", ") + parts[index];
+				return joined;
+			};
+			std::vector<std::string> slots;
+			std::vector<std::string> effects; // What the maps it should leave make of it, as one sees it
+			for (const std::string& property : map.Properties)
+			{
+				slots.push_back(displayName(property));
+				if (property == map.Keep)
+					continue;
+				if (property == "MetallicMap")
+					effects.push_back("its bright areas look like metal");
+				else if (property == "OcclusionMap")
+					effects.push_back("its dark areas look shadowed");
+				else
+					effects.push_back("it changes how rough the surface looks");
+			}
+			std::vector<std::string> resets;
+			for (const auto& [factor, value] : map.Resets)
+				resets.push_back(fmt::format("{} goes back to {}", factor, value));
+			return fmt::format("{} is one grayscale map in {}, so {}. Keep it only in {}{}", name, join(slots, " and "), join(effects, " and "),
+				displayName(map.Keep), resets.empty() ? std::string() : " (" + join(resets, " and ") + ")");
+		}
+
+		nlohmann::json MakeGrayscaleSharedFix(AssetHandle material, const GrayscaleSharedMap& map)
+		{
+			nlohmann::json properties = nlohmann::json::object();
+			for (const std::string& property : map.Properties)
+			{
+				if (property != map.Keep)
+					properties[property] = nullptr;
+			}
+			for (const auto& [factor, value] : map.Resets)
+				properties[factor] = value;
+			return { { "material", UUIDToJson(material) }, { "properties", std::move(properties) } };
+		}
+
+		nlohmann::json DescribeGrayscaleSharedMaps(EditorContext& context, AssetHandle material, const std::vector<GrayscaleSharedMap>& maps)
+		{
+			nlohmann::json warnings = nlohmann::json::array();
+			for (const GrayscaleSharedMap& map : maps)
+			{
+				const auto first = std::find_if(map.Properties.begin(), map.Properties.end(), [&map](const std::string& property) { return property != map.Keep; });
+				warnings.push_back({
+					{ "kind", "grayscaleShared" },
+					{ "property", first != map.Properties.end() ? *first : map.Keep },
+					{ "properties", map.Properties },
+					{ "texture", UUIDToJson(map.Texture) },
+					{ "keep", map.Keep },
+					{ "message", DescribeGrayscaleSharedMap(context, map) },
+					{ "fix", { { "command", "material.set" }, { "parameters", MakeGrayscaleSharedFix(material, map) } } } });
 			}
 			return warnings;
 		}

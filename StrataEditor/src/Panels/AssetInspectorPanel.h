@@ -7,13 +7,16 @@
 #include "UI/MaterialEditor.h"
 
 #include <Strata/Asset/Asset.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/Base.h>
 
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -63,12 +66,19 @@ namespace Strata
 			uint64_t ChangeVersion = 0;
 			uint64_t ContentVersion = 0;
 			bool Pending = false;
+			bool Measured = false;   // Size holds what an instance draws
+			glm::vec3 Size { 0.0f }; // At the import's Scale
 			std::string SizeText;
 			std::optional<ModelSize::Warning> Warning;
 			std::string ButtonLabel;
 			std::string ButtonTooltip;
 		};
 		const ModelSizeView& GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle);
+		// The row under Scale in a model's import settings: its size at the edited Scale (what Apply would make of it).
+		void DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
+		// The Parts list of a glTF model's import settings: its file's nodes with a check box each, which edits the draft's
+		// Exclude Nodes.
+		void DrawModelParts(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
 		void DrawAudioPreview(AssetHandle handle);
 		void DrawDetails(EditorAssetManager& assets, const AssetMetadata& metadata);
 		// A World asset: its layers, its cells and what its cook measured.
@@ -95,6 +105,48 @@ namespace Strata
 		};
 		Ref<ApplyState> m_Apply = CreateRef<ApplyState>();
 		ModelSizeView m_ModelSize;
+		// The size row's text, formatted again only when the size or the Scales change.
+		struct ImportedSizeText
+		{
+			AssetHandle Handle = UUID::Null();
+			std::string SizeText;
+			float Saved = 0.0f;
+			float Edited = 0.0f;
+			bool PartsEdited = false;
+			std::string Text;
+		};
+		ImportedSizeText m_ImportedSize;
+		// The Parts list: the nodes asset.modelNodes read from the model's file (again when its content stamp moves), what the
+		// draft's node lists make of them (again when they change) and the rows shown (nodes without anything to draw under
+		// them are not listed; a collapsed node hides what is under it). Shared with the command's completion.
+		struct ModelParts
+		{
+			// Why a row has no check box (Unlistable): its name reads as a pattern, or other nodes share it.
+			static constexpr uint8_t c_PatternName = 1;
+			static constexpr uint8_t c_SharedName = 2;
+
+			AssetHandle Asset = UUID::Null();
+			uint64_t Stamp = 0;
+			uint64_t Request = 0; // Completions of older requests are dropped
+			bool Reading = false;
+			std::string Error;
+			std::vector<GltfNodeInfo> Nodes;
+			std::vector<uint8_t> Listed;      // Per node: it or a node under it has a mesh, camera or light
+			std::vector<uint8_t> HasChildren; // Per node: listed nodes under it
+			std::vector<uint8_t> Collapsed;
+			std::vector<uint8_t> Unlistable;     // Per node: 0, c_PatternName or c_SharedName
+			std::vector<std::string> ProbeKeys;  // Per node: "AssetInspector.Parts.<name>"
+			std::vector<uint32_t> Rows; // Positions in Nodes of the rows shown
+			bool RowsStale = true;
+			// The node lists the selections were made for, and Exclude Nodes' patterns.
+			bool Selected = false;
+			std::string IncludeFor;
+			std::string ExcludeFor;
+			std::vector<std::string> Excluded;
+			std::string Summary;  // "<imported> of <parts>": the nodes that draw (a mesh, camera or light)
+			std::string Problems; // Patterns that match no node, and lists that leave nothing; empty without
+		};
+		Ref<ModelParts> m_Parts = CreateRef<ModelParts>();
 		// The last world.cook the Cook button started, shared with its completion.
 		struct CookState
 		{

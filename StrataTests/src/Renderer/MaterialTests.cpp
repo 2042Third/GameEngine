@@ -35,9 +35,13 @@ TEST_SUITE("Renderer.Material")
 		properties.UVTiling = { 2.0f, 3.0f };
 		properties.UVOffset = { 0.5f, 0.25f };
 		properties.BaseColorMap = UUID(0x1001);
-		properties.MetallicRoughnessMap = UUID(0x1002);
+		properties.RoughnessMap = UUID(0x1002);
+		properties.RoughnessChannel = MaterialChannel::R;
+		properties.MetallicMap = UUID(0x100A);
+		properties.MetallicChannel = MaterialChannel::A;
 		properties.NormalMap = UUID(0x1003);
 		properties.OcclusionMap = UUID(0x1004);
+		properties.OcclusionChannel = MaterialChannel::G;
 		properties.EmissiveMap = UUID(0x1005);
 		properties.Clearcoat = 0.75f;
 		properties.ClearcoatRoughness = 0.125f;
@@ -78,10 +82,13 @@ TEST_SUITE("Renderer.Material")
 		CHECK(result.Thickness == properties.Thickness);
 		CHECK(result.AttenuationColor == properties.AttenuationColor);
 		CHECK(result.AttenuationDistance == properties.AttenuationDistance);
-		CHECK(loaded->GetTextureHandles() == std::vector<AssetHandle> { UUID(0x1001), UUID(0x1002), UUID(0x1003), UUID(0x1004), UUID(0x1005), UUID(0x1006),
-			UUID(0x1007), UUID(0x1008), UUID(0x1009) });
-		CHECK(MaterialGPU::GetTextureMaps(result) == std::array<AssetHandle, MaterialGPU::c_TextureMapCount> { UUID(0x1001), UUID(0x1002), UUID(0x1003),
-			UUID(0x1004), UUID(0x1005), UUID(0x1006), UUID(0x1007), UUID(0x1008), UUID(0x1009) });
+		CHECK(result.RoughnessChannel == MaterialChannel::R);
+		CHECK(result.MetallicChannel == MaterialChannel::A);
+		CHECK(result.OcclusionChannel == MaterialChannel::G);
+		CHECK(loaded->GetTextureHandles() == std::vector<AssetHandle> { UUID(0x1001), UUID(0x1002), UUID(0x100A), UUID(0x1003), UUID(0x1004), UUID(0x1005),
+			UUID(0x1006), UUID(0x1007), UUID(0x1008), UUID(0x1009) });
+		CHECK(MaterialGPU::GetTextureMaps(result) == std::array<AssetHandle, MaterialGPU::c_TextureMapCount> { UUID(0x1001), UUID(0x1002), UUID(0x100A),
+			UUID(0x1003), UUID(0x1004), UUID(0x1005), UUID(0x1006), UUID(0x1007), UUID(0x1008), UUID(0x1009) });
 		CHECK(loaded->Serialize() == source->Serialize());
 	}
 
@@ -159,6 +166,7 @@ TEST_SUITE("Renderer.Material")
 		CHECK(loaded.Thickness == 0.0f);
 		CHECK(loaded.AttenuationColor == glm::vec3(1.0f));
 		CHECK(loaded.AttenuationDistance == 0.0f);
+		CHECK(loaded.Specular == 1.0f); // Documents from before it reflect as the IOR says
 		CHECK(defaults.IOR == 1.5f);
 
 		// Drawn as before: no coat, no glass, nothing absorbed.
@@ -171,13 +179,100 @@ TEST_SUITE("Renderer.Material")
 		CHECK((MaterialGPU::GetFlags(loaded) & RenderData::c_CullMaterialTransparent) == 0u);
 	}
 
+	TEST_CASE("Version 1's packed metallic-roughness map reads as the same texture in both maps")
+	{
+		const nlohmann::json document = {
+			{ "Strata", { { "Format", "Material" }, { "Version", 1 } } },
+			{ "Material", { { "MetallicRoughnessMap", "0000000000002001" }, { "OcclusionMap", "0000000000002001" }, { "Roughness", 0.75f } } }
+		};
+		std::vector<std::string> warnings;
+		Ref<Material> material = Material::FromJson(document, nullptr, &warnings);
+		REQUIRE(material);
+		CHECK(warnings.empty());
+		const MaterialProperties& loaded = material->GetProperties();
+		CHECK(loaded.RoughnessMap == UUID(0x2001));
+		CHECK(loaded.MetallicMap == UUID(0x2001));
+		CHECK(loaded.OcclusionMap == UUID(0x2001));
+		// glTF's packing: roughness in green, metallic in blue, occlusion in red.
+		CHECK(loaded.RoughnessChannel == MaterialChannel::G);
+		CHECK(loaded.MetallicChannel == MaterialChannel::B);
+		CHECK(loaded.OcclusionChannel == MaterialChannel::R);
+		CHECK(loaded.Roughness == 0.75f);
+		// The texture is listed once, and what is saved now is version 2 without the packed slot.
+		CHECK(material->GetTextureHandles() == std::vector<AssetHandle> { UUID(0x2001) });
+		const nlohmann::json saved = material->Serialize();
+		CHECK(saved["Strata"]["Version"] == Material::c_FormatVersion);
+		CHECK_FALSE(saved["Material"].contains("MetallicRoughnessMap"));
+		CHECK(saved["Material"]["RoughnessChannel"] == "G");
+
+		// Version 2 has no packed slot: the name is an unknown property there.
+		nlohmann::json current = document;
+		current["Strata"]["Version"] = 2;
+		warnings.clear();
+		Ref<Material> unknown = Material::FromJson(current, nullptr, &warnings);
+		REQUIRE(unknown);
+		CHECK(warnings.size() == 1);
+		CHECK_FALSE(unknown->GetProperties().RoughnessMap.IsValid());
+
+		// A packed slot that names no texture leaves both maps empty; one that is not a handle is a warning.
+		nlohmann::json empty = document;
+		empty["Material"]["MetallicRoughnessMap"] = "0000000000000000";
+		warnings.clear();
+		Ref<Material> none = Material::FromJson(empty, nullptr, &warnings);
+		REQUIRE(none);
+		CHECK(warnings.empty());
+		CHECK_FALSE(none->GetProperties().RoughnessMap.IsValid());
+		CHECK_FALSE(none->GetProperties().MetallicMap.IsValid());
+		empty["Material"]["MetallicRoughnessMap"] = nullptr;
+		Ref<Material> null = Material::FromJson(empty, nullptr, &warnings);
+		REQUIRE(null);
+		CHECK(warnings.empty());
+		CHECK_FALSE(null->GetProperties().RoughnessMap.IsValid());
+		CHECK_FALSE(null->GetProperties().MetallicMap.IsValid());
+		nlohmann::json broken = document;
+		broken["Material"]["MetallicRoughnessMap"] = { 1, 2 };
+		warnings.clear();
+		Ref<Material> brokenMaterial = Material::FromJson(broken, nullptr, &warnings);
+		REQUIRE(brokenMaterial);
+		CHECK(warnings.size() == 1);
+		CHECK_FALSE(brokenMaterial->GetProperties().RoughnessMap.IsValid());
+	}
+
+	TEST_CASE("The GPU data names each map and its channel")
+	{
+		MaterialProperties properties;
+		properties.RoughnessMap = UUID(0x3001);
+		properties.RoughnessChannel = MaterialChannel::R;
+		properties.MetallicMap = UUID(0x3002);
+		properties.MetallicChannel = MaterialChannel::A;
+		properties.OcclusionChannel = MaterialChannel::B;
+		Ref<Material> material = Material::Create(properties);
+		const RenderData::MaterialData data = MaterialGPU::Build(*material, [](AssetHandle handle, uint32_t missingIndex, uint32_t)
+		{
+			return handle.IsValid() ? static_cast<uint32_t>(static_cast<uint64_t>(handle) & 0xFFFFu) : missingIndex;
+		});
+		CHECK(data.RoughnessMap == 0x3001u);
+		CHECK(data.MetallicMap == 0x3002u);
+		CHECK(data.OcclusionMap == TextureTable::c_White);
+		CHECK(((data.MapChannels >> RenderData::c_MaterialRoughnessChannelShift) & 3u) == 0u);
+		CHECK(((data.MapChannels >> RenderData::c_MaterialMetallicChannelShift) & 3u) == 3u);
+		CHECK(((data.MapChannels >> RenderData::c_MaterialOcclusionChannelShift) & 3u) == 2u);
+
+		// Without maps every slot is the white texture (sampled once) and the channels are glTF's.
+		const RenderData::MaterialData plain = MaterialGPU::Build(*Material::Create(), [](AssetHandle, uint32_t missingIndex, uint32_t) { return missingIndex; });
+		CHECK(plain.RoughnessMap == TextureTable::c_White);
+		CHECK(plain.MetallicMap == TextureTable::c_White);
+		CHECK(plain.OcclusionMap == TextureTable::c_White);
+		CHECK(plain.MapChannels == ((1u << RenderData::c_MaterialRoughnessChannelShift) | (2u << RenderData::c_MaterialMetallicChannelShift)));
+	}
+
 	TEST_CASE("The clear coat and transmission keep to their ranges")
 	{
 		const nlohmann::json document = {
 			{ "Strata", { { "Format", "Material" }, { "Version", 1 } } },
 			{ "Material", {
 				{ "Clearcoat", 2.0f }, { "ClearcoatRoughness", -1.0f }, { "Transmission", 1.5f }, { "IOR", 0.5f }, { "Thickness", -2.0f },
-				{ "AttenuationDistance", -1.0f }
+				{ "AttenuationDistance", -1.0f }, { "Specular", -1.0f }
 			} }
 		};
 		std::vector<std::string> warnings;
@@ -191,6 +286,7 @@ TEST_SUITE("Renderer.Material")
 		CHECK(loaded.IOR == 1.0f);
 		CHECK(loaded.Thickness == 0.0f);
 		CHECK(loaded.AttenuationDistance == 0.0f);
+		CHECK(loaded.Specular == 0.0f);
 
 		// Values set in code (an importer, a test) are bounded where the GPU data is built.
 		MaterialProperties outside;
@@ -281,20 +377,45 @@ TEST_SUITE("Renderer.Material")
 		water.IOR = 1.33f;
 		CHECK(MaterialGPU::Build(*Material::Create(water), missing).Absorption.w == f0(1.33f));
 		CHECK(MaterialGPU::Build(*Material::Create(MaterialProperties()), missing).Absorption.w == 0.04f);
+
+		// Specular scales it (KHR_materials_specular), at most to 1; the default leaves it bit for bit.
+		const auto scaled = [](float ior, float specular)
+		{
+			MaterialProperties properties;
+			properties.IOR = ior;
+			properties.Specular = specular;
+			return MaterialGPU::GetDielectricF0(properties);
+		};
+		CHECK(MaterialProperties().Specular == 1.0f);
+		CHECK(scaled(1.5f, 1.0f) == 0.04f);
+		CHECK(scaled(1.5f, 0.5f) == doctest::Approx(0.02f));
+		CHECK(scaled(1.5f, 0.0f) == 0.0f);
+		CHECK(scaled(1.33f, 2.0f) == doctest::Approx(2.0f * f0(1.33f)));
+		CHECK(scaled(3.0f, 25.0f) == 1.0f);
+		CHECK(scaled(1.5f, -1.0f) == 0.0f);
+		CHECK(scaled(1.5f, std::numeric_limits<float>::quiet_NaN()) == 0.04f);
+		MaterialProperties dull;
+		dull.Specular = 0.25f;
+		CHECK(MaterialGPU::Build(*Material::Create(dull), missing).Absorption.w == doctest::Approx(0.01f));
+		// Stored and read back.
+		const Ref<Material> loaded = Material::FromJson(Material::Create(dull)->Serialize());
+		REQUIRE(loaded);
+		CHECK(loaded->GetProperties().Specular == 0.25f);
 	}
 
 	TEST_CASE("Material reflection describes every property")
 	{
 		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
-		CHECK(properties.size() == 29);
-		for (const char* name : { "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
+		CHECK(properties.size() == 34);
+		for (const char* name : { "RoughnessMap", "MetallicMap", "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
 		{
 			const PropertyInfo* map = FindProperty(properties, name);
 			REQUIRE(map);
 			CHECK(map->Type == PropertyType::Asset);
 			CHECK(map->AssetFilter == AssetType::Texture);
 		}
-		for (const char* name : { "Clearcoat", "ClearcoatRoughness", "Transmission", "IOR", "Thickness", "AttenuationColor", "AttenuationDistance" })
+		for (const char* name : { "Clearcoat", "ClearcoatRoughness", "Transmission", "IOR", "Specular", "Thickness", "AttenuationColor",
+			"AttenuationDistance" })
 		{
 			const PropertyInfo* property = FindProperty(properties, name);
 			REQUIRE(property);
@@ -305,5 +426,36 @@ TEST_SUITE("Renderer.Material")
 		CHECK(normalMap->Type == PropertyType::Asset);
 		CHECK(normalMap->AssetFilter == AssetType::Texture);
 		CHECK(FindProperty(properties, "Missing") == nullptr);
+		CHECK(FindProperty(properties, "MetallicRoughnessMap") == nullptr);
+
+		// Each map's channel: R, G, B or A, inactive without its map.
+		MaterialProperties values;
+		for (const auto& [channel, map] : { std::pair<const char*, AssetHandle MaterialProperties::*> { "RoughnessChannel", &MaterialProperties::RoughnessMap },
+			{ "MetallicChannel", &MaterialProperties::MetallicMap }, { "OcclusionChannel", &MaterialProperties::OcclusionMap } })
+		{
+			CAPTURE(channel);
+			const PropertyInfo* property = FindProperty(properties, channel);
+			REQUIRE(property);
+			CHECK(property->Type == PropertyType::Enum);
+			REQUIRE(property->EnumValues.size() == 4);
+			CHECK(property->EnumValues[3].Name == "A");
+			CHECK_FALSE(property->Tooltip.empty());
+			values.*map = UUID::Null();
+			CHECK_FALSE(property->GetInactiveReason(&values).empty());
+			values.*map = UUID(0x4001);
+			CHECK(property->GetInactiveReason(&values).empty());
+		}
+
+		// Specular scales the dielectric's reflection: nothing to scale on an unlit or an all-metal surface.
+		const PropertyInfo* specular = FindProperty(properties, "Specular");
+		REQUIRE(specular);
+		MaterialProperties surface;
+		CHECK(specular->GetInactiveReason(&surface).empty());
+		surface.Metallic = 1.0f;
+		CHECK_FALSE(specular->GetInactiveReason(&surface).empty());
+		surface.MetallicMap = UUID(0x4002);
+		CHECK(specular->GetInactiveReason(&surface).empty());
+		surface.Unlit = true;
+		CHECK_FALSE(specular->GetInactiveReason(&surface).empty());
 	}
 }

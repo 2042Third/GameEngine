@@ -1859,7 +1859,8 @@ registration (and the tests'), and any a module registers. They hold for every p
 - **Textures** cook to GPU block-compressed formats by default ([Docs/Architecture.md](Architecture.md), "Texture
   cooking"): `TextureImporter::ChooseFormat` picks BC7 (color, sRGB, and linear data of several channels; at
   `"Quality": "Fast"` opaque color is BC1), BC5 (normal maps), BC4 (one-channel data, marked `Grayscale`: sampled as
-  `(r, r, r, 1)`) or RGBA16F (HDR) unless the settings say `"Compression": "Uncompressed"`. BC7 is encoded by Strata's
+  `(r, r, r, 1)`; opaque data whose color channels are equal everywhere, a library's roughness map saved as RGB, is stored
+  as one channel too) or RGBA16F (HDR) unless the settings say `"Compression": "Uncompressed"`. BC7 is encoded by Strata's
   own encoder (`Asset/BC7Encoder`, written from the format's definition in `Renderer/BC7Format.h`, which the decoder
   shares; its tests compare every block it stores with the decoder), BC1, BC3, BC4 and BC5 by the vendored stb_dxt.
   Mips are filtered with a Mitchell filter; the cooked `STTX` version 2 stores the levels smallest first
@@ -4459,6 +4460,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   0.01" button (`asset.setImportSettings` through the runner; its error under it), worked out again only when the asset
   manager's change or content version moves (`AssetInspectorPanel::GetModelSize`). Files dropped on the Content Browser
   report the warnings (`ContentBrowserPanel::ReportImportWarnings`: logged, a toast, the first such model inspected).
+  The line at the top shows only with such a warning; the size itself is under Scale in the import settings, at the
+  draft's Scale and with its sides named (`DrawImportedSize`: "W 2.69 m, H 2.47 m, D 2.58 m", "after Apply" while the
+  draft's Scale or parts differ from the saved ones). A glTF model's Parts: the file's nodes that draw something or hold
+  such nodes, read by `asset.modelNodes` on an I/O job (`GltfImporter::ReadNodeDocument`: a .glb's JSON chunk only, under
+  the asset manager's file lock through `MakeProjectFileReader`; then `GltfImporter::ReadNodes`) again when the asset's
+  content stamp moves, selected by the draft's `IncludeNodes` and `ExcludeNodes` (`GltfImporter::SelectNodes`, which the
+  importer uses too) when they change, drawn through `ImGuiListClipper`. A box edits the draft's Exclude Nodes by exact
+  name; names Exclude Nodes reads as patterns, and names other nodes share in either case, get none (the list would leave
+  out others). The summary counts the parts that draw, and patterns that match nothing or lists that leave every part
+  out show under it before Apply.
   A material's Asset tab shows its lit preview (`ThumbnailCache`) above
   its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
   documents). The manual's page is `Docs/Manual/Importing.md`.
@@ -8969,15 +8980,36 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   must do the same. The flat normal (`Renderer::GetFlatNormalTexture`, what a material without a normal map reads) is
   (0.5, 0.5, 1) exactly, in half floats: in 8 bits 0.5 is 128/255, which tilted every such surface by 0.3 degrees and turned
   a mirror's reflected rays by twice that (Strata 0.7.0; the surface target case of `GPU.SceneRenderer.Materials` checks it).
-- A material has nine maps (`MaterialGPU::GetTextureMaps`, `c_TextureMapCount`, the order `MaterialGPU::Build` resolves
-  them in): base color, metallic-roughness, normal, occlusion, emission, the clear coat's strength (R), roughness (G) and
-  normal, and transmission (R). A list of a material's maps (`Material::GetTextureHandles`, `RenderSceneGPU`'s reverse
-  index, the material editor's usage warnings in `AssetEdit::FindTextureUsageMismatches`) takes a new one in every place.
-  `RenderData::MaterialData` (144 bytes, `Include/Scene.slang`) holds the clear coat's strength and roughness, the
+- A material has ten maps (`MaterialGPU::GetTextureMaps`, `c_TextureMapCount`, the order `MaterialGPU::Build` resolves
+  them in): base color, roughness, metallic, normal, occlusion, emission, the clear coat's strength (R), roughness (G) and
+  normal, and transmission (R). A list of a material's maps (`Material::GetTextureHandles`, which lists each texture
+  once, `RenderSceneGPU`'s reverse index, the material editor's usage warnings in `AssetEdit::FindTextureUsageMismatches`)
+  takes a new one in every place.
+- Roughness, metallic and occlusion each read one channel of their own map (`MaterialChannel`; defaults G, B and R, glTF's
+  packing, so a packed metallic-roughness, ARM or ORM map given to each slot reads right and a grayscale map reads alike in
+  any channel). `RenderData::MaterialData::MapChannels` holds the three channels (`c_Material*ChannelShift`).
+  `SampleMaterialMaps` (`Include/MaterialTextures.slang`) is the one read of them, for the forward pass and the prepass's
+  surface target: it samples a texture two of the maps name once (the white texture of missing maps included), so only
+  materials with separate maps pay for more samples. Material format version 2 has no packed slot: version 1's
+  `MetallicRoughnessMap` reads as one texture in `RoughnessMap` and `MetallicMap`, and `material.create`/`set` still accept
+  the name for that, as version 1 read it: it sets both maps and their channels G and B and leaves the factors alone. A
+  roughness or metallic map given to a material without one sets its factor to 1 unless the factor is given too
+  (`AssetEdit::BuildMaterialDocument`: the map's values as they are, as Blender reads a linked input), and clearing the map
+  puts a factor of exactly 1 back to its default (Roughness 0.5, Metallic 0), as unlinking does there. One grayscale
+  texture in several of the three maps whose factors let it show (Metallic 0 shows no metal whatever the map holds; unlit
+  materials read none) is flagged (`AssetEdit::FindGrayscaleSharedMaps`, kind `grayscaleShared`, in the commands' answers
+  and the Inspector, with a line above the properties saying under which rows), with a fix
+  (`AssetEdit::MakeGrayscaleSharedFix`) that keeps it in the map its name's suffix says it holds and puts a factor of 1
+  behind the maps it clears back to its default. Whether a texture is grayscale is known once it is loaded, so the commands
+  wait for it (deferred, so `editor.batch` refuses them; handles the project does not know, and textures that fail, are not
+  waited for). Extraction
+  resolves and streams a texture several maps name once (`SceneRenderer::ResolveMaterialTextures`).
+- `RenderData::MaterialData` (160 bytes, `Include/Scene.slang`) holds the clear coat's strength and roughness, the
   transmission, `IOR`, `Thickness` and the volume's absorption per world unit (`MaterialGPU::GetAbsorption`: Beer's law
   from `AttenuationColor` and `AttenuationDistance`, 0 for none); its flags `c_MaterialClearcoat` (16) and
   `c_MaterialTransmissive` (32) are set for lit materials whose `Clearcoat` or `Transmission` is above 0. New `.stmat`
-  keys keep format version 1: they have defaults, and 0.5.0's reader only warns on keys it does not know.
+  keys with defaults keep the format version (an older reader only warns on keys it does not know); a key whose meaning
+  changes raises it, with the old form read as before.
 
 ### Overlays
 

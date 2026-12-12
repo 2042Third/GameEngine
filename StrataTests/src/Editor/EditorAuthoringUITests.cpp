@@ -2511,6 +2511,76 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.NormalMap.Warning").has_value());
 	}
 
+	TEST_CASE("The material editor flags a grayscale map in several slots, and its button keeps it only where its name says")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f }, WithFeatureProject("EditorAuthoringGrayscaleMaps"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		// A texture library's roughness map, dropped into Roughness Map and Metallic Map: both maps took their factors to 1.
+		REQUIRE(FileSystem::WriteBytes(assets->GetAssetDirectory() / "Textures" / "Concrete_rough_1k.png",
+			Tests::EncodePNG(4, 4, 1, std::vector<uint8_t>(16, 120))));
+		assets->Scan();
+		const nlohmann::json created = editor.Run("material.create", { { "path", "Materials/Concrete.stmat" }, { "properties", {
+			{ "RoughnessMap", "Textures/Concrete_rough_1k.png" }, { "MetallicMap", "Textures/Concrete_rough_1k.png" } } } });
+		REQUIRE(created["warnings"].size() == 1);
+		const AssetHandle material = *UUIDFromJson(created["asset"]);
+		REQUIRE(editor.Context().SetInspectedAsset(material));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Fix").has_value(); }));
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> warning = UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning");
+		REQUIRE(warning.has_value());
+		CHECK(warning->Text == "Concrete_rough_1k is one grayscale map in Roughness Map and Metallic Map, so its bright areas look like metal. Keep it "
+			"only in Roughness Map (Metallic goes back to 0)");
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.RoughnessMap.Warning").has_value());
+		// Above the properties, a line says where the warning is: at 150% the maps are far below.
+		const std::optional<UI::ItemProbe::Item> summary = UI::ItemProbe::Find("AssetInspector.Material.Warnings");
+		REQUIRE(summary.has_value());
+		CHECK(summary->Text == "1 warning below, under Metallic Map");
+		// The channel rows read the maps: none without one.
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.RoughnessChannel.Inactive").has_value());
+
+		// The button clears the map and puts Metallic back to 0: the surface is no metal, as before the drop.
+		REQUIRE(editor.Click("AssetInspector.Material.MetallicMap.Fix"));
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const Ref<Material> loaded = AssetManager::GetAsset<Material>(material);
+			return loaded && !loaded->GetProperties().MetallicMap.IsValid();
+		}));
+		const MaterialProperties fixed = AssetManager::GetAsset<Material>(material)->GetProperties();
+		CHECK(fixed.RoughnessMap == assets->FindAssetByPath("Textures/Concrete_rough_1k.png"));
+		CHECK(fixed.Metallic == 0.0f);
+		CHECK(fixed.Roughness == 1.0f);
+		UI::ItemProbe::Clear();
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.Warnings").has_value());
+		CHECK(UI::ItemProbe::Find("AssetInspector.Material.MetallicChannel.Inactive").has_value());
+	}
+
+	TEST_CASE("The material editor flags a version 1 material's grayscale packed map once the texture it never loaded before loads")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f }, WithFeatureProject("EditorAuthoringGrayscaleVersion1"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		REQUIRE(FileSystem::WriteBytes(assets->GetAssetDirectory() / "Textures" / "Slate_rough_1k.png", Tests::EncodePNG(4, 4, 1, std::vector<uint8_t>(16, 90))));
+		assets->Scan();
+		const AssetHandle texture = assets->FindAssetByPath("Textures/Slate_rough_1k.png");
+		REQUIRE(texture.IsValid());
+		// Written as an older project has it, without a command (none loads the texture first): version 1's packed map, read
+		// into Roughness Map and Metallic Map; with Metallic 0.5 the map reads as metal.
+		const nlohmann::json document = { { "Strata", { { "Format", "Material" }, { "Version", 1 } } },
+			{ "Material", { { "Metallic", 0.5 }, { "MetallicRoughnessMap", UUIDToJson(texture) } } } };
+		REQUIRE(FileSystem::WriteText(assets->GetAssetDirectory() / "Materials" / "Slate.stmat", document.dump(1, '\t') + "\n"));
+		assets->Scan();
+		const AssetHandle material = assets->FindAssetByPath("Materials/Slate.stmat");
+		REQUIRE(material.IsValid());
+		CHECK(AssetManager::GetAssetState(texture) != AssetState::Ready);
+		REQUIRE(editor.Context().SetInspectedAsset(material));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning").has_value(); }));
+		CHECK(UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning")->Text.starts_with("Slate_rough_1k is one grayscale map in Roughness Map "
+			"and Metallic Map"));
+	}
+
 	TEST_CASE("Clicking an asset in the Content Browser shows it in the Asset tab, and selecting an entity returns to the Inspector")
 	{
 		AuthoringEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAuthoringAssetTab"));

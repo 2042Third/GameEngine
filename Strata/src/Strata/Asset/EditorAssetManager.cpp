@@ -3110,6 +3110,20 @@ namespace Strata
 		return it != m_Sources.end() ? ToAbsolute(it->second.Path) : std::filesystem::path();
 	}
 
+	EditorAssetManager::ProjectFileReader EditorAssetManager::MakeProjectFileReader(const std::filesystem::path& absolutePath) const
+	{
+		return [work = m_Work, absolutePath](uint64_t offset, uint64_t maxBytes) -> std::optional<std::vector<uint8_t>>
+		{
+			{
+				std::scoped_lock<std::mutex> lock(work->OwnerMutex);
+				if (!work->Owner)
+					return std::nullopt;
+			}
+			std::shared_lock<std::shared_mutex> lock(work->FileMutex);
+			return FileSystem::ReadBytesRange(absolutePath, offset, maxBytes);
+		};
+	}
+
 	AssetHandle EditorAssetManager::FindAssetByAbsolutePath(const std::filesystem::path& path) const
 	{
 		const std::string relativePath = ToRelative(path.lexically_normal());

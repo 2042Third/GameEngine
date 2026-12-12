@@ -46,6 +46,19 @@ model's meshes, node positions, skeleton and animations; each instance's root ke
 placed take the new size at once. A model that is meant to be that large (a mountain range, a city block) can keep its
 size: the warning changes nothing.
 
+### Leave parts of a model out
+
+Character packs often ship a figure holding every weapon and shield it can carry. The model's import settings list its
+parts under **Parts**: clear a part's box, then Apply, and the model is imported without it (and without the meshes only
+it draws). The Size row under **Scale** shows the model's width, height and depth; parts you clear change it once you
+Apply (it says "parts: after Apply" until then). A name that is wrong in a list (`*_Sheild`), or a list that leaves every
+part out, shows under the parts before you Apply. Parts that share a name have no box: Exclude Nodes compares names, so
+write a pattern, or clear the part above them. The boxes edit **Exclude Nodes**, which also
+takes wildcards (`*Shield, 2H_*`; `*` stands for any run of characters, `?` for one, and letters match in either case);
+**Include Nodes** imports only the parts named there, with what is under them. A part left out takes everything under
+it with it. From the command line: `asset.modelNodes {"asset"}` lists the parts and what the settings make of them,
+and `asset.setImportSettings {"asset", "settings": {"ExcludeNodes": "1H_Sword_Offhand, *_Shield"}}` applies a list.
+
 ## Change a model and export it again
 
 Keep working on the model in your tool and export it again over the file in the project's `Assets` folder (the model's

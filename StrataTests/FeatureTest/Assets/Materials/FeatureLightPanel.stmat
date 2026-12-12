@@ -30,7 +30,7 @@
 		"EmissiveMap": "0000000000000000",
 		"IOR": 1.5,
 		"Metallic": 0.1,
-		"MetallicRoughnessMap": "F7A000000000000A",
+		"MetallicRoughnessMap": "F7A0000000000015",
 		"NormalMap": "F7A0000000000009",
 		"NormalScale": 1.0,
 		"OcclusionMap": "0000000000000000",

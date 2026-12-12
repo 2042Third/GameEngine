@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -26,7 +27,8 @@ namespace Strata
 	// (only in memory) and those a model's import makes are not edited. A texture map whose import usage does not fit its
 	// slot (AssetEdit::FindTextureUsageMismatches: a Color texture as the normal map...) gets a warning row under it with a
 	// button that imports the texture as the slot reads it (asset.setImportSettings through the runner: a background
-	// reimport). Main thread only.
+	// reimport). A grayscale texture in several of the roughness, metallic and occlusion maps (AssetEdit::FindGrayscaleSharedMaps)
+	// gets one under the first map it should leave, with a button that clears the others (material.set). Main thread only.
 	class MaterialEditor
 	{
 	public:
@@ -41,17 +43,22 @@ namespace Strata
 			AssetHandle Material;
 			std::string Property;
 		};
-		// The warnings of the material shown, found again only when the material, its maps or the project's assets changed.
-		const std::vector<TextureUsageMismatch>& GetMismatches(EditorContext& context, AssetHandle material, const MaterialProperties& properties);
-	private:
-		std::optional<PendingPreview> m_Pending;
 		struct MismatchCache
 		{
 			AssetHandle Material = UUID::Null();
 			std::array<AssetHandle, MaterialGPU::c_TextureMapCount> Maps = {};
 			uint64_t AssetsVersion = UINT64_MAX;
+			uint64_t ContentVersion = UINT64_MAX;
 			std::vector<TextureUsageMismatch> Mismatches;
+			GrayscaleSharedMapCheck Shared;
+			std::vector<std::pair<std::string, std::string>> SharedTexts; // Per entry of Shared.Maps: its message and its button's label
+			std::string Summary; // "2 warnings below, under Metallic Map and Normal Map"; empty without warnings
 		};
+		// The warnings of the material shown, found again only when the material, its maps or the project's assets changed, or
+		// (while a texture the grayscale check needs loads) what is loaded.
+		const MismatchCache& GetWarnings(EditorContext& context, AssetHandle material, const MaterialProperties& properties);
+	private:
+		std::optional<PendingPreview> m_Pending;
 		MismatchCache m_Mismatches;
 	};
 

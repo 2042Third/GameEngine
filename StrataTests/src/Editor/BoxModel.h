@@ -10,9 +10,9 @@
 namespace Strata::Tests
 {
 
-	// A binary glTF (.glb) of a box `size` metres large around its origin, as Blender exports one: +Y up, metres, one mesh
-	// with positions, normals and indices, and a node named `name`. Used by the import size and re-export tests.
-	inline std::vector<uint8_t> CreateBoxGlb(const glm::vec3& size, const std::string& name = "Box")
+	// A binary glTF (.glb) of a box `size` metres large around its origin with the given nodes ("nodes" of the document; a
+	// node with "mesh": 0 draws the box) and the scene's root nodes.
+	inline std::vector<uint8_t> CreateBoxGlb(const glm::vec3& size, const std::string& name, const nlohmann::json& nodes, const nlohmann::json& roots)
 	{
 		const glm::vec3 half = size * 0.5f;
 		std::vector<float> positions;
@@ -44,8 +44,8 @@ namespace Strata::Tests
 		const nlohmann::json document = {
 			{ "asset", { { "version", "2.0" }, { "generator", "Khronos glTF Blender I/O" } } },
 			{ "scene", 0 },
-			{ "scenes", nlohmann::json::array({ { { "nodes", { 0 } } } }) },
-			{ "nodes", nlohmann::json::array({ { { "name", name }, { "mesh", 0 } } }) },
+			{ "scenes", nlohmann::json::array({ { { "nodes", roots } } }) },
+			{ "nodes", nodes },
 			{ "meshes", nlohmann::json::array({ { { "name", name }, { "primitives", nlohmann::json::array({ { { "attributes", { { "POSITION", 0 }, { "NORMAL", 1 } } },
 				{ "indices", 2 } } }) } } }) },
 			{ "buffers", nlohmann::json::array({ { { "byteLength", binary.size() } } }) },
@@ -78,6 +78,26 @@ namespace Strata::Tests
 		write32(0x004E4942); // "BIN"
 		glb.insert(glb.end(), binary.begin(), binary.end());
 		return glb;
+	}
+
+	// A binary glTF (.glb) of a box `size` metres large around its origin, as Blender exports one: +Y up, metres, one mesh
+	// with positions, normals and indices, and a node named `name`. Used by the import size and re-export tests.
+	inline std::vector<uint8_t> CreateBoxGlb(const glm::vec3& size, const std::string& name = "Box")
+	{
+		return CreateBoxGlb(size, name, nlohmann::json::array({ { { "name", name }, { "mesh", 0 } } }), nlohmann::json::array({ 0 }));
+	}
+
+	// A figure of 1 x 2 x 1 m boxes, as character packs ship one with every weapon it can hold: "Knight" (a box) holds a
+	// "Hand" (no mesh) whose "Sword" and "Round_Shield" (boxes) stand 3 m to either side, so that it is 7 m wide with
+	// them, 4 m without the sword and 1 m without either.
+	inline std::vector<uint8_t> CreateArmedFigureGlb()
+	{
+		const nlohmann::json nodes = nlohmann::json::array({
+			{ { "name", "Knight" }, { "mesh", 0 }, { "children", { 1 } } },
+			{ { "name", "Hand" }, { "children", { 2, 3 } } },
+			{ { "name", "Sword" }, { "mesh", 0 }, { "translation", { 3.0, 0.0, 0.0 } } },
+			{ { "name", "Round_Shield" }, { "mesh", 0 }, { "translation", { -3.0, 0.0, 0.0 } } } });
+		return CreateBoxGlb(glm::vec3(1.0f, 2.0f, 1.0f), "Figure", nodes, nlohmann::json::array({ 0 }));
 	}
 
 }

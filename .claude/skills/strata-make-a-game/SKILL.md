@@ -66,8 +66,9 @@ Design the code for verification before writing it:
 
 - Materials: `material.create {"path": "Materials/Red.stmat", "properties": {...}}`. Properties: `BaseColor` [r,g,b,a],
   `Metallic`, `Roughness`, `EmissiveColor` [r,g,b], `EmissiveIntensity`, `AlphaMode` (`Opaque`, `Mask`, `Blend`; with an
-  alpha below 1 for see-through), `AlphaCutoff`, `DoubleSided`, `Unlit`, texture maps by asset (`BaseColorMap`, ...),
-  `UVTiling`, `UVOffset`; `Clearcoat` (0-1) with `ClearcoatRoughness` for car paint, lacquer or a wet look; `Transmission`
+  alpha below 1 for see-through), `AlphaCutoff`, `DoubleSided`, `Unlit`, texture maps by asset (`BaseColorMap`,
+  `NormalMap`, `RoughnessMap`, `MetallicMap`, `OcclusionMap`, ...: a downloaded set's grayscale maps one per slot, a
+  packed `_arm` map in all three of the last), `UVTiling`, `UVOffset`; `Clearcoat` (0-1) with `ClearcoatRoughness` for car paint, lacquer or a wet look; `Transmission`
   (1 for clear glass, water) with `IOR` (glass 1.5) and `Thickness` (in the mesh's units across it: 1 for a whole
   built-in cube however it is scaled, 0 for a thin pane that bends nothing), tinted by `BaseColor` and `AttenuationColor`. Glass shows what is behind it, not other
   glass or `Blend` surfaces behind it. `IOR` also sets how much any non-metal reflects head-on: water and wet ground 1.33
@@ -108,6 +109,9 @@ Design the code for verification before writing it:
     m tall; a model 100 times too large was authored in centimeters: set its import `Scale` (`asset.setImportSettings
     {"asset", "settings": {"Scale": 0.01}}`). The scale is baked into the model's content (the root keeps scale 1), and
     instances placed before keep their size.
+  - Parts: a character pack's figure often holds every weapon it can carry. `asset.modelNodes {"asset"}` lists the
+    model's nodes; `asset.setImportSettings {"asset", "settings": {"ExcludeNodes": "1H_Sword_Offhand, *_Shield"}}`
+    imports it without them (names separated by commas, `*` and `?` as wildcards; `IncludeNodes` keeps only those named).
   - Facing: glTF models face +Z, while `GetForward()` (cameras, lights, scripts) is -Z. A character that walks
     backwards needs its facing computed for +Z (below) or a child entity turned 180 degrees holding the model.
   - Textures: normal maps and roughness maps import by their name tokens (`_normal`, `_n`, `_rough`...); `material.get`

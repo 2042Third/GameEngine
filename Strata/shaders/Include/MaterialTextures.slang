@@ -42,6 +42,45 @@ float4 SampleMaterialTexture(uint textureIndex, float2 uv)
 	return (packedSlot & ST_TEXTURE_SLOT_GRAYSCALE) != 0u ? float4(value.rrr, 1.0) : value;
 }
 
+// One channel of a sampled map (0 R, 1 G, 2 B, 3 A).
+float SelectMapChannel(float4 value, uint channel)
+{
+	return channel == 0u ? value.r : (channel == 1u ? value.g : (channel == 2u ? value.b : value.a));
+}
+
+// The material's roughness, metallic and occlusion maps at `uv` (each map's value from its channel, before the material's
+// factors), occlusion only where `withOcclusion`. A texture two of the maps name (a packed map, or none: the white texture) is
+// sampled once, so only materials with separate maps pay for more samples. Every material's pixels of a quad take the same
+// branches (the same maps), which keeps the derivatives SampleMaterialTexture takes defined.
+struct MaterialMapValues
+{
+	float Roughness;
+	float Metallic;
+	float Occlusion;
+};
+
+MaterialMapValues SampleMaterialMaps(MaterialData material, float2 uv, bool withOcclusion)
+{
+	float4 roughnessSample = SampleMaterialTexture(material.RoughnessMap, uv);
+	float4 metallicSample = roughnessSample;
+	if (material.MetallicMap != material.RoughnessMap)
+		metallicSample = SampleMaterialTexture(material.MetallicMap, uv);
+	MaterialMapValues values;
+	values.Roughness = SelectMapChannel(roughnessSample, material.MapChannels & 3u);
+	values.Metallic = SelectMapChannel(metallicSample, (material.MapChannels >> 2u) & 3u);
+	values.Occlusion = 1.0;
+	if (withOcclusion)
+	{
+		float4 occlusionSample = roughnessSample;
+		if (material.OcclusionMap == material.MetallicMap)
+			occlusionSample = metallicSample;
+		else if (material.OcclusionMap != material.RoughnessMap)
+			occlusionSample = SampleMaterialTexture(material.OcclusionMap, uv);
+		values.Occlusion = SelectMapChannel(occlusionSample, (material.MapChannels >> 4u) & 3u);
+	}
+	return values;
+}
+
 // The normal of a surface (world space) mapped by the normal map of a texture table index, scaled by `normalScale`, from its
 // interpolated vertex normal and tangent (w: the bitangent's sign, already flipped for mirrored instances).
 float3 GetMappedNormal(uint normalMap, float normalScale, float2 uv, float3 vertexNormal, float4 vertexTangent, bool frontFacing)

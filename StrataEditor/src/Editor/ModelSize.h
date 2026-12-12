@@ -35,6 +35,8 @@ namespace Strata
 		std::string FormatLength(float metres);
 		// A size as people read it: "42 cm x 1.54 m x 79 cm" (width, height, depth; each side in the unit it reads best in).
 		std::string FormatSize(const glm::vec3& size);
+		// The same with its sides named, where the line does not say what the three lengths are: "W 42 cm, H 1.54 m, D 79 cm".
+		std::string FormatSizeLabeled(const glm::vec3& size);
 		// An import Scale as people write it: "0.01", "100", "0.0001".
 		std::string FormatScale(float scale);
 

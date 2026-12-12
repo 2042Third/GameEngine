@@ -23,8 +23,8 @@ namespace Strata::MaterialGPU
 
 	std::array<AssetHandle, c_TextureMapCount> GetTextureMaps(const MaterialProperties& properties)
 	{
-		return { properties.BaseColorMap, properties.MetallicRoughnessMap, properties.NormalMap, properties.OcclusionMap, properties.EmissiveMap,
-			properties.ClearcoatMap, properties.ClearcoatRoughnessMap, properties.ClearcoatNormalMap, properties.TransmissionMap };
+		return { properties.BaseColorMap, properties.RoughnessMap, properties.MetallicMap, properties.NormalMap, properties.OcclusionMap,
+			properties.EmissiveMap, properties.ClearcoatMap, properties.ClearcoatRoughnessMap, properties.ClearcoatNormalMap, properties.TransmissionMap };
 	}
 
 	bool HasClearcoat(const MaterialProperties& properties)
@@ -51,11 +51,17 @@ namespace Strata::MaterialGPU
 	float GetDielectricF0(const MaterialProperties& properties)
 	{
 		constexpr float c_DefaultF0 = 0.04f; // Glass (1.5): written out, as the formula rounds it to 0.040000003
-		if (properties.IOR == 1.5f || !std::isfinite(properties.IOR))
-			return c_DefaultF0;
-		const float index = std::clamp(properties.IOR, 1.0f, 3.0f);
-		const float ratio = (index - 1.0f) / (index + 1.0f);
-		return ratio * ratio;
+		float f0 = c_DefaultF0;
+		if (properties.IOR != 1.5f && std::isfinite(properties.IOR))
+		{
+			const float index = std::clamp(properties.IOR, 1.0f, 3.0f);
+			const float ratio = (index - 1.0f) / (index + 1.0f);
+			f0 = ratio * ratio;
+		}
+		// The default 1 leaves it as it is, bit for bit.
+		if (properties.Specular == 1.0f || !std::isfinite(properties.Specular))
+			return f0;
+		return std::min(f0 * std::max(properties.Specular, 0.0f), 1.0f);
 	}
 
 	RenderData::MaterialData Build(const Material& material, const TextureIndexResolver& textureIndex)
@@ -77,7 +83,12 @@ namespace Strata::MaterialGPU
 			| (IsTransmissive(properties) ? RenderData::c_MaterialTransmissive : 0u);
 		data.UVTransform = glm::vec4(properties.UVTiling, properties.UVOffset);
 		data.BaseColorMap = textureIndex(properties.BaseColorMap, TextureTable::c_White, TextureTable::c_White);
-		data.MetallicRoughnessMap = textureIndex(properties.MetallicRoughnessMap, TextureTable::c_White, TextureTable::c_White);
+		data.RoughnessMap = textureIndex(properties.RoughnessMap, TextureTable::c_White, TextureTable::c_White);
+		data.MetallicMap = textureIndex(properties.MetallicMap, TextureTable::c_White, TextureTable::c_White);
+		auto channel = [](MaterialChannel value) { return static_cast<uint32_t>(value) & 3u; };
+		data.MapChannels = (channel(properties.RoughnessChannel) << RenderData::c_MaterialRoughnessChannelShift)
+			| (channel(properties.MetallicChannel) << RenderData::c_MaterialMetallicChannelShift)
+			| (channel(properties.OcclusionChannel) << RenderData::c_MaterialOcclusionChannelShift);
 		data.NormalMap = textureIndex(properties.NormalMap, TextureTable::c_FlatNormal, TextureTable::c_FlatNormal);
 		data.OcclusionMap = textureIndex(properties.OcclusionMap, TextureTable::c_White, TextureTable::c_White);
 		data.EmissiveMap = textureIndex(properties.EmissiveMap, TextureTable::c_White, TextureTable::c_Black);

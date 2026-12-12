@@ -16,15 +16,20 @@ only files whose content changed on purpose; the .meta files keep the handles ei
                                    resident, so its finer levels stream)
     Assets/Textures/Bumps_normal.png 16x16 RGB normal map of a grid of bumps (cooks to BC5)
     Assets/Textures/Roughness.png  16x16 grayscale ramp (one-channel data: cooks to BC4, sampled as gray)
+    Assets/Textures/Packed_mask.png 16x16 RGB data map with a different pattern per channel (a packed map: the feature
+                                   materials read metallic and occlusion from its R and G channels, and the light panel's
+                                   version 1 material reads it as glTF's metallic-roughness map)
     Assets/Textures/Sky.hdr        16x8 Radiance HDR sky gradient (equirectangular environment map) with a sun: one texel
                                    of 900 nits (lighting.extractSun makes it a light; its .meta's RemoveSun paints it out)
     Assets/Lighting/Feature/Probe.hdr 32x16 Radiance HDR capture of a room (a reflection probe's, as lighting.bakeProbes
                                    writes them: warm walls, a bright window toward +X, a dark floor)
     Assets/Audio/Blip.wav          0.1 s mono 16-bit PCM tone
     Assets/Fonts/FeatureBlocks.ttf TrueType font: every printable ASCII character is a solid block
-    Assets/Models/Platform.gltf    glTF 2.0 model: a 4 x 0.5 x 4 platform with a pyramid "Beacon" child node,
-                                   two materials (one textured with Checker.png and clear-coated, the Beacon's glass:
-                                   transmission, volume and index of refraction), buffers embedded as a data URI
+    Assets/Models/Platform.gltf    glTF 2.0 model: a 4 x 0.5 x 4 platform with a pyramid "Beacon" child node and a
+                                   "LeftOut" child node (its .meta's ExcludeNodes leaves it out of the import), two
+                                   materials (one textured with Checker.png, clear-coated and with a specular level, the
+                                   Beacon's glass: transmission, volume and index of refraction), buffers embedded as a
+                                   data URI
     Assets/Models/Arm.gltf         glTF 2.0 skinned model: a 104-vertex tube skinned to a three-joint arm (Shoulder,
                                    Elbow, Wrist below an "Armature" node), with a "Grip" joint under the shoulder where the
                                    wrist rests (an IK control, as rigs exported with IK have them; no vertex follows it), and
@@ -94,6 +99,11 @@ def make_bumps_normal_png():
 
 def make_roughness_png():
     return encode_png(16, 16, 0, lambda x, y: (40 + 12 * x + y,))
+
+
+def make_packed_mask_png():
+    # Red: stripes along x; green: a ramp along y; blue: a checker. No two channels are equal anywhere it matters.
+    return encode_png(16, 16, 2, lambda x, y: (60 + 180 * ((x // 2) % 2), 70 + 10 * y, 200 if (x + y) % 2 == 0 else 30))
 
 
 ################################################################################
@@ -379,8 +389,9 @@ def make_platform_gltf():
         "scene": 0,
         "scenes": [{"name": "Platform", "nodes": [0]}],
         "nodes": [
-            {"name": "Platform", "mesh": 0, "children": [1]},
+            {"name": "Platform", "mesh": 0, "children": [1, 2]},
             {"name": "Beacon", "mesh": 1, "translation": [0.0, 0.25, 0.0]},
+            {"name": "LeftOut", "mesh": 1, "translation": [1.5, 0.25, 1.5]},
         ],
         "meshes": meshes,
         "materials": [
@@ -391,6 +402,7 @@ def make_platform_gltf():
                     "KHR_materials_clearcoat": {
                         "clearcoatFactor": 0.6, "clearcoatRoughnessFactor": 0.15, "clearcoatTexture": {"index": 0},
                     },
+                    "KHR_materials_specular": {"specularFactor": 0.5},
                 },
             },
             {
@@ -404,7 +416,8 @@ def make_platform_gltf():
                 },
             },
         ],
-        "extensionsUsed": ["KHR_materials_clearcoat", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_ior"],
+        "extensionsUsed": ["KHR_materials_clearcoat", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_ior",
+                           "KHR_materials_specular"],
         "textures": [{"source": 0, "sampler": 0}],
         "images": [{"uri": "../Textures/Checker.png"}],
         "samplers": [{"magFilter": 9728, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
@@ -590,6 +603,7 @@ def main():
     write_bytes("Textures/Checker.png", make_checker_png())
     write_bytes("Textures/Bumps_normal.png", make_bumps_normal_png())
     write_bytes("Textures/Roughness.png", make_roughness_png())
+    write_bytes("Textures/Packed_mask.png", make_packed_mask_png())
     write_bytes("Textures/Sky.hdr", make_sky_hdr())
     write_bytes("Lighting/Feature/Probe.hdr", make_probe_hdr())
     write_bytes("Audio/Blip.wav", make_blip_wav())

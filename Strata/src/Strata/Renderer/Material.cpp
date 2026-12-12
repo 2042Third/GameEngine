@@ -6,6 +6,9 @@
 #include "Strata/Reflection/PropertyBuilder.h"
 #include "Strata/Reflection/PropertyJson.h"
 #include "Strata/Reflection/PropertyOptions.h"
+#include "Strata/Renderer/MaterialData.h"
+
+#include <algorithm>
 
 namespace Strata
 {
@@ -25,6 +28,7 @@ namespace Strata
 			};
 			PropertyOptions color;
 			color.Color = true;
+			const std::vector<EnumValue> channels = { { "R", 0 }, { "G", 1 }, { "B", 2 }, { "A", 3 } };
 
 			PropertyListBuilder<MaterialProperties>(properties)
 				.Property("BaseColor", &MaterialProperties::BaseColor, color)
@@ -45,10 +49,25 @@ namespace Strata
 				.Property("UVTiling", &MaterialProperties::UVTiling, PropertyOptions { .Speed = 0.01f })
 				.Property("UVOffset", &MaterialProperties::UVOffset, PropertyOptions { .Speed = 0.01f })
 				.AssetProperty("BaseColorMap", &MaterialProperties::BaseColorMap, AssetType::Texture)
-				.AssetProperty("MetallicRoughnessMap", &MaterialProperties::MetallicRoughnessMap, AssetType::Texture,
-					{ .DisplayName = "Metal/Rough Map", .Tooltip = "Metallic-roughness map: green = roughness, blue = metallic" })
+				.AssetProperty("RoughnessMap", &MaterialProperties::RoughnessMap, AssetType::Texture,
+					{ .Tooltip = "Roughness map (times Roughness), read from Roughness Channel: a grayscale roughness map as texture libraries ship "
+						"it, or a packed map (glTF's metallic-roughness, ARM, ORM: roughness in green)" })
+				.EnumProperty("RoughnessChannel", &MaterialProperties::RoughnessChannel, channels,
+					{ .Tooltip = "The channel of the roughness map that holds roughness: green in packed maps; a grayscale map reads the same in every "
+						"channel" })
+				.AssetProperty("MetallicMap", &MaterialProperties::MetallicMap, AssetType::Texture,
+					{ .Tooltip = "Metallic map (times Metallic), read from Metallic Channel: a grayscale metalness map, or a packed map (glTF's "
+						"metallic-roughness, ARM, ORM: metallic in blue). Metallic stays 0 without a metallic map unless the Metallic value is raised" })
+				.EnumProperty("MetallicChannel", &MaterialProperties::MetallicChannel, channels,
+					{ .Tooltip = "The channel of the metallic map that holds metalness: blue in packed maps; a grayscale map reads the same in every "
+						"channel" })
 				.AssetProperty("NormalMap", &MaterialProperties::NormalMap, AssetType::Texture)
-				.AssetProperty("OcclusionMap", &MaterialProperties::OcclusionMap, AssetType::Texture)
+				.AssetProperty("OcclusionMap", &MaterialProperties::OcclusionMap, AssetType::Texture,
+					{ .Tooltip = "Ambient occlusion map, read from Occlusion Channel: a grayscale AO map, or a packed map (ARM, ORM: occlusion in "
+						"red)" })
+				.EnumProperty("OcclusionChannel", &MaterialProperties::OcclusionChannel, channels,
+					{ .Tooltip = "The channel of the occlusion map that holds occlusion: red in packed maps; a grayscale map reads the same in every "
+						"channel" })
 				.AssetProperty("EmissiveMap", &MaterialProperties::EmissiveMap, AssetType::Texture)
 				.Property("Clearcoat", &MaterialProperties::Clearcoat,
 					WithTooltip(range(0.0f, 1.0f), "Strength of a clear coat over the base: a second specular layer, as on car paint or varnished "
@@ -70,6 +89,10 @@ namespace Strata
 					PropertyOptions { .DisplayName = "IOR", .Tooltip = "Index of refraction: how much light bends entering the surface, and how much "
 						"a dielectric reflects head-on: water 1.33 reflects 2%, glass 1.5 4%, diamond 2.42 17%; 1 reflects nothing", .Min = 1.0f, .Max = 3.0f,
 						.Speed = 0.01f })
+				.Property("Specular", &MaterialProperties::Specular,
+					PropertyOptions { .Tooltip = "Scales how much a dielectric reflects head-on, from what its IOR gives (1: the IOR's; 0: no "
+						"head-on reflection; 2: twice); metals reflect their base color. Blender's Specular IOR Level times 2 (its 0.5 is 1 here); "
+						"grazing angles keep their full reflection", .Min = 0.0f, .Max = 25.0f, .Speed = 0.01f })
 				.Property("Thickness", &MaterialProperties::Thickness,
 					PropertyOptions { .Tooltip = "Thickness of the volume behind a transmissive surface, in the mesh's units along its normal (1: "
 						"a whole built-in cube, however scaled): how far what lies behind it is displaced and how much the volume absorbs (0: a thin "
@@ -80,6 +103,39 @@ namespace Strata
 				.Property("AttenuationDistance", &MaterialProperties::AttenuationDistance,
 					PropertyOptions { .Tooltip = "World units after which light in a transmissive volume has the attenuation color (0: the volume "
 						"absorbs nothing)", .Min = 0.0f, .Max = c_Unbounded, .Speed = 0.01f });
+
+			// Specular scales the dielectric's reflection only: an unlit material reflects nothing, and a fully metallic one without
+			// a metallic map is all metal.
+			for (PropertyInfo& property : properties)
+			{
+				if (property.Name != "Specular")
+					continue;
+				property.InactiveReason = [](const void* material)
+				{
+					const MaterialProperties& values = *static_cast<const MaterialProperties*>(material);
+					if (values.Unlit)
+						return std::string("Unlit materials reflect no light");
+					if (values.Metallic >= 1.0f && !values.MetallicMap.IsValid())
+						return std::string("A fully metallic surface reflects its base color: Specular scales only what is not metal");
+					return std::string();
+				};
+			}
+			// A channel has nothing to read without its map.
+			const std::pair<const char*, AssetHandle MaterialProperties::*> channelMaps[] = { { "RoughnessChannel", &MaterialProperties::RoughnessMap },
+				{ "MetallicChannel", &MaterialProperties::MetallicMap }, { "OcclusionChannel", &MaterialProperties::OcclusionMap } };
+			for (const auto& [name, map] : channelMaps)
+			{
+				for (PropertyInfo& property : properties)
+				{
+					if (property.Name == name)
+					{
+						property.InactiveReason = [map](const void* material)
+						{
+							return (static_cast<const MaterialProperties*>(material)->*map).IsValid() ? std::string() : std::string("No map to read it from");
+						};
+					}
+				}
+			}
 			return properties;
 		}();
 		return s_Properties;
@@ -127,6 +183,21 @@ namespace Strata
 		Ref<Material> material = Create();
 		for (const auto& [key, value] : properties->items())
 		{
+			// Version 1's packed map: roughness in its green channel, metallic in its blue one (the maps' default channels).
+			if (version == 1 && key == "MetallicRoughnessMap")
+			{
+				const std::optional<UUID> packed = value.is_null() ? std::optional<UUID>(UUID::Null()) : UUIDFromJson(value);
+				if (packed)
+				{
+					material->m_Properties.RoughnessMap = *packed;
+					material->m_Properties.MetallicMap = *packed;
+				}
+				else if (outWarnings)
+				{
+					outWarnings->push_back(fmt::format("MetallicRoughnessMap: {} is not an asset handle", value.dump()));
+				}
+				continue;
+			}
 			const PropertyInfo* property = FindProperty(GetPropertyInfos(), key);
 			std::string error;
 			if (!property)
@@ -174,10 +245,9 @@ namespace Strata
 	std::vector<AssetHandle> Material::GetTextureHandles() const
 	{
 		std::vector<AssetHandle> textures;
-		for (AssetHandle handle : { m_Properties.BaseColorMap, m_Properties.MetallicRoughnessMap, m_Properties.NormalMap, m_Properties.OcclusionMap, m_Properties.EmissiveMap,
-			m_Properties.ClearcoatMap, m_Properties.ClearcoatRoughnessMap, m_Properties.ClearcoatNormalMap, m_Properties.TransmissionMap })
+		for (AssetHandle handle : MaterialGPU::GetTextureMaps(m_Properties))
 		{
-			if (handle.IsValid())
+			if (handle.IsValid() && std::find(textures.begin(), textures.end(), handle) == textures.end())
 				textures.push_back(handle);
 		}
 		return textures;

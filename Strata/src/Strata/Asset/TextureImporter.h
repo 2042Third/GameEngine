@@ -69,8 +69,10 @@ namespace Strata
 		static TextureImportSettings FromJson(const nlohmann::json& json, std::vector<std::string>* outWarnings = nullptr);
 		// Defaults guessed from the file name: ".hdr" files are HDR; otherwise the stem's tokens (split at '_', '-', '.',
 		// spaces and lower-to-upper case changes, lowercased, resolution and convention tokens such as "2k", "1024",
-		// "2048x2048", "gl" and "dx" dropped) name normal maps ("nor", "nrm", "normal", ..., "n" as the last token) and data
-		// ("rough", "metal", "ao", "orm", "mask", "height", ...), anywhere in the name; everything else is sRGB color. A
+		// "2048x2048", "gl" and "dx" dropped) name normal maps ("nor", "nrm", "normal", ..., "n" as the last token), data
+		// ("rough", "metal", "ao", "orm", "arm", "mask", "height", "disp", ...) and color ("diff", "albedo", "col", "color",
+		// "basecolor", ...). The last token, the suffix texture libraries name a map by, decides ("metal_plate_diff_1k" is
+		// color); a name whose last token is none of these is a normal map or data by any of its tokens, else sRGB color. A
 		// "dx", "directx" or "normaldx" token turns FlipGreen on.
 		static TextureImportSettings GetDefaults(const std::filesystem::path& path);
 		// The tokens GetDefaults matches, in order (exposed for tests and messages).
@@ -85,8 +87,9 @@ namespace Strata
 
 		AssetType GetType() const override { return AssetType::Texture; }
 		std::vector<std::string> GetExtensions() const override;
-		// 5: FlipGreen.
-		uint32_t GetVersion() const override { return 5; }
+		// 5: FlipGreen. 6: data gray in its color channels is stored as one channel. 7: the usage guessed from a name's
+		// suffix first.
+		uint32_t GetVersion() const override { return 7; }
 		nlohmann::json GetDefaultSettings(const std::filesystem::path& sourcePath) const override;
 		// Usage, MaxSize, Filter, Wrap, GenerateMips, FlipVertically, FlipGreen, RemoveSun (TextureImportSettings).
 		std::vector<PropertyInfo> GetSettingsProperties() const override;
@@ -119,7 +122,8 @@ namespace Strata
 		// somewhere (`hasAlpha`):
 		//   Color      BC7SRGB; at Fast quality BC1SRGB when opaque (uncompressed: RGBA8SRGB)
 		//   NormalMap  BC5 (uncompressed: RGBA8)
-		//   Data       BC4 for one channel (grayscale), else BC7 (uncompressed: R8 for one channel, else RGBA8)
+		//   Data       BC4 for one channel (grayscale, or RGB(A) whose color channels are equal and which is opaque: Decode
+		//              stores those as one channel), else BC7 (uncompressed: R8 for one channel, else RGBA8)
 		//   HDR        RGBA16F
 		static TextureFormat ChooseFormat(const TextureImportSettings& settings, uint32_t channels, bool hasAlpha);
 	};

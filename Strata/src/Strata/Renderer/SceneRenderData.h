@@ -24,6 +24,10 @@ namespace Strata
 		constexpr uint32_t c_MaterialDoubleSided = 8u;
 		constexpr uint32_t c_MaterialClearcoat = 16u;    // Clearcoat > 0 (and lit): the coat's lobe is evaluated
 		constexpr uint32_t c_MaterialTransmissive = 32u; // Transmission > 0 (and lit): drawn as glass
+		// Where MaterialData::MapChannels holds each map's channel (two bits each).
+		constexpr uint32_t c_MaterialRoughnessChannelShift = 0u;
+		constexpr uint32_t c_MaterialMetallicChannelShift = 2u;
+		constexpr uint32_t c_MaterialOcclusionChannelShift = 4u;
 
 		// InstanceData::Flags
 		constexpr uint32_t c_InstanceMirrored = 1u; // Negative determinant: winding and tangent handedness are flipped
@@ -237,8 +241,8 @@ namespace Strata
 			float AlphaCutoff;
 			uint32_t Flags;
 			// The maps: texture table indices (TextureTable), whose entries hold the bindless slot, the sampler and the grayscale bit.
-		uint32_t BaseColorMap;
-			uint32_t MetallicRoughnessMap;
+			uint32_t BaseColorMap;
+			uint32_t RoughnessMap;
 			glm::vec4 UVTransform; // xy: tiling, zw: offset
 			uint32_t NormalMap;
 			uint32_t OcclusionMap;
@@ -255,8 +259,14 @@ namespace Strata
 			// rgb: what the volume absorbs per world unit (Beer's law: -ln(AttenuationColor) / AttenuationDistance; 0 absorbs
 			// nothing), w: the dielectric's F0 from the IOR (MaterialGPU::GetDielectricF0).
 			glm::vec4 Absorption;
+			uint32_t MetallicMap;
+			// The channel each map reads (MaterialChannel: 0 R, 1 G, 2 B, 3 A): roughness in bits 0-1, metallic in bits 2-3, occlusion
+			// in bits 4-5 (c_MaterialChannel*Shift).
+			uint32_t MapChannels;
+			uint32_t Padding0;
+			uint32_t Padding1;
 		};
-		static_assert(sizeof(MaterialData) == 144);
+		static_assert(sizeof(MaterialData) == 160);
 
 		// A light of the frame's light buffer (scene set SRV 2), u_LightShapes (SRV 57, LightShape) beside it by index. A rect
 		// light's position is its face's center, its range is measured from the face, its color is its luminance (nits) times
