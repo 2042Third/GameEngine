@@ -2303,10 +2303,11 @@ namespace Strata
 		bool RecordGlobalIlluminationLight(nvrhi::ICommandList* commandList);
 		void SubmitGlobalIlluminationReadback();
 		void ResolveGlobalIlluminationCounters(bool wait);
-		// What the scene binding sets bind at SRV 35, 37, 38-40, 54, 55 and 61-64: the field's harmonics, cascade 0's validity, voxel
-		// levels 0-2's material, the probes' depth moments, the field's ambient cubes and the near probes' harmonics, ambient cubes,
-		// validity and depth moments once made, else the black (or zero) 3D textures.
-		std::array<nvrhi::ITexture*, 11> GetBoundGITextures() const;
+		// What the scene binding sets bind at SRV 35, 37, 38-40, 54, 55 and 61-65: the field's harmonics, cascade 0's validity, voxel
+		// levels 0-2's material, the probes' depth moments, the field's ambient cubes, the near probes' harmonics, ambient cubes,
+		// validity and depth moments and cascade 0's bounds for the never-black floor once made, else the black (or zero) 3D
+		// textures.
+		std::array<nvrhi::ITexture*, 12> GetBoundGITextures() const;
 	private:
 		SceneRendererSpecification m_Specification;
 		nvrhi::IDevice* m_Device = nullptr;
@@ -3255,7 +3256,7 @@ namespace Strata
 		bool m_FieldFrame = false;
 		// ...and the near probes, used this frame (GIFieldConstants::NearSize.w): the field forms' near twins (PipelineKey::NearProbes).
 		bool m_NearFieldFrame = false;
-		std::array<nvrhi::ITexture*, 11> m_BoundGITextures = {};
+		std::array<nvrhi::ITexture*, 12> m_BoundGITextures = {};
 	};
 
 }

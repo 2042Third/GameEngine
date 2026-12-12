@@ -860,6 +860,17 @@ namespace Strata
 		constexpr uint32_t c_GIGatherExitSteps = 24;
 		constexpr float c_GIGatherExitOccupancy = 0.2f;
 		constexpr float c_GIGatherGapVoxels = 0.75f;
+		// Never black (Include/GIField.slang's ApplyNeverBlack, in the forward join after the screen-space occlusion): a drawn
+		// point's field light takes at least the luminance of c_GIGatherNeverBlack of the light of cascade 0's probes about the
+		// point c_GIGatherFloorReach meters from it toward the viewer (no further than the camera), as far as they see that
+		// point, normalized by no less than c_GIGatherFloorWeight (it fades out where they are dead). Bounces carry light deep
+		// into a gap: the triangle tracer has 0.093 and 0.053 of the open ground's light 0.2-0.5 and 0.5-1 m under the yard's car,
+		// where the gap's light (the opening's view factor) gave 0.067 and 0.015 from 6 m, and 0.9.0 left points black where the
+		// way out's probes were dead too, or where the search found no way out. 0.05: about the tracer's 0.053 there (0.08 read
+		// 1.4 times it from 4 m).
+		constexpr float c_GIGatherNeverBlack = 0.05f;
+		constexpr float c_GIGatherFloorWeight = 0.25f;
+		constexpr float c_GIGatherFloorReach = 2.0f;
 		constexpr uint32_t c_GIFieldFaces = 6;           // The field's faces per probe: +X, -X, +Y, -Y, +Z, -Z
 		// Each cascade-0 probe's distances to the first hit (GI/FieldReduce.comp): an octahedral tile of this many texels a side, a
 		// one-texel border around one texel per ray of its c_GIFieldDirections (8 x 8), of the mean distance and its variance
@@ -930,7 +941,9 @@ namespace Strata
 		// follow it with no trail where the probe's frames agree, and noisy probes (beside a small bright source) keep the frames
 		// they need not to flicker. Where a history that went on shortens (that, or a change) or a probe relocated, what is drawn
 		// still eases toward the first mean over c_GIHistoryOutputFrames frames (a weight of at most its inverse), so it never
-		// shows one frame's directions alone.
+		// shows one frame's directions alone. Three, not eight (wave 10, GI-1, measured and not kept): eight took the Cornell
+		// box's sliding box from 4.25% to 3.61% in second differences but tripled them under an open sky (0.53% to 1.54%; a prop
+		// that stops 0.50% to 1.45%), and the moving red box's bounce rose from 1.07 to 1.19 times the resting one's.
 		constexpr uint32_t c_GIHistoryMoverFrames = 3;
 		// A mover that stopped keeps its region (short histories about it) for c_GIHistoryMoverRestFrames frames: its probes then
 		// hold the light where it stands before their histories grow again. So does one handed over to the static layer at
@@ -1111,7 +1124,7 @@ namespace Strata
 			glm::ivec4 VoxelValidMinimum[3]; // xyz: the valid box's first voxel, relative to the window's minimum corner
 			glm::ivec4 VoxelValidMaximum[3]; // xyz: one past its last voxel
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
-			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w unused
+			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when drawn points take the never-black floor (GlobalIlluminationSettings::NeverBlack)
 			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
 			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing
 			glm::vec4 NearSize;           // xyz: the near probes per axis; w: 1 when they are used this frame (updated, not pending)

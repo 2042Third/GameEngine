@@ -273,11 +273,11 @@ namespace Strata
 		return m_GI ? m_GI->MemoryBytes : 0;
 	}
 
-	std::array<nvrhi::ITexture*, 11> SceneRenderer::GetBoundGITextures() const
+	std::array<nvrhi::ITexture*, 12> SceneRenderer::GetBoundGITextures() const
 	{
 		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
 		nvrhi::ITexture* zero = Renderer::GetZero3DUintTexture();
-		std::array<nvrhi::ITexture*, 11> textures = { black, black, black, black, black, zero, black, black, black, black, zero };
+		std::array<nvrhi::ITexture*, 12> textures = { black, black, black, black, black, zero, black, black, black, black, zero, black };
 		if (!m_GI)
 			return textures;
 		if (m_GI->FieldIrradiance)
@@ -299,6 +299,9 @@ namespace Strata
 			textures[9] = nearTextures.Cascades.front().Validity;
 			textures[10] = nearTextures.Depth;
 		}
+		// Cascade 0's bounds for the never-black floor (SRV 65).
+		if (m_GI->FieldBound)
+			textures[11] = m_GI->FieldBound;
 		return textures;
 	}
 
@@ -391,6 +394,9 @@ namespace Strata
 			name + "FieldMean");
 		gi->FieldIrradianceMean = createTexture(nvrhi::Format::RGBA32_FLOAT, glm::uvec3(3 * firstCascade.Grid.x, 3 * firstCascade.Grid.y,
 			firstCascade.Grid.z), name + "FieldIrradianceMean");
+		// Each probe's bound for the forward join's never-black floor (FieldReduce.comp writes it with the faces; Include/GIField.slang's
+		// ApplyNeverBlack skips the floor's probes where the bound shows it cannot raise the light).
+		gi->FieldBound = createTexture(nvrhi::Format::R32_FLOAT, firstCascade.Grid, name + "FieldBound");
 		// The near cascades: per cascade its validity, its weights over its parents (the next near cascade's probes, the last's the
 		// top cascade's) and its rays but the finest's; the finest's FieldReduce textures, laid out as cascade 0's but the frame's
 		// faces (a texel bound in their place, which the near probes never write).
@@ -624,6 +630,7 @@ namespace Strata
 		release(gi.FrameField);
 		release(gi.FieldMean);
 		release(gi.FieldIrradianceMean);
+		release(gi.FieldBound);
 		for (GlobalIlluminationResources::Cascade& cascade : gi.Near.Cascades)
 		{
 			release(cascade.Validity);
@@ -814,7 +821,7 @@ namespace Strata
 			field.VoxelValidMaximum[level] = data.ValidMaximum;
 		}
 		field.VoxelDimensions = glm::vec4(glm::vec3(dimensions), m_Specification.GlobalIllumination.GapLight ? 1.0f : 0.0f);
-		field.FieldTexel = constants.FieldTexel;
+		field.FieldTexel = glm::ivec4(glm::ivec3(constants.FieldTexel), m_Specification.GlobalIllumination.NeverBlack ? 1 : 0);
 		if (gi.NearFrame)
 		{
 			// Their weight reaches 0 at their full extent plus the fade around their center, and their gather's biases are in voxels
@@ -1044,6 +1051,7 @@ namespace Strata
 			commandList->clearTextureFloat(gi.FrameField, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			commandList->clearTextureFloat(gi.FieldMean, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			commandList->clearTextureFloat(gi.FieldIrradianceMean, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			commandList->clearTextureFloat(gi.FieldBound, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 			// The near probes' too: their reduce blends what their textures held before (by a weight of 1 on their first frame, which
 			// garbage that is not a number would still reach).
 			GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
@@ -1422,6 +1430,7 @@ namespace Strata
 			addUAV(reduce, 4, gi.FrameField);
 			addUAV(reduce, 5, gi.FieldMean);
 			addUAV(reduce, 6, gi.FieldIrradianceMean);
+			addUAV(reduce, 7, gi.FieldBound);
 			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
 			makeSet(gi.Reduce, reduce, "GI/FieldReduce.comp");
 			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the

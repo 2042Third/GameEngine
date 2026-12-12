@@ -30,9 +30,13 @@ namespace Strata
 		// c_GIMaxBounceAlbedo), within [0, 1]. 1 by default; 0 is one bounce, as the tests' one-bounce references compute. Only
 		// layouts that bounce (GlobalIlluminationLayout::Bounces) read it.
 		float BounceGain = 1.0f;
-		// Whether a drawn point in a gap its voxels close takes the light of the gap's opening (Include/GIField.slang's
-		// SampleIrradianceField). Off is the gather without it: what the tests compare the gap's light with.
+		// Whether a drawn point in a gap its voxels close takes the light of the gap's opening (Include/GIFieldGrid.slang's
+		// SampleIrradiance). Off is the gather without it: what the tests compare the gap's light with.
 		bool GapLight = true;
+		// Whether the forward join raises every drawn point's field light to the never-black floor (Include/GIField.slang's
+		// ApplyNeverBlack: a twentieth of the light of the probes toward the viewer). Off is the join without it: what the
+		// tests compare the floor with.
+		bool NeverBlack = true;
 	};
 
 	// A level of the voxel clipmap: every level has the same dimensions, each twice the voxel size of the one before.
@@ -98,7 +102,7 @@ namespace Strata
 		uint64_t Atlases = 0;     // The cascades' rays (RGBA16F)
 		uint64_t Weights = 0;     // Each probe's eight parents' weights (two RGBA8), of every cascade but the top
 		uint64_t Validity = 0;    // RGBA8 per probe of every cascade
-		uint64_t Field = 0;       // Six RGBA16F faces per probe of the first cascade
+		uint64_t Field = 0;       // Six RGBA16F faces per probe of the first cascade and its bound for the never-black floor (R32F)
 		uint64_t FieldDepth = 0;  // A 10 x 10 tile of depth moments (two halves a texel) per probe of the first cascade
 		uint64_t FieldIrradiance = 0; // Nine RGBA16F harmonics per probe of the first cascade (what scene passes read)
 		uint64_t FieldHistory = 0;    // Per probe of the first cascade: c_GIHistoryStateTexels RGBA16F texels of history state, the first running means of its faces and harmonics (RGBA32F) and its latest frame's six faces alone; the regions where something moves

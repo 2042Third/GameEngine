@@ -1,6 +1,7 @@
 #include "Renderer/FlickerMetrics.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/TriangleTracer.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Math/Math.h"
@@ -2508,8 +2509,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// more than under an open sky ("A prop that stops keeps its light to within its two forms' difference"):
 		// - While it moves steadily the light before its leading face is not smooth: the largest second difference over the
 		//   value is c_MoveSecond, 1.5 times the 4.3% measured at the floor 0.2 m right of the box with the field's history
-		//   (19.1% without it, at the floor 0.2 to 0.45 m before the face, 8.7% beside its corner, 3.4% on the tall box, under
-		//   1.6% elsewhere; under the open sky, beside the box's way, 1.1%: "A moving prop occludes the ground beside it").
+		//   (3.6% with movers' histories of at least 8 frames, measured and not kept: c_GIHistoryMoverFrames; 19.1% without the
+		//   history, at the floor 0.2 to 0.45 m before the face, 8.7% beside its corner, 3.4% on the tall box, under 1.6%
+		//   elsewhere; under the open sky, beside the box's way, 1.1%: "A moving prop occludes the ground beside it").
 		//   Without the history the floor's light there darkened as the face nears a row of cascade 0's probes (116.6 to 99.7
 		//   nits per albedo over six frames), rose for the four frames the face takes through the probes' voxel and fell when it
 		//   left it (100.4, 101.7, 104.0, 110.5, then 97.1), and stepped on (102.2, 108.7, 106.1, 103.2): pops, above the 2%
@@ -2840,32 +2842,6 @@ namespace
 		sky.GroundColor = glm::vec3(0.20f, 0.18f, 0.15f);
 		sky.SunIntensity = 0.0f;
 		sky.Intensity = 1.0f;
-	}
-
-	// Camera-relative positions of an image's pixels from its reversed-Z depth (no jitter: no temporal anti-aliasing); the sky
-	// (depth 0) gets no position.
-	std::vector<std::optional<glm::vec3>> ReadRelativePositions(SceneRenderer& renderer, const SceneCamera& camera)
-	{
-		ReadbackImage depth;
-		REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depth));
-		REQUIRE(depth.Pixels.size() == static_cast<size_t>(depth.Width) * depth.Height * sizeof(float));
-		const glm::mat4 inverseViewProjection = glm::inverse(camera.Projection * glm::mat4(glm::mat3(camera.View)));
-		std::vector<std::optional<glm::vec3>> positions(static_cast<size_t>(depth.Width) * depth.Height);
-		for (uint32_t y = 0; y < depth.Height; y++)
-		{
-			for (uint32_t x = 0; x < depth.Width; x++)
-			{
-				float z = 0.0f; // Plain reads: Debug builds check no condition per pixel
-				std::memcpy(&z, depth.Pixels.data() + (static_cast<size_t>(y) * depth.Width + x) * sizeof(float), sizeof(float));
-				if (z <= 0.0f)
-					continue;
-				const glm::vec2 ndc((static_cast<float>(x) + 0.5f) / static_cast<float>(depth.Width) * 2.0f - 1.0f,
-					1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(depth.Height) * 2.0f);
-				const glm::vec4 position = inverseViewProjection * glm::vec4(ndc, z, 1.0f);
-				positions[static_cast<size_t>(y) * depth.Width + x] = glm::vec3(position) / position.w;
-			}
-		}
-		return positions;
 	}
 }
 
@@ -3442,22 +3418,6 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 
 namespace
 {
-	// Renders a still camera's view until the GI says it settled with nothing left to load (at least three frames, at most
-	// `maxFrames`); the frames rendered.
-	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames)
-	{
-		for (uint32_t frame = 1; frame <= maxFrames; frame++)
-		{
-			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
-			const SceneRendererStats& stats = renderer.GetStats();
-			REQUIRE(stats.GlobalIllumination);
-			if (frame >= 3 && stats.GlobalIlluminationSettled && stats.GIWaitingProxies == 0 && stats.PendingAssets == 0)
-				return frame;
-		}
-		FAIL_CHECK("the GI did not settle within " << maxFrames << " frames");
-		return maxFrames;
-	}
-
 	// A color's share of its sum: how red (x), green (y) and blue (z) it is whatever its brightness.
 	glm::vec3 Chromaticity(const glm::vec3& color)
 	{
@@ -4580,14 +4540,16 @@ namespace
 		}
 	};
 
-	// gapLight false is the gather without the thin gaps' light (GlobalIlluminationSettings::GapLight); camera null: CornellCamera.
-	CornellView RenderCornellView(GlobalIlluminationLevel level, bool gapLight = true, const SceneCamera* camera = nullptr)
+	// gapLight false is the gather without the thin gaps' light (GlobalIlluminationSettings::GapLight), neverBlack false the join
+	// without the never-black floor (NeverBlack); camera null: CornellCamera.
+	CornellView RenderCornellView(GlobalIlluminationLevel level, bool gapLight = true, const SceneCamera* camera = nullptr, bool neverBlack = true)
 	{
 		SceneTestAssets assets;
 		Scene scene;
 		BuildCornellBox(scene, assets);
 		SceneRendererSpecification specification = RoomSpecification(level, 1.0f);
 		specification.GlobalIllumination.GapLight = gapLight;
+		specification.GlobalIllumination.NeverBlack = neverBlack;
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 		CornellView view;
@@ -4692,7 +4654,8 @@ namespace
 	}
 
 	// The gi view of a scene with every bounce, settled, and the world position each of its pixels shows: what the thin gaps'
-	// tests read. gapLight false is the gather without the gaps' light (GlobalIlluminationSettings::GapLight).
+	// tests read. gapLight false is the gather without the gaps' light (GlobalIlluminationSettings::GapLight), neverBlack false the
+	// join without the never-black floor (NeverBlack).
 	struct GapView
 	{
 		ReadbackImage Image;
@@ -4704,10 +4667,11 @@ namespace
 		}
 	};
 
-	GapView RenderGapView(Scene& scene, const SceneCamera& camera, GlobalIlluminationLevel level, bool gapLight = true)
+	GapView RenderGapView(Scene& scene, const SceneCamera& camera, GlobalIlluminationLevel level, bool gapLight = true, bool neverBlack = true)
 	{
 		SceneRendererSpecification specification = RoomSpecification(level, 1.0f);
 		specification.GlobalIllumination.GapLight = gapLight;
+		specification.GlobalIllumination.NeverBlack = neverBlack;
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 		RenderUntilSettled(*renderer, scene, camera, GIViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
@@ -4731,6 +4695,52 @@ namespace
 	SceneCamera YardCarCamera(float distance)
 	{
 		return MakeCamera(glm::vec3(-3.0f, 0.5f, -4.0f - distance), glm::vec3(-3.0f, 0.05f, -4.0f), 30.0f, c_RoomSize);
+	}
+
+	// The Cornell grid (Docs/DeveloperGuide.md, "Global illumination": Measures and references): the inside faces on a 0.25 m grid,
+	// the back wall, the red and green walls, the floor 0.3 m clear of the tall box and the sphere, and the ceiling clear of the
+	// panel (the wave 10 study's measure, research/gi-wave10.md section 4).
+	enum class CornellGridFace : uint8_t
+	{
+		Back = 0,
+		Floor,
+		Ceiling,
+		Red,
+		Green
+	};
+	constexpr const char* c_CornellGridFaceNames[] = { "back wall", "floor", "ceiling", "red wall", "green wall" };
+
+	struct CornellGridPoint
+	{
+		glm::vec3 Point { 0.0f };
+		glm::vec3 Normal { 0.0f };
+		CornellGridFace Face = CornellGridFace::Back;
+	};
+
+	std::vector<CornellGridPoint> GetCornellGrid()
+	{
+		constexpr float c_Step = 0.25f;
+		std::vector<CornellGridPoint> points;
+		for (int i = 0; i <= 20; i++)
+		{
+			const float a = -2.5f + c_Step * static_cast<float>(i);
+			for (int j = 0; j <= 20; j++)
+			{
+				const float b = 0.25f + c_Step * static_cast<float>(j);
+				points.push_back({ { a, b, -2.75f }, { 0.0f, 0.0f, 1.0f }, CornellGridFace::Back });
+				points.push_back({ { -2.75f, b, a }, { 1.0f, 0.0f, 0.0f }, CornellGridFace::Red });
+				points.push_back({ { 2.75f, b, a }, { -1.0f, 0.0f, 0.0f }, CornellGridFace::Green });
+			}
+			for (int j = 0; j <= 20; j++)
+			{
+				const float c = -2.5f + c_Step * static_cast<float>(j);
+				if (GetCornellClearance(glm::vec2(a, c)) > 0.3f)
+					points.push_back({ { a, 0.0f, c }, { 0.0f, 1.0f, 0.0f }, CornellGridFace::Floor });
+				if (std::abs(a) > 0.95f || std::abs(c) > 0.85f)
+					points.push_back({ { a, 5.5f, c }, { 0.0f, -1.0f, 0.0f }, CornellGridFace::Ceiling });
+			}
+		}
+		return points;
 	}
 }
 
@@ -5083,18 +5093,29 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// coarse voxels (0.2 m and more) whose merge parents behind its walls see nothing: its probes went black there (3138
 		// pixels at High, 3608 at Ultra) until rays whose parents see too little march on through the coarse voxels (the orphan
 		// rays, GIMarch.slang's MarchOrphanRay): measured, none at High and Ultra (131 and 137 pixels at contacts). Low's coarser
-		// probes still lie in solids along every wall: 21254 pixels (1188 at contacts), bounded at the measurement over 0.9.
+		// probes still lie in solids along every wall: 21254 pixels (1188 at contacts).
+		// The join's never-black floor (Include/GIField.slang's ApplyNeverBlack: at least a twentieth of the light of the probes
+		// toward the viewer, as far as they see) lifts the contacts too: none at High and Ultra, and at Low 6776 pixels
+		// elsewhere and 5 at contacts. High and Ultra keep none at contacts (c_MaxContactBlack); Low is bounded at the
+		// measurement over 0.9 (c_LowMaxBlack, c_LowMaxContactBlack). Without the floor (NeverBlack off) High keeps 131 at
+		// contacts: more than c_MinContactBlackWithout, so the case sees the floor go.
 		constexpr float c_Black = 0.02f;
 		constexpr float c_Contact = 0.25f;
 		constexpr size_t c_MaxBlack = 0;
-		constexpr size_t c_LowMaxBlack = 23600;
+		constexpr size_t c_MaxContactBlack = 0;
+		constexpr size_t c_LowMaxBlack = 7530;
+		constexpr size_t c_LowMaxContactBlack = 6;
+		constexpr size_t c_MinContactBlackWithout = 100;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::Low })
+		for (uint32_t run = 0; run < 4; run++)
 		{
-			const std::string levelName = RendererQuality::GlobalIlluminationLevelToString(level);
+			const GlobalIlluminationLevel level = run == 1 ? GlobalIlluminationLevel::Ultra : run == 2 ? GlobalIlluminationLevel::Low
+				: GlobalIlluminationLevel::High;
+			const bool neverBlack = run != 3;
+			const std::string levelName = std::string(RendererQuality::GlobalIlluminationLevelToString(level)) + (neverBlack ? "" : " without the floor");
 			CAPTURE(levelName);
-			const CornellView view = RenderCornellView(level);
+			const CornellView view = RenderCornellView(level, true, nullptr, neverBlack);
 			std::vector<float> values;
 			std::vector<glm::vec3> points;
 			for (uint32_t y = 0; y < view.Image.Height; y++)
@@ -5135,7 +5156,175 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 			MESSAGE(levelName << ": of " << values.size() << " pixels, " << contacts << " at contacts and " << elsewhere << " elsewhere darker than "
 				<< c_Black << " of the room's median " << median << " (elsewhere within " << minimum.x << ", " << minimum.y << ", " << minimum.z
 				<< " to " << maximum.x << ", " << maximum.y << ", " << maximum.z << ")");
+			if (!neverBlack)
+			{
+				CHECK(contacts > c_MinContactBlackWithout);
+				continue;
+			}
 			CHECK(elsewhere <= (level == GlobalIlluminationLevel::Low ? c_LowMaxBlack : c_MaxBlack));
+			CHECK(contacts <= (level == GlobalIlluminationLevel::Low ? c_LowMaxContactBlack : c_MaxContactBlack));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Cornell box's gaps against the path-traced reference")
+	{
+		// Research P1's and gate line 1's points of the Cornell box (High, every bounce, settled) against the path-traced reference
+		// (TraceCornellReference, 6,000 paths a point): the floor around the sphere's contact where the camera sees it through
+		// the gap under the sphere (0.4-0.75 m from the contact, the gap 0.09-0.4 m tall: the notches' place), the tall box's
+		// left face (0.1-2 m up) and the floor at that face's foot (0.05-0.3 m out). Gate line 1 asks no point under a quarter of
+		// the reference. Measured with the never-black floor and without it (NeverBlack), the tenth percentile and the points
+		// under a quarter: the contact's 53 points 0.43 and none (0.35 and 2 without the floor), the left face's 20 points 0.39
+		// and none, the foot's 12 points 0.76 and none (the floor changes neither: their light is above it; the foot reads 1.82
+		// of the reference at its median, too bright). Bounded at the measure with the floor (none under a quarter, the tenth
+		// percentile at least about 0.9 of it).
+		// The look-dev's camera sees the floor; the tall box's left face looks toward the red wall, so a camera by that wall reads
+		// it (70 degrees).
+		struct Group
+		{
+			const char* Name;
+			uint32_t Camera;
+			uint32_t MaxUnderQuarter;
+			float MinP10;
+		};
+		const Group groups[] = { { "the sphere's contact", 0, 0, 0.38f }, { "the tall box's left face", 1, 0, 0.35f },
+			{ "the floor at its foot", 0, 0, 0.68f } };
+		const glm::vec3 sidePosition(-2.5f, 1.6f, 2.0f);
+		std::vector<CornellGridPoint> points[3];
+		for (const float radius : { 0.4f, 0.5f, 0.6f, 0.75f })
+		{
+			for (int degrees = 0; degrees < 360; degrees += 15)
+			{
+				const float angle = glm::radians(static_cast<float>(degrees));
+				points[0].push_back({ { 1.15f + radius * std::cos(angle), 0.0f, -0.3f + radius * std::sin(angle) }, { 0.0f, 1.0f, 0.0f } });
+			}
+		}
+		// The tall box in its own frame: turned 18 degrees about +y around (-1.05, 1.6, -1.0), half extents 0.8, 1.6, 0.8.
+		const float cosine = std::cos(glm::radians(18.0f));
+		const float sine = std::sin(glm::radians(18.0f));
+		const auto toWorld = [&](const glm::vec3& v) { return glm::vec3(cosine * v.x + sine * v.z, v.y, -sine * v.x + cosine * v.z); };
+		const glm::vec3 boxCenter(-1.05f, 1.6f, -1.0f);
+		const glm::vec3 leftNormal = toWorld(glm::vec3(-1.0f, 0.0f, 0.0f));
+		for (const float along : { -0.6f, -0.3f, 0.0f, 0.3f, 0.6f })
+		{
+			for (const float height : { 0.1f, 0.4f, 1.0f, 2.0f })
+				points[1].push_back({ boxCenter + toWorld(glm::vec3(-0.8f, height - 1.6f, along)), leftNormal });
+			for (const float out : { 0.05f, 0.15f, 0.3f })
+				points[2].push_back({ boxCenter + toWorld(glm::vec3(-0.8f - out, -1.6f, along)), { 0.0f, 1.0f, 0.0f } });
+		}
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const SceneCamera side = MakeCamera(sidePosition, boxCenter + toWorld(glm::vec3(-0.8f, -0.6f, 0.0f)), 70.0f, c_RoomSize);
+		// Per camera, with the floor and without it.
+		const CornellView views[2][2] = {
+			{ RenderCornellView(GlobalIlluminationLevel::High), RenderCornellView(GlobalIlluminationLevel::High, true, nullptr, false) },
+			{ RenderCornellView(GlobalIlluminationLevel::High, true, &side), RenderCornellView(GlobalIlluminationLevel::High, true, &side, false) },
+		};
+		std::string text;
+		for (size_t group = 0; group < 3; group++)
+		{
+			CAPTURE(groups[group].Name);
+			std::vector<CornellGridPoint> visible;
+			std::vector<float> values[2];
+			for (const CornellGridPoint& point : points[group])
+			{
+				const std::optional<float> with = views[groups[group].Camera][0].Read(point.Point);
+				const std::optional<float> without = views[groups[group].Camera][1].Read(point.Point);
+				if (!with || !without)
+					continue;
+				visible.push_back(point);
+				values[0].push_back(*with);
+				values[1].push_back(*without);
+			}
+			std::vector<float> references(visible.size());
+			ParallelFor(visible.size(), [&](size_t index) { references[index] = TraceCornellReference(visible[index].Point, visible[index].Normal, 6000, 1 + index); });
+			std::vector<float> ratios[2];
+			for (size_t index = 0; index < visible.size(); index++)
+			{
+				REQUIRE(references[index] > 0.0f);
+				for (size_t view = 0; view < 2; view++)
+					ratios[view].push_back(values[view][index] / references[index]);
+			}
+			const RatioStatistics with = GetRatioStatistics(ratios[0]);
+			text += "\n" + FormatRatioStatistics(std::string(groups[group].Name) + ", with the floor", with);
+			text += "\n" + FormatRatioStatistics(std::string(groups[group].Name) + ", without it", GetRatioStatistics(ratios[1]));
+			CHECK(with.Count >= 10);
+			CHECK(with.UnderQuarter <= groups[group].MaxUnderQuarter);
+			CHECK(with.P10 >= groups[group].MinP10);
+		}
+		MESSAGE(text);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Cornell box's whole room against the path-traced reference")
+	{
+		// Every point of the Cornell grid that the look-dev camera sees (High, every bounce, settled) against the path-traced
+		// reference (TraceCornellReference, 6,000 paths a point: a few percent of noise, the same for every build). The bounds hold
+		// 0.9.0's merge where it stands, measured: mean |log2| 0.434, 77.4% of the points within 1.5 times, 36 under a quarter,
+		// the back band's (z under -1.5 m) worst tenth 0.31, faces' medians 0.85 (back wall) to 1.18 (floor), none black; the bounds
+		// leave a little room for other GPUs' rounding. The
+		// merge's parallax is most of the error (the back of the room too dark): wave 10's GI-2 lowers these bounds toward gate
+		// line 2 (every face within 0.8-1.25, mean at most 0.25, 90% within 1.5 times).
+		constexpr size_t c_MinPoints = 1100;
+		constexpr float c_MaxMeanAbsLog2 = 0.45f;
+		constexpr float c_MinWithin15 = 0.76f;
+		constexpr uint32_t c_MaxUnderQuarter = 40;
+		constexpr float c_MinBackP10 = 0.29f;
+		constexpr float c_MinFaceMedian = 0.8f;
+		constexpr float c_MaxFaceMedian = 1.25f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const CornellView view = RenderCornellView(GlobalIlluminationLevel::High);
+		std::vector<CornellGridPoint> visible;
+		std::vector<float> values;
+		for (const CornellGridPoint& point : GetCornellGrid())
+		{
+			const std::optional<float> value = view.Read(point.Point);
+			if (!value)
+				continue;
+			visible.push_back(point);
+			values.push_back(*value);
+		}
+		std::vector<float> references(visible.size());
+		ParallelFor(visible.size(), [&](size_t index) { references[index] = TraceCornellReference(visible[index].Point, visible[index].Normal, 6000, 1 + index); });
+		std::vector<float> all;
+		std::vector<float> byFace[5];
+		std::vector<float> back;
+		std::vector<float> front;
+		uint32_t black = 0;
+		for (size_t index = 0; index < visible.size(); index++)
+		{
+			REQUIRE(references[index] > 0.0f);
+			const float ratio = values[index] / references[index];
+			all.push_back(ratio);
+			byFace[static_cast<size_t>(visible[index].Face)].push_back(ratio);
+			if (visible[index].Point.z < -1.5f)
+				back.push_back(ratio);
+			else if (visible[index].Point.z > 1.0f)
+				front.push_back(ratio);
+			black += ratio < 0.02f ? 1u : 0u;
+		}
+		const RatioStatistics statistics = GetRatioStatistics(all);
+		std::string text = FormatRatioStatistics("all", statistics);
+		for (size_t face = 0; face < 5; face++)
+			text += "\n" + FormatRatioStatistics(c_CornellGridFaceNames[face], GetRatioStatistics(byFace[face]));
+		const RatioStatistics backStatistics = GetRatioStatistics(back);
+		text += "\n" + FormatRatioStatistics("back band", backStatistics) + "\n" + FormatRatioStatistics("front band", GetRatioStatistics(front));
+		text += fmt::format("\nblack (under 0.02 of the reference): {}", black);
+		MESSAGE(text);
+		CHECK(statistics.Count >= c_MinPoints);
+		CHECK(statistics.MeanAbsLog2 <= c_MaxMeanAbsLog2);
+		CHECK(statistics.Within15 >= c_MinWithin15);
+		CHECK(statistics.UnderQuarter <= c_MaxUnderQuarter);
+		CHECK(backStatistics.P10 >= c_MinBackP10);
+		CHECK(black == 0);
+		for (size_t face = 0; face < 5; face++)
+		{
+			CAPTURE(c_CornellGridFaceNames[face]);
+			const RatioStatistics faceStatistics = GetRatioStatistics(byFace[face]);
+			CHECK(faceStatistics.Count > 0);
+			CHECK(faceStatistics.Median >= c_MinFaceMedian);
+			CHECK(faceStatistics.Median <= c_MaxFaceMedian);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -5306,33 +5495,71 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// From below: from 4 m each band keeps at least c_MinNear of the open ground's light, from 6 m the first band at least
 		// c_MinEdge, and every band from 6 m at least c_MinShare of what it keeps from 4 m (without the gaps' light the two inner
 		// bands are black from 6 m). The lower bounds are about 0.9 of the converged light measured below.
-		// From above: no band is brighter than the open ground (c_MaxEdge), and the inner bands keep at most c_MaxOpening times
-		// what the ground under a gap this tall sees of its opening (0.04 and 0.01 of the open ground's light by the view
-		// factor), from either distance. The gap's light not darkened by the way in reads 0.91 in both inner bands from 6 m and
-		// fails; the bounds leave the measured light a factor of 1.8 and 2.0.
-		// Measured at High: 0.411, 0.0587 and 0.00478 from 4 m; 0.906, 0.0666 and 0.0149 from 6 m (0.057 and 0.012 while the way
-		// out was counted in whole steps).
+		// From above: no band is brighter than the open ground (c_MaxEdge), and the inner bands keep at most c_MaxReference times
+		// the triangle tracer's light there (every bounce, at the bands' middles: 0.30, 0.093 and 0.053 of the open ground's),
+		// from either distance. The gap's light not darkened by the way in reads 0.91 in both inner bands from 6 m and fails.
+		// (These bounds were 3 times the view factor of the gap's opening, 0.04 and 0.01 of the open ground's light, until the
+		// tracer showed the light deep in the gap five times the view factor's: bounces between the ground and the car's floor.)
+		// From either distance the inner bands keep at least c_MinReference of the tracer's: the join's never-black floor
+		// (Include/GIField.slang's ApplyNeverBlack: the probes toward the viewer) holds the band 0.5-1 m in, which the gap's light
+		// alone left at 0.28 of it from 6 m and 0.09 from 4 m.
+		// Measured at High: 0.411, 0.0587 and 0.0533 from 4 m (0.00478 without the floor, where level 0's probes in the gap see
+		// it dark); 0.906, 0.0666 and 0.0562 from 6 m (0.0149 in the last band with the gap's light alone, 0.057 and 0.012 in
+		// the inner bands while the way out was counted in whole steps).
 		// At Low (0.2 m voxels, probes 1 m apart) the probes beside the car light the first 0.5 m under its edge as they light
 		// the open ground, with the gaps' light or without (0.97-0.99 from both distances); the band 0.5-1 m in, black without
-		// the gaps' light, keeps 0.016 from 4 m and 0.048 from 6 m, where the voxels are 0.4 m and the gap they stand for twice
-		// as tall: between c_LowMinimum and c_LowMaximum (undarkened: 0.95 and 0.96).
+		// the gaps' light, keeps 0.0567 from 4 m and 0.0611 from 6 m (0.016 and 0.048 before the never-black floor), where the
+		// voxels are 0.4 m and the gap they stand for twice as tall: between c_LowMinimum and c_LowMaximum (undarkened: 0.95 and
+		// 0.96).
 		// Every bounce, settled.
-		constexpr float c_MinNear[] = { 0.37f, 0.053f, 0.0043f };
+		constexpr float c_MinNear[] = { 0.37f, 0.053f, 0.048f };
 		constexpr float c_MinEdge = 0.8f;
 		constexpr float c_MinShare = 0.5f;
 		constexpr float c_MaxEdge = 1.05f;
-		constexpr float c_MaxOpening = 3.0f;
-		constexpr float c_LowMinimum = 0.014f;
+		constexpr float c_MaxReference = 1.25f;
+		constexpr float c_MinReference = 0.5f;
+		constexpr float c_LowMinimum = 0.051f;
 		constexpr float c_LowMaximum = 0.1f;
 		constexpr uint32_t c_Bands = 3;
 		const float bandDepths[c_Bands + 1] = { 0.02f, 0.2f, 0.5f, 1.0f };
-		// The inner bands' share of the open ground's light by the view factor of the gap's opening.
-		const float openingShares[c_Bands] = { 0.22f, 0.04f, 0.01f };
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		Scene scene;
 		BuildYard(scene, assets);
+		// The triangle tracer's light (every bounce) at the bands' middles and on the open ground, along the car's near edge.
+		float referenceShares[c_Bands] = {};
+		{
+			std::string error;
+			const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+			INFO(error);
+			REQUIRE(tracer.has_value());
+			std::vector<TracePoint> points;
+			for (const float x : { -4.0f, -3.5f, -3.0f, -2.5f, -2.0f })
+			{
+				points.push_back({ { x, 0.0f, -4.5f }, { 0.0f, 1.0f, 0.0f } });
+				for (uint32_t band = 0; band < c_Bands; band++)
+					points.push_back({ { x, 0.0f, -4.0f + 0.5f * (bandDepths[band] + bandDepths[band + 1]) }, { 0.0f, 1.0f, 0.0f } });
+			}
+			const std::vector<glm::vec3> references = tracer->TraceAll(points, TriangleTracer::c_EveryBounce, 16384, 3);
+			float open = 0.0f;
+			float bands[c_Bands] = {};
+			for (size_t index = 0; index < points.size(); index++)
+			{
+				const size_t kind = index % (c_Bands + 1);
+				const float value = Luminance(references[index]);
+				if (kind == 0)
+					open += value;
+				else
+					bands[kind - 1] += value;
+			}
+			REQUIRE(open > 0.0f);
+			for (uint32_t band = 0; band < c_Bands; band++)
+			{
+				referenceShares[band] = bands[band] / open;
+				MESSAGE("the tracer, " << bandDepths[band] << "-" << bandDepths[band + 1] << " m under the car: " << referenceShares[band] << " of the open ground's");
+			}
+		}
 		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
 		{
 			const bool high = level == GlobalIlluminationLevel::High;
@@ -5376,7 +5603,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 						<< bands[band].size() << " points, their median " << shares[view][band] << " of the open ground's " << openMedian);
 					CHECK(shares[view][band] <= c_MaxEdge);
 					if (high && band > 0)
-						CHECK(shares[view][band] <= c_MaxOpening * openingShares[band]);
+						CHECK(shares[view][band] <= c_MaxReference * referenceShares[band]);
+					if (high && band > 0)
+						CHECK(shares[view][band] >= c_MinReference * referenceShares[band]);
 					if (high && view == 0)
 						CHECK(shares[view][band] >= c_MinNear[band]);
 				}
@@ -5406,7 +5635,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// step of up to 1.5 times between two neighboring pixels at each. The yard's car from 6.5 m through a 4 degree lens (a
 		// pixel 0.9 mm wide and 13 mm deep on the ground), at High: among the pixels of the ground 0.02-0.9 m under its edge that
 		// take their light from the gap (the probes alone give at most c_ProbesShare of it) and at least c_Darkest of the open
-		// ground's, no two neighbors differ by more than c_MaxStep (1.12; the light falls by 1.04 a pixel on average there).
+		// ground's, no two neighbors differ by more than c_MaxStep (1.06; the light falls by 1.04 a pixel on average there;
+		// the join's never-black floor, a share of the light of the probes toward the viewer that falls as the drawn light rises
+		// to it, adds no step; a floor of the share the probes do not see alone stepped by 5.5 there).
 		// The probes' own light ends 0.25 m under the edge in a hard line, with the gaps' light or without (the release notes'
 		// known issues): its pixels do not count here.
 		constexpr float c_MaxStep = 1.25f;
@@ -5421,7 +5652,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		BuildYard(scene, assets, options);
 		const SceneCamera camera = MakeCamera(glm::vec3(-3.0f, 0.5f, -10.5f), glm::vec3(-3.0f, 0.0f, -3.55f), 4.0f, c_RoomSize);
 		const GapView gap = RenderGapView(scene, camera, GlobalIlluminationLevel::High);
-		const GapView plain = RenderGapView(scene, camera, GlobalIlluminationLevel::High, false);
+		const GapView plain = RenderGapView(scene, camera, GlobalIlluminationLevel::High, false, false);
 		REQUIRE(plain.Image.Width == gap.Image.Width);
 		REQUIRE(plain.Image.Height == gap.Image.Height);
 		const uint32_t width = gap.Image.Width;
@@ -5490,12 +5721,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 	{
 		// A point takes the gap's light for the share of it its probes do not see; their own light, faded already by what they
 		// see, stays whole. Blended toward the gap's light it was faded twice, and a point its probes see in part was darker
-		// with the gaps' light than without it (a fold of the ground, a contact). The gi view with the gaps' light against the
-		// one without (GlobalIlluminationSettings::GapLight; the field is the same, only drawn points take the gaps' light): no
+		// with the gaps' light than without it (a fold of the ground, a contact). The gi view with the gaps' light and the
+		// never-black floor against the one with neither (GlobalIlluminationSettings::GapLight and NeverBlack; the field is the
+		// same, only drawn points take the gaps' light, and the floor only adds light): no
 		// pixel with at least c_Darkest of the picture's median falls below c_Tolerance of itself, in the yard's car from 4 and
 		// 6 m and in the Cornell box (blended: 42 pixels from 6 m, the darkest at 0.18 of itself, and one in the box at 0.78).
-		// From 6 m, where the voxels close the gap, more than c_MinLighter pixels are lighter by c_Lighter (3,140; none from 4 m
-		// and in the box, where no gap is closed).
+		// From 6 m, where the voxels close the gap, more than c_MinLighter pixels are lighter by c_Lighter (6,543; 16,810 from
+		// 4 m and 504 in the box, where the floor lifts the light under the car and at the contacts).
 		constexpr float c_Tolerance = 0.98f;
 		constexpr float c_Lighter = 1.05f;
 		constexpr float c_Darkest = 0.01f;
@@ -5560,7 +5792,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 			{
 				const SceneCamera camera = YardCarCamera(distance);
 				const GapView with = RenderGapView(scene, camera, GlobalIlluminationLevel::High, true);
-				const GapView without = RenderGapView(scene, camera, GlobalIlluminationLevel::High, false);
+				const GapView without = RenderGapView(scene, camera, GlobalIlluminationLevel::High, false, false);
 				const uint32_t lighter = compare("the yard's car from " + std::to_string(static_cast<int>(distance)) + " m", with.Image, without.Image);
 				if (distance > 5.0f)
 					CHECK(lighter > c_MinLighter);
@@ -5568,8 +5800,170 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		}
 		{
 			const CornellView with = RenderCornellView(GlobalIlluminationLevel::High, true);
-			const CornellView without = RenderCornellView(GlobalIlluminationLevel::High, false);
+			const CornellView without = RenderCornellView(GlobalIlluminationLevel::High, false, nullptr, false);
 			compare("the Cornell box", with.Image, without.Image);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The ground under the yard's car is never black under the screen's ambient occlusion")
+	{
+		// The look-dev's yard draws its Post Process' screen-space ambient occlusion, which takes a 15 cm gap close to black. The
+		// never-black floor stands for the light bounces leave in the gap, occlusion and all (the triangle tracer's), so the join
+		// applies it after the screen's occlusion: applied before, the occlusion took it away again and the strip under the car
+		// stayed black in the lit frame (the review of GI-1: 3,620 pixels under 10/255 of the look-dev's 1280 x 720 gi view,
+		// 371 with the occlusion off). The gi view (as the join draws it) from 4 and 6 m in front of the car and from the
+		// look-dev's camera (1.7 m up, 55 degrees, which sees the car's body above the gap: there the occlusion is deep) at High:
+		// the pixels of the ground 0.02-1 m under the car's near edge darker than c_Black of the open ground's median (gate line
+		// 1's black), with the floor and without it (NeverBlack), and the darkest hundredth of them with the floor, with the
+		// occlusion and without it. Measured: none of 15,864, 5,142 and 4,925 pixels with the floor, 5,790, 2,030 and 2,501
+		// without it; the darkest hundredth under the occlusion 1.05, 1.05 and 1.03 of itself without the occlusion (0.98,
+		// 0.95 and 0.58 with the floor applied before the occlusion). With the floor at most c_MaxBlack; without it more than
+		// c_MinBlackWithout, so the case sees the floor go; the darkest hundredth keeps c_MinOcclusionKeep of itself.
+		constexpr float c_Black = 0.02f;
+		constexpr uint32_t c_MaxBlack = 0;
+		constexpr uint32_t c_MinBlackWithout = 1000;
+		constexpr float c_MinOcclusionKeep = 0.9f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		BuildYard(scene, assets);
+		auto postProcesses = scene.GetRegistry().view<PostProcessComponent>();
+		const auto setOcclusion = [&](bool enabled)
+		{
+			for (const entt::entity handle : postProcesses)
+				postProcesses.get<PostProcessComponent>(handle).AmbientOcclusion = enabled;
+		};
+		std::string text;
+		struct View
+		{
+			std::string Name;
+			SceneCamera Camera;
+		};
+		const View views[] = {
+			{ "from 4 m", YardCarCamera(4.0f) },
+			{ "from 6 m", YardCarCamera(6.0f) },
+			{ "from the look-dev's camera", MakeCamera(glm::vec3(-3.5f, 1.7f, -9.5f), glm::vec3(2.5f, 1.0f, -0.5f), 55.0f, c_RoomSize) },
+		};
+		for (const View& view : views)
+		{
+			CAPTURE(view.Name);
+			// Runs: the floor under the occlusion, no floor under the occlusion, the floor without the occlusion.
+			const char* runNames[] = { "with the floor", "without it", "with the floor, no occlusion" };
+			uint32_t black[3] = {};
+			float darkest[3] = {};
+			for (uint32_t run = 0; run < 3; run++)
+			{
+				setOcclusion(run != 2);
+				const GapView gap = RenderGapView(scene, view.Camera, GlobalIlluminationLevel::High, true, run != 1);
+				std::vector<float> open;
+				std::vector<float> under;
+				for (uint32_t y = 0; y < gap.Image.Height; y++)
+				{
+					for (uint32_t x = 0; x < gap.Image.Width; x++)
+					{
+						const std::optional<glm::vec3>& point = gap.Positions[static_cast<size_t>(y) * gap.Image.Width + x];
+						if (!point || point->y > 0.02f || point->x < -4.6f || point->x > -1.4f)
+							continue;
+						const float value = gap.GetLuminance(x, y);
+						if (point->z > -4.7f && point->z < -4.3f)
+							open.push_back(value);
+						const float depth = point->z + 4.0f;
+						if (depth >= 0.02f && depth < 1.0f)
+							under.push_back(value);
+					}
+				}
+				REQUIRE(open.size() > 50);
+				REQUIRE(under.size() > 100);
+				const float openMedian = Median(open);
+				REQUIRE(openMedian > 0.0f);
+				for (const float value : under)
+					black[run] += value < c_Black * openMedian ? 1u : 0u;
+				// The darkest hundredth of the ground under the car, against the open ground's median.
+				std::sort(under.begin(), under.end());
+				darkest[run] = under[under.size() / 100] / openMedian;
+				text += fmt::format("\n{} {}: {} of {} pixels under the car darker than {} of the open ground's {:.3g}, the darkest "
+					"hundredth {:.4f} of it", view.Name, runNames[run], black[run], under.size(), c_Black, openMedian, darkest[run]);
+			}
+			CHECK(black[0] <= c_MaxBlack);
+			CHECK(black[1] > c_MinBlackWithout);
+			CHECK(darkest[0] >= c_MinOcclusionKeep * darkest[2]);
+		}
+		setOcclusion(true);
+		MESSAGE(text);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A point under the yard's car keeps its light as the camera walks up to the car")
+	{
+		// The never-black floor reads the probes about the point 2 m toward the viewer, but never past the camera: a camera near a
+		// gap moves that point into the gap. The ground 0.2-0.3 m and 0.7-0.8 m under the car's near edge (High, every bounce,
+		// settled, the gi view) seen from a camera 0.1 m up (low enough to see under the car's 0.15 m gap) at 0.5, 1, 2, 4 and
+		// 6 m in front of the edge, its lens narrowing with the distance (30 degrees over the distance, at least 5) so the
+		// grazing ground keeps rows of pixels, against the triangle tracer's light there. Measured: 0.25 m in 0.74, 0.53, 0.66,
+		// 0.59 and 0.49 of the tracer's from 0.5 to 6 m (the largest over the smallest 1.51), 0.75 m in 0.95, 1.03, 1.05, 1.05
+		// and 1.04 (1.10). The largest reading over the smallest stays within c_MaxSpread for each depth.
+		constexpr float c_Distances[] = { 0.5f, 1.0f, 2.0f, 4.0f, 6.0f };
+		constexpr float c_Depths[] = { 0.25f, 0.75f };
+		constexpr float c_MaxSpread[] = { 1.7f, 1.25f };
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		BuildYard(scene, assets);
+		float references[2] = {};
+		{
+			std::string error;
+			const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+			INFO(error);
+			REQUIRE(tracer.has_value());
+			std::vector<TracePoint> points;
+			for (const float depth : c_Depths)
+			{
+				for (const float x : { -3.5f, -3.0f, -2.5f })
+					points.push_back({ { x, 0.0f, -4.0f + depth }, { 0.0f, 1.0f, 0.0f } });
+			}
+			const std::vector<glm::vec3> values = tracer->TraceAll(points, TriangleTracer::c_EveryBounce, 16384, 5);
+			for (size_t index = 0; index < values.size(); index++)
+				references[index / 3] += Luminance(values[index]) / 3.0f;
+		}
+		std::string text;
+		float smallest[2] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+		float largest[2] = {};
+		for (const float distance : c_Distances)
+		{
+			CAPTURE(distance);
+			const float lens = std::clamp(30.0f / distance, 5.0f, 30.0f);
+			const SceneCamera camera = MakeCamera(glm::vec3(-3.0f, 0.1f, -4.0f - distance), glm::vec3(-3.0f, 0.0f, -3.5f), lens, c_RoomSize);
+			const GapView gap = RenderGapView(scene, camera, GlobalIlluminationLevel::High);
+			text += fmt::format("\nfrom {} m:", distance);
+			for (size_t depth = 0; depth < 2; depth++)
+			{
+				std::vector<float> values;
+				for (uint32_t y = 0; y < gap.Image.Height; y++)
+				{
+					for (uint32_t x = 0; x < gap.Image.Width; x++)
+					{
+						const std::optional<glm::vec3>& point = gap.Positions[static_cast<size_t>(y) * gap.Image.Width + x];
+						if (point && point->y < 0.02f && std::abs(point->x + 3.0f) < 0.6f && std::abs(point->z + 4.0f - c_Depths[depth]) < 0.1f)
+							values.push_back(gap.GetLuminance(x, y));
+					}
+				}
+				REQUIRE(values.size() > 20);
+				REQUIRE(references[depth] > 0.0f);
+				const float ratio = Median(values) / references[depth];
+				smallest[depth] = std::min(smallest[depth], ratio);
+				largest[depth] = std::max(largest[depth], ratio);
+				text += fmt::format(" {} m under the car {:.3f} of the tracer's {:.3g} nits ({} pixels);", c_Depths[depth], ratio, references[depth], values.size());
+			}
+		}
+		MESSAGE(text);
+		for (size_t depth = 0; depth < 2; depth++)
+		{
+			CAPTURE(c_Depths[depth]);
+			REQUIRE(smallest[depth] > 0.0f);
+			CHECK(largest[depth] / smallest[depth] <= c_MaxSpread[depth]);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -5904,6 +6298,125 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 					CHECK(lowest >= c_MinRatio);
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+// The triangle tracer (TriangleTracer.h), the reference for scenes no analytic reference covers, checked against the two
+// analytic ones: the Cornell box (TraceCornellReference, every bounce) and the sun room (SunRoomReference, one bounce).
+TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
+{
+	TEST_CASE("The triangle tracer agrees with the Cornell box's path-traced reference")
+	{
+		// The same scene built from meshes (BuildCornellBox: the box's slabs, the turned tall box, the built-in sphere's triangles
+		// and the emissive panel) against the analytic scene, every bounce, at every 24th point of the Cornell grid with 20,000
+		// paths each: within their noise. Neither aims at the small panel (paths find it by chance), so a point's ratio scatters by
+		// about 8% (both noisy): the mean ratio within c_MeanTolerance of 1, the ratios' root mean square difference from 1 within
+		// c_RootMeanSquareTolerance and every point within c_PointTolerance (the sphere's facets move its surface by up to 1.5 cm).
+		constexpr float c_MeanTolerance = 0.02f;
+		constexpr float c_RootMeanSquareTolerance = 0.1f;
+		constexpr float c_PointTolerance = 0.3f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		BuildCornellBox(scene, assets);
+		std::string error;
+		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+		INFO(error);
+		REQUIRE(tracer.has_value());
+		std::vector<TracePoint> points;
+		const std::vector<CornellGridPoint> grid = GetCornellGrid();
+		for (size_t index = 0; index < grid.size(); index += 24)
+			points.push_back({ grid[index].Point, grid[index].Normal });
+		const std::vector<glm::vec3> traced = tracer->TraceAll(points, TriangleTracer::c_EveryBounce, 20000, 7);
+		std::vector<float> analytic(points.size());
+		ParallelFor(points.size(), [&](size_t index) { analytic[index] = TraceCornellReference(points[index].Point, points[index].Normal, 20000, 1001 + index); });
+		double sum = 0.0;
+		double squares = 0.0;
+		float largest = 0.0f;
+		std::string text;
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			REQUIRE(analytic[index] > 0.0f);
+			const float ratio = Luminance(traced[index]) / analytic[index];
+			sum += ratio;
+			squares += static_cast<double>(ratio - 1.0f) * static_cast<double>(ratio - 1.0f);
+			largest = std::max(largest, std::abs(ratio - 1.0f));
+			if (std::abs(ratio - 1.0f) > 0.15f)
+			{
+				const glm::vec3& point = points[index].Point;
+				text += fmt::format("\n  ({:.2f}, {:.2f}, {:.2f}): {:.2f} against {:.2f}", point.x, point.y, point.z, Luminance(traced[index]), analytic[index]);
+			}
+		}
+		const float mean = static_cast<float>(sum / static_cast<double>(points.size()));
+		const float rootMeanSquare = static_cast<float>(std::sqrt(squares / static_cast<double>(points.size())));
+		MESSAGE(points.size() << " points of " << tracer->GetTriangleCount() << " triangles: the mean ratio " << mean << ", root mean square difference "
+			<< rootMeanSquare << ", the largest " << largest << text);
+		CHECK(points.size() >= 60);
+		CHECK(std::abs(mean - 1.0f) <= c_MeanTolerance);
+		CHECK(rootMeanSquare <= c_RootMeanSquareTolerance);
+		CHECK(largest <= c_PointTolerance);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The triangle tracer agrees with the sun room's one-bounce reference")
+	{
+		// The sun room (BuildSunRoom's boxes and ground, the default room's sun) with one bounce, at its wall, ceiling and floor
+		// points, 20,000 paths each, against SunRoomReference's stratified integral at 512 x 512 directions (its 128 x 128 miss the
+		// window's thin sunlit reveals some floor points see): the mean ratio within c_MeanTolerance of 1 and every point within
+		// c_PointTolerance where the reference passes c_DimLimit nits. The floor's points away from the patch see only slivers of the
+		// sunlit reveals (a few nits from a ten-thousandth of their view, which 20,000 paths find a few times or not at all): there
+		// within c_DimTolerance nits, half a percent of the walls'. The ground the window shows and the sunlit patch are the light
+		// here, so this checks the tracer's sun, its shadows and its one-bounce cut.
+		constexpr float c_MeanTolerance = 0.02f;
+		constexpr float c_PointTolerance = 0.08f;
+		constexpr float c_DimLimit = 20.0f;
+		constexpr float c_DimTolerance = 3.0f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		const SunRoomOptions room = DefaultRoom();
+		BuildSunRoom(scene, assets, room);
+		std::string error;
+		const std::optional<TriangleTracer> tracer = TriangleTracer::Build(scene, &error);
+		INFO(error);
+		REQUIRE(tracer.has_value());
+		std::vector<RoomPoint> roomPoints = GetWallPoints();
+		for (const RoomPoint& point : GetFloorPoints())
+			roomPoints.push_back(point);
+		std::vector<TracePoint> points;
+		for (const RoomPoint& point : roomPoints)
+			points.push_back({ point.Point, point.Normal });
+		const std::vector<glm::vec3> traced = tracer->TraceAll(points, 1, 20000, 11);
+		std::vector<float> references(points.size());
+		ParallelFor(points.size(), [&](size_t index) { references[index] = Luminance(SunRoomReference(room, points[index].Point, points[index].Normal, 512)); });
+		double sum = 0.0;
+		float largest = 0.0f;
+		size_t compared = 0;
+		std::string text;
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			const float value = Luminance(traced[index]);
+			text += fmt::format("\n  {} ({:.1f}, {:.1f}, {:.1f}): {:.2f} against {:.2f}", roomPoints[index].Name, points[index].Point.x, points[index].Point.y,
+				points[index].Point.z, value, references[index]);
+			CAPTURE(roomPoints[index].Name);
+			if (references[index] < c_DimLimit)
+			{
+				CHECK(std::abs(value - references[index]) <= c_DimTolerance);
+				continue;
+			}
+			const float ratio = value / references[index];
+			sum += ratio;
+			largest = std::max(largest, std::abs(ratio - 1.0f));
+			compared++;
+		}
+		REQUIRE(compared >= 10);
+		const float mean = static_cast<float>(sum / static_cast<double>(compared));
+		MESSAGE(compared << " of " << points.size() << " points over " << c_DimLimit << " nits: the mean ratio " << mean << ", the largest difference " << largest << text);
+		CHECK(std::abs(mean - 1.0f) <= c_MeanTolerance);
+		CHECK(largest <= c_PointTolerance);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

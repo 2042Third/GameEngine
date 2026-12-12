@@ -83,6 +83,12 @@ Texture3D<float4> u_ParentAtlas : register(t60);
 // from it (6% of the light at n = 128), and the mean would stop short of the light it averages.
 [vk::image_format("rgba32f")] RWTexture3D<float4> o_FieldMean : register(u5);
 [vk::image_format("rgba32f")] RWTexture3D<float4> o_IrradianceMean : register(u6);
+#ifndef ST_GI_NEAR_PASS
+// Each probe's bound for the forward join's never-black floor (Include/GIField.slang, ApplyNeverBlack): GetFieldBound of the
+// largest luminance of its faces as drawn, a texel a probe at its storage probe (toroidal, as the faces). Cascade 0 only: the near
+// probes have no floor of their own.
+[vk::image_format("r32f")] RWTexture3D<float> o_FieldBound : register(u7);
+#endif
 // Where a mover went since the frame before (camera-relative boxes, where it was and where it is: u_GI.HistoryRegions.x of
 // them): a probe near one keeps a short history.
 struct GIHistoryRegion
@@ -126,6 +132,8 @@ groupshared uint s_Depths[(ST_GI_FIELD_DEPTH_TEXELS - 2) * (ST_GI_FIELD_DEPTH_TE
 groupshared float4 s_NewFaces[6];
 groupshared float4 s_OldFaces[6];
 groupshared float s_Weight;
+// The luminance of each face as drawn, for the probe's bound (o_FieldBound).
+groupshared float s_DrawnLuminance[6];
 // The weight the drawn textures take the first means with: twice the history's (they follow the means over half as many
 // frames), but at most 1 / ST_GI_HISTORY_OUTPUT_FRAMES, so where a history that went on shortened (a change, something moving
 // near) what is drawn eases over a few frames instead of showing one frame's directions alone; 1 where the history starts
@@ -619,7 +627,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		float4 mean = BlendHistory(s_OldFaces[index], s_NewFaces[index], weight);
 		o_FieldMean[faceTexel] = mean;
-		o_Field[faceTexel] = BlendDrawn(o_Field[faceTexel], mean, s_OutputWeight);
+		float4 drawn = BlendDrawn(o_Field[faceTexel], mean, s_OutputWeight);
+		o_Field[faceTexel] = drawn;
+		s_DrawnLuminance[index] = GetFieldLuminance(drawn.rgb);
 #ifndef ST_GI_NEAR_PASS
 		if (u_GI.HistoryLimits.y > 0.0)
 			o_FrameField[faceTexel] = s_NewFaces[index];
@@ -653,6 +663,16 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		o_Depth[texel] = halves;
 	}
 	GroupMemoryBarrierWithGroupSync();
+#ifndef ST_GI_NEAR_PASS
+	if (index == 0u)
+	{
+		float largest = 0.0;
+		[unroll]
+		for (uint face = 0u; face < 6u; face++)
+			largest = max(largest, s_DrawnLuminance[face]);
+		o_FieldBound[stored] = GetFieldBound(largest);
+	}
+#endif
 	[loop]
 	for (uint border = index; border < 4u * interior + 4u; border += ST_GI_REDUCE_GROUP)
 	{

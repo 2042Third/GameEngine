@@ -1,10 +1,13 @@
 #pragma once
 
 #include "Renderer/SceneRendererTestUtils.h"
+#include "Strata/Scene/Entity.h"
 
 #include <glm/ext/vector_int3_sized.hpp>
 
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <vector>
 
 // The scenes indirect light is measured on (DeveloperGuide "Global illumination"): a yard with a hut, a fence and a field of
@@ -63,6 +66,40 @@ namespace Strata::Tests
 	// shadow): what the lit image shows of a diffuse surface there.
 	glm::vec3 SunRoomRadiance(const SunRoomOptions& options, const glm::vec3& point, const glm::vec3& normal);
 
+	// The rooms of wave 10's game-making audits, made in code for the GI's measures (Docs/DeveloperGuide.md, "Global
+	// illumination": Measures and references), each with the box F1's Fit to Room puts around it: its faces in the middle of the
+	// walls, the floor and the ceiling, `BlendDistance` 80% of the thinnest one's half thickness, BoxProjection on. Plain diffuse
+	// materials of the audits' textures' mean colors (the triangle tracer takes no textures), a sun and a procedural sky without
+	// its disk (AddAuditSky), neutral post-processing. The probe starts without a capture (the audit test bakes it one).
+	struct AuditRoom
+	{
+		glm::vec3 Minimum { 0.0f };     // The inside of the room (its walls' inner faces, floor and ceiling)
+		glm::vec3 Maximum { 0.0f };
+		glm::vec3 BoxMinimum { 0.0f };  // The fitted box: the walls', the floor's and the ceiling's middles
+		glm::vec3 BoxMaximum { 0.0f };
+		float BlendDistance = 0.0f;
+		Entity Probe;                   // The fitted reflection probe (no capture yet); null when the room was built without it
+		glm::vec3 NearCamera { 0.0f };  // Looking at the far wall from 3.5 m and from 11.5 m (outside, through the doorway when
+		glm::vec3 FarCamera { 0.0f };   // the room is shorter), at 1.7 m above the floor
+		glm::vec3 CameraTarget { 0.0f };
+	};
+	// The ruin of the action audit (KnightsRuin's Main.stscene): inside 11.2 x 9.2 m (12 x 10 m outside) and 3.85 m high, 0.4 m
+	// brick walls and a 0.4 m rock roof on a 0.15 m wooden floor slab on the grass, a doorway 2.4 x 2.6 m in the south wall
+	// (z -16.2) and a window 3 x 1.4 m in the east wall (x 5.8), under a 100,000 lux sun 28 degrees up in the east-south-east
+	// that shines in through the window.
+	AuditRoom BuildRuin(Scene& scene, SceneTestAssets& assets, bool fittedProbe = true);
+	// Room 1 of the puzzle audit (Threshold's Room1.stscene): inside 12 x 12 x 4 m, 0.3 m concrete walls, floor and ceiling, one
+	// window 5 x 1.3 m high in the east wall (its door shut: a wall), a golden-hour sun 12 degrees up in the south that does not
+	// shine in, so the sky through the window lights the room.
+	AuditRoom BuildPuzzleRoom(Scene& scene, SceneTestAssets& assets, bool fittedProbe = true);
+	// A room of 0.2 m plaster walls and roof on the ground (gate line 3's thin walls), inside 6 x 7 x 3 m (x -3 to 3, z -4 to 3),
+	// a doorway 2 x 2.2 m in its south wall, under a sun 35 degrees up in the south-west that lights its west wall's outside and
+	// reaches in through the doorway. No probe.
+	void BuildThinWallRoom(Scene& scene, SceneTestAssets& assets);
+	// The audit rooms' sky: the procedural gradient of the yard's colors at a clear day's luminance (about 6,600 nits at the
+	// horizon), without the sun's disk.
+	void AddAuditSky(Scene& scene, float intensity = 7000.0f);
+
 	// The fence strafe: from (-3.5, 1.7, -9.5) toward (2.5, 1.0, -0.5), both moving +x by 0.02 m times `speed` a frame, a
 	// vertical field of view of 55 degrees.
 	SceneCamera YardStrafe(uint32_t frame, float speed, float aspectRatio);
@@ -118,5 +155,52 @@ namespace Strata::Tests
 	// Renders a frame of the GI's cases: opens a GPU profiler frame for it (tests call no Renderer::BeginFrame), renders, waits
 	// for the GPU and checks that the frame's GPU.RadianceCascades took at most c_MaxGIFrameMilliseconds. Render's result.
 	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options);
+
+	// Camera-relative positions of the pixels of the renderer's last image, from its reversed-Z depth (no jitter: no temporal
+	// anti-aliasing); the sky (depth 0) gets no position.
+	std::vector<std::optional<glm::vec3>> ReadRelativePositions(SceneRenderer& renderer, const SceneCamera& camera);
+
+	// Renders a still camera's view (RenderGIFrame) until the GI says it settled with nothing left to load (at least three frames,
+	// at most `maxFrames`, failing the case when it does not); the frames rendered.
+	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames);
+
+	// A settled image of a lighting view and the world position each of its pixels shows: what the measures against the triangle
+	// tracer read (Docs/DeveloperGuide.md, "Global illumination": Measures and references).
+	struct MeasuredView
+	{
+		ReadbackImage Image;
+		std::vector<std::optional<glm::vec3>> Positions;
+		SceneCamera Camera;
+		float PreExposure = 1.0f;
+
+		// The view's RGB (nits) at a surface point facing along `normal`: the pixel it projects to, when that pixel shows the point
+		// (its position within 1 cm of the point's plane and 3 cm of the point along it), else none.
+		std::optional<glm::vec3> Read(const glm::vec3& point, const glm::vec3& normal) const;
+	};
+	// Renders until settled (at least three frames: the GI settled when it runs, nothing loading, every probe converted; at most
+	// `maxFrames`, failing the case when it does not) and reads the HDR image and the positions. `options` must ask for HDR output
+	// at a fixed pre-exposure.
+	MeasuredView RenderMeasuredView(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames);
+	// A camera from `position` toward `target`, `verticalDegrees` high, for an image of `size`, near 0.05 m.
+	SceneCamera MeasureCamera(const glm::vec3& position, const glm::vec3& target, float verticalDegrees, glm::uvec2 size);
+
+	// How a set of ratios to a reference (measured / reference) spreads (Docs/DeveloperGuide.md, "Global illumination": Measures and
+	// references): their 10th, 50th and 90th percentiles, the mean of |log2 ratio| (0 is perfect, 0.415 a mean error of 1.33
+	// times), the shares within 1.25, 1.5 and 2 times (one stop) either way, and how many lie under a quarter of the reference.
+	struct RatioStatistics
+	{
+		size_t Count = 0;
+		float P10 = 0.0f;
+		float Median = 0.0f;
+		float P90 = 0.0f;
+		float MeanAbsLog2 = 0.0f;
+		float Within125 = 0.0f;
+		float Within15 = 0.0f;
+		float WithinStop = 0.0f;
+		uint32_t UnderQuarter = 0;
+	};
+	RatioStatistics GetRatioStatistics(const std::vector<float>& ratios);
+	// One line of a case's message: the name, then the statistics.
+	std::string FormatRatioStatistics(const std::string& name, const RatioStatistics& statistics);
 
 }

@@ -10,9 +10,11 @@
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <random>
@@ -464,6 +466,133 @@ namespace Strata::Tests
 		return box ? glm::vec3(SunRadiance(boxes, options, *box, origin, n)) : glm::vec3(0.0f);
 	}
 
+	namespace
+	{
+
+		AssetHandle AddDiffuse(SceneTestAssets& assets, const glm::vec3& albedo)
+		{
+			MaterialProperties properties;
+			properties.BaseColor = glm::vec4(albedo, 1.0f);
+			properties.Roughness = 0.9f;
+			properties.Metallic = 0.0f;
+			return assets.AddMaterial(properties);
+		}
+
+		void AddCenteredBox(Scene& scene, AssetHandle material, const glm::vec3& center, const glm::vec3& size)
+		{
+			AddBox(scene, material, center - 0.5f * size, center + 0.5f * size);
+		}
+
+		void AddGround(Scene& scene, AssetHandle material, float height, float size)
+		{
+			Entity ground = AddMesh(scene, BuiltinAssets::PlaneMesh, material, glm::vec3(0.0f, height, 0.0f), "Ground");
+			ground.GetComponent<TransformComponent>().Scale = glm::vec3(size, 1.0f, size);
+		}
+
+		Entity AddFittedProbe(Scene& scene, const AuditRoom& room)
+		{
+			Entity entity = scene.CreateEntity("Room Probe");
+			entity.GetComponent<TransformComponent>().Translation = 0.5f * (room.BoxMinimum + room.BoxMaximum);
+			ReflectionProbeComponent& probe = entity.AddComponent<ReflectionProbeComponent>();
+			probe.Extents = 0.5f * (room.BoxMaximum - room.BoxMinimum);
+			probe.BlendDistance = room.BlendDistance;
+			probe.BoxProjection = true;
+			return entity;
+		}
+
+	}
+
+	void AddAuditSky(Scene& scene, float intensity)
+	{
+		SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+		sky.Source = SkyLightSource::Procedural;
+		sky.ZenithColor = glm::vec3(0.30f, 0.50f, 1.0f);
+		sky.HorizonColor = glm::vec3(0.95f, 1.0f, 1.08f);
+		sky.GroundColor = glm::vec3(0.20f, 0.18f, 0.15f);
+		sky.SunIntensity = 0.0f;
+		sky.Intensity = intensity;
+	}
+
+	AuditRoom BuildRuin(Scene& scene, SceneTestAssets& assets, bool fittedProbe)
+	{
+		AddNeutralPostProcess(scene);
+		const AssetHandle brick = AddDiffuse(assets, { 0.45f, 0.36f, 0.30f });
+		const AssetHandle rock = AddDiffuse(assets, { 0.35f, 0.33f, 0.31f });
+		AddGround(scene, AddDiffuse(assets, { 0.20f, 0.27f, 0.12f }), 0.0f, 70.0f);
+		AddCenteredBox(scene, AddDiffuse(assets, { 0.40f, 0.30f, 0.20f }), { 0.0f, 0.075f, -21.0f }, { 12.0f, 0.15f, 10.0f }); // RuinFloor
+		AddCenteredBox(scene, brick, { 0.0f, 2.0f, -25.8f }, { 12.0f, 4.0f, 0.4f });     // WallBack
+		AddCenteredBox(scene, brick, { -5.8f, 2.0f, -21.0f }, { 0.4f, 4.0f, 9.2f });     // WallLeft
+		AddCenteredBox(scene, brick, { 5.8f, 0.6f, -21.0f }, { 0.4f, 1.2f, 9.2f });      // WallRightLow
+		AddCenteredBox(scene, brick, { 5.8f, 3.3f, -21.0f }, { 0.4f, 1.4f, 9.2f });      // WallRightHigh
+		AddCenteredBox(scene, brick, { 5.8f, 1.9f, -24.05f }, { 0.4f, 1.4f, 3.1f });     // WallRightBack
+		AddCenteredBox(scene, brick, { 5.8f, 1.9f, -17.95f }, { 0.4f, 1.4f, 3.1f });     // WallRightFront
+		AddCenteredBox(scene, brick, { -3.6f, 2.0f, -16.2f }, { 4.8f, 4.0f, 0.4f });     // WallFrontLeft
+		AddCenteredBox(scene, brick, { 3.6f, 2.0f, -16.2f }, { 4.8f, 4.0f, 0.4f });      // WallFrontRight
+		AddCenteredBox(scene, brick, { 0.0f, 3.3f, -16.2f }, { 2.4f, 1.4f, 0.4f });      // Lintel
+		AddCenteredBox(scene, rock, { 0.0f, 4.2f, -21.0f }, { 12.8f, 0.4f, 10.8f });     // Roof
+		AddSun(scene, glm::normalize(glm::vec3(-0.8297f, -0.4695f, -0.3020f)), 100000.0f).GetComponent<DirectionalLightComponent>().Color =
+			glm::vec3(1.0f, 0.95f, 0.88f);
+		AddAuditSky(scene);
+		AuditRoom room;
+		room.Minimum = glm::vec3(-5.6f, 0.15f, -25.6f);
+		room.Maximum = glm::vec3(5.6f, 4.0f, -16.4f);
+		room.BoxMinimum = glm::vec3(-5.8f, 0.075f, -25.8f);
+		room.BoxMaximum = glm::vec3(5.8f, 4.2f, -16.2f);
+		room.BlendDistance = 0.8f * 0.075f; // The floor slab's half thickness
+		room.NearCamera = glm::vec3(0.0f, 1.85f, -22.1f);
+		room.FarCamera = glm::vec3(0.0f, 1.85f, -14.1f);
+		room.CameraTarget = glm::vec3(0.0f, 1.85f, -25.6f);
+		if (fittedProbe)
+			room.Probe = AddFittedProbe(scene, room);
+		return room;
+	}
+
+	AuditRoom BuildPuzzleRoom(Scene& scene, SceneTestAssets& assets, bool fittedProbe)
+	{
+		AddNeutralPostProcess(scene);
+		const AssetHandle concrete = AddDiffuse(assets, { 0.50f, 0.50f, 0.48f });
+		AddGround(scene, AddDiffuse(assets, { 0.25f, 0.24f, 0.22f }), -0.3f, 60.0f);
+		AddCenteredBox(scene, AddDiffuse(assets, { 0.38f, 0.37f, 0.35f }), { 0.0f, -0.15f, 0.0f }, { 12.0f, 0.3f, 12.0f }); // Floor tiles
+		AddCenteredBox(scene, concrete, { 0.0f, 4.15f, 0.0f }, { 12.0f, 0.3f, 12.0f });   // Ceiling tiles
+		AddCenteredBox(scene, concrete, { 0.0f, 2.15f, -6.15f }, { 12.6f, 4.3f, 0.3f });  // North wall, its door shut
+		AddCenteredBox(scene, concrete, { 0.0f, 2.15f, 6.15f }, { 12.6f, 4.3f, 0.3f });   // South wall
+		AddCenteredBox(scene, concrete, { -6.15f, 2.15f, 0.0f }, { 0.3f, 4.3f, 12.0f });  // West wall
+		AddCenteredBox(scene, concrete, { 6.15f, 2.15f, -4.25f }, { 0.3f, 4.3f, 3.5f });  // East wall, north of the window
+		AddCenteredBox(scene, concrete, { 6.15f, 1.1f, 0.0f }, { 0.3f, 2.2f, 5.0f });     // Below it
+		AddCenteredBox(scene, concrete, { 6.15f, 3.9f, 0.0f }, { 0.3f, 0.8f, 5.0f });     // Above it
+		AddCenteredBox(scene, concrete, { 6.15f, 2.15f, 4.25f }, { 0.3f, 4.3f, 3.5f });   // South of it
+		AddSun(scene, SunRoomDirection(-12.0f, 0.0f), 40000.0f).GetComponent<DirectionalLightComponent>().Color = glm::vec3(1.0f, 0.8f, 0.6f);
+		AddAuditSky(scene, 4000.0f);
+		AuditRoom room;
+		room.Minimum = glm::vec3(-6.0f, 0.0f, -6.0f);
+		room.Maximum = glm::vec3(6.0f, 4.0f, 6.0f);
+		room.BoxMinimum = glm::vec3(-6.15f, -0.15f, -6.15f);
+		room.BoxMaximum = glm::vec3(6.15f, 4.15f, 6.15f);
+		room.BlendDistance = 0.8f * 0.15f;
+		room.NearCamera = glm::vec3(0.0f, 1.7f, -2.5f);
+		room.FarCamera = glm::vec3(0.0f, 1.7f, 5.5f);
+		room.CameraTarget = glm::vec3(0.0f, 1.7f, -6.0f);
+		if (fittedProbe)
+			room.Probe = AddFittedProbe(scene, room);
+		return room;
+	}
+
+	void BuildThinWallRoom(Scene& scene, SceneTestAssets& assets)
+	{
+		AddNeutralPostProcess(scene);
+		const AssetHandle plaster = AddDiffuse(assets, glm::vec3(0.58f));
+		AddGround(scene, AddDiffuse(assets, glm::vec3(0.35f)), 0.0f, 60.0f);
+		AddBox(scene, plaster, { -3.2f, 0.0f, -4.2f }, { -3.0f, 3.0f, 3.2f }); // West wall
+		AddBox(scene, plaster, { 3.0f, 0.0f, -4.2f }, { 3.2f, 3.0f, 3.2f });   // East wall
+		AddBox(scene, plaster, { -3.0f, 0.0f, -4.2f }, { 3.0f, 3.0f, -4.0f }); // North wall
+		AddBox(scene, plaster, { -3.0f, 0.0f, 3.0f }, { -1.0f, 3.0f, 3.2f });  // South wall, west of the doorway
+		AddBox(scene, plaster, { 1.0f, 0.0f, 3.0f }, { 3.0f, 3.0f, 3.2f });    // East of it
+		AddBox(scene, plaster, { -1.0f, 2.2f, 3.0f }, { 1.0f, 3.0f, 3.2f });   // Over it
+		AddBox(scene, plaster, { -3.2f, 3.0f, -4.2f }, { 3.2f, 3.2f, 3.2f });  // Roof
+		AddSun(scene, glm::normalize(glm::vec3(0.7f, -0.57f, -0.43f)), 100000.0f);
+		AddAuditSky(scene);
+	}
+
 	SceneCamera YardStrafe(uint32_t frame, float speed, float aspectRatio)
 	{
 		const glm::vec3 offset(0.02f * speed * static_cast<float>(frame), 0.0f, 0.0f);
@@ -687,6 +816,144 @@ namespace Strata::Tests
 		INFO("frame " << renderer.GetRenderCount() << " of its renderer: GPU.RadianceCascades " << stageMs << " ms, the frame " << gpu.BusyMs << " ms");
 		CHECK(stageMs <= c_MaxGIFrameMilliseconds);
 		return true;
+	}
+
+	std::vector<std::optional<glm::vec3>> ReadRelativePositions(SceneRenderer& renderer, const SceneCamera& camera)
+	{
+		ReadbackImage depth;
+		REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depth));
+		REQUIRE(depth.Pixels.size() == static_cast<size_t>(depth.Width) * depth.Height * sizeof(float));
+		const glm::mat4 inverseViewProjection = glm::inverse(camera.Projection * glm::mat4(glm::mat3(camera.View)));
+		std::vector<std::optional<glm::vec3>> positions(static_cast<size_t>(depth.Width) * depth.Height);
+		for (uint32_t y = 0; y < depth.Height; y++)
+		{
+			for (uint32_t x = 0; x < depth.Width; x++)
+			{
+				float z = 0.0f; // Plain reads: Debug builds check no condition per pixel
+				std::memcpy(&z, depth.Pixels.data() + (static_cast<size_t>(y) * depth.Width + x) * sizeof(float), sizeof(float));
+				if (z <= 0.0f)
+					continue;
+				const glm::vec2 ndc((static_cast<float>(x) + 0.5f) / static_cast<float>(depth.Width) * 2.0f - 1.0f,
+					1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(depth.Height) * 2.0f);
+				const glm::vec4 position = inverseViewProjection * glm::vec4(ndc, z, 1.0f);
+				positions[static_cast<size_t>(y) * depth.Width + x] = glm::vec3(position) / position.w;
+			}
+		}
+		return positions;
+	}
+
+	uint32_t RenderUntilSettled(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames)
+	{
+		for (uint32_t frame = 1; frame <= maxFrames; frame++)
+		{
+			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+			const SceneRendererStats& stats = renderer.GetStats();
+			REQUIRE(stats.GlobalIllumination);
+			if (frame >= 3 && stats.GlobalIlluminationSettled && stats.GIWaitingProxies == 0 && stats.PendingAssets == 0)
+				return frame;
+		}
+		FAIL_CHECK("the GI did not settle within " << maxFrames << " frames");
+		return maxFrames;
+	}
+
+	std::optional<glm::vec3> MeasuredView::Read(const glm::vec3& point, const glm::vec3& normal) const
+	{
+		// The point itself, not lifted along its normal: at grazing views a lift moves the pixel centimeters along the surface.
+		const glm::vec4 clip = Camera.Projection * Camera.View * glm::vec4(point, 1.0f);
+		if (clip.w <= 0.0f || std::abs(clip.x) >= clip.w || std::abs(clip.y) >= clip.w)
+			return std::nullopt;
+		const glm::uvec2 pixel = ProjectToPixel(Camera, point, Image.Width, Image.Height);
+		if (pixel.x >= Image.Width || pixel.y >= Image.Height)
+			return std::nullopt;
+		const std::optional<glm::vec3>& position = Positions[static_cast<size_t>(pixel.y) * Image.Width + pixel.x];
+		if (!position)
+			return std::nullopt;
+		const glm::vec3 offset = *position - point;
+		const float across = glm::dot(offset, normal);
+		if (std::abs(across) > 0.01f || glm::length(offset - across * normal) > 0.03f)
+			return std::nullopt;
+		return glm::vec3(ReadHalfTexel(Image, pixel.x, pixel.y)) / PreExposure;
+	}
+
+	MeasuredView RenderMeasuredView(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, uint32_t maxFrames)
+	{
+		REQUIRE(options.HDROutput);
+		REQUIRE(options.PreExposure.has_value());
+		bool settled = false;
+		for (uint32_t frame = 1; frame <= maxFrames && !settled; frame++)
+		{
+			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+			const SceneRendererStats& stats = renderer.GetStats();
+			settled = frame >= 3 && (!stats.GlobalIllumination || (stats.GlobalIlluminationSettled && stats.GIWaitingProxies == 0))
+				&& stats.PendingAssets == 0 && stats.ReflectionProbesPending == 0;
+		}
+		CHECK_MESSAGE(settled, "the view did not settle within " << maxFrames << " frames");
+		MeasuredView view;
+		view.Camera = camera;
+		view.PreExposure = *options.PreExposure;
+		REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), view.Image));
+		REQUIRE(view.Image.Format == nvrhi::Format::RGBA16_FLOAT);
+		view.Positions = ReadRelativePositions(renderer, camera);
+		for (std::optional<glm::vec3>& position : view.Positions)
+		{
+			if (position)
+				*position += camera.Position;
+		}
+		return view;
+	}
+
+	SceneCamera MeasureCamera(const glm::vec3& position, const glm::vec3& target, float verticalDegrees, glm::uvec2 size)
+	{
+		const float aspectRatio = static_cast<float>(size.x) / static_cast<float>(size.y);
+		SceneCamera camera = LookAt(position, target, aspectRatio);
+		camera.Projection = Math::PerspectiveReverseZ(glm::radians(verticalDegrees), aspectRatio, 0.05f, 1000.0f);
+		camera.Near = 0.05f;
+		camera.Far = 1000.0f;
+		camera.VerticalFOV = glm::radians(verticalDegrees);
+		return camera;
+	}
+
+	RatioStatistics GetRatioStatistics(const std::vector<float>& ratios)
+	{
+		RatioStatistics statistics;
+		statistics.Count = ratios.size();
+		if (ratios.empty())
+			return statistics;
+		std::vector<float> sorted = ratios;
+		std::sort(sorted.begin(), sorted.end());
+		const auto percentile = [&](float share)
+		{
+			return sorted[std::min(sorted.size() - 1, static_cast<size_t>(share * static_cast<float>(sorted.size() - 1) + 0.5f))];
+		};
+		statistics.P10 = percentile(0.1f);
+		statistics.Median = percentile(0.5f);
+		statistics.P90 = percentile(0.9f);
+		double logSum = 0.0;
+		uint32_t within125 = 0;
+		uint32_t within15 = 0;
+		uint32_t withinStop = 0;
+		for (const float ratio : ratios)
+		{
+			const float error = std::abs(std::log2(std::max(ratio, 1e-4f)));
+			logSum += error;
+			within125 += error <= std::log2(1.25f) ? 1u : 0u;
+			within15 += error <= std::log2(1.5f) ? 1u : 0u;
+			withinStop += error <= 1.0f ? 1u : 0u;
+			statistics.UnderQuarter += ratio < 0.25f ? 1u : 0u;
+		}
+		const float count = static_cast<float>(ratios.size());
+		statistics.MeanAbsLog2 = static_cast<float>(logSum / static_cast<double>(ratios.size()));
+		statistics.Within125 = static_cast<float>(within125) / count;
+		statistics.Within15 = static_cast<float>(within15) / count;
+		statistics.WithinStop = static_cast<float>(withinStop) / count;
+		return statistics;
+	}
+
+	std::string FormatRatioStatistics(const std::string& name, const RatioStatistics& statistics)
+	{
+		return fmt::format("{:<14} n {:4} ratio p10 {:.2f} median {:.2f} p90 {:.2f}, mean |log2| {:.3f}, within 1.25x {:.1f}%, 1.5x {:.1f}%, 2x {:.1f}%, under 0.25x {}",
+			name, statistics.Count, statistics.P10, statistics.Median, statistics.P90, statistics.MeanAbsLog2, 100.0f * statistics.Within125,
+			100.0f * statistics.Within15, 100.0f * statistics.WithinStop, statistics.UnderQuarter);
 	}
 
 }

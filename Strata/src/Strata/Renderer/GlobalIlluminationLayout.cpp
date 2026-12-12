@@ -81,6 +81,7 @@ namespace Strata
 		constexpr uint64_t c_WeightBytes = 2 * 4;
 		constexpr uint64_t c_ValidityBytes = 4;
 		constexpr uint64_t c_FieldBytes = 6 * 8;
+		constexpr uint64_t c_FieldBoundBytes = 4; // Cascade 0's bound for the never-black floor (R32F)
 		constexpr uint64_t c_FieldDepthBytes = RenderData::c_GIFieldDepthTexels * RenderData::c_GIFieldDepthTexels * 4;
 		constexpr uint64_t c_FieldIrradianceBytes = 9 * 8;
 		// The history's state and the first running means of the faces and the harmonics (single precision), and where the
@@ -107,7 +108,7 @@ namespace Strata
 			memory.Validity += probes * c_ValidityBytes;
 			if (k == 0)
 			{
-				memory.Field = probes * c_FieldBytes;
+				memory.Field = probes * (c_FieldBytes + c_FieldBoundBytes);
 				memory.FieldDepth = probes * c_FieldDepthBytes;
 				memory.FieldIrradiance = probes * c_FieldIrradianceBytes;
 				memory.FieldHistory = probes * (c_FieldHistoryBytes + (Bounces ? c_FrameFieldBytes : 0)) + (Bounces ? 0 : 8)
