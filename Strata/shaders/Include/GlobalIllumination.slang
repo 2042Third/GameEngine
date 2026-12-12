@@ -58,6 +58,7 @@
 #define ST_GI_FIELD_DIRECTIONS 64u        // c_GIFieldDirections
 #define ST_GI_FIELD_DEPTH_SHARPNESS 8.0   // c_GIFieldDepthSharpness (FieldReduce.comp squares three times: change both)
 #define ST_GI_HISTORY_STATE_TEXELS 7u     // c_GIHistoryStateTexels
+#define ST_GI_HISTORY_TURNS 32u           // c_GIHistoryTurns
 
 // A probe's move off the surface it sits on (ProbeValidity.comp), stored in its validity texel's gba (RGBA8) as 128 + round(127 o)
 // over 255, o the move over half a spacing (so no move is stored exactly), and read back in meters.
@@ -177,7 +178,8 @@ struct GlobalIlluminationConstants
 	float4 HistoryLimits;   // x: the longest history this frame, frames; y: 1 when the layout keeps the frame's faces; zw unused
 	float4 HistoryTuning[4]; // The history's tuning, RenderData::c_GIHistory* (GI/FieldReduce.comp names each component)
 	uint4 HistoryRegions;   // x: the frame's regions where something moves (GIHistoryRegion)
-	float4 Orphan;          // x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none)
+	float4 Merge;           // x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none); y: the frame's turn in the
+	                        // history's cycle (GIMerge.slang's parent choice); zw unused
 #ifdef ST_GI_NEAR_PASS
 	// The near probes (GlobalIlluminationLayout::NearProbes), which only their passes read (the field's compile as before them):
 	float4 NearOrigin;      // xyz: their grids' minimum corner, camera-relative; w the finest's spacing (m)

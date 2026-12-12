@@ -1062,9 +1062,10 @@ namespace Strata
 			glm::vec4 HistoryTuning[4];
 			// x: the frame's regions where something moves (GIHistoryRegion, at most c_GIMaxHistoryRegions); yzw unused.
 			glm::uvec4 HistoryRegions;
-			// x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none, a probe's rays past its interval
-			// always merge its parents'); yzw unused.
-			glm::vec4 Orphan;
+			// x: the orphan rays' parent weight (GlobalIlluminationLayout::OrphanWeight; 0: none, a probe's rays always merge its
+			// parents'); y: the frame's turn in the history's cycle, turn mod c_GIHistoryTurns (Include/GIMerge.slang's parent
+			// choice); zw unused.
+			glm::vec4 Merge;
 			// The near probes (GlobalIlluminationLayout::NearProbes), read by their passes alone (ST_GI_NEAR_PASS: the field's
 			// passes declare the constants without them): xyz their grids' minimum corner, camera-relative (near cascade k's probe i
 			// at + (i + 0.5) of its spacings), w the finest's spacing (m).
@@ -1093,7 +1094,7 @@ namespace Strata
 		{
 			glm::uvec4 Grid;          // xyz: the cascade's probes per axis; w: the cascade
 			glm::uvec4 ParentGrid;    // xyz: the next cascade's probes per axis (0 for the top one); w: its directions per axis
-			glm::vec4 Interval;       // x: spacing (m); y: the interval's start, z: its end (m; negative for the top: until the ray leaves); w: lead-in (m)
+			glm::vec4 Interval;       // x: spacing (m); y: the interval's start, z: its end (m; negative for the top: until the ray leaves); w: 1 where the merge's weights take the transmittance to the parents (ProbeWeights)
 			uint32_t DirectionsPerAxis;
 			uint32_t MinimumLevel;    // The finest voxel level its samples read
 			uint32_t Level;           // VoxelInject: the level it lights

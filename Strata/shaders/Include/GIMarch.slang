@@ -8,17 +8,17 @@
 
 #include "Include/GIProbes.slang"
 
-// One ray's own light (rgb, scaled luminance) and transmittance (a) over [start - the pass's lead-in, end) (top: until it leaves
-// every level, `left`), from `minimumLevel` up, ST_GI_STEP_VOXELS voxels of the level sampled a step, front to back. The lead-in
-// absorbs only solid voxels (correction 2: partial ones, alpha-masked or the layer in front of a face on the grid, are taken once,
-// in the interval) and gathers no light. Each run of occupied samples takes the light read at its samples up to
-// ST_GI_REFRESH_OCCUPANCY full (the layer in front of the surface the ray entered; one read at the run's first sample and nothing
-// deeper, so a thin wall's sunlit far face never lights its near one), each weighted by what the samples from it on absorb: a ray
-// grazing a floor is absorbed where it reaches the floor's sunlit patch, not where it first touched the floor's layer before it.
-// `hit` receives the distances at which the ray is absorbed past its origin: x the sum of each sample's absorbed share times its
-// distance, y times its square, z the shares' sum (FieldReduce.comp's depth moments). The origin's own sample is the probe's
-// validity, not a hit: a probe half in a wall's surface sees the room on its open side. What the cutoff leaves is in none.
-// MarchRay with the lead-in given (meters before `start`).
+// One ray's own light (rgb, scaled luminance) and transmittance (a) over [start - leadIn, end) (top: until it leaves every level,
+// `left`), from `minimumLevel` up, ST_GI_STEP_VOXELS voxels of the level sampled a step, front to back. The lead-in (meters
+// before `start`: only the orphan rays have one, GIMerge.slang's MarchOrphanRay) absorbs only solid voxels (partial ones,
+// alpha-masked or the layer in front of a face on the grid, are taken once, in the interval) and gathers no light. Each run of
+// occupied samples takes the light read at its samples up to ST_GI_REFRESH_OCCUPANCY full (the layer in front of the surface the
+// ray entered; one read at the run's first sample and nothing deeper, so a thin wall's sunlit far face never lights its near
+// one), each weighted by what the samples from it on absorb: a ray grazing a floor is absorbed where it reaches the floor's
+// sunlit patch, not where it first touched the floor's layer before it. `hit` receives the distances at which the ray is
+// absorbed past its origin: x the sum of each sample's absorbed share times its distance, y times its square, z the shares' sum
+// (FieldReduce.comp's depth moments). The origin's own sample is the probe's validity, not a hit: a probe half in a wall's
+// surface sees the room on its open side. What the cutoff leaves is in none.
 float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, float leadIn, out bool left, out float3 hit)
 {
 	float transmittance = 1.0;
@@ -76,33 +76,22 @@ float4 MarchRayFrom(float3 origin, float3 direction, float start, float end, boo
 	return float4(light, transmittance);
 }
 
+// MarchRayFrom without a lead-in: a cascade's own rays (the merge's bent rays continue each other from the probe on, so nothing
+// before an interval's start is left to absorb).
 float4 MarchRay(float3 origin, float3 direction, float start, float end, bool top, uint minimumLevel, out bool left, out float3 hit)
 {
-	return MarchRayFrom(origin, direction, start, end, top, minimumLevel, u_Pass.Interval.w, left, hit);
+	return MarchRayFrom(origin, direction, start, end, top, minimumLevel, 0.0, left, hit);
 }
 
-// The share of a probe's rays past its interval that it marches on itself instead of taking its parents' merged rays: 0 where its
-// eight parents in the next cascade weigh u_GI.Orphan.x or more in all (their trilinear weights times their validity and
-// the transmittance to them; all eight weigh 1), rising to 1 where it sees none. A probe in a nook whose parents lie behind the
-// room's walls and inside the object beside it took the merge's dark there ("no visible parent: dark"): the Cornell box's nook
-// behind its tall box read a fourteenth of the reference from the look-dev's camera, and the room's gi view had 3138 black
-// pixels at High. Only the cascades' merge (CascadeMarch.comp) marches such rays: cascade 0's into the field (FieldReduce.comp)
-// changed nothing at High and cost 0.7 ms at 3840 x 2160 (its groups wait for their slowest ray).
+// The share of a probe's rays that it marches on itself (GIMerge.slang's MarchOrphanRay) instead of the merge's bent rays: 0 where
+// its eight parents in the next cascade weigh u_GI.Merge.x or more in all (their trilinear weights times their validity; all
+// eight weigh 1), rising to 1 where none weighs anything (all of them dead, inside walls and solids: a nook's). Only the cascades
+// above the first (CascadeMarch.comp) march such rays: cascade 0's into the field (FieldReduce.comp) changed nothing at High and
+// cost 0.7 ms at 3840 x 2160 (its groups wait for their slowest ray).
 float GetOrphanShare(float parentWeight)
 {
-	float weight = u_GI.Orphan.x;
+	float weight = u_GI.Merge.x;
 	return weight > 0.0 ? 1.0 - saturate(parentWeight / weight) : 0.0;
-}
-
-// What a probe's ray sees from `start` on where its parents cannot tell it (GetOrphanShare): its own march on until it leaves every
-// level (no lead-in: its own interval took what lies before `start`), then the sky, as the top cascade's rays do; rgb the light
-// (scaled luminance), a the transmittance to the sky.
-float4 MarchOrphanRay(float3 origin, float3 direction, float start, uint minimumLevel)
-{
-	bool left;
-	float3 hit;
-	float4 ray = MarchRayFrom(origin, direction, start, -1.0, true, minimumLevel, 0.0, left, hit);
-	return left ? float4(ray.rgb + ray.a * GetSkyRadiance(direction), ray.a) : float4(ray.rgb, 0.0);
 }
 
 #endif

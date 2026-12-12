@@ -713,6 +713,8 @@ namespace Strata
 	{
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		Turn = turn;
+		// The merge's parent choice steps through its strata with the turns (Include/GIMerge.slang).
+		constants.Merge.y = static_cast<float>(turn % RenderData::c_GIHistoryTurns);
 		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn);
 		for (uint32_t row = 0; row < 3; row++)
 			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
@@ -929,7 +931,7 @@ namespace Strata
 		m_Stats.GIHistoryRegions = static_cast<uint32_t>(gi.HistoryRegionData.size());
 		m_Stats.GIHistoryRegionsLeftOut = regionsLeftOut;
 		constants.HistoryRegions = glm::uvec4(static_cast<uint32_t>(gi.HistoryRegionData.size()), 0u, 0u, 0u);
-		constants.Orphan = glm::vec4(gi.Layout.OrphanWeight, 0.0f, 0.0f, 0.0f);
+		constants.Merge.x = gi.Layout.OrphanWeight; // y is the turn's (SetFieldTurn)
 		gi.LastField = field;
 		gi.LastCamera = cameraPosition;
 		gi.FieldMinimum = fieldMinimum;
@@ -1414,6 +1416,7 @@ namespace Strata
 				add3D(march, 58, top ? nullptr : cascade.WeightsA.Get());
 				add3D(march, 59, top ? nullptr : cascade.WeightsB.Get());
 				add3D(march, 60, top ? nullptr : gi.Cascades[k + 1].Atlas.Get());
+				add3D(march, 62, top ? nullptr : gi.Cascades[k + 1].Validity.Get());
 				addUAV(march, 0, cascade.Atlas);
 				makeSet(gi.March, march, "GI/CascadeMarch.comp");
 			}
@@ -1423,6 +1426,7 @@ namespace Strata
 			add3D(reduce, 58, single ? nullptr : gi.Cascades.front().WeightsA.Get());
 			add3D(reduce, 59, single ? nullptr : gi.Cascades.front().WeightsB.Get());
 			add3D(reduce, 60, single ? nullptr : gi.Cascades[1].Atlas.Get());
+			add3D(reduce, 62, single ? nullptr : gi.Cascades[1].Validity.Get());
 			addUAV(reduce, 0, gi.Field);
 			addUAV(reduce, 1, gi.FieldDepth);
 			addUAV(reduce, 2, gi.FieldIrradiance);
@@ -1461,6 +1465,7 @@ namespace Strata
 					add3D(march, 58, cascade.WeightsA);
 					add3D(march, 59, cascade.WeightsB);
 					add3D(march, 60, parent.Atlas);
+					add3D(march, 62, parent.Validity);
 					addUAV(march, 0, cascade.Atlas);
 					makeSet(gi.NearMarch, march, "GI/CascadeMarchNear.comp");
 				}
@@ -1470,6 +1475,7 @@ namespace Strata
 				add3D(nearReduce, 58, finest.WeightsA);
 				add3D(nearReduce, 59, finest.WeightsB);
 				add3D(nearReduce, 60, nearCount > 1 ? nearTextures.Cascades[1].Atlas.Get() : gi.Cascades.back().Atlas.Get());
+				add3D(nearReduce, 62, nearCount > 1 ? nearTextures.Cascades[1].Validity.Get() : gi.Cascades.back().Validity.Get());
 				addUAV(nearReduce, 0, nearTextures.Field);
 				addUAV(nearReduce, 1, nearTextures.Depth);
 				addUAV(nearReduce, 2, nearTextures.Irradiance);
@@ -1497,7 +1503,7 @@ namespace Strata
 			pass.Grid = glm::uvec4(cascade.Grid, k);
 			if (!top)
 				pass.ParentGrid = glm::uvec4(layout.Cascades[k + 1].Grid, layout.Cascades[k + 1].DirectionsPerAxis);
-			pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, top ? -1.0f : cascade.IntervalEnd + cascade.Overlap, cascade.LeadIn);
+			pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, top ? -1.0f : cascade.IntervalEnd, cascade.ParentTransmittance ? 1.0f : 0.0f);
 			pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 			pass.MinimumLevel = cascade.MinimumLevel;
 			pass.SubRays = cascade.SubRays;
@@ -1566,7 +1572,7 @@ namespace Strata
 				const ProbeCascadeLayout& parent = last ? layout.Cascades.back() : nearCascades[k + 1];
 				pass.Grid = glm::uvec4(cascade.Grid, k);
 				pass.ParentGrid = glm::uvec4(parent.Grid, parent.DirectionsPerAxis);
-				pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, cascade.IntervalEnd + cascade.Overlap, cascade.LeadIn);
+				pass.Interval = glm::vec4(cascade.Spacing, cascade.IntervalStart, cascade.IntervalEnd, cascade.ParentTransmittance ? 1.0f : 0.0f);
 				pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 				pass.MinimumLevel = cascade.MinimumLevel;
 				pass.SubRays = cascade.SubRays;

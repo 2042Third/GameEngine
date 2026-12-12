@@ -43,8 +43,6 @@ namespace
 		uint32_t Directions;
 		float Start;
 		float End;
-		float LeadIn;
-		float Overlap;
 		uint32_t MinimumLevel;
 		uint32_t SubRays;
 	};
@@ -61,12 +59,19 @@ namespace
 			CHECK(cascade.DirectionsPerAxis * cascade.DirectionsPerAxis == expected[k].Directions);
 			CHECK(cascade.IntervalStart == expected[k].Start);
 			CHECK(cascade.IntervalEnd == expected[k].End);
-			CHECK(cascade.LeadIn == expected[k].LeadIn);
-			CHECK(cascade.Overlap == expected[k].Overlap);
 			CHECK(cascade.MinimumLevel == expected[k].MinimumLevel);
 			CHECK(cascade.SubRays == expected[k].SubRays);
+			// Only cascade 0's weights take the transmittance to the parents (ProbeWeights.comp).
+			CHECK(cascade.ParentTransmittance == (k == 0));
 			// Every cascade covers the same field.
 			CHECK(glm::vec3(cascade.Grid) * cascade.Spacing == layout.FieldExtent);
+			// The merge's bent rays end where the next cascade's rays start, and each sub-ray continues with the next cascade's texel
+			// of its own direction (Include/GIMerge.slang).
+			if (k + 1 < expected.size())
+			{
+				CHECK(layout.Cascades[k + 1].IntervalStart == cascade.IntervalEnd);
+				CHECK(layout.Cascades[k + 1].DirectionsPerAxis == cascade.DirectionsPerAxis * cascade.SubRays);
+			}
 		}
 	}
 
@@ -99,10 +104,10 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(extent.z == doctest::Approx(12.8f * static_cast<float>(1u << index)));
 		}
 		CheckCascades(high, {
-			{ 0.5f, { 48, 40, 48 }, 64, 0.0f, 0.5f, 0.0f, 0.5f, 0, 1 },
-			{ 1.0f, { 24, 20, 24 }, 64, 0.5f, 2.0f, 0.5f, 1.0f, 0, 2 },
-			{ 2.0f, { 12, 10, 12 }, 256, 2.0f, 8.0f, 2.0f, 2.0f, 1, 2 },
-			{ 4.0f, { 6, 5, 6 }, 1024, 8.0f, c_Infinity, 8.0f, 0.0f, 1, 1 },
+			{ 0.5f, { 48, 40, 48 }, 64, 0.0f, 0.5f, 0, 1 },
+			{ 1.0f, { 24, 20, 24 }, 64, 0.5f, 2.0f, 0, 2 },
+			{ 2.0f, { 12, 10, 12 }, 256, 2.0f, 8.0f, 1, 2 },
+			{ 4.0f, { 6, 5, 6 }, 1024, 8.0f, c_Infinity, 1, 1 },
 		});
 		CHECK(high.FieldExtent == glm::vec3(24.0f, 20.0f, 24.0f));
 		CHECK(high.FieldSnap == 4.0f);
@@ -125,9 +130,9 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(extent.y == doctest::Approx(6.4f * static_cast<float>(1u << index)));
 		}
 		CheckCascades(low, {
-			{ 1.0f, { 24, 20, 24 }, 64, 0.0f, 1.0f, 0.0f, 1.0f, 0, 1 },
-			{ 2.0f, { 12, 10, 12 }, 64, 1.0f, 4.0f, 1.0f, 2.0f, 0, 2 },
-			{ 4.0f, { 6, 5, 6 }, 256, 4.0f, c_Infinity, 4.0f, 0.0f, 1, 1 },
+			{ 1.0f, { 24, 20, 24 }, 64, 0.0f, 1.0f, 0, 1 },
+			{ 2.0f, { 12, 10, 12 }, 64, 1.0f, 4.0f, 0, 2 },
+			{ 4.0f, { 6, 5, 6 }, 256, 4.0f, c_Infinity, 1, 1 },
 		});
 		CHECK(low.FieldExtent == glm::vec3(24.0f, 20.0f, 24.0f));
 		CHECK(low.FieldSnap == 4.0f);
@@ -481,9 +486,9 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(layout.GetRaysPerFrame() == 18985984);
 
 		const std::vector<ExpectedCascade> expected = {
-			{ 0.25f, { 52, 28, 52 }, 64, 0.0f, 0.25f, 0.0f, 0.25f, 0, 1 },
-			{ 0.5f, { 26, 14, 26 }, 64, 0.25f, 1.0f, 0.25f, 0.5f, 0, 2 },
-			{ 1.0f, { 13, 7, 13 }, 256, 1.0f, 8.0f, 1.0f, 1.0f, 1, 2 },
+			{ 0.25f, { 52, 28, 52 }, 64, 0.0f, 0.25f, 0, 1 },
+			{ 0.5f, { 26, 14, 26 }, 64, 0.25f, 1.0f, 0, 2 },
+			{ 1.0f, { 13, 7, 13 }, 256, 1.0f, 8.0f, 1, 2 },
 		};
 		const NearProbeLayout& nearLayout = layout.NearProbes;
 		CHECK(nearLayout.Snap == 1.0f);
@@ -505,15 +510,14 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(cascade.DirectionsPerAxis * cascade.DirectionsPerAxis == want.Directions);
 			CHECK(cascade.IntervalStart == want.Start);
 			CHECK(cascade.IntervalEnd == want.End);
-			CHECK(cascade.LeadIn == want.LeadIn);
-			CHECK(cascade.Overlap == want.Overlap);
 			CHECK(cascade.MinimumLevel == want.MinimumLevel);
 			CHECK(cascade.SubRays == want.SubRays);
+			CHECK_FALSE(cascade.ParentTransmittance); // The near cascades' bent rays carry their own occlusion
 			// Every near cascade covers the same grid; each continues where the next starts (the last, the top cascade).
 			CHECK(glm::vec3(cascade.Grid) * cascade.Spacing == nearExtent);
 			const ProbeCascadeLayout& parent = k + 1 < nearLayout.Cascades.size() ? nearLayout.Cascades[k + 1] : layout.Cascades.back();
 			CHECK(parent.IntervalStart == cascade.IntervalEnd);
-			CHECK(parent.DirectionsPerAxis == (k == 0 ? cascade.DirectionsPerAxis : 2 * cascade.DirectionsPerAxis));
+			CHECK(parent.DirectionsPerAxis == cascade.DirectionsPerAxis * cascade.SubRays);
 		}
 		CHECK(nearLayout.Snap == nearLayout.Cascades.back().Spacing);
 		const double spacing = static_cast<double>(nearLayout.Cascades.front().Spacing);

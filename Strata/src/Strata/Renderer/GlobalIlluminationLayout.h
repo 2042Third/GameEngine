@@ -48,7 +48,9 @@ namespace Strata
 	};
 
 	// A cascade of probes: all cascades cover the same field around the camera; each has half the probes per axis of the one
-	// before, four times the directions (cascade 0 as many as cascade 1) and an interval four times as long.
+	// before, four times the directions (cascade 0 as many as cascade 1) and an interval four times as long, starting where the one
+	// before ends (the merge's bent rays end where their parents' rays start: Include/GIMerge.slang). Each sub-ray of a cascade
+	// below the top has its own texel in the next cascade's tile: that tile has SubRays times this one's directions per axis.
 	struct ProbeCascadeLayout
 	{
 		float Spacing = 0.0f;           // Meters: the first cascade's spacing times 2^k
@@ -56,15 +58,6 @@ namespace Strata
 		uint32_t DirectionsPerAxis = 0; // The side of its octahedral tile (its square directions per probe): 8 for cascades 0 and 1, then 4 * 2^k
 		float IntervalStart = 0.0f;     // Meters along the ray
 		float IntervalEnd = 0.0f;       // Infinity for the top cascade: it marches until it leaves the clipmap
-		// Meters of occlusion-only march before IntervalStart: the whole way from the probe for every cascade but the first, so
-		// a wall between a child's interval and its parents' is always crossed by a marched side.
-		float LeadIn = 0.0f;
-		// Meters its rays march past IntervalEnd, gathering light (one spacing; 0 for the top cascade): a parent's interval starts
-		// from the parent, up to 1.3 parent spacings beside the child, so a surface just past the child's interval end lies
-		// before the parents' starts (in their occlusion-only lead-in). The overlap takes it on the child's own line: the sun
-		// room's floor under a ceiling probe whose near parents sit in the ceiling. Its light ends the ray, so nothing counts
-		// twice.
-		float Overlap = 0.0f;
 		// The finest voxel level its samples read: 0 for cascades 0 and 1, 1 above (no coarser: a 0.2 m wall in level 2's 0.4 m
 		// voxels lets a sealed hall's top-cascade rays through; the top cascade has few rays, so the finer steps cost little).
 		uint32_t MinimumLevel = 0;
@@ -72,6 +65,11 @@ namespace Strata
 		// cascade 0 and the top, whose texels are as wide as a room's sunlit patch seen across the room; 1 for cascade 0 (64
 		// directions within a metre) and the top (outside, 1024).
 		uint32_t SubRays = 1;
+		// Whether the merge's weights take the transmittance from each probe to its parents (ProbeWeights.comp): field cascade 0
+		// only, whose probes sit beside surfaces and would otherwise lose the share of parents behind them (the white furnace's
+		// sphere off the grid, a strafe's settled view). The other cascades' bent rays carry their own occlusion; there it
+		// brightens the Cornell box twofold.
+		bool ParentTransmittance = false;
 	};
 
 	// The near probes (Docs/DeveloperGuide.md, "Global illumination": Near probes; Ultra's, none at Low and High): around the

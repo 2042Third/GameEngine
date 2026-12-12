@@ -1,13 +1,13 @@
 #include "Include/Common.slang"
 
-#include "Include/GIMarch.slang"
+#include "Include/GIMerge.slang"
 #include "Include/SphericalHarmonics.slang"
 
 // Cascade 0 and the irradiance field (Docs/DeveloperGuide.md, "Global illumination"): a group per cascade-0 probe, a thread per
-// direction of its tile (cascade 1's directions: the layout gives cascade 0 as many). Each thread marches its own ray over cascade
-// 0's interval (GI/CascadeMarch.comp's march), continues it into cascade 1's merged ray of the same direction (the probe's
-// weights over its eight parents, as CascadeMarch merges) and adds the result, times the direction's solid angle and its cosine
-// to each face's axis, to the probe's ambient cube; the group sums the faces. Six faces (+X, -X, +Y, -Y, +Z, -Z) at
+// direction of its tile (cascade 1's directions: the layout gives cascade 0 as many). Each thread takes the merge's bent ray
+// (Include/GIMerge.slang, as CascadeMarch merges: from its interval's start to a parent chosen by the probe's weights, continued
+// by that parent's ray of the same direction) and adds it, times the direction's solid angle and its cosine to each face's axis,
+// to the probe's ambient cube; its straight ray over the interval and a spacing past it gives only the depth moments below; the group sums the faces. Six faces (+X, -X, +Y, -Y, +Z, -Z) at
 // (3x + f % 3, 2y + f / 3, z): rgb irradiance over pi (the radiance of a white Lambertian surface facing the face's axis), a the
 // share of the sky the face sees, each normalized by its directions' cosine sum (C_f: a uniform radiance gives every face exactly
 // that radiance). Every direction is gated by its own ray: a separate reduce of a 16-direction cascade 0 gated four of cascade
@@ -53,7 +53,7 @@
 // bits in every dispatch, because the same sequence of frames must give the same field to the byte. Left free, one driver
 // (NVIDIA 621.1) ran these sums in two ways from dispatch to dispatch, a unit in the last place apart: a face of one probe and
 // the harmonics of some 180. `precise` does not reach into a called function, a dot or a square root: what feeds the sums
-// declares it where it is computed (GetTileSolidAngle, MergeParents, ProbeSHBasisPrecise). The march and the octahedral mapping,
+// declares it where it is computed (GetTileSolidAngle, ProbeSHBasisPrecise). The march and the octahedral mapping,
 // shared with GI/CascadeMarch.comp, are as they were: what they give never differed.
 // The finest near cascade (GlobalIlluminationLayout::NearProbes) runs this pass on its own grid and textures in the FieldReduceNear
 // variant (ST_GI_NEAR_PASS): its interval and directions from its places, continued into the next near cascade's merged rays
@@ -61,9 +61,6 @@
 // re-injection reads cascade 0's field alone. A mover's reach is in cascade 0's spacings for both grids (the same meters).
 
 Texture3D<float4> u_Validity : register(t57);
-Texture3D<float4> u_WeightsA : register(t58);
-Texture3D<float4> u_WeightsB : register(t59);
-Texture3D<float4> u_ParentAtlas : register(t60);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Field : register(u0);
 // Two halves a texel (PackHalf2x16): RG16F is an extended storage format, which devices may lack.
 [vk::image_format("r32ui")] RWTexture3D<uint> o_Depth : register(u1);
@@ -272,35 +269,6 @@ uint2 GetDepthTileBorderTexel(uint index)
 	return side < size - 2u ? uint2(0u, side + 1u) : uint2(size - 1u, side - (size - 2u) + 1u);
 }
 
-// Cascade 1's merged light along cascade 0's texel: the parents' rays of the texel's directions (one, or the mean of the 2 x 2 a
-// finer parent tile holds), weighted.
-float4 MergeParents(uint3 probe, uint2 texel, uint a)
-{
-	float4 weightsA = u_WeightsA.Load(int4(int3(probe), 0));
-	float4 weightsB = u_WeightsB.Load(int4(int3(probe), 0));
-	int3 base = int3(floor(GetParentCoordinate(probe, u_Pass.Interval.x)));
-	uint parentDirections = u_Pass.ParentGrid.w;
-	uint children = max(parentDirections / a, 1u);
-	precise float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-	precise float total = 0.0;
-	[loop]
-	for (uint corner = 0u; corner < 8u; corner++)
-	{
-		float weight = corner < 4u ? weightsA[corner] : weightsB[corner - 4u];
-		if (weight <= 0.0)
-			continue;
-		int3 parent = base + int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
-		int2 first = parent.xy * int(parentDirections) + int2(texel * children);
-		precise float4 rays = float4(0.0, 0.0, 0.0, 0.0);
-		for (uint child = 0u; child < children * children; child++)
-			rays += u_ParentAtlas.Load(int4(first + int2(int(child % children), int(child / children)), parent.z, 0));
-		sum += weight * rays / float(children * children);
-		total += weight;
-	}
-	precise float4 merged = total < 1e-4 ? float4(0.0, 0.0, 0.0, 0.0) : sum / total;
-	return merged;
-}
-
 // A value whose components that are not finite (an overflow, a fault upstream) are zero: a frame's NaN would stay in a history
 // for good (a NaN blends to NaN, and no change test sees it).
 float4 FiniteOrZero(float4 value)
@@ -382,9 +350,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 #endif
 	float spacing = u_Pass.Interval.x;
 	float3 move = DecodeProbeMove(validity, spacing);
-	// What passes the march counts at its end: farther than any point the gather asks about (a cell's diagonal, sqrt(3)
-	// spacings, plus the view bias).
-	float missDistance = u_Pass.Interval.z;
+	// The straight rays' reach for the depth moments, and what passes them counts there: farther than any point the gather asks
+	// about (a cell's diagonal, sqrt(3) spacings, plus the view bias) as far as the interval's end plus a spacing reaches.
+	float missDistance = u_Pass.Interval.z + spacing;
 	if (index < ST_GI_FIELD_DIRECTIONS)
 	{
 		s_Distances[index] = float2(missDistance, missDistance * missDistance);
@@ -403,19 +371,22 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		{
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
+			// The straight ray from the probe: its hits are the probe's visibility (the depth moments), and without parents its light.
 			bool left;
 			float3 hit;
-			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, u_Pass.Interval.z, false, u_Pass.MinimumLevel, left, hit);
+			float4 ray = MarchRay(origin, d, u_Pass.Interval.y, missDistance, false, u_Pass.MinimumLevel, left, hit);
 			if (direction < ST_GI_FIELD_DIRECTIONS)
 			{
 				s_Directions[direction] = d;
 				float passed = max(1.0 - hit.z, 0.0);
 				s_Distances[direction] = (hit.xy + passed * float2(missDistance, missDistance * missDistance)) / max(hit.z + passed, 1e-6);
 			}
-			// Cascade 1's texel of the same index holds the same turned direction: every cascade turns alike.
-			float4 rest = ray.a > 0.0 && hasParents ? MergeParents(probe, texel, a) : float4(0.0, 0.0, 0.0, 0.0);
+			// The light: the merge's bent ray (Include/GIMerge.slang) into cascade 1's texel of the same index, which holds the same
+			// turned direction (every cascade turns alike, and cascade 0 marches cascade 1's directions).
+			float4 light = hasParents ? MergeBentRay(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, GetMergeSeed(probe, texel, 0u))
+				: ray;
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
-			precise float4 value = float4(ray.rgb + ray.a * rest.rgb, ray.a * rest.a) * solidAngle;
+			precise float4 value = light * solidAngle;
 			if (direction < ST_GI_FIELD_DIRECTIONS)
 			{
 				s_Rays[direction] = value;

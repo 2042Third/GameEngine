@@ -7137,22 +7137,36 @@ probe-field levels and local lights follow.
   close gaps under objects beyond: no probe enters the yard's car's 0.15 m gap there, whose ground takes its opening's light
   instead: the gather, below),
   `ProbeWeights` (the
-  eight parents' trilinear weights times their validity and the transmittance between the moved probes), `CascadeMarch`
+  eight parents' trilinear weights times their validity; in field cascade 0 only also times the transmittance from the moved
+  probe to each moved parent, `ProbeCascadeLayout::ParentTransmittance`: without it the white furnace's sphere off the grid kept
+  0.80 of its light at its center and a strafe's settled view moved 10%, with it 0.94 and 3%; in every cascade it made the
+  Cornell box twice as bright), `CascadeMarch`
   (cascades from the top down to 1, a thread per texel, fixed directions, each texel the mean of
   `ProbeCascadeLayout::SubRays` squared rays spread over it: 2 x 2 for the cascades between 0 and the top, whose texels are as
   wide as a room's sunlit patch seen across the room, which one ray caught whole or missed; light front to back with
   transmittance through `Include/GIMarch.slang`, from voxel level 0 for cascades 0 and 1 and level 1 above
   (`ProbeCascadeLayout::MinimumLevel`: the top cascade's rays crossed a sealed 16 m hall's 0.2 m walls in level 2's 0.4 m
-  voxels and let up to 0.056 of the open hall's light in); for every cascade but the first an occlusion-only lead-in from the probe
-  that absorbs only voxels at least `c_GILeadInOccupancy` full, and every cascade but the top marches
-  `ProbeCascadeLayout::Overlap` (a spacing) past its interval's end, so a surface just past a child's end, which lies in
-  its parents' lead-ins, is taken on the child's own line; gathering light in the lead-in instead took surfaces beside the
-  parent that the child never meets, up to 4.8 times the reference on the sun room's ceiling; a run of occupied samples reads
+  voxels and let up to 0.056 of the open hall's light in); the merge, the bilinear fix (Sannikov's, in 3D with eight parents;
+  `Include/GIMerge.slang`): a child's ray of every cascade but the top runs bent from its interval's start to where a parent's
+  ray of its direction starts (the parent probe as moved plus the direction times the child's interval end), and that parent's
+  ray continues it, so the parallax between a child's line and its parents' lines is gone by construction and the intervals
+  chain without a lead-in or an overlap; one parent a ray and frame, chosen in proportion to the weights at the stratum of
+  the history's turn (`u_GI.Merge.y`, the turn modulo `c_GIHistoryTurns`), so the field's history averages the eight; each of
+  cascades 1-2's sub-rays continues with the parent texel of its own direction (the parents' tiles have `SubRays` times the
+  child's directions a side); against the straight merge before it (lead-ins, overlaps and the transmittance between probes in
+  every cascade) it took the Cornell grid's mean abs log2 error from 0.434 to 0.230, its points under a quarter of the
+  reference from 36 to 0 and its back band's worst tenth from 0.31 to 0.86 of the reference, the blotches (QuadraticResidual)
+  from 7.07% to 3.69% in the Cornell box, and `GPU.RadianceCascades` at 3840 x 2160 from 4.46 to 4.26 ms in the sun room and from 4.74 to 4.23 ms in the yard
+  (medians of three interleaved rounds). Walls thinner
+  than a voxel of the level a cascade's march reads still pass light: the sealed room's 0.2 m walls, cut by a quarter of
+  cascade 0's spacing, let up to 0.015 of the open room's light in at High (0.0017 before; marched from level 0 in every
+  cascade, 0.0023) and up to 0.12 at Low, whose coarse voxels hold them faintly; the voxels' sub-voxel cells are what closes
+  that path; a run of occupied samples reads
   the light at its first sample and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the
   surface it entered, never deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an
   unabsorbed ray continues into the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the
-  orphan rule (High and Ultra: `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Orphan`): a probe of cascades 1-2 whose
-  parents weigh less than `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray on
+  orphan rule (High and Ultra: `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Merge.x`): a probe of cascades 1-2 whose
+  parents weigh less than `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray from its interval's start on
   to the clipmap's end and the sky instead, blended in as the weight falls (`GIMarch.slang`'s `GetOrphanShare`; Low has none:
   its coarse voxels hold thin walls so faintly that such rays went through them and lit the sealed room's floor; at 0.1 the
   Cornell box's settled blocks stepped 0.54% a frame, at 0.01 0.25%). The merge's dark had also darkened the floor and the
@@ -7164,7 +7178,7 @@ probe-field levels and local lights follow.
   and nothing measurable in the sun room (4.41 to 4.40 ms). Cascade 0's rays into the field keep the miss rule: there the
   rule changed nothing at High and cost 0.7 ms at 3840 x 2160, its groups waiting for their slowest ray), and
   `FieldReduce` (a group per cascade-0 probe, a thread per direction: cascade 0 marches cascade 1's 64 directions, each
-  continued by cascade 1's merged ray of the same direction and gated by its own transmittance, into the field's ambient cube:
+  each the merge's bent ray into a parent of cascade 1 continued by its ray of the same direction, into the field's ambient cube:
   six RGBA16F faces per cascade-0 probe, irradiance over pi and the sky share, normalized by the directions' cosine sum, which
   re-injection reads; and the same rays projected on the real spherical harmonics of bands 0-2, each band times the cosine
   lobe's factor over pi (1, 2/3, 1/4), less what a uniform radiance leaves in a coefficient through the 64 directions'
