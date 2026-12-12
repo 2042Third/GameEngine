@@ -421,11 +421,11 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
-  LoaderFaults, Renderer, Network, Samples, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets, EditorUIPanels,
-  EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration, EditorWorlds,
-  EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a minute at most;
-  `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more). EditorGizmo
-  holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
+  LoaderFaults, Renderer, Network, Samples, VFX, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets,
+  EditorUIPanels, EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration,
+  EditorWorlds, EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a
+  minute at most; `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more).
+  EditorGizmo holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
   `Editor.UI.Keymap` (the keymap and the keys and drags it binds, pressed in a Scene view) and EditorShaping
   `Editor.Shaping` and `Editor.UI.Shaping` (resizing from one side and the 3D cursor), which EditorUI and Editor leave
   out. Settling holds `Physics.Settling`, whose settle scenes alone take most of a minute in Debug. LoaderFaults holds
@@ -3678,29 +3678,65 @@ the simulation, the renderer, the editor and scripts build on.
   curve range, optionally times a Float parameter), colors are `ParticleColorValue`s (color, gradient, random from a
   gradient, blackbody temperature, optionally times a Color parameter); curves are `FloatCurve`s (Esoterica's Hermite
   curve) and gradients `ColorGradient`s, baked into rows of `ParticleGPU::c_CurveSamples` samples. Emission is in nits.
+- **Data in code.** `ParticleSystemAsset::Create` (commands, the editor, tests) checks every module's fields against
+  their descriptors' types and list items (`ParticleModuleRegistry::CheckFields`), then reads the data through its JSON
+  form as strictly as a command reads a document: values that are not finite are refused, ranges and counts clamped (a
+  Duration or Interval of 0 takes its field's minimum). Errors name the emitter (`Emitters[1] ("Embers")`). Baked curve
+  samples stay finite, and a curve whose keys are all at or above 0 never bakes below 0 (tangents overshoot).
 - **Capacities** are derived (peak rate times the longest lifetime plus bursts alive at once, children from their
-  parents' rates and counts), rounded up to `ParticleGPU::c_PoolAlignment`; an override (`Capacity`) is rounded the
-  same way and kept, with a warning when it is below the derived capacity (the oldest particles are replaced early).
+  parents' rates and counts; a value times a Float parameter counts at the parameter's default), rounded up to
+  `ParticleGPU::c_PoolAlignment`; an override (`Capacity`) is rounded the same way and kept, with a warning when it is
+  below the derived capacity (the oldest particles are replaced early). An instance whose `SpawnScale` is above 1 takes
+  ranges that many times larger, by powers of two (at most 128 times, at most `c_MaxCapacity` an emitter): growing keeps
+  its time, shrinking keeps the room.
 - **Particles never write the scene.** The scene's `ParticleWorld` (in the registry's context: `ParticleWorld::Find`)
   keeps instances (one per component, plus `PlayAt` one-shots), their pool ranges, times and spawn bookkeeping, and
   records per fixed step what the GPU does (`ParticleStepRecord`: spawn records with fractional offsets, instance
   records, parameters, cleared ranges; the last `RecordedSteps` steps, in a ring whose records keep their memory). An
   idle world (`IsIdle`: no instance, nothing to clear) records no step, so a scene without effects pays nothing per
-  step and the GPU side simulates nothing for steps without a record. It steps only at the scene's fixed step
-  (`Scene::GetFixedStepCount`), never per frame, so the same steps and calls record the same bytes whatever the frame
-  rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and stream, never a stateful
-  generator. Effects more than `ParticleWorld::c_RebaseDistance` from their origin are rebased (`OriginShift`).
+  step and the GPU side simulates nothing for steps without a record. The Effects system keeps the ring at
+  `Scene::GetMaxFixedSteps() + 1` records (at least 8), so no renderer misses a step of an ordinary update; a step after
+  `GetEvictedThrough()` without a record was idle, one at or before it may have left the ring (the GPU side catches its
+  instances up). A step's `Instances` are the bound instances with something to simulate: finished or stopped ones
+  with nothing alive are left out until they play or emit again, and `GetEndedInstances` lists those that ended in the
+  step (stop actions follow it). Every instance is bound once its asset loads, playing or not. An asset that failed to
+  load (or is not an effect) is logged once and stops its instances; an instance that does not fit the particle budget
+  is refused once (`GetRefusedCount`), and stopped. One-shots (`PlayAt`) in either case are destroyed, never left
+  waiting. `Emit` spawns from stopped and finished instances (capped per step at the emitter's capacity) and is
+  refused while the asset loads or failed, for a disabled or sub-emitter-only emitter and for paused or held
+  instances; `SetParameter` refuses values that are not finite, and `SetSpeed` (times SimulationSpeed) is clamped to
+  `ParticleWorld::c_MaxSpeed`. Bursts are fired newest first from the oldest fire that can still be alive, at most
+  `c_MaxBurstFiresPerStep` per burst and step, and the rate and each burst record at most the emitter's capacity in a
+  step (the newest: the ring keeps no more), so no speed or step length makes a step's work unbounded. It steps only at
+  the scene's fixed step (`Scene::GetFixedStepCount`), never per frame, so the same steps and calls record the same
+  bytes whatever the frame rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and
+  stream, never a stateful generator. Effects more than `ParticleWorld::c_RebaseDistance` from their origin are rebased
+  (`OriginShift`).
+- **Activity.** An inactive entity holds its effect (`ParticleWorld::SetHeld`: time and particles still in every play
+  state, the GPU told so); Pause, Play and Stop apply underneath, and a held instance stays paused when Pause was asked.
+  When the entity is activated again an effect with PlayOnStart that finished meanwhile plays from the start, so
+  `StopAction` Deactivate and reactivating pools one-shots. An entity moving faster than `Scene::c_MaxInterpolatedSpeed`
+  in a step teleported: its effect spawns nothing along the jump. Seed edits apply at once (0: from the entity).
 - **The renderer's seam** is `ISceneEffectPass` (`Renderer/SceneEffect.h`), made per `SceneRenderer` by factories of
   `SceneEffectRegistry`: `Prepare` after the lights' upload (return false and the frame records nothing else for it),
-  `RecordCompute` after reflections and before the opaque pass, `DrawTranslucent` into the HDR target after the
-  transparent draws (depth read-only), `ContributeStats` every frame (`SceneRendererStats::Effects`). A frame with no
-  pass registered costs one empty-list check (`GPU.SceneEffect` checks the order and that a no-op pass leaves the image
-  unchanged).
+  `RecordCompute` after reflections and before the opaque pass (the frame's depth is finished), `DrawTranslucent` into
+  the HDR target after the transparent draws (depth read-only), `ContributeStats` every frame
+  (`SceneRendererStats::Effects`, whose `PendingAssets` count in the frame's, HDR frames too). Probe captures
+  (`SceneRenderOptions::ProbeCapture`) call no pass: effects are never baked into probes. `SceneEffectFrame` tells a pass
+  the frame's `HDROutput` and `LightingView`. A pass times its work as GPU stages of its own; the renderer returns to
+  its stage after each hook. A frame with no pass registered costs one empty-list check (`GPU.SceneEffect` checks the
+  order, a pass's real work in the frame, probe captures, two renderers and two passes, and that a no-op pass leaves
+  the image unchanged).
 - **Frozen layouts.** `ParticleSceneGPU.h` holds the structured buffers' layouts (`GPUParticle` 80 bytes,
   `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
   `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
 - **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
   `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes.
+- **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
+  Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
+  renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the
+  effect editor. Names: the component is a "Particle System" (it plays an effect), the asset a "Particle Effect" in
+  asset pickers and the Streaming panel's "Effect" group; documents are `.stparticles`.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
