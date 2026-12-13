@@ -5,7 +5,9 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneEdit.h"
+#include "Editor/SceneQuery.h"
 #include "Editor/SceneRaycast.h"
 #include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
@@ -400,15 +402,19 @@ namespace Strata
 			"camera: the editor camera, or the scene's primary camera with Game camera on). maxDistance limits the ray (default: unlimited for "
 			"origin and direction, the view's far plane for a pixel); ignore leaves entities out with their descendants. Returns {hit: true, entity, "
 			"name, point, normal (facing the ray's origin), distance, onTriangle (false: a loading mesh's bounds were hit), ray: {origin, direction}} "
-			"or {hit: false, ray}; ray is what asset.place {ray} takes. Colliders, gizmos and UI are not hit. While playing it casts into the running "
-			"game. view picks the Scene view's view a pixel is cast through (default: the active one); the answer's view names it (null for a ray).",
+			"or {hit: false, ray}; ray is what asset.place {ray} takes. all true returns every entity along the ray instead, nearest first: {hits: "
+			"[{entity, name, point, normal, distance, onTriangle}], ray, view} (what a second click at one spot of the view cycles through). Colliders, "
+			"gizmos and UI are not hit, nor what is hidden for editing (viewport.hide; a pixel also leaves out what its view's local view does not "
+			"show). While playing it casts into the running game, where a ray (not a pixel) hits hidden entities too. view picks the Scene view's "
+			"view a pixel is cast through (default: the active one); the answer's view names it (null for a ray).",
 			ObjectSchema({
 				{ "origin", Vec3Schema("Where the ray starts, in world space (with direction)") },
 				{ "direction", Vec3Schema("Where the ray points, any length but zero (with origin)") },
 				{ "viewport", ViewportPointSchema("A pixel of the Scene view's image, cast through its camera (instead of origin and direction)") },
 				{ "view", ViewParameterSchema() },
 				{ "maxDistance", PositiveNumberSchema("How far along the ray to look, in meters (default: unlimited for a ray, the view's far plane for a pixel)") },
-				{ "ignore", EntityArraySchema("Entities left out, with their descendants") } }),
+				{ "ignore", EntityArraySchema("Entities left out, with their descendants") },
+				{ "all", BoolSchema("Every entity along the ray, nearest first, instead of the nearest hit (default false)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
 				Scene& scene = *context.GetActiveScene();
@@ -453,7 +459,39 @@ namespace Strata
 				if (!ReadNumber(parameters, "maxDistance", 0.0, true, std::numeric_limits<float>::max(), maxDistance, &error))
 					return EditorCommandResult::InvalidParameters(error);
 
-				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, maxDistance, ignore);
+				// What the Scene view hides for editing: never under its pixels, and not under a ray outside play mode (the running game
+				// draws them).
+				SceneQueryFilter filter;
+				EditorVisibility& visibility = context.GetViewport().GetVisibility();
+				context.GetViewport().SyncVisibility(context);
+				if (hasViewport)
+					filter.Visibility = visibility.GetViewFilter(slot);
+				else if (!context.IsPlaying())
+					filter = MakeHiddenFilter();
+				if (arguments.GetBool("all", false))
+				{
+					if (!ignore.empty())
+					{
+						filter.Exclude = [&scene, &ignore](Entity entity)
+						{
+							return std::any_of(ignore.begin(), ignore.end(),
+								[&](Entity ignored) { return entity == ignored || scene.IsDescendantOf(entity, ignored); });
+						};
+					}
+					nlohmann::json hits = nlohmann::json::array();
+					for (const SceneRayHit& each : SceneQuery::CastAll(scene, ray, maxDistance, filter))
+					{
+						hits.push_back({
+							{ "entity", UUIDToJson(each.HitEntity.GetUUID()) },
+							{ "name", each.HitEntity.GetName() },
+							{ "point", ToJson(each.Point) },
+							{ "normal", ToJson(each.Normal) },
+							{ "distance", each.Distance },
+							{ "onTriangle", each.OnTriangle } });
+					}
+					return EditorCommandResult::Ok({ { "hits", std::move(hits) }, { "ray", DescribeRay(ray) }, { "view", usedView } });
+				}
+				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, maxDistance, ignore, filter);
 				if (!hit)
 					return EditorCommandResult::Ok({ { "hit", false }, { "ray", DescribeRay(ray) }, { "view", usedView } });
 				return EditorCommandResult::Ok({
@@ -481,7 +519,8 @@ namespace Strata
 			"a Mesh Renderer, named after it. While the prefab or model loads it waits (at most 30 s), then up to 5 s for what its size needs "
 			"(after that it places by the size known so far: bounds.pending true). Returns {id (the root), entities (every root), placedOn: "
 			"surface | grid | inFront | point, hitEntity (null unless surface), point, normal, translation, bounds {min, max, size, center, "
-			"pending}, snapped}; while playing it changes the running copy only.",
+			"pending}, snapped, view}; while playing it changes the running copy only. What is hidden for editing is never a surface, and with "
+			"viewport or view (with a ray: the view whose ghost it is) neither is what that view's local view does not show.",
 			ObjectSchema({
 				{ "asset", AssetSchema("The prefab, model or mesh to place") },
 				{ "ray", RaySchema("Place where this ray lands (one of ray, viewport, point)") },
@@ -528,8 +567,8 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters("'fallbackDistance' goes with ray only (a pixel takes the view's)");
 				if (arguments.Has("maxDistance") && hasPoint)
 					return EditorCommandResult::InvalidParameters("'maxDistance' goes with ray or viewport only");
-				if (arguments.Has("view") && !hasViewport)
-					return EditorCommandResult::InvalidParameters("'view' goes with viewport only (the view a pixel is cast through)");
+				if (arguments.Has("view") && hasPoint)
+					return EditorCommandResult::InvalidParameters("'view' goes with viewport or ray only (the view a pixel is cast through, or whose local view a ray keeps to)");
 
 				std::string error;
 				float maxDistance = std::numeric_limits<float>::max();
@@ -592,6 +631,13 @@ namespace Strata
 				request.RequireSurface = requireSurface;
 				request.Rotation = rotation;
 				request.Scale = scale;
+				// Through a view, what it does not show (its local view) is not a surface either.
+				const bool throughView = hasViewport || arguments.Has("view");
+				if (throughView)
+				{
+					context.GetViewport().SyncVisibility(context);
+					request.Visibility = context.GetViewport().GetVisibility().GetViewFilter(slot);
+				}
 
 				if (!context.CheckSceneEditable())
 					return EditorCommandResult::Fail("The scene is being opened: nothing was placed");
@@ -606,7 +652,7 @@ namespace Strata
 				job.Reference = reference;
 				job.TargetScene = context.GetActiveScene();
 				job.Start = std::chrono::steady_clock::now();
-				if (hasViewport)
+				if (throughView)
 					job.View = slot;
 				if (std::optional<EditorCommandResult> placed = TryPlace(context, job))
 					return std::move(*placed);

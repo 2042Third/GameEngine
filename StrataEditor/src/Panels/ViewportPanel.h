@@ -2,6 +2,8 @@
 
 #include "Editor/EditorNavigation.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/SceneView.h"
+#include "Editor/ViewportSelection.h"
 #include "Panels/CanvasModeView.h"
 #include "Panels/ViewportTool.h"
 #include "UI/AnimationGraphEditor.h"
@@ -10,6 +12,7 @@
 
 #include <Strata/Math/AABB.h>
 #include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Renderer/TextureReadback.h>
 #include <Strata/Scene/SceneServices.h>
 
 #include <glm/glm.hpp>
@@ -19,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -96,6 +100,12 @@ namespace Strata
 		// Where the image of the view in `slot` was drawn last (screen coordinates; empty while it does not show), e.g. for
 		// layout tests.
 		const ViewportImageArea& GetImageArea(uint32_t slot = 1) const { return GetSubView(slot).Image; }
+		// What the view tints as a click's pick under the resting mouse (hover picking); null when nothing.
+		UUID GetHoverTarget(uint32_t slot = 1) const { return GetSubView(slot).Hover.Target; }
+		// How many hover readbacks the view asked for so far (each costs a small copy of its entity IDs).
+		uint64_t GetHoverRequestCount(uint32_t slot = 1) const { return GetSubView(slot).HoverRequests; }
+		// Whether a box selection is being dragged in a view, or Blender's B waits for its press (the status bar's hints).
+		bool IsBoxSelecting() const;
 		// Whether the last frame of the view in `slot` looked through the scene's primary camera ("Game camera").
 		bool IsPiloting(uint32_t slot = 1) const { return GetSubView(slot).Piloting; }
 		// The view whose image the mouse was over in the last frame drawn (1 to 4), or 0.
@@ -120,6 +130,39 @@ namespace Strata
 			glm::vec2 Position { 0.0f };
 		};
 
+		// A left drag that becomes a box selection past the drag threshold (UpdateBoxSelect).
+		struct BoxDrag
+		{
+			glm::vec2 Start { 0.0f };
+			BoxSelectMode Mode = BoxSelectMode::Replace;
+			bool Active = false; // Past the drag threshold: a box, drawn, that selects on release
+		};
+
+		// What a hover readback read under: when none of it changed, reading again would find the same.
+		struct HoverKey
+		{
+			glm::uvec2 Pixel { 0 };
+			glm::mat4 ViewProjection { 1.0f };
+			glm::vec3 CameraPosition { 0.0f };
+			const Scene* ReadScene = nullptr;
+			uint64_t Instances = 0;  // RenderScene::GetInstanceVersion
+			uint64_t Visibility = 0; // RenderScene::GetVisibilityVersion
+			uint64_t Sets = 0;       // EditorVisibility::GetVersion (locks)
+
+			bool operator==(const HoverKey& other) const = default;
+		};
+
+		// Hover picking (UpdateHover): the readback under the mouse and what it found.
+		struct HoverState
+		{
+			Scope<TextureReadback> Readback;
+			std::weak_ptr<Scene> PickedScene;
+			ViewportPickRay PickRay;                       // The readback's pixel's ray, for picking through what is locked
+			std::optional<HoverKey> Key;                   // What the last request read under
+			std::chrono::steady_clock::time_point Requested {};
+			UUID Target = UUID::Null();
+		};
+
 		// What the panel holds of one view of the layout across frames.
 		struct SubView
 		{
@@ -130,6 +173,11 @@ namespace Strata
 			bool ShowsHints = false;   // Its tools' hint lines show: it takes the keys, else it is the active view
 			bool Piloting = false;     // It looks through the scene's primary camera ("Game camera")
 			std::optional<PendingClick> Click;
+			std::optional<PendingClick> MenuClick; // Alt+click (Blender): the list of what is under the mouse on release
+			std::optional<BoxDrag> Box;
+			bool BoxKeyArmed = false;              // Blender's B: the next left press starts a box
+			HoverState Hover;
+			uint64_t HoverRequests = 0;            // Hover readbacks asked since the panel was made (tests, measurements)
 			CameraDrag Drag = CameraDrag::None;
 			// Its tools, the transform gizmo first (CreateViewportTools).
 			std::vector<Scope<ViewportTool>> Tools = CreateViewportTools();
@@ -190,6 +238,18 @@ namespace Strata
 		// A left click in a view's image picks on its release, at the press, unless the mouse moved past the drag threshold or
 		// the gizmo took the press: `imagePress` says whether a press of this frame belongs to the image.
 		void UpdateClickPick(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress);
+		// A left drag past the drag threshold draws a rectangle that selects on release (Shift adds, Ctrl removes; Blender's B
+		// arms one), through the view's image or, with Select Through, the scene's triangles.
+		void UpdateBoxSelect(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress);
+		void DrawBoxSelect(const SubView& sub) const;
+		// The ray through a UI position of the view's image, for picks that look past what the image shows.
+		static ViewportPickRay MakePickRay(const SubView& sub, const ViewportView& view, const glm::vec2& position);
+		// Tints what a click would pick (ViewportView::HoverTint) while the view is hovered and idle.
+		void UpdateHover(EditorContext& context, SubView& sub, ViewportView& view);
+		// Blender's Alt+click list of what lies under the mouse (opened on the release), and Shift+G's Select Similar menu.
+		void OpenSelectMenu(EditorContext& context, const SubView& sub, const ViewportView& view, const glm::vec2& position);
+		void DrawSelectMenu(EditorContext& context);
+		void DrawSimilarMenu(EditorPanelContext& panelContext);
 		// `top`: where the overlays at the image's top left start (under the view's name label).
 		void DrawOverlays(EditorContext& context, const SubView& sub, const ViewportView& view, const EditorFrameStats& frame, float top);
 		// While a scene is being opened (EditorContext::IsSceneLoading): a card in the middle of the image area naming the
@@ -250,6 +310,10 @@ namespace Strata
 		bool m_CursorLocked = false; // By fly mode (one view flies at a time)
 		// The Editor.Navigation preferences, read again when the preferences change.
 		EditorNavigation::Options m_Navigation;
+		// The Alt+click list's entities (nearest first) and whether it opens this frame; Shift+G's menu.
+		std::vector<UUID> m_SelectMenu;
+		bool m_OpenSelectMenu = false;
+		bool m_OpenSimilarMenu = false;
 		uint64_t m_NavigationVersion = 0;
 		bool m_NavigationRead = false;
 		// The toolbar's chips across frames: the last ones that do not fit with their labels are drawn as icons, those that

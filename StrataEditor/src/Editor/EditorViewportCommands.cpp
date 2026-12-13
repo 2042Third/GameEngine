@@ -1,8 +1,10 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/Commands/ViewLayoutCommands.h"
+#include "Editor/Commands/VisibilityCommands.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/ProjectThumbnail.h"
 #include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
@@ -149,6 +151,7 @@ namespace Strata
 			{ "debugView", "DebugView" },
 			{ "pilotGameCamera", "PilotGameCamera" },
 			{ "cellBounds", "CellBounds" },
+			{ "selectThrough", "SelectThrough" },
 			{ "quality", "Quality" }
 		};
 
@@ -457,7 +460,7 @@ namespace Strata
 
 		// The view of a capture: the viewport's choice of camera, or the capture's own camera (an editor view while the game
 		// is not playing, like the editor camera it starts from).
-		std::optional<ViewportView> ResolveCaptureView(EditorContext& context, const CaptureRequest& request, float aspectRatio, std::string* outError)
+		std::optional<ViewportView> ResolveCaptureCamera(EditorContext& context, const CaptureRequest& request, float aspectRatio, std::string* outError)
 		{
 			if (!request.OwnCamera.IsSet())
 				return ResolveViewportView(context, request.Camera, aspectRatio, outError, request.View);
@@ -473,6 +476,16 @@ namespace Strata
 			view.SetEditorGrid(camera);
 			view.EditorOverlays = true;
 			view.EditorView = context.GetSceneState() != SceneState::Play;
+			return view;
+		}
+
+		// ResolveCaptureCamera's view; an editor view leaves out what its view hides for editing or its local view does not
+		// isolate, as the Scene view does (the game's camera shows everything).
+		std::optional<ViewportView> ResolveCaptureView(EditorContext& context, const CaptureRequest& request, float aspectRatio, std::string* outError)
+		{
+			std::optional<ViewportView> view = ResolveCaptureCamera(context, request, aspectRatio, outError);
+			if (view && view->EditorView)
+				view->Visibility = context.GetViewport().GetVisibility().GetViewFilter(request.View);
 			return view;
 		}
 
@@ -985,7 +998,8 @@ namespace Strata
 				{ "previewLighting", progress.PreviewLighting },
 				{ "screenSpaceTexts", progress.ScreenSpaceTexts },
 				{ "hiddenScreenSpaceTexts", progress.HiddenScreenSpaceTexts },
-				{ "ui", { { "canvases", progress.UI.Canvases }, { "hiddenCanvases", progress.UI.HiddenCanvases }, { "elements", progress.UI.Elements },
+				{ "ui", { { "canvases", progress.UI.Canvases }, { "hiddenCanvases", progress.UI.HiddenCanvases },
+					{ "excludedCanvases", progress.UI.ExcludedCanvases }, { "elements", progress.UI.Elements },
 					{ "drawCalls", progress.UI.DrawCalls }, { "pendingGlyphs", progress.UI.PendingGlyphs } } },
 				{ "debugView", DescribeDebugView(progress.DebugView, progress.DebugViewStats, progress.TintedEntities,
 					progress.DebugView == ViewportDebugView::Shadows ? &progress.ShadowView : nullptr, progress.ShadowViewComplete, progress.LightingStats,
@@ -1208,6 +1222,8 @@ namespace Strata
 			{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
 			{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },
 			{ "stats", BoolSchema("Show frame time, draw calls and loading assets over the image") },
+			{ "selectThrough", BoolSchema("A box drawn in the view (a left drag) also selects what lies hidden behind other things, as Blender's X-ray "
+				"select (selection.box {through})") },
 			{ "previewLighting", BoolSchema("Editor views light scenes without any light of their own (no directional, point, spot or sky light) "
 				"with a preview sun and sky (never part of the scene or the game)") },
 			{ "gameUI", BoolSchema("Editor views draw the game's screen-space UI (its HUD text and UI canvases), and a click in the view selects "
@@ -1302,7 +1318,7 @@ namespace Strata
 			"direction and fov used. With the editor camera outside play mode, a scene without any light "
 			"of its own is lit by preview lighting (previewLighting: true in the result; the game will be unlit) and the game's screen-space text and UI canvases are "
 			"hidden (hiddenScreenSpaceTexts and ui.hiddenCanvases count them): see viewport.setSettings, or use camera \"scene\" to see what the game shows. "
-			"ui reports the game UI drawn: {canvases, hiddenCanvases, elements, drawCalls, pendingGlyphs}. Text and UI whose glyphs are still being "
+			"ui reports the game UI drawn: {canvases, hiddenCanvases, excludedCanvases (hidden for editing, viewport.hide), elements, drawCalls, pendingGlyphs}. Text and UI whose glyphs are still being "
 			"prepared delay the picture by a few frames, so they are complete, and so do meshes, materials and textures of the view that are still loading "
 			"(waitForAssets, default true: up to about five seconds of frames; waitedFrames counts the extra renders), and textures it draws that still "
 			"lack the finer mip levels the view wants (up to about two seconds, as a texture budget may keep them out), and animators that animate only "
@@ -1516,6 +1532,8 @@ namespace Strata
 			}, EditorCommandKind::Query }));
 
 		RegisterViewLayoutCommands(registry);
+		RegisterVisibilityCommands(registry);
+		RegisterSelectionCommands(registry);
 	}
 
 }

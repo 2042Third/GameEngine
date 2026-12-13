@@ -1,11 +1,14 @@
 #include "Editor/CanvasEdit.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/GameUIPresets.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/UIRectEdit.h"
 
 #include <Strata/Core/Log.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Scene.h>
 
 #include <algorithm>
@@ -108,10 +111,14 @@ namespace Strata::CanvasEdit
 			canvas = outer;
 		}
 		// The mode lays canvases out for a screen: a canvas placed in the scene is edited there instead.
-		auto onScreen = [](Entity entity)
+		// A canvas hidden for editing is not shown in the Scene view, the mode's too (view 1's filter: the mode replaces it).
+		const ProxyVisibilityFilter filter = context.GetViewport().GetVisibility().GetViewFilter(1);
+		const RenderScene& renderScene = RenderScene::Get(scene);
+		auto shown = [&](entt::entity entity) { return !filter.Excludes(renderScene.GetVisibilityBits(entity)); };
+		auto onScreen = [&](Entity entity)
 		{
 			const UICanvasComponent* settings = entity ? entity.TryGetComponent<UICanvasComponent>() : nullptr;
-			return settings && settings->RenderMode == UICanvasRenderMode::ScreenSpace;
+			return settings && settings->RenderMode == UICanvasRenderMode::ScreenSpace && shown(entity.GetHandle());
 		};
 		if (onScreen(canvas))
 			return canvas;
@@ -119,7 +126,7 @@ namespace Strata::CanvasEdit
 			return {};
 		for (const UICanvasView& view : GameUIScene::Get(scene).EnsureLayout(UIRectEdit::GetGameScreen(context)))
 		{
-			if (!view.WorldSpace)
+			if (!view.WorldSpace && shown(view.Canvas))
 				return Entity(view.Canvas, &scene);
 		}
 		return {};

@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/SceneRaycast.h"
 #include "UI/EditorActions.h"
@@ -63,9 +64,9 @@ namespace Strata
 
 	}
 
-	glm::vec3 ViewportCursorTool::FindCursorPoint(Scene& scene, const Ray& ray, float fallbackDistance)
+	glm::vec3 ViewportCursorTool::FindCursorPoint(Scene& scene, const Ray& ray, float fallbackDistance, const ProxyVisibilityFilter& visibility)
 	{
-		if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray))
+		if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, std::numeric_limits<float>::max(), {}, SceneQueryFilter { visibility, {} }))
 			return hit->Point;
 		if (std::abs(ray.Direction.y) > c_GroundParallel)
 		{
@@ -108,7 +109,8 @@ namespace Strata
 				const SceneCursor& cursor = context.GetSceneCursor();
 				const float depth = glm::dot(cursor.Position - toolContext.View.Camera.Position, ray.Direction);
 				const float fallback = cursor.Visible && depth > 0.0f ? depth : c_FallbackDistance;
-				const glm::vec3 point = FindCursorPoint(*context.GetActiveScene(), ray, fallback);
+				const glm::vec3 point = FindCursorPoint(*context.GetActiveScene(), ray, fallback,
+					context.GetViewport().GetVisibility().GetViewFilter(toolContext.Slot));
 				RunEditorCommand(context, toolContext.Panel.Commands, "viewport.setCursor", { { "position", ToJson(point) } });
 			}
 			claimed.Mouse = true;

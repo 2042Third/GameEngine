@@ -15,6 +15,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -138,7 +139,7 @@ namespace Strata
 		return camera.IsOrthographic() ? "Orthographic" : "Perspective";
 	}
 
-	ImVec2 SceneViewMenu::MeasureLabel(const EditorCamera& camera, bool sceneCamera, std::string& text)
+	ImVec2 SceneViewMenu::MeasureLabel(const EditorCamera& camera, bool sceneCamera, bool localView, uint32_t hidden, std::string& text)
 	{
 		text.clear();
 		if (camera.IsRotationLocked() && !sceneCamera)
@@ -147,6 +148,10 @@ namespace Strata
 			text += ' ';
 		}
 		text += GetLabel(camera, sceneCamera);
+		if (localView)
+			text += " \xc2\xb7 Local";
+		if (hidden > 0)
+			fmt::format_to(std::back_inserter(text), " \xc2\xb7 {} hidden", hidden);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ImVec2 padding = style.FramePadding;
 		const float textWidth = ImGui::CalcTextSize(text.c_str()).x;
@@ -155,14 +160,14 @@ namespace Strata
 	}
 
 	SceneViewRequest SceneViewMenu::DrawLabel(uint32_t slot, const ImVec2& position, EditorCamera& camera, ViewportSettings& settings, bool sceneCamera,
-		bool autoPerspective, bool hasSelection, bool active, std::string& text, float& outBottom)
+		bool localView, uint32_t hidden, bool autoPerspective, bool hasSelection, bool active, std::string& text, float& outBottom)
 	{
 		SceneViewRequest request;
 		ImGui::PushID(static_cast<int>(slot));
 		// The name (with the lock of a locked view) and a chevron, in a box as the other overlays are (the image's colors never
 		// hide it), with a button under it that opens the menu: a click on it is the label's, never a pick of what is behind it
 		// (ImGui counts the button as the hovered item).
-		const ImVec2 size = MeasureLabel(camera, sceneCamera, text);
+		const ImVec2 size = MeasureLabel(camera, sceneCamera, localView, hidden, text);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ImVec2 padding = style.FramePadding;
 		const float textWidth = ImGui::CalcTextSize(text.c_str()).x;
@@ -231,6 +236,18 @@ namespace Strata
 			if (ImGui::MenuItem("Game camera", KeymapInput::GetShortcutText(KeymapActions::c_GameCamera), settings.PilotGameCamera))
 				settings.PilotGameCamera = !settings.PilotGameCamera;
 			UI::ItemProbe::Record(menu + ".GameCamera");
+			// The selection alone in this view (each view has its own), and everything again.
+			if (ImGui::MenuItem("Local view", KeymapInput::GetShortcutText(KeymapActions::c_LocalView), localView, localView || hasSelection))
+				request.ToggleLocalView = true;
+			UI::ItemProbe::Record(menu + ".LocalView", localView || hasSelection);
+			if (ImGui::MenuItem("Reveal hidden", KeymapInput::GetShortcutText(KeymapActions::c_Reveal), false, hidden > 0))
+				request.RevealHidden = true;
+			ImGui::SetItemTooltip("Show what is hidden for editing again, and select it");
+			UI::ItemProbe::Record(menu + ".RevealHidden", hidden > 0);
+			if (ImGui::MenuItem("Select through", KeymapInput::GetShortcutText(KeymapActions::c_SelectThrough), settings.SelectThrough))
+				settings.SelectThrough = !settings.SelectThrough;
+			ImGui::SetItemTooltip("A box drawn with a left drag also selects what lies hidden behind other things");
+			UI::ItemProbe::Record(menu + ".SelectThrough");
 			request.LabelHovered = true;
 			ImGui::EndPopup();
 		}

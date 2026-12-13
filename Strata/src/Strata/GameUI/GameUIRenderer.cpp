@@ -10,6 +10,7 @@
 #include "Strata/Renderer/Font.h"
 #include "Strata/Renderer/FontAtlasCache.h"
 #include "Strata/Renderer/GPUProfiler.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
@@ -210,7 +211,8 @@ namespace Strata
 		m_ScreenZoom = frame.ScreenView.GetZoom();
 		m_ScreenOrigin = frame.ScreenView.GetOffset();
 		const UIScreen screen { frame.ScreenView.GetScreenSize(frame.ViewportSize), GetContentScale() };
-		const std::span<const UICanvasView> views = ui.EnsureLayout(screen, frame.DrawScreenSpace);
+		std::span<const UICanvasView> views = ui.EnsureLayout(screen, frame.DrawScreenSpace);
+		views = FilterByVisibility(*scene, views, frame.Visibility, stats);
 		if (views.empty())
 			return false;
 
@@ -254,6 +256,25 @@ namespace Strata
 			stats.Quads += canvas.Count;
 		m_Errors.Clear();
 		return !m_Runs.empty();
+	}
+
+	std::span<const UICanvasView> GameUIRenderer::FilterByVisibility(Scene& scene, std::span<const UICanvasView> views, const ProxyVisibilityFilter& visibility,
+		SceneOverlayStats& stats)
+	{
+		// Only bits some entity has filter (a view that excludes what nothing has costs this check).
+		const RenderScene& renderScene = RenderScene::Get(scene);
+		const ProxyVisibilityFilter filter { visibility.Exclude & renderScene.GetVisibilityBitsInUse(), visibility.Require };
+		if (!filter.IsActive())
+			return views;
+		m_ShownViews.clear();
+		for (const UICanvasView& view : views)
+		{
+			if (filter.Excludes(renderScene.GetVisibilityBits(view.Canvas)))
+				stats.ExcludedCanvases++;
+			else
+				m_ShownViews.push_back(view);
+		}
+		return m_ShownViews;
 	}
 
 	bool GameUIRenderer::UploadQuads(GameUIScene& ui, std::span<const UICanvasView> views, nvrhi::ICommandList* commandList, SceneOverlayStats& stats)

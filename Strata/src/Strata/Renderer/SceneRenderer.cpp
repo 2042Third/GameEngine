@@ -4141,7 +4141,25 @@ namespace Strata
 			if (tint.Target.GetScene() == &scene && tint.Target.IsValid())
 				m_TintEntries.push_back(glm::uvec2(static_cast<uint32_t>(tint.Target.GetHandle()) + 1, DebugDraw::PackColor(tint.Color)));
 		}
-		std::stable_sort(m_TintEntries.begin(), m_TintEntries.end(), [](const glm::uvec2& a, const glm::uvec2& b) { return a.x < b.x; });
+		// A few tints (the hover's, a placement's) on almost every editing frame: an insertion sort, stable and without the
+		// buffer std::stable_sort allocates on some standard libraries; many (a debug view's) take the library's.
+		constexpr size_t c_InsertionSortTints = 32;
+		const auto byId = [](const glm::uvec2& a, const glm::uvec2& b) { return a.x < b.x; };
+		if (m_TintEntries.size() <= c_InsertionSortTints)
+		{
+			for (size_t index = 1; index < m_TintEntries.size(); index++)
+			{
+				const glm::uvec2 entry = m_TintEntries[index];
+				size_t at = index;
+				for (; at > 0 && byId(entry, m_TintEntries[at - 1]); at--)
+					m_TintEntries[at] = m_TintEntries[at - 1];
+				m_TintEntries[at] = entry;
+			}
+		}
+		else
+		{
+			std::stable_sort(m_TintEntries.begin(), m_TintEntries.end(), byId);
+		}
 		m_TintEntries.erase(std::unique(m_TintEntries.begin(), m_TintEntries.end(), [](const glm::uvec2& a, const glm::uvec2& b) { return a.x == b.x; }),
 			m_TintEntries.end());
 		if (m_TintEntries.empty())
@@ -4338,6 +4356,7 @@ namespace Strata
 		frame.ViewportSize = m_ViewportSize;
 		frame.ScreenView = options.ScreenView;
 		frame.DrawScreenSpace = options.DrawScreenSpaceText;
+		frame.Visibility = { options.ExcludeProxyBits, options.RequireProxyBits };
 		frame.CommandList = commandList;
 		frame.Atlases = m_FontAtlases.get();
 		frame.VisibleTextures = &m_VisibleTextures;
@@ -4616,6 +4635,23 @@ namespace Strata
 		Scope<TextureReadback> readback = TextureReadback::Create(m_EntityIDTexture, region, &error);
 		if (!readback)
 			m_Errors.Report(fmt::format("reading the entity ID at ({}, {}) failed: {}", x, y, error));
+		return readback;
+	}
+
+	Scope<TextureReadback> SceneRenderer::ReadEntityIDRegionAsync(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+	{
+		if (!m_HasRenderedFrame || !m_EntityIDTexture || x >= m_ViewportSize.x || y >= m_ViewportSize.y || width == 0 || height == 0)
+			return nullptr;
+
+		TextureReadbackRegion region;
+		region.X = x;
+		region.Y = y;
+		region.Width = std::min(width, m_ViewportSize.x - x);
+		region.Height = std::min(height, m_ViewportSize.y - y);
+		std::string error;
+		Scope<TextureReadback> readback = TextureReadback::Create(m_EntityIDTexture, region, &error);
+		if (!readback)
+			m_Errors.Report(fmt::format("reading the entity IDs of {}x{} pixels at ({}, {}) failed: {}", region.Width, region.Height, x, y, error));
 		return readback;
 	}
 

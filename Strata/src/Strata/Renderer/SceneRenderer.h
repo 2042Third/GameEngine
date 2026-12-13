@@ -1128,6 +1128,10 @@ namespace Strata
 		// the readback is ready, its single R32_UINT pixel resolves with GetEntityFromID (against the scene that was
 		// rendered: entities destroyed meanwhile resolve to an invalid entity).
 		Scope<TextureReadback> ReadEntityIDAsync(uint32_t x, uint32_t y);
+		// Starts reading the entity IDs of a rectangle of the last rendered frame (top-left origin, clipped to the viewport;
+		// box selection): R32_UINT pixels, rows top first, each resolved with GetEntityFromID. Null as ReadEntityIDAsync, and
+		// when the clipped rectangle is empty.
+		Scope<TextureReadback> ReadEntityIDRegionAsync(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 		// The entity an entity-ID buffer value refers to; invalid for 0 (nothing drawn) or entities that no longer exist.
 		static Entity GetEntityFromID(Scene& scene, uint32_t id);
 

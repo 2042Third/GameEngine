@@ -736,6 +736,7 @@ TEST_SUITE("Editor.Viewport")
 		saved["Pivot"] = "Median";
 		saved["SnapTo"] = "Increment";
 		saved["EditPoseKept"] = true;
+		saved["SelectThrough"] = false;
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
 		CHECK(viewport.ToJson()["Settings"] == saved);
 		CHECK(viewport.GetSettingsJson() == saved);
@@ -825,7 +826,7 @@ TEST_SUITE("Editor.Viewport")
 			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
-			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
+			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectThrough", false }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
 			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
 		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
@@ -1049,13 +1050,13 @@ TEST_SUITE("Editor.Viewport")
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
 				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
-				"quality",
+				"quality", "selectThrough",
 				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 23);
+			CHECK(settings.size() == 24);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "clipStart");

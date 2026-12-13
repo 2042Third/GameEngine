@@ -86,6 +86,14 @@ namespace Strata
 			BindPreset(keymap, c_ParentToActive, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::P, c_Ctrl) });
 			Add(keymap, c_ClearParent, "Clear Parent", KeymapScope::Selection, {});
 			BindPreset(keymap, c_ClearParent, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::P, c_Alt) });
+			// Hiding for editing, Blender's keys in both presets (Unity's H also toggles scene visibility): H hides the selection,
+			// Shift+H everything else, Alt+H shows everything again. Blender's Shift+L selects the linked (here: the selection's
+			// prefabs' instances); Strata's preset has it in the row menu only.
+			Add(keymap, c_Hide, "Hide", KeymapScope::Selection, { KeyChord::FromKey(Key::H) });
+			Add(keymap, c_HideUnselected, "Hide Unselected", KeymapScope::Selection, { KeyChord::FromKey(Key::H, c_Shift) });
+			Add(keymap, c_Reveal, "Reveal Hidden", KeymapScope::Selection, { KeyChord::FromKey(Key::H, c_Alt) });
+			Add(keymap, c_SelectLinked, "Select Linked", KeymapScope::Selection, {});
+			BindPreset(keymap, c_SelectLinked, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::L, c_Shift) });
 		}
 
 		void RegisterViewportActions(EditorKeymap& keymap)
@@ -159,6 +167,23 @@ namespace Strata
 			// menu at the mouse, as in Blender.
 			Add(keymap, c_ContextMenu, "Context Menu", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight) });
 			Add(keymap, c_AddMenu, "Add (Create Menu)", KeymapScope::Viewport, { KeyChord::FromKey(Key::A, c_Shift) });
+			// Numpad / shows the selection alone in the view under the mouse, and everything again (Blender's local view).
+			Add(keymap, c_LocalView, "Local View", KeymapScope::Viewport, { KeyChord::FromKey(Key::KPDivide) });
+			// A left drag from empty space draws a rectangle that selects what shows in it (Shift adds, Ctrl removes), in both
+			// presets; Blender's B starts one without a drag from empty space. Select Through takes what hides behind too (Blender's
+			// X-ray select, Alt+Z; Strata's view menu has it). Blender's Alt+click lists what is under the mouse (Alt+left drag still
+			// orbits: the drag threshold tells them apart) and Shift+G selects the similar.
+			Add(keymap, c_BoxSelect, "Box Select", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft) });
+			Add(keymap, c_BoxSelectExtend, "Box Select (Add)", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft, c_Shift) });
+			Add(keymap, c_BoxSelectSubtract, "Box Select (Remove)", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft, c_Ctrl) });
+			Add(keymap, c_BoxSelectKey, "Box Select (Key)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_BoxSelectKey, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::B) });
+			Add(keymap, c_SelectThrough, "Toggle Select Through", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_SelectThrough, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Z, c_Alt) });
+			Add(keymap, c_SelectMenu, "Select Menu (What Is Under the Mouse)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_SelectMenu, EditorKeymap::c_BlenderPreset, { KeyChord::FromMouseClick(Mouse::ButtonLeft, c_Alt) });
+			Add(keymap, c_SelectSimilar, "Select Similar", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_SelectSimilar, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::G, c_Shift) });
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });

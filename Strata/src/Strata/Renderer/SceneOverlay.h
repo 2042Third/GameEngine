@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Strata/Core/Base.h"
+#include "Strata/Renderer/ProxyVisibility.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -45,6 +46,7 @@ namespace Strata
 	{
 		uint32_t Canvases = 0;       // Root canvases drawn
 		uint32_t HiddenCanvases = 0; // Root canvases left out (SceneRenderOptions::DrawScreenSpaceText is off), not laid out
+		uint32_t ExcludedCanvases = 0; // Root canvases left out by their entities' visibility bits (SceneOverlayFrame::Visibility)
 		uint32_t Elements = 0;       // Elements of the drawn canvases
 		uint32_t Quads = 0;          // Quads drawn (empty slots included)
 		uint32_t DrawCalls = 0;
@@ -60,6 +62,10 @@ namespace Strata
 		glm::uvec2 ViewportSize = glm::uvec2(0);  // Pixels
 		SceneScreenView ScreenView;               // SceneRenderOptions::ScreenView: where the game's screen lies in the image
 		bool DrawScreenSpace = true;              // SceneRenderOptions::DrawScreenSpaceText: the game's screen-space UI
+		// SceneRenderOptions::ExcludeProxyBits and RequireProxyBits: root canvases whose entities' visibility bits (of the
+		// overlay scene's RenderScene) the filter excludes are not drawn, on the screen or in the scene (an editor view's
+		// canvases hidden for editing).
+		ProxyVisibilityFilter Visibility;
 		// The frame's camera, for overlays placed in the scene (world-space canvases), in the scene shaders' camera-relative
 		// space: ViewProjection (clip space: reversed-Z) takes positions relative to CameraPosition (its view only rotates),
 		// so subtract the camera from what is placed, in double, before multiplying. HasCamera is false when the overlay scene
