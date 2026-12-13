@@ -380,7 +380,7 @@ namespace Strata
 			"Replaces the edited scene with a new, unsaved one: empty by default, or with a template's content, e.g. \"basic3d\" (a lit start: camera, "
 			"sun, procedural sky, ground, post-processing; the editor camera then looks through the scene's camera; the ground's material "
 			"Materials/Ground.stmat is added to a project that lacks it). Fails while the edited scene has unsaved changes unless force is true (save "
-			"first). Save the new scene with scene.saveAs. Waits for saves in flight (scene.save) first. Returns discardedChanges (whether unsaved "
+			"first). Save the new scene with scene.saveAs. Waits for saves in flight (scene.save, asset edits) first. Returns discardedChanges (whether unsaved "
 			"changes were discarded).",
 			ObjectSchema({
 				{ "name", StringSchema("Scene name") },
@@ -407,7 +407,7 @@ namespace Strata
 
 		registry.Register(MayDefer({ "scene.open",
 			"Opens a scene asset for editing. Fails while the edited scene has unsaved changes unless force is true (save first); waits for saves in "
-			"flight (scene.save) before it decides. The scene is "
+			"flight (scene.save, asset edits) before it decides. The scene is "
 			"read and loaded with everything it uses in the background while the editor goes on showing the edited scene, which stays read-only "
 			"meanwhile (edits and play.start fail); the command answers once the opened scene replaced it: {scene, name, entities, "
 			"discardedChanges (whether unsaved changes were discarded), seconds, frames, frameTimes (the CPU time of the frames that ran "

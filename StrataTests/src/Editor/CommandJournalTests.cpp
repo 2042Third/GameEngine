@@ -122,6 +122,7 @@ namespace
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
 		"script.add", "script.build", "script.create", "script.init", "script.load", "script.reload", "script.remove", "script.setField",
 		"ui.create",
+		"vfx.addEmitter", "vfx.addModule", "vfx.addPreset", "vfx.create", "vfx.removeEmitter", "vfx.removeModule", "vfx.set", "vfx.setParameter",
 		"world.cook", "world.create", "world.moveEntities", "world.setLayers",
 	};
 	constexpr std::string_view c_QueryCommands[] = {
@@ -146,6 +147,7 @@ namespace
 		"script.get", "script.list", "script.status",
 		"selection.get",
 		"ui.hitTest", "ui.layout",
+		"vfx.get", "vfx.stats",
 		"viewport.capture", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings",
 		"world.info", "world.status",
 	};
@@ -166,6 +168,7 @@ namespace
 		"scene.recover",
 		"script.open", "script.setExternalEditor",
 		"selection.set",
+		"vfx.preview",
 		"viewport.setCursor", "viewport.setLayout", "viewport.setSettings",
 		"world.edit", "world.loadCells",
 	};
@@ -175,14 +178,15 @@ namespace
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
 		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
-		"viewport.getCursor", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
+		"vfx.stats", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
 	};
 
 	// Commands whose handlers may answer later (EditorCommand::MayDefer): editor.batch refuses them, and Debug builds assert
 	// when another command defers. A command that starts waiting (a load, a build, a capture, steps of the game) joins it.
 	constexpr std::string_view c_DeferringCommands[] = {
 		"animation.preview",
-		"asset.import", "asset.info", "asset.modelNodes", "asset.place", "asset.reimport", "asset.setImportSettings",
+		"asset.delete", "asset.deleteFolder", "asset.findReferences", "asset.import", "asset.info", "asset.modelNodes", "asset.move", "asset.moveFolder",
+		"asset.place", "asset.reimport", "asset.setImportSettings",
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",
@@ -193,6 +197,7 @@ namespace
 		"project.close", "project.create", "project.export", "project.open", "project.openSample", "project.save",
 		"scene.loadAdditive", "scene.loadStatus", "scene.new", "scene.open", "scene.recover", "scene.recoveryStatus", "scene.save", "scene.saveAs",
 		"script.build",
+		"vfx.addPreset", "vfx.create", "vfx.preview",
 		"viewport.capture",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",
 	};
@@ -202,7 +207,7 @@ namespace
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
 		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
-		"project.export", "scene.recover", "scene.recoveryStatus", "world.info",
+		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 
 	template<size_t N>

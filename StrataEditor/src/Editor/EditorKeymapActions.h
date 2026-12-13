@@ -109,6 +109,15 @@ namespace Strata
 		constexpr const char* c_GraphFrameAll = "graph.frameAll";
 		constexpr const char* c_GraphAddNode = "graph.addNode";
 
+		// The curve and gradient editors (UI/CurveEditor, UI/GradientEditor): read while the mouse is over their canvas
+		constexpr const char* c_CurveDelete = "curve.delete";
+		constexpr const char* c_CurveFrameAll = "curve.frameAll";
+		constexpr const char* c_CurveAddPoint = "curve.addPoint";
+		constexpr const char* c_CurvePan = "curve.pan";
+		constexpr const char* c_CurveZoom = "curve.zoom";
+		constexpr const char* c_CurveZoomHorizontal = "curve.zoomHorizontal";
+		constexpr const char* c_CurveZoomVertical = "curve.zoomVertical";
+
 		// The Performance panel
 		constexpr const char* c_PerformancePause = "performance.pause";
 

@@ -877,7 +877,7 @@ entered several times in a frame adds up. Its cost is about 0.6 microseconds per
 | `Assets.Update` | `AssetManagerBase::Update` and `EditorAssetManager::Update` (file changes, imports, eviction) |
 | `Assets.Finalize` | `AssetManagerBase::ProcessCompletions`: finalizing arrivals, GPU uploads |
 | `Scene.Load` | scene loads' main-thread work: preparing a loaded scene (the systems' `PrepareLoadedScene`: physics' bodies; `SceneLoadOptions::Prepare`: its render proxies) and swapping it in (`EditorContext::UpdateSceneLoad` and `UpdateRuntimeSceneLoad`, `GameRuntime::UpdateSceneLoads`: stopping the old scene, starting the new one's systems) and creating sub-scenes' entities (`Scene::UpdateSubScenes`) |
-| `Scene.UI`, `Scene.Scripts`, `Scene.Physics`, `Scene.Audio`, `Scene.Effects` | the scene systems' start and update callbacks (`SceneSystemDescriptor::ProfileStage`; `Scene.Animation`, the animation system's, is registered when a scene first plays, or by `FramePerfLog::Create`; `World.Streaming`, the World system's, when the World module registers, so that perf logs created before a scene plays have its column; `Scene.UI` is the game UI's input) |
+| `Scene.UI`, `Scene.Scripts`, `Scene.Physics`, `Scene.Audio`, `Scene.Effects` | the scene systems' start and update callbacks (`SceneSystemDescriptor::ProfileStage`; `Scene.Effects` also times the editor's particle preview of the edited scene, `Editor/VFXPreview`; `Scene.Animation`, the animation system's, is registered when a scene first plays, or by `FramePerfLog::Create`; `World.Streaming`, the World system's, when the World module registers, so that perf logs created before a scene plays have its column; `Scene.UI` is the game UI's input) |
 | `Scene.Transforms` | `Scene::UpdateWorldTransforms` when something is dirty, and in Debug builds the paced check of the scene's caches after an update (`Scene::CheckCachesAfterUpdate`: on the updates that check, about 10 microseconds per entity) |
 | `Render.Extract` | `SceneRenderer::Render`'s `RenderScene::Sync` and `PrepareExtraction`, then `CullView` (or `ApplyFeedback`), `FindShadowCasters`, `ResolveAssets`, `GatherDraws`, `GatherShadowDraws` and `CollectLights` (`SceneRendererExtraction.cpp`) |
 | `Render.Submit` | the rest of `SceneRenderer::Render`: recording and submitting the command list, text |
@@ -3794,15 +3794,32 @@ is the `strata-scripting` skill. The layers:
   its sources renders it again. Reads use the asset manager, so the cache waits for them when it goes (before the
   manager). `PerfGPU.Editor` measures the longest frame while the thumbnails of a stress project render
   (`ThumbnailsMaxFrame`).
-- **Asset documents** (`AssetEdit.h`). Materials (and any engine-native document) are edited through `AssetEdit`:
-  `ApplyDocument` validates the new document with the type's loader, writes the file (`EditorAssetManager::SaveNativeAsset`)
-  and publishes the loaded object at once (`AssetManagerBase::ReplaceLoadedAsset`, which finalizes it, discards a load in
-  flight and publishes a content change), so the viewport shows an edit in the frame it is made; `PreviewDocument` only
-  publishes (`material.set {save: false}`, a value being dragged). `SetMaterialProperties` (used by `material.set` and
-  the asset inspector) records an `AssetDocumentAction` holding the document's bytes before (the file, previews not
-  included) and after; undo and redo apply them again, and steps with the same merge key
-  (`Material/<handle>/<property>`) merge until `UndoStack::BreakMerge`, so a drag that saves every frame is one step.
-  The action refers to the project's asset manager weakly and does not change the scene, so it never marks it unsaved.
+- **Asset documents** (`AssetEdit.h`). Materials, prefabs, animation controllers, clip setups and worlds' documents are
+  edited through `AssetEdit`: `SaveDocument` validates the new document with the type's loader, publishes the loaded object
+  at once (`AssetManagerBase::ReplaceLoadedAsset`, which finalizes it, discards a load in flight and publishes a content
+  change; also for an asset that was not loaded, since a load would read the older file until it is written), so the
+  viewport shows an edit in the frame it is made, and hands the bytes to the editor's `DocumentSaver`, which writes the
+  file on a background job (validated again there, references scanned, written atomically under a write claim) and
+  publishes it in a later frame (`PublishWrittenDocument` then publishes a content change of its own, so that thumbnails
+  keyed by the file follow). The saving request holds the published object until then, so residency never evicts it
+  for the older file, and reloads the asset once written when something read the older file meanwhile; a failed write
+  lets the loaded asset follow the file again and posts a notification saying that the change was taken back and what
+  to do (unless a newer save of the asset is queued, which holds the change and decides). Requests of asset edits
+  (`DocumentSaveKind::AssetEdit`) merge only with each other, never with a world's index save.
+  `PreviewDocument` only publishes (`material.set {save: false}`, a value being dragged). `SetMaterialProperties` (used
+  by `material.set` and the asset inspector) records an `AssetDocumentAction` holding the document's bytes before (what
+  is saved: the bytes a save in flight writes, `DocumentSaver::FindPendingDocument`, else the file; previews not
+  included) and after; undo and redo save them again through the same path, and steps with the same merge key
+  (`Material/<handle>/<property>`) merge until `UndoStack::BreakMerge`, so a drag that saves every frame is one step
+  (queued saves of the same document are replaced by the newest). The action refers to the project's asset manager
+  weakly and does not change the scene, so it never marks it unsaved; closing the project and quitting wait for its
+  saves (`CommandUtils::AfterSaves`), and the commands that move, delete or find the uses of assets wait for asset edits
+  being saved (`CommandUtils::AfterAssetEditSaves`: a save holds its file, and its references are recorded once written).
+  `world.setLayers` and `world.cook`, whose steps also move folders or set the scene's capacity, record their step once
+  the world document is written and take it back when the write fails. The blocking `ApplyDocument` remains for the
+  export's cooked world index, which is written once no save is in flight. Creating a document (`material.create`,
+  `prefab.create`, `animation.createController`, `animgraph.create`, `clip.create`) still writes its file in the frame
+  (`EditorAssetManager::CreateNativeAsset`): the asset is registered at once for the link and the undo step that follow.
 - **Prefab instances** (`Scene/PrefabInstances.h`, `Editor/PrefabSync.h`, `EditorPrefabCommands.cpp`). Instantiating a
   prefab or model links every entity it makes (`PrefabInstanceComponent`: the prefab and the entity's id in it); an
   *instance root* is a linked entity whose parent is not linked to the same prefab, and the instance is its subtree (a

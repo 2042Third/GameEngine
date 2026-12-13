@@ -5,6 +5,7 @@
 #include "UI/AnimationAssetViews.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
+#include "UI/ParticleSystemEditor.h"
 
 #include <Strata/Asset/Asset.h>
 #include <Strata/Asset/GltfImporter.h>
@@ -30,6 +31,7 @@ namespace Strata
 	// - a header with the asset's type, name, path and handle (with a copy button), and its actions (open a scene, add a
 	//   prefab or model to the scene, re-import);
 	// - a material's properties, edited live (MaterialEditor: a drag previews and is one undo step);
+	// - a particle effect's emitters and modules (ParticleSystemEditor: the same, and the Scene view's preview controls);
 	// - a skeleton's joints, an animation clip's channels, and an animation controller's parameters, states and transitions
 	//   as editable tables (AnimationAssetViews: one undo step per edit);
 	// - the import settings of an imported asset (texture, model, audio clip; fonts have none) as a draft: Apply runs
@@ -85,6 +87,7 @@ namespace Strata
 		void DrawWorldSummary(EditorAssetManager& assets, const AssetMetadata& metadata);
 	private:
 		MaterialEditor m_MaterialEditor;
+		ParticleSystemEditor m_EffectEditor;
 		AnimationAssetViews m_AnimationViews;
 		AudioPreview m_AudioPreview;
 		AssetHandle m_Shown = UUID::Null(); // The asset drawn last: the preview voice stops when another one is inspected

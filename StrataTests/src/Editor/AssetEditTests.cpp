@@ -54,8 +54,10 @@ namespace
 			return result;
 		}
 
-		std::vector<uint8_t> ReadFile() const
+		// The file once the saves in flight are written (edits save in the background).
+		std::vector<uint8_t> ReadFile()
 		{
+			Context.GetDocumentSaver().FinishAll();
 			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(RedFile);
 			REQUIRE(bytes);
 			return *bytes;
@@ -143,13 +145,13 @@ TEST_SUITE("Editor.Material")
 		CHECK(harness.ReadFile() == after);
 		CHECK(harness.Loaded().Metallic == 1.0f);
 
-		// An unloaded material only gets its file: it reads it when it is next used.
+		// An unloaded material gets the edit as its loaded object too: until the file is written, a load would read the older one.
 		harness.Run("edit.undo");
 		AssetManager::GetActive()->UnloadAsset(harness.Red);
 		harness.Run("edit.redo");
+		CHECK(AssetManager::GetAssetState(harness.Red) == AssetState::Ready);
+		CHECK(harness.Loaded().Metallic == 1.0f);
 		CHECK(harness.ReadFile() == after);
-		CHECK(AssetManager::GetAssetState(harness.Red) == AssetState::Unloaded);
-		CHECK(AssetManager::LoadAssetSync<Material>(harness.Red)->GetProperties().Metallic == 1.0f);
 	}
 
 	TEST_CASE("A 60-step slider drag is one undo step")
@@ -245,7 +247,7 @@ TEST_SUITE("Editor.Material")
 		CHECK_FALSE(harness.Context.IsSceneModified());
 
 		// Closing the project ends its history; steps of a closed project's manager would do nothing.
-		AssetDocumentAction orphan(*harness.Context.GetAssetManager(), harness.Red, "Orphan", harness.ReadFile(), harness.ReadFile());
+		AssetDocumentAction orphan(harness.Context, harness.Red, "Orphan", harness.ReadFile(), harness.ReadFile());
 		harness.Context.CloseProject();
 		std::string error;
 		CHECK_FALSE(orphan.Execute(&error));

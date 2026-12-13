@@ -6,6 +6,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
+#include "Editor/ParticleSystemEdit.h"
 #include "Editor/ThumbnailCache.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/ClipTimelinePanel.h"
@@ -422,6 +423,71 @@ namespace Strata
 			create(false);
 	}
 
+	void ContentBrowserPanel::DrawEffectMenu(EditorPanelContext& panelContext, EditorAssetManager& assets, std::string_view probePrefix)
+	{
+		// Empty first, set apart from the presets.
+		const bool empty = ImGui::MenuItem("Empty");
+		UI::ItemProbe::Record(fmt::format("{}.Empty", probePrefix));
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			ImGui::SetTooltip("One emitter with a spawn rate, a shape and its initial values, to build on (vfx.create)");
+		if (empty)
+			CreateEffect(panelContext, assets, "Empty");
+		ImGui::Separator();
+		for (const std::string_view preset : ParticleSystemEdit::GetPresetNames())
+		{
+			if (preset == "Empty")
+				continue;
+			const std::string label(preset);
+			const bool chosen = ImGui::MenuItem(label.c_str());
+			UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, preset));
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+				ImGui::SetTooltip("A fresh copy of the preset, to change without changing other effects (vfx.create)");
+			if (chosen)
+				CreateEffect(panelContext, assets, preset);
+		}
+	}
+
+	void ContentBrowserPanel::CreateEffect(EditorPanelContext& panelContext, EditorAssetManager& assets, std::string_view preset)
+	{
+		// "Particle Effect", "Particle Effect 2", ... for Empty, "Fire", "Fire 2", ... for a preset.
+		const std::string name = preset == "Empty" ? std::string("Particle Effect") : std::string(preset);
+		const std::string path = CommandUtils::MakeUniqueAssetPath(assets, m_View.GetFolder(), name, ".stparticles", name);
+		const Ref<CreatedEffect> created = CreateRef<CreatedEffect>();
+		created->ProjectGeneration = panelContext.Context.GetProjectGeneration();
+		m_CreatedEffect = created;
+		panelContext.Runner.Run(panelContext.Context, panelContext.Commands, "vfx.create", { { "path", path }, { "preset", preset } },
+			[created](const EditorCommandResult& result)
+			{
+				created->Done = true;
+				if (result.Success && result.Value.is_object())
+					created->Handle = UUIDFromJson(result.Value.value("asset", nlohmann::json())).value_or(UUID::Null());
+			}, CommandOrigin { CommandSource::UI });
+	}
+
+	void ContentBrowserPanel::FollowCreatedEffect(EditorPanelContext& panelContext)
+	{
+		if (!m_CreatedEffect || !m_CreatedEffect->Done)
+			return;
+		const CreatedEffect created = *m_CreatedEffect;
+		m_CreatedEffect.reset();
+		EditorAssetManager* assets = panelContext.Context.GetAssetManager();
+		if (!assets || !created.Handle.IsValid() || created.ProjectGeneration != panelContext.Context.GetProjectGeneration())
+			return;
+		const std::optional<AssetMetadata> metadata = assets->GetMetadata(created.Handle);
+		if (!metadata)
+			return;
+		AssetBrowserItem effect;
+		effect.Kind = AssetBrowserItemKind::Asset;
+		effect.Handle = created.Handle;
+		effect.Type = AssetType::ParticleSystem;
+		effect.Name = AssetBrowserView::GetFileName(metadata->Path);
+		effect.Path = metadata->Path;
+		Select(panelContext.Context, effect);
+		m_Revealed = created.Handle;
+		m_ScrollToRevealed = true;
+		BeginRename(effect);
+	}
+
 	void ContentBrowserPanel::CreateMaterial(EditorPanelContext& panelContext, EditorAssetManager& assets)
 	{
 		// "Material", "Material 2", ...: made, selected (the Asset tab shows it) and renamed in place, like a new folder.
@@ -476,7 +542,7 @@ namespace Strata
 			// Sub-assets go with their file; one already there stays.
 			if (metadata && !metadata->IsSubAsset() && !metadata->IsBuiltin() && AssetBrowserView::GetParentFolder(metadata->Path) != folder)
 			{
-				RunEditorCommand(context, commands, "asset.move", { { "asset", UUIDToJson(dropped) },
+				RunEditorCommandDeferred(panelContext.Runner, context, commands, "asset.move", { { "asset", UUIDToJson(dropped) },
 					{ "path", JoinPath(folder, AssetBrowserView::GetFileName(metadata->Path)) } });
 			}
 		}
@@ -485,7 +551,7 @@ namespace Strata
 			const std::string moved(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize));
 			const std::string destination = JoinPath(folder, AssetBrowserView::GetFileName(moved));
 			if (moved != folder && AssetBrowserView::GetParentFolder(moved) != folder)
-				RunEditorCommand(context, commands, "asset.moveFolder", { { "path", moved }, { "to", destination } });
+				RunEditorCommandDeferred(panelContext.Runner, context, commands, "asset.moveFolder", { { "path", moved }, { "to", destination } });
 		}
 		// Entities dragged from the Hierarchy become a prefab in the folder, named after the first, which they are an instance of
 		// (the window asks first when that drops another prefab's links).
@@ -524,12 +590,29 @@ namespace Strata
 	// Drawing
 	////////////////////////////////////////////////////////////////////////////////
 
+	void ContentBrowserPanel::FollowFolderRename()
+	{
+		if (!m_FolderRename || !m_FolderRename->Ended)
+			return;
+		const Ref<FolderRename> rename = std::move(m_FolderRename);
+		m_FolderRename = nullptr;
+		if (!rename->Moved)
+			return;
+		if (m_SelectedFolder == rename->From)
+			m_SelectedFolder = rename->To;
+		// The open folder follows when it was the renamed one or inside it.
+		const std::string& open = m_View.GetFolder();
+		if (open == rename->From || open.starts_with(rename->From + "/"))
+			m_View.SetFolder(rename->To + open.substr(rename->From.size()));
+	}
+
 	void ContentBrowserPanel::OnImGuiRender(EditorPanelContext& panelContext)
 	{
 		EditorContext& context = panelContext.Context;
 		m_ItemRects.clear();
 		m_FolderRects.clear();
 		EditorAssetManager* assets = context.GetAssetManager();
+		FollowCreatedEffect(panelContext);
 		if (!assets)
 		{
 			m_View.Update(nullptr);
@@ -553,6 +636,7 @@ namespace Strata
 		}
 		if (m_View.Update(assets))
 			RebuildLabels();
+		FollowFolderRename();
 
 		// An item pressed in an earlier frame shows in the Asset tab once the button is up, unless the press began a drag.
 		if (m_InspectOnRelease.IsValid())
@@ -606,7 +690,7 @@ namespace Strata
 
 		HandleShortcuts(panelContext);
 		DrawRenamePopup(panelContext);
-		m_DeleteDialog.Draw(context, panelContext.Commands);
+		m_DeleteDialog.Draw(context, panelContext.Commands, panelContext.Runner);
 	}
 
 	void ContentBrowserPanel::DrawToolbar(EditorPanelContext& panelContext, EditorAssetManager& assets)
@@ -628,7 +712,7 @@ namespace Strata
 		const float right = UI::GetToolbarButtonWidth(Icons::Plus, "New") + UI::GetToolbarButtonWidth(Icons::Import, "Import") + style.ItemSpacing.x;
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - right));
-		if (UI::ToolbarButton("ContentBrowser.New", Icons::Plus, "New", "Make a folder, a material, an animation graph, a world or a script"))
+		if (UI::ToolbarButton("ContentBrowser.New", Icons::Plus, "New", "Make a folder, a material, a particle effect, an animation graph, a world or a script"))
 			ImGui::OpenPopup("ContentBrowser.NewMenu");
 		if (ImGui::BeginPopup("ContentBrowser.NewMenu"))
 		{
@@ -636,6 +720,13 @@ namespace Strata
 			UI::ItemProbe::Record("ContentBrowser.New.Folder");
 			const bool material = ImGui::MenuItem((std::string(Icons::Palette) + "  Material").c_str());
 			UI::ItemProbe::Record("ContentBrowser.New.Material");
+			const bool effectMenu = ImGui::BeginMenu((std::string(Icons::Flame) + "  Particle Effect").c_str());
+			UI::ItemProbe::Record("ContentBrowser.New.Effect");
+			if (effectMenu)
+			{
+				DrawEffectMenu(panelContext, assets, "ContentBrowser.New.Effect");
+				ImGui::EndMenu();
+			}
 			const bool graph = ImGui::MenuItem((std::string(Icons::Workflow) + "  Animation Graph").c_str());
 			UI::ItemProbe::Record("ContentBrowser.New.AnimationGraph");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
@@ -1264,6 +1355,11 @@ namespace Strata
 			if (EditorAssetManager* assets = context.GetAssetManager())
 				CreateMaterial(panelContext, *assets);
 		}
+		if (EditorAssetManager* assets = context.GetAssetManager(); assets && ImGui::BeginMenu((std::string(Icons::Flame) + "  New Particle Effect").c_str()))
+		{
+			DrawEffectMenu(panelContext, *assets, "ContentBrowser.Background.Effect");
+			ImGui::EndMenu();
+		}
 		if (ImGui::MenuItem((std::string(Icons::Workflow) + "  New Animation Graph").c_str()))
 		{
 			if (EditorAssetManager* assets = context.GetAssetManager())
@@ -1365,22 +1461,26 @@ namespace Strata
 			{
 				if (const std::optional<AssetMetadata> metadata = context.GetAssetManager() ? context.GetAssetManager()->GetMetadata(m_RenameAsset) : std::nullopt)
 				{
-					RunEditorCommand(context, panelContext.Commands, "asset.move", { { "asset", UUIDToJson(m_RenameAsset) },
+					RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "asset.move", { { "asset", UUIDToJson(m_RenameAsset) },
 						{ "path", JoinPath(AssetBrowserView::GetParentFolder(metadata->Path), m_RenameText) } });
 				}
 			}
 			else if (!m_RenameFolder.empty())
 			{
 				const std::string destination = JoinPath(AssetBrowserView::GetParentFolder(m_RenameFolder), m_RenameText);
-				if (destination != m_RenameFolder && !RunEditorCommand(context, panelContext.Commands, "asset.moveFolder", { { "path", m_RenameFolder },
-					{ "to", destination } }).is_null())
+				if (destination != m_RenameFolder)
 				{
-					if (m_SelectedFolder == m_RenameFolder)
-						m_SelectedFolder = destination;
-					// The open folder follows when it was the renamed one or inside it.
-					const std::string& open = m_View.GetFolder();
-					if (open == m_RenameFolder || open.starts_with(m_RenameFolder + "/"))
-						m_View.SetFolder(destination + open.substr(m_RenameFolder.size()));
+					// The selection and the open folder follow once it moved (it waits for asset edits being saved).
+					const Ref<FolderRename> rename = m_FolderRename = CreateRef<FolderRename>(FolderRename { m_RenameFolder, destination });
+					panelContext.Runner.Run(context, panelContext.Commands, "asset.moveFolder", { { "path", m_RenameFolder }, { "to", destination } },
+						[rename](const EditorCommandResult& result)
+						{
+							rename->Ended = true;
+							rename->Moved = result.Success;
+							if (!result.Success && result.ErrorKind != EditorCommandError::Cancelled)
+								ST_ERROR("asset.moveFolder: {}", result.Error);
+						}, CommandOrigin { CommandSource::UI });
+					FollowFolderRename();
 				}
 			}
 			ImGui::CloseCurrentPopup();

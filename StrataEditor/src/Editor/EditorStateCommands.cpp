@@ -609,7 +609,7 @@ namespace Strata
 			"step back to the saved scene (a world's changes wait until the cells they name are loaded, and go back into them); the scene stays "
 			"modified (save it to keep the changes). It refuses when the scene file changed since "
 			"the changes were made (applicable false), while playing, while a scene is being opened (scene.loadStatus), and while the edited "
-			"scene has unsaved changes it would discard unless force is true; it waits for saves in flight (scene.save) first. discard: moves "
+			"scene has unsaved changes it would discard unless force is true; it waits for saves in flight (scene.save, asset edits) first. discard: moves "
 			"the data to "
 			".strata/Recovery/Discarded, where it is not offered again. Returns {recovered | discarded: id, ...}; apply also scene, sceneName, "
 			"entities (how many it restored or removed) and discardedChanges.",

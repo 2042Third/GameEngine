@@ -374,12 +374,14 @@ TEST_SUITE("Editor.Keymap")
 			{ "timeline.play", "Space" }, { "timeline.previousFrame", "Left" }, { "timeline.nextFrame", "Right" }, { "timeline.delete", "Delete" },
 			{ "contentBrowser.parentFolder", "Backspace" }, { "contentBrowser.delete", "Delete" }, { "contentBrowser.rename", "F2" },
 			{ "graph.delete", "Delete" }, { "graph.copy", "Ctrl+C" }, { "graph.paste", "Ctrl+V" }, { "graph.frameAll", "F" }, { "graph.addNode", "Shift+A" },
+			{ "curve.delete", "Delete" }, { "curve.frameAll", "F" }, { "curve.addPoint", "Ctrl+LeftClick" }, { "curve.pan", "Any+MiddleDrag" },
+			{ "curve.zoom", "Wheel" }, { "curve.zoomHorizontal", "Ctrl+Wheel" }, { "curve.zoomVertical", "Alt+Wheel" },
 			{ "performance.pause", "Space" }, { "inspector.copyValue", "Ctrl+C" }, { "inspector.pasteValue", "Ctrl+V" },
 			{ "inspector.resetValue", "Backspace" } };
 		// Blender's where they differ: Play on F5 (its Ctrl+P parents), Redo shown as Ctrl+Shift+Z, Shift+click toggles, X deletes,
 		// A selects all, the middle button navigates (Alt+left emulates it), G/R/S transform at once instead of picking gizmos
 		// (Shift+Space's tool menu picks them), Shift+D duplicates and grabs, Alt+G/R/S clear, Shift+Tab toggles snapping, Alt+A
-		// deselects, Ctrl+P and Alt+P parent and clear the parent.
+		// deselects, Ctrl+P and Alt+P parent and clear the parent; in the curve editors X deletes and Home frames, as its Graph Editor.
 		const std::map<std::string, std::string> blender = {
 			{ "editor.play", "F5" }, { "edit.redo", "Ctrl+Shift+Z, Ctrl+Y" }, { "viewport.selectExtend", "" },
 			{ "viewport.selectToggle", "Shift+LeftClick" }, { "selection.delete", "Delete, X" },
@@ -388,7 +390,8 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.zoomDrag", "Ctrl+MiddleDrag" }, { "viewport.toggleSnap", "Shift+Tab" }, { "viewport.toolMenu", "Shift+Space" }, { "viewport.pivotMenu", "Period" },
 			{ "viewport.modalMove", "G" }, { "viewport.modalRotate", "R" }, { "viewport.modalScale", "S" }, { "viewport.duplicateMove", "Shift+D" },
 			{ "viewport.clearTranslation", "Alt+G" }, { "viewport.clearRotation", "Alt+R" }, { "viewport.clearScale", "Alt+S" },
-			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" } };
+			{ "selection.deselectAll", "Alt+A" }, { "selection.parentToActive", "Ctrl+P" }, { "selection.clearParent", "Alt+P" },
+			{ "curve.delete", "X, Delete" }, { "curve.frameAll", "Home, F" } };
 		// The actions a preset leaves without chords, on purpose: what the preset does instead is in the comments above. Any
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {

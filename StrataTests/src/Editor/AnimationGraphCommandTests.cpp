@@ -66,6 +66,8 @@ namespace
 		{
 			const std::optional<UUID> handle = UUIDFromJson(nlohmann::json(controller));
 			REQUIRE(handle);
+			// Edits save their files in the background: the file once they are written.
+			Context.GetDocumentSaver().FinishAll();
 			std::ifstream file(Context.GetAssetManager()->GetAbsolutePath(*handle), std::ios::binary);
 			REQUIRE(file);
 			return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());

@@ -151,6 +151,7 @@ namespace Strata::EditorKeymapSettings
 			case KeymapScope::Graph:             return "Animation graph";
 			case KeymapScope::Performance:       return "Performance panel";
 			case KeymapScope::Inspector:         return "Inspector";
+			case KeymapScope::Curve:             return "Curve and gradient editors";
 		}
 		return "Everywhere";
 	}

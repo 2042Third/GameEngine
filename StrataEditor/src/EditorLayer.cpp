@@ -12,6 +12,7 @@
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
+#include "Editor/VFXPreview.h"
 #include "Panels/ActivityPanel.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/AssetInspectorPanel.h"
@@ -1307,6 +1308,9 @@ namespace Strata
 			return true;
 		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
 		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
+			return true;
+		// A playing effect preview steps at the scene's rate: at the idle rate it would stutter.
+		if (const VFXPreview* preview = m_Context.FindVFXPreview(); preview && preview->IsAnimating() && !m_Context.IsPlaying())
 			return true;
 		if (m_Context.IsPlaying())
 		{
@@ -2661,8 +2665,9 @@ namespace Strata
 		const bool clicked = UI::Pill("Status.Saving", Icons::Save, StatusPillText(Icons::Save, text, compact), UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
 		{
-			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits made meanwhile stay unsaved. "
-				"Closing the project or the editor waits for the save. Click to see it in the Activity panel.");
+			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits of the scene made meanwhile "
+				"stay unsaved, edits of assets are saved after it. Closing the project or the editor waits for the save. Click to see it in the "
+				"Activity panel.");
 		}
 		if (clicked)
 			m_Panels.Focus(EditorPanels::c_Activity);

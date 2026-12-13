@@ -1,5 +1,6 @@
 #include "Editor/PrefabSync.h"
 
+#include "Editor/AssetEdit.h"
 #include "Editor/EditorContext.h"
 #include "Editor/SceneEdit.h"
 
@@ -57,7 +58,7 @@ namespace Strata
 	namespace PrefabSyncUtils
 	{
 
-		std::optional<nlohmann::json> ReadTemplate(EditorAssetManager& assets, AssetHandle prefab, std::string* outError)
+		std::optional<nlohmann::json> ReadTemplate(const EditorContext& context, AssetHandle prefab, std::string* outError)
 		{
 			auto fail = [outError](std::string message) -> std::optional<nlohmann::json>
 			{
@@ -66,13 +67,19 @@ namespace Strata
 				return std::nullopt;
 			};
 
-			const AssetType type = assets.GetAssetType(prefab);
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (!assets)
+				return fail("No project is open");
+			const AssetType type = assets->GetAssetType(prefab);
 			const char* key = type == AssetType::Prefab ? "Prefab" : type == AssetType::Model ? "Model" : nullptr;
 			if (!key)
 				return fail(fmt::format("{} is no prefab or model of the project", prefab.ToString()));
 			std::vector<uint8_t> data;
 			std::string error;
-			if (!assets.ReadStoredData(prefab, data, &error))
+			// A prefab is read as it is being saved (what a save in flight writes into its file), so that the sync never takes
+			// the older file for a change, and not while the edited scene's save writes it from its snapshot. A model's file is
+			// its import's source, which no save writes.
+			if (type == AssetType::Prefab ? !AssetEdit::ReadDocument(context, prefab, data, &error) : !assets->ReadStoredData(prefab, data, &error))
 				return fail(error);
 			std::optional<nlohmann::json> document = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), &error);
 			const nlohmann::json* snapshot = document ? JsonUtils::Find(*document, key) : nullptr;
@@ -168,7 +175,7 @@ namespace Strata
 				if (readOne)
 					continue;
 				readOne = true;
-				std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(*assets, prefab);
+				std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, prefab);
 				found = m_Baselines.emplace(prefab, Baseline { snapshot ? std::move(*snapshot) : nlohmann::json(), revision }).first;
 			}
 			// Once per prefab and scene, with the first look at it: instances that missed a change of it while their scene was
@@ -183,7 +190,7 @@ namespace Strata
 				continue;
 			found->second.SourceRevision = revision;
 			std::string error;
-			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(*assets, prefab, &error);
+			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, prefab, &error);
 			if (!snapshot)
 			{
 				ST_WARN("The prefab {} changed but cannot be read, so its instances keep their values: {}", prefab.ToString(), error);
@@ -220,7 +227,7 @@ namespace Strata
 			const uint64_t revision = assets->GetSourceRevisions(prefab).Current;
 			if (revision == 0)
 				continue; // No asset of the project (deleted, a built-in)
-			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(*assets, prefab);
+			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, prefab);
 			Baseline& baseline = m_Baselines.insert_or_assign(prefab, Baseline { snapshot ? std::move(*snapshot) : nlohmann::json(), revision }).first->second;
 			baseline.CaughtUp = true;
 			const auto found = rootsByPrefab.find(prefab);
@@ -390,7 +397,7 @@ namespace Strata
 			EditorAssetManager* assets = context.GetAssetManager();
 			if (!assets)
 				return nullptr;
-			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(*assets, prefab);
+			std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, prefab);
 			if (!snapshot)
 				return nullptr;
 			found = m_Baselines.emplace(prefab, Baseline { std::move(*snapshot), assets->GetSourceRevisions(prefab).Current }).first;

@@ -236,6 +236,10 @@ TEST_SUITE("Editor.Saves")
 		REQUIRE(fresh.IsValid());
 		const AssetHandle material = project.Manager->ReserveNativeAsset("Materials/Index.stmat", UUID::Null(), &error);
 		REQUIRE(material.IsValid());
+		// A reserved place names its handle; others name none.
+		CHECK(project.Manager->FindReservedAsset("Cells/C.stscene") == fresh);
+		CHECK_FALSE(project.Manager->FindReservedAsset("Cells/D.stscene").IsValid());
+		CHECK_FALSE(project.Manager->FindReservedAsset("../Outside.stscene").IsValid());
 		// Reserved places and handles are nobody else's.
 		CHECK_FALSE(project.Manager->ReserveNativeAsset("Cells/B.stscene", UUID::Null(), &error).IsValid());
 		CHECK_FALSE(project.Manager->ReserveNativeAsset("Cells/Other.stscene", given, &error).IsValid());
@@ -297,6 +301,7 @@ TEST_SUITE("Editor.Saves")
 		CHECK(project.Manager->GetAssetType(given) == AssetType::Scene);
 		CHECK(project.Manager->GetAssetType(material) == AssetType::Material);
 		CHECK(project.Manager->GetReservedPath(given).empty());
+		CHECK_FALSE(project.Manager->FindReservedAsset("Cells/C.stscene").IsValid());
 		CHECK(project.Manager->HasFolder("Cells"));
 		const std::optional<std::string> meta = FileSystem::ReadText(project.Assets / "Cells" / "B.stscene.meta");
 		REQUIRE(meta.has_value());
@@ -426,6 +431,74 @@ TEST_SUITE("Editor.Saves")
 		CHECK(statusB.State == DocumentSaveState::Done);
 		// The newest version is on disk.
 		CHECK(ReadEntityIDs(project.Assets / "Scenes" / "Queued.stscene").size() == 3);
+	}
+
+	TEST_CASE("The pending document of an asset is the bytes of the newest request, and asset edits and scene saves never replace each other")
+	{
+		GatedJobSystem jobs;
+		SaveProject project("SaverPending");
+		const std::string original = MaterialDocument(glm::vec4(1.0f));
+		std::string error;
+		const AssetHandle material = project.Manager->CreateNativeAsset("Materials/M.stmat",
+			std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(original.data()), original.size()), &error);
+		REQUIRE_MESSAGE(material.IsValid(), error);
+		const AssetHandle scene = project.CreateScene("Scenes/Pending.stscene", "Pending");
+		DocumentSaver saver;
+		saver.SetAssetManager(project.Manager);
+		auto submit = [&](DocumentSaveKind kind, const std::string& document)
+		{
+			DocumentSaveRequest request;
+			request.Kind = kind;
+			request.Label = "Materials/M.stmat";
+			DocumentSaveItem& item = request.Items.emplace_back();
+			item.Asset = material;
+			item.Document = document;
+			const uint64_t id = saver.Submit(std::move(request), {}, &error);
+			REQUIRE_MESSAGE(id != 0, error);
+			return id;
+		};
+		const std::string red = MaterialDocument(glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+		const std::string green = MaterialDocument(glm::vec4(0.0f, 1.0f, 0.0f, 1.0f));
+		const std::string blue = MaterialDocument(glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+		const std::string white = MaterialDocument(glm::vec4(0.9f, 0.9f, 0.9f, 1.0f));
+		CHECK(saver.FindPendingDocument(material) == nullptr);
+		{
+			BackgroundGate gate;
+			submit(DocumentSaveKind::AssetEdit, red);
+			REQUIRE(saver.FindPendingDocument(material));
+			CHECK(*saver.FindPendingDocument(material) == red);
+			// Queued: the newest request is what the file will hold.
+			const uint64_t edit = submit(DocumentSaveKind::AssetEdit, green);
+			CHECK(*saver.FindPendingDocument(material) == green);
+			// A request of the scene's kind for the same document queues apart, never replacing the edit (nor the other way).
+			const uint64_t index = submit(DocumentSaveKind::Scene, blue);
+			CHECK(saver.GetActiveStatuses().size() == 3);
+			CHECK(saver.GetStatus(edit)->WrittenID == edit);
+			CHECK(*saver.FindPendingDocument(material) == blue);
+			// A newer edit replaces the queued edit in its place, before the scene's request: the file ends with the latter.
+			const uint64_t newer = submit(DocumentSaveKind::AssetEdit, white);
+			CHECK(saver.GetStatus(edit)->WrittenID == newer);
+			CHECK(saver.GetStatus(index)->WrittenID == index);
+			CHECK(saver.GetActiveStatuses().size() == 3);
+			CHECK(*saver.FindPendingDocument(material) == blue);
+			CHECK(saver.IsSaving(DocumentSaveKind::AssetEdit));
+			CHECK(saver.IsSaving(DocumentSaveKind::Scene));
+
+			// Written from a snapshot: saving, with no bytes to read yet.
+			const Ref<Scene> edited = CreateRef<Scene>("Pending");
+			DocumentSaveRequest snapshot;
+			snapshot.Snapshot = Scene::Copy(edited, SceneCopyOptions { true });
+			snapshot.Label = "Pending";
+			snapshot.Items.emplace_back().Asset = scene;
+			REQUIRE(saver.Submit(std::move(snapshot), {}, &error) != 0);
+			CHECK(saver.IsSaving(scene));
+			CHECK(saver.FindPendingDocument(scene) == nullptr);
+		}
+		saver.FinishAll();
+		CHECK_FALSE(saver.IsSaving(DocumentSaveKind::AssetEdit));
+		CHECK_FALSE(saver.IsSaving(DocumentSaveKind::Scene));
+		CHECK(saver.FindPendingDocument(material) == nullptr);
+		CHECK(FileSystem::ReadText(project.Assets / "Materials" / "M.stmat") == blue);
 	}
 
 	TEST_CASE("The file watcher neither searches nor reloads a document its own save wrote")

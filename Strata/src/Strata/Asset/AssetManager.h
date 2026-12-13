@@ -496,8 +496,9 @@ namespace Strata
 
 		// Changes whenever an asset object is published, replaced or dropped (a load or reload finished, a memory asset was
 		// added, an asset was unloaded, evicted or unregistered), when an asset without a loaded object is reloaded (its
-		// source changed: see ReloadAsset) and when the bounds recorded for an asset change (GetBounds), so that caches of
-		// data derived from assets can check cheaply whether to revalidate.
+		// source changed: see ReloadAsset), when an asset's stored form is rewritten (PublishStoredFormChange) and when the
+		// bounds recorded for an asset change (GetBounds), so that caches of data derived from assets can check cheaply
+		// whether to revalidate.
 		uint64_t GetContentVersion() const { return m_ContentVersion.load(std::memory_order_acquire); }
 		// Appends the handles of the assets whose objects changed after content version `sinceVersion` (a handle may appear
 		// more than once), so that such caches revalidate only what changed. Returns false, appending nothing, if the
@@ -611,6 +612,10 @@ namespace Strata
 		void UpdateAssetMetadata(const AssetMetadata& metadata);
 		// Records how many bytes loading the asset reads (AssetMetadata::StoredSize).
 		void SetStoredSize(AssetHandle handle, uint64_t storedSize);
+		// Publishes a content change (GetContentChanges) for a registered asset whose stored form was rewritten without a
+		// reload (a document written in the background after its object was published): caches keyed by the stored form
+		// (thumbnails) learn that it changed. Does nothing for unknown assets.
+		void PublishStoredFormChange(AssetHandle handle);
 	private:
 		// An asset's place in the recency orders (m_RecencyOrders): the frame of its latest request, then the order of
 		// requests within a frame. Ascending order is least recently requested first.

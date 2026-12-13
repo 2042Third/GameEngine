@@ -948,6 +948,13 @@ namespace Strata
 			it->second.Metadata.StoredSize = storedSize;
 	}
 
+	void AssetManagerBase::PublishStoredFormChange(AssetHandle handle)
+	{
+		std::scoped_lock<std::mutex> lock(m_Mutex);
+		if (m_Entries.contains(handle))
+			PublishContentChange(handle);
+	}
+
 	void AssetManagerBase::UpdateStreamingLimits()
 	{
 		AssetStreamingLimits limits;

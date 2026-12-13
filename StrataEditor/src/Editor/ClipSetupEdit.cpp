@@ -57,10 +57,11 @@ namespace Strata
 					EditorCommandError::InvalidParameters);
 				return std::nullopt;
 			}
-			// The file, not the loaded asset: a timeline drag may be previewing other data there, which an edit must not save.
+			// The saved document (the file, or what a save in flight writes into it), not the loaded asset: a timeline drag may be
+			// previewing other data there, which an edit must not save.
 			std::vector<uint8_t> document;
 			std::string error;
-			if (!AssetEdit::ReadDocument(*assets, setup, document, &error))
+			if (!AssetEdit::ReadDocument(context, setup, document, &error))
 			{
 				Fail(outError, outErrorKind, error, EditorCommandError::Failed);
 				return std::nullopt;
@@ -132,7 +133,7 @@ namespace Strata
 			if (!document)
 				return Fail(outError, outErrorKind, fmt::format("Invalid clip setup: {}", error), EditorCommandError::InvalidParameters);
 			std::vector<uint8_t> before;
-			if (!AssetEdit::ReadDocument(*assets, setup, before, &error))
+			if (!AssetEdit::ReadDocument(context, setup, before, &error))
 				return Fail(outError, outErrorKind, error, EditorCommandError::Failed);
 			std::vector<uint8_t> after(document->begin(), document->end());
 			// The same data in another form (a document written by hand) is no change either: the file keeps its form.
@@ -147,9 +148,9 @@ namespace Strata
 					return Fail(outError, outErrorKind, error, EditorCommandError::Failed);
 				return true;
 			}
-			if (!AssetEdit::ApplyDocument(*assets, setup, after, &error))
+			if (!AssetEdit::SaveDocument(context, setup, after, &error))
 				return Fail(outError, outErrorKind, error, EditorCommandError::Failed);
-			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(*assets, setup, name, std::move(before), std::move(after), mergeKey));
+			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(context, setup, name, std::move(before), std::move(after), mergeKey));
 			return true;
 		}
 

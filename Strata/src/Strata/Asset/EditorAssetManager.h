@@ -361,13 +361,17 @@ namespace Strata
 		void ReleaseNativeAssetReservation(AssetHandle handle);
 		// The reserved path of a handle (empty when it is not reserved).
 		std::string GetReservedPath(AssetHandle handle) const;
+		// The handle reserved for a path (relative to the asset directory), or null when nothing is being written there.
+		AssetHandle FindReservedAsset(std::string_view relativePath) const;
 		// Claims the file of an engine-native asset of the project, or of a reserved one, for a background write. Null, with
 		// the reason, for any other handle. Main thread.
 		Ref<DocumentWriteClaim> ClaimDocumentWrite(AssetHandle handle, std::string* outError = nullptr);
 		// Makes what a background write wrote (DocumentWriteClaim::Commit) the asset's state, without reading the disk: a
 		// new asset is registered with its reserved handle; an existing one takes the file's size and time (so the file
 		// watcher's report of the write is no news); both record the references the writer collected and get their stored
-		// size. Loaded copies are reloaded when asked (WrittenDocument::Reload). Releases the claim. Main thread.
+		// size. Loaded copies are reloaded when asked (WrittenDocument::Reload); otherwise an existing asset publishes a
+		// content change (PublishStoredFormChange), so that what is derived from its file (thumbnails) follows it. Releases
+		// the claim. Main thread.
 		void PublishWrittenDocument(const WrittenDocument& written);
 		// Moves or renames an asset (and its .meta) within the asset directory; the handle does not change. Never waits for
 		// an import: an import of the asset that is queued or running is cancelled before the file moves and runs again at

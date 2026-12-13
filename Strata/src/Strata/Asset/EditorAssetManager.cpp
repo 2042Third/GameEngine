@@ -3923,6 +3923,16 @@ namespace Strata
 		return it != m_Reservations.end() ? it->second.Path : std::string();
 	}
 
+	AssetHandle EditorAssetManager::FindReservedAsset(std::string_view relativePath) const
+	{
+		const std::string relative = ToRelative(ToAbsolute(relativePath));
+		if (relative.empty())
+			return UUID::Null();
+		std::scoped_lock<std::mutex> lock(m_SourceMutex);
+		auto it = m_ReservedPaths.find(relative);
+		return it != m_ReservedPaths.end() ? it->second : UUID::Null();
+	}
+
 	Ref<EditorAssetManager::DocumentWriteClaim> EditorAssetManager::ClaimDocumentWrite(AssetHandle handle, std::string* outError)
 	{
 		Ref<DocumentWriteClaim> claim(new DocumentWriteClaim());
@@ -4082,6 +4092,8 @@ namespace Strata
 		RecordReferences(handle, written.References, std::nullopt);
 		if (written.Reload && !registered)
 			ReloadAsset(handle);
+		else if (!registered)
+			PublishStoredFormChange(handle); // Its object may have been published before the file was written (asset edits)
 		written.Claim->Release();
 	}
 

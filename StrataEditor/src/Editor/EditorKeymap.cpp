@@ -120,6 +120,7 @@ namespace Strata
 			case KeymapScope::Graph:             return "graph";
 			case KeymapScope::Performance:       return "performance";
 			case KeymapScope::Inspector:         return "inspector";
+			case KeymapScope::Curve:             return "curve";
 		}
 		return "global";
 	}

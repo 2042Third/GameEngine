@@ -75,6 +75,7 @@ namespace Strata
 	struct WorldSavedDocument;
 	struct WorldSavePlan;
 	class EditorWorld;
+	class VFXPreview;
 
 	enum class SceneState : uint8_t
 	{
@@ -311,6 +312,9 @@ namespace Strata
 		// scene starts without requests); Update advances it.
 		AnimationPreview& GetAnimationPreview();
 		AnimationPreview* FindAnimationPreview() const { return m_AnimationPreview.get(); }
+		// The particle effect preview of the edited scene (VFXPreview): the selected effects play in the Scene views while it
+		// is edited. Made with every edited scene; Update advances it while the scene is edited.
+		VFXPreview* FindVFXPreview() const { return m_VFXPreview.get(); }
 		// What assets draw around their origin (asset.info's bounds), cached per content stamp.
 		AssetBounds& GetAssetBounds() { return m_AssetBounds; }
 		// The animation graph debugger: the animator the graph editor debugs while the game runs, and the recordings of
@@ -539,6 +543,9 @@ namespace Strata
 		// finished exports, recovery data on offer.
 		EditorNotifications& GetNotifications() { return m_Notifications; }
 		const EditorNotifications& GetNotifications() const { return m_Notifications; }
+		// Tells the person that a save failed (a notification naming the asset, the console shown): the edited scene's, a
+		// world's, and the background saves of asset edits (AssetEdit::SaveDocument).
+		void NotifySaveFailed(const std::string& label, const std::string& error, AssetHandle asset);
 		// Posts that the command running now moved `path` (an asset, or a folder with `assets` assets) to the project's trash,
 		// when an agent or a command script runs it: the person did not see it go. It names who did it and that undo
 		// restores it, as a warning when references to it were left missing (`force`). The person's own deletes post nothing.
@@ -799,8 +806,6 @@ namespace Strata
 		void OnWorldIndexSaved(const DocumentSaveStatus& status, uint64_t save, AssetHandle handle, const RecoverySaveToken* token, std::string baseHash);
 		// Marks the edited world saved as of `savePoint` and lets the recovery journal follow the persistent scene's document.
 		void MarkWorldSaved(const UndoStack::SavePoint& savePoint, AssetHandle handle, const RecoverySaveToken& token, std::string baseHash);
-		// Tells the person that a save failed (a notification naming the asset, the console shown).
-		void NotifySaveFailed(const std::string& label, const std::string& error, AssetHandle asset);
 		// Blocks until the save ended (SaveScene, SaveSceneAs): false with the reason when it failed.
 		bool WaitForSave(uint64_t id, std::string* outError);
 		void CloseScriptEngine();
@@ -839,6 +844,7 @@ namespace Strata
 
 		Ref<Scene> m_EditScene;
 		Scope<AnimationPreview> m_AnimationPreview; // Of m_EditScene: declared after it, so it goes first
+		Scope<VFXPreview> m_VFXPreview;             // Likewise
 		AssetBounds m_AssetBounds;
 		AnimationDebugger m_AnimationDebugger;
 		uint64_t m_PlaySession = 0;

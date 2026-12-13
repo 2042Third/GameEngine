@@ -105,6 +105,8 @@ namespace
 		// The prefab's file as stored: its entities by name.
 		nlohmann::json ReadPrefabEntity(const std::string& path, const std::string& name)
 		{
+			// Edits save their files in the background: the file once they are written.
+			Context.GetDocumentSaver().FinishAll();
 			const std::optional<std::string> text = FileSystem::ReadText(Directory / "Assets" / FileSystem::FromUTF8(path));
 			REQUIRE(text);
 			const std::optional<nlohmann::json> document = JsonUtils::Parse(*text);

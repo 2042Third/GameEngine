@@ -1,6 +1,7 @@
 #include "Panels/SceneHierarchyPanel.h"
 
 #include "Editor/CommandUtils.h"
+#include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
@@ -193,6 +194,42 @@ namespace Strata
 			RunEditorCommandDeferred(runner, context, commands, "lighting.bakeProbes", { { "entities", { created["entity"] } }, { "untilSettled", true } });
 		}
 
+		// The particle effect presets of the Effects submenu (vfx.addPreset), with their icons.
+		struct EffectPreset
+		{
+			const char* Icon;
+			const char* Name; // ParticleSystemEdit's preset
+		};
+		constexpr EffectPreset c_EffectPresets[] = {
+			{ Icons::Flame, "Fire" }, { Icons::CloudFog, "Smoke" }, { Icons::Sparkles, "Sparks" }, { Icons::Wind, "Dust" }, { Icons::Sparkle, "Empty" } };
+
+		// An entity playing a preset's effect (vfx.addPreset, which reuses the project's asset of the preset while it is unchanged
+		// and else makes a fresh one, taking frames), selected once it is there: under the parent at its origin, or at the top level with
+		// its origin on the surface a preset would rest on (an effect plays around its origin).
+		void CreateEffect(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, std::string_view preset, UUID parent,
+			const std::optional<EditorPlacement::Surface>& at)
+		{
+			nlohmann::json parameters = { { "preset", preset } };
+			if (parent.IsValid())
+				parameters["parent"] = UUIDToJson(parent);
+			else
+			{
+				const glm::vec3 translation = PlacePreset(context, EntityPreset { Icons::Sparkle, "Effect", "Effect", nlohmann::json::object() }, at);
+				parameters["translation"] = { translation.x, translation.y, translation.z };
+			}
+			runner.Run(context, commands, "vfx.addPreset", parameters, [&context](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("vfx.addPreset: {}", result.Error);
+					return;
+				}
+				if (const std::optional<UUID> id = UUIDFromJson(result.Value["id"]))
+					context.Select(*id);
+			}, CommandOrigin { CommandSource::UI });
+		}
+
 		// The game UI's presets (ui.create): under the parent, or under a new canvas when the parent is outside every canvas.
 		const char* GetUIPresetIcon(UIPresetType type)
 		{
@@ -353,6 +390,37 @@ namespace Strata
 				continue;
 			for (const EntityPreset& plain : GetMeshOnlyPresets())
 				drawItem(plain, "Create.MeshOnly");
+			ImGui::EndMenu();
+		}
+
+		// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from.
+		static const std::string s_EffectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
+		const bool effectsOpen = ImGui::BeginMenu(s_EffectsLabel.c_str(), context.HasProject());
+		UI::ItemProbe::Record("Create.Effects", context.HasProject());
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip("%s", context.HasProject() ? "A particle effect from a preset, as the preset looks: the project's Effects/<Preset>.stparticles while it is unchanged, else a "
+				"fresh copy (edit one effect without changing the others)"
+				: "Open a project to add particle effects: they are assets of the project");
+		}
+		if (effectsOpen)
+		{
+			for (const EffectPreset& preset : c_EffectPresets)
+			{
+				const std::string label = fmt::format("{}  {}", preset.Icon, preset.Name);
+				const bool chosen = ImGui::MenuItem(label.c_str());
+				UI::ItemProbe::Record(fmt::format("Create.Effects.{}", preset.Name));
+				if (!chosen)
+					continue;
+				auto action = [&context, &commands, &runner, name = std::string(preset.Name), parent, at]()
+				{
+					CreateEffect(context, commands, runner, name, parent, at);
+				};
+				if (schedule)
+					schedule(std::move(action));
+				else
+					action();
+			}
 			ImGui::EndMenu();
 		}
 
