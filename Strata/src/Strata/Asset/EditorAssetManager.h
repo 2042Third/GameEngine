@@ -361,6 +361,8 @@ namespace Strata
 		void ReleaseNativeAssetReservation(AssetHandle handle);
 		// The reserved path of a handle (empty when it is not reserved).
 		std::string GetReservedPath(AssetHandle handle) const;
+		// The handle reserved for a path (relative to the asset directory), or null when nothing is being written there.
+		AssetHandle FindReservedAsset(std::string_view relativePath) const;
 		// Claims the file of an engine-native asset of the project, or of a reserved one, for a background write. Null, with
 		// the reason, for any other handle. Main thread.
 		Ref<DocumentWriteClaim> ClaimDocumentWrite(AssetHandle handle, std::string* outError = nullptr);
