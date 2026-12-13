@@ -203,8 +203,8 @@ namespace Strata
 		constexpr EffectPreset c_EffectPresets[] = {
 			{ Icons::Flame, "Fire" }, { Icons::CloudFog, "Smoke" }, { Icons::Sparkles, "Sparks" }, { Icons::Wind, "Dust" }, { Icons::Sparkle, "Empty" } };
 
-		// An entity playing a preset's effect (vfx.addPreset, which makes the project's asset of the preset the first time,
-		// taking frames, then reuses it), selected once it is there: under the parent at its origin, or at the top level with
+		// An entity playing a preset's effect (vfx.addPreset, which reuses the project's asset of the preset while it is unchanged
+		// and else makes a fresh one, taking frames), selected once it is there: under the parent at its origin, or at the top level with
 		// its origin on the surface a preset would rest on (an effect plays around its origin).
 		void CreateEffect(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, std::string_view preset, UUID parent,
 			const std::optional<EditorPlacement::Surface>& at)
@@ -394,12 +394,13 @@ namespace Strata
 		}
 
 		// Particle effects from the presets: Fire, Smoke, Sparks, Dust and an empty one to start from.
-		static const std::string effectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
-		const bool effectsOpen = ImGui::BeginMenu(effectsLabel.c_str(), context.HasProject());
+		static const std::string s_EffectsLabel = fmt::format("{}  Effects", Icons::Flame); // Built once: the menu is drawn every frame it is open
+		const bool effectsOpen = ImGui::BeginMenu(s_EffectsLabel.c_str(), context.HasProject());
 		UI::ItemProbe::Record("Create.Effects", context.HasProject());
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
 		{
-			ImGui::SetTooltip("%s", context.HasProject() ? "A particle effect from a preset: the project's Effects/<Preset>.stparticles, made the first time"
+			ImGui::SetTooltip("%s", context.HasProject() ? "A particle effect from a preset, as the preset looks: the project's Effects/<Preset>.stparticles while it is unchanged, else a "
+				"fresh copy (edit one effect without changing the others)"
 				: "Open a project to add particle effects: they are assets of the project");
 		}
 		if (effectsOpen)

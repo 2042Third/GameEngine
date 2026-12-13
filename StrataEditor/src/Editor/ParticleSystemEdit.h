@@ -46,9 +46,13 @@ namespace Strata
 		std::optional<std::string> BuildDocument(const ParticleSystemData& data, std::string* outError = nullptr, std::vector<std::string>* outWarnings = nullptr);
 
 		// The content object of an effect of the project as it is being saved (AssetEdit::ReadDocument with the context: a save
-		// in flight's bytes, else the file). Fails for assets that are not effects of the project and unreadable documents.
+		// in flight's bytes, else the file), in the canonical form. Fails for assets that are not effects of the project and
+		// unreadable documents. Members and fields this engine does not know (a newer engine's) are not in it: `outDropped`
+		// gets one line each, which a saved edit drops.
 		std::optional<nlohmann::json> ReadContent(EditorContext& context, AssetHandle effect, std::string* outError = nullptr,
-			EditorCommandError* outErrorKind = nullptr);
+			EditorCommandError* outErrorKind = nullptr, std::vector<std::string>* outDropped = nullptr);
+		// Whether an effect of the project holds a preset's content as it was made (vfx.addPreset reuses only such an asset).
+		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset);
 
 		// How WriteContent applies a change.
 		struct Edit

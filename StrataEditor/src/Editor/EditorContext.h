@@ -17,7 +17,6 @@
 #include "Editor/ScriptSources.h"
 #include "Editor/SimulatedInput.h"
 #include "Editor/UndoStack.h"
-#include "Editor/VFXPreview.h"
 
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Asset/EditorAssetManager.h>
@@ -76,6 +75,7 @@ namespace Strata
 	struct WorldSavedDocument;
 	struct WorldSavePlan;
 	class EditorWorld;
+	class VFXPreview;
 
 	enum class SceneState : uint8_t
 	{

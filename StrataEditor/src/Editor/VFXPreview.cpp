@@ -153,8 +153,9 @@ namespace Strata
 			m_Accumulator = 0.0;
 			return;
 		}
-		// Paused: nothing steps, so the records of a seek stay for the renderer until the preview plays again.
-		if (m_State == State::Paused)
+		// Paused: nothing steps, so the records of a seek stay for the renderer until the preview plays again. A seek steps
+		// itself (ContinueSeek).
+		if (m_State == State::Paused || IsSeeking())
 			return;
 		const float fixedStep = m_Scene.GetFixedTimestep();
 		if (!(fixedStep > 0.0f) || !(timestep > 0.0f))
@@ -203,6 +204,8 @@ namespace Strata
 		// In UUID order, so that instance slots do not depend on the selection's order.
 		std::sort(m_Wanted.begin(), m_Wanted.end(), [](UUID a, UUID b) { return static_cast<uint64_t>(a) < static_cast<uint64_t>(b); });
 		m_Wanted.erase(std::unique(m_Wanted.begin(), m_Wanted.end()), m_Wanted.end());
+		if (IsSeeking() && m_Wanted != m_Previewed)
+			InterruptSeek("The previewed effects changed during the seek (the selection, pinned entities or Play All)");
 
 		for (auto& [entity, previewed] : m_Instances)
 			previewed.Seen = false;
@@ -219,6 +222,7 @@ namespace Strata
 				GetWorld().Destroy(it->second.Instance);
 			it = m_Instances.erase(it);
 		}
+		m_Previewed = m_Wanted;
 	}
 
 	void VFXPreview::Track(UUID id)
@@ -313,8 +317,17 @@ namespace Strata
 		}
 	}
 
+	void VFXPreview::InterruptSeek(std::string reason)
+	{
+		if (!IsSeeking())
+			return;
+		m_SeekStepsLeft = 0;
+		m_SeekInterrupted = std::move(reason);
+	}
+
 	void VFXPreview::Play()
 	{
+		InterruptSeek("Play started before the seek reached its time");
 		if (m_State == State::Playing)
 			return;
 		m_State = State::Playing;
@@ -328,6 +341,7 @@ namespace Strata
 
 	void VFXPreview::Pause()
 	{
+		InterruptSeek("The preview was paused before the seek reached its time");
 		m_State = State::Paused;
 		m_Accumulator = 0.0;
 		ParticleWorld* world = ParticleWorld::Find(m_Scene);
@@ -340,6 +354,7 @@ namespace Strata
 
 	void VFXPreview::Stop()
 	{
+		InterruptSeek("The preview was stopped before the seek reached its time");
 		m_State = State::Stopped;
 		ParticleWorld* world = ParticleWorld::Find(m_Scene);
 		for (auto& [entity, previewed] : m_Instances)
@@ -352,6 +367,7 @@ namespace Strata
 
 	void VFXPreview::Restart()
 	{
+		InterruptSeek("The preview restarted before the seek reached its time");
 		m_State = State::Playing;
 		ParticleWorld* world = ParticleWorld::Find(m_Scene);
 		for (auto& [entity, previewed] : m_Instances)
@@ -383,7 +399,37 @@ namespace Strata
 		m_Pinned = std::move(entities);
 	}
 
-	VFXPreview::SeekResult VFXPreview::Seek(double seconds, std::string* outError)
+	uint32_t VFXPreview::GetSeekRecordedSteps(uint64_t steps)
+	{
+		// Particles born more than the longest lifetime (with the children they start) before the seek's time are dead there:
+		// older records are of no use to the image, and the GPU catches instances up past what left the ring.
+		const ParticleWorld& world = GetWorld();
+		AssetManagerBase* assets = m_Scene.GetAssetManager();
+		const double fixedStep = static_cast<double>(m_Scene.GetFixedTimestep());
+		double longest = 0.0;
+		uint64_t instances = 0;
+		for (const UUID entity : m_Previewed)
+		{
+			const auto found = m_Instances.find(entity);
+			const ParticleInstanceSettings* settings = found != m_Instances.end() && found->second.Instance != 0
+				? world.GetInstanceSettings(found->second.Instance) : nullptr;
+			const Ref<ParticleSystemAsset> asset = settings && assets ? assets->PeekLoadedAsset<ParticleSystemAsset>(settings->Effect) : nullptr;
+			if (!asset)
+				continue;
+			instances++;
+			// Seconds of the effect's time pass this much slower than the preview's (its speeds), so particles live longer in steps.
+			const double speed = std::max(static_cast<double>(settings->SimulationSpeed) * static_cast<double>(m_Speed), 1.0e-3);
+			longest = std::max(longest, static_cast<double>(asset->GetMaxLifetime()) / speed);
+		}
+		const uint64_t margin = static_cast<uint64_t>(std::max(1u, m_Scene.GetMaxFixedSteps())) + 1;
+		const uint64_t lifetime = static_cast<uint64_t>(std::ceil(longest / fixedStep)) + margin;
+		uint64_t kept = std::min<uint64_t>({ steps + 1, lifetime, c_MaxSeekRecordedSteps });
+		if (instances > 0)
+			kept = std::min<uint64_t>(kept, std::max<uint64_t>(margin, c_MaxSeekInstanceRecords / instances));
+		return static_cast<uint32_t>(std::max<uint64_t>(kept, m_RecordedSteps));
+	}
+
+	VFXPreview::SeekResult VFXPreview::Seek(double seconds, std::string* outError, uint64_t* outSeek)
 	{
 		auto fail = [outError](std::string message)
 		{
@@ -403,11 +449,12 @@ namespace Strata
 		ParticleWorld& world = GetWorld();
 		const ParticleAssetResolver resolve = MakeResolver(m_Scene.GetAssetManager());
 		bool waiting = false;
-		for (const auto& [entity, previewed] : m_Instances)
+		for (const UUID entity : m_Previewed)
 		{
-			if (previewed.Instance == 0)
+			const auto found = m_Instances.find(entity);
+			if (found == m_Instances.end() || found->second.Instance == 0)
 				continue;
-			const ParticleInstanceSettings* settings = world.GetInstanceSettings(previewed.Instance);
+			const ParticleInstanceSettings* settings = world.GetInstanceSettings(found->second.Instance);
 			if (!settings)
 				continue;
 			const ParticleAssetResolution resolution = resolve(settings->Effect);
@@ -418,15 +465,13 @@ namespace Strata
 		if (waiting)
 			return SeekResult::Waiting;
 
-		// Every step from the start keeps its record until the renderer simulated it (the next steps restore the ring).
-		const uint64_t steps = static_cast<uint64_t>(std::llround(seconds / static_cast<double>(fixedStep)));
-		world.SetRecordedSteps(static_cast<uint32_t>(std::max<uint64_t>(steps + 1, m_RecordedSteps)));
-		m_RestoreRecordedSteps = true;
+		InterruptSeek("Another seek started");
 		m_State = State::Playing;
-		// New instances rather than restarted ones: an instance counts its spawns on across restarts (its particles' random
-		// streams follow the count), so only a new one spawns the same particles every time.
-		for (auto& [entity, previewed] : m_Instances)
+		// New instances rather than restarted ones (an instance counts its spawns on across restarts, so only a new one spawns
+		// the same particles every time), made in UUID order so that their slots are the same every run.
+		for (const UUID entity : m_Previewed)
 		{
+			Previewed& previewed = m_Instances.at(entity);
 			previewed.EndedAt = -1.0;
 			if (previewed.Instance == 0)
 				continue;
@@ -444,18 +489,65 @@ namespace Strata
 			world.SetSpeed(previewed.Instance, m_Speed);
 			world.SetHeld(previewed.Instance, !previewed.Active);
 		}
-		for (uint64_t step = 0; step < steps; step++)
+		const uint64_t steps = static_cast<uint64_t>(std::llround(seconds / static_cast<double>(fixedStep)));
+		// The steps the renderer has not simulated keep their records (the next steps of playing restore the ring), as far
+		// back as the longest particles reach.
+		world.SetRecordedSteps(GetSeekRecordedSteps(steps));
+		m_RestoreRecordedSteps = true;
+		m_Seek++;
+		m_SeekInterrupted.clear();
+		if (outSeek)
+			*outSeek = m_Seek;
+		if (steps == 0)
+		{
+			Pause();
+			return SeekResult::Done;
+		}
+		m_SeekStepsLeft = steps;
+		return ContinueSeek(m_Seek, outError);
+	}
+
+	VFXPreview::SeekResult VFXPreview::ContinueSeek(uint64_t seek, std::string* outError)
+	{
+		if (seek != m_Seek || !IsSeeking())
+		{
+			if (seek == m_Seek && m_SeekInterrupted.empty())
+				return SeekResult::Done;
+			if (outError)
+				*outError = seek == m_Seek ? m_SeekInterrupted : std::string("Another seek started");
+			return SeekResult::Failed;
+		}
+		ParticleWorld& world = GetWorld();
+		const ParticleAssetResolver resolve = MakeResolver(m_Scene.GetAssetManager());
+		const float fixedStep = m_Scene.GetFixedTimestep();
+		// A frame's slice: every instance steps in each step, so fewer steps a frame the more instances there are.
+		const uint64_t instances = std::max<uint64_t>(1, world.GetInstanceCount());
+		const uint64_t slice = std::min<uint64_t>(m_SeekStepsLeft, std::max<uint64_t>(1, c_SeekInstanceStepsPerFrame / instances));
+		for (uint64_t step = 0; step < slice; step++)
 		{
 			m_StepCount = std::max(m_StepCount, world.GetLatestStep()) + 1;
 			world.Step(m_StepCount, fixedStep, resolve);
 			m_Clock += fixedStep;
 		}
-		Pause();
+		m_SeekStepsLeft -= slice;
+		if (IsSeeking())
+			return SeekResult::Stepping;
+		// Pause interrupts a seek in progress: this one ended, so nothing is interrupted.
+		m_State = State::Paused;
+		m_Accumulator = 0.0;
+		for (const UUID entity : m_Previewed)
+		{
+			const Previewed& previewed = m_Instances.at(entity);
+			if (previewed.Instance != 0)
+				world.Pause(previewed.Instance);
+		}
 		return SeekResult::Done;
 	}
 
 	bool VFXPreview::IsAnimating() const
 	{
+		if (IsSeeking())
+			return true;
 		if (m_State != State::Playing)
 			return false;
 		return std::any_of(m_Instances.begin(), m_Instances.end(), [](const auto& entry) { return entry.second.Instance != 0; });
@@ -530,6 +622,24 @@ namespace Strata
 				const ParticleSystemData& data = asset->GetData();
 				debugDraw.Box(world * glm::translate(glm::mat4(1.0f), data.BoundsCenter), data.BoundsExtents, c_BoundsColor);
 			}
+		}
+	}
+
+	void VFXPreview::DrawBounds(DebugDraw& debugDraw, const Scene& scene, std::span<const UUID> entities)
+	{
+		AssetManagerBase* assets = scene.GetAssetManager();
+		if (!assets)
+			return;
+		for (const UUID id : entities)
+		{
+			const Entity entity = scene.GetEntityByUUID(id);
+			if (!entity || !entity.HasComponent<ParticleSystemComponent>())
+				continue;
+			const Ref<ParticleSystemAsset> asset = assets->PeekLoadedAsset<ParticleSystemAsset>(entity.GetComponent<ParticleSystemComponent>().Effect);
+			if (!asset)
+				continue;
+			const ParticleSystemData& data = asset->GetData();
+			debugDraw.Box(scene.GetWorldTransform(entity) * glm::translate(glm::mat4(1.0f), data.BoundsCenter), data.BoundsExtents, c_BoundsColor);
 		}
 	}
 

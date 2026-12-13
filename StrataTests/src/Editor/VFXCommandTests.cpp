@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -430,6 +431,8 @@ TEST_SUITE("Editor.VFX.Preview")
 			{ { "action", "play" }, { "time", 1 } },
 			{ { "speed", "fast" } },
 			{ { "speed", 1000 } },
+			{ { "speed", 1e300 } },
+			{ { "action", "seek" }, { "time", 1e300 } },
 			{ { "entities", { UUIDToJson(plain) } } },
 			{ { "entities", { "123" } } },
 		};
@@ -440,6 +443,142 @@ TEST_SUITE("Editor.VFX.Preview")
 		}
 		// Nothing to seek: no effect is previewed.
 		CHECK(project.Try("vfx.preview", { { "action", "seek" }, { "time", 1 } }).ErrorKind == EditorCommandError::Failed);
+	}
+
+	TEST_CASE("A seek of many effects runs a budget of steps per frame and keeps a bounded ring of records")
+	{
+		VFXProject project("VFXPreviewSeekBudget");
+		constexpr int c_Effects = 8;
+		nlohmann::json entities = nlohmann::json::array();
+		for (int i = 0; i < c_Effects; ++i)
+			entities.push_back(UUIDToJson(project.CreateEffectEntity(project.Fire, glm::vec3(static_cast<float>(i) * 3.0f, 0.0f, 0.0f))));
+		project.Run("vfx.preview", { { "entities", entities } });
+		VFXPreview* preview = project.Context.FindVFXPreview();
+		REQUIRE(preview);
+		project.UpdateUntil([&]() { return preview->GetStatus().size() == c_Effects && preview->GetStatus()[0].Loaded; });
+
+		// 30 seconds are 1800 fixed steps of eight effects: more than a frame's budget, so the command answers frames later and
+		// the editor keeps drawing meanwhile.
+		const auto runSeek = [&](const std::function<void()>& whileSeeking)
+		{
+			EditorCommandResult seek = project.Commands.Execute(project.Context, "vfx.preview", { { "action", "seek" }, { "time", 30.0 } });
+			int frames = 0;
+			bool sawSeeking = false;
+			while (seek.IsPending() && frames < 1000)
+			{
+				project.Context.Update(Timestep(1.0f / 60.0f));
+				const bool done = PollCommandResult(seek, project.Context);
+				frames++;
+				if (!done && preview->IsSeeking() && !sawSeeking)
+				{
+					sawSeeking = true;
+					CHECK(preview->IsAnimating());
+					if (whileSeeking)
+						whileSeeking();
+				}
+			}
+			REQUIRE_FALSE(seek.IsPending());
+			CHECK(sawSeeking);
+			if (!whileSeeking)
+				CHECK(frames > 2);
+			return seek;
+		};
+		const EditorCommandResult seeked = runSeek({});
+		REQUIRE(seeked.Success);
+		const nlohmann::json first = seeked.Value;
+		CHECK_FALSE(preview->IsSeeking());
+		CHECK(first["state"] == "Paused");
+		REQUIRE(first["effects"].size() == c_Effects);
+		CHECK(first["effects"][0]["time"].get<double>() == doctest::Approx(30.0).epsilon(0.01));
+		// The ring keeps no more than the particles' lifetimes reach, within its bounds.
+		const ParticleWorld* world = ParticleWorld::Find(*project.Context.GetEditScene());
+		REQUIRE(world);
+		CHECK(world->GetRecordedSteps() <= VFXPreview::c_MaxSeekRecordedSteps);
+		CHECK(world->GetRecordedSteps() < 1800);
+		// The same counts every time.
+		CHECK(project.Run("vfx.preview", { { "action", "seek" }, { "time", 30.0 } })["effects"] == first["effects"]);
+
+		// What changes the preview while a seek runs ends it with the reason.
+		const EditorCommandResult ended = runSeek([&]() { project.Run("vfx.preview", { { "action", "pause" } }); });
+		CHECK_FALSE(ended.Success);
+		CHECK(ended.Error.find("ause") != std::string::npos);
+		CHECK_FALSE(preview->IsSeeking());
+	}
+
+	TEST_CASE("The preview follows its entities without changing the scene: moves, deactivation and another effect")
+	{
+		VFXProject project("VFXPreviewFollow");
+		const AssetHandle smoke = *UUIDFromJson(project.Run("vfx.create", { { "path", "Effects/Smoke" }, { "preset", "Smoke" } })["asset"]);
+		const UUID id = project.CreateEffectEntity(project.Fire);
+		project.FinishSaves();
+		project.Run("scene.saveAs", { { "path", "Scenes/Follow.stscene" } });
+		project.FinishSaves();
+		const std::filesystem::path sceneFile = project.Context.GetAssetManager()->GetAssetDirectory() / "Scenes" / "Follow.stscene";
+		const std::string saved = project.ReadFile(sceneFile);
+		REQUIRE_FALSE(project.Context.IsSceneModified());
+		const uint64_t undoVersion = project.Context.GetUndoStack().GetVersion();
+		const size_t steps = project.Context.GetUndoStack().GetCount();
+
+		VFXPreview* preview = project.Context.FindVFXPreview();
+		REQUIRE(preview);
+		project.Run("vfx.preview", { { "entities", { UUIDToJson(id) } }, { "action", "seek" }, { "time", 2.0 } });
+		project.Run("vfx.preview", { { "action", "play" } });
+		for (int frame = 0; frame < 20; frame++)
+			project.Context.Update(Timestep(1.0f / 60.0f));
+		ParticleWorld* world = ParticleWorld::Find(*project.Context.GetEditScene());
+		REQUIRE(world);
+		REQUIRE(preview->FindInstance(id) != 0);
+		// Playing and seeking recorded nothing.
+		CHECK(project.Context.GetUndoStack().GetCount() == steps);
+		CHECK(project.Context.GetUndoStack().GetVersion() == undoVersion);
+		CHECK_FALSE(project.Context.IsSceneModified());
+
+		// Deactivated, its effect holds (no particles are born, none are drawn); active again, it plays on.
+		project.Run("entity.setActive", { { "entities", { UUIDToJson(id) } }, { "active", false } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(world->IsHeld(preview->FindInstance(id)));
+		project.Run("entity.setActive", { { "entities", { UUIDToJson(id) } }, { "active", true } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK_FALSE(world->IsHeld(preview->FindInstance(id)));
+
+		// Those were edits (their own steps); undoing them leaves the scene as saved: the preview itself changed nothing.
+		project.Run("edit.undo");
+		project.Run("edit.undo");
+		CHECK_FALSE(project.Context.IsSceneModified());
+		project.Run("scene.save");
+		CHECK(project.ReadFile(sceneFile) == saved);
+
+		// Another effect on the entity (the component is hidden from the inspector until it ships, so set here): the preview
+		// plays that one.
+		Entity entity = project.Context.GetEditScene()->GetEntityByUUID(id);
+		entity.GetComponent<ParticleSystemComponent>().Effect = smoke;
+		entity.MarkModified<ParticleSystemComponent>();
+		project.UpdateUntil([&]()
+		{
+			const ParticleInstanceSettings* settings = world->GetInstanceSettings(preview->FindInstance(id));
+			return settings && settings->Effect == smoke;
+		});
+		project.Run("vfx.preview", { { "action", "stop" }, { "entities", nlohmann::json::array() } });
+	}
+
+	TEST_CASE("The preview stops while the game plays: vfx.preview refuses and vfx.stats counts the game's effects")
+	{
+		VFXProject project("VFXPreviewPlay");
+		const UUID id = project.CreateEffectEntity(project.Fire);
+		project.Run("vfx.preview", { { "entities", { UUIDToJson(id) } } });
+		VFXPreview* preview = project.Context.FindVFXPreview();
+		REQUIRE(preview);
+		project.UpdateUntil([&]() { return preview->GetPreviewedCount() == 1; });
+
+		project.Run("play.start");
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(project.Try("vfx.preview", { { "action", "play" } }).ErrorKind == EditorCommandError::Failed);
+		CHECK(project.Run("vfx.stats")["mode"] == "play");
+		project.Run("play.stop");
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(project.Run("vfx.stats")["mode"] == "edit");
+		// The pinned entity plays again in the edited scene.
+		project.UpdateUntil([&]() { return preview->GetPreviewedCount() == 1 && preview->FindInstance(id) != 0; });
 	}
 
 	TEST_CASE("The selected effects' emitter shapes and bounds are drawn once their asset is loaded")
@@ -513,6 +652,74 @@ TEST_SUITE("Editor.VFX.Placement")
 		CHECK(placement.PlacedBounds.Max.y == doctest::Approx(3.0f));
 	}
 
+	TEST_CASE("Two vfx.addPreset calls in one frame share the asset the first one writes")
+	{
+		VFXProject project("VFXAddPresetTwice");
+		EditorCommandResult first = project.Commands.Execute(project.Context, "vfx.addPreset", { { "preset", "Dust" } });
+		EditorCommandResult second = project.Commands.Execute(project.Context, "vfx.addPreset", { { "preset", "Dust" }, { "translation", { 2, 0, 0 } } });
+		REQUIRE(first.IsPending());
+		REQUIRE(second.IsPending());
+		const EditorCommandResult made = CompleteCommand(project.Context, std::move(first));
+		const EditorCommandResult shared = CompleteCommand(project.Context, std::move(second));
+		REQUIRE(made.Success);
+		REQUIRE(shared.Success);
+		CHECK(made.Value["created"] == true);
+		CHECK(shared.Value["created"] == false);
+		CHECK(shared.Value["asset"] == made.Value["asset"]);
+		CHECK(shared.Value["path"] == "Effects/Dust.stparticles");
+		project.FinishSaves();
+		CHECK_FALSE(std::filesystem::exists(project.Context.GetAssetManager()->GetAssetDirectory() / "Effects" / "Dust 2.stparticles"));
+	}
+
+	TEST_CASE("Refused creates leave no file and no undo step")
+	{
+		VFXProject project("VFXCreateRefused");
+		const size_t steps = project.Context.GetUndoStack().GetCount();
+		const nlohmann::json refused[] = {
+			{ { "path", "Effects/Bad" }, { "preset", "Rain" } },
+			{ { "path", "Effects/Bad.png" } },
+			{ { "path", "Effects/Bad" }, { "preset", "Fire" }, { "content", nlohmann::json::object() } },
+			{ { "path", "Effects/Bad" }, { "content", { { "Emitters", "none" } } } },
+		};
+		for (const nlohmann::json& request : refused)
+		{
+			INFO(request.dump());
+			CHECK(project.Try("vfx.create", request).ErrorKind == EditorCommandError::InvalidParameters);
+		}
+		// A file that is there is never written over.
+		CHECK_FALSE(project.Try("vfx.create", { { "path", "Effects/Fire" } }).Success);
+		project.FinishSaves();
+		CHECK(project.Context.GetUndoStack().GetCount() == steps);
+		const std::filesystem::path effects = project.Context.GetAssetManager()->GetAssetDirectory() / "Effects";
+		CHECK_FALSE(std::filesystem::exists(effects / "Bad.stparticles"));
+		CHECK_FALSE(std::filesystem::exists(effects / "Bad.png"));
+
+		// Content given instead of a preset is what the file holds.
+		const nlohmann::json content = project.Run("vfx.get", { { "asset", UUIDToJson(project.Fire) } })["content"];
+		const nlohmann::json copy = project.Run("vfx.create", { { "path", "Effects/Copy" }, { "content", content } });
+		CHECK(copy["warnings"].empty());
+		CHECK(project.Run("vfx.get", { { "asset", copy["asset"] } })["content"] == content);
+	}
+
+	TEST_CASE("Members of an effect this engine does not know are reported, and a saved edit says it drops them")
+	{
+		VFXProject project("VFXUnknownMembers");
+		nlohmann::json document = nlohmann::json::parse(project.ReadFile(project.FireFile));
+		document["ParticleSystem"]["FutureSetting"] = 3;
+		document["ParticleSystem"]["Emitters"][0]["FutureEmitterSetting"] = true;
+		REQUIRE(FileSystem::WriteText(project.FireFile, document.dump(1, '\t')));
+
+		const nlohmann::json described = project.Run("vfx.get", { { "asset", UUIDToJson(project.Fire) } });
+		const std::string warnings = described["warnings"].dump();
+		CHECK(warnings.find("FutureSetting") != std::string::npos);
+		CHECK(warnings.find("FutureEmitterSetting") != std::string::npos);
+		const nlohmann::json edited = project.Run("vfx.set", { { "asset", UUIDToJson(project.Fire) }, { "properties", { { "Seed", 9 } } } });
+		CHECK(edited["warnings"].dump().find("Not kept by a saved edit") != std::string::npos);
+		const nlohmann::json saved = nlohmann::json::parse(project.ReadFile(project.FireFile));
+		CHECK_FALSE(saved["ParticleSystem"].contains("FutureSetting"));
+		CHECK(saved["ParticleSystem"]["Seed"] == 9);
+	}
+
 	TEST_CASE("vfx.addPreset makes the preset's asset the first time and reuses it afterwards")
 	{
 		VFXProject project("VFXAddPreset");
@@ -527,16 +734,43 @@ TEST_SUITE("Editor.VFX.Placement")
 		CHECK(made.GetName() == "Sparks");
 		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Sparks");
 
-		// Changed since: still reused, never overwritten.
+		// Unchanged: the same asset again.
+		const nlohmann::json again = project.Run("vfx.addPreset", { { "preset", "Sparks" } });
+		CHECK(again["created"] == false);
+		CHECK(*UUIDFromJson(again["asset"]) == sparks);
+
+		// Changed since: a fresh copy of the preset, so the menu always gives what the preset looks like; the changed one is
+		// never overwritten.
 		project.Run("vfx.set", { { "asset", UUIDToJson(sparks) }, { "emitter", "Sparks" }, { "module", "Spawn" }, { "properties", { { "Rate", 5 } } } });
 		const std::string changed = project.ReadFile(project.Context.GetAssetManager()->GetAbsolutePath(sparks));
 		const nlohmann::json second = project.Run("vfx.addPreset", { { "preset", "Sparks" }, { "parent", first["id"] } });
-		CHECK(second["created"] == false);
-		CHECK(*UUIDFromJson(second["asset"]) == sparks);
+		CHECK(second["created"] == true);
+		CHECK(second["path"] == "Effects/Sparks 2.stparticles");
+		const AssetHandle fresh = *UUIDFromJson(second["asset"]);
+		CHECK(fresh != sparks);
 		CHECK(project.ReadFile(project.Context.GetAssetManager()->GetAbsolutePath(sparks)) == changed);
+		CHECK(ParticleSystemEdit::MatchesPreset(project.Context, fresh, "Sparks"));
+		CHECK_FALSE(ParticleSystemEdit::MatchesPreset(project.Context, sparks, "Sparks"));
 		const Entity child = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(second["id"]));
 		REQUIRE(child);
 		CHECK(child.GetParent() == made);
+		CHECK(child.GetComponent<ParticleSystemComponent>().Effect == fresh);
+
+		// Undo takes the entity and the fresh asset back (to the trash); redo returns both.
+		const std::filesystem::path freshFile = project.Context.GetAssetManager()->GetAbsolutePath(fresh);
+		project.Run("edit.undo");
+		project.FinishSaves();
+		CHECK_FALSE(project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(second["id"])));
+		project.Run("edit.undo");
+		project.FinishSaves();
+		CHECK_FALSE(std::filesystem::exists(freshFile));
+		project.Run("edit.redo");
+		project.Run("edit.redo");
+		project.FinishSaves();
+		CHECK(std::filesystem::exists(freshFile));
+		const Entity redone = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(second["id"]));
+		REQUIRE(redone);
+		CHECK(redone.GetComponent<ParticleSystemComponent>().Effect == fresh);
 
 		CHECK(project.Try("vfx.addPreset", { { "preset", "Rain" } }).ErrorKind == EditorCommandError::InvalidParameters);
 		CHECK(project.Try("vfx.addPreset", { { "preset", "Fire" }, { "translation", { 0, "up", 0 } } }).ErrorKind == EditorCommandError::InvalidParameters);

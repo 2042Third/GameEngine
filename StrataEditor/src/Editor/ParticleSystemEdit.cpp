@@ -139,7 +139,7 @@ namespace Strata
 
 		// The content of a document, read leniently (what a newer engine wrote loads with warnings) and written back in the
 		// canonical form, so edits start from every member and field at hand.
-		std::optional<nlohmann::json> CanonicalContent(const nlohmann::json& document, std::string* outError)
+		std::optional<nlohmann::json> CanonicalContent(const nlohmann::json& document, std::string* outError, std::vector<std::string>* outDropped)
 		{
 			const nlohmann::json* content = document.is_object() ? JsonUtils::Find(document, "ParticleSystem") : nullptr;
 			if (!content || !content->is_object())
@@ -151,6 +151,12 @@ namespace Strata
 			const std::optional<ParticleSystemData> data = ParticleSystemAsset::DataFromJson(*content, GetRegistry(), &warnings, outError);
 			if (!data)
 				return std::nullopt;
+			// What this engine does not know is not in the canonical form: a saved edit drops it, and says so.
+			if (outDropped)
+			{
+				for (std::string& warning : warnings)
+					outDropped->push_back(fmt::format("Not kept by a saved edit (this engine does not know it): {}", warning));
+			}
 			return ParticleSystemAsset::DataToJson(*data, GetRegistry());
 		}
 
@@ -338,7 +344,8 @@ namespace Strata
 			return JsonUtils::Dump(asset->Serialize(), 1, '\t') + "\n";
 		}
 
-		std::optional<nlohmann::json> ReadContent(EditorContext& context, AssetHandle effect, std::string* outError, EditorCommandError* outErrorKind)
+		std::optional<nlohmann::json> ReadContent(EditorContext& context, AssetHandle effect, std::string* outError, EditorCommandError* outErrorKind,
+			std::vector<std::string>* outDropped)
 		{
 			auto fail = [outError, outErrorKind](std::string message, EditorCommandError kind) -> std::optional<nlohmann::json>
 			{
@@ -361,10 +368,21 @@ namespace Strata
 			const std::optional<nlohmann::json> document = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), &error);
 			if (!document)
 				return fail(fmt::format("'{}' is not valid JSON: {}", metadata->Path, error), EditorCommandError::Failed);
-			std::optional<nlohmann::json> content = CanonicalContent(*document, &error);
+			std::optional<nlohmann::json> content = CanonicalContent(*document, &error, outDropped);
 			if (!content)
 				return fail(fmt::format("'{}' cannot be read: {}", metadata->Path, error), EditorCommandError::Failed);
 			return content;
+		}
+
+		bool MatchesPreset(EditorContext& context, AssetHandle effect, std::string_view preset)
+		{
+			const std::optional<nlohmann::json> content = ReadContent(context, effect);
+			const std::optional<nlohmann::json> made = MakePresetContent(preset);
+			if (!content || !made)
+				return false;
+			std::vector<std::string> warnings;
+			const std::optional<ParticleSystemData> data = ParticleSystemAsset::DataFromJson(*made, GetRegistry(), &warnings);
+			return data && *content == ParticleSystemAsset::DataToJson(*data, GetRegistry());
 		}
 
 		bool WriteContent(EditorContext& context, AssetHandle effect, const nlohmann::json& content, const Edit& edit, std::string* outError,

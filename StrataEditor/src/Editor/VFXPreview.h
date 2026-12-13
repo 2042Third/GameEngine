@@ -25,7 +25,8 @@ namespace Strata
 	// entity's pose and settings and steps at the scene's fixed step with a step count of its own; particles never write the
 	// scene, so nothing of the preview is saved, undone or copied into Play. One play state (playing, paused, stopped) and
 	// speed apply to every previewed effect; a one-shot that ended plays again while the preview plays. Seek re-simulates from
-	// the start in fixed steps, so a capture at a time is the same image every run. Main thread only.
+	// the start in fixed steps, a budget of them per frame, so the steps and spawns at a time are the same every run (the GPU
+	// simulates the recorded steps afterwards, at most the scene's GetMaxFixedSteps per frame). Main thread only.
 	class VFXPreview
 	{
 	public:
@@ -36,8 +37,15 @@ namespace Strata
 			Stopped
 		};
 
-		// The latest time Seek reaches: steps of the scene's rate up to it run in one frame (CPU bookkeeping only).
+		// The latest time Seek reaches.
 		static constexpr double c_MaxSeekSeconds = 60.0;
+		// Instance steps (an instance's work in one fixed step) a seek runs per frame at most: at least one step a frame.
+		static constexpr uint32_t c_SeekInstanceStepsPerFrame = 4096;
+		// Step records a seek keeps per instance at most (its instances' particle lifetimes decide below that): the GPU starts
+		// instances whose records left the ring from where the CPU's catch-up puts them (ParticleWorld::GetEvictedThrough).
+		static constexpr uint32_t c_MaxSeekRecordedSteps = 1200;
+		// Instance records a seek keeps at most (records times instances), so that a seek over many instances stays in memory.
+		static constexpr uint64_t c_MaxSeekInstanceRecords = 1u << 18;
 		// Seconds a finished one-shot waits before it plays again (Unity's preview loops them).
 		static constexpr double c_ReplayDelaySeconds = 0.5;
 
@@ -74,14 +82,22 @@ namespace Strata
 		enum class SeekResult : uint8_t
 		{
 			Done = 0,
-			Waiting, // An effect's asset is loading: call again in a later frame
-			Failed   // Nothing to seek, or an effect's asset will not load (outError says which)
+			Waiting,  // An effect's asset is loading: call Seek again in a later frame
+			Stepping, // Started: ContinueSeek steps it on in later frames
+			Failed    // Nothing to seek, an effect's asset will not load, or the seek was interrupted (outError says which)
 		};
 		// Plays the previewed effects (selected as the last Update saw them) from their start to `seconds` in steps of the
-		// scene's rate, then pauses there.
-		SeekResult Seek(double seconds, std::string* outError = nullptr);
+		// scene's rate, then pauses there. Once every effect's asset is in it makes their instances anew (an instance counts
+		// its spawns on across restarts, so only a new one spawns the same particles every time) and runs the first slice of
+		// steps (c_SeekInstanceStepsPerFrame): Done when that reached the time, else Stepping. Returns the seek's number in
+		// `outSeek` (ContinueSeek's argument).
+		SeekResult Seek(double seconds, std::string* outError = nullptr, uint64_t* outSeek = nullptr);
+		// Runs the next slice of seek `seek`'s steps: Done once it reached its time (paused there), Stepping before it, Failed
+		// when it ended otherwise (Play, Pause, Stop, Restart, another seek, or the previewed effects changed).
+		SeekResult ContinueSeek(uint64_t seek, std::string* outError = nullptr);
+		bool IsSeeking() const { return m_SeekStepsLeft > 0; }
 
-		// Playing with an effect to play: the editor keeps its active frame rate (idle throttling would stutter it).
+		// Playing with an effect to play, or seeking: the editor keeps its active frame rate (idle throttling would stutter it).
 		bool IsAnimating() const;
 
 		struct EffectStatus
@@ -99,6 +115,8 @@ namespace Strata
 		// The previewed effects, in entity order.
 		std::vector<EffectStatus> GetStatus() const;
 		EffectInstanceID FindInstance(UUID entity) const;
+		// The entities whose effects play, in UUID order.
+		const std::vector<UUID>& GetPreviewedEntities() const { return m_Previewed; }
 		uint32_t GetPreviewedCount() const { return static_cast<uint32_t>(m_Instances.size()); }
 		// The preview's steps so far (its own count: the edited scene's fixed step count does not run while it is edited).
 		uint64_t GetStepCount() const { return m_StepCount; }
@@ -107,6 +125,8 @@ namespace Strata
 		// draw list, for effects whose asset is loaded (gizmos never request assets). Reads the scene's cached world
 		// transforms. Works on any scene (the running copy's too).
 		static void DrawGizmos(DebugDraw& debugDraw, const Scene& scene, std::span<const Entity> entities, bool bounds);
+		// Adds the bounds of the effects of `entities` (the previewed ones: GetPreviewedEntities) whose asset is loaded.
+		static void DrawBounds(DebugDraw& debugDraw, const Scene& scene, std::span<const UUID> entities);
 		static constexpr glm::vec4 c_ShapeColor = { 1.0f, 0.62f, 0.25f, 1.0f };
 		static constexpr glm::vec4 c_BoundsColor = { 1.0f, 0.85f, 0.4f, 1.0f };
 	private:
@@ -125,12 +145,16 @@ namespace Strata
 		void Track(UUID entity);
 		void StepWorld(float seconds);
 		void ReplayEnded();
-		void Forget(UUID entity);
+		// Ends a seek in progress (an action or a change of the previewed effects): its ContinueSeek fails with `reason`.
+		void InterruptSeek(std::string reason);
+		// The ring of step records a seek of `steps` steps keeps: enough for its instances' longest particles.
+		uint32_t GetSeekRecordedSteps(uint64_t steps);
 	private:
 		Scene& m_Scene;
 		std::unordered_map<UUID, Previewed> m_Instances;
 		std::vector<UUID> m_Pinned;
-		std::vector<UUID> m_Wanted; // Sync's list, kept between frames
+		std::vector<UUID> m_Wanted;    // Sync's list, kept between frames
+		std::vector<UUID> m_Previewed; // The keys of m_Instances, in UUID order (iterations that create instances follow it)
 		State m_State = State::Playing;
 		float m_Speed = 1.0f;
 		double m_Accumulator = 0.0;
@@ -140,6 +164,10 @@ namespace Strata
 		bool m_PlayAll = false;
 		bool m_ShowBounds = false;
 		bool m_RestoreRecordedSteps = false;
+		// The seek in progress: its number and the steps it has left (0: none).
+		uint64_t m_Seek = 0;
+		uint64_t m_SeekStepsLeft = 0;
+		std::string m_SeekInterrupted; // Why the last seek ended before its time
 	};
 
 }

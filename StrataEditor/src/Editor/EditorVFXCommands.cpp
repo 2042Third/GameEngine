@@ -10,6 +10,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/StringUtils.h>
+#include <Strata/Reflection/Property.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
@@ -95,34 +96,64 @@ namespace Strata
 			return EditorCommandResult::Ok();
 		}
 
-		// An entity playing `effect` at `translation` (under `parent`, when valid), one undo step: vfx.addPreset's.
+		// An entity playing `effect` at `translation` (under `parent`, when valid), one undo step: vfx.addPreset's. `made` names the
+		// asset this call wrote before (empty when it reused one), so that a failure here says it stays.
 		EditorCommandResult AddEffectEntity(EditorContext& context, Scene& scene, AssetHandle effect, const std::string& name, const glm::vec3& translation,
-			UUID parentId, nlohmann::json result)
+			UUID parentId, nlohmann::json result, const std::string& made)
 		{
+			const auto fail = [&made, &result](std::string message)
+			{
+				EditorCommandResult failed = EditorCommandResult::Fail(made.empty() ? message : fmt::format("{} ('{}' was made and stays)", message, made));
+				failed.Value = result;
+				return failed;
+			};
 			std::string error;
 			if (!context.CheckSceneEditable(&error))
-				return EditorCommandResult::Fail(error);
+				return fail(error);
 			Entity parent;
 			if (parentId.IsValid())
 			{
 				parent = scene.GetEntityByUUID(parentId);
 				if (!parent)
-					return EditorCommandResult::Fail("The parent was deleted before the effect was ready: no entity was added");
+					return fail("The parent was deleted before the effect was ready: no entity was added");
 			}
 			SceneEditTransaction transaction(scene, fmt::format("Add {}", name), {});
 			Entity entity = parent ? scene.CreateChildEntity(parent, name) : scene.CreateEntity(name);
 			if (!entity)
-				return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
+			{
+				EditorCommandResult failed = RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities{}", Scene::c_MaxEntities,
+					made.empty() ? std::string() : fmt::format(" ('{}' was made and stays)", made)), EditorCommandError::Failed);
+				failed.Value = result;
+				return failed;
+			}
 			transaction.TrackCreated(entity.GetUUID());
 			// Added directly: the component is hidden from the component commands until the effect editor and its pass land (VFX
-			// integration).
-			entity.AddComponent<ParticleSystemComponent>().Effect = effect;
+			// integration). Made with its effect, so that what observes its construction sees it.
+			ParticleSystemComponent component;
+			component.Effect = effect;
+			entity.AddComponent<ParticleSystemComponent>(component);
 			TransformComponent& transform = entity.GetComponent<TransformComponent>();
 			transform.Translation = translation;
 			entity.MarkModified<TransformComponent>();
 			SceneEdit::MakeNameUnique(scene, entity);
 			result["id"] = UUIDToJson(entity.GetUUID());
 			return FinishEdit(context, transaction, std::move(result));
+		}
+
+		// A string parameter of a fixed set of values.
+		nlohmann::json EnumSchema(std::string description, const std::vector<std::string>& values)
+		{
+			nlohmann::json schema = StringSchema(std::move(description));
+			schema["enum"] = values;
+			return schema;
+		}
+
+		std::vector<std::string> GetPresetList()
+		{
+			std::vector<std::string> presets;
+			for (const std::string_view preset : ParticleSystemEdit::GetPresetNames())
+				presets.emplace_back(preset);
+			return presets;
 		}
 
 		ParticleSystemEdit::AssetResolver MakeAssetResolver()
@@ -153,7 +184,8 @@ namespace Strata
 		{
 			std::string error;
 			EditorCommandError kind = EditorCommandError::Failed;
-			std::optional<nlohmann::json> content = ParticleSystemEdit::ReadContent(context, effect, &error, &kind);
+			std::vector<std::string> dropped;
+			std::optional<nlohmann::json> content = ParticleSystemEdit::ReadContent(context, effect, &error, &kind, &dropped);
 			if (!content)
 				return EditorCommandResult::Fail(error, kind);
 			if (!change(*content, &error))
@@ -164,6 +196,12 @@ namespace Strata
 			if (!ParticleSystemEdit::WriteContent(context, effect, *content, edit, &error, &kind))
 				return EditorCommandResult::Fail(error, kind);
 			nlohmann::json result = ParticleSystemEdit::Describe(context, effect, *content);
+			// What the document held that this engine does not know is gone from it once saved: said, not dropped silently.
+			if (save)
+			{
+				for (std::string& line : dropped)
+					result["warnings"].push_back(std::move(line));
+			}
 			result.update(extra);
 			return EditorCommandResult::Ok(std::move(result));
 		}
@@ -254,7 +292,7 @@ namespace Strata
 			"Returns {asset, path, warnings}.",
 			ObjectSchema({
 				{ "path", StringSchema("Path relative to the asset directory, e.g. \"Effects/Torch.stparticles\" (the extension is added when missing)") },
-				{ "preset", StringSchema("The preset it starts from (default Empty): " + ParticleSystemEdit::ListPresets()) },
+				{ "preset", EnumSchema("The preset it starts from (default Empty)", GetPresetList()) },
 				{ "content", AnyObjectSchema("The effect's content instead of a preset: the \"ParticleSystem\" object of a document, as vfx.get's "
 					"content shows it") } }, { "path" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -297,12 +335,14 @@ namespace Strata
 			} }));
 
 		registry.Register(MayDefer({ "vfx.addPreset",
-			"Adds an entity playing a preset particle effect (the Scene view's Shift+A > Effects): the project's Effects/<Preset>.stparticles, made "
-			"from the preset the first time (in the background, its own undo step) and reused afterwards, even when it was changed since. The "
-			"entity's origin goes at translation (an effect plays around its origin). One undo step for the entity. Presets: "
-			+ ParticleSystemEdit::ListPresets() + ". Returns {id, asset, path, created}.",
+			"Adds an entity playing a preset particle effect (the Scene view's Shift+A > Effects): the project's Effects/<Preset>.stparticles while "
+			"it still holds the preset as made, else a fresh copy of the preset (Effects/<Preset> 2.stparticles, ...), so a placed preset always "
+			"looks as the preset does and edits of one effect never change another's. A new asset is written in the background, its own undo "
+			"step; one another call is still writing is waited for and shared. The entity's origin goes at translation (an effect plays around "
+			"its origin). One undo step for the entity. Returns {id, asset, path, created}; a failure after the asset was made names it in "
+			"its message and returns {asset, path}.",
 			ObjectSchema({
-				{ "preset", StringSchema("The preset: " + ParticleSystemEdit::ListPresets()) },
+				{ "preset", EnumSchema("The preset (case is ignored)", GetPresetList()) },
 				{ "translation", Vec3Schema("Where its origin goes, in world space (or under parent; default [0, 0, 0])") },
 				{ "parent", OptionalEntitySchema("Parent of the new entity; null or omitted for the top level") } }, { "preset" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -337,42 +377,71 @@ namespace Strata
 				if (!context.CheckSceneEditable(&error))
 					return EditorCommandResult::Fail(error);
 
-				const std::string path = fmt::format("Effects/{}.stparticles", name);
 				const UUID parentId = parent ? parent.GetUUID() : UUID::Null();
-				if (const std::optional<FoundAsset> found = FindAsset(path))
-				{
-					if (found->Type != AssetType::ParticleSystem)
-						return EditorCommandResult::Fail(fmt::format("'{}' is a {}, not the preset's particle effect", path, AssetTypeToString(found->Type)));
-					return AddEffectEntity(context, *scene, found->Handle, name, translation, parentId,
-						{ { "asset", UUIDToJson(found->Handle) }, { "path", path }, { "created", false } });
-				}
-				const std::optional<std::string> document = ParticleSystemEdit::BuildDocument(*ParticleSystemEdit::MakePresetContent(name), &error);
-				if (!document)
-					return EditorCommandResult::Fail(fmt::format("The {} preset does not bake: {}", name, error));
-				const Ref<CreateState> state = BeginCreate(context, *assets, path, *document, &error);
-				if (!state)
-					return EditorCommandResult::Fail(error);
 				const std::weak_ptr<Scene> target = scene;
-				return EditorCommandResult::Defer([state, target, name, translation, parentId](EditorContext& context) -> std::optional<EditorCommandResult>
+				// The first of Effects/<Preset>.stparticles, "<Preset> 2", ... that holds the preset as made (reused), is being written
+				// by another call (waited for, then reused: it was made from the preset) or is free (made).
+				constexpr uint32_t c_MaxCopies = 1000;
+				for (uint32_t copy = 1; copy <= c_MaxCopies; copy++)
 				{
-					std::optional<EditorCommandResult> finished = FinishCreate(context, *state);
-					if (!finished || !finished->Success)
-						return finished;
-					const Ref<Scene> scene = target.lock();
-					if (!scene || scene != context.GetActiveScene())
+					const std::string path = copy == 1 ? fmt::format("Effects/{}.stparticles", name) : fmt::format("Effects/{} {}.stparticles", name, copy);
+					if (const std::optional<FoundAsset> found = FindAsset(path))
 					{
-						return EditorCommandResult::Fail(fmt::format("'{}' was made, but the active scene changed (play started or stopped, or another scene "
-							"opened) before the entity was added", state->Path));
+						if (found->Type != AssetType::ParticleSystem || !ParticleSystemEdit::MatchesPreset(context, found->Handle, name))
+							continue;
+						return AddEffectEntity(context, *scene, found->Handle, name, translation, parentId,
+							{ { "asset", UUIDToJson(found->Handle) }, { "path", path }, { "created", false } }, {});
 					}
-					return AddEffectEntity(context, *scene, state->Asset, name, translation, parentId,
-						{ { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "created", true } });
-				});
+					if (const AssetHandle writing = assets->FindReservedAsset(path); writing.IsValid())
+					{
+						return EditorCommandResult::Defer([writing, path, target, name, translation, parentId](EditorContext& context) -> std::optional<EditorCommandResult>
+						{
+							EditorAssetManager* assets = context.GetAssetManager();
+							if (!assets)
+								return EditorCommandResult::Fail("The project was closed before the effect was written", EditorCommandError::Cancelled);
+							if (assets->FindReservedAsset(path) == writing)
+								return std::nullopt;
+							if (!assets->GetMetadata(writing))
+								return EditorCommandResult::Fail(fmt::format("'{}', which another call was making, was not written", path));
+							const Ref<Scene> scene = target.lock();
+							if (!scene || scene != context.GetActiveScene())
+								return EditorCommandResult::Fail("The active scene changed (play started or stopped, or another scene opened) before the entity was added");
+							return AddEffectEntity(context, *scene, writing, name, translation, parentId,
+								{ { "asset", UUIDToJson(writing) }, { "path", path }, { "created", false } }, {});
+						});
+					}
+					if (FileSystem::Exists(assets->GetAssetDirectory() / FileSystem::FromUTF8(path)))
+						continue; // A file the registry does not list (yet): never written over
+					const std::optional<std::string> document = ParticleSystemEdit::BuildDocument(*ParticleSystemEdit::MakePresetContent(name), &error);
+					if (!document)
+						return EditorCommandResult::Fail(fmt::format("The {} preset does not bake: {}", name, error));
+					const Ref<CreateState> state = BeginCreate(context, *assets, path, *document, &error);
+					if (!state)
+						return EditorCommandResult::Fail(error);
+					return EditorCommandResult::Defer([state, target, name, translation, parentId](EditorContext& context) -> std::optional<EditorCommandResult>
+					{
+						std::optional<EditorCommandResult> finished = FinishCreate(context, *state);
+						if (!finished || !finished->Success)
+							return finished;
+						const nlohmann::json made = { { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "created", true } };
+						const Ref<Scene> scene = target.lock();
+						if (!scene || scene != context.GetActiveScene())
+						{
+							EditorCommandResult failed = EditorCommandResult::Fail(fmt::format("'{}' was made and stays, but the active scene changed (play "
+								"started or stopped, or another scene opened) before the entity was added", state->Path));
+							failed.Value = made;
+							return failed;
+						}
+						return AddEffectEntity(context, *scene, state->Asset, name, translation, parentId, made, state->Path);
+					});
+				}
+				return EditorCommandResult::Fail(fmt::format("Effects/ holds {} copies of the {} preset that differ from it: rename or remove some", c_MaxCopies, name));
 			} }));
 
 		registry.Register({ "vfx.get",
 			"A particle effect asset: its content (the \"ParticleSystem\" object: Seed, Bounds, LODDistance, CullDistance, Parameters, Emitters with "
 			"their Simulation, Modules and Renderer), each emitter's capacity (derived from its spawn settings, or its override) and modules, the "
-			"modules it may add, warnings, and whether the loaded effect is saved (false while values previewed with vfx.set {save: false} are not). "
+			"modules it may add, warnings (also what the file holds that this engine does not know, which a saved edit drops), and whether the loaded effect is saved (false while values previewed with vfx.set {save: false} are not). "
 			"moduleTypes lists every module type with its description; modules: true adds each one's fields (types, ranges, units, descriptions).",
 			ObjectSchema({
 				{ "asset", AssetSchema("Particle effect: handle or path") },
@@ -386,10 +455,13 @@ namespace Strata
 					return arguments.Fail();
 				std::string error;
 				EditorCommandError kind = EditorCommandError::Failed;
-				const std::optional<nlohmann::json> content = ParticleSystemEdit::ReadContent(context, handle, &error, &kind);
+				std::vector<std::string> dropped;
+				const std::optional<nlohmann::json> content = ParticleSystemEdit::ReadContent(context, handle, &error, &kind, &dropped);
 				if (!content)
 					return EditorCommandResult::Fail(error, kind);
 				nlohmann::json result = ParticleSystemEdit::Describe(context, handle, *content);
+				for (std::string& line : dropped)
+					result["warnings"].push_back(std::move(line));
 				result["moduleTypes"] = DescribeModuleTypes(schemas);
 				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
@@ -421,8 +493,11 @@ namespace Strata
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				const ParticleSystemEdit::AssetResolver resolver = MakeAssetResolver();
-				const std::string name = module.empty() ? (emitter.empty() ? "Edit Particle Effect" : fmt::format("Edit Emitter {}", emitter))
+				// One value names its step ("Set Rate Over Distance"), several their place.
+				std::string name = module.empty() ? (emitter.empty() ? "Edit Particle Effect" : fmt::format("Edit Emitter {}", emitter))
 					: fmt::format("Edit {}", module);
+				if (properties.size() == 1)
+					name = fmt::format("Set {}", Utils::PascalCaseToDisplayName(properties.begin().key()));
 				return EditEffect(context, handle, name, save, [&](nlohmann::json& content, std::string* outError)
 				{
 					return ParticleSystemEdit::SetValues(content, emitter, module, properties, resolver, outError);
@@ -519,8 +594,9 @@ namespace Strata
 			ObjectSchema({
 				{ "asset", AssetSchema("Particle effect") },
 				{ "name", StringSchema("The parameter's name") },
-				{ "type", StringSchema("Float, Vector3 or Color (a new parameter: Float)") },
-				{ "default", nlohmann::json { { "description", "Its default: a number, or [x, y, z, w]" } } },
+				{ "type", EnumSchema("Its type (a new parameter: Float)", { "Float", "Vector3", "Color" }) },
+				{ "default", nlohmann::json { { "description", "Its default: a number (Float), or [x, y, z] or [x, y, z, w] (Vector3, Color)" },
+					{ "type", nlohmann::json::array({ "number", "array" }) }, { "items", { { "type", "number" } } }, { "minItems", 3 }, { "maxItems", 4 } } },
 				{ "rename", StringSchema("A new name for it and its uses") },
 				{ "remove", BoolSchema("Remove it (default false)") } }, { "asset", "name" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -549,13 +625,14 @@ namespace Strata
 			"Plays particle effects in the Scene views while the scene is edited, without changing it (in Play and Simulate effects play by "
 			"themselves): the selection's effects, the entities given here (pinned: they play whatever is selected; [] clears them) and with "
 			"all: true every effect of the scene. action: play, pause, stop (removes the particles), restart, or seek (re-simulates from the "
-			"start to time in the scene's fixed steps and pauses there, so viewport.capture shows the same image every run; waits for the "
-			"effects' assets). speed multiplies their time; bounds draws their bounds. Returns the preview's state and each previewed effect: "
-			"its time, state, capacity and spawns per emitter.",
+			"start to time in the scene's fixed steps, a budget of them per frame, and pauses there: the same steps and spawns every run; waits "
+			"for the effects' assets, and fails when another action or a change of the previewed effects interrupts it). speed multiplies "
+			"their time; bounds draws their bounds. Returns the preview's state and each previewed effect: its time, state, capacity and spawns "
+			"per emitter.",
 			ObjectSchema({
 				{ "entities", EntityArraySchema("Entities with a ParticleSystem component to preview whatever is selected; [] clears them") },
 				{ "all", BoolSchema("Preview every effect of the scene (the Scene view's option)") },
-				{ "action", StringSchema("play, pause, stop, restart or seek (none: only the other options change)") },
+				{ "action", EnumSchema("What the preview does (none: only the other options change)", { "play", "pause", "stop", "restart", "seek" }) },
 				{ "time", NumberRangeSchema("seek: seconds of preview time from the start", 0.0, VFXPreview::c_MaxSeekSeconds) },
 				{ "speed", NumberRangeSchema("Multiplies the effects' time", 0.0, ParticleWorld::c_MaxSpeed) },
 				{ "bounds", BoolSchema("Draw the previewed effects' bounds") } }),
@@ -567,8 +644,9 @@ namespace Strata
 				const bool all = arguments.GetBool("all", false);
 				const bool hasBounds = arguments.Has("bounds");
 				const bool bounds = arguments.GetBool("bounds", false);
+				// Read as doubles and range-checked before any narrowing (a double beyond float's range is no float).
 				std::optional<double> time;
-				std::optional<float> speed;
+				std::optional<double> speed;
 				for (const char* name : { "time", "speed" })
 				{
 					const auto value = parameters.find(name);
@@ -579,10 +657,7 @@ namespace Strata
 						arguments.SetError(fmt::format("Parameter '{}' must be a number", name));
 						continue;
 					}
-					if (std::string_view(name) == "time")
-						time = value->get<double>();
-					else
-						speed = value->get<float>();
+					(std::string_view(name) == "time" ? time : speed) = value->get<double>();
 				}
 				std::optional<std::vector<UUID>> pinned;
 				if (const auto value = parameters.find("entities"); value != parameters.end())
@@ -620,7 +695,7 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters("time is for action seek");
 				if (time && (*time < 0.0 || *time > VFXPreview::c_MaxSeekSeconds))
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'time' must be between 0 and {}", VFXPreview::c_MaxSeekSeconds));
-				if (speed && (*speed < 0.0f || *speed > ParticleWorld::c_MaxSpeed))
+				if (speed && (*speed < 0.0 || *speed > static_cast<double>(ParticleWorld::c_MaxSpeed)))
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'speed' must be between 0 and {}", ParticleWorld::c_MaxSpeed));
 				VFXPreview* preview = context.FindVFXPreview();
 				if (!preview || context.IsPlaying())
@@ -633,7 +708,7 @@ namespace Strata
 				if (hasBounds)
 					preview->SetShowBounds(bounds);
 				if (speed)
-					preview->SetSpeed(*speed);
+					preview->SetSpeed(static_cast<float>(*speed));
 				// The previewed set as of now, so that the action reaches effects named in this call.
 				preview->Update(0.0f, context.GetSelection());
 				if (action == "play")
@@ -646,20 +721,32 @@ namespace Strata
 					preview->Restart();
 				if (action != "seek")
 					return EditorCommandResult::Ok(DescribePreview(*preview));
-				const double seconds = *time;
-				return EditorCommandResult::Defer([seconds](EditorContext& context) -> std::optional<EditorCommandResult>
+				// Seek waits for the effects' assets, then steps a budget of steps per frame until it reaches the time.
+				struct SeekState
+				{
+					double Seconds = 0.0;
+					std::optional<uint64_t> Seek;
+				};
+				const Ref<SeekState> state = CreateRef<SeekState>();
+				state->Seconds = *time;
+				return EditorCommandResult::Defer([state](EditorContext& context) -> std::optional<EditorCommandResult>
 				{
 					VFXPreview* preview = context.FindVFXPreview();
 					if (!preview || context.IsPlaying())
-						return EditorCommandResult::Fail("The preview ended before the effects loaded (the edited scene changed, or Play started)");
+						return EditorCommandResult::Fail("The preview ended before the seek did (the edited scene changed, or Play started)");
 					std::string error;
-					switch (preview->Seek(seconds, &error))
+					uint64_t seek = 0;
+					const VFXPreview::SeekResult result = state->Seek ? preview->ContinueSeek(*state->Seek, &error) : preview->Seek(state->Seconds, &error, &seek);
+					if (!state->Seek && result != VFXPreview::SeekResult::Waiting && result != VFXPreview::SeekResult::Failed)
+						state->Seek = seek;
+					switch (result)
 					{
 						case VFXPreview::SeekResult::Done:
 							return EditorCommandResult::Ok(DescribePreview(*preview));
 						case VFXPreview::SeekResult::Failed:
 							return EditorCommandResult::Fail(error);
 						case VFXPreview::SeekResult::Waiting:
+						case VFXPreview::SeekResult::Stepping:
 							break;
 					}
 					return std::nullopt;

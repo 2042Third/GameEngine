@@ -345,8 +345,11 @@ namespace Strata
 				if (effect)
 				{
 					// Added directly: the component is hidden from the component commands until the effect editor and its pass
-					// land (VFX integration), and an effect's entity is made only here and by vfx.addPreset.
-					entity.AddComponent<ParticleSystemComponent>().Effect = job.Asset;
+					// land (VFX integration), and an effect's entity is made only here and by vfx.addPreset. Made with its effect, so
+					// that what observes its construction sees it.
+					ParticleSystemComponent component;
+					component.Effect = job.Asset;
+					entity.AddComponent<ParticleSystemComponent>(component);
 				}
 				else
 				{

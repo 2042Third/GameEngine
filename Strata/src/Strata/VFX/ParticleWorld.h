@@ -143,6 +143,8 @@ namespace Strata
 		const ParticleWorldSettings& GetSettings() const { return m_Settings; }
 		// Resizes the ring of step records (at least 1), keeping the newest records.
 		void SetRecordedSteps(uint32_t steps);
+		// The ring's size: how many steps' records it keeps.
+		uint32_t GetRecordedSteps() const { return static_cast<uint32_t>(m_Records.size()); }
 
 		//////////////////////////////////////////////////////////////////////////
 		// Instances

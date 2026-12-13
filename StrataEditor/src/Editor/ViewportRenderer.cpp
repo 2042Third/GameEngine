@@ -6,6 +6,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/PlacementPreview.h"
 #include "Editor/SceneEdit.h"
+#include "Editor/VFXPreview.h"
 #include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Asset/AssetManager.h>
@@ -453,9 +454,11 @@ namespace Strata
 				gizmoView.ViewportHeight = static_cast<float>(size.y);
 				gizmos.View = gizmoView;
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
-				// The selected effects' emitter shapes (and bounds, when the preview shows them).
-				const VFXPreview* preview = context.FindVFXPreview();
-				VFXPreview::DrawGizmos(m_DebugDraw, *scene, m_Outlined, preview && preview->GetShowBounds());
+				// The selected effects' emitter shapes, and the previewed effects' bounds when the preview shows them (the edited
+				// scene's: in Play the preview does not run).
+				VFXPreview::DrawGizmos(m_DebugDraw, *scene, m_Outlined, false);
+				if (const VFXPreview* preview = context.FindVFXPreview(); preview && preview->GetShowBounds() && !context.IsPlaying())
+					VFXPreview::DrawBounds(m_DebugDraw, *scene, preview->GetPreviewedEntities());
 			}
 			if (settings.CellBounds)
 				DrawCellBounds(context, view);

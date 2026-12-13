@@ -12,6 +12,7 @@
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
+#include "Editor/VFXPreview.h"
 #include "Panels/ActivityPanel.h"
 #include "Panels/AnimationGraphPanel.h"
 #include "Panels/AssetInspectorPanel.h"

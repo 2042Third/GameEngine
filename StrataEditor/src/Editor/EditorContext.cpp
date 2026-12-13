@@ -14,6 +14,7 @@
 #include "Editor/SettingsFileWriter.h"
 #include "Editor/ScriptProject.h"
 #include "Editor/ThumbnailCache.h"
+#include "Editor/VFXPreview.h"
 #include "Editor/WorldCook.h"
 
 #include <Strata/Asset/AssetDependencies.h>
