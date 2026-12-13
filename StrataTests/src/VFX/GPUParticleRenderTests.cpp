@@ -554,55 +554,72 @@ TEST_SUITE("GPU.VFX.Render")
 			MESSAGE("The device writes no timestamps: the stages' absence is not checked");
 		// Frames as an application runs them, so the profiler resolves their timestamps (two: the first one's slot is closed by
 		// the second's frame); then which of the effects' stages they timed.
-		const auto renderTimed = [&](SceneRenderer& renderer, Scene& scene, bool& outEffects, bool& outDraw)
+		struct TimedStages
 		{
+			bool Simulate = false;
+			bool Effects = false;
+			bool Draw = false;
+		};
+		const auto renderTimed = [&](SceneRenderer& renderer, Scene& scene, const SceneCamera& view)
+		{
+			TimedStages stages;
 			for (int frame = 0; frame < 2; frame++)
 			{
 				REQUIRE(gpu.GetDevice().BeginFrame());
 				Renderer::BeginFrame();
-				REQUIRE(renderer.Render(scene, camera));
+				REQUIRE(renderer.Render(scene, view));
 				gpu.GetDevice().EndFrame();
 			}
-			outEffects = false;
-			outDraw = false;
 			if (!timed)
-				return;
+				return stages;
 			renderer.ResolveGPUStats(true);
 			const SceneRendererGPUStats& gpuStats = renderer.GetGPUStats();
 			REQUIRE(gpuStats.HasTimes);
 			for (const GPUStageTime& time : gpuStats.StageMs)
 			{
-				outEffects = outEffects || time.Stage == effectsStage || time.Stage == simulateStage;
-				outDraw = outDraw || time.Stage == drawStage;
+				stages.Simulate = stages.Simulate || time.Stage == simulateStage;
+				stages.Effects = stages.Effects || time.Stage == effectsStage;
+				stages.Draw = stages.Draw || time.Stage == drawStage;
 			}
+			return stages;
 		};
 
-		// The registered pass in a scene without effects: no simulation call, no statistics, no GPU interval of either stage.
+		// The registered pass in a scene without effects: no simulation call, no statistics, no GPU interval of any stage.
 		FixtureSimulation fixture;
 		ScopedSimulation emptySimulation(fixture);
 		Scene scene;
 		AddNeutralPostProcess(scene);
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_Size, c_Size);
-		bool timesEffects = true;
-		bool timesDraw = true;
-		renderTimed(renderer, scene, timesEffects, timesDraw);
+		const TimedStages empty = renderTimed(renderer, scene, camera);
 		CHECK(fixture.Calls == 0);
 		CHECK(renderer.GetStats().Effects == SceneEffectStats {});
-		CHECK_FALSE(timesEffects);
-		CHECK_FALSE(timesDraw);
+		CHECK_FALSE(empty.Simulate);
+		CHECK_FALSE(empty.Effects);
+		CHECK_FALSE(empty.Draw);
 
-		// The same check would pass on a renderer that never times them: one drawing a particle times both.
+		// The same checks would pass on a renderer that never times them: one drawing a particle times each stage.
 		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
 		ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 100.0 } }));
 		particles.Add(glm::vec3(0.0f), 1.0f, glm::vec4(1.0f));
 		ScopedSimulation simulation(particles.Simulation);
 		SceneRenderer drawing(ExactSpecification());
 		drawing.SetViewportSize(c_Size, c_Size);
-		renderTimed(drawing, particles.SceneData, timesEffects, timesDraw);
+		const TimedStages drawn = renderTimed(drawing, particles.SceneData, camera);
 		CHECK(drawing.GetStats().Effects.DrawnInstances == 1);
-		CHECK(timesEffects == timed);
-		CHECK(timesDraw == timed);
+		CHECK(drawn.Simulate == timed);
+		CHECK(drawn.Effects == timed);
+		CHECK(drawn.Draw == timed);
+
+		// Its effect out of view (behind a camera beyond its bounds, extents of 4 m): the scene's particles are still simulated
+		// (in GPU.EffectsSimulate), but nothing is compacted, lit or drawn, so neither of the other stages gets an interval.
+		SceneRenderer away(ExactSpecification());
+		away.SetViewportSize(c_Size, c_Size);
+		const TimedStages offScreen = renderTimed(away, particles.SceneData, LookAt(glm::vec3(0.0f, 0.0f, 12.0f), glm::vec3(0.0f, 0.0f, 20.0f)));
+		CHECK(away.GetStats().Effects.DrawnInstances == 0);
+		CHECK(offScreen.Simulate == timed);
+		CHECK_FALSE(offScreen.Effects);
+		CHECK_FALSE(offScreen.Draw);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

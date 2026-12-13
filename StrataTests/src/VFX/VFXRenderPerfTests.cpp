@@ -103,7 +103,7 @@ TEST_SUITE("PerfGPU.VFX")
 			CHECK(effects.DrawnParticles == c_Puffs);
 			const double compute = MedianGPUStageMs("GPU.EffectsSimulate") + MedianGPUStageMs("GPU.Effects");
 			const double draw = MedianGPUStageMs("GPU.EffectsDraw");
-			MESSAGE("PerfGPU.VFX.Smoke4K: GPU.Effects ", compute, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
+			MESSAGE("PerfGPU.VFX.Smoke4K: GPU.EffectsSimulate + GPU.Effects ", compute, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
 				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
 			return Perf::MetricValues { { "PerfGPU.VFX.Smoke4K", compute + draw } };
 		});

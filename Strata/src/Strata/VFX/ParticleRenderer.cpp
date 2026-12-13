@@ -544,11 +544,12 @@ namespace Strata
 			? s_Simulation->Simulate(*m_Frame.EffectScene, *m_World, m_Frame.DeviceFrame, commandList, simulatedSteps)
 			: SimulateOnGPU(commandList, simulatedSteps);
 		m_Stats.SimulatedSteps += simulatedSteps;
-		if (m_Frame.GPUTimer)
-			m_Frame.GPUTimer->Next(GetEffectsStage());
+		// Frames whose effects are all out of view only simulate: GPU.Effects is timed in frames that compact, sort and light.
 		if (!drawing || !buffers || buffers->PoolCapacity == 0 || !buffers->Particles || !buffers->Emitters || !buffers->Params || !buffers->Instances
 			|| !buffers->Curves || !buffers->Parameters || !buffers->Gradients)
 			return;
+		if (m_Frame.GPUTimer)
+			m_Frame.GPUTimer->Next(GetEffectsStage());
 		if (!EnsureViewBuffers(buffers->PoolCapacity) || !EnsureBindingSets(*buffers))
 			return;
 

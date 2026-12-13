@@ -178,7 +178,7 @@ namespace Strata
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
 			{ "ReflectionProbeResolution", true, "GPU.Reflections", &ReflectionProbeBytes }, // Conversions run in the reflections' stage
 			{ "GlobalIllumination", true, "GPU.RadianceCascades", &GlobalIlluminationBytes }, // The gather runs in GPU.Opaque (Ultra's near probes: a third of its cost)
-			{ "EffectsDensity", true, "GPU.Effects", nullptr }, // Fewer particles in the same pools; their draw is GPU.EffectsDraw
+			{ "EffectsDensity", true, "GPU.Effects", nullptr }, // Fewer particles in the same pools; simulated in GPU.EffectsSimulate, drawn in GPU.EffectsDraw
 			// The players' rows: comfort and preference, not cost.
 			{ "AntiAliasing", false, "", nullptr },                 // Its cost is the chosen method's (GPU.TAA or GPU.Post)
 			{ "MotionBlur", false, "GPU.MotionBlur", nullptr },     // Counted with MotionBlurQuality

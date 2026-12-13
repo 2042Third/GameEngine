@@ -77,10 +77,10 @@ what each one costs:
   comes within reach, its light moves over to the finer probes' within about 0.8 m. The costs were measured on one Windows
   machine with an NVIDIA GPU only: on integrated and Apple GPUs choose Low until measured there.
 - **Effects density** is the share of particles fire, smoke, sparks and dust make over time: Low makes half of them,
-  which halves the particle work where effects fill the screen (the `GPU.Effects` and `GPU.EffectsDraw` stages), and thin
-  smoke and fire look sparser. Bursts, such as an explosion's, keep their counts. It takes no memory of its own. A scene's effects
-  simulate once for all its views, so where two views show one scene (the editor's Scene and Game views) the higher
-  density of the two applies.
+  which halves the particle work where effects fill the screen (the `GPU.EffectsSimulate`, `GPU.Effects` and
+  `GPU.EffectsDraw` stages), and thin smoke and fire look sparser. Bursts, such as an explosion's, keep their counts. It
+  takes no memory of its own. A scene's effects simulate once for all its views, so where two views show one scene (the
+  editor's Scene and Game views) the higher density of the two applies.
 - **Motion blur samples** apply only to scenes whose Post Process turns motion blur on (it is off by default, and in the
   template and the samples): more samples show less streak noise where things move fast, for GPU time in the
   `GPU.MotionBlur` stage. Its targets take 12 bytes a pixel (24 MiB at 1920 x 1080, 97 MiB at 3840 x 2160), which the

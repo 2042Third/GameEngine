@@ -949,7 +949,7 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | `GPU.RadianceCascades` | global illumination: the voxel clipmap's voxelization of what changed (frames that want GI), between `GPU.AO` and `GPU.Reflections` |
 | `GPU.Reflections` | reflection probes' conversions and the screen-space reflections' trace (at Spatial and SpatialHigh with their resolve; their color copy for the next frame is in `GPU.Transparent`), between `GPU.AO` and `GPU.Opaque` |
 | `GPU.EffectsSimulate` | particle effects' simulation (`ParticleRenderer`, registered by `RegisterVFXModule`): the world's `ParticleSceneGPU` brought to its latest step, in the first view of a frame (frames with effects), between `GPU.Reflections` and `GPU.Effects` |
-| `GPU.Effects` | particle effects' compute work after the simulation: the compaction of what each view draws, the depth sort and the particles' lighting (frames with effects in view), between `GPU.Reflections` and `GPU.Opaque` |
+| `GPU.Effects` | particle effects' compute work after the simulation: the compaction of what each view draws, the depth sort and the particles' lighting (frames with effects in view), between `GPU.EffectsSimulate` and `GPU.Opaque` |
 | `GPU.EffectsDraw` | the particles' draw into the HDR target and the reactive mask temporal anti-aliasing reads, after the transparent pass's blended submeshes |
 | `GPU.TAA` | the motion history's copy (`Scene/MotionCopy.comp`) and the temporal anti-aliasing resolve |
 | `GPU.MotionBlur` | the motion blur's tile maxima, their neighborhoods and its gather (`PostProcess/MotionBlur*.comp`) |
