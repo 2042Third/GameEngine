@@ -1057,6 +1057,8 @@ namespace Strata
 		// The game's content scale in play mode is the display's as the editor's UI takes it (UI scaled to a physical size
 		// matches the editor's UI at Automatic), without the person's interface scale: that sizes the editor, not the game.
 		m_Context.GetGameWindow().SetContentScale(m_Host->GetDisplayUIScale());
+		// The scene views' gizmo icons and joint markers grow with the interface.
+		m_Context.GetViewport().GetToolSettings().GizmoScale = m_Host->GetUIScale();
 		m_Context.Update(timestep);
 		// Between frames: the system's fonts for Chinese, Japanese and Korean text join the editor's once read.
 		if (!m_Options.Headless)

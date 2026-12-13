@@ -41,6 +41,11 @@ namespace Strata
 		void Box(const glm::mat4& transform, const glm::vec3& halfExtents, const glm::vec4& color, DebugDrawDepth depth = DebugDrawDepth::Tested);
 		void Circle(const glm::vec3& center, const glm::vec3& normal, float radius, const glm::vec4& color, DebugDrawDepth depth = DebugDrawDepth::Tested,
 			uint32_t segments = 32);
+		// The part of a circle of `radius` around `center` in the plane normal to `normal`, from `startAngle` to `endAngle`
+		// (radians, turning right-handed about the normal from `from`, which is projected into the plane; at most a full
+		// turn), in segments of at most a full circle's 1/`segments`. Draws nothing for degenerate axes or an empty span.
+		void Arc(const glm::vec3& center, const glm::vec3& normal, const glm::vec3& from, float radius, float startAngle, float endAngle,
+			const glm::vec4& color, DebugDrawDepth depth = DebugDrawDepth::Tested, uint32_t segments = 32);
 		// Three great circles around the axes.
 		void Sphere(const glm::vec3& center, float radius, const glm::vec4& color, DebugDrawDepth depth = DebugDrawDepth::Tested, uint32_t segments = 32);
 		// Line with a four-sided arrow head at `to` (a fifth of the length, at most headSize).

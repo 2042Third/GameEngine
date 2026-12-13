@@ -102,6 +102,9 @@ namespace Strata
 		PlacementColors Placement = PlacementColors::Default();
 		// The debug views' colors. Not saved: the editor's theme sets them.
 		ViewportDebugColors DebugColors;
+		// How large the scene gizmos' icons and markers are drawn (SceneGizmoSettings::IconPixels times this): the editor's
+		// interface scale, so that they read at 150% as at 100%. Not saved: the editor sets it every frame.
+		float GizmoScale = 1.0f;
 
 		// The snapping step of an operation as a drag shows it next to its amount: "0.5 m", "Grid 0.5 m", "15°", "0.1".
 		std::string GetSnapStepText(GizmoOperation operation) const;

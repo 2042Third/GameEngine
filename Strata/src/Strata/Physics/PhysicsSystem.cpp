@@ -65,11 +65,17 @@ namespace Strata
 		m_Scene.RegisterService<ICharacterControl>(*this);
 		m_Scene.RegisterService<IPhysicsCapacity>(*this);
 		m_Scene.RegisterService<IPhysicsDiagnostics>(*this);
+		m_Scene.RegisterService<IJointControl>(*this);
+		m_Scene.GetRegistry().ctx().insert_or_assign(PhysicsJointGizmoSource { this });
 	}
 
 	PhysicsSystem::~PhysicsSystem()
 	{
 		OnRuntimeStop();
+		entt::registry& registry = m_Scene.GetRegistry();
+		if (const PhysicsJointGizmoSource* source = registry.ctx().find<PhysicsJointGizmoSource>(); source && source->System == this)
+			registry.ctx().erase<PhysicsJointGizmoSource>();
+		m_Scene.UnregisterService<IJointControl>(*this);
 		m_Scene.UnregisterService<IPhysicsDiagnostics>(*this);
 		m_Scene.UnregisterService<IPhysicsCapacity>(*this);
 		m_Scene.UnregisterService<ICharacterControl>(*this);
@@ -159,6 +165,7 @@ namespace Strata
 	{
 		ApplyPendingChanges();
 		DispatchCollisionEvents();
+		DispatchJointBreakEvents();
 	}
 
 	void PhysicsSystem::OnFixedUpdate(float timestep)
@@ -174,6 +181,7 @@ namespace Strata
 		SyncSimulationSettings();
 		m_World->Simulate(timestep);
 		DispatchCollisionEvents();
+		DispatchJointBreakEvents();
 	}
 
 	PhysicsCapacityInfo PhysicsSystem::GetCapacityInfo() const
@@ -657,6 +665,109 @@ namespace Strata
 				listener->Callback(event);
 			}
 		}
+	}
+
+	void PhysicsSystem::DispatchJointBreakEvents()
+	{
+		if (!m_World)
+			return;
+
+		// Taken even without listeners: an event belongs to the update that broke the joint.
+		const std::vector<JointBreakEvent> events = m_World->TakeJointBreakEvents();
+		if (events.empty() || m_JointBreakListeners.empty())
+			return;
+
+		ST_PROFILE_FUNCTION();
+		// Listeners may add or remove listeners, or destroy entities, while being called; iterate over a snapshot.
+		const std::vector<Ref<JointBreakListener>> listeners = m_JointBreakListeners;
+		for (const JointBreakEvent& event : events)
+		{
+			for (const Ref<JointBreakListener>& listener : listeners)
+			{
+				if (!listener->Removed)
+					listener->Callback(event);
+			}
+		}
+	}
+
+	std::optional<PhysicsJointReading> PhysicsSystem::GetJointState(Entity joint)
+	{
+		ApplyPendingChanges();
+		return m_World ? m_World->GetJointState(joint) : std::nullopt;
+	}
+
+	std::optional<PhysicsJointFrames> PhysicsSystem::GetJointFrames(Entity joint)
+	{
+		ApplyPendingChanges();
+		return m_World ? m_World->GetJointFrames(joint) : std::nullopt;
+	}
+
+	std::optional<PhysicsJointReading> PhysicsSystem::PeekJointState(entt::entity joint) const
+	{
+		return m_World ? m_World->GetJointState(Entity(joint, &m_Scene), false) : std::nullopt;
+	}
+
+	std::optional<PhysicsJointFrames> PhysicsSystem::PeekJointFrames(entt::entity joint) const
+	{
+		return m_World ? m_World->GetJointFrames(Entity(joint, &m_Scene)) : std::nullopt;
+	}
+
+	bool PhysicsSystem::BreakJoint(Entity joint)
+	{
+		ApplyPendingChanges();
+		return m_World && m_World->BreakJoint(joint);
+	}
+
+	bool PhysicsSystem::RepairJoint(Entity joint)
+	{
+		ApplyPendingChanges();
+		return m_World && m_World->RepairJoint(joint);
+	}
+
+	JointBreakListenerID PhysicsSystem::AddJointBreakListener(JointBreakCallback callback)
+	{
+		if (!callback)
+			return c_InvalidJointBreakListener;
+
+		Ref<JointBreakListener> listener = CreateRef<JointBreakListener>();
+		listener->ID = m_NextJointBreakListenerID++;
+		listener->Callback = std::move(callback);
+		m_JointBreakListeners.push_back(listener);
+		return listener->ID;
+	}
+
+	bool PhysicsSystem::RemoveJointBreakListener(JointBreakListenerID id)
+	{
+		auto it = std::find_if(m_JointBreakListeners.begin(), m_JointBreakListeners.end(), [id](const Ref<JointBreakListener>& listener) { return listener->ID == id; });
+		if (it == m_JointBreakListeners.end())
+			return false;
+
+		// A dispatch in progress holds its own references; the flag stops it from calling this listener again.
+		(*it)->Removed = true;
+		m_JointBreakListeners.erase(it);
+		return true;
+	}
+
+	PhysicsGrabID PhysicsSystem::Grab(Entity body, const glm::vec3& worldPoint, float maxForce, bool holdRotation)
+	{
+		ApplyPendingChanges();
+		return m_World ? m_World->Grab(body, worldPoint, maxForce, holdRotation) : 0;
+	}
+
+	bool PhysicsSystem::MoveGrab(PhysicsGrabID grab, const glm::vec3& position, const glm::quat& rotation)
+	{
+		return m_World && m_World->MoveGrab(grab, position, rotation);
+	}
+
+	bool PhysicsSystem::ReleaseGrab(PhysicsGrabID grab)
+	{
+		return m_World && m_World->ReleaseGrab(grab);
+	}
+
+	bool PhysicsSystem::IsGrabbing(PhysicsGrabID grab)
+	{
+		ApplyPendingChanges();
+		return m_World && m_World->IsGrabbing(grab);
 	}
 
 }

@@ -28,6 +28,9 @@ namespace Strata
 	{
 		RigidBodyType Type = RigidBodyType::Dynamic;
 		float Mass = 1.0f;
+		// Moves the center of mass from where the colliders put it, in the body's local space (meters; dynamic bodies): lower
+		// it to steady a vehicle or a tall prop. The rotational inertia stays the colliders' about the moved center.
+		glm::vec3 CenterOfMassOffset = glm::vec3(0.0f);
 		float LinearDamping = 0.05f;
 		float AngularDamping = 0.05f;
 		float GravityScale = 1.0f;

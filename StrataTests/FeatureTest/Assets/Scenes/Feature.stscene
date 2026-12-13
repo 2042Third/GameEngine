@@ -6021,6 +6021,983 @@
 					}
 				},
 				"ID": "F7E000000000006D"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							7,
+							0.1,
+							0.3
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Joint Frame"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							31,
+							6,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1001"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							9,
+							0.5,
+							3
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Joint Floor"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							31,
+							-0.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1002"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							0.3,
+							0.3,
+							0.3
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Welded Weight"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 10,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							26,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1010"
+			},
+			{
+				"Components": {
+					"FixedJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1010",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 50.0,
+						"BreakTorque": 5000.0,
+						"Enabled": true,
+						"LinearStiffness": 5.0,
+						"AngularStiffness": 5.0,
+						"LinearDamping": 0.5,
+						"AngularDamping": 0.5
+					},
+					"Name": {
+						"Name": "Weld Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A1011",
+				"Parent": "F7E00000000A1010"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							0.3,
+							0.6,
+							0.05
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Hinged Flap"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 2,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							28,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1020"
+			},
+			{
+				"Components": {
+					"HingeJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1020",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 1000000.0,
+						"BreakTorque": 1000000.0,
+						"Enabled": true,
+						"UseLimits": true,
+						"LowerAngle": -60.0,
+						"UpperAngle": 45.0,
+						"UseSpring": true,
+						"SpringStiffness": 2.0,
+						"SpringDamping": 0.3,
+						"TargetAngle": 10.0,
+						"UseMotor": true,
+						"MotorSpeed": 30.0,
+						"MaxMotorTorque": 5.0,
+						"Friction": 1.0
+					},
+					"Name": {
+						"Name": "Flap Hinge"
+					},
+					"Transform": {
+						"Rotation": [
+							0.70710677,
+							0,
+							0,
+							0.70710677
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A1021",
+				"Parent": "F7E00000000A1020"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							0.25,
+							0.25,
+							0.25
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Sliding Block"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 2,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							30,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1030"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Block Rail"
+					},
+					"SliderJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1030",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 1000000.0,
+						"BreakTorque": 1000000.0,
+						"Enabled": true,
+						"UseLimits": true,
+						"Lower": -0.5,
+						"Upper": 0.25,
+						"UseSpring": true,
+						"SpringStiffness": 3.0,
+						"SpringDamping": 0.8,
+						"TargetPosition": 0.1,
+						"UseMotor": true,
+						"MotorSpeed": 0.2,
+						"MaxMotorForce": 5.0,
+						"Friction": 2.0
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A1031",
+				"Parent": "F7E00000000A1030"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Ball Bob"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 1,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"SphereCollider": {
+						"Radius": 0.25,
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							32,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1040"
+			},
+			{
+				"Components": {
+					"BallJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1040",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 1000000.0,
+						"BreakTorque": 1000000.0,
+						"Enabled": true,
+						"UseConeLimit": true,
+						"ConeAngle": 30.0,
+						"UseTwistLimit": true,
+						"LowerTwist": -20.0,
+						"UpperTwist": 20.0,
+						"UseSpring": true,
+						"SpringStiffness": 2.0,
+						"SpringDamping": 0.7,
+						"Friction": 0.5
+					},
+					"Name": {
+						"Name": "Bob Socket"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A1041",
+				"Parent": "F7E00000000A1040"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Rope Bob"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 1,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"SphereCollider": {
+						"Radius": 0.2,
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							34,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1050"
+			},
+			{
+				"Components": {
+					"DistanceJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1050",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 1000000.0,
+						"BreakTorque": 1000000.0,
+						"Enabled": true,
+						"Mode": "Rope",
+						"Length": 2.5,
+						"AnchorB": [
+							0,
+							0.2,
+							0
+						],
+						"SpringStiffness": 3.0,
+						"SpringDamping": 0.3,
+						"UseLimits": true,
+						"MinLength": 0.5,
+						"MaxLength": 3.0
+					},
+					"Name": {
+						"Name": "Rope Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A1051",
+				"Parent": "F7E00000000A1050"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Joint Wheel"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 3,
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"SphereCollider": {
+						"Radius": 0.3,
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							36,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1060"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Wheel Mount"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					},
+					"WheelJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1060",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 1000000.0,
+						"BreakTorque": 1000000.0,
+						"Enabled": true,
+						"UseSuspension": false,
+						"SuspensionStiffness": 6.0,
+						"SuspensionDamping": 0.5,
+						"UseSuspensionLimits": true,
+						"Lower": -0.2,
+						"Upper": 0.2,
+						"UseMotor": true,
+						"MotorSpeed": 360.0,
+						"MaxMotorTorque": 20.0,
+						"UseSteering": true,
+						"SteeringAngle": 10.0,
+						"SteeringStiffness": 5.0,
+						"SteeringDamping": 0.5,
+						"MaxSteeringTorque": 50.0,
+						"UseSteeringLimits": true,
+						"LowerSteering": -20.0,
+						"UpperSteering": 20.0
+					}
+				},
+				"ID": "F7E00000000A1061",
+				"Parent": "F7E00000000A1060"
+			},
+			{
+				"Components": {
+					"BoxCollider": {
+						"HalfExtents": [
+							0.3,
+							0.3,
+							0.3
+						],
+						"Offset": [
+							0,
+							0,
+							0
+						]
+					},
+					"Name": {
+						"Name": "Hover Crate"
+					},
+					"RigidBody": {
+						"AngularDamping": 0.05,
+						"ContinuousCollision": false,
+						"Friction": 0.9,
+						"GravityScale": 1,
+						"IsTrigger": false,
+						"Layer": 0,
+						"LinearDamping": 0.05,
+						"LockRotationX": false,
+						"LockRotationY": false,
+						"LockRotationZ": false,
+						"Mass": 2,
+						"CenterOfMassOffset": [
+							0,
+							-0.1,
+							0
+						],
+						"Restitution": 0,
+						"Type": "Dynamic"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							38,
+							4.5,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1070"
+			},
+			{
+				"Components": {
+					"MotorJoint": {
+						"BodyA": "F7E00000000A1001",
+						"BodyB": "F7E00000000A1070",
+						"CollideConnected": true,
+						"Breakable": true,
+						"BreakForce": 1000000.0,
+						"BreakTorque": 1000000.0,
+						"Enabled": true,
+						"LinearStiffness": 3.0,
+						"AngularStiffness": 2.0,
+						"LinearDamping": 0.8,
+						"AngularDamping": 0.9,
+						"MaxForce": 200.0,
+						"MaxTorque": 50.0,
+						"LinearVelocity": [
+							0,
+							0.1,
+							0
+						],
+						"AngularVelocity": [
+							0,
+							45,
+							0
+						],
+						"MaxVelocityForce": 20.0,
+						"MaxVelocityTorque": 5.0
+					},
+					"Name": {
+						"Name": "Crate Motor"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							0,
+							1.4,
+							0
+						]
+					}
+				},
+				"ID": "F7E00000000A1071",
+				"Parent": "F7E00000000A1070"
+			},
+			{
+				"Components": {
+					"FixedJoint": {
+						"Enabled": false
+					},
+					"Name": {
+						"Name": "Disabled Fixed Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							24,
+							8,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1080"
+			},
+			{
+				"Components": {
+					"HingeJoint": {
+						"Enabled": false
+					},
+					"Name": {
+						"Name": "Disabled Hinge Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							26,
+							8,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1081"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Disabled Slider Joint"
+					},
+					"SliderJoint": {
+						"Enabled": false
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							28,
+							8,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1082"
+			},
+			{
+				"Components": {
+					"BallJoint": {
+						"Enabled": false
+					},
+					"Name": {
+						"Name": "Disabled Ball Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							30,
+							8,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1083"
+			},
+			{
+				"Components": {
+					"DistanceJoint": {
+						"Enabled": false
+					},
+					"Name": {
+						"Name": "Disabled Distance Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							32,
+							8,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1084"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Disabled Wheel Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							34,
+							8,
+							-10
+						]
+					},
+					"WheelJoint": {
+						"Enabled": false
+					}
+				},
+				"ID": "F7E00000000A1085"
+			},
+			{
+				"Components": {
+					"MotorJoint": {
+						"Enabled": false
+					},
+					"Name": {
+						"Name": "Disabled Motor Joint"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							36,
+							8,
+							-10
+						]
+					}
+				},
+				"ID": "F7E00000000A1086"
 			}
 		],
 		"Name": "Feature",

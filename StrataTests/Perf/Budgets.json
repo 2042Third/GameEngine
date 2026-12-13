@@ -304,6 +304,8 @@
 	"PerfGPU.Renderer.ShadowRedraw4KMedium": { "Unit": "ms", "Provisional": true },
 	"Perf.Physics.Boxes70k.CollideMs": { "Unit": "ms", "Provisional": true },
 	"Perf.Physics.Grow65k.GrowthMs": { "Unit": "ms", "Provisional": true, "Target": 4 },
+	"Perf.Physics.JointGrid10k": { "Unit": "ms", "Provisional": true },
+	"Perf.Physics.JointGrid10k.StrataStepTime": { "Unit": "ms", "Provisional": true },
 	"Perf.Physics.Create10kBodies.LibraryOnly": { "Unit": "ms", "Provisional": true },
 	"Perf.Physics.Create100kStaticBodies.LibraryOnly": { "Unit": "ms", "Provisional": true },
 	"Perf.Physics.Grow65k.LibraryOnly": { "Unit": "ms", "Provisional": true },

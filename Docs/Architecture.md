@@ -266,7 +266,7 @@ Name, Transform, Relationship, Tag, Inactive, PrefabInstance and Camera (registe
 the types of two components other modules register because sibling layers read them (`MeshRendererComponent`, registered
 by the renderer: physics' mesh colliders and animation read it; `SkinComponent`, registered by animation: the renderer,
 which may not include Animation, makes skinned proxies from it); `Renderer/RendererComponents.h` the lights, SkyLight,
-PostProcess and Text; `Physics/PhysicsComponents.h` RigidBody, the colliders and CharacterController;
+PostProcess and Text; `Physics/PhysicsComponents.h` RigidBody, the colliders and CharacterController, `Physics/PhysicsJointComponents.h` the joints;
 `Audio/AudioComponents.h` AudioSource and AudioListener; `Animation/AnimationComponents.h` Animator and AttachToJoint;
 `Scripting/ScriptingComponents.h` Script. The composition root's module order keeps `ComponentRegistry::GetAll` in one
 order (Scene's, the renderer's, physics', audio's, animation's, then Script), so the Inspector, Add Component and
@@ -413,7 +413,7 @@ second later in slices of 1,024 a step unless it came back or went first (`Physi
 a cell's 25,000 static bodies out costs its frame no tree removals (box3d's first disable of them took 6.6 ms); a static body
 that moves wakes the bodies around its old and new place (`PhysicsStats::WakeQueryCount`).
 Other systems use physics through the scene services `PhysicsSystem` offers (`ICollisionEventSource`, `IBodyMotionQuery`,
-`IBodyControl`, `IPhysicsQueries`, `ICharacterControl`, `IPhysicsCapacity`, with `CollisionEvent`, `RaycastHit`,
+`IBodyControl`, `IPhysicsQueries`, `ICharacterControl`, `IPhysicsCapacity`, `IJointControl`, with `CollisionEvent`, `RaycastHit`,
 `CharacterState` and `PhysicsCapacityInfo`, in `Scene/SceneServices.h`); `IPhysicsCapacity` reports the bodies, the room
 and growth limit, bodies waiting at the limit or for other reasons, the bodies built and destroyed in the last update
 (counted per `Scene::GetFrameIndex`, so no call per frame is needed), growths and the reserved bytes, all without work that
@@ -454,6 +454,13 @@ project's `Physics.Simulation` section, which `PhysicsSystem` applies on the mai
 fixed step after it changed; what each step did (box3d's stage times and counters, Strata's parts, sleeping bodies, how
 bodies settle) is kept as the world steps and read in constant time through the scene service `IPhysicsDiagnostics`
 (DeveloperGuide, "Physics instruments" and "Physics simulation").
+
+**Joints** (`Physics/PhysicsWorldJoints.cpp`, `Physics/PhysicsJointComponents.h`; DeveloperGuide "Joints"). A joint is an
+entity with a joint component. The world keeps a record per joint entity in its state (`PhysicsWorldData.h`, the world's
+internal header, shared by its files) and makes and refreshes them in joint entity order after each round of body
+changes. A body destroyed or rebuilt detaches its joints first (box3d destroys them with it) and makes them again with
+their stored frames once it is built; box3d's joint events are read after every box3d step, and broken joints' events are
+dispatched with the collision events. A world without joints or grabs pays a check of empty lists.
 
 **Character controllers** (`Physics/CharacterControllers`, `CharacterControllerComponent`). An entity with an active,
 enabled controller and no rigid body (an entity with both is the rigid body, with a warning) is an upright capsule
@@ -4036,7 +4043,8 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   to a bound of frames each, polls a `TextureReadback`, encodes the PNG on a worker and saves on an I/O
   thread (`EditorViewportCommands.cpp`). The scene gizmos draw the range
   spheres and cones of the selection's lights only (`SceneGizmoSettings::AllLightRanges` off, the selection's subtrees as
-  `LightRangeEntities`); other lights show as their icons, so a scene full of point lights stays readable.
+  `LightRangeEntities`); other lights show as their icons, so a scene full of point lights stays readable. Joints show
+  their whole gizmo for the selection's subtrees and selected bodies (`JointEntities`), the others a marker at their anchor.
 - **Project pictures** (`Editor/ProjectThumbnail.h`). After each scene save (`EditorContext::OnSceneSaved`, from
   `SaveScene` and `SaveSceneAs`) the next frames render the saved scene from its primary camera (the editor camera without
   one) with the viewport's capture renderer, without overlays, at three times the picture's 480x270 (`c_RenderScale`: the
