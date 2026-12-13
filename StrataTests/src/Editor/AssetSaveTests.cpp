@@ -511,6 +511,58 @@ TEST_SUITE("Editor.Saves")
 		CHECK(std::find(changed.begin(), changed.end(), editor.Red) != changed.end());
 	}
 
+	TEST_CASE("Moving, deleting and finding the uses of assets wait for asset edits being saved")
+	{
+		GatedJobSystem jobs;
+		AssetSaves editor("AssetSaveMove");
+		const AssetHandle blue = *UUIDFromJson(editor.Run("material.create", { { "path", "Materials/Blue.stmat" } })["asset"]);
+		const std::string crate = editor.Run("entity.create", { { "name", "Crate" } })["id"].get<std::string>();
+		const AssetHandle prefab = *UUIDFromJson(editor.Run("prefab.create", { { "entities", { crate } }, { "path", "Prefabs/Crate.stprefab" } })["asset"]);
+		const std::string light = editor.Run("entity.create", { { "name", "Light" }, { "parent", crate }, { "components", { { "MeshRenderer",
+			{ { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) }, { "Material", UUIDToJson(blue) } } } } } })["id"].get<std::string>();
+		std::vector<uint8_t> edited;
+		{
+			BackgroundGate gate;
+			// The prefab's new entity uses Blue, recorded once the prefab is written; the scene's own use goes.
+			editor.Run("prefab.apply", { { "entity", crate } });
+			editor.Run("entity.delete", { { "entities", { light } } });
+			EditorCommandResult found = editor.Commands.Execute(editor.Context, "asset.findReferences", { { "asset", "Materials/Blue.stmat" } });
+			EditorCommandResult deleted = editor.Commands.Execute(editor.Context, "asset.delete", { { "asset", "Materials/Blue.stmat" } });
+			// The material's file is held by its save: the move waits instead of failing on it.
+			editor.Run("material.set", { { "material", "Materials/Red.stmat" }, { "properties", { { "Roughness", 0.9 } } } });
+			edited = editor.LoadedDocument();
+			EditorCommandResult moved = editor.Commands.Execute(editor.Context, "asset.move", { { "asset", "Materials/Red.stmat" }, { "path", "Art/Red.stmat" } });
+			EditorCommandResult folder = editor.Commands.Execute(editor.Context, "asset.moveFolder", { { "path", "Prefabs" }, { "to", "Art/Prefabs" } });
+			REQUIRE(found.IsPending());
+			REQUIRE(deleted.IsPending());
+			REQUIRE(moved.IsPending());
+			REQUIRE(folder.IsPending());
+			editor.Context.Update(Timestep(1.0f / 60.0f));
+			CHECK_FALSE(PollCommandResult(moved, editor.Context));
+			gate.Open();
+			found = CompleteCommand(editor.Context, std::move(found));
+			deleted = CompleteCommand(editor.Context, std::move(deleted));
+			moved = CompleteCommand(editor.Context, std::move(moved));
+			folder = CompleteCommand(editor.Context, std::move(folder));
+			REQUIRE(found.Success);
+			REQUIRE(found.Value["referencedBy"].size() == 1);
+			CHECK(found.Value["referencedBy"][0]["asset"] == UUIDToJson(prefab));
+			CHECK_FALSE(deleted.Success);
+			CHECK_MESSAGE(deleted.Error.find("Crate") != std::string::npos, deleted.Error);
+			INFO(moved.Error);
+			CHECK(moved.Success);
+			INFO(folder.Error);
+			CHECK(folder.Success);
+		}
+		CHECK(editor.Context.GetAssetManager()->IsHandleValid(blue));
+		CHECK(editor.Context.GetAssetManager()->GetMetadata(editor.Red)->Path == "Art/Red.stmat");
+		CHECK(AssetSaves::ReadNow(editor.Context.GetAssetManager()->GetAbsolutePath(editor.Red)) == edited);
+		CHECK(editor.Context.GetAssetManager()->GetMetadata(prefab)->Path == "Art/Prefabs/Crate.stprefab");
+		// Waiting makes them refused in a batch, which runs within its frame.
+		CHECK_FALSE(CompleteCommand(editor.Context, editor.Commands.Execute(editor.Context, "editor.batch",
+			{ { "steps", { { { "command", "asset.move" }, { "parameters", { { "asset", "Art/Red.stmat" }, { "path", "Red.stmat" } } } } } } })).Success);
+	}
+
 	TEST_CASE("While a prefab's save is in flight, instances read the prefab as it is being saved")
 	{
 		GatedJobSystem jobs;

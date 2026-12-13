@@ -167,6 +167,8 @@ namespace Strata
 		// A new world in the current folder (world.create), opened once unsaved changes are settled.
 		void CreateWorld(EditorPanelContext& context, EditorAssetManager& assets);
 		void RebuildLabels();
+		// Once the folder rename the runner ran ended: the selection and the open folder follow a moved folder.
+		void FollowFolderRename();
 		// The item's tile title, cut with an ellipsis to the width (cached per width).
 		const std::string& GetTileTitle(size_t index, float width);
 	private:
@@ -201,6 +203,15 @@ namespace Strata
 		AssetHandle m_RenameAsset = UUID::Null();
 		std::string m_RenameFolder;
 		std::string m_RenameText;
+		// A folder rename the runner runs (it may wait a few frames): the selection and the open folder follow once it moved.
+		struct FolderRename
+		{
+			std::string From;
+			std::string To;
+			bool Ended = false; // Set by the command's completion
+			bool Moved = false;
+		};
+		Ref<FolderRename> m_FolderRename;
 		DeleteAssetDialog m_DeleteDialog;
 
 		// The Scripts root: shown in the items pane instead of the folder's items while m_ShowingScripts, with its own search.

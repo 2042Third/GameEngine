@@ -182,7 +182,8 @@ namespace
 	// when another command defers. A command that starts waiting (a load, a build, a capture, steps of the game) joins it.
 	constexpr std::string_view c_DeferringCommands[] = {
 		"animation.preview",
-		"asset.import", "asset.info", "asset.modelNodes", "asset.place", "asset.reimport", "asset.setImportSettings",
+		"asset.delete", "asset.deleteFolder", "asset.findReferences", "asset.import", "asset.info", "asset.modelNodes", "asset.move", "asset.moveFolder",
+		"asset.place", "asset.reimport", "asset.setImportSettings",
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",

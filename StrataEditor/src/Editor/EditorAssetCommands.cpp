@@ -363,7 +363,7 @@ namespace Strata
 			"Creates a project in a directory and opens it. With template \"basic3d\" it starts with a saved, lit start scene (Scenes/Main.stscene: Main "
 			"Camera, Sun, Sky, Ground, Post Process); the default \"empty\" has no scene (see project.templates). Fails while the edited scene has "
 			"unsaved changes, or the open project's file unwritten settings (its last write failed: project.save), unless force is true (save "
-			"first), before anything is created; waits for saves in flight (scene.save, the project file) first. Returns projectFile, template, "
+			"first), before anything is created; waits for saves in flight (scene.save, asset edits such as material.set, the project file) first. Returns projectFile, template, "
 			"startScene, discardedChanges and discardedSettings (whether unsaved scene changes or unwritten settings were discarded).",
 			ObjectSchema({
 				{ "directory", StringSchema("Absolute directory for the project") },
@@ -403,7 +403,7 @@ namespace Strata
 
 		registry.Register(MayDefer({ "project.open",
 			"Opens a project file or the project in a directory. Fails while the edited scene has unsaved changes, or the open project's file "
-			"unwritten settings (its last write failed: project.save), unless force is true (save first); waits for saves in flight (scene.save, the "
+			"unwritten settings (its last write failed: project.save), unless force is true (save first); waits for saves in flight (scene.save, asset edits, the "
 			"project file) first, also with force. "
 			"The project opens at once; its start scene loads in the background like scene.open's (the frames go on, scene.loadStatus reports it) "
 			"and the command answers once it is the edited scene: {projectFile, discardedChanges and discardedSettings (whether unsaved scene "
@@ -436,7 +436,7 @@ namespace Strata
 		registry.Register(MayDefer({ "project.close",
 			"Closes the open project; the editor shows its launcher. Without a project it does nothing. Fails while the edited scene has unsaved "
 			"changes, or the project file unwritten settings (its last write failed: project.save), unless force is true (save first). Waits for "
-			"saves in flight (scene.save, the project file) first, also with force: a save is never lost. Returns closed, discardedChanges and "
+			"saves in flight (scene.save, asset edits such as material.set, the project file) first, also with force: a save is never lost. Returns closed, discardedChanges and "
 			"discardedSettings (whether unsaved scene changes or unwritten settings were discarded).",
 			ObjectSchema({ { "force", ForceSchema() } }),
 			AfterSaves([](EditorContext& context, const nlohmann::json& parameters)
@@ -479,7 +479,7 @@ namespace Strata
 			"Copies a sample project (project.samples) into a new directory and opens the copy, like project.open; the sample itself stays unchanged. "
 			"The copy leaves out local editor data (.strata): build its scripts with script.build before playing. Fails while the edited scene has "
 			"unsaved changes, or the open project's file unwritten settings, unless force is true (save first), before anything is copied; waits "
-			"for saves in flight (scene.save, the project file) first. It answers once the start scene is open, with project.open's fields "
+			"for saves in flight (scene.save, asset edits such as material.set, the project file) first. It answers once the start scene is open, with project.open's fields "
 			"(projectFile, discardedChanges, discardedSettings, settingsProblems, the start scene's) and sample.",
 			ObjectSchema({
 				{ "sample", StringSchema("The sample's id from project.samples, e.g. \"Tetris\"") },
@@ -1092,13 +1092,15 @@ namespace Strata
 				});
 			} }));
 
-		registry.Register({ "asset.move",
+		registry.Register(MayDefer({ "asset.move",
 			"Moves or renames an asset (with its .meta and cached import) within the asset directory; its handle and every reference to it stay "
 			"valid. One undo step (edit.undo moves it back); a name that differs only in case renames it in place, and its own path changes "
-			"nothing. Fails when another file is at the path. Returns {asset, path (the new one)}.",
+			"nothing. Fails when another file is at the path, and while the edited scene's save writes it. Waits for asset edits being saved in the "
+			"background (material.set, prefab.apply...: their files and references), so editor.batch refuses it. Returns {asset, path "
+			"(the new one)}.",
 			ObjectSchema({ { "asset", AssetSchema("Asset to move") }, { "path", StringSchema("New path relative to the asset directory, with the file's extension") } },
 				{ "asset", "path" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			AfterAssetEditSaves([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
 				EditorAssetManager* assets = RequireAssets(context, &error);
@@ -1119,15 +1121,16 @@ namespace Strata
 				if (to != from)
 					context.GetUndoStack().Record(CreateScope<AssetMoveAction>(*assets, fmt::format("Move {}", from), handle, from, to));
 				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "path", to } });
-			} });
+			}) }));
 
-		registry.Register({ "asset.findReferences",
+		registry.Register(MayDefer({ "asset.findReferences",
 			"What uses an asset: the scenes, prefabs, models and materials whose recorded references name it (or one of its sub-assets), and the open "
 			"scene as it is in memory, with the entities that use it, and the project when it names it (type \"Project\", project: true, asset "
-			"null, path: the project file, settings: what names it, \"startScene\", \"loadingScene\", \"gameIcon\" or a settings section's id). Returns {asset, "
+			"null, path: the project file, settings: what names it, \"startScene\", \"loadingScene\", \"gameIcon\" or a settings section's id). Waits for "
+			"asset edits being saved in the background (their references are recorded once written), so editor.batch refuses it. Returns {asset, "
 			"path, referencedBy: [{asset, path, type, name?, openScene?, entities?: [{id, name, component, property}], project?, settings?}]}.",
 			ObjectSchema({ { "asset", AssetSchema("Asset") } }, { "asset" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			AfterAssetEditSaves([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
 				EditorAssetManager* assets = RequireAssets(context, &error);
@@ -1142,17 +1145,18 @@ namespace Strata
 				const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle);
 				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "path", metadata ? metadata->Path : std::string() },
 					{ "referencedBy", AssetReferences::ToJson(referencers) } });
-			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
+			}), EditorCommandKind::Query, EditorCommandResults::Content, true }));
 
-		registry.Register({ "asset.delete",
+		registry.Register(MayDefer({ "asset.delete",
 			"Deletes an asset: moves its file, .meta and cached import to the project's trash (.strata/Trash) and removes it from the project, in one undo "
 			"step (edit.undo restores it with the same handle, so references to it work again, as long as the edited scene stays: opening or creating "
 			"another clears the undo history; the trash keeps the files for 30 days). Fails while scenes, prefabs, models, materials or the open "
 			"scene use it or the project names it (its start or loading scene, the game's icon, its settings), listing them in the error's data (referencedBy, as asset.findReferences returns it); force: true deletes it anyway, leaving "
-			"those references missing. The open scene itself cannot be deleted. Returns {asset, path, trash, referencedBy}.",
+			"those references missing. The open scene itself cannot be deleted. Waits for asset edits being saved in the background (material.set, "
+			"prefab.apply...: their files and references), so editor.batch refuses it. Returns {asset, path, trash, referencedBy}.",
 			ObjectSchema({ { "asset", AssetSchema("Asset to delete") },
 				{ "force", BoolSchema("Delete although other assets or the open scene use it (default false)") } }, { "asset" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			AfterAssetEditSaves([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
 				EditorAssetManager* assets = RequireAssets(context, &error);
@@ -1184,7 +1188,7 @@ namespace Strata
 				context.NotifyAssetsTrashed(path, false, trashed.Handles.size(), !referencers.empty());
 				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "path", path }, { "trash", FileSystem::ToUTF8(trashed.Entry) },
 					{ "referencedBy", AssetReferences::ToJson(referencers) } });
-			} });
+			}) }));
 
 		registry.Register({ "asset.createFolder", "Creates a folder (and its parents) in the asset directory, in one undo step. Fails when it exists. "
 			"Returns {path} (normalized, '/' separators).",
@@ -1206,14 +1210,14 @@ namespace Strata
 				return EditorCommandResult::Ok({ { "path", created } });
 			} });
 
-		registry.Register({ "asset.moveFolder",
+		registry.Register(MayDefer({ "asset.moveFolder",
 			"Moves or renames a folder of the asset directory with everything in it (files that are no assets too, such as a model's buffers); every "
 			"asset in it keeps its handle, so references stay valid. One undo step. Fails when the destination exists (a change of case only, \"sounds\" "
-			"to \"Sounds\", renames). Returns {path (the new one), "
-			"assets (how many assets moved)}.",
+			"to \"Sounds\", renames). Waits for asset edits being saved in the background (material.set, prefab.apply...: their files and "
+			"references), so editor.batch refuses it. Returns {path (the new one), assets (how many assets moved)}.",
 			ObjectSchema({ { "path", StringSchema("Folder to move, relative to the asset directory") },
 				{ "to", StringSchema("Its new path relative to the asset directory, e.g. \"Art/Materials\"") } }, { "path", "to" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			AfterAssetEditSaves([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
 				EditorAssetManager* assets = RequireAssets(context, &error);
@@ -1232,17 +1236,18 @@ namespace Strata
 				if (to != from)
 					context.GetUndoStack().Record(CreateScope<AssetMoveAction>(*assets, fmt::format("Move Folder {}", from), UUID::Null(), from, to));
 				return EditorCommandResult::Ok({ { "path", to }, { "assets", count } });
-			} });
+			}) }));
 
-		registry.Register({ "asset.deleteFolder",
+		registry.Register(MayDefer({ "asset.deleteFolder",
 			"Deletes a folder with everything in it: moves it to the project's trash (.strata/Trash) and removes its assets from the project, in one undo "
 			"step (edit.undo restores it, every asset with its handle, as long as the edited scene stays; the trash keeps it for 30 days). Fails while "
 			"assets outside the folder or the open scene use an asset in it, "
-			"listing them in the error's data (referencedBy); force: true deletes it anyway. Fails when it holds the open scene. Returns {path, assets, "
-			"trash, referencedBy}.",
+			"listing them in the error's data (referencedBy); force: true deletes it anyway. Fails when it holds the open scene. Waits for asset "
+			"edits being saved in the background (material.set, prefab.apply...: their files and references), so editor.batch refuses it. "
+			"Returns {path, assets, trash, referencedBy}.",
 			ObjectSchema({ { "path", StringSchema("Folder relative to the asset directory") },
 				{ "force", BoolSchema("Delete although assets outside it or the open scene use its assets (default false)") } }, { "path" }),
-			[](EditorContext& context, const nlohmann::json& parameters)
+			AfterAssetEditSaves([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				std::string error;
 				EditorAssetManager* assets = RequireAssets(context, &error);
@@ -1274,7 +1279,7 @@ namespace Strata
 				context.NotifyAssetsTrashed(path, true, trashed.Handles.size(), !referencers.empty());
 				return EditorCommandResult::Ok({ { "path", path }, { "assets", trashed.Handles.size() }, { "trash", FileSystem::ToUTF8(trashed.Entry) },
 					{ "referencedBy", AssetReferences::ToJson(referencers) } });
-			} });
+			}) }));
 
 		registry.Register(MayDefer({ "asset.reimport",
 			"Imports an asset again from its source file, in the background (the editor keeps running and the asset keeps its previous version until "
@@ -1405,8 +1410,8 @@ namespace Strata
 
 		registry.Register(MayDefer({ "material.set",
 			"Changes property values of a material asset of the project; entities using it show the change in the same frame. By default it saves the "
-			"material (its file is written in the background, listed in editor.status's saving until it is; one undo step, edit.undo restores the "
-			"file and the loaded values); save: false only previews the values in the loaded material "
+			"material (its file is written in the background, listed in editor.status's saving until it is; a write that fails takes the change back "
+			"and posts an error, editor.status's errors.unread; one undo step, edit.undo restores the file and the loaded values); save: false only previews the values in the loaded material "
 			"(no file is written, no undo step), e.g. while a value is dragged, until a saving material.set (which saves them too), an undo or a "
 			"reload replaces them. A roughness or metallic map given to a material without one sets its factor (Roughness, Metallic) to 1 unless "
 			"the factor is given too, and clearing the map (null) puts a factor of 1 back to its default (Roughness 0.5, Metallic 0); "
