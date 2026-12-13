@@ -25,6 +25,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Renderer/Texture.h>
@@ -825,6 +826,71 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(framesUntil(false, [&]() { return residentLevel() == 5 && settled(); }));
 		for (Scope<SceneRenderer>& renderer : renderers)
 			renderer.reset();
+		gpu.GetDevice().WaitForIdle();
+		AssetManager::SetActive(nullptr);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Hidden for editing, a texture drops its levels once idle, and revealed it streams them back within a moment")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		std::string error;
+		const Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(WriteGradientStreamingPack(), &error);
+		REQUIRE_MESSAGE(manager, error);
+		AssetManager::SetActive(manager);
+		TextureStreamer* streamer = TextureStreamer::Find(*manager);
+		REQUIRE(streamer);
+
+		// The gradient fills the view (level 0), hidden as viewport.hide hides it: the view's bits exclude it.
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		const Entity quad = AddMesh(scene, BuiltinAssets::QuadMesh, c_GradientMaterialHandle, glm::vec3(0.0f), "Textured");
+		SceneRenderer renderer;
+		renderer.SetViewportSize(256, 256);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 0.15f), glm::vec3(0.0f));
+		SceneRenderOptions options;
+		options.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
+		const auto frame = [&]()
+		{
+			REQUIRE(gpu.GetDevice().BeginFrame());
+			Renderer::BeginFrame();
+			manager->Update();
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+			gpu.GetDevice().EndFrame();
+		};
+		const auto residentLevel = [&]() -> uint32_t
+		{
+			const Ref<Texture> texture = std::dynamic_pointer_cast<Texture>(manager->PeekLoadedAsset(c_GradientTextureHandle));
+			return texture ? texture->GetResidentLevel() : c_GradientTextureMips;
+		};
+		const auto framesUntil = [&](const std::function<bool()>& condition)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				frame();
+				if (condition())
+					return true;
+			}
+			return false;
+		};
+		REQUIRE(framesUntil([&]() { return residentLevel() == 0; }));
+
+		// The idle drop shortened from the editor's 30 seconds: hidden, nothing asks for the texture and its levels go.
+		streamer->SetIdleDropSeconds(0.25);
+		RenderScene::Get(scene).SetVisibilityBits(quad, ProxyVisibilityBits::EditorHidden);
+		CHECK(framesUntil([&]() { return residentLevel() > 0; }));
+		const uint32_t dropped = residentLevel();
+
+		// Revealed: back to level 0 within a moment (the measure X1 decided the idle drop by).
+		RenderScene::Get(scene).SetVisibilityBits(quad, 0);
+		const auto revealed = std::chrono::steady_clock::now();
+		uint32_t frames = 0;
+		CHECK(framesUntil([&]() { frames++; return residentLevel() == 0; }));
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - revealed).count();
+		MESSAGE("Revealed from level ", dropped, ": level 0 after ", frames, " frames, ", milliseconds, " ms");
+		CHECK(frames < 30);
 		gpu.GetDevice().WaitForIdle();
 		AssetManager::SetActive(nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);

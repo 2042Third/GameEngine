@@ -4,6 +4,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNavigation.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/PlacementPreview.h"
@@ -1061,6 +1062,97 @@ TEST_SUITE("PerfGPU.Editor")
 		});
 		CHECK(rendered == spec.Materials + 2);
 		device.WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("Perf.Editor")
+{
+	TEST_CASE("A box select through the whole view of PhysicsPlayground")
+	{
+		std::string error;
+		const std::filesystem::path project = CopySampleProject("PhysicsPlayground", &error);
+		REQUIRE_MESSAGE(!project.empty(), error);
+		EditorContext context { EditorContextSpecification { false } };
+		EditorCommandRegistry commands;
+		Tests::RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(project) } });
+		REQUIRE(context.GetEditScene()->GetEntityCount() > 100);
+		Tests::RunCommandToCompletion(context, commands, "camera.focus", nlohmann::json::object());
+		context.GetEditScene()->UpdateWorldTransforms();
+
+		// Select Through over the whole view (1280x720 without a window): the frustum query's candidates and their projected
+		// triangles, the icons by their origins, and the selection replaced. The median of single commands.
+		const nlohmann::json parameters = { { "view", 1 }, { "rect", { { "x", 0 }, { "y", 0 }, { "width", 1280 }, { "height", 720 } } },
+			{ "through", true } };
+		size_t found = 0;
+		Perf::CheckBudgetConfirmed("Perf.Editor.BoxSelect", [&]
+		{
+			const Perf::Measurement box = Perf::Measure("Perf.Editor.BoxSelect", 3, 30, [&]
+			{
+				found = Tests::RunCommandToCompletion(context, commands, "selection.box", parameters)["found"].size();
+			});
+			MESSAGE("Box select through PhysicsPlayground's whole view: ", found, " entities, ", box.MedianMs, " ms");
+			return box.MedianMs;
+		});
+		CHECK(found > 50);
+	}
+}
+
+TEST_SUITE("PerfGPU.Editor")
+{
+	TEST_CASE("Hover picking's share of an editor frame over PhysicsPlayground: on and off, interleaved")
+	{
+		// X1's A/B of hover picking: the editor at 1600x900 on the shared device with the mouse resting over the Scene view,
+		// its frames timed with the preference on (a 1-pixel ID readback every 60 ms and the tint) and off, in alternating
+		// rounds so that the machine's drift falls on both.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		GraphicsDevice& device = gpu.GetDevice();
+		std::string error;
+		const std::filesystem::path project = CopySampleProject("PhysicsPlayground", &error);
+		REQUIRE_MESSAGE(!project.empty(), error);
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f });
+		const auto frame = [&]()
+		{
+			REQUIRE(device.BeginFrame());
+			const auto start = std::chrono::steady_clock::now();
+			Renderer::BeginFrame();
+			editor.Frames(1);
+			const double milliseconds = MillisecondsSince(start);
+			device.EndFrame();
+			return milliseconds;
+		};
+		frame();
+		editor.Run("project.open", { { "path", FileSystem::ToUTF8(project) } });
+		for (int warmup = 0; warmup < 120; warmup++)
+			frame();
+		editor.Harness.MoveMouse(ImVec2(800.0f, 480.0f));
+		const auto setHover = [&](bool on)
+		{
+			editor.Run("preferences.set", { { "section", EditorNavigation::c_SettingsSection }, { "value", { { EditorNavigation::c_HoverHighlightField, on } } } });
+			for (int settle = 0; settle < 10; settle++)
+				frame();
+		};
+
+		Perf::CheckBudgetConfirmed("PerfGPU.Editor.HoverPickFrameCost", [&]
+		{
+			std::vector<double> on;
+			std::vector<double> off;
+			for (int round = 0; round < 6; round++)
+			{
+				setHover(true);
+				for (int sample = 0; sample < 40; sample++)
+					on.push_back(frame());
+				setHover(false);
+				for (int sample = 0; sample < 40; sample++)
+					off.push_back(frame());
+			}
+			const double onMs = Perf::Summarize(on).MedianMs;
+			const double offMs = Perf::Summarize(off).MedianMs;
+			MESSAGE("Editor frame over PhysicsPlayground: hover picking on ", onMs, " ms, off ", offMs, " ms");
+			return std::max(onMs - offMs, 0.0);
+		});
+		setHover(true);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }
