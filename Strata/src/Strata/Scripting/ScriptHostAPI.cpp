@@ -3769,7 +3769,8 @@ namespace Strata
 					return 0;
 				std::string error;
 				const EffectInstanceID instance = effects->PlayAt(AssetHandle(effect), *worldPosition, *worldRotation, scale, &error);
-				if (instance == 0)
+				// No reason: play has ended (a death effect in OnDestroy when play stops), which is no misuse.
+				if (instance == 0 && !error.empty())
 					system->ReportProblem("EffectPlayAt", error);
 				return instance;
 			});

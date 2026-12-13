@@ -2009,8 +2009,11 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   step. A component added or changed since the last step is reached at the call (a script's `Instantiate`). Misuse is
   reported (no component, an effect that plays nothing, non-finite values, an asset that is no particle system, a scale
   of 0 or less); `Emit` fails while the asset loads, and parameters given then wait for it. Queries of an effect that
-  plays nothing, and `Effects::Stop` and `IsAlive` of an ended one-shot, are answers, unreported. One-shots end once
-  nothing of them lives and when play stops. There is no script API for decals: transient decals are not built
+  plays nothing, and `Effects::Stop` and `IsAlive` of an ended one-shot, are answers, unreported, and so are calls after
+  play ended (scripts' `OnDestroy` runs after the Effects system stopped) and on an entity being destroyed (a parent's
+  `OnDestroy` stopping its child's effect). One-shots end once nothing of them lives and when play stops; effects open
+  along +Y, so an impact turns +Y to the normal (`glm::quat(up, normal)`), and looping effects belong on entities (a hot
+  reload drops an `EffectInstance`). There is no script API for decals: transient decals are not built
   (`IParticleControl::SpawnDecal` fails).
 - Character controllers: `CharacterController` (`Move`, `Jump`, `Teleport`, the ground state) goes through the scene's
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
@@ -3942,8 +3945,11 @@ the simulation, the renderer, the editor and scripts build on.
   while the scene runs: entity calls sync changed components first (in entity order, as steps do) and map onto
   `ParticleWorld`'s; queries set an error only for misuse; `PlayAt` makes an instance without an entity (seeded from the
   play-at count), which the world destroys once nothing of it lives and the system destroys when play stops;
-  `StopInstance` and `IsInstanceAlive` answer only for such one-shots. `SpawnDecal` fails and `ClearDecals` does
-  nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
+  `StopInstance` and `IsInstanceAlive` answer only for such one-shots. A component whose instance the world refused
+  (its limit) answers with `Create`'s reason; an entity announced as destroyed loses its instance at once and answers
+  without a reason (it gets one again at the next step should it survive); after `OnRuntimeStop` every call fails
+  without a reason. `SpawnDecal` fails and `ClearDecals` does nothing until a renderer keeps transient decals. Tests:
+  `VFX.Control`, `Scripting.Effects`.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
   renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the

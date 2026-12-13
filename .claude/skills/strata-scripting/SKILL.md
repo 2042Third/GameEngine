@@ -310,12 +310,15 @@ fire.SetParameter("Intensity", 2.0f); // The effect's user parameters: float, gl
 fire.SetSimulationSpeed(0.5f);        // On top of the component's SimulationSpeed
 fire.IsPlaying(); fire.IsAlive();     // Spawning; or particles still alive (exact without a GPU too)
 
-EffectInstance hit = Effects::PlayAt(SparksEffect, hitPoint, glm::quatLookAt(normal, glm::vec3(0, 1, 0)), 1.0f);
+// Effects open along +Y: turn +Y to the surface's normal (never glm::quatLookAt, which turns -Z)
+EffectInstance hit = Effects::PlayAt(SparksEffect, hitPoint, glm::quat(glm::vec3(0.0f, 1.0f, 0.0f), normal), 1.0f);
 Effects::Stop(hit);                   // One-shots end once nothing of them lives (a looping one once stopped)
 ```
 
 Request effect assets early (`Assets::RequestLoad` in `OnCreate`) so bursts are not refused while they load. Changes
-take effect at the next fixed step. An `EffectInstance` is not a field: a hot reload drops it (the effect plays on).
+take effect at the next fixed step. An `EffectInstance` is not a field: a hot reload drops it, and a looping effect
+played with `PlayAt` then plays until play stops. So `PlayAt` is for effects that end by themselves (impacts, flashes,
+explosions); put looping ones on entities (`ParticleSystem`). Calls from `OnDestroy` when play stops fail quietly.
 There is no decal API for scripts yet.
 
 ### Character controllers

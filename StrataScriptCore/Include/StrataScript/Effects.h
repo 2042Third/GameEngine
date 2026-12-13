@@ -17,7 +17,9 @@ namespace Strata
 	// the "ParticleSystem" component) while the scene plays. Particles are no entities and never touch the scene; what a call
 	// changes takes effect at the next fixed step. Whether an effect plays and lives is answered from its timings (durations,
 	// the longest lifetimes), so it is exact on any machine. Calls fail on entities without the component or whose component
-	// plays no effect, and while the scene plays without effects (the engine logs why).
+	// plays no effect, and while the scene plays without effects (the engine logs why); IsPlaying and IsAlive answer false for
+	// an effect that plays nothing without a log. After play ended (OnDestroy when play stops) and on an entity being
+	// destroyed, calls fail without a log.
 	class ParticleSystem
 	{
 	public:
@@ -100,7 +102,7 @@ namespace Strata
 		}
 
 		// Multiplies how fast the effect runs (on top of its component's SimulationSpeed): 0 holds it, 2 runs it twice as fast.
-		// At least 0.
+		// At least 0; clamped to at most 100 (the product with the component's too).
 		bool SetSimulationSpeed(float speed) const
 		{
 			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(ParticleSetSimulationSpeed);
@@ -127,7 +129,7 @@ namespace Strata
 	};
 
 	// An effect played without an entity (Effects::PlayAt). It ends by itself once nothing of it lives (a looping effect when it
-	// is stopped), and when play stops; a default EffectInstance is none.
+	// is stopped), and when play stops; a default EffectInstance is none. It is not a field: a hot reload drops it.
 	class EffectInstance
 	{
 	public:
@@ -153,9 +155,12 @@ namespace Strata
 	class Effects
 	{
 	public:
-		// Plays a ParticleSystem asset once at a world position and rotation, scaled (scale > 0). An invalid instance (reported)
+		// Plays a ParticleSystem asset once at a world position and rotation, scaled (scale > 0). Effects open along +Y: an impact
+		// on a surface turns +Y to its normal, glm::quat(glm::vec3(0.0f, 1.0f, 0.0f), normal). An invalid instance (reported)
 		// for an asset that is no particle system, a pose that is not finite, or the scene's limit of effects. An effect whose
-		// asset is still loading starts once it is in: request effects early (Assets::RequestLoad).
+		// asset is still loading starts once it is in: request effects early (Assets::RequestLoad). PlayAt is for effects that
+		// end by themselves: a looping one plays until Effects::Stop, which a hot reload (dropping the EffectInstance) makes
+		// impossible, so looping effects belong on entities (ParticleSystem).
 		static EffectInstance PlayAt(AssetHandle effect, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
 			float scale = 1.0f)
 		{

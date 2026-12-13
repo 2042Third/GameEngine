@@ -77,6 +77,7 @@ namespace Strata
 	void EffectsSystem::OnRuntimeStart()
 	{
 		m_Running = true;
+		m_Stopped = false;
 		for (const entt::entity entity : m_Scene.GetRegistry().view<ParticleSystemComponent>())
 			m_Changed.insert(entity);
 		SyncComponents();
@@ -84,7 +85,9 @@ namespace Strata
 
 	void EffectsSystem::OnRuntimeStop()
 	{
+		// Systems stop in reverse update order, so scripts' OnDestroy runs after this: their calls are answered quietly.
 		m_Running = false;
+		m_Stopped = true;
 		if (m_World)
 		{
 			for (const Tracked& tracked : m_Tracked)
@@ -99,6 +102,8 @@ namespace Strata
 		m_Tracked.clear();
 		m_Indices.clear();
 		m_Changed.clear();
+		m_Refused.clear();
+		m_Dying.clear();
 	}
 
 	EffectInstanceID EffectsSystem::FindInstance(Entity entity) const
@@ -115,16 +120,22 @@ namespace Strata
 	void EffectsSystem::OnComponentDestroyed(entt::registry&, entt::entity entity)
 	{
 		Untrack(entity);
+		m_Dying.erase(entity);
 	}
 
 	void EffectsSystem::OnEntityDestroying(const Entity& entity)
 	{
-		Untrack(static_cast<entt::entity>(entity));
+		const entt::entity handle = static_cast<entt::entity>(entity);
+		// Remembered until its component goes with it: calls made meanwhile (other scripts' OnDestroy) are answered quietly.
+		if (m_Running && entity.HasComponent<ParticleSystemComponent>())
+			m_Dying.insert(handle);
+		Untrack(handle);
 	}
 
 	void EffectsSystem::Untrack(entt::entity entity)
 	{
 		m_Changed.erase(entity);
+		m_Refused.erase(entity);
 		const auto found = m_Indices.find(entity);
 		if (found == m_Indices.end())
 			return;
@@ -158,7 +169,10 @@ namespace Strata
 			return;
 		}
 		if (static_cast<uint64_t>(component.Effect) == 0)
+		{
+			m_Refused.erase(handle);
 			return;
+		}
 		Tracked tracked;
 		tracked.Entity = handle;
 		tracked.Matrix = m_Scene.GetWorldTransform(entity);
@@ -172,8 +186,10 @@ namespace Strata
 		if (tracked.Instance == 0)
 		{
 			ST_CORE_ERROR("The particle effect of '{}' cannot play: {}", entity.GetName(), error);
+			m_Refused[handle] = std::move(error);
 			return;
 		}
+		m_Refused.erase(handle);
 		m_World->SetHeld(tracked.Instance, !tracked.Active);
 		m_Indices.emplace(handle, static_cast<uint32_t>(m_Tracked.size()));
 		m_Tracked.push_back(tracked);
@@ -228,6 +244,12 @@ namespace Strata
 	void EffectsSystem::OnFixedUpdate(float timestep)
 	{
 		ST_PROFILE_FUNCTION();
+		// Entities that survived their announced destruction play again.
+		if (!m_Dying.empty())
+		{
+			m_Changed.insert(m_Dying.begin(), m_Dying.end());
+			m_Dying.clear();
+		}
 		SyncComponents();
 		if (!m_World || m_World->IsIdle())
 			return;
@@ -309,13 +331,16 @@ namespace Strata
 		const EffectInstanceID instance = FindInstance(entity);
 		if (instance != 0)
 			return instance;
+		// No reason once play has ended, or for an entity being destroyed: its effect ended with it, which is no misuse.
 		if (!m_Running)
-			Fail(outError, "the scene is not running");
+		{
+			if (!m_Stopped)
+				Fail(outError, "the scene is not running");
+		}
 		else if (static_cast<uint64_t>(component->Effect) == 0)
 			Fail(outError, fmt::format("'{}' plays no effect (its ParticleSystem has no Effect asset)", entity.GetName()));
-		else
-			Fail(outError, fmt::format("the effect of '{}' could not start (the scene's limit of {} effect instances)", entity.GetName(),
-				GetWorld().GetSettings().MaxInstances));
+		else if (const auto refused = m_Refused.find(static_cast<entt::entity>(entity)); refused != m_Refused.end())
+			Fail(outError, fmt::format("the effect of '{}' could not start: {}", entity.GetName(), refused->second));
 		return 0;
 	}
 
@@ -398,7 +423,9 @@ namespace Strata
 	{
 		if (!m_Running)
 		{
-			Fail(outError, "the scene is not running");
+			// After play ended (a death effect in OnDestroy when play stops) nothing plays, and that is no misuse.
+			if (!m_Stopped)
+				Fail(outError, "the scene is not running");
 			return 0;
 		}
 		AssetManagerBase* assets = m_Scene.GetAssetManager();

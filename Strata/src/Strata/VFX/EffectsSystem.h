@@ -26,8 +26,9 @@ namespace Strata
 	// no steps; Scene::Step records one. Particles never write the scene. Scripts reach effects through the scene service
 	// IParticleControl (Scene/SceneServices.h), which this system offers while the scene runs: its calls map onto
 	// ParticleWorld's, a component added or changed since the last step gets its instance at the call, and PlayAt's one-shots
-	// (instances without an entity) end once nothing of them lives, or when play stops. It keeps no transient decals, so
-	// SpawnDecal fails.
+	// (instances without an entity) end once nothing of them lives, or when play stops. Calls that come after the effects
+	// ended (scripts' OnDestroy when play stops, a parent stopping its child's effect while both are destroyed) fail without
+	// a reason: they are not misuse. It keeps no transient decals, so SpawnDecal fails.
 	//
 	// An inactive entity holds its effect still (ParticleWorld::SetHeld: time and particles, in every play state, apart from
 	// Pause); once active again it goes on, and an effect with PlayOnStart that finished meanwhile plays again from the start,
@@ -111,10 +112,16 @@ namespace Strata
 		std::vector<Tracked> m_Tracked;                       // Dense: walked every step
 		std::unordered_map<entt::entity, uint32_t> m_Indices; // Into m_Tracked
 		std::unordered_set<entt::entity> m_Changed;
+		// Why components' effects could not start (ParticleWorld::Create's reason: the scene's limit), by entity.
+		std::unordered_map<entt::entity, std::string> m_Refused;
+		// Entities announced as destroyed whose instance went with the announcement. Those still here at the next step
+		// survived it (a script moved them out of the destroyed hierarchy) and get their instance again.
+		std::unordered_set<entt::entity> m_Dying;
 		std::vector<entt::entity> m_Deactivate; // ApplyStopActions' lists, kept between steps
 		std::vector<Entity> m_Destroy;
 		uint32_t m_RecordedSteps = 0;
 		bool m_Running = false;
+		bool m_Stopped = false; // Play has ended (OnRuntimeStop): later calls are answered without a reason
 	};
 
 }
