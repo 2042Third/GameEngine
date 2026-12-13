@@ -7011,8 +7011,9 @@ probe-field levels and local lights follow.
 - **Sub-voxel cells** (W10-GI-3; only where asked for: `GlobalIlluminationSettings::SubVoxelCells`, which sets
   `GlobalIlluminationLayout::Cells`; no quality level keeps them, nothing reads them yet, and without them each level
   binds an uncounted one-texel placeholder and `ReadGlobalIlluminationVoxels` refuses them): each voxel holds 4 x 4 x 4
-  cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit each (`<renderer>.GI.Cells<l>` RG32_UINT, cell x + 4 y +
-  16 z, the low word first). A triangle marks the cells it reaches by the voxels' own rule at the cells' scale
+  cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit each (`<renderer>.GI.Cells<l>`, RGBA16_UINT holding two
+  words, `PackCellTexel`: RG32_UINT needs the extended storage formats; cell x + 4 y + 16 z, the low word first). A
+  triangle marks the cells it reaches by the voxels' own rule at the cells' scale
   (`GetTriangleCells`, `IsVoxelSolidFor`: it reaches into the cell, or lies on one of its faces with the cell behind it;
   coordinates snapped to the cells' grid as to the voxels'). Closed meshes fill at the cells' scale too: the winding
   steps go along 16 lines a voxel column (the cells' centers, offset by `c_CellLineOffset`), each crossing counted once by

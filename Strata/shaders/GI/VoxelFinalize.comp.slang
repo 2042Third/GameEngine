@@ -22,7 +22,7 @@
 // Where the voxels keep them (ST_VOXEL_PASS_CELLS), the voxel's cells (Docs/DeveloperGuide.md, "Global illumination", sub-voxel
 // cells): those its opaque triangles marked solid and those inside closed meshes (VoxelFill.comp); none where it holds no solid
 // surface (the layer in front of a face on the grid is lit, never solid).
-[vk::image_format("rg32ui")] RWTexture3D<uint2> o_Cells : register(u7);
+[vk::image_format("rgba16ui")] RWTexture3D<uint4> o_Cells : register(u7); // PackCellTexel
 
 [numthreads(64, 1, 1)]
 void main(uint3 globalID : SV_DispatchThreadID)
@@ -93,5 +93,5 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	o_Emission[texel] = emission;
 	o_Normal[texel] = normal;
 	if (KeepsCells())
-		o_Cells[texel] = uint2(u_Scratch.Load(GetScratchAddress(ST_SCRATCH_CELLS, voxel)), u_Scratch.Load(GetScratchAddress(ST_SCRATCH_CELLS + 1u, voxel)));
+		o_Cells[texel] = PackCellTexel(uint2(u_Scratch.Load(GetScratchAddress(ST_SCRATCH_CELLS, voxel)), u_Scratch.Load(GetScratchAddress(ST_SCRATCH_CELLS + 1u, voxel))));
 }

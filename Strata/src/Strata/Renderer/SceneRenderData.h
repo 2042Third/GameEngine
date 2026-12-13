@@ -809,7 +809,7 @@ namespace Strata
 		constexpr float c_GIOpposedFacing = 0.75f;
 		constexpr float c_GIOpposedShare = 0.25f;
 		constexpr uint32_t c_GIScratchWords = 14;        // The voxelizer's scratch words per voxel of a batch (Include/Voxelize.slang)
-		// A voxel's sub-voxel cells per axis (c_GICellsPerAxis^3 = 64, a bit each in the levels' RG32_UINT cells, Include/Voxelize.slang):
+		// A voxel's sub-voxel cells per axis (c_GICellsPerAxis^3 = 64, a bit each in the levels' cells textures, Include/Voxelize.slang):
 		// gaps and walls down to a quarter of a voxel keep their shape (Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells).
 		constexpr uint32_t c_GICellsPerAxis = 4;
 		// The scratch's words per voxel the cells add, where the layout keeps them: the cells (two), the closed meshes' winding steps

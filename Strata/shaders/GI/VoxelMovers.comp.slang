@@ -109,7 +109,7 @@ StructuredBuffer<VoxelMover> u_Movers : register(t1);
 // their cells (ST_VOXEL_PASS_CELLS), ST_GI_MOVER_CELL_BACKUP_WORDS more (the cells).
 RWByteAddressBuffer o_Backup : register(u3);
 // The cells, where kept (a texel the binding needs otherwise, which nothing writes).
-[vk::image_format("rg32ui")] RWTexture3D<uint2> o_Cells : register(u4);
+[vk::image_format("rgba16ui")] RWTexture3D<uint4> o_Cells : register(u4); // PackCellTexel
 
 bool KeepsCells()
 {
@@ -323,14 +323,14 @@ void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID)
 		o_Emission[texel] = o_Backup.Load(address + 4u);
 		o_Normal[texel] = UnpackSnormBytes(o_Backup.Load(address + 8u));
 		if (cellsKept)
-			o_Cells[texel] = o_Backup.Load2(address + 12u);
+			o_Cells[texel] = PackCellTexel(o_Backup.Load2(address + 12u));
 		return;
 	}
 
 	float4 material = o_Material[texel];
 	uint emission = o_Emission[texel];
 	float4 normal = o_Normal[texel];
-	uint2 cells = cellsKept ? o_Cells[texel] : uint2(0u, 0u);
+	uint2 cells = cellsKept ? UnpackCellTexel(o_Cells[texel]) : uint2(0u, 0u);
 	if (u_Pass.Mode == ST_VOXEL_MOVER_PASS_SNAPSHOT)
 	{
 		if (fadeSlot != 0u)
@@ -438,7 +438,7 @@ void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID)
 		changed = true;
 	}
 	if (cellsKept && any(writtenCells != cells))
-		o_Cells[texel] = writtenCells;
+		o_Cells[texel] = PackCellTexel(writtenCells);
 	if (!changed)
 		return;
 	o_Material[texel] = written;

@@ -73,7 +73,7 @@ namespace Strata
 
 	GlobalIlluminationMemory GlobalIlluminationLayout::GetMemory() const
 	{
-		// Material (RGBA8), emission (R32_UINT), normal (RGBA8_SNORM), radiance (RGBA16F) and, where kept, cells (RG32_UINT) per voxel;
+		// Material (RGBA8), emission (R32_UINT), normal (RGBA8_SNORM), radiance (RGBA16F) and, where kept, cells (RGBA16_UINT) per voxel;
 		// the scratch's words per voxel (Include/Voxelize.slang). Without the cells a level's one placeholder texel is not counted.
 		const uint64_t voxelBytes = 4 + 4 + 4 + 8 + (Cells ? 8 : 0);
 		const uint64_t scratchBytes = (RenderData::c_GIScratchWords + (Cells ? RenderData::c_GICellScratchWords : 0)) * 4;

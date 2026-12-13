@@ -161,6 +161,18 @@ float3 GetFaceAxis(uint face)
 // VoxelPassParameters::Flags and VoxelMoverPassParameters::Flags (c_VoxelPass*)
 #define ST_VOXEL_PASS_CELLS 1u
 
+// A voxel's sub-voxel cells (two words, the low word first) as their RGBA16_UINT texel holds them: four 16-bit halves, the same
+// bytes as two 32-bit words. RG32_UINT would need shaderStorageImageExtendedFormats, which not every accepted device has.
+uint4 PackCellTexel(uint2 cells)
+{
+	return uint4(cells.x & 0xFFFFu, cells.x >> 16u, cells.y & 0xFFFFu, cells.y >> 16u);
+}
+
+uint2 UnpackCellTexel(uint4 texel)
+{
+	return uint2((texel.x & 0xFFFFu) | ((texel.y & 0xFFFFu) << 16u), (texel.z & 0xFFFFu) | ((texel.w & 0xFFFFu) << 16u));
+}
+
 struct GIVoxelLevel
 {
 	float4 Origin;      // xyz: the window's minimum corner, camera-relative (m); w: the voxel size (m)

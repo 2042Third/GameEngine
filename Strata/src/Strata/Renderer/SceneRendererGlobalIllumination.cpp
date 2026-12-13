@@ -352,8 +352,9 @@ namespace Strata
 			textures.Emission = createTexture(nvrhi::Format::R32_UINT, dimensions, name + "Emission" + std::to_string(level));
 			textures.Normal = createTexture(nvrhi::Format::RGBA8_SNORM, dimensions, name + "Normal" + std::to_string(level));
 			textures.Radiance = createTexture(nvrhi::Format::RGBA16_FLOAT, dimensions, name + "Radiance" + std::to_string(level));
-			// Without the cells a texel the voxelizer's and the movers' bindings take, which no pass writes (c_VoxelPassCells).
-			textures.Cells = createTexture(nvrhi::Format::RG32_UINT, layout.Cells ? dimensions : glm::uvec3(1), name + "Cells" + std::to_string(level), layout.Cells,
+			// RGBA16_UINT, a base storage format (RG32_UINT needs the extended ones), whose 8 bytes are the cells' two words. Without the
+			// cells a texel the voxelizer's and the movers' bindings take, which no pass writes (c_VoxelPassCells).
+			textures.Cells = createTexture(nvrhi::Format::RGBA16_UINT, layout.Cells ? dimensions : glm::uvec3(1), name + "Cells" + std::to_string(level), layout.Cells,
 				nvrhi::ResourceStates::UnorderedAccess);
 			gi->Levels.push_back(textures);
 		}

@@ -36,7 +36,7 @@ namespace Strata
 			nvrhi::TextureHandle Emission;
 			nvrhi::TextureHandle Normal;
 			nvrhi::TextureHandle Radiance;
-			// RG32_UINT: each voxel's c_GICellsPerAxis^3 sub-voxel cells, a bit each (Include/Voxelize.slang); one texel unless the
+			// RGBA16_UINT (the bytes of two words, PackCellTexel): each voxel's c_GICellsPerAxis^3 sub-voxel cells, a bit each (Include/Voxelize.slang); one texel unless the
 			// layout keeps them (GlobalIlluminationLayout::Cells)
 			nvrhi::TextureHandle Cells;
 		};
