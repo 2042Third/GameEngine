@@ -39,7 +39,8 @@ namespace Strata
 	};
 
 	// The particle renderer, an effect pass of every SceneRenderer (registered by RegisterVFXModule; DeveloperGuide, "Particle
-	// rendering"). Per view, in GPU.Effects: the drawn instances' particles compacted in slot order (frustum, screen size, the
+	// rendering"). Per view, in GPU.EffectsSimulate: the world's GPU simulation brought to its latest step (the first view of
+	// a frame does the work). In GPU.Effects: the drawn instances' particles compacted in slot order (frustum, screen size, the
 	// instance's cull distance and textures), keyed by depth under their emitter's sort bias, sorted stably on the GPU
 	// (ParticleSort), lit and fogged per particle (VFX/ParticleLight.comp). In GPU.EffectsDraw: one indirect draw of every
 	// drawn particle of the view, far first, premultiplied into the HDR target after the blended submeshes. Scenes without
@@ -195,8 +196,8 @@ namespace Strata
 		std::vector<ResolvedTexture> m_Textures;
 	};
 
-	// Registers the particle renderer's GPU stages (GPU.Effects, GPU.EffectsDraw) and its effect pass; part of
-	// RegisterVFXModule.
+	// Registers the particle renderer's GPU stages (GPU.EffectsSimulate, GPU.Effects, GPU.EffectsDraw) and its effect pass;
+	// part of RegisterVFXModule.
 	void RegisterParticleRenderer();
 
 }

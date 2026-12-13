@@ -4001,8 +4001,8 @@ the simulation, the renderer, the editor and scripts build on.
     the soft dot (logged once). It asks the world for the renderer's `EffectsDensity` (`ParticleWorld::RequestDensity`:
     the densest view of a device frame wins; rates scale, bursts do not). Lighting views other than the lit image and
     Luminance draw no particles.
-  - `RecordCompute` (stage `GPU.Effects`): the simulation, which runs whenever the scene has effects, drawn or not, so
-    effects off screen keep living; then, for what is drawn, `VFX/Compact.comp` (count, scan, write: the live particles of
+  - `RecordCompute`: the simulation (stage `GPU.EffectsSimulate`), which runs whenever the scene has effects, drawn or
+    not, so effects off screen keep living; then (stage `GPU.Effects`), for what is drawn, `VFX/Compact.comp` (count, scan, write: the live particles of
     drawn emitters inside the frustum, at most `c_MaxDrawnParticles`, with the indirect arguments and the live count),
     `ParticleSort` (a port of FidelityFX Parallel Sort, MIT: eight 4-bit passes of a stable radix sort driven by indirect
     arguments, with groupshared scans instead of wave operations, which the shader capability list does not allow; made
@@ -9718,8 +9718,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   (`GPU.Volumetric` after `GPU.Shadows`; `GPU.RadianceCascades` after `GPU.AO` is global illumination's, registered; debug
   views after `albedo`: `voxels`, then `gi`, `open` and `probes` with the GI's later stages).
 - Register a module's GPU stages when the module registers (`RegisterRendererModule` registers `RendererGPUStages`), so they
-  exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`, `GPU.Effects` and `GPU.EffectsDraw` by
-  `RegisterVFXModule`), and so are the CPU stages its passes
+  exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`, `GPU.EffectsSimulate`, `GPU.Effects` and
+  `GPU.EffectsDraw` by `RegisterVFXModule`), and so are the CPU stages its passes
   time (`Render.UI`): a stage `ST_PROFILE_STAGE` first registers in a frame after the header gets no column; a stage of a
   program that only some programs have (`GPU.ImGui`) registers where it is first used.
 - An overlay pass (`ISceneOverlayPass`) times its draws with the renderer's timer, `SceneOverlayFrame::GPUTimer`:

@@ -1,7 +1,8 @@
 // The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): lit smoke filling a 3840x2160 view, the
 // overdraw case, and the CPU side of a view over 4,096 idle effects. The fixture simulation fills the pool
-// (VFX/ParticleRenderFixtures.h): GPU.Effects includes its uploads of the scene's tables (about 100 KiB a frame here, where
-// V1's simulation will stand), then the compaction, sort and lighting; GPU.EffectsDraw is the draw.
+// (VFX/ParticleRenderFixtures.h): GPU.EffectsSimulate holds its uploads of the scene's tables (about 100 KiB a frame here,
+// where the GPU simulation stands in a game), GPU.Effects the compaction, sort and lighting, GPU.EffectsDraw the draw. Smoke4K
+// is the three, as it was measured before the simulation had a stage of its own.
 
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
@@ -100,7 +101,7 @@ TEST_SUITE("PerfGPU.VFX")
 			const SceneEffectStats& effects = renderer.GetStats().Effects;
 			CHECK(effects.DrawnInstances == 1);
 			CHECK(effects.DrawnParticles == c_Puffs);
-			const double compute = MedianGPUStageMs("GPU.Effects");
+			const double compute = MedianGPUStageMs("GPU.EffectsSimulate") + MedianGPUStageMs("GPU.Effects");
 			const double draw = MedianGPUStageMs("GPU.EffectsDraw");
 			MESSAGE("PerfGPU.VFX.Smoke4K: GPU.Effects ", compute, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
 				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");

@@ -65,6 +65,12 @@ namespace Strata
 			uint32_t Padding = 0;
 		};
 
+		FrameStageID GetSimulateStage()
+		{
+			static const FrameStageID s_Stage = FrameProfiler::Get().RegisterStage("GPU.EffectsSimulate", false, FrameStageKind::GPU);
+			return s_Stage;
+		}
+
 		FrameStageID GetEffectsStage()
 		{
 			static const FrameStageID s_Stage = FrameProfiler::Get().RegisterStage("GPU.Effects", false, FrameStageKind::GPU);
@@ -110,6 +116,7 @@ namespace Strata
 	void RegisterParticleRenderer()
 	{
 		// Registered with the module, after the renderer's stages (their perf log columns exist before a log writes its header).
+		GetSimulateStage();
 		GetEffectsStage();
 		GetEffectsDrawStage();
 		const bool registered = SceneEffectRegistry::Register("VFX.Particles", [](const SceneEffectPassContext& context) -> Scope<ISceneEffectPass>
@@ -528,12 +535,14 @@ namespace Strata
 		if (!m_Prepared)
 			return;
 		if (m_Frame.GPUTimer)
-			m_Frame.GPUTimer->Next(GetEffectsStage());
+			m_Frame.GPUTimer->Next(GetSimulateStage());
 		uint32_t simulatedSteps = 0;
 		const ParticleGPU::ParticleSceneBuffers* buffers = s_Simulation
 			? s_Simulation->Simulate(*m_Frame.EffectScene, *m_World, m_Frame.DeviceFrame, commandList, simulatedSteps)
 			: SimulateOnGPU(commandList, simulatedSteps);
 		m_Stats.SimulatedSteps += simulatedSteps;
+		if (m_Frame.GPUTimer)
+			m_Frame.GPUTimer->Next(GetEffectsStage());
 		if (!drawing || !buffers || buffers->PoolCapacity == 0 || !buffers->Particles || !buffers->Emitters || !buffers->Params || !buffers->Instances
 			|| !buffers->Curves || !buffers->Parameters)
 			return;

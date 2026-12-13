@@ -282,7 +282,7 @@ TEST_SUITE("Runtime.FramePerfLog")
 		const auto has = [&columns](const char* name) { return std::find(columns.begin(), columns.end(), name) != columns.end(); };
 		for (const char* column : { "Scene.Scripts", "Scene.Physics", "Scene.Animation", "Scene.Audio", "GPU.Uploads", "GPU.Setup", "GPU.Aerial", "GPU.Shadows",
 			"GPU.Prepass", "GPU.ScreenShadows", "GPU.AO", "GPU.RadianceCascades", "GPU.Reflections", "GPU.Opaque", "GPU.Transparent", "GPU.TAA", "GPU.MotionBlur", "GPU.DepthOfField",
-			"GPU.Post", "GPU.Overlays", "GPU.Effects", "GPU.EffectsDraw", "GPUFrame", "GPUBusyMs" })
+			"GPU.Post", "GPU.Overlays", "GPU.EffectsSimulate", "GPU.Effects", "GPU.EffectsDraw", "GPUFrame", "GPUBusyMs" })
 		{
 			CAPTURE(column);
 			CHECK(has(column));

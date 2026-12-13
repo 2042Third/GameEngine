@@ -714,8 +714,8 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
-reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.Effects` (particles: simulation, sorting,
-lighting), `GPU.EffectsDraw` (the particles' draw), `GPU.TAA` (motion vectors' history, temporal
+reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
+simulation), `GPU.Effects` (particles: sorting, lighting), `GPU.EffectsDraw` (the particles' draw), `GPU.TAA` (motion vectors' history, temporal
 anti-aliasing), `GPU.MotionBlur`, `GPU.DepthOfField`, `GPU.Post`, `GPU.Overlays`, `GPU.UI` (the game UI), `GPU.ImGui`)
 and `boundBy`: `"gpu"`
 (the GPU's median busy time takes at least 90% of the frame interval and exceeds the CPU's frame time: make the scene

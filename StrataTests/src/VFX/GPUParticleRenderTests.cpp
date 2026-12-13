@@ -507,8 +507,10 @@ TEST_SUITE("GPU.VFX.Render")
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f));
+		const FrameStageID simulateStage = FrameProfiler::Get().FindStage("GPU.EffectsSimulate");
 		const FrameStageID effectsStage = FrameProfiler::Get().FindStage("GPU.Effects");
 		const FrameStageID drawStage = FrameProfiler::Get().FindStage("GPU.EffectsDraw");
+		REQUIRE(simulateStage != c_InvalidFrameStage);
 		REQUIRE(effectsStage != c_InvalidFrameStage);
 		REQUIRE(drawStage != c_InvalidFrameStage);
 		const bool timed = Renderer::GetGPUProfiler().IsEnabled();
@@ -534,7 +536,7 @@ TEST_SUITE("GPU.VFX.Render")
 			REQUIRE(gpuStats.HasTimes);
 			for (const GPUStageTime& time : gpuStats.StageMs)
 			{
-				outEffects = outEffects || time.Stage == effectsStage;
+				outEffects = outEffects || time.Stage == effectsStage || time.Stage == simulateStage;
 				outDraw = outDraw || time.Stage == drawStage;
 			}
 		};
