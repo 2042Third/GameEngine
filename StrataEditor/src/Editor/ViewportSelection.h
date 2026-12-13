@@ -10,8 +10,11 @@
 #include <Strata/Scene/Entity.h>
 
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -64,18 +67,24 @@ namespace Strata
 		// Changes the selection by what a box found (its order kept; the primary selection is the last one found, or stays).
 		void Apply(EditorContext& context, std::span<const UUID> found, BoxSelectMode mode);
 
-		// The entities a box finds among the IDs of the view's entity-ID image inside it (each once, by first appearance
-		// in rows top first): IDs resolved in `scene` (GetEntityFromID), what the view leaves out or what is locked dropped.
-		std::vector<UUID> ResolveEntityIDs(Scene& scene, std::span<const uint32_t> ids, const EditorVisibility& visibility, uint32_t slot);
+		// The entities a box finds among the IDs of the view's entity-ID image inside it (`pixels`: 4-byte IDs as read back;
+		// each once, by first appearance in rows top first): IDs resolved in `scene` (GetEntityFromID), what the view leaves
+		// out or what is locked dropped. Runs of one ID (a floor, a wall) cost one comparison a pixel.
+		std::vector<UUID> ResolveEntityIDs(Scene& scene, std::span<const uint8_t> pixels, const EditorVisibility& visibility, uint32_t slot);
 
-		// The lights and cameras (drawn as icons, no surface to hit) whose origin the view shows inside the rectangle, and
-		// that the view does not leave out and are not locked: what a box selects of them, through or not.
+		// How far from the camera a view draws light and camera icons (its gizmos' SceneGizmoSettings::MaxDistance), or 0 when
+		// it draws none (Gizmos off): a box takes only icons the view shows.
+		float GetIconDistance(bool gizmosShown);
+
+		// The lights and cameras (drawn as icons, no surface to hit) whose origin the view shows inside the rectangle, within
+		// `iconDistance` of the camera (GetIconDistance; 0: none), and that the view does not leave out and are not locked:
+		// what a box selects of them, through or not.
 		std::vector<UUID> FindIconEntities(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const EditorVisibility& visibility,
-			uint32_t slot);
+			uint32_t slot, float iconDistance);
 
 		// Select Through's box: every surface in the rectangle, behind others too (QueryFrustum), and the icons.
 		std::vector<UUID> FindThrough(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const EditorVisibility& visibility,
-			uint32_t slot);
+			uint32_t slot, float iconDistance);
 
 		// A box selection that reads the view's entity-ID image: started on the renderer's last frame, polled once per frame.
 		class BoxReadback
@@ -84,7 +93,7 @@ namespace Strata
 			// Null when the renderer has no frame of `imageSize` (being resized, never rendered) or the copy cannot be made.
 			// `camera` is the camera the image was rendered through, for the icons' origins.
 			static Scope<BoxReadback> Start(SceneRenderer& renderer, const Ref<Scene>& renderedScene, const glm::uvec2& imageSize,
-				const SceneScreenRect& rect, const SceneCamera& camera, uint32_t slot);
+				const SceneScreenRect& rect, const SceneCamera& camera, uint32_t slot, float iconDistance);
 			~BoxReadback();
 
 			BoxReadback(const BoxReadback&) = delete;
@@ -103,6 +112,7 @@ namespace Strata
 			SceneCamera m_Camera;
 			glm::vec2 m_ImageSize = glm::vec2(0.0f);
 			uint32_t m_Slot = 1;
+			float m_IconDistance = 0.0f;
 			std::chrono::steady_clock::time_point m_Started;
 		};
 
@@ -117,6 +127,9 @@ namespace Strata
 		std::vector<UUID> FindSimilar(Scene& scene, std::span<const UUID> selection, SimilarKind kind, const EditorVisibility& visibility);
 		// Whether a selected entity belongs to a prefab instance (Select Linked has something to follow).
 		bool HasPrefabInstance(Scene& scene, std::span<const UUID> selection);
+		// Whether a selected entity has what `kind` compares (a prefab instance, a mesh renderer with a mesh, a tag): the menus
+		// offer only kinds that can find something, as Blender greys out the others.
+		bool CanFindSimilar(Scene& scene, std::span<const UUID> selection, SimilarKind kind);
 
 	}
 

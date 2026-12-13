@@ -113,7 +113,18 @@ TEST_SUITE("Editor.FeatureTest")
 		const nlohmann::json boxed = Tests::RunCommandToCompletion(editor.Context, editor.Commands, "selection.box",
 			{ { "view", 1 }, { "rect", { { "x", 0 }, { "y", 0 }, { "width", 1280 }, { "height", 720 } } }, { "through", true } });
 		CHECK(boxed["selection"] == nlohmann::json::array({ ball }));
+		// Locked, the ball is drawn but the box passes over it.
+		editor.Run("viewport.lock", { { "entities", { ball } } });
+		const nlohmann::json passed = Tests::RunCommandToCompletion(editor.Context, editor.Commands, "selection.box",
+			{ { "view", 1 }, { "rect", { { "x", 0 }, { "y", 0 }, { "width", 1280 }, { "height", 720 } } }, { "through", true } });
+		CHECK(passed["found"].empty());
+		editor.Run("viewport.lock", { { "entities", { ball } }, { "locked", false } });
 		editor.Run("viewport.localView", { { "view", 1 }, { "off", true } });
+		// Select Similar by mesh from the ball keeps the ball the primary selection.
+		editor.Run("selection.set", { { "entities", { ball } } });
+		const nlohmann::json similar = editor.Run("selection.similar", { { "by", "mesh" } });
+		REQUIRE_FALSE(similar["selection"].empty());
+		CHECK(similar["selection"].back() == ball);
 		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
 		CHECK(editor.Run("viewport.getHidden")["hidden"] == nlohmann::json::array({ hidden }));
 		CHECK_FALSE(editor.Context.IsSceneModified());
@@ -155,7 +166,7 @@ TEST_SUITE("Editor.FeatureTest")
 		CHECK(editor.GetHeight(ball) == doctest::Approx(4.0f));
 		CHECK(editor.Run("component.get", { { "entity", sign }, { "component", "Text" } })["values"]["Text"] == "Hello, Strata");
 		CHECK_FALSE(editor.Context.IsSceneModified());
-		// The hidden sign played and shows in the game; revealed, the editor shows it again.
+		// Hiding the sign changed neither the scene nor the game (its text played above); revealed, the editor shows it again.
 		editor.Run("viewport.reveal");
 
 		// The exported game (asset pack, script module and manifest) plays the same scenario in the game runtime, with its own

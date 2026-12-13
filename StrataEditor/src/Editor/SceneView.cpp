@@ -212,7 +212,7 @@ namespace Strata
 		if (!m_Renderer)
 			return false;
 		Scope<ViewportSelection::BoxReadback> readback = ViewportSelection::BoxReadback::Start(m_Renderer->GetSceneRenderer(),
-			m_Renderer->GetRenderedScene().lock(), imageSize, rect, camera, m_Slot);
+			m_Renderer->GetRenderedScene().lock(), imageSize, rect, camera, m_Slot, ViewportSelection::GetIconDistance(m_Settings.ShowSceneGizmos));
 		if (!readback)
 			return false;
 		m_Box = CreateScope<PendingBox>();

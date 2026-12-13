@@ -85,7 +85,7 @@ namespace Strata
 			"selection, nothing found clears it), add (Shift+drag) or remove (Ctrl+drag). through false (the default) takes what the view's image shows "
 			"in the rectangle, read back from its entity IDs (the view must have been drawn at its current size: an editor with a window); through "
 			"true also takes what lies hidden behind other things (Blender's X-ray select, the view's Select Through), from the scene's triangles, and "
-			"works without a window. Lights and cameras count by their origin. What is hidden for editing, outside the view's local view or locked "
+			"works without a window. Lights and cameras count by their origin, and only while the view draws their icons (Gizmos on). What is hidden for editing, outside the view's local view or locked "
 			"(viewport.hide, viewport.localView, viewport.lock) is never taken. Returns {found: [ids the box took], selection: [the selection now]}.",
 			ObjectSchema({
 				{ "view", ViewParameterSchema() },
@@ -120,12 +120,14 @@ namespace Strata
 				if (size.x == 0 || size.y == 0)
 					size = glm::uvec2(SceneView::c_DefaultWidth, SceneView::c_DefaultHeight);
 				const std::optional<ViewportView> view = ResolveSceneView(context, static_cast<float>(size.x) / static_cast<float>(size.y), slot);
+				const float iconDistance = ViewportSelection::GetIconDistance(sceneView.GetSettings().ShowSceneGizmos);
 				if (!view)
 					return EditorCommandResult::Fail("The view has no camera to select through");
 				if (through)
 				{
 					const SceneQueryView queryView { &view->Camera, glm::vec2(size) };
-					const std::vector<UUID> found = ViewportSelection::FindThrough(*context.GetActiveScene(), queryView, *rect, viewport.GetVisibility(), slot);
+					const std::vector<UUID> found = ViewportSelection::FindThrough(*context.GetActiveScene(), queryView, *rect, viewport.GetVisibility(), slot,
+						iconDistance);
 					ViewportSelection::Apply(context, found, *mode);
 					return EditorCommandResult::Ok(DescribeSelection(context, found));
 				}
@@ -138,7 +140,7 @@ namespace Strata
 				auto job = std::make_shared<BoxJob>();
 				job->Mode = *mode;
 				job->Readback = ViewportSelection::BoxReadback::Start(renderer->GetSceneRenderer(), renderer->GetRenderedScene().lock(), renderer->GetSize(),
-					*rect, view->Camera, slot);
+					*rect, view->Camera, slot, iconDistance);
 				if (!job->Readback)
 					return EditorCommandResult::Fail("The view's entity IDs could not be read (no frame drawn yet, or the rectangle is outside the image)");
 				return EditorCommandResult::Defer([job](EditorContext& pollContext) -> std::optional<EditorCommandResult>

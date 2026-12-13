@@ -138,7 +138,7 @@ namespace Strata
 				const float length = glm::length(placement.RestingOn.Normal);
 				placement.RestingOn.Normal = length > 0.0f && std::isfinite(length) ? placement.RestingOn.Normal / length : glm::vec3(0.0f, 1.0f, 0.0f);
 			}
-			else if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, request.MaxDistance, {}, MakeHiddenFilter()))
+			else if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, request.MaxDistance, {}, SceneQueryFilter { request.Visibility, {} }))
 			{
 				placement.Source = PlacementSource::Surface;
 				placement.RestingOn = ToSurface(*hit);
@@ -184,7 +184,8 @@ namespace Strata
 				if (placement.Source == PlacementSource::Surface && axis == 1 && normal.y > 0.0f)
 				{
 					const Ray down(snapped + glm::vec3(0.0f, c_SnapLift, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
-					if (const std::optional<SceneRayHit> under = SceneRaycast::Cast(scene, down, c_SnapLift + c_SnapDepth, {}, MakeHiddenFilter()))
+					const SceneQueryFilter filter { request.Visibility, {} };
+					if (const std::optional<SceneRayHit> under = SceneRaycast::Cast(scene, down, c_SnapLift + c_SnapDepth, {}, filter))
 					{
 						placement.RestingOn = ToSurface(*under);
 						placement.HitEntity = under->HitEntity;

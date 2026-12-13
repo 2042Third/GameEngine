@@ -309,6 +309,7 @@ namespace Strata
 			const std::vector<UUID>& selection = context.GetSelection();
 			if (selection.empty())
 				return;
+			context.GetViewport().SyncVisibility(context);
 			const EditorVisibility& visibility = context.GetViewport().GetVisibility();
 			const bool lock = std::any_of(selection.begin(), selection.end(), [&](UUID id) { return !visibility.IsLocked(id); });
 			RunEditorCommand(context, commands, "viewport.lock", { { "entities", ToJson(selection) }, { "locked", lock } });
@@ -318,7 +319,23 @@ namespace Strata
 		{
 			if (context.GetSelection().empty())
 				return;
-			RunEditorCommand(context, commands, "selection.similar", { { "by", std::string(by) } });
+			const nlohmann::json result = RunEditorCommand(context, commands, "selection.similar", { { "by", std::string(by) } });
+			// Nothing added would look like nothing happened: say so.
+			if (result.is_object() && result.contains("found") && result["found"].empty())
+			{
+				EditorNotification notification;
+				notification.Title = fmt::format("Nothing else has the same {}", by);
+				notification.Message = "What is hidden for editing or locked is left out.";
+				notification.Group = "SelectSimilar";
+				context.GetNotifications().Post(std::move(notification));
+			}
+		}
+
+		bool CanSelectSimilar(const EditorContext& context, std::string_view by)
+		{
+			const std::optional<SimilarKind> kind = SimilarKindFromString(by);
+			const Ref<Scene>& scene = context.GetActiveScene();
+			return kind && scene && ViewportSelection::CanFindSimilar(*scene, context.GetSelection(), *kind);
 		}
 
 		void SelectLinked(EditorContext& context, const EditorCommandRegistry& commands)
@@ -334,6 +351,7 @@ namespace Strata
 
 		void ToggleLocalView(EditorContext& context, const EditorCommandRegistry& commands, uint32_t slot)
 		{
+			context.GetViewport().SyncVisibility(context);
 			const bool leave = context.GetViewport().GetVisibility().IsLocalView(slot) || context.GetSelection().empty();
 			nlohmann::json parameters = { { "view", slot } };
 			if (leave)

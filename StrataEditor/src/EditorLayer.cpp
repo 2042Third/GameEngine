@@ -2416,6 +2416,9 @@ namespace Strata
 						return KeymapHintArea::ResizeDrag;
 				}
 			}
+			// A box being dragged (or Blender's B waiting): its modifiers and the way out.
+			if (view->IsBoxSelecting())
+				return KeymapHintArea::BoxSelect;
 		}
 
 		// The panel whose window is under the mouse (its children included): the id after "###" in its window's name.

@@ -102,6 +102,10 @@ namespace Strata
 		const ViewportImageArea& GetImageArea(uint32_t slot = 1) const { return GetSubView(slot).Image; }
 		// What the view tints as a click's pick under the resting mouse (hover picking); null when nothing.
 		UUID GetHoverTarget(uint32_t slot = 1) const { return GetSubView(slot).Hover.Target; }
+		// How many hover readbacks the view asked for so far (each costs a small copy of its entity IDs).
+		uint64_t GetHoverRequestCount(uint32_t slot = 1) const { return GetSubView(slot).HoverRequests; }
+		// Whether a box selection is being dragged in a view, or Blender's B waits for its press (the status bar's hints).
+		bool IsBoxSelecting() const;
 		// Whether the last frame of the view in `slot` looked through the scene's primary camera ("Game camera").
 		bool IsPiloting(uint32_t slot = 1) const { return GetSubView(slot).Piloting; }
 		// The view whose image the mouse was over in the last frame drawn (1 to 4), or 0.
@@ -134,11 +138,27 @@ namespace Strata
 			bool Active = false; // Past the drag threshold: a box, drawn, that selects on release
 		};
 
+		// What a hover readback read under: when none of it changed, reading again would find the same.
+		struct HoverKey
+		{
+			glm::uvec2 Pixel { 0 };
+			glm::mat4 ViewProjection { 1.0f };
+			glm::vec3 CameraPosition { 0.0f };
+			const Scene* ReadScene = nullptr;
+			uint64_t Instances = 0;  // RenderScene::GetInstanceVersion
+			uint64_t Visibility = 0; // RenderScene::GetVisibilityVersion
+			uint64_t Sets = 0;       // EditorVisibility::GetVersion (locks)
+
+			bool operator==(const HoverKey& other) const = default;
+		};
+
 		// Hover picking (UpdateHover): the readback under the mouse and what it found.
 		struct HoverState
 		{
 			Scope<TextureReadback> Readback;
 			std::weak_ptr<Scene> PickedScene;
+			ViewportPickRay PickRay;                       // The readback's pixel's ray, for picking through what is locked
+			std::optional<HoverKey> Key;                   // What the last request read under
 			std::chrono::steady_clock::time_point Requested {};
 			UUID Target = UUID::Null();
 		};
@@ -157,6 +177,7 @@ namespace Strata
 			std::optional<BoxDrag> Box;
 			bool BoxKeyArmed = false;              // Blender's B: the next left press starts a box
 			HoverState Hover;
+			uint64_t HoverRequests = 0;            // Hover readbacks asked since the panel was made (tests, measurements)
 			CameraDrag Drag = CameraDrag::None;
 			// Its tools, the transform gizmo first (CreateViewportTools).
 			std::vector<Scope<ViewportTool>> Tools = CreateViewportTools();

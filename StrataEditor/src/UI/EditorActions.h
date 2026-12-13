@@ -118,6 +118,8 @@ namespace Strata
 		void ToggleLockSelection(EditorContext& context, const EditorCommandRegistry& commands);
 		// selection.similar: the selection and what is like it (Blender's Shift+G): `by` "prefab", "mesh", "material" or "tag".
 		void SelectSimilar(EditorContext& context, const EditorCommandRegistry& commands, std::string_view by);
+		// Whether a selected entity has what `by` compares (the menus' items are enabled only then).
+		bool CanSelectSimilar(const EditorContext& context, std::string_view by);
 		// Every instance of the selection's prefabs (Blender's Select Linked, Shift+L there): selection.similar {by: prefab}.
 		void SelectLinked(EditorContext& context, const EditorCommandRegistry& commands);
 		// Whether a selected entity belongs to a prefab instance (the row menu's Linked item).

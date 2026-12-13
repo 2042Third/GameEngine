@@ -27,6 +27,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
+#include <Strata/GameUI/GameUIComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
@@ -594,8 +595,9 @@ namespace Strata
 		if (hidden > 0)
 		{
 			const std::string label = fmt::format("{} hidden", hidden);
-			const std::string tooltip = fmt::format("{} {} hidden in the Scene view for editing (the game still shows {}). Click to reveal {} ({})",
-				hidden, hidden == 1 ? "entity is" : "entities are", hidden == 1 ? "it" : "them", hidden == 1 ? "it" : "them", KeymapInput::GetShortcutText(KeymapActions::c_Reveal));
+			const std::string tooltip = fmt::format("{} {} hidden in the Scene view for editing (the game still shows {}). Click to show {} again and "
+				"select {} ({})", hidden, hidden == 1 ? "entity is" : "entities are", hidden == 1 ? "it" : "them", hidden == 1 ? "it" : "them",
+				hidden == 1 ? "it" : "them", KeymapInput::GetShortcutText(KeymapActions::c_Reveal));
 			if (UI::Chip("Hierarchy.Reveal", Icons::EyeOff, label.c_str(), tooltip.c_str()))
 				m_Deferred.push_back([&context, &commands]() { EditorActions::RevealHidden(context, commands); });
 		}
@@ -825,11 +827,17 @@ namespace Strata
 		const Entity rowEntity(row.Handle, &scene);
 		const bool ownHidden = visibility.IsHidden(id);
 		const bool hiddenWithParent = !ownHidden && visibility.IsHiddenInScene(rowEntity);
+		// The eye used to be Active: on a row the game leaves out it says where Active went. A UI element inside a canvas hides
+		// only from picking: the Scene view draws or leaves out whole canvases.
+		std::string eyeTooltip = ownHidden ? "Show in the Scene view"
+			: hiddenWithParent ? "Hidden with a parent: hide it too, or show the parent"
+			: "Hide in the Scene view for editing, with its children (the game still shows it)";
+		if (!registry.get<WorldTransformComponent>(row.Handle).ActiveInHierarchy)
+			eyeTooltip += ". Inactive in the game too: Activate in this row's menu or the Inspector's checkbox turns it on";
+		if (registry.all_of<UIRectComponent>(row.Handle) && !registry.all_of<UICanvasComponent>(row.Handle))
+			eyeTooltip += ". A UI element still draws while its canvas shows: hide the canvas to hide it in the Scene view";
 		if (RowButton("##Eye", ownHidden || hiddenWithParent ? Icons::EyeOff : Icons::Eye, ownHidden ? colors.TextSecondary : colors.TextDisabled,
-			ImVec2(max.x - button, min.y), button,
-			ownHidden ? "Show in the Scene view"
-				: hiddenWithParent ? "Hidden with a parent: hide it too, or show the parent"
-				: "Hide in the Scene view for editing, with its children (the game still shows it)"))
+			ImVec2(max.x - button, min.y), button, eyeTooltip.c_str()))
 		{
 			const nlohmann::json parameters = { { "entities", nlohmann::json::array({ UUIDToJson(id) }) }, { "hidden", !ownHidden } };
 			m_Deferred.push_back([&context, &commands, parameters]() { RunEditorCommand(context, commands, "viewport.hide", parameters); });
@@ -886,11 +894,11 @@ namespace Strata
 			}
 			right -= button;
 		}
-		DrawRowName(scene, row, textX, right - style.ItemInnerSpacing.x);
+		DrawRowName(scene, row, textX, right - style.ItemInnerSpacing.x, ownHidden || hiddenWithParent);
 		ImGui::PopID();
 	}
 
-	void SceneHierarchyPanel::DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right)
+	void SceneHierarchyPanel::DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right, bool hiddenInView)
 	{
 		const entt::registry& registry = scene.GetRegistry();
 		const UI::ThemeColors& colors = UI::GetThemeColors();
@@ -914,8 +922,8 @@ namespace Strata
 		ImVec4 textColor = colors.Text;
 		if (!activeInHierarchy)
 			textColor = colors.TextDisabled;
-		else if (m_View.IsFiltering() && !row.IsMatch())
-			textColor = colors.TextSecondary;
+		else if ((m_View.IsFiltering() && !row.IsMatch()) || hiddenInView)
+			textColor = colors.TextSecondary; // Hidden in the Scene view: greyed, as Blender's outliner does
 		else if (prefab)
 			textColor = colors.Info;
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -1035,7 +1043,7 @@ namespace Strata
 				for (const char* by : { "prefab", "mesh", "material", "tag" })
 				{
 					const std::string label = fmt::format("Same {}", by);
-					if (item(label.c_str(), nullptr, by))
+					if (item(label.c_str(), nullptr, by, EditorActions::CanSelectSimilar(context, by)))
 						run([&context, &commands, by]() { EditorActions::SelectSimilar(context, commands, by); });
 				}
 				ImGui::EndMenu();

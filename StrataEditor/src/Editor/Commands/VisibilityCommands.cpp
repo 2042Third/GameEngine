@@ -155,6 +155,8 @@ namespace Strata
 					arguments.SetError("Parameter 'unselected' hides everything else: it needs 'hidden' true");
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				// The sets of the scene being edited now (one opened since the frame's Sync is not synced yet).
+				context.GetViewport().SyncVisibility(context);
 				EditorVisibility& visibility = context.GetViewport().GetVisibility();
 				const std::vector<UUID> targets = unselected ? FindAllBut(scene, entities) : GetIds(entities);
 				const std::vector<UUID> changed = visibility.SetHidden(targets, hidden);
@@ -176,6 +178,7 @@ namespace Strata
 					entities = arguments.GetEntities(scene, "entities");
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				context.GetViewport().SyncVisibility(context);
 				EditorVisibility& visibility = context.GetViewport().GetVisibility();
 				const std::vector<UUID> revealed = arguments.Has("entities") ? visibility.SetHidden(GetIds(entities), false) : visibility.RevealAll();
 				return EditorCommandResult::Ok(DescribeChange(context, "revealed", revealed));
@@ -197,15 +200,17 @@ namespace Strata
 				const bool locked = arguments.GetBool("locked", true);
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				context.GetViewport().SyncVisibility(context);
 				const std::vector<UUID> changed = context.GetViewport().GetVisibility().SetLocked(GetIds(entities), locked);
 				return EditorCommandResult::Ok(DescribeChange(context, "changed", changed));
 			}, EditorCommandKind::Session });
 
 		registry.Register({ "viewport.localView",
 			"Shows only the given entities (with their descendants) in one view of the Scene view, framed (Blender's local view, numpad /); "
-			"each view has its own. off true (or no entities) leaves it, the view's camera returning to where it was before. Ends with the "
-			"scene. No undo step. Returns {view, entities (what the view isolates; empty: not in local view), hidden, locked, hiddenEntities, "
-			"localViews}.",
+			"each view has its own. off true (without entities) leaves it, the view's camera returning to where it was before. Ends with the "
+			"scene, or once none of its entities is left; what is made in a view in local view (duplicated, pasted, placed, created and "
+			"selected) joins it. No undo step. Returns {view, entities (what the view isolates; empty: not in local view), hidden, locked, "
+			"hiddenEntities, localViews}.",
 			ObjectSchema({
 				{ "view", ViewParameterSchema() },
 				{ "entities", EntityArraySchema("The entities the view shows alone") },
@@ -223,16 +228,23 @@ namespace Strata
 					entities = arguments.GetEntities(scene, "entities");
 				if (!off && entities.empty() && arguments.IsValid())
 					arguments.SetError("Parameter 'entities' is required unless 'off' is true");
+				if (off && arguments.Has("entities") && arguments.IsValid())
+					arguments.SetError("'entities' goes with off false only ('off' true leaves the local view)");
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				EditorViewport& viewport = context.GetViewport();
+				viewport.SyncVisibility(context);
 				EditorVisibility& visibility = viewport.GetVisibility();
 				SceneView& view = viewport.GetView(slot);
 				if (off)
 				{
-					visibility.SetLocalView(slot, {});
-					if (std::optional<EditorCamera> camera = viewport.TakeLocalViewCamera(slot))
-						view.GetCamera() = *camera;
+					// Only a view in local view returns to its camera (one stored for another scene was dropped when it ended).
+					if (visibility.IsLocalView(slot))
+					{
+						visibility.SetLocalView(slot, {});
+						if (std::optional<EditorCamera> camera = viewport.TakeLocalViewCamera(slot))
+							view.GetCamera() = *camera;
+					}
 				}
 				else
 				{

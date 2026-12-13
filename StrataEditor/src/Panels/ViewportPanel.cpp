@@ -13,6 +13,7 @@
 #include "Editor/EditorVisibility.h"
 #include "Editor/SceneBounds.h"
 #include "Editor/SceneQuery.h"
+#include "Editor/SceneRaycast.h"
 #include "Editor/SceneView.h"
 #include "Editor/SceneViewActions.h"
 #include "Editor/UIRectEdit.h"
@@ -42,6 +43,7 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -89,7 +91,7 @@ namespace Strata
 		constexpr float c_BoxFillAlpha = 0.12f;
 		// Hover picking: how often the entity under the mouse is read back, and how strong its tint is.
 		constexpr std::chrono::milliseconds c_HoverInterval { 60 };
-		constexpr float c_HoverTintAlpha = 0.22f;
+		constexpr float c_HoverTintAlpha = 0.15f;
 
 		// Per-view ids, made once (the views are drawn every frame).
 		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_ImageProbes = { "Viewport.Image", "Viewport.Image.2", "Viewport.Image.3",
@@ -307,6 +309,11 @@ namespace Strata
 				return sub.Slot;
 		}
 		return 0;
+	}
+
+	bool ViewportPanel::IsBoxSelecting() const
+	{
+		return std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& sub) { return sub.BoxKeyArmed || (sub.Box && sub.Box->Active); });
 	}
 
 	SceneViewList<ViewportPanel::SubView*> ViewportPanel::LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize,
@@ -572,7 +579,7 @@ namespace Strata
 		if (!canvas)
 		{
 			const ImVec2 labelSize = SceneViewMenu::MeasureLabel(sceneView.GetCamera(), view && view->FromScene,
-				viewport.GetVisibility().IsLocalView(sub.Slot), sub.LabelText);
+				viewport.GetVisibility().IsLocalView(sub.Slot), viewport.GetVisibility().GetHiddenEntityCount(), sub.LabelText);
 			sub.LabelMax = ImVec2(sub.Image.Min.x + margin + labelSize.x, sub.Image.Min.y + margin + labelSize.y);
 		}
 		// The tools draw over the image through the view's final camera: the gizmo first.
@@ -597,7 +604,8 @@ namespace Strata
 		{
 			float labelBottom = overlayTop;
 			const SceneViewRequest request = SceneViewMenu::DrawLabel(sub.Slot, ImVec2(imageMin.x + margin, imageMin.y + margin), sceneView.GetCamera(),
-				settings, view && view->FromScene, viewport.GetVisibility().IsLocalView(sub.Slot), m_Navigation.AutoPerspective, !context.GetSelection().empty(), outlined, sub.LabelText, labelBottom);
+				settings, view && view->FromScene, viewport.GetVisibility().IsLocalView(sub.Slot), viewport.GetVisibility().GetHiddenEntityCount(),
+				m_Navigation.AutoPerspective, !context.GetSelection().empty(), outlined, sub.LabelText, labelBottom);
 			overlayTop = labelBottom + margin;
 			if (request.LabelHovered)
 				sub.Click.reset();
@@ -607,6 +615,8 @@ namespace Strata
 				sceneView.Focus(context, {});
 			if (request.ToggleLocalView)
 				EditorActions::ToggleLocalView(context, panelContext.Commands, sub.Slot);
+			if (request.RevealHidden)
+				EditorActions::RevealHidden(context, panelContext.Commands);
 		}
 		if (view)
 			DrawOverlays(context, sub, *view, panelContext.Frame, overlayTop);
@@ -734,7 +744,7 @@ namespace Strata
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.Gizmos", Icons::Shapes, "Gizmos", &settings.ShowSceneGizmos, "Light, camera and collider shapes");
 		ImGui::SameLine();
-		UI::ToggleChip("Viewport.SelectThrough", Icons::BoxSelect, "Through", &settings.SelectThrough,
+		UI::ToggleChip("Viewport.SelectThrough", Icons::MousePointerSquareDashed, "Select Through", &settings.SelectThrough,
 			"Select Through: a box drawn with a left drag also selects what lies hidden behind other things (Blender's X-ray select)");
 		ImGui::SameLine();
 		// While a world is open: its cells' squares around the camera.
@@ -1435,8 +1445,10 @@ namespace Strata
 		const glm::uvec2 size = sub.Image.GetPixelSize();
 		const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
 		const glm::mat4 viewProjection = view ? view->Camera.Projection * view->Camera.View : glm::mat4(1.0f);
+		// What the view leaves out (a canvas hidden for editing, outside its local view) or locks takes no click.
+		const SceneQueryFilter filter = context.GetViewport().GetVisibility().MakeQueryFilter(sub.Slot);
 		const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
-			sceneView.GetSettings().ShowGameUI, view ? &viewProjection : nullptr);
+			sceneView.GetSettings().ShowGameUI, view ? &viewProjection : nullptr, &filter);
 		if (element)
 			EditorViewport::ApplyPick(context, element, *mode);
 		else
@@ -1454,11 +1466,18 @@ namespace Strata
 		using namespace KeymapActions;
 		const ImGuiIO& io = ImGui::GetIO();
 		const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
-		// Blender's B: the next left press starts a box wherever it lands (Ctrl removes; a right click or Esc gives up).
+		// Blender's B: the next left press starts a box wherever it lands (Ctrl removes; cancelling gives up), the mouse a
+		// crosshair meanwhile. Cancelling also drops a box being dragged.
 		if (sub.TakesKeys && KeymapInput::IsPressed(c_BoxSelectKey))
 			sub.BoxKeyArmed = true;
-		if (sub.BoxKeyArmed && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape)))
+		if ((sub.BoxKeyArmed || sub.Box) && KeymapInput::IsPressed(c_CancelOperation))
+		{
 			sub.BoxKeyArmed = false;
+			sub.Box.reset();
+			sub.Click.reset();
+		}
+		if (sub.BoxKeyArmed && sub.Hovered)
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
 
 		// A left drag that does not start on a tool's handle: the press starts it (the drag chords press with the button),
 		// and only past the drag threshold is it a box (a release before that is the click's pick).
@@ -1504,7 +1523,7 @@ namespace Strata
 		{
 			const SceneQueryView queryView { &view->Camera, glm::vec2(size) };
 			const std::vector<UUID> found = ViewportSelection::FindThrough(*context.GetActiveScene(), queryView, rect,
-				context.GetViewport().GetVisibility(), sub.Slot);
+				context.GetViewport().GetVisibility(), sub.Slot, ViewportSelection::GetIconDistance(sceneView.GetSettings().ShowSceneGizmos));
 			ViewportSelection::Apply(context, found, box.Mode);
 		}
 		else if (!sceneView.RequestBoxSelect(rect, size, box.Mode, view->Camera))
@@ -1539,10 +1558,14 @@ namespace Strata
 
 	void ViewportPanel::UpdateHover(EditorContext& context, SubView& sub, ViewportView& view)
 	{
-		// A faint tint on what a click would pick, read from the view's entity IDs under the mouse every c_HoverInterval while
-		// the view is hovered and nothing is pressed or dragged (Unity's; a preference, on by default).
+		// A faint tint on what a click would pick, read from the view's entity IDs under the mouse at most every c_HoverInterval
+		// while the view is hovered and nothing is pressed or dragged (Unity's; a preference, off by default as Blender has
+		// none). It resolves as the click does: a UI element under the mouse is the click's (no tint), and a locked entity lets
+		// it through to what is behind. A readback is asked only when what it would read changed (the pixel, the camera, the
+		// scene's instances or visibility), so a mouse at rest costs nothing.
 		HoverState& hover = sub.Hover;
 		Scene& scene = *context.GetActiveScene();
+		const EditorVisibility& visibility = context.GetViewport().GetVisibility();
 		if (hover.Readback && hover.Readback->IsReady())
 		{
 			ReadbackImage image;
@@ -1550,28 +1573,55 @@ namespace Strata
 			if (hover.Readback->GetResult(image) && image.Pixels.size() == sizeof(uint32_t))
 				std::memcpy(&id, image.Pixels.data(), sizeof(id));
 			const Ref<Scene> pickedScene = hover.PickedScene.lock();
-			const Entity entity = pickedScene.get() == &scene ? SceneRenderer::GetEntityFromID(scene, id) : Entity();
-			const EditorVisibility& visibility = context.GetViewport().GetVisibility();
-			hover.Target = entity && !visibility.IsLockedInScene(entity) ? entity.GetUUID() : UUID::Null();
+			Entity entity = pickedScene.get() == &scene ? SceneRenderer::GetEntityFromID(scene, id) : Entity();
+			if (entity && visibility.IsLockedInScene(entity))
+			{
+				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, hover.PickRay.CastRay, hover.PickRay.MaxDistance, {},
+					visibility.MakeQueryFilter(sub.Slot));
+				entity = hit ? hit->HitEntity : Entity();
+			}
+			hover.Target = entity ? entity.GetUUID() : UUID::Null();
 			hover.Readback.reset();
 		}
-		const bool idle = m_Navigation.HoverHighlight && sub.Hovered && sub.Drag == CameraDrag::None && !sub.Box && !IsToolActive() && !m_Drag
-			&& !ImGui::IsAnyMouseDown() && !IsAnotherItemInUse() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+		const bool idle = m_Navigation.HoverHighlight && sub.Hovered && sub.Drag == CameraDrag::None && !sub.Box && !sub.BoxKeyArmed && !IsToolActive()
+			&& !m_Drag && !ImGui::IsAnyMouseDown() && !IsAnotherItemInUse() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
 		if (!idle)
 		{
 			hover = {};
 			return;
 		}
-		const auto now = std::chrono::steady_clock::now();
 		SceneView& sceneView = context.GetViewport().GetView(sub.Slot);
 		ViewportRenderer* renderer = sceneView.FindRenderer();
 		const ImGuiIO& io = ImGui::GetIO();
-		const std::optional<glm::uvec2> pixel = sub.Image.ToPixel(glm::vec2(io.MousePos.x, io.MousePos.y));
+		const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
+		const std::optional<glm::uvec2> pixel = sub.Image.ToPixel(mouse);
+		const auto now = std::chrono::steady_clock::now();
 		if (!hover.Readback && now - hover.Requested >= c_HoverInterval && pixel && renderer && renderer->GetSize() == sub.Image.GetPixelSize())
 		{
-			hover.Readback = renderer->GetSceneRenderer().ReadEntityIDAsync(pixel->x, pixel->y);
-			hover.PickedScene = renderer->GetRenderedScene();
-			hover.Requested = now;
+			const RenderScene& renderScene = RenderScene::Get(scene);
+			const HoverKey key { *pixel, view.Camera.Projection * view.Camera.View, view.Camera.Position, &scene, renderScene.GetInstanceVersion(),
+				renderScene.GetVisibilityVersion(), visibility.GetVersion() };
+			if (!hover.Key || !(*hover.Key == key))
+			{
+				hover.Key = key;
+				hover.Requested = now;
+				// The game UI in front of the scene takes the click there: no tint.
+				const glm::uvec2 size = sub.Image.GetPixelSize();
+				const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
+				const glm::mat4 viewProjection = view.Camera.Projection * view.Camera.View;
+				const SceneQueryFilter filter = visibility.MakeQueryFilter(sub.Slot);
+				if (UIRectEdit::PickElement(scene, screen, glm::vec2(*pixel) + glm::vec2(0.5f), sceneView.GetSettings().ShowGameUI, &viewProjection, &filter))
+				{
+					hover.Target = UUID::Null();
+				}
+				else
+				{
+					hover.Readback = renderer->GetSceneRenderer().ReadEntityIDAsync(pixel->x, pixel->y);
+					hover.PickedScene = renderer->GetRenderedScene();
+					hover.PickRay = MakePickRay(sub, view, mouse);
+					sub.HoverRequests++;
+				}
+			}
 		}
 		const Entity target = hover.Target.IsValid() ? scene.GetEntityByUUID(hover.Target) : Entity();
 		// The selection has its outline already.
@@ -1594,20 +1644,21 @@ namespace Strata
 		UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Caption);
 		ImGui::TextDisabled("Select Similar");
 		ImGui::PopFont();
-		const bool hasSelection = !context.GetSelection().empty();
 		for (const auto& [label, by] : { std::pair<const char*, const char*> { "Prefab", "prefab" }, { "Mesh", "mesh" }, { "Material", "material" },
 			{ "Tag", "tag" } })
 		{
-			if (ImGui::MenuItem(label, nullptr, false, hasSelection))
+			// Only what a selected entity has can find others (Blender greys out the rest).
+			const bool enabled = EditorActions::CanSelectSimilar(context, by);
+			if (ImGui::MenuItem(label, nullptr, false, enabled))
 				EditorActions::SelectSimilar(context, panelContext.Commands, by);
-			UI::ItemProbe::Record(fmt::format("Viewport.SimilarMenu.{}", label), hasSelection);
+			UI::ItemProbe::Record(fmt::format("Viewport.SimilarMenu.{}", label), enabled);
 		}
 		ImGui::EndPopup();
 	}
 
 	void ViewportPanel::DrawSelectMenu(EditorContext& context)
 	{
-		// What lies under the mouse, nearest first: choosing one selects it alone (Shift: adds it), as Blender's list does.
+		// What lies under the mouse, nearest first: choosing one selects it alone, as Blender's list does.
 		if (std::exchange(m_OpenSelectMenu, false))
 			ImGui::OpenPopup("Viewport.SelectMenu");
 		if (!ImGui::BeginPopup("Viewport.SelectMenu"))
@@ -1999,6 +2050,7 @@ namespace Strata
 		if (toolSettings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert))
 			pointer.Snap = toolSettings.TranslateSnap;
 		pointer.CanvasMode = canvasMode;
+		pointer.Slot = sub.Slot;
 		preview.Update(context, pointer);
 		if (!m_Drag->Delivered)
 			return;

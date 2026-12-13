@@ -798,7 +798,19 @@ namespace Strata
 
 	void EditorViewport::SyncVisibility(EditorContext& context)
 	{
-		m_Visibility.Sync(context.GetActiveScene(), context.GetEditScene(), context.GetSceneHandle());
+		m_Visibility.Sync(context.GetActiveScene(), context.GetEditScene(), context.GetSceneHandle(), context.GetSelection(), m_ActiveView);
+		// Local views Sync ended: another scene's stored cameras are dropped (they framed the scene that went); a view whose
+		// entities were all deleted returns to where it was, as leaving it does.
+		const std::array<EditorVisibility::LocalViewEnd, EditorVisibility::c_Views> ends = m_Visibility.TakeLocalViewEnds();
+		for (uint32_t slot = 1; slot <= EditorVisibility::c_Views; slot++)
+		{
+			const EditorVisibility::LocalViewEnd end = ends[slot - 1];
+			if (end == EditorVisibility::LocalViewEnd::None)
+				continue;
+			std::optional<EditorCamera> camera = TakeLocalViewCamera(slot);
+			if (end == EditorVisibility::LocalViewEnd::Emptied && camera)
+				GetView(slot).GetCamera() = *camera;
+		}
 	}
 
 	void EditorViewport::SetLocalViewCamera(uint32_t slot, const EditorCamera& camera)

@@ -25,24 +25,39 @@ namespace Strata
 			return std::binary_search(sorted.begin(), sorted.end(), entity);
 		}
 
-		// Adds or removes the entities of a sorted set: those whose membership changed, in the order given.
+		// Adds or removes the entities of a sorted set: those whose membership changed, in the order given (each once). One
+		// merge of the sorted changes into the set: Shift+H on a flat scene hides every root at once, which inserting one by
+		// one would make quadratic.
 		std::vector<UUID> Change(std::vector<UUID>& sorted, std::span<const UUID> entities, bool member)
 		{
 			std::vector<UUID> changed;
 			for (const UUID entity : entities)
 			{
-				if (!entity.IsValid())
-					continue;
-				const auto at = std::lower_bound(sorted.begin(), sorted.end(), entity);
-				const bool present = at != sorted.end() && *at == entity;
-				if (present == member)
-					continue;
-				if (member)
-					sorted.insert(at, entity);
-				else
-					sorted.erase(at);
-				changed.push_back(entity);
+				if (entity.IsValid() && std::binary_search(sorted.begin(), sorted.end(), entity) != member)
+					changed.push_back(entity);
 			}
+			if (changed.empty())
+				return changed;
+			std::vector<UUID> unique = changed;
+			std::sort(unique.begin(), unique.end());
+			unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
+			if (unique.size() != changed.size())
+			{
+				// Repeats: the first of each stays, in the order given.
+				std::vector<uint8_t> taken(unique.size(), 0);
+				std::erase_if(changed, [&](UUID entity)
+				{
+					const size_t index = static_cast<size_t>(std::lower_bound(unique.begin(), unique.end(), entity) - unique.begin());
+					return std::exchange(taken[index], uint8_t { 1 }) != 0;
+				});
+			}
+			std::vector<UUID> merged;
+			merged.reserve(member ? sorted.size() + unique.size() : sorted.size());
+			if (member)
+				std::set_union(sorted.begin(), sorted.end(), unique.begin(), unique.end(), std::back_inserter(merged));
+			else
+				std::set_difference(sorted.begin(), sorted.end(), unique.begin(), unique.end(), std::back_inserter(merged));
+			sorted = std::move(merged);
 			return changed;
 		}
 
@@ -178,6 +193,8 @@ namespace Strata
 		if (ids != m_LocalViews[slot - 1])
 		{
 			m_LocalViews[slot - 1] = std::move(ids);
+			// What counts as made in a local view is what comes after it began: the next Sync takes the scene's entities again.
+			m_KnownValid = false;
 			Changed();
 		}
 		return true;
@@ -190,9 +207,79 @@ namespace Strata
 			if (!view.empty())
 			{
 				view.clear();
+				m_KnownValid = false;
 				Changed();
 			}
 		}
+	}
+
+	void EditorVisibility::EndLocalViews(LocalViewEnd reason)
+	{
+		for (uint32_t view = 0; view < c_Views; view++)
+		{
+			if (!m_LocalViews[view].empty())
+				m_LocalViewEnds[view] = reason;
+		}
+		ClearLocalViews();
+	}
+
+	void EditorVisibility::UpdateLocalViews(Scene& editScene, std::span<const UUID> selection, uint32_t activeSlot)
+	{
+		const bool any = std::any_of(m_LocalViews.begin(), m_LocalViews.end(), [](const std::vector<UUID>& view) { return !view.empty(); });
+		if (!any)
+		{
+			m_KnownEntities.clear();
+			m_KnownValid = false;
+			return;
+		}
+		const uint64_t hierarchy = editScene.GetHierarchyVersion();
+		if (m_KnownValid && hierarchy == m_KnownHierarchy)
+			return;
+		ST_PROFILE_FUNCTION();
+		std::vector<UUID> entities;
+		entities.reserve(m_KnownEntities.size() + 16);
+		for (const auto [handle, id] : editScene.GetRegistry().view<IDComponent>().each())
+			entities.push_back(id.ID);
+		std::sort(entities.begin(), entities.end());
+
+		if (m_KnownValid && activeSlot >= 1 && activeSlot <= c_Views && !m_LocalViews[activeSlot - 1].empty())
+		{
+			// What was made since: the selected among it, without those whose parent was made with them (they come along).
+			std::vector<UUID> made;
+			std::set_difference(entities.begin(), entities.end(), m_KnownEntities.begin(), m_KnownEntities.end(), std::back_inserter(made));
+			std::vector<UUID> joining;
+			for (const UUID id : selection)
+			{
+				if (!std::binary_search(made.begin(), made.end(), id))
+					continue;
+				const Entity entity = editScene.GetEntityByUUID(id);
+				const Entity parent = entity ? entity.GetParent() : Entity();
+				if (entity && !(parent && std::binary_search(made.begin(), made.end(), parent.GetUUID())))
+					joining.push_back(id);
+			}
+			if (!joining.empty())
+			{
+				std::vector<UUID>& view = m_LocalViews[activeSlot - 1];
+				view.insert(view.end(), joining.begin(), joining.end());
+				std::sort(view.begin(), view.end());
+				view.erase(std::unique(view.begin(), view.end()), view.end());
+				Changed();
+			}
+		}
+		// A local view whose entities are all gone ends.
+		for (uint32_t view = 0; view < c_Views; view++)
+		{
+			std::vector<UUID>& ids = m_LocalViews[view];
+			if (!ids.empty() && std::none_of(ids.begin(), ids.end(), [&](UUID id) { return std::binary_search(entities.begin(), entities.end(), id); }))
+			{
+				ids.clear();
+				m_LocalViewEnds[view] = LocalViewEnd::Emptied;
+				Changed();
+			}
+		}
+		m_KnownEntities = std::move(entities);
+		m_KnownValid = std::any_of(m_LocalViews.begin(), m_LocalViews.end(), [](const std::vector<UUID>& view) { return !view.empty(); });
+		m_KnownHierarchy = hierarchy;
 	}
 
 	ProxyVisibilityFilter EditorVisibility::GetViewFilter(uint32_t slot) const
@@ -233,7 +320,8 @@ namespace Strata
 		return std::binary_search(m_LockedEntities.begin(), m_LockedEntities.end(), static_cast<entt::entity>(entity));
 	}
 
-	void EditorVisibility::Sync(const Ref<Scene>& active, const Ref<Scene>& editScene, AssetHandle sceneHandle)
+	void EditorVisibility::Sync(const Ref<Scene>& active, const Ref<Scene>& editScene, AssetHandle sceneHandle, std::span<const UUID> selection,
+		uint32_t activeSlot)
 	{
 		if (sceneHandle != m_SceneHandle)
 		{
@@ -253,7 +341,7 @@ namespace Strata
 				// Another scene: an untitled scene's sets go with it, and local views end.
 				if (!m_SceneHandle.IsValid())
 					m_Scenes.erase(m_SceneHandle);
-				ClearLocalViews();
+				EndLocalViews(LocalViewEnd::SceneChanged);
 			}
 			m_SceneHandle = sceneHandle;
 			Changed();
@@ -265,11 +353,14 @@ namespace Strata
 			{
 				if (!m_SceneHandle.IsValid())
 					m_Scenes.erase(m_SceneHandle);
-				ClearLocalViews();
+				EndLocalViews(LocalViewEnd::SceneChanged);
 				Changed();
 			}
 		}
 		m_SyncedEditScene = editScene;
+		// The edited scene changes only while it is the active one (a play run changes its running copy).
+		if (editScene && active == editScene)
+			UpdateLocalViews(*editScene, selection, activeSlot);
 
 		if (!active)
 		{
@@ -299,7 +390,8 @@ namespace Strata
 	void EditorVisibility::Mark(Scene& scene)
 	{
 		ST_PROFILE_FUNCTION();
-		std::vector<std::pair<entt::entity, uint32_t>> marks;
+		std::vector<std::pair<entt::entity, uint32_t>>& marks = m_MarkScratch;
+		marks.clear();
 		for (const UUID id : GetHidden())
 		{
 			if (const Entity entity = scene.GetEntityByUUID(id))
@@ -348,11 +440,12 @@ namespace Strata
 			if (registry.valid(m_Marks[old].first))
 				renderScene.SetVisibilityBits(m_Marks[old].first, 0);
 		}
-		m_Marks = std::move(marks);
+		std::swap(m_Marks, marks);
 		m_HiddenEntityCount = static_cast<uint32_t>(std::count_if(m_Marks.begin(), m_Marks.end(),
 			[](const auto& mark) { return (mark.second & ProxyVisibilityBits::EditorHidden) != 0; }));
 
-		std::vector<std::pair<entt::entity, uint32_t>> locked;
+		std::vector<std::pair<entt::entity, uint32_t>>& locked = m_LockedScratch;
+		locked.clear();
 		for (const UUID id : GetLocked())
 		{
 			if (const Entity entity = scene.GetEntityByUUID(id))
@@ -389,6 +482,9 @@ namespace Strata
 		m_SceneHandle = UUID::Null();
 		for (std::vector<UUID>& view : m_LocalViews)
 			view.clear();
+		m_LocalViewEnds = {};
+		m_KnownEntities.clear();
+		m_KnownValid = false;
 		m_SyncedScene.reset();
 		m_SyncedScenePointer = nullptr;
 		m_SyncedEditScene.reset();

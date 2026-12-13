@@ -519,7 +519,8 @@ namespace Strata
 			"a Mesh Renderer, named after it. While the prefab or model loads it waits (at most 30 s), then up to 5 s for what its size needs "
 			"(after that it places by the size known so far: bounds.pending true). Returns {id (the root), entities (every root), placedOn: "
 			"surface | grid | inFront | point, hitEntity (null unless surface), point, normal, translation, bounds {min, max, size, center, "
-			"pending}, snapped}; while playing it changes the running copy only.",
+			"pending}, snapped, view}; while playing it changes the running copy only. What is hidden for editing is never a surface, and with "
+			"viewport or view (with a ray: the view whose ghost it is) neither is what that view's local view does not show.",
 			ObjectSchema({
 				{ "asset", AssetSchema("The prefab, model or mesh to place") },
 				{ "ray", RaySchema("Place where this ray lands (one of ray, viewport, point)") },
@@ -566,8 +567,8 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters("'fallbackDistance' goes with ray only (a pixel takes the view's)");
 				if (arguments.Has("maxDistance") && hasPoint)
 					return EditorCommandResult::InvalidParameters("'maxDistance' goes with ray or viewport only");
-				if (arguments.Has("view") && !hasViewport)
-					return EditorCommandResult::InvalidParameters("'view' goes with viewport only (the view a pixel is cast through)");
+				if (arguments.Has("view") && hasPoint)
+					return EditorCommandResult::InvalidParameters("'view' goes with viewport or ray only (the view a pixel is cast through, or whose local view a ray keeps to)");
 
 				std::string error;
 				float maxDistance = std::numeric_limits<float>::max();
@@ -630,6 +631,13 @@ namespace Strata
 				request.RequireSurface = requireSurface;
 				request.Rotation = rotation;
 				request.Scale = scale;
+				// Through a view, what it does not show (its local view) is not a surface either.
+				const bool throughView = hasViewport || arguments.Has("view");
+				if (throughView)
+				{
+					context.GetViewport().SyncVisibility(context);
+					request.Visibility = context.GetViewport().GetVisibility().GetViewFilter(slot);
+				}
 
 				if (!context.CheckSceneEditable())
 					return EditorCommandResult::Fail("The scene is being opened: nothing was placed");
@@ -644,7 +652,7 @@ namespace Strata
 				job.Reference = reference;
 				job.TargetScene = context.GetActiveScene();
 				job.Start = std::chrono::steady_clock::now();
-				if (hasViewport)
+				if (throughView)
 					job.View = slot;
 				if (std::optional<EditorCommandResult> placed = TryPlace(context, job))
 					return std::move(*placed);

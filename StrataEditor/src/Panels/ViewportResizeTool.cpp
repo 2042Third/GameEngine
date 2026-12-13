@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
 #include "Editor/SceneRaycast.h"
 #include "Editor/ViewportToolSettings.h"
@@ -346,8 +347,10 @@ namespace Strata
 		const ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
 		if (KeymapInput::IsDown(KeymapActions::c_SnapSurface))
 		{
+			// Not on what the view leaves out (hidden, outside its local view); a locked surface still catches the face.
+			const SceneQueryFilter filter { context.GetViewport().GetVisibility().GetViewFilter(toolContext.Slot), {} };
 			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*context.GetActiveScene(), ray, std::numeric_limits<float>::max(), m_Ignored,
-				MakeHiddenFilter()))
+				filter))
 				snap.SurfacePoint = hit->Point;
 		}
 		if (!snap.SurfacePoint && settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert) && settings.TranslateSnap > 0.0f)

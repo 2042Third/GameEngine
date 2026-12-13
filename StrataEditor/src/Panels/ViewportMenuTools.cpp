@@ -2,6 +2,8 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "UI/EditorShell.h"
 #include "UI/EditorPanelRegistry.h"
@@ -33,8 +35,9 @@ namespace Strata
 			const ImVec2 mouse = ImGui::GetIO().MousePos;
 			const Ray ray = context.GetRay(glm::vec2(mouse.x, mouse.y));
 			EditorContext& editor = context.GetEditor();
-			const EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(ray.Origin, ray.Direction,
+			EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(ray.Origin, ray.Direction,
 				std::numeric_limits<float>::max(), EditorPlacement::GetFallbackDistance(&editor.GetViewport().GetCamera()), std::nullopt);
+			request.Visibility = editor.GetViewport().GetVisibility().GetViewFilter(context.Slot);
 			const std::optional<EditorPlacement::Placement> placement = EditorPlacement::Place(*editor.GetActiveScene(), request, AABB());
 			return placement ? placement->RestingOn : EditorPlacement::Surface {};
 		}

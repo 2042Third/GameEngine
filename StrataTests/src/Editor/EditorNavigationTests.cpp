@@ -190,20 +190,23 @@ TEST_SUITE("Editor.Navigation")
 		REQUIRE(section);
 		CHECK(section->Scope == SettingsScope::User);
 		CHECK(section->GetDefault() == nlohmann::json { { "ZoomToMousePosition", false }, { "OrbitAroundSelection", false }, { "AutoPerspective", true },
-			{ "HoverHighlight", true } });
+			{ "HoverHighlight", false } });
 
 		const std::filesystem::path file = Tests::CreateTemporaryDirectory("NavigationPreferences") / "Strata" / "Preferences.json";
-		const EditorNavigation::Options chosen { true, true, false };
+		// Every option away from its default (the hover tint on).
+		const EditorNavigation::Options chosen { true, true, false, true };
 		{
 			EditorPreferences preferences(registry, file);
 			CHECK(EditorNavigation::GetOptions(preferences) == EditorNavigation::Options());
 			REQUIRE(preferences.Set(EditorNavigation::c_SettingsSection,
-				{ { "ZoomToMousePosition", true }, { "OrbitAroundSelection", true }, { "AutoPerspective", false } }));
+				{ { "ZoomToMousePosition", true }, { "OrbitAroundSelection", true }, { "AutoPerspective", false },
+					{ EditorNavigation::c_HoverHighlightField, true } }));
 			CHECK(EditorNavigation::GetOptions(preferences) == chosen);
 			// An invalid value changes nothing.
 			std::string error;
 			CHECK_FALSE(preferences.Set(EditorNavigation::c_SettingsSection,
-				{ { "ZoomToMousePosition", "yes" }, { "OrbitAroundSelection", true }, { "AutoPerspective", false } }, &error));
+				{ { "ZoomToMousePosition", "yes" }, { "OrbitAroundSelection", true }, { "AutoPerspective", false },
+					{ EditorNavigation::c_HoverHighlightField, false } }, &error));
 			CHECK_FALSE(error.empty());
 			CHECK(EditorNavigation::GetOptions(preferences) == chosen);
 		}

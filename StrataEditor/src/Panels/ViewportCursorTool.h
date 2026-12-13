@@ -2,6 +2,8 @@
 
 #include "Panels/ViewportTool.h"
 
+#include <Strata/Renderer/ProxyVisibility.h>
+
 #include <glm/glm.hpp>
 
 #include <optional>
@@ -42,10 +44,11 @@ namespace Strata
 			m_PressView.reset();
 		}
 
-		// Where a click at a point of the view puts the cursor: the surface the ray hits, else the ground plane (y = 0) within
-		// EditorPlacement::c_GridFallbackDistance, else
-		// the point of the ray `fallbackDistance` away.
-		static glm::vec3 FindCursorPoint(Scene& scene, const Ray& ray, float fallbackDistance);
+		// Where a click at a point of the view puts the cursor: the surface the ray hits (not one `visibility` leaves out: what
+		// is hidden for editing, and outside the view's local view), else the ground plane (y = 0) within
+		// EditorPlacement::c_GridFallbackDistance, else the point of the ray `fallbackDistance` away.
+		static glm::vec3 FindCursorPoint(Scene& scene, const Ray& ray, float fallbackDistance,
+			const ProxyVisibilityFilter& visibility = ProxyVisibilityFilter { ProxyVisibilityBits::EditorHidden, 0 });
 		// Where the last Draw drew the cursor (nullopt: hidden or behind the camera).
 		const std::optional<glm::vec2>& GetDrawnPosition() const { return m_Drawn; }
 	private:

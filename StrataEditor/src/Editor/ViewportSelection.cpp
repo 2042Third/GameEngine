@@ -5,9 +5,11 @@
 #include "Editor/EditorVisibility.h"
 
 #include <Strata/Core/Log.h>
+#include <Strata/Core/Profiling.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/SceneGizmos.h>
 #include <Strata/Renderer/TextureReadback.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/PrefabInstances.h>
@@ -99,12 +101,17 @@ namespace Strata
 
 			template<typename Component>
 			void AddIcons(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const EditorVisibility& visibility, uint32_t slot,
-				std::vector<UUID>& found)
+				float iconDistance, std::vector<UUID>& found)
 			{
+				const glm::dvec3 cameraPosition(view.Camera->Position);
 				for (const entt::entity handle : scene.GetRegistry().view<Component>())
 				{
 					const Entity entity(handle, &scene);
 					if (IsUnselectable(scene, entity, visibility, slot))
+						continue;
+					// The view draws no icon further away (its gizmos' distance).
+					const glm::dvec3 origin(glm::vec3(scene.GetWorldTransform(entity)[3]));
+					if (glm::distance(origin, cameraPosition) > static_cast<double>(iconDistance))
 						continue;
 					const std::optional<glm::vec2> pixel = ProjectOrigin(scene, view, entity);
 					if (pixel && pixel->x >= rect.Min.x && pixel->y >= rect.Min.y && pixel->x < rect.Max.x && pixel->y < rect.Max.y)
@@ -170,12 +177,21 @@ namespace Strata
 			}
 		}
 
-		std::vector<UUID> ResolveEntityIDs(Scene& scene, std::span<const uint32_t> ids, const EditorVisibility& visibility, uint32_t slot)
+		std::vector<UUID> ResolveEntityIDs(Scene& scene, std::span<const uint8_t> pixels, const EditorVisibility& visibility, uint32_t slot)
 		{
+			ST_PROFILE_FUNCTION();
 			std::vector<UUID> found;
 			std::unordered_set<uint32_t> seen;
-			for (const uint32_t id : ids)
+			uint32_t previous = 0;
+			const size_t count = pixels.size() / sizeof(uint32_t);
+			for (size_t index = 0; index < count; index++)
 			{
+				// Read as bytes (the readback's storage), a pixel at a time; a run of one ID asks the set once.
+				uint32_t id = 0;
+				std::memcpy(&id, pixels.data() + index * sizeof(uint32_t), sizeof(id));
+				if (id == previous)
+					continue;
+				previous = id;
 				if (id == 0 || !seen.insert(id).second)
 					continue;
 				const Entity entity = SceneRenderer::GetEntityFromID(scene, id);
@@ -185,17 +201,22 @@ namespace Strata
 			return found;
 		}
 
+		float GetIconDistance(bool gizmosShown)
+		{
+			return gizmosShown ? SceneGizmoSettings {}.MaxDistance : 0.0f;
+		}
+
 		std::vector<UUID> FindIconEntities(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const EditorVisibility& visibility,
-			uint32_t slot)
+			uint32_t slot, float iconDistance)
 		{
 			std::vector<UUID> found;
-			if (!view.Camera || !(view.ViewportSize.x > 0.0f) || !(view.ViewportSize.y > 0.0f) || !(rect.Max.x > rect.Min.x) || !(rect.Max.y > rect.Min.y))
+			if (!(iconDistance > 0.0f) || !view.Camera || !(view.ViewportSize.x > 0.0f) || !(view.ViewportSize.y > 0.0f) || !(rect.Max.x > rect.Min.x) || !(rect.Max.y > rect.Min.y))
 				return found;
-			AddIcons<DirectionalLightComponent>(scene, view, rect, visibility, slot, found);
-			AddIcons<PointLightComponent>(scene, view, rect, visibility, slot, found);
-			AddIcons<SpotLightComponent>(scene, view, rect, visibility, slot, found);
-			AddIcons<RectLightComponent>(scene, view, rect, visibility, slot, found);
-			AddIcons<CameraComponent>(scene, view, rect, visibility, slot, found);
+			AddIcons<DirectionalLightComponent>(scene, view, rect, visibility, slot, iconDistance, found);
+			AddIcons<PointLightComponent>(scene, view, rect, visibility, slot, iconDistance, found);
+			AddIcons<SpotLightComponent>(scene, view, rect, visibility, slot, iconDistance, found);
+			AddIcons<RectLightComponent>(scene, view, rect, visibility, slot, iconDistance, found);
+			AddIcons<CameraComponent>(scene, view, rect, visibility, slot, iconDistance, found);
 			// An entity with two of them (a camera with a light) once.
 			std::vector<UUID> unique;
 			unique.reserve(found.size());
@@ -208,12 +229,12 @@ namespace Strata
 		}
 
 		std::vector<UUID> FindThrough(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const EditorVisibility& visibility,
-			uint32_t slot)
+			uint32_t slot, float iconDistance)
 		{
 			std::vector<UUID> found;
 			for (const Entity entity : SceneQuery::QueryFrustum(scene, view, rect, visibility.MakeQueryFilter(slot)))
 				found.push_back(entity.GetUUID());
-			for (const UUID id : FindIconEntities(scene, view, rect, visibility, slot))
+			for (const UUID id : FindIconEntities(scene, view, rect, visibility, slot, iconDistance))
 			{
 				if (std::find(found.begin(), found.end(), id) == found.end())
 					found.push_back(id);
@@ -222,7 +243,7 @@ namespace Strata
 		}
 
 		Scope<BoxReadback> BoxReadback::Start(SceneRenderer& renderer, const Ref<Scene>& renderedScene, const glm::uvec2& imageSize,
-			const SceneScreenRect& rect, const SceneCamera& camera, uint32_t slot)
+			const SceneScreenRect& rect, const SceneCamera& camera, uint32_t slot, float iconDistance)
 		{
 			if (!renderedScene || renderer.GetViewportSize() != imageSize || imageSize.x == 0 || imageSize.y == 0)
 				return nullptr;
@@ -243,6 +264,7 @@ namespace Strata
 			box->m_Camera = camera;
 			box->m_ImageSize = limit;
 			box->m_Slot = slot;
+			box->m_IconDistance = iconDistance;
 			box->m_Started = std::chrono::steady_clock::now();
 			return box;
 		}
@@ -271,12 +293,10 @@ namespace Strata
 			const Ref<Scene> scene = m_Scene.lock();
 			if (!scene || scene != context.GetActiveScene())
 				return fail("the view showed another scene (play mode started or stopped)");
-			std::vector<uint32_t> ids(image.Pixels.size() / sizeof(uint32_t));
-			std::memcpy(ids.data(), image.Pixels.data(), ids.size() * sizeof(uint32_t));
 			const EditorVisibility& visibility = context.GetViewport().GetVisibility();
-			std::vector<UUID> found = ResolveEntityIDs(*scene, ids, visibility, m_Slot);
+			std::vector<UUID> found = ResolveEntityIDs(*scene, image.Pixels, visibility, m_Slot);
 			const SceneQueryView view { &m_Camera, m_ImageSize };
-			for (const UUID id : FindIconEntities(*scene, view, m_Rect, visibility, m_Slot))
+			for (const UUID id : FindIconEntities(*scene, view, m_Rect, visibility, m_Slot, m_IconDistance))
 			{
 				if (std::find(found.begin(), found.end(), id) == found.end())
 					found.push_back(id);
@@ -360,6 +380,19 @@ namespace Strata
 			std::erase(result, primary);
 			result.push_back(primary);
 			return result;
+		}
+
+		bool CanFindSimilar(Scene& scene, std::span<const UUID> selection, SimilarKind kind)
+		{
+			return std::any_of(selection.begin(), selection.end(), [&](UUID id)
+			{
+				const Entity entity = scene.GetEntityByUUID(id);
+				if (!entity)
+					return false;
+				if (kind == SimilarKind::Tag)
+					return entity.HasComponent<TagComponent>() && !entity.GetComponent<TagComponent>().Tag.empty();
+				return GetSimilarKey(entity, kind).has_value();
+			});
 		}
 
 		bool HasPrefabInstance(Scene& scene, std::span<const UUID> selection)

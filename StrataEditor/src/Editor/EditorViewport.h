@@ -137,6 +137,8 @@ namespace Strata
 	{
 	public:
 		static constexpr uint32_t c_MaxViews = 4;
+		// Every view can have its own local view (a visibility bit each).
+		static_assert(c_MaxViews == EditorVisibility::c_Views, "Each Scene view needs a local-view bit");
 		static constexpr uint32_t c_DefaultWidth = SceneView::c_DefaultWidth;
 		static constexpr uint32_t c_DefaultHeight = SceneView::c_DefaultHeight;
 		// The split between sub-views (a fraction of the image area) stays within these.

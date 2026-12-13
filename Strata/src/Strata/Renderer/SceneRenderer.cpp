@@ -4086,7 +4086,25 @@ namespace Strata
 			if (tint.Target.GetScene() == &scene && tint.Target.IsValid())
 				m_TintEntries.push_back(glm::uvec2(static_cast<uint32_t>(tint.Target.GetHandle()) + 1, DebugDraw::PackColor(tint.Color)));
 		}
-		std::stable_sort(m_TintEntries.begin(), m_TintEntries.end(), [](const glm::uvec2& a, const glm::uvec2& b) { return a.x < b.x; });
+		// A few tints (the hover's, a placement's) on almost every editing frame: an insertion sort, stable and without the
+		// buffer std::stable_sort allocates on some standard libraries; many (a debug view's) take the library's.
+		constexpr size_t c_InsertionSortTints = 32;
+		const auto byId = [](const glm::uvec2& a, const glm::uvec2& b) { return a.x < b.x; };
+		if (m_TintEntries.size() <= c_InsertionSortTints)
+		{
+			for (size_t index = 1; index < m_TintEntries.size(); index++)
+			{
+				const glm::uvec2 entry = m_TintEntries[index];
+				size_t at = index;
+				for (; at > 0 && byId(entry, m_TintEntries[at - 1]); at--)
+					m_TintEntries[at] = m_TintEntries[at - 1];
+				m_TintEntries[at] = entry;
+			}
+		}
+		else
+		{
+			std::stable_sort(m_TintEntries.begin(), m_TintEntries.end(), byId);
+		}
 		m_TintEntries.erase(std::unique(m_TintEntries.begin(), m_TintEntries.end(), [](const glm::uvec2& a, const glm::uvec2& b) { return a.x == b.x; }),
 			m_TintEntries.end());
 		if (m_TintEntries.empty())

@@ -34,6 +34,9 @@ namespace Strata
 				{ "Duplicate", { c_DuplicateMove, c_Duplicate } },
 				{ "Delete", { c_Delete } },
 				{ "Frame", { c_FrameSelection } },
+				{ "Box", { c_BoxSelect, c_BoxSelectKey } },
+				{ "Hide/Reveal", { c_Hide, c_Reveal } },
+				{ "Local view", { c_LocalView } },
 				{ "Tools", { c_ToolMenu } },
 				{ "Pivot", { c_PivotMenu } },
 				{ "Add", { c_AddMenu } },
@@ -70,6 +73,10 @@ namespace Strata
 			static const Hint s_GizmoDrag[] = {
 				{ "Cancel", { c_CancelOperation } },
 				{ "Invert snapping", { c_SnapInvert } } };
+			static const Hint s_BoxSelect[] = {
+				{ "Add", { c_BoxSelectExtend } },
+				{ "Remove", { c_BoxSelectSubtract } },
+				{ "Cancel", { c_CancelOperation } } };
 			static const Hint s_ResizeDrag[] = {
 				{ "Cancel", { c_CancelOperation } },
 				{ "Invert snapping", { c_SnapInvert } },
@@ -104,6 +111,7 @@ namespace Strata
 				case KeymapHintArea::ModalTransform:  return s_ModalTransform;
 				case KeymapHintArea::GizmoDrag:       return s_GizmoDrag;
 				case KeymapHintArea::ResizeDrag:      return s_ResizeDrag;
+				case KeymapHintArea::BoxSelect:       return s_BoxSelect;
 				case KeymapHintArea::GameView:        return s_GameView;
 				case KeymapHintArea::Hierarchy:       return s_Hierarchy;
 				case KeymapHintArea::ContentBrowser:  return s_ContentBrowser;

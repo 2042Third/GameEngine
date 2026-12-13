@@ -50,6 +50,15 @@ namespace Strata
 	public:
 		static constexpr uint32_t c_Views = ProxyVisibilityBits::LocalViewCount;
 
+		// Why Sync ended a view's local view (TakeLocalViewEnds): another scene came (the view's stored camera belongs to the
+		// scene that went), or none of the entities it isolated is left in the edited scene (Blender leaves local view then).
+		enum class LocalViewEnd : uint8_t
+		{
+			None = 0,
+			SceneChanged,
+			Emptied
+		};
+
 		// The edited scene's sets, sorted by UUID: what was hidden or locked itself (not the descendants that go with it).
 		const std::vector<UUID>& GetHidden() const;
 		const std::vector<UUID>& GetLocked() const;
@@ -69,6 +78,9 @@ namespace Strata
 		// slot.
 		bool SetLocalView(uint32_t slot, std::span<const UUID> entities);
 		void ClearLocalViews();
+		// The local views Sync ended since the last call, and why (index: slot - 1); the views' owner restores or drops the
+		// cameras they stored.
+		std::array<LocalViewEnd, c_Views> TakeLocalViewEnds() { return std::exchange(m_LocalViewEnds, {}); }
 
 		// Changes whenever a set or a local view changes (UI caches, tests).
 		uint64_t GetVersion() const { return m_Version; }
@@ -85,16 +97,23 @@ namespace Strata
 		// Whether an entity of the synced scene is hidden or locked, itself or with an ancestor (as of the last Sync).
 		bool IsHiddenInScene(Entity entity) const;
 		bool IsLockedInScene(Entity entity) const;
-		// Entities of the synced scene hidden with their ancestors' (the count the Hierarchy's chip names is GetHidden's).
+		// Entities of the synced scene hidden themselves or with an ancestor (what the Hierarchy's chip counts).
 		uint32_t GetHiddenEntityCount() const { return m_HiddenEntityCount; }
 
 		// Once per frame, before the views render: marks the active scene's entities when it, the edited scene asset, the
 		// sets or its hierarchy changed (entities made again by undo or a prefab sync are marked again; a new active scene
 		// first loses every mark). A scene asset saved under a new handle (Save As) keeps its sets; another scene ends the
 		// local views. `editScene` is the edited scene (the active one is its running copy while playing).
-		void Sync(const Ref<Scene>& active, const Ref<Scene>& editScene, AssetHandle sceneHandle);
+		//
+		// While editing with a view in local view, what is made in it joins it, as Blender adds what is made in a local view:
+		// entities new since the last Sync that are selected (what duplicating, pasting, placing and creating select), with
+		// those of their descendants that are new too, join the local view of `activeSlot` (the view the person works in) when
+		// it is in one. A local view none of whose entities is left in the edited scene ends (TakeLocalViewEnds).
+		void Sync(const Ref<Scene>& active, const Ref<Scene>& editScene, AssetHandle sceneHandle, std::span<const UUID> selection = {},
+			uint32_t activeSlot = 0);
 		// Forgets the entities of the edited scene's sets that `scene` does not have (deleted ones): when the scene closes or
-		// the state is saved, never while it is edited (undo may bring them back).
+		// the state is saved, never while it is edited (undo may bring them back), and never for a world, whose cells that are
+		// not loaded hold entities `scene` does not have (EditorContext skips it there).
 		void Prune(const Scene& scene, AssetHandle sceneHandle);
 		// No sets, no local views, no marks (another project).
 		void Reset();
@@ -113,13 +132,23 @@ namespace Strata
 		const SceneSets* FindSets() const;
 		SceneSets& GetSets();
 		void Changed() { m_Version++; }
+		// Ends every local view, noting why.
+		void EndLocalViews(LocalViewEnd reason);
+		// Sync's upkeep of the local views while the edited scene is edited: what was made joins, emptied views end.
+		void UpdateLocalViews(Scene& editScene, std::span<const UUID> selection, uint32_t activeSlot);
 		// Marks the synced scene's entities again (RenderScene bits, the locked entities).
 		void Mark(Scene& scene);
 	private:
 		std::map<AssetHandle, SceneSets> m_Scenes;
 		AssetHandle m_SceneHandle = UUID::Null();
 		std::array<std::vector<UUID>, c_Views> m_LocalViews;
+		std::array<LocalViewEnd, c_Views> m_LocalViewEnds {};
 		uint64_t m_Version = 1;
+
+		// While a view is in local view: the edited scene's entities at its last hierarchy version (sorted), to find what is new.
+		std::vector<UUID> m_KnownEntities;
+		bool m_KnownValid = false;
+		uint64_t m_KnownHierarchy = 0;
 
 		// What the last Sync marked, and of which scene.
 		std::weak_ptr<Scene> m_SyncedScene;
@@ -130,6 +159,9 @@ namespace Strata
 		std::vector<std::pair<entt::entity, uint32_t>> m_Marks; // Sorted by entity: the bits set on it
 		std::vector<entt::entity> m_LockedEntities;             // Sorted
 		uint32_t m_HiddenEntityCount = 0;
+		// Mark's scratch, kept so that a game that changes its hierarchy every frame while something is hidden allocates nothing.
+		std::vector<std::pair<entt::entity, uint32_t>> m_MarkScratch;
+		std::vector<std::pair<entt::entity, uint32_t>> m_LockedScratch;
 	};
 
 }

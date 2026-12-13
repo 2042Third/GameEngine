@@ -47,12 +47,13 @@ namespace Strata
 			return glm::vec4(glm::clamp(color, glm::vec3(0.0f), glm::vec3(1.0f)), 1.0f);
 		}
 
-		// Whether an entity of the scene is in a list sorted by entity handle.
 		// The view leaves the entity out by its visibility bits (SceneGizmoSettings::Visibility).
 		bool IsExcluded(const SceneGizmoSettings& settings, entt::entity entity)
 		{
 			return settings.VisibilityScene && settings.Visibility.IsActive() && settings.Visibility.Excludes(settings.VisibilityScene->GetVisibilityBits(entity));
 		}
+
+		// Whether an entity of the scene is in a list sorted by entity handle.
 
 		bool IsListed(std::span<const Entity> listed, const Scene& scene, entt::entity entity)
 		{
