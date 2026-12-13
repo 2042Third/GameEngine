@@ -4865,7 +4865,8 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   `GetPlacementBounds`), and `entity.dropToGround {entities}` (End) moves entities down onto what is below them, one
   undo step. Rays hit the mesh renderers through the render scene's spatial index and the loaded meshes' triangles,
   reaching meshes through `Scene::GetAssetManager()`: code that needs what is under a point uses `SceneRaycast::Cast`,
-  never a loop over the scene's entities.
+  never a loop over the scene's entities. A mesh not loaded is hit on its bounds (`OnTriangle` false); `MeshMissing` tells
+  one that never will be (no such mesh, a failed load, no triangles kept on the CPU) from one still loading.
 - **Placing along a ray** (`EditorPlacement::Place`): one function decides where an asset lands, for `asset.place` and
   the Scene view's drop alike. A request is a ray (`MakeRayRequest`, which both build from the same floats, so the drop
   lands exactly where its ghost stood) or a point with a normal (`At`), with `MaxDistance`, `Snap`, `Rotation` and
@@ -8538,7 +8539,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   turned the floor sky blue again through the fade, which then reached past the slab's surface. `BoxProjection` turns
   on. Hits on surfaces turned 26 to 60 degrees from a face (`c_MinFacing`, `c_MinSlopeFacing`) count as slopes: a face
   that meets only those refuses with the pitched-roof message rather than "Not a closed room"; surfaces turned further
-  (the floor seen by a wall's face) are left out.
+  (the floor seen by a wall's face) are left out. A face's surface on a mesh's bounds refuses: "still loading, fit it
+  again" while it loads, "missing or failed to load, fix or replace it" for one that never will (`FitResult::MeshMissing`).
+  The fit takes 0.7 ms of the main thread in Room 1 (224 rays) and 0.9 ms in the ruin (210 rays; Release, the medians
+  of seven fits' `durationMs` in the activity journal), well within a frame, so it runs in the command, not on a job.
 - **Bake until settled**: a bake draws every probe's present picture, so each bake adds a bounce. A fitted room's first
   bake from the sky-lit picture is too bright, and its excess shrinks only by the walls' albedo a bake (a white room
   kept 88% of it a bake: eight bakes did not settle it). `lighting.bakeProbes {untilSettled}` therefore starts dark, so

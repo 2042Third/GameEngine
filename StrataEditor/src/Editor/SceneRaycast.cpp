@@ -1,5 +1,6 @@
 #include "Editor/SceneRaycast.h"
 
+#include <Strata/Asset/Asset.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/RenderScene.h>
@@ -164,10 +165,13 @@ namespace Strata
 					}
 					continue;
 				}
-				// Not loaded: its bounds stand in.
+				// Not loaded: its bounds stand in, for good when the mesh will never load (a loading one is still Unloaded or Loading:
+				// GetAsset requested it above).
 				const AABB& bounds = renderScene.GetWorldBounds(proxy);
 				const glm::vec3 point = ray.GetPoint(entry);
 				best = SceneRayHit { entity, point, GetBoxNormal(bounds, point), entry, false };
+				const AssetState state = assets && assets->IsHandleValid(meshHandle) ? assets->GetAssetState(meshHandle) : AssetState::Failed;
+				best->MeshMissing = state == AssetState::Ready || state == AssetState::Failed;
 			}
 			return best;
 		}
