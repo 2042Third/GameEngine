@@ -904,7 +904,7 @@ TEST_SUITE("Editor.Viewport")
 
 		// The tools' errors name their parameters, and an invalid value of either part changes nothing.
 		for (const auto& [invalid, message] : { std::pair<nlohmann::json, const char*> { { { "gizmo", "Bad" } },
-			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\" or \"Resize\"" },
+			"Parameter 'gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\", \"Resize\" or \"Measure\"" },
 			{ { { "gameView", 3 } }, "Parameter 'gameView' must be an object {mode, width, height}" },
 			{ { { "gameView", { { "depth", 1 } } } }, "Parameter 'gameView' has no 'depth' (mode, width, height)" },
 			{ { { "gameView", { { "width", 2 } } } }, "Parameter 'gameView.width' must be an integer from 16 to 8192" },

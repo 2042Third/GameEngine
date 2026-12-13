@@ -364,7 +364,8 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.selectExtend", "Shift+LeftClick" }, { "viewport.selectToggle", "Ctrl+LeftClick" }, { "viewport.snapInvert", "Ctrl" },
 			{ "viewport.toggleSnap", "" }, { "viewport.toolMenu", "" }, { "viewport.pivotMenu", "" }, { "viewport.modalMove", "" }, { "viewport.modalRotate", "" },
 			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.repeatLast", "" }, { "viewport.clearTranslation", "" },
-			{ "viewport.clearRotation", "" }, { "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.snapSurface", "Shift" },
+			{ "viewport.clearRotation", "" }, { "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.measureTool", "" },
+			{ "viewport.snapSurface", "Shift" },
 			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" }, { "viewport.contextMenu", "RightClick" },
 			{ "viewport.addMenu", "Shift+A" }, { "viewport.localView", "KPDivide" }, { "viewport.boxSelect", "LeftDrag" },
 			{ "viewport.boxSelectExtend", "Shift+LeftDrag" }, { "viewport.boxSelectSubtract", "Ctrl+LeftDrag" }, { "viewport.boxSelectKey", "" },
@@ -399,11 +400,11 @@ TEST_SUITE("Editor.Keymap")
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
 			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "viewport.boxSelectKey",
-				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove", "viewport.modalMove",
+				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove", "viewport.measureTool", "viewport.modalMove",
 				"viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.repeatLast", "viewport.selectMenu",
 				"viewport.selectSimilar", "viewport.selectThrough", "viewport.toggleSnap", "viewport.toolMenu" } },
 			{ EditorKeymap::c_BlenderPreset, { "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
-				"viewport.gizmoScale", "viewport.selectExtend" } } };
+				"viewport.gizmoScale", "viewport.measureTool", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
 		{
 			INFO(preset);

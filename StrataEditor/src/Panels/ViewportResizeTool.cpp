@@ -589,6 +589,7 @@ namespace Strata
 				case GizmoOperation::Translate: name = "Move"; break;
 				case GizmoOperation::Rotate:    name = "Rotate"; break;
 				case GizmoOperation::Scale:     name = "Scale"; break;
+				case GizmoOperation::Measure:   name = "Measure"; break;
 				case GizmoOperation::Resize:    break;
 			}
 			m_Hint += fmt::format(" ({}: back to {})", chord, name);

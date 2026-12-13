@@ -8,6 +8,7 @@
 #include "Editor/StreamingView.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportRenderer.h"
+#include "Editor/ViewportRuler.h"
 #include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Animation/AnimationEditPose.h>
@@ -231,7 +232,7 @@ namespace Strata
 		// had one.
 		bool RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame = nullptr);
 		bool HasSceneCamera(AssetHandle scene) const { return GetView(1).HasSceneCamera(scene); }
-		// Cameras and 3D cursors of scenes `keep` rejects go.
+		// Cameras, 3D cursors and rulers of scenes `keep` rejects go.
 		void PruneSceneCameras(const std::function<bool(AssetHandle)>& keep);
 
 		// The Scene view's 3D cursor (Editor/SceneCursor) of the edited scene. Each scene keeps its own: StoreSceneCamera keeps
@@ -240,6 +241,17 @@ namespace Strata
 		const SceneCursor& GetCursor() const { return m_Cursor; }
 		void RestoreSceneCursor(AssetHandle scene);
 		const std::map<AssetHandle, SceneCursor>& GetSceneCursors() const { return m_SceneCursors; }
+
+		// The edited scene's rulers (Editor/ViewportRuler), oldest first. Each scene keeps its own as it keeps its cursor:
+		// StoreSceneCamera keeps them, RestoreSceneCursor takes those of the scene that opens (none for a scene without).
+		// AddRuler drops the oldest beyond ViewportRuler::c_MaxPerScene. GetRulersVersion changes with every change.
+		const std::vector<ViewportRuler>& GetRulers() const { return m_Rulers; }
+		void AddRuler(const ViewportRuler& ruler);
+		// Removes the ruler at `index` (false when there is none), or all of them.
+		bool RemoveRuler(size_t index);
+		void ClearRulers();
+		uint64_t GetRulersVersion() const { return m_RulersVersion; }
+		const std::map<AssetHandle, std::vector<ViewportRuler>>& GetSceneRulers() const { return m_SceneRulers; }
 
 		// A pick of any view is pending.
 		bool IsPickPending() const;
@@ -260,7 +272,8 @@ namespace Strata
 		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}} for slot 1 (its ViewportSettings and the ViewportToolSettings,
 		// flat, as before the views), "Views": [{"View": 2, ...}] for the other slots (SceneView::ToJson), "Layout",
 		// "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or null), "Cursors" ({"<scene handle>":
-		// SceneCursor::ToJson}, the scenes' 3D cursors that show) and "Visibility" (EditorVisibility::ToJson: the scenes' hidden
+		// SceneCursor::ToJson}, the scenes' 3D cursors that show), "Rulers" ({"<scene handle>": [ViewportRuler::ToJson]}, the
+		// scenes that have any) and "Visibility" (EditorVisibility::ToJson: the scenes' hidden
 		// and locked entities). Older editors still read it: they skip the keys they do not
 		// know, the Resize tool is saved as "ResizeTool": true beside the "Gizmo" T returns to, and the Top and Bottom views'
 		// pitch within +-89 (their "Axis" restores it). "Camera" is slot 1's current camera (all that files written before
@@ -315,6 +328,9 @@ namespace Strata
 		std::array<std::optional<EditorCamera>, c_MaxViews> m_LocalViewCameras;
 		SceneCursor m_Cursor;
 		std::map<AssetHandle, SceneCursor> m_SceneCursors;
+		std::vector<ViewportRuler> m_Rulers;
+		std::map<AssetHandle, std::vector<ViewportRuler>> m_SceneRulers;
+		uint64_t m_RulersVersion = 0;
 	};
 
 }

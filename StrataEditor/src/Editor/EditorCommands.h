@@ -210,6 +210,8 @@ namespace Strata
 	void RegisterArrayCommands(EditorCommandRegistry& registry); // entity.array (Commands/ArrayCommands.cpp)
 	// viewport.setCursor, viewport.getCursor and entity.moveTo (Commands/CursorCommands.cpp)
 	void RegisterCursorCommands(EditorCommandRegistry& registry);
+	// viewport.addRuler, viewport.getRulers and viewport.clearRulers (Commands/RulerCommands.cpp)
+	void RegisterRulerCommands(EditorCommandRegistry& registry);
 	void RegisterViewportCommands(EditorCommandRegistry& registry);
 	void RegisterScriptCommands(EditorCommandRegistry& registry);
 	void RegisterInputCommands(EditorCommandRegistry& registry);

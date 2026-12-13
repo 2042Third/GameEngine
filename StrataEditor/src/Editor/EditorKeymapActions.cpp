@@ -161,6 +161,9 @@ namespace Strata
 			BindPreset(keymap, c_ClearScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S, c_Alt) });
 			// The Resize tool (Panels/ViewportResizeTool): T turns it on and off; Shift during its drag lands the face on a surface.
 			Add(keymap, c_ResizeTool, "Resize from One Side", KeymapScope::Viewport, { KeyChord::FromKey(Key::T) });
+			// The Measure tool (Panels/ViewportMeasureTool): no key in either preset, as Blender has none; the toolbar and the tool
+			// menu pick it.
+			Add(keymap, c_MeasureTool, "Measure", KeymapScope::Viewport, {});
 			Add(keymap, c_SnapSurface, "Snap to Surfaces (Hold)", KeymapScope::Viewport, { KeyChord::FromModifiers(c_Shift) });
 			// The 3D cursor (Panels/ViewportCursorTool), as in Blender: Shift and a right click put it on a surface (a right drag still
 			// flies), Shift+S opens its menu.

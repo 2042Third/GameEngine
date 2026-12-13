@@ -92,6 +92,16 @@ over a dark outline.
   Cursor**: turning and scaling then happen around it, so a beam scaled with the cursor on one end keeps that end in
   place.
 
+## Measuring
+
+The **Measure** tool (the ruler on the toolbar, or Measure in the tool menu; no key, as in Blender, but you can bind
+one) measures jump gaps, door heights and corridor widths. Drag from a point to a point: the ends land on the surface
+under the mouse, or on the ground, and with **Ctrl** held on the nearest vertex, edge or edge center (a marker shows
+it). Escape or a right click drops the drag. The ruler stays, showing its length ("4.00 m"), its run along X, Y and Z
+and its slope, whichever tool you use next; with the Measure tool on, the x on its label removes it, and **Clear
+Rulers** in the tool menu removes them all. Rulers are part of the view, never an undo step: each scene keeps its own,
+also when the project opens again, and the Game view and the game's captures never show them.
+
 ## With commands
 
 Agents and command scripts shape entities through the same operations:
@@ -104,3 +114,5 @@ Agents and command scripts shape entities through the same operations:
 - `viewport.setCursor {position, rotation}` or `{at: "selection" | "active" | "origin"}` places the 3D cursor,
   `viewport.getCursor` tells where it is, and `entity.moveTo {entities, position, keepOffsets}` moves entities to a
   point; it fails without moving anything when an entity cannot move (a parent scaled to zero).
+- `viewport.addRuler {start, end}` adds a ruler and returns its length, its runs and its slope; `viewport.getRulers`
+  lists the scene's rulers and `viewport.clearRulers {index}` removes one, or all without `index`.

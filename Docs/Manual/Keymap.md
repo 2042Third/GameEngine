@@ -139,6 +139,7 @@ purpose: its other keys do that work.
 | Clear Rotation | Scene view | unbound |
 | Clear Scale | Scene view | unbound |
 | Resize from One Side | Scene view | T |
+| Measure | Scene view | unbound |
 | Snap to Surfaces (Hold) | Scene view | Shift |
 | Place the 3D Cursor | Scene view | Shift+Right click |
 | 3D Cursor Menu | Scene view | Shift+S |
@@ -263,6 +264,7 @@ purpose: its other keys do that work.
 | Clear Rotation | Scene view | Alt+R |
 | Clear Scale | Scene view | Alt+S |
 | Resize from One Side | Scene view | T |
+| Measure | Scene view | unbound |
 | Snap to Surfaces (Hold) | Scene view | Shift |
 | Place the 3D Cursor | Scene view | Shift+Right click |
 | 3D Cursor Menu | Scene view | Shift+S |

@@ -77,6 +77,8 @@ namespace Strata::UI
 		gizmoButton("Toolbar.Scale", Icons::Scale3d, GizmoOperation::Scale, "Scale the selection", KeymapActions::c_GizmoScale);
 		gizmoButton("Toolbar.Resize", Icons::SquareDimensions, GizmoOperation::Resize, "Resize from one side: drag a face, the opposite one stays",
 			KeymapActions::c_ResizeTool);
+		gizmoButton("Toolbar.Measure", Icons::Ruler, GizmoOperation::Measure,
+			"Measure: drag from point to point to leave a ruler (Ctrl snaps its ends to vertices and edges)", KeymapActions::c_MeasureTool);
 
 		const ImGuiStyle& style = ImGui::GetStyle();
 		ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);

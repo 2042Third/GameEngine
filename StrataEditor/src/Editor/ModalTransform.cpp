@@ -370,6 +370,7 @@ namespace Strata
 			}
 			case GizmoOperation::None:
 			case GizmoOperation::Resize:
+			case GizmoOperation::Measure:
 				break;
 		}
 	}
@@ -486,6 +487,7 @@ namespace Strata
 				break;
 			case GizmoOperation::None:
 			case GizmoOperation::Resize:
+			case GizmoOperation::Measure:
 				break;
 		}
 		return delta;

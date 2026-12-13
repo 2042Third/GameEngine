@@ -55,7 +55,8 @@ namespace Strata
 				case GizmoOperation::Rotate:    return plural ? "Rotate Entities" : "Rotate Entity";
 				case GizmoOperation::Scale:     return plural ? "Scale Entities" : "Scale Entity";
 				case GizmoOperation::None:
-				case GizmoOperation::Resize:    break;
+				case GizmoOperation::Resize:
+				case GizmoOperation::Measure:   break;
 			}
 			return "Transform Entity";
 		}
@@ -71,13 +72,15 @@ namespace Strata
 			case GizmoOperation::Rotate:    return "Rotate";
 			case GizmoOperation::Scale:     return "Scale";
 			case GizmoOperation::Resize:    return "Resize";
+			case GizmoOperation::Measure:   return "Measure";
 		}
 		return "None";
 	}
 
 	std::optional<GizmoOperation> GizmoOperationFromString(std::string_view name)
 	{
-		for (GizmoOperation operation : { GizmoOperation::None, GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale, GizmoOperation::Resize })
+		for (GizmoOperation operation : { GizmoOperation::None, GizmoOperation::Translate, GizmoOperation::Rotate, GizmoOperation::Scale, GizmoOperation::Resize,
+				 GizmoOperation::Measure })
 		{
 			if (name == GizmoOperationToString(operation))
 				return operation;
@@ -247,8 +250,8 @@ namespace Strata
 	std::optional<TransformDrag> TransformDrag::Begin(EditorContext& context, GizmoOperation operation, TransformPivot pivot,
 		const std::optional<glm::vec3>& point)
 	{
-		// Resize is a tool of its own (BoxResizeDrag), no transform drag.
-		if (operation == GizmoOperation::None || operation == GizmoOperation::Resize)
+		// Resize and Measure are tools of their own (BoxResizeDrag, rulers), no transform drag.
+		if (operation == GizmoOperation::None || operation == GizmoOperation::Resize || operation == GizmoOperation::Measure)
 			return std::nullopt;
 		const Ref<Scene>& scene = context.GetActiveScene();
 		Entity primary = context.GetPrimarySelection();
@@ -361,7 +364,8 @@ namespace Strata
 				delta.ScaleFrame = startRotation;
 				break;
 			case GizmoOperation::None:
-			case GizmoOperation::Resize:    break;
+			case GizmoOperation::Resize:
+			case GizmoOperation::Measure:   break;
 		}
 		// A frame that changes nothing writes nothing (a snapped gizmo held on its target, ImGuizmo reporting the mouse again).
 		if (m_Applied && delta.IsSameChange(m_LastDelta))

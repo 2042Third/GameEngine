@@ -204,7 +204,7 @@ namespace Strata
 		{
 			const std::optional<GizmoOperation> operation = it->is_string() ? GizmoOperationFromString(it->get<std::string>()) : std::nullopt;
 			if (!operation)
-				return fail("'Gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\" or \"Resize\"");
+				return fail("'Gizmo' must be \"None\", \"Translate\", \"Rotate\", \"Scale\", \"Resize\" or \"Measure\"");
 			result.Gizmo = *operation;
 		}
 		if (const auto it = json.find("Space"); it != json.end())
@@ -272,9 +272,10 @@ namespace Strata
 
 	void ViewportToolSettings::AddCommandSchema(nlohmann::json& properties)
 	{
-		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale", "Resize" } },
-			{ "description", "The Scene view's transform tool: no gizmo, the move, rotate or scale gizmo, or \"Resize\", the Resize tool's face "
-				"handles (a face moves while the opposite one stays, as entity.resize does)" } };
+		properties["gizmo"] = { { "type", "string" }, { "enum", { "None", "Translate", "Rotate", "Scale", "Resize", "Measure" } },
+			{ "description", "The Scene view's transform tool: no gizmo, the move, rotate or scale gizmo, \"Resize\", the Resize tool's face "
+				"handles (a face moves while the opposite one stays, as entity.resize does), or \"Measure\", whose drags leave rulers "
+				"(viewport.addRuler)" } };
 		properties["space"] = { { "type", "string" }, { "enum", { "Local", "World" } }, { "description", "Space the gizmo works in" } };
 		properties["pivot"] = { { "type", "string" }, { "enum", { "Median", "BoundingBoxCenter", "ActiveElement", "IndividualOrigins", "Cursor" } },
 			{ "description", "What the gizmo and the modal transform turn and scale the selection around (the gizmo is drawn there): the mean of "
@@ -324,7 +325,8 @@ namespace Strata
 			case GizmoOperation::Resize:    return TranslateSnap;
 			case GizmoOperation::Rotate:    return RotateSnap;
 			case GizmoOperation::Scale:     return ScaleSnap;
-			case GizmoOperation::None:      break;
+			case GizmoOperation::None:
+			case GizmoOperation::Measure:   break;
 		}
 		return 0.0f;
 	}
@@ -359,7 +361,9 @@ namespace Strata
 			case GizmoOperation::Scale:  return format(ScaleSnap);
 			// The Resize tool lands faces on the grid's absolute positions.
 			case GizmoOperation::Resize: return fmt::format("Grid {} m", format(TranslateSnap));
-			case GizmoOperation::None:   break;
+			// The Measure tool's ends snap to vertices and edges with Ctrl, never to a step.
+			case GizmoOperation::None:
+			case GizmoOperation::Measure: break;
 		}
 		return std::string();
 	}

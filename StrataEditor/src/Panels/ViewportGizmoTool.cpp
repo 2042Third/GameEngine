@@ -37,7 +37,8 @@ namespace Strata
 				case GizmoOperation::Scale:  return ImGuizmo::SCALE;
 				case GizmoOperation::Translate:
 				case GizmoOperation::None:
-				case GizmoOperation::Resize: break;
+				case GizmoOperation::Resize:
+				case GizmoOperation::Measure: break;
 			}
 			return ImGuizmo::TRANSLATE;
 		}
@@ -133,7 +134,8 @@ namespace Strata
 		const bool shown = primary && !context.GetViewport().GetVisibility().GetViewFilter(toolContext.Slot).Excludes(
 			RenderScene::Get(*context.GetActiveScene()).GetVisibilityBits(primary.GetHandle()));
 		// The Resize tool shows its face handles instead of a gizmo.
-		if (!shown || settings.Gizmo == GizmoOperation::None || settings.Gizmo == GizmoOperation::Resize || readOnly)
+		if (!shown || settings.Gizmo == GizmoOperation::None || settings.Gizmo == GizmoOperation::Resize
+			|| settings.Gizmo == GizmoOperation::Measure || readOnly)
 		{
 			End(context);
 			return false;

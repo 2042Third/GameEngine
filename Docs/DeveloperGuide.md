@@ -5126,6 +5126,20 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   its menu on `viewport.cursorMenu` (Shift+S, showing a hidden cursor through `viewport.setCursor`: probes
   `Viewport.CursorMenu.*`) and draws it as a ring of `AxisX` and `Text` arcs with a crosshair over a `Chrome` outline,
   sized from the font.
+- **Rulers** (`Editor/ViewportRuler`): the Measure tool (`GizmoOperation::Measure`, `Panels/ViewportMeasureTool`,
+  registered after the resize tool; the toolbar's ruler, the tool menu, `viewport.measureTool` bound in neither preset)
+  leaves a ruler per left drag through `viewport.addRuler`. `FindPoint` puts an end on the surface under the mouse
+  (`SceneRaycast`, the view's visibility filter), else the ground within `EditorPlacement::c_GridFallbackDistance`, and
+  with Ctrl (`viewport.snapInvert`) on a vertex, edge or edge center (`TransformSnap::FindTarget`, the marker
+  `ViewportSnap::DrawMarker`). Escape or a right press drops a drag; a drag under `c_MinLength` adds nothing. Every Scene
+  view draws the edited scene's rulers whatever the tool (line and end ticks in `Text` over a `Chrome` outline, a label
+  in `Overlay` with `GetLengthText` and `GetDetailText`; probes `Viewport.Ruler.<index>`, `Viewport.Ruler.Drag`), with a
+  remove button (`Viewport.Ruler.<index>.Remove`, `viewport.clearRulers {index}`) while the tool is on; the tool menu's
+  Clear Rulers clears them. The Game view runs no Scene view tools and captures read render targets, so neither shows
+  them. `EditorViewport` keeps them per scene as the cursor (`StoreSceneCamera`, `RestoreSceneCursor`, at most
+  `ViewportRuler::c_MaxPerScene`, the oldest dropped) and saves `"Rulers"` in `EditorViewport.json`; the tool itself is
+  saved as `"MeasureTool": true` beside `"Gizmo": "None"`, which older editors read. `viewport.addRuler` and
+  `viewport.clearRulers` are Session commands, `viewport.getRulers` a Query (session results).
 
 ### Viewport panel
 
