@@ -12,7 +12,7 @@ A first-person game need not begin with its controller and menus. In the launche
 copies a project that has them, written as scripts you can read and change:
 
 - **The player** (`Prefabs/Player.stprefab`, `Scripts/FirstPersonPlayer.cpp`): walking, running, jumping, looking with
-  the mouse or the right stick, and respawning when it falls or presses R. Its fields (Inspector, Script section) tune
+  the mouse or the right stick, and respawning where it was placed when it falls or holds R. Its fields (Inspector, Script section) tune
   it: `WalkSpeed`, `RunSpeed`, `JumpSpeed`, `LookDegreesPerPixel`, `InteractDistance`, `MaxCarryMass`, `ThrowSpeed`...
 - **Interaction**: E (the gamepad's X) uses what the crosshair is on, and the hint under it names the control as the
   player bound it. Light bodies are carried in front of the camera and thrown with the left mouse button; a `Door` opens
@@ -20,8 +20,11 @@ copies a project that has them, written as scripts you can read and change:
   way: give it a prompt and a use, and call them where `FirstPersonPlayer::Interact` calls the door's.
 - **Menus** (`Prefabs/Menus/`): a main menu, a pause menu (Esc or Start) and a settings menu with the graphics preset,
   volume, mouse and gamepad sensitivity, inverted look and rebinding of Jump, Run, Interact and Throw (the gamepad's
-  bindings stay as they are). Drop them into your scenes; the pause and main menus open the scene's "Settings Menu", and
-  their `MainMenuScene` and `FirstScene` fields name the scenes they load.
+  bindings stay as they are; Esc cancels a rebinding, and a key another action uses is refused). Drop them into your
+  scenes; the pause and main menus open the scene's "Settings Menu", and their `MainMenuScene` and `FirstScene` fields
+  name the scenes they load. Their panels start hidden: tick **Active** on a panel to restyle it, and untick it before
+  saving. The main menu's `AttractDelaySeconds` starts a demo of `FirstScene` when nobody touches anything (the kit's
+  level has a `DemoTour`; 0 turns it off).
 
 The controls are the project's input actions (the Gameplay map) and the player's body and what it carries use the
 collision layers Player and Held (**Project Settings > Collision Layers**): keep them when you build your own level.

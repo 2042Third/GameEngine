@@ -64,7 +64,8 @@ inverted look, rebinding that keeps the gamepad bindings). Keep the project's Ga
 (the scripts read `Gameplay/Move`, `Look`, `Jump`, `Run`, `Interact`, `Throw`, `Respawn`, `Pause` and the layers Player
 and Held), rename the project and game (`project.setGameInfo`), replace `Scenes/Level.stscene` with your level (the Player
 and menu prefabs dropped in: the pause and main menus find the settings menu by its name, "Settings Menu"), and point the
-main menu's `FirstScene` and the pause menu's `MainMenuScene` at your scenes. Its `README.md` maps every file to what it
+main menu's `FirstScene` and the pause menu's `MainMenuScene` at your scenes (set the main menu's `AttractDelaySeconds` to
+0, or give your level a `DemoTour` of its own: the kit's demo walks the kit's level). Its `README.md` maps every file to what it
 does; its command script, `StrataTests/Editor/FirstPersonCommands.json.in`, shows how to play-test each part.
 
 Design the code for verification before writing it:
