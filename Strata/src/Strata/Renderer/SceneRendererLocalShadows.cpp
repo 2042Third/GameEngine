@@ -243,8 +243,10 @@ namespace Strata
 		constexpr uint32_t c_MaterialDoubleSided = 1u << 1;
 		constexpr uint32_t c_MaterialAlphaMask = 1u << 2;
 		constexpr uint32_t c_MaterialTransparent = 1u << 3;
+		constexpr uint32_t c_MaterialBoxProjected = 1u << 6;
 		static_assert(c_MaterialAvailable == RenderData::c_CullMaterialAvailable && c_MaterialDoubleSided == RenderData::c_CullMaterialDoubleSided
-			&& c_MaterialAlphaMask == RenderData::c_CullMaterialAlphaMask && c_MaterialTransparent == RenderData::c_CullMaterialTransparent);
+			&& c_MaterialAlphaMask == RenderData::c_CullMaterialAlphaMask && c_MaterialTransparent == RenderData::c_CullMaterialTransparent
+			&& c_MaterialBoxProjected == RenderData::c_CullMaterialBoxProjected);
 
 		// What one light's job finds: the proxies within its range (their bounds are followed), and per drawn view of it the
 		// casters, with the marks and animators they add.
@@ -1350,8 +1352,10 @@ namespace Strata
 						skipped++;
 						continue;
 					}
-					draws.push_back(SortItem { SceneDrawKey::Make(0, (materialFlags & c_MaterialAlphaMask) != 0, mirrored, (materialFlags & c_MaterialDoubleSided) != 0, skinned,
-						meshSlot, submeshIndex, lod, batchAcrossMaterials ? 0u : materialSlot), instance, 0 });
+					// Only alpha-masked casters run a pixel shader: the box specialization matters to them alone.
+					const bool alphaMask = (materialFlags & c_MaterialAlphaMask) != 0;
+					draws.push_back(SortItem { SceneDrawKey::Make(0, alphaMask, mirrored, (materialFlags & c_MaterialDoubleSided) != 0, skinned,
+						alphaMask && (materialFlags & c_MaterialBoxProjected) != 0, meshSlot, submeshIndex, lod, batchAcrossMaterials ? 0u : materialSlot), instance, 0 });
 				}
 			}
 			const auto sortStart = std::chrono::steady_clock::now();
@@ -1539,7 +1543,9 @@ namespace Strata
 					{
 						const Pass pass = back ? (batch.AlphaMask ? Pass::LocalShadowBackMasked : Pass::LocalShadowBack)
 							: (batch.AlphaMask ? Pass::LocalShadowMasked : Pass::LocalShadow);
-						return PipelineKey { pass, batch.DoubleSided, batch.Mirrored, batch.Skinned };
+						PipelineKey key { pass, batch.DoubleSided, batch.Mirrored, batch.Skinned };
+						key.BoxProjected = batch.BoxProjected;
+						return key;
 					},
 					[framebuffer](const SceneDrawBatch&, nvrhi::GraphicsState& bucketState) { bucketState.framebuffer = framebuffer; },
 					[commandList, viewIndex](const SceneDrawBatch&) { commandList->setPushConstants(&viewIndex, sizeof(viewIndex)); });

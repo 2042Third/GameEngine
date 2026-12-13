@@ -360,10 +360,14 @@ namespace Strata
 			m_DoubleSidedMaterials--;
 		if ((previous & RenderData::c_CullMaterialAlphaMask) != 0)
 			m_AlphaMaskedMaterials--;
+		if ((previous & RenderData::c_CullMaterialBoxProjected) != 0)
+			m_BoxProjectedMaterials--;
 		if ((flags & RenderData::c_CullMaterialDoubleSided) != 0)
 			m_DoubleSidedMaterials++;
 		if ((flags & RenderData::c_CullMaterialAlphaMask) != 0)
 			m_AlphaMaskedMaterials++;
+		if ((flags & RenderData::c_CullMaterialBoxProjected) != 0)
+			m_BoxProjectedMaterials++;
 		const bool wasTransparent = (previous & RenderData::c_CullMaterialTransparent) != 0;
 		const bool transparent = (flags & RenderData::c_CullMaterialTransparent) != 0;
 		if (transparent && !wasTransparent)
@@ -485,8 +489,41 @@ namespace Strata
 				}
 			}
 		}
+		SetBoxWorldIndex(slot, data);
 		m_MaterialData[slot] = data;
 		SetMaterialFlags(slot, flags);
+	}
+
+	void RenderSceneGPU::SetBoxWorldIndex(uint32_t slot, RenderData::MaterialData& data)
+	{
+		if (slot >= m_BoxWorldIndices.size())
+			m_BoxWorldIndices.resize(static_cast<size_t>(slot) + 1, c_NotListed);
+		uint32_t& index = m_BoxWorldIndices[slot];
+		const bool boxWorld = (data.Flags & RenderData::c_MaterialBoxWorld) != 0;
+		if (!boxWorld && index == c_NotListed)
+			return;
+		if (!boxWorld)
+		{
+			m_BoxWorldSlots[index] = c_NoBoxWorldSlot;
+			m_BoxWorldFree.push_back(index);
+			index = c_NotListed;
+			return;
+		}
+		if (index == c_NotListed)
+		{
+			if (!m_BoxWorldFree.empty())
+			{
+				index = m_BoxWorldFree.back();
+				m_BoxWorldFree.pop_back();
+				m_BoxWorldSlots[index] = slot;
+			}
+			else
+			{
+				index = static_cast<uint32_t>(m_BoxWorldSlots.size());
+				m_BoxWorldSlots.push_back(slot);
+			}
+		}
+		data.ProjectionIndex = index;
 	}
 
 	bool RenderSceneGPU::AssetTablesChanged(const RenderScene& renderScene, const Ref<AssetManagerBase>& assets) const
@@ -523,6 +560,7 @@ namespace Strata
 		m_MaterialTextures.resize(materialSlots, GetNoTextures());
 		m_MaterialTexturePositions.resize(materialSlots, std::array<uint32_t, MaterialGPU::c_TextureMapCount> {});
 		m_TransparentPositions.resize(materialSlots, c_NotListed);
+		m_BoxWorldIndices.resize(materialSlots, c_NotListed);
 
 		// Another manager (or none) means other objects for every handle; so does a manager that no longer remembers the
 		// changes since the tables were built.

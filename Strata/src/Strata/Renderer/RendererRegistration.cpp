@@ -6,6 +6,7 @@
 #include "Strata/Asset/MeshGeometry.h"
 #include "Strata/Core/EngineServices.h"
 #include "Strata/Core/SettingsRegistry.h"
+#include "Strata/Renderer/BlockoutMaterial.h"
 #include "Strata/Renderer/ColorLookup.h"
 #include "Strata/Renderer/Font.h"
 #include "Strata/Renderer/GPUProfiler.h"
@@ -119,6 +120,8 @@ namespace Strata
 
 		// The primitive meshes use the default material.
 		RegisterBuiltinAsset(BuiltinAssets::DefaultMaterial, []() -> Ref<Asset> { return Material::Create(); });
+		RegisterBuiltinAsset(BuiltinAssets::BlockoutGridTexture, []() -> Ref<Asset> { return BlockoutMaterial::CreateGridTexture(); });
+		RegisterBuiltinAsset(BuiltinAssets::BlockoutMaterial, []() -> Ref<Asset> { return Material::Create(BlockoutMaterial::GetProperties()); });
 		RegisterBuiltinAsset(BuiltinAssets::CubeMesh, []() -> Ref<Asset> { return MeshFactory::CreateCube(1.0f, BuiltinAssets::DefaultMaterial); });
 		RegisterBuiltinAsset(BuiltinAssets::SphereMesh, []() -> Ref<Asset> { return MeshFactory::CreateSphere(0.5f, 48, 24, BuiltinAssets::DefaultMaterial); });
 		RegisterBuiltinAsset(BuiltinAssets::PlaneMesh, []() -> Ref<Asset> { return MeshFactory::CreatePlane(1.0f, 1, BuiltinAssets::DefaultMaterial); });

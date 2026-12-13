@@ -1676,7 +1676,12 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   the source's: an eviction leaves the source's revision as it is, a reimport changes it. Revisions are unique in the
   process, so a cache that moves to another manager sees every asset as another source.
 - **Built-in assets** (`Asset/BuiltinAssets.h`) are memory assets with handles 1 to 255, registered by every
-  `AssetManagerBase`. Without a project the editor keeps a manager with only these active.
+  `AssetManagerBase`. Without a project the editor keeps a manager with only these active. They are the engine's, the
+  same few for every project and never evicted, so the residency figures (`AssetManagerStats::Resident`,
+  `LoadedMemory`) and the budgets leave them out (`AssetManagerBase::ChargesResidency`): a budget bounds the project's
+  content, and a built-in texture (the blockout grid) changes no project's streaming. `GetResidencyInfo` still lists
+  them with their memory, flagged `IsBuiltin` (`asset.stats` rows: `builtin`), so the figures are the sum of the other
+  rows.
 - **Packs** (`Asset/AssetPack.h`, written by `Asset/AssetPackWriter.h`). Version 2 (version 1 packs still load, and the
   writer can still write them): a 64-byte header with checksums, the entries' stored forms from 4 KiB boundaries, each
   cut into 256 KiB blocks compressed with zstd (stored as they are when that saves less than an eighth,
@@ -2035,7 +2040,9 @@ Asset memory is bounded by budgets, not by everything a session ever touched (`A
     its field of view, over that distance, at least the near plane), over the texture coordinates per world unit of its
     submeshes (`GetUVPixels`: `Submesh::UVDensity`, which `Mesh::Create` computes from LOD 0, the square root of texture
     coordinate area over surface area for the surfaces facing each axis, divided by the geometric mean of the instance's
-    scales along the two axes they span; the sparsest surfaces decide, since they show each texel largest). A large floor
+    scales along the two axes they span; the sparsest surfaces decide, since they show each texel largest; a box-projected
+    material, `MaterialUVProjection`, lays its coordinates in meters, so its non-skinned users take the world pixels as
+    they are, on the CPU and in `Cull.comp` alike). A large floor
     seen from just above it therefore
     needs the levels its near part shows, and a texture tiled over it the finer ones its tiling asks for; a surface seen at
     a grazing angle spans as many texels across the view as facing it, which is what the 16x anisotropic samplers sample

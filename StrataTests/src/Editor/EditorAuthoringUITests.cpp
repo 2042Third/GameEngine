@@ -2995,6 +2995,9 @@ TEST_SUITE("Editor.UI.AssetInspector")
 			handMaterialHandle = cube.GetComponent<MeshRendererComponent>().Material;
 			REQUIRE(handMaterialHandle.IsValid());
 			REQUIRE(assets->GetMetadata(handMaterialHandle)->Path == "Materials/Cube.stmat");
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handMaterialHandle) != nullptr; }));
+			CHECK(AssetManager::GetAsset<Material>(handMaterialHandle)->GetProperties().UVProjection == MaterialUVProjection::BoxObject);
 			editor.Frames(1);
 			REQUIRE(editor.Click("Inspector.MeshRenderer.EditMaterial"));
 			REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("Inspector.Material.BaseColor").has_value(); }));
@@ -3054,7 +3057,8 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		const nlohmann::json cube = run("entity.create", { { "name", "Cube" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
 			{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } },
 			{ "Transform", { { "Translation", { handTranslation.x, handTranslation.y, handTranslation.z } } } } } } })["id"];
-		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" } })["asset"];
+		// New Material on a block lays its textures in meters in the block's axes (Box object).
+		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" }, { "properties", { { "UVProjection", "BoxObject" } } } })["asset"];
 		run("component.set", { { "entity", cube }, { "component", "MeshRenderer" }, { "values", { { "Material", material } } } });
 		const glm::vec4 white = MaterialProperties().BaseColor;
 		run("material.set", { { "material", material }, { "properties", { { "BaseColor", { 0.25, white.g, white.b, white.a } }, { "BaseColorMap", UUIDToJson(texture) } } } });
@@ -3078,6 +3082,45 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(normalize(handScene, UUIDToJson(handCube).get<std::string>(), UUIDToJson(handMaterialHandle).get<std::string>())
 			== normalize(*commandScene, cube.get<std::string>(), material.get<std::string>()));
 		context.CloseProject();
+	}
+
+	TEST_CASE("New Material lays a block's textures in meters, and keeps a round shape's own texture coordinates")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringNewMaterialProjection"));
+		const auto newMaterial = [&](const std::vector<Entity>& entities)
+		{
+			std::vector<UUID> ids;
+			for (const Entity entity : entities)
+				ids.push_back(entity.GetUUID());
+			editor.Context().SetSelection(ids);
+			// The Inspector draws the selection's Mesh Renderer.
+			REQUIRE(editor.FramesUntil([] { return UI::ItemProbe::Find("Inspector.MeshRenderer.NewMaterial").has_value(); }));
+			REQUIRE(editor.Click("Inspector.MeshRenderer.NewMaterial"));
+			const AssetHandle handle = entities.front().GetComponent<MeshRendererComponent>().Material;
+			REQUIRE(handle.IsValid());
+			for (const Entity entity : entities)
+				CHECK(entity.GetComponent<MeshRendererComponent>().Material == handle);
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handle) != nullptr; }));
+			return AssetManager::GetAsset<Material>(handle)->GetProperties().UVProjection;
+		};
+		std::vector<Entity> created;
+		for (const auto& [item, projection] : { std::pair { "Create.Cube", MaterialUVProjection::BoxObject },
+			std::pair { "Create.Plane", MaterialUVProjection::BoxObject }, std::pair { "Create.Sphere", MaterialUVProjection::Mesh },
+			std::pair { "Create.Cylinder", MaterialUVProjection::Mesh }, std::pair { "Create.Cone", MaterialUVProjection::Mesh } })
+		{
+			CAPTURE(item);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			REQUIRE(editor.Click(item));
+			const Entity entity = editor.Context().GetPrimarySelection();
+			REQUIRE(entity);
+			created.push_back(entity);
+			CHECK(newMaterial({ entity }) == projection);
+		}
+		// A selection of a block and a round shape: the round shape's seams would show, so Mesh.
+		CHECK(newMaterial({ created[0], created[2] }) == MaterialUVProjection::Mesh);
+		// Blocks only: Box (Object).
+		CHECK(newMaterial({ created[0], created[1] }) == MaterialUVProjection::BoxObject);
 	}
 
 	TEST_CASE("A model's Asset tab sums up its meshes, triangles, levels of detail, materials and textures")

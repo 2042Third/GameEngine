@@ -39,7 +39,9 @@ namespace Strata
 		uint64_t GetAssetCalls = 0;    // GetAsset calls since the manager was created (what callers look up, per frame by difference)
 
 		uint64_t Frame = 0;            // The manager's frame counter (advanced by Update)
-		AssetMemoryUsage Resident;     // Per pool: memory of the asset objects the manager holds (memory assets included)
+		// Per pool: memory of the asset objects the manager holds, memory assets included and built-in assets (BuiltinAssets:
+		// the engine's, the same few for every project and never evicted) left out, so budgets bound the project's content.
+		AssetMemoryUsage Resident;
 		AssetResidencyBudgets Budgets;
 		uint32_t PinnedAssets = 0;     // Assets with at least one pin
 
@@ -94,6 +96,9 @@ namespace Strata
 		uint64_t LastRequestedFrame = 0; // The manager's frame of the latest request (GetAsset, RequestLoad, Pin)
 		uint32_t PinCount = 0;
 		bool IsMemoryAsset = false;
+		// A built-in asset (BuiltinAssets): listed with its usage, which the manager's figures and budgets leave out
+		// (AssetManagerBase::ChargesResidency), so AssetManagerStats::Resident is the sum of the other assets' usage.
+		bool IsBuiltin = false;
 		std::optional<AssetDetailLevels> Detail; // For assets kept partly resident (textures streaming their mip levels)
 	};
 
@@ -771,6 +776,8 @@ namespace Strata
 		// Replaces the loaded object (null drops it), keeping the pool totals and the recency orders. Returns the previous
 		// object, to be released after the lock (destroying assets may be slow).
 		Ref<Asset> SetLoadedLocked(AssetEntry& entry, Ref<Asset> asset);
+		// Whether the entry's Usage counts in m_Resident: every asset but the built-in ones (AssetManagerStats::Resident).
+		static bool ChargesResidency(const AssetEntry& entry) { return !entry.Metadata.IsBuiltin(); }
 		// Adds the entry to (removes it from) the recency orders of the pools its Usage holds memory of.
 		void LinkRecencyLocked(AssetEntry& entry);
 		void UnlinkRecencyLocked(AssetEntry& entry);
@@ -829,7 +836,7 @@ namespace Strata
 		// textures that long).
 		uint32_t m_GpuReleaseFrames = 3;
 		uint64_t m_FrameIndex = 0;
-		AssetMemoryUsage m_Resident;
+		AssetMemoryUsage m_Resident; // Without built-in assets (AssetManagerStats::Resident, ChargesResidency)
 		// Memory of arrivals in use that made room for themselves and are not published yet: room made for later arrivals
 		// leaves room for these too.
 		AssetMemoryUsage m_Reserved;

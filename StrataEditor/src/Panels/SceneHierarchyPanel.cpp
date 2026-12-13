@@ -69,6 +69,13 @@ namespace Strata
 			return { { "Mesh", UUIDToJson(mesh) } };
 		}
 
+		// Blocks (cubes and planes) draw the blockout grid, laid in meters whatever their size (BuiltinAssets::BlockoutMaterial);
+		// round shapes keep the default material, whose mesh coordinates follow their curve.
+		nlohmann::json BlockMeshRenderer(AssetHandle mesh)
+		{
+			return { { "Mesh", UUIDToJson(mesh) }, { "Material", UUIDToJson(BuiltinAssets::BlockoutMaterial) } };
+		}
+
 		// A convex hull of the entity's own mesh (MeshColliderComponent::Mesh unset: the MeshRenderer's).
 		nlohmann::json ConvexMeshCollider()
 		{
@@ -80,12 +87,12 @@ namespace Strata
 		std::vector<EntityPreset> GetMeshPresets()
 		{
 			return {
-				{ Icons::Box, "Cube", "Cube", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CubeMesh) },
+				{ Icons::Box, "Cube", "Cube", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::CubeMesh) },
 					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } },
 				{ Icons::Globe, "Sphere", "Sphere", { { "MeshRenderer", MeshRenderer(BuiltinAssets::SphereMesh) },
 					{ "SphereCollider", { { "Radius", 0.5 } } } } },
 				// A plane is a thin box whose top is the plane, so that what rests on it touches the visible surface.
-				{ Icons::Square, "Plane", "Plane", { { "MeshRenderer", MeshRenderer(BuiltinAssets::PlaneMesh) },
+				{ Icons::Square, "Plane", "Plane", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::PlaneMesh) },
 					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.01, 0.5 } }, { "Offset", { 0.0, -0.01, 0.0 } } } } } },
 				{ Icons::Cylinder, "Cylinder", "Cylinder", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CylinderMesh) },
 					{ "MeshCollider", ConvexMeshCollider() } } },
