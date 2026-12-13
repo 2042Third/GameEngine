@@ -107,8 +107,9 @@ namespace Strata
 
 		// The physics joints' drawer (Physics > Joints, UI/JointDrawers.cpp), for one selected joint: while the scene runs, its
 		// live state (Active, Waiting, Broken or Disabled), its coordinate along its main axis and speed, the force and torque it
-		// holds, and Break or Repair (physics.breakJoint, physics.repairJoint: the running game only); while editing, a warning
-		// when physics would not simulate it as it is set up (DescribeJointSetup), with the fix.
+		// holds (a dash while it holds nothing), and Break or Repair (physics.breakJoint, physics.repairJoint: the running game
+		// only); a warning when physics would not simulate it as it is set up (DescribeJointSetup), with the fix: while editing,
+		// and while running when it waits; while editing under a scaled body, where the joint sits in the world.
 		void DrawPhysicsJoint(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
 			const ComponentDrawOverrides* overrides, ComponentDrawResult& result);
 

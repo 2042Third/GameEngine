@@ -1249,7 +1249,11 @@ namespace Strata
 							ImGui::PushID(row);
 							const UUID choice = row == 0 ? UUID::Null() : s_Picker.Entities[static_cast<size_t>(row - 1)].first;
 							const std::string_view name = row == 0 ? noneLabel : std::string_view(s_Picker.Entities[static_cast<size_t>(row - 1)].second);
-							if (PickerRow(row == 0 ? Icons::CircleSlash : Icons::Box, name.empty() ? std::string_view("(unnamed)") : name, {}, choice == id))
+							const bool picked = PickerRow(row == 0 ? Icons::CircleSlash : Icons::Box, name.empty() ? std::string_view("(unnamed)") : name, {}, choice == id);
+							// The empty choice says what it stands for (NoneLabel): tests read it.
+							if (row == 0)
+								UI::ItemProbe::Record(ProbeKey(options.ProbeKey, "PickerNone"), true, 0, name);
+							if (picked)
 							{
 								result.Changed = choice != id || options.Mixed;
 								id = choice;
