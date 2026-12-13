@@ -20,6 +20,7 @@ namespace Strata
 		ModalTransform,  // Blender's G, R or S runs (Panels/ViewportModalTool)
 		GizmoDrag,       // A drag of the transform gizmo runs
 		ResizeDrag,      // A drag of the Resize tool's face handle runs (Panels/ViewportResizeTool)
+		BoxSelect,       // A box selection is dragged, or Blender's B waits for its press
 		GameView,
 		Hierarchy,
 		ContentBrowser,

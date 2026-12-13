@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Strata/Renderer/DebugDraw.h"
+#include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Scene/Entity.h"
 
 #include <glm/glm.hpp>
@@ -11,6 +12,7 @@
 namespace Strata
 {
 
+	class RenderScene;
 	class Scene;
 
 	// The view scene gizmos are drawn for (SceneGizmoSettings::View).
@@ -67,6 +69,10 @@ namespace Strata
 		float MaxDistance = 500.0f;
 		float MinShapePixels = 128.0f;
 		float IconPixels = 24.0f; // The editor scales it with its interface (ViewportToolSettings::GizmoScale)
+		// Entities a view leaves out by their visibility bits (RenderScene::GetVisibilityBits of VisibilityScene, the drawn
+		// scene's render scene; SceneRenderOptions::ExcludeProxyBits): their shapes and icons are not drawn either. Null: none.
+		const RenderScene* VisibilityScene = nullptr;
+		ProxyVisibilityFilter Visibility;
 	};
 
 	// Adds the editor gizmo shapes of a scene's active components to a debug draw list: directional lights (an arrow along

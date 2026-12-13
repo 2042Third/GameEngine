@@ -505,7 +505,8 @@ namespace Strata
 			if (!cook->Succeeded())
 				return fail(fmt::format("The world '{}' cannot be cooked: {}", path, cook->GetError()));
 			// The index is derived data, like an import's result: written into the document without an undo step, and only
-			// when it changed.
+			// when it changed. The file is read and written in the frame (the forms without a context): this runs once the
+			// DocumentSaver is idle (IsBusy is checked in the same call), so no save in flight holds a newer document.
 			std::vector<uint8_t> before;
 			std::string error;
 			if (!AssetEdit::ReadDocument(*m_Assets, cook->GetWorld(), before, &error))

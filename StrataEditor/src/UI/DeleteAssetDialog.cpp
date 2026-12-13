@@ -84,7 +84,7 @@ namespace Strata
 		}
 	}
 
-	void DeleteAssetDialog::Draw(EditorContext& context, const EditorCommandRegistry& commands)
+	void DeleteAssetDialog::Draw(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner)
 	{
 		if (m_OpenRequested)
 		{
@@ -158,7 +158,7 @@ namespace Strata
 			nlohmann::json parameters = m_Folder ? nlohmann::json { { "path", m_Path } } : nlohmann::json { { "asset", UUIDToJson(m_Asset) } };
 			if (referenced)
 				parameters["force"] = true;
-			RunEditorCommand(context, commands, m_Folder ? "asset.deleteFolder" : "asset.delete", parameters);
+			RunEditorCommandDeferred(runner, context, commands, m_Folder ? "asset.deleteFolder" : "asset.delete", parameters);
 			ImGui::CloseCurrentPopup();
 			m_Open = false;
 		}

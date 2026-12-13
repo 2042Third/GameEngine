@@ -156,7 +156,9 @@ void MarkProxyMaterials(GPUProxy proxy, uint use, bool sized, float pixels, Geom
 				axisScale = sqrt(first.WorldRows[0].xyz * first.WorldRows[0].xyz + first.WorldRows[1].xyz * first.WorldRows[1].xyz
 					+ first.WorldRows[2].xyz * first.WorldRows[2].xyz);
 			}
-			uvPixels = GetUVPixels(worldPixels, u_GeometrySubmeshes[entry.FirstSubmesh + submesh].UVDensity.xyz, axisScale);
+			// A box projection lays one texture coordinate per meter of the world (SceneRendererExtraction's GatherDraws alike).
+			bool boxProjected = (material & ST_CULL_MATERIAL_BOX_PROJECTED) != 0u && (proxy.Flags & ST_PROXY_SKINNED) == 0u;
+			uvPixels = boxProjected ? worldPixels : GetUVPixels(worldPixels, u_GeometrySubmeshes[entry.FirstSubmesh + submesh].UVDensity.xyz, axisScale);
 		}
 		MarkMaterialFeedback(instance.MaterialIndex, use, drawn ? pixels : 0.0, uvPixels);
 	}
@@ -206,7 +208,8 @@ void EmitViewInstances(GPUProxy proxy, GeometryEntry entry, float fraction, uint
 		GeometrySubmesh geometrySubmesh = u_GeometrySubmeshes[entry.FirstSubmesh + submesh];
 		uint lod = ChooseLOD(geometrySubmesh, fraction);
 		uint doubleSided = (material & ST_CULL_MATERIAL_DOUBLE_SIDED) != 0u ? 2u : 0u;
-		uint bucket = mirrored | doubleSided | (geometry << 2) | phaseBit;
+		uint bucket = mirrored | doubleSided | (geometry << 2) | phaseBit
+			| ((material & ST_CULL_MATERIAL_BOX_PROJECTED) != 0u ? ST_CULL_VIEW_BOX_BUCKET : 0u);
 		// A changed level cross-fades: both levels are drawn, with complementary masks. The writing pass keeps the state (an
 		// instance is drawn in one phase only, so each frame reads the previous frame's).
 		// Submeshes with one level have nothing to fade (nor any state), as on the CPU path.
@@ -328,8 +331,11 @@ void EmitShadowInstances(GPUProxy proxy, GeometryEntry entry, float fraction, ui
 			continue;
 		GeometrySubmesh geometrySubmesh = u_GeometrySubmeshes[entry.FirstSubmesh + submesh];
 		uint lod = ChooseLOD(geometrySubmesh, fraction);
+		// Alpha-masked casters run the pixel shader: box-projected ones its box specialization.
+		bool masked = (material & ST_CULL_MATERIAL_ALPHA_MASK) != 0u;
 		uint bucket = mirrored | ((material & ST_CULL_MATERIAL_DOUBLE_SIDED) != 0u ? 2u : 0u) | (geometry << 2)
-			| ((material & ST_CULL_MATERIAL_ALPHA_MASK) != 0u ? ST_CULL_SHADOW_ALPHA_MASK_BUCKET : 0u) | phaseBit;
+			| (masked ? ST_CULL_SHADOW_ALPHA_MASK_BUCKET : 0u) | phaseBit
+			| (masked && (material & ST_CULL_MATERIAL_BOX_PROJECTED) != 0u ? ST_CULL_SHADOW_BOX_BUCKET : 0u);
 		for (uint cascade = 0u; cascade < u_Cull.CascadeCount; cascade++)
 		{
 			if ((cascadeMask & (1u << cascade)) == 0u)
@@ -353,8 +359,10 @@ void EmitLocalShadowInstances(GPUProxy proxy, GeometryEntry entry, float fractio
 			continue;
 		GeometrySubmesh geometrySubmesh = u_GeometrySubmeshes[entry.FirstSubmesh + submesh];
 		uint lod = ChooseLODFor(geometrySubmesh, fraction, errorThreshold);
+		bool masked = (material & ST_CULL_MATERIAL_ALPHA_MASK) != 0u;
 		uint bucket = mirrored | ((material & ST_CULL_MATERIAL_DOUBLE_SIDED) != 0u ? 2u : 0u) | (geometry << 2)
-			| ((material & ST_CULL_MATERIAL_ALPHA_MASK) != 0u ? ST_CULL_SHADOW_ALPHA_MASK_BUCKET : 0u);
+			| (masked ? ST_CULL_SHADOW_ALPHA_MASK_BUCKET : 0u)
+			| (masked && (material & ST_CULL_MATERIAL_BOX_PROJECTED) != 0u ? ST_CULL_LOCAL_BOX_BUCKET : 0u);
 		Emit(instance, ST_CULL_FIRST_LOCAL_BUCKET + view * ST_CULL_LOCAL_BUCKETS + bucket, geometrySubmesh.FirstLOD + lod);
 		Count(ST_COUNTER_LOCAL_SHADOW_INSTANCES);
 	}

@@ -523,7 +523,7 @@ void st_Main()
 {
 	InstanceData instance = u_Instances[v_InstanceIndex];
 	MaterialData material = u_Materials[instance.MaterialIndex];
-	float2 uv = TransformUV(material, v_TexCoord);
+	MaterialUV uv = GetMaterialUV(material, instance, v_TexCoord, v_RelativePosition, st_FrontFacing);
 
 	// The surface is shaded before anything is discarded: a quad whose other pixels discarded has no implicit derivatives
 	// (texture levels of detail, the shadow's filter) left (Architecture.Shaders).

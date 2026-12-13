@@ -21,6 +21,7 @@ static float4 a_Weights;
 
 static float2 v_TexCoord;
 static uint v_InstanceIndex;
+static float3 v_RelativePosition; // For the alpha-masked casters' box projections (Scene/ShadowMask.frag)
 
 struct ShadowParameters
 {
@@ -39,12 +40,13 @@ void st_Main()
 #else
 	float3 localPosition = a_Position;
 #endif
+	float3 relativePosition = TransformPositionRelative(instance, localPosition);
+	v_RelativePosition = relativePosition;
 #ifdef ST_LOCAL_SHADOW
 	uint view = u_Shadow.Cascade;
-	st_Position = mul(u_LocalShadows[view / ST_LOCAL_SHADOW_FACES].ViewProjection[view % ST_LOCAL_SHADOW_FACES],
-		float4(TransformPositionRelative(instance, localPosition), 1.0));
+	st_Position = mul(u_LocalShadows[view / ST_LOCAL_SHADOW_FACES].ViewProjection[view % ST_LOCAL_SHADOW_FACES], float4(relativePosition, 1.0));
 #else
-	float4 position = mul(u_Cascades[u_Shadow.Cascade].ViewProjection, float4(TransformPositionRelative(instance, localPosition), 1.0));
+	float4 position = mul(u_Cascades[u_Shadow.Cascade].ViewProjection, float4(relativePosition, 1.0));
 	// Pancaking: casters between the light and the cascade's near plane are flattened onto it (reversed-Z: the near
 	// plane is depth 1) instead of being clipped, so they still shadow the cascade. The projection is orthographic.
 	position.z = min(position.z, position.w);
@@ -66,6 +68,7 @@ struct ST_Output
 {
 	[[vk::location(0)]] float2 v_TexCoord : TEXCOORD0;
 	[[vk::location(1)]] nointerpolation uint v_InstanceIndex : TEXCOORD1;
+	[[vk::location(2)]] float3 v_RelativePosition : TEXCOORD2;
 	float4 st_Position : SV_Position;
 };
 ST_Output main(ST_Input input, int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_VulkanInstanceID)
@@ -82,6 +85,7 @@ ST_Output main(ST_Input input, int vertexIndex : SV_VulkanVertexID, int instance
 	ST_Output output;
 	output.v_TexCoord = v_TexCoord;
 	output.v_InstanceIndex = v_InstanceIndex;
+	output.v_RelativePosition = v_RelativePosition;
 	output.st_Position = st_Position;
 	return output;
 }

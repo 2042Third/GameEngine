@@ -539,6 +539,9 @@ namespace Strata
 		// finished exports, recovery data on offer.
 		EditorNotifications& GetNotifications() { return m_Notifications; }
 		const EditorNotifications& GetNotifications() const { return m_Notifications; }
+		// Tells the person that a save failed (a notification naming the asset, the console shown): the edited scene's, a
+		// world's, and the background saves of asset edits (AssetEdit::SaveDocument).
+		void NotifySaveFailed(const std::string& label, const std::string& error, AssetHandle asset);
 		// Posts that the command running now moved `path` (an asset, or a folder with `assets` assets) to the project's trash,
 		// when an agent or a command script runs it: the person did not see it go. It names who did it and that undo
 		// restores it, as a warning when references to it were left missing (`force`). The person's own deletes post nothing.
@@ -799,8 +802,6 @@ namespace Strata
 		void OnWorldIndexSaved(const DocumentSaveStatus& status, uint64_t save, AssetHandle handle, const RecoverySaveToken* token, std::string baseHash);
 		// Marks the edited world saved as of `savePoint` and lets the recovery journal follow the persistent scene's document.
 		void MarkWorldSaved(const UndoStack::SavePoint& savePoint, AssetHandle handle, const RecoverySaveToken& token, std::string baseHash);
-		// Tells the person that a save failed (a notification naming the asset, the console shown).
-		void NotifySaveFailed(const std::string& label, const std::string& error, AssetHandle asset);
 		// Blocks until the save ended (SaveScene, SaveSceneAs): false with the reason when it failed.
 		bool WaitForSave(uint64_t id, std::string* outError);
 		void CloseScriptEngine();

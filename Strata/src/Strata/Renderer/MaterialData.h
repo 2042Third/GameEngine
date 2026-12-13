@@ -14,15 +14,23 @@ namespace Strata
 
 	class Material;
 	struct MaterialProperties;
+	enum class MaterialUVProjection : uint8_t;
 
 	// What a material is on the GPU, the same for every renderer and path: its MaterialData (Include/Scene.slang) and the
 	// flags culling and batching read.
 	namespace MaterialGPU
 	{
 
-		// How a frame draws a material (RenderData::c_CullMaterial*: available, double-sided, alpha-masked, transparent, and
-		// transmissive, always with transparent).
+		// How a frame draws a material (RenderData::c_CullMaterial*: available, double-sided, alpha-masked, transparent,
+		// transmissive, always with transparent, and box-projected).
 		uint32_t GetFlags(const MaterialProperties& properties);
+		// The MaterialData flags of a projection (RenderData::c_MaterialBoxObject, c_MaterialBoxWorld; 0 for Mesh).
+		uint32_t GetProjectionFlags(MaterialUVProjection projection);
+		// A box-world material's camera offset (RenderData::BoxWorldOffset) for a camera at `cameraPosition` (the frame's, as
+		// FrameConstants::CameraPosition holds it) and the material's tiling: the camera's position in tiles along each axis,
+		// taken in double and reduced to its fraction, which the shader adds to the camera-relative position's tiles. Not finite
+		// products give 0.
+		RenderData::BoxWorldOffset GetBoxWorldOffset(const glm::vec3& cameraPosition, const glm::vec2& tiling);
 
 		// The material's texture maps (invalid handles where it has none): base color, roughness, metallic, normal, occlusion,
 		// emission, the clear coat's strength, roughness and normal, and transmission, the order Build resolves them in. A

@@ -3,6 +3,8 @@
 #include "Audio/AudioTestUtils.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
 #include "EditorLayer.h"
@@ -50,6 +52,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -532,7 +535,7 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK(context.GetSelection() == std::vector<UUID> { group });
 	}
 
-	TEST_CASE("The eye toggles an entity, and an empty scene offers Cube, Light and Camera")
+	TEST_CASE("The eye hides an entity in the Scene view, and an empty scene offers Cube, Light and Camera")
 	{
 		AuthoringEditor editor;
 		REQUIRE(editor.Context().GetActiveScene()->GetEntityCount() == 0);
@@ -546,16 +549,19 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		editor.Frames(1);
 		CHECK_FALSE(UI::ItemProbe::Find("Hierarchy.AddLight").has_value());
 
-		// The eye at the right end of the row.
+		// The eye at the right end of the row hides it for editing (Blender's eye): no undo step, still active for the game.
 		const SceneHierarchyPanel::RowRect row = editor.Row(cube.GetUUID());
 		const float button = ImGui::GetFrameHeight();
 		const size_t position = editor.UndoPosition();
 		editor.ClickWith(ImVec2(row.Max.x - button * 0.5f, (row.Min.y + row.Max.y) * 0.5f), ImGuiKey_None);
-		CHECK_FALSE(cube.IsActive());
-		CHECK(editor.UndoPosition() == position + 1);
-		editor.Pause();
-		editor.ClickWith(ImVec2(row.Max.x - button * 0.5f, (row.Min.y + row.Max.y) * 0.5f), ImGuiKey_None);
 		CHECK(cube.IsActive());
+		CHECK(editor.Context().GetViewport().GetVisibility().IsHidden(cube.GetUUID()));
+		CHECK(editor.UndoPosition() == position);
+		// The header's "1 hidden" chip moved the rows down.
+		editor.Pause();
+		const SceneHierarchyPanel::RowRect moved = editor.Row(cube.GetUUID());
+		editor.ClickWith(ImVec2(moved.Max.x - button * 0.5f, (moved.Min.y + moved.Max.y) * 0.5f), ImGuiKey_None);
+		CHECK_FALSE(editor.Context().GetViewport().GetVisibility().IsHidden(cube.GetUUID()));
 	}
 
 	TEST_CASE("The prefab badge of an instance's row shows the prefab in the Asset tab")
@@ -567,12 +573,12 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const Entity entity = editor.Get(crate);
 		REQUIRE(entity.HasComponent<PrefabInstanceComponent>());
 		const AssetHandle prefab = entity.GetComponent<PrefabInstanceComponent>().Prefab;
-		// Selected, so its row is revealed; the badge sits left of the eye at the row's right end.
+		// Selected, so its row is revealed; the badge sits left of the eye and the lock's place at the row's right end.
 		editor.Context().Select(crate);
 		editor.Frames(3);
 		const SceneHierarchyPanel::RowRect row = editor.Row(crate);
 		const float button = ImGui::GetFrameHeight();
-		editor.ClickWith(ImVec2(row.Max.x - button * 1.5f, AuthoringEditor::Center(row).y), ImGuiKey_None);
+		editor.ClickWith(ImVec2(row.Max.x - button * 2.5f, AuthoringEditor::Center(row).y), ImGuiKey_None);
 		editor.Frames(2);
 		CHECK(editor.Context().GetInspectedAsset() == prefab);
 		ImGuiWindow* assetWindow = editor.FindPanelWindow(EditorPanels::c_AssetInspector);
@@ -2989,6 +2995,9 @@ TEST_SUITE("Editor.UI.AssetInspector")
 			handMaterialHandle = cube.GetComponent<MeshRendererComponent>().Material;
 			REQUIRE(handMaterialHandle.IsValid());
 			REQUIRE(assets->GetMetadata(handMaterialHandle)->Path == "Materials/Cube.stmat");
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handMaterialHandle) != nullptr; }));
+			CHECK(AssetManager::GetAsset<Material>(handMaterialHandle)->GetProperties().UVProjection == MaterialUVProjection::BoxObject);
 			editor.Frames(1);
 			REQUIRE(editor.Click("Inspector.MeshRenderer.EditMaterial"));
 			REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("Inspector.Material.BaseColor").has_value(); }));
@@ -3048,7 +3057,8 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		const nlohmann::json cube = run("entity.create", { { "name", "Cube" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
 			{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } },
 			{ "Transform", { { "Translation", { handTranslation.x, handTranslation.y, handTranslation.z } } } } } } })["id"];
-		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" } })["asset"];
+		// New Material on a block lays its textures in meters in the block's axes (Box object).
+		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" }, { "properties", { { "UVProjection", "BoxObject" } } } })["asset"];
 		run("component.set", { { "entity", cube }, { "component", "MeshRenderer" }, { "values", { { "Material", material } } } });
 		const glm::vec4 white = MaterialProperties().BaseColor;
 		run("material.set", { { "material", material }, { "properties", { { "BaseColor", { 0.25, white.g, white.b, white.a } }, { "BaseColorMap", UUIDToJson(texture) } } } });
@@ -3072,6 +3082,45 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(normalize(handScene, UUIDToJson(handCube).get<std::string>(), UUIDToJson(handMaterialHandle).get<std::string>())
 			== normalize(*commandScene, cube.get<std::string>(), material.get<std::string>()));
 		context.CloseProject();
+	}
+
+	TEST_CASE("New Material lays a block's textures in meters, and keeps a round shape's own texture coordinates")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringNewMaterialProjection"));
+		const auto newMaterial = [&](const std::vector<Entity>& entities)
+		{
+			std::vector<UUID> ids;
+			for (const Entity entity : entities)
+				ids.push_back(entity.GetUUID());
+			editor.Context().SetSelection(ids);
+			// The Inspector draws the selection's Mesh Renderer.
+			REQUIRE(editor.FramesUntil([] { return UI::ItemProbe::Find("Inspector.MeshRenderer.NewMaterial").has_value(); }));
+			REQUIRE(editor.Click("Inspector.MeshRenderer.NewMaterial"));
+			const AssetHandle handle = entities.front().GetComponent<MeshRendererComponent>().Material;
+			REQUIRE(handle.IsValid());
+			for (const Entity entity : entities)
+				CHECK(entity.GetComponent<MeshRendererComponent>().Material == handle);
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handle) != nullptr; }));
+			return AssetManager::GetAsset<Material>(handle)->GetProperties().UVProjection;
+		};
+		std::vector<Entity> created;
+		for (const auto& [item, projection] : { std::pair { "Create.Cube", MaterialUVProjection::BoxObject },
+			std::pair { "Create.Plane", MaterialUVProjection::BoxObject }, std::pair { "Create.Sphere", MaterialUVProjection::Mesh },
+			std::pair { "Create.Cylinder", MaterialUVProjection::Mesh }, std::pair { "Create.Cone", MaterialUVProjection::Mesh } })
+		{
+			CAPTURE(item);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			REQUIRE(editor.Click(item));
+			const Entity entity = editor.Context().GetPrimarySelection();
+			REQUIRE(entity);
+			created.push_back(entity);
+			CHECK(newMaterial({ entity }) == projection);
+		}
+		// A selection of a block and a round shape: the round shape's seams would show, so Mesh.
+		CHECK(newMaterial({ created[0], created[2] }) == MaterialUVProjection::Mesh);
+		// Blocks only: Box (Object).
+		CHECK(newMaterial({ created[0], created[1] }) == MaterialUVProjection::BoxObject);
 	}
 
 	TEST_CASE("A model's Asset tab sums up its meshes, triangles, levels of detail, materials and textures")
@@ -3187,5 +3236,99 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		REQUIRE(editor.Click("AssetInspector.Audio.Stop"));
 		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Audio.Play").has_value(); }));
 		CHECK(ComputeRms(Render(2400)) == 0.0f);
+	}
+}
+
+TEST_SUITE("Editor.UI.Hierarchy")
+{
+	TEST_CASE("The eye hides a row for editing, not for the game, the hand locks it, and Deactivate moved to the row menu")
+	{
+		AuthoringEditor editor;
+		const UUID wall = editor.Create("Wall");
+		const UUID crate = editor.Create("Crate");
+		editor.Frames(2);
+		EditorContext& context = editor.Context();
+		const EditorVisibility& visibility = context.GetViewport().GetVisibility();
+		const float button = ImGui::GetFrameHeight();
+		const auto eye = [&](UUID id)
+		{
+			const SceneHierarchyPanel::RowRect row = editor.Row(id);
+			return ImVec2(row.Max.x - button * 0.5f, (row.Min.y + row.Max.y) * 0.5f);
+		};
+		const size_t journaled = context.GetJournal().GetEntries().size();
+		const size_t position = editor.UndoPosition();
+
+		editor.ClickAt(eye(wall));
+		editor.Frames(1);
+		CHECK(visibility.IsHidden(wall));
+		CHECK_FALSE(visibility.IsHidden(crate));
+		// The entity stays active (the game draws it) and the scene unchanged: no undo step.
+		CHECK_FALSE(editor.Get(wall).HasComponent<InactiveComponent>());
+		CHECK(editor.UndoPosition() == position);
+		// The header names how many are hidden, with the way back.
+		REQUIRE(UI::ItemProbe::Find("Hierarchy.Reveal").has_value());
+		editor.Pause();
+		editor.ClickAt(eye(wall));
+		editor.Frames(1);
+		CHECK_FALSE(visibility.IsHidden(wall));
+		CHECK_FALSE(UI::ItemProbe::Find("Hierarchy.Reveal").has_value());
+
+		// The hand, beside the eye, shows on the row under the mouse and locks it against picking.
+		editor.Pause();
+		const SceneHierarchyPanel::RowRect row = editor.Row(crate);
+		editor.ClickAt(ImVec2(row.Max.x - button * 1.5f, (row.Min.y + row.Max.y) * 0.5f));
+		editor.Frames(1);
+		CHECK(visibility.IsLocked(crate));
+		CHECK_FALSE(editor.Get(crate).HasComponent<InactiveComponent>());
+
+		// entity.setActive never ran: only viewport.hide and viewport.lock did.
+		const std::deque<CommandJournalEntry>& entries = context.GetJournal().GetEntries();
+		bool hid = false;
+		for (size_t index = journaled; index < entries.size(); index++)
+		{
+			CHECK(entries[index].Command != "entity.setActive");
+			hid = hid || entries[index].Command == "viewport.hide";
+		}
+		CHECK(hid);
+
+		// Deactivate is in the row menu.
+		editor.Pause();
+		editor.Harness.MoveMouse(AuthoringEditor::Center(editor.Row(wall)));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		REQUIRE(editor.Click("Hierarchy.SetActive"));
+		editor.Frames(2);
+		CHECK(editor.Get(wall).HasComponent<InactiveComponent>());
+	}
+
+	TEST_CASE("H over the Hierarchy hides the selection, Alt+H reveals it, Shift+H hides the rest and the chip reveals")
+	{
+		AuthoringEditor editor;
+		const UUID a = editor.Create("A");
+		const UUID b = editor.Create("B");
+		const UUID c = editor.Create("C");
+		editor.Frames(2);
+		EditorContext& context = editor.Context();
+		const EditorVisibility& visibility = context.GetViewport().GetVisibility();
+
+		editor.ClickRow(a);
+		editor.Press(ImGuiKey_H);
+		CHECK(visibility.IsHidden(a));
+		CHECK(context.GetSelection().empty());
+		editor.Press(ImGuiKey_H, ImGuiMod_Alt);
+		CHECK_FALSE(visibility.IsHidden(a));
+		// What Alt+H showed becomes the selection, as in Blender.
+		CHECK(context.GetSelection() == std::vector<UUID> { a });
+
+		editor.Press(ImGuiKey_H, ImGuiMod_Shift);
+		CHECK_FALSE(visibility.IsHidden(a));
+		CHECK(visibility.IsHidden(b));
+		CHECK(visibility.IsHidden(c));
+		REQUIRE(editor.Click("Hierarchy.Reveal"));
+		editor.Frames(2);
+		CHECK(visibility.GetHidden().empty());
 	}
 }

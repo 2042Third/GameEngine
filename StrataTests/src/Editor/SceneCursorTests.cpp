@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -21,6 +22,7 @@
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -31,6 +33,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <optional>
@@ -791,5 +794,77 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(fromView.GetUUID() != fromHierarchy.GetUUID());
 		CHECK(Near(fromView.GetComponent<TransformComponent>().Translation, cursor + glm::vec3(0.0f, 0.5f, 0.0f), 1e-3f));
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+	}
+
+	TEST_CASE("The view's right click makes a Room Probe a meter off the wall under the mouse; playing disables it")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		// A closed room of 6 x 3 x 6 m inside, far from the rig's cube, the camera in it facing its north wall.
+		const glm::vec3 room = rig.GetTarget() + glm::vec3(40.0f, 0.0f, 0.0f);
+		const auto box = [&editor, &room](const char* name, const glm::vec3& low, const glm::vec3& high)
+		{
+			const glm::vec3 center = room + 0.5f * (low + high);
+			const glm::vec3 size = high - low;
+			editor.Run("entity.create", { { "name", name }, { "components", {
+				{ "Transform", { { "Translation", { center.x, center.y, center.z } }, { "Scale", { size.x, size.y, size.z } } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } });
+		};
+		box("Floor", { -3.2f, -0.2f, -3.2f }, { 3.2f, 0.0f, 3.2f });
+		box("Ceiling", { -3.2f, 3.0f, -3.2f }, { 3.2f, 3.2f, 3.2f });
+		box("West", { -3.2f, 0.0f, -3.0f }, { -3.0f, 3.0f, 3.0f });
+		box("East", { 3.0f, 0.0f, -3.0f }, { 3.2f, 3.0f, 3.0f });
+		box("North", { -3.2f, 0.0f, -3.2f }, { 3.2f, 3.0f, -3.0f });
+		box("South", { -3.2f, 0.0f, 3.0f }, { 3.2f, 3.0f, 3.2f });
+		const glm::vec3 eye = room + glm::vec3(0.5f, 1.5f, 2.0f);
+		const glm::vec3 wall = room + glm::vec3(0.5f, 1.2f, -3.0f);
+		editor.Run("camera.set", { { "position", { eye.x, eye.y, eye.z } }, { "target", { wall.x, wall.y, wall.z } } });
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		editor.Frames(2);
+		REQUIRE_FALSE(context.GetSceneCursor().Visible);
+		const size_t before = context.GetUndoStack().GetPosition();
+
+		rig.MoveMouse(rig.ToScreen(wall));
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		rig.ClickMenuItem("Create.Room Probe");
+		editor.Frames(2);
+		// lighting.addRoomProbe a meter off the wall along its normal (toward the camera), fitted to the room and selected.
+		const auto& journal = context.GetJournal().GetEntries();
+		const auto added = std::find_if(journal.rbegin(), journal.rend(), [](const CommandJournalEntry& entry)
+		{
+			return !entry.Event && entry.Command == "lighting.addRoomProbe";
+		});
+		REQUIRE(added != journal.rend());
+		CHECK(added->Source == CommandSource::UI);
+		const glm::vec3 position = ReadVec3(added->Parameters["position"]);
+		CHECK(Near(position, wall + glm::vec3(0.0f, 0.0f, 1.0f), 0.02f));
+		CHECK(context.GetUndoStack().GetPosition() == before + 1);
+		const Entity probe = context.GetPrimarySelection();
+		REQUIRE(probe);
+		CHECK(probe.GetName() == "Room Probe");
+		REQUIRE(probe.HasComponent<ReflectionProbeComponent>());
+		CHECK(probe.GetComponent<TransformComponent>().Translation.z == doctest::Approx(room.z).epsilon(0.01));
+
+		// While playing the item shows, disabled: Room Probe bakes the edited scene.
+		editor.Run("play.start", { { "build", false } });
+		REQUIRE(context.IsPlaying());
+		editor.Frames(1);
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("Create.Room Probe");
+		REQUIRE(item.has_value());
+		CHECK_FALSE(item->Enabled);
+		const size_t entries = journal.size();
+		editor.ClickAt(item->GetCenter());
+		editor.Frames(2);
+		CHECK(journal.size() == entries);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(1);
+		editor.Run("play.stop");
 	}
 }

@@ -3,6 +3,7 @@
 #include "Editor/AssetBounds.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneBounds.h"
 
 #include <Strata/Animation/AnimationComponents.h>
@@ -42,7 +43,7 @@ namespace Strata
 		std::optional<SceneRayHit> CastUnderTarget(Scene& scene, const EditorCamera& camera, std::span<const Entity> ignore)
 		{
 			const Ray down(camera.GetTarget() + glm::vec3(0.0f, c_PivotLift, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
-			return SceneRaycast::Cast(scene, down, c_PivotLift + c_TargetSearchDepth, ignore);
+			return SceneRaycast::Cast(scene, down, c_PivotLift + c_TargetSearchDepth, ignore, MakeHiddenFilter());
 		}
 
 		// Adds an entity's mesh bounds and its descendants' to `bounds`, in the scene's space.
@@ -77,7 +78,7 @@ namespace Strata
 			if (const std::optional<SceneRayHit> hit = CastUnderTarget(scene, camera, ignore))
 				return ToSurface(*hit);
 			const Ray view(camera.GetPosition(), camera.GetForward());
-			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, view, camera.GetFar(), ignore))
+			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, view, camera.GetFar(), ignore, MakeHiddenFilter()))
 				return ToSurface(*hit);
 			return Surface { camera.GetTarget(), glm::vec3(0.0f, 1.0f, 0.0f), false };
 		}
@@ -137,7 +138,7 @@ namespace Strata
 				const float length = glm::length(placement.RestingOn.Normal);
 				placement.RestingOn.Normal = length > 0.0f && std::isfinite(length) ? placement.RestingOn.Normal / length : glm::vec3(0.0f, 1.0f, 0.0f);
 			}
-			else if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, request.MaxDistance))
+			else if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, request.MaxDistance, {}, SceneQueryFilter { request.Visibility, {} }))
 			{
 				placement.Source = PlacementSource::Surface;
 				placement.RestingOn = ToSurface(*hit);
@@ -183,7 +184,8 @@ namespace Strata
 				if (placement.Source == PlacementSource::Surface && axis == 1 && normal.y > 0.0f)
 				{
 					const Ray down(snapped + glm::vec3(0.0f, c_SnapLift, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
-					if (const std::optional<SceneRayHit> under = SceneRaycast::Cast(scene, down, c_SnapLift + c_SnapDepth))
+					const SceneQueryFilter filter { request.Visibility, {} };
+					if (const std::optional<SceneRayHit> under = SceneRaycast::Cast(scene, down, c_SnapLift + c_SnapDepth, {}, filter))
 					{
 						placement.RestingOn = ToSurface(*under);
 						placement.HitEntity = under->HitEntity;

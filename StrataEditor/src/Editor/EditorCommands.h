@@ -219,6 +219,8 @@ namespace Strata
 	void RegisterClipCommands(EditorCommandRegistry& registry); // clip.* (Commands/ClipCommands.cpp)
 	void RegisterAnimationGraphCommands(EditorCommandRegistry& registry); // animgraph.* (EditorAnimationGraphCommands.cpp)
 	void RegisterWorldCommands(EditorCommandRegistry& registry); // world.cook, world.info, physics.stats, physics.setDetailedStats (EditorWorldCommands.cpp)
+	// physics.connect, physics.jointState, physics.breakJoint and physics.repairJoint (Commands/PhysicsCommands.cpp)
+	void RegisterPhysicsCommands(EditorCommandRegistry& registry);
 	void RegisterLightingCommands(EditorCommandRegistry& registry); // lighting.* (EditorLightingCommands.cpp)
 	void RegisterAudioCommands(EditorCommandRegistry& registry); // audio.* (Commands/AudioCommands.cpp)
 	void RegisterUICommands(EditorCommandRegistry& registry);      // ui.create, ui.layout, ui.hitTest (EditorUICommands.cpp)

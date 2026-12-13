@@ -20,6 +20,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/GameViewPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/JointConnectMenu.h"
 #include "Panels/PerformancePanel.h"
 #include "Panels/ProjectSettingsPanel.h"
 #include "Panels/ProblemsPanel.h"
@@ -2055,9 +2056,13 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Entity"))
+		const bool entityMenu = ImGui::BeginMenu("Entity");
+		UI::ItemProbe::Record("Menu.Entity");
+		if (entityMenu)
 		{
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
+			ImGui::Separator();
+			JointConnectMenu::DrawMenus(m_Context, m_Commands, "Menu.Entity.Connect");
 			ImGui::EndMenu();
 		}
 
@@ -2418,6 +2423,9 @@ namespace Strata
 						return KeymapHintArea::ResizeDrag;
 				}
 			}
+			// A box being dragged (or Blender's B waiting): its modifiers and the way out.
+			if (view->IsBoxSelecting())
+				return KeymapHintArea::BoxSelect;
 		}
 
 		// The panel whose window is under the mouse (its children included): the id after "###" in its window's name.
@@ -2663,8 +2671,9 @@ namespace Strata
 		const bool clicked = UI::Pill("Status.Saving", Icons::Save, StatusPillText(Icons::Save, text, compact), UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
 		{
-			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits made meanwhile stay unsaved. "
-				"Closing the project or the editor waits for the save. Click to see it in the Activity panel.");
+			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits of the scene made meanwhile "
+				"stay unsaved, edits of assets are saved after it. Closing the project or the editor waits for the save. Click to see it in the "
+				"Activity panel.");
 		}
 		if (clicked)
 			m_Panels.Focus(EditorPanels::c_Activity);

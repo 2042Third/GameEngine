@@ -24,6 +24,9 @@ namespace Strata
 		constexpr uint32_t c_MaterialDoubleSided = 8u;
 		constexpr uint32_t c_MaterialClearcoat = 16u;    // Clearcoat > 0 (and lit): the coat's lobe is evaluated
 		constexpr uint32_t c_MaterialTransmissive = 32u; // Transmission > 0 (and lit): drawn as glass
+		// The box projections (MaterialUVProjection; Include/MaterialTextures.slang's GetMaterialUV): at most one of the two.
+		constexpr uint32_t c_MaterialBoxObject = 64u;
+		constexpr uint32_t c_MaterialBoxWorld = 128u;
 		// Where MaterialData::MapChannels holds each map's channel (two bits each).
 		constexpr uint32_t c_MaterialRoughnessChannelShift = 0u;
 		constexpr uint32_t c_MaterialMetallicChannelShift = 2u;
@@ -263,10 +266,17 @@ namespace Strata
 			// The channel each map reads (MaterialChannel: 0 R, 1 G, 2 B, 3 A): roughness in bits 0-1, metallic in bits 2-3, occlusion
 			// in bits 4-5 (c_MaterialChannel*Shift).
 			uint32_t MapChannels;
+			// c_MaterialBoxWorld: the material's entry in the renderer's camera offsets (SceneRenderer's box-world table, SRV 66,
+			// RenderSceneGPU::GetBoxWorldSlots); 0 otherwise.
+			uint32_t ProjectionIndex;
 			uint32_t Padding0;
-			uint32_t Padding1;
 		};
 		static_assert(sizeof(MaterialData) == 160);
+
+		// A box-world material's entry in a renderer's camera offsets (SRV 66): the fractions of a tile the camera's world position
+		// lies at along each axis, at the material's tiling (MaterialGPU::GetBoxWorldOffset), worked out in double on the CPU so the
+		// projection keeps its precision far from the origin: x of X at the tiling's u, y of Y at its v, z and w of Z at its u and v.
+		using BoxWorldOffset = glm::vec4;
 
 		// A light of the frame's light buffer (scene set SRV 2), u_LightShapes (SRV 57, LightShape) beside it by index. A rect
 		// light's position is its face's center, its range is measured from the face, its color is its luminance (nits) times
@@ -387,8 +397,8 @@ namespace Strata
 
 		// Reflection probes (ReflectionProbeComponent; Include/ReflectionProbes.slang): a renderer keeps at most this many in
 		// view, each capture converted into a slot of its cube array (a prefiltered cube, one level per roughness step,
-		// RendererQualitySettings::ReflectionProbeResolution texels across: 128 or 256) with its irradiance as spherical-harmonic
-		// coefficients.
+		// RendererQualitySettings::ReflectionProbeResolution texels across: 128 or 256) and its irradiance into the slot's cube of
+		// the irradiance cube array.
 		constexpr uint32_t c_MaxReflectionProbes = 16;
 		constexpr uint32_t c_ReflectionProbeMipCount = 6; // Roughness 0, 0.2, ... 1.0, as the sky's prefiltered map
 		// The levels of a cube's whole chain down to 1 texel (the scratch cube a capture is converted through): 8 at 128.
@@ -402,7 +412,11 @@ namespace Strata
 			}
 			return count;
 		}
-		constexpr uint32_t c_ReflectionProbeSHCoefficients = 9; // Bands 0 to 2
+		// The texels across a slot's irradiance cube (IBL/ProbeIrradiance.comp, quadratic B-spline coefficients). Odd, so that a
+		// texel's center lies on each of the six axes, which walls, floors and ceilings face: those read the brute-force
+		// integral itself (16 read 12% over on an axis beside a window's edge). 13.5 KiB a slot.
+		constexpr uint32_t c_ReflectionProbeIrradianceSize = 17;
+		static_assert(c_ReflectionProbeIrradianceSize % 2 == 1, "A texel's center must lie on each axis");
 		// A probe in view as the forward pass reads it, in the frame's list (strongest first: priority, then the smaller box).
 		struct ReflectionProbeData
 		{
@@ -414,25 +428,19 @@ namespace Strata
 			glm::vec4 Parameters; // x: intensity, y: 1 for box-projected lookups, z: its slot of the cube array, w: unused
 		};
 		static_assert(sizeof(ReflectionProbeData) == 5 * 16);
-		// The probe buffer (scene set SRV 10): the slots' irradiance, written on the GPU when a capture is converted, then the
-		// frame's list, written by the CPU every frame.
+		// The probe buffer (scene set SRV 10): the frame's list, written by the CPU every frame.
 		struct ReflectionProbeBuffer
 		{
-			// Per slot, coefficients of the irradiance over pi (what the sky's irradiance map holds) on the real spherical
-			// harmonics of bands 0 to 2, in the order of Include/ReflectionProbes.slang's ProbeSHBasis; w unused.
-			glm::vec4 Irradiance[c_MaxReflectionProbes * c_ReflectionProbeSHCoefficients];
 			glm::uvec4 Counts; // x: probes in the list
 			ReflectionProbeData Probes[c_MaxReflectionProbes];
 		};
-		static_assert(sizeof(ReflectionProbeBuffer) == c_MaxReflectionProbes * c_ReflectionProbeSHCoefficients * 16 + 16 + c_MaxReflectionProbes * 80);
-		// Where the CPU's part of the buffer starts.
-		constexpr size_t c_ReflectionProbeListOffset = offsetof(ReflectionProbeBuffer, Counts);
-		// IBL/ProbeIrradiance.comp: projects a slot's capture (a level of its cube, SourceSize texels across) onto the slot's
-		// irradiance coefficients.
+		static_assert(sizeof(ReflectionProbeBuffer) == 16 + c_MaxReflectionProbes * 80);
+		// IBL/ProbeIrradiance.comp: integrates a slot's capture (a level of its cube, SourceSize texels across) into the slot's
+		// irradiance cube (OutputSize texels across; the pass writes the slot's six layers of the irradiance cube array).
 		struct ProbeIrradianceParameters
 		{
 			uint32_t SourceSize = 0;
-			uint32_t Slot = 0;
+			uint32_t OutputSize = 0;
 			uint32_t Padding[2] = {};
 		};
 		static_assert(sizeof(ProbeIrradianceParameters) == 16);

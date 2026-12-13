@@ -2,12 +2,15 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
@@ -122,8 +125,12 @@ namespace Strata
 		Entity primary = context.GetPrimarySelection();
 		// No gizmo over a scene that is being replaced (a scene is being opened): it is read-only.
 		const bool readOnly = context.IsSceneLoading() && !context.IsPlaying();
+		// What the view does not show (hidden for editing, outside its local view; selected from the Hierarchy) gets no gizmo
+		// floating over empty space.
+		const bool shown = primary && !context.GetViewport().GetVisibility().GetViewFilter(toolContext.Slot).Excludes(
+			RenderScene::Get(*context.GetActiveScene()).GetVisibilityBits(primary.GetHandle()));
 		// The Resize tool shows its face handles instead of a gizmo.
-		if (!primary || settings.Gizmo == GizmoOperation::None || settings.Gizmo == GizmoOperation::Resize || readOnly)
+		if (!shown || settings.Gizmo == GizmoOperation::None || settings.Gizmo == GizmoOperation::Resize || readOnly)
 		{
 			End(context);
 			return false;

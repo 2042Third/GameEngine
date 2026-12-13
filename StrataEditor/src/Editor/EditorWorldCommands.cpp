@@ -3,6 +3,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/AssetFileAction.h"
+#include "Editor/DocumentSaver.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneEdit.h"
@@ -13,6 +14,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Core/Log.h>
 #include <Strata/Physics/PhysicsSystem.h>
 #include <Strata/Physics/PhysicsWorld.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -40,6 +42,47 @@ namespace Strata
 	{
 
 		constexpr double c_BytesPerMB = 1024.0 * 1024.0;
+
+		// A step whose world document is being saved in the background (world.setLayers, world.cook): it is recorded, and the
+		// command answers, once the document is written; a failed write undoes it (moved folders, trashed cells and a set
+		// capacity come back, the document already did) and the command fails with the reason.
+		struct SavedStep
+		{
+			uint64_t Save = 0;    // The document's save (AssetEdit::SaveDocument)
+			uint64_t Project = 0; // EditorContext::GetProjectGeneration when it was made
+			Scope<EditorAction> Step;
+			nlohmann::json Answer;
+		};
+
+		std::optional<EditorCommandResult> PollSavedStep(EditorContext& context, SavedStep& saved)
+		{
+			// Closing waits for saves (AfterSaves), so the save ended; the step belonged to the closed project's history.
+			if (context.GetProjectGeneration() != saved.Project)
+				return EditorCommandResult::Fail("The project was closed before the world's document was written: no undo step was recorded");
+			// Statuses of the latest requests are kept, and this runs every frame: an unknown save ended long ago, and its
+			// failure (in the log and a notification) is no news here.
+			const std::optional<DocumentSaveStatus> status = context.GetDocumentSaver().GetStatus(saved.Save);
+			if (status && !status->IsFinished())
+				return std::nullopt;
+			if (!status || status->State == DocumentSaveState::Done)
+			{
+				context.GetUndoStack().Record(std::move(saved.Step));
+				return EditorCommandResult::Ok(std::move(saved.Answer));
+			}
+			std::string undoError;
+			if (!saved.Step->Undo(&undoError))
+				ST_WARN("Taking back a world change whose document could not be written failed: {}", undoError);
+			return EditorCommandResult::Fail(fmt::format("The world's document could not be written, so the change was taken back: {}", status->Error));
+		}
+
+		EditorCommandResult AnswerOnceSaved(EditorContext& context, uint64_t save, Scope<EditorAction> step, nlohmann::json answer)
+		{
+			// Polls are copied (std::function): they share the step.
+			const Ref<SavedStep> saved = CreateRef<SavedStep>(SavedStep { save, context.GetProjectGeneration(), std::move(step), std::move(answer) });
+			if (std::optional<EditorCommandResult> result = PollSavedStep(context, *saved))
+				return std::move(*result);
+			return EditorCommandResult::Defer([saved](EditorContext& pollContext) { return PollSavedStep(pollContext, *saved); });
+		}
 
 		nlohmann::json CellKeyJson(const WorldData& data, const WorldCellKey& key)
 		{
@@ -458,8 +501,9 @@ namespace Strata
 			"cells share entity IDs with each other or with the persistent scene (the error names them) or a cell cannot be read. apply (default "
 			"true): also sets the persistent scene's physics capacity (Physics Capacity > Max Bodies) to the recommended one, 1.25 times "
 			"maxBodiesInRadius for spawns, when the persistent scene is the edited scene in edit mode when the cook starts and when it ends "
-			"(otherwise a warning says it was not set; an explicit apply: true then fails, writing nothing). One undo step. Saves in flight are "
-			"waited for, before the cook and before it writes; when the world document was written during the cook (a save listing new cells), "
+			"(otherwise a warning says it was not set; an explicit apply: true then fails, writing nothing). One undo step, recorded once the "
+			"world document is written in the background (it answers then; a write that fails takes the capacity back and fails with the reason). "
+			"Saves in flight are waited for, before the cook and before it writes; when the world document was written during the cook (a save listing new cells), "
 			"the cook starts again from it. Returns staleBefore (cells measured again), maxBodies (the recommended capacity), "
 			"seconds, and warnings: cells beyond the 20 km worlds are supported within, empty cells.",
 			ObjectSchema({ { "world", AssetSchema("The world (.stworld): handle or path") },
@@ -491,8 +535,12 @@ namespace Strata
 							"in edit mode, first");
 					apply = false;
 				}
-				return EditorCommandResult::Defer([cook, project, apply, explicitApply, started](EditorContext& pollContext) mutable -> std::optional<EditorCommandResult>
+				Ref<SavedStep> saved; // Once the index is being saved
+				return EditorCommandResult::Defer([cook, project, apply, explicitApply, started, saved](EditorContext& pollContext) mutable
+					-> std::optional<EditorCommandResult>
 				{
+					if (saved)
+						return PollSavedStep(pollContext, *saved);
 					// Another project (or the same one opened again) is not the one the cook read: it stops, writing nothing.
 					EditorAssetManager* assets = pollContext.GetAssetManager();
 					const bool projectClosed = pollContext.GetProjectGeneration() != project || !assets;
@@ -531,17 +579,18 @@ namespace Strata
 					// The fresh index, and with apply the capacity: one undo step.
 					std::string writeError;
 					std::vector<uint8_t> before;
-					if (!AssetEdit::ReadDocument(*assets, cook->GetWorld(), before, &writeError))
+					if (!AssetEdit::ReadDocument(pollContext, cook->GetWorld(), before, &writeError))
 						return EditorCommandResult::Fail(writeError);
 					const std::string text = JsonUtils::Dump(WorldAsset::ToDocument(cook->GetCookedData()), 1, '\t') + "\n";
 					std::vector<uint8_t> after(text.begin(), text.end());
 					Scope<EditorActionGroup> group = CreateScope<EditorActionGroup>(fmt::format("Cook {}", metadata->Name));
 					bool recorded = false;
+					uint64_t save = 0;
 					if (before != after)
 					{
-						if (!AssetEdit::ApplyDocument(*assets, cook->GetWorld(), after, &writeError))
+						if (!AssetEdit::SaveDocument(pollContext, cook->GetWorld(), after, &writeError, &save))
 							return EditorCommandResult::Fail(writeError);
-						group->Add(CreateScope<AssetDocumentAction>(*assets, cook->GetWorld(), metadata->Name, std::move(before), std::move(after)));
+						group->Add(CreateScope<AssetDocumentAction>(pollContext, cook->GetWorld(), metadata->Name, std::move(before), std::move(after)));
 						recorded = true;
 					}
 					const WorldCookReport& report = cook->GetReport();
@@ -560,12 +609,10 @@ namespace Strata
 						}
 						applied = true;
 					}
-					if (recorded)
-						pollContext.GetUndoStack().Record(std::move(group));
 					std::vector<std::string> warnings = report.Warnings;
 					if (!explicitApply && !applyNow)
 						warnings.push_back("The persistent scene is not the edited scene in edit mode: its physics capacity was not set (open it and cook again)");
-					return EditorCommandResult::Ok({
+					nlohmann::json answer = {
 						{ "world", UUIDToJson(cook->GetWorld()) },
 						{ "cells", cook->GetCookedData().Cells.size() },
 						{ "staleBefore", report.CellsRead },
@@ -579,7 +626,16 @@ namespace Strata
 						{ "reservedMB", static_cast<double>(report.ReservedBytes) / c_BytesPerMB },
 						{ "applied", applied },
 						{ "seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() },
-						{ "warnings", std::move(warnings) } });
+						{ "warnings", std::move(warnings) } };
+					// The index (and the capacity with it) counts once the document is written.
+					if (save != 0)
+					{
+						saved = CreateRef<SavedStep>(SavedStep { save, pollContext.GetProjectGeneration(), std::move(group), std::move(answer) });
+						return PollSavedStep(pollContext, *saved);
+					}
+					if (recorded)
+						pollContext.GetUndoStack().Record(std::move(group));
+					return EditorCommandResult::Ok(std::move(answer));
 				});
 			}), EditorCommandKind::Edit }));
 
@@ -681,7 +737,8 @@ namespace Strata
 			"Layers are matched to the existing ones by id (objects may give it) or name; a rename moves the layer's cell folder (handles kept). "
 			"Removing a layer that has cells, or changing the cell size of one, is refused unless deleteCells moves those cells to the trash "
 			"(never cells loaded in the open world: hide the layer first, world.edit visibleLayers). Waits for saves in flight first (they may "
-			"write the cells it moves). One undo step.",
+			"write the cells it moves). One undo step, recorded once the world document is written in the background (it answers then; a write "
+			"that fails puts the folders and cells back and fails with the reason).",
 			ObjectSchema({ { "world", AssetSchema("The world (.stworld): handle or path") },
 				{ "layers", { { "type", "array" }, { "description", "Layer names, or {id, name, cellSize, streamingDistance, enabledByDefault, loadBeforeStart}" } } },
 				{ "deleteCells", BoolSchema("Move the cells of removed or re-gridded layers to the trash (default false)") } }, { "world", "layers" }),
@@ -697,7 +754,7 @@ namespace Strata
 					return arguments.Fail();
 				std::vector<uint8_t> before;
 				std::string error;
-				if (!AssetEdit::ReadDocument(*assets, handle, before, &error))
+				if (!AssetEdit::ReadDocument(context, handle, before, &error))
 					return EditorCommandResult::Fail(error);
 				const Ref<WorldAsset> current = WorldAsset::Deserialize(before, &error);
 				if (!current)
@@ -809,15 +866,17 @@ namespace Strata
 				}
 				const std::string text = JsonUtils::Dump(WorldAsset::ToDocument(data), 1, '\t') + "\n";
 				std::vector<uint8_t> after(text.begin(), text.end());
-				if (!AssetEdit::ApplyDocument(*assets, handle, after, &error))
+				uint64_t save = 0;
+				if (!AssetEdit::SaveDocument(context, handle, after, &error, &save))
 				{
 					std::string undoError;
 					group->Undo(&undoError);
 					return EditorCommandResult::Fail(error);
 				}
-				group->Add(CreateScope<AssetDocumentAction>(*assets, handle, metadata->Name, std::move(before), std::move(after)));
-				context.GetUndoStack().Record(std::move(group));
-				return EditorCommandResult::Ok({ { "world", UUIDToJson(handle) }, { "layers", DescribeLayers(data) }, { "deletedCells", dropped.size() } });
+				group->Add(CreateScope<AssetDocumentAction>(context, handle, metadata->Name, std::move(before), std::move(after)));
+				// The folders and cells moved with the document: the step counts once the document is written.
+				return AnswerOnceSaved(context, save, std::move(group),
+					{ { "world", UUIDToJson(handle) }, { "layers", DescribeLayers(data) }, { "deletedCells", dropped.size() } });
 			}) }));
 
 		registry.Register({ "world.status",
@@ -1010,9 +1069,10 @@ namespace Strata
 				const AssetHandle handle = ResolveAsset(context, arguments, "world", AssetType::World);
 				if (!arguments.IsValid())
 					return arguments.Fail();
+				// As it is being saved (world.setLayers, world.cook and their undo save it in the background), not the older file.
 				std::vector<uint8_t> bytes;
 				std::string error;
-				if (!assets->ReadStoredData(handle, bytes, &error))
+				if (!AssetEdit::ReadDocument(context, handle, bytes, &error))
 					return EditorCommandResult::Fail(fmt::format("The world cannot be read: {}", error));
 				const Ref<WorldAsset> world = WorldAsset::Deserialize(bytes, &error);
 				if (!world)

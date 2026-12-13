@@ -1,5 +1,6 @@
 #include "Editor/SceneQuery.h"
 
+#include <Strata/Asset/Asset.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Math/Frustum.h>
 #include <Strata/Renderer/Mesh.h>
@@ -78,6 +79,20 @@ namespace Strata
 						entry.Loaded = std::move(mesh);
 				}
 				return entry.Loaded.get();
+			}
+
+			// Whether the proxy's mesh will never be hit on its triangles when Get returned null: no such mesh (or not a mesh), a
+			// failed load, or a loaded mesh that keeps no triangles on the CPU. False while it is still loading (Get requested it).
+			bool IsMissing(uint32_t proxy) const
+			{
+				const uint32_t slot = m_RenderScene->GetMeshSlot(proxy);
+				if (!m_Assets || slot == RenderScene::c_InvalidIndex)
+					return true;
+				const AssetHandle handle = m_RenderScene->GetMeshHandle(slot);
+				if (!m_Assets->IsHandleValid(handle))
+					return true;
+				const AssetState state = m_Assets->GetAssetState(handle);
+				return state == AssetState::Ready || state == AssetState::Failed;
 			}
 
 		private:
@@ -249,7 +264,8 @@ namespace Strata
 			renderScene.GetSpatialIndex().QueryPlanes(planes, outProxies);
 		}
 
-		// The nearest hit of one proxy (its triangles, or its bounds while its mesh loads) nearer than `limit`.
+		// The nearest hit of one proxy (its triangles, or its bounds while its mesh loads or when it never will: MeshMissing)
+		// nearer than `limit`.
 		std::optional<SceneRayHit> CastProxy(Scene& scene, const RenderScene& renderScene, MeshCache& meshes, uint32_t proxy, const Ray& ray, float entry,
 			float limit)
 		{
@@ -265,7 +281,9 @@ namespace Strata
 				return std::nullopt;
 			const AABB& bounds = renderScene.GetWorldBounds(proxy);
 			const glm::vec3 point = ray.GetPoint(entry);
-			return SceneRayHit { entity, point, GetBoxNormal(bounds, point), entry, false };
+			SceneRayHit hit { entity, point, GetBoxNormal(bounds, point), entry, false };
+			hit.MeshMissing = meshes.IsMissing(proxy);
+			return hit;
 		}
 
 		// The camera's rotation-only view times its projection: its clip space, camera-relative.

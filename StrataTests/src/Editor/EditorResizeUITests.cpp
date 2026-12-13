@@ -778,6 +778,31 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
 	}
 
+	TEST_CASE("Shift never lands the dragged face on a surface the view leaves out (hidden for editing)")
+	{
+		ResizeRig rig;
+		rig.SetView(-35.0f, -20.0f);
+		const glm::vec3 center = rig.GetCenter();
+		const UUID wall = rig.CreateWall(center + glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.2f, 4.0f, 4.0f));
+		rig.GetEditor().Run("viewport.hide", { { "entities", { UUIDToJson(wall) } } });
+		rig.GetEditor().Frames(1);
+		const glm::vec3 wallPoint = center + glm::vec3(2.9f, 1.2f, 0.6f);
+
+		rig.PressAndDrag(0, BoxResize::Side::Max, rig.GetScreenAxis(0, BoxResize::Side::Max) * 30.0f, 2);
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, true);
+		rig.MoveMouse(rig.ToScreen(wallPoint));
+		// The ray goes on through the hidden wall (to what lies behind it, if anything): the face is not on the wall.
+		CHECK(std::abs(rig.GetFace(0, 1.0f).x - (center.x + 2.9f)) > 0.05f);
+		// Shown again, the same pointer lands it on the wall's face.
+		rig.GetEditor().Run("viewport.reveal");
+		rig.MoveMouse(rig.ToScreen(wallPoint) + glm::vec2(1.0f, 0.0f));
+		CHECK(rig.GetTool().GetReadout().ends_with("| surface"));
+		CHECK(rig.GetFace(0, 1.0f).x == doctest::Approx(center.x + 2.9f).epsilon(1e-2));
+		rig.Release();
+		rig.GetEditor().Harness.SetKey(ImGuiMod_Shift, false);
+		rig.GetEditor().Frames(1);
+	}
+
 	TEST_CASE("At grazing angles the dragged face follows the mouse at every step")
 	{
 		ResizeRig rig;

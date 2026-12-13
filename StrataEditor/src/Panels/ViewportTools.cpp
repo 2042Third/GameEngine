@@ -44,6 +44,7 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportResizeTool>());
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
+		tools.push_back(CreateScope<ViewportConnectMenuTool>());
 		return tools;
 	}
 

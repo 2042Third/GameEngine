@@ -1111,7 +1111,9 @@ TEST_SUITE("GPU.SceneRenderer")
 		{
 			// Only frames recycle released slots (Renderer::BeginFrame), and none runs until the texture has its slot: the
 			// table hands out its free slots and then its fresh ones in order, so once a filler took the slot before the last,
-			// the texture takes the last.
+			// the texture takes the last. The asset manager comes first: its built-in textures (the blockout grid) take their
+			// slots when it is made.
+			SceneTestAssets assets;
 			ReleaseFillers fillers { table, gpu.GetDevice(), {} };
 			while (fillers.Slots.empty() || fillers.Slots.back() != lastSlot - 1)
 			{
@@ -1121,7 +1123,6 @@ TEST_SUITE("GPU.SceneRenderer")
 				REQUIRE(slot < lastSlot);
 			}
 
-			SceneTestAssets assets;
 			Scene scene;
 			AddNeutralPostProcess(scene);
 			Entity quad = AddMesh(scene, BuiltinAssets::QuadMesh, UUID::Null(), glm::vec3(0.0f), "Quad");

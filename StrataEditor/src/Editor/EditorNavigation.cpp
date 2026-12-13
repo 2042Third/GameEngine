@@ -41,7 +41,7 @@ namespace Strata::EditorNavigation
 		section.Id = c_SettingsSection;
 		section.Title = "Navigation";
 		section.Category = "Editor";
-		section.Description = "How the Scene view's camera answers the mouse wheel, orbit drags and the axis keys (Blender's options).";
+		section.Description = "How the Scene view's camera answers the mouse wheel, orbit drags and the axis keys (Blender's options), and whether it highlights what a click would pick.";
 		section.Scope = SettingsScope::User;
 		section.Fields.push_back(MakeBool(c_ZoomToMousePositionField, "Zoom to Mouse Position",
 			"The mouse wheel zooms toward the point under the cursor instead of the center of the view.", defaults.ZoomToMousePosition));
@@ -51,6 +51,8 @@ namespace Strata::EditorNavigation
 		section.Fields.push_back(MakeBool(c_AutoPerspectiveField, "Auto Perspective",
 			"The axis views (the numpad keys and the view menu) turn a perspective view orthographic, and orbiting away turns it back.",
 			defaults.AutoPerspective));
+		section.Fields.push_back(MakeBool(c_HoverHighlightField, "Highlight What a Click Picks",
+			"A faint tint on what a click in the Scene view would select, while the mouse rests over it.", defaults.HoverHighlight));
 		return section;
 	}
 
@@ -63,6 +65,7 @@ namespace Strata::EditorNavigation
 		options.ZoomToMousePosition = ReadBool(*section, c_ZoomToMousePositionField, options.ZoomToMousePosition);
 		options.OrbitAroundSelection = ReadBool(*section, c_OrbitAroundSelectionField, options.OrbitAroundSelection);
 		options.AutoPerspective = ReadBool(*section, c_AutoPerspectiveField, options.AutoPerspective);
+		options.HoverHighlight = ReadBool(*section, c_HoverHighlightField, options.HoverHighlight);
 		return options;
 	}
 

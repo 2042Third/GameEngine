@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Editor/SceneRaycast.h"
+
 #include <Strata/GameUI/GameUIComponents.h>
 #include <Strata/GameUI/GameUIScene.h>
 #include <Strata/Scene/Entity.h>
@@ -85,9 +87,11 @@ namespace Strata
 		// first (with `screenCanvases`: the view shows them), then the world-space ones the view's ray through the pixel crosses
 		// (with `viewProjection`, the view's camera), nearest first and only in front of the scene's meshes (SceneRaycast).
 		// Root canvases and empty layout rects are never picked, so they do not hide the scene behind them. Invalid when there
-		// is none.
+		// is none. `filter` is the view's (EditorVisibility::MakeQueryFilter; null: MakeHiddenFilter): a canvas whose root it
+		// leaves out by its visibility bits is not drawn in the view and takes no click, an element it excludes (locked) lets
+		// the click through, and the scene's meshes in front of a world-space canvas are those it keeps.
 		Entity PickElement(Scene& scene, const UIScreen& screen, const glm::vec2& pixel, bool screenCanvases = true,
-			const glm::mat4* viewProjection = nullptr);
+			const glm::mat4* viewProjection = nullptr, const SceneQueryFilter* filter = nullptr);
 
 		// Gives every entity an anchor preset (ApplyPreset at the game's screen), as one undo step. Fails, changing nothing,
 		// when an entity has no UIRect, is no laid-out element or is a root canvas (its rect is the screen), or the scene cannot

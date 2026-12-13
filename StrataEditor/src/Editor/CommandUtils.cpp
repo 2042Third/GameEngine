@@ -1,5 +1,6 @@
 #include "Editor/CommandUtils.h"
 
+#include "Editor/DocumentSaver.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/SceneEdit.h"
@@ -342,6 +343,21 @@ namespace Strata
 				return EditorCommandResult::Defer([handler, parameters = nlohmann::json(parameters)](EditorContext& context) -> std::optional<EditorCommandResult>
 				{
 					if (context.HasSavesInFlight())
+						return std::nullopt;
+					return handler(context, parameters);
+				});
+			};
+		}
+
+		EditorCommandHandler AfterAssetEditSaves(EditorCommandHandler handler)
+		{
+			return [handler = std::move(handler)](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
+			{
+				if (!context.GetDocumentSaver().IsSaving(DocumentSaveKind::AssetEdit))
+					return handler(context, parameters);
+				return EditorCommandResult::Defer([handler, parameters = nlohmann::json(parameters)](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					if (context.GetDocumentSaver().IsSaving(DocumentSaveKind::AssetEdit))
 						return std::nullopt;
 					return handler(context, parameters);
 				});

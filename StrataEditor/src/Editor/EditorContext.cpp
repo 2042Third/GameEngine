@@ -641,6 +641,10 @@ namespace Strata
 		if (hadProject)
 		{
 			m_Viewport.StoreSceneCamera(m_SceneHandle);
+			// Hidden and locked entities the scene no longer has are not kept (a world's: its cells that are not loaded hold
+			// entities the edited scene does not have now, so a world keeps its sets whole).
+			if (!m_World)
+				m_Viewport.GetVisibility().Prune(*m_EditScene, m_SceneHandle);
 			// Cameras of scenes deleted since are not kept.
 			if (m_AssetManager)
 				m_Viewport.PruneSceneCameras([this](AssetHandle scene) { return m_AssetManager->GetAssetType(scene) == AssetType::Scene; });
@@ -701,8 +705,10 @@ namespace Strata
 		const DiscardOutcome discarded = m_Recovery->EndScene(*m_EditScene, IsSceneModified(), &lostReason);
 		if (discarded != DiscardOutcome::Unmodified && notice != DiscardNotice::None)
 			NotifyDiscardedChanges(m_EditScene->GetName(), discarded, lostReason, notice);
-		// The scene that goes keeps its view for when it opens again.
+		// The scene that goes keeps its view for when it opens again, and its hidden and locked entities that still exist.
 		m_Viewport.StoreSceneCamera(m_SceneHandle);
+		if (!m_World)
+			m_Viewport.GetVisibility().Prune(*m_EditScene, m_SceneHandle);
 		m_PendingFrame.reset();
 		m_AnimationPreview.reset(); // Of the scene that goes, which it refers to: before the scene is released
 		m_World.reset();             // Likewise
@@ -2821,6 +2827,7 @@ namespace Strata
 		UpdateInputSuspension();
 		PruneSelection();
 		m_Viewport.UpdatePicking(*this);
+		m_Viewport.SyncVisibility(*this);
 		m_Viewport.ReleaseHiddenViews();
 		UpdatePendingFrame();
 		if (m_Thumbnails)

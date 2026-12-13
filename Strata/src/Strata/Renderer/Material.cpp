@@ -46,8 +46,19 @@ namespace Strata
 				.Property("AlphaCutoff", &MaterialProperties::AlphaCutoff, range(0.0f, 1.0f))
 				.Property("DoubleSided", &MaterialProperties::DoubleSided)
 				.Property("Unlit", &MaterialProperties::Unlit)
-				.Property("UVTiling", &MaterialProperties::UVTiling, PropertyOptions { .Speed = 0.01f })
-				.Property("UVOffset", &MaterialProperties::UVOffset, PropertyOptions { .Speed = 0.01f })
+				.EnumProperty("UVProjection", &MaterialProperties::UVProjection,
+					{ { "Mesh", 0 }, { "BoxObject", 1, "Box (Object)" }, { "BoxWorld", 2, "Box (World)" } },
+					{ .DisplayName = "UV Projection", .Tooltip = "How the textures lie on a surface. Mesh: the mesh's texture coordinates. Box (Object): in "
+						"meters along the entity's own axes from its center, scaled with it, so a 10 m wall shows ten times the tiles of a 1 m cube and "
+						"the texture moves and turns with the entity (pieces that move or turn). Box (World): in the world's meters along its axes, so "
+						"static blocks side by side continue each other's texture and it stays put while a block is resized; on a turned wall it "
+						"stretches. Box projections suit blocks, walls and floors; round shapes show where the axis changes, and slopes stretch "
+						"the texture up to 1.4 times. Skinned meshes keep their texture coordinates" })
+				.Property("UVTiling", &MaterialProperties::UVTiling,
+					PropertyOptions { .Tooltip = "How often the textures repeat: across the mesh's texture coordinates (Mesh), or per meter (the Box "
+						"projections): for a texture made to cover S meters, 1/S (a 2 m brick texture: 0.5). Switching the projection keeps the number, "
+						"so set it again", .Speed = 0.01f })
+				.Property("UVOffset", &MaterialProperties::UVOffset, PropertyOptions { .Tooltip = "Moves the textures, in tiles", .Speed = 0.01f })
 				.AssetProperty("BaseColorMap", &MaterialProperties::BaseColorMap, AssetType::Texture)
 				.AssetProperty("RoughnessMap", &MaterialProperties::RoughnessMap, AssetType::Texture,
 					{ .Tooltip = "Roughness map (times Roughness), read from Roughness Channel: a grayscale roughness map as texture libraries ship "

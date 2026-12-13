@@ -50,6 +50,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -165,6 +166,20 @@ TEST_SUITE("FeatureTest")
 		CHECK(ground->GetProperties().OcclusionMap == mask);
 		CHECK(ground->GetProperties().OcclusionChannel == MaterialChannel::G);
 		CHECK(ground->GetProperties().Specular == 0.8f);
+		// The ground tiles over its mesh's coordinates; the box-projected copies lay the same textures half a tile per meter, in the
+		// wall's own axes (with a normal map) and in the world's (the step and the block beside it continue one pattern).
+		CHECK(ground->GetProperties().UVProjection == MaterialUVProjection::Mesh);
+		CHECK(ground->GetProperties().UVTiling == glm::vec2(10.0f));
+		for (const auto& [path, projection] : { std::pair<const char*, MaterialUVProjection> { "Materials/FeatureBoxObject.stmat", MaterialUVProjection::BoxObject },
+			{ "Materials/FeatureBoxWorld.stmat", MaterialUVProjection::BoxWorld } })
+		{
+			INFO("Material ", path);
+			const Ref<Material> box = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath(path)));
+			REQUIRE(box);
+			CHECK(box->GetProperties().UVProjection == projection);
+			CHECK(box->GetProperties().UVTiling == glm::vec2(0.5f));
+			CHECK(box->GetProperties().NormalMap == ground->GetProperties().NormalMap);
+		}
 		const Ref<Material> panel = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath("Materials/FeatureLightPanel.stmat")));
 		REQUIRE(panel);
 		CHECK(panel->GetProperties().RoughnessMap == mask);
