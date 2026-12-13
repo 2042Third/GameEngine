@@ -67,6 +67,9 @@ namespace Strata
 			std::optional<float> Snap;                             // The grid step in meters while snapping
 			glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // Over the asset's own (world space)
 			float Scale = 1.0f;                                    // Uniform, over the asset's own
+			// The origin goes on the point (PlacesAtOrigin: effects play around it) instead of the bounds resting on the surface;
+			// the bounds still give PlacedBounds (the ghost's box).
+			bool AtOrigin = false;
 		};
 
 		struct Placement
@@ -112,6 +115,11 @@ namespace Strata
 		// into a scene of its own (loading the prefab); skeletons are only requested, never waited for: a skinned mesh whose
 		// skeleton is not resident yet counts in its bind pose. Invalid when it draws nothing or cannot be loaded.
 		AABB GetTemplateBounds(AssetHandle prefab);
+		// Whether assets of a type are placed by their origin rather than resting their bounds on the surface: particle effects,
+		// whose bounds hold where their particles may go (a fire's flames above its origin, sparks bouncing below it).
+		bool PlacesAtOrigin(AssetType type);
+		// The bounds a particle effect plays in around its origin (its asset's, once loaded: never requested), else invalid.
+		AABB GetEffectBounds(const AssetManagerBase& assets, AssetHandle effect);
 		// The bounds a prefab or model added through the create menus rests on a surface with: the editor's measurement
 		// (EditorContext::GetAssetBounds, which requests what it needs and caches what it finished) once complete, else
 		// GetTemplateBounds.

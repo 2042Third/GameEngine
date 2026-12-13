@@ -4,12 +4,14 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ParticleSystemEdit.h"
+#include "Editor/SceneEdit.h"
 #include "Editor/VFXPreview.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/VFX/ParticleModules.h>
@@ -33,13 +35,95 @@ namespace Strata
 	namespace
 	{
 
-		// What a vfx.create waits on: the saver's completion sets it.
+		// A new effect document being written (vfx.create, vfx.addPreset): the saver's completion sets it.
 		struct CreateState
 		{
+			AssetHandle Asset = UUID::Null();
+			std::string Path; // Reserved for it, relative to the asset directory
 			bool Finished = false;
 			bool Written = false;
 			std::string Error;
 		};
+
+		// Reserves `path` for a new effect and hands its document to the DocumentSaver, which writes it in the background and
+		// never over a file: null with the reason when the path is taken or the saver refuses.
+		Ref<CreateState> BeginCreate(EditorContext& context, EditorAssetManager& assets, const std::string& path, std::string document, std::string* outError)
+		{
+			const AssetHandle handle = assets.ReserveNativeAsset(path, UUID::Null(), outError);
+			if (!handle.IsValid())
+				return nullptr;
+			const Ref<CreateState> state = CreateRef<CreateState>();
+			state->Asset = handle;
+			state->Path = assets.GetReservedPath(handle);
+			DocumentSaveRequest request;
+			DocumentSaveItem& item = request.Items.emplace_back();
+			item.Asset = handle;
+			item.NewPath = state->Path;
+			item.Document = std::move(document);
+			request.Label = state->Path;
+			request.Kind = DocumentSaveKind::AssetEdit;
+			std::string error;
+			const uint64_t save = context.GetDocumentSaver().Submit(std::move(request), [state](const DocumentSaveStatus& status)
+			{
+				state->Finished = true;
+				state->Written = status.State == DocumentSaveState::Done;
+				state->Error = status.Error;
+			}, &error);
+			if (save == 0)
+			{
+				assets.ReleaseNativeAssetReservation(handle);
+				if (outError)
+					*outError = fmt::format("'{}' cannot be saved: {}", state->Path, error);
+				return nullptr;
+			}
+			return state;
+		}
+
+		// A create's outcome once its document is written: nullopt while it is not, a failure, or Ok (null) with its undo step
+		// (AssetCreateAction) recorded.
+		std::optional<EditorCommandResult> FinishCreate(EditorContext& context, const CreateState& state)
+		{
+			if (!state.Finished)
+				return std::nullopt;
+			if (!state.Written)
+				return EditorCommandResult::Fail(fmt::format("'{}' could not be written: {}", state.Path, state.Error));
+			EditorAssetManager* assets = context.GetAssetManager();
+			// The project was closed (or another opened) since: its history is gone, so no step is recorded.
+			if (!assets || !assets->GetMetadata(state.Asset))
+				return EditorCommandResult::Fail(fmt::format("The project was closed after '{}' was written", state.Path), EditorCommandError::Cancelled);
+			context.GetUndoStack().Record(CreateScope<AssetCreateAction>(*assets, fmt::format("Create {}", state.Path), state.Asset, state.Path));
+			return EditorCommandResult::Ok();
+		}
+
+		// An entity playing `effect` at `translation` (under `parent`, when valid), one undo step: vfx.addPreset's.
+		EditorCommandResult AddEffectEntity(EditorContext& context, Scene& scene, AssetHandle effect, const std::string& name, const glm::vec3& translation,
+			UUID parentId, nlohmann::json result)
+		{
+			std::string error;
+			if (!context.CheckSceneEditable(&error))
+				return EditorCommandResult::Fail(error);
+			Entity parent;
+			if (parentId.IsValid())
+			{
+				parent = scene.GetEntityByUUID(parentId);
+				if (!parent)
+					return EditorCommandResult::Fail("The parent was deleted before the effect was ready: no entity was added");
+			}
+			SceneEditTransaction transaction(scene, fmt::format("Add {}", name), {});
+			Entity entity = parent ? scene.CreateChildEntity(parent, name) : scene.CreateEntity(name);
+			if (!entity)
+				return RollBackEdit(transaction, fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities), EditorCommandError::Failed);
+			transaction.TrackCreated(entity.GetUUID());
+			// Added directly: the component is hidden from the component commands until the effect editor and its pass land (VFX
+			// integration).
+			entity.AddComponent<ParticleSystemComponent>().Effect = effect;
+			TransformComponent& transform = entity.GetComponent<TransformComponent>();
+			transform.Translation = translation;
+			entity.MarkModified<TransformComponent>();
+			SceneEdit::MakeNameUnique(scene, entity);
+			result["id"] = UUIDToJson(entity.GetUUID());
+			return FinishEdit(context, transaction, std::move(result));
+		}
 
 		ParticleSystemEdit::AssetResolver MakeAssetResolver()
 		{
@@ -200,41 +284,88 @@ namespace Strata
 				if (!document)
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid particle effect: {}", error));
 
-				const AssetHandle handle = assets->ReserveNativeAsset(path, UUID::Null(), &error);
-				if (!handle.IsValid())
+				const Ref<CreateState> state = BeginCreate(context, *assets, path, *document, &error);
+				if (!state)
 					return EditorCommandResult::Fail(error);
-				const std::string reserved = assets->GetReservedPath(handle);
-				DocumentSaveRequest request;
-				DocumentSaveItem& item = request.Items.emplace_back();
-				item.Asset = handle;
-				item.NewPath = reserved;
-				item.Document = *document;
-				request.Label = reserved;
-				request.Kind = DocumentSaveKind::AssetEdit;
-				const Ref<CreateState> state = CreateRef<CreateState>();
-				const uint64_t save = context.GetDocumentSaver().Submit(std::move(request), [state](const DocumentSaveStatus& status)
+				return EditorCommandResult::Defer([state, warnings](EditorContext& context) -> std::optional<EditorCommandResult>
 				{
-					state->Finished = true;
-					state->Written = status.State == DocumentSaveState::Done;
-					state->Error = status.Error;
-				}, &error);
-				if (save == 0)
+					std::optional<EditorCommandResult> finished = FinishCreate(context, *state);
+					if (finished && finished->Success)
+						finished->Value = { { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "warnings", warnings } };
+					return finished;
+				});
+			} }));
+
+		registry.Register(MayDefer({ "vfx.addPreset",
+			"Adds an entity playing a preset particle effect (the Scene view's Shift+A > Effects): the project's Effects/<Preset>.stparticles, made "
+			"from the preset the first time (in the background, its own undo step) and reused afterwards, even when it was changed since. The "
+			"entity's origin goes at translation (an effect plays around its origin). One undo step for the entity. Presets: "
+			+ ParticleSystemEdit::ListPresets() + ". Returns {id, asset, path, created}.",
+			ObjectSchema({
+				{ "preset", StringSchema("The preset: " + ParticleSystemEdit::ListPresets()) },
+				{ "translation", Vec3Schema("Where its origin goes, in world space (or under parent; default [0, 0, 0])") },
+				{ "parent", OptionalEntitySchema("Parent of the new entity; null or omitted for the top level") } }, { "preset" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				EditorAssetManager* assets = context.GetAssetManager();
+				if (!assets)
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				const Ref<Scene> scene = context.GetActiveScene();
+				CommandArguments arguments(parameters);
+				const std::string preset = arguments.GetString("preset");
+				const Entity parent = arguments.FindEntity(*scene, "parent");
+				glm::vec3 translation(0.0f);
+				if (arguments.Has("translation"))
 				{
-					assets->ReleaseNativeAssetReservation(handle);
-					return EditorCommandResult::Fail(fmt::format("'{}' cannot be saved: {}", reserved, error));
+					const std::optional<glm::vec3> given = ReadVec3(parameters["translation"]);
+					if (!given)
+						arguments.SetError("Parameter 'translation' must be three finite numbers");
+					else
+						translation = *given;
 				}
-				return EditorCommandResult::Defer([state, handle, reserved, warnings](EditorContext& context) -> std::optional<EditorCommandResult>
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				std::string name;
+				for (const std::string_view known : ParticleSystemEdit::GetPresetNames())
 				{
-					if (!state->Finished)
-						return std::nullopt;
-					if (!state->Written)
-						return EditorCommandResult::Fail(fmt::format("'{}' could not be written: {}", reserved, state->Error));
-					EditorAssetManager* assets = context.GetAssetManager();
-					// The project was closed (or another opened) since: its history is gone, so no step is recorded.
-					if (!assets || !assets->GetMetadata(handle))
-						return EditorCommandResult::Fail(fmt::format("The project was closed after '{}' was written", reserved), EditorCommandError::Cancelled);
-					context.GetUndoStack().Record(CreateScope<AssetCreateAction>(*assets, fmt::format("Create {}", reserved), handle, reserved));
-					return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "path", reserved }, { "warnings", warnings } });
+					if (StringUtils::ToLower(std::string(known)) == StringUtils::ToLower(preset))
+						name = known;
+				}
+				if (name.empty())
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'preset': there is no preset \"{}\" ({})", preset, ParticleSystemEdit::ListPresets()));
+				std::string error;
+				if (!context.CheckSceneEditable(&error))
+					return EditorCommandResult::Fail(error);
+
+				const std::string path = fmt::format("Effects/{}.stparticles", name);
+				const UUID parentId = parent ? parent.GetUUID() : UUID::Null();
+				if (const std::optional<FoundAsset> found = FindAsset(path))
+				{
+					if (found->Type != AssetType::ParticleSystem)
+						return EditorCommandResult::Fail(fmt::format("'{}' is a {}, not the preset's particle effect", path, AssetTypeToString(found->Type)));
+					return AddEffectEntity(context, *scene, found->Handle, name, translation, parentId,
+						{ { "asset", UUIDToJson(found->Handle) }, { "path", path }, { "created", false } });
+				}
+				const std::optional<std::string> document = ParticleSystemEdit::BuildDocument(*ParticleSystemEdit::MakePresetContent(name), &error);
+				if (!document)
+					return EditorCommandResult::Fail(fmt::format("The {} preset does not bake: {}", name, error));
+				const Ref<CreateState> state = BeginCreate(context, *assets, path, *document, &error);
+				if (!state)
+					return EditorCommandResult::Fail(error);
+				const std::weak_ptr<Scene> target = scene;
+				return EditorCommandResult::Defer([state, target, name, translation, parentId](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					std::optional<EditorCommandResult> finished = FinishCreate(context, *state);
+					if (!finished || !finished->Success)
+						return finished;
+					const Ref<Scene> scene = target.lock();
+					if (!scene || scene != context.GetActiveScene())
+					{
+						return EditorCommandResult::Fail(fmt::format("'{}' was made, but the active scene changed (play started or stopped, or another scene "
+							"opened) before the entity was added", state->Path));
+					}
+					return AddEffectEntity(context, *scene, state->Asset, name, translation, parentId,
+						{ { "asset", UUIDToJson(state->Asset) }, { "path", state->Path }, { "created", true } });
 				});
 			} }));
 

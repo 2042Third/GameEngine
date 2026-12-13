@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ParticleSystemEdit.h"
+#include "Editor/PlacementPreview.h"
 #include "Editor/VFXPreview.h"
 #include "TestHelpers.h"
 
@@ -465,5 +466,79 @@ TEST_SUITE("Editor.VFX.Preview")
 		DebugDraw none;
 		VFXPreview::DrawGizmos(none, scene, std::span<const Entity>(&plain, 1), true);
 		CHECK(none.IsEmpty());
+	}
+}
+
+TEST_SUITE("Editor.VFX.Placement")
+{
+	TEST_CASE("asset.place puts an effect's origin on the point, with a Particle System playing it")
+	{
+		VFXProject project("VFXPlace");
+		const nlohmann::json placed = project.Run("asset.place", { { "asset", "Effects/Fire.stparticles" }, { "point", { 1, 2, 3 } } });
+		CHECK(placed["placedOn"] == "point");
+		CHECK(placed["translation"] == nlohmann::json { 1.0, 2.0, 3.0 });
+		// The bounds are the effect's, around where it went.
+		CHECK(placed["bounds"]["min"][1].get<double>() == doctest::Approx(2.0 - 0.2));
+		const Entity entity = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["id"]));
+		REQUIRE(entity);
+		REQUIRE(entity.HasComponent<ParticleSystemComponent>());
+		CHECK(entity.GetComponent<ParticleSystemComponent>().Effect == project.Fire);
+		CHECK(entity.GetName() == "Fire");
+		CHECK(project.Context.GetUndoStack().GetUndoName() == "Place 'Fire'");
+		project.Run("edit.undo");
+		CHECK_FALSE(project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(placed["id"])));
+	}
+
+	TEST_CASE("The ghost of a dragged effect shows its bounds around the point its origin goes to")
+	{
+		VFXProject project("VFXGhost");
+		PlacementPreview preview;
+		PlacementPointer pointer;
+		pointer.Asset = project.Fire;
+		pointer.MaxDistance = 1000.0f;
+		pointer.FallbackDistance = 10.0f;
+		pointer.PointerRay = Ray(glm::vec3(3.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+		// While it loads its box is unknown (a marker shows); once loaded the box is the effect's bounds over the grid point.
+		project.UpdateUntil([&]()
+		{
+			preview.Update(project.Context, pointer);
+			return preview.GetPlacement() && preview.GetPlacement()->PlacedBounds.IsValid();
+		});
+		CHECK(preview.GetKind() == PlacementPreview::Kind::Place);
+		const EditorPlacement::Placement& placement = *preview.GetPlacement();
+		CHECK(placement.Source == EditorPlacement::PlacementSource::Grid);
+		CHECK(placement.Translation.x == doctest::Approx(3.0f));
+		CHECK(placement.Translation.y == doctest::Approx(0.0f));
+		CHECK(placement.PlacedBounds.Min.y == doctest::Approx(-0.2f));
+		CHECK(placement.PlacedBounds.Max.y == doctest::Approx(3.0f));
+	}
+
+	TEST_CASE("vfx.addPreset makes the preset's asset the first time and reuses it afterwards")
+	{
+		VFXProject project("VFXAddPreset");
+		const nlohmann::json first = project.Run("vfx.addPreset", { { "preset", "sparks" }, { "translation", { 0, 1, 0 } } });
+		CHECK(first["created"] == true);
+		CHECK(first["path"] == "Effects/Sparks.stparticles");
+		const AssetHandle sparks = *UUIDFromJson(first["asset"]);
+		const Entity made = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(first["id"]));
+		REQUIRE(made);
+		CHECK(made.GetComponent<ParticleSystemComponent>().Effect == sparks);
+		CHECK(made.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(made.GetName() == "Sparks");
+		CHECK(project.Context.GetUndoStack().GetUndoName() == "Add Sparks");
+
+		// Changed since: still reused, never overwritten.
+		project.Run("vfx.set", { { "asset", UUIDToJson(sparks) }, { "emitter", "Sparks" }, { "module", "Spawn" }, { "properties", { { "Rate", 5 } } } });
+		const std::string changed = project.ReadFile(project.Context.GetAssetManager()->GetAbsolutePath(sparks));
+		const nlohmann::json second = project.Run("vfx.addPreset", { { "preset", "Sparks" }, { "parent", first["id"] } });
+		CHECK(second["created"] == false);
+		CHECK(*UUIDFromJson(second["asset"]) == sparks);
+		CHECK(project.ReadFile(project.Context.GetAssetManager()->GetAbsolutePath(sparks)) == changed);
+		const Entity child = project.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(second["id"]));
+		REQUIRE(child);
+		CHECK(child.GetParent() == made);
+
+		CHECK(project.Try("vfx.addPreset", { { "preset", "Rain" } }).ErrorKind == EditorCommandError::InvalidParameters);
+		CHECK(project.Try("vfx.addPreset", { { "preset", "Fire" }, { "translation", { 0, "up", 0 } } }).ErrorKind == EditorCommandError::InvalidParameters);
 	}
 }

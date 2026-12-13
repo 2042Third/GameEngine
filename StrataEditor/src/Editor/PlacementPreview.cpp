@@ -33,7 +33,7 @@ namespace Strata
 
 		bool IsPlaceable(AssetType type)
 		{
-			return type == AssetType::Prefab || type == AssetType::Model || type == AssetType::Mesh;
+			return type == AssetType::Prefab || type == AssetType::Model || type == AssetType::Mesh || type == AssetType::ParticleSystem;
 		}
 
 		std::string GetAssetName(const EditorAssetManager& assets, AssetHandle asset)
@@ -91,6 +91,7 @@ namespace Strata
 		key.SceneLoading = context.IsSceneLoading();
 		key.CanvasMode = pointer.CanvasMode;
 		key.Playing = context.IsPlaying();
+		key.EffectLoaded = EditorPlacement::PlacesAtOrigin(type) && EditorPlacement::GetEffectBounds(*assets, pointer.Asset).IsValid();
 		// What the drop needs stays the most recently requested, also while nothing changes.
 		if (castable && placeable)
 			assets->RequestLoad(pointer.Asset);
@@ -130,9 +131,18 @@ namespace Strata
 		if (placeable)
 		{
 			m_Kind = Kind::Place;
-			const AssetBounds::Result measured = context.GetAssetBounds().Measure(*assets, pointer.Asset);
-			const EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(pointer.PointerRay.Origin, pointer.PointerRay.Direction,
+			AssetBounds::Result measured;
+			if (EditorPlacement::PlacesAtOrigin(type))
+			{
+				// An effect's bounds are its asset's (requested above): its origin goes where the pointer is either way.
+				measured.Bounds = EditorPlacement::GetEffectBounds(*assets, pointer.Asset);
+				measured.Pending = !measured.Bounds.IsValid();
+			}
+			else
+				measured = context.GetAssetBounds().Measure(*assets, pointer.Asset);
+			EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(pointer.PointerRay.Origin, pointer.PointerRay.Direction,
 				pointer.MaxDistance, pointer.FallbackDistance, pointer.Snap);
+			request.AtOrigin = EditorPlacement::PlacesAtOrigin(type);
 			m_Placement = EditorPlacement::Place(*scene, request, measured.Bounds);
 			m_SizePending = measured.Pending;
 			const char* pending = m_SizePending ? " (its size is loading)" : "";
