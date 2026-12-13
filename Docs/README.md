@@ -26,6 +26,9 @@ Guides for people making games in the editor:
 - [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
   their events and sync tracks on the Clip Timeline, state machines, blends, layers and bone masks, foot and two-bone
   IK, the live preview, and driving the graph from scripts, following the Third-Person robot.
+- [Manual/Materials.md](Manual/Materials.md): how a material lays its textures on a surface: UV Projection (the mesh's
+  coordinates, or boxes in meters in the entity's own axes or the world's), tiling and offset, which suits what, and
+  the default of new materials for blocks.
 - [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
   grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
   click, Shift+S).

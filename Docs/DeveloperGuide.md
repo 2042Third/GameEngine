@@ -5122,7 +5122,9 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `Editor/AssetEdit` (also the asset inspector's): a saved edit writes the file and publishes the new document as the
   loaded asset at once (`AssetManagerBase::ReplaceLoadedAsset`), recording an `AssetDocumentAction` (the document's bytes
   before and after; merged by key for drags); `save: false` only previews the values in the loaded material. Such steps
-  do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved. `UVProjection` takes `Mesh`,
+  `BoxObject` or `BoxWorld` (the Inspector: Mesh, Box (Object), Box (World)); the box projections make `UVTiling` tiles
+  per meter ([Box-projected texture coordinates](#box-projected-texture-coordinates)).
 
 ### Animation commands
 
@@ -5939,7 +5941,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first), and everything else positioned is uploaded relative to the camera, the subtraction done in double on the CPU:
   light positions (`LightData::PositionRange`), the clusters' light bounds, debug lines, world-space text, world-space
   canvases (overlay passes get the relative `SceneOverlayFrame::ViewProjection` and `CameraPosition`), the cascades'
-  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`). A new shader or upload of
+  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`), box-world materials' place
+  in their tiles (`MaterialGPU::GetBoxWorldOffset`, [Box-projected texture coordinates](#box-projected-texture-coordinates)).
+  A new shader or upload of
   positions follows the same rule; `InstanceData` stays world space and 64 bytes. The GPU's culling tests relative bounds
   against relative planes; the CPU's (`SpatialIndex`) and the screen-size and LOD measures stay in world space, the same
   on both paths. `GPU.SceneRenderer.CameraRelative` renders a scene 20 and 100 km from the origin against the origin's,
@@ -6973,7 +6977,8 @@ probe-field levels and local lights follow.
   detail. Materials reach the voxels as the CPU's means (`RenderData::GIMaterial`: the diffuse albedo
   `BaseColor * (1 - Metallic)` times the base color map's mean, the emission times the emissive map's mean,
   `Texture::GetLinearMean` of the map's smallest level), so no compute pass reads bindless textures and streaming never
-  changes a voxel. Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
+  changes a voxel; a material's UV projection does not change its means ([Box-projected texture
+  coordinates](#box-projected-texture-coordinates)). Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
   missing any part (past the 256th, past its instances, or cut off by a frame's limits) is voxelized open.
 - **Voxelization** (`GPU.RadianceCascades`, `Include/Voxelize.slang`; per batch: the scratch cleared,
   `GI/VoxelTriangles`, `VoxelTiles` dispatched indirectly, `VoxelFill`, `VoxelFinalize`, with explicit UAV barriers
@@ -8676,6 +8681,60 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `c_MaterialTransmissive` (32) are set for lit materials whose `Clearcoat` or `Transmission` is above 0. New `.stmat`
   keys with defaults keep the format version (an older reader only warns on keys it does not know); a key whose meaning
   changes raises it, with the old form read as before.
+
+### Box-projected texture coordinates
+
+- A material's `UVProjection` (`MaterialUVProjection`, material format version 3; versions 1 and 2 read as `Mesh`) is
+  `Mesh` (the mesh's texture coordinates, the default), `BoxObject` or `BoxWorld`. With a box projection `UVTiling` is
+  tiles per meter. The Manual's [Materials](Manual/Materials.md) says what each is for. `MaterialGPU::Build` sets
+  `c_MaterialBoxObject` (64) or `c_MaterialBoxWorld` (128) in `MaterialData::Flags`, and `MaterialGPU::GetFlags` sets
+  the culling flag `c_CullMaterialBoxProjected`.
+- **One projection function.** `GetMaterialUV` (`Include/MaterialTextures.slang`) is the one place a pixel's texture
+  coordinates come from, in every pass that samples materials: the forward pass, the prepass (alpha and surface target;
+  entity ids come from it), the alpha-masked shadow casters (`ShadowMask.frag`, cascades and local lights; `ShadowMesh.vert`
+  passes the camera-relative position) and both draw paths, which run the same shaders. It returns a `MaterialUV` (the
+  coordinates, their screen derivatives, the box face's tangent and whether it is a box); `SampleMaterialTexture`,
+  `SampleMaterialMaps`, `GetMappedNormal` and `GetShadingNormal` take it. A new pass that samples materials calls it;
+  one that reads a mesh's texture coordinates for anything else does not.
+- **The box.** The face comes from the dominant axis of the **geometric** normal (`cross(ddx, ddy)` of the
+  camera-relative position, turned to face the viewer for back faces), never the shading normal, so smoothed normals
+  cannot split a flat face; ties go to Y, then X, then Z by a margin of 1e-3. Each face lays the texture as
+  `MeshFactory::CreateCube` lays its own coordinates (+Z: right +X, up +Y; the others turned to match), so Box object on
+  the built-in cube reads exactly its mesh coordinates and no face is mirrored. The tangent for normal maps is the face's
+  right axis with a bitangent sign of -1, the cube's own frame: a normal-mapped box shades every face alike, and as with
+  Mesh. Box object works in the instance's axes scaled to meters (the world matrix's columns over their lengths; a
+  mirrored instance's X axis is negated back, so it stays upright), so it moves with the entity and keeps its size when
+  scaled or resized; Box world works in world axes. Skinned instances (`ST_SKINNED`) read their mesh coordinates
+  whatever the projection: a box would slide over a bending body.
+- **Mips.** Box coordinates are sampled with `SampleGrad` and the derivatives of the chosen face's coordinates
+  (`SampleMaterialTextureGrad`), so the level does not jump where the face changes (implicit derivatives would span two
+  faces there). Mesh materials keep the implicit `Sample` call: their images are the same bits as before.
+- **World precision.** Box world needs world positions, which shaders do not have (camera-relative rule). The coordinate
+  is split: the camera's place in its tiles, `frac(camera * tiling)` per axis, worked out in double on the CPU
+  (`MaterialGPU::GetBoxWorldOffset`; a whole number of tiles drops out), plus the camera-relative position's tiles in
+  float. A point 20 km out lands within a thousandth of a texel of where it does at the origin (`Renderer.Material`'s
+  case checks the float sum against double; the same sum with the camera's tiles in float misses by texels). The offsets
+  are per renderer, since renderers of other cameras share the render scene's GPU copy: `RenderSceneGPU` lists the
+  box-world material slots (`GetBoxWorldSlots`; `MaterialData::ProjectionIndex` is a material's entry, entries are reused),
+  and `SceneRenderer::UploadBoxWorldOffsets` writes a `float4` per entry (`u_BoxWorldOffsets`, scene layout `t65`) after
+  the frame constants, only when one changed.
+- **Streaming and the other consumers.** Box coordinates are in meters, so the texture streamer measures box-projected,
+  non-skinned users by their world pixels (`UVPixels = worldPixels`, the tiling applied as with Mesh), on the CPU
+  (`SceneRendererExtraction`) and in `Cull.comp` alike. The GI voxels read the CPU's means of a material's maps (Global
+  illumination), which no projection changes. A projection change rebuilds the material in the GPU copy, which moves
+  `TablesVersion`, the version the sun's and the local lights' shadow caches compare: alpha-masked casters are drawn
+  again with the new projection. Thumbnails of box-projected materials changed (`ThumbnailCache::c_Version` 12).
+- **Defaults.** A material starts with `Mesh` (`material.create` without `UVProjection`, the Content Browser's New
+  Material). The Inspector's New Material (`InspectorPanel::DrawMaterialSection`) passes `BoxObject` when every selected
+  entity draws the built-in cube or plane (the blocks the Create menu makes), and nothing for other meshes: round shapes
+  keep their own coordinates, since the box's seams show where a surface curves. The Wedge, when it lands, joins the
+  blocks there.
+- **Tests:** `GPU.SceneRenderer.BoxProjection` (the built-in cube's six faces in Box object equal to its mesh
+  coordinates and upright, mirrored instances too; a 1 m cube and a 4 x 1 x 1 box showing tiles of the same size on both
+  paths; Box world continuing across two boxes exactly as over one, both paths equal; a box-world scene 20 km out equal
+  to the origin's; a normal-mapped box lit from the side shading every face alike and as with Mesh; alpha-masked shadows
+  following the projection, the cached cascades drawn again when it changes), `GPU.RenderSceneGPU`'s box-world entries,
+  `Renderer.Material` (the document, the flags, the precision) and `Editor.UI`'s New Material for blocks and spheres.
 
 ### Overlays
 

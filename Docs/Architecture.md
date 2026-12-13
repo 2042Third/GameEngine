@@ -2035,7 +2035,9 @@ Asset memory is bounded by budgets, not by everything a session ever touched (`A
     its field of view, over that distance, at least the near plane), over the texture coordinates per world unit of its
     submeshes (`GetUVPixels`: `Submesh::UVDensity`, which `Mesh::Create` computes from LOD 0, the square root of texture
     coordinate area over surface area for the surfaces facing each axis, divided by the geometric mean of the instance's
-    scales along the two axes they span; the sparsest surfaces decide, since they show each texel largest). A large floor
+    scales along the two axes they span; the sparsest surfaces decide, since they show each texel largest; a box-projected
+    material, `MaterialUVProjection`, lays its coordinates in meters, so its non-skinned users take the world pixels as
+    they are, on the CPU and in `Cull.comp` alike). A large floor
     seen from just above it therefore
     needs the levels its near part shows, and a texture tiled over it the finer ones its tiling asks for; a surface seen at
     a grazing angle spans as many texels across the view as facing it, which is what the 16x anisotropic samplers sample

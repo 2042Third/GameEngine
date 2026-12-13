@@ -67,7 +67,9 @@ Design the code for verification before writing it:
   `Metallic`, `Roughness`, `EmissiveColor` [r,g,b], `EmissiveIntensity`, `AlphaMode` (`Opaque`, `Mask`, `Blend`; with an
   alpha below 1 for see-through), `AlphaCutoff`, `DoubleSided`, `Unlit`, texture maps by asset (`BaseColorMap`,
   `NormalMap`, `RoughnessMap`, `MetallicMap`, `OcclusionMap`, ...: a downloaded set's grayscale maps one per slot, a
-  packed `_arm` map in all three of the last), `UVTiling`, `UVOffset`; `Clearcoat` (0-1) with `ClearcoatRoughness` for car paint, lacquer or a wet look; `Transmission`
+  packed `_arm` map in all three of the last), `UVProjection` (`Mesh`; `BoxObject` and `BoxWorld` lay the textures in
+  meters, so walls and floors of any size keep their bricks' size: `UVTiling` is then tiles per meter, and `BoxWorld`
+  continues them across neighboring blocks; keep `Mesh` for round shapes and characters), `UVTiling`, `UVOffset`; `Clearcoat` (0-1) with `ClearcoatRoughness` for car paint, lacquer or a wet look; `Transmission`
   (1 for clear glass, water) with `IOR` (glass 1.5) and `Thickness` (in the mesh's units across it: 1 for a whole
   built-in cube however it is scaled, 0 for a thin pane that bends nothing), tinted by `BaseColor` and `AttenuationColor`. Glass shows what is behind it, not other
   glass or `Blend` surfaces behind it. `IOR` also sets how much any non-metal reflects head-on: water and wet ground 1.33
