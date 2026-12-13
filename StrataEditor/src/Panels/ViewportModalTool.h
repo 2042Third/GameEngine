@@ -15,7 +15,6 @@ namespace Strata
 {
 
 	class EditorContext;
-	class UndoStack;
 
 	// Blender's modal transform in a Scene view (Editor/ModalTransform with its keys and drawing): with the mouse over the
 	// view, G, R or S (viewport.modalMove, modalRotate, modalScale; the Blender preset's) starts moving, turning or scaling
@@ -29,9 +28,9 @@ namespace Strata
 	// before a wrap took effect are no jump. It draws the constraint's line in its axis color and a header strip across the top
 	// of the image ("Move X: 2.5 m"; probe "Viewport.ModalHeader"). Alt+G, Alt+R and Alt+S (viewport.clearTranslation,
 	// clearRotation, clearScale) clear the selection's position, rotation and scale in one component.set. Shift+R
-	// (viewport.repeatLast, Blender's Repeat Last) duplicates the selection again and moves the copies as the last confirmed
-	// Shift+D moved, one undo step each, while the history still ends with that step (any other edit, an undo or a redo ends
-	// it). Main thread only.
+	// (viewport.repeatLast, Blender's Repeat Last; EditorActions::RepeatLast) duplicates the selection again and moves the
+	// copies as the last confirmed Shift+D of any view moved, one undo step each, while the history still ends with that step
+	// (any other edit, an undo or a redo ends it). Main thread only.
 	class ViewportModalTool : public ViewportTool
 	{
 	public:
@@ -49,9 +48,6 @@ namespace Strata
 		ViewportToolInput Run(const ViewportToolContext& context);
 		void Finish(EditorContext& context, bool confirm);
 		void Clear(const ViewportToolContext& context, const char* property, const nlohmann::json& value);
-		void RepeatLast(const ViewportToolContext& context);
-		// Remembers the latest undo step as a duplicate and move by `delta`, for RepeatLast.
-		void RecordRepeat(const UndoStack& undo, const TransformDelta& delta, TransformPivot pivot);
 	private:
 		// A wrap of the cursor around the view's edges: where it was and where it was sent.
 		struct CursorWarp
@@ -74,16 +70,6 @@ namespace Strata
 		// confirmed move joins it as one step (0: the move did not start with a duplicate).
 		uint64_t m_DuplicateSerial = 0;
 		uint64_t m_DuplicateStepCount = 0;
-		// The last confirmed duplicate and move, which Shift+R repeats: its move, and the undo step and record count it left
-		// (the history must still end there).
-		struct Repeat
-		{
-			TransformDelta Delta;
-			TransformPivot Pivot = TransformPivot::Median;
-			uint64_t Serial = 0;
-			uint64_t RecordCount = 0;
-		};
-		std::optional<Repeat> m_Repeat;
 	};
 
 }

@@ -41,6 +41,7 @@ namespace Strata
 
 	class EditorContext;
 	class Scene;
+	class UndoStack;
 
 	// Where the Game view shows its image inside its area (UI units, relative to the area) and the pixels it renders.
 	// An empty RenderSize: nothing to render (an empty area).
@@ -253,6 +254,21 @@ namespace Strata
 		uint64_t GetRulersVersion() const { return m_RulersVersion; }
 		const std::map<AssetHandle, std::vector<ViewportRuler>>& GetSceneRulers() const { return m_SceneRulers; }
 
+		// The last confirmed duplicate and move (Shift+D), which Repeat Last (Blender's Shift+R, Edit > Repeat Last) repeats from
+		// any view: its move, its pivot, and the undo step and record count it left. It repeats only while the history still
+		// ends there (any other edit, an undo or a redo ends it): CanRepeat.
+		struct RepeatRecord
+		{
+			TransformDelta Delta;
+			TransformPivot Pivot = TransformPivot::Median;
+			uint64_t Serial = 0;
+			uint64_t RecordCount = 0;
+		};
+		const std::optional<RepeatRecord>& GetRepeat() const { return m_Repeat; }
+		void SetRepeat(const RepeatRecord& record) { m_Repeat = record; }
+		void ClearRepeat() { m_Repeat.reset(); }
+		bool CanRepeat(const UndoStack& undo) const;
+
 		// A pick of any view is pending.
 		bool IsPickPending() const;
 		// Once per frame: every view's finished pick.
@@ -331,6 +347,7 @@ namespace Strata
 		std::vector<ViewportRuler> m_Rulers;
 		std::map<AssetHandle, std::vector<ViewportRuler>> m_SceneRulers;
 		uint64_t m_RulersVersion = 0;
+		std::optional<RepeatRecord> m_Repeat;
 	};
 
 }

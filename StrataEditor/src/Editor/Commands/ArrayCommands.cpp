@@ -106,15 +106,15 @@ namespace Strata
 			"about the first entity's origin (around: origin) or the 3D cursor (around: cursor; a ring of columns). Prefab instances stay "
 			"instances of their prefab, references between the copied entities point within each copy, and each copy goes right after its "
 			"original's earlier copies under the same parent, named as entity.duplicate names them ('Post (1)'). Fails without a change for "
-			"an entity with nothing to measure when a gap is given, or when the scene would be full. Returns {id (the first copy), entities "
-			"(every copy's roots, copy by copy), count}.",
+			"an entity with nothing to measure when a gap is given, for a step that goes nowhere (a zero offset and no turn), or when the "
+			"scene would be full. Returns {id (the first copy), entities (every copy's roots, copy by copy), count}.",
 			ObjectSchema({
 				{ "entities", EntityArraySchema("The entities to copy; those below another listed one are copied with it") },
 				{ "count", IntegerSchema("How many copies to make (the originals stay where they are)", 1, c_MaxArrayCount) },
 				{ "offset", Vec3Schema("The step from one copy to the next in the world, in meters [x, y, z] (instead of gap)") },
 				{ "gap", NumberSchema("Instead of offset: the space between the copies' bounds along axis, in meters (0: touching; negative: "
 					"overlapping, by less than their size)") },
-				{ "axis", EnumSchema("The axis a gap lies along: the entities' own X, Y or Z (space local), or the world's; default x", { "x", "y", "z" }) },
+				{ "axis", EnumSchema("The axis a gap lies along: the entities' own X, Y or Z (space local), or the world's (Y is up); default x", { "x", "y", "z" }) },
 				{ "space", EnumSchema("The axes of a gap's bounds: local (the entities' own, the default) or world", { "local", "world" }) },
 				{ "rotation", Vec3Schema("The turn from one copy to the next, Euler angles in degrees [x, y, z] (as transforms give them)") },
 				{ "around", EnumSchema("What the rotation turns about: the first entity's origin (the default) or the 3D cursor", { "origin", "cursor" }) } },
@@ -146,8 +146,12 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters(error);
 				if (offset && gap)
 					return EditorCommandResult::InvalidParameters("Give 'offset' or 'gap', not both");
-				if (!offset && !gap && !rotation)
-					return EditorCommandResult::InvalidParameters("Give an 'offset', a 'gap' or a 'rotation': copies without one would all lie on the originals");
+				// A zero offset, and a turn that comes back to where it started (0 or 360 degrees), step nowhere.
+				const glm::quat turn = rotation ? Math::EulerDegreesToQuat(*rotation) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				const bool moves = gap.has_value() || (offset && *offset != glm::vec3(0.0f));
+				const bool turns = std::abs(turn.w) < 1.0f - 1e-7f;
+				if (!moves && !turns)
+					return EditorCommandResult::InvalidParameters("Give an 'offset', a 'gap' or a 'rotation' that is not zero: copies without one would all lie on the originals");
 
 				size_t entityCount = 0;
 				for (const Entity original : originals)
@@ -173,7 +177,6 @@ namespace Strata
 						return EditorCommandResult::InvalidParameters(fmt::format("'gap' must leave the copies apart: more than -{:g} m, their size along the axis", size));
 					step = layout->GetAxis(0, *axis) * (size + *gap);
 				}
-				const glm::quat turn = rotation ? Math::EulerDegreesToQuat(*rotation) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 				const glm::vec3 pivot = around == "cursor" ? context.GetSceneCursor().Position : glm::vec3(scene.GetWorldTransform(originals.front())[3]);
 
 				// Where every copy goes, before anything is made: a copy whose transform cannot be represented under its parent (a parent of

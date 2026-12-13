@@ -2003,7 +2003,9 @@ namespace Strata
 			return;
 		}
 
-		if (ImGui::BeginMenu("Edit"))
+		const bool editMenu = ImGui::BeginMenu("Edit");
+		UI::ItemProbe::Record("Menu.Edit");
+		if (editMenu)
 		{
 			const std::string undo = m_Context.GetUndoStack().GetUndoName();
 			const std::string redo = m_Context.GetUndoStack().GetRedoName();
@@ -2023,6 +2025,13 @@ namespace Strata
 				EditorActions::Paste(m_Context, m_Commands);
 			if (ImGui::MenuItem("Duplicate", KeymapInput::GetShortcutText(KeymapActions::c_Duplicate), false, selected && editable))
 				EditorActions::DuplicateSelection(m_Context, m_Commands);
+			// Blender's Shift+R, also for a keymap without that chord.
+			const bool repeatable = selected && editable && m_Context.GetViewport().CanRepeat(m_Context.GetUndoStack());
+			if (ImGui::MenuItem("Repeat Last (Duplicate and Move)", KeymapInput::GetShortcutText(KeymapActions::c_RepeatLast), false, repeatable))
+				EditorActions::RepeatLast(m_Context, m_Commands);
+			ImGui::SetItemTooltip("%s", repeatable ? "Duplicate the selection again and move the copies as far as the last Shift+D moved them"
+				: "Repeats a Shift+D duplicate and move right after it: duplicate and move something first");
+			UI::ItemProbe::Record("Menu.Edit.RepeatLast", repeatable);
 			if (ImGui::MenuItem("Rename", KeymapInput::GetShortcutText(KeymapActions::c_Rename), false, selected && editable))
 				RenameEntity(m_Context.GetPrimarySelection().GetUUID());
 			if (ImGui::MenuItem("Delete", KeymapInput::GetShortcutText(KeymapActions::c_Delete), false, selected && editable))
@@ -2062,7 +2071,8 @@ namespace Strata
 			ImGui::Separator();
 			// Copies of the selection in a row or a ring (entity.array), as Blender's Array modifier lays them out.
 			const bool canArray = m_Context.GetPrimarySelection().IsValid() && m_Context.AcceptsEditShortcuts();
-			if (ImGui::MenuItem("Array...", nullptr, false, canArray))
+			static const std::string arrayLabel = fmt::format("{}  Array...", Icons::Grid3X3); // Built once: the menu is drawn every frame it is open
+			if (ImGui::MenuItem(arrayLabel.c_str(), nullptr, false, canArray))
 				m_ArrayDialog.Open(m_Context.GetSelection());
 			UI::ItemProbe::Record("Menu.Entity.Array", canArray);
 			ImGui::EndMenu();

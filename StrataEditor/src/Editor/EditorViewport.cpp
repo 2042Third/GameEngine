@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/SceneBounds.h"
+#include "Editor/UndoStack.h"
 
 #include <Strata/Core/Assert.h>
 #include <Strata/Core/FileSystem.h>
@@ -503,6 +504,11 @@ namespace Strata
 	{
 		m_Rulers.clear();
 		m_RulersVersion++;
+	}
+
+	bool EditorViewport::CanRepeat(const UndoStack& undo) const
+	{
+		return m_Repeat && undo.GetLatestSerial() == m_Repeat->Serial && undo.GetRecordCount() == m_Repeat->RecordCount;
 	}
 
 	bool EditorViewport::RestoreSceneCamera(AssetHandle scene, std::vector<uint32_t>* outFrame)

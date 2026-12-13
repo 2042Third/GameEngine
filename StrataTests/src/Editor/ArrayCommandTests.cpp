@@ -215,5 +215,27 @@ TEST_SUITE("Editor.Array")
 		refused({ { "entities", { cube } }, { "count", 2 }, { "gap", 0.0 }, { "axis", "w" } }, "'axis'");
 		refused({ { "entities", { cube } }, { "count", 2 }, { "rotation", { 0.0, 10.0, 0.0 } }, { "around", "pivot" } }, "'around'");
 		refused({ { "entities", { empty } }, { "count", 2 }, { "gap", 0.0 } }, "Nothing to measure");
+		// A step that goes nowhere would stack every copy on the original.
+		refused({ { "entities", { cube } }, { "count", 2 }, { "offset", { 0.0, 0.0, 0.0 } } }, "that is not zero");
+		refused({ { "entities", { cube } }, { "count", 2 }, { "rotation", { 0.0, 0.0, 0.0 } } }, "that is not zero");
+		refused({ { "entities", { cube } }, { "count", 2 }, { "offset", { 0.0, 0.0, 0.0 } }, { "rotation", { 0.0, 360.0, 0.0 } } }, "that is not zero");
+	}
+
+	TEST_CASE("entity.array lays a gap along the entity's own Y, or along the world's Y through its turned bounds")
+	{
+		ArrayHarness harness("ArrayAxes");
+		// A plank 2 by 0.5 by 1, turned 90 degrees about Z: its own X points up the world's Y, its own Y along the world's -X.
+		const nlohmann::json plank = harness.CreateCube("Plank", glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 90.0f), glm::vec3(2.0f, 0.5f, 1.0f));
+		const nlohmann::json stacked = harness.Run("entity.array", { { "entities", { plank } }, { "count", 2 }, { "gap", 0.25 }, { "axis", "y" } });
+		REQUIRE(stacked["entities"].size() == 2);
+		// Along its own Y (the world's -X) by its own height plus the gap.
+		CHECK(Math::IsNearlyEqual(harness.GetPosition(stacked["entities"][0]), glm::vec3(-0.75f, 0.0f, 0.0f), 1e-5f));
+		CHECK(Math::IsNearlyEqual(harness.GetPosition(stacked["entities"][1]), glm::vec3(-1.5f, 0.0f, 0.0f), 1e-5f));
+		REQUIRE(harness.Context.Undo());
+
+		// Along the world's Y: its turned bounds are 2 tall there (its own X), so a step of 2.25 up.
+		const nlohmann::json world = harness.Run("entity.array", { { "entities", { plank } }, { "count", 1 }, { "gap", 0.25 }, { "axis", "y" }, { "space", "world" } });
+		REQUIRE(world["entities"].size() == 1);
+		CHECK(Math::IsNearlyEqual(harness.GetPosition(world["entities"][0]), glm::vec3(0.0f, 2.25f, 0.0f), 1e-5f));
 	}
 }

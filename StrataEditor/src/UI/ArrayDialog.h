@@ -16,9 +16,11 @@ namespace Strata
 	class EditorContext;
 
 	// Entity > Array...: copies of the selection in a row or around a point, through entity.array. The person gives the
-	// count, the step (an offset in the world, or a gap between the copies' bounds along an axis), the turn per copy and what
-	// it turns about (the first entity's origin or the 3D cursor). Make Array runs the command (one undo step) and closes;
-	// Cancel or Escape makes nothing. The entities are the selection when it opened. Draw it every frame.
+	// count, the step (an offset in the world, or a gap between the copies' bounds along an axis, the entities' own or the
+	// world's), the turn per copy and what it turns about (the first entity's origin or the 3D cursor); the axes carry Strata's
+	// names with the vertical marked ("Y (up)"), the vectors their X, Y and Z labels. Make Array runs the command (one undo
+	// step), selects the originals and their copies (G moves the row) and closes; Cancel or Escape makes nothing (Escape
+	// while a field is typed in only reverts the field). The entities are the selection when it opened. Draw it every frame.
 	class ArrayDialog
 	{
 	public:
