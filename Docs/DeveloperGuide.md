@@ -4001,9 +4001,11 @@ the simulation, the renderer, the editor and scripts build on.
     as at the origin), and a table of the emitters drawn. It requests each distinct texture once at High priority and
     reports it with its largest on-screen size (a flipbook's coordinates span the cells times the quad); an emitter whose
     texture is still loading or uploading is not drawn and counts pending, one whose texture is missing or failed draws
-    the soft dot (logged once). It asks the world for the renderer's `EffectsDensity` (`ParticleWorld::RequestDensity`:
-    the densest view of a device frame wins; rates scale, bursts do not). Lighting views other than the lit image and
-    Luminance draw no particles.
+    the soft dot (logged once). Without a texture the Renderer's Shape draws that dot or a puff (`ST_PARTICLE_PUFF`: three
+    octaves of value noise per particle seed, scrolled by its age, faded in between 8 and 24 pixels across so that small
+    particles keep the dot's coverage). It asks the world for the renderer's `EffectsDensity`
+    (`ParticleWorld::RequestDensity`: the densest view of a device frame wins; rates scale, bursts do not). Lighting views
+    other than the lit image and Luminance draw no particles.
   - `RecordCompute`: the simulation (stage `GPU.EffectsSimulate`), which runs whenever the scene has effects, drawn or
     not, so effects off screen keep living; then (stage `GPU.Effects`), for what is drawn, `VFX/Compact.comp` (count, scan, write: the live particles of
     drawn emitters inside the frustum, at most `c_MaxDrawnParticles`, with the indirect arguments and the live count),

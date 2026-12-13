@@ -26,6 +26,7 @@ struct ParticleViewConstants
 #define ST_PARTICLE_NO_TEXTURE 2u // Drawn as a soft disc instead of a texture
 #define ST_PARTICLE_NORMAL_MAP 4u // Lit with the normal map in ParticleViewEmitter::NormalMap
 #define ST_PARTICLE_GRAYSCALE  8u // The texture has one channel: its red is coverage, its color white
+#define ST_PARTICLE_PUFF      16u // With ST_PARTICLE_NO_TEXTURE: a puff that breaks up instead of the round dot
 
 struct ParticleViewEmitter
 {

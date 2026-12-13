@@ -337,6 +337,7 @@ namespace Strata::ParticleGPU
 
 	// GPURenderer::Flags.
 	constexpr uint32_t c_RendererNormalMap = 1u << 0; // The emitter has a normal map
+	constexpr uint32_t c_RendererPuff = 1u << 1;      // Without a texture it draws a puff, not a round dot (Renderer's Shape)
 
 	struct GPURenderer
 	{

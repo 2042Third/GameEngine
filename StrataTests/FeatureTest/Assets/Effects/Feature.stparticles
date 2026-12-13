@@ -501,6 +501,7 @@
 				],
 				"Renderer": {
 					"Mode": "Horizontal",
+					"Shape": "Puff",
 					"Pivot": [
 						0,
 						0.5

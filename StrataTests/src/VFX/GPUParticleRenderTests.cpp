@@ -13,6 +13,7 @@
 #include "Strata/VFX/ParticleValues.h"
 #include "Strata/VFX/ParticleWorld.h"
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/packing.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -965,6 +966,59 @@ TEST_SUITE("GPU.VFX.Render")
 			const float radiusSquared = 2.0f * (0.5f / halfPixels) * (0.5f / halfPixels);
 			CHECK(frame.At(c_Size / 2, c_Size / 2).r == doctest::Approx(100.0f * (1.0f - radiusSquared) * (1.0f - radiusSquared)).epsilon(0.01));
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Without a texture, Shape Puff breaks a large particle's dot into an uneven cloud and leaves a small one the dot")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f));
+		const auto render = [&](const char* shape, float size)
+		{
+			ParticleScene particles(MakeEffect({ { "Shape", shape } }));
+			particles.Add(glm::vec3(0.0f), size, glm::vec4(1.0f));
+			ScopedSimulation simulation(particles.Simulation);
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			return RenderSettledHDR(renderer, particles.SceneData, camera);
+		};
+		// About 33 pixels across: past c_PuffFullPixels, the whole puff.
+		const HDRFrame dot = render("Dot", 3.0f);
+		const HDRFrame puff = render("Puff", 3.0f);
+		// The dot's pixels at one distance from its center are alike; the puff's differ (its noise), and it covers no pixel
+		// the dot leaves dark (the noise only erodes the dot's falloff).
+		const float pixelsPerMeter = static_cast<float>(c_Size) * 0.5f / (5.0f * std::tan(glm::radians(30.0f)));
+		float dotLowest = 1e9f, dotHighest = 0.0f, puffLowest = 1e9f, puffHighest = 0.0f;
+		for (int angle = 0; angle < 16; angle++)
+		{
+			const float radians = glm::two_pi<float>() * static_cast<float>(angle) / 16.0f;
+			// 0.9 m out: 0.6 of the particle's radius, where the dot's coverage is about 0.4.
+			const glm::vec2 at = glm::vec2(c_Size * 0.5f) + 0.9f * pixelsPerMeter * glm::vec2(std::cos(radians), std::sin(radians));
+			const uint32_t x = static_cast<uint32_t>(at.x);
+			const uint32_t y = static_cast<uint32_t>(at.y);
+			dotLowest = std::min(dotLowest, dot.At(x, y).r);
+			dotHighest = std::max(dotHighest, dot.At(x, y).r);
+			puffLowest = std::min(puffLowest, puff.At(x, y).r);
+			puffHighest = std::max(puffHighest, puff.At(x, y).r);
+		}
+		CAPTURE(dotLowest);
+		CAPTURE(dotHighest);
+		CAPTURE(puffLowest);
+		CAPTURE(puffHighest);
+		CHECK(dotLowest > 0.0f);
+		CHECK(puffHighest - puffLowest > 3.0f * (dotHighest - dotLowest) + 2.0f);
+		for (uint32_t y = 0; y < c_Size; y++)
+		{
+			for (uint32_t x = 0; x < c_Size; x++)
+			{
+				if (dot.At(x, y).r == 0.0f)
+					CHECK(puff.At(x, y).r == 0.0f);
+			}
+		}
+		// About 3 pixels across: below c_PuffMinPixels a puff is the dot, bit for bit (noise would only shimmer there).
+		CHECK(render("Puff", 0.3f).Image.Pixels == render("Dot", 0.3f).Image.Pixels);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

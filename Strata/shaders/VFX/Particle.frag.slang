@@ -4,13 +4,14 @@
 #include "VFX/Particle.slang"
 
 // The particles' pixels (VFX/Particle.slang), premultiplied: (color * a, a * (1 - blend)) over ONE, ONE_MINUS_SRC_ALPHA, so
-// blend 0 is alpha blending and 1 additive. The texture's frame (or two, blended), its coverage faded against the scene's
-// depth (soft particles); emission in nits times the color, texture and the instance's brightness; lit particles add their
-// albedo under the ambient cube and the sun (Include/ParticleLighting.slang) along a normal from the quad (a sphere's by the
-// curvature, or the normal map's). The fog of the particle's center dims its light and adds the in-scattered light in
-// proportion to what it covers, so additive sparks add no fog of their own. Pre-exposed like every writer of the HDR target.
-// The second target is the reactive mask (SceneEffect.h, maximum blend): the additive share of what a particle adds, by its
-// exposed luminance, so temporal anti-aliasing shows sparks from the current frame instead of averaging them away.
+// blend 0 is alpha blending and 1 additive. The texture's frame (or two, blended; without a texture a soft dot or a puff),
+// its coverage faded against the scene's depth (soft particles); emission in nits times the color, texture and the
+// instance's brightness; lit particles add their albedo under the ambient cube and the sun (Include/ParticleLighting.slang)
+// along a normal from the quad (a sphere's by the curvature, or the normal map's). The fog of the particle's center dims its
+// light and adds the in-scattered light in proportion to what it covers, so additive sparks add no fog of their own.
+// Pre-exposed like every writer of the HDR target. The second target is the reactive mask (SceneEffect.h, maximum blend):
+// the additive share of what a particle adds, by its exposed luminance, so temporal anti-aliasing shows sparks from the
+// current frame instead of averaging them away.
 
 // 1 / the pre-exposed luminance of added light at which a pixel is fully reactive: about an exposed luminance of 1, the
 // pre-exposure running about two stops under the exposure (SceneRenderer::c_PreExposureHeadroomStops).
@@ -35,6 +36,47 @@ float4 SampleFrame(Texture2D<float4> texture, float4 frame, float2 uv)
 	return texture.SampleLevel(u_LinearClampSampler, clamp(coordinates, frame.xy + margin, frame.xy + frame.zw - margin), level);
 }
 
+// A puff's noise (Hoskins' hash without sine, value noise of three octaves): about 0.5 on average, in [0, 1].
+float PuffHash(float2 position)
+{
+	float3 p3 = frac(float3(position.x, position.y, position.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+float PuffValueNoise(float2 position)
+{
+	float2 cell = floor(position);
+	float2 t = position - cell;
+	t = t * t * (3.0 - 2.0 * t);
+	float a = PuffHash(cell);
+	float b = PuffHash(cell + float2(1.0, 0.0));
+	float c = PuffHash(cell + float2(0.0, 1.0));
+	float d = PuffHash(cell + float2(1.0, 1.0));
+	return lerp(lerp(a, b, t.x), lerp(c, d, t.x), t.y);
+}
+
+// The coverage of a puff at `uv` across its quad: a cone from its center eroded by noise of the particle's own (`seed`), whose
+// octaves drift apart over its life (`lifeShare`), so that its edge reaches from under half to nearly all of the quad's
+// radius and its inside is uneven, turning with its rotation (the quad's axes turn). It covers nothing the soft dot leaves
+// out (the dot covers the whole disc). Puffs fewer than c_PuffMinPixels across draw the plain dot: noise there would only
+// shimmer.
+static const float c_PuffMinPixels = 8.0;
+static const float c_PuffFullPixels = 24.0;
+
+float GetPuffCoverage(float2 uv, float seed, float lifeShare)
+{
+	float2 position = uv * 3.0 + seed * float2(37.0, 71.0);
+	float noise = 0.5 * PuffValueNoise(position + float2(0.0, lifeShare * 1.5))
+		+ 0.3 * PuffValueNoise(position * 2.03 + float2(lifeShare * 1.1, 0.0))
+		+ 0.2 * PuffValueNoise(position * 4.07 - lifeShare * 0.8);
+	// The octaves' sum stays near 0.5: stretched back toward [0, 1] so that the edge varies.
+	noise = saturate((noise - 0.5) * 2.2 + 0.5);
+	float cone = saturate(1.0 - length(uv * 2.0 - 1.0));
+	float density = saturate(cone * 1.6 - (1.0 - noise));
+	return density * density * (3.0 - 2.0 * density);
+}
+
 float4 SampleTexture(uint slot, float4 frame, float2 uv, uint flags)
 {
 	float4 value = SampleFrame(u_Textures[NonUniformResourceIndex(slot)], frame, uv);
@@ -48,10 +90,17 @@ ParticleOutput main(ParticleVertex input)
 	float4 texel;
 	if ((flags & ST_PARTICLE_NO_TEXTURE) != 0u)
 	{
-		// No texture: a soft round dot.
+		// No texture: a soft round dot, or a puff (its width in pixels from the UV's rate; computed before any discard).
 		float2 offset = input.UV * 2.0 - 1.0;
 		float falloff = saturate(1.0 - dot(offset, offset));
 		texel = float4(1.0, 1.0, 1.0, falloff * falloff);
+		if ((flags & ST_PARTICLE_PUFF) != 0u)
+		{
+			float pixelsAcross = 1.0 / max(max(fwidth(input.UV.x), fwidth(input.UV.y)), 1e-6);
+			float puff = saturate((pixelsAcross - c_PuffMinPixels) / (c_PuffFullPixels - c_PuffMinPixels));
+			if (puff > 0.0)
+				texel.a = lerp(texel.a, GetPuffCoverage(input.UV, input.Shape.y, input.Shape.z), puff);
+		}
 	}
 	else
 	{
@@ -100,7 +149,7 @@ ParticleOutput main(ParticleVertex input)
 		else
 		{
 			// A sphere's normal, flattened toward the face by 1 - curvature.
-			float2 sphere = offset * input.Curvature;
+			float2 sphere = offset * input.Shape.x;
 			local = float3(sphere, sqrt(saturate(1.0 - dot(sphere, sphere))));
 		}
 		float3 normal = normalize(input.AxisX * local.x + input.AxisY * local.y + input.Facing * local.z);

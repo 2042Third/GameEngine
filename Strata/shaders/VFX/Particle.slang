@@ -33,7 +33,8 @@ struct ParticleVertex
 	[[vk::location(12)]] nointerpolation float4 Albedo : TEXCOORD12; // rgb: lit particles' albedo, w: 1 when lit
 	[[vk::location(13)]] nointerpolation float3 Transmittance : TEXCOORD13; // The fog between the particle and the camera
 	[[vk::location(14)]] nointerpolation float3 Inscattering : TEXCOORD14;
-	[[vk::location(15)]] nointerpolation float Curvature : TEXCOORD15;
+	// x: lit particles' curvature, y: the particle's own seed in [0, 1) (its puff's noise), z: its age over its lifetime, w: 0
+	[[vk::location(15)]] nointerpolation float4 Shape : TEXCOORD15;
 };
 
 #endif

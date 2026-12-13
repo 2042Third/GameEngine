@@ -1237,7 +1237,10 @@ namespace Strata
 			"a texture; blending from alpha (0) to additive (1); unlit emission in nits or lit by the scene. Every emitter has it.", true, 0, {
 				EnumField("Mode", { "Billboard", "Stretched", "Horizontal", "Vertical" }, "Billboard",
 					"Billboard: faces the camera. Stretched: along its screen velocity. Horizontal: flat. Vertical: upright"),
-				AssetField("Texture", AssetType::Texture, "Base color and alpha (a flipbook's grid of frames); none: a soft round dot"),
+				AssetField("Texture", AssetType::Texture, "Base color and alpha (a flipbook's grid of frames); none: the Shape"),
+				EnumField("Shape", { "Dot", "Puff" }, "Dot",
+					"Without a texture. Dot: a soft round dot. Puff: a soft puff whose edge and density break up with noise of each particle's own, "
+					"turning with its rotation and churning over its life (smoke, dust, flames)"),
 				AssetField("NormalMap", AssetType::Texture, "Lit particles' normals (else a sphere's)"),
 				FloatField("Blend", 0.0f, 0.0f, 1.0f, "0: alpha blending (smoke). 1: additive (sparks, flames). Between: both"),
 				EnumField("Lighting", { "Unlit", "Lit" }, "Unlit", "Unlit: emission only. Lit: the scene's light on Albedo, plus emission"),
@@ -1258,6 +1261,8 @@ namespace Strata
 				renderer.Mode = read.Enum("Mode");
 				renderer.Lighting = read.Enum("Lighting");
 				renderer.Flags = static_cast<uint64_t>(ParticleFields::GetAsset(read.Fields, read.Descriptor, "NormalMap")) != 0 ? c_RendererNormalMap : 0u;
+				if (read.Enum("Shape") == 1)
+					renderer.Flags |= c_RendererPuff;
 				renderer.SortBias = static_cast<int32_t>(read.Int("SortBias"));
 				renderer.Albedo = read.Vector3("Albedo");
 				renderer.Blend = read.Float("Blend");

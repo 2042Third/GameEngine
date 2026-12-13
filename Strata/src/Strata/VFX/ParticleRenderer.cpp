@@ -35,6 +35,7 @@ namespace Strata
 		constexpr uint32_t c_EmitterNoTexture = 1u << 1;
 		constexpr uint32_t c_EmitterNormalMap = 1u << 2;
 		constexpr uint32_t c_EmitterGrayscale = 1u << 3;
+		constexpr uint32_t c_EmitterPuff = 1u << 4;
 
 		// VFX/Compact.comp's group, its arguments' layout and push constants.
 		constexpr uint32_t c_CompactGroup = 256;
@@ -360,9 +361,11 @@ namespace Strata
 			const float cells = (emitterParams.ModuleFlags & ParticleGPU::c_ModuleFlipbook) != 0
 				? static_cast<float>(std::max({ emitterParams.Flipbook.Columns, emitterParams.Flipbook.Rows, 1u })) : 1.0f;
 			ViewEmitter& view = m_ViewEmitters[index];
+			// Without a texture (none, or one that will not load): the Shape, a dot or a puff.
+			const uint32_t untextured = c_EmitterDrawn | c_EmitterNoTexture | ((emitterParams.Renderer.Flags & ParticleGPU::c_RendererPuff) != 0 ? c_EmitterPuff : 0u);
 			if (static_cast<uint64_t>(handles.Texture) == 0)
 			{
-				view.Flags = c_EmitterDrawn | c_EmitterNoTexture;
+				view.Flags = untextured;
 			}
 			else
 			{
@@ -370,7 +373,7 @@ namespace Strata
 				if (texture->State == TextureState::Pending)
 					continue;
 				if (texture->State == TextureState::Unusable)
-					view.Flags = c_EmitterDrawn | c_EmitterNoTexture;
+					view.Flags = untextured;
 				else
 				{
 					view.Flags = c_EmitterDrawn | (texture->Grayscale ? c_EmitterGrayscale : 0u);

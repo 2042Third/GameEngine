@@ -57,6 +57,8 @@ ParticleVertex main(int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_
 	output.Albedo = float4(params.Renderer.Albedo, params.Renderer.Lighting == ST_PARTICLE_LIT ? 1.0 : 0.0);
 	output.Transmittance = lighting.Transmittance;
 	output.Inscattering = lighting.Inscattering;
-	output.Curvature = saturate(params.Renderer.Curvature);
+	float seed = float(ParticlePCGHash(ParticlePCGHash(emitter.Seed) ^ particle.SpawnIndex) >> 8u) * (1.0 / 16777216.0);
+	float lifeShare = particle.Lifetime > 0.0 ? saturate(quad.Age / particle.Lifetime) : 1.0;
+	output.Shape = float4(saturate(params.Renderer.Curvature), seed, lifeShare, 0.0);
 	return output;
 }
