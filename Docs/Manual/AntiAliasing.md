@@ -86,6 +86,9 @@ beside the spots for a few frames.
   no ghost on the wall behind it.
 - **Transparent Weight** (Sharp) helps transparent surfaces, which have no motion of their own: without it a moving
   glass pane or particle drags its image behind it.
+- **Particles** are drawn without the jitter, so they look alike with TAA on and off. Bright additive ones (sparks,
+  embers) mark their pixels so that TAA shows them from the current frame: a moving spark keeps its light and leaves
+  no trail, under every preset.
 
 ## Presets
 

@@ -22,6 +22,8 @@ Texture2D<float4> u_Depth : register(t23);
 Texture2D<float4> u_Velocity : register(t24);
 Texture2D<float4> u_History : register(t25);
 StructuredBuffer<float> u_Exposure : register(t26);
+// The effects' reactive mask (SceneEffect.h): how much of the pixel the current frame alone should show (additive particles).
+Texture2D<float4> u_Reactive : register(t30);
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_History : register(u0);
 
 struct TemporalParameters
@@ -39,6 +41,8 @@ struct TemporalParameters
 	float PreviousDepthOffset;   // dot(camera position - the previous camera's, PreviousForward.xyz)
 	float ResampleWeight;        // The current frame's least weight halfway between the history's texels; 0 = off
 	float4 PreviousForward;        // xyz: the previous camera's forward; w: the depth scale of the rejection's margin
+	uint ReactiveMask;             // 1: the current frame weighs at least u_Reactive's value (effects wrote it this frame)
+	uint3 Padding;
 };
 [[vk::push_constant]] ConstantBuffer<TemporalParameters> u_Temporal;
 
@@ -263,6 +267,10 @@ void st_Main()
 					coverage = GetTransparentCoverage(pixel, size);
 				weight = max(weight, min(1.0, 2.0 * coverage) * u_Temporal.TransparentWeight);
 			}
+			// What effects marked reactive (sparks: small, bright and moving, which the luminance weights below would average
+			// away against a history that never held them) shows from this frame.
+			if (u_Temporal.ReactiveMask != 0u)
+				weight = max(weight, u_Reactive.Load(int3(pixel, 0)).r);
 			float currentWeight = weight / (1.0 + Luminance(current) * exposure);
 			float historyWeight = (1.0 - weight) / (1.0 + Luminance(max(history, float3(0.0))) * exposure);
 			result = (current * currentWeight + history * historyWeight) / max(currentWeight + historyWeight, 1e-6);

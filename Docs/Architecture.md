@@ -941,6 +941,8 @@ The renderer's stages, registered by `RegisterRendererModule` (`RendererGPUStage
 | `GPU.ScreenShadows` | the sun's screen-space shadow mask, its blur and contact shadows when a Custom quality draws them, between `GPU.Prepass` and `GPU.AO` (frames with a shadowed sun) |
 | `GPU.RadianceCascades` | global illumination: the voxel clipmap's voxelization of what changed (frames that want GI), between `GPU.AO` and `GPU.Reflections` |
 | `GPU.Reflections` | reflection probes' conversions and the screen-space reflections' trace (at Spatial and SpatialHigh with their resolve; their color copy for the next frame is in `GPU.Transparent`), between `GPU.AO` and `GPU.Opaque` |
+| `GPU.Effects` | particle effects' compute work (`ParticleRenderer`, registered by `RegisterVFXModule`): the simulation (frames with effects), the compaction of what each view draws, the depth sort and the particles' lighting (frames with effects in view), between `GPU.Reflections` and `GPU.Opaque` |
+| `GPU.EffectsDraw` | the particles' draw into the HDR target and the reactive mask temporal anti-aliasing reads, after the transparent pass's blended submeshes |
 | `GPU.TAA` | the motion history's copy (`Scene/MotionCopy.comp`) and the temporal anti-aliasing resolve |
 | `GPU.MotionBlur` | the motion blur's tile maxima, their neighborhoods and its gather (`PostProcess/MotionBlur*.comp`) |
 | `GPU.DepthOfField` | depth of field's half-resolution circles of confusion, near-field tiles, gather and composite (`PostProcess/DepthOfField*.comp`; timed before the motion blur) |

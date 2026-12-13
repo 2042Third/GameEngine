@@ -3789,6 +3789,50 @@ the simulation, the renderer, the editor and scripts build on.
   its stage after each hook. A frame with no pass registered costs one empty-list check (`GPU.SceneEffect` checks the
   order, a pass's real work in the frame, probe captures, two renderers and two passes, and that a no-op pass leaves
   the image unchanged).
+- **Particle rendering** is `ParticleRenderer` (`VFX/ParticleRenderer.*`), the effect pass `RegisterVFXModule` registers
+  ("VFX.Particles"). The GPU simulation hands it the scene's buffers through `IParticleSimulation`
+  (`ParticleRenderer::SetSimulation`; without one nothing draws). `ParticleSceneBuffers::Instances` is indexed by
+  `GPUInstance::Index` (the slot `GPUEmitter::Instance` names; `InstanceCount` the highest slot plus one), and local-space
+  particles are relative to the effect's position, in its frame (rotation and scale). Per view:
+  - `Prepare` culls instances on the CPU against the unjittered frustum and the component's `CullDistance` (else the
+    asset's; measured to the bounds' nearest point), by `ParticleWorld::GetCullBounds`: the asset's bounds at the latest
+    pose, for world-space effects swept over the poses of their latest particle lifetime, so a trail left behind stays
+    drawn. It uploads each drawn instance's origin and drawn pose (`ParticleWorld::GetDrawnPose`, between the latest step's
+    poses by the step alpha, as entities are drawn) relative to the camera, subtracted in double (effects 100 km out draw
+    as at the origin), and a table of the emitters drawn. It requests each distinct texture once at High priority and
+    reports it with its largest on-screen size (a flipbook's coordinates span the cells times the quad); an emitter whose
+    texture is still loading or uploading is not drawn and counts pending, one whose texture is missing or failed draws
+    the soft dot (logged once). It asks the world for the renderer's `EffectsDensity` (`ParticleWorld::RequestDensity`:
+    the densest view of a device frame wins; rates scale, bursts do not). Lighting views other than the lit image and
+    Luminance draw no particles.
+  - `RecordCompute` (stage `GPU.Effects`): the simulation, which runs whenever the scene has effects, drawn or not, so
+    effects off screen keep living; then, for what is drawn, `VFX/Compact.comp` (count, scan, write: the live particles of
+    drawn emitters inside the frustum, at most `c_MaxDrawnParticles`, with the indirect arguments and the live count),
+    `ParticleSort` (a port of FidelityFX Parallel Sort, MIT: eight 4-bit passes of a stable radix sort driven by indirect
+    arguments, with groupshared scans instead of wave operations, which the shader capability list does not allow; made
+    on first use) on keys of the sort bias and the quantized logarithmic view depth (far first), and
+    `VFX/ParticleLight.comp`, which lights each lit particle once (`Include/ParticleLighting.slang`: an ambient cube of
+    the probes' irradiance or the sky, joined with global illumination's field at cascade 0 in frames that have one,
+    times `AmbientScale`; the clustered point, spot and rect lights with their shadows, a rect light as a point of its
+    luminance times its area toward its lit side; the sun's visibility at the quad's four corners through
+    `SampleDirectionalShadow`, through wrapped diffuse and a Henyey-Greenstein lobe that peaks when the camera looks
+    toward the sun through the particle; height fog and aerial perspective at the particle).
+  - `DrawTranslucent` (stage `GPU.EffectsDraw`): one indirect draw of six vertices per particle, placed with the
+    unjittered view-projection (particles look alike with TAA on and off), premultiplied (`One`, `InvSrcAlpha`): a `Blend`
+    of 0 is alpha blending, 1 additive. The HDR target's alpha takes the coverage (`Zero`, `InvSrcAlpha`) as the blended
+    submeshes leave it, so temporal anti-aliasing weighs the current frame by it; additive light writes the effect
+    framebuffer's second target, the reactive mask (`SceneEffectFrame::TranslucentFramebuffer`, R8, maximum blend), by
+    its exposed luminance, and the TAA resolve shows masked pixels from the current frame (`TemporalParameters::
+    ReactiveMask`, set only in frames whose effects drew: other frames resolve bit for bit as before), so moving sparks
+    keep their light and leave no trail. Quads smaller than about 1.5 pixels widen and lower their coverage to keep their
+    light (a stretched quad by its streak's widening alone). Soft particles read the scene depth, the camera fade is per
+    particle, and the fragment entry reads the bindless table (the Metal conversion's `c_KnownFailures` lists it).
+  Memory per view: about 21 MiB at the 2^18 drawn-particle cap (keys, payloads, the sort's scratch and the lighting
+  records), made when a view first draws effects. Statistics: `SceneRendererStats::Effects` (instances, drawn instances
+  and pending textures of the frame; alive, drawn and culled particles read back frames later). `GPU.VFX.Render` checks
+  the sort, exact pixels of the blends, the fades, stretching, flipbooks, the lights, local space, trails, culling, TAA
+  with still and moving sparks, missing textures, the cells' edges, the density and 100 km; `VFX.Contract` the Slang mirror of
+  the layouts member by member; `VFX.World` the drawn poses and swept bounds.
 - **Frozen layouts.** `ParticleSceneGPU.h` holds the structured buffers' layouts (`GPUParticle` 80 bytes,
   `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
   `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
@@ -5870,6 +5914,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
 | `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
+| `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
@@ -5914,7 +5959,6 @@ lights, Post Process and the sky), and never a resolution below the output's.
   reports it once, and is tried at the requested size again by the next resize or change of that knob.
 - **Single images release their cascades:** a zero viewport (a capture renderer between pictures, the editor's hidden
   Game view) releases them with the render targets; thumbnails keep one 1024-texel layer. A minimized window keeps
-| `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
   them, as it keeps its render targets: the application skips its frames, so no zero viewport reaches its renderers.
 - **Who follows what:** games follow their graphics options (`IGameGraphics`, below: the project's section, the
   players' choices over it and `StrataRuntime --quality <low|medium|high|ultra>` over both), else the project's section
@@ -9251,7 +9295,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   (`GPU.Volumetric` after `GPU.Shadows`; `GPU.RadianceCascades` after `GPU.AO` is global illumination's, registered; debug
   views after `albedo`: `voxels`, then `gi`, `open` and `probes` with the GI's later stages).
 - Register a module's GPU stages when the module registers (`RegisterRendererModule` registers `RendererGPUStages`), so they
-  exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`), and so are the CPU stages its passes
+  exist before a perf log writes its header (`GPU.UI` by `RegisterGameUIModule`, `GPU.Effects` and `GPU.EffectsDraw` by
+  `RegisterVFXModule`), and so are the CPU stages its passes
   time (`Render.UI`): a stage `ST_PROFILE_STAGE` first registers in a frame after the header gets no column; a stage of a
   program that only some programs have (`GPU.ImGui`) registers where it is first used.
 - An overlay pass (`ISceneOverlayPass`) times its draws with the renderer's timer, `SceneOverlayFrame::GPUTimer`:

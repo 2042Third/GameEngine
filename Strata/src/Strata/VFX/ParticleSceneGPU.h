@@ -101,7 +101,10 @@ namespace Strata::ParticleGPU
 	enum class SimulationSpace : uint32_t
 	{
 		World = 0, // Particles stay where they were spawned when the effect moves
-		Local      // Particles move with the effect (stored in its frame: GPUInstance's rotation and scale)
+		// Particles move with the effect: positions and velocities in its frame, relative to its position and before its rotation
+		// and scale (a particle at 0 is at the effect's position). Renderers place them by the effect's drawn pose
+		// (ParticleWorld::GetDrawnPose); GPUInstance carries the step's end rotation and scale for the simulation.
+		Local
 	};
 
 	// GPUSimulation::Flags.
@@ -568,8 +571,12 @@ namespace Strata::ParticleGPU
 		nvrhi::IBuffer* Particles = nullptr;  // GPUParticle[PoolCapacity]
 		nvrhi::IBuffer* Emitters = nullptr;   // GPUEmitter[EmitterCount]
 		nvrhi::IBuffer* Params = nullptr;     // GPUEmitterParams[ParamCount]
-		nvrhi::IBuffer* Instances = nullptr;  // GPUInstance[InstanceCount], as of the latest simulated step
-		nvrhi::IBuffer* Parameters = nullptr; // glm::vec4[InstanceCount * c_MaxParameters]
+		// GPUInstance[InstanceCount] as of the latest simulated step, indexed by slot (GPUInstance::Index, which GPUEmitter::Instance
+		// names): the step record's dense list scattered to its slots, InstanceCount the highest slot plus one; entries of slots
+		// without a stepped instance are unused.
+		nvrhi::IBuffer* Instances = nullptr;
+		// glm::vec4[the step's instances * c_MaxParameters]: dense, in the step record's order (GPUInstance::ParameterBase).
+		nvrhi::IBuffer* Parameters = nullptr;
 		nvrhi::IBuffer* Curves = nullptr;     // float[CurveRows * c_CurveSamples]
 		nvrhi::IBuffer* Gradients = nullptr;  // glm::vec4[GradientRows * c_CurveSamples]
 		uint32_t PoolCapacity = 0;

@@ -29,7 +29,8 @@ namespace Strata
 			.Property("Tint", &ParticleSystemComponent::Tint, WithTooltip(Color(), "Multiplies every particle's color (linear) and alpha"))
 			.Property("Brightness", &ParticleSystemComponent::Brightness, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Multiplies every particle's emission"))
 			.Property("CullDistance", &ParticleSystemComponent::CullDistance,
-				WithTooltip(Range(0.0f, c_Unbounded, 1.0f), "Meters from the camera beyond which it neither simulates nor draws; 0: the effect's own"))
+				WithTooltip(Range(0.0f, c_Unbounded, 1.0f), "Meters from the camera (its bounds' nearest point) beyond which views draw none of it; it keeps simulating, so it "
+					"returns as it would have been. 0: the effect's own"))
 			.EnumProperty("StopAction", &ParticleSystemComponent::StopAction,
 				{ { "None", 0, "None" }, { "Deactivate", 1, "Deactivate" }, { "Destroy", 2, "Destroy" } },
 				{ .Tooltip = "What happens to the entity once the effect has finished (looping effects finish only once stopped): nothing, "
