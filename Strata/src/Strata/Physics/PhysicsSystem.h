@@ -97,8 +97,8 @@ namespace Strata
 		// The simulation backing this system; nullptr while not running or while the scene has no physics components.
 		PhysicsWorld* GetWorld() { return m_World.get(); }
 		const PhysicsWorld* GetWorld() const { return m_World.get(); }
-		// A joint's state and frames as of the last update, for drawing (GetJointState and GetJointFrames without applying
-		// the pending changes first).
+		// A joint's state and frames as of the last update, for drawing: GetJointState and GetJointFrames without applying the
+		// pending changes first, and the state without its readings (Value, Speed, Force and Torque stay 0).
 		std::optional<PhysicsJointReading> PeekJointState(entt::entity joint) const;
 		std::optional<PhysicsJointFrames> PeekJointFrames(entt::entity joint) const;
 

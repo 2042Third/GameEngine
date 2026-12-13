@@ -17,12 +17,14 @@
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Physics/PhysicsJointComponents.h>
 #include <Strata/Physics/PhysicsSystem.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneDocumentWriter.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <nlohmann/json.hpp>
 
@@ -154,6 +156,39 @@ TEST_SUITE("Editor.World")
 		editor.Frames(1);
 		CHECK(editor.Run("physics.stats") == nlohmann::json { { "running", false } });
 		CHECK(editor.Run("editor.status")["play"]["running"].is_null());
+	}
+
+	TEST_CASE("physics.stats counts the running game's joints by state, with its grabs, creations and in-place edits")
+	{
+		PhysicsEditor editor(4);
+		Scene& edited = *editor.Context().GetActiveScene();
+		// One joint per state: active, pending (its Body B does not exist), disabled, and one broken once playing.
+		const auto addHinge = [&](const std::string& name, uint32_t box) -> HingeJointComponent&
+		{
+			Entity joint = edited.CreateEntity(name);
+			edited.SetParent(joint, edited.FindEntityByName("Box " + std::to_string(box)));
+			return joint.AddComponent<HingeJointComponent>();
+		};
+		addHinge("Active Hinge", 0);
+		addHinge("Pending Hinge", 1).BodyB = UUID(424242);
+		addHinge("Disabled Hinge", 2).Enabled = false;
+		addHinge("Broken Hinge", 3);
+		editor.Run("play.start");
+		editor.Frames(3);
+
+		Scene& game = *editor.Context().GetActiveScene();
+		IJointControl* joints = game.GetService<IJointControl>();
+		REQUIRE(joints);
+		REQUIRE(joints->BreakJoint(game.FindEntityByName("Broken Hinge")));
+		REQUIRE(joints->Grab(game.FindEntityByName("Box 0"), glm::vec3(-10.0f, 0.5f, 0.0f), 0.0f, false) != 0);
+		Entity active = game.FindEntityByName("Active Hinge");
+		active.GetComponent<HingeJointComponent>().UseMotor = true;
+		active.MarkModified<HingeJointComponent>();
+		editor.Frames(1);
+		CHECK(editor.Run("physics.stats")["joints"] == nlohmann::json { { "total", 4 }, { "active", 1 }, { "pending", 1 }, { "broken", 1 },
+			{ "disabled", 1 }, { "grabs", 1 }, { "created", 2 }, { "editedInPlace", 1 } });
+		editor.Run("play.stop");
+		editor.Frames(1);
 	}
 
 	TEST_CASE("physics.setDetailedStats has every step read box3d's counters, and the Streaming panel's check box runs it")

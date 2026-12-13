@@ -2775,6 +2775,18 @@
 			"Properties": [
 				{
 					"AssetFilter": 0,
+					"DisplayName": "Enabled",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Enabled",
+					"Speed": 0.0,
+					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
 					"DisplayName": "Body A",
 					"EnumValues": [],
 					"Flags": 0,
@@ -2807,54 +2819,6 @@
 					"Name": "CollideConnected",
 					"Speed": 0.0,
 					"Tooltip": "Whether Body A and Body B collide with each other",
-					"Type": "Bool"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Breakable",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "Breakable",
-					"Speed": 0.0,
-					"Tooltip": "Whether the joint breaks when it has to hold more than Break Force or Break Torque",
-					"Type": "Bool"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Break Force",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 1000000000.0,
-					"Min": 0.0,
-					"Name": "BreakForce",
-					"Speed": 10.0,
-					"Tooltip": "Newtons",
-					"Type": "Float"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Break Torque",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 1000000000.0,
-					"Min": 0.0,
-					"Name": "BreakTorque",
-					"Speed": 10.0,
-					"Tooltip": "Newton-meters",
-					"Type": "Float"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Enabled",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "Enabled",
-					"Speed": 0.0,
-					"Tooltip": "Off removes the joint from the simulation; on creates it again",
 					"Type": "Bool"
 				},
 				{
@@ -2904,52 +2868,6 @@
 					"Speed": 0.009999999776482582,
 					"Tooltip": "Damping ratio: 1 is critical (no overshoot), below it the spring swings",
 					"Type": "Float"
-				}
-			]
-		},
-		{
-			"Category": "Physics",
-			"Description": "Body B turns about the joint entity's local Y axis on Body A: a door, a lever, a wheel on an axle",
-			"DisplayName": "Hinge Joint",
-			"Extra": false,
-			"Flags": 0,
-			"Name": "HingeJoint",
-			"Properties": [
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body A",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyA",
-					"Speed": 0.0,
-					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body B",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyB",
-					"Speed": 0.0,
-					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Collide Connected",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "CollideConnected",
-					"Speed": 0.0,
-					"Tooltip": "Whether Body A and Body B collide with each other",
-					"Type": "Bool"
 				},
 				{
 					"AssetFilter": 0,
@@ -2986,7 +2904,17 @@
 					"Speed": 10.0,
 					"Tooltip": "Newton-meters",
 					"Type": "Float"
-				},
+				}
+			]
+		},
+		{
+			"Category": "Physics",
+			"Description": "Body B turns about the joint entity's local Y axis on Body A: a door, a lever, a wheel on an axle",
+			"DisplayName": "Hinge Joint",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "HingeJoint",
+			"Properties": [
 				{
 					"AssetFilter": 0,
 					"DisplayName": "Enabled",
@@ -2997,6 +2925,42 @@
 					"Name": "Enabled",
 					"Speed": 0.0,
 					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body A",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyA",
+					"Speed": 0.0,
+					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body B",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyB",
+					"Speed": 0.0,
+					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Collide Connected",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "CollideConnected",
+					"Speed": 0.0,
+					"Tooltip": "Whether Body A and Body B collide with each other",
 					"Type": "Bool"
 				},
 				{
@@ -3130,52 +3094,6 @@
 					"Speed": 1.0,
 					"Tooltip": "Newton-meters that resist turning while the motor is off",
 					"Type": "Float"
-				}
-			]
-		},
-		{
-			"Category": "Physics",
-			"Description": "Body B slides along the joint entity's local Y axis on Body A without turning: a lift, a sliding door, a piston",
-			"DisplayName": "Slider Joint",
-			"Extra": false,
-			"Flags": 0,
-			"Name": "SliderJoint",
-			"Properties": [
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body A",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyA",
-					"Speed": 0.0,
-					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body B",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyB",
-					"Speed": 0.0,
-					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Collide Connected",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "CollideConnected",
-					"Speed": 0.0,
-					"Tooltip": "Whether Body A and Body B collide with each other",
-					"Type": "Bool"
 				},
 				{
 					"AssetFilter": 0,
@@ -3212,7 +3130,17 @@
 					"Speed": 10.0,
 					"Tooltip": "Newton-meters",
 					"Type": "Float"
-				},
+				}
+			]
+		},
+		{
+			"Category": "Physics",
+			"Description": "Body B slides along the joint entity's local Y axis on Body A without turning: a lift, a sliding door, a piston",
+			"DisplayName": "Slider Joint",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "SliderJoint",
+			"Properties": [
 				{
 					"AssetFilter": 0,
 					"DisplayName": "Enabled",
@@ -3223,6 +3151,42 @@
 					"Name": "Enabled",
 					"Speed": 0.0,
 					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body A",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyA",
+					"Speed": 0.0,
+					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body B",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyB",
+					"Speed": 0.0,
+					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Collide Connected",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "CollideConnected",
+					"Speed": 0.0,
+					"Tooltip": "Whether Body A and Body B collide with each other",
 					"Type": "Bool"
 				},
 				{
@@ -3356,6 +3320,42 @@
 					"Speed": 1.0,
 					"Tooltip": "Newtons that resist sliding while the motor is off",
 					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Breakable",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Breakable",
+					"Speed": 0.0,
+					"Tooltip": "Whether the joint breaks when it has to hold more than Break Force or Break Torque",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Break Force",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000000.0,
+					"Min": 0.0,
+					"Name": "BreakForce",
+					"Speed": 10.0,
+					"Tooltip": "Newtons",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Break Torque",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000000.0,
+					"Min": 0.0,
+					"Name": "BreakTorque",
+					"Speed": 10.0,
+					"Tooltip": "Newton-meters",
+					"Type": "Float"
 				}
 			]
 		},
@@ -3367,6 +3367,18 @@
 			"Flags": 0,
 			"Name": "BallJoint",
 			"Properties": [
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Enabled",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Enabled",
+					"Speed": 0.0,
+					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
 				{
 					"AssetFilter": 0,
 					"DisplayName": "Body A",
@@ -3405,54 +3417,6 @@
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Breakable",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "Breakable",
-					"Speed": 0.0,
-					"Tooltip": "Whether the joint breaks when it has to hold more than Break Force or Break Torque",
-					"Type": "Bool"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Break Force",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 1000000000.0,
-					"Min": 0.0,
-					"Name": "BreakForce",
-					"Speed": 10.0,
-					"Tooltip": "Newtons",
-					"Type": "Float"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Break Torque",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 1000000000.0,
-					"Min": 0.0,
-					"Name": "BreakTorque",
-					"Speed": 10.0,
-					"Tooltip": "Newton-meters",
-					"Type": "Float"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Enabled",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "Enabled",
-					"Speed": 0.0,
-					"Tooltip": "Off removes the joint from the simulation; on creates it again",
-					"Type": "Bool"
-				},
-				{
-					"AssetFilter": 0,
 					"DisplayName": "Use Cone Limit",
 					"EnumValues": [],
 					"Flags": 0,
@@ -3468,11 +3432,11 @@
 					"DisplayName": "Cone Angle",
 					"EnumValues": [],
 					"Flags": 0,
-					"Max": 180.0,
+					"Max": 90.0,
 					"Min": 0.0,
 					"Name": "ConeAngle",
 					"Speed": 0.5,
-					"Tooltip": "Degrees from local Y",
+					"Tooltip": "Degrees from local Y, at most 90 (a quarter turn)",
 					"Type": "Float"
 				},
 				{
@@ -3558,52 +3522,6 @@
 					"Speed": 1.0,
 					"Tooltip": "Newton-meters that resist turning",
 					"Type": "Float"
-				}
-			]
-		},
-		{
-			"Category": "Physics",
-			"Description": "Keeps the joint entity's position on Body A and Anchor B on Body B at a length: a rod, a rope or a spring",
-			"DisplayName": "Distance Joint",
-			"Extra": false,
-			"Flags": 0,
-			"Name": "DistanceJoint",
-			"Properties": [
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body A",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyA",
-					"Speed": 0.0,
-					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body B",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyB",
-					"Speed": 0.0,
-					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Collide Connected",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "CollideConnected",
-					"Speed": 0.0,
-					"Tooltip": "Whether Body A and Body B collide with each other",
-					"Type": "Bool"
 				},
 				{
 					"AssetFilter": 0,
@@ -3640,7 +3558,17 @@
 					"Speed": 10.0,
 					"Tooltip": "Newton-meters",
 					"Type": "Float"
-				},
+				}
+			]
+		},
+		{
+			"Category": "Physics",
+			"Description": "Keeps the joint entity's position on Body A and Anchor B on Body B at a length: a rod, a rope or a spring",
+			"DisplayName": "Distance Joint",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "DistanceJoint",
+			"Properties": [
 				{
 					"AssetFilter": 0,
 					"DisplayName": "Enabled",
@@ -3651,6 +3579,42 @@
 					"Name": "Enabled",
 					"Speed": 0.0,
 					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body A",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyA",
+					"Speed": 0.0,
+					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body B",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyB",
+					"Speed": 0.0,
+					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Collide Connected",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "CollideConnected",
+					"Speed": 0.0,
+					"Tooltip": "Whether Body A and Body B collide with each other",
 					"Type": "Bool"
 				},
 				{
@@ -3764,52 +3728,6 @@
 					"Speed": 0.009999999776482582,
 					"Tooltip": "Meters",
 					"Type": "Float"
-				}
-			]
-		},
-		{
-			"Category": "Physics",
-			"Description": "Body B, a wheel, spins about the joint entity's local X axis (the axle) on Body A, the chassis, with suspension along local Y and optional steering about it",
-			"DisplayName": "Wheel Joint",
-			"Extra": false,
-			"Flags": 0,
-			"Name": "WheelJoint",
-			"Properties": [
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body A",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyA",
-					"Speed": 0.0,
-					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body B",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyB",
-					"Speed": 0.0,
-					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Collide Connected",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "CollideConnected",
-					"Speed": 0.0,
-					"Tooltip": "Whether Body A and Body B collide with each other",
-					"Type": "Bool"
 				},
 				{
 					"AssetFilter": 0,
@@ -3846,7 +3764,17 @@
 					"Speed": 10.0,
 					"Tooltip": "Newton-meters",
 					"Type": "Float"
-				},
+				}
+			]
+		},
+		{
+			"Category": "Physics",
+			"Description": "Body B, a wheel, spins about the joint entity's local X axis (the axle) on Body A, the chassis, with suspension along local Y and optional steering about it",
+			"DisplayName": "Wheel Joint",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "WheelJoint",
+			"Properties": [
 				{
 					"AssetFilter": 0,
 					"DisplayName": "Enabled",
@@ -3857,6 +3785,42 @@
 					"Name": "Enabled",
 					"Speed": 0.0,
 					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body A",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyA",
+					"Speed": 0.0,
+					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body B",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyB",
+					"Speed": 0.0,
+					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Collide Connected",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "CollideConnected",
+					"Speed": 0.0,
+					"Tooltip": "Whether Body A and Body B collide with each other",
 					"Type": "Bool"
 				},
 				{
@@ -4062,52 +4026,6 @@
 					"Speed": 0.5,
 					"Tooltip": "Degrees",
 					"Type": "Float"
-				}
-			]
-		},
-		{
-			"Category": "Physics",
-			"Description": "Drives Body B to the joint entity's pose on Body A with springs, and to velocities relative to Body A: a platform that can be pushed, a hovering crate, a powered arm",
-			"DisplayName": "Motor Joint",
-			"Extra": false,
-			"Flags": 0,
-			"Name": "MotorJoint",
-			"Properties": [
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body A",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyA",
-					"Speed": 0.0,
-					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Body B",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "BodyB",
-					"Speed": 0.0,
-					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
-					"Type": "Entity"
-				},
-				{
-					"AssetFilter": 0,
-					"DisplayName": "Collide Connected",
-					"EnumValues": [],
-					"Flags": 0,
-					"Max": 0.0,
-					"Min": 0.0,
-					"Name": "CollideConnected",
-					"Speed": 0.0,
-					"Tooltip": "Whether Body A and Body B collide with each other",
-					"Type": "Bool"
 				},
 				{
 					"AssetFilter": 0,
@@ -4144,7 +4062,17 @@
 					"Speed": 10.0,
 					"Tooltip": "Newton-meters",
 					"Type": "Float"
-				},
+				}
+			]
+		},
+		{
+			"Category": "Physics",
+			"Description": "Drives Body B to the joint entity's pose on Body A with springs, and to velocities relative to Body A: a platform that can be pushed, a hovering crate, a powered arm",
+			"DisplayName": "Motor Joint",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "MotorJoint",
+			"Properties": [
 				{
 					"AssetFilter": 0,
 					"DisplayName": "Enabled",
@@ -4155,6 +4083,42 @@
 					"Name": "Enabled",
 					"Speed": 0.0,
 					"Tooltip": "Off removes the joint from the simulation; on creates it again",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body A",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyA",
+					"Speed": 0.0,
+					"Tooltip": "What the joint hangs from: an entity with a rigid body or collider (a collider child stands for its body); empty is the world",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Body B",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "BodyB",
+					"Speed": 0.0,
+					"Tooltip": "What the joint holds; empty is the nearest body at or above the joint entity",
+					"Type": "Entity"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Collide Connected",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "CollideConnected",
+					"Speed": 0.0,
+					"Tooltip": "Whether Body A and Body B collide with each other",
 					"Type": "Bool"
 				},
 				{
@@ -4275,6 +4239,42 @@
 					"Name": "MaxVelocityTorque",
 					"Speed": 1.0,
 					"Tooltip": "Newton-meters the velocity drive may use; 0 is none",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Breakable",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Breakable",
+					"Speed": 0.0,
+					"Tooltip": "Whether the joint breaks when it has to hold more than Break Force or Break Torque",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Break Force",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000000.0,
+					"Min": 0.0,
+					"Name": "BreakForce",
+					"Speed": 10.0,
+					"Tooltip": "Newtons",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Break Torque",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000000.0,
+					"Min": 0.0,
+					"Name": "BreakTorque",
+					"Speed": 10.0,
+					"Tooltip": "Newton-meters",
 					"Type": "Float"
 				}
 			]

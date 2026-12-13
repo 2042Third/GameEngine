@@ -4,6 +4,7 @@
 #include "Strata/Core/Log.h"
 #include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Physics/PhysicsJointComponents.h"
+#include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Scene/Prefab.h"
 #include "Strata/Scene/SceneSerializer.h"
 #include "Strata/Scene/SceneServices.h"
@@ -14,7 +15,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -79,6 +82,35 @@ namespace
 	{
 		const std::vector<LogEntry> entries = capture.GetEntries();
 		return static_cast<size_t>(std::count_if(entries.begin(), entries.end(), [&](const LogEntry& entry) { return entry.Message.find(text) != std::string::npos; }));
+	}
+
+	// The angle in degrees between the joint's two frames' Y axes (a ball's cone is measured so).
+	float GetFramesYAngle(Scene& scene, Entity joint)
+	{
+		const std::optional<PhysicsJointFrames> frames = GetJoints(scene).GetJointFrames(joint);
+		REQUIRE(frames.has_value());
+		const glm::vec3 a = frames->RotationA * glm::vec3(0.0f, 1.0f, 0.0f);
+		const glm::vec3 b = frames->RotationB * glm::vec3(0.0f, 1.0f, 0.0f);
+		return glm::degrees(std::acos(std::clamp(glm::dot(a, b), -1.0f, 1.0f)));
+	}
+
+	// Names Body A of whichever joint component the entity has.
+	void SetBodyA(Entity joint, UUID body)
+	{
+		if (joint.HasComponent<FixedJointComponent>())
+			joint.GetComponent<FixedJointComponent>().BodyA = body;
+		if (joint.HasComponent<HingeJointComponent>())
+			joint.GetComponent<HingeJointComponent>().BodyA = body;
+		if (joint.HasComponent<SliderJointComponent>())
+			joint.GetComponent<SliderJointComponent>().BodyA = body;
+		if (joint.HasComponent<BallJointComponent>())
+			joint.GetComponent<BallJointComponent>().BodyA = body;
+		if (joint.HasComponent<DistanceJointComponent>())
+			joint.GetComponent<DistanceJointComponent>().BodyA = body;
+		if (joint.HasComponent<WheelJointComponent>())
+			joint.GetComponent<WheelJointComponent>().BodyA = body;
+		if (joint.HasComponent<MotorJointComponent>())
+			joint.GetComponent<MotorJointComponent>().BodyA = body;
 	}
 
 	// Collects the break events of a scene's physics.
@@ -336,11 +368,14 @@ TEST_SUITE("Physics.Joints")
 		const uint64_t creations = GetPhysics(scene).GetStats().Joints.Creations;
 		CHECK(creations == 1);
 
+		// box3d keeps the joint of a body that leaves the simulation: nothing is made again.
 		bob.SetActive(false);
 		StepScene(scene, 5);
+		CHECK(joints.GetJointState(rope)->State == PhysicsJointState::Active);
 		bob.SetActive(true);
 		StepScene(scene, 60);
 		CHECK(joints.GetJointState(rope)->State == PhysicsJointState::Active);
+		CHECK(GetPhysics(scene).GetStats().Joints.Creations == creations);
 		CHECK(GetWorldPosition(scene, bob).y == doctest::Approx(4.0f).epsilon(0.001));
 
 		rope.GetComponent<DistanceJointComponent>().Enabled = false;
@@ -578,8 +613,11 @@ TEST_SUITE("Physics.Joints.Breaking")
 		// Repair makes it again at the joint entity's pose now; under the same load it breaks again, with a new event.
 		IJointControl& joints = GetJoints(scene);
 		CHECK(!joints.RepairJoint(welds[2])); // Not broken
+		const glm::vec3 fallenAnchor = GetWorldPosition(scene, welds[0]);
+		CHECK(glm::distance(fallenAnchor, glm::vec3(0.0f, 2.5f, 0.0f)) > 0.5f); // It fell with its box
 		REQUIRE(joints.RepairJoint(welds[0]));
 		CHECK(ReadJoint(scene, welds[0]).State == PhysicsJointState::Active);
+		CHECK(glm::distance(GetJoints(scene).GetJointFrames(welds[0])->PositionA, fallenAnchor) < c_Millimeter);
 		StepScene(scene, 5);
 		CHECK(recorder.Events->size() == 3);
 
@@ -590,11 +628,18 @@ TEST_SUITE("Physics.Joints.Breaking")
 		REQUIRE(recorder.Events->size() == 4);
 		CHECK(recorder.Events->back().Joint == welds[2]);
 
-		// An edit of a broken joint's component makes it again.
+		// An edit of a broken joint's component beyond its drive makes it again.
 		welds[1].GetComponent<FixedJointComponent>().Breakable = false;
 		welds[1].MarkModified<FixedJointComponent>();
 		StepScene(scene, 1);
 		CHECK(ReadJoint(scene, welds[1]).State == PhysicsJointState::Active);
+
+		// So does reactivating a broken joint's entity.
+		REQUIRE(ReadJoint(scene, welds[0]).State == PhysicsJointState::Broken);
+		welds[0].SetActive(false);
+		StepScene(scene, 1);
+		welds[0].SetActive(true);
+		CHECK(ReadJoint(scene, welds[0]).State == PhysicsJointState::Active);
 		CHECK(GetJoints(scene).RemoveJointBreakListener(recorder.ID));
 		CHECK(!GetJoints(scene).RemoveJointBreakListener(recorder.ID));
 	}
@@ -634,7 +679,7 @@ TEST_SUITE("Physics.Joints.Determinism")
 		struct Run
 		{
 			std::vector<glm::mat4> Poses;
-			uint64_t Breaks = 0;
+			std::vector<uint32_t> Breaks; // The broken joints' entities, in dispatch order
 		};
 		const auto run = []()
 		{
@@ -647,33 +692,45 @@ TEST_SUITE("Physics.Joints.Determinism")
 				{
 					const glm::vec3 position(static_cast<float>(chain) * 2.0f, 8.0f, static_cast<float>(link) * 0.5f);
 					Entity body = CreateDynamicBox(scene, "Link", position, glm::vec3(0.1f, 0.1f, 0.2f));
+					const glm::vec3 pivot(0.0f, 0.0f, -0.25f);
 					Entity joint;
-					switch ((chain + link) % 3)
+					switch ((chain + link) % 6)
 					{
-						case 0: joint = CreateJoint<BallJointComponent>(scene, "Joint", glm::vec3(0.0f, 0.0f, -0.25f), body); break;
-						case 1: joint = CreateJoint<HingeJointComponent>(scene, "Joint", glm::vec3(0.0f, 0.0f, -0.25f), body); break;
+						case 0: joint = CreateJoint<BallJointComponent>(scene, "Joint", pivot, body); break;
+						case 1: joint = CreateJoint<HingeJointComponent>(scene, "Joint", pivot, body); break;
 						case 2:
-							joint = CreateJoint<FixedJointComponent>(scene, "Joint", glm::vec3(0.0f, 0.0f, -0.25f), body);
+							joint = CreateJoint<FixedJointComponent>(scene, "Joint", pivot, body);
 							joint.GetComponent<FixedJointComponent>().Breakable = true;
 							joint.GetComponent<FixedJointComponent>().BreakTorque = 40.0f;
+							break;
+						case 3:
+							joint = CreateJoint<SliderJointComponent>(scene, "Joint", pivot, body);
+							joint.GetComponent<SliderJointComponent>().UseSpring = true;
+							joint.GetComponent<SliderJointComponent>().SpringStiffness = 3.0f;
+							break;
+						case 4:
+							joint = CreateJoint<DistanceJointComponent>(scene, "Joint", pivot, body);
+							joint.GetComponent<DistanceJointComponent>().Mode = DistanceJointMode::Rope;
+							break;
+						case 5:
+							joint = CreateJoint<WheelJointComponent>(scene, "Joint", pivot, body);
+							joint.GetComponent<WheelJointComponent>().UseMotor = true;
+							joint.GetComponent<WheelJointComponent>().MotorSpeed = 360.0f;
+							joint.GetComponent<WheelJointComponent>().MaxMotorTorque = 5.0f;
 							break;
 					}
 					// Every joint but a chain's first (to the world) names the link before it.
 					if (previous)
-					{
-						if (joint.HasComponent<BallJointComponent>())
-							joint.GetComponent<BallJointComponent>().BodyA = previous.GetUUID();
-						else if (joint.HasComponent<HingeJointComponent>())
-							joint.GetComponent<HingeJointComponent>().BodyA = previous.GetUUID();
-						else
-							joint.GetComponent<FixedJointComponent>().BodyA = previous.GetUUID();
-					}
+						SetBodyA(joint, previous.GetUUID());
 					previous = body;
 				}
 			}
 			scene.OnRuntimeStart();
 			Run result;
-			GetJoints(scene).AddJointBreakListener([&result](const JointBreakEvent&) { result.Breaks++; });
+			GetJoints(scene).AddJointBreakListener([&result](const JointBreakEvent& event)
+			{
+				result.Breaks.push_back(static_cast<uint32_t>(entt::to_integral(event.Joint.GetHandle())));
+			});
 			StepScene(scene, 120);
 			for (const Entity entity : scene.GetEntitiesInHierarchyOrder())
 				result.Poses.push_back(scene.GetWorldTransform(entity));
@@ -692,6 +749,7 @@ TEST_SUITE("Physics.Joints.Determinism")
 			many = run();
 		}
 		REQUIRE(single.Poses.size() == many.Poses.size());
+		CHECK(!single.Breaks.empty()); // The breaking path is under the comparison
 		CHECK(single.Breaks == many.Breaks);
 		uint32_t different = 0;
 		for (size_t index = 0; index < single.Poses.size(); index++)
@@ -776,6 +834,778 @@ TEST_SUITE("Physics.Joints.Grab")
 		StepScene(scene, 1);
 		CHECK(!joints.IsGrabbing(second));
 		CHECK(GetPhysics(scene).GetStats().Joints.Grabs == 0);
+	}
+
+}
+
+TEST_SUITE("Physics.Joints")
+{
+
+	TEST_CASE("A ball's cone holds about local Y, a cone wider than a quarter turn is held at 90 degrees, and its twist stays within its limits")
+	{
+		// Pendulums hanging 1 m below ball joints to the world (the joint entity is the bob's child at the pivot), under a
+		// gravity pulling up and to the side: free, a bob would swing to 135 degrees from where it hangs and over.
+		Scene scene("Cones");
+		scene.GetSettings().Gravity = glm::vec3(1.0f, 1.0f, 0.0f) * (9.81f / std::sqrt(2.0f));
+		const auto createPendulum = [&](const std::string& name, float x, bool useCone, float cone)
+		{
+			Entity bob = CreateDynamicSphere(scene, name, glm::vec3(x, 4.0f, 0.0f), 0.1f);
+			Entity joint = CreateJoint<BallJointComponent>(scene, name + " Joint", glm::vec3(0.0f, 1.0f, 0.0f), bob);
+			BallJointComponent& ball = joint.GetComponent<BallJointComponent>();
+			ball.UseConeLimit = useCone;
+			ball.ConeAngle = cone;
+			return joint;
+		};
+		Entity narrow = createPendulum("Narrow", 0.0f, true, 30.0f);
+		Entity wide = createPendulum("Wide", 3.0f, true, 120.0f);
+		Entity unlimited = createPendulum("Free", 6.0f, false, 120.0f);
+
+		LogCapture capture;
+		scene.OnRuntimeStart();
+		float wideLargest = 0.0f;
+		float freeLargest = 0.0f;
+		for (int step = 0; step < 180; step++)
+		{
+			StepScene(scene, 1);
+			wideLargest = std::max(wideLargest, GetFramesYAngle(scene, wide));
+			freeLargest = std::max(freeLargest, GetFramesYAngle(scene, unlimited));
+		}
+		// At rest against their limits.
+		CHECK(GetFramesYAngle(scene, narrow) == doctest::Approx(30.0f).epsilon(0.05));
+		CHECK(GetFramesYAngle(scene, wide) == doctest::Approx(90.0f).epsilon(0.03));
+		CHECK(wideLargest < 100.0f);
+		CHECK(freeLargest > 120.0f);
+		CHECK(CountMessages(capture, "joint 'Wide Joint' has a cone angle above 90 degrees") == 1);
+		CHECK(CountMessages(capture, "joint 'Free Joint'") == 0); // Its cone is not used
+
+		// A bob spun about the joint's Y stays within its twist limits.
+		Scene twistScene("Twist");
+		Entity twistBob = CreateDynamicSphere(twistScene, "Twist", glm::vec3(0.0f, 4.0f, 0.0f), 0.1f);
+		Entity twist = CreateJoint<BallJointComponent>(twistScene, "Twist Joint", glm::vec3(0.0f, 1.0f, 0.0f), twistBob);
+		BallJointComponent& twistJoint = twist.GetComponent<BallJointComponent>();
+		twistJoint.UseTwistLimit = true;
+		twistJoint.LowerTwist = -20.0f;
+		twistJoint.UpperTwist = 20.0f;
+		twistScene.OnRuntimeStart();
+		StepScene(twistScene, 1);
+		REQUIRE(GetPhysics(twistScene).SetAngularVelocity(twistBob, glm::vec3(0.0f, 6.0f, 0.0f)));
+		float twistLow = 0.0f;
+		float twistHigh = 0.0f;
+		for (int step = 0; step < 90; step++)
+		{
+			StepScene(twistScene, 1);
+			twistLow = std::min(twistLow, ReadJoint(twistScene, twist).Value);
+			twistHigh = std::max(twistHigh, ReadJoint(twistScene, twist).Value);
+		}
+		CHECK(twistHigh > 15.0f);
+		CHECK(twistHigh < 22.0f);
+		CHECK(twistLow > -22.0f);
+	}
+
+	TEST_CASE("A wheel's motor spins it about the joint's X axis, and its steering settles at its angle within its limits")
+	{
+		Scene scene("Wheels");
+		scene.GetSettings().Gravity = glm::vec3(0.0f);
+		const auto createWheel = [&](const std::string& name, float x)
+		{
+			Entity wheel = CreateDynamicSphere(scene, name, glm::vec3(x, 2.0f, 0.0f), 0.3f);
+			Entity joint = CreateJoint<WheelJointComponent>(scene, name + " Mount", glm::vec3(0.0f), wheel);
+			return std::pair<Entity, Entity>(wheel, joint);
+		};
+		auto [driven, drive] = createWheel("Driven", 0.0f);
+		WheelJointComponent& motor = drive.GetComponent<WheelJointComponent>();
+		motor.UseMotor = true;
+		motor.MotorSpeed = 180.0f;
+		motor.MaxMotorTorque = 100.0f;
+		auto [steered, steer] = createWheel("Steered", 3.0f);
+		WheelJointComponent& steering = steer.GetComponent<WheelJointComponent>();
+		steering.UseSteering = true;
+		steering.SteeringAngle = 30.0f;
+		steering.MaxSteeringTorque = 100.0f;
+		auto [limitedWheel, limited] = createWheel("Limited", 6.0f);
+		WheelJointComponent& limitedSteering = limited.GetComponent<WheelJointComponent>();
+		limitedSteering.UseSteering = true;
+		limitedSteering.SteeringAngle = 30.0f;
+		limitedSteering.MaxSteeringTorque = 100.0f;
+		limitedSteering.UseSteeringLimits = true;
+		limitedSteering.LowerSteering = -10.0f;
+		limitedSteering.UpperSteering = 10.0f;
+
+		scene.OnRuntimeStart();
+		float largestLimited = 0.0f;
+		for (int step = 0; step < 120; step++)
+		{
+			StepScene(scene, 1);
+			largestLimited = std::max(largestLimited, ReadJoint(scene, limited).Value);
+		}
+		CHECK(ReadJoint(scene, drive).Speed == doctest::Approx(180.0f).epsilon(0.02));
+		const glm::vec3 spin = GetPhysics(scene).GetAngularVelocity(driven);
+		CHECK(spin.x == doctest::Approx(glm::pi<float>()).epsilon(0.02));
+		CHECK(std::abs(spin.y) < 0.05f);
+		CHECK(std::abs(spin.z) < 0.05f);
+		CHECK(ReadJoint(scene, steer).Value == doctest::Approx(30.0f).epsilon(0.03));
+		CHECK(largestLimited > 9.0f);
+		CHECK(largestLimited < 11.0f);
+		(void)steered;
+		(void)limitedWheel;
+	}
+
+	TEST_CASE("A motor joint pulls Body B back to the joint's pose and drives it at its velocities")
+	{
+		Scene scene("Motor joints");
+		Entity crate = CreateDynamicBox(scene, "Crate", glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.25f));
+		crate.GetComponent<RigidBodyComponent>().Mass = 10.0f;
+		Entity hold = CreateJoint<MotorJointComponent>(scene, "Hold", glm::vec3(0.0f), crate);
+		MotorJointComponent& holdMotor = hold.GetComponent<MotorJointComponent>();
+		holdMotor.LinearStiffness = 5.0f;
+		holdMotor.MaxForce = 10000.0f;
+
+		Entity spinner = CreateDynamicBox(scene, "Spinner", glm::vec3(5.0f, 3.0f, 0.0f), glm::vec3(0.25f));
+		Entity spin = CreateJoint<MotorJointComponent>(scene, "Spin", glm::vec3(0.0f), spinner);
+		MotorJointComponent& spinMotor = spin.GetComponent<MotorJointComponent>();
+		spinMotor.LinearStiffness = 5.0f;
+		spinMotor.AngularStiffness = 0.0f; // The velocity drive alone turns it
+		spinMotor.MaxForce = 10000.0f;
+		spinMotor.AngularVelocity = glm::vec3(0.0f, 90.0f, 0.0f);
+		spinMotor.MaxVelocityTorque = 100.0f;
+
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		REQUIRE(GetPhysics(scene).SetLinearVelocity(crate, glm::vec3(4.0f, 0.0f, 0.0f)));
+		// Critically damped at 5 Hz, the push carries it about v / (omega e), 5 cm, in 2 steps.
+		StepScene(scene, 2);
+		CHECK(GetWorldPosition(scene, crate).x > 0.03f);
+		StepScene(scene, 180);
+		// A 5 Hz spring sags by g / omega^2 (1 cm) under the crate's weight.
+		CHECK(glm::distance(GetWorldPosition(scene, crate), glm::vec3(0.0f, 3.0f, 0.0f)) < 0.02f);
+		CHECK(GetPhysics(scene).GetAngularVelocity(spinner).y == doctest::Approx(glm::half_pi<float>()).epsilon(0.03));
+	}
+
+	TEST_CASE("A soft weld sags by g over omega squared under its body's weight, where a rigid one holds and reads the weight it holds")
+	{
+		Scene scene("Welds");
+		Entity softBox = CreateDynamicBox(scene, "Soft", glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.25f));
+		FixedJointComponent& soft = CreateJoint<FixedJointComponent>(scene, "Soft Weld", glm::vec3(0.0f), softBox).GetComponent<FixedJointComponent>();
+		soft.LinearStiffness = 2.0f;
+		soft.LinearDamping = 1.0f;
+		Entity rigidBox = CreateDynamicBox(scene, "Rigid", glm::vec3(3.0f, 3.0f, 0.0f), glm::vec3(0.25f));
+		rigidBox.GetComponent<RigidBodyComponent>().Mass = 100.0f;
+		Entity rigid = CreateJoint<FixedJointComponent>(scene, "Rigid Weld", glm::vec3(0.0f), rigidBox);
+
+		scene.OnRuntimeStart();
+		StepScene(scene, 240);
+		const float omega = 2.0f * glm::pi<float>() * 2.0f;
+		CHECK(3.0f - GetWorldPosition(scene, softBox).y == doctest::Approx(9.81f / (omega * omega)).epsilon(0.05));
+		CHECK(std::abs(3.0f - GetWorldPosition(scene, rigidBox).y) < c_Millimeter);
+		const PhysicsJointReading reading = ReadJoint(scene, rigid);
+		CHECK(glm::length(reading.Force) == doctest::Approx(981.0f).epsilon(0.02));
+		CHECK(std::abs(reading.Force.y) == doctest::Approx(981.0f).epsilon(0.02));
+	}
+
+	TEST_CASE("A slider stops at its limits under its motor; a hinge's spring returns it to its target, friction slows it, and its lower limit holds")
+	{
+		Scene scene("Drives");
+		// A horizontal slider (local Y turned onto world X) driven by its motor between -0.2 and 0.3 m.
+		Entity carriage = CreateDynamicBox(scene, "Carriage", glm::vec3(0.0f, 2.0f, -5.0f), glm::vec3(0.2f));
+		Entity rail = CreateJoint<SliderJointComponent>(scene, "Rail", glm::vec3(0.0f), carriage);
+		rail.GetTransform().Rotation = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+		rail.MarkModified<TransformComponent>();
+		SliderJointComponent& slider = rail.GetComponent<SliderJointComponent>();
+		slider.UseLimits = true;
+		slider.Lower = -0.2f;
+		slider.Upper = 0.3f;
+		slider.UseMotor = true;
+		slider.MotorSpeed = 1.0f;
+		slider.MaxMotorForce = 1000.0f;
+
+		const auto placeDoor = [&](float x)
+		{
+			Door door = CreateDoor(scene);
+			door.Body.GetTransform().Translation = glm::vec3(x, 1.0f, 0.0f);
+			door.Body.MarkModified<TransformComponent>();
+			return door;
+		};
+		Door sprung = placeDoor(0.5f);
+		HingeJointComponent& spring = sprung.Hinge.GetComponent<HingeJointComponent>();
+		spring.UseSpring = true;
+		spring.TargetAngle = 30.0f;
+		spring.SpringStiffness = 2.0f;
+		spring.SpringDamping = 1.0f;
+		Door rubbing = placeDoor(5.5f);
+		rubbing.Hinge.GetComponent<HingeJointComponent>().Friction = 20.0f;
+		Door swinging = placeDoor(10.5f);
+		Door limited = placeDoor(15.5f);
+		HingeJointComponent& lower = limited.Hinge.GetComponent<HingeJointComponent>();
+		lower.UseLimits = true;
+		lower.LowerAngle = -30.0f;
+		lower.UpperAngle = 30.0f;
+		lower.UseMotor = true;
+		lower.MotorSpeed = -180.0f;
+		lower.MaxMotorTorque = 50.0f;
+
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		REQUIRE(GetPhysics(scene).SetAngularVelocity(rubbing.Body, glm::vec3(0.0f, 2.0f, 0.0f)));
+		REQUIRE(GetPhysics(scene).SetAngularVelocity(swinging.Body, glm::vec3(0.0f, 2.0f, 0.0f)));
+		// A negative motor speed turns body B about -Y in world space (clockwise seen from above).
+		StepScene(scene, 3);
+		CHECK(GetPhysics(scene).GetAngularVelocity(limited.Body).y < -0.5f);
+		StepScene(scene, 17);
+		CHECK(std::abs(ReadJoint(scene, rubbing.Hinge).Speed) < 0.5f * std::abs(ReadJoint(scene, swinging.Hinge).Speed));
+
+		float highest = -1.0f;
+		float smallestAngle = 0.0f;
+		for (int step = 0; step < 220; step++)
+		{
+			StepScene(scene, 1);
+			highest = std::max(highest, ReadJoint(scene, rail).Value);
+			smallestAngle = std::min(smallestAngle, ReadJoint(scene, limited.Hinge).Value);
+		}
+		CHECK(highest > 0.29f);
+		CHECK(highest < 0.31f);
+		CHECK(smallestAngle < -29.0f);
+		CHECK(smallestAngle > -31.0f);
+		CHECK(ReadJoint(scene, sprung.Hinge).Value == doctest::Approx(30.0f).epsilon(0.03));
+
+		// Reversed, the slider stops at its lower limit.
+		slider.MotorSpeed = -1.0f;
+		rail.MarkModified<SliderJointComponent>();
+		float lowest = 1.0f;
+		for (int step = 0; step < 120; step++)
+		{
+			StepScene(scene, 1);
+			lowest = std::min(lowest, ReadJoint(scene, rail).Value);
+		}
+		CHECK(lowest < -0.19f);
+		CHECK(lowest > -0.21f);
+	}
+
+	TEST_CASE("A distance spring with limits stays within its lengths")
+	{
+		Scene scene("Spring limits");
+		Entity bob = CreateDynamicSphere(scene, "Bob", glm::vec3(0.0f, 4.0f, 0.0f), 0.1f);
+		Entity spring = CreateJoint<DistanceJointComponent>(scene, "Spring", glm::vec3(0.0f, 5.0f, 0.0f));
+		DistanceJointComponent& joint = spring.GetComponent<DistanceJointComponent>();
+		joint.BodyB = bob.GetUUID();
+		joint.Mode = DistanceJointMode::Spring;
+		joint.Length = 1.0f;
+		joint.SpringStiffness = 0.5f; // Its own stretch under the bob's weight would be g / omega^2, about 1 m
+		joint.SpringDamping = 0.2f;
+		joint.UseLimits = true;
+		joint.MinLength = 0.5f;
+		joint.MaxLength = 1.2f;
+		scene.OnRuntimeStart();
+		float longest = 0.0f;
+		for (int step = 0; step < 240; step++)
+		{
+			StepScene(scene, 1);
+			longest = std::max(longest, glm::distance(GetWorldPosition(scene, bob), glm::vec3(0.0f, 5.0f, 0.0f)));
+		}
+		CHECK(longest > 1.19f);
+		CHECK(longest < 1.2f + 0.005f);
+	}
+
+	TEST_CASE("Every joint type applies an edit in place, and a threshold edit does not wake its sleeping bodies")
+	{
+		Scene scene("In place");
+		std::vector<Entity> joints;
+		const auto addJoint = [&]<typename T>(const std::string& name, float x)
+		{
+			Entity body = CreateDynamicSphere(scene, name, glm::vec3(x, 2.0f, 0.0f), 0.2f);
+			Entity joint = CreateJoint<T>(scene, name + " Joint", glm::vec3(0.0f, 0.5f, 0.0f), body);
+			joints.push_back(joint);
+			return joint;
+		};
+		addJoint.operator()<FixedJointComponent>("Fixed", 0.0f);
+		addJoint.operator()<HingeJointComponent>("Hinge", 2.0f);
+		addJoint.operator()<SliderJointComponent>("Slider", 4.0f).GetComponent<SliderJointComponent>().UseLimits = true;
+		addJoint.operator()<BallJointComponent>("Ball", 6.0f);
+		Entity rod = addJoint.operator()<DistanceJointComponent>("Rod", 8.0f);
+		DistanceJointComponent& rodJoint = rod.GetComponent<DistanceJointComponent>();
+		rodJoint.Breakable = true;
+		rodJoint.BreakForce = 1.0e6f;
+		addJoint.operator()<WheelJointComponent>("Wheel", 10.0f).GetComponent<WheelJointComponent>().UseSuspension = false;
+		addJoint.operator()<MotorJointComponent>("Motor", 12.0f);
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		const PhysicsJointStats before = GetPhysics(scene).GetStats().Joints;
+		REQUIRE(before.Active == 7);
+
+		joints[0].GetComponent<FixedJointComponent>().AngularStiffness = 5.0f;
+		joints[1].GetComponent<HingeJointComponent>().UseMotor = true;
+		joints[2].GetComponent<SliderJointComponent>().Upper = 0.1f;
+		joints[3].GetComponent<BallJointComponent>().Friction = 1.0f;
+		rodJoint.Length = 0.4f;
+		joints[5].GetComponent<WheelJointComponent>().MotorSpeed = 90.0f;
+		joints[6].GetComponent<MotorJointComponent>().AngularVelocity = glm::vec3(0.0f, 10.0f, 0.0f);
+		joints[0].MarkModified<FixedJointComponent>();
+		joints[1].MarkModified<HingeJointComponent>();
+		joints[2].MarkModified<SliderJointComponent>();
+		joints[3].MarkModified<BallJointComponent>();
+		rod.MarkModified<DistanceJointComponent>();
+		joints[5].MarkModified<WheelJointComponent>();
+		joints[6].MarkModified<MotorJointComponent>();
+		StepScene(scene, 1);
+		const PhysicsJointStats after = GetPhysics(scene).GetStats().Joints;
+		CHECK(after.Creations == before.Creations);
+		CHECK(after.InPlaceEdits == before.InPlaceEdits + 7);
+		CHECK(after.Active == 7);
+		// The rod took its new length in place.
+		StepScene(scene, 120);
+		CHECK(ReadJoint(scene, rod).Value == doctest::Approx(0.4f).epsilon(0.01));
+
+		// The rod's bob at rest falls asleep; a script raising its break force every step leaves it asleep.
+		Entity bob = rod.GetParent();
+		for (int step = 0; step < 300 && !GetPhysics(scene).IsSleeping(bob); step++)
+			StepScene(scene, 1);
+		REQUIRE(GetPhysics(scene).IsSleeping(bob));
+		const uint64_t edits = GetPhysics(scene).GetStats().Joints.InPlaceEdits;
+		for (int step = 0; step < 10; step++)
+		{
+			rodJoint.BreakForce += 1000.0f;
+			rod.MarkModified<DistanceJointComponent>();
+			StepScene(scene, 1);
+		}
+		CHECK(GetPhysics(scene).GetStats().Joints.InPlaceEdits == edits + 10);
+		CHECK(GetPhysics(scene).IsSleeping(bob));
+	}
+
+	TEST_CASE("Problems: several joint components, Body B references that do not resolve, a degenerate transform; bodies built later complete joints")
+	{
+		Scene scene("More problems");
+		Entity box = CreateDynamicBox(scene, "Box", glm::vec3(0.0f, 2.0f, 0.0f));
+		Entity empty = scene.CreateEntity("Empty");
+		Entity twice = CreateJoint<HingeJointComponent>(scene, "Twice", glm::vec3(0.0f), box);
+		twice.AddComponent<BallJointComponent>();
+		Entity lost = CreateJoint<HingeJointComponent>(scene, "Lost", glm::vec3(0.0f), box);
+		lost.GetComponent<HingeJointComponent>().BodyB = UUID(424242);
+		Entity bodiless = CreateJoint<HingeJointComponent>(scene, "Bodiless", glm::vec3(0.0f), box);
+		bodiless.GetComponent<HingeJointComponent>().BodyB = empty.GetUUID();
+		Entity flat = CreateJoint<HingeJointComponent>(scene, "Flat", glm::vec3(0.0f), box);
+		flat.GetTransform().Scale = glm::vec3(0.0f);
+		flat.MarkModified<TransformComponent>();
+		// Body A is an entity that gets its body only once the game runs.
+		Entity later = scene.CreateEntity("Later");
+		later.GetTransform().Translation = glm::vec3(3.0f, 2.0f, 0.0f);
+		later.MarkModified<TransformComponent>();
+		Entity waiting = CreateJoint<HingeJointComponent>(scene, "Waiting", glm::vec3(0.0f), box);
+		waiting.GetComponent<HingeJointComponent>().BodyA = later.GetUUID();
+		// Body B is implicit: the nearest body above, which appears while running.
+		Entity frame = scene.CreateEntity("Frame");
+		frame.GetTransform().Translation = glm::vec3(6.0f, 2.0f, 0.0f);
+		frame.MarkModified<TransformComponent>();
+		Entity implicit = CreateJoint<HingeJointComponent>(scene, "Implicit", glm::vec3(0.0f), frame);
+
+		LogCapture capture;
+		scene.OnRuntimeStart();
+		StepScene(scene, 5);
+		IJointControl& joints = GetJoints(scene);
+		CHECK(joints.GetJointState(twice)->State == PhysicsJointState::Active); // The first component (the hinge) is simulated
+		CHECK(joints.GetJointState(twice)->Type == PhysicsJointType::Hinge);
+		CHECK(CountMessages(capture, "joint 'Twice' has several joint components") == 1);
+		CHECK(CountMessages(capture, "(move the others to entities of their own)") == 1);
+		CHECK(joints.GetJointState(lost)->State == PhysicsJointState::Pending);
+		CHECK(CountMessages(capture, "joint 'Lost' names a Body B that does not exist") == 1);
+		CHECK(joints.GetJointState(bodiless)->State == PhysicsJointState::Pending);
+		CHECK(CountMessages(capture, "joint 'Bodiless' names a Body B without a rigid body or collider ('Empty')") == 1);
+		CHECK(CountMessages(capture, "(add a Rigid Body or a collider to 'Empty')") == 1);
+		CHECK(joints.GetJointState(flat)->State == PhysicsJointState::Pending);
+		CHECK(CountMessages(capture, "joint 'Flat' or one of its bodies has a degenerate world transform") == 1);
+		CHECK(joints.GetJointState(waiting)->State == PhysicsJointState::Pending);
+		CHECK(joints.GetJointState(implicit)->State == PhysicsJointState::Pending);
+		CHECK(CountMessages(capture, "joint 'Implicit' has no Body B") == 1);
+
+		// The bodies appear: the joints are made without an edit of theirs.
+		later.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Static;
+		later.AddComponent<BoxColliderComponent>();
+		frame.AddComponent<RigidBodyComponent>();
+		frame.AddComponent<BoxColliderComponent>();
+		StepScene(scene, 1);
+		CHECK(joints.GetJointState(waiting)->State == PhysicsJointState::Active);
+		CHECK(joints.GetJointState(waiting)->BodyA == later);
+		CHECK(joints.GetJointState(implicit)->State == PhysicsJointState::Active);
+		CHECK(joints.GetJointState(implicit)->BodyB == frame);
+		// A body nearer the joint (on the joint entity itself) becomes its Body B, as on a fresh start.
+		implicit.AddComponent<RigidBodyComponent>();
+		implicit.AddComponent<SphereColliderComponent>().Radius = 0.1f;
+		StepScene(scene, 1);
+		CHECK(joints.GetJointState(implicit)->BodyB == implicit);
+	}
+
+	TEST_CASE("A body the game destroys leaves its joint waiting without a warning")
+	{
+		Scene scene("Destroyed body");
+		Entity plank = CreateDynamicBox(scene, "Plank", glm::vec3(0.0f, 2.0f, 0.0f));
+		Entity weld = CreateJoint<FixedJointComponent>(scene, "Weld", glm::vec3(0.0f, 2.0f, 0.0f));
+		weld.GetComponent<FixedJointComponent>().BodyB = plank.GetUUID();
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		BreakRecorder recorder(scene);
+		REQUIRE(ReadJoint(scene, weld).State == PhysicsJointState::Active);
+		LogCapture capture;
+		scene.DestroyEntity(plank);
+		StepScene(scene, 5);
+		CHECK(ReadJoint(scene, weld).State == PhysicsJointState::Pending);
+		CHECK(CountMessages(capture, "joint 'Weld'") == 0);
+		CHECK(recorder.Events->empty());
+	}
+
+	TEST_CASE("A joint on its own body keeps its anchor when the body is moved; a distance joint's new Anchor B moves frame B")
+	{
+		Scene scene("Own body");
+		// The hinge component sits on the door itself: its Body B is the door, and teleporting the door is no move of the joint.
+		Entity door = CreateDynamicBox(scene, "Door", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 1.0f, 0.05f));
+		door.AddComponent<HingeJointComponent>();
+		Entity bob = CreateDynamicSphere(scene, "Bob", glm::vec3(5.0f, 3.0f, 0.0f), 0.2f);
+		Entity rod = CreateJoint<DistanceJointComponent>(scene, "Rod", glm::vec3(5.0f, 5.0f, 0.0f));
+		rod.GetComponent<DistanceJointComponent>().BodyB = bob.GetUUID();
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		CHECK(ReadJoint(scene, door).BodyB == door);
+		door.GetTransform().Translation = glm::vec3(0.3f, 1.0f, 0.0f);
+		door.MarkModified<TransformComponent>();
+		StepScene(scene, 1);
+		CHECK(glm::distance(GetJoints(scene).GetJointFrames(door)->PositionA, glm::vec3(0.0f, 1.0f, 0.0f)) < c_Millimeter);
+
+		CHECK(glm::distance(GetJoints(scene).GetJointFrames(rod)->PositionB, GetWorldPosition(scene, bob)) < c_Millimeter);
+		rod.GetComponent<DistanceJointComponent>().AnchorB = glm::vec3(0.2f, 0.0f, 0.0f);
+		rod.MarkModified<DistanceJointComponent>();
+		StepScene(scene, 1);
+		const std::optional<PhysicsJointFrames> frames = GetJoints(scene).GetJointFrames(rod);
+		REQUIRE(frames.has_value());
+		const glm::vec3 expected = GetWorldPosition(scene, bob) + GetWorldRotation(scene, bob) * glm::vec3(0.2f, 0.0f, 0.0f);
+		CHECK(glm::distance(frames->PositionB, expected) < c_Millimeter);
+	}
+
+	TEST_CASE("Activating or deactivating an ancestor of a joint refreshes it, whether its subtree is small or large")
+	{
+		for (const uint32_t siblings : { 0u, 20u })
+		{
+			CAPTURE(siblings);
+			Scene scene("Scopes");
+			Entity bob = CreateDynamicSphere(scene, "Bob", glm::vec3(0.0f, 4.0f, 0.0f), 0.2f);
+			Entity holder = scene.CreateEntity("Holder");
+			for (uint32_t index = 0; index < siblings; index++)
+				scene.SetParent(scene.CreateEntity("Sibling"), holder);
+			Entity rope = CreateJoint<DistanceJointComponent>(scene, "Rope", glm::vec3(0.0f, 5.0f, 0.0f), holder);
+			rope.GetComponent<DistanceJointComponent>().BodyB = bob.GetUUID();
+			scene.OnRuntimeStart();
+			StepScene(scene, 1);
+			REQUIRE(ReadJoint(scene, rope).State == PhysicsJointState::Active);
+			holder.SetActive(false);
+			StepScene(scene, 1);
+			CHECK(ReadJoint(scene, rope).State == PhysicsJointState::Disabled);
+			holder.SetActive(true);
+			StepScene(scene, 1);
+			CHECK(ReadJoint(scene, rope).State == PhysicsJointState::Active);
+		}
+	}
+
+	TEST_CASE("Every joint property another switch turns off says why, and breaking comes last in the Inspector")
+	{
+		const auto checkReason = [](const char* component, const char* property, const void* value, const std::string& expected)
+		{
+			const ComponentInfo* info = ComponentRegistry::Find(component);
+			REQUIRE(info);
+			const PropertyInfo* propertyInfo = info->FindProperty(property);
+			REQUIRE(propertyInfo);
+			CAPTURE(component);
+			CAPTURE(property);
+			CHECK(propertyInfo->GetInactiveReason(value) == expected);
+		};
+		HingeJointComponent hinge;
+		checkReason("HingeJoint", "BreakForce", &hinge, "Breakable is off");
+		checkReason("HingeJoint", "LowerAngle", &hinge, "Use Limits is off");
+		checkReason("HingeJoint", "TargetAngle", &hinge, "Use Spring is off");
+		checkReason("HingeJoint", "MotorSpeed", &hinge, "Use Motor is off");
+		checkReason("HingeJoint", "Friction", &hinge, "");
+		hinge.Breakable = true;
+		hinge.UseLimits = true;
+		hinge.UseSpring = true;
+		hinge.UseMotor = true;
+		checkReason("HingeJoint", "BreakTorque", &hinge, "");
+		checkReason("HingeJoint", "UpperAngle", &hinge, "");
+		checkReason("HingeJoint", "SpringDamping", &hinge, "");
+		checkReason("HingeJoint", "MaxMotorTorque", &hinge, "");
+		checkReason("HingeJoint", "Friction", &hinge, "Use Motor is on (the motor holds the speed)");
+
+		SliderJointComponent slider;
+		checkReason("SliderJoint", "Lower", &slider, "Use Limits is off");
+		checkReason("SliderJoint", "TargetPosition", &slider, "Use Spring is off");
+		checkReason("SliderJoint", "MaxMotorForce", &slider, "Use Motor is off");
+		slider.UseMotor = true;
+		checkReason("SliderJoint", "Friction", &slider, "Use Motor is on (the motor holds the speed)");
+
+		BallJointComponent ball;
+		checkReason("BallJoint", "ConeAngle", &ball, "Use Cone Limit is off");
+		checkReason("BallJoint", "UpperTwist", &ball, "Use Twist Limit is off");
+		checkReason("BallJoint", "SpringStiffness", &ball, "Use Spring is off");
+		ball.UseConeLimit = true;
+		ball.UseTwistLimit = true;
+		checkReason("BallJoint", "ConeAngle", &ball, "");
+		checkReason("BallJoint", "LowerTwist", &ball, "");
+
+		DistanceJointComponent distance;
+		checkReason("DistanceJoint", "SpringStiffness", &distance, "Mode is not Spring");
+		checkReason("DistanceJoint", "MinLength", &distance, "Mode is not Spring");
+		distance.Mode = DistanceJointMode::Spring;
+		checkReason("DistanceJoint", "UseLimits", &distance, "");
+		checkReason("DistanceJoint", "MaxLength", &distance, "Use Limits is off");
+		distance.UseLimits = true;
+		checkReason("DistanceJoint", "MaxLength", &distance, "");
+
+		WheelJointComponent wheel;
+		wheel.UseSuspension = false;
+		checkReason("WheelJoint", "SuspensionStiffness", &wheel, "Use Suspension is off");
+		checkReason("WheelJoint", "Upper", &wheel, "Use Suspension Limits is off");
+		checkReason("WheelJoint", "MotorSpeed", &wheel, "Use Motor is off");
+		checkReason("WheelJoint", "SteeringAngle", &wheel, "Use Steering is off");
+		checkReason("WheelJoint", "LowerSteering", &wheel, "Use Steering is off");
+		wheel.UseSteering = true;
+		checkReason("WheelJoint", "MaxSteeringTorque", &wheel, "");
+		checkReason("WheelJoint", "UpperSteering", &wheel, "Use Steering Limits is off");
+		wheel.UseSteeringLimits = true;
+		checkReason("WheelJoint", "UpperSteering", &wheel, "");
+
+		FixedJointComponent fixed;
+		checkReason("FixedJoint", "LinearDamping", &fixed, "Linear Stiffness is 0 (rigid)");
+		checkReason("FixedJoint", "AngularDamping", &fixed, "Angular Stiffness is 0 (rigid)");
+		fixed.LinearStiffness = 1.0f;
+		checkReason("FixedJoint", "LinearDamping", &fixed, "");
+
+		// The Inspector's order: what the joint connects first, its own fields, breaking last.
+		const ComponentInfo* info = ComponentRegistry::Find("HingeJoint");
+		REQUIRE(info);
+		REQUIRE(info->Properties.size() > 4);
+		CHECK(info->Properties[0].Name == "Enabled");
+		CHECK(info->Properties[1].Name == "BodyA");
+		CHECK(info->Properties[info->Properties.size() - 3].Name == "Breakable");
+		CHECK(info->Properties.back().Name == "BreakTorque");
+	}
+
+}
+
+TEST_SUITE("Physics.Joints.Breaking")
+{
+
+	TEST_CASE("Break events come in joint entity order, whatever order box3d made the joints in or BreakJoint was called in")
+	{
+		Scene scene("Order");
+		std::vector<Entity> welds;
+		for (int index = 0; index < 3; index++)
+		{
+			Entity box = CreateDynamicBox(scene, "Heavy " + std::to_string(index), glm::vec3(3.0f * static_cast<float>(index), 2.0f, 0.0f));
+			box.GetComponent<RigidBodyComponent>().Mass = 100.0f;
+			Entity weld = CreateJoint<FixedJointComponent>(scene, "Weld " + std::to_string(index), glm::vec3(0.0f), box);
+			FixedJointComponent& fixed = weld.GetComponent<FixedJointComponent>();
+			fixed.Breakable = true;
+			fixed.BreakForce = 1.0e6f;
+			fixed.Enabled = index != 0; // The first entity's joint is made last, so box3d lists it after the others
+			welds.push_back(weld);
+		}
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		welds[0].GetComponent<FixedJointComponent>().Enabled = true;
+		welds[0].MarkModified<FixedJointComponent>();
+		StepScene(scene, 1);
+		BreakRecorder recorder(scene);
+		// All three go past their thresholds in the same step.
+		for (Entity weld : welds)
+		{
+			weld.GetComponent<FixedJointComponent>().BreakForce = 500.0f;
+			weld.MarkModified<FixedJointComponent>();
+		}
+		StepScene(scene, 1);
+		REQUIRE(recorder.Events->size() == 3);
+		for (size_t index = 0; index < 3; index++)
+			CHECK((*recorder.Events)[index].Joint == welds[index]);
+
+		// Repaired by the edit of their thresholds, then broken by hand in reverse order within one update: still dispatched in
+		// joint order.
+		IJointControl& joints = GetJoints(scene);
+		for (Entity weld : welds)
+		{
+			weld.GetComponent<FixedJointComponent>().BreakForce = 1.0e6f;
+			weld.MarkModified<FixedJointComponent>();
+		}
+		StepScene(scene, 1);
+		for (Entity weld : welds)
+			REQUIRE(ReadJoint(scene, weld).State == PhysicsJointState::Active);
+		recorder.Events->clear();
+		REQUIRE(joints.BreakJoint(welds[2]));
+		REQUIRE(joints.BreakJoint(welds[0]));
+		REQUIRE(joints.BreakJoint(welds[1]));
+		StepScene(scene, 1);
+		REQUIRE(recorder.Events->size() == 3);
+		for (size_t index = 0; index < 3; index++)
+			CHECK((*recorder.Events)[index].Joint == welds[index]);
+	}
+
+	TEST_CASE("Drive edits leave a broken joint broken; another edit repairs it where the joint entity is now")
+	{
+		Scene scene("Drive edits");
+		Door door = CreateDoor(scene);
+		HingeJointComponent& hinge = door.Hinge.GetComponent<HingeJointComponent>();
+		hinge.Breakable = true;
+		hinge.BreakForce = 1.0e6f;
+		hinge.UseMotor = true;
+		hinge.MaxMotorTorque = 10.0f;
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		BreakRecorder recorder(scene);
+		IJointControl& joints = GetJoints(scene);
+		REQUIRE(joints.BreakJoint(door.Hinge));
+
+		// A script driving the motor every frame, then a mark without a change.
+		for (int step = 0; step < 30; step++)
+		{
+			hinge.MotorSpeed = static_cast<float>(step);
+			door.Hinge.MarkModified<HingeJointComponent>();
+			StepScene(scene, 1);
+		}
+		door.Hinge.MarkModified<HingeJointComponent>();
+		StepScene(scene, 1);
+		CHECK(ReadJoint(scene, door.Hinge).State == PhysicsJointState::Broken);
+		CHECK(recorder.Events->size() == 1);
+
+		// The door fell; turning its limits on repairs the hinge where the hinge entity has fallen to, not where it was.
+		const glm::vec3 fallen = GetWorldPosition(scene, door.Hinge);
+		CHECK(fallen.y < 0.5f);
+		hinge.UseLimits = true;
+		door.Hinge.MarkModified<HingeJointComponent>();
+		StepScene(scene, 1);
+		CHECK(ReadJoint(scene, door.Hinge).State == PhysicsJointState::Active);
+		CHECK(glm::distance(joints.GetJointFrames(door.Hinge)->PositionA, fallen) < c_Millimeter);
+		CHECK(recorder.Events->size() == 1);
+	}
+
+	TEST_CASE("A weld holding an off-center weight breaks by its torque, and its event carries the torque")
+	{
+		Scene scene("Torque");
+		Entity box = CreateDynamicBox(scene, "Box", glm::vec3(0.0f, 2.0f, 0.0f));
+		box.GetComponent<RigidBodyComponent>().Mass = 100.0f;
+		// The weld sits 1 m to the side of the box's center: it has to hold about 981 newton-meters.
+		Entity weld = CreateJoint<FixedJointComponent>(scene, "Weld", glm::vec3(1.0f, 0.0f, 0.0f), box);
+		FixedJointComponent& fixed = weld.GetComponent<FixedJointComponent>();
+		fixed.Breakable = true;
+		fixed.BreakForce = 1.0e6f;
+		fixed.BreakTorque = 200.0f;
+		scene.OnRuntimeStart();
+		BreakRecorder recorder(scene);
+		StepScene(scene, 5);
+		REQUIRE(recorder.Events->size() == 1);
+		CHECK(glm::length(recorder.Events->front().Torque) >= 200.0f);
+		CHECK(glm::length(recorder.Events->front().Force) < 1.0e6f);
+	}
+
+	TEST_CASE("Break listeners are called in registration order; one removed in a dispatch is not called again, one added gets later events")
+	{
+		Scene scene("Listeners");
+		std::vector<Entity> welds;
+		for (int index = 0; index < 2; index++)
+		{
+			Entity box = CreateDynamicBox(scene, "Box " + std::to_string(index), glm::vec3(3.0f * static_cast<float>(index), 3.0f, 0.0f));
+			welds.push_back(CreateJoint<FixedJointComponent>(scene, "Weld " + std::to_string(index), glm::vec3(0.0f), box));
+		}
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		IJointControl& joints = GetJoints(scene);
+		std::vector<std::string> calls;
+		JointBreakListenerID second = c_InvalidJointBreakListener;
+		JointBreakListenerID third = c_InvalidJointBreakListener;
+		joints.AddJointBreakListener([&](const JointBreakEvent&)
+		{
+			calls.push_back("first");
+			if (second != c_InvalidJointBreakListener)
+			{
+				CHECK(joints.RemoveJointBreakListener(second));
+				second = c_InvalidJointBreakListener;
+				third = joints.AddJointBreakListener([&](const JointBreakEvent&) { calls.push_back("third"); });
+			}
+		});
+		second = joints.AddJointBreakListener([&](const JointBreakEvent&) { calls.push_back("second"); });
+
+		// Both welds break in one update: the first listener's first call removes the second and adds a third.
+		REQUIRE(joints.BreakJoint(welds[0]));
+		REQUIRE(joints.BreakJoint(welds[1]));
+		StepScene(scene, 1);
+		CHECK(calls == std::vector<std::string> { "first", "first" });
+
+		REQUIRE(joints.RepairJoint(welds[0]));
+		REQUIRE(joints.BreakJoint(welds[0]));
+		StepScene(scene, 1);
+		CHECK(calls == std::vector<std::string> { "first", "first", "first", "third" });
+		CHECK(third != c_InvalidJointBreakListener);
+	}
+
+}
+
+TEST_SUITE("Physics.Joints.Grab")
+{
+
+	TEST_CASE("A grab's default force is a hundred times the body's weight at the world's gravity, also without gravity; bad targets are refused")
+	{
+		Scene scene("Grab force");
+		CreateGround(scene);
+		// Gravity scales that make the crates weigh 60 and 150 times what the world's gravity alone gives them.
+		Entity light = CreateDynamicBox(scene, "Light", glm::vec3(0.0f, 0.5f, 0.0f));
+		light.GetComponent<RigidBodyComponent>().GravityScale = 60.0f;
+		Entity heavy = CreateDynamicBox(scene, "Heavy", glm::vec3(3.0f, 0.5f, 0.0f));
+		heavy.GetComponent<RigidBodyComponent>().GravityScale = 150.0f;
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		IJointControl& joints = GetJoints(scene);
+		const PhysicsGrabID lightGrab = joints.Grab(light, glm::vec3(0.0f, 0.5f, 0.0f), 0.0f, false);
+		const PhysicsGrabID heavyGrab = joints.Grab(heavy, glm::vec3(3.0f, 0.5f, 0.0f), 0.0f, false);
+		REQUIRE(lightGrab != 0);
+		REQUIRE(heavyGrab != 0);
+		REQUIRE(joints.MoveGrab(lightGrab, glm::vec3(0.0f, 2.5f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		REQUIRE(joints.MoveGrab(heavyGrab, glm::vec3(3.0f, 2.5f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		CHECK(!joints.MoveGrab(lightGrab, glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		CHECK(!joints.MoveGrab(lightGrab, glm::vec3(0.0f, 9.0f, 0.0f), glm::quat(0.0f, 0.0f, 0.0f, 0.0f)));
+		CHECK(!joints.MoveGrab(PhysicsGrabID(12345), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		StepScene(scene, 120);
+		CHECK(GetWorldPosition(scene, light).y > 1.5f); // Lifted, the refused targets ignored
+		CHECK(GetWorldPosition(scene, light).y < 2.5f);
+		CHECK(GetWorldPosition(scene, heavy).y < 0.6f); // Too heavy for the grab
+
+		Scene weightless("Weightless grab");
+		weightless.GetSettings().Gravity = glm::vec3(0.0f);
+		Entity floating = CreateDynamicBox(weightless, "Floating", glm::vec3(0.0f));
+		weightless.OnRuntimeStart();
+		StepScene(weightless, 1);
+		IJointControl& weightlessJoints = GetJoints(weightless);
+		const PhysicsGrabID pull = weightlessJoints.Grab(floating, glm::vec3(0.0f), 0.0f, false);
+		REQUIRE(pull != 0);
+		REQUIRE(weightlessJoints.MoveGrab(pull, glm::vec3(2.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		StepScene(weightless, 120);
+		CHECK(glm::distance(GetWorldPosition(weightless, floating), glm::vec3(2.0f, 0.0f, 0.0f)) < 0.01f);
+	}
+
+	TEST_CASE("A grab holds its body again when the body is rebuilt")
+	{
+		Scene scene("Grab rebuild");
+		Entity crate = CreateDynamicBox(scene, "Crate", glm::vec3(0.0f, 2.0f, 0.0f));
+		scene.OnRuntimeStart();
+		StepScene(scene, 1);
+		IJointControl& joints = GetJoints(scene);
+		const PhysicsGrabID grab = joints.Grab(crate, GetWorldPosition(scene, crate), 0.0f, false);
+		REQUIRE(grab != 0);
+		REQUIRE(joints.MoveGrab(grab, glm::vec3(0.0f, 2.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		StepScene(scene, 10);
+		const uint64_t creations = GetPhysics(scene).GetStats().Joints.Creations;
+		// A collider edit rebuilds the crate's body.
+		crate.GetComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.4f);
+		crate.MarkModified<BoxColliderComponent>();
+		StepScene(scene, 1);
+		CHECK(joints.IsGrabbing(grab));
+		CHECK(GetPhysics(scene).GetStats().Joints.Grabs == 1);
+		CHECK(GetPhysics(scene).GetStats().Joints.Creations == creations); // Grabs are not counted as joints
+		REQUIRE(joints.MoveGrab(grab, glm::vec3(1.0f, 3.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+		StepScene(scene, 120);
+		CHECK(glm::distance(GetWorldPosition(scene, crate), glm::vec3(1.0f, 3.0f, 0.0f)) < 0.05f);
+		CHECK(joints.ReleaseGrab(grab));
+		CHECK(!joints.IsGrabbing(grab));
 	}
 
 }

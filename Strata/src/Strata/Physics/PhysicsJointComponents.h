@@ -20,8 +20,9 @@ namespace Strata
 	//    holds, so duplicating or instancing that body brings its joint along).
 	// The joint's frames are taken from the joint entity's world pose relative to the bodies when it is created; only a change
 	// of the joint entity's own transform (not a move of a body above it) moves the anchor again. Physics never writes a joint
-	// component: a joint that breaks stays broken (IJointControl) until it is repaired, its component is edited or it is
-	// reactivated. Angles are in degrees, lengths in meters, stiffness in hertz and damping as a ratio (1 is critical).
+	// component: a joint that breaks stays broken (IJointControl) until it is repaired, it is reactivated or its component is
+	// edited beyond what scripts drive every frame (motor speeds and forces, targets, steering, velocities, a length). Angles
+	// are in degrees, lengths in meters, stiffness in hertz and damping as a ratio (1 is critical).
 	//
 	// Every joint starts with the same fields:
 	//  - BodyA, BodyB (entity references, see above) and CollideConnected (whether the two bodies collide with each other);
@@ -107,7 +108,7 @@ namespace Strata
 		bool Enabled = true;
 
 		bool UseConeLimit = false;
-		float ConeAngle = 45.0f; // Degrees from local Y, 0 to 180
+		float ConeAngle = 45.0f; // Degrees from local Y, 0 to 90 (box3d's limit; wider is held at 90 and reported)
 		bool UseTwistLimit = false;
 		float LowerTwist = -45.0f; // Degrees about local Y, from -178
 		float UpperTwist = 45.0f;  // Degrees, up to 178

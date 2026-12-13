@@ -310,8 +310,9 @@ namespace Strata
 
 		// Joints (DeveloperGuide "Joints"; PhysicsWorldJoints.cpp): entities with a joint component of
 		// Physics/PhysicsJointComponents.h connect bodies; these are IJointControl's functions (see there), which PhysicsSystem
-		// offers for the world. Break events queue up as the steps break joints, in joint order per step, until taken.
-		std::optional<PhysicsJointReading> GetJointState(Entity joint) const;
+		// offers for the world. Break events queue up as the steps and BreakJoint break joints until taken, in joint entity order.
+		// Without `readings`, only the type, state and bodies (what drawing needs: box3d's readings are left out).
+		std::optional<PhysicsJointReading> GetJointState(Entity joint, bool readings = true) const;
 		std::optional<PhysicsJointFrames> GetJointFrames(Entity joint) const;
 		bool BreakJoint(Entity joint);
 		bool RepairJoint(Entity joint);

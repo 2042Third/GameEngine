@@ -489,6 +489,8 @@ namespace Strata::PhysicsInternal
 		float UpperSteering = 0.0f;
 		// A pair of limits was given reversed (they are swapped).
 		bool ReversedLimits = false;
+		// A ball's cone was asked wider than box3d's quarter turn (it is held at a quarter turn).
+		bool ConeTooWide = false;
 
 		bool operator==(const JointDescription& other) const = default;
 	};
@@ -507,6 +509,7 @@ namespace Strata::PhysicsInternal
 		DegenerateTransform,
 		ReversedLimits,  // Not a reason to wait: the limits are swapped
 		SeveralJoints,   // Not a reason to wait: only the first joint component is simulated
+		ConeTooWide,     // Not a reason to wait: a ball's cone is held at a quarter turn
 		Count
 	};
 
@@ -517,7 +520,7 @@ namespace Strata::PhysicsInternal
 		PhysicsJointType Type = PhysicsJointType::Fixed;
 		PhysicsJointState State = PhysicsJointState::Pending;
 		b3JointId JointID = b3_nullJointId; // Null unless Active
-		bool Broken = false;                // Stays broken until repaired, edited or reactivated
+		bool Broken = false;                // Stays broken until repaired, reactivated or edited beyond its drive (IsDriveEdit)
 		bool Reanchor = true;               // The frames are taken from the joint entity's pose when it is made next
 		bool HasFrames = false;
 		// The entities owning the joint's bodies as resolved for the frames (null A: the world), the bodies the box3d joint
@@ -549,12 +552,26 @@ namespace Strata::PhysicsInternal
 	// step, and a motor joint from it to the grabbed point.
 	struct GrabRecord
 	{
-		UUID EntityID = UUID::Null();
+		UUID EntityID = UUID::Null(); // The entity owning the grabbed body
 		b3BodyId Holder = b3_nullBodyId;
 		b3BodyId Target = b3_nullBodyId;
 		b3JointId Joint = b3_nullJointId;
 		glm::vec3 TargetPosition = glm::vec3(0.0f);
 		glm::quat TargetRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		// What the grab was asked for, to hold the body again when it is rebuilt: the grabbed point in the body's space, the
+		// force asked (0: from the body's weight) and whether it holds the rotation.
+		b3Vec3 LocalPoint = { 0.0f, 0.0f, 0.0f };
+		float MaxForce = 0.0f;
+		bool HoldRotation = false;
+		// Its body was destroyed (rebuilt or gone): it holds the body again after the round of changes, or ends.
+		bool Detached = false;
+	};
+
+	// A break waiting for PhysicsWorld::TakeJointBreakEvents, with the joint entity it is sorted by.
+	struct PendingJointBreak
+	{
+		entt::entity Joint = entt::null;
+		JointBreakEvent Event;
 	};
 
 	// The joints of a world (PhysicsWorldData::Joints). Nothing here is touched by a step unless the world has joints or grabs.
@@ -570,12 +587,14 @@ namespace Strata::PhysicsInternal
 		b3BodyId WorldAnchor = b3_nullBodyId; // A static body without shapes at the origin: body A of joints to the world
 		std::map<PhysicsGrabID, GrabRecord> Grabs;
 		PhysicsGrabID NextGrab = 1;
-		std::vector<JointBreakEvent> PendingBreaks; // Queued by the steps, taken by PhysicsWorld::TakeJointBreakEvents
+		bool HasDetachedGrabs = false; // Some grab's body was destroyed in this round of changes
+		std::vector<PendingJointBreak> PendingBreaks; // Queued by the steps and BreakJoint, taken by PhysicsWorld::TakeJointBreakEvents
 		uint64_t Creations = 0;  // box3d joints made since the world was created
 		uint64_t InPlaceEdits = 0; // Component edits applied to a box3d joint without making it again
 		std::vector<entt::entity> Scratch;
 		std::vector<entt::entity> EditScratch;
 		std::vector<entt::entity> ScopeScratch;
+		std::vector<entt::entity> ScopeStack;
 		std::vector<entt::entity> BreakScratch;
 		std::vector<b3JointId> JointScratch;
 	};

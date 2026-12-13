@@ -31,6 +31,8 @@ namespace Strata
 
 		// box3d's limits of revolute and twist angles (0.99 pi), in degrees.
 		constexpr float c_MaxJointAngle = 178.0f;
+		// box3d's limit of a spherical joint's cone: a quarter turn (b3SphericalJoint_SetConeLimit asserts beyond it).
+		constexpr float c_MaxConeAngle = 90.0f;
 		// Grabs drag a body the way box3d's samples do with the mouse: a spring of 7.5 Hz, critically damped, of at most a
 		// hundred times the body's weight.
 		constexpr float c_GrabHertz = 7.5f;
@@ -137,7 +139,10 @@ namespace Strata
 		{
 			JointDescription description = DescribeCommon(joint, PhysicsJointType::Ball);
 			description.EnableCone = joint.UseConeLimit;
-			description.Cone = glm::radians(std::clamp(Finite(joint.ConeAngle, 45.0f), 0.0f, 180.0f));
+			// Held within box3d's quarter turn whether the limit is on or not: the cone is set either way.
+			const float cone = std::max(Finite(joint.ConeAngle, 45.0f), 0.0f);
+			description.ConeTooWide = joint.UseConeLimit && cone > c_MaxConeAngle;
+			description.Cone = std::min(glm::radians(std::min(cone, c_MaxConeAngle)), 0.5f * B3_PI);
 			description.EnableTwist = joint.UseTwistLimit;
 			DescribeAngles(joint.LowerTwist, joint.UpperTwist, description.LowerTwist, description.UpperTwist, description.ReversedLimits);
 			description.EnableSpring = joint.UseSpring;
@@ -344,125 +349,233 @@ namespace Strata
 			record.JointID = b3_nullJointId;
 		}
 
-		// Sets what a box3d joint may change in place to the description (the length of a distance joint is resolved: as
-		// placed when 0).
-		void ApplyDrive(b3JointId joint, const JointDescription& description, float placedLength)
+		// Sets what a box3d joint may change in place to the description: everything when it is made (`previous` null), else
+		// only what differs from `previous` (what it was made or last edited with). Some of box3d's setters drop the joint's
+		// warm-starting impulses whatever the value (a distance joint's length and range), so setting unchanged fields would
+		// leave a rope or rod springy under a script that edits it every frame.
+		void ApplyDrive(b3JointId joint, const JointDescription& description, const JointDescription* previous, float placedLength)
 		{
-			b3Joint_SetForceThreshold(joint, description.ForceThreshold);
-			b3Joint_SetTorqueThreshold(joint, description.TorqueThreshold);
+			const auto changed = [&](auto member) { return !previous || !(previous->*member == description.*member); };
+			const auto changedAny = [&](auto... members) { return (changed(members) || ...); };
+			using D = JointDescription;
+			if (changed(&D::ForceThreshold))
+				b3Joint_SetForceThreshold(joint, description.ForceThreshold);
+			if (changed(&D::TorqueThreshold))
+				b3Joint_SetTorqueThreshold(joint, description.TorqueThreshold);
 			switch (description.Type)
 			{
 				case PhysicsJointType::Fixed:
 				{
-					b3WeldJoint_SetLinearHertz(joint, description.LinearHertz);
-					b3WeldJoint_SetAngularHertz(joint, description.AngularHertz);
-					b3WeldJoint_SetLinearDampingRatio(joint, description.LinearDamping);
-					b3WeldJoint_SetAngularDampingRatio(joint, description.AngularDamping);
+					if (changed(&D::LinearHertz))
+						b3WeldJoint_SetLinearHertz(joint, description.LinearHertz);
+					if (changed(&D::AngularHertz))
+						b3WeldJoint_SetAngularHertz(joint, description.AngularHertz);
+					if (changed(&D::LinearDamping))
+						b3WeldJoint_SetLinearDampingRatio(joint, description.LinearDamping);
+					if (changed(&D::AngularDamping))
+						b3WeldJoint_SetAngularDampingRatio(joint, description.AngularDamping);
 					break;
 				}
 				case PhysicsJointType::Hinge:
 				{
-					b3RevoluteJoint_SetLimits(joint, description.Lower, description.Upper);
-					b3RevoluteJoint_EnableLimit(joint, description.EnableLimit);
-					b3RevoluteJoint_SetSpringHertz(joint, description.Hertz);
-					b3RevoluteJoint_SetSpringDampingRatio(joint, description.Damping);
-					b3RevoluteJoint_SetTargetAngle(joint, description.Target);
-					b3RevoluteJoint_EnableSpring(joint, description.EnableSpring);
-					b3RevoluteJoint_SetMotorSpeed(joint, description.MotorSpeed);
-					b3RevoluteJoint_SetMaxMotorTorque(joint, description.MaxMotorForce);
-					b3RevoluteJoint_EnableMotor(joint, description.EnableMotor);
+					if (changedAny(&D::Lower, &D::Upper))
+						b3RevoluteJoint_SetLimits(joint, description.Lower, description.Upper);
+					if (changed(&D::EnableLimit))
+						b3RevoluteJoint_EnableLimit(joint, description.EnableLimit);
+					if (changed(&D::Hertz))
+						b3RevoluteJoint_SetSpringHertz(joint, description.Hertz);
+					if (changed(&D::Damping))
+						b3RevoluteJoint_SetSpringDampingRatio(joint, description.Damping);
+					if (changed(&D::Target))
+						b3RevoluteJoint_SetTargetAngle(joint, description.Target);
+					if (changed(&D::EnableSpring))
+						b3RevoluteJoint_EnableSpring(joint, description.EnableSpring);
+					if (changed(&D::MotorSpeed))
+						b3RevoluteJoint_SetMotorSpeed(joint, description.MotorSpeed);
+					if (changed(&D::MaxMotorForce))
+						b3RevoluteJoint_SetMaxMotorTorque(joint, description.MaxMotorForce);
+					if (changed(&D::EnableMotor))
+						b3RevoluteJoint_EnableMotor(joint, description.EnableMotor);
 					break;
 				}
 				case PhysicsJointType::Slider:
 				{
-					b3PrismaticJoint_SetLimits(joint, description.Lower, description.Upper);
-					b3PrismaticJoint_EnableLimit(joint, description.EnableLimit);
-					b3PrismaticJoint_SetSpringHertz(joint, description.Hertz);
-					b3PrismaticJoint_SetSpringDampingRatio(joint, description.Damping);
-					b3PrismaticJoint_SetTargetTranslation(joint, description.Target);
-					b3PrismaticJoint_EnableSpring(joint, description.EnableSpring);
-					b3PrismaticJoint_SetMotorSpeed(joint, description.MotorSpeed);
-					b3PrismaticJoint_SetMaxMotorForce(joint, description.MaxMotorForce);
-					b3PrismaticJoint_EnableMotor(joint, description.EnableMotor);
+					if (changedAny(&D::Lower, &D::Upper))
+						b3PrismaticJoint_SetLimits(joint, description.Lower, description.Upper);
+					if (changed(&D::EnableLimit))
+						b3PrismaticJoint_EnableLimit(joint, description.EnableLimit);
+					if (changed(&D::Hertz))
+						b3PrismaticJoint_SetSpringHertz(joint, description.Hertz);
+					if (changed(&D::Damping))
+						b3PrismaticJoint_SetSpringDampingRatio(joint, description.Damping);
+					if (changed(&D::Target))
+						b3PrismaticJoint_SetTargetTranslation(joint, description.Target);
+					if (changed(&D::EnableSpring))
+						b3PrismaticJoint_EnableSpring(joint, description.EnableSpring);
+					if (changed(&D::MotorSpeed))
+						b3PrismaticJoint_SetMotorSpeed(joint, description.MotorSpeed);
+					if (changed(&D::MaxMotorForce))
+						b3PrismaticJoint_SetMaxMotorForce(joint, description.MaxMotorForce);
+					if (changed(&D::EnableMotor))
+						b3PrismaticJoint_EnableMotor(joint, description.EnableMotor);
 					break;
 				}
 				case PhysicsJointType::Ball:
 				{
-					b3SphericalJoint_SetConeLimit(joint, description.Cone);
-					b3SphericalJoint_EnableConeLimit(joint, description.EnableCone);
-					b3SphericalJoint_SetTwistLimits(joint, description.LowerTwist, description.UpperTwist);
-					b3SphericalJoint_EnableTwistLimit(joint, description.EnableTwist);
-					b3SphericalJoint_SetSpringHertz(joint, description.Hertz);
-					b3SphericalJoint_SetSpringDampingRatio(joint, description.Damping);
-					b3SphericalJoint_EnableSpring(joint, description.EnableSpring);
-					b3SphericalJoint_SetMotorVelocity(joint, b3Vec3 { 0.0f, 0.0f, 0.0f });
-					b3SphericalJoint_SetMaxMotorTorque(joint, description.MaxMotorForce);
-					b3SphericalJoint_EnableMotor(joint, description.EnableMotor);
+					if (changed(&D::Cone))
+						b3SphericalJoint_SetConeLimit(joint, description.Cone);
+					if (changed(&D::EnableCone))
+						b3SphericalJoint_EnableConeLimit(joint, description.EnableCone);
+					if (changedAny(&D::LowerTwist, &D::UpperTwist))
+						b3SphericalJoint_SetTwistLimits(joint, description.LowerTwist, description.UpperTwist);
+					if (changed(&D::EnableTwist))
+						b3SphericalJoint_EnableTwistLimit(joint, description.EnableTwist);
+					if (changed(&D::Hertz))
+						b3SphericalJoint_SetSpringHertz(joint, description.Hertz);
+					if (changed(&D::Damping))
+						b3SphericalJoint_SetSpringDampingRatio(joint, description.Damping);
+					if (changed(&D::EnableSpring))
+						b3SphericalJoint_EnableSpring(joint, description.EnableSpring);
+					if (!previous)
+						b3SphericalJoint_SetMotorVelocity(joint, b3Vec3 { 0.0f, 0.0f, 0.0f });
+					if (changed(&D::MaxMotorForce))
+						b3SphericalJoint_SetMaxMotorTorque(joint, description.MaxMotorForce);
+					if (changed(&D::EnableMotor))
+						b3SphericalJoint_EnableMotor(joint, description.EnableMotor);
 					break;
 				}
 				case PhysicsJointType::Distance:
 				{
+					// A new mode sets all of its fields; within a mode only the changed ones are set.
+					const bool mode = changed(&D::Mode);
 					const float length = description.Length > 0.0f ? description.Length : placedLength;
-					b3DistanceJoint_SetLength(joint, length);
+					if (changed(&D::Length))
+						b3DistanceJoint_SetLength(joint, length);
 					switch (description.Mode)
 					{
 						case DistanceJointMode::Rod:
-							b3DistanceJoint_EnableSpring(joint, false);
-							b3DistanceJoint_EnableLimit(joint, false);
+							if (mode)
+							{
+								b3DistanceJoint_EnableSpring(joint, false);
+								b3DistanceJoint_EnableLimit(joint, false);
+							}
 							break;
 						case DistanceJointMode::Rope:
 							// A spring without stiffness lets the anchors come closer; the limit keeps them within the length.
-							b3DistanceJoint_EnableSpring(joint, true);
-							b3DistanceJoint_SetSpringHertz(joint, 0.0f);
-							b3DistanceJoint_SetSpringDampingRatio(joint, 0.0f);
-							b3DistanceJoint_SetLengthRange(joint, 0.0f, length);
-							b3DistanceJoint_EnableLimit(joint, true);
+							if (mode)
+							{
+								b3DistanceJoint_EnableSpring(joint, true);
+								b3DistanceJoint_SetSpringHertz(joint, 0.0f);
+								b3DistanceJoint_SetSpringDampingRatio(joint, 0.0f);
+								b3DistanceJoint_EnableLimit(joint, true);
+							}
+							if (mode || changed(&D::Length))
+								b3DistanceJoint_SetLengthRange(joint, 0.0f, length);
 							break;
 						case DistanceJointMode::Spring:
-							b3DistanceJoint_EnableSpring(joint, true);
-							b3DistanceJoint_SetSpringHertz(joint, description.Hertz);
-							b3DistanceJoint_SetSpringDampingRatio(joint, description.Damping);
-							b3DistanceJoint_SetLengthRange(joint, description.Lower, description.Upper);
-							b3DistanceJoint_EnableLimit(joint, description.EnableLimit);
+							if (mode)
+								b3DistanceJoint_EnableSpring(joint, true);
+							if (mode || changed(&D::Hertz))
+								b3DistanceJoint_SetSpringHertz(joint, description.Hertz);
+							if (mode || changed(&D::Damping))
+								b3DistanceJoint_SetSpringDampingRatio(joint, description.Damping);
+							if (mode || changedAny(&D::Lower, &D::Upper))
+								b3DistanceJoint_SetLengthRange(joint, description.Lower, description.Upper);
+							if (mode || changed(&D::EnableLimit))
+								b3DistanceJoint_EnableLimit(joint, description.EnableLimit);
 							break;
 					}
 					break;
 				}
 				case PhysicsJointType::Wheel:
 				{
-					b3WheelJoint_SetSuspensionHertz(joint, description.Hertz);
-					b3WheelJoint_SetSuspensionDampingRatio(joint, description.Damping);
-					b3WheelJoint_EnableSuspension(joint, description.EnableSpring);
-					b3WheelJoint_SetSuspensionLimits(joint, description.Lower, description.Upper);
-					b3WheelJoint_EnableSuspensionLimit(joint, description.EnableLimit);
-					b3WheelJoint_SetSpinMotorSpeed(joint, description.MotorSpeed);
-					b3WheelJoint_SetMaxSpinTorque(joint, description.MaxMotorForce);
-					b3WheelJoint_EnableSpinMotor(joint, description.EnableMotor);
-					b3WheelJoint_SetSteeringHertz(joint, description.SteeringHertz);
-					b3WheelJoint_SetSteeringDampingRatio(joint, description.SteeringDamping);
-					b3WheelJoint_SetMaxSteeringTorque(joint, description.MaxSteeringTorque);
-					b3WheelJoint_SetTargetSteeringAngle(joint, description.SteeringAngle);
-					b3WheelJoint_SetSteeringLimits(joint, description.LowerSteering, description.UpperSteering);
-					b3WheelJoint_EnableSteeringLimit(joint, description.EnableSteeringLimit);
-					b3WheelJoint_EnableSteering(joint, description.EnableSteering);
+					if (changed(&D::Hertz))
+						b3WheelJoint_SetSuspensionHertz(joint, description.Hertz);
+					if (changed(&D::Damping))
+						b3WheelJoint_SetSuspensionDampingRatio(joint, description.Damping);
+					if (changed(&D::EnableSpring))
+						b3WheelJoint_EnableSuspension(joint, description.EnableSpring);
+					if (changedAny(&D::Lower, &D::Upper))
+						b3WheelJoint_SetSuspensionLimits(joint, description.Lower, description.Upper);
+					if (changed(&D::EnableLimit))
+						b3WheelJoint_EnableSuspensionLimit(joint, description.EnableLimit);
+					if (changed(&D::MotorSpeed))
+						b3WheelJoint_SetSpinMotorSpeed(joint, description.MotorSpeed);
+					if (changed(&D::MaxMotorForce))
+						b3WheelJoint_SetMaxSpinTorque(joint, description.MaxMotorForce);
+					if (changed(&D::EnableMotor))
+						b3WheelJoint_EnableSpinMotor(joint, description.EnableMotor);
+					if (changed(&D::SteeringHertz))
+						b3WheelJoint_SetSteeringHertz(joint, description.SteeringHertz);
+					if (changed(&D::SteeringDamping))
+						b3WheelJoint_SetSteeringDampingRatio(joint, description.SteeringDamping);
+					if (changed(&D::MaxSteeringTorque))
+						b3WheelJoint_SetMaxSteeringTorque(joint, description.MaxSteeringTorque);
+					if (changed(&D::SteeringAngle))
+						b3WheelJoint_SetTargetSteeringAngle(joint, description.SteeringAngle);
+					if (changedAny(&D::LowerSteering, &D::UpperSteering))
+						b3WheelJoint_SetSteeringLimits(joint, description.LowerSteering, description.UpperSteering);
+					if (changed(&D::EnableSteeringLimit))
+						b3WheelJoint_EnableSteeringLimit(joint, description.EnableSteeringLimit);
+					if (changed(&D::EnableSteering))
+						b3WheelJoint_EnableSteering(joint, description.EnableSteering);
 					break;
 				}
 				case PhysicsJointType::Motor:
 				{
-					b3MotorJoint_SetLinearHertz(joint, description.LinearHertz);
-					b3MotorJoint_SetLinearDampingRatio(joint, description.LinearDamping);
-					b3MotorJoint_SetMaxSpringForce(joint, description.MaxForce);
-					b3MotorJoint_SetAngularHertz(joint, description.AngularHertz);
-					b3MotorJoint_SetAngularDampingRatio(joint, description.AngularDamping);
-					b3MotorJoint_SetMaxSpringTorque(joint, description.MaxTorque);
-					b3MotorJoint_SetLinearVelocity(joint, ToB3(description.LinearVelocity));
-					b3MotorJoint_SetAngularVelocity(joint, ToB3(description.AngularVelocity));
-					b3MotorJoint_SetMaxVelocityForce(joint, description.MaxVelocityForce);
-					b3MotorJoint_SetMaxVelocityTorque(joint, description.MaxVelocityTorque);
+					if (changed(&D::LinearHertz))
+						b3MotorJoint_SetLinearHertz(joint, description.LinearHertz);
+					if (changed(&D::LinearDamping))
+						b3MotorJoint_SetLinearDampingRatio(joint, description.LinearDamping);
+					if (changed(&D::MaxForce))
+						b3MotorJoint_SetMaxSpringForce(joint, description.MaxForce);
+					if (changed(&D::AngularHertz))
+						b3MotorJoint_SetAngularHertz(joint, description.AngularHertz);
+					if (changed(&D::AngularDamping))
+						b3MotorJoint_SetAngularDampingRatio(joint, description.AngularDamping);
+					if (changed(&D::MaxTorque))
+						b3MotorJoint_SetMaxSpringTorque(joint, description.MaxTorque);
+					if (changed(&D::LinearVelocity))
+						b3MotorJoint_SetLinearVelocity(joint, ToB3(description.LinearVelocity));
+					if (changed(&D::AngularVelocity))
+						b3MotorJoint_SetAngularVelocity(joint, ToB3(description.AngularVelocity));
+					if (changed(&D::MaxVelocityForce))
+						b3MotorJoint_SetMaxVelocityForce(joint, description.MaxVelocityForce);
+					if (changed(&D::MaxVelocityTorque))
+						b3MotorJoint_SetMaxVelocityTorque(joint, description.MaxVelocityTorque);
 					break;
 				}
 			}
-			b3Joint_WakeBodies(joint);
+			// A new threshold changes nothing the bodies feel: a sleeping stack stays asleep.
+			bool wake = !previous;
+			if (previous)
+			{
+				JointDescription withoutThresholds = *previous;
+				withoutThresholds.ForceThreshold = description.ForceThreshold;
+				withoutThresholds.TorqueThreshold = description.TorqueThreshold;
+				wake = !(withoutThresholds == description);
+			}
+			if (wake)
+				b3Joint_WakeBodies(joint);
+		}
+
+		// Whether a component edit changed at most what a script drives every frame (motor speeds and forces, targets,
+		// steering, velocities, a distance joint's length): such an edit leaves a broken joint broken, any other makes it again.
+		bool IsDriveEdit(const JointDescription& description, const JointDescription& applied)
+		{
+			JointDescription driven = applied;
+			driven.EnableMotor = description.EnableMotor;
+			driven.MotorSpeed = description.MotorSpeed;
+			driven.MaxMotorForce = description.MaxMotorForce;
+			driven.Target = description.Target;
+			driven.SteeringAngle = description.SteeringAngle;
+			driven.MaxSteeringTorque = description.MaxSteeringTorque;
+			driven.LinearVelocity = description.LinearVelocity;
+			driven.AngularVelocity = description.AngularVelocity;
+			driven.MaxVelocityForce = description.MaxVelocityForce;
+			driven.MaxVelocityTorque = description.MaxVelocityTorque;
+			driven.Length = description.Length;
+			return driven == description;
 		}
 
 		// Makes the box3d joint of a record from its bodies and frames, then sets the rest as an edit would.
@@ -534,7 +647,7 @@ namespace Strata
 				}
 			}
 			if (B3_IS_NON_NULL(joint))
-				ApplyDrive(joint, description, record.PlacedLength);
+				ApplyDrive(joint, description, nullptr, record.PlacedLength);
 			return joint;
 		}
 
@@ -553,7 +666,8 @@ namespace Strata
 			ST_CORE_WARN("Physics: joint '{}' {}", entity.GetName(), message);
 		}
 
-		constexpr uint32_t c_StickyProblems = (1u << static_cast<uint32_t>(JointProblem::ReversedLimits)) | (1u << static_cast<uint32_t>(JointProblem::SeveralJoints));
+		constexpr uint32_t c_StickyProblems = (1u << static_cast<uint32_t>(JointProblem::ReversedLimits)) | (1u << static_cast<uint32_t>(JointProblem::SeveralJoints))
+			| (1u << static_cast<uint32_t>(JointProblem::ConeTooWide));
 
 		// The joint waits (Pending) for its problem to be solved, or (JointProblem::None) for its bodies to be built.
 		void Wait(PhysicsWorldData& data, JointRecord& record, const Entity& entity, JointProblem problem, std::string_view message)
@@ -639,7 +753,7 @@ namespace Strata
 			JointRecord& record = it->second;
 			if (componentCount > 1)
 				ReportProblem(record, entity, JointProblem::SeveralJoints, "has several joint components; only the first (in the order Fixed, Hinge, Slider, Ball, "
-					"Distance, Wheel, Motor) is simulated");
+					"Distance, Wheel, Motor) is simulated (move the others to entities of their own)");
 			if (record.Type != description.Type)
 			{
 				DestroyJointObject(data, record);
@@ -647,8 +761,13 @@ namespace Strata
 				record.Broken = false;
 				record.Type = description.Type;
 			}
-			if (edited)
+			// An edit beyond what scripts drive every frame repairs a broken joint as RepairJoint does, where the joint entity is
+			// now; a drive edit (a car's controller steering a wheel that broke off) leaves it broken.
+			if (edited && record.Broken && !IsDriveEdit(description, record.Applied))
+			{
 				record.Broken = false;
+				record.Reanchor = true;
+			}
 			if (!IsSimulated(scene, entity) || !description.Enabled)
 			{
 				// Out of the simulation: made again (unbroken) when it comes back.
@@ -667,26 +786,55 @@ namespace Strata
 			bool missingB = false;
 			const Entity ownerA = description.BodyA.IsValid() ? ResolveBody(scene, description.BodyA, missingA) : Entity();
 			const Entity ownerB = description.BodyB.IsValid() ? ResolveBody(scene, description.BodyB, missingB) : FindNearestBody(entity);
-			SetIndexedBodies(joints, handle, record, { description.BodyA, description.BodyB, ownerA ? ownerA.GetUUID() : UUID::Null(), ownerB ? ownerB.GetUUID() : UUID::Null() });
+			std::vector<UUID> indexed = { description.BodyA, description.BodyB, ownerA ? ownerA.GetUUID() : UUID::Null(), ownerB ? ownerB.GetUUID() : UUID::Null() };
+			// An implicit Body B is the nearest body at or above the joint entity: a body built there later (a rigid body added
+			// while running) is the joint's new Body B, as it would be on a fresh start.
+			if (!description.BodyB.IsValid())
+			{
+				for (Entity current = entity; current.IsValid(); current = current.GetParent())
+					indexed.push_back(current.GetUUID());
+			}
+			SetIndexedBodies(joints, handle, record, std::move(indexed));
+			// A body the joint was made with that is gone (a plank a script destroyed) is no authoring mistake: the joint waits
+			// without a warning. A reference that never resolved is one.
 			if (missingA)
-				return Wait(data, record, entity, JointProblem::MissingBodyA, "names a Body A that does not exist; it is not simulated");
+			{
+				const JointProblem problem = record.Applied.BodyA == description.BodyA ? JointProblem::None : JointProblem::MissingBodyA;
+				return Wait(data, record, entity, problem, "names a Body A that does not exist; it is not simulated (name an entity of the scene, or clear Body A "
+					"to hold the joint to the world)");
+			}
 			if (missingB)
-				return Wait(data, record, entity, JointProblem::MissingBodyB, "names a Body B that does not exist; it is not simulated");
+			{
+				const JointProblem problem = record.Applied.BodyB == description.BodyB ? JointProblem::None : JointProblem::MissingBodyB;
+				return Wait(data, record, entity, problem, "names a Body B that does not exist; it is not simulated (name an entity of the scene, or clear Body B "
+					"to hold the nearest body above the joint)");
+			}
 			if (description.BodyA.IsValid() && !ownerA)
-				return Wait(data, record, entity, JointProblem::BodyAWithoutBody, "names a Body A without a rigid body or collider; it is not simulated");
+			{
+				const std::string name = scene.GetEntityByUUID(description.BodyA).GetName();
+				return Wait(data, record, entity, JointProblem::BodyAWithoutBody, fmt::format("names a Body A without a rigid body or collider ('{}'); it is not "
+					"simulated (add a Rigid Body or a collider to '{}')", name, name));
+			}
 			if (description.BodyB.IsValid() && !ownerB)
-				return Wait(data, record, entity, JointProblem::BodyBWithoutBody, "names a Body B without a rigid body or collider; it is not simulated");
+			{
+				const std::string name = scene.GetEntityByUUID(description.BodyB).GetName();
+				return Wait(data, record, entity, JointProblem::BodyBWithoutBody, fmt::format("names a Body B without a rigid body or collider ('{}'); it is not "
+					"simulated (add a Rigid Body or a collider to '{}')", name, name));
+			}
 			if (!ownerB)
-				return Wait(data, record, entity, JointProblem::NoBodyB, "has no Body B: neither it nor an entity above it owns a body; it is not simulated");
+				return Wait(data, record, entity, JointProblem::NoBodyB, "has no Body B: neither it nor an entity above it owns a body; it is not simulated (put "
+					"the joint under the body it holds, or set Body B)");
 			if (ownerA == ownerB)
-				return Wait(data, record, entity, JointProblem::SameBody, "connects a body to itself (Body A and Body B are the same body); it is not simulated");
+				return Wait(data, record, entity, JointProblem::SameBody, "connects a body to itself (Body A and Body B are the same body); it is not simulated "
+					"(clear Body A to hold it to the world, or name another body)");
 
 			const BodyRecord* recordA = ownerA ? FindRecord(data, ownerA.GetHandle()) : nullptr;
 			const BodyRecord* recordB = FindRecord(data, ownerB.GetHandle());
 			if ((ownerA && (!recordA || !recordA->HasBody())) || !recordB || !recordB->HasBody())
 				return Wait(data, record, entity, JointProblem::None, {}); // Made once its bodies are (OnJointBodyBuilt)
 			if ((!recordA || recordA->Type != RigidBodyType::Dynamic) && recordB->Type != RigidBodyType::Dynamic)
-				return Wait(data, record, entity, JointProblem::NoDynamicBody, "connects no dynamic body (Body A and Body B are static or kinematic); it is not simulated");
+				return Wait(data, record, entity, JointProblem::NoDynamicBody, "connects no dynamic body (Body A and Body B are static or kinematic); it is not "
+					"simulated (give one of them a Rigid Body of type Dynamic)");
 
 			const b3BodyId bodyA = ownerA ? recordA->BodyID : GetWorldAnchor(data);
 			const b3BodyId bodyB = recordB->BodyID;
@@ -698,7 +846,8 @@ namespace Strata
 			if (newFrames)
 			{
 				if (!ComputeFrames(scene, entity, ownerA, ownerB, description, record))
-					return Wait(data, record, entity, JointProblem::DegenerateTransform, "or one of its bodies has a degenerate world transform; it is simulated once the transform is valid");
+					return Wait(data, record, entity, JointProblem::DegenerateTransform, "or one of its bodies has a degenerate world transform (a scale of 0); it "
+						"is simulated once the transform is valid");
 				record.OwnerA = ownerAID;
 				record.OwnerB = ownerBID;
 				record.HasFrames = true;
@@ -706,6 +855,9 @@ namespace Strata
 			}
 			if (description.ReversedLimits)
 				ReportProblem(record, entity, JointProblem::ReversedLimits, "has a lower limit above its upper limit; they are swapped");
+			if (description.ConeTooWide)
+				ReportProblem(record, entity, JointProblem::ConeTooWide, "has a cone angle above 90 degrees; it is held at 90 (physics limits a ball's cone to a "
+					"quarter turn)");
 			record.ReportedProblems &= c_StickyProblems;
 
 			const bool sameJoint = B3_IS_NON_NULL(record.JointID) && !newFrames && B3_ID_EQUALS(record.BodyA, bodyA) && B3_ID_EQUALS(record.BodyB, bodyB)
@@ -714,7 +866,7 @@ namespace Strata
 			{
 				if (!(description == record.Applied))
 				{
-					ApplyDrive(record.JointID, description, record.PlacedLength);
+					ApplyDrive(record.JointID, description, &record.Applied, record.PlacedLength);
 					record.Applied = description;
 					joints.InPlaceEdits++;
 				}
@@ -751,11 +903,18 @@ namespace Strata
 			data.Joints.Edits.Add(handle);
 		}
 
+		bool IsJointEntity(const entt::registry& registry, entt::entity handle)
+		{
+			return registry.valid(handle) && registry.any_of<FixedJointComponent, HingeJointComponent, SliderJointComponent, BallJointComponent,
+				DistanceJointComponent, WheelJointComponent, MotorJointComponent>(handle);
+		}
+
 		// Only a signaled change of the joint entity's own transform moves its anchor (a body above it moving does not).
-		void OnJointTransformChanged(PhysicsWorldData& data, entt::registry&, entt::entity handle)
+		void OnJointTransformChanged(PhysicsWorldData& data, entt::registry& registry, entt::entity handle)
 		{
 			JointWorldData& joints = data.Joints;
-			if (joints.Records.empty())
+			// The storages answer in constant time for the many transform writes that are not of joints.
+			if (joints.Records.empty() || !IsJointEntity(registry, handle))
 				return;
 			auto it = joints.Records.find(handle);
 			if (it == joints.Records.end())
@@ -799,12 +958,79 @@ namespace Strata
 		void EndGrab(PhysicsWorldData& data, std::map<PhysicsGrabID, GrabRecord>::iterator it)
 		{
 			GrabRecord& grab = it->second;
-			UnregisterJointSlot(data.Joints, grab.Joint);
-			if (b3Joint_IsValid(grab.Joint))
-				b3DestroyJoint(grab.Joint, true);
+			if (B3_IS_NON_NULL(grab.Joint))
+			{
+				UnregisterJointSlot(data.Joints, grab.Joint);
+				if (b3Joint_IsValid(grab.Joint))
+					b3DestroyJoint(grab.Joint, true);
+			}
 			if (b3Body_IsValid(grab.Holder))
 				b3DestroyBody(grab.Holder);
 			data.Joints.Grabs.erase(it);
+		}
+
+		// The motor joint of a grab from its holder to the grabbed point of `body`, sized by the body's mass now.
+		b3JointId MakeGrabJoint(PhysicsWorldData& data, const GrabRecord& grab, b3BodyId body)
+		{
+			const b3MassData mass = b3Body_GetMassData(body);
+			const float gravity = glm::length(ToGlm(b3World_GetGravity(data.World)));
+			// Without gravity the cap still scales with the body: its weight at standard gravity.
+			const float weight = mass.mass * (gravity > 0.0f ? gravity : c_StandardGravity);
+			b3MotorJointDef definition = b3DefaultMotorJointDef();
+			definition.base.bodyIdA = grab.Holder;
+			definition.base.bodyIdB = body;
+			definition.base.localFrameB.p = grab.LocalPoint;
+			definition.linearHertz = c_GrabHertz;
+			definition.linearDampingRatio = c_GrabDampingRatio;
+			definition.maxSpringForce = grab.MaxForce > 0.0f ? grab.MaxForce : c_GrabWeights * weight;
+			// Angular friction, as box3d's samples drag: the body's radius of gyration times half its weight.
+			float lever = 0.0f;
+			if (mass.mass > 0.0f)
+			{
+				const float trace = mass.inertia.cx.x + mass.inertia.cy.y + mass.inertia.cz.z;
+				lever = std::sqrt(std::max(trace, 0.0f) / (3.0f * mass.mass));
+				definition.maxVelocityTorque = 0.5f * lever * weight;
+			}
+			if (grab.HoldRotation)
+			{
+				definition.angularHertz = c_GrabHertz;
+				definition.angularDampingRatio = c_GrabDampingRatio;
+				definition.maxSpringTorque = definition.maxSpringForce * std::max(lever, 0.1f);
+			}
+			const b3JointId joint = b3CreateMotorJoint(data.World, &definition);
+			b3Body_SetAwake(body, true);
+			return joint;
+		}
+
+		// After a round of changes: grabs whose body was rebuilt hold the new body by the same point; those whose body is gone
+		// (destroyed, out of the simulation, no longer dynamic) end.
+		void ReattachGrabs(PhysicsWorldData& data)
+		{
+			JointWorldData& joints = data.Joints;
+			joints.HasDetachedGrabs = false;
+			for (auto it = joints.Grabs.begin(); it != joints.Grabs.end();)
+			{
+				GrabRecord& grab = it->second;
+				if (!grab.Detached)
+				{
+					++it;
+					continue;
+				}
+				const Entity owner = data.OwnerScene->GetEntityByUUID(grab.EntityID);
+				const BodyRecord* record = owner ? FindRecord(data, owner.GetHandle()) : nullptr;
+				if (!record || !record->HasBody() || !record->InSimulation || record->Type != RigidBodyType::Dynamic)
+				{
+					const auto next = std::next(it);
+					EndGrab(data, it);
+					it = next;
+					continue;
+				}
+				grab.Target = record->BodyID;
+				grab.Joint = MakeGrabJoint(data, grab, grab.Target);
+				grab.Detached = false;
+				RegisterJointSlot(joints, grab.Joint, entt::null, it->first);
+				++it;
+			}
 		}
 
 		// A joint's readings in Strata's units (see PhysicsJointReading).
@@ -859,7 +1085,7 @@ namespace Strata
 		}
 
 		// Breaks an active joint: its box3d joint goes (its force and torque read first) and its event is queued.
-		void BreakRecord(PhysicsWorldData& data, JointRecord& record)
+		void BreakRecord(PhysicsWorldData& data, entt::entity handle, JointRecord& record)
 		{
 			JointBreakEvent event;
 			event.JointID = record.EntityID;
@@ -870,7 +1096,7 @@ namespace Strata
 			DestroyJointObject(data, record);
 			record.Broken = true;
 			record.State = PhysicsJointState::Broken;
-			data.Joints.PendingBreaks.push_back(event);
+			data.Joints.PendingBreaks.push_back(PendingJointBreak { handle, event });
 		}
 
 		const JointRecord* FindJointRecord(const PhysicsWorldData& data, Entity joint)
@@ -916,7 +1142,7 @@ namespace Strata
 
 		bool HasJointChanges(const PhysicsWorldData& data)
 		{
-			return !data.Joints.Changes.IsEmpty() || !data.Joints.ScopeChanges.IsEmpty();
+			return !data.Joints.Changes.IsEmpty() || !data.Joints.ScopeChanges.IsEmpty() || data.Joints.HasDetachedGrabs;
 		}
 
 		void ApplyJointChanges(PhysicsWorldData& data)
@@ -926,21 +1152,53 @@ namespace Strata
 				return;
 			ST_PROFILE_FUNCTION();
 			Scene& scene = *data.OwnerScene;
-			// A changed subtree (reparented, activated or deactivated) refreshes the joints in it: each joint looks for a changed
-			// root among its entity and its ancestors, which costs the joints' depths, however many roots changed.
+			if (joints.HasDetachedGrabs)
+				ReattachGrabs(data);
+			// A changed subtree (reparented, activated or deactivated) refreshes the joints in it. Small subtrees (a pickup
+			// toggled, a prop spawned under a parent) are walked for joint entities; when they hold more entities than the joints'
+			// ancestor chains are long, each joint looks for a changed root among its entity and its ancestors instead.
 			if (!joints.ScopeChanges.IsEmpty())
 			{
 				joints.ScopeChanges.TakeInto(joints.ScopeScratch);
 				std::vector<entt::entity>& roots = joints.ScopeScratch;
-				std::sort(roots.begin(), roots.end());
-				for (const auto& [handle, record] : joints.Records)
+				const entt::registry& registry = scene.GetRegistry();
+				const size_t budget = joints.Records.size() * 4;
+				size_t visited = 0;
+				std::vector<entt::entity>& stack = joints.ScopeStack;
+				stack.clear();
+				for (const entt::entity root : roots)
 				{
-					for (Entity current(handle, &scene); current.IsValid(); current = current.GetParent())
+					if (registry.valid(root))
+						stack.push_back(root);
+				}
+				while (!stack.empty() && visited <= budget)
+				{
+					const entt::entity current = stack.back();
+					stack.pop_back();
+					visited++;
+					if (IsJointEntity(registry, current))
+						joints.Changes.Add(current);
+					if (const RelationshipComponent* relationship = registry.try_get<RelationshipComponent>(current))
 					{
-						if (std::binary_search(roots.begin(), roots.end(), current.GetHandle()))
+						for (const UUID child : relationship->Children)
 						{
-							joints.Changes.Add(handle);
-							break;
+							if (const Entity entity = scene.GetEntityByUUID(child))
+								stack.push_back(entity.GetHandle());
+						}
+					}
+				}
+				if (!stack.empty())
+				{
+					std::sort(roots.begin(), roots.end());
+					for (const auto& [handle, record] : joints.Records)
+					{
+						for (Entity current(handle, &scene); current.IsValid(); current = current.GetParent())
+						{
+							if (std::binary_search(roots.begin(), roots.end(), current.GetHandle()))
+							{
+								joints.Changes.Add(handle);
+								break;
+							}
 						}
 					}
 				}
@@ -988,9 +1246,16 @@ namespace Strata
 					continue;
 				if (slot->Grab != 0)
 				{
+					// The grab holds the body again once it is rebuilt (ReattachGrabs), or ends with it.
 					auto grab = joints.Grabs.find(slot->Grab);
+					UnregisterJointSlot(joints, joint);
 					if (grab != joints.Grabs.end())
-						EndGrab(data, grab);
+					{
+						grab->second.Joint = b3_nullJointId;
+						grab->second.Target = b3_nullBodyId;
+						grab->second.Detached = true;
+						joints.HasDetachedGrabs = true;
+					}
 					continue;
 				}
 				auto it = joints.Records.find(slot->Joint);
@@ -1026,7 +1291,7 @@ namespace Strata
 			{
 				auto it = joints.Records.find(handle);
 				if (it != joints.Records.end() && it->second.State == PhysicsJointState::Active && B3_IS_NON_NULL(it->second.JointID))
-					BreakRecord(data, it->second);
+					BreakRecord(data, handle, it->second);
 			}
 		}
 
@@ -1036,7 +1301,13 @@ namespace Strata
 			for (auto it = grabs.begin(); it != grabs.end();)
 			{
 				const GrabRecord& grab = it->second;
-				// A body that left the simulation (its entity was deactivated) lets go; a destroyed one already did (DetachJointsOf).
+				// A grab whose body is being rebuilt waits for ReattachGrabs.
+				if (grab.Detached)
+				{
+					++it;
+					continue;
+				}
+				// A body that left the simulation (its entity was deactivated) lets go; a destroyed one is ended by ReattachGrabs.
 				if (!b3Body_IsValid(grab.Target) || !b3Body_IsEnabled(grab.Target))
 				{
 					const auto next = std::next(it);
@@ -1076,7 +1347,7 @@ namespace Strata
 	// PhysicsWorld: joints and grabs
 	//////////////////////////////////////////////////////////////////////////
 
-	std::optional<PhysicsJointReading> PhysicsWorld::GetJointState(Entity joint) const
+	std::optional<PhysicsJointReading> PhysicsWorld::GetJointState(Entity joint, bool readings) const
 	{
 		const JointRecord* record = FindJointRecord(*m_Data, joint);
 		if (!record)
@@ -1090,7 +1361,7 @@ namespace Strata
 			reading.BodyA = scene.GetEntityByUUID(record->OwnerA);
 			reading.BodyB = scene.GetEntityByUUID(record->OwnerB);
 		}
-		if (record->State == PhysicsJointState::Active && B3_IS_NON_NULL(record->JointID))
+		if (readings && record->State == PhysicsJointState::Active && B3_IS_NON_NULL(record->JointID))
 			ReadJoint(*record, reading);
 		return reading;
 	}
@@ -1125,7 +1396,7 @@ namespace Strata
 		JointRecord& record = m_Data->Joints.Records.find(joint.GetHandle())->second;
 		if (record.State != PhysicsJointState::Active || B3_IS_NULL(record.JointID))
 			return false;
-		BreakRecord(*m_Data, record);
+		BreakRecord(*m_Data, joint.GetHandle(), record);
 		return true;
 	}
 
@@ -1146,15 +1417,23 @@ namespace Strata
 
 	std::vector<JointBreakEvent> PhysicsWorld::TakeJointBreakEvents()
 	{
+		std::vector<PendingJointBreak>& pending = m_Data->Joints.PendingBreaks;
+		if (pending.empty())
+			return {};
+		// In joint entity order: the steps' breaks already are, BreakJoint's come in call order (a joint broken twice keeps
+		// its two events in order).
+		std::stable_sort(pending.begin(), pending.end(), [](const PendingJointBreak& a, const PendingJointBreak& b) { return a.Joint < b.Joint; });
 		std::vector<JointBreakEvent> events;
-		events.swap(m_Data->Joints.PendingBreaks);
+		events.reserve(pending.size());
 		const Scene& scene = *m_Data->OwnerScene;
-		for (JointBreakEvent& event : events)
+		for (const PendingJointBreak& entry : pending)
 		{
+			JointBreakEvent& event = events.emplace_back(entry.Event);
 			event.Joint = scene.GetEntityByUUID(event.JointID);
 			event.BodyA = event.BodyAID.IsValid() ? scene.GetEntityByUUID(event.BodyAID) : Entity();
 			event.BodyB = scene.GetEntityByUUID(event.BodyBID);
 		}
+		pending.clear();
 		return events;
 	}
 
@@ -1183,46 +1462,21 @@ namespace Strata
 		holderDefinition.position = ToB3(worldPoint);
 		holderDefinition.rotation = ToB3(rotation);
 		holderDefinition.enableSleep = false;
-		const b3BodyId holder = b3CreateBody(data.World, &holderDefinition);
 
-		const b3MassData mass = b3Body_GetMassData(body);
-		const float gravity = glm::length(ToGlm(b3World_GetGravity(data.World)));
-		// Without gravity the cap still scales with the body: its weight at standard gravity.
-		const float weight = mass.mass * (gravity > 0.0f ? gravity : c_StandardGravity);
-		b3MotorJointDef definition = b3DefaultMotorJointDef();
-		definition.base.bodyIdA = holder;
-		definition.base.bodyIdB = body;
-		definition.base.localFrameB.p = b3Body_GetLocalPoint(body, ToB3(worldPoint));
-		definition.linearHertz = c_GrabHertz;
-		definition.linearDampingRatio = c_GrabDampingRatio;
-		definition.maxSpringForce = maxForce > 0.0f ? maxForce : c_GrabWeights * weight;
-		// Angular friction, as box3d's samples drag: the body's radius of gyration times half its weight.
-		float lever = 0.0f;
-		if (mass.mass > 0.0f)
-		{
-			const float trace = mass.inertia.cx.x + mass.inertia.cy.y + mass.inertia.cz.z;
-			lever = std::sqrt(std::max(trace, 0.0f) / (3.0f * mass.mass));
-			definition.maxVelocityTorque = 0.5f * lever * weight;
-		}
-		if (holdRotation)
-		{
-			definition.angularHertz = c_GrabHertz;
-			definition.angularDampingRatio = c_GrabDampingRatio;
-			definition.maxSpringTorque = definition.maxSpringForce * std::max(lever, 0.1f);
-		}
-		const b3JointId joint = b3CreateMotorJoint(data.World, &definition);
-		b3Body_SetAwake(body, true);
-
-		const PhysicsGrabID id = data.Joints.NextGrab++;
 		GrabRecord grab;
 		grab.EntityID = owner.GetUUID();
-		grab.Holder = holder;
+		grab.Holder = b3CreateBody(data.World, &holderDefinition);
 		grab.Target = body;
-		grab.Joint = joint;
 		grab.TargetPosition = worldPoint;
 		grab.TargetRotation = rotation;
+		grab.LocalPoint = b3Body_GetLocalPoint(body, ToB3(worldPoint));
+		grab.MaxForce = maxForce;
+		grab.HoldRotation = holdRotation;
+		grab.Joint = MakeGrabJoint(data, grab, body);
+
+		const PhysicsGrabID id = data.Joints.NextGrab++;
 		data.Joints.Grabs.emplace(id, grab);
-		RegisterJointSlot(data.Joints, joint, entt::null, id);
+		RegisterJointSlot(data.Joints, grab.Joint, entt::null, id);
 		return id;
 	}
 

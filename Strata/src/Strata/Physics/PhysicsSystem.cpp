@@ -704,7 +704,7 @@ namespace Strata
 
 	std::optional<PhysicsJointReading> PhysicsSystem::PeekJointState(entt::entity joint) const
 	{
-		return m_World ? m_World->GetJointState(Entity(joint, &m_Scene)) : std::nullopt;
+		return m_World ? m_World->GetJointState(Entity(joint, &m_Scene), false) : std::nullopt;
 	}
 
 	std::optional<PhysicsJointFrames> PhysicsSystem::PeekJointFrames(entt::entity joint) const

@@ -23,19 +23,25 @@ namespace Strata
 				ComponentRegistry::SetInactiveReason<T>(property, reason);
 		}
 
-		// The fields every joint starts with (PhysicsJointComponents.h).
+		// The fields every joint starts with (PhysicsJointComponents.h), in the Inspector's order: whether it is simulated and what
+		// it connects first, then the type's own fields, then breaking (the least used) last.
 		template<typename T>
-		void AddCommonJointProperties(ComponentInfoBuilder<T>& builder)
+		void AddJointBodyProperties(ComponentInfoBuilder<T>& builder)
 		{
 			builder.Category("Physics")
+				.Property("Enabled", &T::Enabled, WithTooltip({}, "Off removes the joint from the simulation; on creates it again"))
 				.EntityProperty("BodyA", &T::BodyA, WithTooltip({}, "What the joint hangs from: an entity with a rigid body or collider (a collider child "
 					"stands for its body); empty is the world"))
 				.EntityProperty("BodyB", &T::BodyB, WithTooltip({}, "What the joint holds; empty is the nearest body at or above the joint entity"))
-				.Property("CollideConnected", &T::CollideConnected, WithTooltip({}, "Whether Body A and Body B collide with each other"))
-				.Property("Breakable", &T::Breakable, WithTooltip({}, "Whether the joint breaks when it has to hold more than Break Force or Break Torque"))
+				.Property("CollideConnected", &T::CollideConnected, WithTooltip({}, "Whether Body A and Body B collide with each other"));
+		}
+
+		template<typename T>
+		void AddJointBreakingProperties(ComponentInfoBuilder<T>& builder)
+		{
+			builder.Property("Breakable", &T::Breakable, WithTooltip({}, "Whether the joint breaks when it has to hold more than Break Force or Break Torque"))
 				.Property("BreakForce", &T::BreakForce, WithTooltip(Range(0.0f, c_Unbounded * 1000.0f, 10.0f), "Newtons"))
-				.Property("BreakTorque", &T::BreakTorque, WithTooltip(Range(0.0f, c_Unbounded * 1000.0f, 10.0f), "Newton-meters"))
-				.Property("Enabled", &T::Enabled, WithTooltip({}, "Off removes the joint from the simulation; on creates it again"));
+				.Property("BreakTorque", &T::BreakTorque, WithTooltip(Range(0.0f, c_Unbounded * 1000.0f, 10.0f), "Newton-meters"));
 			SetInactiveReasons<T>({ "BreakForce", "BreakTorque" }, [](const T& joint) { return joint.Breakable ? std::string() : std::string("Breakable is off"); });
 		}
 
@@ -73,11 +79,12 @@ namespace Strata
 			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Fixed));
 			builder.DisplayName("Fixed Joint")
 				.Description("Welds Body B to Body A at the joint entity's pose, rigidly or, with stiffness, like a spring");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.Property("LinearStiffness", &FixedJointComponent::LinearStiffness, Stiffness("Hz; 0 is rigid"))
 				.Property("AngularStiffness", &FixedJointComponent::AngularStiffness, Stiffness("Hz; 0 is rigid"))
 				.Property("LinearDamping", &FixedJointComponent::LinearDamping, Damping())
 				.Property("AngularDamping", &FixedJointComponent::AngularDamping, Damping());
+			AddJointBreakingProperties(builder);
 			SetInactiveReasons<FixedJointComponent>({ "LinearDamping" },
 				[](const FixedJointComponent& joint) { return joint.LinearStiffness > 0.0f ? std::string() : std::string("Linear Stiffness is 0 (rigid)"); });
 			SetInactiveReasons<FixedJointComponent>({ "AngularDamping" },
@@ -89,7 +96,7 @@ namespace Strata
 			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Hinge));
 			builder.DisplayName("Hinge Joint")
 				.Description("Body B turns about the joint entity's local Y axis on Body A: a door, a lever, a wheel on an axle");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.Property("UseLimits", &HingeJointComponent::UseLimits, WithTooltip({}, "Keeps the angle between Lower Angle and Upper Angle"))
 				.Property("LowerAngle", &HingeJointComponent::LowerAngle, Angle("Degrees from the pose the joint was placed in"))
 				.Property("UpperAngle", &HingeJointComponent::UpperAngle, Angle("Degrees"))
@@ -101,6 +108,7 @@ namespace Strata
 				.Property("MotorSpeed", &HingeJointComponent::MotorSpeed, WithTooltip(Range(-c_Unbounded, c_Unbounded, 1.0f), "Degrees per second"))
 				.Property("MaxMotorTorque", &HingeJointComponent::MaxMotorTorque, Amount("Newton-meters"))
 				.Property("Friction", &HingeJointComponent::Friction, Amount("Newton-meters that resist turning while the motor is off"));
+			AddJointBreakingProperties(builder);
 			SetInactiveReasons<HingeJointComponent>({ "LowerAngle", "UpperAngle" },
 				[](const HingeJointComponent& joint) { return joint.UseLimits ? std::string() : std::string("Use Limits is off"); });
 			SetInactiveReasons<HingeJointComponent>({ "SpringStiffness", "SpringDamping", "TargetAngle" },
@@ -116,7 +124,7 @@ namespace Strata
 			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Slider));
 			builder.DisplayName("Slider Joint")
 				.Description("Body B slides along the joint entity's local Y axis on Body A without turning: a lift, a sliding door, a piston");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.Property("UseLimits", &SliderJointComponent::UseLimits, WithTooltip({}, "Keeps the position between Lower and Upper"))
 				.Property("Lower", &SliderJointComponent::Lower, Length("Meters from the pose the joint was placed in"))
 				.Property("Upper", &SliderJointComponent::Upper, Length("Meters"))
@@ -128,6 +136,7 @@ namespace Strata
 				.Property("MotorSpeed", &SliderJointComponent::MotorSpeed, WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.01f), "Meters per second"))
 				.Property("MaxMotorForce", &SliderJointComponent::MaxMotorForce, Amount("Newtons"))
 				.Property("Friction", &SliderJointComponent::Friction, Amount("Newtons that resist sliding while the motor is off"));
+			AddJointBreakingProperties(builder);
 			SetInactiveReasons<SliderJointComponent>({ "Lower", "Upper" },
 				[](const SliderJointComponent& joint) { return joint.UseLimits ? std::string() : std::string("Use Limits is off"); });
 			SetInactiveReasons<SliderJointComponent>({ "SpringStiffness", "SpringDamping", "TargetPosition" },
@@ -144,9 +153,9 @@ namespace Strata
 			builder.DisplayName("Ball Joint")
 				.Description("Body B turns about the joint entity's position on Body A, within a cone around local Y and a twist about it: a chain "
 					"link, a shoulder");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.Property("UseConeLimit", &BallJointComponent::UseConeLimit, WithTooltip({}, "Keeps Body B's local Y axis within Cone Angle of the joint's"))
-				.Property("ConeAngle", &BallJointComponent::ConeAngle, WithTooltip(Range(0.0f, 180.0f, 0.5f), "Degrees from local Y"))
+				.Property("ConeAngle", &BallJointComponent::ConeAngle, WithTooltip(Range(0.0f, 90.0f, 0.5f), "Degrees from local Y, at most 90 (a quarter turn)"))
 				.Property("UseTwistLimit", &BallJointComponent::UseTwistLimit, WithTooltip({}, "Keeps the twist about local Y between Lower Twist and Upper Twist"))
 				.Property("LowerTwist", &BallJointComponent::LowerTwist, Angle("Degrees"))
 				.Property("UpperTwist", &BallJointComponent::UpperTwist, Angle("Degrees"))
@@ -154,6 +163,7 @@ namespace Strata
 				.Property("SpringStiffness", &BallJointComponent::SpringStiffness, Stiffness("Hz"))
 				.Property("SpringDamping", &BallJointComponent::SpringDamping, Damping())
 				.Property("Friction", &BallJointComponent::Friction, Amount("Newton-meters that resist turning"));
+			AddJointBreakingProperties(builder);
 			SetInactiveReasons<BallJointComponent>({ "ConeAngle" },
 				[](const BallJointComponent& joint) { return joint.UseConeLimit ? std::string() : std::string("Use Cone Limit is off"); });
 			SetInactiveReasons<BallJointComponent>({ "LowerTwist", "UpperTwist" },
@@ -167,7 +177,7 @@ namespace Strata
 			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Distance));
 			builder.DisplayName("Distance Joint")
 				.Description("Keeps the joint entity's position on Body A and Anchor B on Body B at a length: a rod, a rope or a spring");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.EnumProperty("Mode", &DistanceJointComponent::Mode, { { "Rod", 0 }, { "Rope", 1 }, { "Spring", 2 } },
 					WithTooltip({}, "Rod: exactly Length apart. Rope: never farther than Length. Spring: pulled to Length"))
 				.Property("Length", &DistanceJointComponent::Length, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Meters; 0 is the anchors' distance when "
@@ -178,6 +188,7 @@ namespace Strata
 				.Property("UseLimits", &DistanceJointComponent::UseLimits, WithTooltip({}, "Keeps the spring's length between Min Length and Max Length"))
 				.Property("MinLength", &DistanceJointComponent::MinLength, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Meters"))
 				.Property("MaxLength", &DistanceJointComponent::MaxLength, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Meters"));
+			AddJointBreakingProperties(builder);
 			SetInactiveReasons<DistanceJointComponent>({ "SpringStiffness", "SpringDamping", "UseLimits" },
 				[](const DistanceJointComponent& joint) { return joint.Mode == DistanceJointMode::Spring ? std::string() : std::string("Mode is not Spring"); });
 			SetInactiveReasons<DistanceJointComponent>({ "MinLength", "MaxLength" }, [](const DistanceJointComponent& joint)
@@ -194,7 +205,7 @@ namespace Strata
 			builder.DisplayName("Wheel Joint")
 				.Description("Body B, a wheel, spins about the joint entity's local X axis (the axle) on Body A, the chassis, with suspension along "
 					"local Y and optional steering about it");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.Property("UseSuspension", &WheelJointComponent::UseSuspension, WithTooltip({}, "A spring along local Y; off is rigid"))
 				.Property("SuspensionStiffness", &WheelJointComponent::SuspensionStiffness, Stiffness("Hz"))
 				.Property("SuspensionDamping", &WheelJointComponent::SuspensionDamping, Damping())
@@ -212,6 +223,7 @@ namespace Strata
 				.Property("UseSteeringLimits", &WheelJointComponent::UseSteeringLimits, WithTooltip({}, "Keeps the steering between Lower Steering and Upper Steering"))
 				.Property("LowerSteering", &WheelJointComponent::LowerSteering, Angle("Degrees"))
 				.Property("UpperSteering", &WheelJointComponent::UpperSteering, Angle("Degrees"));
+			AddJointBreakingProperties(builder);
 			SetInactiveReasons<WheelJointComponent>({ "SuspensionStiffness", "SuspensionDamping" },
 				[](const WheelJointComponent& joint) { return joint.UseSuspension ? std::string() : std::string("Use Suspension is off"); });
 			SetInactiveReasons<WheelJointComponent>({ "Lower", "Upper" },
@@ -234,7 +246,7 @@ namespace Strata
 			builder.DisplayName("Motor Joint")
 				.Description("Drives Body B to the joint entity's pose on Body A with springs, and to velocities relative to Body A: a platform "
 					"that can be pushed, a hovering crate, a powered arm");
-			AddCommonJointProperties(builder);
+			AddJointBodyProperties(builder);
 			builder.Property("LinearStiffness", &MotorJointComponent::LinearStiffness, Stiffness("Hz of the spring to the joint's position; 0 is none"))
 				.Property("AngularStiffness", &MotorJointComponent::AngularStiffness, Stiffness("Hz of the spring to the joint's rotation; 0 is none"))
 				.Property("LinearDamping", &MotorJointComponent::LinearDamping, Damping())
@@ -247,6 +259,7 @@ namespace Strata
 					"relative to Body A, in world space"))
 				.Property("MaxVelocityForce", &MotorJointComponent::MaxVelocityForce, Amount("Newtons the velocity drive may use; 0 is none"))
 				.Property("MaxVelocityTorque", &MotorJointComponent::MaxVelocityTorque, Amount("Newton-meters the velocity drive may use; 0 is none"));
+			AddJointBreakingProperties(builder);
 		}
 	}
 
