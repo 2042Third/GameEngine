@@ -56,6 +56,7 @@ namespace Strata
 		constexpr PresetRow<MotionBlurSamples> c_MotionBlurQualityRow = { MotionBlurSamples::Off, MotionBlurSamples::Samples8, MotionBlurSamples::Samples12, MotionBlurSamples::Samples16 };
 		constexpr PresetRow<GlobalIlluminationLevel> c_GlobalIlluminationRow = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off, GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
 		constexpr PresetRow<uint32_t> c_ReflectionProbeResolutionRow = { 128, 128, 256, 256 };
+		constexpr PresetRow<float> c_EffectsDensityRow = { 0.5f, 1.0f, 1.0f, 1.0f };
 
 		// GPU memory of the rows that allocate (RowTraits::MemoryBytes), as the renderer makes the resources.
 		uint64_t CascadeBytes(const RendererQualitySettings& settings, glm::uvec2 output)
@@ -177,6 +178,7 @@ namespace Strata
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
 			{ "ReflectionProbeResolution", true, "GPU.Reflections", &ReflectionProbeBytes }, // Conversions run in the reflections' stage
 			{ "GlobalIllumination", true, "GPU.RadianceCascades", &GlobalIlluminationBytes }, // The gather runs in GPU.Opaque (Ultra's near probes: a third of its cost)
+			{ "EffectsDensity", true, "GPU.Effects", nullptr }, // Fewer particles in the same pools; their draw is GPU.EffectsDraw
 			// The players' rows: comfort and preference, not cost.
 			{ "AntiAliasing", false, "", nullptr },                 // Its cost is the chosen method's (GPU.TAA or GPU.Post)
 			{ "MotionBlur", false, "GPU.MotionBlur", nullptr },     // Counted with MotionBlurQuality
@@ -190,6 +192,7 @@ namespace Strata
 		constexpr uint32_t c_MinLocalShadowTile = 128;
 		constexpr uint32_t c_MaxLocalShadowViewsPerFrame = 1024;
 		constexpr float c_MaxPixels = 8.0f;
+		constexpr float c_MinEffectsDensity = 0.25f; // Below it effects lose their shape (a quarter of a fire is sparse already)
 		// Contact shadows march no steps (off) or 4 to 32 (RendererQualitySettings::ContactShadows): fewer reach too little.
 		constexpr uint32_t c_MinContactShadowSteps = 4;
 		constexpr uint32_t c_MaxContactShadowSteps = 32;
@@ -473,6 +476,7 @@ namespace Strata
 					settings.MotionBlurQuality = c_MotionBlurQualityRow[index];
 					settings.ReflectionProbeResolution = c_ReflectionProbeResolutionRow[index];
 					settings.GlobalIllumination = c_GlobalIlluminationRow[index];
+					settings.EffectsDensity = c_EffectsDensityRow[index];
 				}
 				return presets;
 			}();
@@ -515,6 +519,8 @@ namespace Strata
 			if (static_cast<size_t>(clamped.GlobalIllumination) >= std::size(c_GlobalIlluminationNames))
 				clamped.GlobalIllumination = medium.GlobalIllumination;
 			clamped.ReflectionProbeResolution = clamped.ReflectionProbeResolution == 256 ? 256 : 128;
+			clamped.EffectsDensity = std::isfinite(clamped.EffectsDensity) ? std::clamp(clamped.EffectsDensity, c_MinEffectsDensity, 1.0f)
+				: medium.EffectsDensity;
 			if (static_cast<size_t>(clamped.AntiAliasing) >= std::size(c_AntiAliasingChoiceNames))
 				clamped.AntiAliasing = AntiAliasingChoice::Scene;
 			if (static_cast<size_t>(clamped.MotionBlur) >= std::size(c_SceneEffectChoiceNames))
@@ -806,6 +812,10 @@ namespace Strata
 				"camera, from 3 m below it to 1.6 m above (slightly fewer blotches on near floors and walls, deeper contact shadows) for "
 				"about 67 MiB and 2.7 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
+			section.Fields.push_back(NumberField("EffectsDensity", "Effects density", "How many particles fire, smoke, sparks and dust make: 1 "
+				"makes all of them, 0.5 (Low) half, which saves GPU time where effects fill the screen; thin smoke and fire look sparser. "
+				"Bursts, such as an explosion's, keep their counts.",
+				SettingsFieldType::Float, c_MinEffectsDensity, 1.0, high.EffectsDensity));
 			// The players' rows: read under every preset.
 			section.Fields.push_back(EnumField("AntiAliasing", "Anti-aliasing", "How jagged edges are smoothed: Scene uses the game's own method; "
 				"Off is the sharpest and costs nothing; FXAA and Morphological smooth each frame on its own (Morphological keeps more texture "
@@ -854,6 +864,7 @@ namespace Strata
 				ReadEnumField(*value, "MotionBlurQuality", c_MotionBlurSamplesNames, settings.MotionBlurQuality);
 				ReadField(*value, "ReflectionProbeResolution", settings.ReflectionProbeResolution);
 				ReadEnumField(*value, "GlobalIllumination", c_GlobalIlluminationNames, settings.GlobalIllumination);
+				ReadField(*value, "EffectsDensity", settings.EffectsDensity);
 			}
 			// Knobs read under every preset (players' comfort rows) follow here, one line each.
 			if (value)
@@ -887,6 +898,7 @@ namespace Strata
 				{ "MotionBlurQuality", MotionBlurSamplesToString(settings.MotionBlurQuality) },
 				{ "ReflectionProbeResolution", std::to_string(settings.ReflectionProbeResolution) },
 				{ "GlobalIllumination", GlobalIlluminationLevelToString(settings.GlobalIllumination) },
+				{ "EffectsDensity", settings.EffectsDensity },
 				{ "AntiAliasing", AntiAliasingChoiceToString(settings.AntiAliasing) },
 				{ "MotionBlur", SceneEffectChoiceToString(settings.MotionBlur) },
 				{ "DepthOfField", SceneEffectChoiceToString(settings.DepthOfField) },

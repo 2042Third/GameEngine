@@ -47,6 +47,7 @@ namespace
 	constexpr std::array<uint32_t, 4> c_ReflectionProbeResolution = { 128, 128, 256, 256 };
 	constexpr std::array<GlobalIlluminationLevel, 4> c_GlobalIllumination = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off,
 		GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
+	constexpr std::array<float, 4> c_EffectsDensity = { 0.5f, 1.0f, 1.0f, 1.0f };
 
 	void CheckColumn(const RendererQualitySettings& settings, size_t column)
 	{
@@ -67,6 +68,7 @@ namespace
 		CHECK(settings.MotionBlurQuality == c_MotionBlurQuality[column]);
 		CHECK(settings.ReflectionProbeResolution == c_ReflectionProbeResolution[column]);
 		CHECK(settings.GlobalIllumination == c_GlobalIllumination[column]);
+		CHECK(settings.EffectsDensity == c_EffectsDensity[column]);
 		// The players' rows follow no preset.
 		CHECK(settings.AntiAliasing == AntiAliasingChoice::Scene);
 		CHECK(settings.MotionBlur == SceneEffectChoice::Scene);
@@ -529,8 +531,14 @@ TEST_SUITE("Renderer.Quality")
 		wild.LODErrorPixels = std::numeric_limits<float>::quiet_NaN();
 		wild.MinProjectedPixels = -1.0f;
 		wild.GlobalIllumination = static_cast<GlobalIlluminationLevel>(7);
+		wild.EffectsDensity = std::numeric_limits<float>::quiet_NaN();
 		RendererQualitySettings clamped = RendererQuality::Clamp(wild);
 		CHECK(clamped.GlobalIllumination == GlobalIlluminationLevel::Off); // Medium's
+		CHECK(clamped.EffectsDensity == 1.0f); // Medium's
+		wild.EffectsDensity = 0.1f;
+		CHECK(RendererQuality::Clamp(wild).EffectsDensity == 0.25f);
+		wild.EffectsDensity = 3.0f;
+		CHECK(RendererQuality::Clamp(wild).EffectsDensity == 1.0f);
 		CHECK(clamped.ShadowCascades == 1);
 		CHECK(clamped.LocalShadowAtlasSize == 8192);
 		CHECK(clamped.LocalShadowMaxTile == 2048);

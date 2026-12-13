@@ -5914,6 +5914,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   reports it once, and is tried at the requested size again by the next resize or change of that knob.
 - **Single images release their cascades:** a zero viewport (a capture renderer between pictures, the editor's hidden
   Game view) releases them with the render targets; thumbnails keep one 1024-texel layer. A minimized window keeps
+| `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
   them, as it keeps its render targets: the application skips its frames, so no zero viewport reaches its renderers.
 - **Who follows what:** games follow their graphics options (`IGameGraphics`, below: the project's section, the
   players' choices over it and `StrataRuntime --quality <low|medium|high|ultra>` over both), else the project's section
