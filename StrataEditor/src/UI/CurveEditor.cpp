@@ -274,22 +274,22 @@ namespace Strata::UI
 		int lines = 0;
 		for (float parameter = std::ceil(m_ViewBegin.x / parameterStep) * parameterStep; parameter <= m_ViewEnd.x && lines < c_MaxLines; parameter += parameterStep, ++lines)
 		{
-			const float x = ToScreen(canvas, parameter, 0.0f).x;
-			drawList->AddLine(ImVec2(x, canvas.Min.y), ImVec2(x, canvas.Max.y), std::abs(parameter) < parameterStep * 0.5f ? axisColor : lineColor);
+			const float lineX = ToScreen(canvas, parameter, 0.0f).x;
+			drawList->AddLine(ImVec2(lineX, canvas.Min.y), ImVec2(lineX, canvas.Max.y), std::abs(parameter) < parameterStep * 0.5f ? axisColor : lineColor);
 			const auto end = fmt::format_to_n(label, sizeof(label) - 1, "{:g}", std::abs(parameter) < parameterStep * 0.5f ? 0.0f : parameter);
 			*end.out = '\0';
 			const float labelWidth = ImGui::CalcTextSize(label).x;
-			drawList->AddText(ImVec2(x - labelWidth * 0.5f, canvas.Max.y + textHeight * 0.15f), labelColor, label);
+			drawList->AddText(ImVec2(lineX - labelWidth * 0.5f, canvas.Max.y + textHeight * 0.15f), labelColor, label);
 		}
 		lines = 0;
 		for (float value = std::ceil(m_ViewBegin.y / valueStep) * valueStep; value <= m_ViewEnd.y && lines < c_MaxLines; value += valueStep, ++lines)
 		{
-			const float y = ToScreen(canvas, 0.0f, value).y;
-			drawList->AddLine(ImVec2(canvas.Min.x, y), ImVec2(canvas.Max.x, y), std::abs(value) < valueStep * 0.5f ? axisColor : lineColor);
+			const float lineY = ToScreen(canvas, 0.0f, value).y;
+			drawList->AddLine(ImVec2(canvas.Min.x, lineY), ImVec2(canvas.Max.x, lineY), std::abs(value) < valueStep * 0.5f ? axisColor : lineColor);
 			const auto end = fmt::format_to_n(label, sizeof(label) - 1, "{:g}", std::abs(value) < valueStep * 0.5f ? 0.0f : value);
 			*end.out = '\0';
 			const float labelWidth = ImGui::CalcTextSize(label).x;
-			drawList->AddText(ImVec2(canvas.Min.x - labelWidth - textHeight * 0.3f, y - textHeight * 0.5f), labelColor, label);
+			drawList->AddText(ImVec2(canvas.Min.x - labelWidth - textHeight * 0.3f, lineY - textHeight * 0.5f), labelColor, label);
 		}
 	}
 
@@ -367,13 +367,14 @@ namespace Strata::UI
 		return result;
 	}
 
-	ValueEditResult CurveEditor::Draw(const char* id, FloatCurve& curve, const ImVec2& size, const Options& options)
+	ValueEditResult CurveEditor::Draw(const char* id, FloatCurve& curve, const ImVec2& canvasRequest, const Options& options)
 	{
 		ValueEditResult result;
 		const ThemeColors& colors = GetThemeColors();
 		const float fontSize = ImGui::GetFontSize();
 		const ImVec2 available = ImGui::GetContentRegionAvail();
-		const ImVec2 canvasSize(std::max(size.x > 0.0f ? size.x : available.x, fontSize * 10.0f), std::max(size.y > 0.0f ? size.y : available.y, fontSize * 6.0f));
+		const ImVec2 canvasSize(std::max(canvasRequest.x > 0.0f ? canvasRequest.x : available.x, fontSize * 10.0f),
+			std::max(canvasRequest.y > 0.0f ? canvasRequest.y : available.y, fontSize * 6.0f));
 		if (m_FrameRequested)
 			Frame(curve, options);
 		if (m_Selected >= static_cast<int32_t>(curve.GetPointCount()))

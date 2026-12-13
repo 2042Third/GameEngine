@@ -190,9 +190,9 @@ namespace Strata
 			const bool toGradient = mode == ParticleColorMode::Gradient || mode == ParticleColorMode::RandomFromGradient;
 			if (value.Mode == ParticleColorMode::Color && toGradient)
 			{
-				// The color becomes the gradient; the tint (Color multiplies the others) goes back to white.
+				// The color becomes the gradient; the tint (Color multiplies the others) goes back to its default, white.
 				converted.Gradient = ColorGradient::Constant(value.Color);
-				converted.Color = glm::vec4(1.0f);
+				converted.Color = ParticleColorValue().Color;
 			}
 			else if (fromGradient && mode == ParticleColorMode::Color)
 			{

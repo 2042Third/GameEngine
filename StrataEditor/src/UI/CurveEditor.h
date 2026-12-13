@@ -72,8 +72,8 @@ namespace Strata::UI
 			std::string_view ProbeKey;
 		};
 
-		// Draws the canvas at the cursor (`size`, the space left when a component is 0) and edits `curve` in place.
-		ValueEditResult Draw(const char* id, FloatCurve& curve, const ImVec2& size, const Options& options);
+		// Draws the canvas at the cursor (`canvasRequest`, the space left when a component is 0) and edits `curve` in place.
+		ValueEditResult Draw(const char* id, FloatCurve& curve, const ImVec2& canvasRequest, const Options& options);
 
 		// Frames the curve the next time it is drawn.
 		void RequestFrame() { m_FrameRequested = true; }

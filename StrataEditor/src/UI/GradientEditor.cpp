@@ -26,7 +26,7 @@ namespace Strata::UI
 
 		ImU32 ToDisplay(const glm::vec4& color)
 		{
-			const glm::vec4 clamped = glm::clamp(color, glm::vec4(0.0f), glm::vec4(1.0f));
+			const glm::vec4 clamped = glm::clamp(color, 0.0f, 1.0f);
 			return ImGui::ColorConvertFloat4ToU32(ImVec4(clamped.r, clamped.g, clamped.b, clamped.a));
 		}
 
