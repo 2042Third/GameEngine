@@ -8,11 +8,21 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string_view>
 
+namespace Strata
+{
+	class Scene;
+}
+
 namespace Strata::UI
 {
+
+	// The display color (RGB in [0, 1]) a curve's value stands for (a temperature's blackbody color), drawn as a strip under
+	// the curve along its parameter.
+	using CurveValueColor = std::function<glm::vec3(float value)>;
 
 	// What an editing widget of the effect editor did this frame (PropertyEditResult's two flags): Changed while a drag moves
 	// the value (the caller previews it), Finished when an edit ends (a drag released, a click, a menu choice: the caller saves
@@ -48,15 +58,18 @@ namespace Strata::UI
 	FloatCurve MakeCurvePreset(CurvePreset preset, float low, float high);
 
 	// A small picture of curves over [0, 1] with their value range framed (the second curve of a range dimmer), as a button:
-	// true when clicked. The probe records it under `probeKey` with the curves' summary ("2 points, 0 to 1").
-	bool MiniCurve(const char* id, std::span<const FloatCurve* const> curves, const ImVec2& size, std::string_view probeKey);
+	// true when clicked. With `valueColor`, a strip along its bottom shows the first curve's colors. The probe records it under
+	// `probeKey` with the curves' summary ("2 points, 0 to 1").
+	bool MiniCurve(const char* id, std::span<const FloatCurve* const> curves, const ImVec2& size, std::string_view probeKey,
+		const CurveValueColor& valueColor = {});
 
 	// Edits a FloatCurve on a canvas, as Esoterica's curve editor does (and Blender's Graph Editor): points are dragged
 	// (their parameter and value), tangent handles are dragged (their slope, Free or Locked), the keymap's curve actions add
 	// a point (Ctrl+click), delete the selected one, frame the curve, pan (middle drag) and zoom (the wheel; Ctrl only the
-	// time, Alt only the values), and the context menu sets presets, the tangent mode and straight tangents. Sizes follow
-	// the font, colors the theme. The view is the editor's: one editor edits one curve at a time (RequestFrame when another
-	// is shown). Main thread only.
+	// time, Alt only the values), and the context menu sets presets, the tangent mode and straight tangents. Under the canvas
+	// the selected point's time and value are fields to type into, and a line says how to edit (with the keymap's chords).
+	// Keys act while the mouse is over the canvas and no text field takes typing. Sizes follow the font, colors the theme.
+	// The view is the editor's: one editor edits one curve at a time (RequestFrame when another is shown). Main thread only.
 	class CurveEditor
 	{
 	public:
@@ -67,13 +80,20 @@ namespace Strata::UI
 			float Max = 0.0f;
 			float ParameterMin = 0.0f;
 			float ParameterMax = 1.0f;
-			// The canvas is recorded under it, its points under "<ProbeKey>.Point<i>", their tangent handles under
-			// "<ProbeKey>.In<i>" and "<ProbeKey>.Out<i>". Empty: nothing is recorded.
+			// The values' unit ("K", "m/s"): the value axis's labels and the value field say it.
+			std::string_view Unit;
+			// Draws a strip of the curve's colors along the canvas's bottom (a temperature's blackbody colors).
+			CurveValueColor ValueColor;
+			// The canvas is recorded under it (with its points and the view: "2 points, time 0 to 1, values 0 to 10"), its
+			// points under "<ProbeKey>.Point<i>", their tangent handles under "<ProbeKey>.In<i>" and "<ProbeKey>.Out<i>", the
+			// selected point's fields under "<ProbeKey>.Time" and "<ProbeKey>.Value", the hint under "<ProbeKey>.Hint". Empty:
+			// nothing is recorded.
 			std::string_view ProbeKey;
 		};
 
 		// Draws the canvas at the cursor (`canvasRequest`, the space left when a component is 0) and edits `curve` in place.
-		ValueEditResult Draw(const char* id, FloatCurve& curve, const ImVec2& canvasRequest, const Options& options);
+		// `scene` serves the point's property widgets.
+		ValueEditResult Draw(const char* id, FloatCurve& curve, const ImVec2& canvasRequest, const Options& options, Scene& scene);
 
 		// Frames the curve the next time it is drawn.
 		void RequestFrame() { m_FrameRequested = true; }
@@ -99,7 +119,7 @@ namespace Strata::UI
 		ImVec2 ToScreen(const Canvas& canvas, float parameter, float value) const;
 		glm::vec2 ToCurve(const Canvas& canvas, const ImVec2& screen) const;
 		ImVec2 GetTangentHandle(const Canvas& canvas, const FloatCurve& curve, uint32_t index, bool out) const;
-		void DrawGrid(ImDrawList* drawList, const Canvas& canvas) const;
+		void DrawGrid(ImDrawList* drawList, const Canvas& canvas, std::string_view unit) const;
 		ValueEditResult DrawContextMenu(FloatCurve& curve, const Options& options);
 
 	private:

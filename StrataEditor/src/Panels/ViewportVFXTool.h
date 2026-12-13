@@ -10,10 +10,11 @@ namespace Strata
 {
 
 	// The particle preview's bar in a Scene view's bottom left corner, shown while the edit scene previews effects (an
-	// effect is selected, or Play All is on; Editor/VFXPreview): Play or Pause, Restart, Stop, the speed, the preview's time
-	// and the effects and particles it shows, Show Bounds and Play All. Its buttons run vfx.preview, as agents do. It shows
-	// in one view of a layout (the one showing hints) and never while the game plays; presses on it are its own (no pick,
-	// no camera drag). Main thread only.
+	// effect is selected, or Play All is on; Editor/VFXPreview): Play or Pause, Restart, Stop, the speed, the time within the
+	// effect's cycle and the effects it shows, Show Bounds, Play All and, with an effect selected, Edit (the Asset tab shows
+	// its effect). Its buttons run vfx.preview, as agents do. A narrow view drops the status (then in Play's tooltip), the
+	// chips' labels and the speed, in that order, never the play buttons. It shows in one view of a layout (the one showing
+	// hints) and never while the game plays; presses on it are its own (no pick, no camera drag). Main thread only.
 	class ViewportVFXTool : public ViewportTool
 	{
 	public:

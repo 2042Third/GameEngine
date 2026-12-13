@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
@@ -21,8 +22,11 @@
 #include <Strata/VFX/ParticleValues.h>
 #include <Strata/VFX/VFXComponents.h>
 
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
+#include <cstdio>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -111,6 +115,24 @@ namespace
 
 	constexpr ImGuiHarness::Specification c_Large { ImVec2(1600.0f, 1400.0f), 1.0f };
 
+	// The view a curve editor's probe reports: "N points, time a to b, values c to d".
+	struct CurveView
+	{
+		float TimeBegin = 0.0f;
+		float TimeEnd = 0.0f;
+		float ValueBegin = 0.0f;
+		float ValueEnd = 0.0f;
+	};
+
+	CurveView ReadCurveView(const std::string& text)
+	{
+		CurveView view;
+		int points = 0;
+		REQUIRE_MESSAGE(std::sscanf(text.c_str(), "%d points, time %f to %f, values %f to %f", &points, &view.TimeBegin, &view.TimeEnd, &view.ValueBegin,
+			&view.ValueEnd) == 5, text);
+		return view;
+	}
+
 }
 
 TEST_SUITE("Editor.UI.VFX")
@@ -150,7 +172,9 @@ TEST_SUITE("Editor.UI.VFX")
 		VFXEditor rig("UIVFXDrag", c_Large);
 		HarnessEditor& editor = rig.Editor;
 		const AssetHandle effect = rig.InspectEffect("Empty");
-		CHECK(rig.Item("AssetInspector.Effect.Status").Text.find("Select an entity") != std::string::npos);
+		CHECK(rig.Item("AssetInspector.Effect.Status").Text.find("Place it in the scene") != std::string::npos);
+		CHECK(rig.Item("AssetInspector.Effect.Users").Text == "No entity of this scene plays it.");
+		CHECK_FALSE(rig.Item("AssetInspector.Effect.Play").Enabled);
 		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
 		const float before = std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min;
 		const size_t steps = rig.UndoCount();
@@ -394,10 +418,18 @@ TEST_SUITE("Editor.UI.VFX")
 		REQUIRE(editor.Click("Viewport.VFX.Speed"));
 		REQUIRE(editor.Click("Viewport.VFX.Speed.4"));
 		REQUIRE(editor.FramesUntil([&]() { return preview->GetSpeed() == doctest::Approx(2.0f); }));
+		REQUIRE(editor.FramesUntil([&]() { return !preview->GetStatus().empty() && preview->GetStatus()[0].Time > 0.5; }));
+		const double before = preview->GetStatus()[0].Time;
 		REQUIRE(editor.Click("Viewport.VFX.Restart"));
-		editor.Frames(2);
+		REQUIRE(editor.FramesUntil([&]() { return !preview->GetStatus().empty() && preview->GetStatus()[0].Time < before; }));
 		// The click was the bar's: the view picked nothing through it.
 		CHECK(editor.Context().GetPrimarySelection() == sparks);
+		REQUIRE(editor.Click("Viewport.VFX.Stop"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Stopped; }));
+		CHECK(preview->GetStatus()[0].InstanceState == ParticleInstanceState::Stopped);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Play").has_value(); }));
+		REQUIRE(editor.Click("Viewport.VFX.Play"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Playing; }));
 
 		// Play All keeps the bar without a selection; off, the bar goes.
 		REQUIRE(editor.Click("Viewport.VFX.All"));
@@ -407,5 +439,397 @@ TEST_SUITE("Editor.UI.VFX")
 		REQUIRE(editor.Click("Viewport.VFX.All"));
 		REQUIRE(editor.FramesUntil([&]() { return !preview->GetPlayAll(); }));
 		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Viewport.VFX.Status").has_value(); }));
+	}
+
+	TEST_CASE("The Content Browser's New menu makes a fresh effect from a preset, selected and renamed in place")
+	{
+		VFXEditor rig("UIVFXNewEffect", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		std::vector<std::string> paths;
+		for (int i = 0; i < 2; ++i)
+		{
+			REQUIRE(editor.Click("ContentBrowser.New"));
+			REQUIRE(editor.Click("ContentBrowser.New.Effect"));
+			for (const char* preset : { "Empty", "Fire", "Smoke", "Sparks", "Dust" })
+				CHECK(UI::ItemProbe::Find(std::string("ContentBrowser.New.Effect.") + preset).has_value());
+			const AssetHandle before = editor.Context().GetInspectedAsset();
+			REQUIRE(editor.Click("ContentBrowser.New.Effect.Fire"));
+			// Written in the background first: shown in the Asset tab once it is.
+			REQUIRE(editor.FramesUntil([&]() { return editor.Context().GetInspectedAsset().IsValid() && editor.Context().GetInspectedAsset() != before; }));
+			const std::optional<AssetMetadata> metadata = editor.Context().GetAssetManager()->GetMetadata(editor.Context().GetInspectedAsset());
+			REQUIRE(metadata.has_value());
+			paths.push_back(metadata->Path);
+			CHECK(metadata->Type == AssetType::ParticleSystem);
+			// Its name is being edited, as a new material's is.
+			editor.Harness.SetKey(ImGuiKey_Escape, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Escape, false);
+			editor.Frames(1);
+		}
+		// Each is its own (a free name in the open folder); the journal shows the person's commands.
+		CHECK(paths[0] == "Fire.stparticles");
+		CHECK(paths[1] != paths[0]);
+		CHECK(paths[1].starts_with("Fire"));
+		CHECK(paths[1].find('/') == std::string::npos);
+		size_t creates = 0;
+		for (const CommandJournalEntry& entry : editor.Context().GetJournal().GetEntries())
+		{
+			if (entry.Command == "vfx.create")
+			{
+				CHECK(entry.Source == CommandSource::UI);
+				++creates;
+			}
+		}
+		CHECK(creates == 2);
+	}
+
+	TEST_CASE("The effect editor names fields in words, says who plays the effect, and its Play previews them")
+	{
+		VFXEditor rig("UIVFXHeader", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Fire");
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
+		editor.Frames(1);
+		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn.RateOverDistance.Label").Text.find("Rate Over Distance") != std::string::npos);
+		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("/s") != std::string::npos);
+
+		// Two entities play it (the preset's asset is reused while unchanged): Play previews both without a selection.
+		editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" } });
+		editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" }, { "translation", { 3, 0, 0 } } });
+		editor.Context().ClearSelection();
+		REQUIRE(editor.Context().SetInspectedAsset(effect));
+		REQUIRE(editor.FramesUntil([&]() { return rig.Item("AssetInspector.Effect.Users").Text.find("2 entities") != std::string::npos; }));
+		CHECK(rig.Item("AssetInspector.Effect.Play").Enabled);
+		REQUIRE(editor.Click("AssetInspector.Effect.Play"));
+		const VFXPreview* preview = editor.Context().FindVFXPreview();
+		REQUIRE(preview);
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetPreviewedCount() == 2 && preview->GetState() == VFXPreview::State::Playing; }));
+		REQUIRE(editor.FramesUntil([&]() { return rig.Item("AssetInspector.Effect.Status").Text.find("2 previewed") != std::string::npos; }));
+		// One button plays and pauses.
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Pause").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Effect.Play").has_value());
+		REQUIRE(editor.Click("AssetInspector.Effect.Pause"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Paused; }));
+		REQUIRE(editor.Click("AssetInspector.Effect.Stop"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Stopped; }));
+
+		// A temperature shows its color and unit.
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife"));
+		editor.Frames(1);
+		CHECK(UI::ItemProbe::Find("AssetInspector.Effect.Emitter0.ColorOverLife.Color.TemperatureLabel.Label").has_value());
+		CHECK(UI::ItemProbe::Find("AssetInspector.Effect.Emitter0.ColorOverLife.Color.TintLabel.Label").has_value());
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Temperature.Curve"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Popup.Curve.Point0").has_value(); }));
+		CHECK(UI::ItemProbe::Find("AssetInspector.Effect.Popup.Curve.Hint").has_value());
+	}
+
+	TEST_CASE("A curve point's value is typed, keys typed into it never edit the curve, and the edit is the person's vfx.set")
+	{
+		VFXEditor rig("UIVFXCurveFields", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Empty");
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode.Curve"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Curve"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Popup.Curve.Point1").has_value(); }));
+		// Selected by a click (no move edits nothing): its fields show.
+		const ImVec2 point = rig.Center("AssetInspector.Effect.Popup.Curve.Point1");
+		rig.Drag(point, point);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Popup.Curve.Value").has_value(); }));
+		const size_t steps = rig.UndoCount();
+
+		REQUIRE(editor.ReplaceText("AssetInspector.Effect.Popup.Curve.Value", "25"));
+		// The mouse over the canvas while the field takes typing: Delete is the field's (at the text's end it deletes nothing),
+		// not the curve's.
+		editor.Harness.MoveMouse(rig.Center("AssetInspector.Effect.Popup.Curve"));
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Delete, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Delete, false);
+		editor.Frames(1);
+		CHECK(std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Curve.GetPointCount() == 2);
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(2);
+		const FloatCurve typed = std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Curve;
+		REQUIRE(typed.GetPointCount() == 2);
+		CHECK(typed.GetPoint(1).Value == doctest::Approx(25.0f));
+		CHECK(rig.UndoCount() == steps + 1);
+		const CommandJournalEntry& last = editor.Context().GetJournal().GetEntries().back();
+		CHECK(last.Command == "vfx.set");
+		CHECK(last.Source == CommandSource::UI);
+	}
+
+	TEST_CASE("A playing effect preview keeps the editor at its busy frame rate, and a paused one lets it idle")
+	{
+		VFXEditor rig("UIVFXBusy", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		REQUIRE(editor.Layer->IsThrottlingEnabled());
+		const nlohmann::json added = editor.RunToCompletion("vfx.addPreset", { { "preset", "Smoke" } });
+		editor.Context().Select(*UUIDFromJson(added["id"]));
+		const VFXPreview* preview = editor.Context().FindVFXPreview();
+		REQUIRE(preview);
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetPreviewedCount() == 1 && preview->IsAnimating(); }));
+		editor.Frames(3, 1.0f);
+		CHECK_FALSE(editor.Layer->IsIdle());
+
+		editor.RunToCompletion("vfx.preview", { { "action", "pause" } });
+		CHECK_FALSE(preview->IsAnimating());
+		editor.Frames(3, 1.0f);
+		CHECK(editor.Layer->IsIdle());
+	}
+
+	TEST_CASE("A narrow Scene view keeps the preview bar's play buttons, dropping the status and labels first")
+	{
+		VFXEditor rig("UIVFXNarrowBar", ImGuiHarness::Specification { ImVec2(760.0f, 700.0f), 1.0f });
+		HarnessEditor& editor = rig.Editor;
+		const nlohmann::json added = editor.RunToCompletion("vfx.addPreset", { { "preset", "Sparks" } });
+		editor.Context().Select(*UUIDFromJson(added["id"]));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Pause").has_value(); }));
+		CHECK(UI::ItemProbe::Find("Viewport.VFX.Restart").has_value());
+		CHECK(UI::ItemProbe::Find("Viewport.VFX.Stop").has_value());
+		// The selection's effect opens in the Asset tab from the bar.
+		REQUIRE(editor.Click("Viewport.VFX.Edit"));
+		CHECK(editor.Context().GetInspectedAsset() == *UUIDFromJson(added["asset"]));
+	}
+
+	TEST_CASE("The curve editor zooms, pans and frames its view, and the mode menu's presets shape the curve")
+	{
+		VFXEditor rig("UIVFXCurveView", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Empty");
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode.Curve"));
+		editor.Frames(1);
+
+		// A preset from the mode menu: one step, the bell between the field's range.
+		const size_t steps = rig.UndoCount();
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode.Presets"));
+		REQUIRE(editor.Click(fmt::format("AssetInspector.Effect.Emitter0.Spawn.Rate.Mode.Preset{}", static_cast<int>(UI::CurvePreset::Bell))));
+		editor.Frames(1);
+		const FloatCurve bell = std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Curve;
+		CHECK(bell.Evaluate(0.5f) > bell.Evaluate(0.0f));
+		CHECK(bell.Evaluate(0.0f) == doctest::Approx(bell.Evaluate(1.0f)));
+		CHECK(rig.UndoCount() == steps + 1);
+
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn.Rate.Curve"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Popup.Curve.Point1").has_value(); }));
+		editor.Frames(2);
+		const auto view = [&]() { return ReadCurveView(rig.Item("AssetInspector.Effect.Popup.Curve").Text); };
+		const ImVec2 center = rig.Center("AssetInspector.Effect.Popup.Curve");
+		editor.Harness.MoveMouse(center);
+		editor.Frames(1);
+		const CurveView framed = view();
+		const auto wheel = [&](ImGuiKey modifier)
+		{
+			if (modifier != ImGuiKey_None)
+				editor.Harness.SetKey(modifier, true);
+			editor.Frames(1);
+			editor.Harness.ScrollMouse(1.0f);
+			editor.Frames(1);
+			if (modifier != ImGuiKey_None)
+				editor.Harness.SetKey(modifier, false);
+			editor.Frames(1);
+			return view();
+		};
+		// The wheel zooms both axes, Ctrl+wheel only the time, Alt+wheel only the values.
+		const CurveView zoomed = wheel(ImGuiKey_None);
+		CHECK(zoomed.TimeEnd - zoomed.TimeBegin < framed.TimeEnd - framed.TimeBegin);
+		CHECK(zoomed.ValueEnd - zoomed.ValueBegin < framed.ValueEnd - framed.ValueBegin);
+		const CurveView timeOnly = wheel(ImGuiMod_Ctrl);
+		CHECK(timeOnly.TimeEnd - timeOnly.TimeBegin < zoomed.TimeEnd - zoomed.TimeBegin);
+		CHECK(timeOnly.ValueEnd - timeOnly.ValueBegin == doctest::Approx(zoomed.ValueEnd - zoomed.ValueBegin));
+		const CurveView valuesOnly = wheel(ImGuiMod_Alt);
+		CHECK(valuesOnly.TimeEnd - valuesOnly.TimeBegin == doctest::Approx(timeOnly.TimeEnd - timeOnly.TimeBegin));
+		CHECK(valuesOnly.ValueEnd - valuesOnly.ValueBegin < timeOnly.ValueEnd - timeOnly.ValueBegin);
+
+		// A middle drag to the right shows earlier times; F frames every point again. Neither is an edit.
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, true);
+		editor.Frames(1);
+		for (int i = 1; i <= 4; ++i)
+		{
+			editor.Harness.MoveMouse(ImVec2(center.x + 20.0f * static_cast<float>(i), center.y));
+			editor.Frames(1);
+		}
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Middle, false);
+		editor.Frames(1);
+		const CurveView panned = view();
+		CHECK(panned.TimeBegin < valuesOnly.TimeBegin);
+		CHECK(panned.TimeEnd - panned.TimeBegin == doctest::Approx(valuesOnly.TimeEnd - valuesOnly.TimeBegin));
+		editor.Harness.SetKey(ImGuiKey_F, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_F, false);
+		editor.Frames(2);
+		const CurveView again = view();
+		CHECK(again.TimeBegin <= 0.0f);
+		CHECK(again.TimeEnd >= 1.0f);
+		CHECK(again.ValueEnd >= bell.Evaluate(0.5f));
+		CHECK(rig.UndoCount() == steps + 1);
+	}
+
+	TEST_CASE("The gradient editor moves a stop past its neighbour, deletes stops down to the last and adds alphas")
+	{
+		VFXEditor rig("UIVFXGradientEdits", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Empty");
+		editor.RunToCompletion("vfx.addModule", { { "asset", UUIDToJson(effect) }, { "emitter", "Emitter" }, { "module", "ColorOverLife" } });
+		editor.RunToCompletion("vfx.set", { { "asset", UUIDToJson(effect) }, { "emitter", "Emitter" }, { "module", "ColorOverLife" },
+			{ "properties", { { "Color", { { "Color", { 1, 1, 1, 1 } },
+				{ "Gradient", { { "Colors", { { 0, 1, 0, 0 }, { 0.5, 0, 1, 0 }, { 1, 0, 0, 1 } } }, { "Alphas", { { 0, 1 }, { 1, 0 } } } } } } } } } });
+		editor.Frames(1);
+		const auto gradient = [&]() { return std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color")).Gradient; };
+		REQUIRE(gradient().GetColorStops().size() == 3);
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Gradient"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Popup.Gradient.Color0").has_value(); }));
+		editor.Frames(2);
+		CHECK(rig.Item("AssetInspector.Effect.Popup.Gradient.Hint").Text.find("Drag a stop") != std::string::npos);
+		const size_t steps = rig.UndoCount();
+
+		// The red stop dragged from 0 past the green one at 0.5: sorted again, red at the drop, one step.
+		const UI::ItemProbe::Item ramp = rig.Item("AssetInspector.Effect.Popup.Gradient");
+		const ImVec2 red = rig.Center("AssetInspector.Effect.Popup.Gradient.Color0");
+		const ImVec2 blue = rig.Center("AssetInspector.Effect.Popup.Gradient.Color2");
+		rig.Drag(red, ImVec2(red.x + (blue.x - red.x) * 0.75f, red.y));
+		const std::vector<ColorGradient::ColorStop> moved = gradient().GetColorStops();
+		REQUIRE(moved.size() == 3);
+		CHECK(moved[0].Position == doctest::Approx(0.5f));
+		CHECK(moved[0].Color.g == doctest::Approx(1.0f));
+		CHECK(moved[1].Position == doctest::Approx(0.75f).epsilon(0.03));
+		CHECK(moved[1].Color.r == doctest::Approx(1.0f));
+		CHECK(rig.UndoCount() == steps + 1);
+
+		// Delete removes the selected stop (the moved one), each a step, and the last one stays.
+		const auto pressDelete = [&]()
+		{
+			editor.Harness.SetKey(ImGuiKey_Delete, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Delete, false);
+			editor.Frames(1);
+		};
+		pressDelete();
+		CHECK(gradient().GetColorStops().size() == 2);
+		CHECK(rig.UndoCount() == steps + 2);
+		const ImVec2 first = rig.Center("AssetInspector.Effect.Popup.Gradient.Color0");
+		rig.Drag(first, first);
+		pressDelete();
+		CHECK(gradient().GetColorStops().size() == 1);
+		const ImVec2 last = rig.Center("AssetInspector.Effect.Popup.Gradient.Color0");
+		rig.Drag(last, last);
+		pressDelete();
+		CHECK(gradient().GetColorStops().size() == 1);
+		CHECK(rig.UndoCount() == steps + 3);
+
+		// Ctrl+click above the bar adds an alpha stop at the gradient's alpha there.
+		editor.Harness.MoveMouse(ImVec2(ramp.Min.x + (ramp.Max.x - ramp.Min.x) * 0.4f, ramp.Min.y + 3.0f));
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		const std::vector<ColorGradient::AlphaStop> alphas = gradient().GetAlphaStops();
+		REQUIRE(alphas.size() == 3);
+		CHECK(alphas[1].Alpha == doctest::Approx(0.6f).epsilon(0.1));
+		CHECK(rig.UndoCount() == steps + 4);
+	}
+
+	TEST_CASE("Every module and field of the feature effect draws, and drawing it edits nothing")
+	{
+		// The feature project's effect (every module type and value kind), copied into a new project through its content.
+		VFXEditor rig("UIVFXFeatureEffect", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const std::optional<std::string> text = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_FEATURE_TEST_DIR) / "Assets" / "Effects" / "Feature.stparticles");
+		REQUIRE(text.has_value());
+		const nlohmann::json document = nlohmann::json::parse(*text, nullptr, false);
+		REQUIRE(document.contains("ParticleSystem"));
+		const nlohmann::json created = editor.RunToCompletion("vfx.create", { { "path", "Effects/Feature" }, { "content", document["ParticleSystem"] } });
+		const AssetHandle effect = *UUIDFromJson(created["asset"]);
+		const nlohmann::json described = editor.RunToCompletion("vfx.get", { { "asset", created["asset"] } });
+		REQUIRE(editor.Context().SetInspectedAsset(effect));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Emitter0").has_value(); }));
+		const size_t steps = editor.Context().GetUndoStack().GetPosition();
+		const ParticleModuleRegistry& registry = ParticleModuleRegistry::GetProcessRegistry();
+		const nlohmann::json& emitters = described["content"]["Emitters"];
+		REQUIRE(emitters.size() >= 4);
+		for (size_t emitter = 0; emitter < emitters.size(); ++emitter)
+		{
+			for (const nlohmann::json& module : emitters[emitter]["Modules"])
+			{
+				const std::string type = module["Type"].get<std::string>();
+				CAPTURE(type);
+				const std::string section = fmt::format("AssetInspector.Effect.Emitter{}.{}", emitter, type);
+				REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(section).has_value(); }));
+				const ParticleModuleDescriptor* descriptor = registry.Find(type);
+				REQUIRE(descriptor);
+				REQUIRE_FALSE(descriptor->Fields.empty());
+				// A field has a probe once its section is open (a list's heading, a widget or a label).
+				const auto drawn = [&](const ParticleFieldDescriptor& field)
+				{
+					const std::string probe = fmt::format("{}.{}", section, field.Name);
+					return UI::ItemProbe::Find(probe).has_value() || UI::ItemProbe::Find(probe + ".Label").has_value();
+				};
+				// Scrolled to the top of the Asset tab (a table out of sight draws no rows), then clicked near the header's left
+				// end: its summary and buttons sit at its right.
+				ImGuiWindow* panel = editor.FindPanelWindow(EditorPanels::c_AssetInspector);
+				REQUIRE(panel);
+				ImGui::SetScrollY(panel, panel->Scroll.y + UI::ItemProbe::Find(section)->Min.y - panel->InnerRect.Min.y - ImGui::GetFontSize());
+				editor.Frames(2);
+				const auto toggle = [&]()
+				{
+					const UI::ItemProbe::Item header = *UI::ItemProbe::Find(section);
+					editor.ClickAt(ImVec2(header.Min.x + ImGui::GetFontSize() * 2.0f, header.GetCenter().y));
+					editor.Frames(1);
+				};
+				if (!drawn(descriptor->Fields.front()))
+					toggle();
+				for (const ParticleFieldDescriptor& field : descriptor->Fields)
+				{
+					CAPTURE(field.Name);
+					CHECK(drawn(field));
+				}
+				// Closed again, so the cards below stay near the top.
+				toggle();
+			}
+		}
+		CHECK(editor.Context().GetUndoStack().GetPosition() == steps);
+		CHECK(editor.RunToCompletion("vfx.get", { { "asset", created["asset"] } })["saved"] == true);
+	}
+}
+
+TEST_SUITE("Editor.UI.Daily.Effects")
+{
+	TEST_CASE("At the Asset tab widths of 1280, 1920 and 2560 wide windows the effect editor's header and fields stay in the panel")
+	{
+		for (const float width : { 1280.0f, 1920.0f, 2560.0f })
+		{
+			CAPTURE(width);
+			VFXEditor rig("UIVFXDaily", { ImVec2(width, std::round(width * 9.0f / 16.0f)), 1.0f });
+			HarnessEditor& editor = rig.Editor;
+			rig.InspectEffect("Fire");
+			REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
+			editor.Frames(2);
+			ImGuiWindow* panel = editor.FindPanelWindow(EditorPanels::c_AssetInspector);
+			REQUIRE(panel);
+			const float right = panel->InnerRect.Max.x + 0.5f;
+			const float left = panel->InnerRect.Min.x - 0.5f;
+			for (const char* probe : { "AssetInspector.Effect.Status", "AssetInspector.Effect.Users", "AssetInspector.Effect.Emitter0.Spawn.Rate",
+					 "AssetInspector.Effect.Emitter0.Spawn.Rate.Label" })
+			{
+				CAPTURE(probe);
+				const UI::ItemProbe::Item item = rig.Item(probe);
+				CHECK(item.Min.x >= left);
+				CHECK(item.Max.x <= right);
+				CHECK(item.Max.x > item.Min.x);
+			}
+			CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn.Rate.Label").Text.find("Rate") != std::string::npos);
+		}
 	}
 }

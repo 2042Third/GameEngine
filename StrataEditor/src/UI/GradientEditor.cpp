@@ -199,7 +199,8 @@ namespace Strata::UI
 			m_Dragging = false;
 			m_Dragged = false;
 		}
-		if (hovered)
+		// Keys act on the bar under the mouse, never while a field takes typing (the selected stop's, typed after Ctrl+click).
+		if (hovered && !io.WantTextInput)
 		{
 			if (KeymapInput::IsPressed(KeymapActions::c_CurveAddPoint) && hitStop(rowKind) < 0)
 			{
@@ -268,8 +269,18 @@ namespace Strata::UI
 				probeKey.empty() ? std::string() : fmt::format("{}.Color{}", probeKey, i),
 				fmt::format("{:.3f}: {:.3f}, {:.3f}, {:.3f}", stop.Position, stop.Color.r, stop.Color.g, stop.Color.b));
 		}
-		if (hovered && !m_Dragging)
-			ImGui::SetItemTooltip("%s", KeymapInput::WithShortcut("Drag a stop to move it, click a row to add one", KeymapActions::c_CurveAddPoint));
+		// How to edit, as a line under the bar (a tooltip would cover the selected stop's fields), with the keymap's chords.
+		const char* add = KeymapInput::GetShortcutText(KeymapActions::c_CurveAddPoint);
+		const char* remove = KeymapInput::GetShortcutText(KeymapActions::c_CurveDelete);
+		const std::string hint = fmt::format("Drag a stop to move it. {} above or below the bar adds one, {} deletes the selected one.",
+			add ? add : "Unbound", remove ? remove : "Unbound");
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(hint.c_str());
+		ImGui::PopTextWrapPos();
+		ImGui::PopStyleColor();
+		if (!probeKey.empty())
+			ItemProbe::Record(fmt::format("{}.Hint", probeKey), true, 0, hint);
 
 		// The selected stop's fields.
 		if (m_Selected >= 0 && UI::BeginPropertyTable("GradientStop"))

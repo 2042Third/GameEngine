@@ -4,6 +4,7 @@
 #include "Editor/EditorKeymapActions.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
+#include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
@@ -106,6 +107,39 @@ namespace Strata::UI
 			return ToColorU32(color, alpha);
 		}
 
+		// A strip from `min` to `max` in the colors `valueColor` gives the curve's values along it (parameters `begin` to `end`).
+		void DrawValueStrip(ImDrawList* drawList, const FloatCurve& curve, const CurveValueColor& valueColor, const ImVec2& min, const ImVec2& max, float begin,
+			float end)
+		{
+			constexpr int c_Segments = 48;
+			const auto color = [&](float parameter)
+			{
+				const glm::vec3 rgb = glm::clamp(valueColor(curve.Evaluate(parameter)), glm::vec3(0.0f), glm::vec3(1.0f));
+				return ImGui::ColorConvertFloat4ToU32(ImVec4(rgb.r, rgb.g, rgb.b, 1.0f));
+			};
+			for (int i = 0; i < c_Segments; ++i)
+			{
+				const float from = static_cast<float>(i) / static_cast<float>(c_Segments);
+				const float to = static_cast<float>(i + 1) / static_cast<float>(c_Segments);
+				const ImU32 left = color(begin + (end - begin) * from);
+				const ImU32 right = color(begin + (end - begin) * to);
+				drawList->AddRectFilledMultiColor(ImVec2(min.x + (max.x - min.x) * from, min.y), ImVec2(min.x + (max.x - min.x) * to, max.y), left, right, right, left);
+			}
+		}
+
+		PropertyInfo MakePointField(const char* name, float min, float max, std::string tooltip)
+		{
+			PropertyInfo info;
+			info.Name = name;
+			info.DisplayName = name;
+			info.Tooltip = std::move(tooltip);
+			info.Type = PropertyType::Float;
+			info.Min = min;
+			info.Max = max;
+			info.Speed = max > min ? (max - min) * 0.002f : 0.0f;
+			return info;
+		}
+
 	}
 
 	const char* GetCurvePresetName(CurvePreset preset)
@@ -147,7 +181,7 @@ namespace Strata::UI
 		return FloatCurve({ Point { 0.0f, low, rise, rise }, Point { 1.0f, high, rise, rise } });
 	}
 
-	bool MiniCurve(const char* id, std::span<const FloatCurve* const> curves, const ImVec2& size, std::string_view probeKey)
+	bool MiniCurve(const char* id, std::span<const FloatCurve* const> curves, const ImVec2& size, std::string_view probeKey, const CurveValueColor& valueColor)
 	{
 		const ThemeColors& colors = GetThemeColors();
 		const ImVec2 min = ImGui::GetCursorScreenPos();
@@ -179,6 +213,8 @@ namespace Strata::UI
 		const float inset = ImGui::GetFontSize() * 0.2f;
 		const ImVec2 innerMin(min.x + inset, min.y + inset);
 		const ImVec2 innerMax(max.x - inset, max.y - inset);
+		if (valueColor && !curves.empty() && curves[0] && curves[0]->HasPoints())
+			DrawValueStrip(drawList, *curves[0], valueColor, ImVec2(innerMin.x, innerMax.y - inset * 1.5f), innerMax, 0.0f, 1.0f);
 		constexpr int c_Samples = 48;
 		std::array<ImVec2, c_Samples> line;
 		for (size_t curveIndex = 0; curveIndex < curves.size(); ++curveIndex)
@@ -255,7 +291,7 @@ namespace Strata::UI
 		return ImVec2(center.x + direction.x * handleLength, center.y + direction.y * handleLength);
 	}
 
-	void CurveEditor::DrawGrid(ImDrawList* drawList, const Canvas& canvas) const
+	void CurveEditor::DrawGrid(ImDrawList* drawList, const Canvas& canvas, std::string_view unit) const
 	{
 		const ThemeColors& colors = GetThemeColors();
 		const float spacing = ImGui::GetFontSize() * c_GridSpacing;
@@ -286,7 +322,8 @@ namespace Strata::UI
 		{
 			const float lineY = ToScreen(canvas, 0.0f, value).y;
 			drawList->AddLine(ImVec2(canvas.Min.x, lineY), ImVec2(canvas.Max.x, lineY), std::abs(value) < valueStep * 0.5f ? axisColor : lineColor);
-			const auto end = fmt::format_to_n(label, sizeof(label) - 1, "{:g}", std::abs(value) < valueStep * 0.5f ? 0.0f : value);
+			const float shown = std::abs(value) < valueStep * 0.5f ? 0.0f : value;
+			const auto end = unit.empty() ? fmt::format_to_n(label, sizeof(label) - 1, "{:g}", shown) : fmt::format_to_n(label, sizeof(label) - 1, "{:g} {}", shown, unit);
 			*end.out = '\0';
 			const float labelWidth = ImGui::CalcTextSize(label).x;
 			drawList->AddText(ImVec2(canvas.Min.x - labelWidth - textHeight * 0.3f, lineY - textHeight * 0.5f), labelColor, label);
@@ -367,7 +404,7 @@ namespace Strata::UI
 		return result;
 	}
 
-	ValueEditResult CurveEditor::Draw(const char* id, FloatCurve& curve, const ImVec2& canvasRequest, const Options& options)
+	ValueEditResult CurveEditor::Draw(const char* id, FloatCurve& curve, const ImVec2& canvasRequest, const Options& options, Scene& scene)
 	{
 		ValueEditResult result;
 		const ThemeColors& colors = GetThemeColors();
@@ -388,10 +425,14 @@ namespace Strata::UI
 		const bool activated = ImGui::IsItemActivated();
 		const bool deactivated = ImGui::IsItemDeactivated();
 		if (!options.ProbeKey.empty())
-			ItemProbe::Record(options.ProbeKey, true, 0, fmt::format("{} points", curve.GetPointCount()));
+		{
+			ItemProbe::Record(options.ProbeKey, true, 0, fmt::format("{} points, time {:g} to {:g}, values {:g} to {:g}", curve.GetPointCount(), m_ViewBegin.x,
+				m_ViewEnd.x, m_ViewBegin.y, m_ViewEnd.y));
+		}
 
 		const float textHeight = ImGui::GetTextLineHeight();
-		const float gutter = ImGui::CalcTextSize("-00.00").x + textHeight * 0.5f;
+		const float gutter = ImGui::CalcTextSize("-00000").x + (options.Unit.empty() ? 0.0f : ImGui::CalcTextSize(options.Unit.data(), options.Unit.data() + options.Unit.size()).x)
+			+ textHeight * 0.5f;
 		Canvas canvas;
 		canvas.Min = ImVec2(origin.x + gutter, origin.y + textHeight * 0.5f);
 		canvas.Max = ImVec2(origin.x + canvasSize.x - textHeight * 0.5f, origin.y + canvasSize.y - textHeight * 1.3f);
@@ -509,6 +550,8 @@ namespace Strata::UI
 			m_Dragged = false;
 		}
 
+		// Keys act on the canvas under the mouse, never while a field takes typing (the point's fields, a popup's).
+		const bool keys = hovered && !io.WantTextInput;
 		if (hovered)
 		{
 			if (KeymapInput::IsPressed(KeymapActions::c_CurvePan))
@@ -530,9 +573,9 @@ namespace Strata::UI
 					m_ViewEnd = end;
 				}
 			}
-			if (KeymapInput::IsPressed(KeymapActions::c_CurveFrameAll))
+			if (keys && KeymapInput::IsPressed(KeymapActions::c_CurveFrameAll))
 				m_FrameRequested = true;
-			if (m_Selected >= 0 && curve.GetPointCount() > 1 && KeymapInput::IsPressed(KeymapActions::c_CurveDelete))
+			if (keys && m_Selected >= 0 && curve.GetPointCount() > 1 && KeymapInput::IsPressed(KeymapActions::c_CurveDelete))
 			{
 				curve.RemovePoint(static_cast<uint32_t>(m_Selected));
 				m_Selected = -1;
@@ -540,7 +583,7 @@ namespace Strata::UI
 				result.Finished = true;
 			}
 			DragKind kind = DragKind::None;
-			if (KeymapInput::IsPressed(KeymapActions::c_CurveAddPoint) && hit(kind) < 0 && curve.GetPointCount() < FloatCurve::c_MaxPoints)
+			if (keys && KeymapInput::IsPressed(KeymapActions::c_CurveAddPoint) && hit(kind) < 0 && curve.GetPointCount() < FloatCurve::c_MaxPoints)
 			{
 				const glm::vec2 position = ToCurve(canvas, io.MousePos);
 				InsertPoint(curve, ClampParameter(position.x, options), ClampValue(position.y, options));
@@ -572,12 +615,18 @@ namespace Strata::UI
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		drawList->AddRectFilled(origin, ImVec2(origin.x + canvasSize.x, origin.y + canvasSize.y), Color(colors.Chrome), ImGui::GetStyle().FrameRounding);
 		drawList->PushClipRect(origin, ImVec2(origin.x + canvasSize.x, origin.y + canvasSize.y), true);
-		DrawGrid(drawList, canvas);
+		DrawGrid(drawList, canvas, options.Unit);
 		drawList->PushClipRect(canvas.Min, canvas.Max, true);
 		// The parameters the curve is read over, lighter: outside them values are never asked.
 		const ImVec2 usedMin = ToScreen(canvas, options.ParameterMin, m_ViewEnd.y);
 		const ImVec2 usedMax = ToScreen(canvas, std::max(options.ParameterMin, options.ParameterMax), m_ViewBegin.y);
 		drawList->AddRectFilled(ImVec2(std::max(usedMin.x, canvas.Min.x), canvas.Min.y), ImVec2(std::min(usedMax.x, canvas.Max.x), canvas.Max.y), Color(colors.Panel, 0.6f));
+		if (options.ValueColor && curve.HasPoints())
+		{
+			// The colors the curve's values stand for, along the time the view shows, at the canvas's foot.
+			const float stripHeight = fontSize * 0.6f;
+			DrawValueStrip(drawList, curve, options.ValueColor, ImVec2(canvas.Min.x, canvas.Max.y - stripHeight), canvas.Max, m_ViewBegin.x, m_ViewEnd.x);
+		}
 		if (curve.HasPoints())
 		{
 			const int samples = std::clamp(static_cast<int>((canvas.Max.x - canvas.Min.x) * 0.5f), 2, 2048);
@@ -631,6 +680,57 @@ namespace Strata::UI
 				ImGui::SetTooltip("%.3f, %.3f", point.Parameter, point.Value);
 			}
 		}
+
+		// The selected point's time and value, typed or dragged (a value from a drag of the canvas would be a pixel's worth off).
+		if (m_Selected >= 0 && UI::BeginPropertyTable("CurvePoint"))
+		{
+			const uint32_t index = static_cast<uint32_t>(m_Selected);
+			const FloatCurve::Point point = curve.GetPoint(index);
+			const PropertyInfo time = MakePointField("Time", options.ParameterMin, std::max(options.ParameterMin, options.ParameterMax),
+				"Where the point is along the curve: 0 is the start, 1 the end");
+			const PropertyInfo value = MakePointField("Value", options.Min, options.Max,
+				options.Unit.empty() ? std::string("The curve's value at the point") : fmt::format("The curve's value at the point ({})", options.Unit));
+			const std::string timeProbe = options.ProbeKey.empty() ? std::string() : fmt::format("{}.Time", options.ProbeKey);
+			const std::string valueProbe = options.ProbeKey.empty() ? std::string() : fmt::format("{}.Value", options.ProbeKey);
+			PropertyValue parameter = point.Parameter;
+			UI::PropertyLabel(time.DisplayName, time.Tooltip, timeProbe);
+			const PropertyEditResult timeEdit = DrawPropertyWidget(time, parameter, scene, PropertyWidgetOptions { .ProbeKey = timeProbe });
+			PropertyValue number = point.Value;
+			UI::PropertyLabel(options.Unit.empty() ? std::string(value.DisplayName) : fmt::format("Value ({})", options.Unit), value.Tooltip, valueProbe);
+			const PropertyEditResult valueEdit = DrawPropertyWidget(value, number, scene, PropertyWidgetOptions { .ProbeKey = valueProbe });
+			UI::EndPropertyTable();
+			if (timeEdit.Changed || timeEdit.Finished || valueEdit.Changed || valueEdit.Finished)
+			{
+				const float newParameter = ClampParameter(std::get<float>(parameter), options);
+				const float newValue = ClampValue(std::get<float>(number), options);
+				curve.EditPoint(index, newParameter, newValue);
+				// The point keeps its place in the order, or follows it: selected again where it went.
+				for (uint32_t i = 0; i < curve.GetPointCount(); ++i)
+				{
+					const FloatCurve::Point& moved = curve.GetPoint(i);
+					if (moved.Parameter == newParameter && moved.Value == newValue)
+					{
+						m_Selected = static_cast<int32_t>(i);
+						break;
+					}
+				}
+				result.Changed |= timeEdit.Changed || valueEdit.Changed;
+				result.Finished |= timeEdit.Finished || valueEdit.Finished;
+			}
+		}
+
+		// How to edit, with the keymap's chords (they follow its preset).
+		const std::string hint = fmt::format("{}: add a point   {}: delete it   {}: frame all   Right-click: presets and tangents",
+			KeymapInput::GetShortcutText(KeymapActions::c_CurveAddPoint) ? KeymapInput::GetShortcutText(KeymapActions::c_CurveAddPoint) : "Unbound",
+			KeymapInput::GetShortcutText(KeymapActions::c_CurveDelete) ? KeymapInput::GetShortcutText(KeymapActions::c_CurveDelete) : "Unbound",
+			KeymapInput::GetShortcutText(KeymapActions::c_CurveFrameAll) ? KeymapInput::GetShortcutText(KeymapActions::c_CurveFrameAll) : "Unbound");
+		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + canvasSize.x);
+		ImGui::TextUnformatted(hint.c_str());
+		ImGui::PopTextWrapPos();
+		ImGui::PopStyleColor();
+		if (!options.ProbeKey.empty())
+			ItemProbe::Record(fmt::format("{}.Hint", options.ProbeKey), true, 0, hint);
 		ImGui::PopID();
 		return result;
 	}

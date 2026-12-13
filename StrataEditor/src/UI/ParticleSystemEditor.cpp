@@ -13,15 +13,20 @@
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/Log.h>
+#include <Strata/Reflection/Property.h>
+#include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/VFX/ParticleModules.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
 #include <Strata/VFX/ParticleValues.h>
+#include <Strata/VFX/VFXComponents.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -85,22 +90,48 @@ namespace Strata
 			return &(*items)[static_cast<size_t>(item)].Fields[itemField];
 		}
 
+		// A number with its unit as summaries say it: "40/s", "2 m", "0.6 m/s squared" with its superscript, "30" with a degree sign.
 		std::string FormatNumber(float value, std::string_view unit)
 		{
-			return unit.empty() ? fmt::format("{:g}", value) : fmt::format("{:g} {}", value, unit);
+			if (unit.empty())
+				return fmt::format("{:g}", value);
+			if (unit == "1/s" || unit == "1/m")
+				return fmt::format("{:g}{}", value, unit.substr(1));
+			if (unit == "deg")
+				return fmt::format("{:g}\xc2\xb0", value);
+			if (unit == "deg/s")
+				return fmt::format("{:g}\xc2\xb0/s", value);
+			if (unit == "m/s^2")
+				return fmt::format("{:g} m/s\xc2\xb2", value);
+			return fmt::format("{:g} {}", value, unit);
 		}
 
-		// A field's value in a few characters, for its module's summary ("40 1/s", "0.5 to 2 s", "curve").
+		// "entry" for "Entries", "burst" for "Bursts": what one item of a list is called.
+		std::string Singular(std::string plural)
+		{
+			if (plural.size() > 3 && plural.ends_with("ies"))
+				return plural.substr(0, plural.size() - 3) + "y";
+			if (plural.size() > 1 && plural.ends_with("s"))
+				plural.pop_back();
+			return plural;
+		}
+
+		std::string ToLowerWords(std::string text)
+		{
+			for (char& character : text)
+				character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+			return text;
+		}
+
+		// A field's value in a few characters, for its module's summary ("40/s", "0.5 to 2 s", "curve", "2 bursts").
 		std::string Summarize(const ParticleFieldDescriptor& field, const ParticleFieldValue& value)
 		{
-			if (const bool* flag = std::get_if<bool>(&value))
-				return *flag ? "on" : "off";
 			if (const int64_t* number = std::get_if<int64_t>(&value))
 				return FormatNumber(static_cast<float>(*number), field.Unit);
 			if (const float* number = std::get_if<float>(&value))
 				return FormatNumber(*number, field.Unit);
 			if (const std::string* text = std::get_if<std::string>(&value))
-				return text->empty() ? "none" : *text;
+				return text->empty() ? "none" : Utils::PascalCaseToDisplayName(*text);
 			if (const ParticleValue* number = std::get_if<ParticleValue>(&value))
 			{
 				switch (number->Mode)
@@ -122,11 +153,15 @@ namespace Strata
 				}
 			}
 			if (const auto* items = std::get_if<std::vector<ParticleListItem>>(&value))
-				return fmt::format("{} {}", items->size(), items->size() == 1 ? "entry" : "entries");
+			{
+				const std::string name = ToLowerWords(Utils::PascalCaseToDisplayName(field.Name));
+				return fmt::format("{} {}", items->size(), items->size() == 1 ? Singular(name) : name);
+			}
 			return {};
 		}
 
-		// The first two fields a summary can say in a few words ("Rate 40 1/s, Bursts 1 entry").
+		// The first two values a summary can say in a few words ("Rate 40/s, 2 bursts", "Cone, Emit From Base"): a list or the
+		// first field's choice says itself, others follow their field's name; switches say only themselves when on.
 		std::string SummarizeModule(const ParticleModuleDescriptor& descriptor, const ParticleModuleData& module)
 		{
 			if (!descriptor.Section && !module.Enabled)
@@ -138,13 +173,48 @@ namespace Strata
 				const ParticleFieldDescriptor& field = descriptor.Fields[i];
 				if (field.Type == ParticleFieldType::Vector2 || field.Type == ParticleFieldType::Vector3 || field.Type == ParticleFieldType::Asset)
 					continue;
-				const std::string text = Summarize(field, module.Fields[i]);
+				const std::string name = Utils::PascalCaseToDisplayName(field.Name);
+				std::string text;
+				if (const bool* flag = std::get_if<bool>(&module.Fields[i]))
+				{
+					if (!*flag)
+						continue;
+					text = name;
+				}
+				else if (field.Type == ParticleFieldType::List || (field.Type == ParticleFieldType::Enum && shown == 0))
+					text = Summarize(field, module.Fields[i]);
+				else
+				{
+					const std::string value = Summarize(field, module.Fields[i]);
+					text = value.empty() ? std::string() : fmt::format("{} {}", name, value);
+				}
 				if (text.empty())
 					continue;
-				summary += fmt::format("{}{} {}", shown > 0 ? ", " : "", field.Name, text);
+				summary += fmt::format("{}{}", shown > 0 ? ", " : "", text);
 				++shown;
 			}
 			return summary;
+		}
+
+		// A temperature's display color: its blackbody color at full brightness (the brightest channel 1).
+		glm::vec3 GetTemperatureColor(float kelvin)
+		{
+			const glm::vec3 color = BlackbodyColor(kelvin);
+			const float peak = std::max({ color.r, color.g, color.b, 1.0e-6f });
+			return color / peak;
+		}
+
+		// How long an effect's cycle is (its longest looping emitter's duration), 0 when nothing loops: the preview's status
+		// shows the time within it.
+		double GetCycleSeconds(const ParticleSystemAsset& asset)
+		{
+			double cycle = 0.0;
+			for (const ParticleEmitterSpawn& spawn : asset.GetEmitterSpawns())
+			{
+				if (spawn.Enabled && !spawn.Child && spawn.Looping && spawn.Speed > 0.0f)
+					cycle = std::max(cycle, static_cast<double>(spawn.Duration) / static_cast<double>(spawn.Speed));
+			}
+			return cycle;
 		}
 
 		// A value moved to another mode, keeping what it says where it can (a constant becomes a flat curve).
@@ -297,9 +367,11 @@ namespace Strata
 		}
 		std::string tooltip = field.Unit.empty() ? field.Description : fmt::format("{} ({})", field.Description, field.Unit);
 		PropertyInfo info = MakeInfo(field.Name, type, field.Min, field.Max, std::move(tooltip));
+		// Words as every other inspector shows names ("Rate Over Distance"); the document and the commands keep the keys.
+		info.DisplayName = Utils::PascalCaseToDisplayName(field.Name);
 		info.AssetFilter = field.AssetFilter;
 		for (size_t i = 0; i < field.Options.size(); ++i)
-			info.EnumValues.push_back(EnumValue { field.Options[i], static_cast<int32_t>(i), {} });
+			info.EnumValues.push_back(EnumValue { field.Options[i], static_cast<int32_t>(i), Utils::PascalCaseToDisplayName(field.Options[i]) });
 		return m_PropertyInfos.emplace(&field, std::move(info)).first->second;
 	}
 
@@ -317,13 +389,24 @@ namespace Strata
 		}
 	}
 
-	void ParticleSystemEditor::Apply(DrawState& state, const std::function<bool(ParticleSystemData&)>& change, std::string_view name, UI::ValueEditResult edit)
+	void ParticleSystemEditor::Apply(DrawState& state, const std::function<bool(ParticleSystemData&)>& change, std::string_view name, UI::ValueEditResult edit,
+		const EditTarget& target)
 	{
 		if (!edit.Changed && !edit.Finished)
 			return;
 		ParticleSystemData data = state.Data;
 		if (!change(data))
 			return;
+		// A finished edit that no drag previewed (a click, a menu choice, a value typed at once) is the command agents run.
+		const bool dragged = m_Pending && m_Pending->Effect == state.Effect;
+		if (edit.Finished && !dragged)
+		{
+			if (std::optional<std::pair<std::string, nlohmann::json>> command = MakeCommand(state, data, target))
+			{
+				RunCommand(state, command->first, std::move(command->second));
+				return;
+			}
+		}
 		ParticleSystemEdit::Edit request;
 		request.Name = std::string(name);
 		request.Preview = !edit.Finished;
@@ -344,24 +427,103 @@ namespace Strata
 		}
 	}
 
-	void ParticleSystemEditor::ApplyContent(DrawState& state, const std::function<bool(nlohmann::json&, std::string*)>& change, std::string_view name)
+	void ParticleSystemEditor::RunCommand(DrawState& state, std::string_view command, nlohmann::json parameters)
 	{
 		// A drag still previewing belongs to the content changed here: saved first, its own step.
 		CommitPending(state.Context);
-		nlohmann::json content = ParticleSystemAsset::DataToJson(state.Data, state.Registry);
-		std::string error;
-		if (!change(content, &error))
-		{
-			m_Error = error;
-			return;
-		}
-		ParticleSystemEdit::Edit request;
-		request.Name = std::string(name);
-		if (ParticleSystemEdit::WriteContent(state.Context, state.Effect, content, request, &error))
-			m_Error.clear();
-		else
-			m_Error = error;
+		parameters["asset"] = UUIDToJson(state.Effect);
+		m_Error = StartEditorCommand(state.Panel.Runner, state.Context, state.Panel.Commands, command, parameters);
 		state.Context.GetUndoStack().BreakMerge();
+	}
+
+	std::optional<std::pair<std::string, nlohmann::json>> ParticleSystemEditor::MakeCommand(const DrawState& state, const ParticleSystemData& edited,
+		const EditTarget& target) const
+	{
+		const auto vec3 = [](const glm::vec3& value) { return nlohmann::json::array({ value.x, value.y, value.z }); };
+		switch (target.TargetKind)
+		{
+			case EditTarget::Kind::Effect:
+			{
+				nlohmann::json properties;
+				if (target.Key == "Seed")
+					properties["Seed"] = edited.Seed;
+				else if (target.Key == "LODDistance")
+					properties["LODDistance"] = edited.LODDistance;
+				else if (target.Key == "CullDistance")
+					properties["CullDistance"] = edited.CullDistance;
+				else if (target.Key == "BoundsCenter")
+					properties["Bounds"] = { { "Center", vec3(edited.BoundsCenter) } };
+				else if (target.Key == "BoundsExtents")
+					properties["Bounds"] = { { "Extents", vec3(edited.BoundsExtents) } };
+				else
+					return std::nullopt;
+				return std::pair<std::string, nlohmann::json>("vfx.set", { { "properties", std::move(properties) } });
+			}
+			case EditTarget::Kind::Emitter:
+			{
+				if (target.Emitter >= state.Data.Emitters.size() || target.Emitter >= edited.Emitters.size())
+					return std::nullopt;
+				const ParticleEmitterData& emitter = edited.Emitters[target.Emitter];
+				nlohmann::json properties;
+				if (target.Key == "Enabled")
+					properties["Enabled"] = emitter.Enabled;
+				else if (target.Key == "Capacity")
+					properties["Capacity"] = emitter.Capacity;
+				else
+					return std::nullopt;
+				return std::pair<std::string, nlohmann::json>("vfx.set", { { "emitter", state.Data.Emitters[target.Emitter].Name }, { "properties", std::move(properties) } });
+			}
+			case EditTarget::Kind::Field:
+			{
+				const ParticleModuleDescriptor* descriptor = state.Registry.Find(target.Path.Module);
+				const ParticleFieldValue* value = FindFieldValue(edited, target.Path.Emitter, target.Path.Module, target.Path.Field, -1, 0);
+				if (!descriptor || !value || target.Path.Field >= descriptor->Fields.size() || target.Path.Emitter >= state.Data.Emitters.size())
+					return std::nullopt;
+				const ParticleFieldDescriptor& field = descriptor->Fields[target.Path.Field];
+				nlohmann::json properties;
+				properties[field.Name] = ParticleModuleRegistry::FieldToJson(field, *value);
+				return std::pair<std::string, nlohmann::json>("vfx.set", { { "emitter", state.Data.Emitters[target.Path.Emitter].Name },
+					{ "module", target.Path.Module }, { "properties", std::move(properties) } });
+			}
+			case EditTarget::Kind::Parameter:
+			{
+				if (target.Parameter >= edited.Parameters.size())
+					return std::nullopt;
+				const ParticleParameter& parameter = edited.Parameters[target.Parameter];
+				nlohmann::json value;
+				switch (parameter.Type)
+				{
+					case ParticleParameterType::Float:   value = parameter.Default.x; break;
+					case ParticleParameterType::Vector3: value = vec3(glm::vec3(parameter.Default)); break;
+					case ParticleParameterType::Color:
+						value = nlohmann::json::array({ parameter.Default.x, parameter.Default.y, parameter.Default.z, parameter.Default.w });
+						break;
+				}
+				return std::pair<std::string, nlohmann::json>("vfx.setParameter", { { "name", parameter.Name }, { "default", std::move(value) } });
+			}
+		}
+		return std::nullopt;
+	}
+
+	const std::vector<UUID>& ParticleSystemEditor::FindUsers(DrawState& state)
+	{
+		// Every change of which entities play what is an edit of the scene (a command, an undo): the history's version says
+		// when to look again, so the effect pool is not walked every frame.
+		const uint64_t undoVersion = state.Context.GetUndoStack().GetVersion();
+		if (m_Users.Effect == state.Effect && m_Users.EditScene == &state.EditScene && m_Users.UndoVersion == undoVersion)
+			return m_Users.Entities;
+		m_Users.Effect = state.Effect;
+		m_Users.EditScene = &state.EditScene;
+		m_Users.UndoVersion = undoVersion;
+		m_Users.Entities.clear();
+		const entt::registry& registry = state.EditScene.GetRegistry();
+		for (const entt::entity handle : registry.view<ParticleSystemComponent>())
+		{
+			if (registry.get<ParticleSystemComponent>(handle).Effect == state.Effect)
+				m_Users.Entities.push_back(Entity(handle, &state.EditScene).GetUUID());
+		}
+		std::sort(m_Users.Entities.begin(), m_Users.Entities.end(), [](UUID a, UUID b) { return static_cast<uint64_t>(a) < static_cast<uint64_t>(b); });
+		return m_Users.Entities;
 	}
 
 	void ParticleSystemEditor::Draw(EditorPanelContext& panelContext, AssetHandle effect, std::string_view probeKey)
@@ -387,8 +549,8 @@ namespace Strata
 		{
 			if (assets->GetAssetState(effect) == AssetState::Failed)
 			{
-				UI::Banner(fmt::format("{}.Error", probeKey).c_str(), Icons::TriangleAlert, "The effect's document could not be read: see the log, or fix it with vfx.set.",
-					colors.Error);
+				UI::Banner(fmt::format("{}.Error", probeKey).c_str(), Icons::TriangleAlert, "This effect's file could not be read: the Console says why. Fix the "
+					"file in a text editor, or undo the change that broke it.", colors.Error);
 			}
 			else
 			{
@@ -403,6 +565,15 @@ namespace Strata
 		DrawHeader(state);
 		if (!m_Error.empty())
 			UI::Banner(fmt::format("{}.Error", probeKey).c_str(), Icons::TriangleAlert, m_Error, colors.Error);
+		// What its file holds that this engine does not know (a newer engine's), and the bake's own warnings: said before an edit
+		// saves the effect without the former.
+		if (!loaded->GetWarnings().empty())
+		{
+			std::string text = "This effect's file has warnings; a saved edit drops what this engine does not know:";
+			for (const std::string& warning : loaded->GetWarnings())
+				text += "\n" + warning;
+			UI::Banner(fmt::format("{}.Warnings", probeKey).c_str(), Icons::TriangleAlert, text, colors.Warning);
+		}
 		DrawEffectValues(state);
 		DrawParameters(state);
 		for (size_t i = 0; i < state.Data.Emitters.size(); ++i)
@@ -413,32 +584,22 @@ namespace Strata
 		const bool full = state.Data.Emitters.size() >= ParticleGPU::c_MaxEmitters;
 		UI::ButtonStyle style;
 		style.Enabled = !full;
-		if (UI::ActionButton(addEmitter.c_str(), Icons::Plus, "Add Emitter", full ? "An effect holds at most 16 emitters" : "Add an emitter: a new one or a copy", style))
+		const std::string fullText = fmt::format("An effect holds at most {} emitters", ParticleGPU::c_MaxEmitters);
+		if (UI::ActionButton(addEmitter.c_str(), Icons::Plus, "Add Emitter", full ? fullText.c_str() : "Add an emitter: a new one or a copy", style))
 			ImGui::OpenPopup("AddEmitterMenu");
 		if (ImGui::BeginPopup("AddEmitterMenu"))
 		{
 			const bool addNew = ImGui::MenuItem("New Emitter");
 			UI::ItemProbe::Record(fmt::format("{}.New", addEmitter));
 			if (addNew)
-			{
-				ApplyContent(state, [](nlohmann::json& content, std::string* outError)
-				{
-					return ParticleSystemEdit::AddEmitter(content, "", "", outError).has_value();
-				}, "Add Emitter");
-			}
+				RunCommand(state, "vfx.addEmitter", nlohmann::json::object());
 			for (size_t i = 0; i < state.Data.Emitters.size(); ++i)
 			{
 				const ParticleEmitterData& emitter = state.Data.Emitters[i];
 				const bool copy = ImGui::MenuItem(fmt::format("Copy of {}", emitter.Name).c_str());
 				UI::ItemProbe::Record(fmt::format("{}.Copy{}", addEmitter, i));
 				if (copy)
-				{
-					const std::string source = emitter.Name;
-					ApplyContent(state, [&source](nlohmann::json& content, std::string* outError)
-					{
-						return ParticleSystemEdit::AddEmitter(content, "", source, outError).has_value();
-					}, "Duplicate Emitter");
-				}
+					RunCommand(state, "vfx.addEmitter", { { "copyOf", emitter.Name } });
 			}
 			ImGui::EndPopup();
 		}
@@ -455,33 +616,23 @@ namespace Strata
 			asset.GetTotalCapacity(), asset.GetMaxLifetime());
 		ImGui::PopStyleColor();
 
-		// The Scene view's preview: what plays this effect there (the selection, or every effect with Play All).
-		struct Action
-		{
-			const char* Name;
-			const char* Icon;
-			const char* Tooltip;
-			const char* Command;
-		};
-		constexpr std::array<Action, 4> c_Actions = { {
-			{ "Play", Icons::Play, "Play the preview in the Scene view", "play" },
-			{ "Pause", Icons::Pause, "Pause the preview", "pause" },
-			{ "Restart", Icons::RotateCcw, "Play the preview from its start", "restart" },
-			{ "Stop", Icons::Square, "Stop the preview and remove its particles", "stop" },
-		} };
+		// The entities of the scene that play it: an edit changes them all.
+		const std::vector<UUID> users = FindUsers(state);
+		const std::string usersText = users.empty() ? std::string("No entity of this scene plays it.")
+			: users.size() == 1 ? std::string("One entity of this scene plays it.")
+			: fmt::format("{} entities of this scene play it: an edit changes them all.", users.size());
+		ImGui::PushStyleColor(ImGuiCol_Text, users.size() > 1 ? colors.Warning : colors.TextSecondary);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(usersText.c_str());
+		ImGui::PopTextWrapPos();
+		ImGui::PopStyleColor();
+		UI::ItemProbe::Record(fmt::format("{}.Users", state.ProbeKey), true, 0, usersText);
+
+		// The Scene view's preview of this effect: the selection's entities that play it, else (pinned) every one that does.
 		const VFXPreview* preview = state.Context.FindVFXPreview();
-		for (const Action& action : c_Actions)
-		{
-			const std::string id = fmt::format("{}.{}", state.ProbeKey, action.Name);
-			if (UI::IconButton(id.c_str(), action.Icon, action.Tooltip, preview != nullptr && !state.Context.IsPlaying()))
-			{
-				RunEditorCommandDeferred(state.Panel.Runner, state.Context, state.Panel.Commands, "vfx.preview", nlohmann::json { { "action", action.Command } });
-			}
-			ImGui::SameLine();
-		}
+		const bool playing = state.Context.IsPlaying();
 		uint32_t previewed = 0;
 		double time = 0.0;
-		uint64_t spawned = 0;
 		if (preview)
 		{
 			for (const VFXPreview::EffectStatus& status : preview->GetStatus())
@@ -490,14 +641,56 @@ namespace Strata
 					continue;
 				if (previewed == 0)
 					time = status.Time;
-				for (const uint64_t count : status.SpawnCounts)
-					spawned += count;
 				++previewed;
 			}
 		}
-		const std::string text = state.Context.IsPlaying() ? std::string("The game is playing: its effects play there.")
-			: previewed == 0 ? std::string("Select an entity that plays this effect to preview it in the Scene view.")
-			: fmt::format("{} previewed, {:.2f} s, {} particles spawned", previewed, time, spawned);
+		const bool usable = preview != nullptr && !playing && !users.empty();
+		const char* reason = playing ? "The game is playing: its effects play there"
+			: users.empty() ? "Place the effect in the scene to preview it: drag it into the Scene view, or Shift+A > Effects" : nullptr;
+		const auto run = [&](const char* action)
+		{
+			nlohmann::json parameters = { { "action", action } };
+			// Nothing of it previewed yet: every entity that plays it is pinned, so Play plays the effect shown here.
+			if (previewed == 0)
+			{
+				nlohmann::json entities = nlohmann::json::array();
+				for (const UUID entity : users)
+					entities.push_back(UUIDToJson(entity));
+				parameters["entities"] = std::move(entities);
+			}
+			RunEditorCommandDeferred(state.Panel.Runner, state.Context, state.Panel.Commands, "vfx.preview", parameters);
+		};
+		const bool running = preview && previewed > 0 && preview->GetState() == VFXPreview::State::Playing;
+		const std::string playId = fmt::format("{}.{}", state.ProbeKey, running ? "Pause" : "Play");
+		if (UI::IconButton(playId.c_str(), running ? Icons::Pause : Icons::Play, reason ? reason : running ? "Pause the preview" : "Play the preview in the Scene view",
+			usable))
+		{
+			run(running ? "pause" : "play");
+		}
+		ImGui::SameLine();
+		const std::string restartId = fmt::format("{}.Restart", state.ProbeKey);
+		if (UI::IconButton(restartId.c_str(), Icons::RotateCcw, reason ? reason : "Play the preview from its start", usable))
+			run("restart");
+		ImGui::SameLine();
+		const std::string stopId = fmt::format("{}.Stop", state.ProbeKey);
+		if (UI::IconButton(stopId.c_str(), Icons::Square, reason ? reason : "Stop the preview and remove its particles", usable && previewed > 0))
+			run("stop");
+		ImGui::SameLine();
+
+		std::string text;
+		if (playing)
+			text = "The game is playing: its effects play there.";
+		else if (users.empty())
+			text = "Place it in the scene to preview it: drag it into the Scene view, or Shift+A > Effects.";
+		else if (previewed == 0)
+			text = "Play previews every entity that plays it in the Scene view.";
+		else
+		{
+			// The time within the effect's cycle: a total since Play says nothing about what is on screen.
+			const double cycle = GetCycleSeconds(asset);
+			text = cycle > 0.0 ? fmt::format("{} previewed, {:.1f} of {:.1f} s", previewed, std::fmod(time, cycle), cycle)
+				: fmt::format("{} previewed, {:.1f} s", previewed, time);
+		}
 		ImGui::AlignTextToFramePadding();
 		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
 		// Wrapped at the panel's edge: a narrow Asset tab shows all of it on more lines.
@@ -528,7 +721,11 @@ namespace Strata
 			const std::string probe = fmt::format("{}.{}", id, key);
 			UI::PropertyLabel(info.DisplayName, info.Tooltip, probe);
 			const PropertyEditResult result = DrawPropertyWidget(info, value, state.EditScene, PropertyWidgetOptions { .ProbeKey = probe });
-			Apply(state, [&](ParticleSystemData& edited) { set(edited, value); return true; }, fmt::format("Set {}", info.DisplayName), { result.Changed, result.Finished });
+			EditTarget target;
+			target.TargetKind = EditTarget::Kind::Effect;
+			target.Key = key;
+			Apply(state, [&](ParticleSystemData& edited) { set(edited, value); return true; }, fmt::format("Set {}", info.DisplayName), { result.Changed, result.Finished },
+				target);
 		};
 		row(s_Seed, data.Seed, "Seed", [](ParticleSystemData& edited, const PropertyValue& value) { edited.Seed = std::get<uint32_t>(value); });
 		row(s_Center, data.BoundsCenter, "BoundsCenter", [](ParticleSystemData& edited, const PropertyValue& value) { edited.BoundsCenter = std::get<glm::vec3>(value); });
@@ -557,16 +754,7 @@ namespace Strata
 				ImGui::PushID(static_cast<int>(i));
 				const std::string removeId = fmt::format("{}.Remove", probe);
 				if (UI::IconButton(removeId.c_str(), Icons::Trash2, "Remove the parameter (values must not name it)"))
-				{
-					const std::string name = parameter.Name;
-					ApplyContent(state, [&name](nlohmann::json& content, std::string* outError)
-					{
-						ParticleSystemEdit::ParameterChange change;
-						change.Name = name;
-						change.Remove = true;
-						return ParticleSystemEdit::SetParameter(content, change, outError);
-					}, "Remove Parameter");
-				}
+					RunCommand(state, "vfx.setParameter", { { "name", parameter.Name }, { "remove", true } });
 				ImGui::SameLine();
 				static const PropertyInfo s_Float = MakeInfo("Default", PropertyType::Float, 0.0f, 0.0f, "");
 				static const PropertyInfo s_Vector = MakeInfo("Default", PropertyType::Vec3, 0.0f, 0.0f, "");
@@ -593,7 +781,7 @@ namespace Strata
 					else if (const glm::vec4* color = std::get_if<glm::vec4>(&value))
 						target = *color;
 					return true;
-				}, "Set Parameter", { result.Changed, result.Finished });
+				}, "Set Parameter", { result.Changed, result.Finished }, EditTarget { EditTarget::Kind::Parameter, {}, 0, {}, i });
 			}
 			UI::EndPropertyTable();
 		}
@@ -607,17 +795,7 @@ namespace Strata
 				const bool add = ImGui::MenuItem(type);
 				UI::ItemProbe::Record(fmt::format("{}.{}", addId, type));
 				if (add)
-				{
-					const std::string name = UniqueParameterName(data);
-					const std::string typeName = type;
-					ApplyContent(state, [&](nlohmann::json& content, std::string* outError)
-					{
-						ParticleSystemEdit::ParameterChange change;
-						change.Name = name;
-						change.Type = typeName;
-						return ParticleSystemEdit::SetParameter(content, change, outError);
-					}, "Add Parameter");
-				}
+					RunCommand(state, "vfx.setParameter", { { "name", UniqueParameterName(data) }, { "type", type } });
 			}
 			ImGui::EndPopup();
 		}
@@ -656,19 +834,14 @@ namespace Strata
 			{
 				edited.Emitters[index].Enabled = std::get<bool>(enabled);
 				return true;
-			}, enabledEdit.Finished && std::get<bool>(enabled) ? "Enable Emitter" : "Disable Emitter", { enabledEdit.Changed, enabledEdit.Finished });
+			}, enabledEdit.Finished && std::get<bool>(enabled) ? "Enable Emitter" : "Disable Emitter", { enabledEdit.Changed, enabledEdit.Finished },
+				EditTarget { EditTarget::Kind::Emitter, "Enabled", index, {}, 0 });
 
 			const std::string nameProbe = fmt::format("{}.Name", id);
 			UI::PropertyLabel("Name", "Unique in the effect; sub-emitter entries follow a rename", nameProbe);
 			std::string newName;
 			if (m_TextField.Draw(nameProbe.c_str(), emitter.Name, newName) && newName != emitter.Name)
-			{
-				const std::string oldName = emitter.Name;
-				ApplyContent(state, [&](nlohmann::json& content, std::string* outError)
-				{
-					return ParticleSystemEdit::SetValues(content, oldName, "", nlohmann::json { { "Name", newName } }, nullptr, outError);
-				}, "Rename Emitter");
-			}
+				RunCommand(state, "vfx.set", { { "emitter", emitter.Name }, { "properties", { { "Name", newName } } } });
 			UI::ItemProbe::Record(nameProbe, true, 0, emitter.Name);
 
 			const std::string capacityProbe = fmt::format("{}.Capacity", id);
@@ -682,7 +855,7 @@ namespace Strata
 			{
 				edited.Emitters[index].Capacity = std::get<uint32_t>(capacity);
 				return true;
-			}, "Set Capacity", { capacityEdit.Changed, capacityEdit.Finished });
+			}, "Set Capacity", { capacityEdit.Changed, capacityEdit.Finished }, EditTarget { EditTarget::Kind::Emitter, "Capacity", index, {}, 0 });
 			UI::EndPropertyTable();
 		}
 
@@ -708,13 +881,7 @@ namespace Strata
 				ImGui::SetItemTooltip("%s", descriptor->Description.c_str());
 				UI::ItemProbe::Record(fmt::format("{}.{}", addId, type));
 				if (add)
-				{
-					const std::string emitterName = emitter.Name;
-					ApplyContent(state, [&](nlohmann::json& content, std::string* outError)
-					{
-						return ParticleSystemEdit::AddModule(content, emitterName, type, outError);
-					}, fmt::format("Add {}", descriptor->DisplayName));
-				}
+					RunCommand(state, "vfx.addModule", { { "emitter", emitter.Name }, { "module", type } });
 			}
 			ImGui::EndPopup();
 		}
@@ -724,13 +891,7 @@ namespace Strata
 		removeStyle.Enabled = state.Data.Emitters.size() > 1;
 		if (UI::ToolbarButton(removeId.c_str(), Icons::Trash2, "Remove Emitter",
 			removeStyle.Enabled ? "Remove the emitter and the sub-emitter entries that spawn it" : "An effect keeps at least one emitter", removeStyle))
-		{
-			const std::string emitterName = emitter.Name;
-			ApplyContent(state, [&](nlohmann::json& content, std::string* outError)
-			{
-				return ParticleSystemEdit::RemoveEmitter(content, emitterName, outError);
-			}, "Remove Emitter");
-		}
+			RunCommand(state, "vfx.removeEmitter", { { "emitter", emitter.Name } });
 		ImGui::Unindent(ImGui::GetFontSize() * 0.5f);
 		ImGui::Spacing();
 		ImGui::PopID();
@@ -758,23 +919,11 @@ namespace Strata
 			const std::string enabledId = fmt::format("{}.Enabled", id);
 			bool enabled = module->Enabled;
 			if (UI::ToggleChip(enabledId.c_str(), enabled ? Icons::Eye : Icons::EyeOff, enabled ? "Enabled" : "Disabled", &enabled, "Turn the module off without losing its values"))
-			{
-				const std::string emitterName = emitter.Name;
-				ApplyContent(state, [&](nlohmann::json& content, std::string* outError)
-				{
-					return ParticleSystemEdit::SetValues(content, emitterName, type, nlohmann::json { { "Enabled", enabled } }, nullptr, outError);
-				}, fmt::format("{} {}", enabled ? "Enable" : "Disable", descriptor->DisplayName));
-			}
+				RunCommand(state, "vfx.set", { { "emitter", emitter.Name }, { "module", type }, { "properties", { { "Enabled", enabled } } } });
 			ImGui::SameLine();
 			const std::string removeId = fmt::format("{}.Remove", id);
 			if (UI::ToolbarButton(removeId.c_str(), Icons::Trash2, "Remove", "Remove the module from the emitter"))
-			{
-				const std::string emitterName = emitter.Name;
-				ApplyContent(state, [&](nlohmann::json& content, std::string* outError)
-				{
-					return ParticleSystemEdit::RemoveModule(content, emitterName, type, outError);
-				}, fmt::format("Remove {}", descriptor->DisplayName));
-			}
+				RunCommand(state, "vfx.removeModule", { { "emitter", emitter.Name }, { "module", type } });
 		}
 
 		// Lists end the table: their entries are groups of fields of their own.
@@ -791,7 +940,8 @@ namespace Strata
 				if (!tableOpen)
 					continue;
 				ImGui::PushID(static_cast<int>(fieldIndex));
-				UI::PropertyLabel(field.Name, GetPropertyInfo(field).Tooltip, probe);
+				const PropertyInfo& info = GetPropertyInfo(field);
+				UI::PropertyLabel(info.DisplayName, info.Tooltip, probe);
 				DrawField(state, field, path, probe);
 				ImGui::PopID();
 				continue;
@@ -805,7 +955,8 @@ namespace Strata
 			if (!items)
 				continue;
 			ImGui::PushID(static_cast<int>(fieldIndex));
-			UI::PropertyGroupHeading(fmt::format("{} ({} of at most {})", field.Name, items->size(), field.MaxItems), probe);
+			UI::PropertyGroupHeading(fmt::format("{} ({} of at most {})", GetPropertyInfo(field).DisplayName, items->size(), field.MaxItems), probe);
+			const EditTarget listTarget { EditTarget::Kind::Field, {}, 0, FieldPath { emitterIndex, type, fieldIndex, -1, 0 }, 0 };
 			for (size_t item = 0; item < items->size(); ++item)
 			{
 				ImGui::PushID(static_cast<int>(item));
@@ -821,7 +972,7 @@ namespace Strata
 							return false;
 						entries->erase(entries->begin() + static_cast<std::ptrdiff_t>(item));
 						return true;
-					}, fmt::format("Remove {} Entry", field.Name), { true, true });
+					}, fmt::format("Remove {} Entry", GetPropertyInfo(field).DisplayName), { true, true }, listTarget);
 				}
 				if (UI::BeginPropertyTable("Entry"))
 				{
@@ -830,7 +981,8 @@ namespace Strata
 						const ParticleFieldDescriptor& entryField = field.Items[itemField];
 						const std::string entryProbe = fmt::format("{}.{}", itemProbe, entryField.Name);
 						ImGui::PushID(static_cast<int>(itemField));
-						UI::PropertyLabel(entryField.Name, GetPropertyInfo(entryField).Tooltip, entryProbe);
+						const PropertyInfo& entryInfo = GetPropertyInfo(entryField);
+						UI::PropertyLabel(entryInfo.DisplayName, entryInfo.Tooltip, entryProbe);
 						DrawField(state, entryField, FieldPath { emitterIndex, type, fieldIndex, static_cast<int32_t>(item), itemField }, entryProbe);
 						ImGui::PopID();
 					}
@@ -854,7 +1006,7 @@ namespace Strata
 						entry.Fields.push_back(entryField.Default);
 					entries->push_back(std::move(entry));
 					return true;
-				}, fmt::format("Add {} Entry", field.Name), { true, true });
+				}, fmt::format("Add {} Entry", GetPropertyInfo(field).DisplayName), { true, true }, listTarget);
 			}
 			ImGui::PopID();
 		}
@@ -882,7 +1034,7 @@ namespace Strata
 					return false;
 				*target = std::move(value);
 				return true;
-			}, fmt::format("Set {}", field.Name), edit);
+			}, fmt::format("Set {}", GetPropertyInfo(field).DisplayName), edit, EditTarget { EditTarget::Kind::Field, {}, 0, FieldPath { path.Emitter, path.Module, path.Field, -1, 0 }, 0 });
 		};
 
 		if (field.Type == ParticleFieldType::Emitter)
@@ -978,7 +1130,8 @@ namespace Strata
 		ParticleValue value = *found;
 		const float min = temperature ? c_MinTemperature : field.Min;
 		const float max = temperature ? c_MaxTemperature : field.Max;
-		const std::string name = temperature ? std::string("Temperature") : field.Name;
+		const std::string name = temperature ? std::string("Temperature") : GetPropertyInfo(field).DisplayName;
+		const EditTarget target { EditTarget::Kind::Field, {}, 0, FieldPath { path.Emitter, path.Module, path.Field, -1, 0 }, 0 };
 		UI::ValueEditResult result;
 		const auto write = [&](const ParticleValue& written, UI::ValueEditResult edit)
 		{
@@ -1000,7 +1153,7 @@ namespace Strata
 					return false;
 				*number = written;
 				return true;
-			}, fmt::format("Set {}", name), edit);
+			}, fmt::format("Set {}", name), edit, target);
 			result |= edit;
 		};
 
@@ -1046,7 +1199,11 @@ namespace Strata
 				}
 				ImGui::EndMenu();
 			}
-			if ((value.Mode == ParticleValueMode::Curve || value.Mode == ParticleValueMode::CurveRange) && ImGui::BeginMenu("Curve Preset"))
+			const bool curveMode = value.Mode == ParticleValueMode::Curve || value.Mode == ParticleValueMode::CurveRange;
+			const bool presetsOpen = curveMode && ImGui::BeginMenu("Curve Preset");
+			if (curveMode)
+				UI::ItemProbe::Record(fmt::format("{}.Presets", modeId));
+			if (presetsOpen)
 			{
 				const float low = max > min ? std::max(min, 0.0f) : 0.0f;
 				const float high = max > min ? std::min(max, std::max(low + 1.0f, value.Curve.GetValueRange().y)) : std::max(1.0f, value.Curve.GetValueRange().y);
@@ -1070,13 +1227,31 @@ namespace Strata
 		}
 		ImGui::SameLine();
 
-		PropertyInfo info = temperature ? MakeInfo("Temperature", PropertyType::Float, c_MinTemperature, c_MaxTemperature, "kelvin") : GetPropertyInfo(field);
+		PropertyInfo info = temperature ? MakeInfo("Temperature", PropertyType::Float, c_MinTemperature, c_MaxTemperature,
+			"The color is a blackbody's at this temperature, in kelvin: flames 1000 to 1900 K, a candle 1900 K, daylight 6500 K") : GetPropertyInfo(field);
 		info.Type = PropertyType::Float;
+		// A temperature shows the colors it makes: a swatch before a number, a strip under a curve.
+		const UI::CurveValueColor temperatureColor = temperature ? UI::CurveValueColor(&GetTemperatureColor) : UI::CurveValueColor();
+		const auto swatch = [&](float kelvin)
+		{
+			if (!temperature)
+				return;
+			const float size = ImGui::GetFrameHeight();
+			const ImVec2 at = ImGui::GetCursorScreenPos();
+			const glm::vec3 color = GetTemperatureColor(kelvin);
+			ImGui::Dummy(ImVec2(size, size));
+			ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + size, at.y + size), ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 1.0f)),
+				ImGui::GetStyle().FrameRounding);
+			UI::ItemProbe::Record(fmt::format("{}.Swatch", probe), true, 0, fmt::format("{:.3f}, {:.3f}, {:.3f}", color.r, color.g, color.b));
+			ImGui::SetItemTooltip("The color at %.0f K", kelvin);
+			ImGui::SameLine();
+		};
 		switch (value.Mode)
 		{
 			case ParticleValueMode::Constant:
 			{
 				PropertyValue number = value.Min;
+				swatch(value.Min);
 				const PropertyEditResult edit = DrawPropertyWidget(info, number, state.EditScene, PropertyWidgetOptions { .ProbeKey = probe });
 				if (edit.Changed || edit.Finished)
 				{
@@ -1112,7 +1287,7 @@ namespace Strata
 			{
 				const std::array<const FloatCurve*, 2> curves = { &value.Curve, value.Mode == ParticleValueMode::CurveRange ? &value.CurveMax : nullptr };
 				const float width = std::max(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 4.0f);
-				if (UI::MiniCurve("Curve", curves, ImVec2(width, ImGui::GetFrameHeight() * 1.5f), fmt::format("{}.Curve", probe)))
+				if (UI::MiniCurve("Curve", curves, ImVec2(width, ImGui::GetFrameHeight() * 1.5f), fmt::format("{}.Curve", probe), temperatureColor))
 				{
 					Popup popup;
 					popup.Effect = state.Effect;
@@ -1120,6 +1295,7 @@ namespace Strata
 					popup.Kind = PopupKind::Curve;
 					popup.Temperature = temperature;
 					popup.Title = fmt::format("{}: {}", GetModuleDisplayName(state.Registry, path.Module), name);
+					popup.Unit = temperature ? std::string("K") : field.Unit;
 					popup.Min = min;
 					popup.Max = max;
 					OpenPopup(popup);
@@ -1157,7 +1333,7 @@ namespace Strata
 				// The temperature's own edits (DrawValue) write it alone: keep it.
 				*color = written;
 				return true;
-			}, fmt::format("Set {}", field.Name), edit);
+			}, fmt::format("Set {}", GetPropertyInfo(field).DisplayName), edit, EditTarget { EditTarget::Kind::Field, {}, 0, FieldPath { path.Emitter, path.Module, path.Field, -1, 0 }, 0 });
 			result |= edit;
 		};
 
@@ -1219,6 +1395,12 @@ namespace Strata
 				write(edited, { edit.Changed, edit.Finished });
 			}
 		};
+		// A row of its own under the color's: "Tint", "Temperature (K)" (the property table's rows, so each says what it is).
+		const auto subRow = [&](const char* label, const char* tooltip, const char* key)
+		{
+			const std::string subProbe = fmt::format("{}.{}", probe, key);
+			UI::PropertyLabel(label, tooltip, subProbe);
+		};
 		switch (value.Mode)
 		{
 			case ParticleColorMode::Color:
@@ -1234,20 +1416,24 @@ namespace Strata
 					popup.Effect = state.Effect;
 					popup.Path = path;
 					popup.Kind = PopupKind::Gradient;
-					popup.Title = fmt::format("{}: {}", GetModuleDisplayName(state.Registry, path.Module), field.Name);
+					popup.Title = fmt::format("{}: {}", GetModuleDisplayName(state.Registry, path.Module), GetPropertyInfo(field).DisplayName);
 					OpenPopup(popup);
 				}
 				ImGui::SetItemTooltip("Click to edit the gradient");
+				subRow("Tint", "Multiplies the gradient's colors (linear RGB and alpha)", "TintLabel");
 				drawTint("Tint");
-				ImGui::SetItemTooltip("Multiplies the gradient");
 				break;
 			}
 			case ParticleColorMode::Temperature:
-				ImGui::BeginGroup();
+			{
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextUnformatted("Temperature");
+				subRow("Temperature (K)", "The color is a blackbody's at this temperature (kelvin), over the particle's life with a curve", "TemperatureLabel");
 				result |= DrawValue(state, field, path, fmt::format("{}.Temperature", probe), true);
+				subRow("Tint", "Multiplies the temperature's color (linear RGB and alpha)", "TintLabel");
 				drawTint("Tint");
-				ImGui::EndGroup();
 				break;
+			}
 		}
 		ImGui::PopID();
 		return result;
@@ -1265,8 +1451,9 @@ namespace Strata
 			// open, before an auto-sized popup knows it).
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const ImGuiViewport* viewport = ImGui::GetMainViewport();
+			// The canvas or bar, then the title, the point's or stop's fields, the hint and Done.
 			const ImVec2 size(contentWidth + style.WindowPadding.x * 2.0f,
-				(m_Popup->Kind == PopupKind::Curve ? curveHeight : fontSize * 6.0f) + ImGui::GetFrameHeightWithSpacing() * 6.0f + style.WindowPadding.y * 2.0f);
+				(m_Popup->Kind == PopupKind::Curve ? curveHeight : fontSize * 4.0f) + ImGui::GetFrameHeightWithSpacing() * 7.0f + style.WindowPadding.y * 2.0f);
 			const ImVec2 workMin = viewport->WorkPos;
 			const ImVec2 workMax(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y);
 			ImVec2 position(std::min(m_Popup->AnchorMin.x, workMax.x - size.x), m_Popup->AnchorMax.y);
@@ -1274,12 +1461,21 @@ namespace Strata
 				position.y = m_Popup->AnchorMin.y - size.y;
 			position.x = std::max(position.x, workMin.x);
 			position.y = std::clamp(position.y, workMin.y, std::max(workMin.y, workMax.y - size.y));
-			ImGui::SetNextWindowPos(position);
+			m_PopupPosition = position;
+			m_PopupPlaceFrames = 2;
 			ImGui::OpenPopup("ValueEditor");
 			m_OpenPopup = false;
 		}
+		if (m_PopupPlaceFrames > 0)
+		{
+			ImGui::SetNextWindowPos(m_PopupPosition);
+			--m_PopupPlaceFrames;
+		}
 		if (!ImGui::BeginPopup("ValueEditor"))
+		{
+			m_PopupPlaceFrames = 0;
 			return;
+		}
 		const ParticleFieldValue* current = m_Popup && m_Popup->Effect == state.Effect
 			? FindFieldValue(state.Data, m_Popup->Path.Emitter, m_Popup->Path.Module, m_Popup->Path.Field, m_Popup->Path.Item, m_Popup->Path.ItemField) : nullptr;
 		const ParticleColorValue* color = current ? std::get_if<ParticleColorValue>(current) : nullptr;
@@ -1300,13 +1496,14 @@ namespace Strata
 		// The popup sizes itself to its contents: this sets its width.
 		ImGui::Dummy(ImVec2(contentWidth, 0.0f));
 		const Popup popup = *m_Popup;
+		const EditTarget target { EditTarget::Kind::Field, {}, 0, FieldPath { popup.Path.Emitter, popup.Path.Module, popup.Path.Field, -1, 0 }, 0 };
 		const auto write = [&](const auto& apply, UI::ValueEditResult edit)
 		{
 			Apply(state, [&](ParticleSystemData& edited)
 			{
-				ParticleFieldValue* target = FindFieldValue(edited, popup.Path.Emitter, popup.Path.Module, popup.Path.Field, popup.Path.Item, popup.Path.ItemField);
-				return target != nullptr && apply(*target);
-			}, fmt::format("Edit {}", popup.Title), edit);
+				ParticleFieldValue* value = FindFieldValue(edited, popup.Path.Emitter, popup.Path.Module, popup.Path.Field, popup.Path.Item, popup.Path.ItemField);
+				return value != nullptr && apply(*value);
+			}, fmt::format("Edit {}", popup.Title), edit, target);
 		};
 		if (curve)
 		{
@@ -1325,9 +1522,12 @@ namespace Strata
 			UI::CurveEditor::Options options;
 			options.Min = popup.Min;
 			options.Max = popup.Max;
+			options.Unit = popup.Unit;
+			if (popup.Temperature)
+				options.ValueColor = &GetTemperatureColor;
 			const std::string probe = fmt::format("{}.Popup.Curve", state.ProbeKey);
 			options.ProbeKey = probe;
-			const UI::ValueEditResult result = m_CurveEditor.Draw("Curve", edited, ImVec2(contentWidth, curveHeight), options);
+			const UI::ValueEditResult result = m_CurveEditor.Draw("Curve", edited, ImVec2(contentWidth, curveHeight), options, state.EditScene);
 			write([&](ParticleFieldValue& target)
 			{
 				ParticleValue* value = nullptr;
