@@ -26,7 +26,7 @@ namespace Strata
 
 		constexpr uint32_t c_NoOwner = ~0u;
 		constexpr uint32_t c_NotListed = ~0u;
-		static_assert(RenderProxyFlags::LightSurface < (1u << RenderData::c_GPUProxyOverrideShift), "The proxy flags must fit below the override slot");
+		static_assert(RenderProxyFlags::GPUFlags < (1u << RenderData::c_GPUProxyOverrideShift), "The proxy flags must fit below the override slot");
 		// Changed instances (or records) this close together are uploaded in one run: fewer copies for a little more data.
 		constexpr uint32_t c_InstanceRunGap = 16;
 		constexpr uint32_t c_RecordRunGap = 16;
@@ -176,7 +176,7 @@ namespace Strata
 			return record;
 		const AABB& local = renderScene.GetLocalBounds(proxy);
 		const AABB& world = renderScene.GetWorldBounds(proxy);
-		uint32_t flags = renderScene.GetProxyFlags(proxy);
+		uint32_t flags = renderScene.GetProxyFlags(proxy) & RenderProxyFlags::GPUFlags;
 		if (local.IsValid() && world.IsValid())
 		{
 			record.LocalMin = local.Min;
@@ -450,6 +450,7 @@ namespace Strata
 		RemoveTextureUsers(slot);
 		m_MaterialSlotHandles[slot] = handle;
 		m_MaterialUsesDefault[slot] = 0;
+		m_MaterialComplete[slot] = 0;
 		RenderData::MaterialData data = {};
 		uint32_t flags = 0;
 		if (handle.IsValid() && assets)
@@ -471,6 +472,10 @@ namespace Strata
 					return loaded && loaded->GetTableIndex() != TextureTable::c_InvalidIndex ? loaded->GetTableIndex() : loadingIndex;
 				});
 				flags = MaterialGPU::GetFlags(material->GetProperties());
+				const AssetHandle baseColorMap = material->GetProperties().BaseColorMap;
+				const Ref<Texture> baseColor = baseColorMap.IsValid() ? assets->PeekLoadedAsset<Texture>(baseColorMap) : nullptr;
+				m_MaterialComplete[slot] = !m_MaterialUsesDefault[slot]
+					&& (!baseColorMap.IsValid() || (baseColor && baseColor->GetTableIndex() != TextureTable::c_InvalidIndex)) ? 1 : 0;
 
 				// Its textures, each once, whether loaded or not: their loads and evictions build the slot again.
 				const std::array<AssetHandle, MaterialGPU::c_TextureMapCount> maps = MaterialGPU::GetTextureMaps(material->GetProperties());
@@ -557,6 +562,7 @@ namespace Strata
 		m_MaterialData.resize(materialSlots, RenderData::MaterialData {});
 		m_MaterialFlags.resize(materialSlots, 0u);
 		m_MaterialUsesDefault.resize(materialSlots, 0);
+		m_MaterialComplete.resize(materialSlots, 0);
 		m_MaterialTextures.resize(materialSlots, GetNoTextures());
 		m_MaterialTexturePositions.resize(materialSlots, std::array<uint32_t, MaterialGPU::c_TextureMapCount> {});
 		m_TransparentPositions.resize(materialSlots, c_NotListed);

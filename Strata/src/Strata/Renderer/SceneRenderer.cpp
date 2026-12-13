@@ -320,6 +320,12 @@ namespace Strata
 		m_ForwardTransparentAreaFieldNearPixelShader = shaders.Get("Scene/ForwardTransparentAreaLightsFieldNear.frag");
 		m_GlassAreaFieldNearPixelShader = shaders.Get(m_Specification.EntityIDs ? "Scene/ForwardGlassAreaLightsFieldNear.frag"
 			: "Scene/ForwardGlassNoEntityIDsAreaLightsFieldNear.frag");
+		m_ForwardDecalsPixelShader = shaders.Get("Scene/ForwardDecals.frag");
+		m_ForwardFieldDecalsPixelShader = shaders.Get("Scene/ForwardFieldDecals.frag");
+		m_ForwardFieldNearDecalsPixelShader = shaders.Get("Scene/ForwardFieldNearDecals.frag");
+		m_ForwardAreaDecalsPixelShader = shaders.Get("Scene/ForwardAreaLightsDecals.frag");
+		m_ForwardAreaFieldDecalsPixelShader = shaders.Get("Scene/ForwardAreaLightsFieldDecals.frag");
+		m_ForwardAreaFieldNearDecalsPixelShader = shaders.Get("Scene/ForwardAreaLightsFieldNearDecals.frag");
 		m_FullscreenVertexShader = shaders.Get("PostProcess/Fullscreen.vert");
 		m_TonemapPixelShader = shaders.Get("PostProcess/Tonemap.frag");
 		m_SkyboxPixelShader = shaders.Get("Scene/Skybox.frag");
@@ -341,7 +347,8 @@ namespace Strata
 			&& m_MorphologicalWeightsShader && m_MorphologicalBlendShader && m_ForwardFieldPixelShader && m_ForwardTransparentFieldPixelShader
 			&& m_GlassFieldPixelShader && m_ForwardAreaFieldPixelShader && m_ForwardTransparentAreaFieldPixelShader && m_GlassAreaFieldPixelShader
 			&& m_ForwardFieldNearPixelShader && m_ForwardTransparentFieldNearPixelShader && m_GlassFieldNearPixelShader && m_ForwardAreaFieldNearPixelShader
-			&& m_ForwardTransparentAreaFieldNearPixelShader && m_GlassAreaFieldNearPixelShader,
+			&& m_ForwardTransparentAreaFieldNearPixelShader && m_GlassAreaFieldNearPixelShader && m_ForwardDecalsPixelShader && m_ForwardFieldDecalsPixelShader
+			&& m_ForwardFieldNearDecalsPixelShader && m_ForwardAreaDecalsPixelShader && m_ForwardAreaFieldDecalsPixelShader && m_ForwardAreaFieldNearDecalsPixelShader,
 			"SceneRenderer shaders are missing");
 
 		// The knobs within their ranges: cascades 1 to 4, the local shadows' atlas a power of two from 512 to 8192, at most
@@ -435,6 +442,9 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(65), // The GI's never-black floor: cascade 0's probe bounds (Include/GIField.slang)
 			// The box-world materials' camera offsets (RenderData::BoxWorldOffset, Include/MaterialTextures.slang)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(66),
+			// The frame's decals and their lists per light cluster (Include/Decals.slang; the decal forms of the opaque pass)
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(67),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(68),
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -560,6 +570,9 @@ namespace Strata
 			&& EnsureBufferCapacity(m_LightShapeBuffer, 64, sizeof(RenderData::LightShape), "LightShapes", recreated, BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_LightBoundsBuffer, 64, sizeof(RenderData::LightBounds), "LightBounds", recreated, BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_LightCountBuffer, 1, sizeof(uint32_t), "LightCount", recreated, BufferKind::StructuredUAV)
+			&& EnsureBufferCapacity(m_DecalBuffer, 1, sizeof(RenderData::DecalData), "Decals", recreated)
+			&& EnsureBufferCapacity(m_DecalBoundsBuffer, 1, sizeof(RenderData::DecalBounds), "DecalBounds", recreated)
+			&& EnsureBufferCapacity(m_DecalClusterBuffer, 1, sizeof(uint32_t), "DecalClusters", recreated, BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_ShadowDrawListBuffer, 1024, sizeof(uint32_t), "ShadowDrawList", recreated);
 		ST_CORE_VERIFY(buffersCreated, "SceneRenderer: failed to create the scene buffers");
 
@@ -579,10 +592,19 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0)
 		};
 		m_ClusterBindingLayout = m_Device->createBindingLayout(clusterLayout);
+		nvrhi::BindingLayoutDesc decalClusterLayout;
+		decalClusterLayout.visibility = nvrhi::ShaderType::Compute;
+		decalClusterLayout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13),
+			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0)
+		};
+		m_DecalClusterBindingLayout = m_Device->createBindingLayout(decalClusterLayout);
 
 		m_CommandList = m_Device->createCommandList();
 		CreateAmbientOcclusionResources();
 		m_ClusterPipeline = CreateComputePipeline("Scene/LightClusters.comp", m_ClusterBindingLayout);
+		m_DecalClusterPipeline = CreateComputePipeline("Scene/DecalClusters.comp", m_DecalClusterBindingLayout);
 
 		// The shadow cascades, fitted on the GPU (both paths), and what the fit reads.
 		m_CascadeBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
@@ -1180,6 +1202,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(59, boundAreaMasks, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::Texture_SRV(60, boundBackAtlas),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(66, m_BoxWorldBuffer),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(67, m_DecalBuffer),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(68, m_DecalClusterBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_SceneGPU->GetMaterialBuffer()),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(3, hasEnvironment ? m_Environment->Irradiance.Get() : blackCube),
@@ -1221,6 +1245,13 @@ namespace Strata
 			nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ClusterBuffer)
 		};
 		m_ClusterBindingSet = m_Device->createBindingSet(clusterSet, m_ClusterBindingLayout);
+		nvrhi::BindingSetDesc decalClusterSet;
+		decalClusterSet.bindings = {
+			nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(13, m_DecalBoundsBuffer),
+			nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_DecalClusterBuffer)
+		};
+		m_DecalClusterBindingSet = m_Device->createBindingSet(decalClusterSet, m_DecalClusterBindingLayout);
 
 		m_BoundEnvironmentCube = environmentCube;
 		m_BoundIrradiance = GetIrradianceMap();
@@ -1242,7 +1273,7 @@ namespace Strata
 		m_BoundScreenReflections = screenReflections;
 		m_BoundSceneColor = sceneColor;
 		m_BoundGITextures = giTextures;
-		if (!m_SceneBindingSet || !m_ShadowBindingSet || !m_ClusterBindingSet || (gpuSets && (!m_GPUSceneBindingSet || !m_GPUShadowBindingSet)))
+		if (!m_SceneBindingSet || !m_ShadowBindingSet || !m_ClusterBindingSet || !m_DecalClusterBindingSet || (gpuSets && (!m_GPUSceneBindingSet || !m_GPUShadowBindingSet)))
 		{
 			m_SceneBindingSet = nullptr; // Recreated next frame
 			return false;
@@ -2574,6 +2605,8 @@ namespace Strata
 			|| (key.PassType == Pass::Prepass && key.Surface));
 		// Those with the field's gather of a frame whose near probes are in use take its near twins.
 		key.NearProbes = m_NearFieldFrame && key.Field;
+		// The opaque pass of a frame with decals in view takes the forms that lay them.
+		key.Decals = m_DecalsFrame && key.PassType == Pass::Opaque;
 		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
 		// none): the others share one pipeline.
 		key.BoxProjected = requested.BoxProjected
@@ -2648,8 +2681,12 @@ namespace Strata
 						m_GlassAreaFieldPixelShader, m_GlassAreaFieldNearPixelShader });
 				break;
 			case Pass::Opaque:
-				desc.PS = forwardShader({ m_ForwardPixelShader, m_ForwardFieldPixelShader, m_ForwardFieldNearPixelShader, m_ForwardAreaPixelShader,
-					m_ForwardAreaFieldPixelShader, m_ForwardAreaFieldNearPixelShader });
+				if (key.Decals)
+					desc.PS = forwardShader({ m_ForwardDecalsPixelShader, m_ForwardFieldDecalsPixelShader, m_ForwardFieldNearDecalsPixelShader,
+						m_ForwardAreaDecalsPixelShader, m_ForwardAreaFieldDecalsPixelShader, m_ForwardAreaFieldNearDecalsPixelShader });
+				else
+					desc.PS = forwardShader({ m_ForwardPixelShader, m_ForwardFieldPixelShader, m_ForwardFieldNearPixelShader, m_ForwardAreaPixelShader,
+						m_ForwardAreaFieldPixelShader, m_ForwardAreaFieldNearPixelShader });
 				break;
 			case Pass::SelectionMask: desc.PS = m_SelectionMaskPixelShader; break;
 			case Pass::Wireframe:    desc.PS = m_WireframePixelShader; break;
@@ -3429,6 +3466,7 @@ namespace Strata
 			CullView(renderScene, camera, frustum);
 			m_MarksRender = m_RenderCount + 1;
 		}
+		CollectDecals(renderScene, camera, frustum);
 		FindShadowCasters(renderScene, camera, frustum, frame, !m_FeedbackFrame);
 		// The local shadow views' casters: the CPU's on frames that walk the view (both paths), else bounds for the GPU's culling.
 		// Their fades step by the time since the previous frame, not by frames: a fade lasts as long at any frame rate.
@@ -3500,6 +3538,7 @@ namespace Strata
 			}
 		}
 		ResolveAssets(renderScene);
+		FinishDecals(renderScene, camera, frame);
 		if (m_GIFrame)
 			PrepareGlobalIllumination(renderScene, assets, camera, options);
 		// After the materials' lookups (which a still frame replays): the probes' captures, and the conversions of the frame.
@@ -3568,6 +3607,12 @@ namespace Strata
 			&& EnsureBufferCapacity(m_LocalShadowBuffer, m_LocalShadowData.size(), sizeof(RenderData::LocalShadowData), "LocalShadows", buffersRecreated)
 			&& EnsureBufferCapacity(m_BoxWorldBuffer, m_SceneGPU->GetBoxWorldSlots().size(), sizeof(RenderData::BoxWorldOffset), "BoxWorldOffsets",
 				buffersRecreated)
+			&& EnsureBufferCapacity(m_DecalBuffer, m_FrameDecals.size(), sizeof(RenderData::DecalData), "Decals", buffersRecreated)
+			&& EnsureBufferCapacity(m_DecalBoundsBuffer, m_FrameDecalBounds.size(), sizeof(RenderData::DecalBounds), "DecalBounds", buffersRecreated)
+			// Every cluster's list from the first frame with decals on; frames without decals read none.
+			&& EnsureBufferCapacity(m_DecalClusterBuffer, m_DecalsFrame ? static_cast<size_t>(m_Specification.LightClusterGrid.x) * m_Specification.LightClusterGrid.y
+				* m_Specification.LightClusterGrid.z * (RenderData::c_MaxDecalsPerCluster + 1) : 1, sizeof(uint32_t), "DecalClusters", buffersRecreated,
+				BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_DrawArgumentBuffer, m_DrawArgumentsBuild.size(), sizeof(nvrhi::DrawIndexedIndirectArguments), "DrawArguments", drawListsRecreated,
 				BufferKind::IndirectArguments);
 		buffersRecreated = buffersRecreated || drawListsRecreated || cullRecreated;
@@ -3658,6 +3703,11 @@ namespace Strata
 			commandList->writeBuffer(m_LightShapeBuffer, m_LightShapes.data(), m_LightShapes.size() * sizeof(RenderData::LightShape));
 			commandList->writeBuffer(m_LightBoundsBuffer, m_LightBounds.data(), m_LightBounds.size() * sizeof(RenderData::LightBounds));
 		}
+		if (m_DecalsFrame)
+		{
+			commandList->writeBuffer(m_DecalBuffer, m_FrameDecals.data(), m_FrameDecals.size() * sizeof(RenderData::DecalData));
+			commandList->writeBuffer(m_DecalBoundsBuffer, m_FrameDecalBounds.data(), m_FrameDecalBounds.size() * sizeof(RenderData::DecalBounds));
+		}
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
 		// Probe captures call none: effects are never baked into a probe.
@@ -3697,6 +3747,12 @@ namespace Strata
 		{
 			commandList->beginMarker("LightClusters");
 			BuildLightClusters(commandList);
+			commandList->endMarker();
+		}
+		if (m_DecalsFrame)
+		{
+			commandList->beginMarker("DecalClusters");
+			BuildDecalClusters(commandList);
 			commandList->endMarker();
 		}
 		// After the frame's constants and the atmosphere's tables; the next stage's start ends its interval.

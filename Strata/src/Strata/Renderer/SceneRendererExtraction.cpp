@@ -1370,4 +1370,50 @@ namespace Strata
 		m_FullUpload = false;
 	}
 
+	void SceneRenderer::CollectDecals(const RenderScene& renderScene, const SceneCamera& camera, const Frustum& frustum)
+	{
+		ST_PROFILE_FUNCTION();
+		ST_PROFILE_STAGE("Render.Extract");
+		m_DecalCandidates.clear();
+		m_DecalsFrame = false; // Until FinishDecals keeps one
+		const RenderDecals& decals = renderScene.GetDecals();
+		if (decals.GetCount() == 0)
+			return;
+		// Both draw paths walk the records on the CPU: their materials are requested here (the GPU's visibility feedback knows
+		// nothing of them), and whether any is in view chooses the opaque pass's shaders.
+		const std::span<const RenderData::DecalData> data = decals.GetData();
+		const std::span<const glm::vec4> bounds = decals.GetBounds();
+		const float viewportHeight = static_cast<float>(m_ViewportSize.y);
+		const float highFraction = m_Specification.HighPriorityScreenFraction;
+		const TextureStreamingPolicy::ViewScale viewScale = TextureStreamingPolicy::GetViewScale(camera, viewportHeight);
+		const glm::dvec3 cameraPosition(camera.Position);
+		const uint32_t materialSlots = renderScene.GetMaterialSlotCapacity();
+		for (uint32_t record = 0; record < decals.GetCount(); record++)
+		{
+			const glm::vec3 center(bounds[record]);
+			const float radius = bounds[record].w;
+			if (!frustum.IsSphereVisible(center, radius))
+				continue;
+			const RenderData::DecalData& decal = data[record];
+			// Beyond the distance where it has faded out (FadeDistance's end; 0: never).
+			const float distance = static_cast<float>(glm::length(glm::dvec3(center) - cameraPosition));
+			if (decal.Fades.w > 0.0f && distance - radius >= decal.Fades.w)
+				continue;
+			const uint32_t slot = decal.Material.x;
+			if (slot >= materialSlots)
+				continue;
+			const float fraction = GetScreenFraction(camera, center, radius);
+			MarkMaterial(slot, fraction > highFraction ? (c_UseView | c_UseHigh) : c_UseView);
+			// Its textures stream as a box projection's do: the finest a texture coordinate shows where the box comes nearest,
+			// along the box's shorter side (one coordinate per box width or height, before the tiling).
+			const float worldPixels = TextureStreamingPolicy::GetWorldPixels(viewScale, AABB(center - glm::vec3(radius), center + glm::vec3(radius)));
+			const float unitsPerMeter = std::max(glm::length(glm::vec3(decal.AxisX)), glm::length(glm::vec3(decal.AxisZ)));
+			const float uvPixels = unitsPerMeter > 0.0f ? worldPixels / unitsPerMeter : worldPixels;
+			m_MaterialPixelSizes[slot] = std::max(m_MaterialPixelSizes[slot], fraction * viewportHeight);
+			if (std::isfinite(uvPixels))
+				m_MaterialUVPixels[slot] = std::max(m_MaterialUVPixels[slot], uvPixels);
+			m_DecalCandidates.push_back(record);
+		}
+	}
+
 }

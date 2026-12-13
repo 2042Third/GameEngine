@@ -34,6 +34,8 @@
 // The face of an area light (LightSurfaceComponent): the prepass writes c_SurfaceLightMarker for screen-space reflections,
 // and reflection probe captures draw its emission as 0
 #define ST_INSTANCE_LIGHT_SURFACE 4u
+// Its mesh renderer receives no decals (MeshRendererComponent::ReceiveDecals off): the decal forms skip their loop
+#define ST_INSTANCE_NO_DECALS 8u
 // The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
 static const float c_SurfaceLightMarker = -1.0;
 
@@ -83,7 +85,7 @@ struct FrameConstants
 	float4 DirectionalLightColor;     // rgb: color * intensity
 	float4 AmbientColor;              // rgb: ambient radiance used without an environment map
 	float4 EnvironmentParams;         // x: intensity, y: rotation (radians), z: specular mip count, w: 1 when enabled
-	uint4 LightCounts;              // x: punctual lights in the light buffer
+	uint4 LightCounts;              // x: punctual lights in the light buffer, z: decals in the decal buffer (Include/Decals.slang)
 	uint4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 	float4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
 	float4 TimeParams;                // x: scene time in seconds

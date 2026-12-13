@@ -5,6 +5,7 @@
 #include "Strata/Core/Base.h"
 #include "Strata/Math/AABB.h"
 #include "Strata/Renderer/ProxyVisibility.h"
+#include "Strata/Renderer/RenderDecals.h"
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/SpatialIndex.h"
@@ -50,6 +51,11 @@ namespace Strata
 		constexpr uint32_t Skinned = 1u << 6;
 		// Has a LightSurfaceComponent: its instances carry c_InstanceLightSurface, and area lights' shadow views leave it out.
 		constexpr uint32_t LightSurface = 1u << 7;
+		// Its MeshRendererComponent's ReceiveDecals is off: its instances carry c_InstanceNoDecals. Read from the instances
+		// only, so the GPU's proxy records leave it out (GPUFlags).
+		constexpr uint32_t NoDecals = 1u << 8;
+		// The flags the GPU's proxy records keep (RenderSceneGPU, Cull.comp), below the override slot.
+		constexpr uint32_t GPUFlags = (1u << 8) - 1u;
 	}
 
 	struct RenderSceneStats
@@ -240,6 +246,9 @@ namespace Strata
 		// The scene's point and spot lights (synced with the proxies): what the GPU-driven path culls into the light clusters,
 		// and the CPU path walks.
 		const RenderLights& GetLights() const { return m_Lights; }
+		// The scene's decals (synced with the proxies), in drawing order, each holding its material's slot: what the forward
+		// pass's decal forms project (SceneRenderer::CollectDecals, both paths).
+		const RenderDecals& GetDecals() const { return m_Decals; }
 
 		//////////////////////////////////////////////////////////////////////////
 		// Meshes and materials
@@ -599,6 +608,7 @@ namespace Strata
 		std::vector<entt::entity> m_ChangeScratch;
 		std::vector<entt::entity> m_PendingScratch;
 		RenderLights m_Lights;
+		RenderDecals m_Decals;
 
 		// Clones (CopyIntoScene): the source, its change logs' versions then, and whether the next sync reads every transform.
 		uint64_t m_CloneSource = 0;

@@ -6998,6 +6998,130 @@
 					}
 				},
 				"ID": "F7E00000000A1086"
+			},
+			{
+				"Components": {
+					"Decal": {
+						"AffectsColor": true,
+						"AffectsEmission": true,
+						"AffectsNormal": true,
+						"AffectsSurface": true,
+						"EdgeFade": 0.25,
+						"FadeDistance": [
+							40,
+							60
+						],
+						"Material": "F7A0000000000003",
+						"NormalFade": 45,
+						"Opacity": 0.9,
+						"Size": [
+							2,
+							1,
+							1.5
+						],
+						"SortOrder": 2
+					},
+					"Name": {
+						"Name": "Feature Decal"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							1.5,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E00000000DEC01"
+			},
+			{
+				"Components": {
+					"Decal": {
+						"AffectsColor": false,
+						"AffectsEmission": false,
+						"AffectsNormal": false,
+						"AffectsSurface": false,
+						"EdgeFade": 0.1,
+						"FadeDistance": [
+							0,
+							0
+						],
+						"Material": "F7A0000000000003",
+						"NormalFade": 60,
+						"Opacity": 1,
+						"Size": [
+							1,
+							1,
+							1
+						],
+						"SortOrder": 0
+					},
+					"Name": {
+						"Name": "Feature Decal Switches"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							1.5,
+							0,
+							6
+						]
+					}
+				},
+				"ID": "F7E00000000DEC02"
+			},
+			{
+				"Components": {
+					"MeshRenderer": {
+						"CastShadows": true,
+						"Material": "F7A0000000000003",
+						"Mesh": "0000000000000001",
+						"ReceiveDecals": false
+					},
+					"Name": {
+						"Name": "Decal Shy Cube"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							0.3,
+							0.3,
+							0.3
+						],
+						"Translation": [
+							2.2,
+							0.15,
+							5.5
+						]
+					}
+				},
+				"ID": "F7E00000000DEC03"
 			}
 		],
 		"Name": "Feature",

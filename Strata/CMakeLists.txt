@@ -93,6 +93,7 @@ strata_add_shaders(Strata_Renderer
 		Scene/ShadowMesh.vert
 		Scene/ShadowMask.frag
 		Scene/LightClusters.comp
+		Scene/DecalClusters.comp
 		Scene/LightCull.comp
 		Scene/LightCompact.comp
 		Scene/Cull.comp
@@ -212,6 +213,12 @@ strata_add_shaders(Strata_Renderer
 		"Scene/Forward.frag|Scene/ForwardGlassNoEntityIDsAreaLightsFieldNear.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS,ST_NO_ENTITY_IDS,ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR"
 		"Scene/Forward.frag|Scene/ForwardGlassVelocityAreaLightsFieldNear.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS,ST_VELOCITY,ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR"
 		"Scene/Forward.frag|Scene/ForwardGlassNoEntityIDsVelocityAreaLightsFieldNear.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS,ST_NO_ENTITY_IDS,ST_VELOCITY,ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR"
+		"Scene/Forward.frag|Scene/ForwardDecals.frag|ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardAreaLightsDecals.frag|ST_AREA_LIGHTS,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardFieldDecals.frag|ST_FORWARD_FIELD,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardAreaLightsFieldDecals.frag|ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardFieldNearDecals.frag|ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR,ST_DECALS"
+		"Scene/Forward.frag|Scene/ForwardAreaLightsFieldNearDecals.frag|ST_AREA_LIGHTS,ST_FORWARD_FIELD,ST_FORWARD_FIELD_NEAR,ST_DECALS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDs.frag|ST_NO_ENTITY_IDS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassVelocity.frag|ST_VELOCITY"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsVelocity.frag|ST_NO_ENTITY_IDS,ST_VELOCITY"

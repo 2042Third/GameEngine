@@ -275,7 +275,10 @@ namespace Strata
 			.Category("Rendering")
 			.AssetProperty("Mesh", &MeshRendererComponent::Mesh, AssetType::Mesh)
 			.AssetProperty("Material", &MeshRendererComponent::Material, AssetType::Material, { .Tooltip = "Overrides every submesh material when set" })
-			.Property("CastShadows", &MeshRendererComponent::CastShadows);
+			.Property("CastShadows", &MeshRendererComponent::CastShadows)
+			.Property("ReceiveDecals", &MeshRendererComponent::ReceiveDecals,
+				WithTooltip({}, "Whether decals (the Decal component) project onto this mesh's opaque, lit surfaces: off for moving characters and "
+					"props a decal on the ground should not paint"));
 
 		ComponentRegistry::Register<DirectionalLightComponent>("DirectionalLight")
 			.DisplayName("Directional Light")
@@ -477,6 +480,38 @@ namespace Strata
 			.Property("Priority", &ReflectionProbeComponent::Priority,
 				WithTooltip(Range(-1000.0f, 1000.0f, 0.1f), "Where boxes overlap the higher priority wins (then the smaller box); with more probes in "
 					"view than the renderer keeps, the strongest stay"));
+
+		const float sortRange = static_cast<float>(DecalComponent::c_SortOrderRange);
+		ComponentRegistry::Register<DecalComponent>("Decal")
+			.DisplayName("Decal")
+			.Category("Rendering")
+			.Description("Projects a material onto the opaque, lit surfaces inside a box along the entity's -Y axis (a decal: a stain, a sign, a "
+				"crack, a puddle): its base color's alpha says how much it covers; the texture runs along X and Z")
+			.Section("Projection")
+			.AssetProperty("Material", &DecalComponent::Material, AssetType::Material,
+				{ .Tooltip = "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. "
+					"Nothing shows while it loads" })
+			.Property("Size", &DecalComponent::Size, WithTooltip(Range(DecalComponent::c_MinSize, c_Unbounded, 0.01f), "Meters along the entity's X "
+				"(width), Y (how deep it projects, centered on the entity) and Z (height), times its scale"))
+			.Property("Opacity", &DecalComponent::Opacity, WithTooltip(Slider(0.0f, 1.0f), "Multiplies how much of the surfaces it covers"))
+			.Property("NormalFade", &DecalComponent::NormalFade, WithTooltip(Range(0.0f, DecalComponent::c_MaxNormalFade, 0.5f), "Degrees between "
+				"a surface's normal and the projection's direction where the decal starts to fade; it is gone on surfaces at right angles to "
+				"it, so a floor decal does not run up the walls"))
+			.Property("EdgeFade", &DecalComponent::EdgeFade, WithTooltip(Slider(0.0f, 1.0f), "Share of the box's half depth over which it fades "
+				"out toward the box's top and bottom faces: 0 cuts it off there"))
+			.Section("Affects")
+			.Property("AffectsColor", &DecalComponent::AffectsColor, WithTooltip({}, "Replaces the surfaces' base color with the material's"))
+			.Property("AffectsNormal", &DecalComponent::AffectsNormal, WithTooltip({}, "Replaces the surfaces' normal with the material's normal "
+				"map (cracks, seams, dents)"))
+			.Property("AffectsSurface", &DecalComponent::AffectsSurface, WithTooltip({}, "Replaces the surfaces' roughness, metallic and occlusion "
+				"with the material's (a wet puddle: roughness alone)"))
+			.Property("AffectsEmission", &DecalComponent::AffectsEmission, WithTooltip({}, "Replaces the surfaces' emission with the material's "
+				"(glowing signs, embers)"))
+			.Section("Order and distance")
+			.Property("SortOrder", &DecalComponent::SortOrder, WithTooltip(Range(-sortRange, sortRange, 0.1f), "Where decals overlap the higher "
+				"order lies on top (then the entity's ID)"))
+			.Property("FadeDistance", &DecalComponent::FadeDistance, WithTooltip(Range(0.0f, c_Unbounded, 0.5f), "Meters from the camera where the "
+				"decal starts (x) and ends (y) fading out; y 0: it never fades with distance"));
 
 		ComponentRegistry::Register<PostProcessComponent>("PostProcess")
 			.DisplayName("Post Process")

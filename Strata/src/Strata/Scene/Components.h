@@ -162,6 +162,7 @@ namespace Strata
 		AssetHandle Mesh = UUID::Null();
 		AssetHandle Material = UUID::Null(); // Overrides every submesh material when set
 		bool CastShadows = true;
+		bool ReceiveDecals = true; // Decals (DecalComponent) project onto its opaque, lit surfaces
 	};
 
 	////////////////////////////////////////////////////////////////////////////////

@@ -20,7 +20,7 @@ namespace Strata
 	struct RendererGPUStages
 	{
 		FrameStageID Uploads = c_InvalidFrameStage;     // The upload queue's graphics batches (GPUUploadQueue::SubmitBatch)
-		FrameStageID Setup = c_InvalidFrameStage;       // Scene data uploads, environment maps, light clusters
+		FrameStageID Setup = c_InvalidFrameStage;       // Scene data uploads, environment maps, light and decal clusters
 		FrameStageID Aerial = c_InvalidFrameStage;      // The atmosphere's aerial perspective volume (IBL/AtmosphereAerial.comp)
 		FrameStageID Cull = c_InvalidFrameStage;        // Culling dispatches and depth pyramids
 		FrameStageID Shadows = c_InvalidFrameStage;
