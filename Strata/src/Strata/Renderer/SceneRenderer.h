@@ -1178,7 +1178,8 @@ namespace Strata
 			Material = 0,
 			Emission,
 			Normal,
-			Radiance // RGBA16F: 8 bytes a texel
+			Radiance, // RGBA16F: 8 bytes a texel
+			Cells     // RG32_UINT: 8 bytes a texel, the voxel's cells (bit x + 4 y + 16 z, the low word first)
 		};
 		bool ReadGlobalIlluminationVoxels(uint32_t level, GlobalIlluminationTexture texture, std::vector<uint8_t>& outTexels) const;
 		// The probes' textures as the GPU holds them (tests and tools only, waiting for the GPU), texels in rows of x, then y, then z:

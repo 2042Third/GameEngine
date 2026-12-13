@@ -36,6 +36,7 @@ namespace Strata
 			nvrhi::TextureHandle Emission;
 			nvrhi::TextureHandle Normal;
 			nvrhi::TextureHandle Radiance;
+			nvrhi::TextureHandle Cells; // RG32_UINT: each voxel's c_GICellsPerAxis^3 sub-voxel cells, a bit each (Include/Voxelize.slang)
 		};
 		std::vector<Level> Levels;
 		bool Cleared = false;                        // The textures were cleared (their first frame)

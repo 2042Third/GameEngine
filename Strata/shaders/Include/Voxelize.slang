@@ -69,8 +69,8 @@ StructuredBuffer<VoxelRegion> u_Regions : register(t37);
 StructuredBuffer<VoxelWorkItem> u_Items : register(t38);
 StructuredBuffer<VoxelBatch> u_Groups : register(t39);
 
-// The batch's scratch, eight words per voxel of the scratch in blocks of u_GI.Batch.x: keys, winding steps, emission, the normals'
-// three sums, the emission's coverage and how many triangles added a normal.
+// The batch's scratch, c_GIScratchWords words per voxel of the scratch in blocks of u_GI.Batch.x: keys, winding steps, emission, the
+// normals' three sums, the emission's coverage, how many triangles added a normal, the facing counts and the voxel's cells.
 RWByteAddressBuffer u_Scratch : register(u3);
 // The large triangles' tiles: x the triangle (its group in the frame times 64 plus its lane), y the tile's first voxel relative
 // to the region's minimum, 10 bits per axis.
@@ -91,6 +91,8 @@ RWByteAddressBuffer u_Counters : register(u6);
 // (c_GIScratchWords: 14).
 #define ST_SCRATCH_FACING_POSITIVE 8u
 #define ST_SCRATCH_FACING_NEGATIVE 11u
+// Two words: the voxel's ST_GI_CELLS^3 cells its triangles mark solid (GetTriangleCells; bit x + 4 y + 16 z, the low word first).
+#define ST_SCRATCH_CELLS 14u
 #define ST_GI_COVERAGE_FIXED_POINT 65536.0 // A whole voxel face's coverage
 #define ST_GI_COUNTER_TILES 0u
 #define ST_GI_COUNTER_TILE_OVERFLOW 4u
@@ -313,6 +315,53 @@ bool FacesVoxel(VoxelTriangle triangle, int3 voxel)
 	return TriangleBoxOverlap(float3(voxel) + 0.5, halfSize, triangle.A, triangle.B, triangle.C);
 }
 
+// One cell's bit (cell x + 4 y + 16 z of a voxel) in a voxel's two words of cells, the low word first.
+uint2 GetCellBit(int3 cell)
+{
+	uint index = uint(cell.x + ST_GI_CELLS * (cell.y + ST_GI_CELLS * cell.z));
+	return index < 32u ? uint2(1u << index, 0u) : uint2(0u, 1u << (index - 32u));
+}
+
+// A voxel coordinate in cells, snapped onto a cell boundary within ST_GI_SNAP_VOXELS of a voxel's (the same tolerance in cells:
+// a face a quarter of a voxel into one meets the cells' grid exactly whatever the rounding of its instance's rows).
+float3 GetCellCoordinate(float3 voxelCoordinate)
+{
+	float3 value = voxelCoordinate * float(ST_GI_CELLS);
+	float3 boundary = round(value);
+	return select(abs(value - boundary) <= float(ST_GI_CELLS) * ST_GI_SNAP_VOXELS, boundary, value);
+}
+
+// The cells of a voxel (anchor-relative index) a triangle marks (Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells): by
+// IsVoxelSolidFor at the cells' scale, so a cell counts where the triangle reaches into it, or lies on one of its faces with the cell
+// behind it, never where it only touches the cell from the front or along an edge (a wall's face on the cells' grid marks the layer
+// behind it, and a gap of a cell between two faces stays open). Double-sided sheets mark every cell they touch.
+uint2 GetTriangleCells(VoxelTriangle triangle, int3 voxel)
+{
+	VoxelTriangle cells = triangle;
+	float3 origin = float3(voxel) * float(ST_GI_CELLS);
+	cells.A = GetCellCoordinate(triangle.A) - origin;
+	cells.B = GetCellCoordinate(triangle.B) - origin;
+	cells.C = GetCellCoordinate(triangle.C) - origin;
+	cells.Facing = cross(cells.B - cells.A, cells.C - cells.A);
+	if ((triangle.Flags & ST_VOXEL_ITEM_MIRRORED) != 0u)
+		cells.Facing = -cells.Facing;
+	bool doubleSided = (triangle.Key & ST_VOXEL_KEY_DOUBLE_SIDED) != 0u;
+	// Only the cells of the triangle's bounds within the voxel (touching counts, as for voxels), in one loop of a fixed count.
+	float3 low = clamp(ceil(min(min(cells.A, cells.B), cells.C)) - 1.0, float3(0.0, 0.0, 0.0), float3(ST_GI_CELLS - 1, ST_GI_CELLS - 1, ST_GI_CELLS - 1));
+	float3 high = clamp(floor(max(max(cells.A, cells.B), cells.C)), float3(0.0, 0.0, 0.0), float3(ST_GI_CELLS - 1, ST_GI_CELLS - 1, ST_GI_CELLS - 1));
+	uint2 bits = uint2(0u, 0u);
+	for (uint index = 0u; index < uint(ST_GI_CELLS * ST_GI_CELLS * ST_GI_CELLS); index++)
+	{
+		int3 cell = int3(int(index) % ST_GI_CELLS, (int(index) / ST_GI_CELLS) % ST_GI_CELLS, int(index) / (ST_GI_CELLS * ST_GI_CELLS));
+		if (any(float3(cell) < low) || any(float3(cell) > high))
+			continue;
+		bool marked = doubleSided ? TriangleBoxOverlap(float3(cell) + 0.5, float3(0.5, 0.5, 0.5), cells.A, cells.B, cells.C) : IsVoxelSolidFor(cells, cell);
+		if (marked)
+			bits |= GetCellBit(cell);
+	}
+	return bits;
+}
+
 // The writes of a triangle to a voxel of its region's scratch (local: relative to the region's minimum). A glowing triangle adds
 // the share of the voxel's face it covers (fixed point, integer adds: the same in any order); the voxel's emission is the
 // brightest of its triangles' times their coverage together, at most 1 (GI/VoxelFinalize.comp). Its normal goes only to voxels
@@ -324,6 +373,14 @@ void WriteVoxel(VoxelTriangle triangle, int3 local, uint emission, uint coverage
 	// Double-sided sheets are solid wherever they touch (both of their sides are surfaces).
 	bool solid = (triangle.Key & ST_VOXEL_KEY_DOUBLE_SIDED) != 0u || IsVoxelSolidFor(triangle, triangle.Region.Minimum.xyz + local);
 	u_Scratch.InterlockedMax(GetScratchAddress(ST_SCRATCH_KEYS, voxel), triangle.Key | (solid ? ST_VOXEL_KEY_SOLID : 0u), previous);
+	if (solid)
+	{
+		uint2 cells = GetTriangleCells(triangle, triangle.Region.Minimum.xyz + local);
+		if (cells.x != 0u)
+			u_Scratch.InterlockedOr(GetScratchAddress(ST_SCRATCH_CELLS, voxel), cells.x, previous);
+		if (cells.y != 0u)
+			u_Scratch.InterlockedOr(GetScratchAddress(ST_SCRATCH_CELLS + 1u, voxel), cells.y, previous);
+	}
 	if (emission != 0u)
 	{
 		u_Scratch.InterlockedMax(GetScratchAddress(ST_SCRATCH_EMISSION, voxel), emission, previous);

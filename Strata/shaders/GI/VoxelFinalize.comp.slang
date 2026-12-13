@@ -19,6 +19,10 @@
 [vk::image_format("rgba8")] RWTexture3D<float4> o_Material : register(u0);
 [vk::image_format("r32ui")] RWTexture3D<uint> o_Emission : register(u1);
 [vk::image_format("rgba8snorm")] RWTexture3D<float4> o_Normal : register(u2);
+// The voxel's cells (Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells): those its triangles marked solid and, inside a
+// closed mesh where no face passes (VoxelFill.comp), all of them; none where it holds no solid surface (the layer in front of a face
+// on the grid is lit, never solid).
+[vk::image_format("rg32ui")] RWTexture3D<uint2> o_Cells : register(u7);
 
 [numthreads(64, 1, 1)]
 void main(uint3 globalID : SV_DispatchThreadID)
@@ -88,4 +92,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	}
 	o_Emission[texel] = emission;
 	o_Normal[texel] = normal;
+	bool solid = voxelClass == ST_VOXEL_CLASS_INTERIOR || (key & ST_VOXEL_KEY_SOLID) != 0u;
+	o_Cells[texel] = solid ? uint2(u_Scratch.Load(GetScratchAddress(ST_SCRATCH_CELLS, voxel)), u_Scratch.Load(GetScratchAddress(ST_SCRATCH_CELLS + 1u, voxel)))
+		: uint2(0u, 0u);
 }

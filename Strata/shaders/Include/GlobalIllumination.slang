@@ -22,6 +22,7 @@
 #define ST_GI_OPPOSED_SHARE 0.25         // c_GIOpposedShare
 #define ST_GI_SNAP_VOXELS (1.0 / 256.0)   // c_GISnapVoxels
 #define ST_GI_SOLID_INSET_VOXELS (1.0 / 64.0) // c_GISolidInsetVoxels
+#define ST_GI_CELLS 4                     // c_GICellsPerAxis
 #define ST_GI_NORMAL_FIXED_POINT 256.0    // c_GINormalFixedPoint
 #define ST_GI_STEP_VOXELS 0.75            // c_GIStepVoxels
 #define ST_GI_OCCUPANCY_GAIN 2.5          // c_GIOccupancyGain

@@ -73,9 +73,9 @@ namespace Strata
 
 	GlobalIlluminationMemory GlobalIlluminationLayout::GetMemory() const
 	{
-		// Material (RGBA8), emission (R32_UINT), normal (RGBA8_SNORM) and radiance (RGBA16F) per voxel; the scratch's eleven words
-		// per voxel (key, winding, emission, three normal sums, the emission's coverage, the normals' count and their magnitudes' three sums).
-		constexpr uint64_t c_VoxelBytes = 4 + 4 + 4 + 8;
+		// Material (RGBA8), emission (R32_UINT), normal (RGBA8_SNORM), radiance (RGBA16F) and cells (RG32_UINT) per voxel; the scratch's
+		// words per voxel (Include/Voxelize.slang).
+		constexpr uint64_t c_VoxelBytes = 4 + 4 + 4 + 8 + 8;
 		constexpr uint64_t c_ScratchBytes = RenderData::c_GIScratchWords * 4;
 		constexpr uint64_t c_RayBytes = 8;
 		constexpr uint64_t c_WeightBytes = 2 * 4;
@@ -130,9 +130,9 @@ namespace Strata
 		memory.Tiles = c_MaxTiles * c_TileBytes;
 		memory.WorkItems = c_MaxWorkItems * c_WorkItemBytes;
 		memory.Regions = static_cast<uint64_t>(RenderData::c_GIMaxRegions) * sizeof(RenderData::VoxelRegion) + RenderData::c_GICounterWords * sizeof(uint32_t);
-		// Per voxel of a brick the material, emission and normal it held; the frame's bricks and those of the frame before; the boxes.
+		// Per voxel of a brick the material, emission, normal and cells it held; the frame's bricks and those of the frame before; the boxes.
 		constexpr uint64_t c_BrickVoxels = RenderData::c_GIMoverBrickVoxels * RenderData::c_GIMoverBrickVoxels * RenderData::c_GIMoverBrickVoxels;
-		constexpr uint64_t c_BackupBytes = 4 + 4 + 4;
+		constexpr uint64_t c_BackupBytes = RenderData::c_GIMoverBackupWords * 4;
 		memory.Movers = static_cast<uint64_t>(MoverBricks) * (c_BrickVoxels * c_BackupBytes + 2 * sizeof(RenderData::VoxelMoverBrick))
 			+ RenderData::c_GIMaxMoverBoxes * sizeof(RenderData::VoxelMover);
 		return memory;

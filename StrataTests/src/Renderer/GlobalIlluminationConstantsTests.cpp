@@ -98,6 +98,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			{ "c_GIOpposedShare", { c_GIOpposedShare } },
 			{ "c_GISnapVoxels", { c_GISnapVoxels } },
 			{ "c_GISolidInsetVoxels", { c_GISolidInsetVoxels } },
+			{ "c_GICellsPerAxis", { c_GICellsPerAxis } },
 			{ "c_GINormalFixedPoint", { c_GINormalFixedPoint } },
 			{ "c_GIStepVoxels", { c_GIStepVoxels } },
 			{ "c_GIOccupancyGain", { c_GIOccupancyGain } },

@@ -6940,8 +6940,9 @@ probe-field levels and local lights follow.
   (High four of 128 x 64 x 128 voxels from 10 cm, Low three of 64 x 32 x 64 from 20 cm, each level twice the voxel size of
   the one before) and the probe cascades (High four from 0.5 m, 16 to 1,024 directions; Low three from 1 m; Ultra High's and
   the near probes, below). Memory per view that runs GI (`GetMemory`, the same at every output size, the frame's work and
-  region lists included): 186.3 MiB at High, 253.2 MiB at Ultra (the near probes 66.8 MiB),
-  28.2 MiB at Low (the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
+  region lists included): 222.3 MiB at High, 289.2 MiB at Ultra (the near probes 66.8 MiB),
+  33.2 MiB at Low (the voxels' sub-voxel cells 32 and 3 MiB, with their scratch and mover backup 36.0 and 5.0 MiB in all;
+  the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
   of moving objects 3.1 and 1.5, the field's history 30.2 and 3.3: cascade 0's state and its running means in single
   precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions);
   `SceneRenderer::GetGlobalIlluminationMemoryBytes` adds the
@@ -7005,8 +7006,20 @@ probe-field levels and local lights follow.
   drawn adds winding steps along +y columns (+1 entering, -1 leaving, at the first voxel whose center is above the
   crossing; crossings below a region add at its first layer, so closed meshes below a region join its batch as fill-only
   items), and `VoxelFill` marks every voxel whose sum is not 0 and that no triangle marked as interior (occupancy 1, no
-  albedo, no normal): probes inside walls die, sealed rooms stay dark. A closed mesh with a glass or cut-out part is
-  voxelized open.
+  albedo, no normal), every cell of it solid (below): probes inside walls die, sealed rooms stay dark. A closed mesh with
+  a glass or cut-out part is voxelized open.
+- **Sub-voxel cells** (W10-GI-3): each voxel holds 4 x 4 x 4 cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit
+  each (`<renderer>.GI.Cells<l>` RG32_UINT, cell x + 4 y + 16 z, the low word first): the cells a triangle marks solid by
+  the voxels' own rule at the cells' scale (`GetTriangleCells`, `IsVoxelSolidFor`: it reaches into the cell, or lies on one
+  of its faces with the cell behind it; coordinates snapped to the cells' grid as to the voxels'), OR-ed in the scratch's
+  last two words; every cell of interior voxels and of voxels a closed mesh's face touches only from the front
+  (`VoxelFill`); none in voxels without a solid surface (the lit layer in front of a face on the grid). So a 5 cm slab
+  marks the two cells between its faces and a plane the one layer it passes through, and the sealed room's shell is
+  watertight at every level and offset (`GlobalIlluminationRoom`: a six-neighbor flood through the open cells from its
+  middle never leaves it). Movers add their boxes' cells (`GetMoverCells`: cells whose centers lie inside the box, each
+  half extent at least half a cell's width, so a box thinner than a cell keeps a layer every ray across it meets) and
+  the backup restores them. Nothing marches the cells yet: what replacing the occupancy's trilinear absorption with a
+  walk through the cells did is in What it cannot do.
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch
@@ -7058,7 +7071,7 @@ probe-field levels and local lights follow.
   `GlobalIlluminationLayout::MoverBricks`: 512 at High, 256 at Low; a 1 m box reaches about 50 of High's). A proxy past
   either limit is left out whole (`GIMoversLeftOut`: in no voxel until it rests, as every mover was before). The pass runs
   a group of 512 threads a brick, twice a frame: before the voxelizer it **puts back** what the bricks written the frame
-  before held (a backup of 12 bytes a voxel, so the voxelizer and a scroll see the static voxels alone, and a mover that
+  before held (a backup of 20 bytes a voxel, the cells included, so the voxelizer and a scroll see the static voxels alone, and a mover that
   rested leaves a fresh renderer's textures and field, to the byte); after it, it stores what this frame's bricks hold and
   **writes the boxes into the level's own textures**, where they give more occupancy than the voxel has. So every march,
   the sun's walk, the probes' moves and the forward gather read max(static, dynamic) with the reads they had: no second
@@ -7101,7 +7114,7 @@ probe-field levels and local lights follow.
   **A new input of what a mover is to the GI** (another shape than a box, an albedo per voxel, a flag) goes into
   `VoxelMover`, which `EmitMovers` hashes (`VoxelFrame::MoversChanged` keeps `GlobalIlluminationSettled` false while the
   layer changes); keeps the bricks a superset of the voxels the shader writes (`EmitMovers` mirrors the shader's reach);
-  writes only what the backup puts back (the level's material, emission and normal); and stays continuous in the mover's
+  writes only what the backup puts back (the level's material, emission, normal and cells); and stays continuous in the mover's
   place: `GlobalIlluminationRoom`'s moving props measure it (the flicker measure, and the box's own share of the sky as
   the reference). The layer shapes its values to the marches' rules (the gain, the lead-in's threshold, the guard's core):
   a change to how voxels are read changes the still scenes' bits.
@@ -7190,7 +7203,7 @@ probe-field levels and local lights follow.
   with the guard (up to 0.06 without it), but Low's 0.2 m voxels hold its walls faintly (up to 0.004 at a point against the bound's
   0.0017), the paired rooms' shared wall lets up to 0.0047 of room A's light into room B at High (marched from level 0 in
   every cascade, none: level 1's 0.2 m voxels straddle it), and the 0.2 m-wall room from 8 m reads 9% off; the voxels'
-  sub-voxel cells (W10-GI-3) are what closes that path; a run of occupied samples reads the light at its first sample
+  sub-voxel cells (W10-GI-3, above) are what closes that path once a march walks them (What it cannot do); a run of occupied samples reads the light at its first sample
   and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the surface it entered, never
   deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an unabsorbed ray continues into
   the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the orphan rule (High and Ultra:
@@ -7957,6 +7970,22 @@ probe-field levels and local lights follow.
   (0.15 against the reference's 33-158 nits per albedo from the west corner to the window); beside the window at 1.5 m the
   wall reads up to 1.8 times the reference near its edges, falling to 1.0 a metre away, which shows as darker bands either
   side of a glow.
+  The marches still absorb by the trilinear occupancy, not the sub-voxel cells (W10-GI-3, measured and not kept, all at
+  High and Low in the GI suites): absorbing each segment of a march at its first solid cell (a DDA through the cells, the
+  voxel's occupancy times the gain there) opened Low's sun-room window that the occupancy's blur nearly closes at a half
+  spacing's offset (the open room 69-71 nits for 12), but let light into the sealed room (up to 0.005 of the open room's
+  at High, 0.03 at Low, against 0.0017) and read 10-25% dark in closed rooms (the glowing closed box's floor 0.88 for
+  0.94, the emissive wall's floor 0.71 for 0.84 at 0.5 m, the Cornell box's median 0.76 for its pass). The leak is not the
+  cells (the flood above finds them watertight) but rays that start inside solid geometry, in the open cells a wall's
+  voxels keep between its faces: rays whose first point is solid all around (trilinear occupancy 0.99) given no light
+  and no transmittance took the sealed room at High to 0 and Low's offsets but the first to under 0.0002. The darkness is
+  the cascades' own: near a surface, rays that the blur absorbed within their interval now reach their parents, which
+  lose the rays that skim the surfaces. Reading the hit's light per voxel (each voxel faced by its own normal, only the
+  voxels the ray's last open point sees through the cells, none two-sided) changed neither. Gating the occupancy's
+  absorption by the cells (a sample absorbs only where a solid cell lies within a step and a voxel ahead) kept the
+  Cornell box and the car's ground but still let light into the sealed rooms and darkened the emissive cases. The
+  next step is the merge's (a parent's weight for rays that skim) and a cell-scale fill of the inside of closed meshes,
+  not the march alone.
 
 ### Light units and exposure
 

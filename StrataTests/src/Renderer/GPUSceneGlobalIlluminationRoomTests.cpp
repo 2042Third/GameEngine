@@ -2037,6 +2037,102 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The sealed room's cells keep its inside from the outside")
+	{
+		// The voxels' cells (4 x 4 x 4 a voxel) are watertight: in every level, at High and Low, with the room moved by a quarter
+		// and a half of the first cascade's spacing (its faces in the cells' middles and on their boundaries), a flood through
+		// the open cells from the room's middle (six neighbors: the path of a ray stepping from cell to cell) never leaves the
+		// room's shell, the outer faces of its 0.2 m walls, 0.1 m floor and 0.2 m ceiling.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		for (GlobalIlluminationLevel quality : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
+		{
+			for (float share : { 0.0f, 0.25f, 0.5f })
+			{
+				const glm::vec3 offset(share * FirstSpacing(quality), 0.0f, share * FirstSpacing(quality));
+				CAPTURE(quality == GlobalIlluminationLevel::High ? "High" : "Low");
+				CAPTURE(offset.x);
+				SunRoomOptions sealed = DefaultRoom();
+				sealed.Offset = offset;
+				sealed.SealWindow = true;
+				RoomRender render(sealed, c_RoomSize, RoomSpecification(quality));
+				render.Measure(RoomCamera(offset), GetWallPoints(offset));
+				const GlobalIlluminationLayout* layout = render.Renderer->GetGlobalIlluminationLayout();
+				REQUIRE(layout);
+				const glm::vec3 shellMinimum = glm::vec3(-13.2f, 0.0f, -5.2f) + offset;
+				const glm::vec3 shellMaximum = glm::vec3(-6.8f, 3.2f, 1.2f) + offset;
+				for (uint32_t level = 0; level < layout->Levels.size(); level++)
+				{
+					CAPTURE(level);
+					const glm::uvec3 dimensions = layout->Levels[level].Dimensions;
+					const float cellSize = layout->Levels[level].VoxelSize / static_cast<float>(RenderData::c_GICellsPerAxis);
+					std::vector<uint8_t> cells;
+					REQUIRE(render.Renderer->ReadGlobalIlluminationVoxels(level, SceneRenderer::GlobalIlluminationTexture::Cells, cells));
+					const auto isSolid = [&](const glm::ivec3& cell)
+					{
+						const glm::ivec3 voxel = glm::ivec3(glm::floor(glm::vec3(cell) / static_cast<float>(RenderData::c_GICellsPerAxis)));
+						const glm::uvec3 texel = GlobalIllumination::GetTexel(glm::i64vec3(voxel), dimensions);
+						const size_t index = texel.x + dimensions.x * (static_cast<size_t>(texel.y) + static_cast<size_t>(dimensions.y) * texel.z);
+						uint64_t value = 0;
+						std::memcpy(&value, cells.data() + index * sizeof(value), sizeof(value));
+						const glm::ivec3 inside = cell - voxel * static_cast<int>(RenderData::c_GICellsPerAxis);
+						const int bit = inside.x + 4 * inside.y + 16 * inside.z;
+						return ((value >> bit) & 1ull) != 0;
+					};
+					// The flood's box: the shell and a margin of a cell, whose cells count as outside.
+					const glm::ivec3 first = glm::ivec3(glm::floor(shellMinimum / cellSize)) - 1;
+					const glm::ivec3 last = glm::ivec3(glm::floor(shellMaximum / cellSize)) + 1;
+					const glm::ivec3 size = last - first + 1;
+					const auto indexOf = [&](const glm::ivec3& cell)
+					{
+						const glm::ivec3 local = cell - first;
+						return static_cast<size_t>(local.x) + size.x * (static_cast<size_t>(local.y) + static_cast<size_t>(size.y) * local.z);
+					};
+					std::vector<uint8_t> seen(static_cast<size_t>(size.x) * size.y * size.z, 0);
+					const glm::ivec3 middle = glm::ivec3(glm::floor((glm::vec3(-10.0f, 1.5f, -2.0f) + offset) / cellSize));
+					REQUIRE_FALSE(isSolid(middle));
+					std::vector<glm::ivec3> open { middle };
+					seen[indexOf(middle)] = 1;
+					uint64_t reached = 0;
+					uint64_t escaped = 0;
+					while (!open.empty())
+					{
+						const glm::ivec3 cell = open.back();
+						open.pop_back();
+						reached++;
+						const glm::vec3 center = (glm::vec3(cell) + 0.5f) * cellSize;
+						if (glm::any(glm::lessThan(center, shellMinimum)) || glm::any(glm::greaterThan(center, shellMaximum)))
+						{
+							escaped++;
+							continue;
+						}
+						for (int axis = 0; axis < 3; axis++)
+						{
+							for (int side : { -1, 1 })
+							{
+								glm::ivec3 neighbor = cell;
+								neighbor[axis] += side;
+								if (glm::any(glm::lessThan(neighbor, first)) || glm::any(glm::greaterThan(neighbor, last)) || seen[indexOf(neighbor)] != 0
+									|| isSolid(neighbor))
+									continue;
+								seen[indexOf(neighbor)] = 1;
+								open.push_back(neighbor);
+							}
+						}
+					}
+					MESSAGE(fmt::format("{} offset {} m, level {}: {} open cells inside, {} outside", quality == GlobalIlluminationLevel::High ? "High" : "Low",
+						offset.x, level, reached - escaped, escaped));
+					// The room's inside (6 x 2.9 x 6 m) is open: at least the cells wholly within it.
+					const double insideVolume = 6.0 * 2.9 * 6.0;
+					CHECK(static_cast<double>(reached) >= 0.85 * insideVolume / std::pow(static_cast<double>(cellSize), 3.0));
+					CHECK(escaped == 0);
+				}
+				CollectReleases();
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A sealed hall stays dark")
 	{
 		// Correction 2: a 16 m hall, whose cascade-2 probes' 8 m rays end inside it, merges its parents' sunlit outside through the

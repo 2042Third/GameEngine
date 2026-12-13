@@ -462,6 +462,61 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Thin walls and a plane keep their shape in the voxels' cells")
+	{
+		// The sub-voxel cells (4 x 4 x 4 a voxel, 2.5 cm at level 0): a 5 cm closed slab off the voxel grid (x -2.075 to -2.025, so
+		// its faces lie on the cells' grid a cell into its voxels' x -2.1 to -2.0) marks the two cells between its faces and leaves
+		// the cell beyond each face open; a plane at 0.37 m marks the one layer of cells it passes through (y 0.35-0.375), however
+		// thin. The voxels themselves are solid whole (the material's occupancy): only the cells hold the shape.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		MaterialProperties white;
+		const AssetHandle material = assets.AddMaterial(white);
+		const AssetHandle plane = assets.Add(MeshFactory::CreatePlane(4.0f), "Plane");
+		AddMesh(scene, plane, material, glm::vec3(0.0f, 0.37f, 2.0f), "Plane");
+		const AssetHandle cube = assets.Add(MeshFactory::CreateCube(), "Cube");
+		AddMesh(scene, cube, material, glm::vec3(-2.05f, 1.0f, 2.0f), "Slab").GetComponent<TransformComponent>().Scale = glm::vec3(0.05f, 1.0f, 1.0f);
+		Scope<SceneRenderer> renderer = CreateVoxelRenderer();
+		RenderUntilSettled(*renderer, scene, LookAt(glm::vec3(0.0f, 1.5f, -2.0f), glm::vec3(0.0f, 0.4f, 2.0f), c_Aspect));
+		const VoxelLevel level0 = ReadLevel(*renderer, 0);
+		std::vector<uint8_t> cells;
+		REQUIRE(renderer->ReadGlobalIlluminationVoxels(0, SceneRenderer::GlobalIlluminationTexture::Cells, cells));
+		REQUIRE(cells.size() == level0.Material.size() * 2);
+		const auto getCells = [&](const glm::i64vec3& voxel)
+		{
+			uint64_t value = 0;
+			std::memcpy(&value, cells.data() + level0.GetIndex(voxel) * 8, sizeof(value));
+			return value;
+		};
+		// Cell (x, y, z) is bit x + 4 y + 16 z: the slab's cells x 1 and 2 of every row, the plane's layer y 2.
+		constexpr uint64_t c_SlabCells = 0x6666666666666666ull;
+		constexpr uint64_t c_PlaneCells = 0x0F000F000F000F00ull;
+		uint32_t wrongSlab = 0;
+		for (int64_t y = 6; y < 14; y++)
+		{
+			for (int64_t z = 16; z < 24; z++)
+			{
+				wrongSlab += getCells(glm::i64vec3(-21, y, z)) != c_SlabCells ? 1 : 0;
+				wrongSlab += getCells(glm::i64vec3(-22, y, z)) != 0 || getCells(glm::i64vec3(-20, y, z)) != 0 ? 1 : 0;
+			}
+		}
+		CHECK(wrongSlab == 0);
+		uint32_t wrongPlane = 0;
+		for (int64_t z = 5; z < 35; z++)
+		{
+			for (int64_t x = -15; x < 15; x++)
+			{
+				wrongPlane += level0.GetMaterial(glm::i64vec3(x, 3, z)).a != 255 || getCells(glm::i64vec3(x, 3, z)) != c_PlaneCells ? 1 : 0;
+				wrongPlane += getCells(glm::i64vec3(x, 2, z)) != 0 || getCells(glm::i64vec3(x, 4, z)) != 0 ? 1 : 0;
+			}
+		}
+		CHECK(wrongPlane == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A box resting on a floor leaves the floor at its foot one-sided")
 	{
 		// A closed 1 m box on a closed floor, both on level 0's grid (anchored at the origin: the camera's window starts at positive
@@ -971,9 +1026,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 
 	TEST_CASE("A moved object leaves no trace")
 	{
-		// A cube moved 1 m: the dynamic layer holds it where it is from the frame it moved, and its old voxels fade out over
-		// c_GIMoverFadeSeconds of the renderer's clock; c_GIMoverRestSeconds after the move its triangles are in the voxels
-		// again, and once those have faded in, the voxels are what a renderer made then holds and nothing of the layer is left.
+		// A cube moved 1 m: the dynamic layer holds it where it is from the frame it moved (its cells too: every cell of the
+		// voxels it covers, none beyond its face), and its old voxels fade out over c_GIMoverFadeSeconds of the renderer's clock;
+		// c_GIMoverRestSeconds after the move its triangles are in the voxels again, and once those have faded in, the voxels
+		// and their cells are what a renderer made then holds and nothing of the layer is left.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
@@ -1010,6 +1066,24 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		// The layer's edge is soft: the voxel beyond the cube's face (x 2.5) holds a little, the next one nothing.
 		CHECK(moving.GetMaterial(glm::i64vec3(25, 5, 20)).a < 13);
 		CHECK(moving.GetMaterial(glm::i64vec3(26, 5, 20)).a == 0);
+		const auto readCells = [](const SceneRenderer& source, uint32_t level)
+		{
+			std::vector<uint8_t> cells;
+			REQUIRE(source.ReadGlobalIlluminationVoxels(level, SceneRenderer::GlobalIlluminationTexture::Cells, cells));
+			return cells;
+		};
+		{
+			const std::vector<uint8_t> cells = readCells(*renderer, 0);
+			const auto getCells = [&](const glm::i64vec3& voxel)
+			{
+				uint64_t value = 0;
+				std::memcpy(&value, cells.data() + moving.GetIndex(voxel) * sizeof(value), sizeof(value));
+				return value;
+			};
+			CHECK(getCells(glm::i64vec3(20, 5, 20)) == ~0ull);
+			CHECK(getCells(glm::i64vec3(24, 5, 20)) == ~0ull); // The cube's face (x 2.5) is the voxel's far side
+			CHECK(getCells(glm::i64vec3(25, 5, 20)) == 0);
+		}
 		for (uint32_t frame = 0; frame < 2; frame++)
 		{
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
@@ -1031,6 +1105,19 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		CHECK(renderer->GetStats().GIMoverBricks == 0);
 		CHECK(ReadLevel(*renderer, 0).GetMaterial(glm::i64vec3(20, 5, 20)).a == 255);
 		CHECK(CountDifferences(ReadLevels(*renderer), ReadFreshVoxels(scene, camera, camera)) == 0);
+		{
+			Scope<SceneRenderer> fresh = CreateVoxelRenderer(ExactSpecification(), 64, 64);
+			RenderUntilSettled(*fresh, scene, camera);
+			const GlobalIlluminationLayout* layout = renderer->GetGlobalIlluminationLayout();
+			REQUIRE(layout);
+			for (uint32_t level = 0; level < layout->Levels.size(); level++)
+			{
+				CAPTURE(level);
+				CHECK(readCells(*renderer, level) == readCells(*fresh, level));
+			}
+			fresh.reset();
+			Renderer::GetDeferredReleases().Collect(); // As ReadFreshVoxels: nothing pumps the deferred release queue in a test
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

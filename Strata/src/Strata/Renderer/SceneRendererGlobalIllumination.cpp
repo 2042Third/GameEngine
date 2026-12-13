@@ -348,6 +348,7 @@ namespace Strata
 			textures.Emission = createTexture(nvrhi::Format::R32_UINT, dimensions, name + "Emission" + std::to_string(level));
 			textures.Normal = createTexture(nvrhi::Format::RGBA8_SNORM, dimensions, name + "Normal" + std::to_string(level));
 			textures.Radiance = createTexture(nvrhi::Format::RGBA16_FLOAT, dimensions, name + "Radiance" + std::to_string(level));
+			textures.Cells = createTexture(nvrhi::Format::RG32_UINT, dimensions, name + "Cells" + std::to_string(level));
 			gi->Levels.push_back(textures);
 		}
 		// The probes: per cascade its validity, its weights (but the top's) and its rays (probe-major a x a tiles); the field.
@@ -515,7 +516,8 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(2),
 				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
 				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(4),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(6)
+				nvrhi::BindingLayoutItem::RawBuffer_UAV(6),
+				nvrhi::BindingLayoutItem::Texture_UAV(7)
 			};
 			if (tileArguments)
 				desc.bindings.push_back(nvrhi::BindingLayoutItem::RawBuffer_UAV(5));
@@ -542,7 +544,7 @@ namespace Strata
 		gi->MoverBoxes = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxMoverBoxes) * sizeof(RenderData::VoxelMover), sizeof(RenderData::VoxelMover), false, false,
 			"MoverBoxes");
 		gi->MoverBricks = createBuffer(2ull * layout.MoverBricks * sizeof(RenderData::VoxelMoverBrick), sizeof(RenderData::VoxelMoverBrick), false, false, "MoverBricks");
-		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * 3 * sizeof(uint32_t), 0, true, true, "MoverBackup");
+		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * RenderData::c_GIMoverBackupWords * sizeof(uint32_t), 0, true, true, "MoverBackup");
 		gi->HistoryRegions = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxHistoryRegions) * sizeof(RenderData::GIHistoryRegion),
 			sizeof(RenderData::GIHistoryRegion), false, false, "HistoryRegions");
 		{
@@ -556,7 +558,8 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::Texture_UAV(1),
 				nvrhi::BindingLayoutItem::Texture_UAV(2),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(3)
+				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
+				nvrhi::BindingLayoutItem::Texture_UAV(4)
 			};
 			gi->MoverLayout = m_Device->createBindingLayout(desc);
 			created = created && gi->MoverLayout;
@@ -578,7 +581,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_UAV(0, textures.Material, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_UAV(1, textures.Emission, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_UAV(2, textures.Normal, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
-				nvrhi::BindingSetItem::RawBuffer_UAV(3, gi->MoverBackup)
+				nvrhi::BindingSetItem::RawBuffer_UAV(3, gi->MoverBackup),
+				nvrhi::BindingSetItem::Texture_UAV(4, textures.Cells, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D)
 			};
 			gi->MoverSets.push_back(m_Device->createBindingSet(desc, gi->MoverLayout));
 			created = created && gi->MoverSets.back();
@@ -615,6 +619,7 @@ namespace Strata
 			release(level.Emission);
 			release(level.Normal);
 			release(level.Radiance);
+			release(level.Cells);
 		}
 		for (GlobalIlluminationResources::Cascade& cascade : gi.Cascades)
 		{
@@ -1037,6 +1042,7 @@ namespace Strata
 				commandList->clearTextureUInt(level.Emission, nvrhi::AllSubresources, 0);
 				commandList->clearTextureFloat(level.Normal, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 				commandList->clearTextureFloat(level.Radiance, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+				commandList->clearTextureUInt(level.Cells, nvrhi::AllSubresources, 0);
 			}
 			for (GlobalIlluminationResources::Cascade& cascade : gi.Cascades)
 			{
@@ -1138,6 +1144,7 @@ namespace Strata
 				commandList->setTextureState(textures.Material, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->setTextureState(textures.Emission, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->setTextureState(textures.Normal, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
+				commandList->setTextureState(textures.Cells, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->setBufferState(gi.MoverBackup, nvrhi::ResourceStates::UnorderedAccess);
 				commandList->commitBarriers();
 				first = end;
@@ -1207,7 +1214,8 @@ namespace Strata
 					nvrhi::BindingSetItem::Texture_UAV(2, textures.Normal, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 					nvrhi::BindingSetItem::RawBuffer_UAV(3, gi.Scratch),
 					nvrhi::BindingSetItem::StructuredBuffer_UAV(4, gi.Tiles),
-					nvrhi::BindingSetItem::RawBuffer_UAV(6, gi.Counters)
+					nvrhi::BindingSetItem::RawBuffer_UAV(6, gi.Counters),
+					nvrhi::BindingSetItem::Texture_UAV(7, textures.Cells, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D)
 				};
 				gi.TilesSets[level] = m_Device->createBindingSet(desc, gi.TilesLayout);
 				desc.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(5, gi.TileArguments));
@@ -1728,7 +1736,8 @@ namespace Strata
 		const GlobalIlluminationResources::Level& textures = m_GI->Levels[level];
 		nvrhi::ITexture* texture = which == GlobalIlluminationTexture::Material ? textures.Material.Get()
 			: which == GlobalIlluminationTexture::Emission ? textures.Emission.Get()
-			: which == GlobalIlluminationTexture::Normal ? textures.Normal.Get() : textures.Radiance.Get();
+			: which == GlobalIlluminationTexture::Normal ? textures.Normal.Get()
+			: which == GlobalIlluminationTexture::Radiance ? textures.Radiance.Get() : textures.Cells.Get();
 		return ReadTexture3D(m_Device, texture, outTexels);
 	}
 
