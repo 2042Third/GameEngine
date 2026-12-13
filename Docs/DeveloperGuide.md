@@ -3309,7 +3309,9 @@ A joint is an entity of its own with one joint component (`Physics/PhysicsJointC
 Wheel and Motor. Its transform is the joint's anchor and axes, so it is placed with the transform tools, and **every
 joint's main axis is its local Y** (a hinge turns about it, a slider slides along it, a ball's cone is centered on it, a
 wheel's suspension and steering run along it and the wheel spins about local X); physics turns that into box3d's frames
-(`GetJointAxes` in `PhysicsWorldJoints.cpp`). Angles are in degrees, stiffness in hertz, damping as a ratio.
+(`GetJointAxes` in `PhysicsWorldJoints.cpp`). Angles are in degrees, stiffness in hertz, damping as a ratio. A ball's cone
+is at most a quarter turn (box3d's limit): a wider one is held at 90 degrees and reported. The Inspector lists what a joint
+connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fields, breaking last.
 
 - **Bodies.** `BodyA` is what the joint hangs from, empty for the world (a static body without shapes the world makes
   for the first such joint); `BodyB` what it holds, empty for the nearest body at or above the joint entity, so a joint
@@ -3322,41 +3324,55 @@ wheel's suspension and steering run along it and the wheel spins about local X);
   joint then pulls). Teleporting one jointed body tears at its joints.
 - **Life.** `PhysicsWorld` keeps a `JointRecord` per joint entity (`PhysicsWorldData.h`), refreshed in joint entity order
   after the bodies of each round of changes. A joint waits (`PhysicsJointState::Pending`) until its bodies are built; an
-  invalid one waits with its problem reported once (`Physics: joint '<name>' ...`: no Body B, the same body twice, no dynamic
-  body, a reference to a missing entity or to one without a body; reversed limits are swapped and reported, and an entity
-  with several joint components simulates the first). Edits of drive fields (limits, springs, motors, thresholds) are
-  applied in place with box3d's setters when they differ from what was applied (`PhysicsJointStats::InPlaceEdits`, so a
-  script may drive a motor every frame); a change of type, bodies, `CollideConnected` or a distance joint's `AnchorB`
-  makes the joint again (`Creations`). An inactive joint entity or `Enabled` off removes the joint
-  (`PhysicsJointState::Disabled`) and makes it again with its frames when it comes back; a body going inactive keeps its
-  joints (box3d disables them with it).
+  invalid one waits with its problem reported once, each message ending with its fix (`Physics: joint '<name>' ...`: no
+  Body B, the same body twice, no dynamic body, a reference to a missing entity or to one without a body; reversed limits
+  are swapped, a cone above 90 degrees held, both reported, and an entity with several joint components simulates the
+  first). A body the joint was made with that the game destroys leaves it waiting without a warning. An implicit Body B
+  follows bodies built later: the joint entity and every entity above it are indexed, so a rigid body added while running
+  becomes its Body B as on a fresh start. Edits of drive fields (limits, springs, motors, thresholds) are applied in place
+  (`PhysicsJointStats::InPlaceEdits`, so a script may drive a motor every frame) with only the setters of the fields that
+  changed: a distance joint's length setters reset its warm start, and an edit of the break thresholds alone does not wake
+  its bodies. A change of type, bodies, `CollideConnected` or a distance joint's `AnchorB` makes the joint again
+  (`Creations`). Activity and hierarchy changes walk the changed entities' subtrees (up to four visits per joint, past
+  which every joint's ancestors are checked instead), and a transform change costs a joint lookup only for joint
+  entities. An inactive joint entity or `Enabled` off removes the joint (`PhysicsJointState::Disabled`) and makes it
+  again with its frames when it comes back; a body going inactive keeps its joints (box3d disables them with it).
 - **Breaking.** A `Breakable` joint gets `BreakForce` and `BreakTorque` as box3d's thresholds. After each box3d step the
   world reads box3d's joint events, resolves them through `JointSlots` (box3d's index and generation, as `BodySlots` does
-  for bodies), breaks them in joint entity order (the joint goes and its bodies wake) and queues a `JointBreakEvent` with
-  the force and torque read before. `PhysicsSystem` dispatches them after the collision events of the same update
-  (`IJointControl::AddJointBreakListener`; listeners may destroy entities). A broken joint stays broken until
-  `RepairJoint` (made again at the joint entity's pose now), an edit of its component or a reactivation.
+  for bodies), breaks them (the joint goes and its bodies wake) and queues a `JointBreakEvent` with the force and torque
+  read before. `PhysicsSystem` dispatches the update's events after its collision events, sorted by joint entity, whether
+  thresholds or `BreakJoint` broke them (`IJointControl::AddJointBreakListener`; listeners may destroy entities). A broken
+  joint stays broken until `RepairJoint`, an edit of its component beyond the drive fields scripts write every frame
+  (motor speeds and forces, targets, steering, a motor joint's velocities, a distance joint's length: a wheel that broke
+  off stays off while the car's controller steers it) or a reactivation; a repair makes it at the joint entity's pose now.
 - **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
   bodies, coordinate along its axis, speed, force and torque (`GetJointState`) and its frames in world space
   (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
   entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
   box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction
-  from the body's radius of gyration; `holdRotation` also turns it). A grab ends with `ReleaseGrab` or when its body leaves
-  the simulation or is destroyed. Grab bodies are counted in no body statistic.
+  from the body's radius of gyration; `holdRotation` also turns it). A grab whose body is rebuilt (a collider edit) holds
+  the new body by the same point; it ends with `ReleaseGrab` or when its body leaves the simulation, is destroyed or stops
+  being dynamic. Grab bodies are counted in no body statistic.
 - **Determinism.** Joints are made, refreshed and broken in joint entity order whatever order the signals came in, so a
   scene with joints steps bit for bit alike on any number of workers (`Physics.Joints.Determinism`).
 - `physics.stats`' `joints` and `PhysicsStats::Joints` count them by state, with the grabs, creations and in-place edits.
   Tests: `Physics.Joints`, `Physics.Joints.Breaking`, `Physics.Joints.Determinism`, `Physics.Joints.Grab`; the feature
   scene's joint rig (every type, and a weld that breaks at its first step).
-- **Gizmos** (`Physics/PhysicsJointGizmos.cpp`, group `ComponentGizmoGroup::Joint`). Every joint shows a marker at its
-  anchor; listed joints (`SceneGizmoSettings::JointEntities` or `AllJoints`) and the joints of listed bodies also show a
-  line to each body's center of mass (body B's in the second shade) and their type's shape, sized by half the distance to
-  body B (0.15 to 1 m): a hinge's axis, limit arc and needle (frame B's X), a slider's segment with end ticks, a ball's
-  cone (up to a half turn) and twist arc, a distance joint's segment with its length marks, a wheel's suspension,
-  steering arc and axle, a motor's target axes. While physics runs they draw from the live frames
-  (`PhysicsJointGizmoSource` in the registry's context, `PhysicsSystem::PeekJointState` and `PeekJointFrames`, which apply
-  no pending changes), so the arc stays with body A and the needle turns with body B; broken joints and joints waiting
-  for their bodies show in the warning color. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
+- **Gizmos** (`Physics/PhysicsJointGizmos.cpp`, group `ComponentGizmoGroup::Joint`). Every joint in the view shows a
+  marker at its anchor, an icon-sized diamond (`ComponentGizmoShape::Kind::Marker`, `IconPixels`, which the editor
+  scales with its interface), muted grey unless its whole gizmo shows; listed joints (`SceneGizmoSettings::JointEntities`
+  or `AllJoints`) and the joints of listed bodies also show a line to each body's center of mass (body B's in the second
+  shade) and their type's shape in the joint yellow, sized by half the distance to body B (0.15 to 1 m): a hinge's axis
+  through the anchor both ways (at least 0.25 m each way, so it shows beside the move gizmo), limit arc and needle (frame
+  B's X), a slider's segment with end ticks, a ball's cone (up to a quarter turn) and twist arc, a distance joint's segment
+  with its length marks, a wheel's suspension, steering arc and axle, a motor's target axes. Joints sit on or inside their
+  bodies, so with depth testing what the scene hides is drawn again on top at `JointHiddenAlpha`. Joints that physics
+  cannot simulate as they are set up (the problems above that the scene shows) are in the warning color before anything
+  runs; disabled joints are muted. While physics runs they draw from the live frames (`PhysicsJointGizmoSource` in the
+  registry's context, `PhysicsSystem::PeekJointState`, which reads no box3d forces, and `PeekJointFrames`, which apply no
+  pending changes), so the arc stays with body A and the needle turns with body B; broken joints show in the warning color
+  with a cross at the anchor, and joints waiting for their bodies are muted. Gizmos out of the view read nothing, and one
+  shape list serves every component. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
 - **Cost.** Unchanged joints cost Strata nothing per step: records change only through signals, breaks and readouts, and a
   scene without joints steps as before (Release A/B of `Perf.Physics.Boxes10k` and `Boxes30kTracked`, 5 interleaved runs:
   Strata's part of the step 0.426 ms against 0.439 ms and 2.935 ms against 2.894 ms, within the runs' spread).
@@ -3364,8 +3380,9 @@ wheel's suspension and steering run along it and the wheel spins about local X);
   most of it, Strata's part 0.51-0.61 ms (synchronization and write-back of the 10,000 awake bodies, as for any bodies).
 - **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
   colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
-  it lowered. Properties added to a component, as this one, are no override of a prefab whose document predates them
-  while an instance keeps their default (`PrefabOverrides`).
+  it lowered; the collider gizmos show the moved center (a point and a line from the body's origin). Properties added to a
+  component, as this one, are no override of a prefab whose document predates them while an instance keeps their default
+  (`PrefabOverrides`, which caches each property's default value per thread).
 
 ### Physics instruments
 
@@ -9175,9 +9192,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   debugging, or `DrawSceneGizmos` for light, camera, collider and joint shapes) and pass it to `Render`. Collider and
   joint shapes come from the components' registrations (`ComponentInfoBuilder::Gizmo`, `Reflection/ComponentGizmo.h`: a
   function of the component's module adds up to eight shapes, boxes, spheres, capsules, mesh bounds, segments, arcs,
-  arrows, cones and points, in its group's primary, secondary or warning color, and may look ids up and ask whether the
-  entity's whole gizmo is wanted through `ComponentGizmoScene`), so the renderer draws physics' colliders and joints and a
-  game's components without naming their types. Give
+  arrows, cones, points and markers, in its group's primary, secondary, warning or muted color, and may look ids up and ask
+  whether the entity's whole gizmo is wanted and whether a sphere is in the view through `ComponentGizmoScene`), so the
+  renderer draws physics' colliders and joints and a game's components without naming their types. Give
   `DrawSceneGizmos` the view (`SceneGizmoSettings::View`): it then leaves out shapes outside it or beyond `MaxDistance`
   and draws lights and cameras whose shapes would be smaller than `MinShapePixels` on screen as icons of `IconPixels`,
   so thousands of lights cost what is near and in view; colliders can be limited to a list (the editor: the selection,
