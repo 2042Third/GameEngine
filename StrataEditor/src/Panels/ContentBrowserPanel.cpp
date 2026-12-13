@@ -476,7 +476,7 @@ namespace Strata
 			// Sub-assets go with their file; one already there stays.
 			if (metadata && !metadata->IsSubAsset() && !metadata->IsBuiltin() && AssetBrowserView::GetParentFolder(metadata->Path) != folder)
 			{
-				RunEditorCommand(context, commands, "asset.move", { { "asset", UUIDToJson(dropped) },
+				RunEditorCommandDeferred(panelContext.Runner, context, commands, "asset.move", { { "asset", UUIDToJson(dropped) },
 					{ "path", JoinPath(folder, AssetBrowserView::GetFileName(metadata->Path)) } });
 			}
 		}
@@ -485,7 +485,7 @@ namespace Strata
 			const std::string moved(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize));
 			const std::string destination = JoinPath(folder, AssetBrowserView::GetFileName(moved));
 			if (moved != folder && AssetBrowserView::GetParentFolder(moved) != folder)
-				RunEditorCommand(context, commands, "asset.moveFolder", { { "path", moved }, { "to", destination } });
+				RunEditorCommandDeferred(panelContext.Runner, context, commands, "asset.moveFolder", { { "path", moved }, { "to", destination } });
 		}
 		// Entities dragged from the Hierarchy become a prefab in the folder, named after the first, which they are an instance of
 		// (the window asks first when that drops another prefab's links).
@@ -524,6 +524,22 @@ namespace Strata
 	// Drawing
 	////////////////////////////////////////////////////////////////////////////////
 
+	void ContentBrowserPanel::FollowFolderRename()
+	{
+		if (!m_FolderRename || !m_FolderRename->Ended)
+			return;
+		const Ref<FolderRename> rename = std::move(m_FolderRename);
+		m_FolderRename = nullptr;
+		if (!rename->Moved)
+			return;
+		if (m_SelectedFolder == rename->From)
+			m_SelectedFolder = rename->To;
+		// The open folder follows when it was the renamed one or inside it.
+		const std::string& open = m_View.GetFolder();
+		if (open == rename->From || open.starts_with(rename->From + "/"))
+			m_View.SetFolder(rename->To + open.substr(rename->From.size()));
+	}
+
 	void ContentBrowserPanel::OnImGuiRender(EditorPanelContext& panelContext)
 	{
 		EditorContext& context = panelContext.Context;
@@ -553,6 +569,7 @@ namespace Strata
 		}
 		if (m_View.Update(assets))
 			RebuildLabels();
+		FollowFolderRename();
 
 		// An item pressed in an earlier frame shows in the Asset tab once the button is up, unless the press began a drag.
 		if (m_InspectOnRelease.IsValid())
@@ -606,7 +623,7 @@ namespace Strata
 
 		HandleShortcuts(panelContext);
 		DrawRenamePopup(panelContext);
-		m_DeleteDialog.Draw(context, panelContext.Commands);
+		m_DeleteDialog.Draw(context, panelContext.Commands, panelContext.Runner);
 	}
 
 	void ContentBrowserPanel::DrawToolbar(EditorPanelContext& panelContext, EditorAssetManager& assets)
@@ -1365,22 +1382,26 @@ namespace Strata
 			{
 				if (const std::optional<AssetMetadata> metadata = context.GetAssetManager() ? context.GetAssetManager()->GetMetadata(m_RenameAsset) : std::nullopt)
 				{
-					RunEditorCommand(context, panelContext.Commands, "asset.move", { { "asset", UUIDToJson(m_RenameAsset) },
+					RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "asset.move", { { "asset", UUIDToJson(m_RenameAsset) },
 						{ "path", JoinPath(AssetBrowserView::GetParentFolder(metadata->Path), m_RenameText) } });
 				}
 			}
 			else if (!m_RenameFolder.empty())
 			{
 				const std::string destination = JoinPath(AssetBrowserView::GetParentFolder(m_RenameFolder), m_RenameText);
-				if (destination != m_RenameFolder && !RunEditorCommand(context, panelContext.Commands, "asset.moveFolder", { { "path", m_RenameFolder },
-					{ "to", destination } }).is_null())
+				if (destination != m_RenameFolder)
 				{
-					if (m_SelectedFolder == m_RenameFolder)
-						m_SelectedFolder = destination;
-					// The open folder follows when it was the renamed one or inside it.
-					const std::string& open = m_View.GetFolder();
-					if (open == m_RenameFolder || open.starts_with(m_RenameFolder + "/"))
-						m_View.SetFolder(destination + open.substr(m_RenameFolder.size()));
+					// The selection and the open folder follow once it moved (it waits for asset edits being saved).
+					const Ref<FolderRename> rename = m_FolderRename = CreateRef<FolderRename>(FolderRename { m_RenameFolder, destination });
+					panelContext.Runner.Run(context, panelContext.Commands, "asset.moveFolder", { { "path", m_RenameFolder }, { "to", destination } },
+						[rename](const EditorCommandResult& result)
+						{
+							rename->Ended = true;
+							rename->Moved = result.Success;
+							if (!result.Success && result.ErrorKind != EditorCommandError::Cancelled)
+								ST_ERROR("asset.moveFolder: {}", result.Error);
+						}, CommandOrigin { CommandSource::UI });
+					FollowFolderRename();
 				}
 			}
 			ImGui::CloseCurrentPopup();

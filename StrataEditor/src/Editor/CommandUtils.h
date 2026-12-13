@@ -191,6 +191,12 @@ namespace Strata
 		// use it, so that a save that runs is never lost and `force` never discards one, and scene.save {wait: false} followed
 		// by scene.open needs no force.
 		EditorCommandHandler AfterSaves(EditorCommandHandler handler);
+		// A command handler that runs `handler` once no asset edit is being saved (DocumentSaveKind::AssetEdit requests:
+		// AssetEdit::SaveDocument), at once when none is, otherwise deferred as AfterSaves does. The commands that move or
+		// delete assets use it: a save holds its file (a move or the trash would fail on it) and records the document's
+		// references only once written (a delete would miss a use the edit added). Such saves take milliseconds; the
+		// edited scene's saves are not waited for.
+		EditorCommandHandler AfterAssetEditSaves(EditorCommandHandler handler);
 
 		// The play state the play.* commands report: {state, paused}.
 		nlohmann::json DescribePlayState(const EditorContext& context);

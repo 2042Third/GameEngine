@@ -1757,6 +1757,12 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
 - **The editor after wave 9** (below the editor-usability plan's cut): hiding in one view only and a pick lock, box
   select and hover highlight, surface and vertex snapping of gizmo drags, box-projected UVs for shaped blocks, a
   trackball and a view cube, separate Scene windows and panels on a second monitor.
+- **Creating asset documents off the frame** (wave 10 `asset-saves` moved edits, Apply, undo and redo of materials,
+  prefabs, controllers, clip setups and worlds onto `DocumentSaver`): `material.create`, `prefab.create`,
+  `animation.createController`, `animgraph.create`, `clip.create`, the clip setups `animation.upgradeController` makes and
+  a template's ground material still write their file in the frame (`CreateNativeAsset`). They move onto
+  `ReserveNativeAsset` plus a saver item, with `AssetCreateAction` and the prefab link taking effect once the asset is
+  published (the commands then answer later, so `editor.batch` and the Content Browser's drop go through the runner).
 - **Sunlight thrown off bright metal onto nearby surfaces** (the owner wants it, "not a priority"), planned after
   `radiance-cascades` lands, its technique chosen then.
 - **Physics after wave 7:** what fell below `physics-runtime`'s cut line or did not land ("Physics at runtime" in the

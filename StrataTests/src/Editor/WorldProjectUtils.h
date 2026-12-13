@@ -158,6 +158,8 @@ namespace Strata::Tests
 
 		Ref<WorldAsset> ReadWorld()
 		{
+			// Edits save their files in the background: the file once they are written.
+			Context.GetDocumentSaver().FinishAll();
 			std::vector<uint8_t> bytes;
 			REQUIRE(Context.GetAssetManager()->ReadStoredData(World, bytes));
 			Ref<WorldAsset> world = WorldAsset::Deserialize(bytes);
