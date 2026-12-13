@@ -3661,6 +3661,148 @@ namespace Strata
 		}
 
 		////////////////////////////////////////////////////////////////////////////////
+		// Particle effects
+		////////////////////////////////////////////////////////////////////////////////
+
+		constexpr const char* c_WithoutEffects = "the scene plays without effects (the engine has no VFX module)";
+
+		IParticleControl* RequireParticleControl(ScriptSystem& system, const char* function)
+		{
+			IParticleControl* effects = system.GetScene().GetService<IParticleControl>();
+			if (!effects)
+				system.ReportProblem(function, c_WithoutEffects);
+			return effects;
+		}
+
+		// Runs `action(effects, entity, error)` on the entity a Particle* function names, reporting why it cannot (the entity
+		// does not exist, the scene plays without effects) and the reason the action leaves in `error`.
+		template<typename Result, typename Action>
+		Result ControlEffect(StrataScriptContext* context, StrataScriptEntityID entity, const char* function, Result failure, Action&& action)
+		{
+			return HostCall(function, failure, [&]() -> Result
+			{
+				ScriptSystem* system = ResolveContext(context, function);
+				const Entity target = system ? RequireEntity(*system, entity, function) : Entity();
+				IParticleControl* effects = target ? RequireParticleControl(*system, function) : nullptr;
+				if (!effects)
+					return failure;
+				std::string error;
+				const Result result = action(*effects, target, error);
+				if (!error.empty())
+					system->ReportProblem(function, error);
+				return result;
+			});
+		}
+
+		bool HostParticlePlay(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticlePlay", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.Play(target, &error); });
+		}
+
+		bool HostParticleStop(StrataScriptContext* context, StrataScriptEntityID entity, bool clear)
+		{
+			return ControlEffect(context, entity, "ParticleStop", false,
+				[clear](IParticleControl& effects, Entity target, std::string& error) { return effects.Stop(target, clear, &error); });
+		}
+
+		bool HostParticlePause(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticlePause", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.Pause(target, &error); });
+		}
+
+		bool HostParticleRestart(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticleRestart", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.Restart(target, &error); });
+		}
+
+		bool HostParticleEmit(StrataScriptContext* context, StrataScriptEntityID entity, uint32_t count, int32_t emitter)
+		{
+			return ControlEffect(context, entity, "ParticleEmit", false,
+				[count, emitter](IParticleControl& effects, Entity target, std::string& error) { return effects.Emit(target, count, emitter, &error); });
+		}
+
+		bool HostParticleIsPlaying(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticleIsPlaying", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.IsPlaying(target, &error); });
+		}
+
+		bool HostParticleIsAlive(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return ControlEffect(context, entity, "ParticleIsAlive", false,
+				[](IParticleControl& effects, Entity target, std::string& error) { return effects.IsAlive(target, &error); });
+		}
+
+		bool HostParticleSetParameter(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString name, const float value[4])
+		{
+			return ControlEffect(context, entity, "ParticleSetParameter", false, [&](IParticleControl& effects, Entity target, std::string& error)
+			{
+				if (!value)
+				{
+					error = "the value pointer is null";
+					return false;
+				}
+				return effects.SetParameter(target, ScriptStringView(name), glm::vec4(value[0], value[1], value[2], value[3]), &error);
+			});
+		}
+
+		bool HostParticleSetSimulationSpeed(StrataScriptContext* context, StrataScriptEntityID entity, float speed)
+		{
+			return ControlEffect(context, entity, "ParticleSetSimulationSpeed", false,
+				[speed](IParticleControl& effects, Entity target, std::string& error) { return effects.SetSimulationSpeed(target, speed, &error); });
+		}
+
+		uint64_t HostEffectPlayAt(StrataScriptContext* context, StrataScriptAssetHandle effect, const float position[3], const float rotation[4], float scale)
+		{
+			return HostCall("EffectPlayAt", uint64_t(0), [&]() -> uint64_t
+			{
+				ScriptSystem* system = ResolveContext(context, "EffectPlayAt");
+				const std::optional<glm::vec3> worldPosition = system ? ReadVector3(*system, position, "position", "EffectPlayAt") : std::nullopt;
+				if (!worldPosition)
+					return 0;
+				const std::optional<glm::quat> worldRotation = rotation ? ReadRotation(*system, rotation, "EffectPlayAt") : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				IParticleControl* effects = worldRotation ? RequireParticleControl(*system, "EffectPlayAt") : nullptr;
+				if (!effects)
+					return 0;
+				std::string error;
+				const EffectInstanceID instance = effects->PlayAt(AssetHandle(effect), *worldPosition, *worldRotation, scale, &error);
+				if (instance == 0)
+					system->ReportProblem("EffectPlayAt", error);
+				return instance;
+			});
+		}
+
+		bool HostEffectStop(StrataScriptContext* context, uint64_t effect, bool clear)
+		{
+			return HostCall("EffectStop", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "EffectStop");
+				IParticleControl* effects = system ? RequireParticleControl(*system, "EffectStop") : nullptr;
+				// An effect that ended (its particles gone, play stopped) is an answer, as for grabs: scripts drop the handle.
+				if (!effects || !effects->IsInstanceAlive(effect))
+					return false;
+				std::string error;
+				if (effects->StopInstance(effect, clear, &error))
+					return true;
+				system->ReportProblem("EffectStop", error);
+				return false;
+			});
+		}
+
+		bool HostEffectIsAlive(StrataScriptContext* context, uint64_t effect)
+		{
+			return HostCall("EffectIsAlive", false, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "EffectIsAlive");
+				IParticleControl* effects = system ? RequireParticleControl(*system, "EffectIsAlive") : nullptr;
+				return effects && effects->IsInstanceAlive(effect);
+			});
+		}
+
+		////////////////////////////////////////////////////////////////////////////////
 		// The table
 		////////////////////////////////////////////////////////////////////////////////
 
@@ -3843,7 +3985,19 @@ namespace Strata
 	X(JointRepair) \
 	X(PhysicsGrab) \
 	X(PhysicsMoveGrab) \
-	X(PhysicsReleaseGrab)
+	X(PhysicsReleaseGrab) \
+	X(ParticlePlay) \
+	X(ParticleStop) \
+	X(ParticlePause) \
+	X(ParticleRestart) \
+	X(ParticleEmit) \
+	X(ParticleIsPlaying) \
+	X(ParticleIsAlive) \
+	X(ParticleSetParameter) \
+	X(ParticleSetSimulationSpeed) \
+	X(EffectPlayAt) \
+	X(EffectStop) \
+	X(EffectIsAlive)
 
 		struct HostFunctionEntry
 		{

@@ -1962,7 +1962,7 @@ Writing scripts is described in `.claude/skills/strata-scripting/SKILL.md`.
 | Where | What |
 | --- | --- |
 | `StrataScriptCore/Include/StrataScript/ScriptABI.h` | The versioned C ABI: host API table, module/class/field descriptors, values. |
-| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries, collision layers and `Grab`; `Collision` for the contact callbacks of `Script`), `Joint` (physics joints; `OnJointBreak` of `Script`), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
+| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries, collision layers and `Grab`; `Collision` for the contact callbacks of `Script`), `Joint` (physics joints; `OnJointBreak` of `Script`), `ParticleSystem`, `Effects` and `EffectInstance` (particle effects), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
 | `StrataScriptCore/Source/ScriptModuleEntry.cpp` | The module entry points, compiled into every module by `strata_add_script_module()`. |
 | `StrataScriptCore/CMake/` | `strata_add_script_module()` and the package game projects use (`StrataScriptCoreConfig.cmake`). |
 | `Strata/src/Strata/Scripting/` | `ScriptEngine` (module, hot reload, faults, watchdog), `ScriptModule` (loading, validation, guarded calls), `ScriptSystem` (instances and lifecycle), `ScriptHostAPI` (the host table), `ScriptValue` (value conversion). |
@@ -2000,6 +2000,18 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   grab again). A grab that ended (its body destroyed, gone from the simulation, no longer dynamic) answers `MoveTo` with
   false, unreported. A motor joint has no drive target for scripts: moving a joint entity re-anchors its joint, so
   scripts drive a motor joint by its velocities (`SetDriveVelocity`).
+- Particle effects (`StrataScript/Effects.h`; host functions `ParticlePlay` to `EffectIsAlive`, [VFX](#vfx)):
+  `ParticleSystem` (`Entity::GetParticleSystem`) plays, stops (with or without clearing), pauses, restarts and emits an
+  entity's effect, sets its user parameters (Float, Vector3 and Color overloads, all crossing as four floats) and its
+  speed, and asks `IsPlaying` and `IsAlive`; `Effects::PlayAt` plays an effect asset without an entity and returns an
+  `EffectInstance` (`Effects::Stop`, `Effects::IsAlive`). All go through the scene's `IParticleControl` (the Effects
+  system): answers come from the CPU's timings, so they are exact headless, and changes take effect at the next fixed
+  step. A component added or changed since the last step is reached at the call (a script's `Instantiate`). Misuse is
+  reported (no component, an effect that plays nothing, non-finite values, an asset that is no particle system, a scale
+  of 0 or less); `Emit` fails while the asset loads, and parameters given then wait for it. Queries of an effect that
+  plays nothing, and `Effects::Stop` and `IsAlive` of an ended one-shot, are answers, unreported. One-shots end once
+  nothing of them lives and when play stops. There is no script API for decals: transient decals are not built
+  (`IParticleControl::SpawnDecal` fails).
 - Character controllers: `CharacterController` (`Move`, `Jump`, `Teleport`, the ground state) goes through the scene's
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
@@ -2078,7 +2090,8 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `InputCancelBindingCapture`), then wave 7's graphics options (`GraphicsGetOptionCount` to `GraphicsSaveOptions`), then
   wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`), then wave 9's graph parameters
   (`AnimatorSetVector` to `AnimatorSetJointTarget`), then wave 10's joints and grabs (`JointGetState` to
-  `PhysicsReleaseGrab`). Class callbacks: `OnJointBreak` follows `OnUISubmit`.
+  `PhysicsReleaseGrab`), then its particle effects (`ParticlePlay` to `EffectIsAlive`). Class callbacks: `OnJointBreak`
+  follows `OnUISubmit`.
 - Drawn poses: `Time::GetStepAlpha`, `TransformComponent::GetDrawnPosition`, `GetDrawnRotation` (between the last two
   fixed poses while the scene interpolates, else the world pose; read them in `OnLateUpdate` to follow a moving body)
   and `ResetInterpolation` (after moving an entity far by setting its transform in `OnFixedUpdate`)
@@ -3930,7 +3943,7 @@ the simulation, the renderer, the editor and scripts build on.
   `ParticleWorld`'s; queries set an error only for misuse; `PlayAt` makes an instance without an entity (seeded from the
   play-at count), which the world destroys once nothing of it lives and the system destroys when play stops;
   `StopInstance` and `IsInstanceAlive` answer only for such one-shots. `SpawnDecal` fails and `ClearDecals` does
-  nothing until a renderer keeps transient decals. Tests: `VFX.Control`.
+  nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
   renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the
