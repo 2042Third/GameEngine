@@ -1679,7 +1679,9 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   `AssetManagerBase`. Without a project the editor keeps a manager with only these active. They are the engine's, the
   same few for every project and never evicted, so the residency figures (`AssetManagerStats::Resident`,
   `LoadedMemory`) and the budgets leave them out (`AssetManagerBase::ChargesResidency`): a budget bounds the project's
-  content, and a built-in texture (the blockout grid) changes no project's streaming.
+  content, and a built-in texture (the blockout grid) changes no project's streaming. `GetResidencyInfo` still lists
+  them with their memory, flagged `IsBuiltin` (`asset.stats` rows: `builtin`), so the figures are the sum of the other
+  rows.
 - **Packs** (`Asset/AssetPack.h`, written by `Asset/AssetPackWriter.h`). Version 2 (version 1 packs still load, and the
   writer can still write them): a 64-byte header with checksums, the entries' stored forms from 4 KiB boundaries, each
   cut into 256 KiB blocks compressed with zstd (stored as they are when that saves less than an eighth,

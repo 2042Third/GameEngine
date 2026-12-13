@@ -228,7 +228,7 @@ namespace Strata
 		ForEachListedLocked([&assets](const AssetEntry& entry)
 		{
 			assets.push_back(AssetResidencyInfo { entry.Handle, entry.Metadata.Type, entry.Metadata.Path, entry.Metadata.Name, entry.State, entry.Usage,
-				entry.LastRequestedFrame, entry.PinCount, entry.IsMemoryAsset });
+				entry.LastRequestedFrame, entry.PinCount, entry.IsMemoryAsset, !ChargesResidency(entry) });
 			AssetDetailLevels detail;
 			if (entry.Loaded && entry.Loaded->GetDetailLevels(detail))
 				assets.back().Detail = detail;

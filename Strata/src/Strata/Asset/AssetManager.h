@@ -96,6 +96,9 @@ namespace Strata
 		uint64_t LastRequestedFrame = 0; // The manager's frame of the latest request (GetAsset, RequestLoad, Pin)
 		uint32_t PinCount = 0;
 		bool IsMemoryAsset = false;
+		// A built-in asset (BuiltinAssets): listed with its usage, which the manager's figures and budgets leave out
+		// (AssetManagerBase::ChargesResidency), so AssetManagerStats::Resident is the sum of the other assets' usage.
+		bool IsBuiltin = false;
 		std::optional<AssetDetailLevels> Detail; // For assets kept partly resident (textures streaming their mip levels)
 	};
 
