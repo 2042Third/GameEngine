@@ -1,7 +1,9 @@
 #include "FirstPerson.h"
 
 #include <algorithm>
+#include <cctype>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -16,6 +18,66 @@ namespace FirstPerson
 
 		GameSettings s_Settings;
 		bool s_Loaded = false;
+		bool s_Demo = false;
+
+		// Gamepad controls a player knows by their short names.
+		constexpr std::pair<std::string_view, std::string_view> c_GamepadNames[] = {
+			{ "LeftBumper", "LB" }, { "RightBumper", "RB" }, { "LeftTrigger", "LT" }, { "RightTrigger", "RT" },
+			{ "LeftThumb", "LS" }, { "RightThumb", "RS" }, { "LeftStick", "Left Stick" }, { "RightStick", "Right Stick" },
+			{ "LeftX", "Left Stick" }, { "LeftY", "Left Stick" }, { "RightX", "Right Stick" }, { "RightY", "Right Stick" },
+			{ "DPadUp", "D-pad Up" }, { "DPadDown", "D-pad Down" }, { "DPadLeft", "D-pad Left" }, { "DPadRight", "D-pad Right" } };
+
+		constexpr GamepadButton c_GamepadButtons[] = { GamepadButton::A, GamepadButton::B, GamepadButton::X, GamepadButton::Y,
+			GamepadButton::LeftBumper, GamepadButton::RightBumper, GamepadButton::Back, GamepadButton::Start, GamepadButton::LeftThumb,
+			GamepadButton::RightThumb, GamepadButton::DPadUp, GamepadButton::DPadRight, GamepadButton::DPadDown, GamepadButton::DPadLeft };
+
+		// "LeftShift" -> "Left Shift", "PageUp" -> "Page Up": a space before each capital that follows a lowercase letter.
+		std::string SplitWords(std::string_view name)
+		{
+			std::string words;
+			for (size_t index = 0; index < name.size(); index++)
+			{
+				const unsigned char character = static_cast<unsigned char>(name[index]);
+				if (index > 0 && std::isupper(character) && std::islower(static_cast<unsigned char>(name[index - 1])))
+					words += ' ';
+				words += name[index];
+			}
+			return words;
+		}
+
+		std::string DescribeKey(std::string_view key)
+		{
+			if (key.size() == 2 && key[0] == 'D' && std::isdigit(static_cast<unsigned char>(key[1])))
+				return std::string(key.substr(1));
+			if (key == "Escape")
+				return "Esc";
+			if (key == "LeftControl" || key == "RightControl")
+				return key[0] == 'L' ? "Left Ctrl" : "Right Ctrl";
+			if (key.rfind("KP", 0) == 0 && key.size() > 2)
+				return "Keypad " + SplitWords(key.substr(2));
+			return SplitWords(key);
+		}
+
+		// The keyboard and mouse bindings a binding text holds: itself, or the parts of a two-axis one ("2D:Key/W,Key/S,...").
+		std::vector<std::string_view> GetBindingParts(std::string_view binding)
+		{
+			std::vector<std::string_view> parts;
+			if (binding.rfind("2D:", 0) != 0)
+			{
+				parts.push_back(binding);
+				return parts;
+			}
+			std::string_view rest = binding.substr(3);
+			while (!rest.empty())
+			{
+				const size_t comma = rest.find(',');
+				parts.push_back(rest.substr(0, comma));
+				if (comma == std::string_view::npos)
+					break;
+				rest = rest.substr(comma + 1);
+			}
+			return parts;
+		}
 
 		float ReadRange(const SaveData& save, std::string_view key, float fallback, float low, float high)
 		{
@@ -73,18 +135,102 @@ namespace FirstPerson
 	std::string DescribeBinding(std::string_view binding)
 	{
 		if (binding.rfind("Key/", 0) == 0)
-			return std::string(binding.substr(4));
+			return DescribeKey(binding.substr(4));
 		if (binding.rfind("Mouse/", 0) == 0)
-			return std::string(binding.substr(6)) + " Mouse";
+			return SplitWords(binding.substr(6)) + " Mouse";
 		if (IsGamepadBinding(binding))
 		{
-			std::string name(binding.substr(8));
+			std::string_view name = binding.substr(8);
 			// A half axis ("RightTrigger+") is pressed by pulling it: the sign says nothing to a player.
 			if (!name.empty() && (name.back() == '+' || name.back() == '-'))
-				name.pop_back();
-			return "Pad " + name;
+				name.remove_suffix(1);
+			for (const auto& [control, shortName] : c_GamepadNames)
+			{
+				if (name == control)
+					return "Pad " + std::string(shortName);
+			}
+			return "Pad " + SplitWords(name);
 		}
 		return std::string(binding);
+	}
+
+	std::string FindActionUsing(std::string_view binding, std::string_view except)
+	{
+		for (const std::string_view action : c_GameplayActions)
+		{
+			if (action == except)
+				continue;
+			for (const std::string& existing : Input::GetActionBindings(action))
+			{
+				for (const std::string_view part : GetBindingParts(existing))
+				{
+					if (part == binding)
+						return std::string(action.substr(action.find('/') + 1));
+				}
+			}
+		}
+		return {};
+	}
+
+	bool WasGamepadUsed()
+	{
+		if (!Input::IsGamepadConnected())
+			return false;
+		for (const GamepadButton button : c_GamepadButtons)
+		{
+			if (Input::IsGamepadButtonPressed(button))
+				return true;
+		}
+		return glm::length(Input::GetGamepadStick(GamepadStick::Left)) > 0.3f || glm::length(Input::GetGamepadStick(GamepadStick::Right)) > 0.3f
+			|| Input::GetGamepadAxis(GamepadAxis::LeftTrigger) > 0.5f || Input::GetGamepadAxis(GamepadAxis::RightTrigger) > 0.5f;
+	}
+
+	bool WasKeyboardOrMouseUsed()
+	{
+		if (glm::length(Input::GetMouseDelta()) > 2.0f || Input::IsMouseButtonPressed(Mouse::ButtonLeft)
+			|| Input::IsMouseButtonPressed(Mouse::ButtonRight) || Input::IsMouseButtonPressed(Mouse::ButtonMiddle))
+			return true;
+		// An action without a gamepad at work: a key did it, whichever key the player bound.
+		if (Input::IsGamepadConnected())
+		{
+			for (const GamepadButton button : c_GamepadButtons)
+			{
+				if (Input::IsGamepadButtonDown(button))
+					return false;
+			}
+			if (glm::length(Input::GetGamepadStick(GamepadStick::Left)) > 0.0f || glm::length(Input::GetGamepadStick(GamepadStick::Right)) > 0.0f
+				|| Input::GetGamepadAxis(GamepadAxis::LeftTrigger) > 0.0f || Input::GetGamepadAxis(GamepadAxis::RightTrigger) > 0.0f)
+				return false;
+		}
+		for (const std::string_view action : c_GameplayActions)
+		{
+			if (action == c_LookAction)
+				continue;
+			if (action == c_MoveAction ? glm::length(Input::GetActionValue(action)) > 0.0f : Input::IsActionPressed(action))
+				return true;
+		}
+		return UI::IsActionPressed(UIAction::Submit) || UI::IsActionPressed(UIAction::Cancel) || UI::IsActionPressed(UIAction::Up)
+			|| UI::IsActionPressed(UIAction::Down) || UI::IsActionPressed(UIAction::Left) || UI::IsActionPressed(UIAction::Right);
+	}
+
+	std::string GetDisplayName(const Entity& entity)
+	{
+		std::string name = entity.GetName();
+		const size_t space = name.find_last_of(' ');
+		if (space != std::string::npos && space > 0 && space + 1 < name.size()
+			&& std::all_of(name.begin() + static_cast<std::ptrdiff_t>(space) + 1, name.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; }))
+			name.resize(space);
+		return name;
+	}
+
+	bool IsDemo()
+	{
+		return s_Demo;
+	}
+
+	void SetDemo(bool demo)
+	{
+		s_Demo = demo;
 	}
 
 	std::string GetControlName(std::string_view action, bool gamepad)

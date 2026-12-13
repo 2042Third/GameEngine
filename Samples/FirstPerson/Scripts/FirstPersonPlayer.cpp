@@ -40,9 +40,13 @@ void FirstPersonPlayer::OnCreate()
 	if (LandSound)
 		Assets::RequestLoad(LandSound);
 	FirstPerson::ApplySettings();
-	Input::SetCursorMode(CursorMode::Locked);
-	m_Spawn = GetTransform().GetWorldPosition();
-	m_SpawnYaw = Yaw;
+	Input::SetCursorMode(FirstPerson::IsDemo() ? CursorMode::Normal : CursorMode::Locked);
+	// The facing the player was placed with (the rotation gizmo's turn about +Y) is where it looks and respawns facing.
+	const glm::vec3 forward = GetTransform().GetForward();
+	if (glm::length(glm::vec2(forward.x, forward.z)) > 0.001f)
+		Yaw = glm::degrees(std::atan2(-forward.x, -forward.z));
+	SpawnPosition = GetTransform().GetWorldPosition();
+	SpawnYaw = Yaw;
 	Pitch = std::clamp(Pitch, -MaxPitch, MaxPitch);
 	SetPrompt("", "", false);
 	Log::Info("FirstPerson: the player is ready");
@@ -50,10 +54,21 @@ void FirstPersonPlayer::OnCreate()
 
 void FirstPersonPlayer::OnReload()
 {
-	// Grabs end on a hot reload: what was held falls, and its layer goes back.
+	// Grabs end on a hot reload: what was held falls, back on its own collision layer (the fields kept which one).
 	m_Grab = Grab();
-	m_Held = Entity();
+	if (HeldBody.IsValid())
+	{
+		HeldBody.SetProperty("RigidBody", "Layer", static_cast<uint32_t>(HeldLayer));
+		Log::Info("FirstPerson: dropped ", HeldBody.GetName(), " (the scripts were reloaded)");
+	}
+	HeldBody = Entity();
 	Holding = false;
+}
+
+void FirstPersonPlayer::SetDemoInput(const glm::vec2& move, bool interact)
+{
+	m_DemoMove = move;
+	m_DemoInteract = m_DemoInteract || interact;
 }
 
 void FirstPersonPlayer::OnUpdate(float deltaTime)
@@ -69,9 +84,11 @@ void FirstPersonPlayer::OnUpdate(float deltaTime)
 	TrackDevice();
 	Look(deltaTime);
 	Walk(deltaTime);
-	if (GetTransform().GetWorldPosition().y < KillHeight || Input::IsActionPressed(FirstPerson::c_RespawnAction))
+	if (GetTransform().GetWorldPosition().y < KillHeight)
 		Respawn();
 	Interact();
+	UpdateRespawn(deltaTime);
+	m_DemoInteract = false;
 }
 
 void FirstPersonPlayer::OnLateUpdate(float)
@@ -102,7 +119,7 @@ void FirstPersonPlayer::Walk(float deltaTime)
 	const bool wasGrounded = Grounded;
 	Grounded = controller.IsGrounded();
 
-	const glm::vec2 move = Input::GetActionValue(FirstPerson::c_MoveAction);
+	const glm::vec2 move = FirstPerson::IsDemo() ? m_DemoMove : Input::GetActionValue(FirstPerson::c_MoveAction);
 	const glm::vec3 forward = GetTransform().GetForward();
 	const glm::vec3 flatForward = glm::length(glm::vec2(forward.x, forward.z)) > 0.0f
 		? glm::normalize(glm::vec3(forward.x, 0.0f, forward.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
@@ -127,8 +144,8 @@ void FirstPersonPlayer::Walk(float deltaTime)
 	if (m_SinceJumpPressed <= JumpGrace && m_SinceGrounded <= JumpGrace)
 	{
 		controller.Jump(JumpSpeed);
-		m_SinceJumpPressed = JumpGrace + 1.0f;
-		m_SinceGrounded = JumpGrace + 1.0f;
+		m_SinceJumpPressed = c_Never;
+		m_SinceGrounded = c_Never;
 		Jumps++;
 	}
 
@@ -144,7 +161,7 @@ void FirstPersonPlayer::Walk(float deltaTime)
 
 void FirstPersonPlayer::Interact()
 {
-	const bool interact = Input::IsActionPressed(FirstPerson::c_InteractAction);
+	const bool interact = FirstPerson::IsDemo() ? m_DemoInteract : Input::IsActionPressed(FirstPerson::c_InteractAction);
 	const std::string use = FirstPerson::GetControlName(FirstPerson::c_InteractAction, UsingGamepad);
 	if (Holding)
 	{
@@ -193,7 +210,7 @@ void FirstPersonPlayer::Interact()
 		SetPrompt("Too heavy to carry", "", false);
 		return;
 	}
-	SetPrompt("Pick up " + Target.GetName(), use, true);
+	SetPrompt("Pick up " + FirstPerson::GetDisplayName(Target), use, true);
 	if (interact)
 		PickUp(Target, hit->Point);
 }
@@ -204,7 +221,7 @@ bool FirstPersonPlayer::PickUp(Entity body, const glm::vec3& point)
 	m_Grab = Physics::Grab(body, point, mass * c_Gravity * HoldStrength, true);
 	if (!m_Grab.IsValid())
 		return false;
-	m_Held = body;
+	HeldBody = body;
 	Holding = true;
 	m_Stuck = 0.0f;
 	const TransformComponent bodyTransform = body.GetTransform();
@@ -213,10 +230,16 @@ bool FirstPersonPlayer::PickUp(Entity body, const glm::vec3& point)
 	// the player looks up or down.
 	m_HoldOffset = glm::inverse(GetTransform().GetWorldRotation()) * bodyTransform.GetWorldRotation();
 	// What the player holds never collides with the player: it cannot be stood on, and it does not push the player.
-	m_HeldLayer = body.GetProperty<uint32_t>("RigidBody", "Layer").value_or(0u);
+	HeldLayer = static_cast<int32_t>(body.GetProperty<uint32_t>("RigidBody", "Layer").value_or(0u));
 	const int32_t heldLayer = Physics::GetLayerIndex("Held");
 	if (heldLayer >= 0)
 		body.SetProperty("RigidBody", "Layer", static_cast<uint32_t>(heldLayer));
+	else if (!m_WarnedNoHeldLayer)
+	{
+		m_WarnedNoHeldLayer = true;
+		Log::Warn("FirstPerson: the project has no \"Held\" collision layer (Project Settings > Physics): what the player carries collides "
+			"with the player");
+	}
 	Pickups++;
 	Log::Info("FirstPerson: picked up ", body.GetName());
 	return true;
@@ -231,13 +254,13 @@ void FirstPersonPlayer::UpdateHeld()
 	GetEyeRay(origin, direction);
 	const glm::vec3 hand = origin + direction * HoldDistance;
 	// MoveTo fails once the grab ended (the body was destroyed): let go of the handle.
-	if (!m_Held.IsValid() || !m_Grab.MoveTo(hand, GetTransform().GetWorldRotation() * m_HoldOffset))
+	if (!HeldBody.IsValid() || !m_Grab.MoveTo(hand, GetTransform().GetWorldRotation() * m_HoldOffset))
 	{
 		Drop(false);
 		return;
 	}
 	// Caught behind something for a moment: it drops rather than dragging along.
-	const TransformComponent bodyTransform = m_Held.GetTransform();
+	const TransformComponent bodyTransform = HeldBody.GetTransform();
 	const glm::vec3 grabbed = bodyTransform.GetWorldPosition() + bodyTransform.GetWorldRotation() * m_HoldPoint;
 	m_Stuck = glm::length(grabbed - hand) > 1.0f ? m_Stuck + Time::GetDeltaTime() : 0.0f;
 	if (m_Stuck > 0.4f)
@@ -250,11 +273,11 @@ void FirstPersonPlayer::Drop(bool thrown)
 		m_Grab.Release();
 	m_Grab = Grab();
 	Holding = false;
-	const Entity body = m_Held;
-	m_Held = Entity();
+	const Entity body = HeldBody;
+	HeldBody = Entity();
 	if (!body.IsValid())
 		return;
-	body.SetProperty("RigidBody", "Layer", m_HeldLayer);
+	body.SetProperty("RigidBody", "Layer", static_cast<uint32_t>(HeldLayer));
 	if (!thrown)
 	{
 		Log::Info("FirstPerson: dropped ", body.GetName());
@@ -271,13 +294,35 @@ void FirstPersonPlayer::Drop(bool thrown)
 	Log::Info("FirstPerson: threw ", body.GetName());
 }
 
+void FirstPersonPlayer::UpdateRespawn(float deltaTime)
+{
+	// Held, not pressed: a slip of the finger beside the use key does not throw the player back. One hold is one respawn:
+	// the control is let go before the next.
+	if (FirstPerson::IsDemo() || !Input::IsActionDown(FirstPerson::c_RespawnAction))
+	{
+		m_RespawnHeld = 0.0f;
+		m_RespawnDone = false;
+		return;
+	}
+	if (m_RespawnDone)
+		return;
+	m_RespawnHeld += deltaTime;
+	if (m_RespawnHeld >= RespawnHoldSeconds)
+	{
+		m_RespawnDone = true;
+		Respawn();
+		return;
+	}
+	SetPrompt("Hold to respawn", FirstPerson::GetControlName(FirstPerson::c_RespawnAction, UsingGamepad), false);
+}
+
 void FirstPersonPlayer::Respawn()
 {
 	Drop(false);
-	GetEntity().GetCharacterController().Teleport(m_Spawn);
+	GetEntity().GetCharacterController().Teleport(SpawnPosition);
 	m_Velocity = glm::vec3(0.0f);
 	GetEntity().GetCharacterController().Move(m_Velocity);
-	Yaw = m_SpawnYaw;
+	Yaw = SpawnYaw;
 	Pitch = 0.0f;
 	Respawns++;
 	Log::Info("FirstPerson: respawned (", Respawns, ")");
@@ -285,17 +330,10 @@ void FirstPersonPlayer::Respawn()
 
 void FirstPersonPlayer::TrackDevice()
 {
-	// The prompts name the controls of what the player used last: a gamepad's sticks and buttons, or the mouse and keys.
-	const bool gamepad = Input::IsGamepadConnected() &&
-		(glm::length(Input::GetGamepadStick(GamepadStick::Left)) > 0.3f || glm::length(Input::GetGamepadStick(GamepadStick::Right)) > 0.3f ||
-			Input::IsGamepadButtonPressed(GamepadButton::A) || Input::IsGamepadButtonPressed(GamepadButton::B) ||
-			Input::IsGamepadButtonPressed(GamepadButton::X) || Input::IsGamepadButtonPressed(GamepadButton::Y));
-	const bool keyboard = glm::length(Input::GetMouseDelta()) > 2.0f || Input::IsKeyDown(Key::W) || Input::IsKeyDown(Key::A) ||
-		Input::IsKeyDown(Key::S) || Input::IsKeyDown(Key::D) || Input::IsMouseButtonPressed(Mouse::ButtonLeft);
-	if (gamepad)
-		UsingGamepad = true;
-	else if (keyboard)
-		UsingGamepad = false;
+	// The prompts name the controls of what the player used last: the gamepad, or the mouse and keys. Only the other
+	// device is asked about.
+	if (UsingGamepad ? FirstPerson::WasKeyboardOrMouseUsed() : FirstPerson::WasGamepadUsed())
+		UsingGamepad = !UsingGamepad;
 }
 
 void FirstPersonPlayer::SetPrompt(const std::string& action, std::string_view control, bool usable)
@@ -343,12 +381,17 @@ ST_SCRIPT_CLASS(FirstPersonPlayer)
 	ST_SCRIPT_FIELD(ThrowSpeed);
 	ST_SCRIPT_FIELD(ThrowImpulse);
 	ST_SCRIPT_FIELD(KillHeight);
+	ST_SCRIPT_FIELD(RespawnHoldSeconds);
 	ST_SCRIPT_FIELD(ThrowSound);
 	ST_SCRIPT_FIELD(LandSound);
 	ST_SCRIPT_FIELD(Yaw);
 	ST_SCRIPT_FIELD(Pitch);
+	ST_SCRIPT_FIELD(SpawnPosition);
+	ST_SCRIPT_FIELD(SpawnYaw);
 	ST_SCRIPT_FIELD(Grounded);
 	ST_SCRIPT_FIELD(Holding);
+	ST_SCRIPT_FIELD(HeldBody);
+	ST_SCRIPT_FIELD(HeldLayer);
 	ST_SCRIPT_FIELD(Prompt);
 	ST_SCRIPT_FIELD(Target);
 	ST_SCRIPT_FIELD(Pickups);

@@ -37,9 +37,9 @@ void Door::OnUpdate(float)
 		return;
 	const Joint hinge(m_HingeEntity);
 	Angle = hinge.GetAngle();
-	if (m_LockPending && std::abs(Angle) <= c_ShutAngle)
+	if (LockPending && std::abs(Angle) <= c_ShutAngle)
 	{
-		m_LockPending = false;
+		LockPending = false;
 		Locked = true;
 		ApplyLimits();
 		Log::Info("FirstPerson: ", GetEntity().GetName(), " is locked");
@@ -49,7 +49,7 @@ void Door::OnUpdate(float)
 std::string Door::GetPrompt() const
 {
 	if (IsLocked())
-		return "Locked";
+		return LockedPrompt.empty() ? std::string("Locked") : LockedPrompt;
 	return IsOpen ? "Close the door" : "Open the door";
 }
 
@@ -79,7 +79,7 @@ void Door::SetLocked(bool locked)
 	{
 		const bool wasLocked = IsLocked();
 		Locked = false;
-		m_LockPending = false;
+		LockPending = false;
 		ApplyLimits();
 		if (wasLocked)
 			Log::Info("FirstPerson: ", GetEntity().GetName(), " is unlocked");
@@ -95,7 +95,7 @@ void Door::SetLocked(bool locked)
 	// A door that is not shut swings shut first; its limits hold it once it is.
 	IsOpen = false;
 	Joint(m_HingeEntity).SetTarget(0.0f);
-	m_LockPending = true;
+	LockPending = true;
 }
 
 void Door::FindHinge()
@@ -131,7 +131,9 @@ ST_SCRIPT_CLASS(Door)
 	ST_SCRIPT_FIELD(Hinge);
 	ST_SCRIPT_FIELD(OpenAngle);
 	ST_SCRIPT_FIELD(Locked);
+	ST_SCRIPT_FIELD(LockPending);
 	ST_SCRIPT_FIELD(IsOpen);
+	ST_SCRIPT_FIELD(LockedPrompt);
 	ST_SCRIPT_FIELD(OpenSound);
 	ST_SCRIPT_FIELD(LockedSound);
 	ST_SCRIPT_FIELD(Angle);

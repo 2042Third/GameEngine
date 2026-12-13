@@ -1,7 +1,8 @@
 // The pause menu, on the root of the "Pause Menu" prefab (its buttons send it their clicks): the Pause action (Esc or the
 // gamepad's Start) stops time (Time::SetTimeScale(0)) and shows the menu with the cursor free: Resume, Settings (the
-// settings menu in its place), Restart, Main Menu and Quit. Pause again closes the settings, then resumes with the cursor
-// locked for mouse look.
+// settings menu in its place), Restart, Main Menu and Quit. Pause again, or the UI's Cancel (Esc or the gamepad's B),
+// closes the settings, then resumes with the cursor locked for mouse look. The main menu's demo cannot be paused (any
+// input ends it).
 
 #include "FirstPerson.h"
 #include "SettingsMenu.h"
@@ -23,6 +24,7 @@ public:
 
 	bool Paused = false;             // What the menu does (the regression test reads it)
 	int32_t Pauses = 0;
+	float TimeScale = 1.0f;          // The game's time scale, as of the latest update
 
 	void OnCreate() override
 	{
@@ -37,7 +39,12 @@ public:
 
 	void OnUpdate(float) override
 	{
-		if (!Input::IsActionPressed(FirstPerson::c_PauseAction))
+		TimeScale = Time::GetTimeScale();
+		if (FirstPerson::IsDemo())
+			return;
+		// Esc is both Pause and Cancel: one press is one step back.
+		const bool back = Input::IsActionPressed(FirstPerson::c_PauseAction) || (Paused && UI::IsActionPressed(UIAction::Cancel));
+		if (!back)
 			return;
 		SettingsMenu* settings = SettingsMenu::Find(Settings);
 		if (!Paused)
@@ -49,6 +56,7 @@ public:
 		}
 		else
 			Resume();
+		TimeScale = Time::GetTimeScale();
 	}
 
 	void OnUIClick(Entity widget) override
@@ -123,4 +131,5 @@ ST_SCRIPT_CLASS(PauseMenu)
 	ST_SCRIPT_FIELD(ClickSound);
 	ST_SCRIPT_FIELD(Paused);
 	ST_SCRIPT_FIELD(Pauses);
+	ST_SCRIPT_FIELD(TimeScale);
 }

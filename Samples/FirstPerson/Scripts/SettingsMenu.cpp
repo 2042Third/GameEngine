@@ -2,6 +2,8 @@
 
 #include "FirstPerson.h"
 
+#include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace Strata;
@@ -35,6 +37,20 @@ void SettingsMenu::OnCreate()
 	SetStatus("");
 }
 
+void SettingsMenu::OnReload()
+{
+	// A rebinding in progress is forgotten by the reload, but the engine would go on listening (and every action read as
+	// up): end it, and show the bindings as they are.
+	Input::CancelBindingCapture();
+	m_CaptureAction.clear();
+	m_CaptureButton = Entity();
+	if (IsOpen())
+	{
+		SetStatus("");
+		ShowValues();
+	}
+}
+
 SettingsMenu* SettingsMenu::Find(Entity field)
 {
 	const Entity entity = field.IsValid() ? field : Scene::FindEntityByName("Settings Menu");
@@ -45,38 +61,74 @@ void SettingsMenu::OnUpdate(float)
 {
 	if (m_SavePending && Time::GetRealTime() - m_LastChange >= static_cast<double>(SaveDelaySeconds))
 		Save();
-	if (!IsCapturing())
+	if (m_CaptureAction.empty())
 		return;
 	if (const std::optional<std::string> binding = Input::PollBindingCapture())
 	{
-		// The key or mouse button replaces the action's keyboard and mouse bindings; its gamepad bindings stay.
-		std::vector<std::string> bindings { *binding };
-		for (const std::string& existing : Input::GetActionBindings(m_CaptureAction))
-		{
-			if (FirstPerson::IsGamepadBinding(existing))
-				bindings.push_back(existing);
-		}
-		const std::string title(GetActionTitle(m_CaptureAction));
-		if (Input::SetActionBindings(m_CaptureAction, bindings) && Input::SaveBindings())
-		{
-			Rebinds++;
-			SetStatus(title + " is now " + FirstPerson::DescribeBinding(*binding));
-			Log::Info("FirstPerson: ", title, " bound to ", *binding);
-		}
-		else
-		{
-			SetStatus(FirstPerson::DescribeBinding(*binding) + " cannot be used for " + title);
-		}
-		EndCapture();
+		FinishCapture(*binding);
+		return;
+	}
+	// The capture listens to the keyboard and mouse; the gamepad's back buttons still read as pressed, and cancel it.
+	if (Input::IsGamepadButtonPressed(GamepadButton::B) || Input::IsGamepadButtonPressed(GamepadButton::Start))
+	{
+		CancelCapture("Cancelled");
 		return;
 	}
 	m_CaptureLeft -= Time::GetUnscaledDeltaTime();
 	if (m_CaptureLeft <= 0.0f)
+		CancelCapture("Nothing pressed");
+}
+
+void SettingsMenu::FinishCapture(const std::string& binding)
+{
+	const std::string title(GetActionTitle(m_CaptureAction));
+	// Esc is how every menu backs out: it cancels, and stays the pause key.
+	if (binding == "Key/Escape")
 	{
-		Input::CancelBindingCapture();
-		SetStatus("Nothing pressed: " + std::string(GetActionTitle(m_CaptureAction)) + " keeps its control");
 		EndCapture();
+		SetStatus("Cancelled: " + title + " keeps its control");
+		return;
 	}
+	const std::string control = FirstPerson::DescribeBinding(binding);
+	if (const std::string user = FirstPerson::FindActionUsing(binding, m_CaptureAction); !user.empty())
+	{
+		EndCapture();
+		SetStatus(control + " is " + user + "'s control: " + title + " keeps its own");
+		Log::Info("FirstPerson: ", binding, " is already ", user, "'s");
+		return;
+	}
+	// The key or mouse button replaces the action's keyboard and mouse bindings; its gamepad bindings stay.
+	std::vector<std::string> bindings { binding };
+	for (const std::string& existing : Input::GetActionBindings(m_CaptureAction))
+	{
+		if (FirstPerson::IsGamepadBinding(existing))
+			bindings.push_back(existing);
+	}
+	const bool bound = Input::SetActionBindings(m_CaptureAction, bindings);
+	const std::string action = m_CaptureAction;
+	EndCapture();
+	if (!bound)
+	{
+		SetStatus(control + " cannot be used for " + title);
+		return;
+	}
+	Rebinds++;
+	Log::Info("FirstPerson: ", title, " bound to ", binding);
+	if (!Input::SaveBindings())
+	{
+		Log::Warn("FirstPerson: the controls could not be saved (", action, " is ", binding, " until the game ends)");
+		SetStatus(title + " is now " + control + " (not saved)");
+		return;
+	}
+	SetStatus(title + " is now " + control);
+}
+
+void SettingsMenu::CancelCapture(const std::string& reason)
+{
+	const std::string title(GetActionTitle(m_CaptureAction));
+	Input::CancelBindingCapture();
+	EndCapture();
+	SetStatus(reason + ": " + title + " keeps its control");
 }
 
 void SettingsMenu::OnUIClick(Entity widget)
@@ -90,11 +142,21 @@ void SettingsMenu::OnUIClick(Entity widget)
 	}
 	if (widget == ResetButton)
 	{
-		Input::ResetActionBindings();
-		Input::SaveBindings();
-		SetStatus("Controls reset");
+		if (!Input::ResetActionBindings())
+		{
+			Log::Warn("FirstPerson: the controls could not be reset");
+			SetStatus("The controls could not be reset");
+			return;
+		}
 		Log::Info("FirstPerson: controls reset");
 		ShowValues();
+		if (!Input::SaveBindings())
+		{
+			Log::Warn("FirstPerson: the reset controls could not be saved");
+			SetStatus("Controls reset (not saved)");
+			return;
+		}
+		SetStatus("Controls reset");
 		return;
 	}
 	if (widget == JumpButton)
@@ -132,6 +194,7 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		else
 			settings.GamepadSensitivity = value;
 		FirstPerson::ApplySettings();
+		ShowSliderValues();
 		m_SavePending = true;
 		m_LastChange = Time::GetRealTime();
 		return;
@@ -144,6 +207,11 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 	}
 }
 
+bool SettingsMenu::IsCapturing() const
+{
+	return !m_CaptureAction.empty() || (m_CaptureEndFrame && Time::GetFrameIndex() <= *m_CaptureEndFrame + 1);
+}
+
 bool SettingsMenu::IsOpen() const
 {
 	return Panel.IsValid() && Panel.IsActive();
@@ -153,12 +221,12 @@ void SettingsMenu::Open(Entity returnFocus, Entity hiddenPanel)
 {
 	if (!Panel.IsValid())
 		return;
-	m_ReturnFocus = returnFocus;
-	m_HiddenPanel = hiddenPanel;
-	if (m_HiddenPanel.IsValid())
-		m_HiddenPanel.SetActive(false);
+	ReturnFocus = returnFocus;
+	HiddenPanel = hiddenPanel;
+	if (HiddenPanel.IsValid())
+		HiddenPanel.SetActive(false);
 	Panel.SetActive(true);
-	SetStatus("");
+	SetStatus("Click a control to give it another key");
 	ShowValues();
 	if (VolumeSlider.IsValid())
 		VolumeSlider.GetUI().Focus();
@@ -167,7 +235,7 @@ void SettingsMenu::Open(Entity returnFocus, Entity hiddenPanel)
 
 void SettingsMenu::Close()
 {
-	if (IsCapturing())
+	if (!m_CaptureAction.empty())
 	{
 		Input::CancelBindingCapture();
 		EndCapture();
@@ -176,12 +244,12 @@ void SettingsMenu::Close()
 		Save();
 	if (Panel.IsValid())
 		Panel.SetActive(false);
-	if (m_HiddenPanel.IsValid())
-		m_HiddenPanel.SetActive(true);
-	if (m_ReturnFocus.IsValid())
-		m_ReturnFocus.GetUI().Focus();
-	m_HiddenPanel = Entity();
-	m_ReturnFocus = Entity();
+	if (HiddenPanel.IsValid())
+		HiddenPanel.SetActive(true);
+	if (ReturnFocus.IsValid())
+		ReturnFocus.GetUI().Focus();
+	HiddenPanel = Entity();
+	ReturnFocus = Entity();
 }
 
 void SettingsMenu::ShowValues()
@@ -196,6 +264,7 @@ void SettingsMenu::ShowValues()
 		GamepadSlider.GetUI().SetValue(settings.GamepadSensitivity);
 	if (InvertYToggle.IsValid())
 		InvertYToggle.GetUI().SetValue(settings.InvertY ? 1.0f : 0.0f);
+	ShowSliderValues();
 	// The preset in effect (a session's --quality included); Custom shows none of the four.
 	const std::optional<QualityPreset> preset = Graphics::GetPreset();
 	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
@@ -207,6 +276,27 @@ void SettingsMenu::ShowValues()
 	ShowBinding(RunButton, FirstPerson::c_RunAction);
 	ShowBinding(InteractButton, FirstPerson::c_InteractAction);
 	ShowBinding(ThrowButton, FirstPerson::c_ThrowAction);
+}
+
+void SettingsMenu::ShowSliderValues()
+{
+	const FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
+	char text[16];
+	if (VolumeValue.IsValid())
+	{
+		std::snprintf(text, sizeof(text), "%d%%", static_cast<int>(std::lround(settings.MasterVolume * 100.0f)));
+		VolumeValue.GetUI().SetText(text);
+	}
+	if (MouseValue.IsValid())
+	{
+		std::snprintf(text, sizeof(text), "%.2fx", static_cast<double>(settings.MouseSensitivity));
+		MouseValue.GetUI().SetText(text);
+	}
+	if (GamepadValue.IsValid())
+	{
+		std::snprintf(text, sizeof(text), "%.2fx", static_cast<double>(settings.GamepadSensitivity));
+		GamepadValue.GetUI().SetText(text);
+	}
 }
 
 void SettingsMenu::ShowBinding(Entity button, std::string_view action)
@@ -228,11 +318,12 @@ void SettingsMenu::StartCapture(Entity button, std::string_view action)
 	m_CaptureLeft = CaptureSeconds;
 	if (const Entity label = FindLabel(button); label.IsValid())
 		label.GetUI().SetText(std::string(GetActionTitle(action)) + ":  press a key...");
-	SetStatus("Press a key or mouse button for " + std::string(GetActionTitle(action)));
+	SetStatus("Press a key or mouse button for " + std::string(GetActionTitle(action)) + " (Esc cancels)");
 }
 
 void SettingsMenu::EndCapture()
 {
+	m_CaptureEndFrame = Time::GetFrameIndex();
 	m_CaptureAction.clear();
 	m_CaptureButton = Entity();
 	ShowValues();
@@ -276,6 +367,9 @@ ST_SCRIPT_CLASS(SettingsMenu)
 	ST_SCRIPT_FIELD(VolumeSlider);
 	ST_SCRIPT_FIELD(MouseSlider);
 	ST_SCRIPT_FIELD(GamepadSlider);
+	ST_SCRIPT_FIELD(VolumeValue);
+	ST_SCRIPT_FIELD(MouseValue);
+	ST_SCRIPT_FIELD(GamepadValue);
 	ST_SCRIPT_FIELD(InvertYToggle);
 	ST_SCRIPT_FIELD(JumpButton);
 	ST_SCRIPT_FIELD(RunButton);
@@ -290,4 +384,6 @@ ST_SCRIPT_CLASS(SettingsMenu)
 	ST_SCRIPT_FIELD(Saves);
 	ST_SCRIPT_FIELD(GraphicsSaves);
 	ST_SCRIPT_FIELD(Rebinds);
+	ST_SCRIPT_FIELD(HiddenPanel);
+	ST_SCRIPT_FIELD(ReturnFocus);
 }

@@ -28,13 +28,31 @@ namespace FirstPerson
 	// Applies what takes effect outside the scripts that read the settings: the master volume.
 	void ApplySettings();
 
-	// "Key/E" -> "E", "Mouse/Left" -> "Left Mouse", "Gamepad/X" -> "Pad X", "Gamepad/RightTrigger+" -> "Pad RightTrigger".
+	// A binding as a player reads it: "Key/E" -> "E", "Key/LeftShift" -> "Left Shift", "Key/D1" -> "1", "Mouse/Left" ->
+	// "Left Mouse", "Gamepad/X" -> "Pad X", "Gamepad/RightTrigger+" -> "Pad RT", "Gamepad/LeftThumb" -> "Pad LS".
 	std::string DescribeBinding(std::string_view binding);
 	// The control a prompt names for an action: its first gamepad binding when `gamepad`, else its first keyboard or
 	// mouse binding; "?" when it has none of those (the player unbound it).
 	std::string GetControlName(std::string_view action, bool gamepad);
 	// Whether a binding is a gamepad's (rebinding the keyboard keeps those).
 	bool IsGamepadBinding(std::string_view binding);
+	// The Gameplay action other than `except` that a keyboard or mouse binding already belongs to (also as a part of a
+	// two-axis binding such as Move's "2D:Key/W,Key/S,Key/A,Key/D"); empty when none does.
+	std::string FindActionUsing(std::string_view binding, std::string_view except);
+
+	// What the player touched this frame, for prompts that name the device in use and for menus that wait for anyone: a
+	// gamepad button pressed or a stick or trigger pushed, and a mouse movement, a mouse button, or a Gameplay or UI action
+	// pressed while the gamepad is at rest (so rebound keys and the arrow keys count without a list of keys).
+	bool WasGamepadUsed();
+	bool WasKeyboardOrMouseUsed();
+
+	// An entity's name as a prompt says it: "Crate 3" -> "Crate" (numbers that only tell copies apart are dropped).
+	std::string GetDisplayName(const Strata::Entity& entity);
+
+	// The demo the main menu starts after a while without input (MainMenu's AttractDelaySeconds): the level plays itself
+	// (DemoTour) until it ends or the player touches anything. Kept in the script module while the scenes switch.
+	bool IsDemo();
+	void SetDemo(bool demo);
 
 	// Plays an interface sound (clicks, toggles) if it is set.
 	void PlayInterfaceSound(Strata::AssetHandle clip, float volume = 0.6f);
@@ -48,5 +66,8 @@ namespace FirstPerson
 	inline constexpr std::string_view c_ThrowAction = "Gameplay/Throw";
 	inline constexpr std::string_view c_RespawnAction = "Gameplay/Respawn";
 	inline constexpr std::string_view c_PauseAction = "Gameplay/Pause";
+	// Every Gameplay action (rebinding checks them for a control another one already uses).
+	inline constexpr std::string_view c_GameplayActions[] = { c_MoveAction, c_LookAction, c_JumpAction, c_RunAction, c_InteractAction,
+		c_ThrowAction, c_RespawnAction, c_PauseAction };
 
 }
