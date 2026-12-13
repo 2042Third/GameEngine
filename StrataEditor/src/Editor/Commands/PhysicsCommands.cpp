@@ -1,12 +1,12 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/JointConnect.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/TransformEdit.h"
 
 #include <Strata/Math/Math.h>
-#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Physics/PhysicsJointSetup.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -17,11 +17,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // The physics joints' commands (DeveloperGuide "Joints"): physics.connect makes joints between bodies as Blender's Connect
@@ -51,31 +51,15 @@ namespace Strata
 		{
 			MedianPoint = 0, // Between the two bodies' origins (a joint to the world: its body's origin)
 			ActiveElement,   // The origin of the body the joint hangs from (to the world: its body's)
-			Cursor,          // The 3D cursor (hidden: as MedianPoint)
+			Cursor,          // The 3D cursor (hidden, or for a chain: as MedianPoint)
 			Point            // A point the request gives
 		};
 
-		enum class ConnectPattern : uint8_t
-		{
-			SelectedToActive = 0, // Each other body to the active one
-			Chain                 // From the active body on, each body to the one before it, nearest first
-		};
-
-		struct Connection
-		{
-			Entity BodyA; // Invalid for the world
-			Entity BodyB; // The joint goes under it
-		};
+		using JointConnect::Connection;
 
 		glm::vec3 GetOrigin(const Scene& scene, Entity entity)
 		{
 			return glm::vec3(scene.GetWorldTransform(entity)[3]);
-		}
-
-		bool IsDynamic(Entity owner)
-		{
-			const RigidBodyComponent* rigidBody = owner.TryGetComponent<RigidBodyComponent>();
-			return rigidBody && rigidBody->Type == RigidBodyType::Dynamic;
 		}
 
 		// "Connect 'Door' with a Hinge Joint", "Connect 3 bodies with Hinge Joints".
@@ -171,7 +155,8 @@ namespace Strata
 				}() },
 				{ "pivot", { { "description", "Where each joint goes: \"MedianPoint\" (default; between the two bodies' origins, or a body held to the world: "
 					"its origin), \"ActiveElement\" (the origin of the body it hangs from), \"Cursor\" (the 3D cursor of viewport.setCursor; the median "
-					"while it is hidden) or a point [x, y, z] in the world. A chain takes MedianPoint or ActiveElement" },
+					"while it is hidden) or a point [x, y, z] in the world. A chain takes MedianPoint, ActiveElement or Cursor (its joints go between "
+					"their pairs: Cursor is MedianPoint there), never a point" },
 					{ "oneOf", { { { "type", "string" }, { "enum", { "MedianPoint", "ActiveElement", "Cursor" } } },
 						{ { "type", "array" }, { "items", { { "type", "number" } } }, { "minItems", 3 }, { "maxItems", 3 } } } } } },
 				{ "pattern", [] {
@@ -201,7 +186,7 @@ namespace Strata
 						typeName));
 				if (patternName != "SelectedToActive" && patternName != "Chain")
 					return EditorCommandResult::InvalidParameters(fmt::format("Unknown pattern '{}': SelectedToActive or Chain", patternName));
-				const ConnectPattern pattern = patternName == "Chain" ? ConnectPattern::Chain : ConnectPattern::SelectedToActive;
+				const JointConnect::Pattern pattern = patternName == "Chain" ? JointConnect::Pattern::Chain : JointConnect::Pattern::SelectedToActive;
 
 				ConnectPivot pivot = ConnectPivot::MedianPoint;
 				glm::vec3 point(0.0f);
@@ -229,10 +214,11 @@ namespace Strata
 						return EditorCommandResult::InvalidParameters("'pivot' must be MedianPoint, ActiveElement, Cursor or three finite numbers [x, y, z]");
 					}
 				}
-				// A hidden cursor shows nowhere where the joints would go: the median, as the transform pivot does.
+				// A chain's joints go between their pairs, and a hidden cursor shows nowhere where the joints would go: the median for
+				// both, as the menus send it (a chain's whether the cursor shows or not).
 				if (pivot == ConnectPivot::Cursor)
 				{
-					if (context.GetSceneCursor().Visible)
+					if (pattern != JointConnect::Pattern::Chain && context.GetSceneCursor().Visible)
 					{
 						pivot = ConnectPivot::Point;
 						point = context.GetSceneCursor().Position;
@@ -242,8 +228,8 @@ namespace Strata
 						pivot = ConnectPivot::MedianPoint;
 					}
 				}
-				if (pattern == ConnectPattern::Chain && pivot == ConnectPivot::Point)
-					return EditorCommandResult::InvalidParameters("A chain places each joint between its two bodies: its pivot is MedianPoint or ActiveElement");
+				if (pattern == JointConnect::Pattern::Chain && pivot == ConnectPivot::Point)
+					return EditorCommandResult::InvalidParameters("A chain places each joint between its two bodies: its pivot is MedianPoint, ActiveElement or Cursor, never a point");
 				glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
 				if (const auto it = parameters.find("rotation"); it != parameters.end() && !it->is_null())
 				{
@@ -259,64 +245,10 @@ namespace Strata
 				const Entity hub = active ? active : entities.back();
 				if (!seen.contains(hub.GetUUID()))
 					return EditorCommandResult::InvalidParameters(fmt::format("'active' ('{}') is not one of the entities", hub.GetName()));
-				for (const Entity entity : entities)
-				{
-					if (!FindPhysicsBodyOwner(entity))
-						return EditorCommandResult::Fail(fmt::format("'{}' owns no body: give it a Rigid Body or a collider first", entity.GetName()));
-				}
-
-				std::vector<Connection> connections;
-				if (entities.size() == 1)
-				{
-					connections.push_back({ Entity(), hub });
-				}
-				else if (pattern == ConnectPattern::SelectedToActive)
-				{
-					for (const Entity entity : entities)
-					{
-						if (entity != hub)
-							connections.push_back({ hub, entity });
-					}
-				}
-				else
-				{
-					// Blender's Chain by Distance: from the active body, each next link the nearest of those left (ties: the order given).
-					std::vector<Entity> left;
-					for (const Entity entity : entities)
-					{
-						if (entity != hub)
-							left.push_back(entity);
-					}
-					Entity previous = hub;
-					while (!left.empty())
-					{
-						const glm::vec3 from = GetOrigin(scene, previous);
-						const auto nearest = std::min_element(left.begin(), left.end(), [&](const Entity a, const Entity b)
-							{ return glm::distance(GetOrigin(scene, a), from) < glm::distance(GetOrigin(scene, b), from); });
-						const Entity next = *nearest;
-						left.erase(nearest);
-						connections.push_back({ previous, next });
-						previous = next;
-					}
-				}
-
 				// Every check before the first entity is made: the command fails without a change.
-				for (const Connection& connection : connections)
-				{
-					const Entity ownerA = FindPhysicsBodyOwner(connection.BodyA);
-					const Entity ownerB = FindPhysicsBodyOwner(connection.BodyB);
-					if (connection.BodyA && ownerA == ownerB)
-						return EditorCommandResult::Fail(fmt::format("'{}' and '{}' are one body: a joint connects two bodies", connection.BodyA.GetName(),
-							connection.BodyB.GetName()));
-					if (!IsDynamic(ownerB) && !(connection.BodyA && IsDynamic(ownerA)))
-					{
-						return EditorCommandResult::Fail(connection.BodyA
-							? fmt::format("'{}' and '{}' are both static or kinematic: a joint needs a dynamic body (give one a Rigid Body of type Dynamic)",
-								connection.BodyA.GetName(), connection.BodyB.GetName())
-							: fmt::format("'{}' is static or kinematic: held to the world, it needs to be a dynamic body (a Rigid Body of type Dynamic)",
-								connection.BodyB.GetName()));
-					}
-				}
+				const std::vector<Connection> connections = JointConnect::Plan(scene, entities, hub, pattern);
+				if (const std::optional<std::string> problem = JointConnect::Check(entities, connections))
+					return EditorCommandResult::Fail(*problem);
 				if (scene.GetEntityCount() + connections.size() > Scene::c_MaxEntities)
 					return EditorCommandResult::Fail(fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities));
 
@@ -324,9 +256,18 @@ namespace Strata
 				const ComponentInfo* info = ComponentRegistry::Find(componentName);
 				if (!info)
 					return EditorCommandResult::Fail(fmt::format("The {} component is not registered", componentName));
-				// The command names the bodies: the joint hangs from Body A and sits under Body B.
-				if (properties && (properties->contains("BodyA") || properties->contains("BodyB")))
-					return EditorCommandResult::InvalidParameters("'properties' cannot set BodyA or BodyB: the command connects the entities it is given");
+				// The command names the bodies: the joint hangs from Body A and sits under Body B. Keys name properties in any case
+				// (ApplyComponents), so the check is of the property a key names.
+				if (properties)
+				{
+					for (const auto& item : properties->items())
+					{
+						const PropertyInfo* property = info->FindProperty(item.key());
+						if (property && (property->Name == "BodyA" || property->Name == "BodyB"))
+							return EditorCommandResult::InvalidParameters(fmt::format("'properties' cannot set {} ('{}'): the command connects the entities it is "
+								"given", property->Name, item.key()));
+					}
+				}
 				nlohmann::json components = { { componentName, properties ? *properties : nlohmann::json::object() } };
 
 				SceneEditTransaction transaction(scene, DescribeConnect(connections, info->DisplayName), {});

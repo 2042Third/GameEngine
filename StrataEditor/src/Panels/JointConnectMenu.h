@@ -25,16 +25,18 @@ namespace Strata
 		// at the median for Cursor, its joints going between their pairs).
 		nlohmann::json MakeRequest(const EditorContext& context, PhysicsJointType type, bool chain);
 
-		// Why the selection cannot be connected (nothing selected, a selected entity owning no body), or nullopt when it can.
-		// Walks the selection: call it while a menu shows, never every frame.
-		std::optional<std::string> CheckSelection(const EditorContext& context);
+		// Why physics.connect would refuse the selection as MakeRequest sends it (JointConnect::Check: nothing selected, an entity
+		// owning no body, a pair that is one body or has no dynamic body; a chain of fewer than three), or nullopt when it would
+		// make the joints. Walks the selection: call it while a menu shows, never every frame.
+		std::optional<std::string> CheckSelection(const EditorContext& context, bool chain);
 
 		// Connects the selection (MakeRequest) as the person's command: the new joints come out selected with the move gizmo,
 		// as Blender leaves them ready to place. False when the command failed (its toast says why).
 		bool Connect(EditorContext& context, const EditorCommandRegistry& commands, PhysicsJointType type, bool chain);
 
-		// The "Connect" submenu (a joint type each, recorded as "<probePrefix>.<Type>") and, for three bodies or more, "Connect
-		// as Chain" (recorded as "<probePrefix>.Chain.<Type>"), disabled with the reason when the selection cannot be connected.
+		// The "Connect with Joint" submenu (a joint type each, recorded as "<probePrefix>.<Type>") and, for three bodies or more,
+		// "Connect as Joint Chain" (recorded as "<probePrefix>.Chain.<Type>"), each disabled with the reason (its tooltip and its
+		// probe's text) when the command would refuse the selection.
 		void DrawMenus(EditorContext& context, const EditorCommandRegistry& commands, std::string_view probePrefix);
 
 		// The joint types as items of a popup of their own (the keymap's Connect Menu), recorded as "<probePrefix>.<Type>".

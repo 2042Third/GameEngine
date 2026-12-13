@@ -2056,7 +2056,9 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Entity"))
+		const bool entityMenu = ImGui::BeginMenu("Entity");
+		UI::ItemProbe::Record("Menu.Entity");
+		if (entityMenu)
 		{
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
 			ImGui::Separator();

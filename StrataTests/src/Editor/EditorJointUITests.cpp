@@ -137,14 +137,14 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		const UUID empty = *UUIDFromJson(editor.Run("entity.create", { { "name", "Marker" } })["id"]);
 		context.SetSelection({ empty, editor.Door });
 		editor.Frames(2);
-		CHECK(JointConnectMenu::CheckSelection(context) == std::optional<std::string>("'Marker' owns no body: give it a Rigid Body or a collider first"));
+		CHECK(JointConnectMenu::CheckSelection(context, false) == std::optional<std::string>("'Marker' owns no body: give it a Rigid Body or a collider first"));
 		editor.RightClickView();
 		CHECK_FALSE(editor.Probe("ViewportMenu.Connect").Enabled);
 		CHECK_FALSE(editor.Probe("ViewportMenu.Connect.Chain").Enabled);
 
 		const UUID third = editor.Create("Plank", { 2.0, 1.0, 0.0 }, "Dynamic");
 		context.SetSelection({ editor.Frame, editor.Door, third });
-		CHECK_FALSE(JointConnectMenu::CheckSelection(context).has_value());
+		CHECK_FALSE(JointConnectMenu::CheckSelection(context, false).has_value());
 		// The request the menu sends: the selection in order, the primary active, a chain at the median under the cursor pivot.
 		editor.Run("viewport.setSettings", { { "pivot", "Cursor" } });
 		const nlohmann::json request = JointConnectMenu::MakeRequest(context, PhysicsJointType::Ball, true);

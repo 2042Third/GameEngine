@@ -3,6 +3,8 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/JointConnect.h"
+#include "Editor/SceneCursor.h"
 #include "Editor/TransformEdit.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorActions.h"
@@ -15,6 +17,7 @@
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -76,18 +79,27 @@ namespace Strata
 			return request;
 		}
 
-		std::optional<std::string> CheckSelection(const EditorContext& context)
+		std::optional<std::string> CheckSelection(const EditorContext& context, bool chain)
 		{
 			const Ref<Scene>& scene = context.GetActiveScene();
-			if (!scene || context.GetSelection().empty())
-				return std::string("Select the bodies to connect: the last one selected is the one the others hang from");
-			for (const UUID id : context.GetSelection())
+			std::vector<Entity> entities;
+			if (scene)
 			{
-				const Entity entity = scene->GetEntityByUUID(id);
-				if (entity && !FindPhysicsBodyOwner(entity))
-					return fmt::format("'{}' owns no body: give it a Rigid Body or a collider first", entity.GetName());
+				for (const UUID id : context.GetSelection())
+				{
+					if (const Entity entity = scene->GetEntityByUUID(id))
+						entities.push_back(entity);
+				}
 			}
-			return std::nullopt;
+			if (entities.empty())
+				return std::string("Select the bodies to connect: the last one selected is the one the others hang from");
+			if (chain && entities.size() < 3)
+				return std::string("Select three bodies or more to chain them (two: Connect with Joint)");
+			// What physics.connect would make of the request MakeRequest sends, and refuse.
+			const Entity primary = context.GetPrimarySelection();
+			const Entity active = primary && std::find(entities.begin(), entities.end(), primary) != entities.end() ? primary : entities.back();
+			const JointConnect::Pattern pattern = chain ? JointConnect::Pattern::Chain : JointConnect::Pattern::SelectedToActive;
+			return JointConnect::Check(entities, JointConnect::Plan(*scene, entities, active, pattern));
 		}
 
 		bool Connect(EditorContext& context, const EditorCommandRegistry& commands, PhysicsJointType type, bool chain)
@@ -122,27 +134,36 @@ namespace Strata
 		void DrawMenus(EditorContext& context, const EditorCommandRegistry& commands, std::string_view probePrefix)
 		{
 			const bool playing = context.IsPlaying();
-			const std::optional<std::string> problem = CheckSelection(context);
+			const std::optional<std::string> problem = CheckSelection(context, false);
 			const bool enabled = !problem;
-			const bool open = ImGui::BeginMenu("Connect", enabled);
+			// Named for what it makes: "Connect" alone could read as parenting.
+			const bool open = ImGui::BeginMenu("Connect with Joint", enabled);
 			if (problem)
+			{
 				ImGui::SetItemTooltip("%s", problem->c_str());
+			}
 			else
-				ImGui::SetItemTooltip("%s", playing ? "Joints between the selected bodies, in the running game only (Stop forgets them)"
-					: "Joints between the selected bodies: each one hangs from the last one selected (alone: from the world), at the pivot");
-			UI::ItemProbe::Record(std::string(probePrefix), enabled);
+			{
+				std::string tooltip = playing ? "Physics joints between the selected bodies, in the running game only (Stop forgets them)"
+					: "Physics joints between the selected bodies: each one hangs from the last one selected (alone: from the world), at the pivot";
+				// The 3D Cursor pivot with the cursor hidden puts the joints halfway: say so before they land there.
+				if (context.GetViewport().GetToolSettings().Pivot == TransformPivot::Cursor && !context.GetSceneCursor().Visible)
+					tooltip += ". The 3D cursor is hidden: the joints go halfway between the bodies (Shift+right click places it)";
+				ImGui::SetItemTooltip("%s", tooltip.c_str());
+			}
+			UI::ItemProbe::Record(std::string(probePrefix), enabled, 0, problem ? *problem : std::string());
 			if (open)
 			{
 				DrawItems(context, commands, probePrefix, false);
 				ImGui::EndMenu();
 			}
-			// A chain needs three bodies: with two it is Connect.
-			const bool chain = enabled && context.GetSelection().size() >= 3;
+			const std::optional<std::string> chainProblem = CheckSelection(context, true);
+			const bool chain = !chainProblem;
 			const std::string chainPrefix = fmt::format("{}.Chain", probePrefix);
-			const bool chainOpen = ImGui::BeginMenu("Connect as Chain", chain);
-			ImGui::SetItemTooltip("%s", chain ? "A chain from the last one selected, each body joined to the nearest of those left, at the pivot between them"
-				: "Select three bodies or more to chain them");
-			UI::ItemProbe::Record(chainPrefix, chain);
+			const bool chainOpen = ImGui::BeginMenu("Connect as Joint Chain", chain);
+			ImGui::SetItemTooltip("%s", chain ? "A chain from the last one selected, each body joined to the nearest of those left, with the joints between them"
+				: chainProblem->c_str());
+			UI::ItemProbe::Record(chainPrefix, chain, 0, chainProblem ? *chainProblem : std::string());
 			if (chainOpen)
 			{
 				DrawItems(context, commands, chainPrefix, true);

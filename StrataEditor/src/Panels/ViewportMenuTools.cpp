@@ -135,10 +135,13 @@ namespace Strata
 		if (ImGui::BeginPopup(c_ConnectMenuPopup))
 		{
 			EditorContext& editor = context.GetEditor();
-			ImGui::TextDisabled("Connect");
+			ImGui::TextDisabled("Connect with Joint");
 			ImGui::Separator();
-			if (const std::optional<std::string> problem = JointConnectMenu::CheckSelection(editor))
+			if (const std::optional<std::string> problem = JointConnectMenu::CheckSelection(editor, false))
+			{
 				ImGui::TextDisabled("%s", problem->c_str());
+				UI::ItemProbe::Record("ViewportConnectMenu.Problem", false, 0, *problem);
+			}
 			else
 				JointConnectMenu::DrawItems(editor, context.Panel.Commands, "ViewportConnectMenu", false);
 			ImGui::EndPopup();

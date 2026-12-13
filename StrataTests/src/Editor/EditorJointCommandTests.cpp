@@ -216,6 +216,35 @@ TEST_SUITE("Editor.Commands")
 		}
 		CHECK(scene.Context.GetUndoStack().GetHistory().size() == 1);
 
+		REQUIRE(scene.Context.Undo());
+
+		// At the active element: each joint on the origin of the body it hangs from.
+		EditorCommandResult active = scene.Run({ { "entities", Ids({ scene.PlankB, scene.Door, scene.Weight, scene.PlankA }) }, { "type", "Distance" },
+			{ "pattern", "Chain" }, { "pivot", "ActiveElement" } });
+		REQUIRE_MESSAGE(active.Success, active.Error);
+		REQUIRE(active.Value["connections"].size() == 3);
+		for (size_t index = 0; index < expected.size(); index++)
+		{
+			CAPTURE(index);
+			CHECK(Near(GetWorldPosition(scene.Edited, FindEntity(scene.Edited, active.Value["connections"][index]["joint"])),
+				GetWorldPosition(scene.Edited, expected[index].first)));
+		}
+		REQUIRE(scene.Context.Undo());
+
+		// Cursor: a chain's joints still go between their pairs, whether the cursor shows or not (as the menus send it).
+		scene.Context.GetSceneCursor().Position = glm::vec3(7.0f, 8.0f, 9.0f);
+		for (const bool visible : { true, false })
+		{
+			CAPTURE(visible);
+			scene.Context.GetSceneCursor().Visible = visible;
+			const EditorCommandResult cursor = scene.Run({ { "entities", Ids({ scene.PlankB, scene.Door, scene.Weight, scene.PlankA }) }, { "type", "Ball" },
+				{ "pattern", "Chain" }, { "pivot", "Cursor" } });
+			REQUIRE_MESSAGE(cursor.Success, cursor.Error);
+			const Entity first = FindEntity(scene.Edited, cursor.Value["connections"][0]["joint"]);
+			CHECK(Near(GetWorldPosition(scene.Edited, first), glm::vec3(0.5f, 3.0f, 0.0f)));
+			REQUIRE(scene.Context.Undo());
+		}
+
 		// A chain puts each joint between its pair: no single point.
 		const EditorCommandResult point = scene.Run({ { "entities", Ids({ scene.PlankA, scene.PlankB }) }, { "type", "Ball" }, { "pattern", "Chain" },
 			{ "pivot", { 0.0, 0.0, 0.0 } } });
@@ -252,7 +281,13 @@ TEST_SUITE("Editor.Commands")
 			{ { { "entities", Ids({ scene.Door }) }, { "active", UUIDToJson(scene.Frame.GetUUID()) }, { "type", "Hinge" } }, EditorCommandError::InvalidParameters,
 				"not one of the entities" },
 			{ { { "entities", Ids({ scene.Door }) }, { "type", "Hinge" }, { "properties", { { "BodyA", UUIDToJson(scene.Frame.GetUUID()) } } } },
-				EditorCommandError::InvalidParameters, "BodyA or BodyB" },
+				EditorCommandError::InvalidParameters, "cannot set BodyA" },
+			// Property keys are matched in any case (component.set's), so these name the bodies too: the door to itself, a static
+			// wall held to the world.
+			{ { { "entities", Ids({ scene.Door }) }, { "type", "Hinge" }, { "properties", { { "bodyA", UUIDToJson(scene.Door.GetUUID()) } } } },
+				EditorCommandError::InvalidParameters, "cannot set BodyA ('bodyA')" },
+			{ { { "entities", Ids({ scene.Door }) }, { "type", "Hinge" }, { "properties", { { "bodyb", UUIDToJson(staticBox.GetUUID()) } } } },
+				EditorCommandError::InvalidParameters, "cannot set BodyB ('bodyb')" },
 			{ { { "entities", Ids({ scene.Door, scene.PlankA }) }, { "type", "Hinge" }, { "properties", { { "Spin", 3 } } } }, EditorCommandError::InvalidParameters,
 				"Spin" },
 			{ { { "entities", Ids({ scene.Door }) } }, EditorCommandError::InvalidParameters, "type" },
@@ -275,6 +310,30 @@ TEST_SUITE("Editor.Commands")
 		CHECK(DescribeJointSetup(FindEntity(scene.Edited, result.Value["id"]))->BodyB == scene.Door);
 	}
 
+	TEST_CASE("physics.connect takes an entity listed twice once, and a joint that cannot be made takes back the ones made before it")
+	{
+		JointScene scene;
+		// Twice: one body, held to the world.
+		const EditorCommandResult twice = scene.Run({ { "entities", Ids({ scene.Door, scene.Door }) }, { "type", "Hinge" } });
+		REQUIRE_MESSAGE(twice.Success, twice.Error);
+		REQUIRE(twice.Value["joints"].size() == 1);
+		CHECK(twice.Value["connections"][0]["bodyA"].is_null());
+		CHECK(twice.Value["connections"][0]["bodyB"] == UUIDToJson(scene.Door.GetUUID()));
+		REQUIRE(scene.Context.Undo());
+
+		// The second joint goes under a body of scale 0, where no joint can sit: the first one, made already, goes too.
+		Entity flat = CreateDynamicBox(scene.Edited, "Flat", glm::vec3(2.0f, 3.0f, 0.0f));
+		flat.GetComponent<TransformComponent>().Scale = glm::vec3(0.0f);
+		flat.MarkModified<TransformComponent>();
+		const nlohmann::json before = Snapshot(scene.Context);
+		const size_t position = scene.Context.GetUndoStack().GetPosition();
+		const EditorCommandResult failed = scene.Run({ { "entities", Ids({ scene.PlankA, flat, scene.Weight }) }, { "type", "Ball" } });
+		CHECK_FALSE(failed.Success);
+		CHECK_MESSAGE(failed.Error.find("'Flat' has a degenerate transform") != std::string::npos, failed.Error);
+		CHECK(Snapshot(scene.Context) == before);
+		CHECK(scene.Context.GetUndoStack().GetPosition() == position);
+	}
+
 	TEST_CASE("physics.jointState reports joints as they are set up while editing, with their problems")
 	{
 		JointScene scene;
@@ -284,6 +343,16 @@ TEST_SUITE("Editor.Commands")
 		same.AddComponent<FixedJointComponent>().BodyA = scene.Door.GetUUID();
 		Entity missing = scene.Edited.CreateChildEntity(scene.Door, "Missing Joint");
 		missing.AddComponent<BallJointComponent>().BodyA = UUID(424242);
+		Entity missingB = scene.Edited.CreateChildEntity(scene.Door, "Missing B Joint");
+		missingB.AddComponent<HingeJointComponent>().BodyB = UUID(434343);
+		Entity bodilessB = scene.Edited.CreateEntity("Bodiless B Joint");
+		bodilessB.AddComponent<HingeJointComponent>().BodyB = loose.GetUUID();
+		// Under the frame, a collider alone (a static body): held to the world, nothing gives way.
+		Entity staticHold = scene.Edited.CreateChildEntity(scene.Frame, "Static Joint");
+		staticHold.AddComponent<FixedJointComponent>();
+		Entity several = scene.Edited.CreateChildEntity(scene.Door, "Several Joint");
+		several.AddComponent<SliderJointComponent>();
+		several.AddComponent<HingeJointComponent>();
 		const nlohmann::json created = scene.Run({ { "entities", Ids({ scene.Door }) }, { "type", "Wheel" } }).Value;
 
 		const nlohmann::json state = scene.Commands.Execute(scene.Context, "physics.jointState",
@@ -301,6 +370,17 @@ TEST_SUITE("Editor.Commands")
 		CHECK(joints[2]["problem"].get<std::string>().find("itself") != std::string::npos);
 		CHECK(joints[3]["problem"].get<std::string>().find("does not exist") != std::string::npos);
 		CHECK(joints[4]["joint"] == false);
+
+		const nlohmann::json more = scene.Commands.Execute(scene.Context, "physics.jointState", { { "entities", Ids({ missingB, bodilessB, staticHold,
+			several }) } }).Value["joints"];
+		REQUIRE(more.size() == 4);
+		CHECK(more[0]["problem"].get<std::string>().find("names a Body B that does not exist") != std::string::npos);
+		CHECK(more[1]["problem"].get<std::string>().find("names a Body B without a rigid body or collider (add a Rigid Body or a collider to 'Loose Joint')")
+			!= std::string::npos);
+		CHECK(more[2]["bodyB"] == UUIDToJson(scene.Frame.GetUUID()));
+		CHECK(more[2]["problem"] == "holds 'Frame' to the world, and 'Frame' is not a dynamic body (give it a Rigid Body of type Dynamic)");
+		CHECK(more[3]["type"] == "Hinge");
+		CHECK(more[3]["problem"].get<std::string>().find("physics simulates only the first, its Hinge Joint") != std::string::npos);
 
 		// Breaking and repairing are the running game's.
 		for (const char* command : { "physics.breakJoint", "physics.repairJoint" })
