@@ -1060,7 +1060,7 @@ TEST_SUITE("Editor.Viewport")
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 24);
+			CHECK(settings.size() == 25);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "clipStart");
