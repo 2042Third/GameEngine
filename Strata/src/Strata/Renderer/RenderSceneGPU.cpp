@@ -351,10 +351,14 @@ namespace Strata
 			m_DoubleSidedMaterials--;
 		if ((previous & RenderData::c_CullMaterialAlphaMask) != 0)
 			m_AlphaMaskedMaterials--;
+		if ((previous & RenderData::c_CullMaterialBoxProjected) != 0)
+			m_BoxProjectedMaterials--;
 		if ((flags & RenderData::c_CullMaterialDoubleSided) != 0)
 			m_DoubleSidedMaterials++;
 		if ((flags & RenderData::c_CullMaterialAlphaMask) != 0)
 			m_AlphaMaskedMaterials++;
+		if ((flags & RenderData::c_CullMaterialBoxProjected) != 0)
+			m_BoxProjectedMaterials++;
 		const bool wasTransparent = (previous & RenderData::c_CullMaterialTransparent) != 0;
 		const bool transparent = (flags & RenderData::c_CullMaterialTransparent) != 0;
 		if (transparent && !wasTransparent)

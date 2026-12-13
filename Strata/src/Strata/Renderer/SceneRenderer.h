@@ -904,6 +904,9 @@ namespace Strata
 		bool Mirrored = false;  // Instances with a mirroring transform: front faces wind clockwise
 		bool Skinned = false;   // Posed skinned instances: the skinned pipelines blend their palettes
 		bool AlphaMask = false; // Shadow batches: alpha-tested casters
+		// Box-projected materials (MaterialUVProjection): the pixel shaders' box specialization. Shadow batches: alpha-tested
+		// casters only (the others run no pixel shader).
+		bool BoxProjected = false;
 		uint32_t Cascade = 0;   // Shadow batches
 		uint32_t FirstInstance = 0; // Into the draw list (SceneRenderer::GetDrawList, GetShadowDrawList)
 		uint32_t InstanceCount = 0;
@@ -1264,6 +1267,9 @@ namespace Strata
 			// probes. GetScenePipeline sets it from the frame, so that High's frames draw with the field forms alone, as before the
 			// near probes.
 			bool NearProbes = false;
+			// Draws of box-projected materials (SceneDrawBatch::BoxProjected): the pixel shader's box specialization
+			// (GetBoxSpecialization), so the others run a shader without the box's code at all.
+			bool BoxProjected = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -1293,6 +1299,7 @@ namespace Strata
 			bool Mirrored = false;
 			bool Skinned = false;
 			bool Transmissive = false; // Drawn as glass, before the blended surfaces (m_GlassBatchCount)
+			bool BoxProjected = false; // SceneDrawBatch::BoxProjected
 		};
 
 		// A render proxy found by the shadow cascade queries.
@@ -1869,6 +1876,8 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
+		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
+		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
 		nvrhi::IGraphicsPipeline* GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache, nvrhi::IShader* pixelShader,
 			nvrhi::IBindingLayout* layout, const nvrhi::FramebufferInfo& framebufferInfo);
@@ -2782,6 +2791,7 @@ namespace Strata
 		std::optional<std::chrono::steady_clock::time_point> m_LastExposureTime;
 
 		std::vector<std::pair<PipelineKey, nvrhi::GraphicsPipelineHandle>> m_ScenePipelines;
+		std::vector<std::pair<nvrhi::IShader*, nvrhi::ShaderHandle>> m_BoxShaders; // GetBoxSpecialization's: per base shader
 
 		// Overlays (SceneRenderOptions)
 		nvrhi::ShaderHandle m_GridPixelShader;

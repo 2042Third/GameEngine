@@ -4,12 +4,20 @@
 // Sampling material textures through the texture table (fragment shaders only: it takes screen-space derivatives), and where
 // a material reads them on a surface (GetMaterialUV): the one projection every pass that samples materials uses (the forward
 // pass, the depth prepass with its entity ids and selection mask, the alpha-masked shadow casters; both draw paths).
+//
+// Box-projected materials draw with pipelines of their own, which set c_BoxProjectedDraws (SceneRenderer::GetBoxSpecialization;
+// the draws' batches and buckets keep the two apart). In every other pipeline GetMaterialUV returns the mesh's coordinates
+// whatever the material says, so the driver drops the box's code, its derivatives and its sampling branches from the shader:
+// with them in, mesh-projected draws took more registers and lost up to 6% of the opaque pass.
 
 #include "Include/Scene.slang"
 
 // The anisotropy of the material samplers (Renderer.cpp, SceneRenderer.cpp): what the hardware's level of detail divides
 // the longer footprint axis by.
 #define ST_MATERIAL_MAX_ANISOTROPY 16.0
+
+// Whether the pipeline draws box-projected materials (SceneRenderer::GetBoxSpecialization sets specialization constant 0).
+[vk::constant_id(0)] const bool c_BoxProjectedDraws = false;
 
 // The box-world materials' camera offsets (RenderData::BoxWorldOffset), by MaterialData::ProjectionIndex: the renderer's own
 // (SceneRenderer::UploadBoxWorldOffsets), as renderers of one scene have other cameras.
@@ -46,7 +54,7 @@ MaterialUV GetMaterialUV(MaterialData material, InstanceData instance, float2 te
 	result.Tangent = float3(0.0, 0.0, 0.0);
 	result.Box = false;
 	uint projection = material.Flags & (ST_MATERIAL_BOX_OBJECT | ST_MATERIAL_BOX_WORLD);
-	if (projection == 0u || (instance.Flags & ST_INSTANCE_SKINNED) != 0u)
+	if (!c_BoxProjectedDraws || projection == 0u || (instance.Flags & ST_INSTANCE_SKINNED) != 0u)
 		return result;
 
 	float3 positionDx = ddx(relativePosition);

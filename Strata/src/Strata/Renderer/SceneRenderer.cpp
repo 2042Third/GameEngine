@@ -2249,7 +2249,12 @@ namespace Strata
 		const uint32_t firstArgument = static_cast<uint32_t>(m_OpaqueBatches.size() + m_TransparentBatches.size());
 		// Each bucket draws into its cascade's layer, which the vertex shader also learns (a push constant after the state).
 		DrawBuckets(commandList, state, std::span<const SceneDrawBatch>(m_ShadowBatches.data(), count), firstArgument,
-			[](const SceneDrawBatch& batch) { return PipelineKey { batch.AlphaMask ? Pass::ShadowMasked : Pass::Shadow, batch.DoubleSided, batch.Mirrored, batch.Skinned }; },
+			[](const SceneDrawBatch& batch)
+			{
+				PipelineKey key { batch.AlphaMask ? Pass::ShadowMasked : Pass::Shadow, batch.DoubleSided, batch.Mirrored, batch.Skinned };
+				key.BoxProjected = batch.BoxProjected;
+				return key;
+			},
 			[this](const SceneDrawBatch& batch, nvrhi::GraphicsState& bucketState) { bucketState.framebuffer = m_ShadowFramebuffers[batch.Cascade]; },
 			[commandList](const SceneDrawBatch& batch)
 			{
@@ -2525,6 +2530,22 @@ namespace Strata
 		return true;
 	}
 
+	nvrhi::IShader* SceneRenderer::GetBoxSpecialization(nvrhi::IShader* shader)
+	{
+		for (const auto& [base, specialized] : m_BoxShaders)
+		{
+			if (base == shader)
+				return specialized;
+		}
+		// Include/MaterialTextures.slang's c_BoxProjectedDraws (specialization constant 0), a 32-bit boolean: the driver drops the
+		// other projection's code from each form, so draws of mesh-projected materials keep the registers they had.
+		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, 1);
+		nvrhi::ShaderHandle specialized = m_Device->createShaderSpecialization(shader, &constant, 1);
+		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for box projections", shader->getDesc().debugName);
+		m_BoxShaders.emplace_back(shader, specialized);
+		return specialized;
+	}
+
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
 	{
 		// The forward passes of a frame whose scene has a rect light take the shaders' forms that shade them, and its prepass with
@@ -2534,6 +2555,12 @@ namespace Strata
 			|| (key.PassType == Pass::Prepass && key.Surface));
 		// Those with the field's gather of a frame whose near probes are in use take its near twins.
 		key.NearProbes = m_NearFieldFrame && key.Field;
+		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
+		// none): the others share one pipeline.
+		key.BoxProjected = requested.BoxProjected
+			&& (key.PassType == Pass::Prepass || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
+				|| key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadowMasked
+				|| key.PassType == Pass::LocalShadowBackMasked);
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)
@@ -2608,6 +2635,8 @@ namespace Strata
 			case Pass::SelectionMask: desc.PS = m_SelectionMaskPixelShader; break;
 			case Pass::Wireframe:    desc.PS = m_WireframePixelShader; break;
 		}
+		if (key.BoxProjected)
+			desc.PS = GetBoxSpecialization(desc.PS);
 		desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout() };
 		if (shadowPass)
 			desc.bindingLayouts.push_back(m_ShadowPushLayout);
@@ -2908,7 +2937,9 @@ namespace Strata
 			DrawBuckets(commandList, glassState, drawn.first(m_GlassBatchCount), firstArgument,
 				[glassVelocity, glassField](const SceneDrawBatch& batch)
 				{
-					return PipelineKey { Pass::Glass, batch.DoubleSided, batch.Mirrored, batch.Skinned, glassVelocity, false, glassField };
+					PipelineKey key { Pass::Glass, batch.DoubleSided, batch.Mirrored, batch.Skinned, glassVelocity, false, glassField };
+					key.BoxProjected = batch.BoxProjected;
+					return key;
 				},
 				nullptr, nullptr);
 			firstArgument += m_GlassBatchCount;
@@ -2921,7 +2952,9 @@ namespace Strata
 		DrawBuckets(commandList, state, drawn, firstArgument,
 			[pass, velocity, surface, field](const SceneDrawBatch& batch)
 			{
-				return PipelineKey { pass, batch.DoubleSided, batch.Mirrored, batch.Skinned, velocity, surface, field };
+				PipelineKey key { pass, batch.DoubleSided, batch.Mirrored, batch.Skinned, velocity, surface, field };
+				key.BoxProjected = batch.BoxProjected;
+				return key;
 			},
 			nullptr, nullptr);
 		if (pass == Pass::Prepass)
@@ -4240,7 +4273,13 @@ namespace Strata
 		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable() };
 		const uint32_t firstArgument = static_cast<uint32_t>(m_OpaqueBatches.size() + m_TransparentBatches.size() + m_ShadowBatches.size());
 		DrawBuckets(commandList, state, m_SelectionBatches, firstArgument,
-			[](const SceneDrawBatch& batch) { return PipelineKey { Pass::SelectionMask, batch.DoubleSided, batch.Mirrored, batch.Skinned }; }, nullptr, nullptr);
+			[](const SceneDrawBatch& batch)
+			{
+				PipelineKey key { Pass::SelectionMask, batch.DoubleSided, batch.Mirrored, batch.Skinned };
+				key.BoxProjected = batch.BoxProjected;
+				return key;
+			},
+			nullptr, nullptr);
 		return true;
 	}
 

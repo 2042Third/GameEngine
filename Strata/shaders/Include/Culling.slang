@@ -39,15 +39,18 @@
 #define ST_CULL_GEOMETRY_STATIC        0u
 #define ST_CULL_GEOMETRY_SKINNED_ARENA 1u
 #define ST_CULL_GEOMETRY_SKINNED       2u
-#define ST_CULL_VIEW_BUCKETS           32u
+#define ST_CULL_VIEW_BUCKETS           64u
 #define ST_CULL_SECOND_PHASE_BUCKET    16u  // MakeViewBucket's second-phase bit
-#define ST_CULL_SHADOW_BUCKETS         64u
+#define ST_CULL_VIEW_BOX_BUCKET        32u  // MakeViewBucket's box-projected bit (c_CullViewBoxProjected)
+#define ST_CULL_SHADOW_BUCKETS         128u
 #define ST_CULL_SHADOW_ALPHA_MASK_BUCKET 16u // MakeShadowBucket's alpha-masked bit
 #define ST_CULL_SHADOW_SECOND_PHASE_BUCKET 32u // MakeShadowBucket's second-phase bit
-#define ST_CULL_FIRST_LOCAL_BUCKET     352u // c_CullFirstLocalShadowBucket
-#define ST_CULL_LOCAL_BUCKETS          32u  // c_CullLocalShadowBucketsPerView
+#define ST_CULL_SHADOW_BOX_BUCKET      64u  // MakeShadowBucket's box-projected bit (c_CullShadowBoxProjected)
+#define ST_CULL_FIRST_LOCAL_BUCKET     704u // c_CullFirstLocalShadowBucket
+#define ST_CULL_LOCAL_BUCKETS          64u  // c_CullLocalShadowBucketsPerView
+#define ST_CULL_LOCAL_BOX_BUCKET       32u  // MakeLocalShadowBucket's box-projected bit (c_CullLocalShadowBoxProjected)
 #define ST_CULL_MAX_LOCAL_VIEWS        12u  // c_CullMaxLocalShadowViews
-#define ST_CULL_BUCKETS                736u // c_CullBuckets: the bucket table's bucket -> dense index part
+#define ST_CULL_BUCKETS                1472u // c_CullBuckets: the bucket table's bucket -> dense index part
 #define ST_CULL_MAX_CASCADES           5u   // RenderData::c_CullMaxCascades
 #define ST_VISIBILITY_CASCADE_SHIFT    2u   // RenderData::c_VisibilityCascadeShift
 #define ST_CULL_NONE                   0xFFFFFFFFu

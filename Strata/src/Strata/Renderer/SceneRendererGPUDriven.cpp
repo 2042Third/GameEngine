@@ -104,6 +104,7 @@ namespace Strata
 			bool DoubleSided = false;
 			uint32_t Geometry = RenderData::c_CullGeometryStatic;
 			bool AlphaMask = false;
+			bool BoxProjected = false; // The pixel shaders' box specialization (PipelineKey::BoxProjected)
 		};
 
 		BucketParts DecodeBucket(uint32_t bucket)
@@ -116,6 +117,7 @@ namespace Strata
 				parts.Cascade = (bucket - RenderData::c_CullFirstLocalShadowBucket) / RenderData::c_CullLocalShadowBucketsPerView;
 				local = (bucket - RenderData::c_CullFirstLocalShadowBucket) % RenderData::c_CullLocalShadowBucketsPerView;
 				parts.AlphaMask = (local & RenderData::c_CullShadowAlphaMask) != 0;
+				parts.BoxProjected = (local & RenderData::c_CullLocalShadowBoxProjected) != 0;
 			}
 			else if (bucket >= RenderData::c_CullViewBuckets)
 			{
@@ -123,6 +125,11 @@ namespace Strata
 				parts.Cascade = (bucket - RenderData::c_CullViewBuckets) / RenderData::c_CullShadowBucketsPerCascade;
 				local = (bucket - RenderData::c_CullViewBuckets) % RenderData::c_CullShadowBucketsPerCascade;
 				parts.AlphaMask = (local & RenderData::c_CullShadowAlphaMask) != 0;
+				parts.BoxProjected = (local & RenderData::c_CullShadowBoxProjected) != 0;
+			}
+			else
+			{
+				parts.BoxProjected = (local & RenderData::c_CullViewBoxProjected) != 0;
 			}
 			parts.Mirrored = (local & 1u) != 0;
 			parts.DoubleSided = (local & 2u) != 0;
@@ -591,6 +598,7 @@ namespace Strata
 		}
 		const bool doubleSided = mirror.HasDoubleSidedMaterials();
 		const bool alphaMask = mirror.HasAlphaMaskedMaterials();
+		const bool boxProjected = mirror.HasBoxProjectedMaterials();
 
 		// The buckets the frame can have get dense indices, the view's first.
 		const bool mirrored = renderScene.GetStats().MirroredProxies > 0;
@@ -611,17 +619,22 @@ namespace Strata
 					continue;
 				for (uint32_t masked = 0; masked < (shadow && alphaMask ? 2u : 1u); masked++)
 				{
-					for (uint32_t sided = 0; sided < (doubleSided ? 2u : 1u); sided++)
+					// Box-projected draws take their own buckets where they run a pixel shader: the view's, and alpha-masked casters.
+					const uint32_t boxes = boxProjected && (!shadow || masked != 0) ? 2u : 1u;
+					for (uint32_t box = 0; box < boxes; box++)
 					{
-						for (uint32_t mirror = 0; mirror < (mirrored ? 2u : 1u); mirror++)
+						for (uint32_t sided = 0; sided < (doubleSided ? 2u : 1u); sided++)
 						{
-							uint32_t bucket = RenderData::MakeViewBucket(mirror != 0, sided != 0, geometry);
-							if (kind == BucketKind::Cascade)
-								bucket = RenderData::MakeShadowBucket(cascade, mirror != 0, sided != 0, geometry, masked != 0);
-							else if (kind == BucketKind::LocalView)
-								bucket = RenderData::MakeLocalShadowBucket(cascade, mirror != 0, sided != 0, geometry, masked != 0);
-							m_CullBucketTable[bucket] = static_cast<uint32_t>(m_CullBuckets.size());
-							m_CullBuckets.push_back(bucket);
+							for (uint32_t mirror = 0; mirror < (mirrored ? 2u : 1u); mirror++)
+							{
+								uint32_t bucket = RenderData::MakeViewBucket(mirror != 0, sided != 0, geometry, false, box != 0);
+								if (kind == BucketKind::Cascade)
+									bucket = RenderData::MakeShadowBucket(cascade, mirror != 0, sided != 0, geometry, masked != 0, false, box != 0);
+								else if (kind == BucketKind::LocalView)
+									bucket = RenderData::MakeLocalShadowBucket(cascade, mirror != 0, sided != 0, geometry, masked != 0, box != 0);
+								m_CullBucketTable[bucket] = static_cast<uint32_t>(m_CullBuckets.size());
+								m_CullBuckets.push_back(bucket);
+							}
 						}
 					}
 				}
@@ -1279,8 +1292,9 @@ namespace Strata
 			const uint32_t slots = GetBucketSlots(bucket);
 			if (slots == 0 && !count)
 				continue;
-			const PipelineKey key { pass, parts.DoubleSided, parts.Mirrored, parts.Geometry == RenderData::c_CullGeometrySkinned, m_MotionFrame && !wireframe,
+			PipelineKey key { pass, parts.DoubleSided, parts.Mirrored, parts.Geometry == RenderData::c_CullGeometrySkinned, m_MotionFrame && !wireframe,
 				m_ReflectionFrame && pass == Pass::Prepass, m_FieldFrame && pass == Pass::Opaque };
+			key.BoxProjected = parts.BoxProjected;
 			const GeometryArena arena = parts.Geometry == RenderData::c_CullGeometryStatic ? GeometryArena::Static : GeometryArena::Skinned;
 			state.pipeline = GetScenePipeline(key);
 			state.vertexBuffers = {
@@ -1467,8 +1481,9 @@ namespace Strata
 			const uint32_t slots = GetBucketSlots(bucket);
 			if ((slots == 0 && !count) || (m_CachedCascadeMask & (1u << parts.Cascade)) != 0)
 				continue; // Nothing to draw, or a kept layer
-			const PipelineKey key { parts.AlphaMask ? Pass::ShadowMasked : Pass::Shadow, parts.DoubleSided, parts.Mirrored,
+			PipelineKey key { parts.AlphaMask ? Pass::ShadowMasked : Pass::Shadow, parts.DoubleSided, parts.Mirrored,
 				parts.Geometry == RenderData::c_CullGeometrySkinned };
+			key.BoxProjected = parts.BoxProjected;
 			const GeometryArena arena = parts.Geometry == RenderData::c_CullGeometryStatic ? GeometryArena::Static : GeometryArena::Skinned;
 			state.pipeline = GetScenePipeline(key);
 			state.framebuffer = m_ShadowFramebuffers[parts.Cascade];
@@ -1585,7 +1600,8 @@ namespace Strata
 							continue;
 						const Pass pass = back ? (parts.AlphaMask ? Pass::LocalShadowBackMasked : Pass::LocalShadowBack)
 							: (parts.AlphaMask ? Pass::LocalShadowMasked : Pass::LocalShadow);
-						const PipelineKey key { pass, parts.DoubleSided, parts.Mirrored, parts.Geometry == RenderData::c_CullGeometrySkinned };
+						PipelineKey key { pass, parts.DoubleSided, parts.Mirrored, parts.Geometry == RenderData::c_CullGeometrySkinned };
+						key.BoxProjected = parts.BoxProjected;
 						const GeometryArena arena = parts.Geometry == RenderData::c_CullGeometryStatic ? GeometryArena::Static : GeometryArena::Skinned;
 						state.pipeline = GetScenePipeline(key);
 						state.vertexBuffers = {

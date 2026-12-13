@@ -5842,8 +5842,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
   `RecordTableUploads` writes the changed records before work that reads them.
-- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned;
-  shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
+- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned,
+  box-projected; shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
   `DrawIndexedIndirectArguments` (written by the CPU into a per-renderer buffer, uploaded where they changed) are drawn
   by one `drawIndexedIndirect` per bucket where the device has `multiDrawIndirect` and `drawIndirectFirstInstance`, else
   by a direct draw per batch without state changes (`SceneRendererSpecification::IndirectMode`, `PerDraw` to force it).
@@ -5925,8 +5925,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   local buckets, and the feedback is packed after the last batch's counting). Their draw slots are bounded by the records
   of the meshes within each light's range (the CPU's sphere query per drawn light); `SceneRendererGPUStats::
   LocalShadowInstances` and `LocalShadowDraws` count what they drew (`Tests::DrawnCounts`), with no occlusion phases.
-- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided and
-  alpha-masked materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
+- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided,
+  alpha-masked and box-projected materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
   and gives each a dense index; a bucket's draw slots are its arena's LOD records among the meshes the CPU's marks found
   (storage for those of every loaded mesh). Buffers grow
   with the scene (`EnsureCullBuffers`); `SceneRendererGPUStats::Overflow` counts instances there was no room for (0
@@ -8696,6 +8696,18 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   coordinates, their screen derivatives, the box face's tangent and whether it is a box); `SampleMaterialTexture`,
   `SampleMaterialMaps`, `GetMappedNormal` and `GetShadingNormal` take it. A new pass that samples materials calls it;
   one that reads a mesh's texture coordinates for anything else does not.
+- **No cost for Mesh.** Box-projected draws get pipelines of their own: `PipelineKey::BoxProjected` (from
+  `SceneDrawBatch::BoxProjected`, the CPU's sort key bit `SceneDrawKey::c_BoxProjectedShift`, or the GPU-driven buckets' box
+  bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`) takes the pixel shader's
+  specialization (`SceneRenderer::GetBoxSpecialization`), which sets the specialization constant `c_BoxProjectedDraws`.
+  Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
+  code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
+  others run no pixel shader), and frames without box-projected materials make no box buckets
+  (`RenderSceneGPU::HasBoxProjectedMaterials`). The Release A/B measured why: with the box's code in the same shader
+  behind a branch on the material, Mesh materials lost 2 to 6% of the opaque pass, though their instructions were the
+  same. With the specialization a Mesh scene's frame takes the GPU time it took before box projections (within 0.5%, 400
+  textured cubes, both paths, near and far) and draws the same bits; box-projected cubes cost 2 to 3% of the frame there. A
+  new pass that samples materials sets `BoxProjected` in its pipeline keys.
 - **The box.** The face comes from the dominant axis of the **geometric** normal (`cross(ddx, ddy)` of the
   camera-relative position, turned to face the viewer for back faces), never the shading normal, so smoothed normals
   cannot split a flat face; ties go to Y, then X, then Z by a margin of 1e-3. Each face lays the texture as
@@ -8708,7 +8720,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   whatever the projection: a box would slide over a bending body.
 - **Mips.** Box coordinates are sampled with `SampleGrad` and the derivatives of the chosen face's coordinates
   (`SampleMaterialTextureGrad`), so the level does not jump where the face changes (implicit derivatives would span two
-  faces there). Mesh materials keep the implicit `Sample` call: their images are the same bits as before.
+  faces there). Mesh materials keep the implicit `Sample` call.
 - **World precision.** Box world needs world positions, which shaders do not have (camera-relative rule). The coordinate
   is split: the camera's place in its tiles, `frac(camera * tiling)` per axis, worked out in double on the CPU
   (`MaterialGPU::GetBoxWorldOffset`; a whole number of tiles drops out), plus the camera-relative position's tiles in
@@ -8733,7 +8745,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   coordinates and upright, mirrored instances too; a 1 m cube and a 4 x 1 x 1 box showing tiles of the same size on both
   paths; Box world continuing across two boxes exactly as over one, both paths equal; a box-world scene 20 km out equal
   to the origin's; a normal-mapped box lit from the side shading every face alike and as with Mesh; alpha-masked shadows
-  following the projection, the cached cascades drawn again when it changes), `GPU.RenderSceneGPU`'s box-world entries,
+  following the projection, the cached cascades drawn again when it changes; box-projected draws apart from mesh-projected
+  ones of the same mesh on both paths, their opaque shadow casters together), `GPU.RenderSceneGPU`'s box-world entries,
   `Renderer.Material` (the document, the flags, the precision) and `Editor.UI`'s New Material for blocks and spheres.
 
 ### Overlays

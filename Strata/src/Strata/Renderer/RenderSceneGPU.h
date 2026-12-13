@@ -142,6 +142,9 @@ namespace Strata
 		// mirror draws is double-sided or alpha-masked: the buckets a frame can have.
 		uint32_t GetArenaRecords(uint32_t arena) const { return m_ArenaRecords[arena]; }
 		bool HasDoubleSidedMaterials() const { return m_DoubleSidedMaterials > 0; }
+		// Whether a material slot's flags say box-projected (RenderData::c_CullMaterialBoxProjected): the GPU-driven path makes
+		// the box buckets only then.
+		bool HasBoxProjectedMaterials() const { return m_BoxProjectedMaterials > 0; }
 		bool HasAlphaMaskedMaterials() const { return m_AlphaMaskedMaterials > 0; }
 		// The material slots whose flags say transparent, in no order: the GPU's culling leaves their instances to the CPU.
 		std::span<const uint32_t> GetTransparentMaterialSlots() const { return m_TransparentSlots; }
@@ -301,6 +304,7 @@ namespace Strata
 		std::vector<std::array<uint32_t, MaterialGPU::c_TextureMapCount>> m_MaterialTexturePositions;
 		std::unordered_map<AssetHandle, std::vector<uint32_t>> m_TextureUsers; // Texture -> material slots naming it
 		uint32_t m_DoubleSidedMaterials = 0;
+		uint32_t m_BoxProjectedMaterials = 0;
 		uint32_t m_AlphaMaskedMaterials = 0;
 		std::vector<uint32_t> m_TransparentSlots;
 		std::vector<uint32_t> m_TransparentPositions; // Per material slot: its place in m_TransparentSlots (~0: not listed)

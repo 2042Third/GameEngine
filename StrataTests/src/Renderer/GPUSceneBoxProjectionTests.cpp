@@ -521,4 +521,52 @@ TEST_SUITE("GPU.SceneRenderer.BoxProjection")
 		AssetManager::SetActive(nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
+
+	TEST_CASE("Box-projected draws take pipelines of their own, and opaque shadow casters stay together")
+	{
+		// The pixel shaders' box specialization keeps the box's code out of every other draw, which would cost them registers: a
+		// box-projected cube and a mesh-projected one of the same mesh draw apart even where batches cross materials, on both
+		// paths. Opaque casters run no pixel shader: their shadow draws stay one.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		const AssetHandle texture = AddQuadrantTexture(assets);
+		const AssetHandle meshMaterial = AddUnlitMaterial(assets, texture, MaterialUVProjection::Mesh);
+		const AssetHandle otherMeshMaterial = AddUnlitMaterial(assets, texture, MaterialUVProjection::Mesh, glm::vec2(2.0f));
+		const AssetHandle boxMaterial = AddUnlitMaterial(assets, texture, MaterialUVProjection::BoxObject);
+
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 8.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+		const auto counts = [&](AssetHandle secondMaterial, GPUDrivenMode mode)
+		{
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			AddSun(scene, glm::normalize(glm::vec3(-0.3f, -1.0f, -0.4f)), 3.0f);
+			AddBox(scene, meshMaterial, glm::vec3(-1.5f, 0.0f, 0.0f), glm::vec3(1.0f));
+			AddBox(scene, secondMaterial, glm::vec3(1.5f, 0.0f, 0.0f), glm::vec3(1.0f));
+			SceneRendererSpecification specification = ExactSpecification();
+			specification.GPUDriven = mode;
+			specification.BatchAcrossMaterials = true;
+			specification.CacheShadowCascades = false; // Every frame draws its cascades
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			for (int frame = 0; frame < 3; frame++)
+				RenderToImage(renderer, scene, camera);
+			REQUIRE(renderer.GetStats().GPUDriven == (mode == GPUDrivenMode::Auto));
+			const DrawnCounts drawn = GetDrawnCounts(renderer);
+			CHECK(drawn.Instances == 2);
+			return drawn;
+		};
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Auto, GPUDrivenMode::Off })
+		{
+			CAPTURE(mode == GPUDrivenMode::Auto);
+			const DrawnCounts meshOnly = counts(otherMeshMaterial, mode);
+			const DrawnCounts withBox = counts(boxMaterial, mode);
+			CHECK(meshOnly.Draws == 1);
+			CHECK(withBox.Draws == 2);
+			CHECK(meshOnly.ShadowDraws > 0);
+			CHECK(withBox.ShadowDraws == meshOnly.ShadowDraws);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
 }
