@@ -153,6 +153,34 @@ namespace Strata
 		AddCircle(center, axisU, axisV, radius, PackColor(color), depth, segments);
 	}
 
+	void DebugDraw::Arc(const glm::vec3& center, const glm::vec3& normal, const glm::vec3& from, float radius, float startAngle, float endAngle,
+		const glm::vec4& color, DebugDrawDepth depth, uint32_t segments)
+	{
+		const float normalLength = glm::length(normal);
+		if (!(normalLength > 1e-6f) || !(radius > 0.0f) || !std::isfinite(radius) || !std::isfinite(startAngle) || !std::isfinite(endAngle))
+			return;
+		const glm::vec3 axis = normal / normalLength;
+		const glm::vec3 inPlane = from - axis * glm::dot(from, axis);
+		const float inPlaneLength = glm::length(inPlane);
+		const float span = std::min(endAngle - startAngle, glm::two_pi<float>());
+		if (!(inPlaneLength > 1e-6f) || !(span > 0.0f))
+			return;
+		// Rotating u by an angle about the axis (right-handed) gives u cos + (axis x u) sin.
+		const glm::vec3 axisU = inPlane / inPlaneLength;
+		const glm::vec3 axisV = glm::cross(axis, axisU);
+		segments = std::clamp(segments, c_MinSegments, c_MaxSegments);
+		const uint32_t count = std::max(1u, static_cast<uint32_t>(std::ceil(static_cast<float>(segments) * span / glm::two_pi<float>())));
+		const uint32_t packed = PackColor(color);
+		const auto point = [&](float angle) { return center + (axisU * std::cos(angle) + axisV * std::sin(angle)) * radius; };
+		glm::vec3 previous = point(startAngle);
+		for (uint32_t segment = 1; segment <= count; segment++)
+		{
+			const glm::vec3 next = point(startAngle + span * static_cast<float>(segment) / static_cast<float>(count));
+			AddLine(previous, next, packed, depth);
+			previous = next;
+		}
+	}
+
 	void DebugDraw::Sphere(const glm::vec3& center, float radius, const glm::vec4& color, DebugDrawDepth depth, uint32_t segments)
 	{
 		if (!(radius > 0.0f) || !std::isfinite(radius))

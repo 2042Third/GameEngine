@@ -425,7 +425,7 @@ namespace Strata
 			options.GridPlane = view.GridPlane;
 			options.GridFadeDistance = view.GridFadeDistance;
 			options.GridBehindScene = view.GridBehindScene;
-			// The selection's subtrees: outlined, and the entities whose colliders and light ranges are drawn.
+			// The selection's subtrees: outlined, and the entities whose colliders, light ranges and joints are drawn.
 			if (settings.ShowSelectionOutline || settings.ShowSceneGizmos)
 				UpdateSelectionSubtrees(context, scene);
 			if (settings.ShowSelectionOutline)
@@ -441,6 +441,9 @@ namespace Strata
 				// Light ranges only for the selection: the spheres of many lights would cover the scene.
 				gizmos.AllLightRanges = false;
 				gizmos.LightRangeEntities = m_Outlined;
+				// Every joint's anchor, and the whole gizmo of the selection's joints and of the joints of selected bodies.
+				gizmos.AllJoints = false;
+				gizmos.JointEntities = m_Outlined;
 				// Shapes out of view or far away are left out; small ones become icons.
 				const glm::mat4 inverseView = glm::inverse(view.Camera.View);
 				SceneGizmoView gizmoView;

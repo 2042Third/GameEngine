@@ -47,71 +47,77 @@ namespace Strata
 			return true;
 		}
 
-		bool BoxColliderGizmo(const entt::registry&, entt::entity, const void* component, const glm::mat4& world, ComponentGizmoShape& outShape)
+		bool BoxColliderGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
-			const BoxColliderComponent& collider = *static_cast<const BoxColliderComponent*>(component);
+			const BoxColliderComponent& collider = *static_cast<const BoxColliderComponent*>(context.Component);
+			glm::mat4 frame(1.0f);
 			glm::vec3 scale(1.0f);
-			if (!GetColliderFrame(world, collider.Offset, outShape.Transform, scale))
+			ComponentGizmoShape* shape = nullptr;
+			if (!GetColliderFrame(context.World, collider.Offset, frame, scale) || !(shape = outShapes.Add(ComponentGizmoShape::Kind::Box)))
 				return false;
-			outShape.Type = ComponentGizmoShape::Kind::Box;
-			outShape.HalfExtents = collider.HalfExtents * scale;
+			shape->Transform = frame;
+			shape->HalfExtents = collider.HalfExtents * scale;
 			return true;
 		}
 
-		bool SphereColliderGizmo(const entt::registry&, entt::entity, const void* component, const glm::mat4& world, ComponentGizmoShape& outShape)
+		bool SphereColliderGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
-			const SphereColliderComponent& collider = *static_cast<const SphereColliderComponent*>(component);
+			const SphereColliderComponent& collider = *static_cast<const SphereColliderComponent*>(context.Component);
+			glm::mat4 frame(1.0f);
 			glm::vec3 scale(1.0f);
-			if (!GetColliderFrame(world, collider.Offset, outShape.Transform, scale))
+			ComponentGizmoShape* shape = nullptr;
+			if (!GetColliderFrame(context.World, collider.Offset, frame, scale) || !(shape = outShapes.Add(ComponentGizmoShape::Kind::Sphere)))
 				return false;
-			outShape.Type = ComponentGizmoShape::Kind::Sphere;
-			outShape.Radius = collider.Radius * std::max({ scale.x, scale.y, scale.z });
+			shape->Transform = frame;
+			shape->Radius = collider.Radius * std::max({ scale.x, scale.y, scale.z });
 			return true;
 		}
 
-		bool CapsuleColliderGizmo(const entt::registry&, entt::entity, const void* component, const glm::mat4& world, ComponentGizmoShape& outShape)
+		bool CapsuleColliderGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
-			const CapsuleColliderComponent& collider = *static_cast<const CapsuleColliderComponent*>(component);
+			const CapsuleColliderComponent& collider = *static_cast<const CapsuleColliderComponent*>(context.Component);
+			glm::mat4 frame(1.0f);
 			glm::vec3 scale(1.0f);
-			if (!GetColliderFrame(world, collider.Offset, outShape.Transform, scale))
+			ComponentGizmoShape* shape = nullptr;
+			if (!GetColliderFrame(context.World, collider.Offset, frame, scale) || !(shape = outShapes.Add(ComponentGizmoShape::Kind::Capsule)))
 				return false;
-			outShape.Type = ComponentGizmoShape::Kind::Capsule;
-			outShape.Radius = collider.Radius * std::max(scale.x, scale.z);
-			outShape.HalfHeight = collider.HalfHeight * scale.y;
+			shape->Transform = frame;
+			shape->Radius = collider.Radius * std::max(scale.x, scale.z);
+			shape->HalfHeight = collider.HalfHeight * scale.y;
 			return true;
 		}
 
 		// The bounds of the collider's mesh, or of the Mesh Renderer's when it names none.
-		bool MeshColliderGizmo(const entt::registry& registry, entt::entity entity, const void* component, const glm::mat4& world, ComponentGizmoShape& outShape)
+		bool MeshColliderGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
-			const MeshColliderComponent& collider = *static_cast<const MeshColliderComponent*>(component);
+			const MeshColliderComponent& collider = *static_cast<const MeshColliderComponent*>(context.Component);
 			AssetHandle mesh = collider.Mesh;
 			if (!mesh.IsValid())
 			{
-				const MeshRendererComponent* renderer = registry.try_get<MeshRendererComponent>(entity);
+				const MeshRendererComponent* renderer = context.Registry.try_get<MeshRendererComponent>(context.Entity);
 				mesh = renderer ? renderer->Mesh : AssetHandle::Null();
 			}
-			if (!mesh.IsValid())
+			ComponentGizmoShape* shape = nullptr;
+			if (!mesh.IsValid() || !(shape = outShapes.Add(ComponentGizmoShape::Kind::MeshBounds)))
 				return false;
-			outShape.Type = ComponentGizmoShape::Kind::MeshBounds;
-			outShape.Transform = world;
-			outShape.Mesh = mesh;
+			shape->Transform = context.World;
+			shape->Mesh = mesh;
 			return true;
 		}
 
 		// A character controller's capsule stands upright on the entity's origin, whatever the entity's rotation and scale.
-		bool CharacterControllerGizmo(const entt::registry&, entt::entity, const void* component, const glm::mat4& world, ComponentGizmoShape& outShape)
+		bool CharacterControllerGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
-			const CharacterControllerComponent& controller = *static_cast<const CharacterControllerComponent*>(component);
+			const CharacterControllerComponent& controller = *static_cast<const CharacterControllerComponent*>(context.Component);
 			const float height = std::abs(controller.Height);
 			const float radius = std::min(std::abs(controller.Radius), height * 0.5f);
-			if (!std::isfinite(height) || !std::isfinite(radius))
+			ComponentGizmoShape* shape = nullptr;
+			if (!std::isfinite(height) || !std::isfinite(radius) || !(shape = outShapes.Add(ComponentGizmoShape::Kind::Capsule)))
 				return false;
-			const glm::vec3 center = glm::vec3(world[3]) + glm::vec3(0.0f, height * 0.5f, 0.0f);
-			outShape.Type = ComponentGizmoShape::Kind::Capsule;
-			outShape.Transform = glm::translate(glm::mat4(1.0f), center);
-			outShape.Radius = radius;
-			outShape.HalfHeight = height * 0.5f - radius;
+			const glm::vec3 center = glm::vec3(context.World[3]) + glm::vec3(0.0f, height * 0.5f, 0.0f);
+			shape->Transform = glm::translate(glm::mat4(1.0f), center);
+			shape->Radius = radius;
+			shape->HalfHeight = height * 0.5f - radius;
 			return true;
 		}
 

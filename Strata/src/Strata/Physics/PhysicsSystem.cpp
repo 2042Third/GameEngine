@@ -66,11 +66,15 @@ namespace Strata
 		m_Scene.RegisterService<IPhysicsCapacity>(*this);
 		m_Scene.RegisterService<IPhysicsDiagnostics>(*this);
 		m_Scene.RegisterService<IJointControl>(*this);
+		m_Scene.GetRegistry().ctx().insert_or_assign(PhysicsJointGizmoSource { this });
 	}
 
 	PhysicsSystem::~PhysicsSystem()
 	{
 		OnRuntimeStop();
+		entt::registry& registry = m_Scene.GetRegistry();
+		if (const PhysicsJointGizmoSource* source = registry.ctx().find<PhysicsJointGizmoSource>(); source && source->System == this)
+			registry.ctx().erase<PhysicsJointGizmoSource>();
 		m_Scene.UnregisterService<IJointControl>(*this);
 		m_Scene.UnregisterService<IPhysicsDiagnostics>(*this);
 		m_Scene.UnregisterService<IPhysicsCapacity>(*this);
@@ -696,6 +700,16 @@ namespace Strata
 	{
 		ApplyPendingChanges();
 		return m_World ? m_World->GetJointFrames(joint) : std::nullopt;
+	}
+
+	std::optional<PhysicsJointReading> PhysicsSystem::PeekJointState(entt::entity joint) const
+	{
+		return m_World ? m_World->GetJointState(Entity(joint, &m_Scene)) : std::nullopt;
+	}
+
+	std::optional<PhysicsJointFrames> PhysicsSystem::PeekJointFrames(entt::entity joint) const
+	{
+		return m_World ? m_World->GetJointFrames(Entity(joint, &m_Scene)) : std::nullopt;
 	}
 
 	bool PhysicsSystem::BreakJoint(Entity joint)

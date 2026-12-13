@@ -1,6 +1,7 @@
 #include "stpch.h"
 #include "Strata/Physics/PhysicsJointComponents.h"
 
+#include "Strata/Physics/PhysicsJointGizmos.h"
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Reflection/PropertyOptions.h"
 
@@ -69,6 +70,7 @@ namespace Strata
 	{
 		{
 			auto builder = ComponentRegistry::Register<FixedJointComponent>("FixedJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Fixed));
 			builder.DisplayName("Fixed Joint")
 				.Description("Welds Body B to Body A at the joint entity's pose, rigidly or, with stiffness, like a spring");
 			AddCommonJointProperties(builder);
@@ -84,6 +86,7 @@ namespace Strata
 
 		{
 			auto builder = ComponentRegistry::Register<HingeJointComponent>("HingeJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Hinge));
 			builder.DisplayName("Hinge Joint")
 				.Description("Body B turns about the joint entity's local Y axis on Body A: a door, a lever, a wheel on an axle");
 			AddCommonJointProperties(builder);
@@ -110,6 +113,7 @@ namespace Strata
 
 		{
 			auto builder = ComponentRegistry::Register<SliderJointComponent>("SliderJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Slider));
 			builder.DisplayName("Slider Joint")
 				.Description("Body B slides along the joint entity's local Y axis on Body A without turning: a lift, a sliding door, a piston");
 			AddCommonJointProperties(builder);
@@ -136,6 +140,7 @@ namespace Strata
 
 		{
 			auto builder = ComponentRegistry::Register<BallJointComponent>("BallJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Ball));
 			builder.DisplayName("Ball Joint")
 				.Description("Body B turns about the joint entity's position on Body A, within a cone around local Y and a twist about it: a chain "
 					"link, a shoulder");
@@ -159,6 +164,7 @@ namespace Strata
 
 		{
 			auto builder = ComponentRegistry::Register<DistanceJointComponent>("DistanceJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Distance));
 			builder.DisplayName("Distance Joint")
 				.Description("Keeps the joint entity's position on Body A and Anchor B on Body B at a length: a rod, a rope or a spring");
 			AddCommonJointProperties(builder);
@@ -184,6 +190,7 @@ namespace Strata
 
 		{
 			auto builder = ComponentRegistry::Register<WheelJointComponent>("WheelJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Wheel));
 			builder.DisplayName("Wheel Joint")
 				.Description("Body B, a wheel, spins about the joint entity's local X axis (the axle) on Body A, the chassis, with suspension along "
 					"local Y and optional steering about it");
@@ -223,6 +230,7 @@ namespace Strata
 
 		{
 			auto builder = ComponentRegistry::Register<MotorJointComponent>("MotorJoint");
+			builder.Gizmo(ComponentGizmoGroup::Joint, GetJointGizmo(PhysicsJointType::Motor));
 			builder.DisplayName("Motor Joint")
 				.Description("Drives Body B to the joint entity's pose on Body A with springs, and to velocities relative to Body A: a platform "
 					"that can be pushed, a hovering crate, a powered arm");

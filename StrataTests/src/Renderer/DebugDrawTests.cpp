@@ -16,6 +16,7 @@
 	#include "Strata/Renderer/Mesh.h"
 #endif
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -295,6 +296,35 @@ TEST_SUITE("Renderer.DebugDraw")
 		CHECK(debugDraw.GetLineCount() == lineCount);
 	}
 #endif
+
+	TEST_CASE("Arcs turn right-handed about their normal from their start direction, in a full circle's segments")
+	{
+		DebugDraw debugDraw;
+		const glm::vec3 center(1.0f, 2.0f, 3.0f);
+		// A quarter turn about +Y from +X ends at -Z: 8 of a circle's 32 segments.
+		debugDraw.Arc(center, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f, 0.5f, 0.0f), 2.0f, 0.0f, glm::half_pi<float>(), glm::vec4(1.0f));
+		REQUIRE(debugDraw.GetLineCount() == 8);
+		const std::span<const DebugLineVertex> arc = debugDraw.GetLines(DebugDrawDepth::Tested);
+		CHECK(glm::length(arc.front().Position - (center + glm::vec3(2.0f, 0.0f, 0.0f))) < 1e-4f);
+		CHECK(glm::length(arc.back().Position - (center + glm::vec3(0.0f, 0.0f, -2.0f))) < 1e-4f);
+		CHECK(MinDistance(arc, center) == doctest::Approx(2.0f));
+		CHECK(MaxDistance(arc, center) == doctest::Approx(2.0f));
+		for (size_t index = 1; index + 1 < arc.size(); index += 2)
+			CHECK(glm::length(arc[index].Position - arc[index + 1].Position) < 1e-5f); // Connected
+
+		// Spans beyond a turn draw one turn; empty spans, degenerate axes and non-finite values draw nothing.
+		debugDraw.Clear();
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, -10.0f, 10.0f, glm::vec4(1.0f));
+		CHECK(debugDraw.GetLineCount() == 32);
+		debugDraw.Clear();
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 1.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 1.0f, 0.5f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 0.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 3.0f, 0.0f), 1.0f, 0.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 0.0f, std::numeric_limits<float>::infinity(), glm::vec4(1.0f));
+		CHECK(debugDraw.IsEmpty());
+	}
 
 	TEST_CASE("Circles close exactly on points from the unit circle tables")
 	{

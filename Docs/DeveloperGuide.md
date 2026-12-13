@@ -3348,6 +3348,15 @@ wheel's suspension and steering run along it and the wheel spins about local X);
 - `physics.stats`' `joints` and `PhysicsStats::Joints` count them by state, with the grabs, creations and in-place edits.
   Tests: `Physics.Joints`, `Physics.Joints.Breaking`, `Physics.Joints.Determinism`, `Physics.Joints.Grab`; the feature
   scene's joint rig (every type, and a weld that breaks at its first step).
+- **Gizmos** (`Physics/PhysicsJointGizmos.cpp`, group `ComponentGizmoGroup::Joint`). Every joint shows a marker at its
+  anchor; listed joints (`SceneGizmoSettings::JointEntities` or `AllJoints`) and the joints of listed bodies also show a
+  line to each body's center of mass (body B's in the second shade) and their type's shape, sized by half the distance to
+  body B (0.15 to 1 m): a hinge's axis, limit arc and needle (frame B's X), a slider's segment with end ticks, a ball's
+  cone (up to a half turn) and twist arc, a distance joint's segment with its length marks, a wheel's suspension,
+  steering arc and axle, a motor's target axes. While physics runs they draw from the live frames
+  (`PhysicsJointGizmoSource` in the registry's context, `PhysicsSystem::PeekJointState` and `PeekJointFrames`, which apply
+  no pending changes), so the arc stays with body A and the needle turns with body B; broken joints and joints waiting
+  for their bodies show in the warning color. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
 - **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
   colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
   it lowered. Properties added to a component, as this one, are no override of a prefab whose document predates them
@@ -9158,15 +9167,19 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   selection outline (from the entity-ID buffer, so alpha-blended surfaces get none; glass writes its ids and is
   outlined) and `DebugDraw` line
   lists, depth-tested against the scene or always on top. Fill a `DebugDraw` each frame (gameplay
-  debugging, or `DrawSceneGizmos` for light, camera and collider shapes) and pass it to `Render`. Collider shapes come
-  from the components' registrations (`ComponentInfoBuilder::Gizmo`, `Reflection/ComponentGizmo.h`: a function of the
-  component's module fills a box, sphere, capsule or mesh-bounds shape), so the renderer draws physics' colliders and a
+  debugging, or `DrawSceneGizmos` for light, camera, collider and joint shapes) and pass it to `Render`. Collider and
+  joint shapes come from the components' registrations (`ComponentInfoBuilder::Gizmo`, `Reflection/ComponentGizmo.h`: a
+  function of the component's module adds up to eight shapes, boxes, spheres, capsules, mesh bounds, segments, arcs,
+  arrows, cones and points, in its group's primary, secondary or warning color, and may look ids up and ask whether the
+  entity's whole gizmo is wanted through `ComponentGizmoScene`), so the renderer draws physics' colliders and joints and a
   game's components without naming their types. Give
   `DrawSceneGizmos` the view (`SceneGizmoSettings::View`): it then leaves out shapes outside it or beyond `MaxDistance`
   and draws lights and cameras whose shapes would be smaller than `MinShapePixels` on screen as icons of `IconPixels`,
   so thousands of lights cost what is near and in view; colliders can be limited to a list (the editor: the selection,
   unless `ViewportSettings::AllColliders`), and so can the range spheres and cones of lights (`AllLightRanges`,
-  `LightRangeEntities`; the editor shows the selection's only, the others as icons). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
+  `LightRangeEntities`; the editor shows the selection's only, the others as icons) and the whole joint gizmos
+  (`AllJoints`, `JointEntities`; the editor: the selection's subtrees and the joints of selected bodies, the others as
+  their anchor marker). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
   entities' pixels in the entity-ID buffer are blended with their color and no other pixel changes (debug views such as
   the editor's streaming, LOD and mip views). The motion view (`ShowMotionVectors`, `Overlay/MotionView.frag`, the
   editor's `motion` debug view) comes before them: each pixel's motion as a color (hue the direction, strength the speed,

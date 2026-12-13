@@ -31,6 +31,15 @@ namespace Strata
 		Scope<PhysicsWorld> World;
 	};
 
+	class PhysicsSystem;
+
+	// Where the joint gizmos (PhysicsJointGizmos.h) read the live joints: the scene registry's context holds one while the
+	// scene has a PhysicsSystem.
+	struct PhysicsJointGizmoSource
+	{
+		const PhysicsSystem* System = nullptr;
+	};
+
 	// Rigid body physics for a running scene (Play and Simulate modes).
 	//
 	// The simulation (a PhysicsWorld, see there for how components map to bodies) is created when the scene starts running
@@ -88,6 +97,10 @@ namespace Strata
 		// The simulation backing this system; nullptr while not running or while the scene has no physics components.
 		PhysicsWorld* GetWorld() { return m_World.get(); }
 		const PhysicsWorld* GetWorld() const { return m_World.get(); }
+		// A joint's state and frames as of the last update, for drawing (GetJointState and GetJointFrames without applying
+		// the pending changes first).
+		std::optional<PhysicsJointReading> PeekJointState(entt::entity joint) const;
+		std::optional<PhysicsJointFrames> PeekJointFrames(entt::entity joint) const;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Collision events (ICollisionEventSource)

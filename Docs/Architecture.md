@@ -4019,7 +4019,8 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   to a bound of frames each, polls a `TextureReadback`, encodes the PNG on a worker and saves on an I/O
   thread (`EditorViewportCommands.cpp`). The scene gizmos draw the range
   spheres and cones of the selection's lights only (`SceneGizmoSettings::AllLightRanges` off, the selection's subtrees as
-  `LightRangeEntities`); other lights show as their icons, so a scene full of point lights stays readable.
+  `LightRangeEntities`); other lights show as their icons, so a scene full of point lights stays readable. Joints show
+  their whole gizmo for the selection's subtrees and selected bodies (`JointEntities`), the others a marker at their anchor.
 - **Project pictures** (`Editor/ProjectThumbnail.h`). After each scene save (`EditorContext::OnSceneSaved`, from
   `SaveScene` and `SaveSceneAs`) the next frames render the saved scene from its primary camera (the editor camera without
   one) with the viewport's capture renderer, without overlays, at three times the picture's 480x270 (`c_RenderScale`: the

@@ -40,10 +40,19 @@ namespace Strata
 		// are left out (rect lights keep their outline).
 		bool AllLightRanges = true;
 		std::span<const Entity> LightRangeEntities;
+		// Joints (components whose registration gives a joint gizmo: ComponentGizmoGroup::Joint): the whole gizmo of every
+		// joint, or (false) only of the joints JointEntities lists and of those connected to a listed body (sorted by entity
+		// handle, e.g. the selection's subtrees); the others show a marker at their anchor.
+		bool Joints = true;
+		bool AllJoints = false;
+		std::span<const Entity> JointEntities;
 		float CameraAspectRatio = 16.0f / 9.0f; // Shape of the camera frustums
 		float MaxCameraFrustumLength = 10.0f;  // Camera frustums end at their far plane or this far, whichever is nearer
 		glm::vec4 CameraColor = { 0.85f, 0.85f, 0.85f, 1.0f };
 		glm::vec4 ColliderColor = { 0.3f, 1.0f, 0.45f, 1.0f };
+		glm::vec4 JointColor = { 1.0f, 0.62f, 0.15f, 1.0f };        // Anchors, axes, limits and the line to body A
+		glm::vec4 JointSecondaryColor = { 0.3f, 0.75f, 1.0f, 1.0f }; // The line to body B and the joint's live pose
+		glm::vec4 JointWarningColor = { 1.0f, 0.2f, 0.2f, 1.0f };    // Broken joints, and joints waiting for their bodies
 		DebugDrawDepth Depth = DebugDrawDepth::Tested;
 
 		// With a view, shapes outside its frustum or further than MaxDistance from it are left out, and lights and cameras
@@ -60,7 +69,7 @@ namespace Strata
 	// along the way it shines, and the sphere they reach where ranges show), cameras (their view frustum), and the
 	// components whose registration gives a collider gizmo (ComponentInfoBuilder::Gizmo with ComponentGizmoGroup::Collider:
 	// physics' colliders and character controller, a game's own), in the shapes their modules compute, type by type in
-	// registration order. Physics' collider shapes follow the entity's scale like rigid bodies do: box extents per axis,
+	// registration order, and those with a joint gizmo (ComponentGizmoGroup::Joint: physics' joints) in the joint colors. Physics' collider shapes follow the entity's scale like rigid bodies do: box extents per axis,
 	// sphere radius by the largest axis, capsule radius by the larger of X and Z and its height by Y; mesh colliders show the
 	// bounds of their mesh once it is loaded (gizmos never request assets); a character controller's capsule stands
 	// upright on the entity's origin, unscaled. Light shapes use the light's color. Reads the cached world transforms: call
