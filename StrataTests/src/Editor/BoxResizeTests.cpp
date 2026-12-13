@@ -12,6 +12,7 @@
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Physics/PhysicsSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneSerializer.h>
@@ -432,6 +433,24 @@ TEST_SUITE("Editor.Shaping.BoxResize")
 		REQUIRE(end);
 		CHECK(glm::length(end->Point - glm::vec3(0.0f, 2.5f, 0.0f)) == doctest::Approx(1.0f).epsilon(1e-3));
 		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("A decal is measured by its box, and its top face moves while its bottom stays")
+	{
+		Scene scene;
+		Entity decal = CreateEntity(scene, "Decal", glm::vec3(1.0f, 2.0f, 3.0f));
+		decal.AddComponent<DecalComponent>().Size = glm::vec3(2.0f, 1.0f, 4.0f);
+		const AABB bounds = BoxResize::GetLocalBounds(scene, decal);
+		REQUIRE(bounds.IsValid());
+		CHECK(Near(bounds.Min, glm::vec3(-1.0f, -0.5f, -2.0f)));
+		CHECK(Near(bounds.Max, glm::vec3(1.0f, 0.5f, 2.0f)));
+		const BoxResize::Layout layout = Measure(scene, { decal });
+		Resize(scene, layout, 1, BoxResize::Side::Max, BoxResize::Target { 3.0f, 0.0f });
+		// The box is 3 m deep from its old bottom face (y 1.5): its scale grew and its center rose, its size stayed.
+		const glm::mat4 world = scene.GetWorldTransform(decal);
+		CHECK(glm::length(glm::vec3(world[1])) * decal.GetComponent<DecalComponent>().Size.y == doctest::Approx(3.0f).epsilon(1e-5));
+		CHECK(glm::vec3(world * glm::vec4(0.0f, -0.5f, 0.0f, 1.0f)).y == doctest::Approx(1.5f).epsilon(1e-5));
+		CHECK(decal.GetComponent<DecalComponent>().Size == glm::vec3(2.0f, 1.0f, 4.0f));
 	}
 
 	TEST_CASE("A box as a change of size leaves it: the moved faces only, without measuring again")
