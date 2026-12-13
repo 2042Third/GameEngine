@@ -61,9 +61,12 @@ namespace Strata
 
 	std::string ViewportRuler::GetDetailText() const
 	{
+		// The height as "rise" and the horizontal as "run", words that mean the same in every axis convention (a Blender user's
+		// Z is Strata's Y); the run's parts along the world's X and Z after it.
 		const glm::vec3 delta = End - Start;
-		return fmt::format("dx {}  dy {}  dz {}  slope {:.1f}\xc2\xb0", FormatMeters(delta.x), FormatMeters(delta.y), FormatMeters(delta.z),
-			GetSlopeDegrees());
+		const float run = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+		return fmt::format("rise {}  run {} (x {}, z {})  slope {:.1f}\xc2\xb0", FormatMeters(delta.y), FormatMeters(run), FormatMeters(delta.x),
+			FormatMeters(delta.z), GetSlopeDegrees());
 	}
 
 	nlohmann::json ViewportRuler::ToJson() const

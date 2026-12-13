@@ -9,6 +9,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
+#include "Editor/KeymapHints.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/ViewportRuler.h"
 #include "Editor/ViewportToolSettings.h"
@@ -16,6 +17,7 @@
 #include "Panels/ViewportPanel.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
+#include "UI/KeymapInput.h"
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
@@ -26,6 +28,7 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <array>
 #include <cmath>
@@ -175,16 +178,18 @@ TEST_SUITE("Editor.Shaping.Ruler")
 		CHECK(level.GetLength() == doctest::Approx(4.0f));
 		CHECK(level.GetLengthText() == "4.00 m");
 		CHECK(level.GetSlopeDegrees() == doctest::Approx(0.0f));
-		CHECK(level.GetDetailText() == "dx 4.00  dy 0.00  dz 0.00  slope 0.0\xc2\xb0");
+		CHECK(level.GetDetailText() == "rise 0.00  run 4.00 (x 4.00, z 0.00)  slope 0.0\xc2\xb0");
 		// A ramp rising 1 over 1: 45 degrees, whichever way it is measured; runs are signed.
 		const ViewportRuler ramp { glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f) };
 		CHECK(ramp.GetSlopeDegrees() == doctest::Approx(45.0f));
 		CHECK(ramp.GetLengthText() == "1.41 m");
-		CHECK(ramp.GetDetailText() == "dx 0.00  dy -1.00  dz -1.00  slope 45.0\xc2\xb0");
+		CHECK(ramp.GetDetailText() == "rise -1.00  run 1.00 (x 0.00, z -1.00)  slope 45.0\xc2\xb0");
+		// The vertical is named as the height, whatever the person's axes: a jump to a ledge 1 m up and 2.24 m away.
+		CHECK(ViewportRuler { glm::vec3(0.0f), glm::vec3(1.0f, 1.0f, -2.0f) }.GetDetailText() == "rise 1.00  run 2.24 (x 1.00, z -2.00)  slope 24.1\xc2\xb0");
 		CHECK(ViewportRuler { glm::vec3(0.0f), glm::vec3(0.0f, 2.5f, 0.0f) }.GetSlopeDegrees() == doctest::Approx(90.0f));
 		CHECK(ViewportRuler {}.GetSlopeDegrees() == 0.0f);
 		// Runs that round to nothing never read "-0.00".
-		CHECK(ViewportRuler { glm::vec3(0.0f), glm::vec3(2.0f, -0.001f, 0.0f) }.GetDetailText() == "dx 2.00  dy 0.00  dz 0.00  slope 0.0\xc2\xb0");
+		CHECK(ViewportRuler { glm::vec3(0.0f), glm::vec3(2.0f, -0.001f, 0.0f) }.GetDetailText() == "rise 0.00  run 2.00 (x 2.00, z 0.00)  slope 0.0\xc2\xb0");
 
 		std::string error;
 		const std::optional<ViewportRuler> back = ViewportRuler::FromJson(ramp.ToJson(), &error);
@@ -508,6 +513,59 @@ TEST_SUITE("Editor.UI.Shaping.Ruler")
 		CHECK(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Measure);
 	}
 
+	TEST_CASE("A view's Rulers overlay hides the rulers unless the Measure tool is on, and View > Clear Rulers removes them")
+	{
+		RulerRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Run("viewport.setSettings", { { "gizmo", "Translate" } });
+		editor.Run("viewport.addRuler", { { "start", { 0.0, 0.0, 0.0 } }, { "end", { 0.0, 2.2, 0.0 } } });
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Viewport.Ruler.0").has_value());
+		CHECK(editor.Run("viewport.getSettings")["rulers"] == true);
+
+		editor.Run("viewport.setSettings", { { "rulers", false } });
+		editor.Frames(2);
+		CHECK_FALSE(context.GetViewport().GetView(1).GetSettings().ShowRulers);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.Ruler.0").has_value());
+		// What the tool measures shows while it is on, whatever the overlay.
+		editor.Run("viewport.setSettings", { { "gizmo", "Measure" } });
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Viewport.Ruler.0").has_value());
+		editor.Run("viewport.setSettings", { { "gizmo", "Translate" }, { "rulers", true } });
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Viewport.Ruler.0").has_value());
+
+		// View > Clear Rulers, offered while there are any.
+		REQUIRE(editor.Click("Menu.View"));
+		REQUIRE(UI::ItemProbe::Find("Menu.View.ClearRulers").has_value());
+		REQUIRE(UI::ItemProbe::Find("Menu.View.ClearRulers")->Enabled);
+		REQUIRE(editor.Click("Menu.View.ClearRulers"));
+		editor.Frames(2);
+		CHECK(context.GetViewport().GetRulers().empty());
+		REQUIRE(editor.Click("Menu.View"));
+		CHECK_FALSE(UI::ItemProbe::Find("Menu.View.ClearRulers")->Enabled);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(1);
+	}
+
+	TEST_CASE("The Measure tool's hint names the way back to Move and shortens in a narrow view; the status bar shows its keys")
+	{
+		RulerRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		editor.Run("viewport.setSettings", { { "gizmo", "Measure" } });
+		rig.MoveMouse(rig.ToScreen(rig.GetCenter() + glm::vec3(2.0f, -1.0f, 0.0f)), 2);
+		const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("Viewport.MeasureHint");
+		REQUIRE(hint.has_value());
+		const char* move = KeymapInput::GetShortcutText(KeymapActions::c_GizmoMove);
+		REQUIRE(move);
+		CHECK(hint->Text.find(fmt::format("({}: back to Move)", move)) != std::string::npos);
+		CHECK(editor.Layer->FindKeymapHintArea() == KeymapHintArea::Measure);
+		CHECK(KeymapHints::Build(KeymapInput::GetKeymap(), KeymapHintArea::Measure).front().ends_with("Snap the ends"));
+	}
+
 	TEST_CASE("A ruler's label fits its text at every UI scale")
 	{
 		// The label's box at 150% is 1.5 times as wide as at 100%: its smaller detail line is measured at the size it is drawn.
@@ -521,8 +579,35 @@ TEST_SUITE("Editor.UI.Shaping.Ruler")
 			const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Ruler.0");
 			REQUIRE(label.has_value());
 			widths[index] = label->Max.x - label->Min.x;
+			// Wide enough for its detail line, drawn at 0.85 of the text height.
+			const std::string detail = ViewportRuler { glm::vec3(0.0f), glm::vec3(1.7f, 0.0f, 4.18f) }.GetDetailText();
+			float detailWidth = 0.0f;
+			rig.GetEditor().FrameWith([&]()
+			{
+				detailWidth = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize() * 0.85f, std::numeric_limits<float>::max(), 0.0f, detail.c_str()).x;
+			});
+			CHECK(detailWidth > 0.0f);
+			CHECK(widths[index] >= detailWidth);
 		}
 		CHECK(widths[1] / widths[0] == doctest::Approx(1.5f).epsilon(0.08));
+
+		// A short slanted ruler: its label sits below its end ticks, never over them.
+		RulerRig rig;
+		const glm::vec3 start(0.0f, 0.0f, 0.0f);
+		const glm::vec3 end(0.3f, 0.3f, 0.0f);
+		rig.GetEditor().Run("viewport.addRuler", { { "start", { start.x, start.y, start.z } }, { "end", { end.x, end.y, end.z } } });
+		rig.GetEditor().Frames(2);
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Ruler.0");
+		REQUIRE(label.has_value());
+		// The label is two lines (the length, and the details at 0.85 of its size): a text height is at most its height / 1.85.
+		const float font = (label->Max.y - label->Min.y) / 1.85f;
+		const float reach = font * ViewportMeasureTool::c_TickInFontSizes;
+		for (const glm::vec3& point : { start, end })
+		{
+			const glm::vec2 screen = rig.ToScreen(point);
+			if (screen.x + reach >= label->Min.x && screen.x - reach <= label->Max.x)
+				CHECK(label->Min.y >= screen.y + reach);
+		}
 	}
 
 	TEST_CASE("Each scene gets its rulers back when it opens again")

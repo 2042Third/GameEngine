@@ -26,6 +26,7 @@
 #include "Panels/SceneHierarchyPanel.h"
 #include "Panels/StreamingPanel.h"
 #include "Panels/ViewportGizmoTool.h"
+#include "Panels/ViewportMeasureTool.h"
 #include "Panels/ViewportModalTool.h"
 #include "Panels/ViewportPanel.h"
 #include "Panels/ViewportResizeTool.h"
@@ -2060,6 +2061,13 @@ namespace Strata
 			}
 			if (ImGui::MenuItem("Reset Layout"))
 				m_ResetLayout = true;
+			ImGui::Separator();
+			// The Measure tool's rulers stay until cleared: here in every keymap (the Scene view's tool menu has it too).
+			const bool rulers = !m_Context.GetViewport().GetRulers().empty();
+			if (ImGui::MenuItem("Clear Rulers", nullptr, false, rulers))
+				RunEditorCommand(m_Context, m_Commands, "viewport.clearRulers", nlohmann::json::object());
+			ImGui::SetItemTooltip("Remove the edited scene's rulers (the Measure tool's); a view's menu hides them instead (Rulers)");
+			UI::ItemProbe::Record("Menu.View.ClearRulers", rulers);
 			ImGui::EndMenu();
 		}
 
@@ -2433,6 +2441,8 @@ namespace Strata
 						return KeymapHintArea::GizmoDrag;
 					if (dynamic_cast<const ViewportResizeTool*>(tool.get()))
 						return KeymapHintArea::ResizeDrag;
+					if (dynamic_cast<const ViewportMeasureTool*>(tool.get()))
+						return KeymapHintArea::Measure;
 				}
 			}
 			// A box being dragged (or Blender's B waiting): its modifiers and the way out.
@@ -2455,6 +2465,9 @@ namespace Strata
 			// The view under the mouse: a locked one pans where the others orbit and fly.
 			const ViewportPanel* view = m_Panels.Get<ViewportPanel>(EditorPanels::c_Viewport);
 			const uint32_t slot = view ? view->GetHoveredSlot() : 0;
+			// The Measure tool takes the left drag: its keys, not selection's.
+			if (m_Context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Measure && !KeymapInput::IsDragging(KeymapActions::c_Fly))
+				return KeymapHintArea::Measure;
 			if (slot != 0 && m_Context.GetViewport().GetView(slot).GetCamera().IsRotationLocked())
 				return KeymapHintArea::SceneViewLocked;
 			return KeymapInput::IsDragging(KeymapActions::c_Fly) ? KeymapHintArea::SceneViewFlying : KeymapHintArea::SceneView;

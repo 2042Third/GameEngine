@@ -81,6 +81,13 @@ namespace Strata
 				{ "Cancel", { c_CancelOperation } },
 				{ "Invert snapping", { c_SnapInvert } },
 				{ "Snap to surfaces", { c_SnapSurface } } };
+			// A left drag measures (the view's own hint says so); the camera still moves, and the gizmo keys go back to moving.
+			static const Hint s_Measure[] = {
+				{ "Snap the ends", { c_SnapInvert } },
+				{ "Cancel", { c_CancelOperation } },
+				{ "Orbit", { c_Orbit } },
+				{ "Pan", { c_Pan } },
+				{ "Gizmo", { c_GizmoMove, c_GizmoRotate, c_GizmoScale } } };
 			static const Hint s_GameView[] = {
 				{ "Leave the game", { c_ReleaseGameInput } } };
 			static const Hint s_Hierarchy[] = {
@@ -111,6 +118,7 @@ namespace Strata
 				case KeymapHintArea::ModalTransform:  return s_ModalTransform;
 				case KeymapHintArea::GizmoDrag:       return s_GizmoDrag;
 				case KeymapHintArea::ResizeDrag:      return s_ResizeDrag;
+				case KeymapHintArea::Measure:         return s_Measure;
 				case KeymapHintArea::BoxSelect:       return s_BoxSelect;
 				case KeymapHintArea::GameView:        return s_GameView;
 				case KeymapHintArea::Hierarchy:       return s_Hierarchy;

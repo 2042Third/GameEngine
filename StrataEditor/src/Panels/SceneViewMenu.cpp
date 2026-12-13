@@ -220,7 +220,7 @@ namespace Strata
 			ImGui::SeparatorText("This view shows");
 			for (const auto& [label, value, probe] : { std::tuple<const char*, bool*, const char*> { "Grid", &settings.ShowGrid, ".Grid" },
 				{ "Selection outline", &settings.ShowSelectionOutline, ".Outline" }, { "Gizmos", &settings.ShowSceneGizmos, ".Gizmos" },
-				{ "Stats", &settings.ShowStats, ".Stats" } })
+				{ "Stats", &settings.ShowStats, ".Stats" }, { "Rulers", &settings.ShowRulers, ".Rulers" } })
 			{
 				if (ImGui::MenuItem(label, nullptr, *value))
 					*value = !*value;

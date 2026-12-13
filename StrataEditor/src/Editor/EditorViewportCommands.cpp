@@ -145,6 +145,7 @@ namespace Strata
 			{ "sceneGizmos", "ShowSceneGizmos" },
 			{ "allColliders", "AllColliders" },
 			{ "stats", "ShowStats" },
+			{ "rulers", "ShowRulers" },
 			{ "previewLighting", "PreviewLighting" },
 			{ "gameUI", "ShowGameUI" },
 			{ "canvasMode", "CanvasMode" },
@@ -1191,7 +1192,7 @@ namespace Strata
 
 		registry.Register({ "viewport.getSettings",
 			"The viewport's view settings (saved with the project's editor state): which editor overlays are drawn (grid, selectionOutline, sceneGizmos, "
-			"stats; allColliders: collider shapes of every entity instead of only the selection's), previewLighting (editor views light scenes without any light of their own with a preview sun and sky), gameUI (editor views draw the "
+			"stats, rulers; allColliders: collider shapes of every entity instead of only the selection's), previewLighting (editor views light scenes without any light of their own with a preview sun and sky), gameUI (editor views draw the "
 			"game's screen-space UI, its HUD text and UI canvases, and a click selects a UI element), canvasMode (the 2D canvas mode for placing game "
 			"UI), the gizmo mode and space, whether gizmo drags snap, the snap steps, debugView (\"none\", or \"streaming\" / \"lod\" / \"mip\" / "
 			"\"motion\" / \"shadows\": the image colored by streaming state, level of detail, the mip levels textures lack, motion or shadow texels "
@@ -1222,6 +1223,7 @@ namespace Strata
 			{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
 			{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },
 			{ "stats", BoolSchema("Show frame time, draw calls and loading assets over the image") },
+			{ "rulers", BoolSchema("Draw the edited scene's rulers (viewport.addRuler); off, only while the Measure tool is on") },
 			{ "selectThrough", BoolSchema("A box drawn in the view (a left drag) also selects what lies hidden behind other things, as Blender's X-ray "
 				"select (selection.box {through})") },
 			{ "previewLighting", BoolSchema("Editor views light scenes without any light of their own (no directional, point, spot or sky light) "

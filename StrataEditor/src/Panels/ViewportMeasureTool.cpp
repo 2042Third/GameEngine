@@ -1,6 +1,7 @@
 #include "Panels/ViewportMeasureTool.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorKeymap.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorViewport.h"
@@ -168,7 +169,10 @@ namespace Strata
 		EditorContext& context = toolContext.GetEditor();
 		const bool enabled = context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Measure;
 		m_RemoveButtons.clear();
-		const std::vector<ViewportRuler>& rulers = context.GetViewport().GetRulers();
+		// The view's Rulers overlay off hides them, except while the tool is on (what it measures shows).
+		static const std::vector<ViewportRuler> s_None;
+		const bool shown = enabled || context.GetViewport().GetView(toolContext.Slot).GetSettings().ShowRulers;
+		const std::vector<ViewportRuler>& rulers = shown ? context.GetViewport().GetRulers() : s_None;
 		if (!toolContext.DrawList || (rulers.empty() && !enabled))
 		{
 			m_HoveredRemove = -1;
@@ -264,8 +268,17 @@ namespace Strata
 		const float width = std::max(lengthSize.x + (removable ? buttonSize + style.ItemInnerSpacing.x : 0.0f), detailSize.x);
 		const float height = lengthSize.y + detailSize.y;
 		const glm::vec2 middle = (from + to) * 0.5f;
-		const ImVec2 labelMin(middle.x - width * 0.5f, middle.y + font * 0.6f);
 		const ImVec2 padding(style.FramePadding.x, style.FramePadding.y * 0.5f);
+		// Under the middle; a short ruler's label would cover its end ticks, so it goes below the ticks it would reach.
+		float top = middle.y + font * 0.6f;
+		const float reach = font * c_TickInFontSizes + thickness * 2.5f;
+		for (const glm::vec2& tip : { from, to })
+		{
+			const bool under = tip.x + reach >= middle.x - width * 0.5f - padding.x && tip.x - reach <= middle.x + width * 0.5f + padding.x;
+			if (under && tip.y + reach + padding.y > top)
+				top = tip.y + reach + padding.y;
+		}
+		const ImVec2 labelMin(middle.x - width * 0.5f, top);
 		const ImVec2 boxMin(labelMin.x - padding.x, labelMin.y - padding.y);
 		const ImVec2 boxMax(labelMin.x + width + padding.x, labelMin.y + height + padding.y);
 		drawList->AddRectFilled(boxMin, boxMax, UI::ToColorU32(colors.Overlay), style.FrameRounding);
@@ -288,15 +301,30 @@ namespace Strata
 		}
 	}
 
-	void ViewportMeasureTool::DrawHint(const ViewportToolContext& toolContext) const
+	void ViewportMeasureTool::DrawHint(const ViewportToolContext& toolContext)
 	{
-		// What the tool does, at the image's bottom left, as the Resize tool's hint.
-		const char* text = "Measure: drag from point to point; Ctrl snaps the ends to vertices and edges; the x on a ruler's label removes it";
+		// What the tool does and the way back to moving, at the image's bottom left, as the Resize tool's hint; the short form
+		// where the long one would be cut off (a view of the quad layout).
+		const EditorKeymap& keymap = KeymapInput::GetKeymap();
+		if (m_Hint.empty() || m_HintKeymap != &keymap || m_HintKeymapVersion != keymap.GetVersion())
+		{
+			m_HintKeymap = &keymap;
+			m_HintKeymapVersion = keymap.GetVersion();
+			m_Hint = "Measure: drag between points; Ctrl snaps the ends to vertices and edges; x removes a ruler";
+			m_ShortHint = "Drag: measure; Ctrl: snap; x: remove";
+			if (const char* chord = KeymapInput::GetShortcutText(KeymapActions::c_GizmoMove))
+			{
+				m_Hint += fmt::format(" ({}: back to Move)", chord);
+				m_ShortHint += fmt::format(" ({}: Move)", chord);
+			}
+		}
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const float font = ImGui::GetFontSize();
 		const ViewportImageArea& image = toolContext.ImageRect;
 		const ImVec2 padding = ImGui::GetStyle().WindowPadding;
 		const ImVec2 position(image.Min.x + padding.x, image.Min.y + image.Size.y - padding.y - font);
+		const bool fits = ImGui::CalcTextSize(m_Hint.c_str()).x + padding.x * 2.0f <= image.Size.x;
+		const char* text = fits ? m_Hint.c_str() : m_ShortHint.c_str();
 		const ImVec2 textSize = ImGui::CalcTextSize(text);
 		toolContext.DrawList->AddRectFilled(ImVec2(position.x - padding.x * 0.5f, position.y - padding.y * 0.25f),
 			ImVec2(position.x + textSize.x + padding.x * 0.5f, position.y + textSize.y + padding.y * 0.25f), UI::ToColorU32(colors.Overlay),

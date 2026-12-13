@@ -1110,6 +1110,11 @@ TEST_SUITE("Editor.Keymap.Hints")
 		CHECK(contains(locked, "Alt+Left drag/Middle drag/Right drag Pan"));
 		CHECK(std::none_of(locked.begin(), locked.end(), [](const std::string& entry) { return entry.ends_with("Orbit"); }));
 		CHECK(KeymapHints::Build(keymap, KeymapHintArea::ResizeDrag).front() == "Escape Cancel");
+		// The Measure tool's: its snap, and the gizmo keys back to moving.
+		const std::vector<std::string> measure = KeymapHints::Build(keymap, KeymapHintArea::Measure);
+		CHECK(measure.front().ends_with("Snap the ends"));
+		CHECK(contains(measure, "W/E/R Gizmo"));
+		CHECK_FALSE(contains(measure, "Left click Select"));
 		// Box select, hiding and local view, in the Scene view's line; a box being dragged has its own.
 		CHECK(contains(scene, "Left drag Box"));
 		CHECK(contains(scene, "H/Alt+H Hide/Reveal"));

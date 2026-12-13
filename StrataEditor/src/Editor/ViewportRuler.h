@@ -12,7 +12,7 @@ namespace Strata
 {
 
 	// A measurement in the Scene view (the Measure tool, viewport.addRuler): a line between two points of the world, drawn
-	// with its length, its run along each axis and its slope, for jump gaps, door heights and corridor widths. Rulers belong
+	// with its length, its rise, its run and its slope, for jump gaps, door heights and corridor widths. Rulers belong
 	// to the editor's view of a scene, not to the scene's document: each scene keeps its own until they are cleared, in the
 	// project's EditorViewport.json (EditorViewport::GetRulers), and the Game view and the game's captures never show them.
 	struct ViewportRuler
@@ -28,7 +28,8 @@ namespace Strata
 		float GetSlopeDegrees() const;
 		// "4.00 m": the length as the view shows it.
 		std::string GetLengthText() const;
-		// "dx 4.00  dy 0.00  dz 0.00  slope 0.0°": the run along each world axis (signed, from Start to End) and the slope.
+		// "rise 0.00  run 4.00 (x 4.00, z 0.00)  slope 0.0°": the height from Start to End (signed; Strata's Y, the vertical), the
+		// horizontal distance and its parts along the world's X and Z (signed), and the slope.
 		std::string GetDetailText() const;
 
 		// {"start": [x, y, z], "end": [x, y, z]}.

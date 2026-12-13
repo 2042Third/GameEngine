@@ -797,6 +797,7 @@ TEST_SUITE("Editor.Viewport")
 		saved["AlignToSurface"] = false;
 		saved["EditPoseKept"] = true;
 		saved["SelectThrough"] = false;
+		saved["ShowRulers"] = true;
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
 		CHECK(viewport.ToJson()["Settings"] == saved);
 		CHECK(viewport.GetSettingsJson() == saved);
@@ -886,7 +887,7 @@ TEST_SUITE("Editor.Viewport")
 			{ "alignToSurface", false }, { "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
 			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
-			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectThrough", false }, { "selectionOutline", true }, { "snap", false }, { "snapBase", "Closest" },
+			{ "rulers", true }, { "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectThrough", false }, { "selectionOutline", true }, { "snap", false }, { "snapBase", "Closest" },
 			{ "snapTo", { "Increment" } }, { "space", "World" },
 			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
@@ -1111,13 +1112,13 @@ TEST_SUITE("Editor.Viewport")
 			nlohmann::json settings = harness.Run("viewport.getSettings");
 			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
 				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
-				"quality", "selectThrough", "snapBase", "alignToSurface",
+				"quality", "selectThrough", "snapBase", "alignToSurface", "rulers",
 				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 26);
+			CHECK(settings.size() == 27);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "clipStart");
