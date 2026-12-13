@@ -1003,7 +1003,7 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 		REQUIRE(editor.Click("Toolbar.SnapSteps"));
 		const size_t settingsRuns = CountRuns(editor, "viewport.setSettings");
 		REQUIRE(editor.Click("Toolbar.SnapTo.Grid"));
-		CHECK(tools.SnapTo == SnapTarget::Grid);
+		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Grid });
 		CHECK(CountRuns(editor, "viewport.setSettings") == settingsRuns + 1);
 		editor.Harness.SetKey(ImGuiKey_Escape, true);
 		editor.Frames(1);
@@ -1031,7 +1031,7 @@ TEST_SUITE("Editor.UI.Gizmo.Snap")
 		// In increments the same moves keep the start's offset from the grid.
 		REQUIRE(editor.Click("Toolbar.SnapSteps"));
 		REQUIRE(editor.Click("Toolbar.SnapTo.Increment"));
-		CHECK(tools.SnapTo == SnapTarget::Increment);
+		CHECK(tools.SnapTo == SnapTargets { SnapTarget::Increment });
 		editor.Harness.SetKey(ImGuiKey_Escape, true);
 		editor.Frames(1);
 		editor.Harness.SetKey(ImGuiKey_Escape, false);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/BoxResize.h"
+#include "Editor/TransformSnap.h"
 #include "Editor/TransformEdit.h"
 #include "Panels/ViewportTool.h"
 
@@ -73,14 +74,6 @@ namespace Strata
 			bool Front = false;         // The face is turned toward the camera (or seen from the side)
 			bool Enabled = false;       // Not seen head-on: a press can take it
 			bool Covered = false;       // A face turned away whose handle lies under one of a face toward the camera: not drawn
-		};
-
-		// What the dragged face snapped to this frame (the read-out says it).
-		enum class SnapTarget : uint8_t
-		{
-			None = 0,
-			Grid,
-			Surface
 		};
 
 		ViewportToolInput HandleInput(const ViewportToolContext& context) override;
@@ -159,7 +152,9 @@ namespace Strata
 		std::string m_Typed;
 		bool m_Moved = false;  // The button moved past the drag threshold while held
 		bool m_Modal = false;  // Clicked, not dragged: the face follows the mouse until a confirm
-		SnapTarget m_Snapped = SnapTarget::None;
+		// What the dragged face snapped to this frame (the read-out says it), and the element it snapped onto (the marker).
+		std::optional<SnapTarget> m_Snapped;
+		std::optional<SnapHit> m_SnapHit;
 	};
 
 }

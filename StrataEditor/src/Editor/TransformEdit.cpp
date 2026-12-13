@@ -301,7 +301,7 @@ namespace Strata
 	bool TransformDrag::Update(EditorContext& context, const glm::mat4& primaryWorld, std::string* outError)
 	{
 		// Back at the start, everything returns exactly to where it was (so a drag back to its start records no step).
-		if (primaryWorld == m_GizmoStart)
+		if (primaryWorld == m_GizmoStart && !m_SnapTarget)
 			return Apply(context, TransformDelta(), outError);
 
 		glm::vec3 startTranslation;
@@ -321,8 +321,39 @@ namespace Strata
 		switch (m_Operation)
 		{
 			case GizmoOperation::Translate:
-				delta.Translation = TransformEdit::SnapOffsetToGrid(m_MoveBase, translation - startTranslation, m_GridStep);
+			{
+				const glm::vec3 offset = translation - startTranslation;
+				if (m_SnapTarget)
+				{
+					// The axes the gizmo moved along (a handle moves along one or two of its frame's axes, its center along all
+					// three): the snapped move keeps to them.
+					SnapConstraint constraint;
+					const glm::vec3 local = glm::conjugate(m_SnapFrame) * offset;
+					const float length = glm::length(offset);
+					const glm::mat3 axes = glm::mat3_cast(m_SnapFrame);
+					for (int axis = 0; axis < 3; axis++)
+					{
+						if (std::abs(local[axis]) > length * 1e-4f && constraint.Count < 2)
+							constraint.Axes[constraint.Count] = axes[axis];
+						if (std::abs(local[axis]) > length * 1e-4f)
+							constraint.Count++;
+					}
+					// Along all three: free.
+					if (constraint.Count > 2)
+						constraint.Count = 0;
+					const Ref<Scene> scene = m_Scene.lock();
+					if (scene)
+					{
+						const SnapMove move = ResolveSnap(*scene, *m_SnapTarget, offset, constraint, m_SnapBase, m_SnapAlign);
+						delta.Translation = move.Translation;
+						delta.Rotation = move.Rotation;
+						m_SnapSource = move.Source;
+						break;
+					}
+				}
+				delta.Translation = TransformEdit::SnapOffsetToGrid(m_MoveBase, offset, m_GridStep);
 				break;
+			}
 			case GizmoOperation::Rotate:    delta.Rotation = rotation * glm::inverse(startRotation); break;
 			case GizmoOperation::Scale:
 				// The gizmo scales along the primary entity's axes: positions move away from the pivot along them too.
@@ -332,7 +363,52 @@ namespace Strata
 			case GizmoOperation::None:
 			case GizmoOperation::Resize:    break;
 		}
+		// A frame that changes nothing writes nothing (a snapped gizmo held on its target, ImGuizmo reporting the mouse again).
+		if (m_Applied && delta.IsSameChange(m_LastDelta))
+			return CanApply(context, outError);
 		return Apply(context, delta, outError);
+	}
+
+	void TransformDrag::SetSnapTarget(const std::optional<SnapHit>& hit, SnapBase base, bool align, const glm::quat& frame)
+	{
+		m_SnapTarget = hit;
+		m_SnapBase = base;
+		m_SnapAlign = align;
+		m_SnapFrame = glm::normalize(frame);
+	}
+
+	const SnapSources& TransformDrag::GetSnapSources(const Scene& scene)
+	{
+		if (!m_SnapSources)
+		{
+			std::vector<Entity> moved;
+			std::vector<glm::mat4> starts;
+			moved.reserve(m_Entities.size());
+			starts.reserve(m_Entities.size());
+			for (const DraggedEntity& dragged : m_Entities)
+			{
+				if (Entity entity = scene.GetEntityByUUID(dragged.ID))
+				{
+					moved.push_back(entity);
+					starts.push_back(dragged.StartWorld);
+				}
+			}
+			// The first snap may come after the drag moved them: their points are taken back to where it started.
+			m_SnapSources = SnapSources::Measure(scene, moved, m_Primary, starts);
+		}
+		return *m_SnapSources;
+	}
+
+	std::optional<SnapHit> TransformDrag::FindSnapTarget(Scene& scene, const SnapRequest& request)
+	{
+		const SnapSources& sources = GetSnapSources(scene);
+		return TransformSnap::FindTarget(scene, request, [&sources](Entity entity) { return sources.IsMoved(entity); });
+	}
+
+	SnapMove TransformDrag::ResolveSnap(const Scene& scene, const SnapHit& hit, const glm::vec3& freeOffset, const SnapConstraint& constraint, SnapBase base,
+		bool align)
+	{
+		return GetSnapSources(scene).Resolve(hit, freeOffset, constraint, base, align, GetCenter(), m_MoveBase, m_Pivot == TransformPivot::IndividualOrigins);
 	}
 
 	bool TransformDrag::CanApply(const EditorContext& context, std::string* outError) const
@@ -477,6 +553,7 @@ namespace Strata
 		}
 		context.CommitEdit(transaction);
 		m_LastDelta = delta;
+		m_Applied = true;
 		return true;
 	}
 

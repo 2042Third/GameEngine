@@ -33,12 +33,60 @@ namespace Strata
 			{ "space", "Space" },
 			{ "pivot", "Pivot" },
 			{ "snap", "Snap" },
-			{ "snapTo", "SnapTo" },
+			{ "snapBase", "SnapBase" },
+			{ "alignToSurface", "AlignToSurface" },
 			{ "translateSnap", "TranslateSnap" },
 			{ "rotateSnap", "RotateSnap" },
 			{ "scaleSnap", "ScaleSnap" },
 			{ "editPose", "EditPose" }
 		};
+
+		nlohmann::json SnapTargetsToJson(const SnapTargets& targets)
+		{
+			nlohmann::json names = nlohmann::json::array();
+			for (const SnapTarget target : c_SnapTargetOrder)
+			{
+				if (targets.Has(target))
+					names.push_back(SnapTargetToString(target));
+			}
+			return names;
+		}
+
+		// A list of target names: at least one, each once, at most one of Increment and Grid. Fails with what is wrong (after the
+		// key's name).
+		std::optional<SnapTargets> SnapTargetsFromJson(const nlohmann::json& json, std::string* outError)
+		{
+			const char* expected = "must be a list of \"Increment\", \"Grid\", \"Vertex\", \"Edge\", \"EdgeCenter\", \"Surface\" and \"Cursor\"";
+			if (!json.is_array() || json.empty())
+			{
+				*outError = fmt::format("{} (at least one)", expected);
+				return std::nullopt;
+			}
+			SnapTargets targets;
+			targets.Set(SnapTarget::Increment, false);
+			for (const nlohmann::json& name : json)
+			{
+				const std::optional<SnapTarget> target = name.is_string() ? SnapTargetFromString(name.get<std::string>()) : std::nullopt;
+				if (!target)
+				{
+					*outError = fmt::format("{}: {} is none", expected, name.dump());
+					return std::nullopt;
+				}
+				if (targets.Has(*target))
+				{
+					*outError = fmt::format("names \"{}\" twice", SnapTargetToString(*target));
+					return std::nullopt;
+				}
+				const bool step = *target == SnapTarget::Increment || *target == SnapTarget::Grid;
+				if (step && targets.GetStep())
+				{
+					*outError = "holds both \"Increment\" and \"Grid\": a move rounds to one step";
+					return std::nullopt;
+				}
+				targets.Set(*target, true);
+			}
+			return targets;
+		}
 
 		constexpr std::pair<const char*, const char*> c_GameViewNames[] = {
 			{ "mode", "Mode" },
@@ -46,20 +94,6 @@ namespace Strata
 			{ "height", "Height" }
 		};
 
-	}
-
-	const char* SnapTargetToString(SnapTarget target)
-	{
-		return target == SnapTarget::Grid ? "Grid" : "Increment";
-	}
-
-	std::optional<SnapTarget> SnapTargetFromString(std::string_view text)
-	{
-		if (text == "Increment")
-			return SnapTarget::Increment;
-		if (text == "Grid")
-			return SnapTarget::Grid;
-		return std::nullopt;
 	}
 
 	const char* GameViewModeToString(GameViewMode mode)
@@ -107,7 +141,11 @@ namespace Strata
 		settings["Space"] = GizmoSpaceToString(Space);
 		settings["Pivot"] = TransformPivotToString(Pivot);
 		settings["Snap"] = Snap;
-		settings["SnapTo"] = SnapTargetToString(SnapTo);
+		// Older editors read the step alone.
+		settings["SnapTo"] = SnapTargetToString(SnapTo.GetStep().value_or(SnapTarget::Increment));
+		settings["SnapTargets"] = SnapTargetsToJson(SnapTo);
+		settings["SnapBase"] = SnapBaseToString(SnapWith);
+		settings["AlignToSurface"] = AlignToSurface;
 		settings["TranslateSnap"] = TranslateSnap;
 		settings["RotateSnap"] = RotateSnap;
 		settings["ScaleSnap"] = ScaleSnap;
@@ -136,9 +174,31 @@ namespace Strata
 		if (const auto it = json.find("SnapTo"); it != json.end())
 		{
 			const std::optional<SnapTarget> target = it->is_string() ? SnapTargetFromString(it->get<std::string>()) : std::nullopt;
-			if (!target)
+			if (!target || (*target != SnapTarget::Increment && *target != SnapTarget::Grid))
 				return fail("'SnapTo' must be \"Increment\" or \"Grid\"");
-			result.SnapTo = *target;
+			result.SnapTo = { *target };
+		}
+		// The whole set wins over the step older editors write alone.
+		if (const auto it = json.find("SnapTargets"); it != json.end())
+		{
+			std::string error;
+			const std::optional<SnapTargets> targets = SnapTargetsFromJson(*it, &error);
+			if (!targets)
+				return fail("'SnapTargets' " + error);
+			result.SnapTo = *targets;
+		}
+		if (const auto it = json.find("SnapBase"); it != json.end())
+		{
+			const std::optional<SnapBase> base = it->is_string() ? SnapBaseFromString(it->get<std::string>()) : std::nullopt;
+			if (!base)
+				return fail("'SnapBase' must be \"Closest\", \"Center\", \"Median\" or \"Active\"");
+			result.SnapWith = *base;
+		}
+		if (const auto it = json.find("AlignToSurface"); it != json.end())
+		{
+			if (!it->is_boolean())
+				return fail("'AlignToSurface' must be true or false");
+			result.AlignToSurface = it->get<bool>();
 		}
 		if (const auto it = json.find("Gizmo"); it != json.end())
 		{
@@ -221,9 +281,24 @@ namespace Strata
 				"the selected entities' origins (the default), the center of the box around them, the primary entity's origin, or each "
 				"entity's own origin (positions then stay when scaling), or the 3D cursor (viewport.setCursor)" } };
 		properties["snap"] = CommandUtils::BoolSchema("Snap gizmo drags to the steps below (holding Ctrl inverts it)");
-		properties["snapTo"] = { { "type", "string" }, { "enum", { "Increment", "Grid" } },
-			{ "description", "What snapped moves snap to: \"Increment\" (the default) moves by multiples of translateSnap, \"Grid\" puts the "
-				"moved position on multiples of it along the axes it moves along (rotation and scale always snap in increments)" } };
+		nlohmann::json targetNames = nlohmann::json::array();
+		for (const SnapTarget target : c_SnapTargetOrder)
+			targetNames.push_back(SnapTargetToString(target));
+		const nlohmann::json targetSchema = { { "type", "string" }, { "enum", targetNames } };
+		properties["snapTo"] = { { "oneOf", nlohmann::json::array({ targetSchema,
+				{ { "type", "array" }, { "items", targetSchema }, { "minItems", 1 }, { "uniqueItems", true } } }) },
+			{ "description", "What snapped moves snap to (Blender's Snap To), one name or a list: a step, \"Increment\" (the default: moves by "
+				"multiples of translateSnap) or \"Grid\" (the moved position on multiples of it along the axes it moves along), not both; and "
+				"elements near the mouse, which win while one is within about a text height: \"Vertex\", \"Edge\" (its point nearest the mouse), "
+				"\"EdgeCenter\", \"Surface\" (under the mouse) and \"Cursor\" (the shown 3D cursor). Gizmo moves, G, Shift+D and Resize faces "
+				"snap; rotation and scale always snap in increments. viewport.getSettings returns the list" } };
+		properties["snapBase"] = { { "type", "string" }, { "enum", { "Closest", "Center", "Median", "Active" } },
+			{ "description", "What of the selection lands on an element target (Blender's Snap Base): \"Closest\" (the default) the selection's "
+				"vertex or box corner nearest the target (on a surface it rests there: box centered over the point, lowest point on the "
+				"surface), \"Center\" the pivot a move is measured from, \"Median\" the mean of the moved origins, \"Active\" the primary "
+				"entity's origin" } };
+		properties["alignToSurface"] = CommandUtils::BoolSchema("A move snapped onto a surface also turns the selection so that the primary "
+			"entity's up axis (+Y) lies along the surface's normal (props on slopes)");
 		properties["translateSnap"] = CommandUtils::NumberRangeSchema("Move snapping step in world units", 0.0, c_MaxTranslateSnap);
 		properties["rotateSnap"] = CommandUtils::NumberRangeSchema("Rotation snapping step in degrees", 0.0, c_MaxRotateSnap);
 		properties["scaleSnap"] = CommandUtils::NumberRangeSchema("Scale snapping step", 0.0, c_MaxScaleSnap);
@@ -269,7 +344,17 @@ namespace Strata
 		switch (operation)
 		{
 			case GizmoOperation::Translate:
-				return fmt::format("{}{} m", SnapTo == SnapTarget::Grid ? "Grid " : "", format(TranslateSnap));
+			{
+				if (const std::optional<SnapTarget> step = SnapTo.GetStep())
+					return fmt::format("{}{} m", *step == SnapTarget::Grid ? "Grid " : "", format(TranslateSnap));
+				std::string names;
+				for (const SnapTarget target : c_SnapTargetOrder)
+				{
+					if (SnapTo.Has(target))
+						names += (names.empty() ? "" : ", ") + std::string(GetSnapTargetLabel(target));
+				}
+				return names;
+			}
 			case GizmoOperation::Rotate: return fmt::format("{}\xc2\xb0", format(RotateSnap));
 			case GizmoOperation::Scale:  return format(ScaleSnap);
 			// The Resize tool lands faces on the grid's absolute positions.
@@ -285,6 +370,7 @@ namespace Strata
 		WriteJson(values);
 		for (const auto& [parameter, key] : c_ParameterNames)
 			result[parameter] = values[key];
+		result["snapTo"] = values["SnapTargets"];
 		result["gameView"] = { { "mode", GameViewModeToString(GameView.Mode) }, { "width", GameView.Width }, { "height", GameView.Height } };
 	}
 
@@ -302,6 +388,9 @@ namespace Strata
 			if (const auto it = parameters.find(parameter); it != parameters.end())
 				changes[key] = *it;
 		}
+		// One target or a list of them: the saved set.
+		if (const auto snapTo = parameters.find("snapTo"); snapTo != parameters.end())
+			changes["SnapTargets"] = snapTo->is_string() ? nlohmann::json::array({ *snapTo }) : *snapTo;
 		if (const auto gameView = parameters.find("gameView"); gameView != parameters.end())
 		{
 			if (!gameView->is_object())
@@ -328,6 +417,8 @@ namespace Strata
 				if (const size_t position = error.find(quoted); position != std::string::npos)
 					error.replace(position, quoted.size(), fmt::format("Parameter '{}'", parameter));
 			}
+			if (const size_t position = error.find("'SnapTargets'"); position != std::string::npos)
+				error.replace(position, std::string("'SnapTargets'").size(), "Parameter 'snapTo'");
 			for (const auto& [parameter, key] : c_GameViewNames)
 			{
 				const std::string quoted = fmt::format("'GameView.{}'", key);

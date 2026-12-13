@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <spdlog/fmt/fmt.h>
 
+#include <iterator>
 #include <string>
 
 namespace Strata::UI
@@ -104,22 +105,63 @@ namespace Strata::UI
 		ImGui::SameLine();
 		ButtonStyle snapStyle;
 		snapStyle.Active = settings.Snap;
-		if (ToolbarButton("Toolbar.Snap", Icons::Magnet, nullptr, "Snap gizmo drags to steps (holding Ctrl inverts this)", snapStyle))
+		if (ToolbarButton("Toolbar.Snap", Icons::Magnet, nullptr, "Snap moves, turns and scales to steps, and moves to what is near the mouse (holding Ctrl inverts this)", snapStyle))
 			change["snap"] = !settings.Snap;
 		ImGui::SameLine(0.0f, 0.0f);
-		if (ToolbarButton("Toolbar.SnapSteps", Icons::ChevronDown, nullptr, "Snapping steps"))
+		if (ToolbarButton("Toolbar.SnapSteps", Icons::ChevronDown, nullptr, "Snap to: steps, vertices, edges, surfaces, the 3D cursor"))
 			ImGui::OpenPopup("SnapSettings");
 		if (ImGui::BeginPopup("SnapSettings"))
 		{
-			// Blender's Snap To: by steps, or onto the grid's lines (moves only).
+			// Blender's Snap To: a step (by steps, or onto the grid's lines), and elements near the mouse, which win while one is
+			// near. The steps exclude each other; the set keeps at least one target.
 			ImGui::TextDisabled("Snap moves to");
-			for (SnapTarget target : { SnapTarget::Increment, SnapTarget::Grid })
+			auto targetsParameter = [](const SnapTargets& targets)
 			{
-				if (ImGui::RadioButton(target == SnapTarget::Grid ? "Grid (absolute)" : "Increment", settings.SnapTo == target))
-					change["snapTo"] = SnapTargetToString(target);
+				nlohmann::json names = nlohmann::json::array();
+				for (const SnapTarget target : c_SnapTargetOrder)
+				{
+					if (targets.Has(target))
+						names.push_back(SnapTargetToString(target));
+				}
+				return names;
+			};
+			for (const SnapTarget target : c_SnapTargetOrder)
+			{
+				const bool step = target == SnapTarget::Increment || target == SnapTarget::Grid;
+				bool on = settings.SnapTo.Has(target);
+				const bool pressed = step ? ImGui::RadioButton(GetSnapTargetLabel(target), on) : ImGui::Checkbox(GetSnapTargetLabel(target), &on);
 				ItemProbe::Record(fmt::format("Toolbar.SnapTo.{}", SnapTargetToString(target)));
+				if (pressed)
+				{
+					SnapTargets targets = settings.SnapTo;
+					// A step's radio button pressed again turns the step off (moves then snap to elements only).
+					targets.Set(target, step ? !settings.SnapTo.Has(target) : on);
+					if (!targets.IsEmpty())
+						change["snapTo"] = targetsParameter(targets);
+				}
 				if (target == SnapTarget::Increment)
 					ImGui::SameLine();
+				if (target == SnapTarget::Grid)
+					ImGui::Separator();
+			}
+			if (settings.SnapTo.HasElements())
+			{
+				ImGui::Separator();
+				ImGui::TextDisabled("Snap with");
+				for (const SnapBase base : c_SnapBaseOrder)
+				{
+					if (ImGui::RadioButton(SnapBaseToString(base), settings.SnapWith == base))
+						change["snapBase"] = SnapBaseToString(base);
+					ItemProbe::Record(fmt::format("Toolbar.SnapBase.{}", SnapBaseToString(base)));
+					if (base != c_SnapBaseOrder[std::size(c_SnapBaseOrder) - 1])
+						ImGui::SameLine();
+				}
+				bool align = settings.AlignToSurface;
+				if (ImGui::Checkbox("Align to surface", &align))
+					change["alignToSurface"] = align;
+				ItemProbe::Record("Toolbar.AlignToSurface");
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("A move snapped onto a surface turns the selection's up axis along the surface's normal");
 			}
 			ImGui::Separator();
 			const float fieldWidth = ImGui::GetFontSize() * c_SnapFieldWidthInFontSizes;

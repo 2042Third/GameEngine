@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Editor/TransformSnap.h"
+
 #include <Strata/Core/UUID.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Components.h>
@@ -165,6 +167,20 @@ namespace Strata
 		// Absolute grid snapping of moves (0: none): Update puts the move base (GetMoveBase) on multiples of `step` along the
 		// axes it moved along (the others keep their start), instead of moving it by multiples of a step.
 		void SetGridStep(float step) { m_GridStep = step; }
+		// Element snapping of moves: while a target is set, Update puts the snap base on it (TransformDrag::ResolveSnap) instead
+		// of following the gizmo, kept to the axes the gizmo moved along in `frame` (the world's or the primary entity's
+		// rotation: one axis, a plane, or a free move when it moved along all three). nullopt: the gizmo's move again.
+		void SetSnapTarget(const std::optional<SnapHit>& hit, SnapBase base = SnapBase::Closest, bool align = false,
+			const glm::quat& frame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		// The element target of the request near its point, never on what the drag moves (TransformSnap::FindTarget). The
+		// first call reads the moved selection's snap points (SnapSources::Measure), once per drag.
+		std::optional<SnapHit> FindSnapTarget(Scene& scene, const SnapRequest& request);
+		// The move that lands the base on the target from a free offset, kept to the constraint (SnapSources::Resolve around
+		// the drag's center and move base).
+		SnapMove ResolveSnap(const Scene& scene, const SnapHit& hit, const glm::vec3& freeOffset, const SnapConstraint& constraint, SnapBase base,
+			bool align);
+		// The point of the selection the last snapped Update landed on its target, where it was when the drag started.
+		const glm::vec3& GetSnapSource() const { return m_SnapSource; }
 		// The change applied last (identity before the first).
 		const TransformDelta& GetLastDelta() const { return m_LastDelta; }
 		// Applies a change relative to the start (the modal transform's typed and mouse-driven values): the entities move by
@@ -197,6 +213,7 @@ namespace Strata
 		};
 
 		TransformDrag() = default;
+		const SnapSources& GetSnapSources(const Scene& scene);
 	private:
 		std::weak_ptr<Scene> m_Scene;
 		GizmoOperation m_Operation = GizmoOperation::Translate;
@@ -207,7 +224,14 @@ namespace Strata
 		TransformPivot m_Pivot = TransformPivot::ActiveElement;
 		float m_GridStep = 0.0f;
 		TransformDelta m_LastDelta;
+		bool m_Applied = false; // Apply wrote m_LastDelta
 		std::vector<DraggedEntity> m_Entities;
+		std::optional<SnapSources> m_SnapSources; // Read on the first snap
+		std::optional<SnapHit> m_SnapTarget;
+		SnapBase m_SnapBase = SnapBase::Closest;
+		bool m_SnapAlign = false;
+		glm::quat m_SnapFrame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		glm::vec3 m_SnapSource = glm::vec3(0.0f);
 		std::string m_MergeKey;
 		std::string m_Name;
 	};

@@ -64,6 +64,16 @@ steps and **Snap moves to**: **Increment** moves by whole steps, **Grid** puts t
 (an entity at x = 0.37 moved along X lands on 0.5, then 1.0). Rotation and scale always snap in steps. While a snapped
 drag runs, the step shows next to the amount.
 
+Under the steps, tick what a move snaps onto when the mouse comes near it, as Blender's Snap To does: **Vertex** (the
+corners of meshes and boxes), **Edge**, **Edge Center**, **Surface** (the surface under the mouse) and the **3D Cursor**.
+While one is near, a ring marks it and the move lands there (the header or the gizmo's label says what: "| vertex");
+away from all of them the step applies again (untick both steps for free moves between them). **Snap with** chooses
+which point of the selection lands on the target: **Closest** (the corner nearest it, or on a surface the selection
+resting on it), **Center** (the gizmo's point), **Median** or **Active** (the origins). **Align to surface** turns the
+selection's up axis along the surface's normal. A constrained move (G X, a gizmo arrow) snaps along its axis only. What
+you move, hidden entities and those outside local view are never targets. The Resize tool's faces snap onto the same
+targets.
+
 ## The keys
 
 These tables are made from the editor's keymap (the documentation's tests compare them); `editor.shortcuts

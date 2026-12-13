@@ -37,7 +37,8 @@ a size, or move the mouse, and press **Enter** or click to place the face; **Esc
 
 - **Snapping:** with the toolbar's **Snap** on, the face lands on the grid's positions in the world (the move step, 0.5
   m by default), so walls built this way meet exactly. Hold **Ctrl** to invert it for the drag. A box turned away from
-  the world's axes has no grid positions along its faces: its size then grows in whole steps.
+  the world's axes has no grid positions along its faces: its size then grows in whole steps. With vertices, edges or
+  the 3D cursor ticked in the snap menu, a face stops where the one near the mouse lies along its axis ("| vertex").
 - **Onto a surface:** hold **Shift** while dragging and the face lands on the surface under the mouse (the floor, the
   next wall), ignoring the box being resized.
 - **Typing a size:** while dragging, or after clicking a handle, type a number to give the size in meters: **2** makes

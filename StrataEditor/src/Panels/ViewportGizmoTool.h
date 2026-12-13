@@ -54,7 +54,10 @@ namespace Strata
 		std::string m_SnapText;
 		GizmoOperation m_SnapTextOperation = GizmoOperation::None;
 		float m_SnapTextStep = 0.0f;
-		SnapTarget m_SnapTextTarget = SnapTarget::Increment;
+		SnapTargets m_SnapTextTargets;
+		std::optional<SnapTarget> m_SnapTextHit;
+		// The element the drag snaps onto (element snapping: ViewportToolSettings::SnapTo), found when the gizmo moves.
+		std::optional<SnapHit> m_SnapHit;
 		uint32_t m_Slot = 1; // The slot of the last Draw: End and Cancel speak to its ImGuizmo ID
 	};
 

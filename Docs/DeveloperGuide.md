@@ -5067,6 +5067,28 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   size (a sign: a change), `transform.erase` erases, `viewport.confirmOperation` or a drag's release ends it. The
   read-out is `GetReadout` ("| grid" or "| surface" after it while the face snaps); without a drag the image's bottom
   left shows `c_Hint`, or why nothing can be resized.
+- **Snapping to elements** (`Editor/TransformSnap`, Blender's Snap To): `ViewportToolSettings::SnapTo` is a set
+  (`SnapTargets`) of at most one step (`Increment` or `Grid`, which exclude each other) and the elements `Vertex`, `Edge`,
+  `EdgeCenter`, `Surface` and `Cursor` (the 3D cursor while it shows); the set is never empty. `SnapWith` (`SnapBase`:
+  `Closest`, `Center`, `Median`, `Active`) says which point of the selection lands on the target, `AlignToSurface` turns
+  the primary entity's up axis along a surface's normal. `viewport.setSettings {snapTo: "Grid" | ["Increment", "Vertex",
+  ...], snapBase, alignToSurface}` sets them (`getSettings` gives `snapTo` as a list); `EditorViewport.json` keeps the
+  flat `SnapTo` (the step, or `Increment`) that 0.9.0 reads, and `SnapTargets` (a list, which wins when present),
+  `SnapBase` and `AlignToSurface` beside it. `TransformSnap::FindTarget` looks within `c_RadiusInFontSizes` of the mouse:
+  the nearest vertex, edge center or the cursor on the screen first, then the nearest edge point (`SceneQuery::
+  FindNearestFeature`, as seen, or through everything while the view's `SelectThrough` is on), then the surface under the
+  mouse (`SceneQuery::CastNearest`); the view's filter (hidden entities, local view) applies, locked entities stay
+  targets, and the moved entities and their descendants never are. `SnapSources::Measure` reads the moved entities once
+  per drag, at the drag's start transforms (box corners from `BoxResize::GetLocalBounds`, the vertices of loaded meshes
+  up to `c_MaxSourceVertices`, origins of what has no bounds); `Resolve` turns a hit into a move: `Closest` lands the
+  source point nearest where the mouse's free move took it (on a surface it rests the box on it, as a drop does),
+  `Center` the drag's move base, `Median` and `Active` those origins, then keeps to the drag's constraint. An element
+  near the mouse wins over the step; with none near, the step applies (no step: the mouse's move). The gizmo
+  (`TransformDrag::SetSnapTarget`; the constraint is the axes the gizmo moved along in its frame), the modal transform
+  (`ModalSnapElements`, G and Shift+D; the header ends "| vertex") and Resize faces (the hit as the face's surface point;
+  the grid only when a step is set; "| vertex" after the read-out) use it, and each draws `ViewportSnap::DrawMarker`
+  (a ring on the target, the edge or normal, a line from the source; probe `Viewport.SnapMarker` with the read-out).
+  Rotation and scale keep their increments. Suites `Editor.Shaping.Snap` and `Editor.UI.Shaping.Snap`.
 - **Dimensions** (`UI/TransformDimensions`): two rows the Inspector draws under the Transform's properties, in a
   property table of their own (`InspectorPanel::GetDimensions`): the sizes of `Layout::Measure` with `Individually`
   (mixed where they differ by more than 1e-5 relative), and per axis an anchor chip (the face that stays, cycling
@@ -5110,10 +5132,11 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   opens the choices) and the snap toggle; the toolbar, Shift+Tab and the tool and pivot menus change them through
   `viewport.setSettings` with the UI origin (`DrawTransformToolbar` returns the parameters),
   `ViewportToolSettings::Snap`; holding Ctrl inverts snapping; the snap popup holds the steps and Blender's Snap To,
-  `SnapTo`: `Increment` moves by multiples of the step, `Grid` puts the moved position on multiples of it along the axes it
-  moves along, `TransformEdit::SnapOffsetToGrid`, which `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid`
-  apply, rotation and scale always snapping in increments; while a snapped drag runs, the gizmo writes its step under its
-  amount, "Snap: Grid 0.5 m", probe `Viewport.GizmoSnap`, and the modal transform's header strip after its own). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
+  `SnapTo` (a `SnapTargets` set, "Snapping to elements" under Shaping): `Increment` moves by multiples of the step, `Grid`
+  puts the moved position on multiples of it along the axes it moves along, `TransformEdit::SnapOffsetToGrid`, which
+  `TransformDrag::SetGridStep` and `ModalTransformSteps::Grid` apply, rotation and scale always snapping in increments;
+  while a snapped drag runs, the gizmo writes its step under its amount, "Snap: Grid 0.5 m" ("Snap: vertex" while an
+  element holds it), probe `Viewport.GizmoSnap`, and the modal transform's header strip after its own). A toolbar strip above the image holds the chips, so none ever covers the image (the game's HUD, its
   canvases): the camera settings, the overlay toggles (grid, outline, gizmos, stats), the editor-view settings (preview
   lighting, game UI) and the debug view (named after the view, "Lit" without one, and lit while one colors the image; a
   click offers every view of `ViewportDebugView`) from its left, the agent chip at its right (a strip narrower than the chips
@@ -5375,7 +5398,7 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
   `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
-  pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
+  pivot, snap, snapTo, snapBase, alignToSurface, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
   collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at

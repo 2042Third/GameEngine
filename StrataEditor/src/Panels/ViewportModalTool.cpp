@@ -5,6 +5,7 @@
 #include "Editor/EditorKeymapSettings.h"
 #include "Editor/UndoStack.h"
 #include "Editor/ViewportToolSettings.h"
+#include "Panels/ViewportSnap.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
@@ -141,7 +142,8 @@ namespace Strata
 		steps.Translate = settings.TranslateSnap;
 		steps.Rotate = settings.RotateSnap;
 		steps.Scale = settings.ScaleSnap;
-		steps.Grid = settings.SnapTo == SnapTarget::Grid;
+		steps.Grid = settings.SnapTo.GetStep() == SnapTarget::Grid;
+		steps.Moves = settings.SnapTo.GetStep().has_value();
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
 		// The keys name Blender's axes in its preset unless the person turned that off (Editor.Keymap's BlenderAxisKeys).
 		const ModalAxisKeys axisKeys = EditorKeymapSettings::UsesBlenderAxisKeys(editor.GetPreferences(), editor.GetKeymap()) ? ModalAxisKeys::Blender
@@ -244,8 +246,15 @@ namespace Strata
 		const ViewportToolSettings& settings = editor.GetViewport().GetToolSettings();
 		const bool snap = settings.Snap != KeymapInput::IsDown(c_SnapInvert);
 		const bool precise = KeymapInput::IsDown(c_TransformPrecise);
+		// Element targets near the mouse (where it is, not where its wrapped movements took the amount).
+		std::optional<ModalSnapElements> elements;
+		if (snap && transform.GetOperation() == GizmoOperation::Translate)
+		{
+			if (const std::optional<SnapRequest> request = ViewportSnap::MakeRequest(context, settings))
+				elements = ModalSnapElements { *request, settings.SnapWith, settings.AlignToSurface };
+		}
 		std::string error;
-		if (!transform.Update(editor, m_Mouse, snap, precise, &error))
+		if (!transform.Update(editor, m_Mouse, snap, precise, &error, elements ? &*elements : nullptr))
 		{
 			// The selection or the scene changed under it (automation, a script): it ends with what it did.
 			ST_WARN("Modal transform: {}", error);
@@ -359,6 +368,8 @@ namespace Strata
 					drawAxis(axis);
 			}
 		}
+		if (const std::optional<SnapHit>& hit = transform.GetSnapHit())
+			ViewportSnap::DrawMarker(context, *hit, transform.GetSnapSource());
 		// Turning and scaling follow the mouse around the pivot: a line from the pivot to it.
 		if (pivot && transform.GetOperation() != GizmoOperation::Translate && ImGui::IsMousePosValid())
 		{

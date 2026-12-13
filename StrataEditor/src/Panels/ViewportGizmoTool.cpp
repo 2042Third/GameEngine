@@ -4,17 +4,20 @@
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
+#include "Panels/ViewportSnap.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
 #include "UI/Theme.h"
 
 #include <Strata/Core/Log.h>
+#include <Strata/Math/Math.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
+#include <spdlog/fmt/fmt.h>
 #include <ImGuizmo.h>
 
 #include <algorithm>
@@ -145,8 +148,13 @@ namespace Strata
 		const float snap[3] = { snapStep, snapStep, snapStep };
 		// viewport.snapInvert (Ctrl) inverts the snap toggle for as long as it is held.
 		const bool snapping = settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert);
-		// Grid snapping rounds where a move ends (TransformDrag), not how far ImGuizmo moves.
-		const bool gridSnapping = snapping && settings.Gizmo == GizmoOperation::Translate && settings.SnapTo == SnapTarget::Grid;
+		const bool moving = settings.Gizmo == GizmoOperation::Translate;
+		const std::optional<SnapTarget> step = settings.SnapTo.GetStep();
+		// Grid snapping rounds where a move ends (TransformDrag), not how far ImGuizmo moves; so does element snapping, and a
+		// move without a step follows the mouse until an element is near.
+		const bool gridSnapping = snapping && moving && step == SnapTarget::Grid;
+		const bool elementSnapping = snapping && moving && settings.SnapTo.HasElements();
+		const bool stepSnapping = snapping && (!moving || step == SnapTarget::Increment);
 		// At the pivot with the primary entity's axes; during a drag, where the drag took it (the entities follow the gizmo, and
 		// the pivot, which the drag's every frame moves, is not computed again).
 		glm::mat4 world = m_GizmoMatrix;
@@ -179,7 +187,7 @@ namespace Strata
 			// gizmo behind the camera (not drawn) has none.
 			const bool overBefore = ImGuizmo::IsOverNow();
 			changed = ImGuizmo::Manipulate(&toolContext.GetViewMatrix()[0][0], &toolContext.GetProjection()[0][0], ToImGuizmo(settings.Gizmo), mode,
-				&world[0][0], nullptr, snapping && !gridSnapping ? snap : nullptr);
+				&world[0][0], nullptr, stepSnapping ? snap : nullptr);
 			overHandle = !overBefore && ImGuizmo::IsOverNow();
 			dragging = ImGuizmo::IsUsing();
 		}
@@ -190,7 +198,29 @@ namespace Strata
 			m_Drag = TransformDrag::Begin(context, settings.Gizmo, settings.Pivot, pivot);
 		m_GizmoMatrix = world;
 		if (m_Drag)
+		{
 			m_Drag->SetGridStep(gridSnapping ? settings.TranslateSnap : 0.0f);
+			// The element near the mouse, looked for when the gizmo moved (a still mouse keeps what it found).
+			if (!elementSnapping)
+			{
+				m_SnapHit.reset();
+			}
+			else if (changed)
+			{
+				const std::optional<SnapRequest> request = ViewportSnap::MakeRequest(toolContext, settings);
+				m_SnapHit = request ? m_Drag->FindSnapTarget(*context.GetActiveScene(), *request) : std::nullopt;
+			}
+			// The gizmo's handles move along the world's axes or the primary entity's own.
+			glm::quat frame(1.0f, 0.0f, 0.0f, 0.0f);
+			if (settings.Space == GizmoSpace::Local)
+			{
+				glm::vec3 translation;
+				glm::vec3 scale;
+				if (!Math::DecomposeTransform(m_Drag->GetGizmoStart(), translation, frame, scale))
+					frame = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+			}
+			m_Drag->SetSnapTarget(m_SnapHit, settings.SnapWith, settings.AlignToSurface, frame);
+		}
 		std::string error;
 		if (changed && m_Drag && !m_Drag->Update(context, world, &error))
 		{
@@ -198,19 +228,24 @@ namespace Strata
 			End(context);
 			return overHandle;
 		}
-		// On the grid, the gizmo stays with the entities: where the snapped move took them.
-		if (m_Drag && gridSnapping)
+		// On the grid or an element, the gizmo stays with the entities: where the snapped move took them.
+		if (m_Drag && (gridSnapping || m_SnapHit))
 			m_GizmoMatrix[3] = glm::vec4(glm::vec3(m_Drag->GetGizmoStart()[3]) + m_Drag->GetLastDelta().Translation, 1.0f);
+		if (m_Drag && dragging && m_SnapHit)
+			ViewportSnap::DrawMarker(toolContext, *m_SnapHit, m_Drag->GetSnapSource());
 		if (m_Drag && dragging && snapping)
 		{
-			// The label is built again only when its step changed, not every frame of the drag.
-			const float step = settings.GetSnapStep(settings.Gizmo);
-			if (m_SnapText.empty() || settings.Gizmo != m_SnapTextOperation || step != m_SnapTextStep || settings.SnapTo != m_SnapTextTarget)
+			// The label is built again only when what it shows changed, not every frame of the drag.
+			const float stepSize = settings.GetSnapStep(settings.Gizmo);
+			const std::optional<SnapTarget> hit = m_SnapHit ? std::optional<SnapTarget>(m_SnapHit->Target) : std::nullopt;
+			if (m_SnapText.empty() || settings.Gizmo != m_SnapTextOperation || stepSize != m_SnapTextStep || settings.SnapTo != m_SnapTextTargets
+				|| hit != m_SnapTextHit)
 			{
-				m_SnapText = "Snap: " + settings.GetSnapStepText(settings.Gizmo);
+				m_SnapText = hit ? fmt::format("Snap: {}", GetSnapTargetReadout(*hit)) : "Snap: " + settings.GetSnapStepText(settings.Gizmo);
 				m_SnapTextOperation = settings.Gizmo;
-				m_SnapTextStep = step;
-				m_SnapTextTarget = settings.SnapTo;
+				m_SnapTextStep = stepSize;
+				m_SnapTextTargets = settings.SnapTo;
+				m_SnapTextHit = hit;
 			}
 			DrawSnapStep(toolContext, glm::vec3(m_GizmoMatrix[3]), m_SnapText);
 		}
@@ -231,6 +266,7 @@ namespace Strata
 		if (!m_Drag->Cancel(context, &error))
 			ST_WARN("Transform gizmo: the drag could not be cancelled: {}", error);
 		m_Drag.reset();
+		m_SnapHit.reset();
 	}
 
 	void ViewportGizmoTool::End(EditorContext& context)
@@ -240,6 +276,7 @@ namespace Strata
 		const GizmoID id(m_Slot);
 		if (ImGuizmo::IsUsing())
 			ImGuizmo::Enable(false);
+		m_SnapHit.reset();
 		if (!m_Drag)
 			return;
 		m_Drag->End(context);

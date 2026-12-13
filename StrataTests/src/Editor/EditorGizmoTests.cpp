@@ -1887,7 +1887,7 @@ TEST_SUITE("Editor.UI.Gizmo")
 		rig.SetView(0.0f, 0.0f);
 		ViewportToolSettings& tools = editor.Context().GetViewport().GetToolSettings();
 		tools.Snap = true;
-		tools.SnapTo = SnapTarget::Grid;
+		tools.SnapTo = { SnapTarget::Grid };
 		tools.TranslateSnap = 0.5f;
 		rig.SetOperation(GizmoOperation::Translate);
 		// Off the grid along every axis, so that a snapped axis shows.
