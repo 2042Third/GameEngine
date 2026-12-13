@@ -2674,6 +2674,9 @@ TEST_SUITE("Editor.UI.AssetInspector")
 			handMaterialHandle = cube.GetComponent<MeshRendererComponent>().Material;
 			REQUIRE(handMaterialHandle.IsValid());
 			REQUIRE(assets->GetMetadata(handMaterialHandle)->Path == "Materials/Cube.stmat");
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handMaterialHandle) != nullptr; }));
+			CHECK(AssetManager::GetAsset<Material>(handMaterialHandle)->GetProperties().UVProjection == MaterialUVProjection::BoxObject);
 			editor.Frames(1);
 			REQUIRE(editor.Click("Inspector.MeshRenderer.EditMaterial"));
 			REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("Inspector.Material.BaseColor").has_value(); }));
@@ -2733,7 +2736,8 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		const nlohmann::json cube = run("entity.create", { { "name", "Cube" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
 			{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } },
 			{ "Transform", { { "Translation", { handTranslation.x, handTranslation.y, handTranslation.z } } } } } } })["id"];
-		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" } })["asset"];
+		// New Material on a block lays its textures in meters in the block's axes (Box object).
+		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" }, { "properties", { { "UVProjection", "BoxObject" } } } })["asset"];
 		run("component.set", { { "entity", cube }, { "component", "MeshRenderer" }, { "values", { { "Material", material } } } });
 		const glm::vec4 white = MaterialProperties().BaseColor;
 		run("material.set", { { "material", material }, { "properties", { { "BaseColor", { 0.25, white.g, white.b, white.a } }, { "BaseColorMap", UUIDToJson(texture) } } } });
@@ -2757,6 +2761,27 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(normalize(handScene, UUIDToJson(handCube).get<std::string>(), UUIDToJson(handMaterialHandle).get<std::string>())
 			== normalize(*commandScene, cube.get<std::string>(), material.get<std::string>()));
 		context.CloseProject();
+	}
+
+	TEST_CASE("New Material lays a block's textures in meters, and keeps a round shape's own texture coordinates")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringNewMaterialProjection"));
+		for (const auto& [item, projection] : { std::pair { "Create.Plane", MaterialUVProjection::BoxObject },
+			std::pair { "Create.Sphere", MaterialUVProjection::Mesh } })
+		{
+			CAPTURE(item);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			REQUIRE(editor.Click(item));
+			const Entity entity = editor.Context().GetPrimarySelection();
+			REQUIRE(entity);
+			editor.Frames(2);
+			REQUIRE(editor.Click("Inspector.MeshRenderer.NewMaterial"));
+			const AssetHandle handle = entity.GetComponent<MeshRendererComponent>().Material;
+			REQUIRE(handle.IsValid());
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handle) != nullptr; }));
+			CHECK(AssetManager::GetAsset<Material>(handle)->GetProperties().UVProjection == projection);
+		}
 	}
 
 	TEST_CASE("A model's Asset tab sums up its meshes, triangles, levels of detail, materials and textures")
