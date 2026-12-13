@@ -3805,17 +3805,25 @@ editor, previewed in the Scene view while the scene is edited.
 
 - **Edits are commands' edits.** `Editor/ParticleSystemEdit` holds every change of an effect document (values, emitters,
   modules, parameters) on its JSON content; `vfx.set`, `vfx.addEmitter`, `vfx.removeEmitter`, `vfx.addModule`,
-  `vfx.removeModule` and `vfx.setParameter` and the effect editor's structural edits all go through it. Content is read
-  strictly (`BuildDocument`: unknown members are errors) and baked before anything changes; a failed edit changes
+  `vfx.removeModule` and `vfx.setParameter` go through it. The effect editor runs those commands for every edit that is
+  not a drag (a click, a menu choice, a typed value: `ParticleSystemEditor::MakeCommand`, through the runner as the
+  person's, `CommandSource::UI`), so the journal shows them as agents' are; only a drag previews and saves directly.
+  Content is read strictly (`BuildDocument`: unknown members are errors) and baked before anything changes; a failed edit changes
   nothing. `WriteContent` publishes the result as the loaded effect at once (instances in every scene follow) and saves
   it through `AssetEdit::SaveDocument` (the `DocumentSaver`, never in the frame) with one `AssetDocumentAction` undo
   step; equal bytes record nothing. A preview (`Edit::Preview`, a value being dragged, `vfx.set {"save": false}`) only
   publishes, until the next saved edit, undo or reload; the effect editor saves a drag once it ends, and a drag its panel
   stops showing (`ParticleSystemEditor::CommitPending`). `vfx.create` reserves its path and writes the document through
-  the saver before it records the asset's creation (`AssetCreateAction`).
+  the saver before it records the asset's creation (`AssetCreateAction`). Members a document holds that this engine does
+  not know (a newer engine's) are listed in `vfx.get`'s warnings and the editor's banner, and a saved edit says it drops
+  them (`ReadContent`'s `outDropped`).
 - **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Smoke, Sparks,
-  Dust or Empty without textures (`ParticleSystemEdit::GetPresetNames`); `vfx.addPreset` and the menu write
-  `Effects/<Preset>.stparticles` the first time and reuse it after, then add an entity that plays it.
+  Dust or Empty without textures (`ParticleSystemEdit::GetPresetNames`). `vfx.addPreset` and the menu reuse
+  `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPreset`), else
+  the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always
+  looks as the preset does; a path another call is still writing (`EditorAssetManager::FindReservedAsset`) is waited for
+  and shared. The Content Browser's New > Particle Effect makes a fresh effect (Empty or a preset) in the open folder,
+  selected and renamed in place once written.
 - **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
   `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
   entity gets a `ParticleSystem` component named after the asset.
@@ -3823,20 +3831,31 @@ editor, previewed in the Scene view while the scene is edited.
   edit scene's `ParticleWorld` at the scene's fixed step while the scene is edited (the Play mode copy has its own
   Effects system), inside the frame's `Scene.Effects` stage: the selected effects, those `vfx.preview {entities}` pins,
   or every effect with Play All. It plays, pauses, stops, restarts, changes speed and seeks (`vfx.preview {action:
-  "seek", time}` re-simulates from the start: instances are made again, so a seek gives the same particles every time);
+  "seek", time}` re-simulates from the start: instances are made again in UUID order, so a seek takes the same steps and
+  spawns every time; it runs at most `VFXPreview::c_SeekInstanceStepsPerFrame` instance steps a frame, answering once
+  done, and ends with the reason when the preview changes meanwhile; the record ring is sized to what the effects'
+  lifetimes reach, within `c_MaxSeekRecordedSteps` and `c_MaxSeekInstanceRecords`);
   one-shots replay after `VFXPreview::c_ReplayDelaySeconds`. Its instances are its own and go with the scene. The editor
   keeps drawing frames while it plays (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
 - **Gizmos.** The outlined effects draw each enabled emitter's shape (`VFXPreview::DrawGizmos`, from the baked
   `GPUShape`) and, with Show Bounds, the effect's bounds.
-- **UI.** The Asset tab's `ParticleSystemEditor` draws the effect (header with the preview's controls, effect values,
+- **UI.** The Asset tab's `ParticleSystemEditor` draws the effect (header with the entities of the scene that play it, a
+  Play/Pause that previews them when none is selected, effect values,
   parameters, a card per emitter with its modules as sections, Add Module listing what the emitter lacks); numbers are a
   constant, a range or a small curve, colors a swatch, a gradient bar or a temperature, and the bar or curve opens the
-  curve editor (`UI/CurveEditor`, Esoterica's) or the gradient editor (`UI/GradientEditor`) in a popup kept on the
-  display. Their keys and drags are the keymap's `curve` scope (`curve.delete`, `curve.frameAll`, `curve.addPoint`,
-  `curve.pan`, `curve.zoom*`), read while the mouse is over their canvas. The Scene view's preview bar is a
-  `ViewportTool` (`Panels/ViewportVFXTool`): its buttons run `vfx.preview`, and it claims presses on itself.
+  curve editor (`UI/CurveEditor`, Esoterica's: the selected point's Time and Value are fields, a unit labels the values,
+  a temperature shows its blackbody colors) or the gradient editor (`UI/GradientEditor`) in a popup kept on the display,
+  each with a hint line. Fields and choices show names in words (`Utils::PascalCaseToDisplayName`); documents and
+  commands keep the keys. Their keys and drags are the keymap's `curve` scope (`curve.delete`, `curve.frameAll`,
+  `curve.addPoint`, `curve.pan`, `curve.zoom*`), read while the mouse is over their canvas and no field takes typing.
+  The scene's users of the effect are counted again only when the undo history's version changes, never per frame. The
+  Scene view's preview bar is a `ViewportTool` (`Panels/ViewportVFXTool`): its buttons run `vfx.preview`, it claims
+  presses on itself, never hides its play buttons (a narrow view drops the status, the chips' labels and the speed
+  first) and its Edit opens the selection's effect in the Asset tab.
 - **Tests:** `Editor.VFX`, `Editor.VFX.Preview`, `Editor.VFX.Placement` (commands, preview, placement) and
-  `Editor.UI.VFX` (the create menu, the effect editor's drags, curves, gradients and structure, the preview bar).
+  `Editor.UI.VFX` (the create and New menus, the effect editor's drags, commands, header, curves, gradients and
+  structure, the preview bar); the feature command script copies `Feature.stparticles` through `vfx.get` and
+  `vfx.create` and edits it.
 
 ## Editor
 
