@@ -24,13 +24,19 @@ namespace Strata
 {
 
 	class ParticleSystemAsset;
+	struct ParticleEmitterSpawn;
 	class Scene;
+
+	// The most effect instances a scene holds (ParticleWorldSettings::MaxInstances is clamped to it).
+	constexpr uint32_t c_MaxWorldInstances = (ParticleGPU::c_ParticleEmitterMask + 1) / ParticleGPU::c_MaxEmitters;
 
 	// Budgets of a scene's particles (the project's VFX.Limits section sets them).
 	struct ParticleWorldSettings
 	{
 		uint32_t MaxParticles = 1u << 20; // Pool slots of all instances together
-		uint32_t MaxInstances = 4096;     // Effect instances at once
+		// Effect instances at once, at most c_MaxWorldInstances: an instance's emitters take up to c_MaxEmitters entries of the
+		// scene's emitter table, whose indices a particle keeps in 16 bits (GPUParticle::Emitter).
+		uint32_t MaxInstances = 4096;
 		// Steps of records kept (ParticleWorld::FindStep): at least the steps one scene update runs plus one, so that no
 		// renderer misses a record of an ordinary update (the Effects system raises it to Scene::GetMaxFixedSteps() + 1).
 		uint32_t RecordedSteps = 8;
@@ -77,6 +83,13 @@ namespace Strata
 		ICollisionShapes* CollisionShapes = nullptr;
 	};
 
+	// An emitter table entry as it was before a write (ParticleStepRecord::EmitterWrites).
+	struct ParticleEmitterWrite
+	{
+		uint32_t Index = 0;
+		ParticleGPU::GPUEmitter Before;
+	};
+
 	// The records of one fixed step, which the GPU simulation replays in order (ParticleSimulation): it simulates steps it
 	// has not yet simulated from these, so any grouping of steps into frames gives the same particles.
 	struct ParticleStepRecord
@@ -91,9 +104,14 @@ namespace Strata
 		std::vector<ParticleGPU::GPUInstance> Instances;
 		std::vector<glm::vec4> Parameters;                // c_MaxParameters per entry of Instances (GPUInstance::ParameterBase)
 		std::vector<glm::uvec2> ClearedRanges;            // Pool ranges (first slot, count) that hold no particle from this step on
-		// Per entry of Instances, its colliders (first, count) in Primitives (at most c_MaxCollisionPrimitives, nearest first).
-		std::vector<glm::uvec2> PrimitiveRanges;
+		// Per entry of Instances: its colliders in Primitives (at most c_MaxCollisionPrimitives, nearest first) and the offset
+		// its world space noise is sampled at.
+		std::vector<ParticleGPU::GPUInstanceStep> InstanceSteps;
 		std::vector<ParticleGPU::GPUCollisionPrimitive> Primitives;
+		// The emitter table's entries written since the record before (in its step or between the two), each once, with the
+		// value it had before. The table as of a step is the newest with the later writes undone, so the GPU simulation runs
+		// every step of a frame with the emitters it had (ParticleSimulation::Planner) and any grouping of steps is exact.
+		std::vector<ParticleEmitterWrite> EmitterWrites;
 	};
 
 	// What a resolver answers for an effect's handle: the loaded asset, or none yet (loading), or Failed: it will not load (its
@@ -161,7 +179,8 @@ namespace Strata
 		// Instances
 		//////////////////////////////////////////////////////////////////////////
 
-		// A new instance at `pose`, playing or stopped; 0 (with the reason) beyond the instance budget or for no effect.
+		// A new instance at `pose`, playing or stopped; 0 (with the reason) beyond the instance budget, for no effect or a
+		// pose that is not finite.
 		EffectInstanceID Create(const ParticleInstanceSettings& settings, const ParticlePose& pose, bool play, std::string* outError = nullptr);
 		// Removes it at once with its particles (their ranges are cleared at the next step).
 		bool Destroy(EffectInstanceID instance);
@@ -172,7 +191,7 @@ namespace Strata
 		bool SetSettings(EffectInstanceID instance, const ParticleInstanceSettings& settings);
 		const ParticleInstanceSettings* GetInstanceSettings(EffectInstanceID instance) const;
 		// The pose at the coming step's end; `teleport` (or the first pose) moves without a path: no rate over distance and
-		// no spawns along the way.
+		// no spawns along the way. A pose that is not finite is ignored (false): the instance keeps its last one.
 		bool SetPose(EffectInstanceID instance, const ParticlePose& pose, bool teleport = false);
 
 		// Play: from the start when stopped and finished, else resumes (a stopped one spawns again). Stop with clear removes
@@ -239,6 +258,14 @@ namespace Strata
 		uint64_t GetLatestStep() const;
 		// The newest step whose record left the ring (0: none).
 		uint64_t GetEvictedThrough() const { return m_EvictedThrough; }
+		// Per c_PoolAlignment slots of the pool, the newest step whose record cleared them and left the ring (0: none): a GPU
+		// state that missed that record clears them when it catches up, so no particle of a destroyed instance outlives it.
+		const std::vector<uint64_t>& GetEvictedClears() const { return m_EvictedClears; }
+		// Emitter table entries written since the latest record (the next record's EmitterWrites).
+		const std::vector<ParticleEmitterWrite>& GetPendingEmitterWrites() const { return m_PendingWrites; }
+		// Changes when a step's number is not past the latest record's (the scene's steps started again: it stopped and
+		// plays again). The records are dropped then, and the GPU state starts afresh.
+		uint64_t GetTimeline() const { return m_Timeline; }
 		// Instances that were alive (bound, playing or with particles) after the step before and are not after the latest
 		// one: their effect finished or was stopped (the Effects system applies stop actions to these). Valid until the next
 		// Step.
@@ -250,6 +277,9 @@ namespace Strata
 		const std::vector<float>& GetCurveRows() const { return m_Curves; }
 		const std::vector<glm::vec4>& GetGradientRows() const { return m_Gradients; }
 		uint64_t GetTablesVersion() const { return m_TablesVersion; }
+		// Changes only when the params and rows tables do (an asset bound): instances created, destroyed or re-seeded write
+		// only emitter entries, which reach the GPU through the write log (GetPendingEmitterWrites).
+		uint64_t GetRowsVersion() const { return m_RowsVersion; }
 		// Pool slots the GPU must hold (the highest end of any range so far).
 		uint32_t GetPoolSize() const { return m_Pool.GetHighWaterMark(); }
 
@@ -296,6 +326,9 @@ namespace Strata
 			ParticlePose PreviousPose;
 			glm::vec3 Origin = glm::vec3(0.0f);
 			glm::vec3 OriginShift = glm::vec3(0.0f);
+			// Where its world space noise is fixed: the world's origin, moved to the effect only when the effect is more than
+			// c_NoiseRebaseDistance from it, so the field stays put in the world while sampled with small numbers.
+			glm::vec3 NoiseAnchor = glm::vec3(0.0f);
 			uint64_t BakeID = 0;       // The bound asset's (0: none)
 			uint32_t CapacityFactor = 1; // Its ranges' multiple of the asset's capacities (a power of two)
 			uint64_t RefusedBakeID = 0;  // The asset the budget refused at RefusedFactor (not retried until either changes)
@@ -325,13 +358,19 @@ namespace Strata
 		void StepInstance(Instance& instance, const BoundAsset& bound, uint32_t slot, float seconds, const ParticleStepContext& context,
 			ParticleStepRecord& record);
 		void GatherPrimitives(const Instance& instance, const BoundAsset& bound, ICollisionShapes& shapes, ParticleStepRecord& record);
+		// Writes an emitter table entry, logging its value before for the next record (once per record).
+		void WriteEmitter(uint32_t index, const ParticleGPU::GPUEmitter& value);
+		// Frees table rows released while records that may refer to them were in the ring, once those records are gone.
+		void FreeReleasedRows(bool all);
+		// Records the clears of a record leaving the ring in m_EvictedClears.
+		void StampEvictedClears(const ParticleStepRecord& record);
 		// Spawns of an emitter over its local time [begin, end) (rate and bursts) as records, with offsets as fractions of the
 		// step, which spans local times [stepBegin, stepBegin + stepLength).
 		void SpawnWindow(Instance& instance, const BoundAsset& bound, uint32_t emitter, double begin, double end, double stepBegin, double stepLength,
 			ParticleStepRecord& record);
 		// cycleTime: the emitter's time of the first spawn (GPUSpawnRecord::CycleTime); stepLength: the step's length in the
 		// emitter's time.
-		void AddRecord(Instance& instance, uint32_t emitter, uint32_t count, float firstOffset, float offsetStep, bool burst, double lastSpawnTime,
+		void AddRecord(Instance& instance, const ParticleEmitterSpawn& spawn, uint32_t emitter, uint32_t count, float firstOffset, float offsetStep, bool burst, double lastSpawnTime,
 			double cycleTime, double stepLength, ParticleStepRecord& record);
 		double ComputeAliveUntil(const Instance& instance, const BoundAsset& bound) const;
 		bool IsPlaying(const Instance& instance, const BoundAsset* bound) const;
@@ -356,6 +395,7 @@ namespace Strata
 		std::vector<float> m_Curves;
 		std::vector<glm::vec4> m_Gradients;
 		uint64_t m_TablesVersion = 1;
+		uint64_t m_RowsVersion = 1;
 		std::vector<ParticleStepRecord> m_Records; // A ring of RecordedSteps records, the oldest at m_NextRecord once full
 		uint32_t m_NextRecord = 0;
 		uint32_t m_RecordCount = 0;
@@ -371,6 +411,21 @@ namespace Strata
 		};
 		std::vector<BurstFire> m_BurstFires; // SpawnWindow's newest fires of a burst, newest first
 		std::vector<glm::uvec2> m_PendingCleared; // Ranges freed between steps
+		std::vector<ParticleEmitterWrite> m_PendingWrites;
+		std::vector<uint64_t> m_WriteWindows; // Per emitter entry, the window it was last logged in
+		uint64_t m_WriteWindow = 1;           // Counts records: writes between two records share one
+		// Parameter, curve and gradient rows released after the step AfterStep was recorded: freed once its record left the
+		// ring (the GPU may still replay it with the table of its time).
+		struct ReleasedRows
+		{
+			uint64_t AfterStep = 0;
+			uint32_t Params = RangeAllocator::c_InvalidOffset;
+			uint32_t Curves = RangeAllocator::c_InvalidOffset;
+			uint32_t Gradients = RangeAllocator::c_InvalidOffset;
+		};
+		std::vector<ReleasedRows> m_ReleasedRows;
+		std::vector<uint64_t> m_EvictedClears;
+		uint64_t m_Timeline = 0;
 		std::vector<CollisionShape> m_Shapes;     // GatherPrimitives' scratch
 		uint64_t m_PlayAtCount = 0;
 		uint64_t m_Refused = 0;

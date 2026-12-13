@@ -647,7 +647,8 @@ namespace Strata::ParticleMath
 			const GPUNoise& noise = params.Noise;
 			const float strength = Evaluate(noise.Strength, age, Random(emitter, index, RandomStream::NoiseStrength), emitter, instance);
 			const glm::vec3 scroll = glm::vec3(0.31f, 0.83f, 0.47f) * (noise.ScrollSpeed * noiseTime);
-			const glm::vec3 curl = CurlNoise(particle.Position * noise.Frequency + scroll, emitter.Emitter->Seed, noise.Octaves,
+			const glm::vec3 samplePoint = local ? particle.Position : particle.Position + instance.NoiseOffset;
+			const glm::vec3 curl = CurlNoise(samplePoint * noise.Frequency + scroll, emitter.Emitter->Seed, noise.Octaves,
 				noise.Quality == static_cast<uint32_t>(NoiseQuality::High));
 			const float share = Clamp01(noise.PositionAmount);
 			velocity += curl * (strength * (1.0f - share) * seconds);
@@ -787,11 +788,12 @@ namespace Strata::ParticleMath
 
 	void UpdateParticle(GPUParticle& particle, const EmitterView& emitter, const InstanceView& instance)
 	{
-		const uint32_t born = (particle.Emitter & c_ParticleSpawned) != 0u ? c_ParticleBorn : 0u;
-		particle.Emitter = (particle.Emitter & ~c_ParticleFlagMask) | born;
+		const GPUInstance& record = *instance.Instance;
+		const uint32_t flags = particle.Emitter & c_ParticleFlagMask;
+		const uint32_t kept = !(record.StepSeconds > 0.0f) ? (flags & c_ParticleSpawned) : ((flags & c_ParticleSpawned) != 0u ? c_ParticleBorn : 0u);
+		particle.Emitter = (particle.Emitter & ~c_ParticleFlagMask) | kept;
 		if (!(particle.Lifetime > 0.0f) || particle.Age >= particle.Lifetime)
 			return;
-		const GPUInstance& record = *instance.Instance;
 		if (!IsLocal(emitter))
 			particle.Position -= record.OriginShift;
 		particle.PreviousPosition = particle.Position;

@@ -386,6 +386,17 @@ struct GPUSpawnRecord
 	GPUPose End;
 };
 
+// ParticleGPU::GPUInstanceStep: what a step gives an instance besides its GPUInstance.
+struct GPUInstanceStep
+{
+	float3 NoiseOffset;
+	uint FirstPrimitive;
+	uint PrimitiveCount;
+	uint Padding0;
+	uint Padding1;
+	uint Padding2;
+};
+
 struct GPUCollisionPrimitive
 {
 	float3 Center;

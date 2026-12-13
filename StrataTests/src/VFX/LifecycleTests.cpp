@@ -493,10 +493,13 @@ TEST_SUITE("VFX.World")
 		CHECK(world.GetEmitters()[0].Seed == world.GetEmitters()[2].Seed);
 
 		const uint64_t version = world.GetTablesVersion();
+		const uint64_t rows = world.GetRowsVersion();
 		ParticleInstanceSettings seeded = Settings(0x1001);
 		seeded.Seed = 7;
 		CHECK(world.SetSettings(twin, seeded));
 		CHECK(world.GetTablesVersion() > version);
+		// A seed is an emitter entry, not a row: the rows stay as they were uploaded.
+		CHECK(world.GetRowsVersion() == rows);
 		CHECK(world.GetEmitters()[2].Seed != world.GetEmitters()[0].Seed);
 		StepCount(world, asset, step);
 		CHECK(world.FindStep(step)->Instances[2].Seed != world.FindStep(step)->Instances[0].Seed);
@@ -817,8 +820,9 @@ TEST_SUITE("VFX.System")
 		REQUIRE(record);
 		CHECK(record->Gravity == glm::vec3(0.0f, -4.0f, 0.0f));
 		REQUIRE(record->Instances.size() == 1);
-		REQUIRE(record->PrimitiveRanges.size() == 1);
-		CHECK(record->PrimitiveRanges[0] == glm::uvec2(0, 1));
+		REQUIRE(record->InstanceSteps.size() == 1);
+		CHECK(record->InstanceSteps[0].FirstPrimitive == 0u);
+		CHECK(record->InstanceSteps[0].PrimitiveCount == 1u);
 		REQUIRE(record->Primitives.size() == 1);
 		// The ground, relative to the effect's origin.
 		CHECK(record->Instances[0].Origin == glm::vec3(2.0f, 0.5f, 0.0f));

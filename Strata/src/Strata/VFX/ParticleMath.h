@@ -39,6 +39,7 @@ namespace Strata::ParticleMath
 		const glm::vec4* Parameters = nullptr;
 		const ParticleGPU::GPUCollisionPrimitive* Primitives = nullptr;
 		uint32_t PrimitiveCount = 0;
+		glm::vec3 NoiseOffset = glm::vec3(0.0f); // ParticleGPU::GPUInstanceStep::NoiseOffset
 		glm::vec3 Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
 	};
 

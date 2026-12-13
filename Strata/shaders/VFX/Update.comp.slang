@@ -23,12 +23,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 	if (!alive && (particle.Emitter & c_ParticleFlagMask) == 0u)
 		return;
 
-	ParticleInstanceView instance;
-	instance.Instance = u_Instances[item.y];
-	uint2 primitives = u_PrimitiveRanges[item.y];
-	instance.FirstPrimitive = primitives.x;
-	instance.PrimitiveCount = primitives.y;
-	instance.Gravity = u_Simulation.Gravity;
+	ParticleInstanceView instance = MakeSimulationInstanceView(item.y);
 	UpdateParticle(particle, MakeParticleEmitterView(emitter, item.x), instance);
 	o_Particles[slot] = particle;
 }

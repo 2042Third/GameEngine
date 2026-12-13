@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 
 namespace Strata
 {
@@ -91,10 +92,29 @@ namespace Strata
 			return std::isfinite(value) ? value : 0.0;
 		}
 
+		// A comparison rather than std::isfinite, which MSVC's library makes a call per value (poses are checked for every
+		// instance every step): NaN and the infinities fail it.
+		bool IsFinite(float value)
+		{
+			return std::abs(value) <= std::numeric_limits<float>::max();
+		}
+
 		bool IsFinite(const glm::vec3& value)
 		{
-			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+			return IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
 		}
+
+		bool IsFinite(const ParticlePose& pose)
+		{
+			return IsFinite(pose.Position) && IsFinite(pose.Scale) && IsFinite(pose.Rotation.x) && IsFinite(pose.Rotation.y) && IsFinite(pose.Rotation.z)
+				&& IsFinite(pose.Rotation.w);
+		}
+
+		// How far an effect goes from its noise anchor before the anchor moves to it (ParticleWorld's Instance::NoiseAnchor):
+		// the noise's sample points stay within a few kilometers, exact enough in float.
+		constexpr float c_NoiseRebaseDistance = 1024.0f;
+		// The least half extent of the box colliders are gathered in (meters).
+		constexpr float c_MinGatherExtent = 1.0e-3f;
 
 		// Grows an allocator (and the table it allocates in) until `size` units fit; false past `limit` units.
 		template<typename T>
@@ -128,6 +148,11 @@ namespace Strata
 	{
 		// The tables grow with the first binds (AllocateGrowing): a scene whose system runs without effects allocates none.
 		m_Settings.RecordedSteps = std::max(m_Settings.RecordedSteps, 1u);
+		if (m_Settings.MaxInstances > c_MaxWorldInstances)
+		{
+			ST_CORE_WARN("Particles: {} effect instances asked for, a scene holds at most {}", m_Settings.MaxInstances, c_MaxWorldInstances);
+			m_Settings.MaxInstances = c_MaxWorldInstances;
+		}
 		m_Records.resize(m_Settings.RecordedSteps);
 	}
 
@@ -162,12 +187,16 @@ namespace Strata
 			if (age < keep)
 				records[keep - 1 - age] = std::move(record);
 			else
+			{
 				m_EvictedThrough = std::max(m_EvictedThrough, record.Step);
+				StampEvictedClears(record);
+			}
 		}
 		m_Records = std::move(records);
 		m_RecordCount = keep;
 		m_NextRecord = keep % steps;
 		m_Settings.RecordedSteps = steps;
+		FreeReleasedRows(false);
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -201,6 +230,11 @@ namespace Strata
 		if (static_cast<uint64_t>(settings.Effect) == 0)
 		{
 			Fail(outError, "no particle system asset");
+			return 0;
+		}
+		if (!IsFinite(pose))
+		{
+			Fail(outError, "the effect's pose is not finite");
 			return 0;
 		}
 		if (m_InstanceCount >= m_Settings.MaxInstances)
@@ -285,7 +319,11 @@ namespace Strata
 			{
 				const uint32_t assetSeed = ParticleGPU::PCGHash(FindBound(instance->BakeID)->Seed);
 				for (uint32_t index = 0; index < instance->Emitters.size(); index++)
-					m_Emitters[instance->EmitterBlock + index].Seed = ParticleGPU::PCGHash(instance->Seed ^ assetSeed ^ ParticleGPU::PCGHash(index + 1));
+				{
+					ParticleGPU::GPUEmitter emitter = m_Emitters[instance->EmitterBlock + index];
+					emitter.Seed = ParticleGPU::PCGHash(instance->Seed ^ assetSeed ^ ParticleGPU::PCGHash(index + 1));
+					WriteEmitter(instance->EmitterBlock + index, emitter);
+				}
 				m_TablesVersion++;
 			}
 		}
@@ -308,7 +346,7 @@ namespace Strata
 	bool ParticleWorld::SetPose(EffectInstanceID id, const ParticlePose& pose, bool teleport)
 	{
 		Instance* instance = FindInstance(id);
-		if (!instance)
+		if (!instance || !IsFinite(pose))
 			return false;
 		instance->Pose = pose;
 		instance->Teleported = instance->Teleported || teleport || !instance->HasPose;
@@ -664,6 +702,7 @@ namespace Strata
 				m_Gradients.begin() + size_t(bound->GradientOffset) * ParticleGPU::c_CurveSamples);
 		}
 		m_TablesVersion++;
+		m_RowsVersion++;
 		BoundAsset* result = bound.get();
 		m_Assets.emplace(result->BakeID, std::move(bound));
 		return result;
@@ -674,15 +713,55 @@ namespace Strata
 		const auto found = m_Assets.find(bakeID);
 		if (found == m_Assets.end() || --found->second->Users > 0)
 			return;
+		// Its rows stay until no record that may refer to them is left: the GPU replays a step with the table of its time.
 		const BoundAsset& bound = *found->second;
-		if (bound.ParamsOffset != RangeAllocator::c_InvalidOffset)
-			m_ParamBlocks.Free(bound.ParamsOffset);
-		if (bound.CurveOffset != RangeAllocator::c_InvalidOffset)
-			m_CurveBlocks.Free(bound.CurveOffset);
-		if (bound.GradientOffset != RangeAllocator::c_InvalidOffset)
-			m_GradientBlocks.Free(bound.GradientOffset);
+		m_ReleasedRows.push_back({ GetLatestStep(), bound.ParamsOffset, bound.CurveOffset, bound.GradientOffset });
 		m_Assets.erase(found);
 		m_TablesVersion++;
+		FreeReleasedRows(false);
+	}
+
+	void ParticleWorld::FreeReleasedRows(bool all)
+	{
+		std::erase_if(m_ReleasedRows, [&](const ReleasedRows& rows)
+		{
+			if (!all && rows.AfterStep > m_EvictedThrough)
+				return false;
+			if (rows.Params != RangeAllocator::c_InvalidOffset)
+				m_ParamBlocks.Free(rows.Params);
+			if (rows.Curves != RangeAllocator::c_InvalidOffset)
+				m_CurveBlocks.Free(rows.Curves);
+			if (rows.Gradients != RangeAllocator::c_InvalidOffset)
+				m_GradientBlocks.Free(rows.Gradients);
+			return true;
+		});
+	}
+
+	void ParticleWorld::WriteEmitter(uint32_t index, const ParticleGPU::GPUEmitter& value)
+	{
+		if (m_WriteWindows.size() < m_Emitters.size())
+			m_WriteWindows.resize(m_Emitters.size(), 0);
+		if (m_WriteWindows[index] != m_WriteWindow)
+		{
+			m_WriteWindows[index] = m_WriteWindow;
+			m_PendingWrites.push_back({ index, m_Emitters[index] });
+		}
+		m_Emitters[index] = value;
+	}
+
+	void ParticleWorld::StampEvictedClears(const ParticleStepRecord& record)
+	{
+		for (const glm::uvec2& range : record.ClearedRanges)
+		{
+			if (range.y == 0)
+				continue;
+			const uint64_t first = range.x / ParticleGPU::c_PoolAlignment;
+			const uint64_t end = (uint64_t(range.x) + range.y + ParticleGPU::c_PoolAlignment - 1) / ParticleGPU::c_PoolAlignment;
+			if (m_EvictedClears.size() < end)
+				m_EvictedClears.resize(end, 0);
+			for (uint64_t block = first; block < end; block++)
+				m_EvictedClears[block] = std::max(m_EvictedClears[block], record.Step);
+		}
 	}
 
 	bool ParticleWorld::Bind(Instance& instance, const Ref<const ParticleSystemAsset>& asset, uint32_t factor)
@@ -727,8 +806,7 @@ namespace Strata
 		const uint32_t assetSeed = ParticleGPU::PCGHash(bound->Seed);
 		for (uint32_t index = 0; index < emitterCount; index++)
 		{
-			ParticleGPU::GPUEmitter& emitter = m_Emitters[block + index];
-			emitter = ParticleGPU::GPUEmitter();
+			ParticleGPU::GPUEmitter emitter;
 			emitter.FirstSlot = emitters[index].FirstSlot;
 			emitter.Capacity = emitters[index].FirstSlot != RangeAllocator::c_InvalidOffset ? emitters[index].Capacity : 0;
 			emitter.Params = bound->ParamsOffset + index;
@@ -738,6 +816,7 @@ namespace Strata
 			emitter.Seed = ParticleGPU::PCGHash(instance.Seed ^ assetSeed ^ ParticleGPU::PCGHash(index + 1));
 			emitter.Flags = (emitter.Capacity > 0 ? ParticleGPU::c_EmitterActive : 0u) | (spawns[index].Child ? ParticleGPU::c_EmitterChild : 0u);
 			emitter.FirstChild = block;
+			WriteEmitter(block + index, emitter);
 		}
 		instance.BakeID = bound->BakeID;
 		instance.CapacityFactor = factor;
@@ -768,12 +847,13 @@ namespace Strata
 		const uint32_t assetSeed = ParticleGPU::PCGHash(bound->Seed);
 		for (uint32_t index = 0; index < instance.Emitters.size(); index++)
 		{
-			ParticleGPU::GPUEmitter& emitter = m_Emitters[instance.EmitterBlock + index];
+			ParticleGPU::GPUEmitter emitter = m_Emitters[instance.EmitterBlock + index];
 			emitter.Params = bound->ParamsOffset + index;
 			emitter.CurveBase = bound->CurveOffset != RangeAllocator::c_InvalidOffset ? bound->CurveOffset : 0;
 			emitter.GradientBase = bound->GradientOffset != RangeAllocator::c_InvalidOffset ? bound->GradientOffset : 0;
 			emitter.Seed = ParticleGPU::PCGHash(instance.Seed ^ assetSeed ^ ParticleGPU::PCGHash(index + 1));
 			emitter.Flags = (emitter.Capacity > 0 ? ParticleGPU::c_EmitterActive : 0u) | (bound->Spawns[index].Child ? ParticleGPU::c_EmitterChild : 0u);
+			WriteEmitter(instance.EmitterBlock + index, emitter);
 		}
 		// Parameters keep their values where the edited asset still has them by name.
 		std::array<glm::vec4, ParticleGPU::c_MaxParameters> parameters {};
@@ -797,14 +877,15 @@ namespace Strata
 	{
 		if (instance.BakeID == 0)
 			return;
-		for (size_t index = 0; index < instance.Emitters.size(); index++)
+		for (uint32_t index = 0; index < instance.Emitters.size(); index++)
 		{
+			if (instance.EmitterBlock != RangeAllocator::c_InvalidOffset)
+				WriteEmitter(instance.EmitterBlock + index, ParticleGPU::GPUEmitter());
 			const uint32_t first = instance.Emitters[index].FirstSlot;
 			if (first == RangeAllocator::c_InvalidOffset)
 				continue;
 			clearedRanges.push_back(glm::uvec2(first, m_Pool.GetSize(first)));
 			m_Pool.Free(first);
-			m_Emitters[instance.EmitterBlock + index] = ParticleGPU::GPUEmitter();
 		}
 		if (instance.EmitterBlock != RangeAllocator::c_InvalidOffset)
 			m_EmitterBlocks.Free(instance.EmitterBlock);
@@ -889,10 +970,23 @@ namespace Strata
 		m_Ended.clear();
 		if (IsIdle())
 			return;
+		if (m_RecordCount > 0 && step <= GetLatestStep())
+		{
+			// The scene's steps started again: the records of the run before mean nothing to this one.
+			m_RecordCount = 0;
+			m_NextRecord = 0;
+			m_EvictedThrough = 0;
+			m_EvictedClears.clear();
+			m_Timeline++;
+			FreeReleasedRows(true);
+		}
 		// The oldest record is reused: its vectors keep their memory, so a step allocates nothing once the ring is warm.
 		ParticleStepRecord& record = m_Records[m_NextRecord];
 		if (m_RecordCount == m_Records.size())
+		{
 			m_EvictedThrough = std::max(m_EvictedThrough, record.Step);
+			StampEvictedClears(record);
+		}
 		m_NextRecord = (m_NextRecord + 1) % static_cast<uint32_t>(m_Records.size());
 		m_RecordCount = std::min(m_RecordCount + 1, static_cast<uint32_t>(m_Records.size()));
 		record.Step = step;
@@ -901,7 +995,7 @@ namespace Strata
 		record.Spawns.clear();
 		record.Instances.clear();
 		record.Parameters.clear();
-		record.PrimitiveRanges.clear();
+		record.InstanceSteps.clear();
 		record.Primitives.clear();
 		record.ClearedRanges.assign(m_PendingCleared.begin(), m_PendingCleared.end());
 		m_PendingCleared.clear();
@@ -945,6 +1039,11 @@ namespace Strata
 		m_Resolved.clear();
 		record.ClearedRanges.insert(record.ClearedRanges.end(), m_PendingCleared.begin(), m_PendingCleared.end());
 		m_PendingCleared.clear();
+		// The table's writes since the record before (this step's binds and stops included) are this record's.
+		record.EmitterWrites.swap(m_PendingWrites);
+		m_PendingWrites.clear();
+		m_WriteWindow++;
+		FreeReleasedRows(false);
 	}
 
 	const ParticleStepRecord* ParticleWorld::FindStep(uint64_t step) const
@@ -994,6 +1093,8 @@ namespace Strata
 			instance.OriginShift = instance.Pose.Position - instance.Origin;
 			instance.Origin = instance.Pose.Position;
 		}
+		if (glm::any(glm::greaterThan(glm::abs(instance.Origin - instance.NoiseAnchor), glm::vec3(c_NoiseRebaseDistance))))
+			instance.NoiseAnchor = instance.Origin;
 		if (instance.Teleported)
 			instance.PreviousPose = instance.Pose;
 
@@ -1058,7 +1159,7 @@ namespace Strata
 									{
 										const uint32_t count = static_cast<uint32_t>(std::min(whole, 4294967295.0));
 										const double step = 1.0 / (distance * perMeter);
-										AddRecord(instance, index, count, static_cast<float>((1.0 - start) * step), static_cast<float>(step), false,
+										AddRecord(instance, spawn, index, count, static_cast<float>((1.0 - start) * step), static_cast<float>(step), false,
 											begin + stepSeconds, stepBegin + (1.0 - start) * step * stepLength, stepLength, record);
 									}
 								}
@@ -1069,7 +1170,7 @@ namespace Strata
 				if (emitter.PendingEmits > 0)
 				{
 					const double stepEnd = (begin + stepSeconds - spawn.StartDelay) * spawn.Speed;
-					AddRecord(instance, index, emitter.PendingEmits, 1.0f, 0.0f, true, begin + stepSeconds, stepEnd, stepSeconds * spawn.Speed, record);
+					AddRecord(instance, spawn, index, emitter.PendingEmits, 1.0f, 0.0f, true, begin + stepSeconds, stepEnd, stepSeconds * spawn.Speed, record);
 					emitter.PendingEmits = 0;
 				}
 			}
@@ -1095,7 +1196,10 @@ namespace Strata
 		gpu.Index = slot;
 		record.Instances.push_back(gpu);
 		record.Parameters.insert(record.Parameters.end(), instance.Parameters.begin(), instance.Parameters.end());
-		record.PrimitiveRanges.push_back(glm::uvec2(static_cast<uint32_t>(record.Primitives.size()), 0u));
+		ParticleGPU::GPUInstanceStep instanceStep;
+		instanceStep.NoiseOffset = instance.Origin - instance.NoiseAnchor;
+		instanceStep.FirstPrimitive = static_cast<uint32_t>(record.Primitives.size());
+		record.InstanceSteps.push_back(instanceStep);
 		if (context.CollisionShapes && bound.CollisionLayers != 0 && !paused)
 			GatherPrimitives(instance, bound, *context.CollisionShapes, record);
 
@@ -1132,7 +1236,7 @@ namespace Strata
 				const uint32_t count = static_cast<uint32_t>(std::min(whole, 4294967295.0));
 				const double first = begin + (1.0 - start) / rate;
 				const double last = begin + (whole - start) / rate;
-				AddRecord(instance, index, count, static_cast<float>((first - stepBegin) / stepLength), static_cast<float>(1.0 / (rate * stepLength)), false,
+				AddRecord(instance, spawn, index, count, static_cast<float>((first - stepBegin) / stepLength), static_cast<float>(1.0 / (rate * stepLength)), false,
 					toEffectTime(last), first, stepLength, record);
 			}
 		}
@@ -1184,12 +1288,12 @@ namespace Strata
 				}
 			}
 			for (auto fire = m_BurstFires.rbegin(); fire != m_BurstFires.rend(); ++fire)
-				AddRecord(instance, index, fire->Count, static_cast<float>((fire->Time - stepBegin) / stepLength), 0.0f, true, toEffectTime(fire->Time), fire->Time,
+				AddRecord(instance, spawn, index, fire->Count, static_cast<float>((fire->Time - stepBegin) / stepLength), 0.0f, true, toEffectTime(fire->Time), fire->Time,
 					stepLength, record);
 		}
 	}
 
-	void ParticleWorld::AddRecord(Instance& instance, uint32_t index, uint32_t count, float firstOffset, float offsetStep, bool burst, double lastSpawnTime,
+	void ParticleWorld::AddRecord(Instance& instance, const ParticleEmitterSpawn& spawnSettings, uint32_t index, uint32_t count, float firstOffset, float offsetStep, bool burst, double lastSpawnTime,
 		double cycleTime, double stepLength, ParticleStepRecord& record)
 	{
 		EmitterState& emitter = instance.Emitters[index];
@@ -1211,6 +1315,15 @@ namespace Strata
 		spawn.Burst = burst ? 1u : 0u;
 		spawn.FirstOffset = firstOffset;
 		spawn.OffsetStep = offsetStep;
+		// Looping emitters read only the position in their cycle: reduced in double, the time stays exact in float however long
+		// the effect plays (a floor, not std::fmod, which costs several times as much on every spawn record).
+		if (spawnSettings.Looping && spawnSettings.Duration > 0.0f && cycleTime >= double(spawnSettings.Duration))
+		{
+			const double duration = spawnSettings.Duration;
+			cycleTime -= std::floor(cycleTime / duration) * duration;
+			if (cycleTime >= duration || cycleTime < 0.0)
+				cycleTime = 0.0;
+		}
 		spawn.CycleTime = static_cast<float>(Finite(cycleTime));
 		spawn.Start = ToGPUPose(instance.PreviousPose, instance.Origin);
 		spawn.End = ToGPUPose(instance.Pose, instance.Origin);
@@ -1229,7 +1342,9 @@ namespace Strata
 		glm::vec3 halfExtents(0.0f);
 		for (int axis = 0; axis < 3; axis++)
 			halfExtents += glm::abs(rotation[axis]) * extents[axis];
-		if (!IsFinite(center) || !IsFinite(halfExtents) || !glm::all(glm::greaterThan(halfExtents, glm::vec3(0.0f))))
+		// A flat bounds axis (ground-level dust) still meets what it touches.
+		halfExtents = glm::max(halfExtents, glm::vec3(c_MinGatherExtent));
+		if (!IsFinite(center) || !IsFinite(halfExtents))
 			return;
 		m_Shapes.clear();
 		shapes.GatherShapes(center, halfExtents, bound.CollisionLayers, ParticleGPU::c_MaxCollisionPrimitives, m_Shapes);
@@ -1255,7 +1370,7 @@ namespace Strata
 				|| !std::isfinite(primitive.HalfHeight))
 				continue;
 			record.Primitives.push_back(primitive);
-			record.PrimitiveRanges.back().y++;
+			record.InstanceSteps.back().PrimitiveCount++;
 		}
 	}
 

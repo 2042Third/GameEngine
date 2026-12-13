@@ -97,8 +97,11 @@ TEST_SUITE("VFX.Contract")
 		CHECK(offsetof(GPUInitial, Color) == 128);
 		CHECK(offsetof(GPUCollision, Planes) == 48);
 		// Every structured buffer element is a multiple of 16 bytes.
-		for (size_t size : { sizeof(GPUParticle), sizeof(GPUEmitter), sizeof(GPUEmitterParams), sizeof(GPUInstance), sizeof(GPUSpawnRecord), sizeof(GPUStep) })
+		for (size_t size : { sizeof(GPUParticle), sizeof(GPUEmitter), sizeof(GPUEmitterParams), sizeof(GPUInstance), sizeof(GPUInstanceStep), sizeof(GPUSpawnRecord),
+				 sizeof(GPUStep), sizeof(GPUCollisionPrimitive) })
 			CHECK(size % 16 == 0);
+		CHECK(offsetof(GPUInstanceStep, FirstPrimitive) == 12);
+		CHECK(offsetof(GPUInstanceStep, PrimitiveCount) == 16);
 	}
 
 	TEST_CASE("Particle random numbers are stateless, in [0, 1) and differ by seed, spawn and stream")

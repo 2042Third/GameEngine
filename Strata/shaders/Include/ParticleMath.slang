@@ -36,6 +36,7 @@ struct ParticleInstanceView
 	GPUInstance Instance;
 	uint FirstPrimitive;
 	uint PrimitiveCount;
+	float3 NoiseOffset; // GPUInstanceStep::NoiseOffset (0 where nothing simulates)
 	float3 Gravity;
 };
 
@@ -518,7 +519,9 @@ void ParticleIntegrate(inout GPUParticle particle, ParticleEmitterView emitter, 
 		GPUNoise noise = u_ParticleParams[emitter.Params].Noise;
 		float strength = ParticleEvaluate(noise.Strength, age, ParticleRandomOf(emitter, index, c_StreamNoiseStrength), emitter, instance);
 		float3 scroll = float3(0.31, 0.83, 0.47) * (noise.ScrollSpeed * noiseTime);
-		float3 curl = CurlNoise(particle.Position * noise.Frequency + scroll, emitter.Seed, noise.Octaves, noise.Quality == c_NoiseHigh);
+		// World space noise is fixed in the world (its anchor stays put while the effect moves), local space noise in the effect.
+		float3 samplePoint = local ? particle.Position : particle.Position + instance.NoiseOffset;
+		float3 curl = CurlNoise(samplePoint * noise.Frequency + scroll, emitter.Seed, noise.Octaves, noise.Quality == c_NoiseHigh);
 		float share = ParticleClamp01(noise.PositionAmount);
 		velocity += curl * (strength * (1.0 - share) * seconds);
 		displacement += curl * (strength * share * seconds);
@@ -657,11 +660,14 @@ void ParticleIntegrate(inout GPUParticle particle, ParticleEmitterView emitter, 
 
 void UpdateParticle(inout GPUParticle particle, ParticleEmitterView emitter, ParticleInstanceView instance)
 {
-	uint born = (particle.Emitter & c_ParticleSpawned) != 0u ? c_ParticleBorn : 0u;
-	particle.Emitter = (particle.Emitter & ~c_ParticleFlagMask) | born;
+	GPUInstance record = instance.Instance;
+	// A step in which the instance stands still (paused, held) keeps a new spawn's flag: its Birth events fire in the first
+	// step that moves, when event passes run for it again.
+	uint flags = particle.Emitter & c_ParticleFlagMask;
+	uint kept = !(record.StepSeconds > 0.0) ? (flags & c_ParticleSpawned) : ((flags & c_ParticleSpawned) != 0u ? c_ParticleBorn : 0u);
+	particle.Emitter = (particle.Emitter & ~c_ParticleFlagMask) | kept;
 	if (!(particle.Lifetime > 0.0) || particle.Age >= particle.Lifetime)
 		return;
-	GPUInstance record = instance.Instance;
 	float speed = u_ParticleParams[emitter.Params].Simulation.Speed;
 	if (!IsLocalEmitter(emitter))
 		particle.Position -= record.OriginShift;

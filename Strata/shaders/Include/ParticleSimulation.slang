@@ -14,7 +14,7 @@ StructuredBuffer<float4> u_ParticleParameters : register(t3);
 StructuredBuffer<GPUCollisionPrimitive> u_ParticlePrimitives : register(t4);
 StructuredBuffer<GPUEmitter> u_Emitters : register(t5);
 StructuredBuffer<GPUInstance> u_Instances : register(t6);
-StructuredBuffer<uint2> u_PrimitiveRanges : register(t7);
+StructuredBuffer<GPUInstanceStep> u_InstanceSteps : register(t7);
 StructuredBuffer<GPUSpawnRecord> u_SpawnRecords : register(t8);
 StructuredBuffer<uint4> u_Work : register(t9);
 RWStructuredBuffer<GPUParticle> o_Particles : register(u0);
@@ -39,6 +39,22 @@ static const uint c_ParticleGroupsPerRow = 32768u;
 // Event items pack the parent emitter below the sub-emitter entry (ParticleSimulation::c_EventEntryShift).
 static const uint c_ParticleEventEntryShift = 30u;
 static const uint c_ParticleEventParentMask = (1u << c_ParticleEventEntryShift) - 1u;
+
+// The math reads the bindings above (u_ParticleParams and the rest).
+#include "Include/ParticleMath.slang"
+
+// The view of a frame entry of u_Instances.
+ParticleInstanceView MakeSimulationInstanceView(uint entry)
+{
+	GPUInstanceStep instanceStep = u_InstanceSteps[entry];
+	ParticleInstanceView instance;
+	instance.Instance = u_Instances[entry];
+	instance.FirstPrimitive = instanceStep.FirstPrimitive;
+	instance.PrimitiveCount = instanceStep.PrimitiveCount;
+	instance.NoiseOffset = instanceStep.NoiseOffset;
+	instance.Gravity = u_Simulation.Gravity;
+	return instance;
+}
 
 // The work item of a group, or false past the last.
 bool GetWorkIndex(uint3 group, out uint index)

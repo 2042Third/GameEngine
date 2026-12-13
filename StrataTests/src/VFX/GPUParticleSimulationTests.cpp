@@ -1,7 +1,8 @@
 // The GPU particle simulation (ParticleSceneGPU): what its kernels write, read back. Steps are deterministic (one frame
 // of four steps writes what four frames of one step do, a second run what the first did, four views one simulation) and
-// the kernels are the CPU twin's (ParticleMath) to 1e-5: a reference replays each frame's plan with the twin, spawns,
-// updates, sub-emitter events, clears, ring wraps, pool growth and catch-up included.
+// the kernels are the CPU twin's (ParticleMath) to 1e-5 (halves to 1e-3, cycle positions to one step): a reference replays
+// each frame's plan with the twin from the GPU's particles, spawns, updates, sub-emitter events, clears, ring wraps, pool
+// growth and catch-up included.
 
 #include "Renderer/GPUTestUtils.h"
 #include "Strata/Scene/SceneServices.h"
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -115,20 +117,27 @@ namespace
 
 		void Run(const ParticleWorld& world, const ParticleSimulation::FramePlan& plan)
 		{
-			const std::vector<GPUEmitter>& emitters = world.GetEmitters();
 			if (Pool.size() < world.GetPoolSize())
 				Pool.resize(world.GetPoolSize());
-			// The scene's counters restart for emitter entries that changed (ParticleSceneGPU::UploadTables).
-			m_Counters.resize(emitters.size(), glm::uvec4(0));
-			for (size_t index = 0; index < emitters.size(); index++)
+			if (m_Emitters.size() < world.GetEmitters().size())
 			{
-				if (index >= m_Emitters.size() || std::memcmp(&m_Emitters[index], &emitters[index], sizeof(GPUEmitter)) != 0)
-					m_Counters[index] = glm::uvec4(0);
+				m_Emitters.resize(world.GetEmitters().size());
+				m_Counters.resize(world.GetEmitters().size(), glm::uvec4(0));
 			}
-			m_Emitters = emitters;
+			const std::vector<GPUEmitter>& emitters = m_Emitters;
 
 			for (const ParticleSimulation::StepPlan& step : plan.Steps)
 			{
+				// The step's table: the plan's writes, their entries' counters starting from zero.
+				uint32_t value = step.WrittenOffset;
+				for (uint32_t run = step.Writes.Offset; run < step.Writes.Offset + step.Writes.Count; run++)
+				{
+					for (uint32_t entry = plan.WriteRuns[run].x; entry < plan.WriteRuns[run].x + plan.WriteRuns[run].y; entry++)
+					{
+						m_Emitters[entry] = plan.WrittenEmitters[value++];
+						m_Counters[entry] = glm::uvec4(0);
+					}
+				}
 				for (uint32_t item = 0; item < step.Clears.Count; item++)
 				{
 					const glm::uvec4 work = plan.Work[step.Clears.Offset + item];
@@ -149,8 +158,8 @@ namespace
 						ParticleMath::UpdateParticle(particle, MakeEmitter(world, work.x), instance);
 					}
 				}
-				for (const ParticleSimulation::EventPass& pass : step.Events)
-					RunEvents(world, plan, step, pass);
+				for (uint32_t pass = step.Events.Offset; pass < step.Events.Offset + step.Events.Count; pass++)
+					RunEvents(world, plan, step, plan.Events[pass]);
 				for (uint32_t item = 0; item < step.Spawns.Count; item++)
 				{
 					const glm::uvec4 work = plan.Work[step.Spawns.Offset + item];
@@ -165,10 +174,14 @@ namespace
 				}
 			}
 		}
+
+		// The table as of the last step run (ParticleSceneGPU::GetEmitterTable's).
+		const std::vector<GPUEmitter>& GetEmitters() const { return m_Emitters; }
+
 	private:
-		static ParticleMath::EmitterView MakeEmitter(const ParticleWorld& world, uint32_t index)
+		ParticleMath::EmitterView MakeEmitter(const ParticleWorld& world, uint32_t index) const
 		{
-			const GPUEmitter& emitter = world.GetEmitters()[index];
+			const GPUEmitter& emitter = m_Emitters[index];
 			ParticleMath::EmitterView view;
 			view.Emitter = &emitter;
 			view.Params = &world.GetParams()[emitter.Params];
@@ -183,9 +196,10 @@ namespace
 			ParticleMath::InstanceView view;
 			view.Instance = &plan.Instances[entry];
 			view.Parameters = plan.Parameters.data() + plan.Instances[entry].ParameterBase;
-			const glm::uvec2 range = plan.PrimitiveRanges[entry];
-			view.Primitives = plan.Primitives.data() + range.x;
-			view.PrimitiveCount = range.y;
+			const GPUInstanceStep& step = plan.InstanceSteps[entry];
+			view.Primitives = plan.Primitives.data() + step.FirstPrimitive;
+			view.PrimitiveCount = step.PrimitiveCount;
+			view.NoiseOffset = step.NoiseOffset;
 			view.Gravity = gravity;
 			return view;
 		}
@@ -193,7 +207,7 @@ namespace
 		void RunEvents(const ParticleWorld& world, const ParticleSimulation::FramePlan& plan, const ParticleSimulation::StepPlan& step,
 			const ParticleSimulation::EventPass& pass)
 		{
-			const std::vector<GPUEmitter>& emitters = world.GetEmitters();
+			const std::vector<GPUEmitter>& emitters = m_Emitters;
 			// Counts per element, then their exclusive prefix sums (the total after the last element).
 			std::vector<uint32_t> scan(pass.Elements + 1, 0u);
 			for (uint32_t item = 0; item < pass.Items.Count; item++)
@@ -301,8 +315,9 @@ namespace
 			{
 				if (mismatches < 4)
 				{
-					INFO("Slot ", slot, ": GPU position ", a.Position, " age ", a.Age, " emitter ", a.Emitter, ", CPU position ", b.Position, " age ", b.Age,
-						" emitter ", b.Emitter);
+					INFO("Slot ", slot, ": GPU position (", a.Position.x, ", ", a.Position.y, ", ", a.Position.z, ") velocity (", a.Velocity.x, ", ", a.Velocity.y, ", ",
+						a.Velocity.z, ") age ", a.Age, " emitter ", a.Emitter, "; CPU position (", b.Position.x, ", ", b.Position.y, ", ", b.Position.z, ") velocity (",
+						b.Velocity.x, ", ", b.Velocity.y, ", ", b.Velocity.z, ") age ", b.Age, " emitter ", b.Emitter);
 					CHECK(same);
 				}
 				mismatches++;
@@ -325,15 +340,33 @@ namespace
 		{
 		}
 
-		// Simulates the steps recorded since the last frame and checks the GPU against the reference.
-		void Frame()
+		// Simulates the steps recorded since the last frame and checks the GPU against the reference, which replays the
+		// plan the scene made. Returns that plan.
+		const ParticleSimulation::FramePlan& Frame()
 		{
-			const std::vector<uint32_t> depths = ParticleSimulation::ComputeEmitterDepths(World.GetEmitters(), World.GetParams());
-			const ParticleSimulation::FramePlan plan = ParticleSimulation::PlanFrame(World, Scene.GetSimulatedStep(), depths);
-			REQUIRE(SimulateAndWait(GPU, Scene, World) == !plan.Steps.empty());
-			CHECK(Scene.GetSimulatedStep() == plan.LastStep);
-			Reference.Run(World, plan);
-			CheckAgainstReference(ReadPool(GPU, Scene, World.GetPoolSize()), Reference.Pool);
+			const bool pending = World.GetLatestStep() > Scene.GetSimulatedStep();
+			REQUIRE(SimulateAndWait(GPU, Scene, World) == pending);
+			const ParticleSimulation::FramePlan& plan = Scene.GetLastPlan();
+			CHECK(Scene.GetSimulatedStep() == World.GetLatestStep());
+			if (pending)
+			{
+				CHECK(plan.LastStep == World.GetLatestStep());
+				Reference.Run(World, plan);
+			}
+			// The GPU's table is the reference's, and the world's newest once no write waits for a step.
+			REQUIRE(Scene.GetEmitterTable().size() == Reference.GetEmitters().size());
+			CHECK(std::memcmp(Scene.GetEmitterTable().data(), Reference.GetEmitters().data(), Reference.GetEmitters().size() * sizeof(GPUEmitter)) == 0);
+			if (World.GetPendingEmitterWrites().empty())
+				CHECK(std::memcmp(Scene.GetEmitterTable().data(), World.GetEmitters().data(), World.GetEmitters().size() * sizeof(GPUEmitter)) == 0);
+			// The pool's high-water mark falls when the last ranges go; the GPU's buffer and the reference keep their slots.
+			const uint32_t slots = std::max(World.GetPoolSize(), static_cast<uint32_t>(Reference.Pool.size()));
+			std::vector<GPUParticle> pool = ReadPool(GPU, Scene, slots);
+			CheckAgainstReference(pool, Reference.Pool);
+			// The next frame starts from the GPU's particles: the twins agree per step, and the differences of their
+			// roundings (fused multiply-adds) would otherwise grow with the noise's turbulence from frame to frame, which
+			// says nothing of the kernels. Long runs are held bit for bit against each other instead (any grouping).
+			Reference.Pool = std::move(pool);
+			return plan;
 		}
 	};
 
@@ -386,7 +419,6 @@ TEST_SUITE("GPU.VFX.Simulation")
 		}
 
 		// A second run from the start writes the same bits.
-		ParticleSceneGPU again(gpu.GetNvrhiDevice(), first.GetID());
 		ParticleWorld third;
 		const EffectInstanceID c = third.Create(Settings(), ParticlePose(), true);
 		ParticleSceneGPU rerun(gpu.GetNvrhiDevice(), third.GetID());
@@ -582,9 +614,7 @@ TEST_SUITE("GPU.VFX.Simulation")
 
 		// More steps than the ring keeps: the missed ones become one update.
 		advance(6);
-		const ParticleSimulation::FramePlan plan = ParticleSimulation::PlanFrame(world, run.Scene.GetSimulatedStep(), {});
-		CHECK(plan.MissedSteps == 3);
-		run.Frame();
+		CHECK(run.Frame().MissedSteps == 3);
 		for (int frame = 0; frame < 5; frame++)
 		{
 			advance(2);
@@ -592,6 +622,282 @@ TEST_SUITE("GPU.VFX.Simulation")
 		}
 		pool = ReadPool(gpu, run.Scene, world.GetPoolSize());
 		CHECK(CountAlive(pool) > 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("240 steps write the same bits in any grouping, through bursts, deaths, wraps, collisions, re-creates and seeds")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		nlohmann::json content = MakeEveryModuleContent();
+		content["Emitters"][1]["Capacity"] = 64; // The embers' ring wraps
+		// The embers fall onto the ground plane and the ball.
+		content["Emitters"][1]["Modules"].push_back({ { "Type", "Forces" }, { "Gravity", 2 } });
+		const Ref<ParticleSystemAsset> asset = CreateEffect(content);
+		ListCollisionShapes shapes;
+		CollisionShape ball;
+		ball.Kind = CollisionShapeKind::Sphere;
+		ball.Center = glm::vec3(0.3f, 0.2f, 0.0f);
+		ball.Radius = 0.3f;
+		shapes.Shapes = { ball };
+		ParticleStepContext context;
+		context.CollisionShapes = &shapes;
+
+		// Two worlds stepped alike: one simulated a step a frame, the other in frames of 1 to 5 steps (a reference replaying
+		// its plans alongside). Within one frame the instance goes, another takes its entries, and its seed changes.
+		ParticleWorld single;
+		ParticleWorld grouped;
+		EffectInstanceID a = single.Create(Settings(1), ParticlePose(), true);
+		EffectInstanceID b = grouped.Create(Settings(1), ParticlePose(), true);
+		REQUIRE(a != 0);
+		REQUIRE(b != 0);
+		ParticleSceneGPU singleScene(gpu.GetNvrhiDevice(), single.GetID());
+		TwinRun run(gpu, grouped);
+		uint32_t collided = 0;
+		uint32_t died = 0;
+		uint32_t births = 0;
+		uint32_t wraps = 0;
+		uint32_t frames = 0;
+		uint64_t lastSpawns = 0;
+		uint64_t pending = 0;
+		for (uint64_t step = 1; step <= 240; step++)
+		{
+			if (step == 100)
+			{
+				REQUIRE(single.Destroy(a));
+				REQUIRE(grouped.Destroy(b));
+			}
+			if (step == 101)
+			{
+				a = single.Create(Settings(2), ParticlePose(), true);
+				b = grouped.Create(Settings(2), ParticlePose(), true);
+				REQUIRE(a != 0);
+				REQUIRE(b != 0);
+			}
+			if (step == 103)
+			{
+				ParticleInstanceSettings reseeded = Settings(2);
+				reseeded.Seed = 1234;
+				REQUIRE(single.SetSettings(a, reseeded));
+				REQUIRE(grouped.SetSettings(b, reseeded));
+			}
+			if (step % 37 == 0)
+			{
+				REQUIRE(single.Emit(a, 25, 0));
+				REQUIRE(grouped.Emit(b, 25, 0));
+			}
+			ParticlePose pose;
+			pose.Position = glm::vec3(0.5f * std::sin(0.04f * static_cast<float>(step)), 0.0f, 0.01f * static_cast<float>(step));
+			single.SetPose(a, pose);
+			grouped.SetPose(b, pose);
+			single.Step(step, c_Step, ResolveOnly(c_Effect, asset), context);
+			grouped.Step(step, c_Step, ResolveOnly(c_Effect, asset), context);
+			REQUIRE(SimulateAndWait(gpu, singleScene, single));
+
+			const std::vector<GPUParticle> pool = ReadPool(gpu, singleScene, single.GetPoolSize());
+			for (const GPUParticle& particle : pool)
+			{
+				collided += (particle.Emitter & c_ParticleCollided) != 0u ? 1u : 0u;
+				died += (particle.Emitter & c_ParticleDied) != 0u ? 1u : 0u;
+				births += (particle.Emitter & c_ParticleBorn) != 0u ? 1u : 0u;
+			}
+			// The flames' ring wraps (spawn counts restart with the new instance).
+			const uint64_t spawns = single.GetSpawnCount(a, 0);
+			const uint32_t capacity = single.GetEmitters()[0].Capacity;
+			if (capacity > 0 && spawns / capacity > lastSpawns / capacity)
+				wraps++;
+			lastSpawns = spawns;
+
+			// Frames of 1, 2, 3, 4 and 5 steps in turn, one of them across steps 100 to 104.
+			if (++pending == frames % 5 + 1)
+			{
+				run.Frame();
+				frames++;
+				pending = 0;
+				CHECK(SameBits(ReadPool(gpu, run.Scene, grouped.GetPoolSize()), pool));
+			}
+		}
+		MESSAGE("Frames ", frames, ", collided ", collided, ", died ", died, ", born ", births, ", flame ring wraps ", wraps);
+		CHECK(collided > 0);
+		CHECK(died > 0);
+		CHECK(births > 0);
+		CHECK(wraps > 2);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A moving effect caught up after missed steps keeps world space particles where they were")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		// Still particles: no speed, no forces, a long life.
+		nlohmann::json content = MakeSimpleContent(0.0f, 100.0f);
+		content["Emitters"][0]["Capacity"] = 64;
+		content["Emitters"][0]["Modules"][0]["Speed"] = 0;
+		content["Emitters"][0]["Modules"].push_back({ { "Type", "Shape" }, { "Shape", "Sphere" }, { "Radius", 1.0 } });
+		const Ref<ParticleSystemAsset> asset = CreateEffect(content);
+		ParticleWorldSettings settings;
+		settings.RecordedSteps = 2;
+		ParticleWorld world(settings);
+		ParticlePose pose;
+		pose.Position = glm::vec3(20000.0f, 0.0f, 0.0f);
+		const EffectInstanceID instance = world.Create(Settings(), pose, true);
+		REQUIRE(instance != 0);
+		ParticleSceneGPU scene(gpu.GetNvrhiDevice(), world.GetID());
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(world.Emit(instance, 16, 0));
+		world.Step(2, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(SimulateAndWait(gpu, scene, world));
+		const glm::vec3 origin = world.FindStep(2)->Instances[0].Origin;
+		std::vector<GPUParticle> before = ReadPool(gpu, scene, world.GetPoolSize());
+		REQUIRE(CountAlive(before) == 16);
+
+		// The effect moves a meter a step for eight steps; six of them leave the ring before the GPU sees them.
+		for (uint64_t step = 3; step <= 10; step++)
+		{
+			pose.Position.x += 1.0f;
+			REQUIRE(world.SetPose(instance, pose));
+			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+		}
+		REQUIRE(world.GetEvictedThrough() == 8);
+		REQUIRE(SimulateAndWait(gpu, scene, world));
+		CHECK(scene.GetLastPlan().MissedSteps > 0);
+		const glm::vec3 now = world.FindStep(10)->Instances[0].Origin;
+		CHECK(now - origin == glm::vec3(8.0f, 0.0f, 0.0f));
+		const std::vector<GPUParticle> after = ReadPool(gpu, scene, world.GetPoolSize());
+		uint32_t compared = 0;
+		for (size_t slot = 0; slot < after.size(); slot++)
+		{
+			if (!(before[slot].Lifetime > 0.0f))
+				continue;
+			// Relative to the origin they are 8 m further back: in the world, where they were.
+			CHECK(glm::length(after[slot].Position + glm::vec3(8.0f, 0.0f, 0.0f) - before[slot].Position) < 1.0e-4f);
+			compared++;
+		}
+		CHECK(compared == 16);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Event scans of several levels, high quality noise and spawn overflow match the twin, 100 km out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const nlohmann::json content = nlohmann::json::parse(R"({
+			"Emitters": [
+				{ "Name": "Sparks", "Capacity": 2048, "Simulation": { "Duration": 1, "Looping": true },
+					"Modules": [
+						{ "Type": "Spawn", "Rate": 12000 },
+						{ "Type": "Shape", "Shape": "Sphere", "Radius": 0.5 },
+						{ "Type": "Initial", "Lifetime": { "Range": [0.05, 0.15] }, "Speed": 3 },
+						{ "Type": "Noise", "Strength": 3, "Frequency": 1, "Octaves": 3, "PositionAmount": 0.25, "Quality": "High" },
+						{ "Type": "SubEmitters", "Entries": [ { "Trigger": "Death", "Emitter": "Ash", "Count": 1 } ] }
+					],
+					"Renderer": {} },
+				{ "Name": "Ash", "Capacity": 128, "Simulation": { "Duration": 1, "Looping": true },
+					"Modules": [ { "Type": "Initial", "Lifetime": 0.5 }, { "Type": "Noise", "Strength": 2, "Quality": "High" } ],
+					"Renderer": {} }
+			]
+		})");
+		const Ref<ParticleSystemAsset> asset = CreateEffect(content);
+		ParticleWorld world;
+		ParticlePose pose;
+		pose.Position = glm::vec3(100000.0f, 50.0f, -20000.0f);
+		const EffectInstanceID instance = world.Create(Settings(), pose, true);
+		REQUIRE(instance != 0);
+		TwinRun run(gpu, world);
+		uint64_t step = 0;
+		uint32_t scanElements = 0;
+		for (int frame = 0; frame < 12; frame++)
+		{
+			for (int index = 0; index < 2; index++)
+			{
+				step++;
+				pose.Position.x += 0.3f;
+				world.SetPose(instance, pose);
+				// More than the ring holds in one step: only the newest are written.
+				if (step == 5)
+					REQUIRE(world.Emit(instance, 5000, 0));
+				world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+			}
+			scanElements = std::max(scanElements, run.Frame().ScanElements);
+		}
+		// The deaths of 2048 slots scan in two levels.
+		CHECK(scanElements > ParticleSimulation::c_ScanBlock + 1);
+		const std::vector<GPUParticle> pool = ReadPool(gpu, run.Scene, world.GetPoolSize());
+		CHECK(CountOf(pool, world.GetEmitters()[0]) > 500);
+		CHECK(CountOf(pool, world.GetEmitters()[1]) > 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A world whose steps start again is simulated afresh")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(120.0f, 1.0f));
+		ParticleWorld world;
+		REQUIRE(world.Create(Settings(), ParticlePose(), true) != 0);
+		ParticleSceneGPU scene(gpu.GetNvrhiDevice(), world.GetID());
+		for (uint64_t step = 1; step <= 6; step++)
+			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(SimulateAndWait(gpu, scene, world));
+		CHECK(scene.GetSimulatedStep() == 6);
+
+		// The scene stopped and plays again: its steps count from 1.
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		world.Step(2, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(SimulateAndWait(gpu, scene, world));
+		CHECK(scene.GetSimulatedStep() == 2);
+		ParticleSceneGPU fresh(gpu.GetNvrhiDevice(), world.GetID());
+		REQUIRE(SimulateAndWait(gpu, fresh, world));
+		CHECK(SameBits(ReadPool(gpu, scene, world.GetPoolSize()), ReadPool(gpu, fresh, world.GetPoolSize())));
+		CHECK(CountAlive(ReadPool(gpu, scene, world.GetPoolSize())) == 4); // Two steps of two
+
+		// Another world's steps are not this scene's: nothing is recorded and nothing changes.
+		ParticleWorld other;
+		REQUIRE(other.Create(Settings(), ParticlePose(), true) != 0);
+		other.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK_FALSE(SimulateAndWait(gpu, scene, other));
+		CHECK(scene.GetSimulatedStep() == 2);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Instances and their parameters sit in their slots, as of the step that recorded them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(120.0f, 1.0f));
+		ParticleWorld world;
+		ParticlePose first;
+		first.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+		ParticlePose second;
+		second.Position = glm::vec3(-4.0f, 5.0f, -6.0f);
+		const EffectInstanceID a = world.Create(Settings(0x11), first, true);
+		const EffectInstanceID gap = world.Create(Settings(0x12), ParticlePose(), true);
+		const EffectInstanceID b = world.Create(Settings(0x13), second, true);
+		REQUIRE((a != 0 && gap != 0 && b != 0));
+		REQUIRE(world.Destroy(gap));
+		ParticleSceneGPU scene(gpu.GetNvrhiDevice(), world.GetID());
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(SimulateAndWait(gpu, scene, world));
+		const ParticleStepRecord* record = world.FindStep(1);
+		REQUIRE(record);
+		REQUIRE(record->Instances.size() >= 2);
+		const ParticleSceneBuffers buffers = scene.GetBuffers();
+		REQUIRE(buffers.Instances);
+		uint32_t highest = 0;
+		for (const GPUInstance& instance : record->Instances)
+			highest = std::max(highest, instance.Index);
+		CHECK(highest >= 2); // The slots are not adjacent
+		const std::vector<uint8_t> bytes = ReadBufferRange(gpu, buffers.Instances, 0, uint64_t(highest + 1) * sizeof(GPUInstance));
+		REQUIRE(bytes.size() == size_t(highest + 1) * sizeof(GPUInstance));
+		std::vector<GPUInstance> slots(highest + 1);
+		std::memcpy(slots.data(), bytes.data(), bytes.size());
+		for (const GPUInstance& instance : record->Instances)
+		{
+			const GPUInstance& stored = slots[instance.Index];
+			CHECK(stored.Origin == instance.Origin);
+			CHECK(stored.Index == instance.Index);
+			CHECK(stored.ParameterBase == instance.Index * c_MaxParameters);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

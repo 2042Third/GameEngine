@@ -3769,13 +3769,25 @@ the simulation, the renderer, the editor and scripts build on.
   bytes whatever the frame rate; random numbers are `ParticleGPU::ParticleRandom` of the instance seed, spawn index and
   stream, never a stateful generator. An instance's origin follows its effect every step it moves (`GPUInstance::Origin`,
   the move in `OriginShift`, which world-space particles subtract), so particles stay small numbers near the camera
-  however far the effect goes. A step's `ParticleStepContext` brings the scene's gravity and its `ICollisionShapes`:
-  instances whose enabled emitters collide with colliders gather the shapes in their bounds once per step
-  (`c_MaxCollisionPrimitives`, nearest first, relative to the origin; paused ones gather nothing).
+  however far the effect goes; poses that are not finite are refused (`Create` fails, `SetPose` keeps the last one). World
+  space noise stays fixed in the world: it is sampled at the particle's place plus the step's `GPUInstanceStep::
+  NoiseOffset` (the origin less the instance's noise anchor, which moves to the effect only beyond 1024 m, so the numbers
+  stay small). A step's `ParticleStepContext` brings the scene's gravity and its `ICollisionShapes`: instances whose
+  enabled emitters collide with colliders gather the shapes in their bounds (turned and scaled with the effect, at least
+  1 mm thick) once per step (`c_MaxCollisionPrimitives`, those whose bounds come nearest first, relative to the origin;
+  paused ones gather nothing). Writes to the emitter table (binds, unbinds, seeds) are logged with the value they replace
+  (`ParticleEmitterWrite`, the next record's `EmitterWrites`), so the GPU side can rebuild the table as of any recorded
+  step; the params and rows tables go up whole only when an asset is bound (`GetRowsVersion`). A step whose number is
+  not past the latest record's (the scene stopped and plays again) drops the records and starts a new timeline
+  (`GetTimeline`). Records that leave the ring leave their cleared ranges behind (`GetEvictedClears`, per 64 slots), and
+  rows of released assets are freed only once no record refers to them.
 - **GPU simulation.** `ParticleSceneGPU` (one per device and `ParticleWorld::GetID`, shared by every view through
   `Acquire`) simulates the steps recorded after the one it reached when a view calls `Simulate`; views after the first in
-  a frame find nothing to do. `ParticleSimulation::PlanFrame` turns the records into work items, run per step in this
-  order: `Clear` (ranges given back), `Update` (age, death, forces, drag, noise, velocity over life, collision; spawns of
+  a frame find nothing to do. Its `ParticleSimulation::Planner` turns the records into work items (in scratch it keeps)
+  and each step runs with the emitter table it had: the planner keeps the GPU's table and writes the entries that
+  changed before the step that changed them (their sub-emitter counters restart), so a frame of several steps across a
+  destroy, a re-create or a seed edit writes the bits single steps do. Instance records go up only for the slots the
+  frame touched. Work runs per step in this order: `Clear` (ranges given back), `Update` (age, death, forces, drag, noise, velocity over life, collision; spawns of
   the step before become born), sub-emitter event passes deepest source first (per pass `EventsCount`, a multi-level
   `Scan`, `Events` spawning children, `EventsAdvance`), then `Spawn`. Every thread writes its own slot: spawn slots are
   numbered on the CPU, children by the scan's exclusive sums ordered by child, parent slot and entry, and random numbers
@@ -3783,14 +3795,21 @@ the simulation, the renderer, the editor and scripts build on.
   run (`GPU.VFX.Simulation`). Events run before the step's spawns, which may reuse the slots of particles that died in
   it; birth events fire for the particles spawned in the step before (`c_ParticleBorn`). A step spawning more than an
   emitter holds writes only the newest (`firstWritten` of a spawn item), so slots never race. Steps that left the ring
-  are caught up by one update of their summed length (at most 5000 steps), without spawns. Size and color are stored as
+  are caught up by one update of their summed length (at most 5000 steps), without spawns, after clearing what they
+  cleared and shifting world-space particles by all the origin moved since the GPU last saw the instance; a new timeline
+  starts the GPU state afresh. A step in which an instance stands still (paused, held) keeps a new spawn's flag, so its
+  Birth events fire in the first step that moves. Size and color are stored as
   base values that the over-life modules multiply at read time (`GetParticleSize`, `GetParticleColor` in
   `Include/ParticleMath.slang`); the angle is evaluated in closed form from the starting angle, so slow spins never stall
   in half floats, and bits 20 to 31 of `GPUParticle::Emitter` keep the emitter's cycle position at spawn. The kernels
-  have a CPU twin, `ParticleMath` (`VFX/ParticleMath.h`), the same expressions line for line, held to the GPU within
-  1e-5 by a reference that replays the frame's plan: a change to one changes the other in the same commit
-  (`VFX.Math`, `GPU.VFX.Simulation`). Curl noise is our own simplex noise with analytic gradients
-  (`Include/CurlNoise.slang`). The kernels compile with precise floating point (`PRECISE_MATH`).
+  have a CPU twin, `ParticleMath` (`VFX/ParticleMath.h`), the same expressions line for line, held to the GPU by a
+  reference that replays each frame's plan from the GPU's particles: positions, velocities, ages and lifetimes within
+  1e-5 (relative above 1), sizes, colors and angles (half floats) within 1e-3, cycle positions within one of their 4096
+  steps, flags and indices exact. A change to one twin changes the other in the same commit (`VFX.Math`,
+  `GPU.VFX.Simulation`); clamps are comparisons in both, so NaN becomes 0 alike. Curl noise is our own simplex noise
+  with analytic gradients (`Include/CurlNoise.slang`). Rotation over life integrates its curve from a row of running
+  sums baked after it (`ParticleTableBuilder::BakeIntegratedValue`). The kernels compile with precise floating point
+  (`PRECISE_MATH`).
 - **Activity.** An inactive entity holds its effect (`ParticleWorld::SetHeld`: time and particles still in every play
   state, the GPU told so); Pause, Play and Stop apply underneath, and a held instance stays paused when Pause was asked.
   When the entity is activated again an effect with PlayOnStart that finished meanwhile plays from the start, so
@@ -3807,13 +3826,15 @@ the simulation, the renderer, the editor and scripts build on.
   order, a pass's real work in the frame, probe captures, two renderers and two passes, and that a no-op pass leaves
   the image unchanged).
 - **Frozen layouts.** `ParticleSceneGPU.h` holds the structured buffers' layouts (`GPUParticle` 80 bytes,
-  `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
-  `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
+  `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUInstanceStep`, `GPUSpawnRecord`, `GPUStep`), checked by
+  `static_assert`s and `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
 - **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
   `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes. `PhysicsSystem` provides `ICollisionShapes`
   (`Physics/PhysicsCollisionShapes`) while the scene runs: the boxes, spheres and capsules of non-trigger bodies in world
-  space by the physics world's scaling rules, convex mesh colliders as their bounding box (`Approximate`); without a
-  running physics world particles collide with their planes only.
+  space by the physics world's scaling rules, convex mesh colliders as their bounding box (`Approximate`). Static
+  bodies' shapes are kept until their colliders, bodies, transforms or the hierarchy change or their mesh data goes;
+  moving bodies' are made again every call. Edited scenes have no provider: without a running physics world particles
+  collide with their planes only.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
   renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the

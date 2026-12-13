@@ -109,11 +109,18 @@ namespace
 		}
 	};
 
-	ParticleInstanceSettings Settings()
+	// A frame's plan from a new GPU state (which holds no table yet), after `simulatedStep`.
+	ParticleSimulation::FramePlan PlanFresh(const ParticleWorld& world, uint64_t simulatedStep)
+	{
+		ParticleSimulation::Planner planner;
+		return planner.Plan(world, simulatedStep, {});
+	}
+
+	ParticleInstanceSettings Settings(uint64_t entity = 0x4321)
 	{
 		ParticleInstanceSettings settings;
 		settings.Effect = c_Effect;
-		settings.Entity = UUID(0x4321);
+		settings.Entity = UUID(entity);
 		return settings;
 	}
 
@@ -142,15 +149,20 @@ namespace
 		std::vector<CollisionShape> Shapes;
 		uint32_t Calls = 0;
 		uint32_t LastMask = 0;
+		glm::vec3 LastCenter = glm::vec3(0.0f);
+		glm::vec3 LastHalfExtents = glm::vec3(0.0f);
+		bool IgnoreLimit = false; // Return every shape, as a careless provider might
 
-		uint32_t GatherShapes(const glm::vec3&, const glm::vec3&, uint32_t layerMask, uint32_t maxShapes, std::vector<CollisionShape>& outShapes) override
+		uint32_t GatherShapes(const glm::vec3& center, const glm::vec3& halfExtents, uint32_t layerMask, uint32_t maxShapes, std::vector<CollisionShape>& outShapes) override
 		{
 			Calls++;
 			LastMask = layerMask;
+			LastCenter = center;
+			LastHalfExtents = halfExtents;
 			uint32_t count = 0;
 			for (const CollisionShape& shape : Shapes)
 			{
-				if (count < maxShapes && ((layerMask >> shape.Layer) & 1u) != 0)
+				if ((IgnoreLimit || count < maxShapes) && ((layerMask >> shape.Layer) & 1u) != 0)
 				{
 					outShapes.push_back(shape);
 					count++;
@@ -416,6 +428,55 @@ TEST_SUITE("VFX.Math")
 		CHECK(world.Age == age);
 	}
 
+	TEST_CASE("A step that stands still keeps a new spawn's flag for the step that moves")
+	{
+		TwinFixture fixture;
+		GPUParticle particle = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(0.0f));
+		particle.Emitter |= c_ParticleSpawned;
+		// Paused in the step after its spawn: no Birth yet (event passes skip paused instances), the spawn flag stays.
+		fixture.Instance.StepSeconds = 0.0f;
+		ParticleMath::UpdateParticle(particle, fixture.View(), fixture.InstanceView());
+		CHECK((particle.Emitter & c_ParticleFlagMask) == c_ParticleSpawned);
+		ParticleMath::UpdateParticle(particle, fixture.View(), fixture.InstanceView());
+		CHECK((particle.Emitter & c_ParticleFlagMask) == c_ParticleSpawned);
+		// The first step that moves makes it born; other flags never outlive a still step.
+		fixture.Instance.StepSeconds = c_Step;
+		ParticleMath::UpdateParticle(particle, fixture.View(), fixture.InstanceView());
+		CHECK((particle.Emitter & c_ParticleFlagMask) == c_ParticleBorn);
+		particle.Emitter |= c_ParticleCollided;
+		fixture.Instance.StepSeconds = 0.0f;
+		ParticleMath::UpdateParticle(particle, fixture.View(), fixture.InstanceView());
+		CHECK((particle.Emitter & c_ParticleFlagMask) == 0u);
+	}
+
+	TEST_CASE("World space noise is fixed in the world wherever the origin is; local space noise moves with the effect")
+	{
+		TwinFixture fixture;
+		fixture.Gravity = glm::vec3(0.0f);
+		fixture.Params.ModuleFlags = c_ModuleNoise;
+		fixture.Params.Noise.Strength = Constant(4.0f);
+		fixture.Params.Noise.Frequency = 0.7f;
+		fixture.Params.Noise.Octaves = 2;
+		const glm::vec3 place(1.3f, -0.4f, 2.2f);
+		const glm::vec3 origin(37.0f, 0.0f, -12.0f);
+
+		// The same world place: relative to an origin at the anchor, and relative to an origin 37 m away.
+		GPUParticle atAnchor = fixture.MakeParticle(place, glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(atAnchor, fixture.View(), fixture.InstanceView());
+		GPUParticle moved = fixture.MakeParticle(place - origin, glm::vec3(0.0f));
+		ParticleMath::InstanceView away = fixture.InstanceView();
+		away.NoiseOffset = origin;
+		ParticleMath::UpdateParticle(moved, fixture.View(), away);
+		CHECK(glm::length(atAnchor.Velocity) > 1.0e-3f);
+		CHECK(glm::length(atAnchor.Velocity - moved.Velocity) < 1.0e-5f);
+
+		// Local space particles sample at their place in the effect: the offset does not apply.
+		fixture.Params.Simulation.Space = static_cast<uint32_t>(SimulationSpace::Local);
+		GPUParticle local = fixture.MakeParticle(place, glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(local, fixture.View(), away);
+		CHECK(glm::length(local.Velocity - atAnchor.Velocity) < 1.0e-5f);
+	}
+
 	TEST_CASE("Planes and collider primitives stop, bounce and kill particles")
 	{
 		TwinFixture fixture;
@@ -474,6 +535,288 @@ TEST_SUITE("VFX.Math")
 		ParticleMath::UpdateParticle(killed, fixture.View(), fixture.InstanceView());
 		CHECK((killed.Emitter & c_ParticleDied) != 0u);
 		CHECK(killed.Lifetime == killed.Age);
+	}
+
+	TEST_CASE("Capsules push out from their axis and caps, turned boxes through their turned faces")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleCollision;
+		fixture.Params.Collision.Flags = c_CollisionPrimitives;
+		fixture.Params.Collision.Bounce = Constant(0.5f);
+		fixture.Params.Collision.RadiusScale = 1.0f;
+		const float radius = glm::unpackHalf2x16(glm::packHalf2x16(glm::vec2(0.2f))).x * 0.5f;
+
+		// An upright capsule: its side pushes out sideways, its cap upwards.
+		GPUCollisionPrimitive capsule;
+		capsule.Kind = static_cast<uint32_t>(CollisionPrimitiveKind::Capsule);
+		capsule.Radius = 0.5f;
+		capsule.HalfHeight = 1.0f;
+		fixture.Primitives = { capsule };
+		GPUParticle side = fixture.MakeParticle(glm::vec3(0.55f, 0.5f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(side, fixture.View(), fixture.InstanceView());
+		CHECK((side.Emitter & c_ParticleCollided) != 0u);
+		CHECK(side.Position.x == doctest::Approx(0.5f + radius).epsilon(1.0e-5));
+		CHECK(side.Position.y == doctest::Approx(0.5f));
+		GPUParticle cap = fixture.MakeParticle(glm::vec3(0.0f, 1.55f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(cap, fixture.View(), fixture.InstanceView());
+		CHECK(cap.Position.y == doctest::Approx(1.5f + radius).epsilon(1.0e-5));
+
+		// Lying along X (turned a quarter about Z): a particle above its middle goes up, one beyond its end goes along X.
+		const glm::quat lying = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+		fixture.Primitives[0].Rotation = glm::vec4(lying.x, lying.y, lying.z, lying.w);
+		GPUParticle above = fixture.MakeParticle(glm::vec3(0.8f, 0.55f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(above, fixture.View(), fixture.InstanceView());
+		CHECK(above.Position.x == doctest::Approx(0.8f).epsilon(1.0e-5));
+		CHECK(above.Position.y == doctest::Approx(0.5f + radius).epsilon(1.0e-5));
+		GPUParticle beyond = fixture.MakeParticle(glm::vec3(-1.55f, 0.0f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(beyond, fixture.View(), fixture.InstanceView());
+		CHECK(beyond.Position.x == doctest::Approx(-1.5f - radius).epsilon(1.0e-5));
+		CHECK(std::abs(beyond.Position.y) < 1.0e-5f);
+
+		// A box turned 45 degrees about Y: pushed out along its turned X face, the normal speed reversed and halved.
+		const glm::quat turned = glm::angleAxis(glm::quarter_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::vec3 axis = turned * glm::vec3(1.0f, 0.0f, 0.0f);
+		GPUCollisionPrimitive box;
+		box.Kind = static_cast<uint32_t>(CollisionPrimitiveKind::Box);
+		box.Rotation = glm::vec4(turned.x, turned.y, turned.z, turned.w);
+		box.HalfExtents = glm::vec3(1.0f);
+		fixture.Primitives = { box };
+		GPUParticle inBox = fixture.MakeParticle(axis * 0.95f, axis * -2.0f);
+		ParticleMath::UpdateParticle(inBox, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(inBox.Position - axis * (1.0f + radius)) < 1.0e-5f);
+		CHECK(glm::length(inBox.Velocity - axis) < 1.0e-5f);
+	}
+
+	TEST_CASE("Planes of the effect's frame turn and scale with it; local particles collide in the world and come back")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleCollision;
+		fixture.Params.Collision.Flags = c_CollisionPlanes;
+		fixture.Params.Collision.PlaneCount = 1;
+		fixture.Params.Collision.Bounce = Constant(0.0f);
+		fixture.Params.Collision.RadiusScale = 1.0f;
+		const float radius = glm::unpackHalf2x16(glm::packHalf2x16(glm::vec2(0.2f))).x * 0.5f;
+
+		// The plane y >= 1 of an effect turned a quarter about Z (its +Y is world -X) and stretched 2 along its Y: in the
+		// world it is x <= -2, so a world space particle at x = -1.95 is pushed out to -2 - radius.
+		fixture.Params.Collision.PlaneWorldMask = 0u;
+		fixture.Params.Collision.Planes[0] = glm::vec4(0.0f, 1.0f, 0.0f, -1.0f);
+		const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+		fixture.Instance.Rotation = glm::vec4(quarter.x, quarter.y, quarter.z, quarter.w);
+		fixture.Instance.Scale = glm::vec3(1.0f, 2.0f, 1.0f);
+		GPUParticle world = fixture.MakeParticle(glm::vec3(-1.95f, 0.3f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(world, fixture.View(), fixture.InstanceView());
+		CHECK((world.Emitter & c_ParticleCollided) != 0u);
+		CHECK(world.Position.x == doctest::Approx(-2.0f - radius).epsilon(1.0e-5));
+		CHECK(world.Position.y == doctest::Approx(0.3f).epsilon(1.0e-5));
+
+		// A local space particle of an effect turned upside down and scaled by 2 meets the world's ground y >= 0: its
+		// world place (0, 0.04, 0) goes up to the radius, and back in the effect's units that is -radius / 2.
+		fixture.Params.Collision.PlaneWorldMask = 1u;
+		fixture.Params.Collision.Planes[0] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+		fixture.Params.Simulation.Space = static_cast<uint32_t>(SimulationSpace::Local);
+		const glm::quat flip = glm::angleAxis(glm::pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+		fixture.Instance.Rotation = glm::vec4(flip.x, flip.y, flip.z, flip.w);
+		fixture.Instance.Scale = glm::vec3(2.0f);
+		GPUParticle local = fixture.MakeParticle(glm::vec3(0.0f, -0.02f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(local, fixture.View(), fixture.InstanceView());
+		CHECK((local.Emitter & c_ParticleCollided) != 0u);
+		CHECK(local.Position.y == doctest::Approx(-radius * 0.5f).epsilon(1.0e-5));
+		CHECK(std::abs(local.Position.x) < 1.0e-5f);
+	}
+
+	TEST_CASE("Collisions take friction, lifetime and slow particles")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleCollision;
+		fixture.Params.Collision.Flags = c_CollisionPlanes;
+		fixture.Params.Collision.PlaneCount = 1;
+		fixture.Params.Collision.PlaneWorldMask = 1u;
+		fixture.Params.Collision.Planes[0] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+		fixture.Params.Collision.RadiusScale = 1.0f;
+
+		// Friction 0.5 on a grazing hit halves the tangential speed; bounce 0 stops the normal one.
+		fixture.Params.Collision.Bounce = Constant(0.0f);
+		fixture.Params.Collision.Friction = 0.5f;
+		GPUParticle grazing = fixture.MakeParticle(glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(4.0f, -1.0f, 0.0f));
+		ParticleMath::UpdateParticle(grazing, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(grazing.Velocity - glm::vec3(2.0f, 0.0f, 0.0f)) < 1.0e-5f);
+		CHECK(grazing.Lifetime == 10.0f);
+
+		// Lifetime loss 0.25 leaves three quarters.
+		fixture.Params.Collision.Friction = 0.0f;
+		fixture.Params.Collision.LifetimeLoss = 0.25f;
+		GPUParticle aging = fixture.MakeParticle(glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+		ParticleMath::UpdateParticle(aging, fixture.View(), fixture.InstanceView());
+		CHECK(aging.Lifetime == doctest::Approx(7.5f));
+
+		// Slower than 1 m/s after the hit: it dies; faster ones live on.
+		fixture.Params.Collision.LifetimeLoss = 0.0f;
+		fixture.Params.Collision.Bounce = Constant(0.5f);
+		fixture.Params.Collision.KillBelowSpeed = 1.0f;
+		GPUParticle slow = fixture.MakeParticle(glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(0.0f, -0.5f, 0.0f));
+		ParticleMath::UpdateParticle(slow, fixture.View(), fixture.InstanceView());
+		CHECK(slow.Velocity.y == doctest::Approx(0.25f));
+		CHECK(slow.Lifetime == slow.Age);
+		GPUParticle fast = fixture.MakeParticle(glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(0.0f, -6.0f, 0.0f));
+		ParticleMath::UpdateParticle(fast, fixture.View(), fixture.InstanceView());
+		CHECK(fast.Velocity.y == doctest::Approx(3.0f));
+		CHECK(fast.Lifetime == 10.0f);
+	}
+
+	TEST_CASE("Velocity over life: linear in its space, orbital about the effect, radial, and the speed limit")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleVelocity;
+		for (GPUValue* value : { &fixture.Params.Velocity.LinearX, &fixture.Params.Velocity.LinearY, &fixture.Params.Velocity.LinearZ,
+				 &fixture.Params.Velocity.OrbitalX, &fixture.Params.Velocity.OrbitalY, &fixture.Params.Velocity.OrbitalZ, &fixture.Params.Velocity.Radial,
+				 &fixture.Params.Velocity.SpeedLimit })
+			*value = Constant(0.0f);
+
+		// Orbital: a quarter turn per second about Y takes (1, 0, 0) to (0, 0, -1) in a second of steps, without speed.
+		fixture.Params.Velocity.OrbitalY = Constant(glm::half_pi<float>());
+		GPUParticle orbiting = fixture.MakeParticle(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f));
+		for (int step = 0; step < 60; step++)
+			ParticleMath::UpdateParticle(orbiting, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(orbiting.Position - glm::vec3(0.0f, 0.0f, -1.0f)) < 1.0e-4f);
+		CHECK(orbiting.Velocity == glm::vec3(0.0f));
+		fixture.Params.Velocity.OrbitalY = Constant(0.0f);
+
+		// Radial: 1 m/s away from the center moves a particle out by one step's length.
+		fixture.Params.Velocity.Radial = Constant(1.0f);
+		GPUParticle radial = fixture.MakeParticle(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(radial, fixture.View(), fixture.InstanceView());
+		CHECK(radial.Position.x == doctest::Approx(2.0f + c_Step).epsilon(1.0e-6));
+		fixture.Params.Velocity.Radial = Constant(0.0f);
+
+		// Linear in the effect's space: X of an effect turned a quarter about Y is world -Z.
+		fixture.Params.Velocity.LinearX = Constant(1.0f);
+		fixture.Params.Velocity.Space = static_cast<uint32_t>(SimulationSpace::Local);
+		const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		fixture.Instance.Rotation = glm::vec4(quarter.x, quarter.y, quarter.z, quarter.w);
+		GPUParticle linear = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(linear, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(linear.Position - glm::vec3(0.0f, 0.0f, -c_Step)) < 1.0e-6f);
+		fixture.Params.Velocity.Space = 0;
+		GPUParticle linearWorld = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(linearWorld, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(linearWorld.Position - glm::vec3(c_Step, 0.0f, 0.0f)) < 1.0e-6f);
+		fixture.Params.Velocity.LinearX = Constant(0.0f);
+		fixture.Instance.Rotation = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+
+		// A limit of 2 with Dampen 0.5 removes half the excess: 4 m/s becomes 3.
+		fixture.Params.Velocity.Flags = c_VelocityLimit;
+		fixture.Params.Velocity.SpeedLimit = Constant(2.0f);
+		fixture.Params.Velocity.Dampen = 0.5f;
+		GPUParticle limited = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f));
+		ParticleMath::UpdateParticle(limited, fixture.View(), fixture.InstanceView());
+		CHECK(limited.Velocity.x == doctest::Approx(3.0f));
+		CHECK(limited.Position.x == doctest::Approx(3.0f * c_Step));
+	}
+
+	TEST_CASE("Forces in the effect's space turn with it, and drag by size goes with size squared over mass")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleForces;
+		fixture.Params.Forces.GravityMultiplier = Constant(0.0f);
+		fixture.Params.Forces.Drag = Constant(0.0f);
+		fixture.Params.Forces.Force = glm::vec3(1.0f, 0.0f, 0.0f);
+		fixture.Params.Forces.Space = static_cast<uint32_t>(SimulationSpace::Local);
+		const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		fixture.Instance.Rotation = glm::vec4(quarter.x, quarter.y, quarter.z, quarter.w);
+		GPUParticle pushed = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(pushed, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(pushed.Velocity - glm::vec3(0.0f, 0.0f, -c_Step)) < 1.0e-6f);
+		fixture.Params.Forces.Space = 0;
+		GPUParticle pushedWorld = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(pushedWorld, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(pushedWorld.Velocity - glm::vec3(c_Step, 0.0f, 0.0f)) < 1.0e-6f);
+
+		// Drag 2 by size: size 0.2 and mass 0.5 give 2 * 0.04 / 0.5 per second.
+		fixture.Params.Forces.Force = glm::vec3(0.0f);
+		fixture.Params.Forces.Drag = Constant(2.0f);
+		fixture.Params.Forces.Flags = c_ForcesDragBySize;
+		fixture.Params.Initial.Mass = Constant(0.5f);
+		const float size = glm::unpackHalf2x16(glm::packHalf2x16(glm::vec2(0.2f))).x;
+		GPUParticle dragged = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(3.0f, 0.0f, 0.0f));
+		ParticleMath::UpdateParticle(dragged, fixture.View(), fixture.InstanceView());
+		CHECK(dragged.Velocity.x == doctest::Approx(3.0f * std::exp(-2.0f * size * size / 0.5f * c_Step)).epsilon(1.0e-6));
+	}
+
+	TEST_CASE("Noise pushes by its curl times its strength, as speed or as displacement by its share")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleNoise;
+		fixture.Params.Noise.Strength = Constant(3.0f);
+		fixture.Params.Noise.Frequency = 0.5f;
+		fixture.Params.Noise.Octaves = 2;
+		const glm::vec3 place(0.7f, 1.1f, -0.3f);
+		const glm::vec3 curl = ParticleMath::CurlNoise(place * 0.5f, fixture.Emitter.Seed, 2, false);
+		REQUIRE(glm::length(curl) > 1.0e-3f);
+
+		// All of it as displacement: the velocity stays, the particle moves by curl * strength * step besides.
+		fixture.Params.Noise.PositionAmount = 1.0f;
+		GPUParticle displaced = fixture.MakeParticle(place, glm::vec3(1.0f, 0.0f, 0.0f));
+		ParticleMath::UpdateParticle(displaced, fixture.View(), fixture.InstanceView());
+		CHECK(displaced.Velocity == glm::vec3(1.0f, 0.0f, 0.0f));
+		CHECK(glm::length(displaced.Position - (place + glm::vec3(c_Step, 0.0f, 0.0f) + curl * (3.0f * c_Step))) < 1.0e-6f);
+
+		// All of it as a force: the velocity takes curl * strength * step, and the position moves by the new velocity.
+		fixture.Params.Noise.PositionAmount = 0.0f;
+		GPUParticle forced = fixture.MakeParticle(place, glm::vec3(1.0f, 0.0f, 0.0f));
+		ParticleMath::UpdateParticle(forced, fixture.View(), fixture.InstanceView());
+		const glm::vec3 velocity = glm::vec3(1.0f, 0.0f, 0.0f) + curl * (3.0f * c_Step);
+		CHECK(glm::length(forced.Velocity - velocity) < 1.0e-6f);
+		CHECK(glm::length(forced.Position - (place + velocity * c_Step)) < 1.0e-6f);
+
+		// High quality is the full 3D curl.
+		fixture.Params.Noise.Quality = static_cast<uint32_t>(NoiseQuality::High);
+		fixture.Params.Noise.PositionAmount = 1.0f;
+		const glm::vec3 high = ParticleMath::CurlNoise(place * 0.5f, fixture.Emitter.Seed, 2, true);
+		GPUParticle highQuality = fixture.MakeParticle(place, glm::vec3(0.0f));
+		ParticleMath::UpdateParticle(highQuality, fixture.View(), fixture.InstanceView());
+		CHECK(glm::length(highQuality.Position - (place + high * (3.0f * c_Step))) < 1.0e-6f);
+	}
+
+	TEST_CASE("Color over life is the gradient times the alpha curve; size over life scales each axis")
+	{
+		TwinFixture fixture;
+		fixture.Params.ModuleFlags = c_ModuleColorOverLife | c_ModuleSizeOverLife;
+		// A gradient from red to blue and an alpha curve from 1 to 0, sampled across their rows.
+		fixture.Gradients.resize(c_CurveSamples);
+		fixture.Curves.resize(c_CurveSamples);
+		for (uint32_t sample = 0; sample < c_CurveSamples; sample++)
+		{
+			const float t = static_cast<float>(sample) / static_cast<float>(c_CurveSamples - 1);
+			fixture.Gradients[sample] = glm::vec4(1.0f - t, 0.0f, t, 1.0f);
+			fixture.Curves[sample] = 1.0f - t;
+		}
+		fixture.Params.ColorOverLife.Color.Mode = static_cast<uint32_t>(ColorMode::Gradient);
+		fixture.Params.ColorOverLife.Color.Table = 0;
+		fixture.Params.ColorOverLife.Alpha.Mode = static_cast<uint32_t>(ValueMode::Curve) | (c_NoParameter << 8);
+		fixture.Params.ColorOverLife.Alpha.Tables = 0u | (c_NoRow << 16);
+		fixture.Params.SizeOverLife.Size = Constant(2.0f);
+		fixture.Params.SizeOverLife.SizeY = Constant(3.0f);
+
+		GPUParticle particle = fixture.MakeParticle(glm::vec3(0.0f), glm::vec3(0.0f));
+		particle.Age = 5.0f; // Half its life
+		particle.ColorRG = glm::packHalf2x16(glm::vec2(1.0f, 1.0f));
+		particle.ColorBA = glm::packHalf2x16(glm::vec2(0.5f, 1.0f));
+		const glm::vec4 color = ParticleMath::GetParticleColor(particle, fixture.View(), fixture.InstanceView());
+		CHECK(color.r == doctest::Approx(0.5f));
+		CHECK(color.g == doctest::Approx(0.0f));
+		CHECK(color.b == doctest::Approx(0.25f));
+		CHECK(color.a == doctest::Approx(0.5f));
+
+		// One scale for both axes, then separate axes.
+		const float size = glm::unpackHalf2x16(glm::packHalf2x16(glm::vec2(0.2f))).x;
+		glm::vec2 scaled = ParticleMath::GetParticleSize(particle, fixture.View(), fixture.InstanceView());
+		CHECK(scaled.x == doctest::Approx(size * 2.0f));
+		CHECK(scaled.y == doctest::Approx(size * 2.0f));
+		fixture.Params.SizeOverLife.Flags = c_SizeSeparateAxes;
+		scaled = ParticleMath::GetParticleSize(particle, fixture.View(), fixture.InstanceView());
+		CHECK(scaled.x == doctest::Approx(size * 2.0f));
+		CHECK(scaled.y == doctest::Approx(size * 3.0f));
 	}
 
 	TEST_CASE("Spawns sit along the emitter's path and age by the rest of the step")
@@ -593,8 +936,7 @@ TEST_SUITE("VFX.Simulation")
 		const uint32_t capacity = world.GetEmitters()[0].Capacity;
 		REQUIRE(capacity % ParticleSimulation::c_GroupSize == 0);
 
-		const std::vector<uint32_t> depths = ParticleSimulation::ComputeEmitterDepths(world.GetEmitters(), world.GetParams());
-		ParticleSimulation::FramePlan plan = ParticleSimulation::PlanFrame(world, 0, depths);
+		ParticleSimulation::FramePlan plan = PlanFresh(world, 0);
 		REQUIRE(plan.Steps.size() == 3);
 		CHECK(plan.LastStep == 3);
 		CHECK(plan.MissedSteps == 0);
@@ -605,17 +947,22 @@ TEST_SUITE("VFX.Simulation")
 		{
 			CHECK(step.Updates.Count == capacity / ParticleSimulation::c_GroupSize);
 			CHECK(step.Spawns.Count == 1); // 10 spawns a step: one item
-			CHECK(step.Events.empty());
+			CHECK(step.Events.Count == 0);
 			const glm::uvec4 spawn = plan.Work[step.Spawns.Offset];
 			CHECK(plan.Spawns[spawn.x].Count == 10);
 			CHECK(spawn.w == 0u);
 		}
 		CHECK(plan.Steps[1].Gravity == glm::vec3(0.0f, -9.81f, 0.0f));
 
-		plan = ParticleSimulation::PlanFrame(world, 2, depths);
+		// A new state's first step writes the whole table, in one run.
+		REQUIRE(plan.Steps[0].Writes.Count == 1);
+		CHECK(plan.WriteRuns[0] == glm::uvec2(0u, static_cast<uint32_t>(world.GetEmitters().size())));
+		CHECK(plan.Steps[1].Writes.Count == 0);
+
+		plan = PlanFresh(world, 2);
 		REQUIRE(plan.Steps.size() == 1);
 		CHECK(plan.Steps[0].Step == 3);
-		CHECK(ParticleSimulation::PlanFrame(world, 3, depths).Steps.empty());
+		CHECK(PlanFresh(world, 3).Steps.empty());
 	}
 
 	TEST_CASE("Spawns beyond an emitter's capacity write only the newest")
@@ -629,7 +976,7 @@ TEST_SUITE("VFX.Simulation")
 		REQUIRE(world.Emit(instance, 60, 0));
 		world.Step(2, c_Step, ResolveOnly(c_Effect, asset));
 		REQUIRE(world.FindStep(2)->Spawns.size() == 2);
-		const ParticleSimulation::FramePlan plan = ParticleSimulation::PlanFrame(world, 1, {});
+		const ParticleSimulation::FramePlan plan = PlanFresh(world, 1);
 		REQUIRE(plan.Steps.size() == 1);
 		// The step spawns 10 by rate, then emits 60: 64 of the 70 fit, so the rate's first 6 are never written.
 		std::vector<uint32_t> firstWritten;
@@ -657,9 +1004,10 @@ TEST_SUITE("VFX.Simulation")
 		CHECK(depths[0] == 0u);
 		CHECK(depths[1] == 1u);
 		CHECK(depths[2] == 2u);
-		const ParticleSimulation::FramePlan plan = ParticleSimulation::PlanFrame(world, 0, depths);
+		const ParticleSimulation::FramePlan plan = PlanFresh(world, 0);
 		REQUIRE(plan.Steps.size() == 1);
-		const std::vector<ParticleSimulation::EventPass>& passes = plan.Steps[0].Events;
+		REQUIRE(plan.Steps[0].Events.Count == 2);
+		const std::vector<ParticleSimulation::EventPass>& passes = plan.Events;
 		REQUIRE(passes.size() == 2);
 		// E1's deaths (into E2) before E0's (into E1): E1's dead particles start their children before E0's children
 		// may take their slots.
@@ -689,7 +1037,7 @@ TEST_SUITE("VFX.Simulation")
 		for (uint64_t step = 1; step <= 5; step++)
 			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
 		REQUIRE(world.GetEvictedThrough() == 3);
-		const ParticleSimulation::FramePlan plan = ParticleSimulation::PlanFrame(world, 1, {});
+		const ParticleSimulation::FramePlan plan = PlanFresh(world, 1);
 		CHECK(plan.MissedSteps == 2);
 		REQUIRE(plan.Steps.size() == 3);
 		CHECK(plan.Steps[0].Spawns.Count == 0);
@@ -700,7 +1048,7 @@ TEST_SUITE("VFX.Simulation")
 		CHECK(plan.Steps[2].Step == 5);
 		CHECK(plan.LastStep == 5);
 		// A first simulation misses nothing: there were no particles.
-		CHECK(ParticleSimulation::PlanFrame(world, 0, {}).MissedSteps == 0);
+		CHECK(PlanFresh(world, 0).MissedSteps == 0);
 	}
 
 	TEST_CASE("Scans and dispatches are sized for every level")
@@ -741,8 +1089,9 @@ TEST_SUITE("VFX.Simulation")
 		REQUIRE(record);
 		CHECK(record->Gravity == glm::vec3(0.0f, -3.0f, 0.0f));
 		CHECK(shapes.LastMask == 6u);
-		REQUIRE(record->PrimitiveRanges.size() == 1);
-		CHECK(record->PrimitiveRanges[0] == glm::uvec2(0, 1));
+		REQUIRE(record->InstanceSteps.size() == 1);
+		CHECK(record->InstanceSteps[0].FirstPrimitive == 0u);
+		CHECK(record->InstanceSteps[0].PrimitiveCount == 1u);
 		REQUIRE(record->Primitives.size() == 1);
 		CHECK(record->Primitives[0].Center == glm::vec3(1.0f, 1.0f, 0.0f));
 		CHECK(record->Primitives[0].Kind == static_cast<uint32_t>(CollisionPrimitiveKind::Sphere));
@@ -759,7 +1108,12 @@ TEST_SUITE("VFX.Simulation")
 		const uint32_t calls = shapes.Calls;
 		world.Step(3, c_Step, ResolveOnly(c_Effect, asset), context);
 		CHECK(shapes.Calls == calls);
-		CHECK(world.FindStep(3)->PrimitiveRanges[0] == glm::uvec2(0, 0));
+		CHECK(world.FindStep(3)->InstanceSteps[0].PrimitiveCount == 0u);
+
+		// A scene's gravity that is not finite reaches no kernel.
+		context.Gravity = glm::vec3(0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f);
+		world.Step(4, c_Step, ResolveOnly(c_Effect, asset), context);
+		CHECK(world.FindStep(4)->Gravity == glm::vec3(0.0f));
 
 		// Effects without colliding emitters never ask.
 		ParticleWorld plain;
@@ -779,5 +1133,339 @@ TEST_SUITE("VFX.Simulation")
 		const GPUSpawnRecord& spawn = world.FindStep(3)->Spawns[0];
 		// The third step's first spawn is a tenth of a step into it.
 		CHECK(spawn.CycleTime == doctest::Approx(2.1f * c_Step).epsilon(1.0e-3));
+	}
+
+	TEST_CASE("Bursts, emits, rate over distance and overflowing steps carry their own cycle times")
+	{
+		// The emitter's clock runs from its start delay at its speed: a burst at 0.55 s of its cycle fires 0.375 s into the
+		// effect, and is recorded at cycle time 0.55.
+		nlohmann::json modules = nlohmann::json::array();
+		modules.push_back({ { "Type", "Spawn" }, { "Rate", 0 }, { "RateOverDistance", 10 },
+			{ "Bursts", { { { "Time", 0.55 }, { "Count", 3 }, { "Cycles", 1 }, { "Interval", 1 } } } } });
+		modules.push_back({ { "Type", "Initial" }, { "Lifetime", 1 } });
+		nlohmann::json emitter = { { "Name", "Main" }, { "Capacity", 64 },
+			{ "Simulation", { { "Duration", 2 }, { "Looping", true }, { "StartDelay", 0.1 }, { "Speed", 2 } } }, { "Modules", modules },
+			{ "Renderer", nlohmann::json::object() } };
+		ParticleWorld world;
+		const Ref<ParticleSystemAsset> asset = CreateEffect({ { "Emitters", { emitter } } });
+		ParticlePose pose;
+		const EffectInstanceID instance = world.Create(Settings(), pose, true);
+		REQUIRE(instance != 0);
+		uint32_t bursts = 0;
+		for (uint64_t step = 1; step <= 30; step++)
+		{
+			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+			for (const GPUSpawnRecord& spawn : world.FindStep(step)->Spawns)
+			{
+				CHECK(step == 23); // 0.375 s falls in the 23rd step
+				CHECK(spawn.Burst == 1u);
+				CHECK(spawn.Count == 3u);
+				CHECK(spawn.CycleTime == doctest::Approx(0.55f).epsilon(1.0e-5));
+				bursts++;
+			}
+		}
+		CHECK(bursts == 1u);
+
+		// An emit lands at the step's end: 0.5 s + a step into the effect, (0.5 + 1/60 - 0.1) * 2 into the cycle.
+		REQUIRE(world.Emit(instance, 4, 0));
+		world.Step(31, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(world.FindStep(31)->Spawns.size() == 1);
+		CHECK(world.FindStep(31)->Spawns[0].Count == 4u);
+		CHECK(world.FindStep(31)->Spawns[0].CycleTime == doctest::Approx((0.5f + c_Step - 0.1f) * 2.0f).epsilon(1.0e-5));
+
+		// Moving 1 m in a step at 10 per meter: the first spawn a tenth of the way through the step's cycle length.
+		pose.Position = glm::vec3(1.0f, 0.0f, 0.0f);
+		world.SetPose(instance, pose);
+		world.Step(32, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(world.FindStep(32)->Spawns.size() == 1);
+		const GPUSpawnRecord& moved = world.FindStep(32)->Spawns[0];
+		CHECK(moved.Count == 10u);
+		const double stepBegin = (31.0 / 60.0 - 0.1) * 2.0;
+		CHECK(moved.CycleTime == doctest::Approx(stepBegin + 0.1 * 2.0 / 60.0).epsilon(1.0e-5));
+
+		// A step that spawns more than the capacity records only the newest: its first spawn, and its cycle time, are as many
+		// spawns later than those of an emitter with room for all as it skipped.
+		// (Capacities round up to whole blocks of c_PoolAlignment slots.)
+		nlohmann::json roomy = MakeSimpleContent(4200.0f, 0.1f, true, 2.0f)["Emitters"][0];
+		roomy["Name"] = "Roomy";
+		roomy["Capacity"] = 256;
+		nlohmann::json small = roomy;
+		small["Name"] = "Small";
+		small["Capacity"] = c_PoolAlignment;
+		ParticleWorld overflow;
+		const Ref<ParticleSystemAsset> both = CreateEffect({ { "Emitters", { roomy, small } } });
+		REQUIRE(overflow.Create(Settings(), ParticlePose(), true) != 0);
+		overflow.Step(1, c_Step, ResolveOnly(c_Effect, both));
+		overflow.Step(2, c_Step, ResolveOnly(c_Effect, both));
+		const ParticleStepRecord* record = overflow.FindStep(2);
+		REQUIRE(record->Spawns.size() == 2);
+		const bool roomyFirst = record->Spawns[0].Emitter < record->Spawns[1].Emitter;
+		const GPUSpawnRecord& all = roomyFirst ? record->Spawns[0] : record->Spawns[1];
+		const GPUSpawnRecord& newest = roomyFirst ? record->Spawns[1] : record->Spawns[0];
+		REQUIRE(all.Count >= 69u); // 4200 a second: 70 a step, give or take the accumulator's rounding
+		CHECK(newest.Count == c_PoolAlignment);
+		const float skipped = static_cast<float>(all.Count - newest.Count);
+		CHECK(newest.FirstOffset == doctest::Approx(all.FirstOffset + skipped * all.OffsetStep).epsilon(1.0e-5));
+		CHECK(newest.CycleTime == doctest::Approx(all.CycleTime + skipped / 4200.0f).epsilon(1.0e-5));
+	}
+
+	TEST_CASE("Looping emitters' cycle time stays within the cycle however long they play")
+	{
+		ParticleWorld world;
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(600.0f, 1.0f, true, 0.5f));
+		REQUIRE(world.Create(Settings(), ParticlePose(), true) != 0);
+		for (uint64_t step = 1; step <= 100; step++)
+			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+		// 100 steps: 1.65 s into the effect, 0.15 s into its fourth cycle.
+		const GPUSpawnRecord& spawn = world.FindStep(100)->Spawns[0];
+		CHECK(spawn.CycleTime < 0.5f);
+		CHECK(spawn.CycleTime == doctest::Approx(99.1f * c_Step - 1.5f).epsilon(1.0e-3));
+	}
+
+	TEST_CASE("Each step of a frame runs with the emitter table it had")
+	{
+		ParticleWorld world;
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(600.0f, 1.0f));
+		const EffectInstanceID first = world.Create(Settings(1), ParticlePose(), true);
+		REQUIRE(first != 0);
+		ParticleSimulation::Planner planner;
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		const ParticleSimulation::FramePlan& start = planner.Plan(world, 0, {});
+		REQUIRE(start.Steps.size() == 1);
+		CHECK(start.Steps[0].Writes.Count > 0);
+		const GPUEmitter bound = world.GetEmitters()[0];
+		REQUIRE(bound.Capacity > 0);
+
+		// Within one frame: the instance goes (step 2), another takes its entries with another seed (step 3), its seed
+		// changes (step 4), and a step changes nothing (step 5).
+		REQUIRE(world.Destroy(first));
+		world.Step(2, c_Step, ResolveOnly(c_Effect, asset));
+		const EffectInstanceID second = world.Create(Settings(2), ParticlePose(), true);
+		REQUIRE(second != 0);
+		world.Step(3, c_Step, ResolveOnly(c_Effect, asset));
+		const GPUEmitter rebound = world.GetEmitters()[0];
+		REQUIRE(rebound.Instance == bound.Instance); // The same slot and entries
+		ParticleInstanceSettings reseeded = Settings(2);
+		reseeded.Seed = 99;
+		REQUIRE(world.SetSettings(second, reseeded));
+		world.Step(4, c_Step, ResolveOnly(c_Effect, asset));
+		world.Step(5, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetPendingEmitterWrites().empty());
+
+		const ParticleSimulation::FramePlan& plan = planner.Plan(world, 1, {});
+		REQUIRE(plan.Steps.size() == 4);
+		const auto written = [&](size_t stepIndex) -> const GPUEmitter*
+		{
+			const ParticleSimulation::StepPlan& step = plan.Steps[stepIndex];
+			uint32_t value = step.WrittenOffset;
+			for (uint32_t run = step.Writes.Offset; run < step.Writes.Offset + step.Writes.Count; run++)
+			{
+				if (plan.WriteRuns[run].x == 0)
+					return &plan.WrittenEmitters[value];
+				value += plan.WriteRuns[run].y;
+			}
+			return nullptr;
+		};
+		// Step 2: the entry is let go (no update or spawn runs for it).
+		REQUIRE(written(0));
+		CHECK((written(0)->Flags & c_EmitterActive) == 0u);
+		CHECK(plan.Steps[0].Updates.Count == 0);
+		// Step 3: bound again, for the second instance; step 4: its new seed; step 5: nothing to write.
+		REQUIRE(written(1));
+		CHECK((written(1)->Flags & c_EmitterActive) != 0u);
+		CHECK(written(1)->Seed != bound.Seed);
+		REQUIRE(written(2));
+		CHECK(written(2)->Seed != written(1)->Seed);
+		CHECK(std::memcmp(written(2), &world.GetEmitters()[0], sizeof(GPUEmitter)) == 0);
+		CHECK(plan.Steps[3].Writes.Count == 0);
+		CHECK(plan.Steps[3].Updates.Count > 0);
+		// The planner's table is the world's after the last step.
+		REQUIRE(planner.GetEmitters().size() == world.GetEmitters().size());
+		CHECK(std::memcmp(planner.GetEmitters().data(), world.GetEmitters().data(), world.GetEmitters().size() * sizeof(GPUEmitter)) == 0);
+	}
+
+	TEST_CASE("Caught-up steps clear what the steps that left the ring cleared, and shift by all the origin moved")
+	{
+		ParticleWorldSettings settings;
+		settings.RecordedSteps = 2;
+		ParticleWorld world(settings);
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(600.0f, 5.0f));
+		ParticlePose pose;
+		const EffectInstanceID moving = world.Create(Settings(1), pose, true);
+		const EffectInstanceID doomed = world.Create(Settings(2), ParticlePose(), true);
+		REQUIRE(moving != 0);
+		REQUIRE(doomed != 0);
+		ParticleSimulation::Planner planner;
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		const ParticleSimulation::FramePlan& start = planner.Plan(world, 0, {});
+		// What the GPU state keeps of each slot's instance (ParticleSceneGPU's mirror).
+		std::vector<GPUInstance> last;
+		for (const GPUInstance& instance : start.Instances)
+		{
+			last.resize(std::max<size_t>(last.size(), size_t(instance.Index) + 1));
+			last[instance.Index] = instance;
+		}
+		// The second instance's range comes after the first's.
+		uint32_t doomedSlot = 0;
+		for (const GPUSpawnRecord& spawn : world.FindStep(1)->Spawns)
+			doomedSlot = std::max(doomedSlot, world.GetEmitters()[spawn.Emitter].FirstSlot);
+
+		// The second instance goes at step 2, the first moves a meter a step; steps 2 to 4 leave the ring.
+		REQUIRE(world.Destroy(doomed));
+		for (uint64_t step = 2; step <= 6; step++)
+		{
+			pose.Position.x = static_cast<float>(step - 1);
+			REQUIRE(world.SetPose(moving, pose));
+			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+		}
+		REQUIRE(world.GetEvictedThrough() == 4);
+		const uint32_t block = doomedSlot / c_PoolAlignment;
+		REQUIRE(block < world.GetEvictedClears().size());
+		CHECK(world.GetEvictedClears()[block] == 2u);
+
+		const ParticleSimulation::FramePlan& plan = planner.Plan(world, 1, last);
+		CHECK(plan.MissedSteps == 3);
+		REQUIRE(plan.Steps.size() == 3);
+		const ParticleSimulation::StepPlan& catchUp = plan.Steps[0];
+		bool cleared = false;
+		for (uint32_t item = 0; item < catchUp.Clears.Count; item++)
+		{
+			const glm::uvec4 work = plan.Work[catchUp.Clears.Offset + item];
+			cleared = cleared || (work.x <= doomedSlot && doomedSlot < work.x + work.y);
+		}
+		CHECK(cleared);
+		// Step 5's record shifts by a meter; caught up from step 1 (origin 0) to step 4's origin (3 m), the shift is 3 m.
+		REQUIRE(plan.Instances.size() >= 1);
+		CHECK(plan.Instances[0].OriginShift == glm::vec3(3.0f, 0.0f, 0.0f));
+		CHECK(plan.Instances[0].StepSeconds == doctest::Approx(3.0f * c_Step));
+		// The steps after it keep their own shifts.
+		CHECK(world.FindStep(5)->Instances[0].OriginShift == glm::vec3(1.0f, 0.0f, 0.0f));
+	}
+
+	TEST_CASE("A step number that goes back starts a new timeline")
+	{
+		ParticleWorld world;
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(60.0f, 1.0f));
+		REQUIRE(world.Create(Settings(), ParticlePose(), true) != 0);
+		for (uint64_t step = 1; step <= 5; step++)
+			world.Step(step, c_Step, ResolveOnly(c_Effect, asset));
+		const uint64_t timeline = world.GetTimeline();
+		world.Step(5, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetTimeline() != timeline);
+		CHECK(world.GetLatestStep() == 5);
+		CHECK(world.FindStepAfter(0) == world.FindStep(5));
+		CHECK(world.GetEvictedThrough() == 0);
+		const uint64_t again = world.GetTimeline();
+		world.Step(2, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetTimeline() != again);
+		CHECK(world.GetLatestStep() == 2);
+		CHECK(world.FindStep(5) == nullptr);
+		world.Step(3, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.GetTimeline() != again);
+		CHECK(world.FindStepAfter(0)->Step == 2);
+	}
+
+	TEST_CASE("Poses that are not finite are refused, and the world's instance count is bounded by the emitter bits")
+	{
+		ParticleWorld world;
+		ParticlePose broken;
+		broken.Position.x = std::nanf("");
+		std::string error;
+		CHECK(world.Create(Settings(), broken, true, &error) == 0);
+		CHECK(!error.empty());
+		ParticlePose pose;
+		pose.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+		const EffectInstanceID instance = world.Create(Settings(), pose, true);
+		REQUIRE(instance != 0);
+		broken = pose;
+		broken.Rotation.w = std::numeric_limits<float>::infinity();
+		CHECK_FALSE(world.SetPose(instance, broken));
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(60.0f, 1.0f));
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.FindStep(1)->Instances[0].Origin == glm::vec3(1.0f, 2.0f, 3.0f));
+
+		ParticleWorldSettings many;
+		many.MaxInstances = 1000000;
+		CHECK(ParticleWorld(many).GetSettings().MaxInstances == c_MaxWorldInstances);
+		CHECK(uint64_t(c_MaxWorldInstances) * c_MaxEmitters <= uint64_t(c_ParticleEmitterMask) + 1);
+	}
+
+	TEST_CASE("The gather box is the effect's bounds turned and scaled with it; flat bounds still gather")
+	{
+		nlohmann::json content = MakeSimpleContent(60.0f, 1.0f);
+		content["Emitters"][0]["Modules"].push_back({ { "Type", "Collision" }, { "Colliders", true } });
+		content["Bounds"] = { { "Center", { 0, 1, 0 } }, { "Extents", { 1, 2, 3 } } };
+		const Ref<ParticleSystemAsset> asset = CreateEffect(content);
+		ListCollisionShapes shapes;
+		ParticleStepContext context;
+		context.CollisionShapes = &shapes;
+		ParticleWorld world;
+		ParticlePose pose;
+		pose.Position = glm::vec3(5.0f, 0.0f, 0.0f);
+		pose.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+		pose.Scale = glm::vec3(2.0f);
+		REQUIRE(world.Create(Settings(), pose, true) != 0);
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset), context);
+		REQUIRE(shapes.Calls == 1);
+		// The bounds' center (0, 1, 0) turns to (-1, 0, 0) and doubles; the extents swap X and Y and double.
+		CHECK(glm::length(shapes.LastCenter - glm::vec3(3.0f, 0.0f, 0.0f)) < 1.0e-5f);
+		CHECK(glm::length(shapes.LastHalfExtents - glm::vec3(4.0f, 2.0f, 6.0f)) < 1.0e-5f);
+
+		// Ground dust: no height still asks for what the bounds touch.
+		content["Bounds"] = { { "Center", { 0, 0, 0 } }, { "Extents", { 2, 0, 2 } } };
+		const Ref<ParticleSystemAsset> flat = CreateEffect(content);
+		ParticleWorld ground;
+		REQUIRE(ground.Create(Settings(), ParticlePose(), true) != 0);
+		ground.Step(1, c_Step, ResolveOnly(c_Effect, flat), context);
+		REQUIRE(shapes.Calls == 2);
+		CHECK(shapes.LastHalfExtents.y > 0.0f);
+		CHECK(shapes.LastHalfExtents.x == doctest::Approx(2.0f));
+
+		// A provider that returns more than asked: the first c_MaxCollisionPrimitives count, and those not finite drop out.
+		shapes.IgnoreLimit = true;
+		CollisionShape sphere;
+		sphere.Kind = CollisionShapeKind::Sphere;
+		sphere.Radius = 0.5f;
+		shapes.Shapes.assign(40, sphere);
+		shapes.Shapes[0].Radius = std::numeric_limits<float>::quiet_NaN();
+		shapes.Shapes[1].Center.x = std::numeric_limits<float>::infinity();
+		ground.Step(2, c_Step, ResolveOnly(c_Effect, flat), context);
+		REQUIRE(shapes.Calls == 3);
+		CHECK(ground.FindStep(2)->InstanceSteps[0].PrimitiveCount == c_MaxCollisionPrimitives - 2);
+		CHECK(ground.FindStep(2)->Primitives.size() == c_MaxCollisionPrimitives - 2);
+
+		// An effect whose only colliding emitter is disabled never asks.
+		content["Emitters"][0]["Enabled"] = false;
+		const Ref<ParticleSystemAsset> disabled = CreateEffect(content);
+		ParticleWorld off;
+		REQUIRE(off.Create(Settings(), ParticlePose(), true) != 0);
+		off.Step(1, c_Step, ResolveOnly(c_Effect, disabled), context);
+		CHECK(shapes.Calls == 3);
+	}
+
+	TEST_CASE("World space noise is anchored in the world and moves to the effect only kilometers away")
+	{
+		ParticleWorld world;
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeSimpleContent(60.0f, 1.0f));
+		ParticlePose pose;
+		pose.Position = glm::vec3(10.0f, 0.0f, -4.0f);
+		const EffectInstanceID instance = world.Create(Settings(), pose, true);
+		REQUIRE(instance != 0);
+		world.Step(1, c_Step, ResolveOnly(c_Effect, asset));
+		REQUIRE(world.FindStep(1)->InstanceSteps.size() == 1);
+		CHECK(world.FindStep(1)->InstanceSteps[0].NoiseOffset == glm::vec3(10.0f, 0.0f, -4.0f));
+		pose.Position = glm::vec3(900.0f, 0.0f, -4.0f);
+		REQUIRE(world.SetPose(instance, pose, true));
+		world.Step(2, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.FindStep(2)->InstanceSteps[0].NoiseOffset == glm::vec3(900.0f, 0.0f, -4.0f));
+		// Beyond 1024 m the anchor moves to the effect: the numbers sampled stay small.
+		pose.Position = glm::vec3(20000.0f, 0.0f, -4.0f);
+		REQUIRE(world.SetPose(instance, pose, true));
+		world.Step(3, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.FindStep(3)->InstanceSteps[0].NoiseOffset == glm::vec3(0.0f));
+		pose.Position = glm::vec3(20005.0f, 0.0f, -4.0f);
+		REQUIRE(world.SetPose(instance, pose));
+		world.Step(4, c_Step, ResolveOnly(c_Effect, asset));
+		CHECK(world.FindStep(4)->InstanceSteps[0].NoiseOffset == glm::vec3(5.0f, 0.0f, 0.0f));
 	}
 }

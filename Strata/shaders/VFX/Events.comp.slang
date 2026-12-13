@@ -66,12 +66,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 	uint skipped = total > childEmitter.Capacity ? total - childEmitter.Capacity : 0u;
 	uint4 counters = u_Counters[child.x];
 
-	ParticleInstanceView instance;
-	instance.Instance = u_Instances[child.w];
-	uint2 primitives = u_PrimitiveRanges[child.w];
-	instance.FirstPrimitive = primitives.x;
-	instance.PrimitiveCount = primitives.y;
-	instance.Gravity = u_Simulation.Gravity;
+	ParticleInstanceView instance = MakeSimulationInstanceView(child.w);
 	ParticleEmitterView childView = MakeParticleEmitterView(childEmitter, child.x);
 	for (uint k = 0u; k < count; k++)
 	{

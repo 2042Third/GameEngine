@@ -524,6 +524,17 @@ namespace Strata::ParticleGPU
 		uint32_t Padding[2] = {};
 	};
 
+	// What a step gives an instance besides its GPUInstance (the simulation's, beside each frame entry of GPUInstance).
+	struct GPUInstanceStep
+	{
+		// World space noise is sampled at a particle's position plus this: the instance's origin less its noise anchor, which
+		// stays put in the world (ParticleWorld), so the field does not follow a moving effect.
+		glm::vec3 NoiseOffset = glm::vec3(0.0f);
+		uint32_t FirstPrimitive = 0; // Its colliders in the step's GPUCollisionPrimitive list
+		uint32_t PrimitiveCount = 0;
+		uint32_t Padding[3] = {};
+	};
+
 	//////////////////////////////////////////////////////////////////////////
 	// Hashing: per-particle random numbers without state
 	//////////////////////////////////////////////////////////////////////////
@@ -648,6 +659,7 @@ namespace Strata::ParticleGPU
 	static_assert(sizeof(GPUSpawnRecord) == 128);
 	static_assert(sizeof(GPUStep) == 32);
 	static_assert(sizeof(GPUCollisionPrimitive) == 64);
+	static_assert(sizeof(GPUInstanceStep) == 32);
 
 }
 
@@ -659,6 +671,8 @@ namespace Strata
 	namespace ParticleSimulation
 	{
 		class Kernels;
+		class Planner;
+		struct FramePlan;
 	}
 
 	// The GPU state of a world's particles (the pool, the scene's tables, the step it is at), shared by every renderer of
@@ -678,9 +692,11 @@ namespace Strata
 		ParticleSceneGPU& operator=(const ParticleSceneGPU&) = delete;
 
 		// Records the simulation of every step `world` recorded after GetSimulatedStep() into `commandList` (open, compute
-		// allowed), uploading the scene's tables when they changed. Steps that left the world's ring before this call are
-		// caught up by one long update (their spawns are lost). False when there was nothing to simulate or the kernels are
-		// missing (logged once); the buffers are valid either way.
+		// allowed), each step with the emitter table it had (the plan's writes go in between), uploading the scene's rows
+		// when they changed. Steps that left the world's ring before this call are caught up by one long update that first
+		// clears what they cleared (their spawns are lost). A world whose steps started again (GetTimeline) is simulated
+		// afresh. False when there was nothing to simulate or the kernels are missing (logged once); the buffers are valid
+		// either way.
 		bool Simulate(nvrhi::ICommandList* commandList, const ParticleWorld& world);
 
 		// The buffers as of the latest Simulate (handles change when the pool or a table grows: ask every frame).
@@ -689,6 +705,10 @@ namespace Strata
 		uint64_t GetWorldID() const { return m_WorldID; }
 		// Dispatches the latest Simulate recorded (statistics and tests).
 		uint32_t GetLastDispatchCount() const { return m_LastDispatches; }
+		// The plan of the latest Simulate that planned (tests replay it on the CPU twin).
+		const ParticleSimulation::FramePlan& GetLastPlan() const;
+		// The emitter table the GPU holds as of GetSimulatedStep().
+		const std::vector<ParticleGPU::GPUEmitter>& GetEmitterTable() const;
 
 	private:
 		nvrhi::BufferHandle MakeBuffer(const char* name, uint32_t stride, uint64_t count, bool writable);
@@ -697,21 +717,29 @@ namespace Strata
 			bool writable, bool keep);
 		template<typename T>
 		bool Upload(nvrhi::ICommandList* commandList, nvrhi::BufferHandle& buffer, uint64_t& capacity, const char* name, const std::vector<T>& data);
-		bool UploadTables(nvrhi::ICommandList* commandList, const ParticleWorld& world);
+		bool UploadRows(nvrhi::ICommandList* commandList, const ParticleWorld& world);
+		// Grows the emitter table's buffer to `count` entries, keeping what it holds.
+		bool ReserveEmitters(nvrhi::ICommandList* commandList, size_t count);
+		// The emitter table's writes before a step: the entries and their sub-emitter counters, which start from zero.
+		void WriteEmitters(nvrhi::ICommandList* commandList, const ParticleSimulation::FramePlan& plan, uint32_t step);
+		// Forgets the pool and the table (the world's steps started again).
+		void StartAfresh(uint64_t timeline);
 		void Dispatch(nvrhi::ICommandList* commandList, nvrhi::IComputePipeline* pipeline, const void* constants, uint32_t groups);
 		void Barrier(nvrhi::ICommandList* commandList);
 
 		nvrhi::DeviceHandle m_Device;
 		uint64_t m_WorldID = 0;
 		Scope<ParticleSimulation::Kernels> m_Kernels;
+		Scope<ParticleSimulation::Planner> m_Planner;
 		bool m_ReportedMissingKernels = false;
+		uint64_t m_Timeline = 0;
 
 		// The pool and the per-emitter counters of sub-emitter children (kept across frames).
 		nvrhi::BufferHandle m_Particles;
 		nvrhi::BufferHandle m_Counters;
 		uint64_t m_ParticleCapacity = 0;
 		uint64_t m_CounterCapacity = 0;
-		// The scene's tables, as of m_TablesVersion.
+		// The scene's emitter table (as of the simulated step) and rows (as of m_RowsVersion).
 		nvrhi::BufferHandle m_Emitters;
 		nvrhi::BufferHandle m_Params;
 		nvrhi::BufferHandle m_Curves;
@@ -720,9 +748,9 @@ namespace Strata
 		uint64_t m_ParamCapacity = 0;
 		uint64_t m_CurveCapacity = 0;
 		uint64_t m_GradientCapacity = 0;
-		uint64_t m_TablesVersion = ~0ull;
-		std::vector<ParticleGPU::GPUEmitter> m_UploadedEmitters;
-		std::vector<uint32_t> m_Depths;
+		uint64_t m_RowsVersion = ~0ull;
+		std::vector<ParticleGPU::GPUEmitter> m_EmitterScratch; // A grown table's first upload
+		std::vector<glm::uvec4> m_ZeroCounters;
 		uint32_t m_EmitterCount = 0;
 		uint32_t m_ParamCount = 0;
 		uint32_t m_CurveRows = 0;
@@ -737,20 +765,28 @@ namespace Strata
 		// The frame's packed steps (ParticleSimulation::FramePlan) and the event passes' scan.
 		nvrhi::BufferHandle m_FrameInstances;
 		nvrhi::BufferHandle m_FrameParameters;
-		nvrhi::BufferHandle m_FramePrimitiveRanges;
+		nvrhi::BufferHandle m_FrameInstanceSteps;
 		nvrhi::BufferHandle m_FramePrimitives;
 		nvrhi::BufferHandle m_FrameSpawns;
 		nvrhi::BufferHandle m_FrameWork;
 		nvrhi::BufferHandle m_Scan;
 		uint64_t m_FrameInstanceCapacity = 0;
 		uint64_t m_FrameParameterCapacity = 0;
-		uint64_t m_FramePrimitiveRangeCapacity = 0;
+		uint64_t m_FrameInstanceStepCapacity = 0;
 		uint64_t m_FramePrimitiveCapacity = 0;
 		uint64_t m_FrameSpawnCapacity = 0;
 		uint64_t m_FrameWorkCapacity = 0;
 		uint64_t m_ScanCapacity = 0;
 		nvrhi::BindingSetHandle m_BindingSet;
 		bool m_BindingsChanged = true;
+		// An event pass's scan levels (Simulate's scratch).
+		struct ScanLevel
+		{
+			uint32_t Offset = 0;
+			uint32_t Count = 0;
+			uint32_t SumOffset = 0;
+		};
+		std::vector<ScanLevel> m_ScanLevels;
 
 		uint64_t m_SimulatedStep = 0;
 		uint32_t m_LastDispatches = 0;

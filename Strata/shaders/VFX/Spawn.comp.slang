@@ -23,12 +23,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 	if (emitter.Capacity == 0u)
 		return;
 
-	ParticleInstanceView instance;
-	instance.Instance = u_Instances[item.z];
-	uint2 primitives = u_PrimitiveRanges[item.z];
-	instance.FirstPrimitive = primitives.x;
-	instance.PrimitiveCount = primitives.y;
-	instance.Gravity = u_Simulation.Gravity;
+	ParticleInstanceView instance = MakeSimulationInstanceView(item.z);
 	GPUParticle particle = SpawnParticle(record, spawn, MakeParticleEmitterView(emitter, record.Emitter), instance);
 	o_Particles[emitter.FirstSlot + (record.FirstRingSlot + spawn) % emitter.Capacity] = particle;
 }
