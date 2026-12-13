@@ -274,7 +274,7 @@ TEST_SUITE("Physics.Joints.Gizmos")
 TEST_SUITE("Physics.Joints.Gizmos")
 {
 
-	TEST_CASE("What the scene hides of a joint is drawn again on top, faint; drawn on top already, nothing is doubled")
+	TEST_CASE("What the scene hides of a joint is drawn again on top, faint, its marker whole; drawn on top already, nothing is doubled")
 	{
 		Scene scene("Hidden joints");
 		Door door = CreateDoor(scene);
@@ -288,6 +288,9 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		REQUIRE(onTop.size() == tested.size());
 		const glm::vec4 faint(glm::vec3(defaults.JointColor), defaults.JointColor.a * defaults.JointHiddenAlpha);
 		CHECK(HasLine(onTop, c_Anchor - glm::vec3(0.0f, 0.25f, 0.0f), c_Anchor + glm::vec3(0.0f, 0.25f, 0.0f), DebugDraw::PackColor(faint)));
+		// The marker's three crossed lines come first, in the joint color at full strength.
+		for (size_t index = 0; index < 6; index++)
+			CHECK(onTop[index].Color == DebugDraw::PackColor(defaults.JointColor));
 
 		settings.Depth = DebugDrawDepth::OnTop;
 		CHECK(Draw(debugDraw, scene, settings).empty());
@@ -382,6 +385,10 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		CHECK(lines.size() == boxOnly + 2 * (3 + 1));
 		CHECK(HasLine(lines, glm::vec3(1.0f, 2.0f, 0.0f), glm::vec3(1.0f, 1.7f, 0.0f), collider));
 		CHECK(HasLine(lines, glm::vec3(0.95f, 1.7f, 0.0f), glm::vec3(1.05f, 1.7f, 0.0f), collider));
+		// Inside the body, the point is drawn again on top, whole; the line is not.
+		const std::span<const DebugLineVertex> onTop = debugDraw.GetLines(DebugDrawDepth::OnTop);
+		CHECK(onTop.size() == 2 * 3);
+		CHECK(HasLine(onTop, glm::vec3(0.95f, 1.7f, 0.0f), glm::vec3(1.05f, 1.7f, 0.0f), collider));
 
 		// A kinematic body has no center of mass of its own.
 		rigidBody.Type = RigidBodyType::Kinematic;

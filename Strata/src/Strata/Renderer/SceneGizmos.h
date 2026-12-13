@@ -51,11 +51,12 @@ namespace Strata
 		glm::vec4 CameraColor = { 0.85f, 0.85f, 0.85f, 1.0f };
 		glm::vec4 ColliderColor = { 0.3f, 1.0f, 0.45f, 1.0f };
 		// Joints: a hue apart from the selection's orange and the axes' red, green and blue. Joints sit on or inside their
-		// bodies, so with Depth Tested what geometry hides is drawn again on top at JointHiddenAlpha.
+		// bodies, so with Depth Tested what geometry hides is drawn again on top at JointHiddenAlpha (points and markers of every
+		// group whole).
 		glm::vec4 JointColor = { 0.9f, 0.82f, 0.24f, 1.0f };         // A whole joint gizmo: anchor, axes, limits, the line to body A
 		glm::vec4 JointSecondaryColor = { 0.3f, 0.75f, 1.0f, 1.0f }; // The line to body B and the joint's live pose
 		glm::vec4 JointWarningColor = { 1.0f, 0.2f, 0.2f, 1.0f };    // Broken joints and joints that cannot be simulated
-		glm::vec4 JointMutedColor = { 0.75f, 0.75f, 0.75f, 0.7f };   // Anchors of the other joints, disabled and waiting joints
+		glm::vec4 JointMutedColor = { 0.55f, 0.55f, 0.55f, 0.9f };   // Anchors of the other joints, disabled and waiting joints
 		float JointHiddenAlpha = 0.35f;
 		DebugDrawDepth Depth = DebugDrawDepth::Tested;
 

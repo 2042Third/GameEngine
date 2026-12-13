@@ -3360,19 +3360,20 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   scene's joint rig (every type, and a weld that breaks at its first step).
 - **Gizmos** (`Physics/PhysicsJointGizmos.cpp`, group `ComponentGizmoGroup::Joint`). Every joint in the view shows a
   marker at its anchor, an icon-sized diamond (`ComponentGizmoShape::Kind::Marker`, `IconPixels`, which the editor
-  scales with its interface), muted grey unless its whole gizmo shows; listed joints (`SceneGizmoSettings::JointEntities`
-  or `AllJoints`) and the joints of listed bodies also show a line to each body's center of mass (body B's in the second
-  shade) and their type's shape in the joint yellow, sized by half the distance to body B (0.15 to 1 m): a hinge's axis
-  through the anchor both ways (at least 0.25 m each way, so it shows beside the move gizmo), limit arc and needle (frame
-  B's X), a slider's segment with end ticks, a ball's cone (up to a quarter turn) and twist arc, a distance joint's segment
-  with its length marks, a wheel's suspension, steering arc and axle, a motor's target axes. Joints sit on or inside their
-  bodies, so with depth testing what the scene hides is drawn again on top at `JointHiddenAlpha`. Joints that physics
+  scales with its interface), muted grey unless its whole gizmo shows; listed joints
+  (`SceneGizmoSettings::JointEntities` or `AllJoints`) and the joints of listed bodies also show a line to each body's
+  center of mass (body B's in the second shade) and their type's shape in the joint yellow, sized by half the distance
+  to body B (0.15 to 1 m): a hinge's axis through the anchor both ways (at least 0.25 m each way, so it shows beside the
+  move gizmo), limit arc and needle (frame B's X), a slider's segment with end ticks, a ball's cone (up to a quarter
+  turn) and twist arc, a distance joint's segment with its length marks, a wheel's suspension, steering arc and axle, a
+  motor's target axes. Joints sit on or inside their bodies, so with depth testing what the scene hides is drawn again
+  on top at `JointHiddenAlpha` (points and markers of every group whole, a center of mass too). Joints that physics
   cannot simulate as they are set up (the problems above that the scene shows) are in the warning color before anything
   runs; disabled joints are muted. While physics runs they draw from the live frames (`PhysicsJointGizmoSource` in the
-  registry's context, `PhysicsSystem::PeekJointState`, which reads no box3d forces, and `PeekJointFrames`, which apply no
-  pending changes), so the arc stays with body A and the needle turns with body B; broken joints show in the warning color
-  with a cross at the anchor, and joints waiting for their bodies are muted. Gizmos out of the view read nothing, and one
-  shape list serves every component. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
+  registry's context, `PhysicsSystem::PeekJointState`, which reads no box3d forces, and `PeekJointFrames`, which apply
+  no pending changes), so the arc stays with body A and the needle turns with body B; broken joints show in the warning
+  color with a cross at the anchor, and joints waiting for their bodies are muted. Gizmos out of the view read nothing,
+  and one shape list serves every component. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
 - **Cost.** Unchanged joints cost Strata nothing per step: records change only through signals, breaks and readouts, and a
   scene without joints steps as before (Release A/B of `Perf.Physics.Boxes10k` and `Boxes30kTracked`, 5 interleaved runs:
   Strata's part of the step 0.426 ms against 0.439 ms and 2.935 ms against 2.894 ms, within the runs' spread).

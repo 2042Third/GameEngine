@@ -234,18 +234,23 @@ namespace Strata
 		}
 
 		// The shapes of a component's gizmo in its group's colors. Joints sit on or inside their bodies (a door's hinge, a wheel's
-		// axle): what the scene's geometry hides of them is drawn again on top, faint.
+		// axle): what the scene's geometry hides of them is drawn again on top, faint. Points and markers of any group (a joint's
+		// anchor, a body's center of mass) are inside bodies too and small: they are drawn again on top whole, as handles.
 		void DrawShapes(DebugDraw& debugDraw, const ComponentGizmoShapes& shapes, ComponentGizmoGroup group, const AssetManagerBase* assets,
 			const SceneGizmoSettings& settings, const GizmoView& view)
 		{
-			const bool hidden = group == ComponentGizmoGroup::Joint && settings.Depth == DebugDrawDepth::Tested;
+			const bool tested = settings.Depth == DebugDrawDepth::Tested;
 			for (uint32_t index = 0; index < shapes.Count; index++)
 			{
 				const ComponentGizmoShape& shape = shapes.Shapes[index];
 				const glm::vec4 color = GetShapeColor(group, shape.Color, settings);
 				DrawShape(debugDraw, shape, color, settings.Depth, assets, settings, view);
-				if (hidden)
-					DrawShape(debugDraw, shape, glm::vec4(glm::vec3(color), color.a * settings.JointHiddenAlpha), DebugDrawDepth::OnTop, assets, settings, view);
+				const bool handle = shape.Type == ComponentGizmoShape::Kind::Point || shape.Type == ComponentGizmoShape::Kind::Marker;
+				if (tested && (handle || group == ComponentGizmoGroup::Joint))
+				{
+					const float alpha = handle ? 1.0f : settings.JointHiddenAlpha;
+					DrawShape(debugDraw, shape, glm::vec4(glm::vec3(color), color.a * alpha), DebugDrawDepth::OnTop, assets, settings, view);
+				}
 			}
 		}
 
