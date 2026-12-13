@@ -445,7 +445,9 @@ now or the delete would be refused now; the error says why.
 **Hierarchy and prefabs**: `entity.create {"parent": "<id>"}`;
 `entity.setParent {"entities": ["<id>", ...], "parent": "<id>" | null, "index": 0}` moves entities (in the order given;
 `index` is the final position of the first one, also to reorder top-level entities or siblings; without it entities that
-change parent go last) in one undo step; `entity.duplicate {"entities": [...]}` puts each copy right after its original;
+change parent go last) in one undo step; `entity.duplicate {"entities": [...]}` puts each copy right after its original; `entity.array {"entities": [...], "count": 4,
+"gap": 0}` (or `"offset": [x, y, z]`, `"rotation": [x, y, z]` per copy, `"around": "cursor"`) lays out copies in a row
+(gap 0: touching, along the entities' own `axis`) or a ring, one undo step;
 `entity.copy {"entities": [...]}` returns `data` that `entity.paste {"data", "parent"?, "index"?}` turns into new
 entities (fresh IDs, references among them remapped, also in another scene);
 Many edits in one call and one undo step: `editor.batch {"steps": [{"command": "entity.create", "parameters": {"name": "Wall"},

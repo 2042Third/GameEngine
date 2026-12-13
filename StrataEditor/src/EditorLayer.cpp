@@ -1199,6 +1199,7 @@ namespace Strata
 		m_KeymapWindow.Draw(panelContext);
 		m_RecoveryDialog.Draw(panelContext);
 		m_CreatePrefabDialog.Draw(m_Context, m_Commands);
+		m_ArrayDialog.Draw(m_Context, m_Commands);
 		// Closed with changes still on offer ("Later"): a toast says where they are.
 		const bool recoveryOpen = m_RecoveryDialog.IsOpen();
 		if (m_RecoveryDialogWasOpen && !recoveryOpen && RecoveryDialog::HasOffer(m_Context))
@@ -2053,9 +2054,17 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Entity"))
+		const bool entityMenu = ImGui::BeginMenu("Entity");
+		UI::ItemProbe::Record("Menu.Entity");
+		if (entityMenu)
 		{
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
+			ImGui::Separator();
+			// Copies of the selection in a row or a ring (entity.array), as Blender's Array modifier lays them out.
+			const bool canArray = m_Context.GetPrimarySelection().IsValid() && m_Context.AcceptsEditShortcuts();
+			if (ImGui::MenuItem("Array...", nullptr, false, canArray))
+				m_ArrayDialog.Open(m_Context.GetSelection());
+			UI::ItemProbe::Record("Menu.Entity.Array", canArray);
 			ImGui::EndMenu();
 		}
 

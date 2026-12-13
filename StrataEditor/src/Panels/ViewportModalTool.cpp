@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorKeymapSettings.h"
+#include "Editor/TransformEdit.h"
 #include "Editor/UndoStack.h"
 #include "Editor/ViewportToolSettings.h"
 #include "Panels/ViewportSnap.h"
@@ -93,6 +94,12 @@ namespace Strata
 		if (IsKeyPressed(c_ClearScale))
 		{
 			Clear(context, "Scale", { 1.0f, 1.0f, 1.0f });
+			return { false, true };
+		}
+
+		if (IsKeyPressed(c_RepeatLast))
+		{
+			RepeatLast(context);
 			return { false, true };
 		}
 
@@ -295,8 +302,11 @@ namespace Strata
 			// was recorded meanwhile, e.g. by automation) and the history ends with the two.
 			UndoStack& undo = context.GetUndoStack();
 			const std::optional<size_t> duplicate = m_DuplicateSerial != 0 ? undo.FindSerial(m_DuplicateSerial) : std::nullopt;
-			if (duplicate && undo.GetStepCount() == m_DuplicateStepCount + 1 && undo.GetPosition() == *duplicate + 2)
-				undo.CombineLatest(m_DuplicateSerial, fmt::format("{} and Move", undo.GetAction(*duplicate).GetName()));
+			if (duplicate && undo.GetStepCount() == m_DuplicateStepCount + 1 && undo.GetPosition() == *duplicate + 2
+				&& undo.CombineLatest(m_DuplicateSerial, fmt::format("{} and Move", undo.GetAction(*duplicate).GetName())))
+			{
+				RecordRepeat(undo, m_Transform->GetDelta(), context.GetViewport().GetToolSettings().Pivot);
+			}
 		}
 		else
 		{
@@ -308,6 +318,55 @@ namespace Strata
 		m_Header.clear();
 		m_DuplicateSerial = 0;
 		m_DuplicateStepCount = 0;
+	}
+
+	void ViewportModalTool::RecordRepeat(const UndoStack& undo, const TransformDelta& delta, TransformPivot pivot)
+	{
+		m_Repeat = Repeat { delta, pivot, undo.GetLatestSerial(), undo.GetRecordCount() };
+	}
+
+	void ViewportModalTool::RepeatLast(const ViewportToolContext& context)
+	{
+		EditorContext& editor = context.GetEditor();
+		UndoStack& undo = editor.GetUndoStack();
+		// Only right after the duplicate and move it repeats (or its last repeat): any edit, undo or redo since ends it.
+		if (!m_Repeat || undo.GetLatestSerial() != m_Repeat->Serial || undo.GetRecordCount() != m_Repeat->RecordCount)
+		{
+			m_Repeat.reset();
+			return;
+		}
+		const Repeat repeat = *m_Repeat;
+		const uint64_t steps = undo.GetStepCount();
+		if (!EditorActions::DuplicateSelection(editor, context.Panel.Commands) || undo.GetStepCount() != steps + 1)
+		{
+			// Nothing was copied, or the copy recorded no step of its own (a game started meanwhile): nothing to repeat onto.
+			m_Repeat.reset();
+			return;
+		}
+		const uint64_t duplicateSerial = undo.GetLatestSerial();
+		std::optional<TransformDrag> drag = TransformDrag::Begin(editor, GizmoOperation::Translate, repeat.Pivot);
+		std::string error;
+		if (!drag || !drag->Apply(editor, repeat.Delta, &error))
+		{
+			// The copies cannot move (a parent of zero scale): they go again, as the person never asked for copies in place.
+			ST_WARN("Repeat Last: the copies could not move: {}", error.empty() ? std::string("nothing to move") : error);
+			if (drag)
+				drag->Cancel(editor);
+			editor.Undo();
+			m_Repeat.reset();
+			return;
+		}
+		drag->End(editor);
+		const std::optional<size_t> duplicate = undo.FindSerial(duplicateSerial);
+		if (duplicate && undo.GetPosition() == *duplicate + 2
+			&& undo.CombineLatest(duplicateSerial, fmt::format("{} and Move", undo.GetAction(*duplicate).GetName())))
+		{
+			RecordRepeat(undo, repeat.Delta, repeat.Pivot);
+		}
+		else
+		{
+			m_Repeat.reset();
+		}
 	}
 
 	void ViewportModalTool::Reset(EditorContext& context)

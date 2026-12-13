@@ -62,6 +62,7 @@ namespace Strata
 		constexpr const char* c_ModalRotate = "viewport.modalRotate";
 		constexpr const char* c_ModalScale = "viewport.modalScale";
 		constexpr const char* c_DuplicateMove = "viewport.duplicateMove";
+		constexpr const char* c_RepeatLast = "viewport.repeatLast";
 		constexpr const char* c_ClearTranslation = "viewport.clearTranslation";
 		constexpr const char* c_ClearRotation = "viewport.clearRotation";
 		constexpr const char* c_ClearScale = "viewport.clearScale";

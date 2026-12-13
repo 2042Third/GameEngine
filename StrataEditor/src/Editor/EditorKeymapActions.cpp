@@ -150,6 +150,9 @@ namespace Strata
 			BindPreset(keymap, c_ModalScale, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::S) });
 			Add(keymap, c_DuplicateMove, "Duplicate and Move", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_DuplicateMove, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::D, c_Shift) });
+			// Blender's Repeat Last: the last duplicate and move again (Shift+D, G X 2, Enter, then Shift+R lays out a row).
+			Add(keymap, c_RepeatLast, "Repeat Last (Duplicate and Move)", KeymapScope::Viewport, {});
+			BindPreset(keymap, c_RepeatLast, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::R, c_Shift) });
 			Add(keymap, c_ClearTranslation, "Clear Position", KeymapScope::Viewport, {});
 			BindPreset(keymap, c_ClearTranslation, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::G, c_Alt) });
 			Add(keymap, c_ClearRotation, "Clear Rotation", KeymapScope::Viewport, {});

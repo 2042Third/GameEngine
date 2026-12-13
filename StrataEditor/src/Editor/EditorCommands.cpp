@@ -67,6 +67,7 @@ namespace Strata
 		RegisterBatchCommands(*this);
 		RegisterPlacementCommands(*this);
 		RegisterResizeCommands(*this);
+		RegisterArrayCommands(*this);
 		RegisterCursorCommands(*this);
 
 		Register({ "editor.commands",

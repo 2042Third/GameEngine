@@ -4111,7 +4111,11 @@ the simulation, the renderer, the editor and scripts build on.
   `Scene::PlaceEntities`), so edits of many entities in long sibling lists stay linear. Commands that act on several
   entities take `entities` (besides `entity` where one was taken before) and record one step: `entity.setParent {entities,
   parent, index}` (index: the final position of the first; reorders siblings and top-level entities too),
-  `entity.duplicate {entities}`, `entity.copy {entities}` and `entity.paste {data, parent, index}` (fresh IDs, references
+  `entity.duplicate {entities}`, `entity.array {entities, count, offset | gap, axis, space, rotation, around}`
+  (`Commands/ArrayCommands.cpp`; copy n moved n steps and turned n times about the first origin or the 3D cursor, a gap
+  measured from `BoxResize::Layout` bounds along the entities' axes; each original's copies right after it, prefab links
+  kept; every transform computed before anything is made; the Entity menu's Array dialog, `UI/ArrayDialog`, runs it),
+  `entity.copy {entities}` and `entity.paste {data, parent, index}` (fresh IDs, references
   among the pasted entities remapped, no prefab links added), `entity.setActive {entities}`, `component.add {entities}`
   (where the component is missing), `component.remove {entities}` (every listed entity must have the component, or
   nothing is removed) and `component.set {entities}`. Copies, pastes and prefab instances get names unique among their
@@ -4672,7 +4676,11 @@ the simulation, the renderer, the editor and scripts build on.
   Blender's history has it (`UndoStack::CombineLatest`, which gives the joined step the latest step's serial, so that a
   save point taken between the two never marks the joined state saved, and records nothing new; the group reports the
   members' entity states joined, so recovery and a world's dirty cells follow it as one entity step), when
-  the move recorded the one step since the duplicate and the history ends with the two; Alt+G, Alt+R and Alt+S clear the
+  the move recorded the one step since the duplicate and the history ends with the two. Shift+R (`viewport.repeatLast`,
+  Blender's Repeat Last; unbound in Strata's preset) repeats the last joined step on the selection (the copies it left
+  selected): `entity.duplicate`, then a `TransformDrag` applying the same `TransformDelta` about the same pivot, joined as one
+  step again, as long as the history still ends with the step it recorded and the undo stack's record count is the same
+  (any edit, undo or redo since ends the repeat); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered

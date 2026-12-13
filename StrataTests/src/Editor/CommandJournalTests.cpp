@@ -111,7 +111,7 @@ namespace
 		"component.add", "component.remove", "component.set",
 		"edit.redo", "edit.undo",
 		"editor.batch",
-		"entity.create", "entity.delete", "entity.dropToGround", "entity.duplicate", "entity.group", "entity.moveTo", "entity.paste", "entity.rename", "entity.resize", "entity.setActive",
+		"entity.array", "entity.create", "entity.delete", "entity.dropToGround", "entity.duplicate", "entity.group", "entity.moveTo", "entity.paste", "entity.rename", "entity.resize", "entity.setActive",
 		"entity.setParent",
 		"inputActions.setAction", "inputActions.setMap",
 		"lighting.addRoomProbe", "lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitProbe",

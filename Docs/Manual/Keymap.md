@@ -49,6 +49,10 @@ selection follows the pointer from where it is, and a strip at the top of the vi
   lets programs place the pointer: not on Wayland, where the move goes on past the view's edge instead).
 - **Shift+D** duplicates the selection and moves the copies; Esc leaves them where they were made. The duplicate and
   its move are one undo step: Ctrl+Z takes the copies away.
+- **Shift+R** repeats the last duplicate and move: Shift+D, G X 2, Enter, then Shift+R four times lays out five posts
+  2 m apart, each one undo step. Any other edit in between ends it. For many copies at once, or copies that touch,
+  use **Entity > Array...**: the number of copies, a gap between them (0: touching, along their own X, Y or Z) or an
+  offset, and a turn per copy about their origin or the 3D cursor.
 - **Alt+G**, **Alt+R** and **Alt+S** clear the position, rotation and scale.
 
 ## Pivot and snapping
@@ -130,6 +134,7 @@ purpose: its other keys do that work.
 | Rotate (Modal) | Scene view | unbound |
 | Scale (Modal) | Scene view | unbound |
 | Duplicate and Move | Scene view | unbound |
+| Repeat Last (Duplicate and Move) | Scene view | unbound |
 | Clear Position | Scene view | unbound |
 | Clear Rotation | Scene view | unbound |
 | Clear Scale | Scene view | unbound |
@@ -253,6 +258,7 @@ purpose: its other keys do that work.
 | Rotate (Modal) | Scene view | R |
 | Scale (Modal) | Scene view | S |
 | Duplicate and Move | Scene view | Shift+D |
+| Repeat Last (Duplicate and Move) | Scene view | Shift+R |
 | Clear Position | Scene view | Alt+G |
 | Clear Rotation | Scene view | Alt+R |
 | Clear Scale | Scene view | Alt+S |
