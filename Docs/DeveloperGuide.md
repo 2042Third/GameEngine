@@ -8710,9 +8710,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   mesh (`SceneDrawKey`: skinned, box, mesh, submesh, LOD, material), so `DrawBuckets` binds each state once per pass
   however box and mesh materials mix over meshes. The Release A/B measured why: with the box's code in the same shader
   behind a branch on the material, Mesh materials lost 2 to 6% of the opaque pass, though their instructions were the
-  same. With the specialization a Mesh scene's frame takes the GPU time it took before box projections (within 0.5%, 400
-  textured cubes, both paths, near and far) and draws the same bits; box-projected cubes cost 2 to 3% of the frame there. A
-  new pass that samples materials sets `BoxProjected` in its pipeline keys.
+  same. With the specialization a Mesh scene draws the same bits (an identity scene's hash, both paths) and its frame takes
+  the GPU time it took before box projections within 1% (400 textured cubes, both paths, near and far; the opaque pass
+  moves by -2 to +3% between builds of the same shaders); `GPU.Cull` takes 1 to 2 microseconds more in some Mesh-only
+  scenes. A scene that loads a box material, drawn or not, makes the GPU-driven path's box buckets, whose empty draws cost
+  the prepass about 1.6 microseconds at 400 cubes (frame +0.5%). Box-projected cubes cost 4 to 9% of the opaque pass
+  there, 1.5 to 2.5% of the frame (A/B 2 of stream M1b). A new pass that samples materials sets `BoxProjected` in its
+  pipeline keys.
 - **The box.** The face comes from the dominant axis of the **geometric** normal (`cross(ddx, ddy)` of the
   camera-relative position, turned to the triangle's own front by `SV_IsFrontFace`), never the shading normal, so smoothed normals
   cannot split a flat face; ties go to Y, then X, then Z by a margin of 1e-3. Each face lays the texture as

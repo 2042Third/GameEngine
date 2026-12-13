@@ -113,5 +113,5 @@ Things to know:
 
 Mesh materials cost what they always did: they draw with shaders that hold none of the box projections' code. The box
 projections work out their coordinates per pixel and sample with their own derivatives: a box-projected surface costs
-about 8 to 10% more in the opaque pass than the same surface with Mesh (in a test scene of 400 textured cubes, Release,
-RTX 5090, that was 2 to 3% of the frame when every cube used them).
+about 4 to 9% more in the opaque pass than the same surface with Mesh (in a test scene of 400 textured cubes, Release,
+RTX 5090, that was 1.5 to 2.5% of the frame when every cube used them).
