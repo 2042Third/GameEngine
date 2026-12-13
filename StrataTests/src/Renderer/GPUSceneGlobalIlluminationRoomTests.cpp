@@ -9,6 +9,7 @@
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/VoxelClipmap.h"
 
 #include <glm/gtc/constants.hpp>
 #include <spdlog/fmt/fmt.h>
@@ -2042,7 +2043,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// The voxels' cells (4 x 4 x 4 a voxel) are watertight: in every level, at High and Low, with the room moved by a quarter
 		// and a half of the first cascade's spacing (its faces in the cells' middles and on their boundaries), a flood through
 		// the open cells from the room's middle (six neighbors: the path of a ray stepping from cell to cell) never leaves the
-		// room's shell, the outer faces of its 0.2 m walls, 0.1 m floor and 0.2 m ceiling.
+		// room's shell, the outer faces of its 0.2 m walls, 0.1 m floor and 0.2 m ceiling, and reaches every cell wholly inside
+		// it; every cell wholly inside a wall, the floor, the ceiling or the window's seal is solid (the fill, not only the faces).
+		// The cells are kept on request (GlobalIlluminationSettings::SubVoxelCells).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		for (GlobalIlluminationLevel quality : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Low })
@@ -2055,7 +2058,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 				SunRoomOptions sealed = DefaultRoom();
 				sealed.Offset = offset;
 				sealed.SealWindow = true;
-				RoomRender render(sealed, c_RoomSize, RoomSpecification(quality));
+				SceneRendererSpecification specification = RoomSpecification(quality);
+				specification.GlobalIllumination.SubVoxelCells = true;
+				RoomRender render(sealed, c_RoomSize, specification);
 				render.Measure(RoomCamera(offset), GetWallPoints(offset));
 				const GlobalIlluminationLayout* layout = render.Renderer->GetGlobalIlluminationLayout();
 				REQUIRE(layout);
@@ -2083,6 +2088,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 					const glm::ivec3 first = glm::ivec3(glm::floor(shellMinimum / cellSize)) - 1;
 					const glm::ivec3 last = glm::ivec3(glm::floor(shellMaximum / cellSize)) + 1;
 					const glm::ivec3 size = last - first + 1;
+					{
+						const glm::i64vec3 firstVoxel = glm::i64vec3(glm::floor(glm::vec3(first) / static_cast<float>(RenderData::c_GICellsPerAxis)));
+						const glm::i64vec3 lastVoxel = glm::i64vec3(glm::floor(glm::vec3(last) / static_cast<float>(RenderData::c_GICellsPerAxis)));
+						REQUIRE(render.Renderer->GetVoxelClipmap()->GetLevel(level).Valid.Contains(VoxelBox { firstVoxel, lastVoxel + glm::i64vec3(1) }));
+					}
 					const auto indexOf = [&](const glm::ivec3& cell)
 					{
 						const glm::ivec3 local = cell - first;
@@ -2122,10 +2132,41 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 					}
 					MESSAGE(fmt::format("{} offset {} m, level {}: {} open cells inside, {} outside", quality == GlobalIlluminationLevel::High ? "High" : "Low",
 						offset.x, level, reached - escaped, escaped));
-					// The room's inside (6 x 2.9 x 6 m) is open: at least the cells wholly within it.
-					const double insideVolume = 6.0 * 2.9 * 6.0;
-					CHECK(static_cast<double>(reached) >= 0.85 * insideVolume / std::pow(static_cast<double>(cellSize), 3.0));
+					// The room's inside (6 x 2.9 x 6 m) is open: the cells wholly within it, and no others (those its faces pass
+					// through share the walls' volume). A face on the cells' grid (within a thousandth of a cell) leaves the cell
+					// beyond it open.
+					const auto countWithin = [&](double minimum, double maximum)
+					{
+						const double low = minimum / static_cast<double>(cellSize);
+						const double high = maximum / static_cast<double>(cellSize);
+						const double lowCell = std::abs(low - std::round(low)) < 1e-3 ? std::round(low) : std::ceil(low);
+						const double highCell = std::abs(high - std::round(high)) < 1e-3 ? std::round(high) : std::floor(high);
+						return static_cast<uint64_t>(std::max(highCell - lowCell, 0.0));
+					};
+					const glm::dvec3 insideMinimum = glm::dvec3(-13.0, 0.1, -5.0) + glm::dvec3(offset);
+					const glm::dvec3 insideMaximum = glm::dvec3(-7.0, 3.0, 1.0) + glm::dvec3(offset);
+					const uint64_t within = countWithin(insideMinimum.x, insideMaximum.x) * countWithin(insideMinimum.y, insideMaximum.y)
+						* countWithin(insideMinimum.z, insideMaximum.z);
+					CHECK(reached - escaped == within);
 					CHECK(escaped == 0);
+					// The solid boxes' cells (the ground is a plane: its top face's cells only).
+					uint64_t openInBoxes = 0;
+					for (const RoomBox& box : GetSunRoomBoxes(sealed))
+					{
+						if (box.Ground)
+							continue;
+						const glm::ivec3 boxFirst = glm::ivec3(glm::ceil(box.Minimum / static_cast<double>(cellSize) - 1e-3));
+						const glm::ivec3 boxLast = glm::ivec3(glm::floor(box.Maximum / static_cast<double>(cellSize) + 1e-3));
+						for (int z = boxFirst.z; z < boxLast.z; z++)
+						{
+							for (int y = boxFirst.y; y < boxLast.y; y++)
+							{
+								for (int x = boxFirst.x; x < boxLast.x; x++)
+									openInBoxes += isSolid(glm::ivec3(x, y, z)) ? 0 : 1;
+							}
+						}
+					}
+					CHECK(openInBoxes == 0);
 				}
 				CollectReleases();
 			}

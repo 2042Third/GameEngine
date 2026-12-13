@@ -27,10 +27,10 @@
 //   - Emission: the box's on its surface voxels.
 //   A voxel that held a surface of its own below the box's occupancy (the layer in front of a floor's face, a cut-out) turns
 //   into the box's by how far that has passed its own, so it does not change in a step.
-//   - Cells (sub-voxel occupancy; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells): the voxel's own and the box's
-//     (GetMoverCells), where the box reaches.
-//   A fading voxel (BlendFade) then shows a blend of that and what it showed when its fade began (its cells: what it showed until
-//   today's part passes the voxel's turn, then what it holds): a proxy's triangles' voxels
+//   - Cells, where the voxels keep them (sub-voxel occupancy; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells):
+//     the voxel's own and the box's (GetMoverCells, none for alpha-masked boxes), where the box reaches.
+//   A fading voxel (BlendFade) then shows a blend of that and what it showed when its fade began (its cells: both, until the
+//   fade ends): a proxy's triangles' voxels
 //   and its box are two forms of it (whole voxels, a box with soft edges), and where one takes the other's place, the frame it
 //   starts to move and the frame it has rested, the light around it stepped by their difference.
 
@@ -62,6 +62,10 @@ struct VoxelMoverPassParameters
 	uint FirstBrick;
 	uint BrickCount;
 	uint Mode; // ST_VOXEL_MOVER_PASS_*
+	uint Flags; // ST_VOXEL_PASS_*
+	uint Padding0;
+	uint Padding1;
+	uint Padding2;
 };
 
 #define ST_GI_MOVER_BRICK_VOXELS 8        // c_GIMoverBrickVoxels
@@ -101,10 +105,22 @@ StructuredBuffer<VoxelMover> u_Movers : register(t1);
 [vk::image_format("rgba8")] RWTexture3D<float4> o_Material : register(u0);
 [vk::image_format("r32ui")] RWTexture3D<uint> o_Emission : register(u1);
 [vk::image_format("rgba8snorm")] RWTexture3D<float4> o_Normal : register(u2);
-// Five words per voxel of a brick (c_GIMoverBackupWords): the material's bytes, the emission, the normal's bytes and the cells.
+// Per voxel of a brick ST_GI_MOVER_BACKUP_WORDS (the material's bytes, the emission, the normal's bytes) and, where the voxels keep
+// their cells (ST_VOXEL_PASS_CELLS), ST_GI_MOVER_CELL_BACKUP_WORDS more (the cells).
 RWByteAddressBuffer o_Backup : register(u3);
+// The cells, where kept (a texel the binding needs otherwise, which nothing writes).
 [vk::image_format("rg32ui")] RWTexture3D<uint2> o_Cells : register(u4);
-#define ST_GI_MOVER_BACKUP_BYTES 20u
+
+bool KeepsCells()
+{
+	return (u_Pass.Flags & ST_VOXEL_PASS_CELLS) != 0u;
+}
+
+// The bytes of a voxel's backup.
+uint GetBackupStride()
+{
+	return (ST_GI_MOVER_BACKUP_WORDS + (KeepsCells() ? ST_GI_MOVER_CELL_BACKUP_WORDS : 0u)) * 4u;
+}
 
 uint PackUnormBytes(float4 value)
 {
@@ -256,8 +272,8 @@ float GetFadeTurn(int3 texel)
 // showed when its fade began. The occupancy is the two's mean by those shares in the marches' measure (GetFadeMeasure), so what
 // a sample absorbs changes evenly. The surface (albedo, normal) is the mean of the two by their parts of that measure where both
 // are lit and do not face against each other; otherwise, and for the emission, it is what it showed until today's part passes
-// `turn`, then what it holds (the normal's w is a kind, not a quantity). Returns today's part of the measure.
-float BlendFade(float4 shown, uint shownEmission, float4 shownNormal, float share, float turn, inout float4 material, inout uint emission, inout float4 normal)
+// `turn`, then what it holds (the normal's w is a kind, not a quantity).
+void BlendFade(float4 shown, uint shownEmission, float4 shownNormal, float share, float turn, inout float4 material, inout uint emission, inout float4 normal)
 {
 	float shownPart = (1.0 - share) * GetFadeMeasure(shown.a);
 	float todayPart = share * GetFadeMeasure(material.a);
@@ -276,7 +292,6 @@ float BlendFade(float4 shown, uint shownEmission, float4 shownNormal, float shar
 	if (today < turn)
 		emission = shownEmission;
 	material.a = GetFadeOccupancy(measure);
-	return today;
 }
 
 [numthreads(ST_GI_MOVER_BRICK_VOXELS, ST_GI_MOVER_BRICK_VOXELS, ST_GI_MOVER_BRICK_VOXELS)]
@@ -295,24 +310,27 @@ void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID)
 	int3 texel = (brick.Texel.xyz + int3(threadID)) % dimensions;
 	uint voxelIndex = (threadID.z * ST_GI_MOVER_BRICK_VOXELS + threadID.y) * ST_GI_MOVER_BRICK_VOXELS + threadID.x;
 	uint brickVoxels = ST_GI_MOVER_BRICK_VOXELS * ST_GI_MOVER_BRICK_VOXELS * ST_GI_MOVER_BRICK_VOXELS;
-	uint address = (uint(brick.Local.w) * brickVoxels + voxelIndex) * ST_GI_MOVER_BACKUP_BYTES;
+	bool cellsKept = KeepsCells();
+	uint stride = GetBackupStride();
+	uint address = (uint(brick.Local.w) * brickVoxels + voxelIndex) * stride;
 	// The fade's slot of the backup (read only where the brick fades).
 	uint fadeSlot = fade & ST_VOXEL_MOVER_FADE_SLOT_MASK;
-	uint fadeAddress = ((fadeSlot - 1u) * brickVoxels + voxelIndex) * ST_GI_MOVER_BACKUP_BYTES;
+	uint fadeAddress = ((fadeSlot - 1u) * brickVoxels + voxelIndex) * stride;
 
 	if (u_Pass.Mode == ST_VOXEL_MOVER_PASS_RESTORE)
 	{
 		o_Material[texel] = UnpackUnorm4x8(o_Backup.Load(address));
 		o_Emission[texel] = o_Backup.Load(address + 4u);
 		o_Normal[texel] = UnpackSnormBytes(o_Backup.Load(address + 8u));
-		o_Cells[texel] = o_Backup.Load2(address + 12u);
+		if (cellsKept)
+			o_Cells[texel] = o_Backup.Load2(address + 12u);
 		return;
 	}
 
 	float4 material = o_Material[texel];
 	uint emission = o_Emission[texel];
 	float4 normal = o_Normal[texel];
-	uint2 cells = o_Cells[texel];
+	uint2 cells = cellsKept ? o_Cells[texel] : uint2(0u, 0u);
 	if (u_Pass.Mode == ST_VOXEL_MOVER_PASS_SNAPSHOT)
 	{
 		if (fadeSlot != 0u)
@@ -320,14 +338,16 @@ void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID)
 			o_Backup.Store(fadeAddress, PackUnormBytes(material));
 			o_Backup.Store(fadeAddress + 4u, emission);
 			o_Backup.Store(fadeAddress + 8u, PackSnormBytes(normal));
-			o_Backup.Store2(fadeAddress + 12u, cells);
+			if (cellsKept)
+				o_Backup.Store2(fadeAddress + 12u, cells);
 		}
 		return;
 	}
 	o_Backup.Store(address, PackUnormBytes(material));
 	o_Backup.Store(address + 4u, emission);
 	o_Backup.Store(address + 8u, PackSnormBytes(normal));
-	o_Backup.Store2(address + 12u, cells);
+	if (cellsKept)
+		o_Backup.Store2(address + 12u, cells);
 
 	// The box that covers most of the voxel.
 	GIVoxelLevel level = u_GI.Levels[u_Pass.Level];
@@ -351,7 +371,9 @@ void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID)
 			float candidate = GetMoverOccupancy(mover, position, voxel, candidateNormal);
 			if ((mover.Flags & ST_VOXEL_MOVER_ALPHA_MASKED) != 0u)
 				candidate *= ST_GI_MASKED_OCCUPANCY;
-			if (candidate > 0.0)
+			// Alpha-masked boxes mark no cells (as their triangles: Include/Voxelize.slang's WriteVoxel); a voxel whose cells the
+			// boxes already fill needs no more.
+			if (cellsKept && candidate > 0.0 && (mover.Flags & ST_VOXEL_MOVER_ALPHA_MASKED) == 0u && any(writtenCells != uint2(0xFFFFFFFFu, 0xFFFFFFFFu)))
 				writtenCells |= GetMoverCells(mover, corner, voxel);
 			if (candidate > occupancy)
 			{
@@ -408,13 +430,14 @@ void main(uint3 groupID : SV_GroupID, uint3 threadID : SV_GroupThreadID)
 		float4 shownNormal = UnpackSnormBytes(o_Backup.Load(fadeAddress + 8u));
 		// Today's share eases in and out over the fade's time: the light it changes has no kink at either end.
 		float time = saturate(asfloat(brick.Movers.w));
-		float turn = GetFadeTurn(texel);
-		float today = BlendFade(shown, shownEmission, shownNormal, time * time * (3.0 - 2.0 * time), turn, written, writtenEmission, writtenNormal);
-		if (today < turn)
-			writtenCells = o_Backup.Load2(fadeAddress + 12u);
+		BlendFade(shown, shownEmission, shownNormal, time * time * (3.0 - 2.0 * time), GetFadeTurn(texel), written, writtenEmission, writtenNormal);
+		// The cells hold both forms while the fade runs (what the voxel showed and what it holds), so no voxel's occlusion
+		// steps in a dither pattern as the fade passes their turns; the fade's end leaves today's.
+		if (cellsKept)
+			writtenCells |= o_Backup.Load2(fadeAddress + 12u);
 		changed = true;
 	}
-	if (any(writtenCells != cells))
+	if (cellsKept && any(writtenCells != cells))
 		o_Cells[texel] = writtenCells;
 	if (!changed)
 		return;

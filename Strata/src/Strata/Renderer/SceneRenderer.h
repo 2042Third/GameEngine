@@ -1171,15 +1171,15 @@ namespace Strata
 		const VoxelClipmap* GetVoxelClipmap() const;
 		uint64_t GetGlobalIlluminationMemoryBytes() const;
 		// A voxel level's texture as the GPU holds it, texels in rows of x, then y, then z, in its format (Material RGBA8,
-		// Emission R32_UINT, Normal RGBA8_SNORM: 4 bytes each): waits for the GPU (tests and tools only). False without GI or for
-		// a level it does not have.
+		// Emission R32_UINT, Normal RGBA8_SNORM: 4 bytes each): waits for the GPU (tests and tools only). False without GI, for
+		// a level it does not have, or for the cells of a layout without them.
 		enum class GlobalIlluminationTexture : uint8_t
 		{
 			Material = 0,
 			Emission,
 			Normal,
 			Radiance, // RGBA16F: 8 bytes a texel
-			Cells     // RG32_UINT: 8 bytes a texel, the voxel's cells (bit x + 4 y + 16 z, the low word first)
+			Cells     // RG32_UINT: 8 bytes a texel, the voxel's cells (bit x + 4 y + 16 z, the low word first); false unless the layout keeps them
 		};
 		bool ReadGlobalIlluminationVoxels(uint32_t level, GlobalIlluminationTexture texture, std::vector<uint8_t>& outTexels) const;
 		// The probes' textures as the GPU holds them (tests and tools only, waiting for the GPU), texels in rows of x, then y, then z:

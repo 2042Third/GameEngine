@@ -6940,11 +6940,11 @@ probe-field levels and local lights follow.
   (High four of 128 x 64 x 128 voxels from 10 cm, Low three of 64 x 32 x 64 from 20 cm, each level twice the voxel size of
   the one before) and the probe cascades (High four from 0.5 m, 16 to 1,024 directions; Low three from 1 m; Ultra High's and
   the near probes, below). Memory per view that runs GI (`GetMemory`, the same at every output size, the frame's work and
-  region lists included): 222.3 MiB at High, 289.2 MiB at Ultra (the near probes 66.8 MiB),
-  33.2 MiB at Low (the voxels' sub-voxel cells 32 and 3 MiB, with their scratch and mover backup 36.0 and 5.0 MiB in all;
-  the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
+  region lists included): 186.3 MiB at High, 253.2 MiB at Ultra (the near probes 66.8 MiB),
+  28.2 MiB at Low (the probes' depth moments 35.2 and 4.4 of them, their spherical harmonics 6.3 and 0.8, the dynamic layer
   of moving objects 3.1 and 1.5, the field's history 30.2 and 3.3: cascade 0's state and its running means in single
-  precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions);
+  precision, and at High its frame's faces for re-injection, 344 and 296 bytes a probe, and the mover regions; the voxels'
+  sub-voxel cells, below, add 47.0 and 10.5 MiB where asked for);
   `SceneRenderer::GetGlobalIlluminationMemoryBytes` adds the
   scene's material table (4 KiB for 256 materials, doubling as it grows). A frame that wants none releases everything
   (`ReleaseGlobalIllumination`), and so do the render targets' release and a `SetQuality` that changes the row.
@@ -7006,20 +7006,29 @@ probe-field levels and local lights follow.
   drawn adds winding steps along +y columns (+1 entering, -1 leaving, at the first voxel whose center is above the
   crossing; crossings below a region add at its first layer, so closed meshes below a region join its batch as fill-only
   items), and `VoxelFill` marks every voxel whose sum is not 0 and that no triangle marked as interior (occupancy 1, no
-  albedo, no normal), every cell of it solid (below): probes inside walls die, sealed rooms stay dark. A closed mesh with
-  a glass or cut-out part is voxelized open.
-- **Sub-voxel cells** (W10-GI-3): each voxel holds 4 x 4 x 4 cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit
-  each (`<renderer>.GI.Cells<l>` RG32_UINT, cell x + 4 y + 16 z, the low word first): the cells a triangle marks solid by
-  the voxels' own rule at the cells' scale (`GetTriangleCells`, `IsVoxelSolidFor`: it reaches into the cell, or lies on one
-  of its faces with the cell behind it; coordinates snapped to the cells' grid as to the voxels'), OR-ed in the scratch's
-  last two words; every cell of interior voxels and of voxels a closed mesh's face touches only from the front
-  (`VoxelFill`); none in voxels without a solid surface (the lit layer in front of a face on the grid). So a 5 cm slab
-  marks the two cells between its faces and a plane the one layer it passes through, and the sealed room's shell is
-  watertight at every level and offset (`GlobalIlluminationRoom`: a six-neighbor flood through the open cells from its
-  middle never leaves it). Movers add their boxes' cells (`GetMoverCells`: cells whose centers lie inside the box, each
-  half extent at least half a cell's width, so a box thinner than a cell keeps a layer every ray across it meets) and
-  the backup restores them. Nothing marches the cells yet: what replacing the occupancy's trilinear absorption with a
-  walk through the cells did is in What it cannot do.
+  albedo, no normal): probes inside walls die, sealed rooms stay dark. A closed mesh with a glass or cut-out part is
+  voxelized open.
+- **Sub-voxel cells** (W10-GI-3; only where asked for: `GlobalIlluminationSettings::SubVoxelCells`, which sets
+  `GlobalIlluminationLayout::Cells`; no quality level keeps them, nothing reads them yet, and without them each level
+  binds an uncounted one-texel placeholder and `ReadGlobalIlluminationVoxels` refuses them): each voxel holds 4 x 4 x 4
+  cells (`c_GICellsPerAxis`, 2.5 cm at High's level 0), one bit each (`<renderer>.GI.Cells<l>` RG32_UINT, cell x + 4 y +
+  16 z, the low word first). A triangle marks the cells it reaches by the voxels' own rule at the cells' scale
+  (`GetTriangleCells`, `IsVoxelSolidFor`: it reaches into the cell, or lies on one of its faces with the cell behind it;
+  coordinates snapped to the cells' grid as to the voxels'). Closed meshes fill at the cells' scale too: the winding
+  steps go along 16 lines a voxel column (the cells' centers, offset by `c_CellLineOffset`), each crossing counted once by
+  the voxel that holds it, at the first cell whose center is above it, as a signed 4-bit count (eight a word, added with
+  `InterlockedAdd`: OR-ed bits lost one of two coplanar crossings, a wall's bottom on a slab's, and left the wall hollow);
+  the steps below a region add to its first layer, the column's line's sum and each sub-column's difference from it
+  (`AddCellStepsBelow`: the columns along a triangle's edges and where it crosses the region's bottom). `VoxelFill` keeps
+  the 16 sums up each column, takes the voxel's own sum again at a voxel no triangle touched, and marks every cell whose sum
+  is not 0: a 5 cm slab marks the two cells between its faces, a plane the one layer it passes through, a wall's inside is
+  solid to its faces (`Thin walls and a plane keep their shape in the voxels' cells`), and the sealed room's shell is
+  watertight at every level and offset with its walls solid between their faces (`GlobalIlluminationRoom`: a six-neighbor
+  flood through the open cells from its middle reaches every cell inside and none outside). Alpha-masked surfaces mark
+  none (their voxels let most light through). Movers add their boxes' cells (`GetMoverCells`: cells whose centers lie
+  inside the box, each half extent at least half a cell's width, so a box thinner than a cell keeps a layer every ray
+  across it meets; none for alpha-masked boxes), the backup restores them, and a fading voxel keeps both forms' cells
+  until its fade ends. What a march through them did is in What it cannot do.
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch
@@ -7071,7 +7080,7 @@ probe-field levels and local lights follow.
   `GlobalIlluminationLayout::MoverBricks`: 512 at High, 256 at Low; a 1 m box reaches about 50 of High's). A proxy past
   either limit is left out whole (`GIMoversLeftOut`: in no voxel until it rests, as every mover was before). The pass runs
   a group of 512 threads a brick, twice a frame: before the voxelizer it **puts back** what the bricks written the frame
-  before held (a backup of 20 bytes a voxel, the cells included, so the voxelizer and a scroll see the static voxels alone, and a mover that
+  before held (a backup of 12 bytes a voxel, 20 with the cells, so the voxelizer and a scroll see the static voxels alone, and a mover that
   rested leaves a fresh renderer's textures and field, to the byte); after it, it stores what this frame's bricks hold and
   **writes the boxes into the level's own textures**, where they give more occupancy than the voxel has. So every march,
   the sun's walk, the probes' moves and the forward gather read max(static, dynamic) with the reads they had: no second
@@ -7983,9 +7992,9 @@ probe-field levels and local lights follow.
   lose the rays that skim the surfaces. Reading the hit's light per voxel (each voxel faced by its own normal, only the
   voxels the ray's last open point sees through the cells, none two-sided) changed neither. Gating the occupancy's
   absorption by the cells (a sample absorbs only where a solid cell lies within a step and a voxel ahead) kept the
-  Cornell box and the car's ground but still let light into the sealed rooms and darkened the emissive cases. The
-  next step is the merge's (a parent's weight for rays that skim) and a cell-scale fill of the inside of closed meshes,
-  not the march alone.
+  Cornell box and the car's ground but still let light into the sealed rooms and darkened the emissive cases. Those
+  measures predate the cell-scale fill, which now makes a closed mesh's cells solid between its faces (no open cells for
+  a ray to start in); the next step is the merge's (a parent's weight for rays that skim), not the march alone.
 
 ### Light units and exposure
 

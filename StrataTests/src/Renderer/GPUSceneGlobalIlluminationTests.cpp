@@ -17,9 +17,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -43,6 +45,91 @@ namespace
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 		renderer->SetViewportSize(width, height);
 		return renderer;
+	}
+
+	// ExactSpecification with the voxels' sub-voxel cells kept (GlobalIlluminationSettings::SubVoxelCells; no quality keeps them).
+	SceneRendererSpecification CellsSpecification()
+	{
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.GlobalIllumination.SubVoxelCells = true;
+		return specification;
+	}
+
+	// A level's cells as the GPU holds them (8 bytes a voxel: cell x + 4 y + 16 z, the low word first).
+	struct CellLevel
+	{
+		glm::uvec3 Dimensions { 0 };
+		float CellSize = 0.0f;
+		std::vector<uint8_t> Texels;
+
+		uint64_t Get(const glm::i64vec3& voxel) const
+		{
+			const glm::uvec3 texel = GlobalIllumination::GetTexel(voxel, Dimensions);
+			const size_t index = static_cast<size_t>(texel.x) + Dimensions.x * (static_cast<size_t>(texel.y) + static_cast<size_t>(Dimensions.y) * texel.z);
+			uint64_t value = 0;
+			std::memcpy(&value, Texels.data() + index * sizeof(value), sizeof(value));
+			return value;
+		}
+	};
+
+	CellLevel ReadCells(const SceneRenderer& renderer, uint32_t level)
+	{
+		CellLevel cells;
+		const GlobalIlluminationLayout* layout = renderer.GetGlobalIlluminationLayout();
+		REQUIRE(layout);
+		REQUIRE(level < layout->Levels.size());
+		cells.Dimensions = layout->Levels[level].Dimensions;
+		cells.CellSize = layout->Levels[level].VoxelSize / static_cast<float>(RenderData::c_GICellsPerAxis);
+		REQUIRE(renderer.ReadGlobalIlluminationVoxels(level, SceneRenderer::GlobalIlluminationTexture::Cells, cells.Texels));
+		REQUIRE(cells.Texels.size() == static_cast<size_t>(cells.Dimensions.x) * cells.Dimensions.y * cells.Dimensions.z * sizeof(uint64_t));
+		return cells;
+	}
+
+	// The cells of a level's voxels around a group of boxes (world meters, none of whose faces lies within a hundredth of a cell of
+	// the cells' grid) that differ from the group's shape: a cell is solid where it shares volume with one of the boxes, open
+	// elsewhere (its faces mark the cells they pass through, and the fill those inside). The voxels checked reach a voxel past the
+	// group and must lie in the level's valid box.
+	uint32_t CountWrongCells(const SceneRenderer& renderer, uint32_t level, const std::vector<std::pair<glm::dvec3, glm::dvec3>>& boxes)
+	{
+		const CellLevel cells = ReadCells(renderer, level);
+		const double cellSize = static_cast<double>(cells.CellSize);
+		const double voxelSize = cellSize * RenderData::c_GICellsPerAxis;
+		glm::dvec3 low(std::numeric_limits<double>::max());
+		glm::dvec3 high(std::numeric_limits<double>::lowest());
+		for (const auto& [minimum, maximum] : boxes)
+		{
+			low = glm::min(low, minimum);
+			high = glm::max(high, maximum);
+		}
+		const glm::i64vec3 first = glm::i64vec3(glm::floor(low / voxelSize)) - glm::i64vec3(1);
+		const glm::i64vec3 last = glm::i64vec3(glm::floor(high / voxelSize)) + glm::i64vec3(1);
+		const VoxelBox& valid = renderer.GetVoxelClipmap()->GetLevel(level).Valid;
+		REQUIRE(valid.Contains(VoxelBox { first, last + glm::i64vec3(1) }));
+		uint32_t wrong = 0;
+		for (int64_t z = first.z; z <= last.z; z++)
+		{
+			for (int64_t y = first.y; y <= last.y; y++)
+			{
+				for (int64_t x = first.x; x <= last.x; x++)
+				{
+					const uint64_t value = cells.Get(glm::i64vec3(x, y, z));
+					for (int bit = 0; bit < 64; bit++)
+					{
+						const glm::dvec3 cell = glm::dvec3(glm::i64vec3(x, y, z) * static_cast<int64_t>(RenderData::c_GICellsPerAxis)
+							+ glm::i64vec3(bit % 4, (bit / 4) % 4, bit / 16));
+						bool expected = false;
+						for (const auto& [minimum, maximum] : boxes)
+						{
+							const glm::dvec3 boxLow = minimum / cellSize;
+							const glm::dvec3 boxHigh = maximum / cellSize;
+							expected = expected || glm::all(glm::greaterThan(cell + 1.0, boxLow) && glm::lessThan(cell, boxHigh));
+						}
+						wrong += expected != (((value >> bit) & 1ull) != 0) ? 1 : 0;
+					}
+				}
+			}
+		}
+		return wrong;
 	}
 
 	SceneRenderOptions VoxelView()
@@ -464,10 +551,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 
 	TEST_CASE("Thin walls and a plane keep their shape in the voxels' cells")
 	{
-		// The sub-voxel cells (4 x 4 x 4 a voxel, 2.5 cm at level 0): a 5 cm closed slab off the voxel grid (x -2.075 to -2.025, so
-		// its faces lie on the cells' grid a cell into its voxels' x -2.1 to -2.0) marks the two cells between its faces and leaves
-		// the cell beyond each face open; a plane at 0.37 m marks the one layer of cells it passes through (y 0.35-0.375), however
-		// thin. The voxels themselves are solid whole (the material's occupancy): only the cells hold the shape.
+		// The sub-voxel cells (4 x 4 x 4 a voxel, 2.5 cm at level 0, 5 cm at level 1), kept on request
+		// (GlobalIlluminationSettings::SubVoxelCells):
+		// - a 5 cm closed slab off the voxel grid (x -2.075 to -2.025, its faces on the cells' grid a cell into its voxels), and the
+		//   same slab mirrored (scale x -0.05), mark the two cells between their faces and leave the cell beyond each face open;
+		// - closed boxes off the cells' grid are solid in every cell they hold, also between the faces of the voxels their faces pass
+		//   through: a 0.6 m box, a 0.3 m wall with a beam through it, a wall standing in a slab (both enter it in one cell);
+		// - a one-sided plane at 0.37 m marks the one layer of cells it passes through (y 0.35-0.375), however thin; a double-sided
+		//   one there too, and one on the cells' boundary at 0.375 m both layers it touches; an alpha-masked one none (its voxels
+		//   let most light through).
+		// The voxels themselves are solid whole (the material's occupancy): only the cells hold the shape.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
@@ -475,45 +568,132 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		AddNeutralPostProcess(scene);
 		MaterialProperties white;
 		const AssetHandle material = assets.AddMaterial(white);
+		MaterialProperties twoSided;
+		twoSided.DoubleSided = true;
+		const AssetHandle doubleSided = assets.AddMaterial(twoSided);
+		MaterialProperties cutOut;
+		cutOut.AlphaMode = MaterialAlphaMode::Mask;
+		const AssetHandle masked = assets.AddMaterial(cutOut);
 		const AssetHandle plane = assets.Add(MeshFactory::CreatePlane(4.0f), "Plane");
+		const AssetHandle smallPlane = assets.Add(MeshFactory::CreatePlane(1.0f), "Small plane");
 		AddMesh(scene, plane, material, glm::vec3(0.0f, 0.37f, 2.0f), "Plane");
+		AddMesh(scene, smallPlane, doubleSided, glm::vec3(3.5f, 0.37f, 2.0f), "Double-sided plane");
+		AddMesh(scene, smallPlane, doubleSided, glm::vec3(3.5f, 0.375f, 3.5f), "Double-sided plane on the cells' grid");
+		AddMesh(scene, smallPlane, masked, glm::vec3(3.5f, 0.37f, 0.5f), "Masked plane");
 		const AssetHandle cube = assets.Add(MeshFactory::CreateCube(), "Cube");
+		std::vector<std::pair<glm::dvec3, glm::dvec3>> group;
+		std::vector<std::vector<std::pair<glm::dvec3, glm::dvec3>>> groups;
+		const auto addBox = [&](const glm::dvec3& center, const glm::dvec3& size, const std::string& name)
+		{
+			AddMesh(scene, cube, material, glm::vec3(center), name).GetComponent<TransformComponent>().Scale = glm::vec3(size);
+			group.emplace_back(center - 0.5 * size, center + 0.5 * size);
+		};
+		const auto endGroup = [&]()
+		{
+			groups.push_back(group);
+			group.clear();
+		};
 		AddMesh(scene, cube, material, glm::vec3(-2.05f, 1.0f, 2.0f), "Slab").GetComponent<TransformComponent>().Scale = glm::vec3(0.05f, 1.0f, 1.0f);
-		Scope<SceneRenderer> renderer = CreateVoxelRenderer();
+		AddMesh(scene, cube, material, glm::vec3(-3.05f, 1.0f, 2.0f), "Mirrored slab").GetComponent<TransformComponent>().Scale = glm::vec3(-0.05f, 1.0f, 1.0f);
+		addBox({ -3.987, 1.013, 2.013 }, { 0.6, 0.6, 0.6 }, "Box");
+		endGroup();
+		addBox({ 1.213, 1.813, 2.013 }, { 0.3, 2.0, 1.0 }, "Wall");
+		addBox({ 1.213, 1.513, 2.013 }, { 1.0, 0.2, 0.2 }, "Beam");
+		endGroup();
+		addBox({ 0.013, 2.063, 3.263 }, { 2.0, 0.1, 0.5 }, "Slab under a wall");
+		addBox({ 0.013, 2.463, 3.263 }, { 0.3, 0.9, 0.5 }, "Wall in the slab");
+		endGroup();
+		Scope<SceneRenderer> renderer = CreateVoxelRenderer(CellsSpecification());
 		RenderUntilSettled(*renderer, scene, LookAt(glm::vec3(0.0f, 1.5f, -2.0f), glm::vec3(0.0f, 0.4f, 2.0f), c_Aspect));
 		const VoxelLevel level0 = ReadLevel(*renderer, 0);
-		std::vector<uint8_t> cells;
-		REQUIRE(renderer->ReadGlobalIlluminationVoxels(0, SceneRenderer::GlobalIlluminationTexture::Cells, cells));
-		REQUIRE(cells.size() == level0.Material.size() * 2);
-		const auto getCells = [&](const glm::i64vec3& voxel)
-		{
-			uint64_t value = 0;
-			std::memcpy(&value, cells.data() + level0.GetIndex(voxel) * 8, sizeof(value));
-			return value;
-		};
-		// Cell (x, y, z) is bit x + 4 y + 16 z: the slab's cells x 1 and 2 of every row, the plane's layer y 2.
+		const CellLevel cells = ReadCells(*renderer, 0);
+		// Cell (x, y, z) is bit x + 4 y + 16 z: the slab's cells x 1 and 2 of every row, the plane's layer y 2 (and 3).
 		constexpr uint64_t c_SlabCells = 0x6666666666666666ull;
 		constexpr uint64_t c_PlaneCells = 0x0F000F000F000F00ull;
+		constexpr uint64_t c_BoundaryPlaneCells = 0xFF00FF00FF00FF00ull;
 		uint32_t wrongSlab = 0;
+		uint32_t wrongMirrored = 0;
 		for (int64_t y = 6; y < 14; y++)
 		{
 			for (int64_t z = 16; z < 24; z++)
 			{
-				wrongSlab += getCells(glm::i64vec3(-21, y, z)) != c_SlabCells ? 1 : 0;
-				wrongSlab += getCells(glm::i64vec3(-22, y, z)) != 0 || getCells(glm::i64vec3(-20, y, z)) != 0 ? 1 : 0;
+				wrongSlab += cells.Get(glm::i64vec3(-21, y, z)) != c_SlabCells ? 1 : 0;
+				wrongSlab += cells.Get(glm::i64vec3(-22, y, z)) != 0 || cells.Get(glm::i64vec3(-20, y, z)) != 0 ? 1 : 0;
+				wrongMirrored += cells.Get(glm::i64vec3(-31, y, z)) != c_SlabCells ? 1 : 0;
+				wrongMirrored += cells.Get(glm::i64vec3(-32, y, z)) != 0 || cells.Get(glm::i64vec3(-30, y, z)) != 0 ? 1 : 0;
 			}
 		}
 		CHECK(wrongSlab == 0);
+		CHECK(wrongMirrored == 0);
 		uint32_t wrongPlane = 0;
 		for (int64_t z = 5; z < 35; z++)
 		{
 			for (int64_t x = -15; x < 15; x++)
 			{
-				wrongPlane += level0.GetMaterial(glm::i64vec3(x, 3, z)).a != 255 || getCells(glm::i64vec3(x, 3, z)) != c_PlaneCells ? 1 : 0;
-				wrongPlane += getCells(glm::i64vec3(x, 2, z)) != 0 || getCells(glm::i64vec3(x, 4, z)) != 0 ? 1 : 0;
+				wrongPlane += level0.GetMaterial(glm::i64vec3(x, 3, z)).a != 255 || cells.Get(glm::i64vec3(x, 3, z)) != c_PlaneCells ? 1 : 0;
+				wrongPlane += cells.Get(glm::i64vec3(x, 2, z)) != 0 || cells.Get(glm::i64vec3(x, 4, z)) != 0 ? 1 : 0;
 			}
 		}
 		CHECK(wrongPlane == 0);
+		uint32_t wrongDoubleSided = 0;
+		uint32_t wrongBoundary = 0;
+		uint32_t wrongMasked = 0;
+		for (int64_t x = 31; x < 39; x++)
+		{
+			for (int64_t offset = 0; offset < 8; offset++)
+			{
+				wrongDoubleSided += cells.Get(glm::i64vec3(x, 3, 16 + offset)) != c_PlaneCells ? 1 : 0;
+				wrongBoundary += cells.Get(glm::i64vec3(x, 3, 31 + offset)) != c_BoundaryPlaneCells ? 1 : 0;
+				const uint8_t occupancy = level0.GetMaterial(glm::i64vec3(x, 3, 1 + offset)).a;
+				wrongMasked += occupancy == 0 || occupancy == 255 || cells.Get(glm::i64vec3(x, 3, 1 + offset)) != 0 ? 1 : 0;
+			}
+		}
+		CHECK(wrongDoubleSided == 0);
+		CHECK(wrongBoundary == 0);
+		CHECK(wrongMasked == 0);
+		// The closed boxes' shapes, at levels 0 and 1.
+		for (uint32_t level : { 0u, 1u })
+		{
+			CAPTURE(level);
+			for (size_t index = 0; index < groups.size(); index++)
+			{
+				CAPTURE(index);
+				CHECK(CountWrongCells(*renderer, level, groups[index]) == 0);
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Without the setting the voxels keep no cells")
+	{
+		// The cells cost memory and the voxelizer's time and nothing reads them yet: a renderer that does not ask for them makes a
+		// texel in their place (not counted: the two renderers' tracked bytes differ by their layouts' exactly), and reading them
+		// fails.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		MaterialProperties white;
+		AddMesh(scene, assets.Add(MeshFactory::CreateCube(), "Cube"), assets.AddMaterial(white), glm::vec3(1.0f, 0.5f, 2.0f), "Box");
+		Scope<SceneRenderer> renderer = CreateVoxelRenderer(ExactSpecification(), 64, 64);
+		RenderUntilSettled(*renderer, scene, LookAt(glm::vec3(-1.0f, 1.5f, -1.0f), glm::vec3(1.5f, 0.5f, 2.0f), c_Aspect));
+		const GlobalIlluminationLayout* layout = renderer->GetGlobalIlluminationLayout();
+		REQUIRE(layout);
+		CHECK_FALSE(layout->Cells);
+		std::vector<uint8_t> texels;
+		CHECK_FALSE(renderer->ReadGlobalIlluminationVoxels(0, SceneRenderer::GlobalIlluminationTexture::Cells, texels));
+		CHECK(ReadLevel(*renderer, 0).GetMaterial(glm::i64vec3(10, 5, 20)).a == 255);
+		Scope<SceneRenderer> withCells = CreateVoxelRenderer(CellsSpecification(), 64, 64);
+		RenderUntilSettled(*withCells, scene, LookAt(glm::vec3(-1.0f, 1.5f, -1.0f), glm::vec3(1.5f, 0.5f, 2.0f), c_Aspect));
+		REQUIRE(withCells->GetGlobalIlluminationLayout());
+		CHECK(withCells->GetGlobalIlluminationLayout()->Cells);
+		CHECK(withCells->GetGlobalIlluminationMemoryBytes() - renderer->GetGlobalIlluminationMemoryBytes()
+			== withCells->GetGlobalIlluminationLayout()->GetMemoryBytes() - layout->GetMemoryBytes());
+		CHECK(withCells->GetGlobalIlluminationLayout()->GetMemoryBytes() > layout->GetMemoryBytes());
+		// The voxels are the same with the cells and without.
+		CHECK(CountDifferences(ReadLevels(*renderer), ReadLevels(*withCells)) == 0);
+		CHECK(ReadCells(*withCells, 0).Get(glm::i64vec3(10, 5, 20)) == ~0ull);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1029,7 +1209,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		// A cube moved 1 m: the dynamic layer holds it where it is from the frame it moved (its cells too: every cell of the
 		// voxels it covers, none beyond its face), and its old voxels fade out over c_GIMoverFadeSeconds of the renderer's clock;
 		// c_GIMoverRestSeconds after the move its triangles are in the voxels again, and once those have faded in, the voxels
-		// and their cells are what a renderer made then holds and nothing of the layer is left.
+		// and their cells are what a renderer made then holds and nothing of the layer is left. The cells (kept on request) of
+		// a fading voxel are both its forms' until the fade ends: the old place stays solid in them while it fades.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
@@ -1039,7 +1220,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		const AssetHandle cube = assets.Add(MeshFactory::CreateCube(), "Cube");
 		Entity box = AddMesh(scene, cube, assets.AddMaterial(white), glm::vec3(1.0f, 0.5f, 2.0f), "Box");
 		const SceneCamera camera = LookAt(glm::vec3(-1.0f, 1.5f, -1.0f), glm::vec3(1.5f, 0.5f, 2.0f), c_Aspect);
-		Scope<SceneRenderer> renderer = CreateVoxelRenderer(ExactSpecification(), 64, 64);
+		Scope<SceneRenderer> renderer = CreateVoxelRenderer(CellsSpecification(), 64, 64);
 		RenderUntilSettled(*renderer, scene, camera);
 		CHECK(ReadLevel(*renderer, 0).GetMaterial(glm::i64vec3(10, 5, 20)).a == 255); // Inside the cube
 
@@ -1083,16 +1264,22 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 			CHECK(getCells(glm::i64vec3(20, 5, 20)) == ~0ull);
 			CHECK(getCells(glm::i64vec3(24, 5, 20)) == ~0ull); // The cube's face (x 2.5) is the voxel's far side
 			CHECK(getCells(glm::i64vec3(25, 5, 20)) == 0);
+			CHECK(getCells(glm::i64vec3(10, 5, 20)) == ~0ull); // The old place, fading
 		}
 		for (uint32_t frame = 0; frame < 2; frame++)
 		{
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
 			CHECK(renderer->GetStats().GIMovingProxies == 1);
-			// 0.4 and 0.8 of the fade's time: less of them is left each frame, and some still.
-			const uint32_t left = getOld(ReadLevel(*renderer, 0));
+			// 0.4 and 0.8 of the fade's time: less of them is left each frame, and some still; their cells stay whole.
+			const VoxelLevel level = ReadLevel(*renderer, 0);
+			const uint32_t left = getOld(level);
 			CHECK(left < old);
 			CHECK(left > 0);
 			old = left;
+			const std::vector<uint8_t> cells = readCells(*renderer, 0);
+			uint64_t fading = 0;
+			std::memcpy(&fading, cells.data() + level.GetIndex(glm::i64vec3(10, 5, 20)) * sizeof(fading), sizeof(fading));
+			CHECK(fading == ~0ull);
 		}
 		// The move's fade is over and the cube has rested: its triangles' voxels fade in around it.
 		REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
@@ -1106,7 +1293,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 		CHECK(ReadLevel(*renderer, 0).GetMaterial(glm::i64vec3(20, 5, 20)).a == 255);
 		CHECK(CountDifferences(ReadLevels(*renderer), ReadFreshVoxels(scene, camera, camera)) == 0);
 		{
-			Scope<SceneRenderer> fresh = CreateVoxelRenderer(ExactSpecification(), 64, 64);
+			Scope<SceneRenderer> fresh = CreateVoxelRenderer(CellsSpecification(), 64, 64);
 			RenderUntilSettled(*fresh, scene, camera);
 			const GlobalIlluminationLayout* layout = renderer->GetGlobalIlluminationLayout();
 			REQUIRE(layout);
@@ -1114,6 +1301,74 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
 			{
 				CAPTURE(level);
 				CHECK(readCells(*renderer, level) == readCells(*fresh, level));
+			}
+			fresh.reset();
+			Renderer::GetDeferredReleases().Collect(); // As ReadFreshVoxels: nothing pumps the deferred release queue in a test
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Moving objects' cells follow them and leave nothing behind")
+	{
+		// Three objects move every frame for a while (the layer's backup is put back and written again each frame), then rest:
+		// - a cube: every frame the voxel at its middle is solid in its cells and the one two voxels beyond its leading face open;
+		// - an alpha-masked cube: its layer marks no cells (its voxels let most light through);
+		// - a 5 cm slab turned 30 degrees about y: the voxel at its middle holds some of its cells, not all of them.
+		// Once all have rested and faded in, the cells are what a renderer made then holds.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		MaterialProperties white;
+		MaterialProperties cutOut;
+		cutOut.AlphaMode = MaterialAlphaMode::Mask;
+		const AssetHandle cube = assets.Add(MeshFactory::CreateCube(), "Cube");
+		Entity box = AddMesh(scene, cube, assets.AddMaterial(white), glm::vec3(1.05f, 0.55f, 2.05f), "Box");
+		Entity maskedBox = AddMesh(scene, cube, assets.AddMaterial(cutOut), glm::vec3(1.05f, 0.55f, 3.25f), "Masked box");
+		Entity slab = AddMesh(scene, cube, assets.AddMaterial(white), glm::vec3(1.05f, 0.55f, 0.85f), "Slab");
+		slab.GetComponent<TransformComponent>().Scale = glm::vec3(0.05f, 1.0f, 1.0f);
+		slab.GetComponent<TransformComponent>().Rotation = glm::quat(glm::vec3(0.0f, glm::radians(30.0f), 0.0f));
+		slab.MarkModified<TransformComponent>();
+		const SceneCamera camera = LookAt(glm::vec3(-1.0f, 1.5f, -1.0f), glm::vec3(1.5f, 0.5f, 2.0f), c_Aspect);
+		Scope<SceneRenderer> renderer = CreateVoxelRenderer(CellsSpecification(), 64, 64);
+		RenderUntilSettled(*renderer, scene, camera);
+		SceneRenderOptions options = VoxelView();
+		const float frameSeconds = 0.25f * RenderData::c_GIMoverRestSeconds;
+		options.AdaptationSeconds = frameSeconds;
+		for (uint32_t frame = 1; frame <= 6; frame++)
+		{
+			CAPTURE(frame);
+			const float x = 1.05f + 0.3f * static_cast<float>(frame);
+			for (Entity entity : { box, maskedBox, slab })
+			{
+				entity.GetComponent<TransformComponent>().Translation.x = x;
+				entity.MarkModified<TransformComponent>();
+			}
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
+			CHECK(renderer->GetStats().GIMovingProxies == 3);
+			const CellLevel cells = ReadCells(*renderer, 0);
+			const int64_t middle = static_cast<int64_t>(std::floor(x / 0.1f));
+			CHECK(cells.Get(glm::i64vec3(middle, 5, 20)) == ~0ull);
+			CHECK(cells.Get(glm::i64vec3(static_cast<int64_t>(std::floor((x + 0.5f) / 0.1f)) + 2, 5, 20)) == 0);
+			CHECK(cells.Get(glm::i64vec3(middle, 5, 32)) == 0);
+			const uint64_t slabCells = cells.Get(glm::i64vec3(middle, 5, 8));
+			CHECK(slabCells != 0);
+			CHECK(slabCells != ~0ull);
+		}
+		// Rest and fade in: 2 rest times and 2 fades of frames are more than enough.
+		const uint32_t settleFrames = static_cast<uint32_t>(std::ceil(2.0f * (RenderData::c_GIMoverRestSeconds + RenderData::c_GIMoverFadeSeconds) / frameSeconds));
+		for (uint32_t frame = 0; frame < settleFrames; frame++)
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
+		CHECK(renderer->GetStats().GIMovingProxies == 0);
+		CHECK(renderer->GetStats().GIMoverBricks == 0);
+		{
+			Scope<SceneRenderer> fresh = CreateVoxelRenderer(CellsSpecification(), 64, 64);
+			RenderUntilSettled(*fresh, scene, camera);
+			for (uint32_t level = 0; level < renderer->GetGlobalIlluminationLayout()->Levels.size(); level++)
+			{
+				CAPTURE(level);
+				CHECK(ReadCells(*renderer, level).Texels == ReadCells(*fresh, level).Texels);
 			}
 			fresh.reset();
 			Renderer::GetDeferredReleases().Collect(); // As ReadFreshVoxels: nothing pumps the deferred release queue in a test

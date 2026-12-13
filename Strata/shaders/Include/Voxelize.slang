@@ -53,7 +53,7 @@ struct VoxelPassParameters
 	uint Voxels;      // Of the batch's regions together
 	uint Columns;
 	uint GroupCount;
-	uint Padding;
+	uint Flags;       // ST_VOXEL_PASS_*
 };
 
 [[vk::push_constant]] ConstantBuffer<VoxelPassParameters> u_Pass;
@@ -88,11 +88,40 @@ RWByteAddressBuffer u_Counters : register(u6);
 #define ST_SCRATCH_COVERAGE 6u
 #define ST_SCRATCH_NORMAL_COUNT 7u
 // Three words each: per axis, how many of the voxel's triangles face its + way and its - way within ST_GI_OPPOSED_FACING
-// (c_GIScratchWords: 14).
+// (the last of the ST_GI_SCRATCH_WORDS).
 #define ST_SCRATCH_FACING_POSITIVE 8u
 #define ST_SCRATCH_FACING_NEGATIVE 11u
-// Two words: the voxel's ST_GI_CELLS^3 cells its triangles mark solid (GetTriangleCells; bit x + 4 y + 16 z, the low word first).
-#define ST_SCRATCH_CELLS 14u
+// The ST_GI_CELL_SCRATCH_WORDS that follow, where the voxels keep their cells (ST_VOXEL_PASS_CELLS), cell bits as the cells'
+// (cell x + 4 y + 16 z, the low word first):
+// - Two words: the voxel's ST_GI_CELLS^3 cells its triangles mark solid (GetTriangleCells), then those inside closed meshes too
+//   (GI/VoxelFill.comp).
+// - Eight words: the closed meshes' winding steps at the cells' scale (RecordCellCrossings), a signed 4-bit count a cell (cell b in
+//   word b / 8, bits 4 (b % 8) on; PackSignedNibble): the steps a vertical line through the cells' centers (a sub-column) takes from
+//   that cell on, +1 where it enters a mesh, -1 where it leaves. Counts, not bits: a wall standing on a floor slab enters both in
+//   one cell.
+// - In the first voxel of a column of the region: the steps below the region (AddWindingSteps), its center line's sum (a signed
+//   word), and two words of what each sub-column's own differ from it (4 bits a sub-column, as the steps).
+#define ST_SCRATCH_CELLS ST_GI_SCRATCH_WORDS
+#define ST_SCRATCH_CELL_STEPS (ST_GI_SCRATCH_WORDS + 2u)
+#define ST_SCRATCH_CELL_BELOW (ST_GI_SCRATCH_WORDS + 10u)
+#define ST_SCRATCH_CELL_BELOW_SUBS (ST_GI_SCRATCH_WORDS + 11u)
+#if ST_GI_CELL_SCRATCH_WORDS != 13u
+#error "ST_GI_CELL_SCRATCH_WORDS no longer holds the cells' scratch blocks above"
+#endif
+
+// Signed counts of 4 bits packed 8 a word and summed with integer adds (InterlockedAdd of the packed value: a count's carry or
+// borrow runs into the next, but the word's whole is the counts' sum in base 16, so any order gives the same word): the value to add
+// for `count` at field `field`, and field `field` of a sum whose every count lies within [-8, 7] (biased by 8 each, no field
+// carries, so each reads back alone).
+uint PackSignedNibble(int count, uint field)
+{
+	return uint(count) << (4u * field);
+}
+
+int UnpackSignedNibble(uint sum, uint field)
+{
+	return int(((sum + 0x88888888u) >> (4u * field)) & 15u) - 8;
+}
 #define ST_GI_COVERAGE_FIXED_POINT 65536.0 // A whole voxel face's coverage
 #define ST_GI_COUNTER_TILES 0u
 #define ST_GI_COUNTER_TILE_OVERFLOW 4u
@@ -106,6 +135,12 @@ RWByteAddressBuffer u_Counters : register(u6);
 #define ST_VOXEL_CLASS_OPAQUE 3u
 #define ST_VOXEL_KEY_SOLID (1u << 29)
 #define ST_VOXEL_KEY_DOUBLE_SIDED (1u << 28)
+
+// Whether the voxels keep their sub-voxel cells this batch (GlobalIlluminationLayout::Cells).
+bool KeepsCells()
+{
+	return (u_Pass.Flags & ST_VOXEL_PASS_CELLS) != 0u;
+}
 
 uint GetScratchAddress(uint block, uint voxel)
 {
@@ -315,6 +350,86 @@ bool FacesVoxel(VoxelTriangle triangle, int3 voxel)
 	return TriangleBoxOverlap(float3(voxel) + 0.5, halfSize, triangle.A, triangle.B, triangle.C);
 }
 
+// --- Closed meshes' winding along vertical lines (radiance-cascades-lab's winding_steps, turned to columns along +y) ---
+
+// Edge function of p against the edge a -> b in the (x, z) plane.
+float EdgeFunction(float2 a, float2 b, float2 p)
+{
+	return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+// Top-left rule: of two triangles sharing an edge, exactly one claims a point on it.
+bool Owns(float2 a, float2 b, float edge)
+{
+	float2 d = b - a;
+	return edge > 0.0 || (edge == 0.0 && (d.y > 0.0 || (d.y == 0.0 && d.x < 0.0)));
+}
+
+// A triangle of a closed mesh as vertical lines cross it: its corners in (x, z) with the turn that makes its edge functions
+// non-negative inside, their heights, and the step a line going up takes where it crosses it.
+struct WindingTriangle
+{
+	float2 A;
+	float2 B;
+	float2 C;
+	float3 Heights;
+	float Area;
+	int Step; // +1 where a line going up enters the mesh (the triangle faces down), -1 where it leaves; 0: parallel to y
+};
+
+WindingTriangle GetWindingTriangle(VoxelTriangle triangle)
+{
+	WindingTriangle winding = (WindingTriangle)0;
+	float3 a = triangle.A;
+	float3 b = triangle.B;
+	float3 c = triangle.C;
+	float facing = cross(b - a, c - a).y;
+	if ((triangle.Flags & ST_VOXEL_ITEM_MIRRORED) != 0u)
+		facing = -facing;
+	if (abs(facing) < 1e-9)
+		return winding; // Parallel to y: the lines never cross it
+	winding.Step = facing < 0.0 ? 1 : -1; // Facing down: going up, the line enters here
+	float3 tb = b;
+	float3 tc = c;
+	if (EdgeFunction(a.xz, b.xz, c.xz) < 0.0)
+	{
+		tb = c;
+		tc = b;
+	}
+	winding.A = a.xz;
+	winding.B = tb.xz;
+	winding.C = tc.xz;
+	winding.Heights = float3(a.y, tb.y, tc.y);
+	winding.Area = EdgeFunction(winding.A, winding.B, winding.C);
+	return winding;
+}
+
+// Whether the vertical line through p crosses the triangle (the top-left rule: two triangles sharing an edge, never both), and
+// the height where it does (the plane's height at p, also beside the triangle).
+bool CrossesWinding(WindingTriangle winding, float2 p, out float height)
+{
+	float w0 = EdgeFunction(winding.B, winding.C, p);
+	float w1 = EdgeFunction(winding.C, winding.A, p);
+	float w2 = EdgeFunction(winding.A, winding.B, p);
+	height = (w0 * winding.Heights.x + w1 * winding.Heights.y + w2 * winding.Heights.z) / winding.Area;
+	return Owns(winding.B, winding.C, w0) && Owns(winding.C, winding.A, w1) && Owns(winding.A, winding.B, w2);
+}
+
+// The vertical line of a column's sub-column (cell x and z of its voxels): through the cells' centers, moved off them a little as the
+// voxels' lines are (no mesh edge on a quarter or eighth of a voxel lies on one).
+static const float2 c_CellLineOffset = float2(0.000613, 0.000877);
+
+float2 GetCellLine(int2 column, uint subColumn)
+{
+	return float2(column) + (float2(float(subColumn % uint(ST_GI_CELLS)), float(subColumn / uint(ST_GI_CELLS))) + 0.5) / float(ST_GI_CELLS) + c_CellLineOffset;
+}
+
+// The cell row (of the level, in cells) from which on a crossing at `height` (voxels) counts: the first whose center lies above it.
+int GetCellStepRow(float height)
+{
+	return int(floor(height * float(ST_GI_CELLS) - 0.5)) + 1;
+}
+
 // One cell's bit (cell x + 4 y + 16 z of a voxel) in a voxel's two words of cells, the low word first.
 uint2 GetCellBit(int3 cell)
 {
@@ -346,7 +461,9 @@ uint2 GetTriangleCells(VoxelTriangle triangle, int3 voxel)
 	if ((triangle.Flags & ST_VOXEL_ITEM_MIRRORED) != 0u)
 		cells.Facing = -cells.Facing;
 	bool doubleSided = (triangle.Key & ST_VOXEL_KEY_DOUBLE_SIDED) != 0u;
-	// Only the cells of the triangle's bounds within the voxel (touching counts, as for voxels), in one loop of a fixed count.
+	// Only the cells of the triangle's bounds within the voxel (touching counts, as for voxels), in one loop of a fixed count: the
+	// loop over the clamped bounds themselves lost the device on every GI frame (W10-GI-3, Release and Debug, no validation error),
+	// so keep it fixed.
 	float3 low = clamp(ceil(min(min(cells.A, cells.B), cells.C)) - 1.0, float3(0.0, 0.0, 0.0), float3(ST_GI_CELLS - 1, ST_GI_CELLS - 1, ST_GI_CELLS - 1));
 	float3 high = clamp(floor(max(max(cells.A, cells.B), cells.C)), float3(0.0, 0.0, 0.0), float3(ST_GI_CELLS - 1, ST_GI_CELLS - 1, ST_GI_CELLS - 1));
 	uint2 bits = uint2(0u, 0u);
@@ -362,6 +479,50 @@ uint2 GetTriangleCells(VoxelTriangle triangle, int3 voxel)
 	return bits;
 }
 
+// A closed mesh's triangle's crossings of the sub-columns of a voxel it touches (anchor-relative `voxel`, region-relative `local`),
+// at the cells' scale: each crossing whose height lies in the voxel ([y, y + 1): every crossing once, by the one voxel holding it)
+// adds its step to the count of the cell it counts from (GetCellStepRow), in this voxel or the next one's first row. Steps that
+// count from the region's first cell row or below are AddWindingSteps' (the steps below the region).
+void RecordCellCrossings(VoxelTriangle triangle, int3 voxel, int3 local)
+{
+	WindingTriangle winding = GetWindingTriangle(triangle);
+	if (winding.Step == 0)
+		return;
+	VoxelRegion region = triangle.Region;
+	int firstRow = region.Minimum.y * ST_GI_CELLS;
+	// A plane crosses a vertical line once: at most a step a sub-column, so a word's sums here stay within a count's range.
+	uint own[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+	uint above[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+	for (uint subColumn = 0u; subColumn < uint(ST_GI_CELLS * ST_GI_CELLS); subColumn++)
+	{
+		float height;
+		if (!CrossesWinding(winding, GetCellLine(voxel.xz, subColumn), height) || height < float(voxel.y) || height >= float(voxel.y + 1))
+			continue;
+		int row = GetCellStepRow(height);
+		if (row <= firstRow)
+			continue;
+		int cellRow = row - voxel.y * ST_GI_CELLS;
+		uint cell = subColumn % uint(ST_GI_CELLS) + uint(ST_GI_CELLS) * (uint(cellRow % ST_GI_CELLS) + uint(ST_GI_CELLS) * (subColumn / uint(ST_GI_CELLS)));
+		uint value = PackSignedNibble(winding.Step, cell % 8u);
+		if (cellRow < ST_GI_CELLS)
+			own[cell / 8u] += value;
+		else
+			above[cell / 8u] += value;
+	}
+	uint previous;
+	uint scratchVoxel = GetScratchVoxel(region, local);
+	bool hasAbove = local.y + 1 < region.Maximum.y - region.Minimum.y;
+	uint aboveVoxel = hasAbove ? GetScratchVoxel(region, local + int3(0, 1, 0)) : 0u;
+	[unroll]
+	for (uint word = 0u; word < 8u; word++)
+	{
+		if (own[word] != 0u)
+			u_Scratch.InterlockedAdd(GetScratchAddress(ST_SCRATCH_CELL_STEPS + word, scratchVoxel), own[word], previous);
+		if (hasAbove && above[word] != 0u)
+			u_Scratch.InterlockedAdd(GetScratchAddress(ST_SCRATCH_CELL_STEPS + word, aboveVoxel), above[word], previous);
+	}
+}
+
 // The writes of a triangle to a voxel of its region's scratch (local: relative to the region's minimum). A glowing triangle adds
 // the share of the voxel's face it covers (fixed point, integer adds: the same in any order); the voxel's emission is the
 // brightest of its triangles' times their coverage together, at most 1 (GI/VoxelFinalize.comp). Its normal goes only to voxels
@@ -373,13 +534,20 @@ void WriteVoxel(VoxelTriangle triangle, int3 local, uint emission, uint coverage
 	// Double-sided sheets are solid wherever they touch (both of their sides are surfaces).
 	bool solid = (triangle.Key & ST_VOXEL_KEY_DOUBLE_SIDED) != 0u || IsVoxelSolidFor(triangle, triangle.Region.Minimum.xyz + local);
 	u_Scratch.InterlockedMax(GetScratchAddress(ST_SCRATCH_KEYS, voxel), triangle.Key | (solid ? ST_VOXEL_KEY_SOLID : 0u), previous);
-	if (solid)
+	if (KeepsCells())
 	{
-		uint2 cells = GetTriangleCells(triangle, triangle.Region.Minimum.xyz + local);
-		if (cells.x != 0u)
-			u_Scratch.InterlockedOr(GetScratchAddress(ST_SCRATCH_CELLS, voxel), cells.x, previous);
-		if (cells.y != 0u)
-			u_Scratch.InterlockedOr(GetScratchAddress(ST_SCRATCH_CELLS + 1u, voxel), cells.y, previous);
+		// Alpha-masked surfaces mark no cells: their voxels let most light through (ST_GI_MASKED_OCCUPANCY), solid cells would
+		// make walls of foliage and fences.
+		if (solid && (triangle.Key >> 30) != ST_VOXEL_CLASS_MASKED)
+		{
+			uint2 cells = GetTriangleCells(triangle, triangle.Region.Minimum.xyz + local);
+			if (cells.x != 0u)
+				u_Scratch.InterlockedOr(GetScratchAddress(ST_SCRATCH_CELLS, voxel), cells.x, previous);
+			if (cells.y != 0u)
+				u_Scratch.InterlockedOr(GetScratchAddress(ST_SCRATCH_CELLS + 1u, voxel), cells.y, previous);
+		}
+		if ((triangle.Flags & ST_VOXEL_ITEM_CLOSED) != 0u)
+			RecordCellCrossings(triangle, triangle.Region.Minimum.xyz + local, local);
 	}
 	if (emission != 0u)
 	{

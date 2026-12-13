@@ -37,6 +37,10 @@ namespace Strata
 		// ApplyNeverBlack: a twentieth of the light of the probes toward the viewer). Off is the join without it: what the
 		// tests compare the floor with.
 		bool NeverBlack = true;
+		// Whether the voxels keep their sub-voxel cells (GlobalIlluminationLayout::Cells; Docs/DeveloperGuide.md, "Global
+		// illumination", sub-voxel cells). Off by default: no march reads them yet, so a view would pay their memory and the
+		// voxelizer's time for nothing. Tests and tools that look at the cells turn it on.
+		bool SubVoxelCells = false;
 	};
 
 	// A level of the voxel clipmap: every level has the same dimensions, each twice the voxel size of the one before.
@@ -95,8 +99,8 @@ namespace Strata
 	// The bytes of each resource a layout makes, as the renderer makes them.
 	struct GlobalIlluminationMemory
 	{
-		uint64_t VoxelLevels = 0; // Material, emission, normal and radiance per voxel (20 bytes)
-		uint64_t Scratch = 0;     // A voxelization batch's scratch (32 bytes per voxel)
+		uint64_t VoxelLevels = 0; // Material, emission, normal and radiance per voxel (20 bytes), and the cells where kept (8 more)
+		uint64_t Scratch = 0;     // A voxelization batch's scratch (56 bytes per voxel, 108 with the cells)
 		uint64_t Atlases = 0;     // The cascades' rays (RGBA16F)
 		uint64_t Weights = 0;     // Each probe's eight parents' weights (two RGBA8), of every cascade but the top
 		uint64_t Validity = 0;    // RGBA8 per probe of every cascade
@@ -111,8 +115,8 @@ namespace Strata
 		uint64_t Tiles = 0;       // The large triangles' tiles of a batch (8 bytes each)
 		uint64_t WorkItems = 0;   // The frame's work items (16 bytes) and triangle groups (8 bytes)
 		uint64_t Regions = 0;     // The frame's voxel regions (48 bytes each) and the GI's counters
-		// The dynamic layer of moving objects: what its bricks held before it wrote them (12 bytes a voxel), the bricks written and
-		// those put back (48 bytes each) and the frame's boxes (80 bytes each)
+		// The dynamic layer of moving objects: what its bricks held before it wrote them (12 bytes a voxel, 20 with the cells), the
+		// bricks written and those put back (48 bytes each) and the frame's boxes (80 bytes each)
 		uint64_t Movers = 0;
 
 		uint64_t GetTotal() const;
@@ -141,6 +145,10 @@ namespace Strata
 		// room's floor read up to three times its bound of the open room's light), and its nooks lie in solids either way.
 		float OrphanWeight = 0.0f;
 		NearProbeLayout NearProbes;
+		// Whether the voxels keep their sub-voxel cells (c_GICellsPerAxis^3 a voxel: a texture per level, the scratch's cell words,
+		// the movers' backup of them; Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells). No quality level sets it:
+		// the renderer takes GlobalIlluminationSettings::SubVoxelCells. Without them a level binds a texel in their place.
+		bool Cells = false;
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }

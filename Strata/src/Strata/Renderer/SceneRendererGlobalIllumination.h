@@ -36,7 +36,9 @@ namespace Strata
 			nvrhi::TextureHandle Emission;
 			nvrhi::TextureHandle Normal;
 			nvrhi::TextureHandle Radiance;
-			nvrhi::TextureHandle Cells; // RG32_UINT: each voxel's c_GICellsPerAxis^3 sub-voxel cells, a bit each (Include/Voxelize.slang)
+			// RG32_UINT: each voxel's c_GICellsPerAxis^3 sub-voxel cells, a bit each (Include/Voxelize.slang); one texel unless the
+			// layout keeps them (GlobalIlluminationLayout::Cells)
+			nvrhi::TextureHandle Cells;
 		};
 		std::vector<Level> Levels;
 		bool Cleared = false;                        // The textures were cleared (their first frame)
@@ -71,7 +73,7 @@ namespace Strata
 		// in now, put back before anything else is voxelized.
 		nvrhi::BufferHandle MoverBoxes;              // RenderData::VoxelMover
 		nvrhi::BufferHandle MoverBricks;             // RenderData::VoxelMoverBrick: twice the layout's bricks
-		nvrhi::BufferHandle MoverBackup;             // Three words per voxel of a brick
+		nvrhi::BufferHandle MoverBackup;             // c_GIMoverBackupWords per voxel of a brick, and c_GIMoverCellBackupWords more with the cells
 		// Where something moves, for the field's history (RenderData::GIHistoryRegion): the bounds of the movers that moved or
 		// stopped c_GIHistoryMoverRestFrames frames ago or less, and where they were the frame before; MoverBounds keeps the
 		// frame's movers' boxes in world space and the frames each has stood where it is (0: it moved since the frame before).

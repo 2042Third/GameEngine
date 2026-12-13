@@ -52,6 +52,19 @@ namespace Strata::Tests
 		glm::vec3 AmbientColor = glm::vec3(0.0f);              // A constant sky of this luminance (nits) when not zero
 	};
 
+	// A box of the sun room: its corners and diffuse albedo.
+	struct RoomBox
+	{
+		glm::dvec3 Minimum;
+		glm::dvec3 Maximum;
+		glm::vec3 Albedo;
+		bool Ground = false; // The ground plane (its top face at y = 0), not a cube
+	};
+
+	// LookDevScene.json's Room Floor, Ceiling and Walls (centers and sizes there) on its 60 x 60 m ground, with the options'
+	// seal, offset and paired room: the boxes BuildSunRoom makes.
+	std::vector<RoomBox> GetSunRoomBoxes(const SunRoomOptions& options);
+
 	// The direction a sun light rotated by (pitch, yaw, 0) degrees sends its light, as the look-dev scene rotates its sun
 	// (-40, 30, 0).
 	glm::vec3 SunRoomDirection(float pitch, float yaw);

@@ -794,7 +794,8 @@ namespace Strata
 		// long by the same clock, so the light around it never steps.
 		constexpr float c_GIMoverFadeSeconds = 0.25f;
 		constexpr uint32_t c_GIMoverBrickVoxels = 8;    // The dynamic layer is written in bricks of 8^3 voxels, a group of threads each
-		constexpr uint32_t c_GIMoverBackupWords = 5;     // What a brick's voxel held (material, emission, normal, two words of cells; GI/VoxelMovers.comp)
+		constexpr uint32_t c_GIMoverBackupWords = 3;     // What a brick's voxel held (material, emission, normal; GI/VoxelMovers.comp)
+		constexpr uint32_t c_GIMoverCellBackupWords = 2; // And its cells, where the layout keeps them (GlobalIlluminationLayout::Cells)
 		constexpr uint32_t c_GIMaxMoverBoxes = 64;       // Oriented boxes (a moving proxy's submeshes) a frame: a brick names them by two words of bits
 		constexpr float c_GIMaskedOccupancy = 0.15f;     // Guess: alpha-masked surfaces' occupancy
 		// Guess: the occupancy of voxels marked only because a face on their boundary faces into them (the lit layer in front of a
@@ -807,10 +808,14 @@ namespace Strata
 		// Curved and rough surfaces (a sphere's pole, a scan's noise, bumpy terrain) lean only a little each way: on neither side.
 		constexpr float c_GIOpposedFacing = 0.75f;
 		constexpr float c_GIOpposedShare = 0.25f;
-		constexpr uint32_t c_GIScratchWords = 16;        // The voxelizer's scratch words per voxel of a batch (Include/Voxelize.slang)
+		constexpr uint32_t c_GIScratchWords = 14;        // The voxelizer's scratch words per voxel of a batch (Include/Voxelize.slang)
 		// A voxel's sub-voxel cells per axis (c_GICellsPerAxis^3 = 64, a bit each in the levels' RG32_UINT cells, Include/Voxelize.slang):
 		// gaps and walls down to a quarter of a voxel keep their shape (Docs/DeveloperGuide.md, "Global illumination", sub-voxel cells).
 		constexpr uint32_t c_GICellsPerAxis = 4;
+		// The scratch's words per voxel the cells add, where the layout keeps them: the cells (two), the closed meshes' winding steps
+		// at the cells' scale (eight: a signed 4-bit count a cell) and, in a column's first voxel of its region, the steps below the
+		// region (its center line's sum, and two words of a sub-column's own difference from it, 4 bits each).
+		constexpr uint32_t c_GICellScratchWords = 13;
 		// Voxel coordinates this close to a voxel boundary snap onto it: faces meant to lie on the grid, or on each other, meet
 		// exactly whatever the floats' rounding (0.4 mm at level 0; four ulps of a coordinate 16,384 voxels from its anchor).
 		constexpr float c_GISnapVoxels = 1.0f / 256.0f;
@@ -1178,9 +1183,12 @@ namespace Strata
 			uint32_t Voxels;
 			uint32_t Columns;
 			uint32_t GroupCount;
-			uint32_t Padding;
+			uint32_t Flags;     // c_VoxelPass*
 		};
 		static_assert(sizeof(VoxelPassParameters) == 32);
+
+		// VoxelPassParameters::Flags and VoxelMoverPassParameters::Flags
+		constexpr uint32_t c_VoxelPassCells = 1u << 0; // The voxels keep their sub-voxel cells (GlobalIlluminationLayout::Cells)
 
 		// VoxelMover::Flags
 		constexpr uint32_t c_VoxelMoverAlphaMasked = 1u << 0; // Its coverage counts c_GIMaskedOccupancy
@@ -1233,8 +1241,12 @@ namespace Strata
 			uint32_t FirstBrick;
 			uint32_t BrickCount;
 			uint32_t Mode;      // c_VoxelMoverPass*
+			uint32_t Flags;     // c_VoxelPass*
+			uint32_t Padding0;
+			uint32_t Padding1;
+			uint32_t Padding2;
 		};
-		static_assert(sizeof(VoxelMoverPassParameters) == 16);
+		static_assert(sizeof(VoxelMoverPassParameters) == 32);
 
 		// The voxels view's push constants (b2; GI/VoxelView.frag): display colors, RGBA8 sRGB packed (red in the low byte).
 		struct VoxelViewParameters

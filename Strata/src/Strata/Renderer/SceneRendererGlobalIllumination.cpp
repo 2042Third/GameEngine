@@ -213,7 +213,7 @@ namespace Strata
 		bool SameLayout(const GlobalIlluminationLayout& a, const GlobalIlluminationLayout& b)
 		{
 			if (a.Levels.size() != b.Levels.size() || a.BatchVoxels != b.BatchVoxels || a.MoverBricks != b.MoverBricks
-				|| a.NearProbes.Cascades.size() != b.NearProbes.Cascades.size())
+				|| a.NearProbes.Cascades.size() != b.NearProbes.Cascades.size() || a.Cells != b.Cells)
 				return false;
 			for (size_t k = 0; k < a.NearProbes.Cascades.size(); k++)
 			{
@@ -323,7 +323,10 @@ namespace Strata
 		uint64_t bytes = 0;
 		bool created = true;
 
-		const auto createTexture = [&](nvrhi::Format format, const glm::uvec3& dimensions, const std::string& debugName)
+		// `counted`: its bytes are the layout's (GlobalIlluminationLayout::GetMemory); a placeholder the bindings need is not. Textures
+		// only shaders' UAVs and copies touch (the cells) stay unordered access between frames instead of a round trip a frame.
+		const auto createTexture = [&](nvrhi::Format format, const glm::uvec3& dimensions, const std::string& debugName, bool counted = true,
+			nvrhi::ResourceStates state = nvrhi::ResourceStates::ShaderResource)
 		{
 			nvrhi::TextureDesc desc;
 			desc.dimension = nvrhi::TextureDimension::Texture3D;
@@ -332,12 +335,13 @@ namespace Strata
 			desc.depth = dimensions.z;
 			desc.format = format;
 			desc.isUAV = true;
-			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.initialState = state;
 			desc.keepInitialState = true;
 			desc.debugName = debugName;
 			nvrhi::TextureHandle texture = m_Device->createTexture(desc);
 			created = created && texture;
-			bytes += static_cast<uint64_t>(dimensions.x) * dimensions.y * dimensions.z * nvrhi::getFormatInfo(format).bytesPerBlock;
+			if (counted)
+				bytes += static_cast<uint64_t>(dimensions.x) * dimensions.y * dimensions.z * nvrhi::getFormatInfo(format).bytesPerBlock;
 			return texture;
 		};
 		for (uint32_t level = 0; level < layout.Levels.size(); level++)
@@ -348,7 +352,9 @@ namespace Strata
 			textures.Emission = createTexture(nvrhi::Format::R32_UINT, dimensions, name + "Emission" + std::to_string(level));
 			textures.Normal = createTexture(nvrhi::Format::RGBA8_SNORM, dimensions, name + "Normal" + std::to_string(level));
 			textures.Radiance = createTexture(nvrhi::Format::RGBA16_FLOAT, dimensions, name + "Radiance" + std::to_string(level));
-			textures.Cells = createTexture(nvrhi::Format::RG32_UINT, dimensions, name + "Cells" + std::to_string(level));
+			// Without the cells a texel the voxelizer's and the movers' bindings take, which no pass writes (c_VoxelPassCells).
+			textures.Cells = createTexture(nvrhi::Format::RG32_UINT, layout.Cells ? dimensions : glm::uvec3(1), name + "Cells" + std::to_string(level), layout.Cells,
+				nvrhi::ResourceStates::UnorderedAccess);
 			gi->Levels.push_back(textures);
 		}
 		// The probes: per cascade its validity, its weights (but the top's) and its rays (probe-major a x a tiles); the field.
@@ -448,7 +454,8 @@ namespace Strata
 			bytes += byteSize;
 			return buffer;
 		};
-		gi->Scratch = createBuffer(static_cast<uint64_t>(layout.BatchVoxels) * RenderData::c_GIScratchWords * sizeof(uint32_t), 0, true, true, "Scratch");
+		const uint32_t scratchWords = RenderData::c_GIScratchWords + (layout.Cells ? RenderData::c_GICellScratchWords : 0);
+		gi->Scratch = createBuffer(static_cast<uint64_t>(layout.BatchVoxels) * scratchWords * sizeof(uint32_t), 0, true, true, "Scratch");
 		gi->Tiles = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxTiles) * 8, 8, false, true, "Tiles");
 		{
 			nvrhi::BufferDesc desc;
@@ -544,7 +551,8 @@ namespace Strata
 		gi->MoverBoxes = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxMoverBoxes) * sizeof(RenderData::VoxelMover), sizeof(RenderData::VoxelMover), false, false,
 			"MoverBoxes");
 		gi->MoverBricks = createBuffer(2ull * layout.MoverBricks * sizeof(RenderData::VoxelMoverBrick), sizeof(RenderData::VoxelMoverBrick), false, false, "MoverBricks");
-		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * RenderData::c_GIMoverBackupWords * sizeof(uint32_t), 0, true, true, "MoverBackup");
+		const uint32_t backupWords = RenderData::c_GIMoverBackupWords + (layout.Cells ? RenderData::c_GIMoverCellBackupWords : 0);
+		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * backupWords * sizeof(uint32_t), 0, true, true, "MoverBackup");
 		gi->HistoryRegions = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxHistoryRegions) * sizeof(RenderData::GIHistoryRegion),
 			sizeof(RenderData::GIHistoryRegion), false, false, "HistoryRegions");
 		{
@@ -1135,6 +1143,7 @@ namespace Strata
 				parameters.FirstBrick = firstBrick + static_cast<uint32_t>(first);
 				parameters.BrickCount = static_cast<uint32_t>(end - first);
 				parameters.Mode = mode;
+				parameters.Flags = gi.Layout.Cells ? RenderData::c_VoxelPassCells : 0;
 				state.bindings = { gi.MoverSets[level] };
 				commandList->setComputeState(state);
 				commandList->setPushConstants(&parameters, sizeof(parameters));
@@ -1259,6 +1268,7 @@ namespace Strata
 			parameters.Voxels = batch.Voxels;
 			parameters.Columns = batch.Columns;
 			parameters.GroupCount = batch.GroupCount;
+			parameters.Flags = gi.Layout.Cells ? RenderData::c_VoxelPassCells : 0;
 			nvrhi::IBindingSet* voxelSet = gi.VoxelSets[batch.Level];
 
 			commandList->clearBufferUInt(gi.Scratch, 0);
@@ -1731,7 +1741,7 @@ namespace Strata
 	bool SceneRenderer::ReadGlobalIlluminationVoxels(uint32_t level, GlobalIlluminationTexture which, std::vector<uint8_t>& outTexels) const
 	{
 		outTexels.clear();
-		if (!m_GI || level >= m_GI->Levels.size())
+		if (!m_GI || level >= m_GI->Levels.size() || (which == GlobalIlluminationTexture::Cells && !m_GI->Layout.Cells))
 			return false;
 		const GlobalIlluminationResources::Level& textures = m_GI->Levels[level];
 		nvrhi::ITexture* texture = which == GlobalIlluminationTexture::Material ? textures.Material.Get()

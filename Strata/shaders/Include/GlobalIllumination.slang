@@ -23,6 +23,10 @@
 #define ST_GI_SNAP_VOXELS (1.0 / 256.0)   // c_GISnapVoxels
 #define ST_GI_SOLID_INSET_VOXELS (1.0 / 64.0) // c_GISolidInsetVoxels
 #define ST_GI_CELLS 4                     // c_GICellsPerAxis
+#define ST_GI_SCRATCH_WORDS 14u           // c_GIScratchWords
+#define ST_GI_CELL_SCRATCH_WORDS 13u      // c_GICellScratchWords
+#define ST_GI_MOVER_BACKUP_WORDS 3u       // c_GIMoverBackupWords
+#define ST_GI_MOVER_CELL_BACKUP_WORDS 2u  // c_GIMoverCellBackupWords
 #define ST_GI_NORMAL_FIXED_POINT 256.0    // c_GINormalFixedPoint
 #define ST_GI_STEP_VOXELS 0.75            // c_GIStepVoxels
 #define ST_GI_OCCUPANCY_GAIN 2.5          // c_GIOccupancyGain
@@ -153,6 +157,9 @@ float3 GetFaceAxis(uint face)
 #define ST_VOXEL_ITEM_DOUBLE_SIDED 4u
 #define ST_VOXEL_ITEM_MIRRORED 8u
 #define ST_VOXEL_ITEM_FILL_ONLY 16u
+
+// VoxelPassParameters::Flags and VoxelMoverPassParameters::Flags (c_VoxelPass*)
+#define ST_VOXEL_PASS_CELLS 1u
 
 struct GIVoxelLevel
 {

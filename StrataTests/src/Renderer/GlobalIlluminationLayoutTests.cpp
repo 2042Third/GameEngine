@@ -147,8 +147,8 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 	TEST_CASE("Memory adds up")
 	{
 		const GlobalIlluminationMemory high = GetLayout(GlobalIlluminationLevel::High).GetMemory();
-		CHECK(high.VoxelLevels == 117440512); // 4 levels of 128 x 64 x 128 voxels of 28 bytes (with the cells' 8)
-		CHECK(high.Scratch == 16777216); // 262,144 voxels a batch, 16 words each
+		CHECK(high.VoxelLevels == 83886080);
+		CHECK(high.Scratch == 14680064); // 262,144 voxels a batch, 14 words each
 		CHECK(high.Atlases == 10321920); // Cascades 1-3: cascade 0's rays go straight into the field
 		CHECK(high.Weights == 840960);
 		CHECK(high.Validity == 421200);
@@ -159,20 +159,20 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(high.Tiles == 262144);
 		CHECK(high.WorkItems == 1572864);
 		CHECK(high.Regions == 196640);
-		CHECK(high.Movers == 5297152); // 512 bricks: 512 voxels of 20 bytes and two records of 48 each, and 64 boxes of 80
+		CHECK(high.Movers == 3200000); // 512 bricks: 512 voxels of 12 bytes and two records of 48 each, and 64 boxes of 80
 		CHECK(high.NearProbes == 0);
-		CHECK(high.GetTotal() == 233131632);
-		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 233131632);
+		CHECK(high.GetTotal() == 195382896);
+		CHECK(GetLayout(GlobalIlluminationLevel::High).GetMemoryBytes() == 195382896);
 		// Ultra: High's and the near probes: the finest near cascade's 75,712 probes of 828 bytes (cascade 0's validity, weights,
 		// faces, depth tile, harmonics, history state and means, but the frame's faces) and the texel bound in those's place;
 		// 9,464 probes of 64 rays and 1,183 of 256, with their validity and weights.
 		const GlobalIlluminationMemory ultra = GetLayout(GlobalIlluminationLevel::Ultra).GetMemory();
 		CHECK(ultra.NearProbes == 70085660);
-		CHECK(ultra.GetTotal() == 233131632 + 70085660);
+		CHECK(ultra.GetTotal() == 195382896 + 70085660);
 
 		const GlobalIlluminationMemory low = GetLayout(GlobalIlluminationLevel::Low).GetMemory();
-		CHECK(low.VoxelLevels == 11010048);
-		CHECK(low.Scratch == 8388608);
+		CHECK(low.VoxelLevels == 7864320);
+		CHECK(low.Scratch == 7340032);
 		CHECK(low.Atlases == 1105920);
 		CHECK(low.Weights == 103680);
 		CHECK(low.Validity == 52560);
@@ -183,9 +183,27 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(low.Tiles == 262144);
 		CHECK(low.WorkItems == 1572864);
 		CHECK(low.Regions == 196640);
-		CHECK(low.Movers == 2651136); // 256 bricks
+		CHECK(low.Movers == 1602560); // 256 bricks
 		CHECK(low.NearProbes == 0);
-		CHECK(low.GetTotal() == 34796152);
+		CHECK(low.GetTotal() == 29553272);
+
+		// With the sub-voxel cells (GlobalIlluminationSettings::SubVoxelCells): 8 bytes a voxel of every level, the scratch's 13
+		// words more a voxel (27 in all) and 8 bytes more a voxel of the movers' backup (20 in all). No quality level keeps them.
+		GlobalIlluminationLayout highCells = GetLayout(GlobalIlluminationLevel::High);
+		CHECK_FALSE(highCells.Cells);
+		CHECK_FALSE(GetLayout(GlobalIlluminationLevel::Low).Cells);
+		highCells.Cells = true;
+		const GlobalIlluminationMemory withCells = highCells.GetMemory();
+		CHECK(withCells.VoxelLevels == 117440512);
+		CHECK(withCells.Scratch == 28311552);
+		CHECK(withCells.Movers == 5297152);
+		CHECK(withCells.GetTotal() == 244665968);
+		GlobalIlluminationLayout lowCells = GetLayout(GlobalIlluminationLevel::Low);
+		lowCells.Cells = true;
+		CHECK(lowCells.GetMemory().VoxelLevels == 11010048);
+		CHECK(lowCells.GetMemory().Scratch == 14155776);
+		CHECK(lowCells.GetMemory().Movers == 2651136);
+		CHECK(lowCells.GetMemoryBytes() == 40563320);
 	}
 
 	TEST_CASE("Directions and solid angles")
