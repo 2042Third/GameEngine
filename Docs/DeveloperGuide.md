@@ -1962,7 +1962,7 @@ Writing scripts is described in `.claude/skills/strata-scripting/SKILL.md`.
 | Where | What |
 | --- | --- |
 | `StrataScriptCore/Include/StrataScript/ScriptABI.h` | The versioned C ABI: host API table, module/class/field descriptors, values. |
-| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries and collision layers; `Collision` for the contact callbacks of `Script`), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
+| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries, collision layers and `Grab`; `Collision` for the contact callbacks of `Script`), `Joint` (physics joints; `OnJointBreak` of `Script`), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
 | `StrataScriptCore/Source/ScriptModuleEntry.cpp` | The module entry points, compiled into every module by `strata_add_script_module()`. |
 | `StrataScriptCore/CMake/` | `strata_add_script_module()` and the package game projects use (`StrataScriptCoreConfig.cmake`). |
 | `Strata/src/Strata/Scripting/` | `ScriptEngine` (module, hot reload, faults, watchdog), `ScriptModule` (loading, validation, guarded calls), `ScriptSystem` (instances and lifecycle), `ScriptHostAPI` (the host table), `ScriptValue` (value conversion). |
@@ -1983,6 +1983,21 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `ScriptSystem` listens to the scene's `ICollisionEventSource` while it runs and calls the scripts of both entities,
   skipping removed, disabled and not yet started instances; contacts begin only for active entities, and each instance
   that got an Enter gets its Exit, also after its entity was deactivated.
+- Physics joints and grabs (`StrataScript/Joint.h`, `Physics::Grab`; host functions `JointGetState` to
+  `PhysicsReleaseGrab`, [Joints](#joints)): `Joint` (`Entity::GetJoint`) reads a joint through the scene's
+  `IJointControl` (type, state, bodies, the angle or position along its axis, speed, force and torque), breaks and
+  repairs it, and drives it by writing its component (`SetMotor`, `SetTarget`, `SetLimits`, `SetSteering`, `SetLength`,
+  `SetDriveVelocity`...: setters of fields the joint's type lacks return false without a call, and the drive fields keep a
+  broken joint broken). Breaks reach scripts as `OnJointBreak(JointBreak)` (a class descriptor callback after `OnUISubmit`,
+  taking a `StrataScriptJointBreak` that carries its `StructSize`): `ScriptSystem` listens to `IJointControl`'s break
+  events while it runs and calls the scripts of the joint entity, then body A's, then body B's, each entity once and only
+  while active, skipping removed, disabled and not yet started instances. `Physics::Grab` holds a dynamic body by a point
+  (`IJointControl::Grab`) and returns a `Grab` (`MoveTo`, `Release`). `ScriptSystem` keeps the grabs scripts made with
+  their target rotation (a move without one keeps it): scripts move and release only those, never the editor's, and it
+  releases them all when play stops and when the module is unloaded or reloaded (the SDK's handles do not survive a
+  reload; scripts grab again). A grab that ended (its body destroyed, gone from the simulation, no longer dynamic) answers
+  `MoveTo` with false, unreported. A motor joint has no drive target for scripts: moving a joint entity re-anchors its
+  joint, so scripts drive a motor joint by its velocities (`SetDriveVelocity`).
 - Character controllers: `CharacterController` (`Move`, `Jump`, `Teleport`, the ground state) goes through the scene's
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
@@ -2060,7 +2075,8 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   (`InputIsActionDown` to `InputSaveBindings`, then the capture's `InputBeginBindingCapture` to
   `InputCancelBindingCapture`), then wave 7's graphics options (`GraphicsGetOptionCount` to `GraphicsSaveOptions`), then
   wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`), then wave 9's graph parameters
-  (`AnimatorSetVector` to `AnimatorSetJointTarget`).
+  (`AnimatorSetVector` to `AnimatorSetJointTarget`), then wave 10's joints and grabs (`JointGetState` to
+  `PhysicsReleaseGrab`). Class callbacks: `OnJointBreak` follows `OnUISubmit`.
 - Drawn poses: `Time::GetStepAlpha`, `TransformComponent::GetDrawnPosition`, `GetDrawnRotation` (between the last two
   fixed poses while the scene interpolates, else the world pose; read them in `OnLateUpdate` to follow a moving body)
   and `ResetInterpolation` (after moving an entity far by setting its transform in `OnFixedUpdate`)
@@ -3355,6 +3371,9 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   being dynamic. Grab bodies are counted in no body statistic.
 - **Determinism.** Joints are made, refreshed and broken in joint entity order whatever order the signals came in, so a
   scene with joints steps bit for bit alike on any number of workers (`Physics.Joints.Determinism`).
+- **Scripts** read, break, repair and drive joints through the SDK's `Joint`, hear breaks in `OnJointBreak` and grab bodies
+  with `Physics::Grab` ([Gameplay API](#gameplay-api)); tests: `Scripting.Joints`, and the feature scene's scripted door
+  (`JointFeatures`: motor, limits, spring, a break and repair, a grab that drags it open).
 - `physics.stats`' `joints` and `PhysicsStats::Joints` count them by state, with the grabs, creations and in-place edits.
   Tests: `Physics.Joints`, `Physics.Joints.Breaking`, `Physics.Joints.Determinism`, `Physics.Joints.Grab`; the feature
   scene's joint rig (every type, and a weld that breaks at its first step).

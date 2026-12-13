@@ -430,6 +430,9 @@ protected:
 		RigidBody body = entity.GetRigidBody();
 		Expect(!body.AddForce({ 0.0f, 1.0f, 0.0f }) && !body.SetLinearVelocity({ 0.0f, 1.0f, 0.0f }) && !body.Teleport(glm::vec3(1.0f)), "body functions fail");
 		Expect(body.GetLinearVelocity() == glm::vec3(0.0f), "no velocity");
+		Joint joint = entity.GetJoint();
+		Expect(!joint.GetType() && !joint.Break() && !joint.Repair() && !joint.SetEnabled(false) && !Physics::Grab(entity, glm::vec3(0.0f, 5.0f, 0.0f)).IsValid(),
+			"joint and grab functions fail");
 	}
 };
 

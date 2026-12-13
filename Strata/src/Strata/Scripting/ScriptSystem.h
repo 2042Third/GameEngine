@@ -14,6 +14,7 @@
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <optional>
 #include <string>
@@ -72,6 +73,12 @@ namespace Strata
 	// Game UI events: the scene's IUIEvents (the GameUI module's system, which updates before this one) reports clicks, value
 	// changes and focus changes; the scripts of the widget's entity receive OnUIClick, OnUIValueChanged or OnUIFocusChanged,
 	// then those of its event target (when it names another entity), each instance once.
+	//
+	// Joint breaks: the scene's IJointControl (the PhysicsSystem) reports broken physics joints after its update, in joint
+	// entity order; the scripts of the joint's entity, then of the entities owning its bodies A and B (each entity once, active
+	// entities only) receive OnJointBreak. Grabs the scripts make (PhysicsGrab) are the system's: scripts move and release only
+	// their own, and the system lets go of those still held when play stops and when the module is unloaded or reloaded (the
+	// instances that held them are made anew without them).
 	class ScriptSystem final : public SceneSystem
 	{
 	public:
@@ -146,8 +153,17 @@ namespace Strata
 		// still the one that runs, and cancelled when play stops while it listens.
 		uint64_t GetBindingCapture() const { return m_BindingCapture; }
 		void SetBindingCapture(uint64_t capture) { m_BindingCapture = capture; }
+		// The grabs the scripts made (IJointControl::Grab), each with the target rotation it was given last (a move without a
+		// rotation keeps it). AddGrab forgets grabs that ended once there are many; FindGrabRotation is null for a grab the
+		// scripts did not make or released.
+		void AddGrab(PhysicsGrabID grab, const glm::quat& rotation);
+		glm::quat* FindGrabRotation(PhysicsGrabID grab);
+		void RemoveGrab(PhysicsGrabID grab);
+		size_t GetGrabCount() const { return m_Grabs.size(); }
 	private:
 		void EndBindingCapture();
+		// Lets go of the grabs the scripts still hold.
+		void ReleaseGrabs();
 		struct Instance
 		{
 			UUID Entity = UUID::Null();
@@ -250,6 +266,8 @@ namespace Strata
 		void OnAnimationEvent(const AnimationEventInfo& event);
 		// Calls the UI callback of the event on the scripts of the widget's entity, then on those of its event target.
 		void OnUIEvent(const UIEventInfo& event);
+		// Calls OnJointBreak on the scripts of the joint's entity and of the entities owning its bodies.
+		void OnJointBreak(const JointBreakEvent& event);
 	private:
 		Scene& m_Scene;
 		Ref<ScriptEngine> m_Engine;
@@ -298,6 +316,8 @@ namespace Strata
 		CollisionListenerID m_CollisionListener = c_InvalidCollisionListener; // Registered with the scene's ICollisionEventSource while running
 		AnimationEventListenerID m_AnimationListener = 0; // Registered with the scene's IAnimationEventSource while running (0: none)
 		UIEventListenerID m_UIListener = 0;               // Registered with the scene's IUIEvents while running (0: none)
+		JointBreakListenerID m_JointBreakListener = c_InvalidJointBreakListener; // Registered with the scene's IJointControl while running
+		std::unordered_map<PhysicsGrabID, glm::quat> m_Grabs; // AddGrab
 		std::vector<entt::scoped_connection> m_Connections;
 		float m_DeltaTime = 0.0f;
 		bool m_Running = false;

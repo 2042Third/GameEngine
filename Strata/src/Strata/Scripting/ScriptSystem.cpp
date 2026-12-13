@@ -101,6 +101,8 @@ namespace Strata
 			m_AnimationListener = animation->AddAnimationEventListener([this](const AnimationEventInfo& event) { OnAnimationEvent(event); });
 		if (IUIEvents* ui = m_Scene.GetService<IUIEvents>())
 			m_UIListener = ui->AddUIEventListener([this](const UIEventInfo& event) { OnUIEvent(event); });
+		if (IJointControl* joints = m_Scene.GetService<IJointControl>())
+			m_JointBreakListener = joints->AddJointBreakListener([this](const JointBreakEvent& event) { OnJointBreak(event); });
 
 		// The scripted entities in hierarchy order, so that creation is deterministic: sorted when they are few among many
 		// entities (a play start must not walk a million-entity hierarchy for a few scripts), else taken from the hierarchy.
@@ -171,8 +173,16 @@ namespace Strata
 				ui->RemoveUIEventListener(m_UIListener);
 			m_UIListener = 0;
 		}
+		if (m_JointBreakListener != c_InvalidJointBreakListener)
+		{
+			if (IJointControl* joints = m_Scene.GetService<IJointControl>())
+				joints->RemoveJointBreakListener(m_JointBreakListener);
+			m_JointBreakListener = c_InvalidJointBreakListener;
+		}
 		m_CreationBlocked = true;
 		DestroyAllInstances(true);
+		// After OnDestroy, which may still release the grabs itself.
+		ReleaseGrabs();
 		// After OnDestroy, which may still request or release assets: what the scripts kept loaded may go now.
 		m_AssetPins.clear();
 		m_AssetGroups.clear();
@@ -447,6 +457,92 @@ namespace Strata
 				HandleCallResult(*instance, callback, module->InvokeUIEventCallback(site, instance->Handle, callback, widget, event.Value, event.Focused));
 			}
 		}
+	}
+
+	////////////////////////////////////////////////////////////////////////////////
+	// Physics joints
+	////////////////////////////////////////////////////////////////////////////////
+
+	void ScriptSystem::OnJointBreak(const JointBreakEvent& event)
+	{
+		if (!m_Running || !GetUsableModule())
+			return;
+
+		StrataScriptJointBreak jointBreak = {};
+		jointBreak.StructSize = sizeof(StrataScriptJointBreak);
+		jointBreak.Joint = static_cast<uint64_t>(event.JointID);
+		jointBreak.BodyA = static_cast<uint64_t>(event.BodyAID);
+		jointBreak.BodyB = static_cast<uint64_t>(event.BodyBID);
+		for (int axis = 0; axis < 3; axis++)
+		{
+			jointBreak.Force[axis] = event.Force[axis];
+			jointBreak.Torque[axis] = event.Torque[axis];
+		}
+
+		// The joint's scripts, then body A's and body B's: an entity that is more than one of them (a joint on its own body)
+		// is called once. Like the animation events, the event reaches active entities only.
+		const UUID receivers[] = { event.JointID, event.BodyAID, event.BodyBID };
+		for (size_t index = 0; index < std::size(receivers); index++)
+		{
+			const UUID receiverID = receivers[index];
+			if (!receiverID.IsValid() || std::find(receivers, receivers + index, receiverID) != receivers + index)
+				continue;
+			auto it = m_Instances.find(receiverID);
+			if (it == m_Instances.end())
+				continue;
+			const Entity receiver = m_Scene.GetEntityByUUID(receiverID);
+			if (!receiver || !m_Scene.IsActiveInHierarchy(receiver))
+				continue;
+
+			// A copy: the callbacks may add or remove scripts (removed instances are flagged and skipped).
+			const std::vector<Ref<Instance>> instances = it->second;
+			for (const Ref<Instance>& instance : instances)
+			{
+				if (instance->Removed || instance->Disabled || !instance->Created || !instance->Handle || !instance->Class->Implements(ScriptCallback::OnJointBreak))
+					continue;
+				ScriptModule* module = GetUsableModule();
+				if (!module)
+					return;
+				const ScriptCallSite site = MakeCallSite(*instance, ScriptCallbackToString(ScriptCallback::OnJointBreak));
+				HandleCallResult(*instance, ScriptCallback::OnJointBreak, module->InvokeJointBreakCallback(site, instance->Handle, jointBreak));
+			}
+		}
+	}
+
+	void ScriptSystem::AddGrab(PhysicsGrabID grab, const glm::quat& rotation)
+	{
+		// Grabs end without the scripts' word (their body destroyed, play stopped): forget those once there are many, so a game
+		// that grabs and drops all along keeps a short list.
+		constexpr size_t c_GrabsBeforeCleanup = 64;
+		if (m_Grabs.size() >= c_GrabsBeforeCleanup)
+		{
+			IJointControl* joints = m_Scene.GetService<IJointControl>();
+			std::erase_if(m_Grabs, [joints](const auto& entry) { return !joints || !joints->IsGrabbing(entry.first); });
+		}
+		m_Grabs[grab] = rotation;
+	}
+
+	glm::quat* ScriptSystem::FindGrabRotation(PhysicsGrabID grab)
+	{
+		auto it = m_Grabs.find(grab);
+		return it != m_Grabs.end() ? &it->second : nullptr;
+	}
+
+	void ScriptSystem::RemoveGrab(PhysicsGrabID grab)
+	{
+		m_Grabs.erase(grab);
+	}
+
+	void ScriptSystem::ReleaseGrabs()
+	{
+		if (m_Grabs.empty())
+			return;
+		if (IJointControl* joints = m_Scene.GetService<IJointControl>())
+		{
+			for (const auto& [grab, rotation] : m_Grabs)
+				joints->ReleaseGrab(grab);
+		}
+		m_Grabs.clear();
 	}
 
 	////////////////////////////////////////////////////////////////////////////////
@@ -1230,6 +1326,8 @@ namespace Strata
 		m_ReloadOrder = CollectInstances();
 		ClearUpdateOrder();
 		m_PendingStart.clear();
+		// The instances are made anew from their fields only, so no script would know of a grab held across the reload.
+		ReleaseGrabs();
 
 		for (const Ref<Instance>& instance : m_ReloadOrder)
 		{
@@ -1359,6 +1457,8 @@ namespace Strata
 			return;
 		m_CreationBlocked = true;
 		DestroyAllInstances(true);
+		// The instances that held the scripts' grabs are gone.
+		ReleaseGrabs();
 		m_CreationBlocked = false;
 		m_ReconcileAll = true;
 	}

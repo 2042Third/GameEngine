@@ -470,13 +470,16 @@ namespace Strata::Tests
 		REQUIRE(joints != nullptr);
 		CHECK(joints->GetJointState(RequireEntity(scene, "Weld Joint"))->State == PhysicsJointState::Broken);
 		CHECK(scene.GetWorldTransform(RequireEntity(scene, "Welded Weight"))[3].y < 1.0f);
-		for (const char* name : { "Flap Hinge", "Block Rail", "Bob Socket", "Rope Joint", "Wheel Mount", "Crate Motor" })
+		for (const char* name : { "Flap Hinge", "Block Rail", "Bob Socket", "Rope Joint", "Wheel Mount", "Crate Motor", "Script Door Hinge" })
 		{
 			INFO("Joint ", name);
 			CHECK(joints->GetJointState(RequireEntity(scene, name))->State == PhysicsJointState::Active);
 		}
-		CHECK(physicsStats.Joints.Joints == 14);
+		CHECK(physicsStats.Joints.Joints == 15);
 		CHECK(physicsStats.Joints.Disabled == 7);
+		// The script's door (JointFeatures) was let go of, and the joints it made for its checks are gone.
+		CHECK(physicsStats.Joints.Grabs == 0);
+		CHECK_FALSE(scene.FindEntityByName("Script Spare Joint").IsValid());
 
 		// The fragile probe destroyed itself when it landed (inside its OnCollisionEnter).
 		CHECK_FALSE(scene.FindEntityByName("Fragile Probe").IsValid());

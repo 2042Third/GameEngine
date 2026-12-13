@@ -109,6 +109,8 @@ namespace Strata
 		// (OnUIValueChanged) and whether it gained the focus (OnUIFocusChanged).
 		ScriptCallResult InvokeUIEventCallback(const ScriptCallSite& site, StrataScriptInstance instance, ScriptCallback callback, uint64_t widget,
 			float value, bool focused);
+		// OnJointBreak with the break it reports.
+		ScriptCallResult InvokeJointBreakCallback(const ScriptCallSite& site, StrataScriptInstance instance, const StrataScriptJointBreak& jointBreak);
 
 		// Script host API support: the exception message a module reports for its current call, and the innermost call
 		// into script code running on this thread (null outside script code).
@@ -145,6 +147,7 @@ namespace Strata
 			decltype(StrataScriptClassDesc::OnUIValueChanged) OnUIValueChanged = nullptr;
 			decltype(StrataScriptClassDesc::OnUIFocusChanged) OnUIFocusChanged = nullptr;
 			decltype(StrataScriptClassDesc::OnUISubmit) OnUISubmit = nullptr;
+			decltype(StrataScriptClassDesc::OnJointBreak) OnJointBreak = nullptr;
 		};
 
 		template<typename Function>
