@@ -1205,7 +1205,7 @@ namespace Strata
 			{ "view", ViewParameterSchema() },
 			{ "grid", BoolSchema("Draw the grid (the ground, or the plane an axis view faces)") },
 			{ "selectionOutline", BoolSchema("Outline the selected entities") },
-			{ "sceneGizmos", BoolSchema("Draw light, camera and collider shapes (far away lights and cameras as small icons)") },
+			{ "sceneGizmos", BoolSchema("Draw light, camera, collider and joint shapes (far away lights and cameras as small icons, joints outside the selection as their anchor)") },
 			{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },
 			{ "stats", BoolSchema("Show frame time, draw calls and loading assets over the image") },
 			{ "previewLighting", BoolSchema("Editor views light scenes without any light of their own (no directional, point, spot or sky light) "
