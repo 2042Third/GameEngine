@@ -57,8 +57,8 @@ namespace
 	class RulerRig
 	{
 	public:
-		RulerRig()
-			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("EditorRuler"))
+		explicit RulerRig(float uiScale = 1.0f)
+			: m_Editor(ImGuiHarness::Specification { ImVec2(1920.0f, 1080.0f), uiScale }, WithFeatureProject("EditorRuler"))
 		{
 			m_Editor.Frames(2);
 			m_Center = m_Editor.Context().GetViewport().GetCamera().GetTarget();
@@ -506,6 +506,23 @@ TEST_SUITE("Editor.UI.Shaping.Ruler")
 		editor.ClickAt(UI::ItemProbe::Find("Viewport.ToolMenu.Measure")->GetCenter());
 		editor.Frames(2);
 		CHECK(context.GetViewport().GetToolSettings().Gizmo == GizmoOperation::Measure);
+	}
+
+	TEST_CASE("A ruler's label fits its text at every UI scale")
+	{
+		// The label's box at 150% is 1.5 times as wide as at 100%: its smaller detail line is measured at the size it is drawn.
+		float widths[2] = {};
+		const float scales[2] = { 1.0f, 1.5f };
+		for (int index = 0; index < 2; index++)
+		{
+			RulerRig rig(scales[index]);
+			rig.GetEditor().Run("viewport.addRuler", { { "start", { 0.0, 0.0, 0.0 } }, { "end", { 1.7, 0.0, 4.18 } } });
+			rig.GetEditor().Frames(2);
+			const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.Ruler.0");
+			REQUIRE(label.has_value());
+			widths[index] = label->Max.x - label->Min.x;
+		}
+		CHECK(widths[1] / widths[0] == doctest::Approx(1.5f).epsilon(0.08));
 	}
 
 	TEST_CASE("Each scene gets its rulers back when it opens again")

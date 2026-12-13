@@ -257,9 +257,9 @@ namespace Strata
 		const std::string detail = ruler.GetDetailText();
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ImVec2 lengthSize = ImGui::CalcTextSize(length.c_str());
-		ImGui::PushFont(nullptr, font * 0.85f);
-		const ImVec2 detailSize = ImGui::CalcTextSize(detail.c_str());
-		ImGui::PopFont();
+		// The details smaller, measured at the size they are drawn at (in pixels, as AddText takes it).
+		const float detailFont = font * 0.85f;
+		const ImVec2 detailSize = ImGui::GetFont()->CalcTextSizeA(detailFont, std::numeric_limits<float>::max(), 0.0f, detail.c_str());
 		const float buttonSize = removable ? font : 0.0f;
 		const float width = std::max(lengthSize.x + (removable ? buttonSize + style.ItemInnerSpacing.x : 0.0f), detailSize.x);
 		const float height = lengthSize.y + detailSize.y;
@@ -270,7 +270,7 @@ namespace Strata
 		const ImVec2 boxMax(labelMin.x + width + padding.x, labelMin.y + height + padding.y);
 		drawList->AddRectFilled(boxMin, boxMax, UI::ToColorU32(colors.Overlay), style.FrameRounding);
 		drawList->AddText(labelMin, UI::ToColorU32(colors.Text), length.c_str());
-		drawList->AddText(nullptr, font * 0.85f, ImVec2(labelMin.x, labelMin.y + lengthSize.y), UI::ToColorU32(colors.TextSecondary), detail.c_str());
+		drawList->AddText(nullptr, detailFont, ImVec2(labelMin.x, labelMin.y + lengthSize.y), UI::ToColorU32(colors.TextSecondary), detail.c_str());
 		UI::ItemProbe::RecordRect(probe, boxMin, boxMax, true, 0, length);
 		if (removable)
 		{
