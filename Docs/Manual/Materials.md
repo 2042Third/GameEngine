@@ -1,10 +1,10 @@
 # Materials
 
 A material says how a surface looks: its color, roughness, metal, the texture maps that vary them over the surface, and
-how those textures are laid on it. This guide covers the two parts people meet first: putting a texture library's maps
-into a material, and laying textures so that bricks keep their size on a wall you resize. It is for people working in
-the editor; the Developer Guide's "Material texture slots" and "Box-projected texture coordinates" sections explain how
-the renderer does it.
+how those textures are laid on it. This guide covers the parts people meet first: putting a texture library's maps
+into a material, laying textures so that bricks keep their size on a wall you resize, and laying a material over other
+surfaces with decals. It is for people working in the editor; the Developer Guide's "Material texture slots",
+"Box-projected texture coordinates" and "Decals" sections explain how the renderer does it.
 
 Click a material in the Content Browser to open it in the **Asset** tab beside the Inspector, or press **Edit material
 (shared)** under a Mesh Renderer's material in the Inspector. Agents (StrataCLI, the MCP server) use `material.create` and
@@ -109,9 +109,39 @@ Things to know:
 - A material dragged onto a block keeps its own projection: a library material imported with Mesh stretches on a
   scaled block until you set it to a box projection.
 
+## Decals
+
+A **Decal** (Add Component, Rendering) lays a material over the surfaces inside a box: a stain on a floor, a sign on a
+wall, a crack, a puddle, scorch marks. The box is the entity's: **Size** meters along its X (width), Y (how deep it
+reaches) and Z (height), times its scale, and it projects down its -Y axis, so a decal placed above a floor lies on the
+floor; turn the entity to lay it on a wall. The **Resize** tool's face handles shape the box (a face moves, the
+opposite one stays), as they shape blocks. The texture's width runs along X and its height along Z, the image's top
+toward -Z.
+
+- **The material** is a regular one. Its base color's alpha says how much the decal covers (paint the stain's shape into
+  the alpha), times **Opacity**. Nothing of the decal shows while its material or base color texture loads.
+- **Affects** says what it replaces where it covers: the **Color**, the **Normal** (the material's normal map: cracks
+  and seams; without a normal map the surface keeps its own, so paint follows the bumps under it), the **Surface** (roughness, metallic and occlusion: a puddle is a decal with a smooth roughness and no
+  color) and the **Emission** (glowing signs).
+- **Fades.** Surfaces turned away from the projection fade out from **Normal Fade** degrees to a right angle, so a floor
+  decal does not run up the walls. **Edge Fade** fades it out toward the box's top and bottom faces, so a box that cuts
+  through a slope shows no hard edge. **Fade Distance** fades it out between two distances from the camera (end 0: it
+  never fades); past the end it costs nothing.
+- **Order.** Where decals overlap, the higher **Sort Order** lies on top; decals of equal order keep a fixed order of
+  their own (by entity ID), so give overlapping decals different orders.
+- **Receive Decals**, on a Mesh Renderer, keeps decals off that mesh: turn it off for characters and props that move
+  through a decal on the ground.
+- Decals lie on opaque, lit surfaces: glass, transparent and unlit materials take none. Reflections and ambient
+  occlusion see the surface under the decal.
+
 ## Cost
 
 Mesh materials cost what they always did: they draw with shaders that hold none of the box projections' code. The box
 projections work out their coordinates per pixel and sample with their own derivatives: a box-projected surface costs
 about 4 to 9% more in the opaque pass than the same surface with Mesh (in a test scene of 400 textured cubes, Release,
 RTX 5090, that was 1.5 to 2.5% of the frame when every cube used them).
+
+Decals cost nothing while none is in view (or near enough to show): the frame draws with the shaders of before decals.
+With decals in view every opaque, lit pixel looks up the decals near it and samples each one's maps where it covers it.
+In the same 400 cubes, 64 overlapping decals over the whole view cost 6 to 16% of the frame, 1,000 of them 33 to 51%;
+keep decals where they are seen, and let Fade Distance retire those far away.
