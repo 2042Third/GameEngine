@@ -852,6 +852,18 @@ namespace Strata
 				}
 				return value;
 			}
+			// A value the simulation integrates (ParticleTableBuilder::BakeIntegratedValue).
+			ParticleGPU::GPUValue IntegratedValue(std::string_view name, float scale = 1.0f)
+			{
+				ParticleGPU::GPUValue value;
+				std::string error;
+				if (Valid && !Context.Tables.BakeIntegratedValue(ParticleFields::GetValue(Fields, Descriptor, name), scale, value, &error))
+				{
+					Valid = false;
+					Fail(Error, fmt::format("{}.{}: {}", Descriptor.Type, name, error));
+				}
+				return value;
+			}
 			ParticleGPU::GPUColorValue Color(std::string_view name)
 			{
 				ParticleGPU::GPUColorValue value;
@@ -1151,7 +1163,7 @@ namespace Strata
 				ValueField("AngularVelocity", ParticleValue::Constant(45.0f), -36000.0f, 36000.0f, "Over the normalized age", "deg/s"),
 			}), [](Reader& read, GPUEmitterParams& params)
 			{
-				params.RotationOverLife.AngularVelocity = read.Value("AngularVelocity", c_DegreesToRadians);
+				params.RotationOverLife.AngularVelocity = read.IntegratedValue("AngularVelocity", c_DegreesToRadians);
 				return true;
 			});
 

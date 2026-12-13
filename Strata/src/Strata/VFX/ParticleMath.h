@@ -95,8 +95,9 @@ namespace Strata::ParticleMath
 	// A point of an emitter's shape and the direction particles start in (ShapeType), from the spawn's random numbers.
 	ShapeSample SampleShape(const ParticleGPU::GPUShape& shape, uint32_t seed, uint32_t spawnIndex);
 
-	// The integral of a baked row from 0 to `parameter` (clamped to [0, 1]), and of a value over its parameter (the
-	// rotation over life's turn so far, in units of the particle's lifetime).
+	// The integral of a baked curve row from 0 to `parameter` (clamped to [0, 1]), read from the row of running sums that
+	// follows it (ParticleTableBuilder::BakeIntegratedValue), and of a value baked so over its parameter (the rotation over
+	// life's turn so far, in units of the particle's lifetime).
 	float IntegrateCurveRow(const float* row, float parameter);
 	float IntegrateValue(const ParticleGPU::GPUValue& value, float parameter, float random, const float* curves, const glm::vec4* parameters);
 	// Its angle now (radians in [0, 2 pi)), in closed form from its starting angle (GPUParticle::Rotation's high half), its

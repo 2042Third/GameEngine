@@ -6,16 +6,22 @@
 #include "Strata/VFX/ParticleSceneGPU.h"
 #include "Strata/VFX/ParticleSimulation.h"
 #include "Strata/VFX/ParticleSystemAsset.h"
+#include "Strata/VFX/ParticleValues.h"
 #include "Strata/VFX/ParticleWorld.h"
 #include "VFX/ParticleFixtures.h"
 
 #include <doctest/doctest.h>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/packing.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <limits>
+#include <string>
 #include <vector>
 
 using namespace Strata;
@@ -278,25 +284,48 @@ TEST_SUITE("VFX.Math")
 		CHECK(sample.Direction.y == doctest::Approx(0.0f).scale(1.0));
 	}
 
-	TEST_CASE("Rows integrate exactly where they are linear")
+	TEST_CASE("Rows integrate exactly where they are linear, from their running sums")
 	{
-		std::vector<float> rows(c_CurveSamples * 2);
-		for (uint32_t sample = 0; sample < c_CurveSamples; sample++)
+		ParticleTableBuilder tables(nullptr);
+		const std::array<glm::vec2, 2> line = { glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 1.0f) };
+		const std::array<glm::vec2, 3> bend = { glm::vec2(0.0f, 0.0f), glm::vec2(0.3f, 2.0f), glm::vec2(1.0f, -1.0f) };
+		GPUValue flat;
+		GPUValue linear;
+		GPUValue bent;
+		REQUIRE(tables.BakeIntegratedValue(ParticleValue::FromCurve(FloatCurve::Constant(3.0f)), 1.0f, flat, nullptr));
+		REQUIRE(tables.BakeIntegratedValue(ParticleValue::FromCurve(FloatCurve::Linear(line)), 1.0f, linear, nullptr));
+		REQUIRE(tables.BakeIntegratedValue(ParticleValue::FromCurve(FloatCurve::Linear(bend)), 1.0f, bent, nullptr));
+		// Each curve row is followed by its sums: rows 0, 2 and 4.
+		REQUIRE(tables.GetCurveRowCount() == 6);
+		CHECK((flat.Tables & 0xFFFFu) == 0u);
+		CHECK((linear.Tables & 0xFFFFu) == 2u);
+		CHECK((bent.Tables & 0xFFFFu) == 4u);
+		const float* rows = tables.GetCurveRows().data();
+		for (float t : { -1.0f, 0.0f, 0.1f, 0.5f, 0.77f, 1.0f, 2.0f })
 		{
-			rows[sample] = 3.0f;
-			rows[c_CurveSamples + sample] = static_cast<float>(sample) / static_cast<float>(c_CurveSamples - 1);
+			const float clamped = std::clamp(t, 0.0f, 1.0f);
+			CHECK(ParticleMath::IntegrateCurveRow(rows, t) == doctest::Approx(3.0f * clamped).epsilon(1.0e-5));
+			CHECK(ParticleMath::IntegrateCurveRow(rows + 2 * c_CurveSamples, t) == doctest::Approx(0.5f * clamped * clamped).epsilon(1.0e-4).scale(1.0));
+
+			// The sums give the bits the loop over the samples gave (the values effects had before the rows were summed).
+			const float* curve = rows + 4 * c_CurveSamples;
+			const float position = clamped * static_cast<float>(c_CurveSamples - 1);
+			const uint32_t whole = static_cast<uint32_t>(position);
+			float sum = 0.0f;
+			for (uint32_t sample = 0; sample < whole; sample++)
+				sum += (curve[sample] + curve[sample + 1]) * 0.5f;
+			if (whole < c_CurveSamples - 1)
+			{
+				const float fraction = position - static_cast<float>(whole);
+				const float end = curve[whole] + (curve[whole + 1] - curve[whole]) * fraction;
+				sum += (curve[whole] + end) * 0.5f * fraction;
+			}
+			CHECK(ParticleMath::IntegrateCurveRow(curve, t) == sum / static_cast<float>(c_CurveSamples - 1));
 		}
-		for (float t : { 0.0f, 0.1f, 0.5f, 0.77f, 1.0f, 2.0f })
-		{
-			const float clamped = std::min(t, 1.0f);
-			CHECK(ParticleMath::IntegrateCurveRow(rows.data(), t) == doctest::Approx(3.0f * clamped).epsilon(1.0e-5));
-			CHECK(ParticleMath::IntegrateCurveRow(rows.data() + c_CurveSamples, t) == doctest::Approx(0.5f * clamped * clamped).epsilon(1.0e-4).scale(1.0));
-		}
-		GPUValue curve;
-		curve.Mode = static_cast<uint32_t>(ValueMode::Curve) | (c_NoParameter << 8);
-		curve.Tables = 1u | (c_NoRow << 16);
-		CHECK(ParticleMath::IntegrateValue(curve, 1.0f, 0.0f, rows.data(), nullptr) == doctest::Approx(0.5f).epsilon(1.0e-5));
-		CHECK(ParticleMath::IntegrateValue(Constant(2.0f), 0.25f, 0.0f, rows.data(), nullptr) == doctest::Approx(0.5f));
+		CHECK(ParticleMath::IntegrateValue(linear, 1.0f, 0.0f, rows, nullptr) == doctest::Approx(0.5f).epsilon(1.0e-5));
+		CHECK(ParticleMath::IntegrateValue(Constant(2.0f), 0.25f, 0.0f, rows, nullptr) == doctest::Approx(0.5f));
+		// NaN parameters integrate from 0 to 0, in both twins (comparisons, not min and max).
+		CHECK(ParticleMath::IntegrateCurveRow(rows, std::nanf("")) == 0.0f);
 	}
 
 	TEST_CASE("A cycle position survives its 12 bits")

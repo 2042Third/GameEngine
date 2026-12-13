@@ -51,9 +51,10 @@ namespace Strata::ParticleMath
 			return length > 1.0e-6f ? v / length : fallback;
 		}
 
+		// Comparisons, as the Slang twin: NaN becomes 0 (std::min and std::max would pass it on).
 		float Clamp01(float value)
 		{
-			return std::min(std::max(value, 0.0f), 1.0f);
+			return value > 0.0f ? (value < 1.0f ? value : 1.0f) : 0.0f;
 		}
 
 		// An angle in [0, 2 pi).
@@ -516,9 +517,7 @@ namespace Strata::ParticleMath
 	{
 		const float position = Clamp01(parameter) * static_cast<float>(c_CurveSamples - 1);
 		const uint32_t whole = static_cast<uint32_t>(position);
-		float sum = 0.0f;
-		for (uint32_t sample = 0; sample < whole; sample++)
-			sum += (row[sample] + row[sample + 1]) * 0.5f;
+		float sum = row[c_CurveSamples + whole];
 		if (whole + 1 < c_CurveSamples)
 		{
 			const float t = position - static_cast<float>(whole);

@@ -81,9 +81,10 @@ float3 ParticleNormalizeOr(float3 v, float3 fallback)
 	return length > 1.0e-6 ? v / length : fallback;
 }
 
+// Comparisons, not min and max: NaN becomes 0 here and in the CPU twin alike.
 float ParticleClamp01(float value)
 {
-	return min(max(value, 0.0), 1.0);
+	return value > 0.0 ? (value < 1.0 ? value : 1.0) : 0.0;
 }
 
 float ParticleWrapAngle(float angle)
@@ -342,14 +343,14 @@ ParticleShapeSample SampleShape(GPUShape shape, uint seed, uint spawnIndex)
 	return sample;
 }
 
+// `row` is a curve whose next row holds its running sums of trapezoids (ParticleTableBuilder::BakeIntegratedValue): the
+// whole samples below the parameter cost one read.
 float IntegrateCurveRow(uint row, float parameter)
 {
 	float position = ParticleClamp01(parameter) * float(c_CurveSamples - 1u);
 	uint whole = uint(position);
 	uint base = row * c_CurveSamples;
-	float sum = 0.0;
-	for (uint sample = 0u; sample < whole; sample++)
-		sum += (u_ParticleCurves[base + sample] + u_ParticleCurves[base + sample + 1u]) * 0.5;
+	float sum = u_ParticleCurves[base + c_CurveSamples + whole];
 	if (whole + 1u < c_CurveSamples)
 	{
 		float t = position - float(whole);
