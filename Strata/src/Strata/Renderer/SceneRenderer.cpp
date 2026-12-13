@@ -394,6 +394,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(8),            // The local shadows' atlas
 			nvrhi::BindingLayoutItem::Texture_SRV(9),            // The reflection probes' cube array (Include/ReflectionProbes.slang)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(10),  // The reflection probes (RenderData::ReflectionProbeBuffer)
+			nvrhi::BindingLayoutItem::Texture_SRV(53),           // The reflection probes' irradiance cubes (Include/ReflectionProbes.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(11),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(12),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13),  // The shadowed point and spot lights (RenderData::LocalShadowData)
@@ -522,11 +523,10 @@ namespace Strata
 			.setInitialState(nvrhi::ResourceStates::ShaderResource)
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".LocalShadows"));
-		// Fixed size: the slots' irradiance (written on the GPU) and the frame's list (zero probes until a frame has some).
+		// Fixed size: the frame's list (zero probes until a frame has some).
 		m_ReflectionProbeBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(sizeof(RenderData::ReflectionProbeBuffer))
 			.setStructStride(sizeof(glm::vec4))
-			.setCanHaveUAVs(true)
 			.setInitialState(nvrhi::ResourceStates::ShaderResource)
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".ReflectionProbes"));
@@ -726,7 +726,7 @@ namespace Strata
 		ST_CORE_VERIFY(m_BRDFLut, "SceneRenderer: failed to create the BRDF lookup table");
 
 		m_CommandList->open();
-		// No probe in the list (and no slot's irradiance) until a frame has some.
+		// No probe in the list until a frame has some.
 		const RenderData::ReflectionProbeBuffer noProbes = {};
 		m_CommandList->writeBuffer(m_ReflectionProbeBuffer, &noProbes, sizeof(noProbes));
 		DispatchIBL(m_CommandList, brdfPipeline, Renderer::GetWhiteTexture(), nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2D, m_BRDFLut, 0,
@@ -1130,6 +1130,7 @@ namespace Strata
 		nvrhi::ITexture* skyView = GetBoundSkyView();
 		nvrhi::ITexture* aerialVolume = GetBoundAerialVolume();
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
+		nvrhi::ITexture* probeIrradiance = GetBoundReflectionProbeIrradiance();
 		nvrhi::ITexture* screenReflections = GetBoundScreenReflections();
 		nvrhi::ITexture* sceneColor = GetBoundSceneColor();
 		const std::array<nvrhi::ITexture*, 12> giTextures = GetBoundGITextures();
@@ -1185,6 +1186,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(8, boundAtlas),
 				nvrhi::BindingSetItem::Texture_SRV(9, probeArray, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_ReflectionProbeBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(53, probeIrradiance, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::Texture_SRV(11, m_AOTexture),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(12, m_ClusterBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(13, m_LocalShadowBuffer),

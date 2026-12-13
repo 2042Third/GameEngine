@@ -375,6 +375,50 @@ TEST_SUITE("GPU.SceneRenderer.Lighting")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A point light lights a matte floor with its intensity times the cosine over the distance squared")
+	{
+		// Candela, lux and nits share one scale: a floor point d from a light of I cd, at an angle theta from its normal,
+		// receives I cos(theta) / d^2 lux, and a white Lambertian floor shows that over pi as nits in the lighting view (albedo
+		// 1). The audit's Room 1 lamp: 220 cd 2.7 m up, the point 0.7 m off along X and Z, seen from 1.2 m at a slant; white
+		// here (its warm Color has a luminance of 0.867) and the range far beyond (its window 1 within 0.1%). Within 5%: a
+		// dielectric's diffuse lobe gets what its specular lobe leaves (0.97 of it measured).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Roughness = 1.0f;
+		const AssetHandle material = assets.AddMaterial(matte);
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+		sky.AmbientColor = glm::vec3(0.0f);
+		AddMesh(scene, BuiltinAssets::PlaneMesh, material, glm::vec3(0.0f), "Floor").GetComponent<TransformComponent>().Scale = glm::vec3(100.0f);
+		constexpr float intensity = 220.0f;
+		const glm::vec3 lamp(0.0f, 2.7f, 0.0f);
+		AddPointLight(scene, lamp, glm::vec3(1.0f), intensity, 100.0f);
+		const glm::vec3 point(0.7f, 0.0f, 0.7f);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		SceneRenderOptions options;
+		options.LightingView = SceneLightingView::Lighting;
+		options.HDROutput = true;
+		options.PreExposure = 1.0f / 16.0f;
+		REQUIRE(renderer.Render(scene, LookAt(point + glm::vec3(0.3f, 1.2f, 0.0f), point), nullptr, options));
+		ReadbackImage image;
+		REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+		const float nits = ReadHalfTexel(image, c_Size / 2, c_Size / 2).g / options.PreExposure.value();
+		const glm::vec3 toLamp = lamp - point;
+		const float distance = glm::length(toLamp);
+		const float expected = intensity * (toLamp.y / distance) / (distance * distance);
+		const float measured = glm::pi<float>() * nits;
+		CAPTURE(measured);
+		CAPTURE(expected);
+		// Relative (scale 0): Approx's default scale of 1 would widen the band for small readings.
+		CHECK(measured == doctest::Approx(expected).epsilon(0.05).scale(0.0));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Spot lights light a cone with a smooth edge between the inner and outer angle")
 	{
 		GPUContext gpu;

@@ -25,6 +25,9 @@ namespace Strata
 		float Distance = 0.0f;                      // Along the ray
 		bool OnTriangle = false;                    // The mesh's triangles were hit (false: its bounds, the mesh not loaded)
 		bool BackFace = false;                      // The triangle's back was hit (its counter-clockwise side faces away): from inside a closed mesh
+		// Its bounds were hit and its triangles never will be: the mesh is missing (no such asset, or not a mesh), failed to load
+		// or keeps no triangles on the CPU. False while it is still loading (OnTriangle false too) and on triangles.
+		bool MeshMissing = false;
 	};
 
 	// Leaves an entity out of a query when it returns true (what is locked for editing, what is being placed). Empty: none.

@@ -325,7 +325,7 @@ namespace Strata
 			{
 				static const std::string label = fmt::format("{}  Room Probe", Icons::ScanBox); // Built once: the menu is drawn every frame it is open
 				const bool chosen = ImGui::MenuItem(label.c_str(), nullptr, false, !context.IsPlaying());
-				UI::ItemProbe::Record("Create.Room Probe");
+				UI::ItemProbe::Record("Create.Room Probe", !context.IsPlaying());
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
 				{
 					ImGui::SetTooltip("%s", context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"

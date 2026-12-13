@@ -150,6 +150,31 @@ TEST_SUITE("Editor.Placement")
 		CHECK_FALSE(SceneRaycast::Cast(scene, Ray(glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f))));
 	}
 
+	TEST_CASE("A ray reports whether it met a triangle's front or its back, its normal facing the ray either way")
+	{
+		// From outside the built-in cube a ray meets a face's front; from inside (a probe in a wall) it meets a face's back.
+		PlacementHarness harness("PlacementBackFace");
+		Scene& scene = harness.GetScene();
+		const std::string cube = harness.CreateCube(glm::vec3(3.0f, 0.5f, 0.0f));
+		const glm::vec3 direction(1.0f, 0.0f, 0.0f);
+		std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, Ray(glm::vec3(-5.0f, 0.5f, 0.0f), direction));
+		REQUIRE(hit);
+		CHECK(hit->HitEntity.GetUUID() == *UUIDFromJson(cube));
+		CHECK(hit->OnTriangle);
+		CHECK_FALSE(hit->BackFace);
+		CHECK(hit->Point.x == doctest::Approx(2.5f));
+		CHECK(glm::dot(hit->Normal, direction) == doctest::Approx(-1.0f));
+
+		hit = SceneRaycast::Cast(scene, Ray(glm::vec3(3.0f, 0.5f, 0.0f), direction));
+		REQUIRE(hit);
+		CHECK(hit->HitEntity.GetUUID() == *UUIDFromJson(cube));
+		CHECK(hit->OnTriangle);
+		CHECK(hit->BackFace);
+		CHECK(hit->Point.x == doctest::Approx(3.5f));
+		CHECK(hit->Distance == doctest::Approx(0.5f));
+		CHECK(glm::dot(hit->Normal, direction) == doctest::Approx(-1.0f));
+	}
+
 	TEST_CASE("A placement rests on the surface the ray hits, else on the grid within 500 m, else in front of the camera")
 	{
 		PlacementHarness harness("PlacementPlace");
