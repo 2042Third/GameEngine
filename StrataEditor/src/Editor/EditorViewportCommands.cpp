@@ -142,6 +142,7 @@ namespace Strata
 			{ "selectionOutline", "ShowSelectionOutline" },
 			{ "sceneGizmos", "ShowSceneGizmos" },
 			{ "allColliders", "AllColliders" },
+			{ "joints", "ShowJoints" },
 			{ "stats", "ShowStats" },
 			{ "previewLighting", "PreviewLighting" },
 			{ "gameUI", "ShowGameUI" },
@@ -1177,7 +1178,8 @@ namespace Strata
 
 		registry.Register({ "viewport.getSettings",
 			"The viewport's view settings (saved with the project's editor state): which editor overlays are drawn (grid, selectionOutline, sceneGizmos, "
-			"stats; allColliders: collider shapes of every entity instead of only the selection's), previewLighting (editor views light scenes without any light of their own with a preview sun and sky), gameUI (editor views draw the "
+			"stats; allColliders: collider shapes of every entity instead of only the selection's; joints: physics joints, their anchors and the "
+			"selection's whole shapes), previewLighting (editor views light scenes without any light of their own with a preview sun and sky), gameUI (editor views draw the "
 			"game's screen-space UI, its HUD text and UI canvases, and a click selects a UI element), canvasMode (the 2D canvas mode for placing game "
 			"UI), the gizmo mode and space, whether gizmo drags snap, the snap steps, debugView (\"none\", or \"streaming\" / \"lod\" / \"mip\" / "
 			"\"motion\" / \"shadows\": the image colored by streaming state, level of detail, the mip levels textures lack, motion or shadow texels "
@@ -1207,6 +1209,8 @@ namespace Strata
 			{ "selectionOutline", BoolSchema("Outline the selected entities") },
 			{ "sceneGizmos", BoolSchema("Draw light, camera, collider and joint shapes (far away lights and cameras as small icons, joints outside the selection as their anchor)") },
 			{ "allColliders", BoolSchema("Draw the collider shapes of every entity; off (the default), only those of the selection and its descendants") },
+			{ "joints", BoolSchema("Draw physics joints with the scene gizmos (default on): every joint's anchor, the whole shape of the selection's "
+				"joints and of the joints of selected bodies") },
 			{ "stats", BoolSchema("Show frame time, draw calls and loading assets over the image") },
 			{ "previewLighting", BoolSchema("Editor views light scenes without any light of their own (no directional, point, spot or sky light) "
 				"with a preview sun and sky (never part of the scene or the game)") },

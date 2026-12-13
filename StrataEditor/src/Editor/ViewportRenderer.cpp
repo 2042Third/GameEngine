@@ -442,6 +442,7 @@ namespace Strata
 				gizmos.AllLightRanges = false;
 				gizmos.LightRangeEntities = m_Outlined;
 				// Every joint's anchor (muted), and the whole gizmo of the selection's joints and of the joints of selected bodies.
+				gizmos.Joints = settings.ShowJoints;
 				gizmos.AllJoints = false;
 				gizmos.JointEntities = m_Outlined;
 				// Shapes out of view or far away are left out; small ones become icons.

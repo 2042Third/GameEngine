@@ -731,9 +731,10 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(viewport.GetToolSettings().TranslateSnap == 2.0f);
 		CHECK(viewport.GetToolSettings().GameView.Mode == GameViewMode::Aspect4x3);
 		CHECK(viewport.GetToolSettings().EditPose == AnimationEditPose::ClipStart);
-		// Saved again, the same settings and the keys added since with their defaults (the pivot).
+		// Saved again, the same settings and the keys added since with their defaults (the pivot, the joints overlay).
 		nlohmann::json saved = settings;
 		saved["Pivot"] = "Median";
+		saved["ShowJoints"] = true;
 		saved["SnapTo"] = "Increment";
 		saved["EditPoseKept"] = true;
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
@@ -824,7 +825,7 @@ TEST_SUITE("Editor.Viewport")
 		const nlohmann::json defaults = {
 			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
-			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
+			{ "grid", true }, { "joints", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
 			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
 			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
@@ -1047,7 +1048,7 @@ TEST_SUITE("Editor.Viewport")
 			ViewportHarness harness;
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			nlohmann::json settings = harness.Run("viewport.getSettings");
-			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
+			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "joints", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
 				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
 				"quality",
 				"view" })
@@ -1055,7 +1056,7 @@ TEST_SUITE("Editor.Viewport")
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 23);
+			CHECK(settings.size() == 24);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "clipStart");

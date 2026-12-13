@@ -290,4 +290,36 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		editor.Frames(2);
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.HingeJoint.Live.State").has_value());
 	}
+
+	TEST_CASE("The view menu's Joints overlay turns the view's joint gizmos off and on")
+	{
+		JointEditor editor;
+		const EditorViewport& viewport = editor.Context().GetViewport();
+		REQUIRE(viewport.GetView(1).GetSettings().ShowJoints);
+		REQUIRE(editor.Click("Viewport.Label.1"));
+		REQUIRE(editor.Click("Viewport.ViewMenu.1.Joints"));
+		editor.Frames(2);
+		CHECK_FALSE(viewport.GetView(1).GetSettings().ShowJoints);
+		CHECK(editor.Run("viewport.getSettings")["joints"] == false);
+		editor.Run("viewport.setSettings", { { "joints", true } });
+		CHECK(viewport.GetView(1).GetSettings().ShowJoints);
+	}
+
+	TEST_CASE("The Hierarchy shows each joint with the icon of its kind")
+	{
+		JointEditor editor;
+		Scene& scene = *editor.Context().GetActiveScene();
+		const std::vector<std::pair<const char*, const char*>> kinds = { { "Fixed", Icons::Paperclip }, { "Hinge", Icons::DoorOpen },
+			{ "Slider", Icons::MoveVertical }, { "Ball", Icons::Orbit }, { "Distance", Icons::Cable }, { "Wheel", Icons::Disc3 }, { "Motor", Icons::Cog } };
+		for (const auto& [type, icon] : kinds)
+		{
+			CAPTURE(type);
+			const nlohmann::json connected = editor.Run("physics.connect", { { "entities", { UUIDToJson(editor.Door) } }, { "type", type } });
+			const Entity joint = editor.Get(*UUIDFromJson(connected["id"]));
+			REQUIRE(joint);
+			CHECK(std::string_view(UI::GetEntityIcon(scene.GetRegistry(), joint.GetHandle())) == icon);
+		}
+		// The body under which the joints sit keeps its own icon.
+		CHECK(std::string_view(UI::GetEntityIcon(scene.GetRegistry(), editor.Get(editor.Door).GetHandle())) != Icons::DoorOpen);
+	}
 }

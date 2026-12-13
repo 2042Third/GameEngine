@@ -40,6 +40,9 @@ namespace Strata
 		// Collider shapes of every entity; off, only those of the selection (and its descendants), so scenes with thousands
 		// of colliders stay readable and cheap.
 		bool AllColliders = false;
+		// Physics joints where the scene gizmos show: every joint's anchor, and the whole shape of the selection's joints and of
+		// the joints of selected bodies (SceneGizmoSettings::Joints).
+		bool ShowJoints = true;
 		bool ShowStats = false;      // Frame time, draw calls and loading assets over the image
 		// Editor views (the editor camera while the game is not playing, see ViewportView::EditorView) light scenes that
 		// have no light of their own with a preview sun and sky (SceneRenderOptions::PreviewEnvironment).
