@@ -1183,6 +1183,45 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_THIRD_PERSON_DIR}/Windowed.csv" any --nonzero Scene.Animation
 			--nonzero Scene.UI --nonzero Render.UI --nonzero GPUBusyMs --nonzero GPU.TAA --nonzero GPU.Reflections)
 	set_tests_properties(StrataRuntime.ThirdPersonWindowedPerf PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataThirdPersonWindowed)
+	# The First Person Kit: its main menu opens the settings (a graphics preset chosen and reset) and plays the level; there the
+	# player walks with W, runs, walks with the left stick, jumps, looks with the mouse and the right stick, picks up a crate
+	# (the prompt and the HUD's hint name it), carries it and throws it, finds the barrel too heavy and the door locked, pulls
+	# the lever that unlocks the door, opens it and walks in, respawns with R and by falling, pauses at time scale 0, changes
+	# a setting and rebinds Jump to F with its gamepad binding kept, resets the controls, resumes and goes back to the main
+	# menu. The exported games start in the main menu.
+	add_test(NAME StrataEditor.FirstPerson
+		COMMAND "${CMAKE_COMMAND}"
+			"-DEDITOR=$<TARGET_FILE:StrataEditor>"
+			"-DSAMPLE_DIR=${PROJECT_SOURCE_DIR}/Samples/FirstPerson"
+			"-DPROJECT_FILE=FirstPerson.stproj"
+			"-DGAME=FirstPerson"
+			# Debug runs only the pruned game: the full one runs the same scripts (Release, Dist and the other platforms run both).
+			"-DGAME_RUNS=$<IF:$<CONFIG:Debug>,pruned,full|pruned>"
+			"-DCOMMANDS=${CMAKE_CURRENT_SOURCE_DIR}/Editor/FirstPersonCommands.json.in"
+			"-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/Samples/FirstPerson/$<CONFIG>"
+			"-DEXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DEDITOR_EXPECT=FirstPerson: main menu ready|FirstPerson: settings open|FirstPerson: starting the game|FirstPerson: the player is ready|FirstPerson: picked up Crate|FirstPerson: threw Crate|FirstPerson: Door is locked|FirstPerson: Lever is on|FirstPerson: Door is unlocked|FirstPerson: Door opens|FirstPerson: respawned (2)|FirstPerson: paused|FirstPerson: settings saved|FirstPerson: Jump bound to Key/F|FirstPerson: controls reset|FirstPerson: resumed|FirstPerson: back to the main menu"
+			"-DGAME_EXPECT=Loaded script module 'FirstPersonScripts'|FirstPerson: main menu ready"
+			# A fresh copy has never built its scripts: opening its scene says so, and play.start builds them.
+			"-DALLOWED_MESSAGES=\\[warning\\] App: The scripts of 'FirstPerson' are not built yet"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/SampleProject.cmake")
+	set_tests_properties(StrataEditor.FirstPerson PROPERTIES LABELS "package" TIMEOUT 1800 RESOURCE_LOCK toolchain FIXTURES_SETUP StrataFirstPersonExport)
+	# The exported game in a window for three seconds: its main menu over the crates in the sun; the perf log shows the menu's
+	# UI (its scene system and its pass) and the GPU at work.
+	set(STRATA_FIRST_PERSON_DIR "${CMAKE_CURRENT_BINARY_DIR}/Samples/FirstPerson/$<CONFIG>")
+	add_test(NAME StrataRuntime.FirstPersonWindowed
+		COMMAND "${STRATA_FIRST_PERSON_DIR}/Build/FirstPerson${CMAKE_EXECUTABLE_SUFFIX}" --resolution 1280x720 --seconds 3
+			--screenshot "${STRATA_FIRST_PERSON_DIR}/Windowed.png" --perf-log "${STRATA_FIRST_PERSON_DIR}/Windowed.csv"
+			--save-directory "${STRATA_FIRST_PERSON_DIR}/WindowedSaves")
+	set_tests_properties(StrataRuntime.FirstPersonWindowed PROPERTIES LABELS "gpu" TIMEOUT 60 FIXTURES_REQUIRED StrataFirstPersonExport
+		FIXTURES_SETUP StrataFirstPersonWindowed)
+	add_test(NAME StrataRuntime.FirstPersonWindowedImage
+		COMMAND StrataTests --strata-test-helper=check-image "${STRATA_FIRST_PERSON_DIR}/Windowed.png" --size 1280x720)
+	set_tests_properties(StrataRuntime.FirstPersonWindowedImage PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataFirstPersonWindowed)
+	add_test(NAME StrataRuntime.FirstPersonWindowedPerf
+		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_FIRST_PERSON_DIR}/Windowed.csv" any --nonzero Scene.UI
+			--nonzero Render.UI --nonzero GPUBusyMs)
+	set_tests_properties(StrataRuntime.FirstPersonWindowedPerf PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataFirstPersonWindowed)
 endif()
 
 # input.sequence through the real editor (Editor/InputSequenceCommands.json.in, on a copy of the feature project): the same

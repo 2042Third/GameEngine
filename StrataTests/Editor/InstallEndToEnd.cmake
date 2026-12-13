@@ -66,6 +66,7 @@ foreach(file
 		"StrataScriptCore/ThirdParty/glm/glm/gtc/quaternion.hpp" "StrataScriptCore/ThirdParty/glm/copying.txt"
 		"Samples/Samples.json" "Samples/Showcase/Showcase.stproj" "Samples/ThirdPerson/ThirdPerson.stproj"
 		"Samples/OpenWorld/OpenWorld.stproj" "Samples/PhysicsPlayground/PhysicsPlayground.stproj" "Samples/Tetris/Tetris.stproj"
+		"Samples/FirstPerson/FirstPerson.stproj"
 		"Docs/Manual/Scripting.md"
 		"Skills/strata-editor-automation/SKILL.md" "Skills/strata-make-a-game/SKILL.md" "Skills/strata-scripting/SKILL.md")
 	if(NOT EXISTS "${prefix}/${file}")
@@ -137,7 +138,7 @@ run_editor(Create "[
 	{ \"command\": \"editor.status\", \"expect\": { \"/engineVersion\": { \"equals\": \"${VERSION}\" } } },
 	{ \"command\": \"project.samples\", \"expect\": { \"/samples/0/id\": { \"equals\": \"Showcase\" }, \"/samples/1/id\": { \"equals\": \"ThirdPerson\" },
 		\"/samples/2/id\": { \"equals\": \"OpenWorld\" }, \"/samples/3/id\": { \"equals\": \"PhysicsPlayground\" },
-		\"/samples/4/id\": { \"equals\": \"Tetris\" } } },
+		\"/samples/4/id\": { \"equals\": \"Tetris\" }, \"/samples/5/id\": { \"equals\": \"FirstPerson\" } } },
 	{ \"command\": \"project.create\", \"parameters\": { \"directory\": \"${project_json}\", \"name\": \"Install Game\", \"template\": \"basic3d\" } },
 	{ \"command\": \"entity.create\", \"parameters\": { \"name\": \"Greeter Host\" } },
 	{ \"command\": \"scene.save\" }
