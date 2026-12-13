@@ -159,6 +159,9 @@ namespace Strata
 			// menu at the mouse, as in Blender.
 			Add(keymap, c_ContextMenu, "Context Menu", KeymapScope::Viewport, { KeyChord::FromMouseClick(Mouse::ButtonRight) });
 			Add(keymap, c_AddMenu, "Add (Create Menu)", KeymapScope::Viewport, { KeyChord::FromKey(Key::A, c_Shift) });
+			// Physics joints between the selected bodies at the mouse (Panels/JointConnectMenu); unbound, as Blender has no key for
+			// its Connect either.
+			Add(keymap, c_ConnectMenu, "Connect (Joints Menu)", KeymapScope::Viewport, {});
 
 			Add(keymap, c_FlyForward, "Fly Forward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::W) });
 			Add(keymap, c_FlyBackward, "Fly Backward", KeymapScope::ViewportFly, { KeyChord::FromKey(Key::S) });

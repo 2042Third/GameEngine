@@ -365,7 +365,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.modalScale", "" }, { "viewport.duplicateMove", "" }, { "viewport.clearTranslation", "" }, { "viewport.clearRotation", "" },
 			{ "viewport.clearScale", "" }, { "viewport.resizeTool", "T" }, { "viewport.snapSurface", "Shift" },
 			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" }, { "viewport.contextMenu", "RightClick" },
-			{ "viewport.addMenu", "Shift+A" },
+			{ "viewport.addMenu", "Shift+A" }, { "viewport.connectMenu", "" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
 			{ "viewport.cancelOperation", "Escape, RightPress" }, { "viewport.confirmOperation", "Any+Enter, Any+KPEnter, Any+LeftPress" },
@@ -393,8 +393,8 @@ TEST_SUITE("Editor.Keymap")
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
 			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "viewport.clearRotation", "viewport.clearScale",
-				"viewport.clearTranslation", "viewport.duplicateMove", "viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.toggleSnap", "viewport.toolMenu" } },
-			{ EditorKeymap::c_BlenderPreset, { "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
+				"viewport.clearTranslation", "viewport.connectMenu", "viewport.duplicateMove", "viewport.modalMove", "viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.toggleSnap", "viewport.toolMenu" } },
+			{ EditorKeymap::c_BlenderPreset, { "viewport.connectMenu", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
 				"viewport.gizmoScale", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
 		{

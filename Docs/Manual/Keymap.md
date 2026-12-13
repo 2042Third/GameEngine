@@ -125,6 +125,7 @@ purpose: its other keys do that work.
 | 3D Cursor Menu | Scene view | Shift+S |
 | Context Menu | Scene view | Right click |
 | Add (Create Menu) | Scene view | Shift+A |
+| Connect (Joints Menu) | Scene view | unbound |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |
@@ -236,6 +237,7 @@ purpose: its other keys do that work.
 | 3D Cursor Menu | Scene view | Shift+S |
 | Context Menu | Scene view | Right click |
 | Add (Create Menu) | Scene view | Shift+A |
+| Connect (Joints Menu) | Scene view | unbound |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |

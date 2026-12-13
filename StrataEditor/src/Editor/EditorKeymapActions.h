@@ -66,6 +66,7 @@ namespace Strata
 		constexpr const char* c_CursorMenu = "viewport.cursorMenu";
 		constexpr const char* c_ContextMenu = "viewport.contextMenu";
 		constexpr const char* c_AddMenu = "viewport.addMenu";
+		constexpr const char* c_ConnectMenu = "viewport.connectMenu";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";
