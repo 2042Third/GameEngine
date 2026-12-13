@@ -124,6 +124,8 @@ namespace Strata
 			.Category("Physics")
 			.EnumProperty("Type", &RigidBodyComponent::Type, { { "Static", 0 }, { "Dynamic", 1 }, { "Kinematic", 2 } })
 			.Property("Mass", &RigidBodyComponent::Mass, Range(0.001f, c_Unbounded, 0.1f))
+			.Property("CenterOfMassOffset", &RigidBodyComponent::CenterOfMassOffset, WithTooltip(Range(0.0f, 0.0f, 0.01f),
+				"Moves the center of mass from where the colliders put it, in the body's local space (meters): lower it to steady a vehicle or a tall prop"))
 			.Property("LinearDamping", &RigidBodyComponent::LinearDamping, Range(0.0f, 100.0f, 0.01f))
 			.Property("AngularDamping", &RigidBodyComponent::AngularDamping, Range(0.0f, 100.0f, 0.01f))
 			.Property("GravityScale", &RigidBodyComponent::GravityScale, Range(-100.0f, 100.0f, 0.05f))
@@ -135,6 +137,10 @@ namespace Strata
 			.Property("LockRotationY", &RigidBodyComponent::LockRotationY)
 			.Property("LockRotationZ", &RigidBodyComponent::LockRotationZ)
 			.Property("Layer", &RigidBodyComponent::Layer, PhysicsLayer("Collision layer: it collides with the layers the project's layer matrix lets it"));
+		ComponentRegistry::SetInactiveReason<RigidBodyComponent>("CenterOfMassOffset", [](const RigidBodyComponent& rigidBody)
+		{
+			return rigidBody.Type == RigidBodyType::Dynamic ? std::string() : std::string("Only dynamic bodies have a center of mass");
+		});
 
 		ComponentRegistry::Register<BoxColliderComponent>("BoxCollider")
 			.DisplayName("Box Collider")

@@ -3348,6 +3348,10 @@ wheel's suspension and steering run along it and the wheel spins about local X);
 - `physics.stats`' `joints` and `PhysicsStats::Joints` count them by state, with the grabs, creations and in-place edits.
   Tests: `Physics.Joints`, `Physics.Joints.Breaking`, `Physics.Joints.Determinism`, `Physics.Joints.Grab`; the feature
   scene's joint rig (every type, and a weld that breaks at its first step).
+- **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
+  colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
+  it lowered. Properties added to a component, as this one, are no override of a prefab whose document predates them
+  while an instance keeps their default (`PrefabOverrides`).
 
 ### Physics instruments
 
@@ -4053,7 +4057,8 @@ the simulation, the renderer, the editor and scripts build on.
   entities an edit changed unless the edit made, destroyed, moved or relinked entities of the instance (then the whole
   list); `EditorContext::GetOverrideUpkeepStats` counts both for tests (`Perf.Editor.DragInPrefabInstance5kMedian`,
   `DragPrefabInstanceRoot5kMedian`, `Drag100PrefabInstancesMedian`). An edit of an instance's root alone that names no
-  entity (moving a placed model) does not even walk the instance for its prefab ids.
+  entity (moving a placed model) does not even walk the instance for its prefab ids. A property the prefab's document does not store
+  (one added to its component since) counts as overridden only when the instance's value is not the type's default.
 
 ### Command conventions
 

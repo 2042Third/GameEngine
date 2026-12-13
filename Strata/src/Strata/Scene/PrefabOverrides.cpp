@@ -162,6 +162,22 @@ namespace Strata
 			return root && (component == "Transform" || component == "Name");
 		}
 
+		// Whether a property's stored value is the one its component type constructs by default. A prefab document written
+		// before the property existed does not store it, and loads it as that default: an instance holding the default is no
+		// override of the prefab.
+		bool IsDefaultValue(std::string_view component, std::string_view property, const nlohmann::json& value)
+		{
+			const ComponentInfo* info = ComponentRegistry::Find(component);
+			if (!info || !info->CreateValueArray)
+				return false;
+			const PropertyInfo* propertyInfo = info->FindProperty(property);
+			if (!propertyInfo || !propertyInfo->Getter)
+				return false;
+			const Scope<ComponentValueArray> defaults = info->CreateValueArray();
+			const size_t index = defaults->AppendDefault();
+			return PropertyValueToJson(*propertyInfo, propertyInfo->GetValue(defaults->At(index))) == value;
+		}
+
 		void CompareComponents(UUID entity, bool root, const nlohmann::json& templateComponents, const nlohmann::json& instanceComponents,
 			std::vector<PrefabOverride>& result)
 		{
@@ -194,7 +210,7 @@ namespace Strata
 				}
 				for (const auto& [property, propertyValue] : instance->items())
 				{
-					if (!value.contains(property))
+					if (!value.contains(property) && !IsDefaultValue(name, property, propertyValue))
 						result.push_back({ entity, name, property, PrefabOverrideKind::Property });
 				}
 			}

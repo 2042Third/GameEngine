@@ -6623,6 +6623,11 @@
 						"LockRotationY": false,
 						"LockRotationZ": false,
 						"Mass": 2,
+						"CenterOfMassOffset": [
+							0,
+							-0.1,
+							0
+						],
 						"Restitution": 0,
 						"Type": "Dynamic"
 					},

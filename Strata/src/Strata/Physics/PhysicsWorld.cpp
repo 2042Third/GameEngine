@@ -1398,6 +1398,7 @@ namespace Strata
 			uint32_t Layer = 0;
 			bool Trigger = false;
 			float Mass = 0.0f; // Dynamic bodies: the total mass the shapes' mass distribution is scaled to
+			glm::vec3 CenterOfMassOffset = glm::vec3(0.0f); // Dynamic bodies: added to the shapes' center of mass (local space)
 		};
 
 		BodySetup MakeBodySetup(PhysicsWorldData& data, const Entity& entity, const RigidBodyComponent* rigidBody, RigidBodyType type)
@@ -1451,6 +1452,7 @@ namespace Strata
 			// box3d sweeps every dynamic body against static ones; a bullet also against kinematic and dynamic bodies.
 			setup.Body.isBullet = rigidBody->ContinuousCollision && !rigidBody->IsTrigger;
 			setup.Mass = std::isfinite(rigidBody->Mass) ? std::max(rigidBody->Mass, c_MinimumMass) : defaults.Mass;
+			setup.CenterOfMassOffset = IsFinite(rigidBody->CenterOfMassOffset) ? rigidBody->CenterOfMassOffset : glm::vec3(0.0f);
 			// Rotation locks hold the world axes: box3d applies them to the world angular velocity.
 			setup.Body.motionLocks.angularX = rigidBody->LockRotationX;
 			setup.Body.motionLocks.angularY = rigidBody->LockRotationY;
@@ -1509,7 +1511,9 @@ namespace Strata
 
 		// Scales the mass the shapes give a dynamic body (density 1) to the component's mass; the distribution (center and
 		// inertia) stays the shapes'.
-		void ApplyMass(b3BodyId body, float mass)
+		// The shapes' mass distribution scaled to `mass`, its center moved by `centerOffset` (the inertia stays the shapes' about
+		// the moved center).
+		void ApplyMass(b3BodyId body, float mass, const glm::vec3& centerOffset)
 		{
 			b3Body_ApplyMassFromShapes(body);
 			b3MassData massData = b3Body_GetMassData(body);
@@ -1518,6 +1522,7 @@ namespace Strata
 			const float factor = mass / massData.mass;
 			massData.mass = mass;
 			massData.inertia = b3MulSM(factor, massData.inertia);
+			massData.center = b3Add(massData.center, ToB3(centerOffset));
 			b3Body_SetMassData(body, massData);
 		}
 
@@ -1798,7 +1803,7 @@ namespace Strata
 				return;
 			}
 			if (type == RigidBodyType::Dynamic)
-				ApplyMass(body, setup.Mass);
+				ApplyMass(body, setup.Mass, setup.CenterOfMassOffset);
 
 			GetUpdateCounters(data).BodiesAdded++;
 			(type == RigidBodyType::Static ? data.RoundCreatedStatic : data.RoundCreatedMoving) = true;
