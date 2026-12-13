@@ -38,13 +38,15 @@ struct MaterialUV
 
 // The texture coordinates of a material at a pixel: the mesh's (`texCoord`, tiled and offset) for UV projection Mesh and for
 // skinned instances, else the box projection (MaterialUVProjection) of the pixel's camera-relative position. The box takes the
-// axis the surface's geometric normal (the triangle's, from the position's derivatives) points along most, ties going to Y,
-// then X (a 45-degree slope keeps one axis however its derivatives round), and lays the texture in meters, upright on the
-// sides, with the face's center of a 1 m cube at the texture's center: the built-in cube's six faces read exactly its texture
-// coordinates. Box object measures in the instance's axes times its scale (the world matrix's columns; a mirroring transform
-// takes the mirror on its X axis, so no face shows its texture mirrored); box world in the world's, the camera's place in
-// each tile coming from u_BoxWorldOffsets, worked out in double, so the projection keeps its precision far from the origin.
-// Takes derivatives: call it in control flow uniform over a quad (it branches on the material only), before any discard.
+// axis the surface's geometric normal (the triangle's, from the position's derivatives and the triangle's own facing) points
+// along most, ties going to Y, then X (a 45-degree slope keeps one axis however its derivatives round), and lays the texture
+// in meters, upright on the sides. Box object measures in the instance's axes times its scale (the world matrix's columns; a
+// mirroring transform takes the mirror on its X axis, so no face shows its texture mirrored), with the face's center of a
+// 1 m cube at the texture's center: the built-in cube's six faces read exactly its texture coordinates. Box world measures in
+// the world's axes from the world's origin, the camera's place in each tile coming from u_BoxWorldOffsets, worked out in
+// double, so the projection keeps its precision far from the origin. `frontFacing` is the triangle's own front (passes that
+// draw back faces cull the front ones rather than reversing the winding). Takes derivatives: call it in control flow uniform
+// over a quad (it branches on the material only), before any discard.
 MaterialUV GetMaterialUV(MaterialData material, InstanceData instance, float2 texCoord, float3 relativePosition, bool frontFacing)
 {
 	MaterialUV result;
@@ -109,7 +111,10 @@ MaterialUV GetMaterialUV(MaterialData material, InstanceData instance, float2 te
 		up = float3(0.0, 1.0, 0.0);
 	}
 	float2 tiling = material.UVTransform.xy;
-	result.UV = float2(dot(right, position) + 0.5, 0.5 - dot(up, position)) * tiling + material.UVTransform.zw;
+	// Box object centers the texture on the entity's origin (the built-in cube reads its own coordinates); box world starts its
+	// tiles at the world's origin, so tile edges fall on whole meters at a tile per meter (on grid-snapped block edges).
+	float center = projection == ST_MATERIAL_BOX_OBJECT ? 0.5 : 0.0;
+	result.UV = float2(dot(right, position) + center, center - dot(up, position)) * tiling + material.UVTransform.zw;
 	if (projection == ST_MATERIAL_BOX_WORLD)
 	{
 		// The camera's world position in tiles, but for whole tiles: x of X and z of Z along u (right is X or Z), y of Y and w of

@@ -727,7 +727,7 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		Scene scene;
 		AddMesh(scene, BuiltinAssets::CubeMesh, c_World, glm::vec3(-2.0f, 0.0f, 0.0f), "World");
 		AddMesh(scene, BuiltinAssets::CubeMesh, c_Object, glm::vec3(0.0f), "Object");
-		AddMesh(scene, BuiltinAssets::CubeMesh, c_SecondWorld, glm::vec3(2.0f, 0.0f, 0.0f), "SecondWorld");
+		Entity secondEntity = AddMesh(scene, BuiltinAssets::CubeMesh, c_SecondWorld, glm::vec3(2.0f, 0.0f, 0.0f), "SecondWorld");
 		const Ref<AssetManagerBase> assets = manager;
 		UpdateMirror(gpu, scene, assets);
 		RenderScene& renderScene = RenderScene::Get(scene);
@@ -770,6 +770,19 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		UpdateMirror(gpu, scene, assets);
 		CHECK(mirror.GetMaterialData(secondSlot)->UVTransform.x == 3.0f);
 		CHECK(checkListed(secondSlot) == secondIndex);
+		CheckTables(gpu, mirror);
+
+		// The last entity drawing it goes: its slot is let go, and so is its entry, which the next box-world material takes.
+		scene.DestroyEntity(secondEntity);
+		UpdateMirror(gpu, scene, assets);
+		REQUIRE(renderScene.FindMaterialSlot(c_SecondWorld) == RenderScene::c_InvalidIndex);
+		CHECK(mirror.GetBoxWorldSlots()[secondIndex] == RenderSceneGPU::c_NoBoxWorldSlot);
+		AddMesh(scene, BuiltinAssets::CubeMesh, c_SecondWorld, glm::vec3(4.0f, 0.0f, 0.0f), "SecondWorld again");
+		UpdateMirror(gpu, scene, assets);
+		const uint32_t againSlot = renderScene.FindMaterialSlot(c_SecondWorld);
+		REQUIRE(againSlot < mirror.GetMaterialSlotCount());
+		CHECK(checkListed(againSlot) == secondIndex);
+		CHECK(mirror.GetBoxWorldSlots().size() == 2);
 		CheckTables(gpu, mirror);
 
 		AssetManager::SetActive(nullptr);

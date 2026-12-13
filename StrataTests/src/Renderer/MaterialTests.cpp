@@ -5,6 +5,7 @@
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
+#include "Strata/Renderer/SceneDrawKey.h"
 #include "Strata/Renderer/TextureTable.h"
 
 #include <glm/glm.hpp>
@@ -466,10 +467,18 @@ TEST_SUITE("Renderer.Material")
 		// The shader's sum (Include/MaterialTextures.slang, GetMaterialUV) in float: the camera-relative position's tiles plus
 		// the camera's offset into its tiles, against the point's world position in tiles in double. Within 3 m of a camera near
 		// the origin and 20 km from it, at up to 2 tiles per meter of a 1024-texel texture (2048 texels per meter), it lands
-		// within a thousandth of a texel; the camera's tiles added in float miss by texels.
+		// within a thousandth of a texel, for each of the offset's four parts (the camera's X at the tiling's u, its Y at v, its Z
+		// at u and at v); the camera's tiles added in float miss by texels.
 		constexpr double c_Texels = 1024.0;
 		const auto wrap = [](double difference) { return difference - std::round(difference); };
-		const auto worstError = [&](float cameraBase, bool naive)
+		struct Part
+		{
+			int Axis;      // The camera's axis
+			int Tiling;    // The tiling's component (0: u, 1: v)
+			int Component; // Of the offset
+		};
+		constexpr std::array<Part, 4> c_Parts = { { { 0, 0, 0 }, { 1, 1, 1 }, { 2, 0, 2 }, { 2, 1, 3 } } };
+		const auto worstError = [&](const Part& part, float cameraBase, bool naive)
 		{
 			double worst = 0.0;
 			for (const float tiling : { 0.25f, 1.0f, 1.7f, 2.0f })
@@ -477,24 +486,35 @@ TEST_SUITE("Renderer.Material")
 				for (const float cameraStep : { 0.375f, -2.125f, 7.5f })
 				{
 					const float camera = cameraBase + cameraStep;
-					const RenderData::BoxWorldOffset cameraOffset = MaterialGPU::GetBoxWorldOffset(glm::vec3(camera, 0.0f, 0.0f), glm::vec2(tiling, 1.0f));
+					glm::vec3 position(0.0f);
+					position[part.Axis] = camera;
+					glm::vec2 tilings(0.5f, 0.75f);
+					tilings[part.Tiling] = tiling;
+					const float cameraOffset = MaterialGPU::GetBoxWorldOffset(position, tilings)[part.Component];
 					for (float relative = -3.0f; relative <= 3.0f; relative += 0.0625f + 1.0f / 1024.0f)
 					{
-						const float u = naive ? (relative + camera + 0.5f) * tiling + 0.25f : ((relative + 0.5f) * tiling + 0.25f) + cameraOffset.x;
-						const double exact = (static_cast<double>(camera) + static_cast<double>(relative) + 0.5) * static_cast<double>(tiling) + 0.25;
+						const float u = naive ? (relative + camera) * tiling + 0.25f : (relative * tiling + 0.25f) + cameraOffset;
+						const double exact = (static_cast<double>(camera) + static_cast<double>(relative)) * static_cast<double>(tiling) + 0.25;
 						worst = std::max(worst, std::abs(wrap(static_cast<double>(u) - exact)) * c_Texels);
 					}
 				}
 			}
 			return worst;
 		};
-		const double origin = worstError(0.0f, false);
-		const double far = worstError(20'000.0f, false);
-		const double naive = worstError(20'000.0f, true);
-		MESSAGE("Worst error near the origin: ", origin, " texels; 20 km away: ", far, "; in float without the offset: ", naive);
-		CHECK(origin <= 1e-3);
-		CHECK(far <= 1e-3);
-		CHECK(naive > 0.1);
+		for (const Part& part : c_Parts)
+		{
+			CAPTURE(part.Component);
+			const double origin = worstError(part, 0.0f, false);
+			const double far = worstError(part, 20'000.0f, false);
+			const double farBelow = worstError(part, -20'000.0f, false);
+			const double naive = worstError(part, 20'000.0f, true);
+			MESSAGE("Offset part ", part.Component, ": worst error near the origin ", origin, " texels; 20 km away ", far, " and ", farBelow,
+				"; in float without the offset ", naive);
+			CHECK(origin <= 1e-3);
+			CHECK(far <= 1e-3);
+			CHECK(farBelow <= 1e-3);
+			CHECK(naive > 0.1);
+		}
 
 		// A fraction always in [0, 1), and 0 for what is not finite.
 		const RenderData::BoxWorldOffset offset = MaterialGPU::GetBoxWorldOffset(glm::vec3(-19'999.875f, 3.5f, 12'345.5f), glm::vec2(0.3f, 2.0f));
@@ -563,5 +583,28 @@ TEST_SUITE("Renderer.Material")
 		CHECK(specular->GetInactiveReason(&surface).empty());
 		surface.Unlit = true;
 		CHECK_FALSE(specular->GetInactiveReason(&surface).empty());
+	}
+
+	TEST_CASE("The CPU sort key orders the box projection with the pipeline state, above the mesh")
+	{
+		// Draws sorted by key: every mesh's mesh-projected draws come before any box-projected one, so the CPU path binds the
+		// box pipelines once per pass however box and mesh materials mix over meshes.
+		std::vector<uint64_t> keys;
+		for (uint32_t mesh = 0; mesh < 4; mesh++)
+			for (const bool box : { false, true })
+				keys.push_back(SceneDrawKey::Make(0, false, false, false, false, box, mesh, 0, 0, mesh));
+		std::sort(keys.begin(), keys.end());
+		const auto isBox = [](uint64_t key) { return ((key >> SceneDrawKey::c_BoxProjectedShift) & 1u) != 0; };
+		CHECK(std::is_partitioned(keys.begin(), keys.end(), [&](uint64_t key) { return !isBox(key); }));
+		// The rest of the pipeline state still outranks it, and every field keeps its own value.
+		CHECK(SceneDrawKey::Make(0, false, false, false, true, false, 0, 0, 0, 0) > SceneDrawKey::Make(0, false, false, false, false, true, 0, 0, 0, 0));
+		const uint64_t key = SceneDrawKey::Make(5, true, true, true, true, true, (1u << SceneDrawKey::c_MeshBits) - 1, SceneDrawKey::c_MaxSubmeshes - 1,
+			SceneDrawKey::c_MaxLODs - 1, 0xFFFFu);
+		CHECK((key >> SceneDrawKey::c_CascadeShift) == 5u);
+		CHECK(isBox(key));
+		CHECK(((key >> SceneDrawKey::c_MeshShift) & ((1ull << SceneDrawKey::c_MeshBits) - 1)) == (1u << SceneDrawKey::c_MeshBits) - 1);
+		CHECK(((key >> SceneDrawKey::c_SubmeshShift) & ((1ull << SceneDrawKey::c_SubmeshBits) - 1)) == SceneDrawKey::c_MaxSubmeshes - 1);
+		CHECK(((key >> SceneDrawKey::c_LODShift) & ((1ull << SceneDrawKey::c_LODBits) - 1)) == SceneDrawKey::c_MaxLODs - 1);
+		CHECK((key & 0xFFFFu) == 0xFFFFu);
 	}
 }

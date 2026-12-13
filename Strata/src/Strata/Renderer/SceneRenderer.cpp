@@ -2642,11 +2642,14 @@ namespace Strata
 			desc.bindingLayouts.push_back(m_ShadowPushLayout);
 		if (key.PassType == Pass::Wireframe)
 			desc.bindingLayouts.push_back(m_WireframePushLayout);
-		// Front faces are counter-clockwise; a mirroring transform reverses the winding on screen, and so do the back faces' passes
-		// (they cull the front faces).
-		desc.renderState.rasterState.setFrontCounterClockwise(key.Mirrored == backFacePass);
+		// Front faces are counter-clockwise; a mirroring transform reverses the winding on screen. The back faces' passes cull the
+		// front faces instead of reversing the winding, so a pixel shader's facing stays the triangle's own (GetMaterialUV's box
+		// projection takes the face's side from it).
+		desc.renderState.rasterState.setFrontCounterClockwise(!key.Mirrored);
 		if (key.DoubleSided)
 			desc.renderState.rasterState.setCullNone();
+		else if (backFacePass)
+			desc.renderState.rasterState.setCullFront();
 		else
 			desc.renderState.rasterState.setCullBack();
 
