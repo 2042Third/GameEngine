@@ -6,6 +6,27 @@ while the game plays. This guide is for people writing scripts in the editor. Th
 [strata-scripting skill](../../.claude/skills/strata-scripting/SKILL.md) has recipes (movement, character controllers,
 gamepads, save files), and [Architecture.md](../Architecture.md) ("Scripting") explains how the engine runs them.
 
+## Start from the First Person kit
+
+A first-person game need not begin with its controller and menus. In the launcher, **Open Sample > First Person Kit**
+copies a project that has them, written as scripts you can read and change:
+
+- **The player** (`Prefabs/Player.stprefab`, `Scripts/FirstPersonPlayer.cpp`): walking, running, jumping, looking with
+  the mouse or the right stick, and respawning when it falls or presses R. Its fields (Inspector, Script section) tune
+  it: `WalkSpeed`, `RunSpeed`, `JumpSpeed`, `LookDegreesPerPixel`, `InteractDistance`, `MaxCarryMass`, `ThrowSpeed`...
+- **Interaction**: E (the gamepad's X) uses what the crosshair is on, and the hint under it names the control as the
+  player bound it. Light bodies are carried in front of the camera and thrown with the left mouse button; a `Door` opens
+  and closes on its hinge; a `Lever` unlocks the door its `Door` field names. A script of your own can join in the same
+  way: give it a prompt and a use, and call them where `FirstPersonPlayer::Interact` calls the door's.
+- **Menus** (`Prefabs/Menus/`): a main menu, a pause menu (Esc or Start) and a settings menu with the graphics preset,
+  volume, mouse and gamepad sensitivity, inverted look and rebinding of Jump, Run, Interact and Throw (the gamepad's
+  bindings stay as they are). Drop them into your scenes; the pause and main menus open the scene's "Settings Menu", and
+  their `MainMenuScene` and `FirstScene` fields name the scenes they load.
+
+The controls are the project's input actions (the Gameplay map) and the player's body and what it carries use the
+collision layers Player and Held (**Project Settings > Collision Layers**): keep them when you build your own level.
+The sample's `README.md` lists every file and what it shows.
+
 ## Create a script
 
 **Scripts > New Script...** asks for a class name and writes `Scripts/<Class>.cpp` in the project:

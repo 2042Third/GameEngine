@@ -18,9 +18,9 @@ design and links to the code that implements it.
 
 Guides for people making games in the editor:
 
-- [Manual/Scripting.md](Manual/Scripting.md): creating, building, debugging and hot-reloading scripts, the Problems
-  panel, crash reports with file and line, opening scripts in an IDE (CMake presets for IntelliSense) and attaching a
-  debugger.
+- [Manual/Scripting.md](Manual/Scripting.md): starting from the First Person kit, creating, building, debugging and
+  hot-reloading scripts, the Problems panel, crash reports with file and line, opening scripts in an IDE (CMake presets
+  for IntelliSense) and attaching a debugger.
 - [Manual/Worlds.md](Manual/Worlds.md): worlds of streamed cells: layers, editing by cell, the cell map, saving,
   cooking, playing and exporting, streaming sources and the script API, and their limits.
 - [Manual/Animation.md](Manual/Animation.md): a character's animation graph in the editor: parameters, clip setups and
@@ -129,6 +129,10 @@ Each sample is a project with its `README.md` (what it shows, controls, how it w
   on joints) to fly through: stacks, dominoes, a ball pit, a goal, ghosts on their own collision layer, a ramp and
   joints (a self-closing door, a door a pressure plate lifts, a lever that opens a sliding gate, a chain lamp); shots,
   grabbing and a tool panel.
+- [Samples/FirstPerson](../Samples/FirstPerson/): the First Person Kit, a start for first-person games: a player who
+  walks, runs, jumps, looks with the mouse or a gamepad, carries and throws crates (`Physics::Grab`), a lever that unlocks
+  a hinged door, a room lit by a Room Probe, and main, pause and settings menus (graphics preset, volume, sensitivities,
+  rebinding) as prefabs.
 - [Samples/Tetris](../Samples/Tetris/): a complete game an AI agent made through editor commands only (`Tetris.stproj`,
   `Assets/` with `.meta` files, C++ scripts in `Scripts/`). Open a copy of it from the launcher (Open Sample, or
   `project.openSample`) and press Play, which builds its scripts first; `StrataEditor --project Samples/Tetris` opens
