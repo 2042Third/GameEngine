@@ -441,7 +441,7 @@ namespace Strata
 				// Light ranges only for the selection: the spheres of many lights would cover the scene.
 				gizmos.AllLightRanges = false;
 				gizmos.LightRangeEntities = m_Outlined;
-				// Every joint's anchor, and the whole gizmo of the selection's joints and of the joints of selected bodies.
+				// Every joint's anchor (muted), and the whole gizmo of the selection's joints and of the joints of selected bodies.
 				gizmos.AllJoints = false;
 				gizmos.JointEntities = m_Outlined;
 				// Shapes out of view or far away are left out; small ones become icons.
@@ -455,6 +455,7 @@ namespace Strata
 				gizmoView.Orthographic = view.Camera.Orthographic;
 				gizmoView.ViewportHeight = static_cast<float>(size.y);
 				gizmos.View = gizmoView;
+				gizmos.IconPixels *= std::clamp(colors.GizmoScale, 0.5f, 4.0f);
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
 			}
 			if (settings.CellBounds)

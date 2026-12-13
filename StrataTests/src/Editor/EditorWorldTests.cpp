@@ -191,6 +191,14 @@ TEST_SUITE("Editor.World")
 		editor.Frames(1);
 	}
 
+	TEST_CASE("The scene views draw gizmo icons and joint markers at the interface's scale")
+	{
+		ImGuiHarness::Specification specification;
+		specification.ContentScale = 1.5f;
+		PhysicsEditor editor(1, specification);
+		CHECK(editor.Context().GetViewport().GetToolSettings().GizmoScale == doctest::Approx(1.5f));
+	}
+
 	TEST_CASE("physics.setDetailedStats has every step read box3d's counters, and the Streaming panel's check box runs it")
 	{
 		PhysicsEditor editor(4);

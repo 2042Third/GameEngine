@@ -47,6 +47,35 @@ namespace Strata
 			return true;
 		}
 
+		// A dynamic body whose center of mass is moved (CenterOfMassOffset) shows where it is, with the colliders, so the offset
+		// is not tuned blind.
+		bool CenterOfMassGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
+		{
+			const RigidBodyComponent& rigidBody = *static_cast<const RigidBodyComponent*>(context.Component);
+			const glm::vec3& offset = rigidBody.CenterOfMassOffset;
+			if (rigidBody.Type != RigidBodyType::Dynamic || offset == glm::vec3(0.0f) || !std::isfinite(offset.x) || !std::isfinite(offset.y)
+				|| !std::isfinite(offset.z))
+			{
+				return false;
+			}
+			glm::vec3 translation(0.0f);
+			glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+			glm::vec3 scale(1.0f);
+			if (!Math::DecomposeTransform(context.World, translation, rotation, scale))
+				return false;
+			// Body space has no scale: the offset is in meters, turned with the body.
+			const glm::vec3 center = translation + rotation * offset;
+			ComponentGizmoShape* point = outShapes.Add(ComponentGizmoShape::Kind::Point);
+			ComponentGizmoShape* line = outShapes.Add(ComponentGizmoShape::Kind::Segment);
+			if (!point || !line)
+				return false;
+			point->Transform = glm::translate(glm::mat4(1.0f), center);
+			point->Radius = 0.1f;
+			line->Start = translation;
+			line->End = center;
+			return true;
+		}
+
 		bool BoxColliderGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
 			const BoxColliderComponent& collider = *static_cast<const BoxColliderComponent*>(context.Component);
@@ -126,6 +155,7 @@ namespace Strata
 	void RegisterPhysicsComponents()
 	{
 		ComponentRegistry::Register<RigidBodyComponent>("RigidBody")
+			.Gizmo(ComponentGizmoGroup::Collider, CenterOfMassGizmo)
 			.DisplayName("Rigid Body")
 			.Category("Physics")
 			.EnumProperty("Type", &RigidBodyComponent::Type, { { "Static", 0 }, { "Dynamic", 1 }, { "Kinematic", 2 } })

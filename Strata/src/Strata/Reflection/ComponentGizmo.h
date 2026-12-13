@@ -37,7 +37,8 @@ namespace Strata
 			Arrow,      // A line from Start to End with a head at End
 			Cone,       // A cone from its apex at Transform's origin around its Y axis, HalfAngle wide (radians, up to pi), its
 			            // sides Radius long
-			Point       // A marker at Transform's origin: a few pixels across in a view, Radius across without one
+			Point,      // A mark at Transform's origin: half an icon across in a view, Radius across without one
+			Marker      // Where something is (a joint's anchor): an icon across in a view, Radius across without one
 		};
 
 		// Which of its group's colors a shape takes (SceneGizmoSettings).
@@ -45,7 +46,8 @@ namespace Strata
 		{
 			Primary,   // The group's color (colliders: ColliderColor; joints: JointColor)
 			Secondary, // A second color, to tell two related shapes apart (joints: the line to body B)
-			Warning    // Something is wrong (joints: broken, or waiting for their bodies while playing)
+			Warning,   // Something is wrong (joints: broken, or one that cannot be simulated as it is set up)
+			Muted      // Present but not in focus (joints: the anchors of joints not selected, disabled joints, joints waiting)
 		};
 
 		Kind Type = Kind::Box;
@@ -92,6 +94,9 @@ namespace Strata
 		// Whether the settings ask for the entity's whole gizmo (joint gizmos: the listed entities, or every entity), rather
 		// than its marker.
 		virtual bool IsDetailed(entt::entity entity) const = 0;
+		// Whether shapes within the sphere can show in the view (always true without one): a gizmo whose every shape lies in
+		// it can skip the work of filling them.
+		virtual bool IsInView(const glm::vec3& center, float radius) const = 0;
 	};
 
 	// The component a gizmo function draws: `Component` (of the type it was registered for) on `Entity`, whose world

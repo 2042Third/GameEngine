@@ -24,9 +24,20 @@ namespace Strata
 		constexpr float c_MinGizmoSize = 0.15f; // Meters: the arcs and axes of joints between small bodies
 		constexpr float c_MaxGizmoSize = 1.0f;
 		constexpr float c_DefaultGizmoSize = 0.5f; // Without body B
+		constexpr float c_MinAxisLength = 0.25f;   // Meters each way: a main axis stays findable beside the move gizmo
 
-		// Where a joint is: its two frames (as PhysicsJointFrames) and its bodies, live while the scene's physics runs, from
-		// the scene's transforms otherwise.
+		// How a joint's gizmo looks: in its colors; muted (disabled, or waiting for its bodies while physics runs); in the
+		// warning color (set up so that physics cannot simulate it); or broken (the warning color and a cross at its anchor).
+		enum class JointLook : uint8_t
+		{
+			Normal,
+			Muted,
+			Warning,
+			Broken
+		};
+
+		// Where a joint is: its two frames (as PhysicsJointFrames) and its bodies, live while the scene's physics simulates it
+		// (Live), from the scene's transforms otherwise; whether its whole gizmo shows, and how it looks.
 		struct JointPose
 		{
 			glm::vec3 PositionA = glm::vec3(0.0f);
@@ -35,7 +46,9 @@ namespace Strata
 			glm::quat RotationB = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 			entt::entity BodyA = entt::null;
 			entt::entity BodyB = entt::null;
-			bool Warning = false; // Broken, or waiting for its bodies while physics runs
+			bool Live = false;
+			bool Detailed = false;
+			JointLook Look = JointLook::Normal;
 		};
 
 		bool IsFiniteVector(const glm::vec3& value)
@@ -106,8 +119,28 @@ namespace Strata
 			return translation;
 		}
 
+		bool IsDynamicBody(const entt::registry& registry, entt::entity body)
+		{
+			const RigidBodyComponent* rigidBody = body != entt::null ? registry.try_get<RigidBodyComponent>(body) : nullptr;
+			return rigidBody && rigidBody->Type == RigidBodyType::Dynamic;
+		}
+
+		// Whether physics would refuse the joint as it is set up (PhysicsWorld reports these): a reference to a missing entity or
+		// to one without a body, no Body B, the same body twice, or no dynamic body. Seen in the editor before anything runs.
+		template<typename T>
+		bool HasSetupProblem(const ComponentGizmoContext& context, const T& joint, entt::entity ownerA, entt::entity ownerB)
+		{
+			if (joint.BodyA.IsValid() && ownerA == entt::null)
+				return true;
+			if (ownerB == entt::null || ownerA == ownerB)
+				return true;
+			return !IsDynamicBody(context.Registry, ownerA) && !IsDynamicBody(context.Registry, ownerB);
+		}
+
 		// The joint's pose: live frames from the scene's physics when it simulates the joint, else the joint entity's pose
-		// (both frames, its scale left out) and the bodies its references name.
+		// (both frames, its scale left out) and the bodies its references name. False when nothing shows: a degenerate
+		// transform, or a joint that would show only its marker out of the view (so the many joints of a large scene cost the
+		// view's, not every joint's live reads).
 		template<typename T>
 		bool GetJointPose(const ComponentGizmoContext& context, const T& joint, JointPose& outPose)
 		{
@@ -118,6 +151,12 @@ namespace Strata
 			outPose.RotationB = outPose.RotationA;
 			outPose.BodyA = ResolveBody(context, joint.BodyA, false);
 			outPose.BodyB = ResolveBody(context, joint.BodyB, true);
+			const ComponentGizmoScene& scene = context.Scene;
+			outPose.Detailed = scene.IsDetailed(context.Entity) || scene.IsDetailed(outPose.BodyA) || scene.IsDetailed(outPose.BodyB);
+			if (!outPose.Detailed && !scene.IsInView(outPose.PositionA, c_MaxGizmoSize))
+				return false;
+			outPose.Look = !joint.Enabled ? JointLook::Muted
+				: HasSetupProblem(context, joint, outPose.BodyA, outPose.BodyB) ? JointLook::Warning : JointLook::Normal;
 
 			const PhysicsJointGizmoSource* source = context.Registry.ctx().find<PhysicsJointGizmoSource>();
 			if (!source || !source->System)
@@ -125,9 +164,13 @@ namespace Strata
 			const std::optional<PhysicsJointReading> reading = source->System->PeekJointState(context.Entity);
 			if (!reading)
 				return true;
-			outPose.Warning = reading->State == PhysicsJointState::Broken || reading->State == PhysicsJointState::Pending;
+			if (reading->State == PhysicsJointState::Broken)
+				outPose.Look = JointLook::Broken;
+			else if ((reading->State == PhysicsJointState::Pending || reading->State == PhysicsJointState::Disabled) && outPose.Look == JointLook::Normal)
+				outPose.Look = JointLook::Muted; // Waiting for its bodies, or out of the simulation
 			if (const std::optional<PhysicsJointFrames> frames = source->System->PeekJointFrames(context.Entity))
 			{
+				outPose.Live = true;
 				outPose.PositionA = frames->PositionA;
 				outPose.RotationA = frames->RotationA;
 				outPose.PositionB = frames->PositionB;
@@ -144,12 +187,12 @@ namespace Strata
 			return glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation);
 		}
 
-		// Adds shapes of a joint's gizmo in its shade (the warning color for a joint in trouble).
+		// Adds shapes of a joint's gizmo in its shades, or all in the look's (muted, warning).
 		class JointShapes
 		{
 		public:
-			JointShapes(ComponentGizmoShapes& shapes, bool warning)
-				: m_Shapes(shapes), m_Warning(warning)
+			JointShapes(ComponentGizmoShapes& shapes, JointLook look)
+				: m_Shapes(shapes), m_Look(look)
 			{
 			}
 
@@ -160,6 +203,25 @@ namespace Strata
 					shape->Start = start;
 					shape->End = end;
 				}
+			}
+
+			// The anchor: an icon-sized diamond in a view. A joint whose whole gizmo is not asked for shows only this, muted.
+			void Marker(const glm::vec3& position, float size, ComponentGizmoShape::Shade shade)
+			{
+				if (ComponentGizmoShape* shape = Add(ComponentGizmoShape::Kind::Marker, shade))
+				{
+					shape->Transform = glm::translate(glm::mat4(1.0f), position);
+					shape->Radius = size;
+				}
+			}
+
+			// A broken joint's cross in the plane of frame A's X and Z, so that the break does not rest on color alone.
+			void Cross(const glm::vec3& center, const glm::quat& frame, float size)
+			{
+				const glm::vec3 u = frame * glm::vec3(size, 0.0f, size);
+				const glm::vec3 v = frame * glm::vec3(size, 0.0f, -size);
+				Segment(center - u, center + u);
+				Segment(center - v, center + v);
 			}
 
 			void Arrow(const glm::vec3& start, const glm::vec3& end)
@@ -205,13 +267,19 @@ namespace Strata
 			ComponentGizmoShape* Add(ComponentGizmoShape::Kind kind, ComponentGizmoShape::Shade shade)
 			{
 				ComponentGizmoShape* shape = m_Shapes.Add(kind);
-				if (shape)
-					shape->Color = m_Warning ? ComponentGizmoShape::Shade::Warning : shade;
+				if (!shape)
+					return nullptr;
+				if (m_Look == JointLook::Warning || m_Look == JointLook::Broken)
+					shape->Color = ComponentGizmoShape::Shade::Warning;
+				else if (m_Look == JointLook::Muted)
+					shape->Color = ComponentGizmoShape::Shade::Muted;
+				else
+					shape->Color = shade;
 				return shape;
 			}
 		private:
 			ComponentGizmoShapes& m_Shapes;
-			bool m_Warning = false;
+			JointLook m_Look = JointLook::Normal;
 		};
 
 		// Finite values within a range for drawing (the component's values may be anything the user typed).
@@ -243,8 +311,10 @@ namespace Strata
 
 		void AddTypeShapes(const HingeJointComponent& joint, const TypeShapes& type, JointShapes& shapes)
 		{
+			// The axis through the anchor both ways, long enough to find beside the move gizmo.
 			const glm::vec3& anchor = type.Pose.PositionA;
-			shapes.Arrow(anchor, anchor + type.AxisY * type.Size);
+			const float axis = std::max(type.Size, c_MinAxisLength);
+			shapes.Arrow(anchor - type.AxisY * axis, anchor + type.AxisY * axis);
 			float lower = 0.0f;
 			float upper = 360.0f;
 			if (joint.UseLimits)
@@ -259,7 +329,8 @@ namespace Strata
 			const glm::vec3& anchor = type.Pose.PositionA;
 			if (!joint.UseLimits)
 			{
-				shapes.Arrow(anchor - type.AxisY * type.Size, anchor + type.AxisY * type.Size);
+				const float axis = std::max(type.Size, c_MinAxisLength);
+				shapes.Arrow(anchor - type.AxisY * axis, anchor + type.AxisY * axis);
 				return;
 			}
 			float lower = 0.0f;
@@ -277,7 +348,7 @@ namespace Strata
 		{
 			const glm::vec3& anchor = type.Pose.PositionA;
 			if (joint.UseConeLimit)
-				shapes.Cone(anchor, type.Pose.RotationA, type.Size, Clamped(joint.ConeAngle, 0.0f, 180.0f));
+				shapes.Cone(anchor, type.Pose.RotationA, type.Size, Clamped(joint.ConeAngle, 0.0f, 90.0f)); // Physics holds it within a quarter turn
 			else
 				shapes.Arrow(anchor, anchor + type.AxisY * type.Size);
 			if (joint.UseTwistLimit)
@@ -307,7 +378,7 @@ namespace Strata
 				shapes.Arc(anchor, type.Pose.RotationA, type.Size * 0.75f, lowerSteering, upperSteering);
 			}
 			// The axle, through the wheel's frame: it turns with the steering.
-			const glm::vec3 axle = type.Pose.RotationB * glm::vec3(type.Size * 0.5f, 0.0f, 0.0f);
+			const glm::vec3 axle = type.Pose.RotationB * glm::vec3(std::max(type.Size * 0.5f, c_MinAxisLength), 0.0f, 0.0f);
 			shapes.Segment(type.Pose.PositionB - axle, type.Pose.PositionB + axle, ComponentGizmoShape::Shade::Secondary);
 		}
 
@@ -321,6 +392,14 @@ namespace Strata
 			shapes.Segment(anchor, anchor + type.AxisZ * length);
 		}
 
+		// The marker at the anchor (a cross too for a broken joint): all that shows of a joint whose whole gizmo is not asked for.
+		void AddMarker(const JointPose& pose, float size, JointShapes& shapes)
+		{
+			shapes.Marker(pose.PositionA, size * 0.2f, pose.Detailed ? ComponentGizmoShape::Shade::Primary : ComponentGizmoShape::Shade::Muted);
+			if (pose.Look == JointLook::Broken)
+				shapes.Cross(pose.PositionA, pose.RotationA, size * 0.3f);
+		}
+
 		template<typename T>
 		bool JointGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
@@ -328,12 +407,11 @@ namespace Strata
 			JointPose pose;
 			if (!GetJointPose(context, joint, pose))
 				return false;
-			JointShapes shapes(outShapes, pose.Warning);
+			JointShapes shapes(outShapes, pose.Look);
 			const std::optional<glm::vec3> centerB = GetBodyCenter(context.Registry, pose.BodyB);
 			const float size = centerB ? std::clamp(glm::length(*centerB - pose.PositionA) * 0.5f, c_MinGizmoSize, c_MaxGizmoSize) : c_DefaultGizmoSize;
-			shapes.Point(pose.PositionA, size * 0.2f);
-			const ComponentGizmoScene& scene = context.Scene;
-			if (!scene.IsDetailed(context.Entity) && !scene.IsDetailed(pose.BodyA) && !scene.IsDetailed(pose.BodyB))
+			AddMarker(pose, size, shapes);
+			if (!pose.Detailed)
 				return true;
 
 			// What it connects: a line to each body's center of mass, body B's in the second shade.
@@ -355,9 +433,7 @@ namespace Strata
 			if (!GetJointPose(context, joint, pose))
 				return false;
 			// Without live frames, anchor B is AnchorB on body B as the scene places it (unscaled, as physics reads it).
-			const PhysicsJointGizmoSource* source = context.Registry.ctx().find<PhysicsJointGizmoSource>();
-			const bool live = source && source->System && source->System->PeekJointFrames(context.Entity).has_value();
-			if (!live && pose.BodyB != entt::null)
+			if (!pose.Live && pose.BodyB != entt::null)
 			{
 				if (const WorldTransformComponent* world = context.Registry.try_get<WorldTransformComponent>(pose.BodyB))
 				{
@@ -368,12 +444,11 @@ namespace Strata
 						pose.PositionB = translation + rotation * joint.AnchorB;
 				}
 			}
-			JointShapes shapes(outShapes, pose.Warning);
+			JointShapes shapes(outShapes, pose.Look);
 			const float distance = glm::length(pose.PositionB - pose.PositionA);
 			const float size = std::clamp(distance * 0.5f, c_MinGizmoSize, c_MaxGizmoSize);
-			shapes.Point(pose.PositionA, size * 0.2f);
-			const ComponentGizmoScene& scene = context.Scene;
-			if (!scene.IsDetailed(context.Entity) && !scene.IsDetailed(pose.BodyA) && !scene.IsDetailed(pose.BodyB))
+			AddMarker(pose, size, shapes);
+			if (!pose.Detailed)
 				return true;
 			if (const std::optional<glm::vec3> centerA = GetBodyCenter(context.Registry, pose.BodyA))
 				shapes.Segment(pose.PositionA, *centerA);
