@@ -672,6 +672,34 @@ TEST_SUITE("GPU.VFX.Render")
 			CHECK(open > 1.0f);
 			CHECK(shadowed < 0.05f * open);
 		}
+
+		SUBCASE("A particle larger than the roof over it takes no sun past the roof's edges")
+		{
+			// Smoke in a hut: a 3 m quad under a 2 m roof 1.1 m above its center. Its corners lie outside the roof's shadow, so
+			// visibility sampled there would light the particle through the walls; what is seen of it lies under the roof.
+			const glm::vec3 sunDirection = glm::normalize(glm::vec3(0.0f, -1.0f, -0.2f));
+			auto render = [&](bool roofed)
+			{
+				ParticleScene particles(MakeEffect(lit));
+				AddSun(particles.SceneData, sunDirection, 10.0f, true);
+				if (roofed)
+				{
+					Entity roof = AddMesh(particles.SceneData, BuiltinAssets::CubeMesh, assets.AddMaterial(MaterialProperties()), glm::vec3(0.0f, 1.2f, 0.0f), "Roof");
+					roof.GetComponent<TransformComponent>().Scale = glm::vec3(2.0f, 0.2f, 2.0f);
+					roof.MarkModified<TransformComponent>();
+				}
+				particles.Add(glm::vec3(0.0f), 3.0f, glm::vec4(1.0f));
+				ScopedSimulation simulation(particles.Simulation);
+				SceneRenderer renderer(ExactSpecification());
+				renderer.SetViewportSize(c_Size, c_Size);
+				const SceneCamera view = LookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f));
+				return RenderSettledHDR(renderer, particles.SceneData, view).At(c_Size / 2, c_Size / 2).r;
+			};
+			const float open = render(false);
+			const float roofed = render(true);
+			CHECK(open > 1.0f);
+			CHECK(roofed < 0.05f * open);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

@@ -22,8 +22,9 @@
 // fog(c) = c * (fog(1) - fog(0)) + fog(0). Lit particles also get the ambient cube (the reflection probes' and the sky's
 // irradiance, or the constant ambient, joined with global illumination's field as the forward pass joins it where the frame
 // has one, times the emitter's AmbientScale; and the point, spot and rect lights of the cluster at its center, each with its
-// shadow) and the sun's visibility at the quad's corners (SampleDirectionalShadow with the normal toward the sun). A rect
-// light counts as a point at its center whose intensity is its luminance times its area, toward the side its face lights.
+// shadow) and the sun's visibility toward the quad's corners, inside what is seen of it and never farther than
+// c_SunSampleReach from its center (SampleDirectionalShadow with the normal toward the sun). A rect light counts as a point at
+// its center whose intensity is its luminance times its area, toward the side its face lights.
 // The field is read at cascade 0's probes (Include/GIField.slang without the near probes: one value per particle, not per
 // pixel); in frames without it the branch is never taken and the light is today's.
 
@@ -57,6 +58,18 @@ float2 GetPixel(float3 relativePosition)
 float GetViewDepth(float3 relativePosition)
 {
 	return -mul(u_Frame.View, float4(relativePosition, 1.0)).z;
+}
+
+// The farthest from a particle's center (meters) the sun's visibility is sampled along each of its axes, and the share of the
+// half axis inside which it is: the soft dot's coverage falls below a quarter at 0.7 of it.
+static const float c_SunSampleReach = 0.35;
+static const float c_SunSampleShare = 0.5;
+
+// The offset along a quad's half axis at which the sun's visibility is sampled.
+float3 GetSunSampleOffset(float3 halfAxis)
+{
+	float halfLength = length(halfAxis);
+	return halfLength > 1e-6 ? halfAxis * (min(halfLength * c_SunSampleShare, c_SunSampleReach) / halfLength) : float3(0.0);
 }
 
 [numthreads(ST_PARTICLE_LIGHT_GROUP, 1, 1)]
@@ -141,15 +154,19 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			}
 		}
 
-		// The sun's visibility at the corners, which the pixel shader interpolates across the quad.
+		// The sun's visibility toward the corners, which the pixel shader interpolates across the quad. Sampled inside what is
+		// seen of the particle (a soft dot or a puff covers the inner half of its quad), at most c_SunSampleReach from its
+		// center: the corners of a large quad reach through walls and roofs, and smoke in a closed room would take the sun.
 		if (u_Frame.DirectionalLightDirection.w > 0.0 && u_Frame.ShadowParams.w > 0.0)
 		{
 			float3 toSun = -u_Frame.DirectionalLightDirection.xyz;
+			float3 reachX = GetSunSampleOffset(quad.AxisX);
+			float3 reachY = GetSunSampleOffset(quad.AxisY);
 			float4 visibility;
 			for (uint corner = 0u; corner < 4u; corner++)
 			{
 				float2 sign = float2((corner & 1u) != 0u ? 1.0 : -1.0, (corner & 2u) != 0u ? 1.0 : -1.0);
-				float3 position = quad.Center + quad.AxisX * sign.x + quad.AxisY * sign.y;
+				float3 position = quad.Center + reachX * sign.x + reachY * sign.y;
 				visibility[corner] = SampleDirectionalShadow(position, toSun, GetViewDepth(position), GetPixel(position));
 			}
 			values.Sun = visibility;

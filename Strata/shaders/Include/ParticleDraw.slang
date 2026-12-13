@@ -56,10 +56,10 @@ StructuredBuffer<float> u_ParticleCurves : register(t76, space2);
 StructuredBuffer<float4> u_ParticleParameters : register(t77, space2);
 StructuredBuffer<float4> u_ParticleGradients : register(t83, space2); // ParticleSceneBuffers::Gradients (color rows)
 
-// A drawn particle's lighting (Light.comp writes one per drawn particle, the vertex shader reads it): the ambient cube's six
-// faces (+X, -X, +Y, -Y, +Z, -Z; RGB halves, irradiance over pi as surfaces take it), the sun's visibility at the quad's four
-// corners (unorm8: -X-Y, +X-Y, -X+Y, +X+Y), and the fog between it and the camera: what reaches the camera of a radiance c is
-// c * Transmittance + Inscattering (RGB halves).
+// A drawn particle's lighting (Light.comp writes one per drawn particle, the vertex shader reads it): the ambient
+// cube's six faces (+X, -X, +Y, -Y, +Z, -Z; RGB halves, irradiance over pi as surfaces take it), the sun's visibility
+// at the quad's four corners, sampled inside the drawn particle (unorm8: -X-Y, +X-Y, -X+Y, +X+Y), and the fog between
+// it and the camera: what reaches the camera of a radiance c is c * Transmittance + Inscattering (RGB halves).
 struct ParticleLighting
 {
 	uint4 Data0; // Ambient faces 0-1 (x: +X rg, y: +X b and -X r, z: -X gb, w: +Y rg)

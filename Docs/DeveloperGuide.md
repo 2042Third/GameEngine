@@ -4013,9 +4013,10 @@ the simulation, the renderer, the editor and scripts build on.
     `VFX/ParticleLight.comp`, which lights each lit particle once (`Include/ParticleLighting.slang`: an ambient cube of
     the probes' irradiance or the sky, joined with global illumination's field at cascade 0 in frames that have one,
     times `AmbientScale`; the clustered point, spot and rect lights with their shadows, a rect light as a point of its
-    luminance times its area toward its lit side; the sun's visibility at the quad's four corners through
-    `SampleDirectionalShadow`, through wrapped diffuse and a Henyey-Greenstein lobe that peaks when the camera looks
-    toward the sun through the particle; height fog and aerial perspective at the particle).
+    luminance times its area toward its lit side; the sun's visibility toward the quad's four corners, sampled inside the
+    drawn dot and at most `c_SunSampleReach` (0.35 m) from the center so that large smoke quads never reach past walls
+    and roofs into the sun, through `SampleDirectionalShadow`, through wrapped diffuse and a Henyey-Greenstein lobe that
+    peaks when the camera looks toward the sun through the particle; height fog and aerial perspective at the particle).
   - `DrawTranslucent` (stage `GPU.EffectsDraw`): one indirect draw of six vertices per particle, placed with the
     unjittered view-projection (particles look alike with TAA on and off), premultiplied (`One`, `InvSrcAlpha`): a `Blend`
     of 0 is alpha blending, 1 additive. The HDR target's alpha takes the coverage (`Zero`, `InvSrcAlpha`) as the blended
