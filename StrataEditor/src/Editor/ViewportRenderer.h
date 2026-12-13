@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,7 @@ namespace Strata
 	class EditorContext;
 	class PlacementPreview;
 	class Scene;
+	struct SceneGizmoSettings;
 	struct ViewportSettings;
 
 	// The camera a viewport image is rendered from, chosen by ResolveViewportView.
@@ -82,6 +84,12 @@ namespace Strata
 	// through.
 	// `slot`: the view (1 to 4; 0: the active one), whose settings and camera it reads.
 	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio, uint32_t slot = 0);
+
+	// The scene gizmos a view's settings ask for, before the view's camera and icon size are set: the colliders of every
+	// entity with All Colliders, else of the outlined entities (the selection's subtrees, sorted by handle); the outlined
+	// entities' light ranges; with Joints (ViewportSettings::ShowJoints) every joint's anchor, and the whole gizmo of the
+	// outlined joints and of the joints of outlined bodies.
+	SceneGizmoSettings MakeViewGizmoSettings(const ViewportSettings& settings, std::span<const Entity> outlined);
 
 	class ViewportRenderer;
 

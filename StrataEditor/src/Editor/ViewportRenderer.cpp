@@ -85,6 +85,21 @@ namespace Strata
 		GridFadeDistance = std::max(c_MinGridFadeDistance, c_GridFadePerDistance * camera.GetDistance());
 	}
 
+	SceneGizmoSettings MakeViewGizmoSettings(const ViewportSettings& settings, std::span<const Entity> outlined)
+	{
+		SceneGizmoSettings gizmos;
+		gizmos.AllColliders = settings.AllColliders;
+		gizmos.ColliderEntities = outlined;
+		// Light ranges only for the selection: the spheres of many lights would cover the scene.
+		gizmos.AllLightRanges = false;
+		gizmos.LightRangeEntities = outlined;
+		// Every joint's anchor (muted), and the whole gizmo of the selection's joints and of the joints of selected bodies.
+		gizmos.Joints = settings.ShowJoints;
+		gizmos.AllJoints = false;
+		gizmos.JointEntities = outlined;
+		return gizmos;
+	}
+
 	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio, uint32_t slot)
 	{
 		const EditorViewport& viewport = context.GetViewport();
@@ -434,17 +449,8 @@ namespace Strata
 			{
 				// The shapes read the cached world transforms.
 				scene->UpdateWorldTransforms();
-				SceneGizmoSettings gizmos;
+				SceneGizmoSettings gizmos = MakeViewGizmoSettings(settings, m_Outlined);
 				gizmos.CameraAspectRatio = static_cast<float>(size.x) / static_cast<float>(size.y);
-				gizmos.AllColliders = settings.AllColliders;
-				gizmos.ColliderEntities = m_Outlined;
-				// Light ranges only for the selection: the spheres of many lights would cover the scene.
-				gizmos.AllLightRanges = false;
-				gizmos.LightRangeEntities = m_Outlined;
-				// Every joint's anchor (muted), and the whole gizmo of the selection's joints and of the joints of selected bodies.
-				gizmos.Joints = settings.ShowJoints;
-				gizmos.AllJoints = false;
-				gizmos.JointEntities = m_Outlined;
 				// Shapes out of view or far away are left out; small ones become icons.
 				const glm::mat4 inverseView = glm::inverse(view.Camera.View);
 				SceneGizmoView gizmoView;

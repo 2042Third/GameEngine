@@ -140,6 +140,22 @@ TEST_SUITE("Physics.Joints.Gizmos")
 		CHECK(Draw(debugDraw, scene, settings).empty());
 	}
 
+	TEST_CASE("Joints off (a view's Joints overlay) draws no joint, listed or not")
+	{
+		Scene scene("Joints off");
+		Door door = CreateDoor(scene);
+		DebugDraw debugDraw;
+		const std::vector<Entity> listed = { door.Hinge };
+		SceneGizmoSettings settings = JointSettings();
+		settings.JointEntities = listed;
+		REQUIRE_FALSE(Draw(debugDraw, scene, settings).empty());
+		settings.AllJoints = true;
+		REQUIRE_FALSE(Draw(debugDraw, scene, settings).empty());
+		settings.Joints = false;
+		CHECK(Draw(debugDraw, scene, settings).empty());
+		CHECK(debugDraw.GetLines(DebugDrawDepth::OnTop).empty());
+	}
+
 	TEST_CASE("While physics runs, a joint's gizmo follows its live frames, and a broken joint shows in the warning color with a cross")
 	{
 		Scene scene("Live joint gizmos");

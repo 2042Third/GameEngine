@@ -21,16 +21,19 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/SceneGizmos.h>
 #include <Strata/Renderer/VoxelClipmap.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/SceneSerializer.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace Strata;
 
@@ -1494,5 +1497,32 @@ TEST_SUITE("Editor.Viewport")
 		// Framed upright: the view's target is the arm's middle, a unit above the floor.
 		const nlohmann::json camera = harness.Run("camera.focus", { { "entities", { id } } });
 		CHECK(Near(ToVec3(camera["target"]), glm::vec3(0.0f, 1.0f, 0.0f), 1e-3f));
+	}
+}
+
+TEST_SUITE("Editor.Viewport")
+{
+	TEST_CASE("A view's settings choose its scene gizmos: the Joints overlay turns every joint off, the outlined entities get whole gizmos")
+	{
+		Scene scene("Gizmos");
+		std::vector<Entity> outlined = { scene.CreateEntity("Door"), scene.CreateEntity("Hinge Joint") };
+		std::sort(outlined.begin(), outlined.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); });
+		ViewportSettings settings;
+		REQUIRE(settings.ShowJoints);
+		SceneGizmoSettings gizmos = MakeViewGizmoSettings(settings, outlined);
+		CHECK(gizmos.Joints);
+		CHECK_FALSE(gizmos.AllJoints);
+		REQUIRE(gizmos.JointEntities.size() == 2);
+		CHECK(gizmos.JointEntities.data() == outlined.data());
+		CHECK(gizmos.ColliderEntities.data() == outlined.data());
+		CHECK(gizmos.LightRangeEntities.data() == outlined.data());
+		CHECK_FALSE(gizmos.AllLightRanges);
+		CHECK(gizmos.AllColliders == settings.AllColliders);
+
+		settings.ShowJoints = false;
+		settings.AllColliders = !settings.AllColliders;
+		gizmos = MakeViewGizmoSettings(settings, outlined);
+		CHECK_FALSE(gizmos.Joints);
+		CHECK(gizmos.AllColliders == settings.AllColliders);
 	}
 }
