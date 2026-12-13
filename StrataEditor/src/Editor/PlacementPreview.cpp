@@ -2,6 +2,8 @@
 
 #include "Editor/AssetBounds.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneBounds.h"
 #include "Editor/SceneRaycast.h"
 
@@ -92,6 +94,8 @@ namespace Strata
 		key.CanvasMode = pointer.CanvasMode;
 		key.Playing = context.IsPlaying();
 		key.EffectLoaded = EditorPlacement::PlacesAtOrigin(type) && EditorPlacement::GetEffectBounds(*assets, pointer.Asset).IsValid();
+		key.Slot = pointer.Slot;
+		key.Visibility = context.GetViewport().GetVisibility().GetVersion();
 		// What the drop needs stays the most recently requested, also while nothing changes.
 		if (castable && placeable)
 			assets->RequestLoad(pointer.Asset);
@@ -143,6 +147,7 @@ namespace Strata
 			EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(pointer.PointerRay.Origin, pointer.PointerRay.Direction,
 				pointer.MaxDistance, pointer.FallbackDistance, pointer.Snap);
 			request.AtOrigin = EditorPlacement::PlacesAtOrigin(type);
+			request.Visibility = context.GetViewport().GetVisibility().GetViewFilter(pointer.Slot);
 			m_Placement = EditorPlacement::Place(*scene, request, measured.Bounds);
 			m_SizePending = measured.Pending;
 			const char* pending = m_SizePending ? " (its size is loading)" : "";
@@ -162,7 +167,8 @@ namespace Strata
 			return;
 		}
 
-		const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*scene, pointer.PointerRay, pointer.MaxDistance);
+		const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*scene, pointer.PointerRay, pointer.MaxDistance, {},
+			SceneQueryFilter { context.GetViewport().GetVisibility().GetViewFilter(pointer.Slot), {} });
 		if (hit && hit->HitEntity.HasComponent<MeshRendererComponent>())
 		{
 			m_Kind = Kind::Material;
@@ -209,7 +215,8 @@ namespace Strata
 			{ "asset", UUIDToJson(m_Asset) },
 			{ "ray", { { "origin", ToJson(m_Pointer.PointerRay.Origin) }, { "direction", ToJson(m_Pointer.PointerRay.Direction) } } },
 			{ "maxDistance", m_Pointer.MaxDistance },
-			{ "fallbackDistance", m_Pointer.FallbackDistance } };
+			{ "fallbackDistance", m_Pointer.FallbackDistance },
+			{ "view", m_Pointer.Slot } };
 		if (m_Pointer.Snap)
 			parameters["snap"] = *m_Pointer.Snap;
 		return parameters;

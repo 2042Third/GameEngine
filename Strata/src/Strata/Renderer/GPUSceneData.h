@@ -89,6 +89,9 @@ namespace Strata::RenderData
 	constexpr uint32_t c_CullMaterialTextured = 1u << 4; // Names texture maps: feedback works out its UV pixels
 	// Transmissive, always with c_CullMaterialTransparent (which leaves it to the CPU's transparent pass): drawn there as glass.
 	constexpr uint32_t c_CullMaterialTransmissive = 1u << 5;
+	// A box projection (MaterialUVProjection): its texture coordinates are meters, so feedback's UV pixels are its world pixels,
+	// and its draws take the pixel shaders' box specialization (the buckets' box-projected bits, SceneDrawBatch::BoxProjected).
+	constexpr uint32_t c_CullMaterialBoxProjected = 1u << 6;
 
 	// Visibility feedback (Scene/Cull.comp's counting passes, packed by CullFeedback.comp, read back frames later): how the
 	// frame uses each mesh and material slot it touched. The use bits are SceneRenderer's request marks.
@@ -112,42 +115,50 @@ namespace Strata::RenderData
 
 	// Draw buckets: one per pipeline state and vertex arena. A view bucket's index: mirrored (bit 0), double-sided (bit 1),
 	// geometry (bits 2-3, c_CullGeometry*), the occlusion culling's second phase (bit 4: what the first phase did not draw,
-	// found visible against the depth pyramid); shadow buckets follow the view's, c_CullShadowBucketsPerCascade per
-	// cascade, alpha-masked in bit 4 and the cascade's second phase in bit 5; then the local shadow views' (point and spot
-	// lights), c_CullLocalShadowBucketsPerView per view of a batch of at most c_CullMaxLocalShadowViews, alpha-masked in bit
-	// 4. Buckets the frame cannot have get no storage: the bucket table maps the present ones to dense indices
-	// (c_CullNoBucket for the others).
+	// found visible against the depth pyramid), box-projected (bit 5: c_CullMaterialBoxProjected, the pixel shaders' box
+	// specialization); shadow buckets follow the view's, c_CullShadowBucketsPerCascade per cascade, alpha-masked in bit 4,
+	// the cascade's second phase in bit 5 and box-projected in bit 6 (alpha-masked casters only: the others run no pixel
+	// shader); then the local shadow views' (point and spot lights), c_CullLocalShadowBucketsPerView per view of a batch of
+	// at most c_CullMaxLocalShadowViews, alpha-masked in bit 4 and box-projected (alpha-masked only) in bit 5. Buckets the
+	// frame cannot have get no storage: the bucket table maps the present ones to dense indices (c_CullNoBucket for the
+	// others), so frames without box-projected materials have the buckets they had before them.
 	constexpr uint32_t c_CullGeometryStatic = 0;       // Static arena, unskinned pipelines
 	constexpr uint32_t c_CullGeometrySkinnedArena = 1; // Skinned arena drawn in its bind pose: unskinned pipelines
 	constexpr uint32_t c_CullGeometrySkinned = 2;      // Skinned arena, posed: the skinned pipelines
-	constexpr uint32_t c_CullViewBuckets = 32;
-	constexpr uint32_t c_CullShadowBucketsPerCascade = 64;
+	constexpr uint32_t c_CullViewBuckets = 64;
+	constexpr uint32_t c_CullShadowBucketsPerCascade = 128;
 	constexpr uint32_t c_CullMaxCascades = 5; // RenderData::c_MaxCascades
-	constexpr uint32_t c_CullLocalShadowBucketsPerView = 32;
+	constexpr uint32_t c_CullLocalShadowBucketsPerView = 64;
 	constexpr uint32_t c_CullMaxLocalShadowViews = 12; // A batch of views: frames that draw more cull them a batch at a time
 	constexpr uint32_t c_CullFirstLocalShadowBucket = c_CullViewBuckets + c_CullMaxCascades * c_CullShadowBucketsPerCascade;
 	constexpr uint32_t c_CullBuckets = c_CullFirstLocalShadowBucket + c_CullMaxLocalShadowViews * c_CullLocalShadowBucketsPerView;
 	constexpr uint32_t c_CullNoBucket = ~0u;
 
-	constexpr uint32_t MakeViewBucket(bool mirrored, bool doubleSided, uint32_t geometry, bool secondPhase = false)
+	constexpr uint32_t c_CullViewBoxProjected = 32; // A view bucket's box-projected bit
+
+	constexpr uint32_t MakeViewBucket(bool mirrored, bool doubleSided, uint32_t geometry, bool secondPhase = false, bool boxProjected = false)
 	{
-		return (mirrored ? 1u : 0u) | (doubleSided ? 2u : 0u) | (geometry << 2) | (secondPhase ? 16u : 0u);
+		return (mirrored ? 1u : 0u) | (doubleSided ? 2u : 0u) | (geometry << 2) | (secondPhase ? 16u : 0u) | (boxProjected ? c_CullViewBoxProjected : 0u);
 	}
 
-	constexpr uint32_t c_CullShadowAlphaMask = 16;   // A shadow bucket's alpha-masked bit
-	constexpr uint32_t c_CullShadowSecondPhase = 32; // A shadow bucket's second-phase bit
+	constexpr uint32_t c_CullShadowAlphaMask = 16;    // A shadow bucket's alpha-masked bit
+	constexpr uint32_t c_CullShadowSecondPhase = 32;  // A shadow bucket's second-phase bit
+	constexpr uint32_t c_CullShadowBoxProjected = 64; // A shadow bucket's box-projected bit (with c_CullShadowAlphaMask)
+	constexpr uint32_t c_CullLocalShadowBoxProjected = 32; // A local shadow bucket's box-projected bit (with c_CullShadowAlphaMask)
 
-	constexpr uint32_t MakeShadowBucket(uint32_t cascade, bool mirrored, bool doubleSided, uint32_t geometry, bool alphaMask, bool secondPhase = false)
+	constexpr uint32_t MakeShadowBucket(uint32_t cascade, bool mirrored, bool doubleSided, uint32_t geometry, bool alphaMask, bool secondPhase = false,
+		bool boxProjected = false)
 	{
 		return c_CullViewBuckets + cascade * c_CullShadowBucketsPerCascade + MakeViewBucket(mirrored, doubleSided, geometry)
-			+ (alphaMask ? c_CullShadowAlphaMask : 0u) + (secondPhase ? c_CullShadowSecondPhase : 0u);
+			+ (alphaMask ? c_CullShadowAlphaMask : 0u) + (secondPhase ? c_CullShadowSecondPhase : 0u) + (boxProjected ? c_CullShadowBoxProjected : 0u);
 	}
 
-	// The bucket of a local shadow view's draws: its place in its batch (`view`), then as a view bucket, alpha-masked in bit 4.
-	constexpr uint32_t MakeLocalShadowBucket(uint32_t view, bool mirrored, bool doubleSided, uint32_t geometry, bool alphaMask)
+	// The bucket of a local shadow view's draws: its place in its batch (`view`), then as a view bucket, alpha-masked in bit 4 and
+	// box-projected in bit 5.
+	constexpr uint32_t MakeLocalShadowBucket(uint32_t view, bool mirrored, bool doubleSided, uint32_t geometry, bool alphaMask, bool boxProjected = false)
 	{
 		return c_CullFirstLocalShadowBucket + view * c_CullLocalShadowBucketsPerView + MakeViewBucket(mirrored, doubleSided, geometry)
-			+ (alphaMask ? c_CullShadowAlphaMask : 0u);
+			+ (alphaMask ? c_CullShadowAlphaMask : 0u) + (boxProjected ? c_CullLocalShadowBoxProjected : 0u);
 	}
 
 	// A local shadow view as the GPU's culling tests it (u_LocalShadowViews, Include/Culling.slang): the CPU's decisions for a

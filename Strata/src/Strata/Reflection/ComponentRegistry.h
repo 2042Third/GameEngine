@@ -337,7 +337,7 @@ namespace Strata
 			return *this;
 		}
 
-		// The editor gizmo of the component: `gizmo` fills its shape (see ComponentGizmoFunction), drawn with `group`.
+		// The editor gizmo of the component: `gizmo` adds its shapes (see ComponentGizmoFunction), drawn with `group`.
 		ComponentInfoBuilder& Gizmo(ComponentGizmoGroup group, ComponentGizmoFunction gizmo)
 		{
 			ComponentInfo& info = GetTarget();

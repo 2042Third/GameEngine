@@ -9,10 +9,12 @@
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -46,7 +48,14 @@ namespace Strata
 			return glm::vec4(glm::clamp(color, glm::vec3(0.0f), glm::vec3(1.0f)), 1.0f);
 		}
 
+		// The view leaves the entity out by its visibility bits (SceneGizmoSettings::Visibility).
+		bool IsExcluded(const SceneGizmoSettings& settings, entt::entity entity)
+		{
+			return settings.VisibilityScene && settings.Visibility.IsActive() && settings.Visibility.Excludes(settings.VisibilityScene->GetVisibilityBits(entity));
+		}
+
 		// Whether an entity of the scene is in a list sorted by entity handle.
+
 		bool IsListed(std::span<const Entity> listed, const Scene& scene, entt::entity entity)
 		{
 			const auto it = std::lower_bound(listed.begin(), listed.end(), entity, [](const Entity& a, entt::entity b) { return a.GetHandle() < b; });
@@ -118,29 +127,49 @@ namespace Strata
 			float m_TanHalfFOV = 0.0f;
 		};
 
-		// A component's gizmo shape (ComponentInfoBuilder::Gizmo), culled by the view, in the collider color. Mesh bounds
-		// show only for a mesh that is loaded: gizmos never request assets.
-		void DrawShape(DebugDraw& debugDraw, const ComponentGizmoShape& shape, const AssetManagerBase* assets, const SceneGizmoSettings& settings, const GizmoView& view)
+		// The color of a shape of a group's gizmo.
+		glm::vec4 GetShapeColor(ComponentGizmoGroup group, ComponentGizmoShape::Shade shade, const SceneGizmoSettings& settings)
 		{
+			if (shade == ComponentGizmoShape::Shade::Warning)
+				return settings.JointWarningColor;
+			if (shade == ComponentGizmoShape::Shade::Muted)
+				return settings.JointMutedColor;
+			if (group == ComponentGizmoGroup::Joint)
+				return shade == ComponentGizmoShape::Shade::Secondary ? settings.JointSecondaryColor : settings.JointColor;
+			return settings.ColliderColor;
+		}
+
+		// A unit direction, or the fallback for a degenerate one.
+		glm::vec3 NormalizeOr(const glm::vec3& direction, const glm::vec3& fallback)
+		{
+			const float length = glm::length(direction);
+			return length > 1e-6f && std::isfinite(length) ? direction / length : fallback;
+		}
+
+		// A shape of a component's gizmo (ComponentInfoBuilder::Gizmo), culled by the view, in a color. Mesh bounds show only
+		// for a mesh that is loaded: gizmos never request assets.
+		void DrawShape(DebugDraw& debugDraw, const ComponentGizmoShape& shape, const glm::vec4& color, DebugDrawDepth depth, const AssetManagerBase* assets,
+			const SceneGizmoSettings& settings, const GizmoView& view)
+		{
+			const glm::vec3 origin(shape.Transform[3]);
 			switch (shape.Type)
 			{
 				case ComponentGizmoShape::Kind::Box:
 				{
-					if (view.IsVisible(glm::vec3(shape.Transform[3]), glm::length(shape.HalfExtents)))
-						debugDraw.Box(shape.Transform, shape.HalfExtents, settings.ColliderColor, settings.Depth);
+					if (view.IsVisible(origin, glm::length(shape.HalfExtents)))
+						debugDraw.Box(shape.Transform, shape.HalfExtents, color, depth);
 					return;
 				}
 				case ComponentGizmoShape::Kind::Sphere:
 				{
-					const glm::vec3 center(shape.Transform[3]);
-					if (view.IsVisible(center, shape.Radius))
-						debugDraw.Sphere(center, shape.Radius, settings.ColliderColor, settings.Depth);
+					if (view.IsVisible(origin, shape.Radius))
+						debugDraw.Sphere(origin, shape.Radius, color, depth);
 					return;
 				}
 				case ComponentGizmoShape::Kind::Capsule:
 				{
-					if (view.IsVisible(glm::vec3(shape.Transform[3]), shape.Radius + shape.HalfHeight))
-						debugDraw.Capsule(shape.Transform, shape.Radius, shape.HalfHeight, settings.ColliderColor, settings.Depth);
+					if (view.IsVisible(origin, shape.Radius + shape.HalfHeight))
+						debugDraw.Capsule(shape.Transform, shape.Radius, shape.HalfHeight, color, depth);
 					return;
 				}
 				case ComponentGizmoShape::Kind::MeshBounds:
@@ -151,63 +180,177 @@ namespace Strata
 					const AABB& bounds = mesh->GetBounds();
 					const AABB worldBounds = bounds.Transformed(shape.Transform);
 					if (view.IsVisible(worldBounds.GetCenter(), glm::length(worldBounds.GetExtents())))
-						debugDraw.Box(shape.Transform * glm::translate(glm::mat4(1.0f), bounds.GetCenter()), bounds.GetExtents(), settings.ColliderColor, settings.Depth);
+						debugDraw.Box(shape.Transform * glm::translate(glm::mat4(1.0f), bounds.GetCenter()), bounds.GetExtents(), color, depth);
+					return;
+				}
+				case ComponentGizmoShape::Kind::Segment:
+				case ComponentGizmoShape::Kind::Arrow:
+				{
+					if (!view.IsVisible((shape.Start + shape.End) * 0.5f, glm::length(shape.End - shape.Start) * 0.5f))
+						return;
+					if (shape.Type == ComponentGizmoShape::Kind::Arrow)
+						debugDraw.Arrow(shape.Start, shape.End, color, depth, 0.1f);
+					else
+						debugDraw.Line(shape.Start, shape.End, color, depth);
+					return;
+				}
+				case ComponentGizmoShape::Kind::Arc:
+				{
+					if (view.IsVisible(origin, shape.Radius))
+						debugDraw.Arc(origin, glm::vec3(shape.Transform[1]), glm::vec3(shape.Transform[0]), shape.Radius, shape.StartAngle, shape.EndAngle, color, depth);
+					return;
+				}
+				case ComponentGizmoShape::Kind::Cone:
+				{
+					// Its sides from the apex to the rim, and the rim; any width up to a half turn (DebugDraw::Cone stops short of
+					// a quarter turn).
+					const float halfAngle = std::clamp(shape.HalfAngle, 0.0f, glm::pi<float>());
+					if (!(shape.Radius > 0.0f) || !std::isfinite(shape.Radius) || !view.IsVisible(origin, shape.Radius))
+						return;
+					const glm::vec3 axis = NormalizeOr(glm::vec3(shape.Transform[1]), glm::vec3(0.0f, 1.0f, 0.0f));
+					const glm::vec3 axisU = NormalizeOr(glm::vec3(shape.Transform[0]) - axis * glm::dot(glm::vec3(shape.Transform[0]), axis), glm::vec3(1.0f, 0.0f, 0.0f));
+					const glm::vec3 axisV = glm::cross(axis, axisU);
+					const glm::vec3 rimCenter = origin + axis * (shape.Radius * std::cos(halfAngle));
+					const float rimRadius = shape.Radius * std::sin(halfAngle);
+					const uint32_t packed = DebugDraw::PackColor(color);
+					for (const glm::vec3& side : { axisU, axisV, -axisU, -axisV })
+						debugDraw.Line(origin, rimCenter + side * rimRadius, packed, depth);
+					if (rimRadius > 1e-4f)
+						debugDraw.Circle(rimCenter, axis, rimRadius, color, depth);
+					return;
+				}
+				case ComponentGizmoShape::Kind::Point:
+				case ComponentGizmoShape::Kind::Marker:
+				{
+					// In a view, a diamond facing it, as large on screen at any distance (a marker as an icon, a point half that);
+					// without one, three crossed lines.
+					if (settings.View)
+					{
+						const float size = view.GetIconSize(origin) * (shape.Type == ComponentGizmoShape::Kind::Marker ? 1.0f : 0.5f);
+						if (view.IsVisible(origin, size))
+							view.DrawDiamond(debugDraw, origin, size, DebugDraw::PackColor(color), depth);
+						return;
+					}
+					const float half = std::max(shape.Radius, 0.0f) * 0.5f;
+					const uint32_t packed = DebugDraw::PackColor(color);
+					debugDraw.Line(origin - glm::vec3(half, 0.0f, 0.0f), origin + glm::vec3(half, 0.0f, 0.0f), packed, depth);
+					debugDraw.Line(origin - glm::vec3(0.0f, half, 0.0f), origin + glm::vec3(0.0f, half, 0.0f), packed, depth);
+					debugDraw.Line(origin - glm::vec3(0.0f, 0.0f, half), origin + glm::vec3(0.0f, 0.0f, half), packed, depth);
 					return;
 				}
 			}
 		}
 
-		// The components whose gizmos are drawn with the colliders, in registration order.
-		std::vector<const ComponentInfo*> GetColliderGizmoComponents()
+		// The shapes of a component's gizmo in its group's colors. Joints sit on or inside their bodies (a door's hinge, a wheel's
+		// axle): what the scene's geometry hides of them is drawn again on top, faint. Points and markers of any group (a joint's
+		// anchor, a body's center of mass) are inside bodies too and small: they are drawn again on top whole, as handles.
+		void DrawShapes(DebugDraw& debugDraw, const ComponentGizmoShapes& shapes, ComponentGizmoGroup group, const AssetManagerBase* assets,
+			const SceneGizmoSettings& settings, const GizmoView& view)
 		{
-			std::vector<const ComponentInfo*> components;
-			for (const ComponentInfo* info : ComponentRegistry::GetAll())
+			const bool tested = settings.Depth == DebugDrawDepth::Tested;
+			for (uint32_t index = 0; index < shapes.Count; index++)
 			{
-				if (info->Gizmo && info->GizmoGroup == ComponentGizmoGroup::Collider)
-					components.push_back(info);
+				const ComponentGizmoShape& shape = shapes.Shapes[index];
+				const glm::vec4 color = GetShapeColor(group, shape.Color, settings);
+				DrawShape(debugDraw, shape, color, settings.Depth, assets, settings, view);
+				const bool handle = shape.Type == ComponentGizmoShape::Kind::Point || shape.Type == ComponentGizmoShape::Kind::Marker;
+				if (tested && (handle || group == ComponentGizmoGroup::Joint))
+				{
+					const float alpha = handle ? 1.0f : settings.JointHiddenAlpha;
+					DrawShape(debugDraw, shape, glm::vec4(glm::vec3(color), color.a * alpha), DebugDrawDepth::OnTop, assets, settings, view);
+				}
 			}
-			return components;
 		}
+
+		// What the modules' gizmo functions ask of the scene: ids, and which entities show their whole joint gizmo.
+		class GizmoScene final : public ComponentGizmoScene
+		{
+		public:
+			GizmoScene(const Scene& scene, const SceneGizmoSettings& settings, const GizmoView& view)
+				: m_Scene(scene), m_Settings(settings), m_View(view)
+			{
+			}
+
+			entt::entity FindEntity(UUID id) const override
+			{
+				const Entity entity = id.IsValid() ? m_Scene.GetEntityByUUID(id) : Entity();
+				return entity ? entity.GetHandle() : entt::entity(entt::null);
+			}
+
+			bool IsDetailed(entt::entity entity) const override
+			{
+				return m_Settings.AllJoints || (entity != entt::null && IsListed(m_Settings.JointEntities, m_Scene, entity));
+			}
+
+			bool IsInView(const glm::vec3& center, float radius) const override
+			{
+				return m_View.IsVisible(center, radius);
+			}
+		private:
+			const Scene& m_Scene;
+			const SceneGizmoSettings& m_Settings;
+			const GizmoView& m_View;
+		};
+
+		// What drawing gizmos reuses from component to component: one shape list (a gizmo fills at most c_MaxShapes).
+		struct GizmoDrawContext
+		{
+			DebugDraw& Draw;
+			const entt::registry& Registry;
+			const AssetManagerBase* Assets;
+			const SceneGizmoSettings& Settings;
+			const GizmoView& View;
+			const GizmoScene& Scene;
+			ComponentGizmoShapes Shapes;
+		};
 
 		// The gizmo of one component of an entity of the scene, when it has one.
-		void DrawComponentGizmo(DebugDraw& debugDraw, const entt::registry& registry, entt::entity entity, const ComponentInfo& info, const void* component,
-			const glm::mat4& world, const AssetManagerBase* assets, const SceneGizmoSettings& settings, const GizmoView& view)
+		void DrawComponentGizmo(GizmoDrawContext& draw, entt::entity entity, const ComponentInfo& info, const void* component, const glm::mat4& world)
 		{
-			ComponentGizmoShape shape;
-			if (info.Gizmo(registry, entity, component, world, shape))
-				DrawShape(debugDraw, shape, assets, settings, view);
+			if (IsExcluded(draw.Settings, entity))
+				return;
+			draw.Shapes.Count = 0;
+			if (info.Gizmo(ComponentGizmoContext { draw.Registry, entity, component, world, draw.Scene }, draw.Shapes))
+				DrawShapes(draw.Draw, draw.Shapes, info.GizmoGroup, draw.Assets, draw.Settings, draw.View);
 		}
 
-		// Every collider of one entity (an entity of the settings' list).
-		void DrawEntityColliders(DebugDraw& debugDraw, const entt::registry& registry, entt::entity entity, std::span<const ComponentInfo* const> components,
-			const AssetManagerBase* assets, const SceneGizmoSettings& settings, const GizmoView& view)
+		// Every component of a group of one entity (an entity of the settings' list).
+		void DrawEntityGizmos(GizmoDrawContext& draw, entt::entity entity, ComponentGizmoGroup group)
 		{
-			const WorldTransformComponent* world = registry.try_get<WorldTransformComponent>(entity);
+			const WorldTransformComponent* world = draw.Registry.try_get<WorldTransformComponent>(entity);
 			if (!world || !world->ActiveInHierarchy)
 				return;
-			for (const ComponentInfo* info : components)
+			for (const ComponentInfo* info : ComponentRegistry::GetAll())
 			{
-				const entt::sparse_set* storage = registry.storage(info->TypeId);
+				if (!info->Gizmo || info->GizmoGroup != group)
+					continue;
+				const entt::sparse_set* storage = draw.Registry.storage(info->TypeId);
 				if (storage && storage->contains(entity))
-					DrawComponentGizmo(debugDraw, registry, entity, *info, storage->value(entity), world->Matrix, assets, settings, view);
+					DrawComponentGizmo(draw, entity, *info, storage->value(entity), world->Matrix);
 			}
 		}
 
-		// The colliders of one component type of every active entity that `include` accepts.
+		// The gizmos of a group's components, type by type in registration order, of every active entity that `include` accepts.
 		template<typename Include>
-		void DrawAllColliders(DebugDraw& debugDraw, const entt::registry& registry, const ComponentInfo& info, const AssetManagerBase* assets,
-			const SceneGizmoSettings& settings, const GizmoView& view, const Include& include)
+		void DrawAllGizmos(GizmoDrawContext& draw, ComponentGizmoGroup group, const Include& include)
 		{
-			const entt::sparse_set* storage = registry.storage(info.TypeId);
-			const auto* worlds = registry.storage<WorldTransformComponent>();
-			if (!storage || !worlds)
+			const auto* worlds = draw.Registry.storage<WorldTransformComponent>();
+			if (!worlds)
 				return;
-			for (const entt::entity entity : *storage)
+			for (const ComponentInfo* info : ComponentRegistry::GetAll())
 			{
-				const WorldTransformComponent* world = worlds->contains(entity) ? &worlds->get(entity) : nullptr;
-				if (!world || !world->ActiveInHierarchy || !include(entity))
+				if (!info->Gizmo || info->GizmoGroup != group)
 					continue;
-				DrawComponentGizmo(debugDraw, registry, entity, info, storage->value(entity), world->Matrix, assets, settings, view);
+				const entt::sparse_set* storage = draw.Registry.storage(info->TypeId);
+				if (!storage)
+					continue;
+				for (const entt::entity entity : *storage)
+				{
+					const WorldTransformComponent* world = worlds->contains(entity) ? &worlds->get(entity) : nullptr;
+					if (!world || !world->ActiveInHierarchy || !include(entity))
+						continue;
+					DrawComponentGizmo(draw, entity, *info, storage->value(entity), world->Matrix);
+				}
 			}
 		}
 
@@ -224,6 +367,8 @@ namespace Strata
 		{
 			for (auto [entity, light, world] : registry.view<DirectionalLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				if (!world.ActiveInHierarchy)
 					continue;
 				const glm::vec3 position(world.Matrix[3]);
@@ -243,6 +388,8 @@ namespace Strata
 			}
 			for (auto [entity, light, world] : registry.view<PointLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				const glm::vec3 position(world.Matrix[3]);
 				// A light whose range is not shown is its icon wherever it is (only with a view: icons face it).
 				const bool ranged = settings.AllLightRanges || IsListed(settings.LightRangeEntities, scene, entity);
@@ -266,6 +413,8 @@ namespace Strata
 			}
 			for (auto [entity, light, world] : registry.view<SpotLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				if (!world.ActiveInHierarchy)
 					continue;
 				const glm::vec3 position(world.Matrix[3]);
@@ -296,6 +445,8 @@ namespace Strata
 			}
 			for (auto [entity, light, world] : registry.view<RectLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				if (!world.ActiveInHierarchy)
 					continue;
 				// The face as the renderer shades it (its record's axes and size; an unlit light's face too), and its reach.
@@ -344,6 +495,8 @@ namespace Strata
 		{
 			for (auto [entity, camera, world] : registry.view<CameraComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				GizmoTransform transform;
 				if (!world.ActiveInHierarchy || !Decompose(world.Matrix, transform))
 					continue;
@@ -390,20 +543,23 @@ namespace Strata
 			}
 		}
 
+		const GizmoScene gizmoScene(scene, settings, view);
+		GizmoDrawContext draw { debugDraw, registry, scene.GetAssetManager(), settings, view, gizmoScene, {} };
+		if (settings.Joints)
+		{
+			ST_CORE_ASSERT(std::is_sorted(settings.JointEntities.begin(), settings.JointEntities.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); }),
+				"SceneGizmoSettings::JointEntities must be sorted by entity handle");
+			// Every active joint: its function draws a marker, or its whole shape where IsDetailed says so.
+			DrawAllGizmos(draw, ComponentGizmoGroup::Joint, [](entt::entity) { return true; });
+		}
+
 		if (!settings.Colliders)
 			return;
-		// The modules' collider components (physics' colliders and character controller), drawn type by type in
-		// registration order.
-		const std::vector<const ComponentInfo*> colliderComponents = GetColliderGizmoComponents();
-		const AssetManagerBase* assets = scene.GetAssetManager();
-		auto drawColliders = [&](const auto& include)
-		{
-			for (const ComponentInfo* info : colliderComponents)
-				DrawAllColliders(debugDraw, registry, *info, assets, settings, view, include);
-		};
+		// The modules' collider components (physics' colliders and character controller, a rigid body's moved center of mass),
+		// drawn type by type in registration order.
 		if (settings.AllColliders)
 		{
-			drawColliders([](entt::entity) { return true; });
+			DrawAllGizmos(draw, ComponentGizmoGroup::Collider, [](entt::entity) { return true; });
 			return;
 		}
 
@@ -413,14 +569,16 @@ namespace Strata
 		ST_CORE_ASSERT(std::is_sorted(listed.begin(), listed.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); }),
 			"SceneGizmoSettings::ColliderEntities must be sorted by entity handle");
 		size_t colliders = 0;
-		for (const ComponentInfo* info : colliderComponents)
+		for (const ComponentInfo* info : ComponentRegistry::GetAll())
 		{
+			if (!info->Gizmo || info->GizmoGroup != ComponentGizmoGroup::Collider)
+				continue;
 			const entt::sparse_set* storage = registry.storage(info->TypeId);
 			colliders += storage ? storage->size() : 0;
 		}
 		if (colliders < listed.size())
 		{
-			drawColliders([&](entt::entity entity)
+			DrawAllGizmos(draw, ComponentGizmoGroup::Collider, [&](entt::entity entity)
 			{
 				const auto it = std::lower_bound(listed.begin(), listed.end(), entity, [](const Entity& a, entt::entity b) { return a.GetHandle() < b; });
 				return it != listed.end() && it->GetHandle() == entity && it->GetScene() == &scene;
@@ -430,7 +588,7 @@ namespace Strata
 		for (const Entity& entity : listed)
 		{
 			if (entity.GetScene() == &scene && entity.IsValid())
-				DrawEntityColliders(debugDraw, registry, entity.GetHandle(), colliderComponents, assets, settings, view);
+				DrawEntityGizmos(draw, entity.GetHandle(), ComponentGizmoGroup::Collider);
 		}
 	}
 

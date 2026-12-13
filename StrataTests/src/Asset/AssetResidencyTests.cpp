@@ -274,6 +274,8 @@ TEST_SUITE("Asset.Residency")
 			AssetMemoryUsage protectedUsage;
 			for (const AssetResidencyInfo& asset : manager->GetResidencyInfo())
 			{
+				if (asset.IsBuiltin)
+					continue;
 				resident += asset.Usage;
 				const bool recent = frame - asset.LastRequestedFrame <= grace;
 				if (asset.PinCount > 0 || asset.IsMemoryAsset || recent)
@@ -728,13 +730,25 @@ TEST_SUITE("Asset.Residency")
 			CHECK(manager->GetAssetState(info.Handle) == AssetState::Ready);
 		}
 
-		// They count as resident all the same.
+		// Memory assets count as resident all the same; built-in ones are listed with their memory, which the figures leave
+		// out (the engine's, the same for every project).
 		AssetMemoryUsage expected;
+		AssetMemoryUsage builtin;
+		size_t builtinCount = 0;
 		for (const AssetResidencyInfo& asset : manager->GetResidencyInfo())
 		{
 			CHECK(asset.IsMemoryAsset);
-			expected += asset.Usage;
+			CHECK(asset.IsBuiltin == (asset.Handle != memory));
+			if (asset.IsBuiltin)
+			{
+				builtin += asset.Usage;
+				builtinCount++;
+			}
+			else
+				expected += asset.Usage;
 		}
+		CHECK(builtinCount == BuiltinAssets::GetAll().size());
+		CHECK(builtin.GetTotal() > 0);
 		CHECK(manager->GetStats().Resident == expected);
 		CHECK(expected.Cpu >= sizeof(Material));
 	}

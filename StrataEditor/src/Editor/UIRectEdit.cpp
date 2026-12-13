@@ -1,11 +1,13 @@
 #include "Editor/UIRectEdit.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/SceneRaycast.h"
 
 #include <Strata/Core/Log.h>
 #include <Strata/GameUI/GameUIHitTest.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Scene/Scene.h>
 
 #include <algorithm>
@@ -208,13 +210,23 @@ namespace Strata::UIRectEdit
 		return std::nullopt;
 	}
 
-	Entity PickElement(Scene& scene, const UIScreen& screen, const glm::vec2& pixel, bool screenCanvases, const glm::mat4* viewProjection)
+	Entity PickElement(Scene& scene, const UIScreen& screen, const glm::vec2& pixel, bool screenCanvases, const glm::mat4* viewProjection,
+		const SceneQueryFilter* filter)
 	{
 		if (!GameUIScene::HasCanvases(scene))
 			return {};
+		const SceneQueryFilter viewFilter = filter ? *filter : MakeHiddenFilter();
+		const RenderScene& renderScene = RenderScene::Get(scene);
 		GameUIScene& ui = GameUIScene::Get(scene);
 		const std::span<const UICanvasView> laidOut = ui.EnsureLayout(screen, screenCanvases);
-		const std::vector<UICanvasView> views(laidOut.begin(), laidOut.end());
+		// The canvases the view draws (GameUIRenderer::FilterByVisibility leaves out a root canvas by its bits).
+		std::vector<UICanvasView> views;
+		views.reserve(laidOut.size());
+		for (const UICanvasView& view : laidOut)
+		{
+			if (!viewFilter.Visibility.Excludes(renderScene.GetVisibilityBits(view.Canvas)))
+				views.push_back(view);
+		}
 		const entt::registry& registry = scene.GetRegistry();
 		auto pick = [&](const UICanvasView& view, const glm::vec2& point) -> Entity
 		{
@@ -222,6 +234,8 @@ namespace Strata::UIRectEdit
 			{
 				const entt::entity entity = ui.GetElementEntity(view, element);
 				if (!registry.any_of<UIImageComponent, UITextComponent>(entity) || !ui.IsElementVisible(view, element))
+					continue;
+				if (viewFilter.Exclude && viewFilter.Exclude(Entity(entity, &scene)))
 					continue;
 				if (ui.GetVisibleBox(view, element).Contains(point))
 					return Entity(entity, &scene);
@@ -252,7 +266,8 @@ namespace Strata::UIRectEdit
 			return {};
 		std::stable_sort(crossings.begin(), crossings.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 		// What the scene draws in front of a canvas hides it, so a click there picks that instead (the ID buffer's pick).
-		const std::optional<SceneRayHit> sceneHit = SceneRaycast::Cast(scene, Ray(ray->Origin, ray->Direction));
+		const std::optional<SceneRayHit> sceneHit = SceneRaycast::Cast(scene, Ray(ray->Origin, ray->Direction), std::numeric_limits<float>::max(), {},
+			viewFilter);
 		for (const auto& [distance, crossing] : crossings)
 		{
 			if (sceneHit && sceneHit->Distance < distance)

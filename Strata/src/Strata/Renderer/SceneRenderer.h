@@ -935,6 +935,9 @@ namespace Strata
 		bool Mirrored = false;  // Instances with a mirroring transform: front faces wind clockwise
 		bool Skinned = false;   // Posed skinned instances: the skinned pipelines blend their palettes
 		bool AlphaMask = false; // Shadow batches: alpha-tested casters
+		// Box-projected materials (MaterialUVProjection): the pixel shaders' box specialization. Shadow batches: alpha-tested
+		// casters only (the others run no pixel shader).
+		bool BoxProjected = false;
 		uint32_t Cascade = 0;   // Shadow batches
 		uint32_t FirstInstance = 0; // Into the draw list (SceneRenderer::GetDrawList, GetShadowDrawList)
 		uint32_t InstanceCount = 0;
@@ -1128,6 +1131,10 @@ namespace Strata
 		// the readback is ready, its single R32_UINT pixel resolves with GetEntityFromID (against the scene that was
 		// rendered: entities destroyed meanwhile resolve to an invalid entity).
 		Scope<TextureReadback> ReadEntityIDAsync(uint32_t x, uint32_t y);
+		// Starts reading the entity IDs of a rectangle of the last rendered frame (top-left origin, clipped to the viewport;
+		// box selection): R32_UINT pixels, rows top first, each resolved with GetEntityFromID. Null as ReadEntityIDAsync, and
+		// when the clipped rectangle is empty.
+		Scope<TextureReadback> ReadEntityIDRegionAsync(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 		// The entity an entity-ID buffer value refers to; invalid for 0 (nothing drawn) or entities that no longer exist.
 		static Entity GetEntityFromID(Scene& scene, uint32_t id);
 
@@ -1295,6 +1302,9 @@ namespace Strata
 			// probes. GetScenePipeline sets it from the frame, so that High's frames draw with the field forms alone, as before the
 			// near probes.
 			bool NearProbes = false;
+			// Draws of box-projected materials (SceneDrawBatch::BoxProjected): the pixel shader's box specialization
+			// (GetBoxSpecialization), so the others run a shader without the box's code at all.
+			bool BoxProjected = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -1324,6 +1334,7 @@ namespace Strata
 			bool Mirrored = false;
 			bool Skinned = false;
 			bool Transmissive = false; // Drawn as glass, before the blended surfaces (m_GlassBatchCount)
+			bool BoxProjected = false; // SceneDrawBatch::BoxProjected
 		};
 
 		// A render proxy found by the shadow cascade queries.
@@ -1906,6 +1917,8 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
+		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
+		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
 		nvrhi::IGraphicsPipeline* GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache, nvrhi::IShader* pixelShader,
 			nvrhi::IBindingLayout* layout, const nvrhi::FramebufferInfo& framebufferInfo);
@@ -2003,6 +2016,8 @@ namespace Strata
 		void BuildBatches(std::vector<SortItem>& draws, std::vector<SceneDrawBatch>& outBatches, std::vector<uint32_t>& outDrawList);
 		// Uploads what changed of the draw lists (the render scene's GPU copy uploads the instances, palettes and material data).
 		void UploadSceneData(nvrhi::ICommandList* commandList, bool drawListsRecreated);
+		// The box-world materials' camera offsets for the frame's camera (m_BoxWorldBuffer), where they changed.
+		void UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated);
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);
 		// Uploads the range of a draw list that differs from the list the buffer holds (`uploaded`), which then holds the new one.
@@ -2485,6 +2500,12 @@ namespace Strata
 		nvrhi::ITexture* m_BoundLocalShadowAtlas = nullptr;
 		bool m_LocalShadowAtlasCleared = false;
 		nvrhi::BufferHandle m_LocalShadowBuffer;      // RenderData::LocalShadowData per slot
+		// Per box-world material of the render scene's mirror (RenderSceneGPU::GetBoxWorldSlots) the camera's offset in its tiles
+		// (RenderData::BoxWorldOffset, scene set SRV 66): the renderer's own, as mirrors are shared by renderers with other
+		// cameras. What the frame worked out, and what the buffer holds.
+		nvrhi::BufferHandle m_BoxWorldBuffer;
+		std::vector<RenderData::BoxWorldOffset> m_BoxWorldBuild;
+		std::vector<RenderData::BoxWorldOffset> m_BoxWorldUploaded;
 		nvrhi::BufferHandle m_ReflectionProbeBuffer;  // RenderData::ReflectionProbeBuffer
 		// Reflection probes: the cube array and its slots (null without probes), the conversion's layout and pipeline (made with
 		// the first probe), the holds that keep captures whole until converted (by capture), the frame's list and conversions,
@@ -2824,6 +2845,7 @@ namespace Strata
 		std::optional<std::chrono::steady_clock::time_point> m_LastExposureTime;
 
 		std::vector<std::pair<PipelineKey, nvrhi::GraphicsPipelineHandle>> m_ScenePipelines;
+		std::vector<std::pair<nvrhi::IShader*, nvrhi::ShaderHandle>> m_BoxShaders; // GetBoxSpecialization's: per base shader
 
 		// Overlays (SceneRenderOptions)
 		nvrhi::ShaderHandle m_GridPixelShader;

@@ -8,6 +8,7 @@
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/GameUI/GameUIComponents.h>
+#include <Strata/Physics/PhysicsJointComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Scene.h>
@@ -15,6 +16,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -29,10 +31,20 @@ namespace Strata::UI
 	namespace
 	{
 
+		// The physics joints' components (Physics/PhysicsJointComponents.h), which share their drawers.
+		std::array<entt::id_type, 7> GetJointComponentTypes()
+		{
+			return { entt::type_id<FixedJointComponent>().hash(), entt::type_id<HingeJointComponent>().hash(), entt::type_id<SliderJointComponent>().hash(),
+				entt::type_id<BallJointComponent>().hash(), entt::type_id<DistanceJointComponent>().hash(), entt::type_id<WheelJointComponent>().hash(),
+				entt::type_id<MotorJointComponent>().hash() };
+		}
+
 		std::unordered_map<entt::id_type, ComponentDrawer> MakeBuiltinDrawers()
 		{
 			std::unordered_map<entt::id_type, ComponentDrawer> drawers;
 			drawers[entt::type_id<UIRectComponent>().hash()] = &DrawUIRect;
+			for (const entt::id_type joint : GetJointComponentTypes())
+				drawers[joint] = &DrawPhysicsJoint;
 			return drawers;
 		}
 
@@ -50,6 +62,11 @@ namespace Strata::UI
 			PropertyDrawerMap drawers;
 			drawers[entt::type_id<PostProcessComponent>().hash()]["TAAPreset"] = &DrawTemporalAntiAliasingPreset;
 			drawers[entt::type_id<AttachToJointComponent>().hash()]["Joint"] = &DrawAttachedJoint;
+			for (const entt::id_type joint : GetJointComponentTypes())
+			{
+				drawers[joint]["BodyA"] = &DrawJointBody;
+				drawers[joint]["BodyB"] = &DrawJointBody;
+			}
 			return drawers;
 		}
 
@@ -205,13 +222,13 @@ namespace Strata::UI
 		GetDrawers()[type] = std::move(drawer);
 	}
 
-	bool ComponentDrawers::Draw(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const ComponentDrawOverrides* overrides,
-		ComponentDrawResult& result)
+	bool ComponentDrawers::Draw(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
+		const ComponentDrawOverrides* overrides, ComponentDrawResult& result)
 	{
 		const auto it = GetDrawers().find(info.TypeId);
 		if (it == GetDrawers().end() || entities.empty())
 			return false;
-		it->second(context, entities, info, overrides, result);
+		it->second(context, commands, entities, info, overrides, result);
 		return true;
 	}
 

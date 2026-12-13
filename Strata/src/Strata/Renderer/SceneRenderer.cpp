@@ -9,6 +9,7 @@
 #include "Strata/Renderer/FontAtlasCache.h"
 #include "Strata/Renderer/LODSelection.h"
 #include "Strata/Renderer/Material.h"
+#include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
@@ -432,6 +433,8 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(63),
 			nvrhi::BindingLayoutItem::Texture_SRV(64),
 			nvrhi::BindingLayoutItem::Texture_SRV(65), // The GI's never-black floor: cascade 0's probe bounds (Include/GIField.slang)
+			// The box-world materials' camera offsets (RenderData::BoxWorldOffset, Include/MaterialTextures.slang)
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(66),
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -1177,6 +1180,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(58, boundLocalRanges),
 				nvrhi::BindingSetItem::Texture_SRV(59, boundAreaMasks, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::Texture_SRV(60, boundBackAtlas),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(66, m_BoxWorldBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_SceneGPU->GetMaterialBuffer()),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(3, hasEnvironment ? m_Environment->Irradiance.Get() : blackCube),
@@ -1572,6 +1576,23 @@ namespace Strata
 		ST_CORE_ASSERT(m_FrameConstantWrites < c_MaxFrameConstantWrites, "SceneRenderer: a frame writes FrameConstants at most {} times", c_MaxFrameConstantWrites);
 		commandList->writeBuffer(m_FrameConstantBuffer, &frame, sizeof(frame));
 		m_FrameConstantWrites++;
+	}
+
+	void SceneRenderer::UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated)
+	{
+		// The camera's place in each box-world material's tiles, in double (MaterialGPU::GetBoxWorldOffset): written again only
+		// when an entry changed (the camera moved, a material changed) or the buffer is new.
+		const std::span<const uint32_t> slots = m_SceneGPU->GetBoxWorldSlots();
+		m_BoxWorldBuild.resize(slots.size());
+		for (size_t index = 0; index < slots.size(); index++)
+		{
+			const RenderData::MaterialData* data = slots[index] != RenderSceneGPU::c_NoBoxWorldSlot ? m_SceneGPU->GetMaterialData(slots[index]) : nullptr;
+			m_BoxWorldBuild[index] = data ? MaterialGPU::GetBoxWorldOffset(cameraPosition, glm::vec2(data->UVTransform)) : RenderData::BoxWorldOffset(0.0f);
+		}
+		if (m_BoxWorldBuild.empty() || (!bufferRecreated && m_BoxWorldBuild == m_BoxWorldUploaded))
+			return;
+		commandList->writeBuffer(m_BoxWorldBuffer, m_BoxWorldBuild.data(), m_BoxWorldBuild.size() * sizeof(RenderData::BoxWorldOffset));
+		m_BoxWorldUploaded = m_BoxWorldBuild;
 	}
 
 	void SceneRenderer::ExecuteFrame(nvrhi::ICommandList* commandList)
@@ -2243,7 +2264,12 @@ namespace Strata
 		const uint32_t firstArgument = static_cast<uint32_t>(m_OpaqueBatches.size() + m_TransparentBatches.size());
 		// Each bucket draws into its cascade's layer, which the vertex shader also learns (a push constant after the state).
 		DrawBuckets(commandList, state, std::span<const SceneDrawBatch>(m_ShadowBatches.data(), count), firstArgument,
-			[](const SceneDrawBatch& batch) { return PipelineKey { batch.AlphaMask ? Pass::ShadowMasked : Pass::Shadow, batch.DoubleSided, batch.Mirrored, batch.Skinned }; },
+			[](const SceneDrawBatch& batch)
+			{
+				PipelineKey key { batch.AlphaMask ? Pass::ShadowMasked : Pass::Shadow, batch.DoubleSided, batch.Mirrored, batch.Skinned };
+				key.BoxProjected = batch.BoxProjected;
+				return key;
+			},
 			[this](const SceneDrawBatch& batch, nvrhi::GraphicsState& bucketState) { bucketState.framebuffer = m_ShadowFramebuffers[batch.Cascade]; },
 			[commandList](const SceneDrawBatch& batch)
 			{
@@ -2532,6 +2558,22 @@ namespace Strata
 		return true;
 	}
 
+	nvrhi::IShader* SceneRenderer::GetBoxSpecialization(nvrhi::IShader* shader)
+	{
+		for (const auto& [base, specialized] : m_BoxShaders)
+		{
+			if (base == shader)
+				return specialized;
+		}
+		// Include/MaterialTextures.slang's c_BoxProjectedDraws (specialization constant 0), a 32-bit boolean: the driver drops the
+		// other projection's code from each form, so draws of mesh-projected materials keep the registers they had.
+		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, 1);
+		nvrhi::ShaderHandle specialized = m_Device->createShaderSpecialization(shader, &constant, 1);
+		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for box projections", shader->getDesc().debugName);
+		m_BoxShaders.emplace_back(shader, specialized);
+		return specialized;
+	}
+
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
 	{
 		// The forward passes of a frame whose scene has a rect light take the shaders' forms that shade them, and its prepass with
@@ -2541,6 +2583,12 @@ namespace Strata
 			|| (key.PassType == Pass::Prepass && key.Surface));
 		// Those with the field's gather of a frame whose near probes are in use take its near twins.
 		key.NearProbes = m_NearFieldFrame && key.Field;
+		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
+		// none): the others share one pipeline.
+		key.BoxProjected = requested.BoxProjected
+			&& (key.PassType == Pass::Prepass || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
+				|| key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadowMasked
+				|| key.PassType == Pass::LocalShadowBackMasked);
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)
@@ -2615,16 +2663,21 @@ namespace Strata
 			case Pass::SelectionMask: desc.PS = m_SelectionMaskPixelShader; break;
 			case Pass::Wireframe:    desc.PS = m_WireframePixelShader; break;
 		}
+		if (key.BoxProjected)
+			desc.PS = GetBoxSpecialization(desc.PS);
 		desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout() };
 		if (shadowPass)
 			desc.bindingLayouts.push_back(m_ShadowPushLayout);
 		if (key.PassType == Pass::Wireframe)
 			desc.bindingLayouts.push_back(m_WireframePushLayout);
-		// Front faces are counter-clockwise; a mirroring transform reverses the winding on screen, and so do the back faces' passes
-		// (they cull the front faces).
-		desc.renderState.rasterState.setFrontCounterClockwise(key.Mirrored == backFacePass);
+		// Front faces are counter-clockwise; a mirroring transform reverses the winding on screen. The back faces' passes cull the
+		// front faces instead of reversing the winding, so a pixel shader's facing stays the triangle's own (GetMaterialUV's box
+		// projection takes the face's side from it).
+		desc.renderState.rasterState.setFrontCounterClockwise(!key.Mirrored);
 		if (key.DoubleSided)
 			desc.renderState.rasterState.setCullNone();
+		else if (backFacePass)
+			desc.renderState.rasterState.setCullFront();
 		else
 			desc.renderState.rasterState.setCullBack();
 
@@ -2915,7 +2968,9 @@ namespace Strata
 			DrawBuckets(commandList, glassState, drawn.first(m_GlassBatchCount), firstArgument,
 				[glassVelocity, glassField](const SceneDrawBatch& batch)
 				{
-					return PipelineKey { Pass::Glass, batch.DoubleSided, batch.Mirrored, batch.Skinned, glassVelocity, false, glassField };
+					PipelineKey key { Pass::Glass, batch.DoubleSided, batch.Mirrored, batch.Skinned, glassVelocity, false, glassField };
+					key.BoxProjected = batch.BoxProjected;
+					return key;
 				},
 				nullptr, nullptr);
 			firstArgument += m_GlassBatchCount;
@@ -2928,7 +2983,9 @@ namespace Strata
 		DrawBuckets(commandList, state, drawn, firstArgument,
 			[pass, velocity, surface, field](const SceneDrawBatch& batch)
 			{
-				return PipelineKey { pass, batch.DoubleSided, batch.Mirrored, batch.Skinned, velocity, surface, field };
+				PipelineKey key { pass, batch.DoubleSided, batch.Mirrored, batch.Skinned, velocity, surface, field };
+				key.BoxProjected = batch.BoxProjected;
+				return key;
 			},
 			nullptr, nullptr);
 		if (pass == Pass::Prepass)
@@ -3518,6 +3575,8 @@ namespace Strata
 			&& EnsureBufferCapacity(m_LightBoundsBuffer, m_GPULightsFrame ? m_GPULightRecords : m_LightBounds.size(), sizeof(RenderData::LightBounds), "LightBounds",
 				buffersRecreated, BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_LocalShadowBuffer, m_LocalShadowData.size(), sizeof(RenderData::LocalShadowData), "LocalShadows", buffersRecreated)
+			&& EnsureBufferCapacity(m_BoxWorldBuffer, m_SceneGPU->GetBoxWorldSlots().size(), sizeof(RenderData::BoxWorldOffset), "BoxWorldOffsets",
+				buffersRecreated)
 			&& EnsureBufferCapacity(m_DrawArgumentBuffer, m_DrawArgumentsBuild.size(), sizeof(nvrhi::DrawIndexedIndirectArguments), "DrawArguments", drawListsRecreated,
 				BufferKind::IndirectArguments);
 		buffersRecreated = buffersRecreated || drawListsRecreated || cullRecreated;
@@ -3596,6 +3655,7 @@ namespace Strata
 		m_NearFieldFrame = m_FieldFrame && m_GIFrame && m_GIFieldConstants.NearSize.w > 0.0f;
 		m_Stats.GINearProbesShaded = m_NearFieldFrame;
 		WriteFrameConstants(commandList, frame);
+		UploadBoxWorldOffsets(commandList, camera.Position, buffersRecreated);
 		commandList->writeBuffer(m_GIFieldConstantBuffer, &m_GIFieldConstants, sizeof(m_GIFieldConstants));
 		UploadSceneData(commandList, drawListsRecreated);
 		if (!m_LocalShadowData.empty())
@@ -4157,7 +4217,25 @@ namespace Strata
 			if (tint.Target.GetScene() == &scene && tint.Target.IsValid())
 				m_TintEntries.push_back(glm::uvec2(static_cast<uint32_t>(tint.Target.GetHandle()) + 1, DebugDraw::PackColor(tint.Color)));
 		}
-		std::stable_sort(m_TintEntries.begin(), m_TintEntries.end(), [](const glm::uvec2& a, const glm::uvec2& b) { return a.x < b.x; });
+		// A few tints (the hover's, a placement's) on almost every editing frame: an insertion sort, stable and without the
+		// buffer std::stable_sort allocates on some standard libraries; many (a debug view's) take the library's.
+		constexpr size_t c_InsertionSortTints = 32;
+		const auto byId = [](const glm::uvec2& a, const glm::uvec2& b) { return a.x < b.x; };
+		if (m_TintEntries.size() <= c_InsertionSortTints)
+		{
+			for (size_t index = 1; index < m_TintEntries.size(); index++)
+			{
+				const glm::uvec2 entry = m_TintEntries[index];
+				size_t at = index;
+				for (; at > 0 && byId(entry, m_TintEntries[at - 1]); at--)
+					m_TintEntries[at] = m_TintEntries[at - 1];
+				m_TintEntries[at] = entry;
+			}
+		}
+		else
+		{
+			std::stable_sort(m_TintEntries.begin(), m_TintEntries.end(), byId);
+		}
 		m_TintEntries.erase(std::unique(m_TintEntries.begin(), m_TintEntries.end(), [](const glm::uvec2& a, const glm::uvec2& b) { return a.x == b.x; }),
 			m_TintEntries.end());
 		if (m_TintEntries.empty())
@@ -4294,7 +4372,13 @@ namespace Strata
 		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable() };
 		const uint32_t firstArgument = static_cast<uint32_t>(m_OpaqueBatches.size() + m_TransparentBatches.size() + m_ShadowBatches.size());
 		DrawBuckets(commandList, state, m_SelectionBatches, firstArgument,
-			[](const SceneDrawBatch& batch) { return PipelineKey { Pass::SelectionMask, batch.DoubleSided, batch.Mirrored, batch.Skinned }; }, nullptr, nullptr);
+			[](const SceneDrawBatch& batch)
+			{
+				PipelineKey key { Pass::SelectionMask, batch.DoubleSided, batch.Mirrored, batch.Skinned };
+				key.BoxProjected = batch.BoxProjected;
+				return key;
+			},
+			nullptr, nullptr);
 		return true;
 	}
 
@@ -4355,6 +4439,7 @@ namespace Strata
 		frame.ViewportSize = m_ViewportSize;
 		frame.ScreenView = options.ScreenView;
 		frame.DrawScreenSpace = options.DrawScreenSpaceText;
+		frame.Visibility = { options.ExcludeProxyBits, options.RequireProxyBits };
 		frame.CommandList = commandList;
 		frame.Atlases = m_FontAtlases.get();
 		frame.VisibleTextures = &m_VisibleTextures;
@@ -4633,6 +4718,23 @@ namespace Strata
 		Scope<TextureReadback> readback = TextureReadback::Create(m_EntityIDTexture, region, &error);
 		if (!readback)
 			m_Errors.Report(fmt::format("reading the entity ID at ({}, {}) failed: {}", x, y, error));
+		return readback;
+	}
+
+	Scope<TextureReadback> SceneRenderer::ReadEntityIDRegionAsync(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+	{
+		if (!m_HasRenderedFrame || !m_EntityIDTexture || x >= m_ViewportSize.x || y >= m_ViewportSize.y || width == 0 || height == 0)
+			return nullptr;
+
+		TextureReadbackRegion region;
+		region.X = x;
+		region.Y = y;
+		region.Width = std::min(width, m_ViewportSize.x - x);
+		region.Height = std::min(height, m_ViewportSize.y - y);
+		std::string error;
+		Scope<TextureReadback> readback = TextureReadback::Create(m_EntityIDTexture, region, &error);
+		if (!readback)
+			m_Errors.Report(fmt::format("reading the entity IDs of {}x{} pixels at ({}, {}) failed: {}", region.Width, region.Height, x, y, error));
 		return readback;
 	}
 

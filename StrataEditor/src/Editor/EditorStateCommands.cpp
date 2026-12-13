@@ -749,7 +749,7 @@ namespace Strata
 
 		registry.Register({ "editor.status",
 			"Overview of the editor; start here to orient yourself. The default answer is compact: engineVersion, project {open, name, path, "
-			"fileState: written, writing or unwritten (its last write failed: project.save)}, scene {name, scene, modified, entityCount}, play "
+			"fileState: written, writing or unwritten (its last write failed: project.save)}, scene {name, scene, modified, entityCount, hidden and locked (entities hidden or locked for editing: viewport.getHidden)}, play "
 			"{state, paused, pendingSteps, running}, selection {count, primary}, undo {undo, redo}, errors {unread (errors logged since the last "
 			"log.read), scriptBuild {failed, errors}, scriptFault, importFailures}, assets {ready, loading, importing, scanning, failed}, saving and "
 			"editor {launcher}. sections adds whole sections: engine (engineCommit, platform), project (directories, start scene, export settings, "
@@ -803,7 +803,9 @@ namespace Strata
 					{ "name", context.GetEditScene()->GetName() },
 					{ "scene", context.GetSceneHandle().IsValid() ? UUIDToJson(context.GetSceneHandle()) : nlohmann::json(nullptr) },
 					{ "modified", context.IsSceneModified() },
-					{ "entityCount", context.GetActiveScene()->GetEntityCount() } };
+					{ "entityCount", context.GetActiveScene()->GetEntityCount() },
+					{ "hidden", context.GetViewport().GetVisibility().GetHidden().size() },
+					{ "locked", context.GetViewport().GetVisibility().GetLocked().size() } };
 				status["play"] = DescribePlayState(context);
 				status["play"]["pendingSteps"] = context.GetPendingSteps();
 				status["play"]["running"] = DescribeRunningScene(context);

@@ -95,6 +95,10 @@ void Playground::OnUpdate(float deltaTime)
 		if (GetPointerRay(origin, direction))
 			Shoot(origin, direction);
 	}
+	// The wheel holds a grabbed body nearer or farther (the cursor alone moves it only across the view). Read here, once a
+	// frame: the wheel turns for one frame, which may run no fixed step or several.
+	if (m_Grab.IsValid())
+		m_GrabDistance = std::clamp(m_GrabDistance + Input::GetScrollDelta().y * 0.5f, 1.0f, GrabDistance);
 	// Once a frame: a slow frame runs several fixed steps, and counting 600 bodies after each would slow it further.
 	UpdateCounts();
 	UpdateHud(Time::GetUnscaledDeltaTime());
@@ -224,34 +228,29 @@ void Playground::UpdateGrab()
 {
 	if (!Input::IsKeyDown(Key::E))
 	{
-		m_Grabbed = Entity();
+		m_Grab.Release();
 		return;
 	}
 	glm::vec3 origin;
 	glm::vec3 direction;
 	if (!GetPointerRay(origin, direction))
 		return;
-	if (!m_Grabbed.IsValid())
+	if (!m_Grab.IsValid())
 	{
-		// The body under the cursor, if it is one of the playground's.
+		// The body under the cursor, if it is one of the playground's, held by the point the cursor is on (a door by its
+		// edge, a lever by its handle), which a spring pulls along with the cursor.
 		const std::optional<RaycastHit> hit = Physics::Raycast(origin, direction, 60.0f);
 		if (!hit || !hit->HitEntity.IsValid())
 			return;
 		const std::string tag = hit->HitEntity.GetTag();
-		if (tag != "Crate" && tag != "Domino" && tag != "Ball" && tag != "Ghost" && tag != "Pin")
+		if (tag != "Crate" && tag != "Domino" && tag != "Ball" && tag != "Ghost" && tag != "Pin" && tag != "Jointed")
 			return;
-		m_Grabbed = hit->HitEntity;
+		m_Grab = Physics::Grab(hit->HitEntity, hit->Point);
 		m_GrabDistance = std::min(hit->Distance, GrabDistance);
 	}
-	// Pulled toward a point in front of the camera with a speed that closes the gap within a few steps.
-	const glm::vec3 target = origin + direction * m_GrabDistance;
-	RigidBody body = m_Grabbed.GetRigidBody();
-	glm::vec3 velocity = (target - m_Grabbed.GetTransform().GetWorldPosition()) * 10.0f;
-	const float speed = glm::length(velocity);
-	if (speed > 20.0f)
-		velocity *= 20.0f / speed;
-	body.SetLinearVelocity(velocity);
-	body.SetAngularVelocity(body.GetAngularVelocity() * 0.9f);
+	// A grab ends by itself when its body goes (a reset, a hot reload): let go of the handle then.
+	if (m_Grab.IsValid() && !m_Grab.MoveTo(origin + direction * m_GrabDistance))
+		m_Grab.Release();
 }
 
 void Playground::SpawnBalls(const glm::vec3& center, float spread, int32_t count, uint32_t seed)

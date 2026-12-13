@@ -45,6 +45,7 @@ namespace Strata
 		tools.push_back(CreateScope<ViewportResizeTool>());
 		tools.push_back(CreateScope<ViewportContextMenuTool>());
 		tools.push_back(CreateScope<ViewportAddMenuTool>());
+		tools.push_back(CreateScope<ViewportConnectMenuTool>());
 		// The particle preview's bar last, over the other tools; it claims presses on itself, so the view never picks through it.
 		tools.push_back(CreateScope<ViewportVFXTool>());
 		return tools;

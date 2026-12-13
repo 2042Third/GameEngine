@@ -21,6 +21,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/GameViewPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/JointConnectMenu.h"
 #include "Panels/PerformancePanel.h"
 #include "Panels/ProjectSettingsPanel.h"
 #include "Panels/ProblemsPanel.h"
@@ -1058,6 +1059,8 @@ namespace Strata
 		// The game's content scale in play mode is the display's as the editor's UI takes it (UI scaled to a physical size
 		// matches the editor's UI at Automatic), without the person's interface scale: that sizes the editor, not the game.
 		m_Context.GetGameWindow().SetContentScale(m_Host->GetDisplayUIScale());
+		// The scene views' gizmo icons and joint markers grow with the interface.
+		m_Context.GetViewport().GetToolSettings().GizmoScale = m_Host->GetUIScale();
 		m_Context.Update(timestep);
 		// Between frames: the system's fonts for Chinese, Japanese and Korean text join the editor's once read.
 		if (!m_Options.Headless)
@@ -2057,9 +2060,13 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Entity"))
+		const bool entityMenu = ImGui::BeginMenu("Entity");
+		UI::ItemProbe::Record("Menu.Entity");
+		if (entityMenu)
 		{
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
+			ImGui::Separator();
+			JointConnectMenu::DrawMenus(m_Context, m_Commands, "Menu.Entity.Connect");
 			ImGui::EndMenu();
 		}
 
@@ -2420,6 +2427,9 @@ namespace Strata
 						return KeymapHintArea::ResizeDrag;
 				}
 			}
+			// A box being dragged (or Blender's B waiting): its modifiers and the way out.
+			if (view->IsBoxSelecting())
+				return KeymapHintArea::BoxSelect;
 		}
 
 		// The panel whose window is under the mouse (its children included): the id after "###" in its window's name.

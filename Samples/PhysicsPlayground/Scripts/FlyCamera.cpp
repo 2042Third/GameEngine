@@ -1,5 +1,5 @@
 // The playground's camera: WASD moves, Space up and Q down, Shift faster, the right mouse button looks around, and the
-// keys 1 to 6 fly to the stations (entities "Station1" to "Station6" mark where to look from). It moves on unscaled time,
+// keys 1 to 7 fly to the stations (entities "Station1" to "Station7" mark where to look from). It moves on unscaled time,
 // so slow motion slows the bodies, not the camera.
 
 #include "StrataScript/StrataScript.h"
@@ -26,7 +26,7 @@ public:
 	{
 		const float deltaTime = Time::GetUnscaledDeltaTime();
 		TransformComponent transform = GetTransform();
-		for (int32_t station = 0; station < 6; station++)
+		for (int32_t station = 0; station < 7; station++)
 		{
 			if (Input::IsKeyPressed(static_cast<KeyCode>(Key::D1 + station)))
 				FlyTo(station + 1);

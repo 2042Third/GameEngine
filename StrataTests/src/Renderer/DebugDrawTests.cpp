@@ -2,6 +2,8 @@
 
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/DebugDraw.h"
+#include "Strata/Renderer/ProxyVisibility.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneGizmos.h"
 #include "Strata/Scene/Components.h"
@@ -16,6 +18,7 @@
 	#include "Strata/Renderer/Mesh.h"
 #endif
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -295,6 +298,88 @@ TEST_SUITE("Renderer.DebugDraw")
 		CHECK(debugDraw.GetLineCount() == lineCount);
 	}
 #endif
+
+	TEST_CASE("Scene gizmos leave out what the view's visibility filter excludes, and only that")
+	{
+		Scene scene;
+		Entity sun = scene.CreateEntity("Sun");
+		sun.AddComponent<DirectionalLightComponent>();
+		Entity lamp = scene.CreateEntity("Lamp");
+		lamp.AddComponent<PointLightComponent>();
+		Entity spot = scene.CreateEntity("Spot");
+		spot.AddComponent<SpotLightComponent>();
+		Entity camera = scene.CreateEntity("Camera");
+		camera.AddComponent<CameraComponent>();
+		scene.UpdateWorldTransforms();
+		RenderScene& renderScene = RenderScene::Get(scene);
+		const std::vector<Entity> entities = { sun, lamp, spot, camera };
+
+		SceneGizmoSettings settings;
+		settings.VisibilityScene = &renderScene;
+		settings.Visibility.Exclude = ProxyVisibilityBits::EditorHidden;
+		const auto count = [&]()
+		{
+			DebugDraw debugDraw;
+			DrawSceneGizmos(debugDraw, scene, settings);
+			return debugDraw.GetLineCount();
+		};
+		const size_t all = count();
+		REQUIRE(all > 0);
+
+		// Each entity alone shown: its lines, which add up to all of them; all hidden: none.
+		for (const Entity entity : entities)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		CHECK(count() == 0);
+		size_t sum = 0;
+		for (const Entity entity : entities)
+		{
+			CAPTURE(entity.GetName());
+			renderScene.SetVisibilityBits(entity.GetHandle(), 0);
+			const size_t own = count();
+			CHECK(own > 0);
+			sum += own;
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		}
+		CHECK(sum == all);
+
+		// A bit the filter does not exclude (another view's local view) leaves everything drawn; without a render scene too.
+		for (const Entity entity : entities)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::InLocalView(1));
+		CHECK(count() == all);
+		for (const Entity entity : entities)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		settings.VisibilityScene = nullptr;
+		CHECK(count() == all);
+	}
+
+	TEST_CASE("Arcs turn right-handed about their normal from their start direction, in a full circle's segments")
+	{
+		DebugDraw debugDraw;
+		const glm::vec3 center(1.0f, 2.0f, 3.0f);
+		// A quarter turn about +Y from +X ends at -Z: 8 of a circle's 32 segments.
+		debugDraw.Arc(center, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f, 0.5f, 0.0f), 2.0f, 0.0f, glm::half_pi<float>(), glm::vec4(1.0f));
+		REQUIRE(debugDraw.GetLineCount() == 8);
+		const std::span<const DebugLineVertex> arc = debugDraw.GetLines(DebugDrawDepth::Tested);
+		CHECK(glm::length(arc.front().Position - (center + glm::vec3(2.0f, 0.0f, 0.0f))) < 1e-4f);
+		CHECK(glm::length(arc.back().Position - (center + glm::vec3(0.0f, 0.0f, -2.0f))) < 1e-4f);
+		CHECK(MinDistance(arc, center) == doctest::Approx(2.0f));
+		CHECK(MaxDistance(arc, center) == doctest::Approx(2.0f));
+		for (size_t index = 1; index + 1 < arc.size(); index += 2)
+			CHECK(glm::length(arc[index].Position - arc[index + 1].Position) < 1e-5f); // Connected
+
+		// Spans beyond a turn draw one turn; empty spans, degenerate axes and non-finite values draw nothing.
+		debugDraw.Clear();
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, -10.0f, 10.0f, glm::vec4(1.0f));
+		CHECK(debugDraw.GetLineCount() == 32);
+		debugDraw.Clear();
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 1.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 1.0f, 0.5f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 0.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 3.0f, 0.0f), 1.0f, 0.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f, glm::vec4(1.0f));
+		debugDraw.Arc(center, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 1.0f, 0.0f, std::numeric_limits<float>::infinity(), glm::vec4(1.0f));
+		CHECK(debugDraw.IsEmpty());
+	}
 
 	TEST_CASE("Circles close exactly on points from the unit circle tables")
 	{

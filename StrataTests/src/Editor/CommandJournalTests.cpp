@@ -116,6 +116,7 @@ namespace
 		"inputActions.setAction", "inputActions.setMap",
 		"lighting.addRoomProbe", "lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitProbe",
 		"lighting.makeAreaLight",
+		"physics.connect",
 		"material.create", "material.set",
 		"prefab.apply", "prefab.create", "prefab.instantiate", "prefab.revert", "prefab.unpack",
 		"project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
@@ -138,7 +139,7 @@ namespace
 		"input.state",
 		"log.read",
 		"material.get",
-		"physics.stats",
+		"physics.jointState", "physics.stats",
 		"play.state",
 		"prefab.status",
 		"preferences.get",
@@ -148,7 +149,7 @@ namespace
 		"selection.get",
 		"ui.hitTest", "ui.layout",
 		"vfx.get", "vfx.stats",
-		"viewport.capture", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings",
+		"viewport.capture", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getSettings",
 		"world.info", "world.status",
 	};
 	constexpr std::string_view c_SessionCommands[] = {
@@ -160,16 +161,16 @@ namespace
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove",
 		"input.releaseAll", "input.scroll", "input.sequence", "input.type",
 		"inputActions.resetPlayerBindings",
-		"physics.setDetailedStats",
+		"physics.breakJoint", "physics.repairJoint", "physics.setDetailedStats",
 		"play.pause", "play.simulate", "play.start", "play.step", "play.stop",
 		"prefab.select",
 		"preferences.save", "preferences.set",
 		"project.cancelExport", "project.close", "project.create", "project.export", "project.open", "project.openSample",
 		"scene.recover",
 		"script.open", "script.setExternalEditor",
-		"selection.set",
+		"selection.box", "selection.set", "selection.similar",
 		"vfx.preview",
-		"viewport.setCursor", "viewport.setLayout", "viewport.setSettings",
+		"viewport.hide", "viewport.localView", "viewport.lock", "viewport.reveal", "viewport.setCursor", "viewport.setLayout", "viewport.setSettings",
 		"world.edit", "world.loadCells",
 	};
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
@@ -177,8 +178,9 @@ namespace
 	constexpr std::string_view c_SessionResultCommands[] = {
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
-		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
-		"vfx.stats", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
+		"log.read", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status",
+		"selection.box", "selection.get", "selection.similar", "vfx.stats", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getSettings",
+		"viewport.setCursor", "viewport.setLayout", "world.status",
 	};
 
 	// Commands whose handlers may answer later (EditorCommand::MayDefer): editor.batch refuses them, and Debug builds assert
@@ -197,6 +199,7 @@ namespace
 		"project.close", "project.create", "project.export", "project.open", "project.openSample", "project.save",
 		"scene.loadAdditive", "scene.loadStatus", "scene.new", "scene.open", "scene.recover", "scene.recoveryStatus", "scene.save", "scene.saveAs",
 		"script.build",
+		"selection.box",
 		"vfx.addPreset", "vfx.create", "vfx.preview",
 		"viewport.capture",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",

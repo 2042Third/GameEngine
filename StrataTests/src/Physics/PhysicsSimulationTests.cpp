@@ -1185,4 +1185,26 @@ TEST_SUITE("Physics.Simulation")
 		}
 		CHECK(valid == bodies.size());
 	}
+
+	TEST_CASE("A rigid body's center of mass offset moves its balance point")
+	{
+		// Two boxes standing on the ground: the one whose center of mass lies beyond its edge tips over, the other stands.
+		Scene scene("Center of mass");
+		CreateGround(scene);
+		Entity standing = CreateDynamicBox(scene, "Standing", glm::vec3(-2.0f, 0.5f, 0.0f));
+		standing.GetComponent<RigidBodyComponent>().CenterOfMassOffset = glm::vec3(0.4f, 0.0f, 0.0f);
+		Entity tipping = CreateDynamicBox(scene, "Tipping", glm::vec3(2.0f, 0.5f, 0.0f));
+		tipping.GetComponent<RigidBodyComponent>().CenterOfMassOffset = glm::vec3(0.7f, 0.0f, 0.0f);
+		scene.OnRuntimeStart();
+		StepScene(scene, 120);
+		const glm::vec3 up(0.0f, 1.0f, 0.0f);
+		CHECK(glm::dot(GetWorldRotation(scene, standing) * up, up) > 0.999f);
+		CHECK(glm::dot(GetWorldRotation(scene, tipping) * up, up) < 0.1f); // On its side
+
+		// A change of the offset rebuilds the body with it: the standing box tips too.
+		standing.GetComponent<RigidBodyComponent>().CenterOfMassOffset = glm::vec3(0.0f, 0.0f, -0.8f);
+		standing.MarkModified<RigidBodyComponent>();
+		StepScene(scene, 120);
+		CHECK(glm::dot(GetWorldRotation(scene, standing) * up, up) < 0.1f);
+	}
 }

@@ -89,6 +89,24 @@ TEST_SUITE("Scene.PrefabOverrides")
 		CHECK(overrides[0] == PrefabOverride { crate.Lid.GetUUID(), "Transform", "Translation", PrefabOverrideKind::Property });
 	}
 
+	TEST_CASE("A property the prefab's document predates is an override only when the instance changed it")
+	{
+		// A prefab written before PointLight had SourceRadius stores no value for it: it loads as the default, which an
+		// instance holding the default does not override.
+		Crate crate;
+		for (nlohmann::json& candidate : crate.Part["Entities"])
+		{
+			if (candidate["ID"] == UUIDToJson(crate.Lid.GetUUID()))
+				candidate["Components"]["PointLight"].erase("SourceRadius");
+		}
+		CHECK(crate.Compute().empty());
+		crate.Lid.GetComponent<PointLightComponent>().SourceRadius = 0.5f;
+		crate.Lid.MarkModified<PointLightComponent>();
+		const std::vector<PrefabOverride> overrides = crate.Compute();
+		REQUIRE(overrides.size() == 1);
+		CHECK(overrides[0] == PrefabOverride { crate.Lid.GetUUID(), "PointLight", "SourceRadius", PrefabOverrideKind::Property });
+	}
+
 	TEST_CASE("Overrides name changed properties, added and removed components and removed entities")
 	{
 		Crate crate;

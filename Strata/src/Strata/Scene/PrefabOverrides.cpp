@@ -162,6 +162,30 @@ namespace Strata
 			return root && (component == "Transform" || component == "Name");
 		}
 
+		// Whether a property's stored value is the one its component type constructs by default. A prefab document written
+		// before the property existed does not store it, and loads it as that default: an instance holding the default is no
+		// override of the prefab.
+		bool IsDefaultValue(std::string_view component, std::string_view property, const nlohmann::json& value)
+		{
+			const ComponentInfo* info = ComponentRegistry::Find(component);
+			if (!info || !info->CreateValueArray)
+				return false;
+			const PropertyInfo* propertyInfo = info->FindProperty(property);
+			if (!propertyInfo || !propertyInfo->Getter)
+				return false;
+			// Kept per property (registrations live as long as the process): override upkeep compares every instance of an older
+			// prefab on every edit step, and a default needs a component made and serialized.
+			thread_local std::unordered_map<const PropertyInfo*, nlohmann::json> t_DefaultValues;
+			auto it = t_DefaultValues.find(propertyInfo);
+			if (it == t_DefaultValues.end())
+			{
+				const Scope<ComponentValueArray> defaults = info->CreateValueArray();
+				const size_t index = defaults->AppendDefault();
+				it = t_DefaultValues.emplace(propertyInfo, PropertyValueToJson(*propertyInfo, propertyInfo->GetValue(defaults->At(index)))).first;
+			}
+			return it->second == value;
+		}
+
 		void CompareComponents(UUID entity, bool root, const nlohmann::json& templateComponents, const nlohmann::json& instanceComponents,
 			std::vector<PrefabOverride>& result)
 		{
@@ -194,7 +218,7 @@ namespace Strata
 				}
 				for (const auto& [property, propertyValue] : instance->items())
 				{
-					if (!value.contains(property))
+					if (!value.contains(property) && !IsDefaultValue(name, property, propertyValue))
 						result.push_back({ entity, name, property, PrefabOverrideKind::Property });
 				}
 			}

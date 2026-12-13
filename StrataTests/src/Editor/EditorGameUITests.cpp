@@ -4,6 +4,8 @@
 #include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/UIRectEdit.h"
 #include "Panels/CanvasModeView.h"
@@ -217,6 +219,30 @@ TEST_SUITE("Editor.UIRectEdit")
 		CHECK_FALSE(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, { 1500.0f, 900.0f }));
 		scene.Button.SetActive(false);
 		CHECK(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, button.GetCenter()) == scene.Panel);
+	}
+
+	TEST_CASE("A canvas hidden for editing takes no click in the Scene view, and a locked element lets the click through")
+	{
+		UIRectScene scene;
+		Scene& active = *scene.Context.GetActiveScene();
+		const UIBox button = scene.Box(scene.Button);
+		const Entity label = scene.Button.GetChildren().front();
+		REQUIRE(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, button.GetCenter()) == label);
+
+		// The label locked: the view's filter lets the click through to the button under it.
+		scene.Run("viewport.lock", { { "entities", { UUIDToJson(label.GetUUID()) } } });
+		const SceneQueryFilter filter = scene.Context.GetViewport().GetVisibility().MakeQueryFilter(1);
+		CHECK(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, button.GetCenter(), true, nullptr, &filter) == scene.Button);
+
+		// The canvas hidden: the view draws none of it, so nothing of it is picked, with the view's filter or without one.
+		scene.Run("viewport.hide", { { "entities", { UUIDToJson(scene.Canvas.GetUUID()) } } });
+		const SceneQueryFilter hiddenFilter = scene.Context.GetViewport().GetVisibility().MakeQueryFilter(1);
+		CHECK_FALSE(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, button.GetCenter()));
+		CHECK_FALSE(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, button.GetCenter(), true, nullptr, &hiddenFilter));
+		CHECK_FALSE(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, { 110.0f, 60.0f }));
+
+		scene.Run("viewport.reveal");
+		CHECK(UIRectEdit::PickElement(active, GameUIScene::c_DefaultScreen, { 110.0f, 60.0f }) == scene.Panel);
 	}
 
 	TEST_CASE("A click picks elements of the canvases in the scene where the view's camera shows them, nearest first, behind the screen's")

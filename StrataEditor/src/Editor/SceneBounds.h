@@ -2,6 +2,7 @@
 
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Math/AABB.h>
+#include <Strata/Renderer/ProxyVisibility.h>
 #include <Strata/Scene/Entity.h>
 
 #include <span>
@@ -45,6 +46,9 @@ namespace Strata
 		// meshes that were still loading (their placeholder boxes stood in for them) and the skeletons of skinned meshes whose
 		// pose was not there yet (their bind pose stood in): measure again once none of them is loading.
 		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes = nullptr);
+		// The same of what a view shows: entities whose render-scene visibility bits the filter excludes (hidden for editing,
+		// outside a local view) are left out, as if they were not in the scene.
+		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes, const ProxyVisibilityFilter& visibility);
 
 		// The bounds of a skinned mesh renderer's mesh in its animator's pose, in the entity's local space: each skin joint's
 		// bounds through its pose (MeshSkinBinding::JointBounds[j] transformed by animatorToMesh * pose[Joints[j]] *

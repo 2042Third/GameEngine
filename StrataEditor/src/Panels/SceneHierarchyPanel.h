@@ -117,7 +117,8 @@ namespace Strata
 		void DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
 		void DrawRows(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene);
 		void DrawRow(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, size_t row);
-		void DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right);
+		// `hiddenInView`: hidden in the Scene view for editing (on its own or with a parent): the name is greyed.
+		void DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right, bool hiddenInView);
 		void DrawRowContextMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, const HierarchyRow& row);
 		void AcceptRowDrops(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene, size_t row, const ImVec2& min, const ImVec2& max);
 		void AcceptBackgroundDrops(EditorContext& context, const EditorCommandRegistry& commands, Scene& scene);

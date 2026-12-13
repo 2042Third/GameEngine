@@ -4,14 +4,21 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNavigation.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/PlacementPreview.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneRecovery.h"
+#include "Editor/SceneView.h"
 #include "Editor/ThumbnailCache.h"
 #include "Editor/TransformEdit.h"
+#include "Editor/ViewportRenderer.h"
+#include "Editor/ViewportSelection.h"
 #include "EditorLayer.h"
+#include "Panels/ViewportPanel.h"
 #include "Perf/PerfUtils.h"
 #include "Perf/SceneGenerators.h"
 #include "Perf/StressProject.h"
@@ -23,10 +30,12 @@
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/FrameProfiler.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Timestep.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/GPUProfiler.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/Material.h>
 #include <Strata/Renderer/MeshFactory.h>
@@ -45,6 +54,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1061,6 +1072,218 @@ TEST_SUITE("PerfGPU.Editor")
 		});
 		CHECK(rendered == spec.Materials + 2);
 		device.WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("Perf.Editor")
+{
+	TEST_CASE("A box select through the whole view of PhysicsPlayground")
+	{
+		std::string error;
+		const std::filesystem::path project = CopySampleProject("PhysicsPlayground", &error);
+		REQUIRE_MESSAGE(!project.empty(), error);
+		EditorContext context { EditorContextSpecification { false } };
+		EditorCommandRegistry commands;
+		Tests::RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(project) } });
+		REQUIRE(context.GetEditScene()->GetEntityCount() > 100);
+		Tests::RunCommandToCompletion(context, commands, "camera.focus", nlohmann::json::object());
+		context.GetEditScene()->UpdateWorldTransforms();
+
+		// Select Through over the whole view (1280x720 without a window): the frustum query's candidates and their projected
+		// triangles, the icons by their origins, and the selection replaced. The median of single commands. (A plain box,
+		// through the view's entity IDs, is Perf.Editor.BoxSelectResolveIDs.)
+		const nlohmann::json parameters = { { "view", 1 }, { "rect", { { "x", 0 }, { "y", 0 }, { "width", 1280 }, { "height", 720 } } },
+			{ "through", true } };
+		size_t found = 0;
+		Perf::CheckBudgetConfirmed("Perf.Editor.BoxSelect", [&]
+		{
+			const Perf::Measurement box = Perf::Measure("Perf.Editor.BoxSelect", 3, 30, [&]
+			{
+				found = Tests::RunCommandToCompletion(context, commands, "selection.box", parameters)["found"].size();
+			});
+			MESSAGE("Box select through PhysicsPlayground's whole view: ", found, " entities, ", box.MedianMs, " ms");
+			return box.MedianMs;
+		});
+		// Most of the playground's entities lie in the framed view: a filter that dropped most would make the timing look good.
+		CHECK(found > 500);
+	}
+
+	TEST_CASE("A plain box select over a whole view at 150 percent resolves its entity IDs: PhysicsPlayground's ID image")
+	{
+		std::string error;
+		const std::filesystem::path project = CopySampleProject("PhysicsPlayground", &error);
+		REQUIRE_MESSAGE(!project.empty(), error);
+		EditorContext context { EditorContextSpecification { false } };
+		EditorCommandRegistry commands;
+		Tests::RunCommandToCompletion(context, commands, "project.open", { { "path", FileSystem::ToUTF8(project) } });
+		Scene& scene = *context.GetEditScene();
+		scene.UpdateWorldTransforms();
+		std::vector<uint32_t> ids;
+		for (const auto [handle, renderer] : scene.GetRegistry().view<MeshRendererComponent>().each())
+			ids.push_back(static_cast<uint32_t>(handle) + 1);
+		REQUIRE(ids.size() > 100);
+
+		// The owner's 2400x1350 window at 150 %: a Scene view image of about 1800x1050. The ID image as such a view of the
+		// playground shows it: the ground's long runs behind rows of small props (runs of 4 to 40 pixels), every entity in it.
+		constexpr uint32_t c_Width = 1800;
+		constexpr uint32_t c_Height = 1050;
+		std::vector<uint8_t> pixels(static_cast<size_t>(c_Width) * c_Height * sizeof(uint32_t));
+		uint32_t seed = 12345;
+		const auto next = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+		for (uint32_t y = 0; y < c_Height; y++)
+		{
+			uint32_t x = 0;
+			while (x < c_Width)
+			{
+				// Half the image the ground (the first renderer), the rest props.
+				const uint32_t id = next() % 2 == 0 ? ids.front() : ids[next() % ids.size()];
+				const uint32_t run = std::min(c_Width - x, 4 + next() % 37);
+				for (uint32_t i = 0; i < run; i++, x++)
+					std::memcpy(pixels.data() + (static_cast<size_t>(y) * c_Width + x) * sizeof(uint32_t), &id, sizeof(id));
+			}
+		}
+		const EditorVisibility& visibility = context.GetViewport().GetVisibility();
+		size_t found = 0;
+		Perf::CheckBudgetConfirmed("Perf.Editor.BoxSelectResolveIDs", [&]
+		{
+			const Perf::Measurement resolve = Perf::Measure("Perf.Editor.BoxSelectResolveIDs", 2, 15, [&]
+			{
+				found = ViewportSelection::ResolveEntityIDs(scene, pixels, visibility, 1).size();
+			});
+			MESSAGE("A whole 1800x1050 view's entity IDs resolved: ", found, " entities, ", resolve.MedianMs, " ms");
+			return resolve.MedianMs;
+		});
+		CHECK(found > ids.size() / 2);
+	}
+}
+
+TEST_SUITE("PerfGPU.Editor")
+{
+	TEST_CASE("Hover picking in an editor frame over PhysicsPlayground: on and off, interleaved, with the mouse moving")
+	{
+		// X1's A/B of hover picking: the editor at 1600x900 on the shared device over PhysicsPlayground, frames paced as the
+		// editor runs them (60 Hz) and the mouse moving a pixel each frame over an entity, so that hover picking asks for a
+		// 1-pixel ID readback every c_HoverInterval (its worst case: at rest it asks none). Alternating rounds with the
+		// preference on and off fall on the machine's drift alike. Each frame is timed whole (BeginFrame to EndFrame: the CPU
+		// work and the submission); the mean counts the frames that ask; the GPU time of the overlay stage (the tint) is read
+		// after each round.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		GraphicsDevice& device = gpu.GetDevice();
+		std::string error;
+		const std::filesystem::path project = CopySampleProject("PhysicsPlayground", &error);
+		REQUIRE_MESSAGE(!project.empty(), error);
+		HarnessEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f });
+		const RendererGPUStages& stages = RendererGPUStages::Get();
+		const auto frame = [&]()
+		{
+			const auto start = std::chrono::steady_clock::now();
+			REQUIRE(device.BeginFrame());
+			Renderer::BeginFrame();
+			editor.Frames(1);
+			device.EndFrame();
+			const double milliseconds = MillisecondsSince(start);
+			// Paced at 60 Hz, as the editor runs (the readback's interval is wall-clock time).
+			std::this_thread::sleep_until(start + std::chrono::microseconds(16667));
+			return milliseconds;
+		};
+		// The GPU time of the overlay stage (where the tint draws) in the view's newest frame, resolved after a round (waiting
+		// for the device, outside the timed frames: the editor resolves timestamps only for captures).
+		const auto overlayStage = [&](std::vector<double>& samples)
+		{
+			ViewportRenderer* renderer = editor.Context().GetViewport().GetView(1).FindRenderer();
+			if (!renderer)
+				return;
+			renderer->GetSceneRenderer().ResolveGPUStats(true);
+			const SceneRendererGPUStats& stats = renderer->GetSceneRenderer().GetGPUStats();
+			if (!stats.HasTimes)
+				return;
+			for (const GPUStageTime& time : stats.StageMs)
+			{
+				if (time.Stage == stages.Overlays)
+					samples.push_back(time.Milliseconds);
+			}
+		};
+		frame();
+		editor.Run("project.open", { { "path", FileSystem::ToUTF8(project) } });
+		for (int warmup = 0; warmup < 120; warmup++)
+			frame();
+		ViewportPanel* panel = editor.Layer->GetPanels().Get<ViewportPanel>(EditorPanels::c_Viewport);
+		REQUIRE(panel);
+		// The mouse over what the view's center shows (scene.raycast through it names it).
+		const ViewportImageArea& image = panel->GetImageArea(1);
+		const glm::vec2 center = image.Min + image.Size * 0.5f;
+		const nlohmann::json hit = editor.Run("scene.raycast", { { "viewport", { { "x", image.Size.x * 0.5f }, { "y", image.Size.y * 0.5f },
+			{ "width", static_cast<int>(image.Size.x) }, { "height", static_cast<int>(image.Size.y) } } } });
+		REQUIRE(hit["hit"] == true);
+		const auto setHover = [&](bool on)
+		{
+			editor.Run("preferences.set", { { "section", EditorNavigation::c_SettingsSection }, { "value", { { EditorNavigation::c_HoverHighlightField, on } } } });
+			for (int settle = 0; settle < 10; settle++)
+				frame();
+		};
+
+		constexpr int c_Rounds = 6;
+		constexpr int c_FramesPerRound = 60;
+		std::vector<double> on;
+		std::vector<double> off;
+		std::vector<double> overlaysOn;
+		std::vector<double> overlaysOff;
+		uint64_t requests = 0;
+		Perf::CheckBudgetConfirmed("PerfGPU.Editor.HoverPickFrame", [&]
+		{
+			on.clear();
+			off.clear();
+			overlaysOn.clear();
+			overlaysOff.clear();
+			requests = 0;
+			for (int round = 0; round < c_Rounds; round++)
+			{
+				for (const bool hover : { true, false })
+				{
+					setHover(hover);
+					const uint64_t before = panel->GetHoverRequestCount(1);
+					bool hovered = false;
+					for (int sample = 0; sample < c_FramesPerRound; sample++)
+					{
+						editor.Harness.MoveMouse(ImVec2(center.x + static_cast<float>(sample % 2), center.y));
+						(hover ? on : off).push_back(frame());
+						hovered = hovered || panel->GetHoverTarget(1).IsValid();
+					}
+					overlayStage(hover ? overlaysOn : overlaysOff);
+					const uint64_t asked = panel->GetHoverRequestCount(1) - before;
+					if (hover)
+					{
+						// About one request per c_HoverInterval (60 ms) of the round's second: the path ran, and found the entity.
+						CHECK(hovered);
+						CHECK(asked >= 8);
+						requests += asked;
+					}
+					else
+					{
+						CHECK_FALSE(hovered);
+						CHECK(asked == 0);
+					}
+				}
+			}
+			const auto mean = [](const std::vector<double>& samples)
+			{
+				double sum = 0.0;
+				for (const double sample : samples)
+					sum += sample;
+				return samples.empty() ? 0.0 : sum / static_cast<double>(samples.size());
+			};
+			const double onMean = mean(on);
+			const double offMean = mean(off);
+			MESSAGE("Editor frame over PhysicsPlayground, the mouse moving: hover picking on mean ", onMean, " ms (median ", Perf::Summarize(on).MedianMs,
+				", p95 ", Perf::Summarize(on).P95Ms, ", ", requests, " readbacks), off mean ", offMean, " ms (median ", Perf::Summarize(off).MedianMs,
+				", p95 ", Perf::Summarize(off).P95Ms, "); on - off ", onMean - offMean, " ms. GPU overlay stage at the rounds' ends: on ", mean(overlaysOn),
+				" ms (", overlaysOn.size(), " rounds timed), off ", mean(overlaysOff), " ms (", overlaysOff.size(), " rounds timed)");
+			// The budgeted value is the frame with hover picking on: a difference at noise level cannot hold a budget.
+			return onMean;
+		});
+		setHover(true);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

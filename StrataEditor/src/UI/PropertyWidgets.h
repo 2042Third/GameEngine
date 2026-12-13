@@ -55,8 +55,11 @@ namespace Strata
 		// animation graph's clip properties take clip setups: AnimationNodeRegistry::GetAcceptedAssetTypes). Empty: the
 		// filter alone.
 		std::span<const AssetType> AcceptedAssetTypes;
-		// Asset properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its place.
+		// Asset and entity properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its
+		// place or what an empty reference stands for (a joint's Body A: "World"); the entity list's first row says it too.
 		std::string_view NoneLabel;
+		// Asset and entity properties: room the caller keeps after the field's clear button for buttons of its own (UI units).
+		float TrailingWidth = 0.0f;
 		// Rotations: the Euler angles (degrees) to show for the value, which give it (the Inspector passes the angles last typed
 		// for the entity, RotationHints). Null: the angles Math::QuatToEulerDegrees reads from the value.
 		const glm::vec3* EulerHint = nullptr;

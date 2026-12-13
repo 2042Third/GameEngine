@@ -31,6 +31,11 @@ namespace Strata
 		constexpr const char* c_DeselectAll = "selection.deselectAll";
 		constexpr const char* c_ParentToActive = "selection.parentToActive";
 		constexpr const char* c_ClearParent = "selection.clearParent";
+		// Hiding for editing (EditorVisibility): over the Scene view and the Hierarchy
+		constexpr const char* c_Hide = "selection.hide";
+		constexpr const char* c_HideUnselected = "selection.hideUnselected";
+		constexpr const char* c_Reveal = "selection.reveal";
+		constexpr const char* c_SelectLinked = "selection.selectLinked";
 
 		// The Scene view
 		constexpr const char* c_GizmoNone = "viewport.gizmoNone";
@@ -66,6 +71,18 @@ namespace Strata
 		constexpr const char* c_CursorMenu = "viewport.cursorMenu";
 		constexpr const char* c_ContextMenu = "viewport.contextMenu";
 		constexpr const char* c_AddMenu = "viewport.addMenu";
+		// Local view and selection in the view (Panels/ViewportSelectTool)
+		constexpr const char* c_LocalView = "viewport.localView";
+		constexpr const char* c_BoxSelect = "viewport.boxSelect";
+		constexpr const char* c_BoxSelectExtend = "viewport.boxSelectExtend";
+		constexpr const char* c_BoxSelectSubtract = "viewport.boxSelectSubtract";
+		constexpr const char* c_BoxSelectKey = "viewport.boxSelectKey";
+		constexpr const char* c_SelectThrough = "viewport.selectThrough";
+		constexpr const char* c_SelectMenu = "viewport.selectMenu";
+		constexpr const char* c_SelectSimilar = "viewport.selectSimilar";
+
+		// Physics joints between the selected bodies (Panels/JointConnectMenu)
+		constexpr const char* c_ConnectMenu = "viewport.connectMenu";
 
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";

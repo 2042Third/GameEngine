@@ -54,6 +54,10 @@ namespace Strata
 		constexpr uint32_t c_QuietFrames = 2;
 		// A material's sphere leaves this much room around it (its radius times this is the view's half height).
 		constexpr float c_SphereMargin = 1.08f;
+		// A box-projected material's block shows this many tiles along a side, within these sizes (meters).
+		constexpr float c_PreviewTiles = 2.0f;
+		constexpr float c_MinPreviewBlock = 0.05f;
+		constexpr float c_MaxPreviewBlock = 50.0f;
 
 		uint8_t EncodeSRGB(float linear)
 		{
@@ -837,7 +841,7 @@ namespace Strata
 		camera.SetOrientation(c_ViewYaw, c_ViewPitch);
 		const float radius = std::max(glm::length(bounds.GetExtents()), 1.0e-3f);
 		camera.SetClipPlanes(std::max(radius * 0.01f, EditorCamera::c_MinNear), std::max(radius * 100.0f, 1.0f));
-		if (job.Type == AssetType::Material)
+		if (job.Type == AssetType::Material && !job.BlockPreview)
 		{
 			// The sphere fills the view (its box's corners, which FitBounds frames, lie well outside it).
 			const float sphereRadius = bounds.GetExtents().x;
@@ -907,6 +911,16 @@ namespace Strata
 		return false;
 	}
 
+	ThumbnailCache::MaterialPreviewShape ThumbnailCache::GetMaterialPreviewShape(const MaterialProperties& properties)
+	{
+		if (properties.UVProjection == MaterialUVProjection::Mesh)
+			return { BuiltinAssets::SphereMesh, 1.0f };
+		// Tiles per meter: the larger of the two axes' decides, so that neither shows less than about two tiles.
+		const float tiling = std::max(std::abs(properties.UVTiling.x), std::abs(properties.UVTiling.y));
+		const float size = std::isfinite(tiling) && tiling > 0.0f ? c_PreviewTiles / tiling : 1.0f;
+		return { BuiltinAssets::CubeMesh, std::clamp(size, c_MinPreviewBlock, c_MaxPreviewBlock) };
+	}
+
 	bool ThumbnailCache::BuildScene(SceneJob& job, std::string* outError)
 	{
 		job.World = CreateRef<Scene>("Thumbnail");
@@ -914,8 +928,17 @@ namespace Strata
 		{
 			case AssetType::Material:
 			{
-				Entity sphere = job.World->CreateEntity("Sphere");
-				sphere.AddComponent<MeshRendererComponent>(MeshRendererComponent { BuiltinAssets::SphereMesh, job.Handle, true });
+				// Its loads completed: a material that failed to load shows the renderer's fallback on the sphere.
+				const Ref<Material> material = m_Assets->PeekLoadedAsset<Material>(job.Handle);
+				const MaterialPreviewShape shape = material ? GetMaterialPreviewShape(material->GetProperties()) : MaterialPreviewShape { BuiltinAssets::SphereMesh };
+				job.BlockPreview = shape.Mesh != BuiltinAssets::SphereMesh;
+				Entity entity = job.World->CreateEntity(job.BlockPreview ? "Block" : "Sphere");
+				entity.AddComponent<MeshRendererComponent>(MeshRendererComponent { shape.Mesh, job.Handle, true });
+				if (job.BlockPreview)
+				{
+					entity.GetComponent<TransformComponent>().Scale = glm::vec3(shape.Size);
+					entity.MarkModified<TransformComponent>();
+				}
 				return true;
 			}
 			case AssetType::Mesh:

@@ -162,6 +162,64 @@ namespace Strata
 		Entity m_Entity;
 	};
 
+	// A dynamic body held by a point (Physics::Grab): a spring of 7.5 Hz, critically damped, pulls the point towards a target
+	// the script moves, as an editor's mouse drags a body, within the grab's force. Picking up and carrying things, dragging a
+	// door open. A grab ends with Release, and without a word when its body is destroyed, leaves the simulation or stops being
+	// dynamic, when play stops and when the module is reloaded (scripts holding a grab then pick it up again, e.g. in
+	// OnReload). A default Grab holds nothing.
+	class Grab
+	{
+	public:
+		Grab() = default;
+
+		// Made by a successful Physics::Grab and not released through this handle (it may still have ended: see MoveTo).
+		bool IsValid() const { return m_ID != 0; }
+
+		// Moves the target to a world position: where the grabbed point is pulled. False once the grab has ended: drop it.
+		bool MoveTo(const glm::vec3& position) const
+		{
+			return Move(position, nullptr);
+		}
+
+		// Also turns the target: a grab made with holdRotation turns its body towards the rotation (others ignore it). The rotation
+		// is the body's world rotation, not a turn from where it was grabbed: to carry something as it was picked up, keep
+		// inverse(holder rotation) * body rotation from the grab and pass holder rotation * that offset.
+		bool MoveTo(const glm::vec3& position, const glm::quat& rotation) const
+		{
+			float abiRotation[4];
+			Detail::ToABIQuat(rotation, abiRotation);
+			return Move(position, abiRotation);
+		}
+
+		// Lets go: the body keeps its velocity (add an impulse to throw it). False when the grab had ended already.
+		bool Release()
+		{
+			const uint64_t id = m_ID;
+			m_ID = 0;
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(PhysicsReleaseGrab);
+			return host && id != 0 && host->PhysicsReleaseGrab(Detail::GetContext(), id);
+		}
+	private:
+		friend class Physics;
+
+		explicit Grab(uint64_t id)
+			: m_ID(id)
+		{
+		}
+
+		bool Move(const glm::vec3& position, const float* rotation) const
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(PhysicsMoveGrab);
+			if (!host || m_ID == 0)
+				return false;
+			float abiPosition[3];
+			Detail::ToABIVector3(position, abiPosition);
+			return host->PhysicsMoveGrab(Detail::GetContext(), m_ID, abiPosition, rotation);
+		}
+	private:
+		uint64_t m_ID = 0;
+	};
+
 	// Physics queries against the bodies of the scene as of the last fixed step (or RigidBody::Teleport). A layer mask
 	// selects RigidBody layers (bit n: layer n). Triggers are skipped unless includeTriggers is set. Results name the
 	// entity owning each body (its RigidBody entity, also for colliders on descendants).
@@ -277,6 +335,21 @@ namespace Strata
 		{
 			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(PhysicsGetLayerIndex);
 			return host ? host->PhysicsGetLayerIndex(Detail::GetContext(), Detail::ToABIString(name)) : -1;
+		}
+
+		// Holds the dynamic body of `body` (or the body a collider child stands for) by a world point, pulling it with at most
+		// maxForce newtons (0: a hundred times its weight); with holdRotation it also turns with the target's rotation
+		// (Grab::MoveTo). The target starts at the point and the body's rotation. An invalid Grab, without a log, when the entity
+		// owns no dynamic body in the simulation (a wall, the floor, a kinematic platform: an answer, as a raycast's miss is); the
+		// engine logs a bad point or force.
+		static Strata::Grab Grab(Entity body, const glm::vec3& worldPoint, float maxForce = 0.0f, bool holdRotation = false)
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(PhysicsGrab);
+			if (!host || body.GetID() == 0)
+				return Strata::Grab();
+			float abiPoint[3];
+			Detail::ToABIVector3(worldPoint, abiPoint);
+			return Strata::Grab(host->PhysicsGrab(Detail::GetContext(), body.GetID(), abiPoint, maxForce, holdRotation));
 		}
 	private:
 		static RaycastHit ToHit(const StrataScriptRaycastHit& hit)

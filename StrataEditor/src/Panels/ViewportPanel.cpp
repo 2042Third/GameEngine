@@ -10,17 +10,22 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneBounds.h"
+#include "Editor/SceneQuery.h"
+#include "Editor/SceneRaycast.h"
 #include "Editor/SceneView.h"
 #include "Editor/SceneViewActions.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/ViewportRenderer.h"
+#include "Editor/ViewportSelection.h"
 #include "Panels/SceneViewMenu.h"
 #include "Panels/ViewportToolbar.h"
 #include "UI/AnimationBoneMaskView.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
+#include "UI/EntityIcons.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
@@ -38,6 +43,7 @@
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -80,6 +86,12 @@ namespace Strata
 		// The active view's outline (at least two pixels: a hairline does not show at a glance which view the chips change).
 		constexpr float c_ActiveOutlineInFontSizes = 1.0f / 7.0f;
 		constexpr float c_MinActiveOutlinePixels = 2.0f;
+		// The box selection's rectangle: its outline and how opaque its fill is.
+		constexpr float c_BoxOutlineInFontSizes = 1.0f / 14.0f;
+		constexpr float c_BoxFillAlpha = 0.12f;
+		// Hover picking: how often the entity under the mouse is read back, and how strong its tint is.
+		constexpr std::chrono::milliseconds c_HoverInterval { 60 };
+		constexpr float c_HoverTintAlpha = 0.15f;
 
 		// Per-view ids, made once (the views are drawn every frame).
 		constexpr std::array<const char*, EditorViewport::c_MaxViews> c_ImageProbes = { "Viewport.Image", "Viewport.Image.2", "Viewport.Image.3",
@@ -271,6 +283,8 @@ namespace Strata
 			DrawAgentChip(panelContext, layout.Max.x - style.ItemSpacing.x, layout.ChipsMin.y, agentWidth);
 		ImGui::PopClipRect();
 		DrawPlacementLabel(context);
+		DrawSelectMenu(context);
+		DrawSimilarMenu(panelContext);
 		if (context.IsSceneLoading())
 			DrawSceneLoadOverlay(context);
 	}
@@ -295,6 +309,11 @@ namespace Strata
 				return sub.Slot;
 		}
 		return 0;
+	}
+
+	bool ViewportPanel::IsBoxSelecting() const
+	{
+		return std::any_of(m_SubViews.begin(), m_SubViews.end(), [](const SubView& sub) { return sub.BoxKeyArmed || (sub.Box && sub.Box->Active); });
 	}
 
 	SceneViewList<ViewportPanel::SubView*> ViewportPanel::LayOutSubViews(EditorPanelContext& panelContext, const ImVec2& areaMin, const ImVec2& areaSize,
@@ -477,7 +496,11 @@ namespace Strata
 			if (!view)
 				view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio, nullptr, 1);
 			if (view)
+			{
 				m_CanvasMode.ApplyView(*view);
+				// Still the Scene view: what is hidden for editing (a canvas too) stays out of it.
+				view->Visibility = viewport.GetVisibility().GetViewFilter(1);
+			}
 			sub.Piloting = false;
 			sub.Click.reset();
 			EndCameraDrag(sub);
@@ -493,7 +516,10 @@ namespace Strata
 			// The view's tools first: what they claim of the frame's input is theirs, never a shortcut, camera drag or pick.
 			const ViewportToolInput claims = view ? HandleToolInput(panelContext, sub, *view) : ViewportToolInput {};
 			if (claims.Mouse)
+			{
 				sub.Click.reset();
+				sub.Box.reset();
+			}
 			if (takesKeys && !claims.Keys)
 				HandleShortcuts(panelContext, &sub);
 			if (!sub.Piloting)
@@ -503,6 +529,8 @@ namespace Strata
 			UpdateClickPick(context, sub, view, imagePress && !claims.Mouse);
 			// The camera may have moved this frame.
 			view = ResolveSceneView(context, aspectRatio, sub.Slot);
+			if (view)
+				UpdateHover(context, sub, *view);
 		}
 		// An asset dragged over the image: where it would land through the view's final camera (the ghost this view's renderer
 		// draws next), and the drop.
@@ -550,7 +578,8 @@ namespace Strata
 		sub.LabelMax = ImVec2(sub.Image.Min.x, sub.Image.Min.y);
 		if (!canvas)
 		{
-			const ImVec2 labelSize = SceneViewMenu::MeasureLabel(sceneView.GetCamera(), view && view->FromScene, sub.LabelText);
+			const ImVec2 labelSize = SceneViewMenu::MeasureLabel(sceneView.GetCamera(), view && view->FromScene,
+				viewport.GetVisibility().IsLocalView(sub.Slot), viewport.GetVisibility().GetHiddenEntityCount(), sub.LabelText);
 			sub.LabelMax = ImVec2(sub.Image.Min.x + margin + labelSize.x, sub.Image.Min.y + margin + labelSize.y);
 		}
 		// The tools draw over the image through the view's final camera: the gizmo first.
@@ -559,8 +588,13 @@ namespace Strata
 		// A press on a handle is never a pick: the gizmo takes it as a drag of the handle (ImGuizmo starts drags only in the
 		// press's frame, and a handle it drags is under the mouse), or cannot take it while an item of another panel is still
 		// active in that frame.
-		if (sub.Click && overToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		if (overToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
 			sub.Click.reset();
+			sub.Box.reset();
+		}
+		if (sub.Box && sub.Box->Active)
+			DrawBoxSelect(sub);
 
 		if (rendered && settings.DebugView != ViewportDebugView::None)
 			DrawDebugViewLegend(context, sub);
@@ -570,7 +604,8 @@ namespace Strata
 		{
 			float labelBottom = overlayTop;
 			const SceneViewRequest request = SceneViewMenu::DrawLabel(sub.Slot, ImVec2(imageMin.x + margin, imageMin.y + margin), sceneView.GetCamera(),
-				settings, view && view->FromScene, m_Navigation.AutoPerspective, !context.GetSelection().empty(), outlined, sub.LabelText, labelBottom);
+				settings, view && view->FromScene, viewport.GetVisibility().IsLocalView(sub.Slot), viewport.GetVisibility().GetHiddenEntityCount(),
+				m_Navigation.AutoPerspective, !context.GetSelection().empty(), outlined, sub.LabelText, labelBottom);
 			overlayTop = labelBottom + margin;
 			if (request.LabelHovered)
 				sub.Click.reset();
@@ -578,6 +613,10 @@ namespace Strata
 				FrameSelection(context, sceneView);
 			if (request.FrameAll)
 				sceneView.Focus(context, {});
+			if (request.ToggleLocalView)
+				EditorActions::ToggleLocalView(context, panelContext.Commands, sub.Slot);
+			if (request.RevealHidden)
+				EditorActions::RevealHidden(context, panelContext.Commands);
 		}
 		if (view)
 			DrawOverlays(context, sub, *view, panelContext.Frame, overlayTop);
@@ -620,6 +659,10 @@ namespace Strata
 		sub.Hovered = false;
 		sub.Piloting = false;
 		sub.Click.reset();
+		sub.MenuClick.reset();
+		sub.Box.reset();
+		sub.BoxKeyArmed = false;
+		sub.Hover = {};
 		EndCameraDrag(sub);
 		ResetTools(context, sub);
 		sub.ToolClaims = {};
@@ -702,6 +745,9 @@ namespace Strata
 		UI::ToggleChip("Viewport.Outline", Icons::SquareDashed, "Outline", &settings.ShowSelectionOutline, "Outline the selection");
 		ImGui::SameLine();
 		UI::ToggleChip("Viewport.Gizmos", Icons::Shapes, "Gizmos", &settings.ShowSceneGizmos, "Light, camera and collider shapes");
+		ImGui::SameLine();
+		UI::ToggleChip("Viewport.SelectThrough", Icons::MousePointerSquareDashed, "Select Through", &settings.SelectThrough,
+			"Select Through: a box drawn with a left drag also selects what lies hidden behind other things (Blender's X-ray select)");
 		ImGui::SameLine();
 		// While a world is open: its cells' squares around the camera.
 		if (context.GetWorld())
@@ -1252,6 +1298,12 @@ namespace Strata
 			view.Focus(context, {});
 		if (KeymapInput::IsPressed(c_GameCamera))
 			settings.PilotGameCamera = !settings.PilotGameCamera;
+		if (KeymapInput::IsPressed(c_LocalView))
+			EditorActions::ToggleLocalView(context, panelContext.Commands, target->Slot);
+		if (KeymapInput::IsPressed(c_SelectThrough))
+			settings.SelectThrough = !settings.SelectThrough;
+		if (KeymapInput::IsPressed(c_SelectSimilar))
+			m_OpenSimilarMenu = true;
 
 		// The numpad's views, only while the mouse is over this view or over no window at all: a key pressed over another
 		// panel is that panel's, even while the Scene view kept the keyboard focus. A view key while looking through the
@@ -1337,10 +1389,30 @@ namespace Strata
 		// press beside the gizmo's handles picks what is behind them. Whether the press is on a handle is known only once
 		// the tools drew this frame (ImGuizmo::IsOver is the last frame's), so DrawSubView drops the click after their Draw
 		// when it was.
+		using namespace KeymapActions;
 		const ImGuiIO& io = ImGui::GetIO();
+		const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
+		UpdateBoxSelect(context, sub, view, imagePress);
+		// Blender's Alt+click lists what is under the mouse; Alt+left drag orbits. The orbit starts with the press, so the
+		// click is tracked apart from the pick's: a release that never passed the drag threshold opens the list.
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !IsToolActive() && KeymapInput::AreModifiersHeld(c_SelectMenu))
+			sub.MenuClick = PendingClick { mouse };
+		if (sub.MenuClick)
+		{
+			if (ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left))
+			{
+				sub.MenuClick.reset();
+			}
+			else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+			{
+				const PendingClick click = *std::exchange(sub.MenuClick, std::nullopt);
+				if (view && KeymapInput::IsPressed(c_SelectMenu))
+					OpenSelectMenu(context, sub, *view, click.Position);
+			}
+		}
 		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && sub.Drag == CameraDrag::None && !IsToolActive())
 		{
-			sub.Click = PendingClick { glm::vec2(io.MousePos.x, io.MousePos.y) };
+			sub.Click = PendingClick { mouse };
 			return;
 		}
 		if (!sub.Click)
@@ -1357,7 +1429,6 @@ namespace Strata
 		sub.Click.reset();
 		// The click's modifiers choose how it picks, as the keymap binds the select actions; a click no select action takes
 		// (Alt+click in Strata's preset, where Alt orbits) picks nothing.
-		using namespace KeymapActions;
 		std::optional<ViewportPickMode> mode;
 		if (KeymapInput::IsPressed(c_SelectToggle))
 			mode = ViewportPickMode::Toggle;
@@ -1376,12 +1447,242 @@ namespace Strata
 		const glm::uvec2 size = sub.Image.GetPixelSize();
 		const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
 		const glm::mat4 viewProjection = view ? view->Camera.Projection * view->Camera.View : glm::mat4(1.0f);
+		// What the view leaves out (a canvas hidden for editing, outside its local view) or locks takes no click.
+		const SceneQueryFilter filter = context.GetViewport().GetVisibility().MakeQueryFilter(sub.Slot);
 		const Entity element = UIRectEdit::PickElement(*context.GetActiveScene(), screen, glm::vec2(*pixel) + glm::vec2(0.5f),
-			sceneView.GetSettings().ShowGameUI, view ? &viewProjection : nullptr);
+			sceneView.GetSettings().ShowGameUI, view ? &viewProjection : nullptr, &filter);
 		if (element)
 			EditorViewport::ApplyPick(context, element, *mode);
 		else
-			sceneView.RequestPick(*pixel, size, *mode);
+			sceneView.RequestPick(*pixel, size, *mode, view ? std::optional<ViewportPickRay>(MakePickRay(sub, *view, click.Position)) : std::nullopt);
+	}
+
+	ViewportPickRay ViewportPanel::MakePickRay(const SubView& sub, const ViewportView& view, const glm::vec2& position)
+	{
+		const glm::vec2 ndc((position.x - sub.Image.Min.x) / sub.Image.Size.x * 2.0f - 1.0f, 1.0f - (position.y - sub.Image.Min.y) / sub.Image.Size.y * 2.0f);
+		return ViewportPickRay { EditorPlacement::MakeViewRay(view.Camera, ndc), view.Camera.Far };
+	}
+
+	void ViewportPanel::UpdateBoxSelect(EditorContext& context, SubView& sub, const std::optional<ViewportView>& view, bool imagePress)
+	{
+		using namespace KeymapActions;
+		const ImGuiIO& io = ImGui::GetIO();
+		const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
+		// Blender's B: the next left press starts a box wherever it lands (Ctrl removes; cancelling gives up), the mouse a
+		// crosshair meanwhile. Cancelling also drops a box being dragged.
+		if (sub.TakesKeys && KeymapInput::IsPressed(c_BoxSelectKey))
+			sub.BoxKeyArmed = true;
+		if ((sub.BoxKeyArmed || sub.Box) && KeymapInput::IsPressed(c_CancelOperation))
+		{
+			sub.BoxKeyArmed = false;
+			sub.Box.reset();
+			sub.Click.reset();
+		}
+		if (sub.BoxKeyArmed && sub.Hovered)
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+
+		// A left drag that does not start on a tool's handle: the press starts it (the drag chords press with the button),
+		// and only past the drag threshold is it a box (a release before that is the click's pick).
+		if (imagePress && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && sub.Drag == CameraDrag::None && !IsToolActive())
+		{
+			std::optional<BoxSelectMode> mode;
+			if (sub.BoxKeyArmed)
+				mode = KeymapInput::AreModifiersHeld(c_BoxSelectSubtract) ? BoxSelectMode::Remove : BoxSelectMode::Add;
+			else if (KeymapInput::IsPressed(c_BoxSelectSubtract))
+				mode = BoxSelectMode::Remove;
+			else if (KeymapInput::IsPressed(c_BoxSelectExtend))
+				mode = BoxSelectMode::Add;
+			else if (KeymapInput::IsPressed(c_BoxSelect))
+				mode = BoxSelectMode::Replace;
+			sub.BoxKeyArmed = false;
+			if (mode)
+				sub.Box = BoxDrag { mouse, *mode };
+			return;
+		}
+		if (!sub.Box)
+			return;
+		if (sub.Drag != CameraDrag::None || IsToolActive() || !view)
+		{
+			sub.Box.reset();
+			return;
+		}
+		if (!sub.Box->Active && ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left))
+			sub.Box->Active = true;
+		if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			return;
+		const BoxDrag box = *std::exchange(sub.Box, std::nullopt);
+		if (!box.Active)
+			return;
+		// The rectangle in the image's pixels, clipped to it.
+		const glm::vec2 imageMax = sub.Image.Min + sub.Image.Size;
+		const glm::vec2 a = (glm::clamp(box.Start, sub.Image.Min, imageMax) - sub.Image.Min) * sub.Image.PixelScale;
+		const glm::vec2 b = (glm::clamp(mouse, sub.Image.Min, imageMax) - sub.Image.Min) * sub.Image.PixelScale;
+		const SceneScreenRect rect { glm::min(a, b), glm::max(a, b) };
+		SceneView& sceneView = context.GetViewport().GetView(sub.Slot);
+		const glm::uvec2 size = sub.Image.GetPixelSize();
+		const bool through = sceneView.GetSettings().SelectThrough;
+		if (through)
+		{
+			const SceneQueryView queryView { &view->Camera, glm::vec2(size) };
+			const std::vector<UUID> found = ViewportSelection::FindThrough(*context.GetActiveScene(), queryView, rect,
+				context.GetViewport().GetVisibility(), sub.Slot, ViewportSelection::GetIconDistance(sceneView.GetSettings().ShowSceneGizmos));
+			ViewportSelection::Apply(context, found, box.Mode);
+		}
+		else if (!sceneView.RequestBoxSelect(rect, size, box.Mode, view->Camera))
+		{
+			ST_WARN("Box selection in view {} could not read its image (the view is being resized)", sub.Slot);
+		}
+	}
+
+	void ViewportPanel::OpenSelectMenu(EditorContext& context, const SubView& sub, const ViewportView& view, const glm::vec2& position)
+	{
+		const ViewportPickRay pickRay = MakePickRay(sub, view, position);
+		const SceneQueryFilter filter = context.GetViewport().GetVisibility().MakeQueryFilter(sub.Slot);
+		m_SelectMenu.clear();
+		for (const SceneRayHit& hit : SceneQuery::CastAll(*context.GetActiveScene(), pickRay.CastRay, pickRay.MaxDistance, filter))
+			m_SelectMenu.push_back(hit.HitEntity.GetUUID());
+		m_OpenSelectMenu = true;
+	}
+
+	void ViewportPanel::DrawBoxSelect(const SubView& sub) const
+	{
+		// The rectangle in the accent color, over the image (clipped to it by the caller's clip rectangle).
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const ImGuiIO& io = ImGui::GetIO();
+		const ImVec2 a(sub.Box->Start.x, sub.Box->Start.y);
+		const ImVec2 min(std::min(a.x, io.MousePos.x), std::min(a.y, io.MousePos.y));
+		const ImVec2 max(std::max(a.x, io.MousePos.x), std::max(a.y, io.MousePos.y));
+		const float thickness = std::max(1.0f, std::floor(ImGui::GetFontSize() * c_BoxOutlineInFontSizes));
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		drawList->AddRectFilled(min, max, UI::ToColorU32(colors.Accent, c_BoxFillAlpha));
+		drawList->AddRect(min, max, UI::ToColorU32(colors.Accent), 0.0f, thickness);
+	}
+
+	void ViewportPanel::UpdateHover(EditorContext& context, SubView& sub, ViewportView& view)
+	{
+		// A faint tint on what a click would pick, read from the view's entity IDs under the mouse at most every c_HoverInterval
+		// while the view is hovered and nothing is pressed or dragged (Unity's; a preference, off by default as Blender has
+		// none). It resolves as the click does: a UI element under the mouse is the click's (no tint), and a locked entity lets
+		// it through to what is behind. A readback is asked only when what it would read changed (the pixel, the camera, the
+		// scene's instances or visibility), so a mouse at rest costs nothing.
+		HoverState& hover = sub.Hover;
+		Scene& scene = *context.GetActiveScene();
+		const EditorVisibility& visibility = context.GetViewport().GetVisibility();
+		if (hover.Readback && hover.Readback->IsReady())
+		{
+			ReadbackImage image;
+			uint32_t id = 0;
+			if (hover.Readback->GetResult(image) && image.Pixels.size() == sizeof(uint32_t))
+				std::memcpy(&id, image.Pixels.data(), sizeof(id));
+			const Ref<Scene> pickedScene = hover.PickedScene.lock();
+			Entity entity = pickedScene.get() == &scene ? SceneRenderer::GetEntityFromID(scene, id) : Entity();
+			if (entity && visibility.IsLockedInScene(entity))
+			{
+				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, hover.PickRay.CastRay, hover.PickRay.MaxDistance, {},
+					visibility.MakeQueryFilter(sub.Slot));
+				entity = hit ? hit->HitEntity : Entity();
+			}
+			hover.Target = entity ? entity.GetUUID() : UUID::Null();
+			hover.Readback.reset();
+		}
+		const bool idle = m_Navigation.HoverHighlight && sub.Hovered && sub.Drag == CameraDrag::None && !sub.Box && !sub.BoxKeyArmed && !IsToolActive()
+			&& !m_Drag && !ImGui::IsAnyMouseDown() && !IsAnotherItemInUse() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+		if (!idle)
+		{
+			hover = {};
+			return;
+		}
+		SceneView& sceneView = context.GetViewport().GetView(sub.Slot);
+		ViewportRenderer* renderer = sceneView.FindRenderer();
+		const ImGuiIO& io = ImGui::GetIO();
+		const glm::vec2 mouse(io.MousePos.x, io.MousePos.y);
+		const std::optional<glm::uvec2> pixel = sub.Image.ToPixel(mouse);
+		const auto now = std::chrono::steady_clock::now();
+		if (!hover.Readback && now - hover.Requested >= c_HoverInterval && pixel && renderer && renderer->GetSize() == sub.Image.GetPixelSize())
+		{
+			const RenderScene& renderScene = RenderScene::Get(scene);
+			const HoverKey key { *pixel, view.Camera.Projection * view.Camera.View, view.Camera.Position, &scene, renderScene.GetInstanceVersion(),
+				renderScene.GetVisibilityVersion(), visibility.GetVersion() };
+			if (!hover.Key || !(*hover.Key == key))
+			{
+				hover.Key = key;
+				hover.Requested = now;
+				// The game UI in front of the scene takes the click there: no tint.
+				const glm::uvec2 size = sub.Image.GetPixelSize();
+				const UIScreen screen { glm::vec2(size), context.GetGameWindow().GetState().ContentScale };
+				const glm::mat4 viewProjection = view.Camera.Projection * view.Camera.View;
+				const SceneQueryFilter filter = visibility.MakeQueryFilter(sub.Slot);
+				if (UIRectEdit::PickElement(scene, screen, glm::vec2(*pixel) + glm::vec2(0.5f), sceneView.GetSettings().ShowGameUI, &viewProjection, &filter))
+				{
+					hover.Target = UUID::Null();
+				}
+				else
+				{
+					hover.Readback = renderer->GetSceneRenderer().ReadEntityIDAsync(pixel->x, pixel->y);
+					hover.PickedScene = renderer->GetRenderedScene();
+					hover.PickRay = MakePickRay(sub, view, mouse);
+					sub.HoverRequests++;
+				}
+			}
+		}
+		const Entity target = hover.Target.IsValid() ? scene.GetEntityByUUID(hover.Target) : Entity();
+		// The selection has its outline already.
+		if (target && !context.IsSelected(target.GetUUID()))
+		{
+			const ImVec4 color = UI::WithAlpha(UI::GetThemeColors().AccentHover, c_HoverTintAlpha);
+			view.HoverTint = target;
+			view.HoverTintColor = glm::vec4(color.x, color.y, color.z, color.w);
+		}
+	}
+
+	void ViewportPanel::DrawSimilarMenu(EditorPanelContext& panelContext)
+	{
+		// Blender's Shift+G: what the selection is like.
+		if (std::exchange(m_OpenSimilarMenu, false))
+			ImGui::OpenPopup("Viewport.SimilarMenu");
+		if (!ImGui::BeginPopup("Viewport.SimilarMenu"))
+			return;
+		EditorContext& context = panelContext.Context;
+		UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Caption);
+		ImGui::TextDisabled("Select Similar");
+		ImGui::PopFont();
+		for (const auto& [label, by] : { std::pair<const char*, const char*> { "Prefab", "prefab" }, { "Mesh", "mesh" }, { "Material", "material" },
+			{ "Tag", "tag" } })
+		{
+			// Only what a selected entity has can find others (Blender greys out the rest).
+			const bool enabled = EditorActions::CanSelectSimilar(context, by);
+			if (ImGui::MenuItem(label, nullptr, false, enabled))
+				EditorActions::SelectSimilar(context, panelContext.Commands, by);
+			UI::ItemProbe::Record(fmt::format("Viewport.SimilarMenu.{}", label), enabled);
+		}
+		ImGui::EndPopup();
+	}
+
+	void ViewportPanel::DrawSelectMenu(EditorContext& context)
+	{
+		// What lies under the mouse, nearest first: choosing one selects it alone, as Blender's list does.
+		if (std::exchange(m_OpenSelectMenu, false))
+			ImGui::OpenPopup("Viewport.SelectMenu");
+		if (!ImGui::BeginPopup("Viewport.SelectMenu"))
+			return;
+		Scene& scene = *context.GetActiveScene();
+		UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Caption);
+		ImGui::TextDisabled("%s", m_SelectMenu.empty() ? "Nothing under the mouse" : "Select");
+		ImGui::PopFont();
+		int index = 0;
+		for (const UUID id : m_SelectMenu)
+		{
+			const Entity entity = scene.GetEntityByUUID(id);
+			if (!entity)
+				continue;
+			ImGui::PushID(index++);
+			const std::string label = fmt::format("{}  {}", UI::GetEntityIcon(scene.GetRegistry(), entity), entity.GetName());
+			if (ImGui::MenuItem(label.c_str(), nullptr, context.IsSelected(id)))
+				EditorViewport::ApplyPick(context, entity, ViewportPickMode::Replace);
+			UI::ItemProbe::Record(fmt::format("Viewport.SelectMenu.{}", entity.GetName()));
+			ImGui::PopID();
+		}
+		ImGui::EndPopup();
 	}
 
 	void ViewportPanel::UpdateCamera(EditorContext& context, SubView& sub, bool hovered)
@@ -1751,6 +2052,7 @@ namespace Strata
 		if (toolSettings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert))
 			pointer.Snap = toolSettings.TranslateSnap;
 		pointer.CanvasMode = canvasMode;
+		pointer.Slot = sub.Slot;
 		preview.Update(context, pointer);
 		if (!m_Drag->Delivered)
 			return;

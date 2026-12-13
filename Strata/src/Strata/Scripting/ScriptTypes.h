@@ -33,12 +33,14 @@ namespace Strata
 		OnUIClick,
 		OnUIValueChanged,
 		OnUIFocusChanged,
-		OnUISubmit
+		OnUISubmit,
+		// A physics joint broke: on the joint's entity and the entities owning its bodies (see StrataScriptClassDesc).
+		OnJointBreak
 	};
 
 	// How many callbacks there are: code that lists or counts every callback (script.status) goes up to this, so callbacks
 	// appended to the enum are included without edits there. Defined from the last value: keep it pointing at the last one.
-	constexpr size_t c_ScriptCallbackCount = static_cast<size_t>(ScriptCallback::OnUISubmit) + 1;
+	constexpr size_t c_ScriptCallbackCount = static_cast<size_t>(ScriptCallback::OnJointBreak) + 1;
 
 	const char* ScriptCallbackToString(ScriptCallback callback);
 

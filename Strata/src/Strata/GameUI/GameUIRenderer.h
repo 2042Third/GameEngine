@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,6 +90,10 @@ namespace Strata
 		};
 
 		// False when the quads cannot be uploaded (logged).
+		// The views the frame's visibility filter keeps (all of them when it filters by no bit an entity has; else a copy in
+		// m_ShownViews): the canvases an editor view hides for editing are left out.
+		std::span<const UICanvasView> FilterByVisibility(Scene& scene, std::span<const UICanvasView> views, const ProxyVisibilityFilter& visibility,
+			SceneOverlayStats& stats);
 		bool UploadQuads(GameUIScene& ui, std::span<const UICanvasView> views, nvrhi::ICommandList* commandList, SceneOverlayStats& stats);
 		// The canvases' clip rects, after their quads (only those that changed since this renderer's last frame).
 		bool UploadClips(GameUIScene& ui, std::span<const UICanvasView> views, nvrhi::ICommandList* commandList, SceneOverlayStats& stats);
@@ -142,6 +147,7 @@ namespace Strata
 		std::vector<uint32_t> m_GlyphScratch;
 		std::vector<uint32_t> m_FontScratch;
 		std::vector<DrawRun> m_Runs;
+		std::vector<UICanvasView> m_ShownViews; // The frame's views its visibility filter keeps (FilterByVisibility)
 		glm::vec2 m_ViewportSize = glm::vec2(1.0f);
 		float m_ScreenZoom = 1.0f;                  // SceneScreenView: the screen's pixels -> the image's
 		glm::vec2 m_ScreenOrigin = glm::vec2(0.0f); // Image pixels

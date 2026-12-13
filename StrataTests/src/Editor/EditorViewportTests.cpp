@@ -21,16 +21,19 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/SceneGizmos.h>
 #include <Strata/Renderer/VoxelClipmap.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/SceneSerializer.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace Strata;
 
@@ -731,11 +734,13 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(viewport.GetToolSettings().TranslateSnap == 2.0f);
 		CHECK(viewport.GetToolSettings().GameView.Mode == GameViewMode::Aspect4x3);
 		CHECK(viewport.GetToolSettings().EditPose == AnimationEditPose::ClipStart);
-		// Saved again, the same settings and the keys added since with their defaults (the pivot).
+		// Saved again, the same settings and the keys added since with their defaults (the pivot, the joints overlay).
 		nlohmann::json saved = settings;
 		saved["Pivot"] = "Median";
+		saved["ShowJoints"] = true;
 		saved["SnapTo"] = "Increment";
 		saved["EditPoseKept"] = true;
+		saved["SelectThrough"] = false;
 		CHECK(viewport.GetToolSettings().Pivot == TransformPivot::Median);
 		CHECK(viewport.ToJson()["Settings"] == saved);
 		CHECK(viewport.GetSettingsJson() == saved);
@@ -824,8 +829,8 @@ TEST_SUITE("Editor.Viewport")
 		const nlohmann::json defaults = {
 			{ "allColliders", false }, { "canvasMode", false }, { "cellBounds", false }, { "debugView", "none" }, { "editPose", "clipStart" },
 			{ "gameUI", false }, { "gameView", { { "height", 720 }, { "mode", "free" }, { "width", 1280 } } }, { "gizmo", "Translate" },
-			{ "grid", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
-			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
+			{ "grid", true }, { "joints", true }, { "pilotGameCamera", false }, { "pivot", "Median" }, { "previewLighting", true }, { "quality", "project" }, { "rotateSnap", 15.0 },
+			{ "scaleSnap", 0.1f }, { "sceneGizmos", true }, { "selectThrough", false }, { "selectionOutline", true }, { "snap", false }, { "snapTo", "Increment" }, { "space", "World" },
 			{ "stats", false }, { "translateSnap", 0.5 }, { "view", 1 } };
 		CHECK(harness.Run("viewport.getSettings") == defaults);
 		const EditorCommand* setSettings = harness.Commands.Find("viewport.setSettings");
@@ -1047,15 +1052,15 @@ TEST_SUITE("Editor.Viewport")
 			ViewportHarness harness;
 			harness.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
 			nlohmann::json settings = harness.Run("viewport.getSettings");
-			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
+			for (const char* key : { "grid", "selectionOutline", "sceneGizmos", "allColliders", "joints", "stats", "previewLighting", "gameUI", "canvasMode", "gizmo",
 				"space", "pivot", "snap", "snapTo", "translateSnap", "rotateSnap", "scaleSnap", "debugView", "gameView", "pilotGameCamera", "editPose", "cellBounds",
-				"quality",
+				"quality", "selectThrough",
 				"view" })
 			{
 				CAPTURE(key);
 				CHECK(settings.contains(key));
 			}
-			CHECK(settings.size() == 23);
+			CHECK(settings.size() == 25);
 			CHECK(settings["quality"] == "project");
 			CHECK(settings["canvasMode"] == false);
 			CHECK(settings["editPose"] == "clipStart");
@@ -1493,5 +1498,32 @@ TEST_SUITE("Editor.Viewport")
 		// Framed upright: the view's target is the arm's middle, a unit above the floor.
 		const nlohmann::json camera = harness.Run("camera.focus", { { "entities", { id } } });
 		CHECK(Near(ToVec3(camera["target"]), glm::vec3(0.0f, 1.0f, 0.0f), 1e-3f));
+	}
+}
+
+TEST_SUITE("Editor.Viewport")
+{
+	TEST_CASE("A view's settings choose its scene gizmos: the Joints overlay turns every joint off, the outlined entities get whole gizmos")
+	{
+		Scene scene("Gizmos");
+		std::vector<Entity> outlined = { scene.CreateEntity("Door"), scene.CreateEntity("Hinge Joint") };
+		std::sort(outlined.begin(), outlined.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); });
+		ViewportSettings settings;
+		REQUIRE(settings.ShowJoints);
+		SceneGizmoSettings gizmos = MakeViewGizmoSettings(settings, outlined);
+		CHECK(gizmos.Joints);
+		CHECK_FALSE(gizmos.AllJoints);
+		REQUIRE(gizmos.JointEntities.size() == 2);
+		CHECK(gizmos.JointEntities.data() == outlined.data());
+		CHECK(gizmos.ColliderEntities.data() == outlined.data());
+		CHECK(gizmos.LightRangeEntities.data() == outlined.data());
+		CHECK_FALSE(gizmos.AllLightRanges);
+		CHECK(gizmos.AllColliders == settings.AllColliders);
+
+		settings.ShowJoints = false;
+		settings.AllColliders = !settings.AllColliders;
+		gizmos = MakeViewGizmoSettings(settings, outlined);
+		CHECK_FALSE(gizmos.Joints);
+		CHECK(gizmos.AllColliders == settings.AllColliders);
 	}
 }

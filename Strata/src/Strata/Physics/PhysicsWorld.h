@@ -16,7 +16,11 @@ namespace Strata
 {
 
 	class Scene;
-	struct PhysicsWorldData;
+
+	namespace PhysicsInternal
+	{
+		struct PhysicsWorldData;
+	}
 
 	// How a world builds the bodies of the scene it is created for.
 	enum class PhysicsBuildMode : uint8_t
@@ -303,8 +307,23 @@ namespace Strata
 		float GetEffectiveContactHertz(float timestep) const;
 		std::optional<float> GetSleepThreshold(Entity entity) const;
 		bool IsContactRecyclingEnabled(Entity entity) const;
+
+		// Joints (DeveloperGuide "Joints"; PhysicsWorldJoints.cpp): entities with a joint component of
+		// Physics/PhysicsJointComponents.h connect bodies; these are IJointControl's functions (see there), which PhysicsSystem
+		// offers for the world. Break events queue up as the steps and BreakJoint break joints until taken, in joint entity order.
+		// Without `readings`, only the type, state and bodies (what drawing needs: box3d's readings are left out).
+		std::optional<PhysicsJointReading> GetJointState(Entity joint, bool readings = true) const;
+		std::optional<PhysicsJointFrames> GetJointFrames(Entity joint) const;
+		bool BreakJoint(Entity joint);
+		bool RepairJoint(Entity joint);
+		std::vector<JointBreakEvent> TakeJointBreakEvents();
+		PhysicsJointStats GetJointStats() const;
+		PhysicsGrabID Grab(Entity body, const glm::vec3& worldPoint, float maxForce, bool holdRotation);
+		bool MoveGrab(PhysicsGrabID grab, const glm::vec3& position, const glm::quat& rotation);
+		bool ReleaseGrab(PhysicsGrabID grab);
+		bool IsGrabbing(PhysicsGrabID grab) const;
 	private:
-		Scope<PhysicsWorldData> m_Data;
+		Scope<PhysicsInternal::PhysicsWorldData> m_Data; // PhysicsWorldData.h
 	};
 
 }

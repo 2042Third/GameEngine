@@ -35,6 +35,10 @@ namespace Strata
 		static constexpr AssetHandle ConeMesh = UUID(0x07);
 		static constexpr AssetHandle TorusMesh = UUID(0x08);
 		static constexpr AssetHandle DefaultMaterial = UUID(0x10);
+		// The blockout grid (Renderer/BlockoutMaterial.h): the material the editor's Create menu gives cubes and planes, and
+		// its texture.
+		static constexpr AssetHandle BlockoutMaterial = UUID(0x11);
+		static constexpr AssetHandle BlockoutGridTexture = UUID(0x12);
 
 		static bool IsBuiltin(AssetHandle handle) { return IsBuiltinAssetHandle(handle); }
 		static std::span<const BuiltinAssetInfo> GetAll();

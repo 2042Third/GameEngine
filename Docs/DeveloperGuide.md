@@ -1967,7 +1967,7 @@ Writing scripts is described in `.claude/skills/strata-scripting/SKILL.md`.
 | Where | What |
 | --- | --- |
 | `StrataScriptCore/Include/StrataScript/ScriptABI.h` | The versioned C ABI: host API table, module/class/field descriptors, values. |
-| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries and collision layers; `Collision` for the contact callbacks of `Script`), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
+| `StrataScriptCore/Include/StrataScript/*.h` | Header-only C++ SDK (`StrataScript.h` includes all): `Script`, `Entity`, `Scene`, `Assets`, `Input` (keyboard, mouse, gamepads, the cursor mode), `Time`, `Log`, `RigidBody` and `Physics` (bodies, queries, collision layers and `Grab`; `Collision` for the contact callbacks of `Script`), `Joint` (physics joints; `OnJointBreak` of `Script`), `ParticleSystem`, `Effects` and `EffectInstance` (particle effects), `CharacterController` (walking, jumping, ground state), `AudioSource` and `Audio`, `Animator` (states, parameters, joints; `OnAnimationEvent` of `Script`), `Game` (quit, scene loads and their progress, the window's mode, resolution and vsync, save files), `SubScene` (additive scenes), `ST_SCRIPT_CLASS`/`ST_SCRIPT_FIELD`. |
 | `StrataScriptCore/Source/ScriptModuleEntry.cpp` | The module entry points, compiled into every module by `strata_add_script_module()`. |
 | `StrataScriptCore/CMake/` | `strata_add_script_module()` and the package game projects use (`StrataScriptCoreConfig.cmake`). |
 | `Strata/src/Strata/Scripting/` | `ScriptEngine` (module, hot reload, faults, watchdog), `ScriptModule` (loading, validation, guarded calls), `ScriptSystem` (instances and lifecycle), `ScriptHostAPI` (the host table), `ScriptValue` (value conversion). |
@@ -1988,6 +1988,38 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `ScriptSystem` listens to the scene's `ICollisionEventSource` while it runs and calls the scripts of both entities,
   skipping removed, disabled and not yet started instances; contacts begin only for active entities, and each instance
   that got an Enter gets its Exit, also after its entity was deactivated.
+- Physics joints and grabs (`StrataScript/Joint.h`, `Physics::Grab`; host functions `JointGetState` to
+  `PhysicsReleaseGrab`, [Joints](#joints)): `Joint` (`Entity::GetJoint`) reads a joint through the scene's
+  `IJointControl` (type, state, bodies, the angle or position along its axis, speed, force and torque), breaks and
+  repairs it, and drives it by writing its component (`SetMotor`, `SetTarget`, `SetLimits`, `SetSteering`, `SetLength`,
+  `SetDriveVelocity`...: setters of fields the joint's type lacks return false without a call, and the drive fields keep
+  a broken joint broken). Breaks reach scripts as `OnJointBreak(JointBreak)` (a class descriptor callback after
+  `OnUISubmit`, taking a `StrataScriptJointBreak` that carries its `StructSize`): `ScriptSystem` listens to
+  `IJointControl`'s break events while it runs and calls the scripts of the joint entity, then body A's, then body B's,
+  each entity once and only while active (an entity destroyed during the frame still hears it, as with contacts),
+  skipping removed, disabled and not yet started instances. `Physics::Grab` holds a dynamic body by a point
+  (`IJointControl::Grab`) and returns a `Grab` (`MoveTo`, `Release`); an entity that owns no dynamic body is an invalid
+  `Grab`, unreported (players press Use at walls). `ScriptSystem` keeps the grabs scripts made with their target
+  rotation (a move without one keeps it): scripts move and release only those, never the editor's, and it releases them
+  all when play stops and when the module is unloaded or reloaded (the SDK's handles do not survive a reload; scripts
+  grab again). A grab that ended (its body destroyed, gone from the simulation, no longer dynamic) answers `MoveTo` with
+  false, unreported. A motor joint has no drive target for scripts: moving a joint entity re-anchors its joint, so
+  scripts drive a motor joint by its velocities (`SetDriveVelocity`).
+- Particle effects (`StrataScript/Effects.h`; host functions `ParticlePlay` to `EffectIsAlive`, [VFX](#vfx)):
+  `ParticleSystem` (`Entity::GetParticleSystem`) plays, stops (with or without clearing), pauses, restarts and emits an
+  entity's effect, sets its user parameters (Float, Vector3 and Color overloads, all crossing as four floats) and its
+  speed, and asks `IsPlaying` and `IsAlive`; `Effects::PlayAt` plays an effect asset without an entity and returns an
+  `EffectInstance` (`Effects::Stop`, `Effects::IsAlive`). All go through the scene's `IParticleControl` (the Effects
+  system): answers come from the CPU's timings, so they are exact headless, and changes take effect at the next fixed
+  step. A component added or changed since the last step is reached at the call (a script's `Instantiate`). Misuse is
+  reported (no component, an effect that plays nothing, non-finite values, an asset that is no particle system, a scale
+  of 0 or less); `Emit` fails while the asset loads, and parameters given then wait for it. Queries of an effect that
+  plays nothing, and `Effects::Stop` and `IsAlive` of an ended one-shot, are answers, unreported, and so are calls after
+  play ended (scripts' `OnDestroy` runs after the Effects system stopped) and on an entity being destroyed (a parent's
+  `OnDestroy` stopping its child's effect). One-shots end once nothing of them lives and when play stops; effects open
+  along +Y, so an impact turns +Y to the normal (`glm::quat(up, normal)`), and looping effects belong on entities (a hot
+  reload drops an `EffectInstance`). There is no script API for decals: transient decals are not built
+  (`IParticleControl::SpawnDecal` fails).
 - Character controllers: `CharacterController` (`Move`, `Jump`, `Teleport`, the ground state) goes through the scene's
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
@@ -2065,7 +2097,9 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   (`InputIsActionDown` to `InputSaveBindings`, then the capture's `InputBeginBindingCapture` to
   `InputCancelBindingCapture`), then wave 7's graphics options (`GraphicsGetOptionCount` to `GraphicsSaveOptions`), then
   wave 8's interpolation functions (`GetStepAlpha` to `ResetInterpolation`), then wave 9's graph parameters
-  (`AnimatorSetVector` to `AnimatorSetJointTarget`).
+  (`AnimatorSetVector` to `AnimatorSetJointTarget`), then wave 10's joints and grabs (`JointGetState` to
+  `PhysicsReleaseGrab`), then its particle effects (`ParticlePlay` to `EffectIsAlive`). Class callbacks: `OnJointBreak`
+  follows `OnUISubmit`.
 - Drawn poses: `Time::GetStepAlpha`, `TransformComponent::GetDrawnPosition`, `GetDrawnRotation` (between the last two
   fixed poses while the scene interpolates, else the world pose; read them in `OnLateUpdate` to follow a moving body)
   and `ResetInterpolation` (after moving an entity far by setting its transform in `OnFixedUpdate`)
@@ -2099,7 +2133,8 @@ ABI rules:
   (`GraphicsDescribeOption`): the module gives its capacity in `StructSize`, the engine writes at most that much (and at
   most its own struct) and sets `StructSize` to the bytes it filled, refusing a capacity below the first version's 80
   bytes; the module reads a member only when `ST_SCRIPT_HAS_MEMBER` covers it. The frozen structs
-  (`StrataScriptRaycastHit`, `StrataScriptCharacterState`) stay frozen: they carry no size.
+  (`StrataScriptRaycastHit`, `StrataScriptCharacterState`, `StrataScriptJointState`) stay frozen: they carry no size.
+  Structs in engine memory that callbacks receive carry one (`StrataScriptCollision`, `StrataScriptJointBreak`).
 - Every call into module code goes through `ScriptModule` (`CrashGuard`), including loading and unloading the library.
   Module memory (descriptors, strings) is read only inside guarded calls; copy it into locals of the guarded lambda,
   then move the complete result out, so a fault can never leave engine objects half-written.
@@ -3307,6 +3342,124 @@ and rolling) the share rises with the distance from 26% at 0.35 cm to 44% at 5 c
 whole run from 84% to 92% and 93%. Over a whole run the pits' share is flat only because it is saturated: 94-96% of the
 awake contacts recycled leaves any angle at most the other 5%.
 
+### Joints
+
+A joint is an entity of its own with one joint component (`Physics/PhysicsJointComponents.h`, registered by
+`RegisterPhysicsJointComponents`): Fixed (box3d's weld), Hinge (revolute), Slider (prismatic), Ball (spherical), Distance,
+Wheel and Motor. Its transform is the joint's anchor and axes, so it is placed with the transform tools, and **every
+joint's main axis is its local Y** (a hinge turns about it, a slider slides along it, a ball's cone is centered on it, a
+wheel's suspension and steering run along it and the wheel spins about local X); physics turns that into box3d's frames
+(`GetJointAxes` in `PhysicsWorldJoints.cpp`). Angles are in degrees, stiffness in hertz, damping as a ratio. A ball's cone
+is at most a quarter turn (box3d's limit): a wider one is held at 90 degrees and reported. The Inspector lists what a joint
+connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fields, breaking last.
+
+- **Bodies.** `BodyA` is what the joint hangs from, empty for the world (a static body without shapes the world makes
+  for the first such joint); `BodyB` what it holds, empty for the nearest body at or above the joint entity, so a joint
+  normally sits under the body it holds. A collider child stands for the body that owns it. Physics never writes a joint
+  component.
+- **Frames.** The frames are taken from the joint entity's world pose relative to the bodies (scale left out) when the joint
+  is made, and kept: a rebuilt body (a collider edit, a scale change) makes its joints again with the same frames, and a
+  body above the joint entity moving (or teleported) never moves the anchor. Only a signaled change of the joint entity's
+  own transform re-anchors it, unless the joint entity owns one of the joint's bodies (moving it moves the body, which the
+  joint then pulls). Teleporting one jointed body tears at its joints.
+- **Life.** `PhysicsWorld` keeps a `JointRecord` per joint entity (`PhysicsWorldData.h`), refreshed in joint entity order
+  after the bodies of each round of changes. A joint waits (`PhysicsJointState::Pending`) until its bodies are built; an
+  invalid one waits with its problem reported once, each message ending with its fix (`Physics: joint '<name>' ...`: no
+  Body B, the same body twice, no dynamic body, a reference to a missing entity or to one without a body; reversed limits
+  are swapped, a cone above 90 degrees held, both reported, and an entity with several joint components simulates the
+  first). A body the joint was made with that the game destroys leaves it waiting without a warning. An implicit Body B
+  follows bodies built later: the joint entity and every entity above it are indexed, so a rigid body added while running
+  becomes its Body B as on a fresh start. Edits of drive fields (limits, springs, motors, thresholds) are applied in place
+  (`PhysicsJointStats::InPlaceEdits`, so a script may drive a motor every frame) with only the setters of the fields that
+  changed: a distance joint's length setters reset its warm start, and an edit of the break thresholds alone does not wake
+  its bodies. A change of type, bodies, `CollideConnected` or a distance joint's `AnchorB` makes the joint again
+  (`Creations`). Activity and hierarchy changes walk the changed entities' subtrees (up to four visits per joint, past
+  which every joint's ancestors are checked instead), and a transform change costs a joint lookup only for joint
+  entities. An inactive joint entity or `Enabled` off removes the joint (`PhysicsJointState::Disabled`) and makes it
+  again with its frames when it comes back; a body going inactive keeps its joints (box3d disables them with it).
+- **Breaking.** A `Breakable` joint gets `BreakForce` and `BreakTorque` as box3d's thresholds. After each box3d step the
+  world reads box3d's joint events, resolves them through `JointSlots` (box3d's index and generation, as `BodySlots` does
+  for bodies), breaks them (the joint goes and its bodies wake) and queues a `JointBreakEvent` with the force and torque
+  read before. `PhysicsSystem` dispatches the update's events after its collision events, sorted by joint entity, whether
+  thresholds or `BreakJoint` broke them (`IJointControl::AddJointBreakListener`; listeners may destroy entities). A broken
+  joint stays broken until `RepairJoint`, an edit of its component beyond the drive fields scripts write every frame
+  (motor speeds and forces, targets, steering, a motor joint's velocities, a distance joint's length: a wheel that broke
+  off stays off while the car's controller steers it) or a reactivation; a repair makes it at the joint entity's pose now.
+- **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
+  bodies, coordinate along its axis, speed, force and torque (`GetJointState`) and its frames in world space
+  (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
+  entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
+  box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction
+  from the body's radius of gyration; `holdRotation` also turns it). A grab whose body is rebuilt (a collider edit) holds
+  the new body by the same point; it ends with `ReleaseGrab` or when its body leaves the simulation, is destroyed or stops
+  being dynamic. Grab bodies are counted in no body statistic.
+- **Determinism.** Joints are made, refreshed and broken in joint entity order whatever order the signals came in, so a
+  scene with joints steps bit for bit alike on any number of workers (`Physics.Joints.Determinism`).
+- **Scripts** read, break, repair and drive joints through the SDK's `Joint`, hear breaks in `OnJointBreak` and grab bodies
+  with `Physics::Grab` ([Gameplay API](#gameplay-api)); tests: `Scripting.Joints`, and the feature scene's scripted door
+  (`JointFeatures`: motor, limits, spring, a break and repair, a grab that drags it open).
+- `physics.stats`' `joints` and `PhysicsStats::Joints` count them by state, with the grabs, creations and in-place edits.
+  Tests: `Physics.Joints`, `Physics.Joints.Breaking`, `Physics.Joints.Determinism`, `Physics.Joints.Grab`; the feature
+  scene's joint rig (every type, and a weld that breaks at its first step).
+- **Gizmos** (`Physics/PhysicsJointGizmos.cpp`, group `ComponentGizmoGroup::Joint`). Every joint in the view shows a
+  marker at its anchor, an icon-sized diamond (`ComponentGizmoShape::Kind::Marker`, `IconPixels`, which the editor
+  scales with its interface), muted grey unless its whole gizmo shows; listed joints
+  (`SceneGizmoSettings::JointEntities` or `AllJoints`) and the joints of listed bodies also show a line to each body's
+  center of mass (body B's in the second shade) and their type's shape in the joint yellow, sized by half the distance
+  to body B (0.15 to 1 m): a hinge's axis through the anchor both ways (at least 0.25 m each way, so it shows beside the
+  move gizmo), limit arc and needle (frame B's X), a slider's segment with end ticks, a ball's cone (up to a quarter
+  turn) and twist arc, a distance joint's segment with its length marks, a wheel's suspension, steering arc and axle, a
+  motor's target axes. Joints sit on or inside their bodies, so with depth testing what the scene hides is drawn again
+  on top at `JointHiddenAlpha` (points and markers of every group whole, a center of mass too). Joints that physics
+  cannot simulate as they are set up (the problems above that the scene shows) are in the warning color before anything
+  runs; disabled joints are muted. While physics runs they draw from the live frames (`PhysicsJointGizmoSource` in the
+  registry's context, `PhysicsSystem::PeekJointState`, which reads no box3d forces, and `PeekJointFrames`, which apply
+  no pending changes), so the arc stays with body A and the needle turns with body B; broken joints show in the warning
+  color with a cross at the anchor, and joints waiting for their bodies are muted. Gizmos out of the view read nothing,
+  and one shape list serves every component. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
+- **Cost.** Unchanged joints cost Strata nothing per step: records change only through signals, breaks and readouts, and a
+  scene without joints steps as before (Release A/B of `Perf.Physics.Boxes10k` and `Boxes30kTracked`, 5 interleaved runs:
+  Strata's part of the step 0.426 ms against 0.439 ms and 2.935 ms against 2.894 ms, within the runs' spread).
+  `Perf.Physics.JointGrid10k` (provisional) hangs 10,000 balls on 19,900 ball joints: a 2.6-3.4 ms step, box3d's solver
+  most of it, Strata's part 0.51-0.61 ms (synchronization and write-back of the 10,000 awake bodies, as for any bodies).
+- **In the editor** (Manual: [Physics](Manual/Physics.md), "Joints"; the Manual writes "physics joint" against "skeleton
+  joint"). The components are in the Add Component menu's "Physics > Joints" group, their fields in Inspector sections
+  (Bodies, the type's own, Breaking). `Physics/PhysicsJointSetup.h` resolves what a joint connects as physics will,
+  without a running world: `FindPhysicsBodyOwner` is physics' own owner lookup (`PhysicsWorld`'s `FindBodyOwner` calls
+  it), `FindImplicitBodyB` the nearest body at or above, and `DescribeJointSetup` the bodies and the `JointSetupProblem`
+  physics would report, in `RefreshJoint`'s order, worded for the Inspector. **A change to `RefreshJoint`'s checks
+  changes `DescribeJointSetup` with it**: `Physics.Joints.Setup` runs a scene of every problem through both and compares
+  the kinds and the bodies. **`physics.connect`** (`Editor/Commands/PhysicsCommands.cpp`, Edit, one undo step; the
+  `world` toolset) is Blender's Connect: each listed body gets a joint to the active one (or the world, alone), a new
+  child of the body it holds named after its type, at the pivot (`MedianPoint` between the two bodies, `ActiveElement`,
+  `Cursor`, or a point; a chain takes the median for `Cursor` and refuses a point) and world-aligned unless `rotation`
+  is given; `pattern: "Chain"` joins them from the active body, each to the nearest of those left. Which joints and why
+  none would work is `Editor/JointConnect` (`Plan`, `Check`: an entity without a body, one body twice, a pair without a
+  dynamic body), shared by the command and the menus, so a menu item is disabled for exactly what the command refuses;
+  `properties` keys are matched as `component.set` matches them (any case) and never name the bodies.
+  **`physics.jointState`** (Query, results follow the session) answers the setup of each joint and, while running,
+  `IJointControl::GetJointState`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
+  only. The UI calls them: `Panels/JointConnectMenu` draws "Connect with Joint" and "Connect as Joint Chain" in the Scene
+  view's context menu and the Entity menu (selection order, the primary active, the toolbar's pivot: Cursor for Cursor,
+  ActiveElement, else MedianPoint), then selects the joints with the move gizmo; `ViewportConnectMenuTool` opens it on
+  the keymap's `viewport.connectMenu` (unbound in both presets, as Blender's menus-only Connect). `UI/JointDrawers.cpp`
+  draws a joint's Inspector: `DrawJointBody` says what an empty body stands for (`PropertyWidgetOptions::NoneLabel`, also
+  the entity picker's empty row: "World", "Door (parent)"), with Select and, on Body A, Swap (one `component.set`);
+  `DrawPhysicsJoint` shows the setup problem while editing (and which component is simulated when an entity has several),
+  where the joint sits in the world under a scaled body, and while running the state, coordinate, speed, force and
+  torque (a dash unless active) with Break or Repair, and the setup problem under a waiting joint; it reads the world
+  without applying its pending changes, so a joint physics has not taken in yet reads Waiting (component drawers receive
+  the command registry). The Hierarchy's icon tells the type (`UI/EntityIcons.cpp`; a body keeps its own), and a view's
+  `ViewportSettings::ShowJoints` (view menu "Joints", disabled without Gizmos; `viewport.setSettings {joints}`) feeds
+  `SceneGizmoSettings::Joints` through `MakeViewGizmoSettings` (`Editor/ViewportRenderer.h`). Tests: `Editor.Commands`
+  (`EditorJointCommandTests.cpp`), `Editor.UI.Daily.Joints`, `Physics.Joints.Setup`, `Physics.Joints.Gizmos` (joints
+  off), `Editor.Viewport`, the feature commands' `physics.connect` step.
+- **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
+  colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
+  it lowered; the collider gizmos show the moved center (a point and a line from the body's origin). Properties added to a
+  component, as this one, are no override of a prefab whose document predates them while an instance keeps their default
+  (`PrefabOverrides`, which caches each property's default value per thread).
+
 ### Physics instruments
 
 What a step did is kept as the world steps, so that what is read every frame takes constant time: `PhysicsStats` holds it
@@ -3879,11 +4032,18 @@ the simulation, the renderer, the editor and scripts build on.
   `static_assert`s and `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
 - **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
   `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes. `PhysicsSystem` provides `ICollisionShapes`
-  (`Physics/PhysicsCollisionShapes`) while the scene runs: the boxes, spheres and capsules of non-trigger bodies in world
-  space by the physics world's scaling rules, convex mesh colliders as their bounding box (`Approximate`). Static
+  (`Physics/PhysicsCollisionShapes`) while the scene runs: the boxes, spheres and capsules of non-trigger bodies in
+  world space by the physics world's scaling rules, convex mesh colliders as their bounding box (`Approximate`). Static
   bodies' shapes are kept until their colliders, bodies, transforms or the hierarchy change or their mesh data goes;
   moving bodies' are made again every call. Edited scenes have no provider: without a running physics world particles
-  collide with their planes only.
+  collide with their planes only. The Effects system offers `IParticleControl` while the scene runs: entity calls sync
+  changed components first (in entity order, as steps do) and map onto `ParticleWorld`'s; queries set an error only for
+  misuse; `PlayAt` makes an instance without an entity (seeded from the play-at count), which the world destroys once
+  nothing of it lives and the system destroys when play stops; `StopInstance` and `IsInstanceAlive` answer only for such
+  one-shots. A component whose instance the world refused (its limit) answers with `Create`'s reason; an entity
+  announced as destroyed loses its instance at once and answers without a reason (it gets one again at the next step
+  should it survive); after `OnRuntimeStop` every call fails without a reason. `SpawnDecal` fails and `ClearDecals` does
+  nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
   renderer's pass and the effect editor. Until then the `vfx.*` commands and placement add the component directly (the
@@ -4160,7 +4320,8 @@ editor, previewed in the Scene view while the scene is edited.
   entities an edit changed unless the edit made, destroyed, moved or relinked entities of the instance (then the whole
   list); `EditorContext::GetOverrideUpkeepStats` counts both for tests (`Perf.Editor.DragInPrefabInstance5kMedian`,
   `DragPrefabInstanceRoot5kMedian`, `Drag100PrefabInstancesMedian`). An edit of an instance's root alone that names no
-  entity (moving a placed model) does not even walk the instance for its prefab ids.
+  entity (moving a placed model) does not even walk the instance for its prefab ids. A property the prefab's document does not store
+  (one added to its component since) counts as overridden only when the instance's value is not the type's default.
 
 ### Command conventions
 
@@ -5380,6 +5541,45 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   the game holds a locked cursor the editor's UI ignores the mouse, and the view says so for a few seconds after each time
   the game took it (`c_MouseHint`).
 
+### Hiding and selecting
+
+- **Hidden, locked and local views** (`Editor/EditorVisibility`, held by `EditorViewport`): editor-only sets per scene
+  asset, never in the scene. Hidden and locked entities are saved in `.strata/EditorViewport.json`'s `"Visibility"`
+  (`{"<scene handle>": {"Hidden": [...], "Locked": [...]}}`) and pruned of deleted entities when the project closes;
+  local views (one per view, `InLocalView(view)`) are session state. `EditorContext::Update` writes them onto the render
+  scene's visibility bits (`SyncVisibility`: hidden subtrees get `EditorHidden`, nothing else is touched), which every
+  editor view and editor capture filters by (`ResolveSceneView`, `ResolveCaptureView`: `ViewportView::Visibility`, the
+  render options' `Exclude`/`RequireProxyBits`, the gizmos' and the UI canvases' `Visibility`); the Game view, game
+  captures and play never do. Locks are not bits: `EditorVisibility::MakeQueryFilter` adds them as the query filter's
+  predicate. Rays that know no view (`scene.raycast`, `asset.place {ray}` without `view`, `entity.dropToGround`) pass
+  `MakeHiddenFilter()`; a view's rays pass its filter: picking, box selection and hover with locks
+  (`MakeQueryFilter(slot)`), and placement (`PlacementRequest::Visibility`, the ghost by `PlacementPointer::Slot`,
+  `asset.place {view}`), the 3D cursor, resize snaps and UI rect edits without them (`GetViewFilter(slot)`: a locked
+  floor is still a surface). `UIRectEdit::PickElement` also skips root canvases the filter leaves out, as the renderer
+  does. `Sync` also follows local views: entities made and selected in the active view while it is in local view (new
+  since the last hierarchy version, not under a new parent) join it; a view whose entities are all gone ends
+  (`LocalViewEnd::Emptied`, the camera restored) and every view ends with another scene (`SceneChanged`); a world's
+  `Prune` waits, as unloaded cells' entities are not gone. Hiding is
+  never an undo step, a change of the scene or a prefab override. Commands: `viewport.hide {entities, hidden,
+  unselected}`, `reveal`, `lock`, `localView {view, entities, off, frame}` (Session kind), `viewport.getHidden`.
+- **Selecting in a view** (`Editor/ViewportSelection`, `SceneView`): a click reads the entity-ID texture (unchanged); a
+  click within `c_CycleRadiusPixels` of the last one while its hit is the whole selection walks `SceneQuery::CastAll`
+  along the pick ray (`FindNextAlongRay`), and a locked hit falls through to `SceneRaycast::Cast` with the view's filter.
+  A box (`SceneView::RequestBoxSelect`, `selection.box`) reads the ID texture's region (`SceneRenderer::
+  ReadEntityIDRegionAsync`, polled by `BoxReadback`; `ResolveEntityIDs` drops duplicates, inactive, filtered and locked
+  entities) and adds the light and camera icons whose origin projects inside (`FindIconEntities`); Select Through uses
+  `SceneQuery::QueryFrustum` instead (`FindThrough`). `FindSimilar` (prefab, mesh, material, tag) skips hidden and
+  locked entities and keeps the primary selection. The panel's box starts on the Box Select drag chords (a press on a
+  tool handle goes to the tool) and draws in the accent color; hover picking (the Navigation preference `HoverHighlight`,
+  off by default) reads one ID pixel at most every `c_HoverInterval` while nothing is pressed or dragged, only when its
+  `HoverKey` (pixel, camera, scene, instance and visibility versions) changed, resolves as the click does (a UI element
+  under the mouse: no tint; a locked hit falls through), and tints through `SceneRenderOptions::EntityTints` (theme
+  `AccentHover`). Icons are boxed only while the view draws them (`GetIconDistance`). Cost: `Perf.Editor.BoxSelect`
+  (Select Through), `Perf.Editor.BoxSelectResolveIDs` (a whole 1800 x 1050 view's IDs), `PerfGPU.Editor.HoverPickFrame`
+  (the mean editor frame, paced at 60 Hz, with the mouse moving and hover picking on; the off rounds' mean and the GPU
+  overlay stage are reported beside it). The texture measure of hidden content (`GPU.Editor.Views`) counts one texture's
+  levels, not a scene's.
+
 ### View commands
 
 - **Rays and placing** (`Commands/PlacementCommands.cpp`): `scene.raycast {origin, direction | viewport {x, y, width?,
@@ -5490,10 +5690,10 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   rendered), when play stops or starts, or when the step already ran, and refuses the parameters of rendered captures.
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
-  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
+  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, joints, stats, previewLighting, gameUI, gizmo, space,
   pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
-  collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
+  collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at
   the project's, "Quality settings").
 
@@ -5516,6 +5716,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   or find the uses of assets run after asset edits' saves (`CommandUtils::AfterAssetEditSaves`, `MayDefer`): a save
   claims its file until written, and the references it adds are recorded only then. Such steps do not change the scene
   (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  `UVProjection` takes `Mesh`, `BoxObject` or `BoxWorld` (the Inspector: Mesh, Box (Object), Box (World)); the box
+  projections make `UVTiling` tiles per meter ([Box-projected texture coordinates](#box-projected-texture-coordinates)).
 
 ### Animation commands
 
@@ -6266,8 +6468,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
   `RecordTableUploads` writes the changed records before work that reads them.
-- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned;
-  shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
+- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned,
+  box-projected; shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
   `DrawIndexedIndirectArguments` (written by the CPU into a per-renderer buffer, uploaded where they changed) are drawn
   by one `drawIndexedIndirect` per bucket where the device has `multiDrawIndirect` and `drawIndirectFirstInstance`, else
   by a direct draw per batch without state changes (`SceneRendererSpecification::IndirectMode`, `PerDraw` to force it).
@@ -6349,8 +6551,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   local buckets, and the feedback is packed after the last batch's counting). Their draw slots are bounded by the records
   of the meshes within each light's range (the CPU's sphere query per drawn light); `SceneRendererGPUStats::
   LocalShadowInstances` and `LocalShadowDraws` count what they drew (`Tests::DrawnCounts`), with no occlusion phases.
-- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided and
-  alpha-masked materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
+- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided,
+  alpha-masked and box-projected materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
   and gives each a dense index; a bucket's draw slots are its arena's LOD records among the meshes the CPU's marks found
   (storage for those of every loaded mesh). Buffers grow
   with the scene (`EnsureCullBuffers`); `SceneRendererGPUStats::Overflow` counts instances there was no room for (0
@@ -6365,7 +6567,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first), and everything else positioned is uploaded relative to the camera, the subtraction done in double on the CPU:
   light positions (`LightData::PositionRange`), the clusters' light bounds, debug lines, world-space text, world-space
   canvases (overlay passes get the relative `SceneOverlayFrame::ViewProjection` and `CameraPosition`), the cascades'
-  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`). A new shader or upload of
+  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`), box-world materials' place
+  in their tiles (`MaterialGPU::GetBoxWorldOffset`, [Box-projected texture coordinates](#box-projected-texture-coordinates)).
+  A new shader or upload of
   positions follows the same rule; `InstanceData` stays world space and 64 bytes. The GPU's culling tests relative bounds
   against relative planes; the CPU's (`SpatialIndex`) and the screen-size and LOD measures stay in world space, the same
   on both paths. `GPU.SceneRenderer.CameraRelative` renders a scene 20 and 100 km from the origin against the origin's,
@@ -7399,7 +7603,8 @@ probe-field levels and local lights follow.
   detail. Materials reach the voxels as the CPU's means (`RenderData::GIMaterial`: the diffuse albedo
   `BaseColor * (1 - Metallic)` times the base color map's mean, the emission times the emissive map's mean,
   `Texture::GetLinearMean` of the map's smallest level), so no compute pass reads bindless textures and streaming never
-  changes a voxel. Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
+  changes a voxel; a material's UV projection does not change its means ([Box-projected texture
+  coordinates](#box-projected-texture-coordinates)). Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
   missing any part (past the 256th, past its instances, or cut off by a frame's limits) is voxelized open.
 - **Voxelization** (`GPU.RadianceCascades`, `Include/Voxelize.slang`; per batch: the scratch cleared,
   `GI/VoxelTriangles`, `VoxelTiles` dispatched indirectly, `VoxelFill`, `VoxelFinalize`, with explicit UAV barriers
@@ -9300,6 +9505,100 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   keys with defaults keep the format version (an older reader only warns on keys it does not know); a key whose meaning
   changes raises it, with the old form read as before.
 
+### Box-projected texture coordinates
+
+- A material's `UVProjection` (`MaterialUVProjection`) is `Mesh` (the mesh's texture coordinates, the default),
+  `BoxObject` or `BoxWorld`. With a box projection `UVTiling` is tiles per meter. It raised the material format to
+  version 3 (versions 1 and 2 read as `Mesh`), although new keys with defaults usually keep the version: an older reader
+  ignoring the key would draw a box-projected material with the mesh's coordinates and a tiling meant per meter, so the
+  same file would look different, and the version makes it refuse instead. The Manual's [Materials](Manual/Materials.md) says what each is for. `MaterialGPU::Build` sets
+  `c_MaterialBoxObject` (64) or `c_MaterialBoxWorld` (128) in `MaterialData::Flags`, and `MaterialGPU::GetFlags` sets
+  the culling flag `c_CullMaterialBoxProjected`.
+- **One projection function.** `GetMaterialUV` (`Include/MaterialTextures.slang`) is the one place a pixel's texture
+  coordinates come from, in every pass that samples materials: the forward pass, the prepass (alpha and surface target;
+  entity ids come from it), the alpha-masked shadow casters (`ShadowMask.frag`, cascades and local lights; `ShadowMesh.vert`
+  passes the camera-relative position) and both draw paths, which run the same shaders. It returns a `MaterialUV` (the
+  coordinates, their screen derivatives, the box face's tangent and whether it is a box); `SampleMaterialTexture`,
+  `SampleMaterialMaps`, `GetMappedNormal` and `GetShadingNormal` take it. A new pass that samples materials calls it;
+  one that reads a mesh's texture coordinates for anything else does not.
+- **No cost for Mesh.** Box-projected draws get pipelines of their own: `PipelineKey::BoxProjected` (from
+  `SceneDrawBatch::BoxProjected`, the CPU's sort key bit `SceneDrawKey::c_BoxProjectedShift`, or the GPU-driven buckets' box
+  bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`, which double the
+  bucket slots, `c_CullBuckets` 1472) takes the pixel shader's
+  specialization (`SceneRenderer::GetBoxSpecialization`), which sets the specialization constant `c_BoxProjectedDraws`.
+  Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
+  code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
+  others run no pixel shader), and scenes without box-projected materials make no box buckets
+  (`RenderSceneGPU::HasBoxProjectedMaterials`). The CPU's sort key puts the box bit with the pipeline state, above the
+  mesh (`SceneDrawKey`: skinned, box, mesh, submesh, LOD, material), so `DrawBuckets` binds each state once per pass
+  however box and mesh materials mix over meshes. The Release A/B measured why: with the box's code in the same shader
+  behind a branch on the material, Mesh materials lost 2 to 6% of the opaque pass, though their instructions were the
+  same. With the specialization a Mesh scene draws the same bits (an identity scene's hash, both paths) and its frame takes
+  the GPU time it took before box projections within 1% (400 textured cubes, both paths, near and far; the opaque pass
+  moves by -2 to +3% between builds of the same shaders); `GPU.Cull` takes 1 to 2 microseconds more in some Mesh-only
+  scenes. A scene that loads a box material, drawn or not, makes the GPU-driven path's box buckets, whose empty draws cost
+  the prepass about 1.6 microseconds at 400 cubes (frame +0.5%). Box-projected cubes cost 4 to 9% of the opaque pass
+  there, 1.5 to 2.5% of the frame (A/B 2 of stream M1b). A new pass that samples materials sets `BoxProjected` in its
+  pipeline keys.
+- **The box.** The face comes from the dominant axis of the **geometric** normal (`cross(ddx, ddy)` of the
+  camera-relative position, turned to the triangle's own front by `SV_IsFrontFace`), never the shading normal, so smoothed normals
+  cannot split a flat face; ties go to Y, then X, then Z by a margin of 1e-3. Each face lays the texture as
+  `MeshFactory::CreateCube` lays its own coordinates (+Z: right +X, up +Y; the others turned to match), so Box object on
+  the built-in cube reads exactly its mesh coordinates and no face is mirrored. The tangent for normal maps is the face's
+  right axis with a bitangent sign of -1, the cube's own frame: a normal-mapped box shades every face alike, and as with
+  Mesh. Box object works in the instance's axes scaled to meters (the world matrix's columns over their lengths; a
+  mirrored instance's X axis is negated back, so it stays upright), centered on the instance's origin, so it moves with
+  the entity and keeps its size when scaled; resizing from one side moves the origin, so the texture shifts by half the
+  drag (the Manual sends static blockout to Box world). Box world works in world axes from the world's origin: tile
+  edges lie on whole multiples of 1/tiling, so blocks snapped to the grid start on a tile edge. Posed skinned instances
+  (`ST_SKINNED`, `RenderProxyFlags::Skinned`: an animator gives them a palette) read their mesh coordinates whatever the
+  projection, since a box would slide over a bending body; a skinned mesh without an animator draws as a static mesh,
+  projection included. Facing is the triangle's own in every pass: the rect lights' back-face shadow views
+  (`Pass::LocalShadowBack*`) cull the front faces rather than turn the winding round, so `SV_IsFrontFace` and the box's
+  face stay those of the view, and an alpha-masked box caster cuts its holes in both views where it does on screen.
+- **Mips.** Box coordinates are sampled with `SampleGrad` and the derivatives of the chosen face's coordinates
+  (`SampleMaterialTextureGrad`), so the level does not jump where the face changes (implicit derivatives would span two
+  faces there). Mesh materials keep the implicit `Sample` call.
+- **World precision.** Box world needs world positions, which shaders do not have (camera-relative rule). The coordinate
+  is split: the camera's place in its tiles, `frac(camera * tiling)` per axis, worked out in double on the CPU
+  (`MaterialGPU::GetBoxWorldOffset`; a whole number of tiles drops out), plus the camera-relative position's tiles in
+  float. A point 20 km out lands within a thousandth of a texel of where it does at the origin (`Renderer.Material`'s
+  case checks the float sum against double; the same sum with the camera's tiles in float misses by texels). The offsets
+  are per renderer, since renderers of other cameras share the render scene's GPU copy: `RenderSceneGPU` lists the
+  box-world material slots (`GetBoxWorldSlots`; `MaterialData::ProjectionIndex` is a material's entry, entries are reused),
+  and `SceneRenderer::UploadBoxWorldOffsets` writes a `float4` per entry (`u_BoxWorldOffsets`, scene layout `t66`) after
+  the frame constants, only when one changed.
+- **Streaming and the other consumers.** Box coordinates are in meters, so the texture streamer measures box-projected,
+  non-skinned users by their world pixels (`UVPixels = worldPixels`, the tiling applied as with Mesh), on the CPU
+  (`SceneRendererExtraction`) and in `Cull.comp` alike. The GI voxels read the CPU's means of a material's maps (Global
+  illumination), which no projection changes. A projection change rebuilds the material in the GPU copy, which moves
+  `TablesVersion`, the version the sun's and the local lights' shadow caches compare: alpha-masked casters are drawn
+  again with the new projection. Thumbnails and previews of box-projected materials show them on a block two tiles wide
+  (`ThumbnailCache::GetMaterialPreviewShape`; clamped to 0.05 to 50 m), since the box's seams cut a sphere into six
+  patches (`ThumbnailCache::c_Version` 12).
+- **Defaults.** The Create menu's Cube and Plane (`SceneHierarchyPanel`'s block presets) draw the built-in blockout
+  material (`BuiltinAssets::BlockoutMaterial`, `Renderer/BlockoutMaterial`: a 128 x 128 sRGB grid of meters with
+  quarter lines, `BlockoutGridTexture`, laid by Box object at a tile per meter), so blocks show their size in meters; other
+  shapes keep the default material. A material starts with `Mesh` (`material.create` without `UVProjection`, the Content
+  Browser's New Material). The Inspector's New Material (`InspectorPanel::DrawMaterialSection`) passes `BoxObject` when every selected
+  entity draws the built-in cube or plane (the blocks the Create menu makes), and nothing for other meshes: round shapes
+  keep their own coordinates, since the box's seams show where a surface curves. The Wedge, when it lands, joins the
+  blocks there.
+- **Tests:** `GPU.SceneRenderer.BoxProjection`: the built-in cube's six faces in Box object equal to its mesh
+  coordinates and upright, mirrored instances too; a 1 m cube and a 4 x 1 x 1 box showing tiles of the same size on both
+  paths; Box world continuing across two boxes exactly as over one, both paths equal; Box world at the origin equal to
+  Box object there (every axis's offset), still as the camera moves, per renderer; a box-world scene 20 km out equal to
+  the origin's; mip levels picked from the face's own derivatives, as with Mesh, facing and turned; a normal-mapped box
+  lit from the side shading every face alike and as with Mesh; alpha-masked boxes cutting out alike in the view, the
+  entity ids and the selection outline, blended ones keeping their tiles; alpha-masked sun and spot shadows following
+  the projection, the caches drawn again when it changes, on both paths; a rect light's front and back shadow views of a
+  masked box caster equal to the mesh projection's; streaming by world pixels on the CPU and in the GPU's feedback;
+  posed skinned meshes keeping their coordinates; box-projected draws apart from mesh-projected ones of the same mesh on
+  both paths, their opaque shadow casters together, and one state each over many meshes on the CPU path.
+  `GPU.RenderSceneGPU`'s box-world entries (taken, given back, reused), `Renderer.Material` (the document, the flags,
+  the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
+  material, and the feature project's Box object wall and Box world steps.
+
 ### Overlays
 
 - Overlays (`SceneRenderOptions`, all off by default) are drawn after post-processing with exact display
@@ -9311,15 +9610,19 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   selection outline (from the entity-ID buffer, so alpha-blended surfaces get none; glass writes its ids and is
   outlined) and `DebugDraw` line
   lists, depth-tested against the scene or always on top. Fill a `DebugDraw` each frame (gameplay
-  debugging, or `DrawSceneGizmos` for light, camera and collider shapes) and pass it to `Render`. Collider shapes come
-  from the components' registrations (`ComponentInfoBuilder::Gizmo`, `Reflection/ComponentGizmo.h`: a function of the
-  component's module fills a box, sphere, capsule or mesh-bounds shape), so the renderer draws physics' colliders and a
-  game's components without naming their types. Give
+  debugging, or `DrawSceneGizmos` for light, camera, collider and joint shapes) and pass it to `Render`. Collider and
+  joint shapes come from the components' registrations (`ComponentInfoBuilder::Gizmo`, `Reflection/ComponentGizmo.h`: a
+  function of the component's module adds up to eight shapes, boxes, spheres, capsules, mesh bounds, segments, arcs,
+  arrows, cones, points and markers, in its group's primary, secondary, warning or muted color, and may look ids up and ask
+  whether the entity's whole gizmo is wanted and whether a sphere is in the view through `ComponentGizmoScene`), so the
+  renderer draws physics' colliders and joints and a game's components without naming their types. Give
   `DrawSceneGizmos` the view (`SceneGizmoSettings::View`): it then leaves out shapes outside it or beyond `MaxDistance`
   and draws lights and cameras whose shapes would be smaller than `MinShapePixels` on screen as icons of `IconPixels`,
   so thousands of lights cost what is near and in view; colliders can be limited to a list (the editor: the selection,
   unless `ViewportSettings::AllColliders`), and so can the range spheres and cones of lights (`AllLightRanges`,
-  `LightRangeEntities`; the editor shows the selection's only, the others as icons). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
+  `LightRangeEntities`; the editor shows the selection's only, the others as icons) and the whole joint gizmos
+  (`AllJoints`, `JointEntities`; the editor: the selection's subtrees and the joints of selected bodies, the others as
+  their anchor marker). Entity tints (`EntityTints`, `Overlay/StatusTint.frag`) come first: listed
   entities' pixels in the entity-ID buffer are blended with their color and no other pixel changes (debug views such as
   the editor's streaming, LOD and mip views). The motion view (`ShowMotionVectors`, `Overlay/MotionView.frag`, the
   editor's `motion` debug view) comes before them: each pixel's motion as a color (hue the direction, strength the speed,

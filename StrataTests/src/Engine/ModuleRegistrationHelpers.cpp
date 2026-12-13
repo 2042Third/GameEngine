@@ -147,11 +147,13 @@ namespace Strata::Tests
 		// The editor draws a vehicle as a box around its origin, with the colliders (ComponentInfoBuilder::Gizmo).
 		constexpr glm::vec3 c_VehicleHalfExtents(1.0f, 0.5f, 2.0f);
 
-		bool VehicleGizmo(const entt::registry&, entt::entity, const void*, const glm::mat4& world, ComponentGizmoShape& outShape)
+		bool VehicleGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
 		{
-			outShape.Type = ComponentGizmoShape::Kind::Box;
-			outShape.Transform = world;
-			outShape.HalfExtents = c_VehicleHalfExtents;
+			ComponentGizmoShape* shape = outShapes.Add(ComponentGizmoShape::Kind::Box);
+			if (!shape)
+				return false;
+			shape->Transform = context.World;
+			shape->HalfExtents = c_VehicleHalfExtents;
 			return true;
 		}
 

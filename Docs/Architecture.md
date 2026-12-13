@@ -266,7 +266,7 @@ Name, Transform, Relationship, Tag, Inactive, PrefabInstance and Camera (registe
 the types of two components other modules register because sibling layers read them (`MeshRendererComponent`, registered
 by the renderer: physics' mesh colliders and animation read it; `SkinComponent`, registered by animation: the renderer,
 which may not include Animation, makes skinned proxies from it); `Renderer/RendererComponents.h` the lights, SkyLight,
-PostProcess and Text; `Physics/PhysicsComponents.h` RigidBody, the colliders and CharacterController;
+PostProcess and Text; `Physics/PhysicsComponents.h` RigidBody, the colliders and CharacterController, `Physics/PhysicsJointComponents.h` the joints;
 `Audio/AudioComponents.h` AudioSource and AudioListener; `Animation/AnimationComponents.h` Animator and AttachToJoint;
 `Scripting/ScriptingComponents.h` Script. The composition root's module order keeps `ComponentRegistry::GetAll` in one
 order (Scene's, the renderer's, physics', audio's, animation's, then Script), so the Inspector, Add Component and
@@ -413,7 +413,7 @@ second later in slices of 1,024 a step unless it came back or went first (`Physi
 a cell's 25,000 static bodies out costs its frame no tree removals (box3d's first disable of them took 6.6 ms); a static body
 that moves wakes the bodies around its old and new place (`PhysicsStats::WakeQueryCount`).
 Other systems use physics through the scene services `PhysicsSystem` offers (`ICollisionEventSource`, `IBodyMotionQuery`,
-`IBodyControl`, `IPhysicsQueries`, `ICharacterControl`, `IPhysicsCapacity`, with `CollisionEvent`, `RaycastHit`,
+`IBodyControl`, `IPhysicsQueries`, `ICharacterControl`, `IPhysicsCapacity`, `IJointControl`, with `CollisionEvent`, `RaycastHit`,
 `CharacterState` and `PhysicsCapacityInfo`, in `Scene/SceneServices.h`); `IPhysicsCapacity` reports the bodies, the room
 and growth limit, bodies waiting at the limit or for other reasons, the bodies built and destroyed in the last update
 (counted per `Scene::GetFrameIndex`, so no call per frame is needed), growths and the reserved bytes, all without work that
@@ -454,6 +454,13 @@ project's `Physics.Simulation` section, which `PhysicsSystem` applies on the mai
 fixed step after it changed; what each step did (box3d's stage times and counters, Strata's parts, sleeping bodies, how
 bodies settle) is kept as the world steps and read in constant time through the scene service `IPhysicsDiagnostics`
 (DeveloperGuide, "Physics instruments" and "Physics simulation").
+
+**Joints** (`Physics/PhysicsWorldJoints.cpp`, `Physics/PhysicsJointComponents.h`; DeveloperGuide "Joints"). A joint is an
+entity with a joint component. The world keeps a record per joint entity in its state (`PhysicsWorldData.h`, the world's
+internal header, shared by its files) and makes and refreshes them in joint entity order after each round of body
+changes. A body destroyed or rebuilt detaches its joints first (box3d destroys them with it) and makes them again with
+their stored frames once it is built; box3d's joint events are read after every box3d step, and broken joints' events are
+dispatched with the collision events. A world without joints or grabs pays a check of empty lists.
 
 **Character controllers** (`Physics/CharacterControllers`, `CharacterControllerComponent`). An entity with an active,
 enabled controller and no rigid body (an entity with both is the rigid body, with a warning) is an upright capsule
@@ -1225,8 +1232,10 @@ which means the module is not in the build or its system does not run in this mo
 | `IBodyControl`: velocities, forces, impulses, gravity scale, wake-up, teleport | `PhysicsSystem` | script host (`RigidBody`) |
 | `IPhysicsQueries`: raycasts and overlaps | `PhysicsSystem` | script host (`Physics`) |
 | `ICharacterControl`: character controllers' walk velocity, jumps, teleports, root motion and state | `PhysicsSystem` | script host (`CharacterController`), animation's root motion |
+| `IJointControl`: physics joints' state and frames, breaking and repairing them, break listeners, and grabs (a dynamic body pulled by a point, as a mouse drags it) | `PhysicsSystem` | script host (`Joint`, `Physics::Grab`), `ScriptSystem` (`OnJointBreak`, the scripts' grabs), the joint gizmos (`PhysicsJointGizmos`), tools and tests |
 | `IPhysicsCapacity`: bodies against the capacity, waiting bodies, the last update's builds and destructions, growths, reserved bytes; room reserved ahead of a load | `PhysicsSystem` | the world streamer, the editor (Streaming panel, status bar, `physics.stats`), games' perf logs, tests |
 | `IWorldStreaming`: cell requests around a point, whether a region is loaded, layers on and off, streaming statistics, whether the scene streams a world at all | `WorldStreamingSystem` | games' scripts (prefetching before a teleport), the editor, games' perf logs, tests |
+| `IParticleControl`: an entity's particle effect (play, stop, pause, restart, emit, parameters, speed, whether it plays and lives) and effects played without an entity | `EffectsSystem` (VFX) | script host (`ParticleSystem`, `Effects`), tools and tests |
 | `IAudioPlayback`: sources (and whether an entity has one, `HasSource`) and one-shots | `AudioSystem` (an adapter object) | script host (`AudioSource`, `Audio`) |
 | `ISkinningPoses`: each animator's pose (model-space joint matrices with a version), and which animators renderers drew | `AnimationSystem`; the editor's pose preview for edited scenes | `RenderScene` (palettes of skinned meshes), `SceneRenderer` (reports the animators of what it drew) |
 | `IAnimatorControl`: play, cross-fade, parameters, speed, state queries, joint transforms, whether an entity has an animator (`HasAnimator`) | `AnimationSystem` | script host (`Animator`), tools and tests |
@@ -1678,7 +1687,12 @@ handles) are in DeveloperGuide.md, "Asset pipeline". The data flow:
   the source's: an eviction leaves the source's revision as it is, a reimport changes it. Revisions are unique in the
   process, so a cache that moves to another manager sees every asset as another source.
 - **Built-in assets** (`Asset/BuiltinAssets.h`) are memory assets with handles 1 to 255, registered by every
-  `AssetManagerBase`. Without a project the editor keeps a manager with only these active.
+  `AssetManagerBase`. Without a project the editor keeps a manager with only these active. They are the engine's, the
+  same few for every project and never evicted, so the residency figures (`AssetManagerStats::Resident`,
+  `LoadedMemory`) and the budgets leave them out (`AssetManagerBase::ChargesResidency`): a budget bounds the project's
+  content, and a built-in texture (the blockout grid) changes no project's streaming. `GetResidencyInfo` still lists
+  them with their memory, flagged `IsBuiltin` (`asset.stats` rows: `builtin`), so the figures are the sum of the other
+  rows.
 - **Packs** (`Asset/AssetPack.h`, written by `Asset/AssetPackWriter.h`). Version 2 (version 1 packs still load, and the
   writer can still write them): a 64-byte header with checksums, the entries' stored forms from 4 KiB boundaries, each
   cut into 256 KiB blocks compressed with zstd (stored as they are when that saves less than an eighth,
@@ -2037,7 +2051,9 @@ Asset memory is bounded by budgets, not by everything a session ever touched (`A
     its field of view, over that distance, at least the near plane), over the texture coordinates per world unit of its
     submeshes (`GetUVPixels`: `Submesh::UVDensity`, which `Mesh::Create` computes from LOD 0, the square root of texture
     coordinate area over surface area for the surfaces facing each axis, divided by the geometric mean of the instance's
-    scales along the two axes they span; the sparsest surfaces decide, since they show each texel largest). A large floor
+    scales along the two axes they span; the sparsest surfaces decide, since they show each texel largest; a box-projected
+    material, `MaterialUVProjection`, lays its coordinates in meters, so its non-skinned users take the world pixels as
+    they are, on the CPU and in `Cull.comp` alike). A large floor
     seen from just above it therefore
     needs the levels its near part shows, and a texture tiled over it the finer ones its tiling asks for; a surface seen at
     a grazing angle spans as many texels across the view as facing it, which is what the 16x anisotropic samplers sample
@@ -3223,7 +3239,10 @@ is the `strata-scripting` skill. The layers:
   recognize the pattern by the address of the reading instruction, which made the cost of a frame depend on how
   unrelated code moved the loop (6.6 or 9.8 ms for 300,000 trivial scripts with identical sources). Contacts come from
   the scene's `ICollisionEventSource` (the `PhysicsSystem`), whose listener only hears watched entities: each instance
-  whose class has a contact callback watches its entity. Widget events come from the scene's `IUIEvents` (the
+  whose class has a contact callback watches its entity. Joint breaks come from the scene's `IJointControl` (the
+  `PhysicsSystem`, after its update): `OnJointBreak` runs on the scripts of the joint's entity, then of its bodies'
+  entities, each once; the grabs scripts make are the `ScriptSystem`'s, released when play stops and when the module is
+  reloaded or unloaded. Widget events come from the scene's `IUIEvents` (the
   `GameUISystem`, which updates before the scripts): `OnUIClick`, `OnUIValueChanged`, `OnUIFocusChanged` and `OnUISubmit`
   run on the scripts of the widget's entity, then on those of its `EventTarget`, and menus that must move while the game
   is paused read unscaled time (`Time::GetUnscaledDeltaTime`, which time scale 0 does not stop; [Game UI](#game-ui)).
@@ -4031,7 +4050,8 @@ drawn at each level chosen by errors (`StreamingViewStats::MaxErrorPixelsPerLOD`
   to a bound of frames each, polls a `TextureReadback`, encodes the PNG on a worker and saves on an I/O
   thread (`EditorViewportCommands.cpp`). The scene gizmos draw the range
   spheres and cones of the selection's lights only (`SceneGizmoSettings::AllLightRanges` off, the selection's subtrees as
-  `LightRangeEntities`); other lights show as their icons, so a scene full of point lights stays readable.
+  `LightRangeEntities`); other lights show as their icons, so a scene full of point lights stays readable. Joints show
+  their whole gizmo for the selection's subtrees and selected bodies (`JointEntities`), the others a marker at their anchor.
 - **Project pictures** (`Editor/ProjectThumbnail.h`). After each scene save (`EditorContext::OnSceneSaved`, from
   `SaveScene` and `SaveSceneAs`) the next frames render the saved scene from its primary camera (the editor camera without
   one) with the viewport's capture renderer, without overlays, at three times the picture's 480x270 (`c_RenderScale`: the
