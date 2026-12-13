@@ -23,6 +23,7 @@
 #define ST_CULL_MATERIAL_ALPHA_MASK    4u
 #define ST_CULL_MATERIAL_TRANSPARENT   8u
 #define ST_CULL_MATERIAL_TEXTURED      16u
+#define ST_CULL_MATERIAL_BOX_PROJECTED 64u
 
 // GPUProxy::Flags: RenderProxyFlags below this shift, the override material slot plus one above it.
 #define ST_PROXY_OVERRIDE_SHIFT        8u

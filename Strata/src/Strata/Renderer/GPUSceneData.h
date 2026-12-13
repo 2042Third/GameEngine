@@ -89,6 +89,8 @@ namespace Strata::RenderData
 	constexpr uint32_t c_CullMaterialTextured = 1u << 4; // Names texture maps: feedback works out its UV pixels
 	// Transmissive, always with c_CullMaterialTransparent (which leaves it to the CPU's transparent pass): drawn there as glass.
 	constexpr uint32_t c_CullMaterialTransmissive = 1u << 5;
+	// A box projection (MaterialUVProjection): its texture coordinates are meters, so feedback's UV pixels are its world pixels.
+	constexpr uint32_t c_CullMaterialBoxProjected = 1u << 6;
 
 	// Visibility feedback (Scene/Cull.comp's counting passes, packed by CullFeedback.comp, read back frames later): how the
 	// frame uses each mesh and material slot it touched. The use bits are SceneRenderer's request marks.

@@ -145,6 +145,12 @@ namespace Strata
 		bool HasAlphaMaskedMaterials() const { return m_AlphaMaskedMaterials > 0; }
 		// The material slots whose flags say transparent, in no order: the GPU's culling leaves their instances to the CPU.
 		std::span<const uint32_t> GetTransparentMaterialSlots() const { return m_TransparentSlots; }
+		// The box-world materials (RenderData::c_MaterialBoxWorld) by their MaterialData::ProjectionIndex: the material slot of
+		// each entry, or c_NoBoxWorldSlot for an entry no slot holds (indices are reused). Each renderer works out its camera's
+		// offset per entry every frame (MaterialGPU::GetBoxWorldOffset of the slot's tiling): renderers of other cameras share
+		// the mirror.
+		static constexpr uint32_t c_NoBoxWorldSlot = ~0u;
+		std::span<const uint32_t> GetBoxWorldSlots() const { return m_BoxWorldSlots; }
 		// Changes whenever a buffer is replaced, to a value no mirror had before, but for a mirror that took over a released
 		// mirror's buffers, which takes over their value: binding sets made for another value are made again.
 		uint64_t GetBufferVersion() const { return m_BufferVersion; }
@@ -219,6 +225,9 @@ namespace Strata
 		void BuildMeshEntry(uint32_t slot, AssetHandle mesh, const AssetManagerBase* assets);
 		void BuildMaterial(uint32_t slot, AssetHandle material, const AssetManagerBase* assets);
 		void SetMaterialFlags(uint32_t slot, uint32_t flags);
+		// Lists a box-world material's slot (or takes a slot that is no longer one off the list) and sets its data's
+		// ProjectionIndex.
+		void SetBoxWorldIndex(uint32_t slot, RenderData::MaterialData& data);
 		void RemoveTextureUsers(uint32_t slot);
 		// The buffers in BufferSet's order: instances, proxies, palette, mesh table, materials, material flags, light records.
 		std::array<GrowingBuffer*, BufferSet::c_Count> GetGrowingBuffers();
@@ -295,6 +304,9 @@ namespace Strata
 		uint32_t m_AlphaMaskedMaterials = 0;
 		std::vector<uint32_t> m_TransparentSlots;
 		std::vector<uint32_t> m_TransparentPositions; // Per material slot: its place in m_TransparentSlots (~0: not listed)
+		std::vector<uint32_t> m_BoxWorldSlots;        // GetBoxWorldSlots
+		std::vector<uint32_t> m_BoxWorldIndices;      // Per material slot: its index in m_BoxWorldSlots (~0: not listed)
+		std::vector<uint32_t> m_BoxWorldFree;         // Entries of m_BoxWorldSlots no slot holds
 		GrowingBuffer m_MeshTableBuffer;
 		GrowingBuffer m_MaterialBuffer;
 		GrowingBuffer m_MaterialFlagBuffer;

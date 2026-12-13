@@ -10,6 +10,7 @@
 #include "Strata/Renderer/TextureTable.h"
 #include "Strata/Scene/SceneWorkBudget.h"
 
+#include <algorithm>
 #include <cstring>
 #include <random>
 #include <utility>
@@ -695,6 +696,81 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 			CHECK_FALSE(mirror.HasAlphaMaskedMaterials());
 			CheckTables(gpu, mirror);
 		}
+
+		AssetManager::SetActive(nullptr);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Box-world materials hold entries of the GPU copy's offset list, given back when they change projection")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr AssetHandle c_World(0xE111);
+		constexpr AssetHandle c_Object(0xE112);
+		constexpr AssetHandle c_SecondWorld(0xE113);
+		MaterialProperties world = UnlitColor(glm::vec4(1.0f));
+		world.UVProjection = MaterialUVProjection::BoxWorld;
+		MaterialProperties object = UnlitColor(glm::vec4(1.0f));
+		object.UVProjection = MaterialUVProjection::BoxObject;
+		const std::filesystem::path pack = WriteStreamingPack({
+			StreamingPackAsset { c_World, AssetType::Material, "Materials/World.stmat", SerializeMaterial(world) },
+			StreamingPackAsset { c_Object, AssetType::Material, "Materials/Object.stmat", SerializeMaterial(object) },
+			StreamingPackAsset { c_SecondWorld, AssetType::Material, "Materials/SecondWorld.stmat", SerializeMaterial(world) } });
+		std::string error;
+		const Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(pack, &error);
+		REQUIRE_MESSAGE(manager, error);
+		AssetManager::SetActive(manager);
+		REQUIRE(manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		for (const AssetHandle material : { c_World, c_Object, c_SecondWorld })
+			REQUIRE(manager->LoadAssetSync(material));
+
+		Scene scene;
+		AddMesh(scene, BuiltinAssets::CubeMesh, c_World, glm::vec3(-2.0f, 0.0f, 0.0f), "World");
+		AddMesh(scene, BuiltinAssets::CubeMesh, c_Object, glm::vec3(0.0f), "Object");
+		AddMesh(scene, BuiltinAssets::CubeMesh, c_SecondWorld, glm::vec3(2.0f, 0.0f, 0.0f), "SecondWorld");
+		const Ref<AssetManagerBase> assets = manager;
+		UpdateMirror(gpu, scene, assets);
+		RenderScene& renderScene = RenderScene::Get(scene);
+		const RenderSceneGPU& mirror = Renderer::GetRenderSceneGPUs().Get(renderScene);
+		const uint32_t worldSlot = renderScene.FindMaterialSlot(c_World);
+		const uint32_t objectSlot = renderScene.FindMaterialSlot(c_Object);
+		const uint32_t secondSlot = renderScene.FindMaterialSlot(c_SecondWorld);
+		REQUIRE(secondSlot < mirror.GetMaterialSlotCount());
+
+		// Each box-world material names its entry, and the entry its slot; the others take none.
+		const auto checkListed = [&](uint32_t slot)
+		{
+			const uint32_t index = mirror.GetMaterialData(slot)->ProjectionIndex;
+			REQUIRE(index < mirror.GetBoxWorldSlots().size());
+			CHECK(mirror.GetBoxWorldSlots()[index] == slot);
+			return index;
+		};
+		const uint32_t worldIndex = checkListed(worldSlot);
+		const uint32_t secondIndex = checkListed(secondSlot);
+		CHECK(worldIndex != secondIndex);
+		CHECK(mirror.GetBoxWorldSlots().size() == 2);
+		CHECK(std::count(mirror.GetBoxWorldSlots().begin(), mirror.GetBoxWorldSlots().end(), objectSlot) == 0);
+		CHECK(mirror.GetMaterialFlags(objectSlot) == MaterialGPU::GetFlags(object));
+		CheckTables(gpu, mirror);
+
+		// The first turns to Box object: its entry is given back, and the object material, turned to Box world, takes it.
+		REQUIRE(manager->ReplaceLoadedAsset(c_World, Material::Create(object)));
+		UpdateMirror(gpu, scene, assets);
+		CHECK(mirror.GetBoxWorldSlots()[worldIndex] == RenderSceneGPU::c_NoBoxWorldSlot);
+		CHECK(checkListed(secondSlot) == secondIndex);
+		REQUIRE(manager->ReplaceLoadedAsset(c_Object, Material::Create(world)));
+		UpdateMirror(gpu, scene, assets);
+		CHECK(checkListed(objectSlot) == worldIndex);
+		CHECK(mirror.GetBoxWorldSlots().size() == 2);
+
+		// A new tiling keeps the entry.
+		MaterialProperties retiled = world;
+		retiled.UVTiling = glm::vec2(3.0f);
+		REQUIRE(manager->ReplaceLoadedAsset(c_SecondWorld, Material::Create(retiled)));
+		UpdateMirror(gpu, scene, assets);
+		CHECK(mirror.GetMaterialData(secondSlot)->UVTransform.x == 3.0f);
+		CHECK(checkListed(secondSlot) == secondIndex);
+		CheckTables(gpu, mirror);
 
 		AssetManager::SetActive(nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);

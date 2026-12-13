@@ -26,6 +26,8 @@
 #define ST_MATERIAL_DOUBLE_SIDED 8u
 #define ST_MATERIAL_CLEARCOAT    16u
 #define ST_MATERIAL_TRANSMISSIVE 32u
+#define ST_MATERIAL_BOX_OBJECT   64u // The box projections (Include/MaterialTextures.slang's GetMaterialUV)
+#define ST_MATERIAL_BOX_WORLD    128u
 
 #define ST_INSTANCE_MIRRORED 1u // Negative determinant: winding and tangent handedness are flipped
 #define ST_INSTANCE_SKINNED  2u // Posed: SkinPalette is the first joint matrix of its palette (the skinned pipelines)
@@ -305,8 +307,8 @@ struct MaterialData
 	float4 Absorption;         // rgb: absorbed per world unit inside a transmissive volume (Beer's law), w: the dielectric's F0 from its IOR
 	uint MetallicMap;
 	uint MapChannels;          // The channel (0 R, 1 G, 2 B, 3 A) of the roughness (bits 0-1), metallic (2-3) and occlusion (4-5) maps
+	uint ProjectionIndex;      // ST_MATERIAL_BOX_WORLD: its entry in u_BoxWorldOffsets (Include/MaterialTextures.slang)
 	uint Padding0;
-	uint Padding1;
 };
 
 StructuredBuffer<MaterialData> u_Materials : register(t1);

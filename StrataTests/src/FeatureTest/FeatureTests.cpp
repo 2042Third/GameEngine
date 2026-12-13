@@ -161,6 +161,9 @@ TEST_SUITE("FeatureTest")
 		CHECK(ground->GetProperties().OcclusionMap == mask);
 		CHECK(ground->GetProperties().OcclusionChannel == MaterialChannel::G);
 		CHECK(ground->GetProperties().Specular == 0.8f);
+		// Laid in world space, half a tile per meter: the ground and the crates continue one pattern.
+		CHECK(ground->GetProperties().UVProjection == MaterialUVProjection::BoxWorld);
+		CHECK(ground->GetProperties().UVTiling == glm::vec2(0.5f));
 		const Ref<Material> panel = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath("Materials/FeatureLightPanel.stmat")));
 		REQUIRE(panel);
 		CHECK(panel->GetProperties().RoughnessMap == mask);

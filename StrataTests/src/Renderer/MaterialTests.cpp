@@ -9,8 +9,10 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,7 @@ TEST_SUITE("Renderer.Material")
 		properties.AlphaCutoff = 0.3f;
 		properties.DoubleSided = true;
 		properties.Unlit = true;
+		properties.UVProjection = MaterialUVProjection::BoxWorld;
 		properties.UVTiling = { 2.0f, 3.0f };
 		properties.UVOffset = { 0.5f, 0.25f };
 		properties.BaseColorMap = UUID(0x1001);
@@ -73,6 +76,7 @@ TEST_SUITE("Renderer.Material")
 		CHECK(result.AlphaCutoff == properties.AlphaCutoff);
 		CHECK(result.DoubleSided == properties.DoubleSided);
 		CHECK(result.Unlit == properties.Unlit);
+		CHECK(result.UVProjection == MaterialUVProjection::BoxWorld);
 		CHECK(result.UVTiling == properties.UVTiling);
 		CHECK(result.UVOffset == properties.UVOffset);
 		CHECK(result.Clearcoat == properties.Clearcoat);
@@ -403,10 +407,112 @@ TEST_SUITE("Renderer.Material")
 		CHECK(loaded->GetProperties().Specular == 0.25f);
 	}
 
+	TEST_CASE("The UV projection is stored by name; older documents and unknown names read as Mesh")
+	{
+		CHECK(Material::c_FormatVersion == 3);
+		MaterialProperties properties;
+		properties.UVProjection = MaterialUVProjection::BoxObject;
+		const nlohmann::json stored = Material::Create(properties)->Serialize();
+		CHECK(stored["Strata"]["Version"] == 3);
+		CHECK(stored["Material"]["UVProjection"] == "BoxObject");
+		CHECK(Material::Create()->Serialize()["Material"]["UVProjection"] == "Mesh");
+
+		// Version 2 had no projection: its documents read as Mesh, without a warning.
+		const nlohmann::json version2 = { { "Strata", { { "Format", "Material" }, { "Version", 2 } } }, { "Material", { { "UVTiling", { 4.0f, 4.0f } } } } };
+		std::vector<std::string> warnings;
+		Ref<Material> old = Material::FromJson(version2, nullptr, &warnings);
+		REQUIRE(old);
+		CHECK(old->GetProperties().UVProjection == MaterialUVProjection::Mesh);
+		CHECK(warnings.empty());
+
+		const nlohmann::json unknown = { { "Strata", { { "Format", "Material" }, { "Version", 3 } } }, { "Material", { { "UVProjection", "Cylinder" } } } };
+		Ref<Material> fallback = Material::FromJson(unknown, nullptr, &warnings);
+		REQUIRE(fallback);
+		CHECK(fallback->GetProperties().UVProjection == MaterialUVProjection::Mesh);
+		CHECK(warnings.size() == 1);
+
+		const PropertyInfo* projection = FindProperty(Material::GetPropertyInfos(), "UVProjection");
+		REQUIRE(projection);
+		CHECK(projection->Type == PropertyType::Enum);
+		REQUIRE(projection->EnumValues.size() == 3);
+		CHECK(projection->EnumValues[1].GetDisplayName() == "Box (Object)");
+		CHECK(projection->EnumValues[2].Name == "BoxWorld");
+		CHECK_FALSE(projection->Tooltip.empty());
+	}
+
+	TEST_CASE("The GPU data and the culling flags mark the box projections")
+	{
+		const auto build = [](MaterialUVProjection projection)
+		{
+			MaterialProperties properties;
+			properties.UVProjection = projection;
+			return MaterialGPU::Build(*Material::Create(properties), [](AssetHandle, uint32_t missingIndex, uint32_t) { return missingIndex; });
+		};
+		const uint32_t boxBits = RenderData::c_MaterialBoxObject | RenderData::c_MaterialBoxWorld;
+		CHECK((build(MaterialUVProjection::Mesh).Flags & boxBits) == 0u);
+		CHECK((build(MaterialUVProjection::BoxObject).Flags & boxBits) == RenderData::c_MaterialBoxObject);
+		CHECK((build(MaterialUVProjection::BoxWorld).Flags & boxBits) == RenderData::c_MaterialBoxWorld);
+
+		MaterialProperties properties;
+		CHECK((MaterialGPU::GetFlags(properties) & RenderData::c_CullMaterialBoxProjected) == 0u);
+		properties.UVProjection = MaterialUVProjection::BoxObject;
+		CHECK((MaterialGPU::GetFlags(properties) & RenderData::c_CullMaterialBoxProjected) != 0u);
+		properties.UVProjection = MaterialUVProjection::BoxWorld;
+		CHECK((MaterialGPU::GetFlags(properties) & RenderData::c_CullMaterialBoxProjected) != 0u);
+	}
+
+	TEST_CASE("Box world's camera offset keeps a texel's thousandth 20 kilometers from the origin")
+	{
+		// The shader's sum (Include/MaterialTextures.slang, GetMaterialUV) in float: the camera-relative position's tiles plus
+		// the camera's offset into its tiles, against the point's world position in tiles in double. Within 3 m of a camera near
+		// the origin and 20 km from it, at up to 2 tiles per meter of a 1024-texel texture (2048 texels per meter), it lands
+		// within a thousandth of a texel; the camera's tiles added in float miss by texels.
+		constexpr double c_Texels = 1024.0;
+		const auto wrap = [](double difference) { return difference - std::round(difference); };
+		const auto worstError = [&](float cameraBase, bool naive)
+		{
+			double worst = 0.0;
+			for (const float tiling : { 0.25f, 1.0f, 1.7f, 2.0f })
+			{
+				for (const float cameraStep : { 0.375f, -2.125f, 7.5f })
+				{
+					const float camera = cameraBase + cameraStep;
+					const RenderData::BoxWorldOffset cameraOffset = MaterialGPU::GetBoxWorldOffset(glm::vec3(camera, 0.0f, 0.0f), glm::vec2(tiling, 1.0f));
+					for (float relative = -3.0f; relative <= 3.0f; relative += 0.0625f + 1.0f / 1024.0f)
+					{
+						const float u = naive ? (relative + camera + 0.5f) * tiling + 0.25f : ((relative + 0.5f) * tiling + 0.25f) + cameraOffset.x;
+						const double exact = (static_cast<double>(camera) + static_cast<double>(relative) + 0.5) * static_cast<double>(tiling) + 0.25;
+						worst = std::max(worst, std::abs(wrap(static_cast<double>(u) - exact)) * c_Texels);
+					}
+				}
+			}
+			return worst;
+		};
+		const double origin = worstError(0.0f, false);
+		const double far = worstError(20'000.0f, false);
+		const double naive = worstError(20'000.0f, true);
+		MESSAGE("Worst error near the origin: ", origin, " texels; 20 km away: ", far, "; in float without the offset: ", naive);
+		CHECK(origin <= 1e-3);
+		CHECK(far <= 1e-3);
+		CHECK(naive > 0.1);
+
+		// A fraction always in [0, 1), and 0 for what is not finite.
+		const RenderData::BoxWorldOffset offset = MaterialGPU::GetBoxWorldOffset(glm::vec3(-19'999.875f, 3.5f, 12'345.5f), glm::vec2(0.3f, 2.0f));
+		for (int component = 0; component < 4; component++)
+		{
+			CHECK(offset[component] >= 0.0f);
+			CHECK(offset[component] < 1.0f);
+		}
+		CHECK(offset.y == 0.0f);
+		CHECK(offset.w == 0.0f);
+		const RenderData::BoxWorldOffset infinite = MaterialGPU::GetBoxWorldOffset(glm::vec3(std::numeric_limits<float>::infinity()), glm::vec2(1.0f));
+		CHECK(infinite == RenderData::BoxWorldOffset(0.0f));
+	}
+
 	TEST_CASE("Material reflection describes every property")
 	{
 		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
-		CHECK(properties.size() == 34);
+		CHECK(properties.size() == 35);
 		for (const char* name : { "RoughnessMap", "MetallicMap", "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
 		{
 			const PropertyInfo* map = FindProperty(properties, name);

@@ -9,6 +9,7 @@
 #include "Strata/Renderer/FontAtlasCache.h"
 #include "Strata/Renderer/LODSelection.h"
 #include "Strata/Renderer/Material.h"
+#include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
@@ -430,6 +431,8 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(62),
 			nvrhi::BindingLayoutItem::Texture_SRV(63),
 			nvrhi::BindingLayoutItem::Texture_SRV(64),
+			// The box-world materials' camera offsets (RenderData::BoxWorldOffset, Include/MaterialTextures.slang)
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(65),
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
@@ -1166,6 +1169,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(58, boundLocalRanges),
 				nvrhi::BindingSetItem::Texture_SRV(59, boundAreaMasks, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::Texture_SRV(60, boundBackAtlas),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(65, m_BoxWorldBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_SceneGPU->GetMaterialBuffer()),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(3, hasEnvironment ? m_Environment->Irradiance.Get() : blackCube),
@@ -1560,6 +1564,23 @@ namespace Strata
 		ST_CORE_ASSERT(m_FrameConstantWrites < c_MaxFrameConstantWrites, "SceneRenderer: a frame writes FrameConstants at most {} times", c_MaxFrameConstantWrites);
 		commandList->writeBuffer(m_FrameConstantBuffer, &frame, sizeof(frame));
 		m_FrameConstantWrites++;
+	}
+
+	void SceneRenderer::UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated)
+	{
+		// The camera's place in each box-world material's tiles, in double (MaterialGPU::GetBoxWorldOffset): written again only
+		// when an entry changed (the camera moved, a material changed) or the buffer is new.
+		const std::span<const uint32_t> slots = m_SceneGPU->GetBoxWorldSlots();
+		m_BoxWorldBuild.resize(slots.size());
+		for (size_t index = 0; index < slots.size(); index++)
+		{
+			const RenderData::MaterialData* data = slots[index] != RenderSceneGPU::c_NoBoxWorldSlot ? m_SceneGPU->GetMaterialData(slots[index]) : nullptr;
+			m_BoxWorldBuild[index] = data ? MaterialGPU::GetBoxWorldOffset(cameraPosition, glm::vec2(data->UVTransform)) : RenderData::BoxWorldOffset(0.0f);
+		}
+		if (m_BoxWorldBuild.empty() || (!bufferRecreated && m_BoxWorldBuild == m_BoxWorldUploaded))
+			return;
+		commandList->writeBuffer(m_BoxWorldBuffer, m_BoxWorldBuild.data(), m_BoxWorldBuild.size() * sizeof(RenderData::BoxWorldOffset));
+		m_BoxWorldUploaded = m_BoxWorldBuild;
 	}
 
 	void SceneRenderer::ExecuteFrame(nvrhi::ICommandList* commandList)
@@ -3485,6 +3506,8 @@ namespace Strata
 			&& EnsureBufferCapacity(m_LightBoundsBuffer, m_GPULightsFrame ? m_GPULightRecords : m_LightBounds.size(), sizeof(RenderData::LightBounds), "LightBounds",
 				buffersRecreated, BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_LocalShadowBuffer, m_LocalShadowData.size(), sizeof(RenderData::LocalShadowData), "LocalShadows", buffersRecreated)
+			&& EnsureBufferCapacity(m_BoxWorldBuffer, m_SceneGPU->GetBoxWorldSlots().size(), sizeof(RenderData::BoxWorldOffset), "BoxWorldOffsets",
+				buffersRecreated)
 			&& EnsureBufferCapacity(m_DrawArgumentBuffer, m_DrawArgumentsBuild.size(), sizeof(nvrhi::DrawIndexedIndirectArguments), "DrawArguments", drawListsRecreated,
 				BufferKind::IndirectArguments);
 		buffersRecreated = buffersRecreated || drawListsRecreated || cullRecreated;
@@ -3563,6 +3586,7 @@ namespace Strata
 		m_NearFieldFrame = m_FieldFrame && m_GIFrame && m_GIFieldConstants.NearSize.w > 0.0f;
 		m_Stats.GINearProbesShaded = m_NearFieldFrame;
 		WriteFrameConstants(commandList, frame);
+		UploadBoxWorldOffsets(commandList, camera.Position, buffersRecreated);
 		commandList->writeBuffer(m_GIFieldConstantBuffer, &m_GIFieldConstants, sizeof(m_GIFieldConstants));
 		UploadSceneData(commandList, drawListsRecreated);
 		if (!m_LocalShadowData.empty())

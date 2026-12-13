@@ -156,7 +156,9 @@ void MarkProxyMaterials(GPUProxy proxy, uint use, bool sized, float pixels, Geom
 				axisScale = sqrt(first.WorldRows[0].xyz * first.WorldRows[0].xyz + first.WorldRows[1].xyz * first.WorldRows[1].xyz
 					+ first.WorldRows[2].xyz * first.WorldRows[2].xyz);
 			}
-			uvPixels = GetUVPixels(worldPixels, u_GeometrySubmeshes[entry.FirstSubmesh + submesh].UVDensity.xyz, axisScale);
+			// A box projection lays one texture coordinate per meter of the world (SceneRendererExtraction's GatherDraws alike).
+			bool boxProjected = (material & ST_CULL_MATERIAL_BOX_PROJECTED) != 0u && (proxy.Flags & ST_PROXY_SKINNED) == 0u;
+			uvPixels = boxProjected ? worldPixels : GetUVPixels(worldPixels, u_GeometrySubmeshes[entry.FirstSubmesh + submesh].UVDensity.xyz, axisScale);
 		}
 		MarkMaterialFeedback(instance.MaterialIndex, use, drawn ? pixels : 0.0, uvPixels);
 	}

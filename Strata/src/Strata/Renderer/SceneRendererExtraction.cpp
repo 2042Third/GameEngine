@@ -58,10 +58,13 @@ namespace Strata
 		constexpr uint32_t c_MaterialTextured = 1u << 4;
 		// Transmissive (always with c_MaterialTransparent): drawn as glass, first in the transparent pass.
 		constexpr uint32_t c_MaterialTransmissive = 1u << 5;
+		// A box projection: its texture coordinates are meters (but on skinned meshes, which keep theirs).
+		constexpr uint32_t c_MaterialBoxProjected = 1u << 6;
 		// The GPU's culling reads these flags from the material table (Include/Culling.slang).
 		static_assert(c_MaterialAvailable == RenderData::c_CullMaterialAvailable && c_MaterialDoubleSided == RenderData::c_CullMaterialDoubleSided
 			&& c_MaterialAlphaMask == RenderData::c_CullMaterialAlphaMask && c_MaterialTransparent == RenderData::c_CullMaterialTransparent
-			&& c_MaterialTextured == RenderData::c_CullMaterialTextured && c_MaterialTransmissive == RenderData::c_CullMaterialTransmissive);
+			&& c_MaterialTextured == RenderData::c_CullMaterialTextured && c_MaterialTransmissive == RenderData::c_CullMaterialTransmissive
+			&& c_MaterialBoxProjected == RenderData::c_CullMaterialBoxProjected);
 
 		// Shadow casters further than this toward the light than a cascade's bounding sphere are flattened onto the cascade's
 		// near plane (ShadowMesh.vert) instead of extending its depth range.
@@ -1021,7 +1024,10 @@ namespace Strata
 							axisScale = GetAxisScale(instances[first].World);
 							scaled = true;
 						}
-						uvPixels = TextureStreamingPolicy::GetUVPixels(worldPixels, submeshes[submeshIndex].UVDensity, axisScale);
+						// A box projection lays one texture coordinate per meter of the world (before the tiling, which the textures'
+						// use scales by), however the mesh is shaped or scaled.
+						uvPixels = (materialFlags & c_MaterialBoxProjected) != 0 && !skinned ? worldPixels
+							: TextureStreamingPolicy::GetUVPixels(worldPixels, submeshes[submeshIndex].UVDensity, axisScale);
 					}
 					AppendScreenUse(output.MaterialScreenUses, materialSlot, fraction * viewportHeight, uvPixels);
 					const bool doubleSided = (materialFlags & c_MaterialDoubleSided) != 0;

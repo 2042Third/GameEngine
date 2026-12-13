@@ -1966,6 +1966,8 @@ namespace Strata
 		void BuildBatches(std::vector<SortItem>& draws, std::vector<SceneDrawBatch>& outBatches, std::vector<uint32_t>& outDrawList);
 		// Uploads what changed of the draw lists (the render scene's GPU copy uploads the instances, palettes and material data).
 		void UploadSceneData(nvrhi::ICommandList* commandList, bool drawListsRecreated);
+		// The box-world materials' camera offsets for the frame's camera (m_BoxWorldBuffer), where they changed.
+		void UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated);
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);
 		// Uploads the range of a draw list that differs from the list the buffer holds (`uploaded`), which then holds the new one.
@@ -2435,6 +2437,12 @@ namespace Strata
 		nvrhi::ITexture* m_BoundLocalShadowAtlas = nullptr;
 		bool m_LocalShadowAtlasCleared = false;
 		nvrhi::BufferHandle m_LocalShadowBuffer;      // RenderData::LocalShadowData per slot
+		// Per box-world material of the render scene's mirror (RenderSceneGPU::GetBoxWorldSlots) the camera's offset in its tiles
+		// (RenderData::BoxWorldOffset, scene set SRV 65): the renderer's own, as mirrors are shared by renderers with other
+		// cameras. What the frame worked out, and what the buffer holds.
+		nvrhi::BufferHandle m_BoxWorldBuffer;
+		std::vector<RenderData::BoxWorldOffset> m_BoxWorldBuild;
+		std::vector<RenderData::BoxWorldOffset> m_BoxWorldUploaded;
 		nvrhi::BufferHandle m_ReflectionProbeBuffer;  // RenderData::ReflectionProbeBuffer
 		// Reflection probes: the cube array and its slots (null without probes), the conversion's layout and pipeline (made with
 		// the first probe), the holds that keep captures whole until converted (by capture), the frame's list and conversions,
