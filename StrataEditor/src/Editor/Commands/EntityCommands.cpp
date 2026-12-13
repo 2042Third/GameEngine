@@ -1,6 +1,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/SceneBounds.h"
 #include "Editor/SceneEdit.h"
@@ -676,7 +677,8 @@ namespace Strata
 						for (const glm::vec2& offset : offsets)
 						{
 							const glm::vec3 start(center.x + offset.x * inset.x, bounds.Min.y, center.z + offset.y * inset.z);
-							if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, Ray(start, glm::vec3(0.0f, -1.0f, 0.0f)), std::numeric_limits<float>::max(), ignore))
+							if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, Ray(start, glm::vec3(0.0f, -1.0f, 0.0f)),
+								std::numeric_limits<float>::max(), ignore, MakeHiddenFilter()))
 								drop = drop ? std::min(*drop, hit->Distance) : hit->Distance;
 						}
 					}

@@ -144,7 +144,7 @@ namespace
 		"script.get", "script.list", "script.status",
 		"selection.get",
 		"ui.hitTest", "ui.layout",
-		"viewport.capture", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings",
+		"viewport.capture", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getSettings",
 		"world.info", "world.status",
 	};
 	constexpr std::string_view c_SessionCommands[] = {
@@ -163,8 +163,8 @@ namespace
 		"project.cancelExport", "project.close", "project.create", "project.export", "project.open", "project.openSample",
 		"scene.recover",
 		"script.open", "script.setExternalEditor",
-		"selection.set",
-		"viewport.setCursor", "viewport.setLayout", "viewport.setSettings",
+		"selection.box", "selection.set", "selection.similar",
+		"viewport.hide", "viewport.localView", "viewport.lock", "viewport.reveal", "viewport.setCursor", "viewport.setLayout", "viewport.setSettings",
 		"world.edit", "world.loadCells",
 	};
 	// Queries whose results show what the editor's session holds (EditorCommandResults::Session): replays never bind IDs
@@ -172,8 +172,8 @@ namespace
 	constexpr std::string_view c_SessionResultCommands[] = {
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
-		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
-		"viewport.getCursor", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
+		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.box",
+		"selection.get", "selection.similar", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
 	};
 
 	// Commands whose handlers may answer later (EditorCommand::MayDefer): editor.batch refuses them, and Debug builds assert
@@ -190,6 +190,7 @@ namespace
 		"project.close", "project.create", "project.export", "project.open", "project.openSample", "project.save",
 		"scene.loadAdditive", "scene.loadStatus", "scene.new", "scene.open", "scene.recover", "scene.recoveryStatus", "scene.save", "scene.saveAs",
 		"script.build",
+		"selection.box",
 		"viewport.capture",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",
 	};

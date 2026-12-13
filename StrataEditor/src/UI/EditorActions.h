@@ -110,6 +110,22 @@ namespace Strata
 		// root is selected once it is placed; a failure or a warning shows as a notification.
 		void PlaceAsset(EditorCommandRunner& runner, EditorContext& context, const EditorCommandRegistry& commands, const nlohmann::json& parameters);
 
+		// viewport.hide of the selected entities (H), or of everything else (Shift+H: `unselected`); nothing without a selection.
+		void HideSelection(EditorContext& context, const EditorCommandRegistry& commands, bool unselected);
+		// viewport.reveal of every hidden entity (Alt+H): what it showed becomes the selection, as in Blender.
+		void RevealHidden(EditorContext& context, const EditorCommandRegistry& commands);
+		// viewport.lock of the selected entities: locked when any of them is not, else unlocked.
+		void ToggleLockSelection(EditorContext& context, const EditorCommandRegistry& commands);
+		// selection.similar: the selection and what is like it (Blender's Shift+G): `by` "prefab", "mesh", "material" or "tag".
+		void SelectSimilar(EditorContext& context, const EditorCommandRegistry& commands, std::string_view by);
+		// Every instance of the selection's prefabs (Blender's Select Linked, Shift+L there): selection.similar {by: prefab}.
+		void SelectLinked(EditorContext& context, const EditorCommandRegistry& commands);
+		// Whether a selected entity belongs to a prefab instance (the row menu's Linked item).
+		bool SelectionHasPrefab(const EditorContext& context);
+		// viewport.localView of view `slot` (numpad /): the selection alone, framed; in local view already, or with nothing
+		// selected, everything again.
+		void ToggleLocalView(EditorContext& context, const EditorCommandRegistry& commands, uint32_t slot);
+
 		constexpr const char* c_PropertyValueFormat = "PropertyValue";
 
 		// Puts one property's value into the clipboard ({"Strata": {"Format": "PropertyValue"}, "Type", "AssetType", "Value"}:
@@ -128,7 +144,8 @@ namespace Strata
 
 		// The selection shortcuts for the current window (call between its Begin and End): Delete, Ctrl+D, Ctrl+C, Ctrl+X,
 		// Ctrl+V, End (drop to the ground), Deselect All (Esc; Blender: Alt+A), Parent to Active and Clear Parent (Blender: Ctrl+P
-		// and Alt+P) and, with selectAll, Ctrl+A. They are routed to the window only while it has the keyboard focus
+		// and Alt+P), Hide, Hide Unselected and Reveal (H, Shift+H, Alt+H), Select Linked (Blender:
+		// Shift+L) and, with selectAll, Ctrl+A. They are routed to the window only while it has the keyboard focus
 		// (ImGuiInputFlags_RouteFocused), and an active text field keeps its keys, so a key pressed in another panel (Delete
 		// in the Content Browser) or while typing never edits the scene. Nothing happens behind a modal dialog or while the
 		// running game has the input (EditorContext::AcceptsEditShortcuts).

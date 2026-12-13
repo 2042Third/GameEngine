@@ -47,6 +47,7 @@ namespace Strata
 			{ "DebugView", ViewportDebugViewToString(DebugView) },
 			{ "PilotGameCamera", PilotGameCamera },
 			{ "CellBounds", CellBounds },
+			{ "SelectThrough", SelectThrough },
 			{ "Quality", ViewportQualityToString(Quality) }
 		};
 	}
@@ -68,7 +69,7 @@ namespace Strata
 			{ "ShowSceneGizmos", &result.ShowSceneGizmos }, { "AllColliders", &result.AllColliders }, { "ShowStats", &result.ShowStats },
 			{ "PreviewLighting", &result.PreviewLighting },
 			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "PilotGameCamera", &result.PilotGameCamera },
-			{ "CellBounds", &result.CellBounds } })
+			{ "CellBounds", &result.CellBounds }, { "SelectThrough", &result.SelectThrough } })
 		{
 			if (const auto it = json.find(key); it != json.end())
 			{
@@ -547,7 +548,8 @@ namespace Strata
 			{ "ActiveView", m_ActiveView },
 			{ "Split", { m_Split.x, m_Split.y } },
 			{ "Maximized", m_MaximizedFrom ? nlohmann::json(SceneLayoutToString(*m_MaximizedFrom)) : nlohmann::json() },
-			{ "Cursors", std::move(cursors) }
+			{ "Cursors", std::move(cursors) },
+			{ "Visibility", m_Visibility.ToJson() }
 		};
 	}
 
@@ -700,6 +702,15 @@ namespace Strata
 				return fail(fmt::format("'Split' fractions must be from {} to {}", c_MinSplit, c_MaxSplit));
 		}
 
+		// The scenes' hidden and locked entities (a file from before them has none).
+		const nlohmann::json* visibilityJson = JsonUtils::Find(json, "Visibility");
+		if (visibilityJson)
+		{
+			EditorVisibility check;
+			if (!check.FromJson(*visibilityJson, &error))
+				return fail(fmt::format("visibility: {}", error));
+		}
+
 		// Files from before per-scene cameras only know the camera of the scene that was open.
 		std::optional<EditorCamera> unassigned;
 		if (!camerasJson)
@@ -719,6 +730,7 @@ namespace Strata
 		m_Split = split;
 		m_ActiveView = static_cast<uint32_t>(activeView);
 		m_SceneCursors = std::move(sceneCursors);
+		m_Visibility.FromJson(visibilityJson ? *visibilityJson : nlohmann::json::object());
 		KeepActiveViewShown();
 		m_LayoutVersion++;
 		return true;
@@ -780,6 +792,27 @@ namespace Strata
 		m_ToolSettings.Placement = theme.Placement;
 		m_ToolSettings.DebugColors = theme.DebugColors;
 		m_PlacementPreview.Clear();
+		m_Visibility.Reset();
+		m_LocalViewCameras = {};
+	}
+
+	void EditorViewport::SyncVisibility(EditorContext& context)
+	{
+		m_Visibility.Sync(context.GetActiveScene(), context.GetEditScene(), context.GetSceneHandle());
+	}
+
+	void EditorViewport::SetLocalViewCamera(uint32_t slot, const EditorCamera& camera)
+	{
+		ST_ASSERT(slot >= 1 && slot <= c_MaxViews, "View {} does not exist", slot);
+		if (slot >= 1 && slot <= c_MaxViews)
+			m_LocalViewCameras[slot - 1] = camera;
+	}
+
+	std::optional<EditorCamera> EditorViewport::TakeLocalViewCamera(uint32_t slot)
+	{
+		if (slot < 1 || slot > c_MaxViews)
+			return std::nullopt;
+		return std::exchange(m_LocalViewCameras[slot - 1], std::nullopt);
 	}
 
 }

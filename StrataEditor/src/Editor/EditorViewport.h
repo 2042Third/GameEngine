@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Editor/EditorCamera.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/PlacementPreview.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/SceneView.h"
@@ -256,8 +257,9 @@ namespace Strata
 		// Editor state saved per project: {"Strata": {"Format": "EditorViewport", ...}, "Camera": {...},
 		// "Cameras": {"<scene handle>": {...}}, "Settings": {...}} for slot 1 (its ViewportSettings and the ViewportToolSettings,
 		// flat, as before the views), "Views": [{"View": 2, ...}] for the other slots (SceneView::ToJson), "Layout",
-		// "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or null) and "Cursors" ({"<scene handle>":
-		// SceneCursor::ToJson}, the scenes' 3D cursors that show). Older editors still read it: they skip the keys they do not
+		// "ActiveView", "Split", "Maximized" (the layout a maximized view returns to, or null), "Cursors" ({"<scene handle>":
+		// SceneCursor::ToJson}, the scenes' 3D cursors that show) and "Visibility" (EditorVisibility::ToJson: the scenes' hidden
+		// and locked entities). Older editors still read it: they skip the keys they do not
 		// know, the Resize tool is saved as "ResizeTool": true beside the "Gizmo" T returns to, and the Top and Bottom views'
 		// pitch within +-89 (their "Axis" restores it). "Camera" is slot 1's current camera (all that files written before
 		// per-scene cameras hold); loading a file without "Cameras" keeps it for the first scene that opens without a camera of
@@ -271,6 +273,16 @@ namespace Strata
 		bool Load(const std::filesystem::path& path, std::string* outError = nullptr);
 		// Default views, layout and settings, no scene cameras (another project is opened).
 		void ResetState();
+
+		// What the Scene views leave out for editing: hidden and locked entities, each view's local view (EditorVisibility).
+		EditorVisibility& GetVisibility() { return m_Visibility; }
+		const EditorVisibility& GetVisibility() const { return m_Visibility; }
+		// Marks the active scene's entities for the views (EditorVisibility::Sync): once per frame before they render, and by
+		// commands that read the marks right after changing the sets.
+		void SyncVisibility(EditorContext& context);
+		// The camera view `slot` had when it entered its local view, to return to when it leaves (viewport.localView).
+		void SetLocalViewCamera(uint32_t slot, const EditorCamera& camera);
+		std::optional<EditorCamera> TakeLocalViewCamera(uint32_t slot);
 
 		// What an asset dragged over the Scene view would do if dropped now: fed by the Scene view's panel, drawn by the
 		// renderer of the view under the pointer (only there: captures never show it).
@@ -297,6 +309,8 @@ namespace Strata
 		Ref<ViewportRenderer> m_SwitchedCaptureRenderer;
 		CaptureRendererSwitches m_CaptureSwitches; // m_SwitchedCaptureRenderer's
 		PlacementPreview m_PlacementPreview;
+		EditorVisibility m_Visibility;
+		std::array<std::optional<EditorCamera>, c_MaxViews> m_LocalViewCameras;
 		SceneCursor m_Cursor;
 		std::map<AssetHandle, SceneCursor> m_SceneCursors;
 	};

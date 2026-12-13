@@ -2,6 +2,7 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneRaycast.h"
 #include "Editor/ViewportToolSettings.h"
 #include "UI/EditorPanelRegistry.h"
@@ -345,7 +346,8 @@ namespace Strata
 		const ViewportToolSettings& settings = context.GetViewport().GetToolSettings();
 		if (KeymapInput::IsDown(KeymapActions::c_SnapSurface))
 		{
-			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*context.GetActiveScene(), ray, std::numeric_limits<float>::max(), m_Ignored))
+			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*context.GetActiveScene(), ray, std::numeric_limits<float>::max(), m_Ignored,
+				MakeHiddenFilter()))
 				snap.SurfacePoint = hit->Point;
 		}
 		if (!snap.SurfacePoint && settings.Snap != KeymapInput::IsDown(KeymapActions::c_SnapInvert) && settings.TranslateSnap > 0.0f)

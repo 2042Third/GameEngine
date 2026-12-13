@@ -3,6 +3,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPlacement.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/SceneRaycast.h"
 #include "UI/EditorActions.h"
@@ -65,7 +66,7 @@ namespace Strata
 
 	glm::vec3 ViewportCursorTool::FindCursorPoint(Scene& scene, const Ray& ray, float fallbackDistance)
 	{
-		if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray))
+		if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, std::numeric_limits<float>::max(), {}, MakeHiddenFilter()))
 			return hit->Point;
 		if (std::abs(ray.Direction.y) > c_GroundParallel)
 		{

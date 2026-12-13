@@ -5,8 +5,11 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorNotifications.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/PropertyEdit.h"
+#include "Editor/ViewportSelection.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
@@ -28,6 +31,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <optional>
 #include <span>
 #include <string>
@@ -275,6 +279,68 @@ namespace Strata
 		void DeselectAll(EditorContext& context)
 		{
 			context.ClearSelection();
+		}
+
+		void HideSelection(EditorContext& context, const EditorCommandRegistry& commands, bool unselected)
+		{
+			if (context.GetSelection().empty())
+				return;
+			RunEditorCommand(context, commands, "viewport.hide", { { "entities", ToJson(context.GetSelection()) }, { "unselected", unselected } });
+		}
+
+		void RevealHidden(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			const nlohmann::json result = RunEditorCommand(context, commands, "viewport.reveal");
+			std::vector<UUID> revealed;
+			if (result.is_object())
+			{
+				for (const nlohmann::json& id : result["revealed"])
+				{
+					if (const std::optional<UUID> uuid = UUIDFromJson(id))
+						revealed.push_back(*uuid);
+				}
+			}
+			if (!revealed.empty())
+				context.SetSelection(std::move(revealed));
+		}
+
+		void ToggleLockSelection(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			const std::vector<UUID>& selection = context.GetSelection();
+			if (selection.empty())
+				return;
+			const EditorVisibility& visibility = context.GetViewport().GetVisibility();
+			const bool lock = std::any_of(selection.begin(), selection.end(), [&](UUID id) { return !visibility.IsLocked(id); });
+			RunEditorCommand(context, commands, "viewport.lock", { { "entities", ToJson(selection) }, { "locked", lock } });
+		}
+
+		void SelectSimilar(EditorContext& context, const EditorCommandRegistry& commands, std::string_view by)
+		{
+			if (context.GetSelection().empty())
+				return;
+			RunEditorCommand(context, commands, "selection.similar", { { "by", std::string(by) } });
+		}
+
+		void SelectLinked(EditorContext& context, const EditorCommandRegistry& commands)
+		{
+			if (SelectionHasPrefab(context))
+				SelectSimilar(context, commands, "prefab");
+		}
+
+		bool SelectionHasPrefab(const EditorContext& context)
+		{
+			return ViewportSelection::HasPrefabInstance(*context.GetActiveScene(), context.GetSelection());
+		}
+
+		void ToggleLocalView(EditorContext& context, const EditorCommandRegistry& commands, uint32_t slot)
+		{
+			const bool leave = context.GetViewport().GetVisibility().IsLocalView(slot) || context.GetSelection().empty();
+			nlohmann::json parameters = { { "view", slot } };
+			if (leave)
+				parameters["off"] = true;
+			else
+				parameters["entities"] = ToJson(context.GetSelection());
+			RunEditorCommand(context, commands, "viewport.localView", parameters);
 		}
 
 		void SelectChildren(EditorContext& context)
@@ -575,6 +641,14 @@ namespace Strata
 				ParentToActive(context, commands);
 			if (KeymapInput::IsPressed(c_ClearParent, c_Focused))
 				ClearParent(context, commands);
+			if (KeymapInput::IsPressed(c_Hide, c_Focused))
+				HideSelection(context, commands, false);
+			if (KeymapInput::IsPressed(c_HideUnselected, c_Focused))
+				HideSelection(context, commands, true);
+			if (KeymapInput::IsPressed(c_Reveal, c_Focused))
+				RevealHidden(context, commands);
+			if (KeymapInput::IsPressed(c_SelectLinked, c_Focused))
+				SelectLinked(context, commands);
 		}
 
 	}

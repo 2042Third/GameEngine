@@ -10,6 +10,7 @@
 
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Math/Math.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneGizmos.h>
 #include <Strata/Renderer/Texture.h>
@@ -85,22 +86,38 @@ namespace Strata
 		GridFadeDistance = std::max(c_MinGridFadeDistance, c_GridFadePerDistance * camera.GetDistance());
 	}
 
+	namespace
+	{
+
+		// ResolveSceneView's camera: the scene's with Game camera on, else the view's editor camera.
+		std::optional<ViewportView> ResolveSceneViewCamera(EditorContext& context, float aspectRatio, uint32_t slot)
+		{
+			const EditorViewport& viewport = context.GetViewport();
+			const ViewportSettings& settings = slot == 0 ? viewport.GetSettings() : viewport.GetView(slot).GetSettings();
+			if (settings.PilotGameCamera)
+			{
+				if (std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Scene, aspectRatio, nullptr, slot))
+				{
+					view->EditorOverlays = true;
+					view->EditorView = true;
+					return view;
+				}
+			}
+			std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio, nullptr, slot);
+			if (view && settings.PilotGameCamera)
+				view->Notice = "The scene has no primary camera: showing the editor camera";
+			return view;
+		}
+
+	}
+
 	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio, uint32_t slot)
 	{
-		const EditorViewport& viewport = context.GetViewport();
-		const ViewportSettings& settings = slot == 0 ? viewport.GetSettings() : viewport.GetView(slot).GetSettings();
-		if (settings.PilotGameCamera)
-		{
-			if (std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Scene, aspectRatio, nullptr, slot))
-			{
-				view->EditorOverlays = true;
-				view->EditorView = true;
-				return view;
-			}
-		}
-		std::optional<ViewportView> view = ResolveViewportView(context, ViewportCameraSource::Editor, aspectRatio, nullptr, slot);
-		if (view && settings.PilotGameCamera)
-			view->Notice = "The scene has no primary camera: showing the editor camera";
+		std::optional<ViewportView> view = ResolveSceneViewCamera(context, aspectRatio, slot);
+		// A Scene view leaves out what is hidden for editing and what its local view does not isolate, through the scene's
+		// camera too: it is still the editor's view.
+		if (view)
+			view->Visibility = context.GetViewport().GetVisibility().GetViewFilter(slot == 0 ? context.GetViewport().GetActiveViewSlot() : slot);
 		return view;
 	}
 
@@ -126,6 +143,8 @@ namespace Strata
 		options.PreviewEnvironment = view.EditorView && settings.PreviewLighting;
 		options.DrawScreenSpaceText = !view.EditorView || settings.ShowGameUI;
 		options.ScreenView = view.ScreenView;
+		options.ExcludeProxyBits = view.Visibility.Exclude;
+		options.RequireProxyBits = view.Visibility.Require;
 		return options;
 	}
 
@@ -452,6 +471,12 @@ namespace Strata
 				gizmoView.Orthographic = view.Camera.Orthographic;
 				gizmoView.ViewportHeight = static_cast<float>(size.y);
 				gizmos.View = gizmoView;
+				// What the view hides for editing loses its shapes and icons too (a hidden light still lights).
+				if (view.Visibility.IsActive())
+				{
+					gizmos.VisibilityScene = &RenderScene::Get(*scene);
+					gizmos.Visibility = view.Visibility;
+				}
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
 			}
 			if (settings.CellBounds)
@@ -472,6 +497,15 @@ namespace Strata
 			m_PlacementTints.push_back(SceneEntityTint { placement->GetTarget(), colors.Placement.Tint });
 			m_PlacementTints.insert(m_PlacementTints.end(), debugTints.begin(), debugTints.end());
 			options.EntityTints = m_PlacementTints;
+		}
+		// What a click would pick: a faint tint after the others (an entity's first tint wins, so the debug view's and the
+		// placement's stay).
+		if (overlays && view.HoverTint && view.HoverTint.GetScene() == scene.get())
+		{
+			const std::span<const SceneEntityTint> tints = options.EntityTints;
+			m_HoverTints.assign(tints.begin(), tints.end());
+			m_HoverTints.push_back(SceneEntityTint { view.HoverTint, view.HoverTintColor });
+			options.EntityTints = m_HoverTints;
 		}
 		options.ShowMotionVectors = settings.DebugView == ViewportDebugView::Motion;
 		options.ShowShadowView = settings.DebugView == ViewportDebugView::Shadows;

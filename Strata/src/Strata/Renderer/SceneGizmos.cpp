@@ -9,6 +9,7 @@
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
@@ -47,6 +48,12 @@ namespace Strata
 		}
 
 		// Whether an entity of the scene is in a list sorted by entity handle.
+		// The view leaves the entity out by its visibility bits (SceneGizmoSettings::Visibility).
+		bool IsExcluded(const SceneGizmoSettings& settings, entt::entity entity)
+		{
+			return settings.VisibilityScene && settings.Visibility.IsActive() && settings.Visibility.Excludes(settings.VisibilityScene->GetVisibilityBits(entity));
+		}
+
 		bool IsListed(std::span<const Entity> listed, const Scene& scene, entt::entity entity)
 		{
 			const auto it = std::lower_bound(listed.begin(), listed.end(), entity, [](const Entity& a, entt::entity b) { return a.GetHandle() < b; });
@@ -173,6 +180,8 @@ namespace Strata
 		void DrawComponentGizmo(DebugDraw& debugDraw, const entt::registry& registry, entt::entity entity, const ComponentInfo& info, const void* component,
 			const glm::mat4& world, const AssetManagerBase* assets, const SceneGizmoSettings& settings, const GizmoView& view)
 		{
+			if (IsExcluded(settings, entity))
+				return;
 			ComponentGizmoShape shape;
 			if (info.Gizmo(registry, entity, component, world, shape))
 				DrawShape(debugDraw, shape, assets, settings, view);
@@ -224,6 +233,8 @@ namespace Strata
 		{
 			for (auto [entity, light, world] : registry.view<DirectionalLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				if (!world.ActiveInHierarchy)
 					continue;
 				const glm::vec3 position(world.Matrix[3]);
@@ -243,6 +254,8 @@ namespace Strata
 			}
 			for (auto [entity, light, world] : registry.view<PointLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				const glm::vec3 position(world.Matrix[3]);
 				// A light whose range is not shown is its icon wherever it is (only with a view: icons face it).
 				const bool ranged = settings.AllLightRanges || IsListed(settings.LightRangeEntities, scene, entity);
@@ -266,6 +279,8 @@ namespace Strata
 			}
 			for (auto [entity, light, world] : registry.view<SpotLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				if (!world.ActiveInHierarchy)
 					continue;
 				const glm::vec3 position(world.Matrix[3]);
@@ -296,6 +311,8 @@ namespace Strata
 			}
 			for (auto [entity, light, world] : registry.view<RectLightComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				if (!world.ActiveInHierarchy)
 					continue;
 				// The face as the renderer shades it (its record's axes and size; an unlit light's face too), and its reach.
@@ -344,6 +361,8 @@ namespace Strata
 		{
 			for (auto [entity, camera, world] : registry.view<CameraComponent, WorldTransformComponent>().each())
 			{
+				if (IsExcluded(settings, entity))
+					continue;
 				GizmoTransform transform;
 				if (!world.ActiveInHierarchy || !Decompose(world.Matrix, transform))
 					continue;

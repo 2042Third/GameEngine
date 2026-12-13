@@ -5041,6 +5041,33 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   the game holds a locked cursor the editor's UI ignores the mouse, and the view says so for a few seconds after each time
   the game took it (`c_MouseHint`).
 
+### Hiding and selecting
+
+- **Hidden, locked and local views** (`Editor/EditorVisibility`, held by `EditorViewport`): editor-only sets per scene
+  asset, never in the scene. Hidden and locked entities are saved in `.strata/EditorViewport.json`'s `"Visibility"`
+  (`{"<scene handle>": {"Hidden": [...], "Locked": [...]}}`) and pruned of deleted entities when the project closes;
+  local views (one per view, `InLocalView(view)`) are session state. `EditorContext::Update` writes them onto the render
+  scene's visibility bits (`SyncVisibility`: hidden subtrees get `EditorHidden`, nothing else is touched), which every
+  editor view and editor capture filters by (`ResolveSceneView`, `ResolveCaptureView`: `ViewportView::Visibility`, the
+  render options' `Exclude`/`RequireProxyBits`, the gizmos' and the UI canvases' `Visibility`); the Game view, game
+  captures and play never do. Locks are not bits: `EditorVisibility::MakeQueryFilter` adds them as the query filter's
+  predicate. Editor rays (placement, its ghost, the 3D cursor, resize snaps, `entity.dropToGround`, UI rect edits,
+  `scene.raycast` while editing) pass `MakeHiddenFilter()`; picking and box selection the view's own filter. Hiding is
+  never an undo step, a change of the scene or a prefab override. Commands: `viewport.hide {entities, hidden,
+  unselected}`, `reveal`, `lock`, `localView {view, entities, off, frame}` (Session kind), `viewport.getHidden`.
+- **Selecting in a view** (`Editor/ViewportSelection`, `SceneView`): a click reads the entity-ID texture (unchanged); a
+  click within `c_CycleRadiusPixels` of the last one while its hit is the whole selection walks `SceneQuery::CastAll`
+  along the pick ray (`FindNextAlongRay`), and a locked hit falls through to `SceneRaycast::Cast` with the view's filter.
+  A box (`SceneView::RequestBoxSelect`, `selection.box`) reads the ID texture's region (`SceneRenderer::
+  ReadEntityIDRegionAsync`, polled by `BoxReadback`; `ResolveEntityIDs` drops duplicates, inactive, filtered and locked
+  entities) and adds the light and camera icons whose origin projects inside (`FindIconEntities`); Select Through uses
+  `SceneQuery::QueryFrustum` instead (`FindThrough`). `FindSimilar` (prefab, mesh, material, tag) skips hidden and
+  locked entities and keeps the primary selection. The panel's box starts on the Box Select drag chords (a press on a
+  tool handle goes to the tool) and draws in the accent color; hover picking reads one ID pixel at most every
+  `c_HoverInterval` while nothing is pressed or dragged and tints through `SceneRenderOptions::EntityTints` (theme
+  `AccentHover`; the Navigation preference `HoverHighlight`). Cost: `Perf.Editor.BoxSelect`,
+  `PerfGPU.Editor.HoverPickFrameCost` (the editor frame with hover picking on minus off, interleaved).
+
 ### View commands
 
 - **Rays and placing** (`Commands/PlacementCommands.cpp`): `scene.raycast {origin, direction | viewport {x, y, width?,

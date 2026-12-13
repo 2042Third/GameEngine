@@ -2,7 +2,10 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneBounds.h"
+#include "Editor/SceneQuery.h"
+#include "Editor/SceneRaycast.h"
 
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
@@ -125,7 +128,9 @@ namespace Strata
 	bool SceneView::Focus(EditorContext& context, std::span<const Entity> entities)
 	{
 		Scene& scene = *context.GetActiveScene();
-		const AABB bounds = entities.empty() ? SceneBounds::GetSceneBounds(scene) : SceneBounds::GetEntitiesBounds(scene, entities);
+		// Everything means everything the view shows: what is hidden for editing or outside its local view stays out.
+		const AABB bounds = entities.empty() ? SceneBounds::GetSceneBounds(scene, nullptr, context.GetViewport().GetVisibility().GetViewFilter(m_Slot))
+			: SceneBounds::GetEntitiesBounds(scene, entities);
 		return m_Camera.Focus(bounds, GetAspectRatio());
 	}
 
@@ -185,7 +190,7 @@ namespace Strata
 		std::erase_if(m_SceneCameras, [&keep](const auto& entry) { return !keep(entry.first); });
 	}
 
-	bool SceneView::RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode)
+	bool SceneView::RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode, const std::optional<ViewportPickRay>& pickRay)
 	{
 		if (!m_Renderer || m_Renderer->GetSize() != imageSize)
 			return false;
@@ -197,11 +202,71 @@ namespace Strata
 		m_Pick->PickedScene = m_Renderer->GetRenderedScene();
 		m_Pick->Mode = mode;
 		m_Pick->Requested = Clock::now();
+		m_Pick->Pixel = glm::vec2(pixel);
+		m_Pick->PickRay = pickRay;
 		return true;
+	}
+
+	bool SceneView::RequestBoxSelect(const SceneScreenRect& rect, const glm::uvec2& imageSize, BoxSelectMode mode, const SceneCamera& camera)
+	{
+		if (!m_Renderer)
+			return false;
+		Scope<ViewportSelection::BoxReadback> readback = ViewportSelection::BoxReadback::Start(m_Renderer->GetSceneRenderer(),
+			m_Renderer->GetRenderedScene().lock(), imageSize, rect, camera, m_Slot);
+		if (!readback)
+			return false;
+		m_Box = CreateScope<PendingBox>();
+		m_Box->Readback = std::move(readback);
+		m_Box->Mode = mode;
+		return true;
+	}
+
+	Entity SceneView::ResolvePick(EditorContext& context, Scene& scene, const PendingPick& pick, uint32_t id)
+	{
+		Entity entity = SceneRenderer::GetEntityFromID(scene, id);
+		if (!pick.PickRay)
+			return entity;
+		EditorVisibility& visibility = context.GetViewport().GetVisibility();
+		const SceneQueryFilter filter = visibility.MakeQueryFilter(m_Slot);
+		const std::optional<LastClick> last = std::exchange(m_LastClick, std::nullopt);
+		const std::vector<UUID>& selection = context.GetSelection();
+		const bool again = last && pick.Mode == ViewportPickMode::Replace && glm::distance(last->Pixel, pick.Pixel) <= ViewportSelection::c_CycleRadiusPixels
+			&& selection.size() == 1 && selection.front() == last->Picked;
+		if (again)
+		{
+			// The second click at one spot: the next entity along the ray after the selected one (Blender's).
+			const std::vector<SceneRayHit> hits = SceneQuery::CastAll(scene, pick.PickRay->CastRay, pick.PickRay->MaxDistance, filter);
+			if (const Entity next = ViewportSelection::FindNextAlongRay(hits, last->Picked))
+				entity = next;
+		}
+		else if (entity && visibility.IsLockedInScene(entity))
+		{
+			// Locked: the click goes through to what is behind.
+			const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, pick.PickRay->CastRay, pick.PickRay->MaxDistance, {}, filter);
+			entity = hit ? hit->HitEntity : Entity();
+		}
+		if (entity)
+			m_LastClick = LastClick { pick.Pixel, entity.GetUUID() };
+		return entity;
 	}
 
 	void SceneView::UpdatePicking(EditorContext& context)
 	{
+		if (m_Box)
+		{
+			bool failed = false;
+			std::string error;
+			if (const std::optional<std::vector<UUID>> found = m_Box->Readback->Poll(context, failed, &error))
+			{
+				ViewportSelection::Apply(context, *found, m_Box->Mode);
+				m_Box.reset();
+			}
+			else if (failed)
+			{
+				ST_WARN("Box selection in the viewport failed: {}", error);
+				m_Box.reset();
+			}
+		}
 		if (!m_Pick)
 			return;
 		if (!m_Pick->Readback->IsReady())
@@ -223,7 +288,7 @@ namespace Strata
 			return; // The clicked image showed another scene
 		uint32_t id = 0;
 		std::memcpy(&id, image.Pixels.data(), sizeof(id));
-		EditorViewport::ApplyPick(context, SceneRenderer::GetEntityFromID(*scene, id), pick->Mode);
+		EditorViewport::ApplyPick(context, ResolvePick(context, *scene, *pick, id), pick->Mode);
 	}
 
 	nlohmann::json SceneView::ToJson() const
@@ -311,6 +376,8 @@ namespace Strata
 		if (m_Slot != 1)
 			m_Settings.Quality = ViewportQuality::Medium;
 		m_Pick.reset();
+		m_Box.reset();
+		m_LastClick.reset();
 		m_PreparedLayout.reset();
 	}
 

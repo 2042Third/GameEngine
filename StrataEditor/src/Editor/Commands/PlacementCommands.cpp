@@ -5,7 +5,9 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneEdit.h"
+#include "Editor/SceneQuery.h"
 #include "Editor/SceneRaycast.h"
 #include "Editor/SceneView.h"
 #include "Editor/ViewportRenderer.h"
@@ -400,15 +402,19 @@ namespace Strata
 			"camera: the editor camera, or the scene's primary camera with Game camera on). maxDistance limits the ray (default: unlimited for "
 			"origin and direction, the view's far plane for a pixel); ignore leaves entities out with their descendants. Returns {hit: true, entity, "
 			"name, point, normal (facing the ray's origin), distance, onTriangle (false: a loading mesh's bounds were hit), ray: {origin, direction}} "
-			"or {hit: false, ray}; ray is what asset.place {ray} takes. Colliders, gizmos and UI are not hit. While playing it casts into the running "
-			"game. view picks the Scene view's view a pixel is cast through (default: the active one); the answer's view names it (null for a ray).",
+			"or {hit: false, ray}; ray is what asset.place {ray} takes. all true returns every entity along the ray instead, nearest first: {hits: "
+			"[{entity, name, point, normal, distance, onTriangle}], ray, view} (what a second click at one spot of the view cycles through). Colliders, "
+			"gizmos and UI are not hit, nor what is hidden for editing (viewport.hide; a pixel also leaves out what its view's local view does not "
+			"show). While playing it casts into the running game, where a ray (not a pixel) hits hidden entities too. view picks the Scene view's "
+			"view a pixel is cast through (default: the active one); the answer's view names it (null for a ray).",
 			ObjectSchema({
 				{ "origin", Vec3Schema("Where the ray starts, in world space (with direction)") },
 				{ "direction", Vec3Schema("Where the ray points, any length but zero (with origin)") },
 				{ "viewport", ViewportPointSchema("A pixel of the Scene view's image, cast through its camera (instead of origin and direction)") },
 				{ "view", ViewParameterSchema() },
 				{ "maxDistance", PositiveNumberSchema("How far along the ray to look, in meters (default: unlimited for a ray, the view's far plane for a pixel)") },
-				{ "ignore", EntityArraySchema("Entities left out, with their descendants") } }),
+				{ "ignore", EntityArraySchema("Entities left out, with their descendants") },
+				{ "all", BoolSchema("Every entity along the ray, nearest first, instead of the nearest hit (default false)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
 			{
 				Scene& scene = *context.GetActiveScene();
@@ -453,7 +459,39 @@ namespace Strata
 				if (!ReadNumber(parameters, "maxDistance", 0.0, true, std::numeric_limits<float>::max(), maxDistance, &error))
 					return EditorCommandResult::InvalidParameters(error);
 
-				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, maxDistance, ignore);
+				// What the Scene view hides for editing: never under its pixels, and not under a ray outside play mode (the running game
+				// draws them).
+				SceneQueryFilter filter;
+				EditorVisibility& visibility = context.GetViewport().GetVisibility();
+				context.GetViewport().SyncVisibility(context);
+				if (hasViewport)
+					filter.Visibility = visibility.GetViewFilter(slot);
+				else if (!context.IsPlaying())
+					filter = MakeHiddenFilter();
+				if (arguments.GetBool("all", false))
+				{
+					if (!ignore.empty())
+					{
+						filter.Exclude = [&scene, &ignore](Entity entity)
+						{
+							return std::any_of(ignore.begin(), ignore.end(),
+								[&](Entity ignored) { return entity == ignored || scene.IsDescendantOf(entity, ignored); });
+						};
+					}
+					nlohmann::json hits = nlohmann::json::array();
+					for (const SceneRayHit& each : SceneQuery::CastAll(scene, ray, maxDistance, filter))
+					{
+						hits.push_back({
+							{ "entity", UUIDToJson(each.HitEntity.GetUUID()) },
+							{ "name", each.HitEntity.GetName() },
+							{ "point", ToJson(each.Point) },
+							{ "normal", ToJson(each.Normal) },
+							{ "distance", each.Distance },
+							{ "onTriangle", each.OnTriangle } });
+					}
+					return EditorCommandResult::Ok({ { "hits", std::move(hits) }, { "ray", DescribeRay(ray) }, { "view", usedView } });
+				}
+				const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, ray, maxDistance, ignore, filter);
 				if (!hit)
 					return EditorCommandResult::Ok({ { "hit", false }, { "ray", DescribeRay(ray) }, { "view", usedView } });
 				return EditorCommandResult::Ok({

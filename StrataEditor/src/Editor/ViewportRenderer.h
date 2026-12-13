@@ -52,6 +52,13 @@ namespace Strata
 		SceneGridPlane GridPlane = SceneGridPlane::XZ;
 		float GridFadeDistance = c_MinGridFadeDistance;
 		bool GridBehindScene = false; // SceneRenderOptions::GridBehindScene
+		// What the view leaves out by the entities' visibility bits (SceneRenderOptions::ExcludeProxyBits and RequireProxyBits):
+		// a Scene view's (ResolveSceneView: what is hidden for editing, what its local view does not isolate); nothing for the
+		// Game view and game captures.
+		ProxyVisibilityFilter Visibility;
+		// An entity a Scene view tints faintly (what a click would pick under the mouse; invalid: none), with the color.
+		Entity HoverTint;
+		glm::vec4 HoverTintColor = glm::vec4(0.0f);
 
 		// The grid fades out no nearer than this (meters), and no nearer than c_GridFadePerDistance times the orbit distance.
 		static constexpr float c_MinGridFadeDistance = 100.0f;
@@ -242,6 +249,7 @@ namespace Strata
 		// The tints of a frame with a material's target: the target's first (the first color of an entity wins), then the
 		// debug view's (its capacity reused).
 		std::vector<SceneEntityTint> m_PlacementTints;
+		std::vector<SceneEntityTint> m_HoverTints; // The frame's tints with ViewportView::HoverTint after them (its capacity reused)
 		std::vector<UUID> m_OutlinedSelection;
 		std::weak_ptr<Scene> m_OutlinedScene;
 		uint64_t m_OutlinedHierarchyVersion = 0;

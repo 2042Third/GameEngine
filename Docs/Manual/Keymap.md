@@ -93,6 +93,10 @@ purpose: its other keys do that work.
 | Deselect All | Scene view and Hierarchy | Escape |
 | Parent to Active | Scene view and Hierarchy | unbound |
 | Clear Parent | Scene view and Hierarchy | unbound |
+| Hide | Scene view and Hierarchy | H |
+| Hide Unselected | Scene view and Hierarchy | Shift+H |
+| Reveal Hidden | Scene view and Hierarchy | Alt+H |
+| Select Linked | Scene view and Hierarchy | unbound |
 | Select (No Gizmo) | Scene view | Q |
 | Move | Scene view | W |
 | Rotate | Scene view | E |
@@ -125,6 +129,14 @@ purpose: its other keys do that work.
 | 3D Cursor Menu | Scene view | Shift+S |
 | Context Menu | Scene view | Right click |
 | Add (Create Menu) | Scene view | Shift+A |
+| Local View | Scene view | Numpad / |
+| Box Select | Scene view | Left drag |
+| Box Select (Add) | Scene view | Shift+Left drag |
+| Box Select (Remove) | Scene view | Ctrl+Left drag |
+| Box Select (Key) | Scene view | unbound |
+| Toggle Select Through | Scene view | unbound |
+| Select Menu (What Is Under the Mouse) | Scene view | unbound |
+| Select Similar | Scene view | unbound |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |
@@ -204,6 +216,10 @@ purpose: its other keys do that work.
 | Deselect All | Scene view and Hierarchy | Alt+A |
 | Parent to Active | Scene view and Hierarchy | Ctrl+P |
 | Clear Parent | Scene view and Hierarchy | Alt+P |
+| Hide | Scene view and Hierarchy | H |
+| Hide Unselected | Scene view and Hierarchy | Shift+H |
+| Reveal Hidden | Scene view and Hierarchy | Alt+H |
+| Select Linked | Scene view and Hierarchy | Shift+L |
 | Select (No Gizmo) | Scene view | unbound |
 | Move | Scene view | unbound |
 | Rotate | Scene view | unbound |
@@ -236,6 +252,14 @@ purpose: its other keys do that work.
 | 3D Cursor Menu | Scene view | Shift+S |
 | Context Menu | Scene view | Right click |
 | Add (Create Menu) | Scene view | Shift+A |
+| Local View | Scene view | Numpad / |
+| Box Select | Scene view | Left drag |
+| Box Select (Add) | Scene view | Shift+Left drag |
+| Box Select (Remove) | Scene view | Ctrl+Left drag |
+| Box Select (Key) | Scene view | B |
+| Toggle Select Through | Scene view | Alt+Z |
+| Select Menu (What Is Under the Mouse) | Scene view | Alt+Left click |
+| Select Similar | Scene view | Shift+G |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |

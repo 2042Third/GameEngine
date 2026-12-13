@@ -86,6 +86,47 @@ menu, whose "This view shows" toggles (grid, selection outline, gizmos, stats) c
 active one. The gizmo, snapping and the Game view's size are the same for every
 view. The 2D canvas mode shows the first view alone and leaves the layout as it was for when you turn it off.
 
+## Selecting
+
+A click selects what is under the mouse; Shift adds it to the selection (with the Blender preset Shift toggles) and Ctrl
+toggles it. A second click on the same spot, while what the first one picked is all that is selected, takes what lies
+behind it, and so on through the stack, back to the front.
+
+A left drag that starts on empty space or on an object (not on a gizmo handle, which still moves the selection) draws a
+rectangle and selects what it shows: what you can see inside it, read from the view's own image, so an object hidden
+behind another one stays out. Shift + drag adds, Ctrl + drag removes; with the Blender preset **B** starts a rectangle
+too. Lights and cameras are taken when their icon's center is inside. Turn on **Select Through** (the chip on the
+toolbar, the view's menu, or Alt+Z with the Blender preset) and the rectangle takes everything inside it, hidden behind
+other objects or not.
+
+With the Blender preset, Alt + click lists everything under the mouse, nearest first; choose one to select it (an Alt
+drag still orbits). Shift+G selects what is like the selection: instances of the same prefab, the same mesh, the same
+material or the same tag (the Hierarchy's **Select** menu has the same entries), and Shift+L the other instances of the
+selection's prefabs.
+
+While the mouse rests over a view, what a click would pick shows a faint tint. Turn it off under **File >
+Preferences... > Navigation** ("Highlight What a Click Picks").
+
+## Hiding
+
+**H** hides the selection, **Shift+H** everything else, and **Alt+H** shows again everything hidden (and selects it). The
+eye at the right of a Hierarchy row hides an entity and its children; the header shows how many are hidden, with
+**Reveal**. Hiding is for working on the scene only, as Blender's eye is: a hidden entity still plays, still shows in the
+Game view and in the game, and it is no undo step and no change of the scene. To turn an entity off in the game, use
+**Deactivate** in the row's menu. What you hide stays hidden when you open the project again (the project's
+`.strata/EditorViewport.json` keeps it per scene, never the scene file).
+
+A hidden entity is left out of every editor view and of the editor's own captures, and nothing in the editor sees it: a
+click, a rectangle, the 3D cursor, placing and snapping go through it, and framing (Home) leaves it out. A hidden light
+loses only its icon and shapes: it still lights the scene, as the scene's global illumination and reflection probes still
+see what you hide. A hidden UI canvas is left out of the Scene view and still shows in the Game view.
+
+The hand beside the eye **locks** an entity: it stays visible, but clicks and rectangles in the views go through it (the
+Hierarchy still selects it). Use it for floors and walls you keep picking by mistake.
+
+**Numpad /** shows the selection alone in the view under the mouse (Blender's local view), framed; the view's name says
+"Local". Each of the four views has its own, and pressing it again brings back the view's camera and everything else.
+
 ## Cost
 
 Every view renders the scene for itself, so four views cost more than one, though they share the same pixels: in the
@@ -104,4 +145,7 @@ Commands that work through a view (`camera.get`, `camera.set`, `camera.focus`, `
 `viewport.setSettings`, `viewport.capture`, `scene.raycast` and `asset.place`) take `view` (1 to 4, the active view by
 default) and name the view in their answers. `viewport.getLayout` and `viewport.setLayout` read and change the layout,
 the active view, the split and the maximized view; `editor.status {sections: ["sceneLayout"]}` and `editor.perf`'s
-`viewRenderStats` report them. See `.claude/skills/strata-editor-automation/SKILL.md`.
+`viewRenderStats` report them. `viewport.hide`, `viewport.reveal`, `viewport.lock`, `viewport.localView` and
+`viewport.getHidden` hide, lock and isolate (`editor.status` counts the hidden and locked entities); `selection.box
+{view, rect, mode, through}` selects in a rectangle, `selection.similar {by}` what is like the selection and
+`scene.raycast {all: true}` returns everything along a ray. See `.claude/skills/strata-editor-automation/SKILL.md`.

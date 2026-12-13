@@ -2,6 +2,7 @@
 
 #include "Editor/AssetBounds.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/SceneBounds.h"
 #include "Editor/SceneRaycast.h"
 
@@ -152,7 +153,7 @@ namespace Strata
 			return;
 		}
 
-		const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*scene, pointer.PointerRay, pointer.MaxDistance);
+		const std::optional<SceneRayHit> hit = SceneRaycast::Cast(*scene, pointer.PointerRay, pointer.MaxDistance, {}, MakeHiddenFilter());
 		if (hit && hit->HitEntity.HasComponent<MeshRendererComponent>())
 		{
 			m_Kind = Kind::Material;

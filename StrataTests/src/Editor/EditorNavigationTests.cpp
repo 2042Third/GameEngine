@@ -189,7 +189,8 @@ TEST_SUITE("Editor.Navigation")
 		const SettingsSection* section = registry.Find(EditorNavigation::c_SettingsSection);
 		REQUIRE(section);
 		CHECK(section->Scope == SettingsScope::User);
-		CHECK(section->GetDefault() == nlohmann::json { { "ZoomToMousePosition", false }, { "OrbitAroundSelection", false }, { "AutoPerspective", true } });
+		CHECK(section->GetDefault() == nlohmann::json { { "ZoomToMousePosition", false }, { "OrbitAroundSelection", false }, { "AutoPerspective", true },
+			{ "HoverHighlight", true } });
 
 		const std::filesystem::path file = Tests::CreateTemporaryDirectory("NavigationPreferences") / "Strata" / "Preferences.json";
 		const EditorNavigation::Options chosen { true, true, false };

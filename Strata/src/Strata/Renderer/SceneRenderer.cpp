@@ -4240,6 +4240,7 @@ namespace Strata
 		frame.ViewportSize = m_ViewportSize;
 		frame.ScreenView = options.ScreenView;
 		frame.DrawScreenSpace = options.DrawScreenSpaceText;
+		frame.Visibility = { options.ExcludeProxyBits, options.RequireProxyBits };
 		frame.CommandList = commandList;
 		frame.Atlases = m_FontAtlases.get();
 		frame.VisibleTextures = &m_VisibleTextures;
@@ -4518,6 +4519,23 @@ namespace Strata
 		Scope<TextureReadback> readback = TextureReadback::Create(m_EntityIDTexture, region, &error);
 		if (!readback)
 			m_Errors.Report(fmt::format("reading the entity ID at ({}, {}) failed: {}", x, y, error));
+		return readback;
+	}
+
+	Scope<TextureReadback> SceneRenderer::ReadEntityIDRegionAsync(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+	{
+		if (!m_HasRenderedFrame || !m_EntityIDTexture || x >= m_ViewportSize.x || y >= m_ViewportSize.y || width == 0 || height == 0)
+			return nullptr;
+
+		TextureReadbackRegion region;
+		region.X = x;
+		region.Y = y;
+		region.Width = std::min(width, m_ViewportSize.x - x);
+		region.Height = std::min(height, m_ViewportSize.y - y);
+		std::string error;
+		Scope<TextureReadback> readback = TextureReadback::Create(m_EntityIDTexture, region, &error);
+		if (!readback)
+			m_Errors.Report(fmt::format("reading the entity IDs of {}x{} pixels at ({}, {}) failed: {}", region.Width, region.Height, x, y, error));
 		return readback;
 	}
 

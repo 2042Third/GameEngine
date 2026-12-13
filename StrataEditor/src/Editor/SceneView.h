@@ -3,9 +3,11 @@
 #include "Editor/EditorCamera.h"
 #include "Editor/StreamingView.h"
 #include "Editor/ViewportRenderer.h"
+#include "Editor/ViewportSelection.h"
 
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Base.h>
+#include <Strata/Math/Ray.h>
 #include <Strata/Renderer/TextureReadback.h>
 #include <Strata/Scene/Entity.h>
 
@@ -16,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -60,6 +63,9 @@ namespace Strata
 		// The view looks through the scene's primary camera (with the editor's overlays) instead of its editor camera ("Game
 		// camera", F8).
 		bool PilotGameCamera = false;
+		// Box selection in the view also takes what lies hidden behind other things (Blender's X-ray select; Alt+Z there):
+		// through the scene's triangles (SceneQuery::QueryFrustum) instead of what the view's image shows.
+		bool SelectThrough = false;
 		// What the view draws its editor camera with (ResolveViewportQuality): the project's Graphics Quality, or a preset of
 		// this editor's for the view, the person's machine apart from the project's choice (slots 2 to 4 start at Medium).
 		// The Game view and the scene's camera always draw at the game's quality (EditorContext::GetGameQuality: the
@@ -70,6 +76,13 @@ namespace Strata
 		nlohmann::json ToJson() const;
 		// Applies a ToJson document; absent values keep their current value. Fails (changing nothing) on invalid values.
 		bool FromJson(const nlohmann::json& json, std::string* outError = nullptr);
+	};
+
+	// A pick's ray through the camera its image was rendered with, and how far the view sees along it.
+	struct ViewportPickRay
+	{
+		Ray CastRay;
+		float MaxDistance = std::numeric_limits<float>::max();
 	};
 
 	// How a click in the viewport changes the selection.
@@ -173,10 +186,18 @@ namespace Strata
 		// the next frames). imageSize is the pixel size of the image the click was on: when the renderer's last frame has
 		// another size (the sub-view is being resized), the pixel would point elsewhere and the click is not picked. Replaces a
 		// pending pick. False when no pick was started.
-		bool RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode);
-		bool IsPickPending() const { return m_Pick != nullptr; }
-		// Once per frame: applies a finished pick to the selection. Picks of a scene that is no longer active (play mode
-		// started or stopped meanwhile) are dropped.
+		// `pickRay` is the pixel's ray through the camera the image was rendered with: a click on what is locked picks through
+		// it (what is behind, SceneRaycast with the view's query filter), and a Replace click within
+		// ViewportSelection::c_CycleRadiusPixels of the last one, on the single selected entity, picks the next one along it
+		// (click cycling). Without one, neither.
+		bool RequestPick(const glm::uvec2& pixel, const glm::uvec2& imageSize, ViewportPickMode mode, const std::optional<ViewportPickRay>& pickRay = {});
+		bool IsPickPending() const { return m_Pick != nullptr || m_Box != nullptr; }
+		// Starts a box selection that reads the entity IDs of a rectangle of the renderer's last frame (pixels of an image of
+		// `imageSize`; `camera`: the camera it was rendered with). Replaces a pending box. False when none was started (the
+		// renderer has no frame of that size).
+		bool RequestBoxSelect(const SceneScreenRect& rect, const glm::uvec2& imageSize, BoxSelectMode mode, const SceneCamera& camera);
+		// Once per frame: applies a finished pick or box to the selection. Those of a scene that is no longer active (play
+		// mode started or stopped meanwhile) are dropped.
 		void UpdatePicking(EditorContext& context);
 
 		// The layout whose role the view holds (slots 2 to 4): its axis and lock, given when that layout showed the view after
@@ -203,7 +224,22 @@ namespace Strata
 			std::weak_ptr<Scene> PickedScene;
 			ViewportPickMode Mode = ViewportPickMode::Replace;
 			Clock::time_point Requested;
+			glm::vec2 Pixel = glm::vec2(0.0f);
+			std::optional<ViewportPickRay> PickRay;
 		};
+		struct PendingBox
+		{
+			Scope<ViewportSelection::BoxReadback> Readback;
+			BoxSelectMode Mode = BoxSelectMode::Replace;
+		};
+		// The last click's pixel and what it picked, for click cycling.
+		struct LastClick
+		{
+			glm::vec2 Pixel = glm::vec2(0.0f);
+			UUID Picked = UUID::Null();
+		};
+		// Resolves a finished pick: the ID under the pixel, through what is locked, cycling along the ray.
+		Entity ResolvePick(EditorContext& context, Scene& scene, const PendingPick& pick, uint32_t id);
 	private:
 		uint32_t m_Slot = 1;
 		EditorCamera m_Camera;
@@ -215,6 +251,8 @@ namespace Strata
 		Scope<ViewportRenderer> m_Renderer;
 		std::optional<Clock::time_point> m_LastShown;
 		Scope<PendingPick> m_Pick;
+		Scope<PendingBox> m_Box;
+		std::optional<LastClick> m_LastClick;
 		std::optional<SceneLayout> m_PreparedLayout;
 	};
 
