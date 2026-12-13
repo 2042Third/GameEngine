@@ -3,6 +3,7 @@
 #include "Strata/Core/Base.h"
 #include "Strata/Core/Timestep.h"
 #include "Strata/Core/UUID.h"
+#include "Strata/Physics/PhysicsCollisionShapes.h"
 #include "Strata/Physics/PhysicsSimulationSettings.h"
 #include "Strata/Physics/PhysicsTypes.h"
 #include "Strata/Physics/PhysicsWorld.h"
@@ -44,11 +45,11 @@ namespace Strata
 	// and static bodies only follow signaled changes, see PhysicsWorld).
 	//
 	// Other systems reach it through the scene services it registers while it exists (Scene/SceneServices.h):
-	// ICollisionEventSource, IBodyMotionQuery, IBodyControl, IPhysicsQueries, ICharacterControl, IPhysicsCapacity and
-	// IPhysicsDiagnostics. Collision events are collected during each
-	// step and dispatched afterwards on the main thread to the registered listeners (see ICollisionEventSource, which also
-	// says which contacts are tracked). Listeners may use the whole scene and physics API, including destroying entities;
-	// End events caused by changes made outside a step are dispatched after the next update.
+	// ICollisionEventSource, IBodyMotionQuery, IBodyControl, IPhysicsQueries, ICharacterControl, IPhysicsCapacity,
+	// IPhysicsDiagnostics and ICollisionShapes (PhysicsCollisionShapes: particles' colliders). Collision events are
+	// collected during each step and dispatched afterwards on the main thread to the registered listeners (see
+	// ICollisionEventSource, which also says which contacts are tracked). Listeners may use the whole scene and physics API,
+	// including destroying entities; End events caused by changes made outside a step are dispatched after the next update.
 	//
 	// Main thread only. Functions return false / zero / empty results while there is no simulation.
 	class PhysicsSystem : public SceneSystem, public ICollisionEventSource, public IBodyMotionQuery, public IBodyControl, public IPhysicsQueries,
@@ -215,6 +216,7 @@ namespace Strata
 		Scene& m_Scene;
 		PhysicsSettings m_Settings;
 		Scope<PhysicsWorld> m_World;
+		PhysicsCollisionShapes m_CollisionShapes;
 		bool m_Running = false;
 		bool m_WorldRequested = false;
 		bool m_ReportedNoWorld = false; // The scene found no free physics world (reported once)

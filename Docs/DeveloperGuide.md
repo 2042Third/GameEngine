@@ -3810,7 +3810,10 @@ the simulation, the renderer, the editor and scripts build on.
   `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
   `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
 - **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
-  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes.
+  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes. `PhysicsSystem` provides `ICollisionShapes`
+  (`Physics/PhysicsCollisionShapes`) while the scene runs: the boxes, spheres and capsules of non-trigger bodies in world
+  space by the physics world's scaling rules, convex mesh colliders as their bounding box (`Approximate`); without a
+  running physics world particles collide with their planes only.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
   renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the
