@@ -369,6 +369,89 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	// What the voxels' sub-voxel cells (GlobalIlluminationSettings::SubVoxelCells) add to GPU.RadianceCascades in the sun room at
+	// 3840 x 2160 at High where the voxelizer works every frame: the camera strafes (up to 10 cm a frame, so every level's window
+	// scrolls and voxelizes its new slabs) and eight boxes slide (the dynamic layer's bricks, cells included, are put back and
+	// written again). Two renderers of one scene, without the cells and with them, in five interleaved pairs of blocks (A B, B A,
+	// ...) of one process; the medians of the blocks. Reported, not budgeted: no quality level keeps the cells.
+	void MeasureGlobalIlluminationCells4K()
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU())
+		{
+			MESSAGE("The cells' cost: not measured, the device writes no timestamps");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		constexpr uint32_t c_Width4K = 3840;
+		constexpr uint32_t c_Height4K = 2160;
+		Scene scene("GlobalIlluminationCells4K");
+		SunRoomOptions room;
+		room.SunDirection = SunRoomDirection(-40.0f, 30.0f);
+		BuildSunRoom(scene, assets, room);
+		MaterialProperties properties;
+		properties.BaseColor = glm::vec4(0.8f, 0.3f, 0.2f, 1.0f);
+		const AssetHandle material = assets.AddMaterial(properties);
+		std::vector<Entity> boxes;
+		for (uint32_t index = 0; index < 8; index++)
+		{
+			Entity box = AddMesh(scene, BuiltinAssets::CubeMesh, material, glm::vec3(-12.0f + 1.2f * static_cast<float>(index % 4), 0.35f, index < 4 ? -3.2f : -1.2f), "Mover");
+			box.GetComponent<TransformComponent>().Scale = glm::vec3(0.5f);
+			boxes.push_back(box);
+		}
+		GetPostProcess(scene).GlobalIllumination = true;
+		std::array<Scope<SceneRenderer>, 2> renderers;
+		for (uint32_t side = 0; side < 2; side++)
+		{
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+			specification.GlobalIllumination.SubVoxelCells = side == 1;
+			renderers[side] = CreateScope<SceneRenderer>(specification);
+			renderers[side]->SetViewportSize(c_Width4K, c_Height4K);
+		}
+		const float aspect = static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K);
+		// The renderer's clock: a fifteenth of a second a frame, so the boxes never rest.
+		SceneRenderOptions options;
+		options.AdaptationSeconds = 1.0f / 15.0f;
+		std::array<std::vector<double>, 2> blocks;
+		std::array<uint32_t, 2> triangles = { 0, 0 };
+		std::string order;
+		uint32_t step = 0;
+		for (const uint32_t side : { 0u, 1u, 1u, 0u, 0u, 1u, 1u, 0u, 0u, 1u })
+		{
+			SceneRenderer& renderer = *renderers[side];
+			Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&]
+			{
+				step++;
+				const float sway = std::sin(0.1f * static_cast<float>(step));
+				for (size_t index = 0; index < boxes.size(); index++)
+				{
+					TransformComponent& transform = boxes[index].GetComponent<TransformComponent>();
+					transform.Translation.x = -12.0f + 1.2f * static_cast<float>(index % 4) + 0.3f * sway;
+					boxes[index].MarkModified<TransformComponent>();
+				}
+				const glm::vec3 eye(-9.0f + sway, 1.5f, -4.5f);
+				REQUIRE(renderer.Render(scene, LookAt(eye, eye + glm::vec3(-1.0f, -0.3f, 5.6f), aspect), nullptr, options));
+				triangles[side] = std::max(triangles[side], renderer.GetStats().GIVoxelizedTriangles);
+			});
+			CHECK(renderer.GetStats().GlobalIllumination);
+			CHECK(renderer.GetStats().GIMovingProxies == 8u);
+			const double giMs = MedianGPUStageMs("GPU.RadianceCascades");
+			CHECK(giMs > 0.0);
+			blocks[side].push_back(giMs);
+			order += fmt::format("{}{} {:.3f}", order.empty() ? "" : ", ", side == 0 ? "without" : "with", giMs);
+		}
+		CHECK(triangles[0] > 0);
+		CHECK(triangles[1] > 0);
+		for (std::vector<double>& values : blocks)
+			std::sort(values.begin(), values.end());
+		MESSAGE("The cells' cost at 3840x2160, High, the sun room, strafing with eight boxes moving: GPU.RadianceCascades median of the blocks ", blocks[0][2],
+			" ms without the cells, ", blocks[1][2], " ms with them (", blocks[1][2] - blocks[0][2], " ms; at most ", triangles[1], " triangles voxelized a frame); the blocks in order (ms): ", order);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	// Render100kCubes' scene with the post-processing's defaults but TAA under `preset`: its jitter, motion vectors, motion
 	// history and resolve, measured as `key` (its CPU median) and `key`GPU (the GPU's median busy time); with `reflections`,
 	// screen-space reflections traced from every surface (the maximum roughness 1).
@@ -743,6 +826,11 @@ TEST_SUITE("PerfGPU.Renderer")
 	TEST_CASE("Global illumination's moving objects' cost at 3840x2160")
 	{
 		MeasureGlobalIlluminationMovers4K();
+	}
+
+	TEST_CASE("The global illumination's sub-voxel cells' cost at 3840x2160")
+	{
+		MeasureGlobalIlluminationCells4K();
 	}
 
 	TEST_CASE("Motion blur's cost at 3840x2160")

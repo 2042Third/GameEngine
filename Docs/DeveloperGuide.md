@@ -7028,7 +7028,8 @@ probe-field levels and local lights follow.
   none (their voxels let most light through). Movers add their boxes' cells (`GetMoverCells`: cells whose centers lie
   inside the box, each half extent at least half a cell's width, so a box thinner than a cell keeps a layer every ray
   across it meets; none for alpha-masked boxes), the backup restores them, and a fading voxel keeps both forms' cells
-  until its fade ends. What a march through them did is in What it cannot do.
+  until its fade ends. What they cost the voxelizer: Perf `The global illumination's sub-voxel cells' cost`. What a march
+  through them did is in What it cannot do.
 - **Finalize** writes each level's textures (`<renderer>.GI.Material<l>` RGBA8: linear albedo and occupancy 1, 0.15 for
   alpha-masked voxels; `Emission<l>` R32_UINT: RGB9E5 nits; `Normal<l>` RGBA8_SNORM: the summed normal, w 1; w -1 where
   the sum is shorter than `c_GITwoSidedSum` times the triangles that added (they face against each other: the scratch
