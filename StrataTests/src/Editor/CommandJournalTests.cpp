@@ -116,6 +116,7 @@ namespace
 		"inputActions.setAction", "inputActions.setMap",
 		"lighting.addRoomProbe", "lighting.applySkyPreset", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitProbe",
 		"lighting.makeAreaLight",
+		"physics.connect",
 		"material.create", "material.set",
 		"prefab.apply", "prefab.create", "prefab.instantiate", "prefab.revert", "prefab.unpack",
 		"project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
@@ -137,7 +138,7 @@ namespace
 		"input.state",
 		"log.read",
 		"material.get",
-		"physics.stats",
+		"physics.jointState", "physics.stats",
 		"play.state",
 		"prefab.status",
 		"preferences.get",
@@ -158,7 +159,7 @@ namespace
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove",
 		"input.releaseAll", "input.scroll", "input.sequence", "input.type",
 		"inputActions.resetPlayerBindings",
-		"physics.setDetailedStats",
+		"physics.breakJoint", "physics.repairJoint", "physics.setDetailedStats",
 		"play.pause", "play.simulate", "play.start", "play.step", "play.stop",
 		"prefab.select",
 		"preferences.save", "preferences.set",
@@ -174,7 +175,7 @@ namespace
 	constexpr std::string_view c_SessionResultCommands[] = {
 		"animation.debug", "asset.stats", "audio.state", "camera.get", "edit.history", "editor.activity", "editor.perf", "editor.recentProjects",
 		"editor.shortcuts", "editor.status", "input.state",
-		"log.read", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
+		"log.read", "physics.jointState", "physics.stats", "play.state", "preferences.get", "project.exportStatus", "scene.loadStatus", "scene.recoveryStatus", "script.status", "selection.get",
 		"viewport.getCursor", "viewport.getLayout", "viewport.getSettings", "viewport.setCursor", "viewport.setLayout", "world.status",
 	};
 

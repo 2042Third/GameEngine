@@ -2766,7 +2766,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Welds Body B to Body A at the joint entity's pose, rigidly or, with stiffness, like a spring",
 			"DisplayName": "Fixed Joint",
 			"Extra": false,
@@ -2908,7 +2908,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Body B turns about the joint entity's local Y axis on Body A: a door, a lever, a wheel on an axle",
 			"DisplayName": "Hinge Joint",
 			"Extra": false,
@@ -3134,7 +3134,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Body B slides along the joint entity's local Y axis on Body A without turning: a lift, a sliding door, a piston",
 			"DisplayName": "Slider Joint",
 			"Extra": false,
@@ -3360,7 +3360,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Body B turns about the joint entity's position on Body A, within a cone around local Y and a twist about it: a chain link, a shoulder",
 			"DisplayName": "Ball Joint",
 			"Extra": false,
@@ -3562,7 +3562,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Keeps the joint entity's position on Body A and Anchor B on Body B at a length: a rod, a rope or a spring",
 			"DisplayName": "Distance Joint",
 			"Extra": false,
@@ -3768,7 +3768,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Body B, a wheel, spins about the joint entity's local X axis (the axle) on Body A, the chassis, with suspension along local Y and optional steering about it",
 			"DisplayName": "Wheel Joint",
 			"Extra": false,
@@ -4066,7 +4066,7 @@
 			]
 		},
 		{
-			"Category": "Physics",
+			"Category": "Physics > Joints",
 			"Description": "Drives Body B to the joint entity's pose on Body A with springs, and to velocities relative to Body A: a platform that can be pushed, a hovering crate, a powered arm",
 			"DisplayName": "Motor Joint",
 			"Extra": false,

@@ -28,7 +28,8 @@ namespace Strata
 		template<typename T>
 		void AddJointBodyProperties(ComponentInfoBuilder<T>& builder)
 		{
-			builder.Category("Physics")
+			// Their own group of the Add Component menu, below Physics: "joint" alone is also a skeleton's.
+			builder.Category("Physics > Joints")
 				.Property("Enabled", &T::Enabled, WithTooltip({}, "Off removes the joint from the simulation; on creates it again"))
 				.EntityProperty("BodyA", &T::BodyA, WithTooltip({}, "What the joint hangs from: an entity with a rigid body or collider (a collider child "
 					"stands for its body); empty is the world"))
