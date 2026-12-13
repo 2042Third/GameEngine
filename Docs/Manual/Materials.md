@@ -1,12 +1,49 @@
 # Materials
 
-A material says how a surface looks: its color, roughness, metal, maps, and how its textures are laid on the surface.
-This guide covers the last part, which decides whether bricks keep their size on a wall you resize. It is for people
-working in the editor; the Developer Guide's "Box-projected texture coordinates" section explains how the renderer does
-it.
+A material says how a surface looks: its color, roughness, metal, the texture maps that vary them over the surface, and
+how those textures are laid on it. This guide covers the two parts people meet first: putting a texture library's maps
+into a material, and laying textures so that bricks keep their size on a wall you resize. It is for people working in
+the editor; the Developer Guide's "Material texture slots" and "Box-projected texture coordinates" sections explain how
+the renderer does it.
 
-Select a material in the Content Browser to edit it in the Inspector. Agents and scripts use `material.set` with the
-same property names (`material.get` lists them all).
+Click a material in the Content Browser to open it in the **Asset** tab beside the Inspector, or press **Edit material
+(shared)** under a Mesh Renderer's material in the Inspector. Agents (StrataCLI, the MCP server) use `material.create` and
+`material.set` with the same property names (`material.get` lists them all).
+
+## Maps from texture libraries
+
+A download from ambientCG, Poly Haven or a similar library is a set of images, one per map, named by what they hold.
+Import the folder (drag it into the Content Browser), then give each image its slot:
+
+| File name ends with | Slot |
+| --- | --- |
+| `_diff`, `_diffuse`, `_albedo`, `_col`, `_color`, `_basecolor` | Base Color Map |
+| `_nor_gl`, `_normal`, `_normalgl`, `_nrm` (`_nor_dx`, `_normaldx`: DirectX normal maps, imported with green flipped) | Normal Map |
+| `_rough`, `_roughness` | Roughness Map |
+| `_metal`, `_metallic`, `_metalness` | Metallic Map |
+| `_ao`, `_occlusion` | Occlusion Map |
+| `_arm` (or `_orm`): occlusion, roughness and metal packed in one image | Roughness Map, Metallic Map and Occlusion Map |
+
+- **Channels.** Roughness, Metallic and Occlusion each read one channel of their map. A single grayscale map reads alike
+  in any channel. The defaults read glTF's packing (occlusion in R, roughness in G, metal in B), so an `_arm` or `_orm`
+  map given to all three slots reads right without changing anything. Change **Roughness Channel**, **Metallic Channel**
+  or **Occlusion Channel** only for a map packed another way.
+- **Factors.** A roughness or metallic map multiplies **Roughness** or **Metallic**. Giving a material its first
+  roughness or metallic map sets that factor to 1, so the map's values show as they are, as Blender reads a linked
+  input. Clearing the map puts a factor of 1 back to its default.
+- **How images import.** The importer reads an image's use from the end of its name: a name ending in a color suffix
+  (`metal_plate_diff_1k`) imports as Color (sRGB), even with a data word inside it; one ending in `_rough`, `_metal`,
+  `_ao`, `_nor`, `_disp` or `_arm` imports as Data (linear); a normal suffix as a Normal Map. A size like `_1k` or `_2k`
+  at the end is skipped. When a slot reads an image imported as something else (a normal map imported as Color), a
+  warning appears under the slot with a button that imports it again as what the slot needs (**Import as Normal Map**,
+  **Import as Data**).
+- **One gray map in several slots.** A grayscale map given to two or more of Roughness, Metallic and Occlusion (a
+  roughness map dragged into all three, say) makes its bright areas metal and its dark ones shadowed. The material shows
+  a warning above its properties and under the slots, naming the map and what it does wrong, with a button **Keep Only
+  in Roughness Map** (or whichever slot the map's name says it holds) that clears the others. A packed `_arm` map in
+  all three slots is not grayscale and is not flagged.
+- **Specular.** Models from Blender that use its Specular IOR Level keep it: glTF's `KHR_materials_specular` imports as
+  the material's **Specular** (Blender's level times 2: its 0.5 is 1 here).
 
 ## UV Projection
 
@@ -15,44 +52,66 @@ same property names (`material.get` lists them all).
 - **Mesh** (the default): the texture coordinates the mesh was made with. Imported models, characters and round shapes
   keep the layout their artist painted or unwrapped. The texture stretches with the entity: a cube scaled to a 10 m
   wall shows one stretched tile.
-- **Box (Object)**: the texture is laid in meters on each face of an imaginary box around the entity, in its own axes.
-  Each surface takes the side of the box it faces most (up, down, front, back, left or right), and the texture lies on
-  it upright and never mirrored. Scaling and resizing the entity keep the texture's size: a 10 m wall shows ten times
-  the bricks of a 1 m cube. The texture moves and turns with the entity.
-- **Box (World)**: the same, in the world's axes and meters. Two walls side by side continue each other's bricks, and a
-  floor made of many blocks shows one pattern across them. The texture stays where it is when an entity moves through
-  it, as wallpaper would.
+- **Box (Object)**: the texture is laid in meters on each face of an imaginary box around the entity, in its own axes,
+  centered on the entity. Each surface takes the side of the box it faces most (up, down, front, back, left or right),
+  and the texture lies on it upright and never mirrored. Scaling the entity keeps the texture's size: a 10 m wall shows
+  ten times the bricks of a 1 m cube. The texture moves and turns with the entity.
+- **Box (World)**: the same, in the world's axes and meters, starting at the world's origin: at a tile per meter, tile
+  edges fall on whole meters, on the edges of blocks snapped to the grid. Two walls side by side continue each other's
+  bricks, a floor made of many blocks shows one pattern across them, and the texture stays put while you resize a block.
+  The texture stays where it is when an entity moves through it, as wallpaper would.
 
-**Tiling** repeats the texture: with Mesh it is repeats over the mesh's coordinates, with the box projections it is
-tiles per meter (2 makes each tile half a meter wide). **Offset** shifts the texture by parts of a tile.
+**UV Tiling** repeats the texture: with Mesh it is repeats over the mesh's coordinates, with the box projections it is
+tiles per meter. For a texture made to cover S meters, set it to 1/S: a 2 m brick texture is 0.5, a 50 cm tile pattern
+2. Texture libraries list each texture's real size on its page. Switching the projection keeps the number, which then
+means something else, so set it again. **UV Offset** shifts the texture by parts of a tile.
 
 Which to choose:
 
 | Surface | Projection |
 | --- | --- |
-| Blocks, walls, floors, beams, steps you shape with the Resize tool | Box (Object) |
-| Floors and walls made of many blocks that must continue | Box (World) |
+| Static walls, floors, steps and blocks you shape with the Resize tool, or build from many blocks that must continue | Box (World) |
+| Pieces that move or turn in play (doors, platforms, crates), and walls turned to an angle | Box (Object) |
 | Imported models, characters, spheres, cylinders, cones, anything round | Mesh |
 
-The box projections switch sides where a surface turns: on a sphere or a cylinder the seams between sides show, so
-round shapes keep Mesh. Characters and other skinned meshes always read their mesh's coordinates, whatever the
-material says, because a box projection would slide over them as they bend.
+Things to know:
 
-Normal maps follow the projection: their bumps face the same way on every side of a box, as on the built-in cube with
-its own coordinates. Texture detail fades with distance as with Mesh, without lines where the sides meet.
+- **Resizing from one side.** The Resize tool moves one face and keeps the opposite one where it is, which moves the
+  entity's center. Box (Object) lays its texture from the center, so the texture on the whole block shifts by half the
+  drag. Box (World) does not move at all. For blockout pieces that stay still in play, Box (World) is the better choice.
+- **Turned walls.** Box (World) follows the world's axes: on a wall turned 30 degrees the texture stretches along it, and
+  at 45 degrees the wall takes whichever side wins. Use Box (Object) for turned pieces.
+- **Slopes.** A face between two sides of the box takes the side it faces most and shows the texture longer along its
+  slope: up to 1.4 times at 45 degrees (a ramp or a wedge's slope). Turn **UV Tiling** up on a material made for ramps,
+  or use Mesh there.
+- **Round shapes.** The box projections switch sides where a surface turns: on a sphere or a cylinder the seams between
+  sides show, so round shapes keep Mesh.
+- **Characters.** Skinned meshes that are posed by an animator always read their mesh's coordinates, whatever the
+  material says, because a box projection would slide over them as they bend.
+- **Normal maps** follow the projection: their bumps face the same way on every side of a box, as on the built-in cube
+  with its own coordinates. Texture detail fades with distance as with Mesh, without lines where the sides meet.
+- **Far from the origin.** Box (World) keeps its precision anywhere in a world: a floor 20 km from the origin shows the
+  same texels as at the origin.
+- **Thumbnails.** A box-projected material's thumbnail and preview show it on a block sized to two tiles, not on the
+  sphere Mesh materials are shown on.
 
-Box (World) keeps its precision anywhere in a world: a floor 20 km from the origin shows the same texels as at the
-origin.
+## Blocks and new materials
 
-## New materials for blocks
-
-**New Material** next to a Mesh Renderer's material in the Inspector makes a material of the project for the selected
-entities. For cubes and planes (the built-in meshes the Create menu and Shift+A give blocks) it starts with UV Projection
-Box (Object), so a texture you then give it keeps its size however you shape the block; for other meshes it starts with
-Mesh. Materials made in the Content Browser start with Mesh. Change it in the material's properties at any time.
+- **Create menu blocks.** A **Cube** or **Plane** from the Create menu (or Shift+A in the Scene view) draws the
+  built-in **blockout grid**: a light gray grid of meters, with a line every quarter meter, laid by Box (Object). A
+  block shows its size in meters however you shape it. Spheres, cylinders and the other round shapes draw the plain
+  default material.
+- **New Material** next to a Mesh Renderer's material in the Inspector makes a material of the project for the selected
+  entities. For cubes and planes it starts with UV Projection Box (Object), so a texture you then give it keeps its
+  size however you shape the block; for other meshes, and for a selection that mixes blocks and other meshes, it starts
+  with Mesh. Materials made in the Content Browser (**+ New > Material**) start with Mesh. Change it in the material's
+  properties at any time.
+- A material dragged onto a block keeps its own projection: a library material imported with Mesh stretches on a
+  scaled block until you set it to a box projection.
 
 ## Cost
 
 Mesh materials cost what they always did: they draw with shaders that hold none of the box projections' code. The box
-projections work out their coordinates per pixel and draw in batches of their own: about 2 to 3% of the frame's GPU time
-in a test scene of 400 textured cubes (Release, RTX 5090) where every cube used them.
+projections work out their coordinates per pixel and sample with their own derivatives: a box-projected surface costs
+about 8 to 10% more in the opaque pass than the same surface with Mesh (in a test scene of 400 textured cubes, Release,
+RTX 5090, that was 2 to 3% of the frame when every cube used them).
