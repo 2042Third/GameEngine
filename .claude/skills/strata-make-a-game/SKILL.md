@@ -80,7 +80,7 @@ Design the code for verification before writing it:
   `.bin` and images it names, and `"directories": [...]` imports whole folders with their tree. Delete assets with
   `asset.delete` (refused while something uses them: `asset.findReferences` lists the users; deleted files go to the
   project's trash and `edit.undo` brings them back).
-- Built-in meshes: `Builtin/Cube`, `Sphere`, `Plane`, `Quad`, `Cylinder`, `Capsule`, `Cone`, `Torus` (also reachable
+- Built-in meshes: `Builtin/Cube`, `Sphere`, `Plane`, `Quad`, `Cylinder`, `Capsule`, `Cone`, `Torus`, `Wedge` (a ramp, rising toward -Z; also reachable
   from scripts: `Assets::Find("Builtin/Cube")`).
 - Animated characters: import a skinned `.glb`/`.gltf` (`asset.import`), then `animation.info {"asset": "<model>"}` for
   its clips (handles, names, durations). `prefab.instantiate` the model: the root is the animator, already playing the

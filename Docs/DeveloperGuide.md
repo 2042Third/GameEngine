@@ -4959,7 +4959,8 @@ the simulation, the renderer, the editor and scripts build on.
 
 - **Create menus** (the Hierarchy's and the Entity menu, `SceneHierarchyPanel::DrawCreateMenu`): the built-in meshes come
   with static colliders sized from their bounds (Cube and Plane a `BoxCollider`, the plane's a thin box whose top is the
-  plane; Sphere and Capsule their own colliders; Cylinder, Cone and Torus a convex `MeshCollider` of the mesh), no
+  plane; Sphere and Capsule their own colliders; Cylinder, Cone, Torus and Wedge a convex `MeshCollider` of the mesh; the
+  Wedge, `MeshFactory::CreateWedge`, is a ramp: the unit cube cut along its diagonal, rising toward -Z), no
   `RigidBody`; the "Mesh only" submenu (probes `Create.MeshOnly.<Mesh>`) makes them without.
 - **Placing content** (`Editor/SceneRaycast`, `Editor/EditorPlacement`): new top-level entities from the create menus
   appear under the view's pivot, resting on the surface there (`EditorPlacement::FindPivotSurface`, `RestOn` with the

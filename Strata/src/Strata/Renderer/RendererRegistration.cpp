@@ -127,6 +127,7 @@ namespace Strata
 		RegisterBuiltinAsset(BuiltinAssets::CapsuleMesh, []() -> Ref<Asset> { return MeshFactory::CreateCapsule(0.5f, 0.5f, 48, 12, BuiltinAssets::DefaultMaterial); });
 		RegisterBuiltinAsset(BuiltinAssets::ConeMesh, []() -> Ref<Asset> { return MeshFactory::CreateCone(0.5f, 1.0f, 48, BuiltinAssets::DefaultMaterial); });
 		RegisterBuiltinAsset(BuiltinAssets::TorusMesh, []() -> Ref<Asset> { return MeshFactory::CreateTorus(0.375f, 0.125f, 48, 24, BuiltinAssets::DefaultMaterial); });
+		RegisterBuiltinAsset(BuiltinAssets::WedgeMesh, []() -> Ref<Asset> { return MeshFactory::CreateWedge(1.0f, BuiltinAssets::DefaultMaterial); });
 	}
 
 }

@@ -92,7 +92,9 @@ namespace Strata
 				{ Icons::Pill, "Capsule", "Capsule", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CapsuleMesh) },
 					{ "CapsuleCollider", { { "Radius", 0.5 }, { "HalfHeight", 0.5 } } } } },
 				{ Icons::Cone, "Cone", "Cone", { { "MeshRenderer", MeshRenderer(BuiltinAssets::ConeMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
-				{ Icons::Torus, "Torus", "Torus", { { "MeshRenderer", MeshRenderer(BuiltinAssets::TorusMesh) }, { "MeshCollider", ConvexMeshCollider() } } } };
+				{ Icons::Torus, "Torus", "Torus", { { "MeshRenderer", MeshRenderer(BuiltinAssets::TorusMesh) }, { "MeshCollider", ConvexMeshCollider() } } },
+				// A ramp for blockouts: its convex hull is its own shape, so a character walks up the slope.
+				{ Icons::TriangleRight, "Wedge", "Wedge", { { "MeshRenderer", MeshRenderer(BuiltinAssets::WedgeMesh) }, { "MeshCollider", ConvexMeshCollider() } } } };
 		}
 
 		// The same meshes without colliders (the Create menu's "Mesh only" submenu).

@@ -315,7 +315,7 @@ editor started with `--no-gpu` (use `--headless`):
 - **IDs** are strings of 16 hexadecimal digits (`"00000000000000AB"`), for entities and assets alike.
 - **Assets** are referenced by handle, by path relative to the project's `Assets/` directory
   (`"Materials/Red.stmat"`), or as built-ins: `Builtin/Cube`, `Sphere`, `Plane`, `Quad`, `Cylinder`, `Capsule`,
-  `Cone`, `Torus`, `Builtin/DefaultMaterial`.
+  `Cone`, `Torus`, `Wedge` (a ramp rising toward -Z), `Builtin/DefaultMaterial`.
 - **Component values** use the scene file format: `{"Transform": {"Translation": [0, 1, 0], "Rotation": [0, 90, 0],
   "Scale": [1, 1, 1]}}`. Rotations accept Euler degrees `[pitch, yaw, roll]` or a quaternion `[x, y, z, w]` (read
   back as a quaternion). Property names are case-insensitive. `component.get` shows the accepted format of every value.

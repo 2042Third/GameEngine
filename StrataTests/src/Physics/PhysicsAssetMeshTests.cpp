@@ -7,6 +7,7 @@
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Math/Math.h"
 #include "Strata/Physics/AssetMeshProvider.h"
 #include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Physics/PhysicsMeshShapes.h"
@@ -221,6 +222,56 @@ TEST_SUITE("Physics.AssetMeshes")
 		REQUIRE(data);
 		CHECK(data->Positions == positions);
 		CHECK(data->Indices == std::vector<uint32_t> { 0, 1, 2, 3, 4, 5 });
+	}
+
+	TEST_CASE("The built-in Wedge's convex collider is its ramp: rays meet the slope, and a box set on it slides down")
+	{
+		FloorProject project(20.0f);
+		ScopedActiveAssetManager active(project.Manager);
+
+		Scene scene;
+		Entity floor = scene.CreateEntity("Floor");
+		MeshColliderComponent& floorCollider = floor.AddComponent<MeshColliderComponent>();
+		floorCollider.Mesh = project.FloorMesh;
+		floorCollider.Convex = false;
+		// A ramp 4 m long and 2 m high, rising toward -Z, its bottom on the floor; a convex collider without a mesh of its own
+		// uses the renderer's, as the Create menu's Wedge has it.
+		Entity ramp = scene.CreateEntity("Ramp");
+		ramp.GetTransform().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+		ramp.GetTransform().Scale = glm::vec3(2.0f, 2.0f, 4.0f);
+		ramp.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::WedgeMesh;
+		ramp.AddComponent<MeshColliderComponent>().Convex = true;
+		Entity box = scene.CreateEntity("Box");
+		box.GetTransform().Translation = glm::vec3(0.0f, 2.0f, -1.0f);
+		box.GetTransform().Scale = glm::vec3(0.4f);
+		box.AddComponent<RigidBodyComponent>();
+		box.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.5f);
+
+		// The floor's imported mesh loads once the start asked for it; the ramp's is built in.
+		scene.OnRuntimeStart();
+		PhysicsSystem& physics = GetPhysics(scene);
+		REQUIRE(project.Manager->WaitForPendingLoads());
+		StepScene(scene, 1);
+		REQUIRE(physics.HasBody(floor));
+		REQUIRE(physics.HasBody(ramp));
+		// The slope's height at z: 1 at the middle, 2 at the back (z = -2), 0 at the front (z = 2); the hull is the six corners.
+		for (const float z : { -1.5f, 0.0f, 1.5f })
+		{
+			CAPTURE(z);
+			const std::optional<RaycastHit> hit = physics.Raycast(glm::vec3(0.5f, 5.0f, z), glm::vec3(0.0f, -1.0f, 0.0f), 10.0f);
+			REQUIRE(hit);
+			CHECK(hit->HitEntity == ramp);
+			CHECK(hit->Point.y == doctest::Approx(1.0f - z * 0.5f).epsilon(1e-3));
+			CHECK(Math::IsNearlyEqual(hit->Normal, glm::normalize(glm::vec3(0.0f, 2.0f, 1.0f)), 1e-3f));
+		}
+		// Behind the ramp's back face nothing of it is hit.
+		const std::optional<RaycastHit> behind = physics.Raycast(glm::vec3(0.5f, 5.0f, -2.5f), glm::vec3(0.0f, -1.0f, 0.0f), 10.0f);
+		REQUIRE(behind);
+		CHECK(behind->HitEntity == floor);
+
+		// The box lands on the slope and slides toward +Z, down it.
+		StepScene(scene, 180);
+		CHECK(GetWorldPosition(scene, box).z > 0.0f);
 	}
 
 	TEST_CASE("Mesh colliders on built-in and imported meshes become bodies and follow reloads")
