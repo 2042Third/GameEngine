@@ -8597,9 +8597,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   spread as always (a capture that dropped to its tail streams in whole first), and the new cubes take over in the frame that
   converts the last of them, so the boxes in view never fall to the sky; every probe in view counts as pending until then,
   and the others wait for the takeover. A probe out of view at the change converts when it comes into view, as on its first
-  appearance. Two conversions take at most 0.69 ms of `GPU.Reflections` at 128 and 0.44 ms at 256 (medians of three
-  runs; 0.48 and 0.42 integrating one direction a texel, 0.45 and 0.39 with the spherical harmonics before 0.10.0) on the
-  reference machine's temporary memory
+  appearance. Two conversions take about 0.69 ms of `GPU.Reflections` at 128 and 0.44 ms at 256 (medians of three runs,
+  single runs from 0.51 at 128; 0.48 and 0.42 integrating one direction a texel, 0.45 and 0.39 with the spherical
+  harmonics before 0.10.0) on the reference machine's temporary memory
   (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
   target 2 ms; the stage holds only the conversions, and an unmeasured pass of each first changes neither reading). The
   conversions leave most of the GPU idle, so their time follows each texel's chain of prefilter samples, not their

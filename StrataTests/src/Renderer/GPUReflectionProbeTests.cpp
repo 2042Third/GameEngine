@@ -18,6 +18,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -885,6 +886,9 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 			ball.GetComponent<MeshRendererComponent>().CastShadows = false;
 		}
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f));
+		// Ball 0 also reads the same at 256 as at 128: a uniform capture's irradiance is the capture whatever level the pass
+		// reads, while a source size past that level's would sum texels it cannot read.
+		std::optional<float> firstBall;
 		const auto checkBalls = [&](const ReadbackImage& image)
 		{
 			std::array<float, 3> read;
@@ -896,6 +900,9 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 			REQUIRE(read[0] > 0.1f);
 			CHECK(read[1] / read[0] == doctest::Approx(2.0).epsilon(0.03).scale(0.0));
 			CHECK(read[2] / read[0] == doctest::Approx(3.0).epsilon(0.03).scale(0.0));
+			if (!firstBall)
+				firstBall = read[0];
+			CHECK(read[0] == doctest::Approx(*firstBall).epsilon(0.02).scale(0.0));
 		};
 		const SceneCamera away = LookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 0.0f, 12.0f));
 		SceneRenderer renderer(ExactSpecification());
