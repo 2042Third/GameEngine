@@ -95,23 +95,25 @@ behind it, and so on through the stack, back to the front.
 A left drag that starts on empty space or on an object (not on a gizmo handle, which still moves the selection) draws a
 rectangle and selects what it shows: what you can see inside it, read from the view's own image, so an object hidden
 behind another one stays out. Shift + drag adds, Ctrl + drag removes; with the Blender preset **B** starts a rectangle
-too. Lights and cameras are taken when their icon's center is inside. Turn on **Select Through** (the chip on the
-toolbar, the view's menu, or Alt+Z with the Blender preset) and the rectangle takes everything inside it, hidden behind
-other objects or not.
+too, and while you drag the status bar shows the keys that add, remove and cancel (Escape or a right click). Lights and
+cameras are taken when their icon's center is inside, while the view shows its gizmos. Turn on **Select Through** (the
+chip on the toolbar, the view's menu, or Alt+Z with the Blender preset) and the rectangle takes everything inside it,
+hidden behind other objects or not.
 
 With the Blender preset, Alt + click lists everything under the mouse, nearest first; choose one to select it (an Alt
 drag still orbits). Shift+G selects what is like the selection: instances of the same prefab, the same mesh, the same
-material or the same tag (the Hierarchy's **Select** menu has the same entries), and Shift+L the other instances of the
-selection's prefabs.
+material or the same tag (the Hierarchy's **Select** menu has the same entries; an entry the selection has nothing for is
+greyed out, and one that finds nothing says so), and Shift+L the other instances of the selection's prefabs.
 
-While the mouse rests over a view, what a click would pick shows a faint tint. Turn it off under **File >
-Preferences... > Navigation** ("Highlight What a Click Picks").
+Coming from Unity, you can have what a click would pick show a faint tint while the mouse rests over a view: turn on
+**File > Preferences... > Navigation > Highlight What a Click Picks** (off by default, as Blender has none).
 
 ## Hiding
 
 **H** hides the selection, **Shift+H** everything else, and **Alt+H** shows again everything hidden (and selects it). The
-eye at the right of a Hierarchy row hides an entity and its children; the header shows how many are hidden, with
-**Reveal**. Hiding is for working on the scene only, as Blender's eye is: a hidden entity still plays, still shows in the
+eye at the right of a Hierarchy row hides an entity and its children, and the row's name turns grey; the Hierarchy's
+header and each view's name ("Perspective · 12 hidden") show how many are hidden, and both the header's chip and the
+view's menu have **Reveal**, which also selects what it shows. Hiding is for working on the scene only, as Blender's eye is: a hidden entity still plays, still shows in the
 Game view and in the game, and it is no undo step and no change of the scene. To turn an entity off in the game, use
 **Deactivate** in the row's menu. What you hide stays hidden when you open the project again (the project's
 `.strata/EditorViewport.json` keeps it per scene, never the scene file).
@@ -119,13 +121,19 @@ Game view and in the game, and it is no undo step and no change of the scene. To
 A hidden entity is left out of every editor view and of the editor's own captures, and nothing in the editor sees it: a
 click, a rectangle, the 3D cursor, placing and snapping go through it, and framing (Home) leaves it out. A hidden light
 loses only its icon and shapes: it still lights the scene, as the scene's global illumination and reflection probes still
-see what you hide. A hidden UI canvas is left out of the Scene view and still shows in the Game view.
+see what you hide. A hidden UI canvas is left out of the Scene view and takes no click there, and still shows in the
+Game view; the Scene view draws or leaves out whole canvases, so hide a canvas, not an element inside it. A selected
+hidden entity (from the Hierarchy) shows no gizmo.
 
-The hand beside the eye **locks** an entity: it stays visible, but clicks and rectangles in the views go through it (the
-Hierarchy still selects it). Use it for floors and walls you keep picking by mistake.
+The hand beside the eye **locks** an entity: it stays visible, but clicks, rectangles and the hover tint in the views go
+through it (the Hierarchy still selects it). Placing and snapping still rest on it. Use it for floors and walls you keep
+picking by mistake.
 
 **Numpad /** shows the selection alone in the view under the mouse (Blender's local view), framed; the view's name says
 "Local". Each of the four views has its own, and pressing it again brings back the view's camera and everything else.
+What you make in a view in local view (a duplicate, a paste, a placed asset, a new entity you select) joins it, and
+placing, the 3D cursor and snapping there rest only on what it shows. Local view ends once none of its entities is left,
+or when another scene opens.
 
 ## Cost
 

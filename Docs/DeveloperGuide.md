@@ -5051,8 +5051,15 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   editor view and editor capture filters by (`ResolveSceneView`, `ResolveCaptureView`: `ViewportView::Visibility`, the
   render options' `Exclude`/`RequireProxyBits`, the gizmos' and the UI canvases' `Visibility`); the Game view, game
   captures and play never do. Locks are not bits: `EditorVisibility::MakeQueryFilter` adds them as the query filter's
-  predicate. Editor rays (placement, its ghost, the 3D cursor, resize snaps, `entity.dropToGround`, UI rect edits,
-  `scene.raycast` while editing) pass `MakeHiddenFilter()`; picking and box selection the view's own filter. Hiding is
+  predicate. Rays that know no view (`scene.raycast`, `asset.place {ray}` without `view`, `entity.dropToGround`) pass
+  `MakeHiddenFilter()`; a view's rays pass its filter: picking, box selection and hover with locks
+  (`MakeQueryFilter(slot)`), and placement (`PlacementRequest::Visibility`, the ghost by `PlacementPointer::Slot`,
+  `asset.place {view}`), the 3D cursor, resize snaps and UI rect edits without them (`GetViewFilter(slot)`: a locked
+  floor is still a surface). `UIRectEdit::PickElement` also skips root canvases the filter leaves out, as the renderer
+  does. `Sync` also follows local views: entities made and selected in the active view while it is in local view (new
+  since the last hierarchy version, not under a new parent) join it; a view whose entities are all gone ends
+  (`LocalViewEnd::Emptied`, the camera restored) and every view ends with another scene (`SceneChanged`); a world's
+  `Prune` waits, as unloaded cells' entities are not gone. Hiding is
   never an undo step, a change of the scene or a prefab override. Commands: `viewport.hide {entities, hidden,
   unselected}`, `reveal`, `lock`, `localView {view, entities, off, frame}` (Session kind), `viewport.getHidden`.
 - **Selecting in a view** (`Editor/ViewportSelection`, `SceneView`): a click reads the entity-ID texture (unchanged); a
@@ -5063,10 +5070,15 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   entities) and adds the light and camera icons whose origin projects inside (`FindIconEntities`); Select Through uses
   `SceneQuery::QueryFrustum` instead (`FindThrough`). `FindSimilar` (prefab, mesh, material, tag) skips hidden and
   locked entities and keeps the primary selection. The panel's box starts on the Box Select drag chords (a press on a
-  tool handle goes to the tool) and draws in the accent color; hover picking reads one ID pixel at most every
-  `c_HoverInterval` while nothing is pressed or dragged and tints through `SceneRenderOptions::EntityTints` (theme
-  `AccentHover`; the Navigation preference `HoverHighlight`). Cost: `Perf.Editor.BoxSelect`,
-  `PerfGPU.Editor.HoverPickFrameCost` (the editor frame with hover picking on minus off, interleaved).
+  tool handle goes to the tool) and draws in the accent color; hover picking (the Navigation preference `HoverHighlight`,
+  off by default) reads one ID pixel at most every `c_HoverInterval` while nothing is pressed or dragged, only when its
+  `HoverKey` (pixel, camera, scene, instance and visibility versions) changed, resolves as the click does (a UI element
+  under the mouse: no tint; a locked hit falls through), and tints through `SceneRenderOptions::EntityTints` (theme
+  `AccentHover`). Icons are boxed only while the view draws them (`GetIconDistance`). Cost: `Perf.Editor.BoxSelect`
+  (Select Through), `Perf.Editor.BoxSelectResolveIDs` (a whole 1800 x 1050 view's IDs), `PerfGPU.Editor.HoverPickFrame`
+  (the mean editor frame, paced at 60 Hz, with the mouse moving and hover picking on; the off rounds' mean and the GPU
+  overlay stage are reported beside it). The texture measure of hidden content (`GPU.Editor.Views`) counts one texture's
+  levels, not a scene's.
 
 ### View commands
 
