@@ -18,6 +18,10 @@ namespace
 {
 
 	constexpr std::chrono::milliseconds c_FrameWork(5);
+	// The most a frame's work time may read, in seconds: far above c_FrameWork, so that a shared machine's scheduling
+	// stalls (a CI runner's frames took 60 ms for 5 ms of work) do not fail the tests, and far below the waits the tests
+	// keep out of it (250 ms and more), so that a work time that counted a wait could not pass.
+	constexpr double c_MaxFrameWorkTime = 0.12;
 	// The frame profiler stage of the busy layer's work.
 	constexpr const char* c_BusyStage = "Test.BusyLayer";
 
@@ -128,8 +132,8 @@ TEST_SUITE("Core.Application")
 		specification.Headless = true;
 		specification.Jobs.WorkerThreadCount = 1;
 		specification.Jobs.IOThreadCount = 1;
-		// Frames start 100 ms apart, twenty times their work: the pacer's wait must not count.
-		specification.MaxFrameRate = 10;
+		// Frames start 250 ms apart, fifty times their work: the pacer's wait must not count.
+		specification.MaxFrameRate = 4;
 		specification.MaxFrames = 4;
 
 		std::vector<double> workTimes;
@@ -141,7 +145,7 @@ TEST_SUITE("Core.Application")
 			lastWorkTime = application.GetLastFrameWorkTime();
 		}
 		const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-		CHECK(elapsed >= 0.29); // Paced: three waits of about 100 ms
+		CHECK(elapsed >= 0.74); // Paced: three waits of about 250 ms
 
 		workTimes.push_back(lastWorkTime);
 		REQUIRE(workTimes.size() == 4);
@@ -149,7 +153,7 @@ TEST_SUITE("Core.Application")
 		for (const double workTime : workTimes)
 		{
 			CHECK(workTime >= minimum);
-			CHECK(workTime < 0.06);
+			CHECK(workTime < c_MaxFrameWorkTime);
 		}
 	}
 
@@ -162,9 +166,9 @@ TEST_SUITE("Core.Application")
 		specification.Jobs.IOThreadCount = 1;
 		specification.MaxFrames = 3;
 
-		// Each update works for c_FrameWork, then waits 150 ms for the display in the Present stage: far above the work time's
-		// limit (the one the test above allows), so a work time that counted the wait could not pass.
-		constexpr std::chrono::milliseconds c_DisplayWait(150);
+		// Each update works for c_FrameWork, then waits 250 ms for the display in the Present stage: far above the work time's
+		// limit (c_MaxFrameWorkTime), so a work time that counted the wait could not pass.
+		constexpr std::chrono::milliseconds c_DisplayWait(250);
 		FrameProfiler& profiler = FrameProfiler::Get();
 		std::vector<float> presentMs;
 		const uint32_t listener = profiler.AddFrameListener([&](const FrameSample& frame)
@@ -189,7 +193,7 @@ TEST_SUITE("Core.Application")
 		{
 			CAPTURE(frame);
 			CHECK(workTimes[frame] >= minimum);
-			CHECK(workTimes[frame] < 0.06);
+			CHECK(workTimes[frame] < c_MaxFrameWorkTime);
 			CHECK(presentMs[frame] >= static_cast<float>(c_DisplayWait.count()));
 		}
 	}

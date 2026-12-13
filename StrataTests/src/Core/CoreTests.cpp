@@ -213,13 +213,15 @@ TEST_SUITE("Core")
 				pacer.WaitForNextFrame();
 			return std::chrono::steady_clock::now() - start;
 		};
-		CHECK(measure(200) < std::chrono::milliseconds(50));
+		// Unlimited frames never wait: 200 of them take far less than the 4 s they would at 50 frames per second, with room
+		// for a shared machine's scheduling stalls (a CI runner's took 61 ms).
+		CHECK(measure(200) < std::chrono::milliseconds(500));
 		pacer.SetMaxFrameRate(50);
 		CHECK(pacer.GetMaxFrameRate() == 50);
 		// The first capped frame waits a whole period: 5 frames take at least 5 periods.
 		CHECK(measure(5) >= std::chrono::milliseconds(95));
 		pacer.SetMaxFrameRate(0);
-		CHECK(measure(200) < std::chrono::milliseconds(50));
+		CHECK(measure(200) < std::chrono::milliseconds(500));
 
 		// Setting the current rate again keeps the schedule: a frame that already waited past its slot is not followed by
 		// a full period, as a restarted schedule would do. At 4 frames a second the next slot is about 50 ms away and a
