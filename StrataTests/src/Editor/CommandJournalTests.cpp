@@ -122,6 +122,7 @@ namespace
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
 		"script.add", "script.build", "script.create", "script.init", "script.load", "script.reload", "script.remove", "script.setField",
 		"ui.create",
+		"vfx.addEmitter", "vfx.addModule", "vfx.create", "vfx.removeEmitter", "vfx.removeModule", "vfx.set", "vfx.setParameter",
 		"world.cook", "world.create", "world.moveEntities", "world.setLayers",
 	};
 	constexpr std::string_view c_QueryCommands[] = {
@@ -146,6 +147,7 @@ namespace
 		"script.get", "script.list", "script.status",
 		"selection.get",
 		"ui.hitTest", "ui.layout",
+		"vfx.get",
 		"viewport.capture", "viewport.getCursor", "viewport.getLayout", "viewport.getSettings",
 		"world.info", "world.status",
 	};
@@ -194,6 +196,7 @@ namespace
 		"project.close", "project.create", "project.export", "project.open", "project.openSample", "project.save",
 		"scene.loadAdditive", "scene.loadStatus", "scene.new", "scene.open", "scene.recover", "scene.recoveryStatus", "scene.save", "scene.saveAs",
 		"script.build",
+		"vfx.create",
 		"viewport.capture",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",
 	};
@@ -203,7 +206,7 @@ namespace
 	// another file keeps its flag.
 	constexpr std::string_view c_AssetScanCommands[] = {
 		"animation.info", "animgraph.info", "asset.findReferences", "asset.info", "asset.list", "clip.info", "material.get", "prefab.status",
-		"project.export", "scene.recover", "scene.recoveryStatus", "world.info",
+		"project.export", "scene.recover", "scene.recoveryStatus", "vfx.get", "world.info",
 	};
 
 	template<size_t N>
