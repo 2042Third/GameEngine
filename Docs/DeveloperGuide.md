@@ -7964,7 +7964,11 @@ probe-field levels and local lights follow.
   - `PointLightComponent::Intensity` and `SpotLightComponent::Intensity` are luminous intensity in candela, times
     `Color`, with an inverse-square falloff windowed to zero at `Range` (`Include/PBR.slang`). A point light emitting P
     lumens has P / 4pi cd. A spot light's candela is along its axis and is not spread over its cone: narrowing the cone
-    does not brighten it (P lumens in a cone of half angle t would be P / (2pi (1 - cos t)) cd).
+    does not brighten it (P lumens in a cone of half angle t would be P / (2pi (1 - cos t)) cd). `GPU.SceneRenderer.Lighting`
+    checks a point light on a white matte floor against I cos / d^2 (0.97 of it: a dielectric's diffuse lobe gets what its
+    specular lobe leaves). Measuring a scene's light, count the Color's luminance (0.2126 R + 0.7152 G + 0.0722 B): the
+    audit Room 1's warm lamps (1, 0.85, 0.65) give 0.867 of their candela, the 0.816 a check without it read in 0.10.0's
+    review (0.94 with it; the rest is that diffuse share and its textured floor).
   - Luminance in nits (cd/m^2): the sky, which is an environment map's values (or the procedural `ZenithColor`,
     `HorizonColor`, `GroundColor`, and the sun's disk, `SunIntensity` times the directional light's color) times
     `SkyLightComponent::Intensity`; `AmbientColor` times `Intensity`, the luminance of a uniform sky lighting the scene
