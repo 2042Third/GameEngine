@@ -5113,10 +5113,13 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   deleted scenes, `ResetState` all, and `EditorViewport.json` saves them as `"Cursors"` (`{"<scene>": cursor}`; a file
   without them loads, a bad one fails the load). It can be the pivot (`TransformPivot::Cursor`), and the Create menus
   (Shift+A, the view's menu, the Hierarchy's) rest what they add on it while it shows (its up axis the surface's
-  normal). `viewport.setCursor {position, rotation}` or `{at: selection | active | origin}` (Session) and
-  `viewport.getCursor` (Query, session results) are its commands; `entity.moveTo {entities, position, keepOffsets}`
-  (Edit) moves entities' origins to a point, one undo step: it adds the offset, taken into the parent's space, to the
-  local translation (rotations and scales stay exact) and fails without a change when an entity's parent is singular.
+  normal). `viewport.setCursor {position, rotation}` or `{at: selection | active | origin | grid}` (Session; `grid`
+  rounds its position to the move step, `TranslateSnap`) and `viewport.getCursor` (Query, session results) are its
+  commands; `entity.moveTo {entities, position, keepOffsets}` or `{entities, grid}` (Edit) moves entities' origins to a
+  point or each to its nearest point of a grid of that step, one undo step: it adds the offset, taken into the parent's
+  space, to the local translation (rotations and scales stay exact) and fails without a change when an entity's parent
+  is singular. Shift+S's Cursor to Grid, Selection to Grid (the move step) and Selection to Active (the other selected
+  entities to the primary one's origin) are these commands.
   `Panels/ViewportCursorTool` places it on `viewport.placeCursor` (Shift and a right click whose release finds the
   view's camera as the press left it: the press's position, the surface hit, else the ground plane y = 0, else the
   cursor's depth in the view, else `c_FallbackDistance`; a right drag, or a flight with the keys, still flies), opens

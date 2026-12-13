@@ -494,7 +494,8 @@ below them, `entity.dropToGround {"entities": [...]}` moves each straight down u
 step; `unchanged` lists those with nothing below). To shape blocks from one side, `entity.resize {"entities": [...],
 "axis": "x", "side": "max", "size": 6}` moves the +X face and keeps the -X one (`delta` instead of `size` changes it,
 `side: "both"` keeps the center, `individually` gives each entity the size); `entity.moveTo {entities, position}` moves
-origins to a point, and `viewport.setCursor`/`viewport.getCursor` place and read the Scene view's 3D cursor.
+origins to a point (`{entities, grid: 0.5}` each to its nearest point of a 0.5 m grid), and
+`viewport.setCursor`/`viewport.getCursor` place and read the Scene view's 3D cursor.
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one

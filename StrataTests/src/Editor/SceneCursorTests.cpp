@@ -316,6 +316,64 @@ TEST_SUITE("Editor.Shaping.Cursor")
 		CHECK(get->Kind == EditorCommandKind::Query);
 	}
 
+	TEST_CASE("The grid: viewport.setCursor {at: grid} rounds the cursor to the move step, entity.moveTo {grid} each origin to its grid point")
+	{
+		EditorContext context(EditorContextSpecification { false });
+		EditorCommandRegistry commands;
+		Scene& scene = *context.GetEditScene();
+		context.GetViewport().GetToolSettings().TranslateSnap = 0.5f;
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "position", { 1.3, -0.74, 2.26 } }, { "rotation", { 0.0, 30.0, 0.0 } } }).Success);
+		const glm::quat rotation = context.GetSceneCursor().Rotation;
+		const EditorCommandResult cursor = commands.Execute(context, "viewport.setCursor", { { "at", "grid" } });
+		REQUIRE_MESSAGE(cursor.Success, cursor.Error);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(1.5f, -0.5f, 2.5f));
+		CHECK(context.GetSceneCursor().Rotation == rotation);
+		context.GetViewport().GetToolSettings().TranslateSnap = 0.25f;
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "position", { 0.13, 0.0, -0.13 } } }).Success);
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "at", "grid" } }).Success);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(0.25f, 0.0f, -0.25f));
+		CHECK(context.GetUndoStack().GetHistory().empty());
+
+		// Each origin to its own grid point; a child listed with its parent goes with it; a parent's turn is taken into
+		// account (the world position is what lands on the grid).
+		Entity parent = CreateEntity(scene, "Parent", glm::vec3(1.2f, 0.1f, -0.8f), glm::vec3(0.0f, 37.0f, 0.0f));
+		Entity child = CreateEntity(scene, "Child", glm::vec3(0.3f, 0.0f, 0.0f), glm::vec3(0.0f), parent);
+		Entity loose = CreateEntity(scene, "Loose", glm::vec3(0.0f), glm::vec3(0.0f), parent);
+		loose.GetComponent<TransformComponent>().Translation = glm::vec3(0.6f, 0.2f, 0.0f);
+		loose.MarkModified<TransformComponent>();
+		Entity other = CreateEntity(scene, "Other", glm::vec3(3.0f, 0.0f, 1.0f));
+		const glm::vec3 childOffset = glm::vec3(scene.GetWorldTransform(child)[3]) - glm::vec3(scene.GetWorldTransform(parent)[3]);
+		const nlohmann::json before = Snapshot(context);
+		const EditorCommandResult result = commands.Execute(context, "entity.moveTo", { { "entities", { UUIDToJson(parent.GetUUID()),
+			UUIDToJson(child.GetUUID()), UUIDToJson(other.GetUUID()) } }, { "grid", 0.5 } });
+		REQUIRE_MESSAGE(result.Success, result.Error);
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(parent)[3]), glm::vec3(1.0f, 0.0f, -1.0f)));
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(child)[3]) - glm::vec3(scene.GetWorldTransform(parent)[3]), childOffset));
+		CHECK(result.Value["moved"].size() == 1);
+		CHECK(result.Value["unchanged"].size() == 1);
+		REQUIRE(context.GetUndoStack().GetHistory().size() == 1);
+		// A child alone: its world position goes to the grid through its turned parent.
+		REQUIRE(commands.Execute(context, "entity.moveTo", { { "entities", { UUIDToJson(loose.GetUUID()) } }, { "grid", 0.5 } }).Success);
+		const glm::vec3 looseWorld(scene.GetWorldTransform(loose)[3]);
+		CHECK(Near(looseWorld, glm::round(looseWorld * 2.0f) * 0.5f));
+		REQUIRE(context.Undo());
+		REQUIRE(context.Undo());
+		CHECK(Snapshot(context) == before);
+
+		for (const nlohmann::json& parameters : { nlohmann::json { { "entities", { UUIDToJson(other.GetUUID()) } } },
+				 nlohmann::json { { "entities", { UUIDToJson(other.GetUUID()) } }, { "grid", 0.5 }, { "position", { 1, 2, 3 } } },
+				 nlohmann::json { { "entities", { UUIDToJson(other.GetUUID()) } }, { "grid", 0.0 } },
+				 nlohmann::json { { "entities", { UUIDToJson(other.GetUUID()) } }, { "grid", "half" } },
+				 nlohmann::json { { "entities", { UUIDToJson(other.GetUUID()) } }, { "grid", 0.5 }, { "keepOffsets", true } } })
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = commands.Execute(context, "entity.moveTo", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
+			CHECK(Snapshot(context) == before);
+		}
+	}
+
 	TEST_CASE("entity.moveTo moves each entity, or the group keeping its offsets, to a point in one undo step")
 	{
 		EditorContext context(EditorContextSpecification { false });
@@ -694,6 +752,60 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.ToSelected")->Enabled);
 		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.SelectionToCursor")->Enabled);
 		CHECK(UI::ItemProbe::Find("Viewport.CursorMenu.ToOrigin")->Enabled);
+	}
+
+	TEST_CASE("Shift+S's Cursor to Grid, Selection to Grid and Selection to Active move the cursor and the selection exactly")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		context.GetViewport().GetToolSettings().TranslateSnap = 0.5f;
+		const nlohmann::json cube = UUIDToJson(rig.GetCube());
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
+
+		rig.GetEditor().Run("viewport.setCursor", { { "position", { 1.3, 0.2, -2.8 } } });
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.ToGrid");
+		CHECK(context.GetSceneCursor().Position == glm::vec3(1.5f, 0.0f, -3.0f));
+		CHECK(context.GetUndoStack().GetHistory().empty());
+
+		// Two entities off the grid, the cube active: Selection to Grid puts each origin on its own grid point, one step.
+		const nlohmann::json other = rig.GetEditor().Run("entity.create", { { "name", "Other" },
+			{ "components", { { "Transform", { { "Translation", { 4.1, 0.7, -1.3 } } } } } } });
+		const UUID otherId = *UUIDFromJson(other["id"]);
+		Entity cubeEntity = context.GetActiveScene()->GetEntityByUUID(rig.GetCube());
+		cubeEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.2f, 1.3f, 0.6f);
+		cubeEntity.MarkModified<TransformComponent>();
+		rig.GetEditor().Run("selection.set", { { "entities", { other["id"], cube } } });
+		REQUIRE(context.GetPrimarySelection().GetUUID() == rig.GetCube());
+		context.GetUndoStack().Clear();
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.SelectionToGrid");
+		Entity otherEntity = context.GetActiveScene()->GetEntityByUUID(otherId);
+		CHECK(otherEntity.GetComponent<TransformComponent>().Translation == glm::vec3(4.0f, 0.5f, -1.5f));
+		CHECK(cubeEntity.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 1.5f, 0.5f));
+		REQUIRE(context.GetUndoStack().GetHistory().size() == 1);
+		REQUIRE(context.Undo());
+		CHECK(cubeEntity.GetComponent<TransformComponent>().Translation == glm::vec3(0.2f, 1.3f, 0.6f));
+
+		// Selection to Active: the others to the active entity's origin; the active one stays.
+		context.GetUndoStack().Clear();
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
+		rig.OpenMenu();
+		rig.ClickMenuItem("Viewport.CursorMenu.SelectionToActive");
+		CHECK(Near(otherEntity.GetComponent<TransformComponent>().Translation, glm::vec3(0.2f, 1.3f, 0.6f)));
+		CHECK(cubeEntity.GetComponent<TransformComponent>().Translation == glm::vec3(0.2f, 1.3f, 0.6f));
+		REQUIRE(context.GetUndoStack().GetHistory().size() == 1);
+		CHECK(context.GetUndoStack().GetHistory()[0] == "Move 'Other'");
+
+		// One entity selected: nothing else to bring to it.
+		rig.GetEditor().Run("selection.set", { { "entities", { cube } } });
+		rig.MoveMouse(rig.ToScreen(rig.GetTarget() + glm::vec3(5.0f, 0.0f, 0.0f)));
+		rig.OpenMenu();
+		REQUIRE(UI::ItemProbe::Find("Viewport.CursorMenu.SelectionToActive").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.CursorMenu.SelectionToActive")->Enabled);
+		CHECK(UI::ItemProbe::Find("Viewport.CursorMenu.SelectionToGrid")->Enabled);
+		CHECK(UI::ItemProbe::Find("Viewport.CursorMenu.ToGrid")->Enabled);
 	}
 
 	TEST_CASE("The toolbar's 3D Cursor pivot: S X 2 Enter doubles the cube along X around the cursor a Shift+right click placed")

@@ -82,10 +82,12 @@ over a dark outline.
   with the right button down still flies the camera, faster with Shift, and places nothing.
 - **Shift+S** opens its menu (and shows the cursor, at the world origin until you place it); while you fly it is the
   fast backward flight instead: **Cursor to Selected** (the middle of the selected entities' origins), **Cursor to
-  Active** (the active entity's origin and rotation), **Cursor to World Origin**, **Selection to Cursor** (each selected
-  entity's origin goes to the cursor) and **Selection to Cursor (Keep Offset)** (the selection moves together, its
-  middle onto the cursor). Moving the selection is one undo step; the cursor itself is part of the view, never an undo
-  step: each scene keeps its own, also when the project opens again.
+  Active** (the active entity's origin and rotation), **Cursor to World Origin**, **Cursor to Grid** (the nearest point of
+  the grid moves snap to: the toolbar's move step), **Selection to Cursor** (each selected entity's origin goes to the
+  cursor), **Selection to Cursor (Keep Offset)** (the selection moves together, its middle onto the cursor), **Selection
+  to Grid** (each selected entity's origin to its nearest grid point) and **Selection to Active** (the other selected
+  entities to the active one's origin). Moving the selection is one undo step; the cursor itself is part of the view,
+  never an undo step: each scene keeps its own, also when the project opens again.
 - While it shows, what **Shift+A** and the Create menus add sits on it, and the toolbar's pivot can be the **3D
   Cursor**: turning and scaling then happen around it, so a beam scaled with the cursor on one end keeps that end in
   place.
