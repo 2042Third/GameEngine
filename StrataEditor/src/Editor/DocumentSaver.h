@@ -34,10 +34,17 @@ namespace Strata
 		// What of the request's snapshot the document holds and how it is written (kind, entity subset, settings, name).
 		SceneWriteOptions Write;
 		// Bytes written as they are instead of the snapshot's entities: a small engine-native document made on the main thread
-		// (a World document's refreshed index), validated by its type's loader on the writing job.
+		// (a World document's refreshed index, an asset edit's document), validated by its type's loader on the writing job.
 		std::optional<std::string> Document;
 		// Loaded copies of the asset take the written version once it is published.
 		bool Reload = false;
+	};
+
+	// What a save request is for: requests merge only with queued requests of their own kind (DocumentSaver).
+	enum class DocumentSaveKind : uint8_t
+	{
+		Scene = 0, // The edited scene's save: its document, a world's cells and its index (a save point of the scene's history)
+		AssetEdit  // An edit of an asset's document, or its undo or redo (AssetEdit::SaveDocument): one item with its bytes
 	};
 
 	struct DocumentSaveRequest
@@ -50,6 +57,7 @@ namespace Strata
 		// the owner marks saved when the request is done (DocumentSaveStatus::SavePoint).
 		UndoStack::SavePoint SavePoint;
 		std::string Label; // What the person sees ("World1M")
+		DocumentSaveKind Kind = DocumentSaveKind::Scene;
 	};
 
 	enum class DocumentSaveState : uint8_t
@@ -95,8 +103,9 @@ namespace Strata
 		bool IsFinished() const { return State == DocumentSaveState::Done || State == DocumentSaveState::Failed; }
 	};
 
-	// The editor's one path for saving engine-native documents in the background (scene.save, a world's cells), so that
-	// saving never holds a frame: the main thread only takes a snapshot; serializing (SceneDocumentWriter), scanning the
+	// The editor's one path for saving engine-native documents in the background (scene.save, a world's cells, and the
+	// documents of asset edits: AssetEdit::SaveDocument), so that saving never holds a frame: the main thread only takes a
+	// snapshot (or, for an asset edit, makes the document's bytes); serializing (SceneDocumentWriter), scanning the
 	// references, hashing and writing run on a background job; Update publishes the result on the main thread in one cheap
 	// step (EditorAssetManager::PublishWrittenDocument: no document is read or validated again, the writer being the
 	// engine's own).
@@ -105,8 +114,9 @@ namespace Strata
 	// next to its target through AtomicFileWriter and replaces it under the asset manager's exclusive file lock
 	// (DocumentWriteClaim::Commit, which also writes a new asset's .meta and the import record). Items fail independently
 	// (each file is atomic); the request fails when any did, naming them. One request writes at a time and the others
-	// queue; a queued request for the same documents (the same assets) is replaced by a newer one, whose snapshot is written
-	// for both (so repeated saves never hold two snapshots of a large scene), and both completions get its status.
+	// queue; a queued request for the same documents (the same assets) and of the same kind (DocumentSaveKind) is replaced
+	// by a newer one, whose snapshot or bytes are written for both (so repeated saves never hold two snapshots of a large
+	// scene, and a drag that saves every frame keeps at most one request queued), and both completions get its status.
 	//
 	// Main thread, but for the work on the background job. Requests use the asset manager set when they were submitted.
 	class DocumentSaver
@@ -145,6 +155,8 @@ namespace Strata
 		bool IsBusy() const { return m_Running != nullptr || !m_Queue.empty(); }
 		// Whether a request that did not end writes this asset.
 		bool IsSaving(AssetHandle asset) const;
+		// Whether a request of this kind did not end.
+		bool IsSaving(DocumentSaveKind kind) const;
 		// The bytes the newest request that did not end writes for the asset (its item's Document): what its file will hold.
 		// Null when no request writes it, or when the newest writes it from a snapshot (IsSaving tells them apart).
 		const std::string* FindPendingDocument(AssetHandle asset) const;
