@@ -811,7 +811,6 @@ TEST_SUITE("GPU.VFX.Render")
 		SceneTestAssets assets;
 		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
 		ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) } }));
-		particles.Add(glm::vec3(0.0f), 1.0f, glm::vec4(1.0f));
 		// 60 m away in six steps: its bounds there are far out of the view, its particle still in the middle of it.
 		for (uint64_t step = 2; step <= 7; step++)
 		{
@@ -820,6 +819,10 @@ TEST_SUITE("GPU.VFX.Render")
 			REQUIRE(particles.World->SetPose(particles.Instance, pose));
 			particles.World->Step(step, c_FixtureStep, ResolveOnly(c_FixtureEffect, particles.Asset));
 		}
+		// Added after the moves: world-space particles are kept relative to the instance's origin, which follows the effect
+		// (the simulation shifts them by GPUInstance::OriginShift every step), so the particle left at the world's origin is
+		// 60 m behind the latest origin.
+		particles.Add(glm::vec3(0.0f), 1.0f, glm::vec4(1.0f));
 		ScopedSimulation simulation(particles.Simulation);
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_Size, c_Size);

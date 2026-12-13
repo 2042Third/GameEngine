@@ -601,6 +601,24 @@ TEST_SUITE("Editor.UI.VFX")
 		CHECK(editor.Context().GetInspectedAsset() == *UUIDFromJson(added["asset"]));
 	}
 
+	TEST_CASE("The Inspector shows a Particle System, whose Effect row opens the effect in the Asset tab")
+	{
+		VFXEditor rig("UIVFXInspectorEdit", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const nlohmann::json added = editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" } });
+		const UUID entity = *UUIDFromJson(added["id"]);
+		editor.Context().Select(entity);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit").has_value(); }));
+		CHECK(UI::ItemProbe::Find("Inspector.ParticleSystem.SimulationSpeed").has_value());
+		CHECK(UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit")->Enabled);
+		REQUIRE(editor.Click("Inspector.ParticleSystem.Effect.Edit"));
+		CHECK(editor.Context().GetInspectedAsset() == *UUIDFromJson(added["asset"]));
+
+		// Without an effect there is nothing to open.
+		editor.Run("component.set", { { "entities", { UUIDToJson(entity) } }, { "component", "ParticleSystem" }, { "values", { { "Effect", nullptr } } } });
+		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit")->Enabled; }));
+	}
+
 	TEST_CASE("The curve editor zooms, pans and frames its view, and the mode menu's presets shape the curve")
 	{
 		VFXEditor rig("UIVFXCurveView", c_Large);

@@ -14,11 +14,13 @@
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Scene/Scene.h"
+#include "Strata/VFX/ParticleSimulation.h"
 #include "Strata/VFX/ParticleSort.h"
 #include "Strata/VFX/ParticleWorld.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace Strata
 {
@@ -176,6 +178,23 @@ namespace Strata
 
 	ParticleRenderer::~ParticleRenderer() = default;
 
+	const ParticleGPU::ParticleSceneBuffers* ParticleRenderer::SimulateOnGPU(nvrhi::ICommandList* commandList, uint32_t& outSimulatedSteps)
+	{
+		outSimulatedSteps = 0;
+		if (!m_SceneGPU)
+			m_SceneGPU = ParticleSceneGPU::Acquire(m_Device, *m_World);
+		if (!m_SceneGPU)
+			return nullptr;
+		// Every renderer of the world asks; only the first of a frame finds steps the GPU has not simulated.
+		if (m_SceneGPU->Simulate(commandList, *m_World))
+		{
+			const ParticleSimulation::FramePlan& plan = m_SceneGPU->GetLastPlan();
+			outSimulatedSteps = static_cast<uint32_t>(std::min<uint64_t>(plan.Steps.size() + plan.MissedSteps, std::numeric_limits<uint32_t>::max()));
+		}
+		m_SceneBuffers = m_SceneGPU->GetBuffers();
+		return m_SceneBuffers.PoolCapacity > 0 ? &m_SceneBuffers : nullptr;
+	}
+
 	const ParticleRenderer::ResolvedTexture* ParticleRenderer::ResolveTexture(AssetHandle handle, float pixelSize, float cells)
 	{
 		for (ResolvedTexture& texture : m_Textures)
@@ -230,11 +249,19 @@ namespace Strata
 		m_Drawing = false;
 		m_Stats = {};
 		PollReadbacks();
-		if (!m_Valid || !s_Simulation || !frame.EffectScene)
+		if (!m_Valid || !frame.EffectScene)
+		{
+			m_SceneGPU = nullptr;
 			return false;
+		}
 		ParticleWorld* world = ParticleWorld::Find(*frame.EffectScene);
+		if (!world || (m_SceneGPU && m_SceneGPU->GetWorldID() != world->GetID()))
+			m_SceneGPU = nullptr;
 		if (!world || world->GetInstanceCount() == 0)
+		{
+			m_SceneGPU = nullptr;
 			return false;
+		}
 		world->RequestDensity(frame.DeviceFrame, frame.EffectsDensity);
 		const ParticleStepRecord* record = world->FindStep(world->GetLatestStep());
 		if (!record || record->Instances.empty())
@@ -498,12 +525,14 @@ namespace Strata
 		ST_PROFILE_FUNCTION();
 		const bool drawing = m_Drawing;
 		m_Drawing = false;
-		if (!m_Prepared || !s_Simulation)
+		if (!m_Prepared)
 			return;
 		if (m_Frame.GPUTimer)
 			m_Frame.GPUTimer->Next(GetEffectsStage());
 		uint32_t simulatedSteps = 0;
-		const ParticleGPU::ParticleSceneBuffers* buffers = s_Simulation->Simulate(*m_Frame.EffectScene, *m_World, m_Frame.DeviceFrame, commandList, simulatedSteps);
+		const ParticleGPU::ParticleSceneBuffers* buffers = s_Simulation
+			? s_Simulation->Simulate(*m_Frame.EffectScene, *m_World, m_Frame.DeviceFrame, commandList, simulatedSteps)
+			: SimulateOnGPU(commandList, simulatedSteps);
 		m_Stats.SimulatedSteps += simulatedSteps;
 		if (!drawing || !buffers || buffers->PoolCapacity == 0 || !buffers->Particles || !buffers->Emitters || !buffers->Params || !buffers->Instances
 			|| !buffers->Curves || !buffers->Parameters)

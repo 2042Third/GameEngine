@@ -1,6 +1,8 @@
 #include "UI/ComponentDrawers.h"
 
+#include "Editor/EditorContext.h"
 #include "UI/EditorActions.h"
+#include "UI/Icons.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Widgets.h"
 
@@ -12,9 +14,11 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/VFX/VFXComponents.h>
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <array>
 #include <map>
@@ -67,6 +71,7 @@ namespace Strata::UI
 				drawers[joint]["BodyA"] = &DrawJointBody;
 				drawers[joint]["BodyB"] = &DrawJointBody;
 			}
+			drawers[entt::type_id<ParticleSystemComponent>().hash()]["Effect"] = &DrawParticleEffect;
 			return drawers;
 		}
 
@@ -198,6 +203,38 @@ namespace Strata::UI
 			RunEditorCommand(context, row.Commands, "component.set", { { "entities", EntitiesToJson(row.Entities) }, { "component", row.Info.Name },
 				{ "values", { { row.Property.Name, chosen } } } });
 		}
+		return true;
+	}
+
+	bool DrawParticleEffect(EditorContext& context, const PropertyDrawContext& row)
+	{
+		const UUID* effect = std::get_if<UUID>(&row.Value);
+		if (row.Entities.empty() || !effect)
+			return false;
+		Scene& scene = *row.Entities.front().GetScene();
+		const ImGuiStyle& style = ImGui::GetStyle();
+		PropertyWidgetOptions options;
+		options.Mixed = row.Mixed;
+		options.ProbeKey = row.ProbeKey;
+		options.TrailingWidth = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
+		PropertyValue value = row.Value;
+		ImGui::BeginDisabled(row.Disabled);
+		const PropertyEditResult result = DrawPropertyWidget(row.Property, value, scene, options);
+		ImGui::EndDisabled();
+		if (result.Changed)
+		{
+			RunEditorCommand(context, row.Commands, "component.set", { { "entities", EntitiesToJson(row.Entities) }, { "component", row.Info.Name },
+				{ "values", { { row.Property.Name, PropertyValueToJson(row.Property, value) } } } });
+		}
+
+		// Edit opens the one effect the selection plays; reading it is no edit, so the row being read-only (playing, a prefab's
+		// locked row) leaves it on.
+		const bool editable = !row.Mixed && effect->IsValid();
+		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+		const std::string editId = fmt::format("{}.Edit", row.ProbeKey);
+		const char* tooltip = editable ? "Edit the effect in the Asset tab" : (row.Mixed ? "The selected entities play different effects" : "No effect to edit");
+		if (IconButton(editId.c_str(), Icons::Pencil, tooltip, editable))
+			context.SetInspectedAsset(*effect);
 		return true;
 	}
 

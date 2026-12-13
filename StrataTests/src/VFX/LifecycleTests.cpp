@@ -781,11 +781,11 @@ TEST_SUITE("VFX.System")
 		CHECK(warnings[0].find("Smokiness") != std::string::npos);
 	}
 
-	TEST_CASE("The ParticleSystem component stays hidden from editing until effects draw")
+	TEST_CASE("The ParticleSystem component is edited like any other, now that effects draw")
 	{
 		const ComponentInfo* info = ComponentRegistry::Find("ParticleSystem");
 		REQUIRE(info);
-		CHECK(HasFlag(info->Flags, ComponentFlags::Hidden));
+		CHECK_FALSE(HasFlag(info->Flags, ComponentFlags::Hidden));
 		CHECK_FALSE(HasFlag(info->Flags, ComponentFlags::NoSerialize));
 		CHECK_FALSE(info->Description.empty());
 	}

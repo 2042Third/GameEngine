@@ -3984,8 +3984,10 @@ the simulation, the renderer, the editor and scripts build on.
   order, a pass's real work in the frame, probe captures, two renderers and two passes, and that a no-op pass leaves
   the image unchanged).
 - **Particle rendering** is `ParticleRenderer` (`VFX/ParticleRenderer.*`), the effect pass `RegisterVFXModule` registers
-  ("VFX.Particles"). The GPU simulation hands it the scene's buffers through `IParticleSimulation`
-  (`ParticleRenderer::SetSimulation`; without one nothing draws). `ParticleSceneBuffers::Instances` is indexed by
+  ("VFX.Particles"). Each renderer holds the world's `ParticleSceneGPU` (`Acquire`: one per world and device, shared by
+  the world's renderers, dropped by a renderer whose scene has no effects) and brings it to the world's latest step in
+  `RecordCompute`: the first view of a frame simulates, the others find nothing to do. Tests can lend a pool they filled
+  instead (`IParticleSimulation`, `ParticleRenderer::SetSimulation`). `ParticleSceneBuffers::Instances` is indexed by
   `GPUInstance::Index` (the slot `GPUEmitter::Instance` names; `InstanceCount` the highest slot plus one), and local-space
   particles are relative to the effect's position, in its frame (rotation and scale). Per view:
   - `Prepare` culls instances on the CPU against the unjittered frustum and the component's `CullDistance` (else the
@@ -4044,11 +4046,14 @@ the simulation, the renderer, the editor and scripts build on.
   announced as destroyed loses its instance at once and answers without a reason (it gets one again at the next step
   should it survive); after `OnRuntimeStop` every call fails without a reason. `SpawnDecal` fails and `ClearDecals` does
   nothing until a renderer keeps transient decals. Tests: `VFX.Control`, `Scripting.Effects`.
-- **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
-  Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
-  renderer's pass and the effect editor. Until then the `vfx.*` commands and placement add the component directly (the
-  component commands refuse hidden ones). Names: the component is a "Particle System" (it plays an effect), the asset a "Particle Effect" in
-  asset pickers and the Streaming panel's "Effect" group; documents are `.stparticles`.
+- **End to end.** The Effects system (Play, Simulate) or the editor's preview (edited scenes) steps the scene's world;
+  every view's particle pass simulates it on the GPU and draws it. `GPU.VFX.EndToEnd` checks the whole path: one
+  simulation a frame for every view and the same image in each, the same image run after run and for any grouping of
+  steps into frames, local-space particles following their entity while world-space ones stay, and a preview's seek
+  drawing the same image every time; `GPU.FeatureTest` runs the feature scene and checks that its effects are
+  simulated, drawn and given colliders. Names: the component is a "Particle System" (it plays an effect; the Inspector's
+  Effect row has an Edit button that opens the effect editor), the asset a "Particle Effect" in asset pickers and the
+  Streaming panel's "Effect" group; documents are `.stparticles`.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.

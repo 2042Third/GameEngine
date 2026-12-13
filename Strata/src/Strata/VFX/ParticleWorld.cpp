@@ -33,8 +33,6 @@ namespace Strata
 		std::vector<ParticleParameter> Parameters;
 		std::vector<std::string> EmitterNames; // For errors
 		uint32_t CollisionLayers = 0;          // The layers its enabled emitters' Colliders collide with (0: none collides)
-		glm::vec3 BoundsCenter = glm::vec3(0.0f);
-		glm::vec3 BoundsExtents = glm::vec3(0.0f);
 	};
 
 	namespace
@@ -760,8 +758,6 @@ namespace Strata
 				&& (params.Collision.Flags & ParticleGPU::c_CollisionPrimitives))
 				bound->CollisionLayers |= params.Collision.LayerMask;
 		}
-		bound->BoundsCenter = asset->GetData().BoundsCenter;
-		bound->BoundsExtents = asset->GetData().BoundsExtents;
 		constexpr uint32_t c_TableLimit = 1u << 24;
 		if (emitterCount > 0)
 		{

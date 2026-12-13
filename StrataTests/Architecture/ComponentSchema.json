@@ -6279,7 +6279,7 @@
 			"Description": "Plays a particle effect (.stparticles) at the entity: fire, smoke, sparks, dust. Its particles are not entities",
 			"DisplayName": "Particle System",
 			"Extra": false,
-			"Flags": 1,
+			"Flags": 0,
 			"Name": "ParticleSystem",
 			"Properties": [
 				{

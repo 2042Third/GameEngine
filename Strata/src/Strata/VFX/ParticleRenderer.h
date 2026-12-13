@@ -22,9 +22,10 @@ namespace Strata
 	class ParticleWorld;
 	class Scene;
 
-	// Where a scene's particles live on the GPU (ParticleGPU::ParticleSceneBuffers): the GPU simulation brings a scene's pool
-	// to its world's latest step and lends its buffers to the renderers that draw the scene. V1's simulation implements it; the
-	// renderer's tests lend a pool they filled. Main thread.
+	// Where a scene's particles live on the GPU (ParticleGPU::ParticleSceneBuffers): a simulation brings a scene's pool to its
+	// world's latest step and lends its buffers to the renderers that draw the scene. Renderers simulate through
+	// ParticleSceneGPU unless one is set (ParticleRenderer::SetSimulation): the renderer's tests lend a pool they filled.
+	// Main thread.
 	class IParticleSimulation
 	{
 	public:
@@ -42,8 +43,9 @@ namespace Strata
 	// instance's cull distance and textures), keyed by depth under their emitter's sort bias, sorted stably on the GPU
 	// (ParticleSort), lit and fogged per particle (VFX/ParticleLight.comp). In GPU.EffectsDraw: one indirect draw of every
 	// drawn particle of the view, far first, premultiplied into the HDR target after the blended submeshes. Scenes without
-	// instances cost a check; nothing is drawn without a simulation (SetSimulation) or in the lighting views that replace the
-	// image's light.
+	// instances cost a check; the scene's particles are simulated through the world's ParticleSceneGPU, shared by the world's
+	// renderers (or the simulation SetSimulation set), and nothing is drawn in the lighting views that replace the image's
+	// light.
 	class ParticleRenderer final : public ISceneEffectPass
 	{
 	public:
@@ -63,7 +65,8 @@ namespace Strata
 		void DrawTranslucent(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer) override;
 		void ContributeStats(SceneEffectStats& stats) override;
 
-		// The simulation every renderer draws from (null: none, nothing is drawn). The caller keeps it alive while set.
+		// A simulation every renderer draws from instead of the GPU simulation (null: ParticleSceneGPU again). The caller keeps it
+		// alive while set (tests).
 		static void SetSimulation(IParticleSimulation* simulation);
 
 	private:
@@ -121,6 +124,9 @@ namespace Strata
 		bool EnsureBindingSets(const ParticleGPU::ParticleSceneBuffers& buffers);
 		nvrhi::IGraphicsPipeline* GetDrawPipeline(nvrhi::IFramebuffer* framebuffer);
 		void PollReadbacks();
+		// Brings the world's ParticleSceneGPU to its latest step (the first renderer of a frame does the work) and returns its
+		// buffers; null while it holds no particles.
+		const ParticleGPU::ParticleSceneBuffers* SimulateOnGPU(nvrhi::ICommandList* commandList, uint32_t& outSimulatedSteps);
 
 	private:
 		std::string m_DebugName;
@@ -169,6 +175,11 @@ namespace Strata
 		std::array<ReadbackState, 3> m_ReadbackStates {};
 		uint32_t m_AliveParticles = 0;
 		uint32_t m_DrawnParticles = 0;
+
+		// The GPU state of the world this renderer draws (shared with the world's other renderers; dropped when the scene has no
+		// effects, so that a renderer holds no pool it does not draw).
+		Ref<ParticleSceneGPU> m_SceneGPU;
+		ParticleGPU::ParticleSceneBuffers m_SceneBuffers;
 
 		// The frame between Prepare and DrawTranslucent.
 		SceneEffectFrame m_Frame;

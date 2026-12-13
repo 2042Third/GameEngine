@@ -10,13 +10,10 @@ namespace Strata
 
 	void RegisterVFXComponents()
 	{
-		// Hidden (not in the Inspector, Add Component or the entity commands) until particles are drawn and edited: the effect
-		// integration (VI) removes the flag with the renderer's pass and the effect editor. Scenes keep it either way.
 		ComponentRegistry::Register<ParticleSystemComponent>("ParticleSystem")
 			.DisplayName("Particle System")
 			.Category("Effects")
 			.Description("Plays a particle effect (.stparticles) at the entity: fire, smoke, sparks, dust. Its particles are not entities")
-			.Flags(ComponentFlags::Hidden)
 			.AssetProperty("Effect", &ParticleSystemComponent::Effect, AssetType::ParticleSystem, { .Tooltip = "The particle effect it plays (.stparticles)" })
 			.Property("PlayOnStart", &ParticleSystemComponent::PlayOnStart,
 				WithTooltip({}, "Plays when the scene starts running, and again when its entity is activated after the effect finished"))
