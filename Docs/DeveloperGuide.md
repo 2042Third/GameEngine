@@ -3379,6 +3379,28 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   Strata's part of the step 0.426 ms against 0.439 ms and 2.935 ms against 2.894 ms, within the runs' spread).
   `Perf.Physics.JointGrid10k` (provisional) hangs 10,000 balls on 19,900 ball joints: a 2.6-3.4 ms step, box3d's solver
   most of it, Strata's part 0.51-0.61 ms (synchronization and write-back of the 10,000 awake bodies, as for any bodies).
+- **In the editor** (Manual: [Physics](Manual/Physics.md), "Joints"; the Manual writes "physics joint" against "skeleton
+  joint"). The components are in the Add Component menu's "Physics > Joints" group. `Physics/PhysicsJointSetup.h`
+  resolves what a joint connects as physics will, without a running world (`DescribeJointSetup`: the bodies, whether Body
+  B is implicit, the problem physics would report, in its words without the name; `FindPhysicsBodyOwner` mirrors
+  `PhysicsWorld`'s owner lookup: change both). **`physics.connect`** (`Editor/Commands/PhysicsCommands.cpp`, Edit, one
+  undo step; the `world` toolset) is Blender's Connect: each listed body gets a joint to the active one (or the world,
+  alone), a new child of the body it holds named after its type, at the pivot (`MedianPoint` between the two bodies,
+  `ActiveElement`, `Cursor`, or a point; a chain takes the first two) and world-aligned unless `rotation` is given;
+  `pattern: "Chain"` joins them from the active body, each to the nearest of those left. It refuses entities without a
+  body, one body twice and pairs without a dynamic body before changing anything. **`physics.jointState`** (Query,
+  results follow the session) answers the setup of each joint and, while running, `IJointControl::GetJointState`;
+  **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game only. The UI calls them:
+  `Panels/JointConnectMenu` draws Connect and Connect as Chain in the Scene view's context menu and the Entity menu
+  (selection order, the primary active, the toolbar's pivot: Cursor for Cursor, ActiveElement, else MedianPoint), then
+  selects the joints with the move gizmo; `ViewportConnectMenuTool` opens it on the keymap's `viewport.connectMenu`
+  (unbound in both presets, as Blender's menus-only Connect). `UI/JointDrawers.cpp` draws a joint's Inspector:
+  `DrawJointBody` says what an empty body stands for (`PropertyWidgetOptions::NoneLabel`: "World", "Door (parent)"),
+  with Select and, on Body A, Swap (one `component.set`); `DrawPhysicsJoint` shows the setup problem while editing and,
+  while running, the state, coordinate, speed, force and torque with Break or Repair (component drawers receive the
+  command registry). The Hierarchy's icon tells the type (`UI/EntityIcons.cpp`), and a view's `ViewportSettings::ShowJoints`
+  (view menu "Joints", `viewport.setSettings {joints}`) feeds `SceneGizmoSettings::Joints`. Tests: `Editor.Commands`
+  (`EditorJointCommandTests.cpp`), `Editor.UI.Daily.Joints`, the feature commands' `physics.connect` step.
 - **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
   colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
   it lowered; the collider gizmos show the moved center (a point and a line from the body's origin). Properties added to a
@@ -5417,10 +5439,10 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   rendered), when play stops or starts, or when the step already ran, and refuses the parameters of rendered captures.
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
-  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
+  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, joints, stats, previewLighting, gameUI, gizmo, space,
   pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
-  collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
+  collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at
   the project's, "Quality settings").
 
