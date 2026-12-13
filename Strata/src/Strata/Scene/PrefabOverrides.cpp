@@ -173,9 +173,17 @@ namespace Strata
 			const PropertyInfo* propertyInfo = info->FindProperty(property);
 			if (!propertyInfo || !propertyInfo->Getter)
 				return false;
-			const Scope<ComponentValueArray> defaults = info->CreateValueArray();
-			const size_t index = defaults->AppendDefault();
-			return PropertyValueToJson(*propertyInfo, propertyInfo->GetValue(defaults->At(index))) == value;
+			// Kept per property (registrations live as long as the process): override upkeep compares every instance of an older
+			// prefab on every edit step, and a default needs a component made and serialized.
+			thread_local std::unordered_map<const PropertyInfo*, nlohmann::json> t_DefaultValues;
+			auto it = t_DefaultValues.find(propertyInfo);
+			if (it == t_DefaultValues.end())
+			{
+				const Scope<ComponentValueArray> defaults = info->CreateValueArray();
+				const size_t index = defaults->AppendDefault();
+				it = t_DefaultValues.emplace(propertyInfo, PropertyValueToJson(*propertyInfo, propertyInfo->GetValue(defaults->At(index)))).first;
+			}
+			return it->second == value;
 		}
 
 		void CompareComponents(UUID entity, bool root, const nlohmann::json& templateComponents, const nlohmann::json& instanceComponents,
