@@ -48,10 +48,10 @@
 			0.0,
 			0.0
 		],
-		"UVProjection": "BoxWorld",
+		"UVProjection": "Mesh",
 		"UVTiling": [
-			0.5,
-			0.5
+			10.0,
+			10.0
 		],
 		"Unlit": false
 	},
