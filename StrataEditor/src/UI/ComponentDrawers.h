@@ -43,11 +43,11 @@ namespace Strata
 			std::function<void(std::span<const std::string_view> properties, std::string_view probeKey)> DrawMenu;
 		};
 
-		// Draws what a component's generic property rows cannot show (the UIRect's anchor presets and margins): called by the
-		// Inspector once per drawn component, above its properties, for the selected entities that all have it. `overrides`
-		// is null outside a prefab instance.
-		using ComponentDrawer = std::function<void(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info,
-			const ComponentDrawOverrides* overrides, ComponentDrawResult& result)>;
+		// Draws what a component's generic property rows cannot show (the UIRect's anchor presets and margins, a joint's live
+		// state): called by the Inspector once per drawn component, above its properties, for the selected entities that all
+		// have it, with the commands its edits run. `overrides` is null outside a prefab instance.
+		using ComponentDrawer = std::function<void(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities,
+			const ComponentInfo& info, const ComponentDrawOverrides* overrides, ComponentDrawResult& result)>;
 
 		// The drawers by component type (ComponentInfo::TypeId): the editor's own (the UIRect's) and those registered later.
 		class ComponentDrawers
@@ -55,8 +55,8 @@ namespace Strata
 		public:
 			static void Register(entt::id_type type, ComponentDrawer drawer);
 			// Draws the component's drawer, if it has one. Returns whether it had.
-			static bool Draw(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const ComponentDrawOverrides* overrides,
-				ComponentDrawResult& result);
+			static bool Draw(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
+				const ComponentDrawOverrides* overrides, ComponentDrawResult& result);
 		};
 
 		// One property's row that a property drawer draws the value of: the Inspector draws its label (with the prefab override
@@ -102,8 +102,20 @@ namespace Strata
 		// toggles, and the rect in pixels at the game's screen. While the selection stretches along an axis it places the
 		// rect per axis instead of the generic Position and Size rows: Left and Right (Top and Bottom) margins along a
 		// stretched axis, the position and width (height) along the other; those rows show the overrides of Position and Size.
-		void DrawUIRect(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const ComponentDrawOverrides* overrides,
-			ComponentDrawResult& result);
+		void DrawUIRect(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
+			const ComponentDrawOverrides* overrides, ComponentDrawResult& result);
+
+		// The physics joints' drawer (Physics > Joints, UI/JointDrawers.cpp), for one selected joint: while the scene runs, its
+		// live state (Active, Waiting, Broken or Disabled), its coordinate along its main axis and speed, the force and torque it
+		// holds, and Break or Repair (physics.breakJoint, physics.repairJoint: the running game only); while editing, a warning
+		// when physics would not simulate it as it is set up (DescribeJointSetup), with the fix.
+		void DrawPhysicsJoint(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
+			const ComponentDrawOverrides* overrides, ComponentDrawResult& result);
+
+		// A joint's Body A or Body B for one joint: the entity picker saying what an empty reference stands for ("World"; Body B:
+		// "Door (parent)", the body physics takes), a button that selects the entity named (or the body an empty Body B stands
+		// for), and on Body A's row a Swap button (one component.set). Left to the generic row for several joints or mixed values.
+		bool DrawJointBody(EditorContext& context, const PropertyDrawContext& row);
 
 	}
 

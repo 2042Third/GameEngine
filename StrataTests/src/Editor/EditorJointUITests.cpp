@@ -211,4 +211,83 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		// Alone, the door hangs from the world.
 		CHECK_FALSE(joint.GetComponent<SliderJointComponent>().BodyA.IsValid());
 	}
+
+	TEST_CASE("A joint's Inspector names the bodies physics takes, selects them and swaps them in one step")
+	{
+		JointEditor editor;
+		EditorContext& context = editor.Context();
+		const nlohmann::json connected = editor.Run("physics.connect", { { "entities", { UUIDToJson(editor.Door) } }, { "type", "Hinge" } });
+		const UUID joint = *UUIDFromJson(connected["id"]);
+		context.SetSelection({ joint });
+		editor.Frames(3);
+		// Empty Body A is the world; empty Body B is the body above, the door.
+		CHECK(editor.Probe("Inspector.HingeJoint.BodyA").Text == "World");
+		CHECK(editor.Probe("Inspector.HingeJoint.BodyB").Text == "Door (parent)");
+		CHECK_FALSE(editor.Probe("Inspector.HingeJoint.BodyA.Select").Enabled);
+		CHECK_FALSE(editor.Probe("Inspector.HingeJoint.BodyA.Swap").Enabled);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.HingeJoint.Problem").has_value());
+		REQUIRE(editor.Probe("Inspector.HingeJoint.BodyB.Select").Enabled);
+
+		// Hung from the frame instead: Swap makes the door Body A and the frame Body B, one undo step.
+		editor.Run("component.set", { { "entities", { UUIDToJson(joint) } }, { "component", "HingeJoint" }, { "values", { { "BodyA", UUIDToJson(editor.Frame) } } } });
+		editor.Frames(2);
+		CHECK(editor.Probe("Inspector.HingeJoint.BodyA").Text == "Frame");
+		const size_t position = context.GetUndoStack().GetPosition();
+		REQUIRE(editor.Probe("Inspector.HingeJoint.BodyA.Swap").Enabled);
+		REQUIRE(editor.Click("Inspector.HingeJoint.BodyA.Swap"));
+		editor.Frames(2);
+		const HingeJointComponent& hinge = editor.Get(joint).GetComponent<HingeJointComponent>();
+		CHECK(hinge.BodyA == editor.Door);
+		CHECK(hinge.BodyB == editor.Frame);
+		CHECK(context.GetUndoStack().GetPosition() == position + 1);
+		CHECK(editor.Probe("Inspector.HingeJoint.BodyB").Text == "Frame");
+
+		// Select goes to the body the row names.
+		REQUIRE(editor.Click("Inspector.HingeJoint.BodyA.Select"));
+		editor.Frames(2);
+		CHECK(context.GetPrimarySelection().GetUUID() == editor.Door);
+	}
+
+	TEST_CASE("A joint physics would not simulate says why in its Inspector before anything runs")
+	{
+		JointEditor editor;
+		EditorContext& context = editor.Context();
+		const UUID marker = *UUIDFromJson(editor.Run("entity.create", { { "name", "Marker" } })["id"]);
+		const nlohmann::json connected = editor.Run("physics.connect", { { "entities", { UUIDToJson(editor.Door) } }, { "type", "Hinge" } });
+		const UUID joint = *UUIDFromJson(connected["id"]);
+		editor.Run("component.set", { { "entities", { UUIDToJson(joint) } }, { "component", "HingeJoint" }, { "values", { { "BodyA", UUIDToJson(marker) } } } });
+		context.SetSelection({ joint });
+		editor.Frames(3);
+		const UI::ItemProbe::Item problem = editor.Probe("Inspector.HingeJoint.Problem");
+		CHECK(problem.Text.find("Body A") != std::string::npos);
+		CHECK(problem.Text.find("Marker") != std::string::npos);
+	}
+
+	TEST_CASE("While the game runs a joint's Inspector shows its state and readings, and breaks and repairs it")
+	{
+		JointEditor editor;
+		EditorContext& context = editor.Context();
+		const nlohmann::json connected = editor.Run("physics.connect", { { "entities", { UUIDToJson(editor.Door) } }, { "type", "Hinge" },
+			{ "pivot", { 0.5, 1.0, 0.0 } } });
+		const UUID joint = *UUIDFromJson(connected["id"]);
+		editor.Run("play.start");
+		context.SetSelection({ joint });
+		editor.Frames(10);
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.State").Text == "Active");
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.Value").Text.ends_with("\xC2\xB0"));
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.Force").Text.ends_with(" N"));
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.Torque").Text.ends_with(" N\xC2\xB7m"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.HingeJoint.Live.Repair").has_value());
+
+		REQUIRE(editor.Click("Inspector.HingeJoint.Live.Break"));
+		editor.Frames(3);
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.State").Text == "Broken");
+		CHECK(editor.Run("physics.jointState", { { "entities", { UUIDToJson(joint) } } })["joints"][0]["running"]["state"] == "broken");
+		REQUIRE(editor.Click("Inspector.HingeJoint.Live.Repair"));
+		editor.Frames(3);
+		CHECK(editor.Probe("Inspector.HingeJoint.Live.State").Text == "Active");
+		editor.Run("play.stop");
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.HingeJoint.Live.State").has_value());
+	}
 }

@@ -1019,12 +1019,13 @@ namespace Strata
 
 		// The button of a reference (asset or entity): an icon and the referenced name on a field's surface, leaving room for
 		// the clear button after it (ClearButton). Returns true when clicked; drops are accepted by the caller on it.
-		bool ReferenceButton(const char* icon, std::string_view label, bool mixed, bool hasValue, std::string_view probeKey)
+		bool ReferenceButton(const char* icon, std::string_view label, bool mixed, bool hasValue, std::string_view probeKey, float trailingWidth)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const float clearWidth = ImGui::GetFrameHeight();
-			const float width = std::max(ImGui::GetContentRegionAvail().x - clearWidth - style.ItemInnerSpacing.x, ImGui::GetFrameHeight());
+			const float width = std::max(ImGui::GetContentRegionAvail().x - clearWidth - style.ItemInnerSpacing.x - std::max(trailingWidth, 0.0f),
+				ImGui::GetFrameHeight());
 			const bool clicked = ImGui::InvisibleButton("##Reference", ImVec2(width, ImGui::GetFrameHeight()));
 			const bool hovered = ImGui::IsItemHovered();
 			const ImVec2 min = ImGui::GetItemRectMin();
@@ -1069,7 +1070,7 @@ namespace Strata
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const AssetType type = handle.IsValid() ? AssetManager::GetAssetType(handle) : property.AssetFilter;
 			const std::string label = !handle.IsValid() && !options.NoneLabel.empty() ? std::string(options.NoneLabel) : GetAssetLabel(handle);
-			if (ReferenceButton(UI::GetAssetTypeIcon(type), label, options.Mixed, handle.IsValid(), options.ProbeKey))
+			if (ReferenceButton(UI::GetAssetTypeIcon(type), label, options.Mixed, handle.IsValid(), options.ProbeKey, options.TrailingWidth))
 				ImGui::OpenPopup("AssetPicker");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 			{
@@ -1190,8 +1191,9 @@ namespace Strata
 			PropertyEditResult result;
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const Entity entity = id.IsValid() ? scene.GetEntityByUUID(id) : Entity();
-			const std::string label = !id.IsValid() ? "None" : (entity ? entity.GetName() : fmt::format("Missing ({})", id.ToString()));
-			if (ReferenceButton(Icons::Box, label, options.Mixed, id.IsValid(), options.ProbeKey))
+			const std::string_view noneLabel = options.NoneLabel.empty() ? std::string_view("None") : options.NoneLabel;
+			const std::string label = !id.IsValid() ? std::string(noneLabel) : (entity ? entity.GetName() : fmt::format("Missing ({})", id.ToString()));
+			if (ReferenceButton(Icons::Box, label, options.Mixed, id.IsValid(), options.ProbeKey, options.TrailingWidth))
 				ImGui::OpenPopup("EntityPicker");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 				ImGui::SetTooltip("Click to choose an entity, or drag one here from the Hierarchy");
@@ -1246,7 +1248,7 @@ namespace Strata
 						{
 							ImGui::PushID(row);
 							const UUID choice = row == 0 ? UUID::Null() : s_Picker.Entities[static_cast<size_t>(row - 1)].first;
-							const std::string_view name = row == 0 ? std::string_view("None") : std::string_view(s_Picker.Entities[static_cast<size_t>(row - 1)].second);
+							const std::string_view name = row == 0 ? noneLabel : std::string_view(s_Picker.Entities[static_cast<size_t>(row - 1)].second);
 							if (PickerRow(row == 0 ? Icons::CircleSlash : Icons::Box, name.empty() ? std::string_view("(unnamed)") : name, {}, choice == id))
 							{
 								result.Changed = choice != id || options.Mixed;
