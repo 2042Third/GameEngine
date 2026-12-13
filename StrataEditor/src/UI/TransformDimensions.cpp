@@ -216,8 +216,10 @@ namespace Strata
 		{
 			// One entity that draws nothing itself, whose parts do (a group, a model's root): their size, read only, since a
 			// resize would stretch parts of every kind.
+			// An entity whose own mesh is still loading is no group: it waits for its mesh (m_Pending), measured again then.
 			const Entity entity = m_Entities.size() == 1 ? scene.GetEntityByUUID(m_Entities.front()) : Entity();
-			if (entity && !BoxResize::GetLocalBounds(scene, entity).IsValid())
+			bool rootPending = false;
+			if (entity && !BoxResize::GetLocalBounds(scene, entity, &rootPending).IsValid() && !rootPending)
 			{
 				bool pending = false;
 				if (const std::optional<glm::vec3> size = MeasureGroup(scene, entity, &pending))
@@ -225,7 +227,8 @@ namespace Strata
 					m_Sizes = *size;
 					m_Problem = c_GroupProblem;
 					m_Group = true;
-					m_Pending = pending;
+					// A part still loading: measured again once it loads, with the retry the measure set kept.
+					m_Pending = m_Pending || pending;
 				}
 			}
 			return;
@@ -268,8 +271,13 @@ namespace Strata
 		options.MixedComponents = { m_Mixed[0], m_Mixed[1], m_Mixed[2], false };
 		options.ProbeKey = "Inspector.Dimensions";
 		ImGui::BeginDisabled(!known);
+		ImGui::BeginGroup();
 		const PropertyEditResult result = DrawPropertyWidget(GetDimensionsProperty(), value, *context.GetActiveScene(), options);
+		ImGui::EndGroup();
 		ImGui::EndDisabled();
+		// Greyed, the fields say why where the person looks: on the number they wanted to change.
+		if (!known && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("%s", m_Problem.c_str());
 		if (known && result.Changed)
 		{
 			// The field shows the size it is given while it is dragged; the entities change when the edit ends.

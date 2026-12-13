@@ -119,7 +119,11 @@ namespace Strata
 					const float step = context.GetViewport().GetToolSettings().TranslateSnap;
 					if (!(step > 0.0f))
 						return EditorCommandResult::Fail("The move step is not positive: there is no grid to put the cursor on");
-					cursor->Position = glm::round(cursor->Position / step) * step;
+					const glm::vec3 rounded = glm::round(cursor->Position / step) * step;
+					// A step far below the cursor's distance from the origin leaves the float range: no grid point there.
+					if (!std::isfinite(rounded.x) || !std::isfinite(rounded.y) || !std::isfinite(rounded.z))
+						return EditorCommandResult::Fail("The move step is too small for the cursor's position: no grid point is representable there");
+					cursor->Position = rounded;
 				}
 				else if (!at.empty())
 				{
@@ -147,7 +151,15 @@ namespace Strata
 			ObjectSchema({
 				{ "entities", EntityArraySchema("The entities to move") },
 				{ "position", Vec3Schema("Where they go, in the world [x, y, z] (or grid)") },
-				{ "grid", NumberRangeSchema("Instead of position: the grid's step in meters; each origin goes to its nearest grid point", 0.0001, 1000000.0) },
+				{ "grid", [] {
+					// Any step the view's move step can be (viewport.setSettings' translateSnap: above 0), so Shift+S's Selection to
+					// Grid works whatever it is.
+					nlohmann::json schema = NumberSchema("Instead of position: the grid's step in meters (above 0, at most 1000000); each origin goes to its "
+						"nearest grid point");
+					schema["exclusiveMinimum"] = 0.0;
+					schema["maximum"] = 1000000.0;
+					return schema;
+				}() },
 				{ "keepOffsets", BoolSchema("Move them together, keeping where they are relative to each other (default false: each to the point)") } },
 				{ "entities" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -165,8 +177,11 @@ namespace Strata
 				std::optional<float> grid;
 				if (gridIt != parameters.end())
 				{
-					if (!gridIt->is_number() || !std::isfinite(gridIt->get<double>()) || !(gridIt->get<double>() >= 0.0001) || gridIt->get<double>() > 1000000.0)
-						return EditorCommandResult::InvalidParameters("'grid' must be a step from 0.0001 to 1000000 meters");
+					// Read as double: converting a number beyond the float range to float is undefined; a step that is 0 as a float
+					// is none.
+					const double step = gridIt->is_number() ? gridIt->get<double>() : -1.0;
+					if (!std::isfinite(step) || !(step > 0.0) || step > 1000000.0 || !(static_cast<float>(step) > 0.0f))
+						return EditorCommandResult::InvalidParameters("'grid' must be a step above 0 and at most 1000000 meters");
 					if (keepOffsets)
 						return EditorCommandResult::InvalidParameters("'keepOffsets' moves to a position: not with 'grid'");
 					grid = static_cast<float>(gridIt->get<double>());
@@ -197,6 +212,12 @@ namespace Strata
 					const Entity entity = scene.GetEntityByUUID(id);
 					const glm::vec3 origin(scene.GetWorldTransform(entity)[3]);
 					const glm::vec3 target = grid ? glm::round(origin / *grid) * *grid : *position;
+					// A step far below the origin's distance from the world's origin leaves the float range: no grid point there.
+					if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
+					{
+						return EditorCommandResult::Fail(fmt::format("'{}' cannot go to the grid: the step is too small for where it is",
+							entity.GetName()));
+					}
 					const glm::vec3 offset = keepOffsets ? target - mean : target - origin;
 					if (offset == glm::vec3(0.0f))
 					{

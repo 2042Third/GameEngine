@@ -1042,6 +1042,23 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 0.5f)));
 	}
 
+	TEST_CASE("An entity whose own mesh is still loading is no group: its Dimensions wait for the mesh, not its children's size")
+	{
+		DimensionsRig rig;
+		// A mesh the asset manager does not know (yet: a package still arriving): its bounds are pending.
+		const UUID root = *UUIDFromJson(rig.GetEditor().Run("entity.create", { { "name", "Statue" }, { "components", {
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } })["id"]);
+		Entity statue = rig.Get(root);
+		statue.GetComponent<MeshRendererComponent>().Mesh = UUID();
+		statue.MarkModified<MeshRendererComponent>();
+		const UUID part = rig.CreateBox("Plinth", glm::vec3(0.0f), glm::vec3(3.0f));
+		rig.GetEditor().Run("entity.setParent", { { "entities", { UUIDToJson(part) } }, { "parent", UUIDToJson(root) } });
+		rig.Select({ root });
+		TransformDimensions& dimensions = rig.GetDimensions();
+		CHECK_FALSE(dimensions.IsGroup());
+		CHECK(dimensions.GetProblem() != "A group: resize its parts, or scale it");
+	}
+
 	TEST_CASE("A group's Dimensions show its parts' size along its axes, read only, with what to do instead in the tooltip")
 	{
 		DimensionsRig rig;

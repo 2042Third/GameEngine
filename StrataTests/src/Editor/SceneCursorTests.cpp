@@ -372,6 +372,25 @@ TEST_SUITE("Editor.Shaping.Cursor")
 			CHECK(refused.ErrorKind == EditorCommandError::InvalidParameters);
 			CHECK(Snapshot(context) == before);
 		}
+
+		// Any step above 0 is a grid, also one finer than the move step's field offers.
+		const EditorCommandResult fine = commands.Execute(context, "entity.moveTo", { { "entities", { UUIDToJson(other.GetUUID()) } }, { "grid", 0.00001 } });
+		REQUIRE_MESSAGE(fine.Success, fine.Error);
+		CHECK(Near(glm::vec3(scene.GetWorldTransform(other)[3]), glm::vec3(3.0f, 0.0f, 1.0f)));
+		// A step so fine that the grid point leaves the float range: refused with the reason, nothing moves.
+		const nlohmann::json settled = Snapshot(context);
+		const size_t steps = context.GetUndoStack().GetHistory().size();
+		const EditorCommandResult tiny = commands.Execute(context, "entity.moveTo", { { "entities", { UUIDToJson(other.GetUUID()) } }, { "grid", 1e-40 } });
+		CHECK_FALSE(tiny.Success);
+		CHECK(tiny.Error.find("the step is too small") != std::string::npos);
+		CHECK(Snapshot(context) == settled);
+		CHECK(context.GetUndoStack().GetHistory().size() == steps);
+		context.GetViewport().GetToolSettings().TranslateSnap = 1e-40f;
+		REQUIRE(commands.Execute(context, "viewport.setCursor", { { "position", { 3.0, 0.0, 0.0 } } }).Success);
+		const EditorCommandResult cursorTiny = commands.Execute(context, "viewport.setCursor", { { "at", "grid" } });
+		CHECK_FALSE(cursorTiny.Success);
+		CHECK(cursorTiny.Error.find("too small") != std::string::npos);
+		CHECK(context.GetSceneCursor().Position == glm::vec3(3.0f, 0.0f, 0.0f));
 	}
 
 	TEST_CASE("entity.moveTo moves each entity, or the group keeping its offsets, to a point in one undo step")
