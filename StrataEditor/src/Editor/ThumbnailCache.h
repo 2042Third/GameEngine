@@ -5,6 +5,7 @@
 #include <Strata/Core/Base.h>
 #include <Strata/Core/UUID.h>
 #include <Strata/Renderer/CookedTexture.h>
+#include <Strata/Renderer/Material.h>
 
 #include <nvrhi/nvrhi.h>
 
@@ -105,8 +106,19 @@ namespace Strata
 		// it: dithered output, Filmic for scenes without a Post Process, the lens vignette and bloom by screen fraction, Filmic's
 		// shadows at the scene's chroma; 9: both, so caches either branch's build wrote are made again; 5 on a third branch: wave
 		// 7's light (rough metals keep their energy, ambient occlusion and the preview sky changed); 10: all three; 11: the sun's
-		// highlight takes its disk's size (glossy materials' highlights widen); 12: materials' box projections (MaterialUVProjection).
+		// highlight takes its disk's size (glossy materials' highlights widen); 12: materials' box projections (MaterialUVProjection),
+		// shown on a block (GetMaterialPreviewShape).
 		static constexpr uint32_t c_Version = 12;
+
+		// What a material is shown on (its thumbnail, the Asset tab's preview): the built-in sphere for UV projection Mesh; for the
+		// box projections, which seam round shapes, the built-in cube turned three faces to the view, `Size` meters on a side so
+		// that it shows about two tiles at the material's tiling (a texture laid in meters, as on the blocks it is made for).
+		struct MaterialPreviewShape
+		{
+			AssetHandle Mesh = UUID::Null();
+			float Size = 1.0f;
+		};
+		static MaterialPreviewShape GetMaterialPreviewShape(const MaterialProperties& properties);
 
 		ThumbnailCache(const Ref<EditorAssetManager>& assets, ThumbnailCacheSpecification specification);
 		~ThumbnailCache();
@@ -191,6 +203,7 @@ namespace Strata
 			// Its animators' rest poses (declared after World, which it serves: it goes first).
 			Scope<AnimationPreview> Poses;
 			bool Built = false;
+			bool BlockPreview = false; // A box-projected material on a block (GetMaterialPreviewShape): framed by its bounds
 			uint32_t Frames = 0;
 			uint32_t QuietFrames = 0;
 			uint32_t MipWaitFrames = 0; // Frames it waited for its textures' levels (ThumbnailCacheSpecification::MaxMipWaitFrames)
