@@ -6,11 +6,12 @@
 
 // The playground's manager, on the "Game" entity: it counts what the stations do (the fields the HUD shows and tests
 // read), runs the tool panel's buttons, the demo that plays the stations by itself, shooting balls from the camera and
-// grabbing bodies with the mouse.
+// grabbing bodies with the mouse (Physics::Grab).
 //
 // The bodies it watches are found by tag: "Crate" (the tower and the pyramid; the tower's top crate is named "TowerTop"),
 // "Domino" (named "Domino 1" to "Domino 64" along the run), "Ball" (the pit's balls and every ball spawned), "Ghost" (on the
-// Ghost collision layer, which does not collide with the Ball layer) and "Pin".
+// Ghost collision layer, which does not collide with the Ball layer) and "Pin". The Joints station's moving parts are tagged
+// "Jointed": they can be grabbed, and are not counted among the playground's bodies.
 class Playground : public Strata::Script
 {
 public:
@@ -86,7 +87,7 @@ private:
 	glm::vec3 m_PendingVelocity = glm::vec3(0.0f);
 	Strata::Entity m_MeasuredShot;  // The shot whose speed the next fixed step measures
 	glm::vec3 m_ShotForward = glm::vec3(0.0f, 0.0f, -1.0f);
-	Strata::Entity m_Grabbed;
+	Strata::Grab m_Grab;
 	float m_GrabDistance = 0.0f;
 	uint32_t m_SpawnSeed = 1;
 };
