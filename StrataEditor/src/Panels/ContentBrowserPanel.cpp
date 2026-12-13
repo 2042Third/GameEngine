@@ -425,20 +425,25 @@ namespace Strata
 
 	void ContentBrowserPanel::DrawEffectMenu(EditorPanelContext& panelContext, EditorAssetManager& assets, std::string_view probePrefix)
 	{
+		// Empty first, set apart from the presets.
+		const bool empty = ImGui::MenuItem("Empty");
+		UI::ItemProbe::Record(fmt::format("{}.Empty", probePrefix));
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			ImGui::SetTooltip("One emitter with a spawn rate, a shape and its initial values, to build on (vfx.create)");
+		if (empty)
+			CreateEffect(panelContext, assets, "Empty");
+		ImGui::Separator();
 		for (const std::string_view preset : ParticleSystemEdit::GetPresetNames())
 		{
+			if (preset == "Empty")
+				continue;
 			const std::string label(preset);
 			const bool chosen = ImGui::MenuItem(label.c_str());
 			UI::ItemProbe::Record(fmt::format("{}.{}", probePrefix, preset));
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-			{
-				ImGui::SetTooltip("%s", preset == "Empty" ? "One emitter with a spawn rate, a shape and its initial values, to build on (vfx.create)"
-					: "A fresh copy of the preset, to change without changing other effects (vfx.create)");
-			}
+				ImGui::SetTooltip("A fresh copy of the preset, to change without changing other effects (vfx.create)");
 			if (chosen)
 				CreateEffect(panelContext, assets, preset);
-			if (preset == "Empty")
-				ImGui::Separator();
 		}
 	}
 

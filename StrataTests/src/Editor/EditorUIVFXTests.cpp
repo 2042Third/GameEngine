@@ -452,6 +452,8 @@ TEST_SUITE("Editor.UI.VFX")
 			REQUIRE(editor.Click("ContentBrowser.New.Effect"));
 			for (const char* preset : { "Empty", "Fire", "Smoke", "Sparks", "Dust" })
 				CHECK(UI::ItemProbe::Find(std::string("ContentBrowser.New.Effect.") + preset).has_value());
+			// Empty comes first, above the presets.
+			CHECK(UI::ItemProbe::Find("ContentBrowser.New.Effect.Empty")->Min.y < UI::ItemProbe::Find("ContentBrowser.New.Effect.Fire")->Min.y);
 			const AssetHandle before = editor.Context().GetInspectedAsset();
 			REQUIRE(editor.Click("ContentBrowser.New.Effect.Fire"));
 			// Written in the background first: shown in the Asset tab once it is.
@@ -492,6 +494,8 @@ TEST_SUITE("Editor.UI.VFX")
 		editor.Frames(1);
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn.RateOverDistance.Label").Text.find("Rate Over Distance") != std::string::npos);
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("/s") != std::string::npos);
+		// Fire's distance rate is 0: zero numbers say nothing in a summary.
+		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("Distance") == std::string::npos);
 
 		// Two entities play it (the preset's asset is reused while unchanged): Play previews both without a selection.
 		editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" } });

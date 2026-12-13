@@ -160,8 +160,22 @@ namespace Strata
 			return {};
 		}
 
+		// A number that is zero says nothing in a summary ("Rate Over Distance 0/m"), as a switch that is off.
+		bool IsZero(const ParticleFieldValue& value)
+		{
+			if (const int64_t* number = std::get_if<int64_t>(&value))
+				return *number == 0;
+			if (const float* number = std::get_if<float>(&value))
+				return *number == 0.0f;
+			if (const ParticleValue* number = std::get_if<ParticleValue>(&value))
+				return (number->Mode == ParticleValueMode::Constant || number->Mode == ParticleValueMode::Range) && number->Min == 0.0f
+					&& (number->Mode == ParticleValueMode::Constant || number->Max == 0.0f);
+			return false;
+		}
+
 		// The first two values a summary can say in a few words ("Rate 40/s, 2 bursts", "Cone, Emit From Base"): a list or the
-		// first field's choice says itself, others follow their field's name; switches say only themselves when on.
+		// first field's choice says itself, others follow their field's name; switches say only themselves when on, and zero
+		// numbers say nothing.
 		std::string SummarizeModule(const ParticleModuleDescriptor& descriptor, const ParticleModuleData& module)
 		{
 			if (!descriptor.Section && !module.Enabled)
@@ -183,6 +197,8 @@ namespace Strata
 				}
 				else if (field.Type == ParticleFieldType::List || (field.Type == ParticleFieldType::Enum && shown == 0))
 					text = Summarize(field, module.Fields[i]);
+				else if (IsZero(module.Fields[i]))
+					continue;
 				else
 				{
 					const std::string value = Summarize(field, module.Fields[i]);
