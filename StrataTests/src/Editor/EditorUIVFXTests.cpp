@@ -494,8 +494,9 @@ TEST_SUITE("Editor.UI.VFX")
 		editor.Frames(1);
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn.RateOverDistance.Label").Text.find("Rate Over Distance") != std::string::npos);
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("/s") != std::string::npos);
-		// Fire's distance rate is 0: zero numbers say nothing in a summary.
+		// Fire's distance rate is 0 and its flames have no bursts: zero numbers and empty lists say nothing in a summary.
 		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("Distance") == std::string::npos);
+		CHECK(rig.Item("AssetInspector.Effect.Emitter0.Spawn").Text.find("burst") == std::string::npos);
 
 		// Two entities play it (the preset's asset is reused while unchanged): Play previews both without a selection.
 		editor.RunToCompletion("vfx.addPreset", { { "preset", "Fire" } });

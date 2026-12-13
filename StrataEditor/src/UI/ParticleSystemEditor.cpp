@@ -160,9 +160,12 @@ namespace Strata
 			return {};
 		}
 
-		// A number that is zero says nothing in a summary ("Rate Over Distance 0/m"), as a switch that is off.
+		// A number that is zero or a list that is empty says nothing in a summary ("Rate Over Distance 0/m", "0 bursts"), as a
+		// switch that is off.
 		bool IsZero(const ParticleFieldValue& value)
 		{
+			if (const auto* items = std::get_if<std::vector<ParticleListItem>>(&value))
+				return items->empty();
 			if (const int64_t* number = std::get_if<int64_t>(&value))
 				return *number == 0;
 			if (const float* number = std::get_if<float>(&value))
@@ -175,7 +178,7 @@ namespace Strata
 
 		// The first two values a summary can say in a few words ("Rate 40/s, 2 bursts", "Cone, Emit From Base"): a list or the
 		// first field's choice says itself, others follow their field's name; switches say only themselves when on, and zero
-		// numbers say nothing.
+		// numbers and empty lists say nothing.
 		std::string SummarizeModule(const ParticleModuleDescriptor& descriptor, const ParticleModuleData& module)
 		{
 			if (!descriptor.Section && !module.Enabled)
@@ -195,10 +198,10 @@ namespace Strata
 						continue;
 					text = name;
 				}
-				else if (field.Type == ParticleFieldType::List || (field.Type == ParticleFieldType::Enum && shown == 0))
-					text = Summarize(field, module.Fields[i]);
 				else if (IsZero(module.Fields[i]))
 					continue;
+				else if (field.Type == ParticleFieldType::List || (field.Type == ParticleFieldType::Enum && shown == 0))
+					text = Summarize(field, module.Fields[i]);
 				else
 				{
 					const std::string value = Summarize(field, module.Fields[i]);
