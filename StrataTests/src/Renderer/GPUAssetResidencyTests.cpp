@@ -2,6 +2,7 @@
 
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Asset/AssetPackWriter.h"
+#include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Project/GameManifest.h"
 #include "Strata/Renderer/Material.h"
@@ -152,6 +153,8 @@ namespace
 		const uint32_t slotsBefore = bindless.GetAllocatedCount();
 		{
 			Ref<TextureManager> manager = CreateRef<TextureManager>();
+			// After the manager's built-in assets (the blockout grid texture holds a slot of its own).
+			const uint32_t managerSlots = bindless.GetAllocatedCount();
 			std::vector<AssetHandle> textures;
 			for (uint64_t index = 0; index < c_TextureCount; index++)
 				textures.push_back(manager->Add(0x10000 + index, cooked));
@@ -174,7 +177,7 @@ namespace
 					for (AssetHandle texture : textures)
 						readyTextures += manager->GetAssetState(texture) == AssetState::Ready ? 1 : 0;
 					// Every resident texture owns one bindless slot; evicted ones gave theirs back.
-					run.BindlessCountsMatched &= bindless.GetAllocatedCount() == slotsBefore + readyTextures;
+					run.BindlessCountsMatched &= bindless.GetAllocatedCount() == managerSlots + readyTextures;
 
 					for (uint32_t offset = 0; offset < c_InUse; offset++)
 						manager->GetAsset(textures[(frame + offset) % c_TextureCount], AssetPriority::High);
@@ -194,7 +197,7 @@ namespace
 			run.Evictions = stats.Evictions;
 			run.DeviceUsage = gpu.GetDevice().GetMemoryBudget().Usage;
 		}
-		// The manager is gone: its textures are released once the frames that might use them are done.
+		// The manager is gone: its textures, built-in ones included, are released once the frames that might use them are done.
 		SettleDevice(gpu);
 		CHECK(bindless.GetAllocatedCount() == slotsBefore);
 		return run;
@@ -427,6 +430,43 @@ TEST_SUITE("GPU.Assets.Residency")
 		REQUIRE(Renderer::ReadTexture(reloaded->GetGPUTexture(), image, 9));
 		CHECK(GetPixelRGBA8(image, 1, 1) == glm::u8vec4(10, 200, 30, 255));
 		reloaded.reset();
+		manager.reset();
+		SettleDevice(gpu);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Built-in assets hold their memory outside the residency figures, so budgets bound the project's content alone")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Ref<TextureManager> manager = CreateRef<TextureManager>();
+		// The built-in blockout grid is a texture the manager holds, never evicted...
+		const Ref<Asset> grid = manager->GetAsset(BuiltinAssets::BlockoutGridTexture);
+		REQUIRE(grid);
+		CHECK(grid->GetMemoryUsage().GetTotal() > 0);
+		// ...and left out of its figures: a manager of built-in assets alone holds nothing resident.
+		CHECK(manager->GetStats().Resident.GetTotal() == 0);
+		CHECK(manager->GetStats().LoadedMemory == 0);
+
+		// A budget of exactly one texture holds one.
+		const Ref<const std::vector<uint8_t>> cooked = CreateRef<const std::vector<uint8_t>>(CookSolidTexture(256, glm::u8vec4(30, 160, 90, 255)));
+		const uint64_t textureBytes = GetTextureBytes(256);
+		const AssetHandle texture = manager->Add(0x48000, cooked);
+		AssetResidencyBudgets budgets = manager->GetResidencyBudgets();
+		budgets.GpuTextures = textureBytes;
+		budgets.FinalizeMsPerFrame = 1000.0f;
+		budgets.UploadMsPerFrame = 1000.0f;
+		manager->SetResidencyBudgets(budgets);
+		for (uint32_t frame = 0; frame < 10 && manager->GetAssetState(texture) != AssetState::Ready; frame++)
+			RunDeviceFrame(gpu, [&]() { manager->Update(); manager->GetAsset(texture); });
+		REQUIRE(manager->GetAssetState(texture) == AssetState::Ready);
+		for (uint32_t frame = 0; frame <= manager->GetEvictionGraceFrames() + 1; frame++)
+			RunDeviceFrame(gpu, [&]() { manager->Update(); manager->GetAsset(texture); });
+		CHECK(manager->GetAssetState(texture) == AssetState::Ready);
+		CHECK(manager->GetStats().Resident.GpuTextures == textureBytes);
+		CHECK(manager->GetStats().Evictions == 0);
+		CHECK(manager->GetAssetState(BuiltinAssets::BlockoutGridTexture) == AssetState::Ready);
+
 		manager.reset();
 		SettleDevice(gpu);
 		CHECK(gpu.GetNewErrorCount() == 0);

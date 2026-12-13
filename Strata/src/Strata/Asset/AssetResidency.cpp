@@ -397,7 +397,8 @@ namespace Strata
 		Ref<Asset> previous = std::move(entry.Loaded);
 		// The orders the entry is in follow from its Usage: leave them before it changes.
 		UnlinkRecencyLocked(entry);
-		m_Resident -= entry.Usage;
+		if (ChargesResidency(entry))
+			m_Resident -= entry.Usage;
 		entry.Usage = {};
 		entry.Loaded = std::move(asset);
 		entry.LoadedRevision = entry.Loaded ? entry.SourceRevision : 0;
@@ -405,7 +406,8 @@ namespace Strata
 		if (entry.Loaded)
 		{
 			entry.Usage = entry.Loaded->GetMemoryUsage();
-			m_Resident += entry.Usage;
+			if (ChargesResidency(entry))
+				m_Resident += entry.Usage;
 			if (!entry.IsMemoryAsset)
 				LinkRecencyLocked(entry);
 		}
@@ -481,9 +483,11 @@ namespace Strata
 		const std::optional<RecencyKey> key = GetRecencyKeyLocked(entry);
 		const bool linked = entry.InRecencyOrders;
 		UnlinkRecencyLocked(entry);
-		m_Resident -= entry.Usage;
+		if (ChargesResidency(entry))
+			m_Resident -= entry.Usage;
 		entry.Usage = usage;
-		m_Resident += entry.Usage;
+		if (ChargesResidency(entry))
+			m_Resident += entry.Usage;
 		if (linked)
 			LinkRecencyLocked(entry, key ? *key : RecencyKey { entry.LastRequestedFrame, m_NextRecencySequence++ });
 	}
