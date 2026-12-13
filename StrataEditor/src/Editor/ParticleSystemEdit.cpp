@@ -21,15 +21,16 @@ namespace Strata
 
 		// The presets' contents. Starting values from the study's look-dev notes (research/vfx.md, 4.8): flames of the order
 		// of 10^4 nits, sparks 5 * 10^4, lit smoke and dust with the albedos of wood smoke and dry soil. No textures: the
-		// renderer's soft dot.
+		// renderer's soft dot, so the flames are many small, half additive dots that merge into one body, and the dust is
+		// dense enough to read on dark ground in shade (judged in the showcase at golden hour, with and without TAA).
 		constexpr std::string_view c_FirePreset = R"({
 			"Bounds": { "Center": [0, 1.4, 0], "Extents": [1, 1.6, 1] },
 			"Emitters": [
 				{ "Name": "Flames", "Simulation": { "Duration": 2, "Looping": true, "Prewarm": true },
 					"Modules": [
-						{ "Type": "Spawn", "Rate": 40 },
-						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.25, "Angle": 10 },
-						{ "Type": "Initial", "Lifetime": { "Range": [0.6, 1.0] }, "Speed": { "Range": [0.6, 1.2] }, "Size": { "Range": [0.35, 0.5] },
+						{ "Type": "Spawn", "Rate": 90 },
+						{ "Type": "Shape", "Shape": "Cone", "EmitFrom": "Base", "Radius": 0.22, "Angle": 10 },
+						{ "Type": "Initial", "Lifetime": { "Range": [0.45, 0.8] }, "Speed": { "Range": [0.4, 0.9] }, "Size": { "Range": [0.2, 0.32] },
 							"Rotation": { "Range": [0, 360] }, "AngularVelocity": { "Range": [-45, 45] } },
 						{ "Type": "Forces", "Gravity": -0.4, "Drag": 1.5 },
 						{ "Type": "Noise", "Strength": 0.6, "Frequency": 1.5, "ScrollSpeed": 0.8 },
@@ -37,7 +38,7 @@ namespace Strata
 						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.6], [0.4, 1], [1, 0.4]] } },
 						{ "Type": "SubEmitters", "Entries": [ { "Trigger": "Death", "Emitter": "Embers", "Count": 1, "Probability": 0.2, "InheritVelocity": 0.5 } ] }
 					],
-					"Renderer": { "Mode": "Billboard", "Blend": 0.15, "Emission": 15000, "SoftDistance": 0.3 } },
+					"Renderer": { "Mode": "Billboard", "Blend": 0.6, "Emission": 9000, "SoftDistance": 0.3 } },
 				{ "Name": "Embers", "Simulation": { "Duration": 2, "Looping": true },
 					"Modules": [
 						{ "Type": "Initial", "Lifetime": { "Range": [1, 2] }, "Speed": { "Range": [0.3, 1] }, "Size": 0.015,
@@ -102,12 +103,12 @@ namespace Strata
 						{ "Type": "Spawn", "Rate": 0, "Bursts": [ { "Time": 0, "Count": { "Range": [12, 20] } } ] },
 						{ "Type": "Shape", "Shape": "Box", "Scale": [0.6, 0.05, 0.6], "Position": [0, 0.05, 0], "Spherize": 1 },
 						{ "Type": "Initial", "Lifetime": { "Range": [1.5, 2.5] }, "Speed": { "Range": [0.3, 0.8] }, "Size": { "Range": [0.2, 0.4] },
-							"Rotation": { "Range": [0, 360] }, "Color": [1, 1, 1, 0.3] },
+							"Rotation": { "Range": [0, 360] }, "Color": [1, 1, 1, 0.6] },
 						{ "Type": "Forces", "Gravity": 0.02, "Drag": 2 },
 						{ "Type": "ColorOverLife", "Alpha": { "Curve": [[0, 0], [0.1, 1], [1, 0]] } },
 						{ "Type": "SizeOverLife", "Size": { "Curve": [[0, 0.5], [1, 2]] } }
 					],
-					"Renderer": { "Mode": "Billboard", "Lighting": "Lit", "Albedo": [0.35, 0.33, 0.3], "Emission": 0, "SoftDistance": 0.3 } }
+					"Renderer": { "Mode": "Billboard", "Lighting": "Lit", "Albedo": [0.5, 0.44, 0.36], "Emission": 0, "SoftDistance": 0.3 } }
 			] })";
 
 		constexpr std::string_view c_EmptyPreset = R"({
