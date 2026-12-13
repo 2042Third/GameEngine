@@ -3302,6 +3302,53 @@ and rolling) the share rises with the distance from 26% at 0.35 cm to 44% at 5 c
 whole run from 84% to 92% and 93%. Over a whole run the pits' share is flat only because it is saturated: 94-96% of the
 awake contacts recycled leaves any angle at most the other 5%.
 
+### Joints
+
+A joint is an entity of its own with one joint component (`Physics/PhysicsJointComponents.h`, registered by
+`RegisterPhysicsJointComponents`): Fixed (box3d's weld), Hinge (revolute), Slider (prismatic), Ball (spherical), Distance,
+Wheel and Motor. Its transform is the joint's anchor and axes, so it is placed with the transform tools, and **every
+joint's main axis is its local Y** (a hinge turns about it, a slider slides along it, a ball's cone is centered on it, a
+wheel's suspension and steering run along it and the wheel spins about local X); physics turns that into box3d's frames
+(`GetJointAxes` in `PhysicsWorldJoints.cpp`). Angles are in degrees, stiffness in hertz, damping as a ratio.
+
+- **Bodies.** `BodyA` is what the joint hangs from, empty for the world (a static body without shapes the world makes
+  for the first such joint); `BodyB` what it holds, empty for the nearest body at or above the joint entity, so a joint
+  normally sits under the body it holds. A collider child stands for the body that owns it. Physics never writes a joint
+  component.
+- **Frames.** The frames are taken from the joint entity's world pose relative to the bodies (scale left out) when the joint
+  is made, and kept: a rebuilt body (a collider edit, a scale change) makes its joints again with the same frames, and a
+  body above the joint entity moving (or teleported) never moves the anchor. Only a signaled change of the joint entity's
+  own transform re-anchors it, unless the joint entity owns one of the joint's bodies (moving it moves the body, which the
+  joint then pulls). Teleporting one jointed body tears at its joints.
+- **Life.** `PhysicsWorld` keeps a `JointRecord` per joint entity (`PhysicsWorldData.h`), refreshed in joint entity order
+  after the bodies of each round of changes. A joint waits (`PhysicsJointState::Pending`) until its bodies are built; an
+  invalid one waits with its problem reported once (`Physics: joint '<name>' ...`: no Body B, the same body twice, no dynamic
+  body, a reference to a missing entity or to one without a body; reversed limits are swapped and reported, and an entity
+  with several joint components simulates the first). Edits of drive fields (limits, springs, motors, thresholds) are
+  applied in place with box3d's setters when they differ from what was applied (`PhysicsJointStats::InPlaceEdits`, so a
+  script may drive a motor every frame); a change of type, bodies, `CollideConnected` or a distance joint's `AnchorB`
+  makes the joint again (`Creations`). An inactive joint entity or `Enabled` off removes the joint
+  (`PhysicsJointState::Disabled`) and makes it again with its frames when it comes back; a body going inactive keeps its
+  joints (box3d disables them with it).
+- **Breaking.** A `Breakable` joint gets `BreakForce` and `BreakTorque` as box3d's thresholds. After each box3d step the
+  world reads box3d's joint events, resolves them through `JointSlots` (box3d's index and generation, as `BodySlots` does
+  for bodies), breaks them in joint entity order (the joint goes and its bodies wake) and queues a `JointBreakEvent` with
+  the force and torque read before. `PhysicsSystem` dispatches them after the collision events of the same update
+  (`IJointControl::AddJointBreakListener`; listeners may destroy entities). A broken joint stays broken until
+  `RepairJoint` (made again at the joint entity's pose now), an edit of its component or a reactivation.
+- **Reading and driving.** `IJointControl` (`Scene/SceneServices.h`, offered by `PhysicsSystem`) reads a joint's state,
+  bodies, coordinate along its axis, speed, force and torque (`GetJointState`) and its frames in world space
+  (`GetJointFrames`), breaks and repairs joints, and grabs bodies: `Grab` holds a dynamic body by a point with an
+  entity-less kinematic body that moves to the target every box3d step (`MoveGrab`) and a motor joint to the point, as
+  box3d's samples drag with the mouse (7.5 Hz, damping ratio 1, at most a hundred times the body's weight, angular friction
+  from the body's radius of gyration; `holdRotation` also turns it). A grab ends with `ReleaseGrab` or when its body leaves
+  the simulation or is destroyed. Grab bodies are counted in no body statistic.
+- **Determinism.** Joints are made, refreshed and broken in joint entity order whatever order the signals came in, so a
+  scene with joints steps bit for bit alike on any number of workers (`Physics.Joints.Determinism`).
+- `physics.stats`' `joints` and `PhysicsStats::Joints` count them by state, with the grabs, creations and in-place edits.
+  Tests: `Physics.Joints`, `Physics.Joints.Breaking`, `Physics.Joints.Determinism`, `Physics.Joints.Grab`; the feature
+  scene's joint rig (every type, and a weld that breaks at its first step).
+
 ### Physics instruments
 
 What a step did is kept as the world steps, so that what is read every frame takes constant time: `PhysicsStats` holds it

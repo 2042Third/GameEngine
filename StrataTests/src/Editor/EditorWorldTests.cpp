@@ -91,6 +91,8 @@ TEST_SUITE("Editor.World")
 		CHECK(stats["bodies"]["dynamic"] == 10);
 		CHECK(stats["bodies"]["parked"] == 0);
 		CHECK(stats["bodies"]["slotsUsed"] == 11);
+		CHECK(stats["joints"] == nlohmann::json { { "total", 0 }, { "active", 0 }, { "pending", 0 }, { "broken", 0 }, { "disabled", 0 }, { "grabs", 0 },
+			{ "created", 0 }, { "editedInPlace", 0 } });
 		CHECK(stats["capacity"]["maxBodies"] == 1024);
 		CHECK(stats["capacity"]["growthLimit"] == PhysicsCapacitySettings::c_MaxBodiesLimit);
 		CHECK_FALSE(stats["capacity"].contains("maxBodyPairs"));

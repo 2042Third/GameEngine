@@ -46,6 +46,52 @@ namespace Strata
 
 	using namespace PhysicsInternal;
 
+	namespace PhysicsInternal
+	{
+
+		bool HasCollider(const Entity& entity)
+		{
+			return entity.HasAnyComponent<BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, MeshColliderComponent>();
+		}
+
+		bool HasPhysicsComponent(const Entity& entity)
+		{
+			return entity.HasComponent<RigidBodyComponent>() || HasCollider(entity);
+		}
+
+		Entity FindBodyOwner(Entity entity)
+		{
+			if (!entity.IsValid())
+				return {};
+			if (entity.HasComponent<RigidBodyComponent>())
+				return entity;
+			if (!HasCollider(entity))
+				return {};
+			for (Entity parent = entity.GetParent(); parent.IsValid(); parent = parent.GetParent())
+			{
+				if (parent.HasComponent<RigidBodyComponent>())
+					return parent;
+			}
+			return entity;
+		}
+
+		bool IsPendingDestroyInHierarchy(const Scene& scene, Entity entity)
+		{
+			for (Entity current = entity; current.IsValid(); current = current.GetParent())
+			{
+				if (scene.IsPendingDestroy(current))
+					return true;
+			}
+			return false;
+		}
+
+		bool IsSimulated(const Scene& scene, Entity entity)
+		{
+			return scene.IsActiveInHierarchy(entity) && !IsPendingDestroyInHierarchy(scene, entity);
+		}
+
+	}
+
 	namespace
 	{
 
@@ -141,51 +187,6 @@ namespace Strata
 		//////////////////////////////////////////////////////////////////////////
 		// Hierarchy
 		//////////////////////////////////////////////////////////////////////////
-
-		bool HasCollider(const Entity& entity)
-		{
-			return entity.HasAnyComponent<BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, MeshColliderComponent>();
-		}
-
-		bool HasPhysicsComponent(const Entity& entity)
-		{
-			return entity.HasComponent<RigidBodyComponent>() || HasCollider(entity);
-		}
-
-		// The entity whose body holds this entity's colliders: the entity itself if it has a rigid body, else (if it has
-		// colliders) its nearest ancestor with a rigid body, or the entity itself (a static body of its own). Invalid for
-		// entities without physics components.
-		Entity FindBodyOwner(Entity entity)
-		{
-			if (!entity.IsValid())
-				return {};
-			if (entity.HasComponent<RigidBodyComponent>())
-				return entity;
-			if (!HasCollider(entity))
-				return {};
-			for (Entity parent = entity.GetParent(); parent.IsValid(); parent = parent.GetParent())
-			{
-				if (parent.HasComponent<RigidBodyComponent>())
-					return parent;
-			}
-			return entity;
-		}
-
-		bool IsPendingDestroyInHierarchy(const Scene& scene, Entity entity)
-		{
-			for (Entity current = entity; current.IsValid(); current = current.GetParent())
-			{
-				if (scene.IsPendingDestroy(current))
-					return true;
-			}
-			return false;
-		}
-
-		// Active in the hierarchy and not about to be destroyed: such entities take part in the simulation.
-		bool IsSimulated(const Scene& scene, Entity entity)
-		{
-			return scene.IsActiveInHierarchy(entity) && !IsPendingDestroyInHierarchy(scene, entity);
-		}
 
 		// Whether a merged collider entity, a descendant of the owner (as collected by CollectMergedEntities), contributes to
 		// its owner's shape: neither it nor an entity between it and the owner is inactive or pending destruction. (The
@@ -1094,6 +1095,8 @@ namespace Strata
 			for (const b3ShapeId shape : record.Shapes)
 				UnregisterShape(data, shape);
 			UnregisterBody(data, record.BodyID);
+			// box3d destroys the body's joints with it: the joints wait for the body to come back (or end, for grabs).
+			DetachJointsOf(data, record.BodyID);
 			b3DestroyBody(record.BodyID);
 			// Only now: the shapes pointed to these.
 			record.Shapes.clear();
@@ -1814,6 +1817,8 @@ namespace Strata
 			record.KinematicTargetRotation = pose.Rotation;
 			record.ShapeMembers = std::move(build.ShapeMembers);
 			ClearWarnings(data, record.EntityID, c_TransientWarnings);
+			// Joints to this body are made again (after the round of changes), with the frames they had.
+			OnJointBodyBuilt(data, record.EntityID);
 
 			if (!simulated)
 			{
@@ -2400,7 +2405,7 @@ namespace Strata
 
 			Scene& scene = *data.OwnerScene;
 			// Timed only when there is something to do: physics calls apply pending changes before every query.
-			const bool timed = HasChanges(data);
+			const bool timed = HasChanges(data) || HasJointChanges(data);
 			const std::chrono::steady_clock::time_point start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 			data.RoundCreatedStatic = false;
 			data.RoundCreatedMoving = false;
@@ -2422,6 +2427,8 @@ namespace Strata
 			data.AddBatchCount += (data.RoundCreatedStatic ? 1u : 0u) + (data.RoundCreatedMoving ? 1u : 0u);
 			ReportBodyLimit(data);
 			ApplyCharacterChanges(data);
+			// Once the bodies are made: joints connect them.
+			ApplyJointChanges(data);
 			// One growth per round of changes that outgrew the room (or was asked for more, PhysicsWorld::Reserve), however
 			// many bodies it created.
 			GrowRoom(data, std::max<uint64_t>(GetUsedBodySlots(data), data.ReservedBodies));
@@ -2504,6 +2511,7 @@ namespace Strata
 			data.Connections.emplace_back(registry.on_destroy<InactiveComponent>().connect<&OnActivityChanged>(data));
 			// Every entity has an IDComponent until it is destroyed, so its removal reports entity destruction.
 			data.Connections.emplace_back(registry.on_destroy<IDComponent>().connect<&OnEntityDestroyed>(data));
+			ConnectJointSignals(data);
 		}
 
 		// The state of the mesh provider and of cooking that mesh sources are checked against.
@@ -4135,6 +4143,7 @@ namespace Strata
 			else
 				data.StructureChanges.Add(entity.GetHandle());
 		}
+		RegisterSceneJoints(data);
 		if (mode == PhysicsBuildMode::Immediate)
 		{
 			ApplyChanges(data);
@@ -4421,6 +4430,7 @@ namespace Strata
 		for (uint32_t step = 0; step < steps; step++)
 		{
 			ApplyPendingForces(data, data.ForcedBodies);
+			MoveGrabbedBodies(data, subStep);
 			const Clock::time_point libraryStart = Clock::now();
 			{
 				ST_PROFILE_SCOPE("PhysicsWorld::Simulate - box3d");
@@ -4436,6 +4446,7 @@ namespace Strata
 			const Clock::time_point eventsStart = Clock::now();
 			readTime += millisecondsBetween(libraryEnd, eventsStart);
 			ProcessStepEvents(data, step + 1 == steps);
+			ProcessJointEvents(data);
 			eventTime += millisecondsBetween(eventsStart, Clock::now());
 		}
 		for (const entt::entity handle : data.ForcedBodies)
@@ -4928,7 +4939,10 @@ namespace Strata
 		ST_CORE_ASSERT(stats.ParkedBodyCount == data.ParkedBodies, "Physics: {} records are parked, but {} are counted", stats.ParkedBodyCount, data.ParkedBodies);
 		stats.CharacterControllerCount = data.Characters->GetCount();
 		stats.CharacterTime = data.Characters->GetLastStepTime();
-		stats.ActiveBodyCount = static_cast<uint32_t>(std::max(b3World_GetAwakeBodyCount(data.World), 0));
+		// Grabs' kinematic bodies are the joints' helpers, not the scene's bodies.
+		const uint32_t awake = static_cast<uint32_t>(std::max(b3World_GetAwakeBodyCount(data.World), 0));
+		const uint32_t grabBodies = static_cast<uint32_t>(data.Joints.Grabs.size());
+		stats.ActiveBodyCount = awake > grabBodies ? awake - grabBodies : 0;
 		stats.ContactPairCount = static_cast<uint32_t>(data.TouchingPairs.size());
 		stats.PairIndexOperations = data.PairIndexOperations;
 		stats.MaxBodies = data.RoomBodies;
@@ -4995,6 +5009,7 @@ namespace Strata
 		stats.InstrumentTime = data.LastInstrumentTime;
 		stats.TotalStepMs = data.TotalStepMs;
 		stats.TotalLibraryMs = data.TotalLibraryMs;
+		FillJointStats(data, stats.Joints);
 		return stats;
 	}
 
@@ -5008,7 +5023,10 @@ namespace Strata
 		info.LibraryMs = data.LastLibraryTime;
 		info.StrataMs = std::max(data.LastStepTime - data.LastLibraryTime, 0.0f);
 		info.Bodies = GetUsedBodySlots(data);
-		info.AwakeBodies = ToCount(b3World_GetAwakeBodyCount(data.World));
+		// Grabs' kinematic bodies (always awake) are the joints' helpers, not the scene's bodies.
+		const uint32_t awake = ToCount(b3World_GetAwakeBodyCount(data.World));
+		const uint32_t grabBodies = static_cast<uint32_t>(data.Joints.Grabs.size());
+		info.AwakeBodies = awake > grabBodies ? awake - grabBodies : 0;
 		const uint32_t moving = data.MovingRecordBodies + data.PresenceBodies;
 		info.SleepingBodies = moving > info.AwakeBodies ? moving - info.AwakeBodies : 0;
 		info.Islands = data.LastCounters.Islands;

@@ -14,6 +14,7 @@
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Prefab.h"
 #include "Strata/Scene/SceneSerializer.h"
+#include "Strata/Scene/SceneServices.h"
 #include "Strata/Scripting/ScriptSystem.h"
 #include "Strata/Scripting/ScriptTypes.h"
 #include "Strata/Scripting/ScriptingComponents.h"
@@ -462,6 +463,20 @@ namespace Strata::Tests
 		CHECK_FALSE(layers.IsDefaultMatrix());
 		CHECK_FALSE(physics->DoLayersCollide(7, 7));
 		CHECK(physics->DoLayersCollide(8, 9)); // A script turned the pair off and on again
+
+		// The joint rig: the weld that cannot hold its weight broke (the weight lies on the rig's floor), every other joint type
+		// is simulated, and the disabled copies never were.
+		IJointControl* joints = scene.GetService<IJointControl>();
+		REQUIRE(joints != nullptr);
+		CHECK(joints->GetJointState(RequireEntity(scene, "Weld Joint"))->State == PhysicsJointState::Broken);
+		CHECK(scene.GetWorldTransform(RequireEntity(scene, "Welded Weight"))[3].y < 1.0f);
+		for (const char* name : { "Flap Hinge", "Block Rail", "Bob Socket", "Rope Joint", "Wheel Mount", "Crate Motor" })
+		{
+			INFO("Joint ", name);
+			CHECK(joints->GetJointState(RequireEntity(scene, name))->State == PhysicsJointState::Active);
+		}
+		CHECK(physicsStats.Joints.Joints == 14);
+		CHECK(physicsStats.Joints.Disabled == 7);
 
 		// The fragile probe destroyed itself when it landed (inside its OnCollisionEnter).
 		CHECK_FALSE(scene.FindEntityByName("Fragile Probe").IsValid());

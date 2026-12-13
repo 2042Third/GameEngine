@@ -147,6 +147,21 @@ namespace Strata
 		uint32_t RecycledContacts = 0;
 	};
 
+	// The joints of a world (PhysicsStats::Joints, DeveloperGuide "Joints"): the entities with a joint component it keeps, by
+	// state (PhysicsJointState), the grabs holding bodies (IJointControl::Grab), and since the world was created the box3d
+	// joints it made (rebuilt bodies make theirs again) and the component edits it applied to a joint in place.
+	struct PhysicsJointStats
+	{
+		uint32_t Joints = 0;
+		uint32_t Active = 0;
+		uint32_t Pending = 0;
+		uint32_t Broken = 0;
+		uint32_t Disabled = 0;
+		uint32_t Grabs = 0;
+		uint64_t Creations = 0;
+		uint64_t InPlaceEdits = 0;
+	};
+
 	struct PhysicsStats
 	{
 		uint32_t BodyCount = 0;          // Bodies in the simulation (inactive entities' bodies are excluded)
@@ -256,6 +271,7 @@ namespace Strata
 		// Since the world was created: the steps' wall time and the library's, in milliseconds (tools difference two reads).
 		double TotalStepMs = 0.0;
 		double TotalLibraryMs = 0.0;
+		PhysicsJointStats Joints;
 	};
 
 	// Triangle data used to build MeshColliderComponent shapes.

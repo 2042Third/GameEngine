@@ -420,7 +420,16 @@ namespace Strata
 				{ "lastStepMs", stats.LastStepTime },
 				{ "steps", stats.StepCount },
 				{ "heldSteps", stats.HeldStepCount },
-				{ "waitingForMeshes", stats.WaitingForMeshes } };
+				{ "waitingForMeshes", stats.WaitingForMeshes },
+				{ "joints", {
+					{ "total", stats.Joints.Joints },
+					{ "active", stats.Joints.Active },
+					{ "pending", stats.Joints.Pending },
+					{ "broken", stats.Joints.Broken },
+					{ "disabled", stats.Joints.Disabled },
+					{ "grabs", stats.Joints.Grabs },
+					{ "created", stats.Joints.Creations },
+					{ "editedInPlace", stats.Joints.InPlaceEdits } } } };
 			result.update(DescribePhysicsStep(stats, queried));
 			// The tuning the world runs with (DeveloperGuide "Physics simulation") and where it came from.
 			if (const PhysicsWorld* world = physics ? physics->GetWorld() : nullptr)
@@ -1042,7 +1051,10 @@ namespace Strata
 			"frame, the slices a switched-to scene's bodies were built in while it loaded (preparedSlices; 0 when they were built as the scene "
 			"started), the world's growths past its room (count, the last one's milliseconds and room), what the world needed beyond the room it "
 			"was created with (demand: the scene's next world reserves it), the last step's milliseconds, the steps run, the steps held while "
-			"mesh colliders wait for their meshes, and whether the last step was held. What the last step did: step (ms; libraryMs, box3d's own "
+			"mesh colliders wait for their meshes, and whether the last step was held. joints: the entities with a joint component (total; "
+			"active, pending: waiting for their bodies or invalid, broken, disabled), the bodies held by grabs, the box3d joints made since the "
+			"world was created (created: rebuilt bodies make theirs again) and the component edits applied to a joint in place "
+			"(editedInPlace). What the last step did: step (ms; libraryMs, box3d's own "
 			"part; strataMs, Strata's, in parts apply, sync, characters, checkedPairs, events, writeBack, pairs and instruments; library: box3d's "
 			"stages pairs, collide, solve and sensors, which add up to libraryMs, and the parts of solve constraints, transforms, refit, continuous "
 			"and islands, besides splitIslands; workers: box3d's; totalMs and totalLibraryMs since the running scene's physics world was created: "

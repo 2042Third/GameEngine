@@ -2,6 +2,7 @@
 #include "Strata/Physics/PhysicsComponents.h"
 
 #include "Strata/Math/Math.h"
+#include "Strata/Physics/PhysicsJointComponents.h"
 #include "Strata/Physics/PhysicsRegistration.h"
 #include "Strata/Reflection/ComponentGizmo.h"
 #include "Strata/Reflection/ComponentRegistry.h"
@@ -182,6 +183,8 @@ namespace Strata
 				WithTooltip(Range(0.0f, c_Unbounded, 1.0f), "Largest force with which it pushes dynamic bodies, in newtons"))
 			.Property("Enabled", &CharacterControllerComponent::Enabled, WithTooltip({}, "A disabled controller neither moves nor collides"))
 			.Gizmo(ComponentGizmoGroup::Collider, CharacterControllerGizmo);
+
+		RegisterPhysicsJointComponents();
 	}
 
 }

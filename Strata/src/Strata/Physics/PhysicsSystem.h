@@ -52,7 +52,7 @@ namespace Strata
 	//
 	// Main thread only. Functions return false / zero / empty results while there is no simulation.
 	class PhysicsSystem : public SceneSystem, public ICollisionEventSource, public IBodyMotionQuery, public IBodyControl, public IPhysicsQueries,
-		public ICharacterControl, public IPhysicsCapacity, public IPhysicsDiagnostics
+		public ICharacterControl, public IPhysicsCapacity, public IPhysicsDiagnostics, public IJointControl
 	{
 	public:
 		explicit PhysicsSystem(Scene& scene);
@@ -182,7 +182,29 @@ namespace Strata
 		// Where the running world's tuning comes from (DeveloperGuide "Physics simulation"): the project's Physics.Simulation
 		// section or the process defaults.
 		PhysicsSimulationSettings::Source GetSimulationSource() const { return m_SimulationSource; }
+
+		//////////////////////////////////////////////////////////////////////////
+		// Joints (IJointControl; see PhysicsWorld). Break events are dispatched after the collision events of the same update.
+		//////////////////////////////////////////////////////////////////////////
+
+		std::optional<PhysicsJointReading> GetJointState(Entity joint) override;
+		std::optional<PhysicsJointFrames> GetJointFrames(Entity joint) override;
+		bool BreakJoint(Entity joint) override;
+		bool RepairJoint(Entity joint) override;
+		JointBreakListenerID AddJointBreakListener(JointBreakCallback callback) override;
+		bool RemoveJointBreakListener(JointBreakListenerID id) override;
+		PhysicsGrabID Grab(Entity body, const glm::vec3& worldPoint, float maxForce, bool holdRotation) override;
+		bool MoveGrab(PhysicsGrabID grab, const glm::vec3& position, const glm::quat& rotation) override;
+		bool ReleaseGrab(PhysicsGrabID grab) override;
+		bool IsGrabbing(PhysicsGrabID grab) override;
 	private:
+		struct JointBreakListener
+		{
+			JointBreakListenerID ID = c_InvalidJointBreakListener;
+			JointBreakCallback Callback;
+			bool Removed = false;
+		};
+
 		struct CollisionListener
 		{
 			CollisionListenerID ID = c_InvalidCollisionListener;
@@ -209,6 +231,7 @@ namespace Strata
 		// Applies the project's Physics.Simulation section to the world when the settings provider's version changed.
 		void SyncSimulationSettings();
 		void DispatchCollisionEvents();
+		void DispatchJointBreakEvents();
 		// Tells the world which contacts to track: all of them while a listener of every entity is registered.
 		void UpdateContactTracking();
 	private:
@@ -228,6 +251,8 @@ namespace Strata
 
 		std::vector<Ref<CollisionListener>> m_CollisionListeners;
 		CollisionListenerID m_NextListenerID = 1;
+		std::vector<Ref<JointBreakListener>> m_JointBreakListeners;
+		JointBreakListenerID m_NextJointBreakListenerID = 1;
 		std::unordered_map<UUID, uint32_t> m_CollisionWatches; // Watched entities and their watch counts (see WatchCollisions)
 		glm::vec3 m_AppliedGravity = glm::vec3(0.0f); // Scene gravity last applied to the world
 		std::array<uint32_t, c_PhysicsLayerCount> m_AppliedLayerMasks = {}; // Layer matrix last applied to the world

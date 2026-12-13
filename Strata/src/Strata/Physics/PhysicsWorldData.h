@@ -9,6 +9,7 @@
 #include "Strata/Core/Hash.h"
 #include "Strata/Core/UUID.h"
 #include "Strata/Physics/CharacterControllers.h"
+#include "Strata/Physics/PhysicsJointComponents.h"
 #include "Strata/Physics/PhysicsMeshShapes.h"
 #include "Strata/Physics/PhysicsRuntime.h"
 #include "Strata/Physics/PhysicsTaskSystem.h"
@@ -428,6 +429,157 @@ namespace Strata::PhysicsInternal
 		std::vector<entt::entity> m_Recorded; // By entity index: the entity recorded there, or null
 	};
 
+	//////////////////////////////////////////////////////////////////////////
+	// Joints (PhysicsWorldJoints.cpp)
+	//////////////////////////////////////////////////////////////////////////
+
+	// What a joint component asks for, in box3d's units (radians, sanitized values in their ranges), so that a refresh compares
+	// it with what the joint was made with: Type, the referenced bodies, CollideConnected and AnchorB make a new joint, the rest
+	// is applied in place with box3d's setters. Fields mean what they mean for the type (JointDescription::Describe).
+	struct JointDescription
+	{
+		PhysicsJointType Type = PhysicsJointType::Fixed;
+		UUID BodyA = UUID::Null();
+		UUID BodyB = UUID::Null();
+		bool CollideConnected = false;
+		bool Enabled = true;
+		glm::vec3 AnchorB = glm::vec3(0.0f); // Distance joints: body B's anchor in its space
+		float ForceThreshold = 0.0f;         // FLT_MAX unless breakable
+		float TorqueThreshold = 0.0f;
+
+		// Limits along the main axis (hinge, slider, wheel suspension, distance spring), the spring and the motor.
+		bool EnableLimit = false;
+		float Lower = 0.0f;
+		float Upper = 0.0f;
+		bool EnableSpring = false;
+		float Hertz = 0.0f;
+		float Damping = 0.0f;
+		float Target = 0.0f;
+		bool EnableMotor = false;
+		float MotorSpeed = 0.0f;
+		float MaxMotorForce = 0.0f; // Or torque; friction when the motor is off
+		// Ball: cone and twist.
+		bool EnableCone = false;
+		float Cone = 0.0f;
+		bool EnableTwist = false;
+		float LowerTwist = 0.0f;
+		float UpperTwist = 0.0f;
+		// Fixed and motor joints.
+		float LinearHertz = 0.0f;
+		float AngularHertz = 0.0f;
+		float LinearDamping = 0.0f;
+		float AngularDamping = 0.0f;
+		float MaxForce = 0.0f;
+		float MaxTorque = 0.0f;
+		glm::vec3 LinearVelocity = glm::vec3(0.0f);
+		glm::vec3 AngularVelocity = glm::vec3(0.0f);
+		float MaxVelocityForce = 0.0f;
+		float MaxVelocityTorque = 0.0f;
+		// Distance joints.
+		DistanceJointMode Mode = DistanceJointMode::Rod;
+		float Length = 0.0f; // 0: as placed
+		// Wheel steering.
+		bool EnableSteering = false;
+		float SteeringAngle = 0.0f;
+		float SteeringHertz = 0.0f;
+		float SteeringDamping = 0.0f;
+		float MaxSteeringTorque = 0.0f;
+		bool EnableSteeringLimit = false;
+		float LowerSteering = 0.0f;
+		float UpperSteering = 0.0f;
+		// A pair of limits was given reversed (they are swapped).
+		bool ReversedLimits = false;
+
+		bool operator==(const JointDescription& other) const = default;
+	};
+
+	// Why a joint is not simulated (reported once per joint and kind until it is simulated again).
+	enum class JointProblem : uint8_t
+	{
+		None = 0,
+		MissingBodyA,    // Body A names an entity that does not exist
+		MissingBodyB,
+		BodyAWithoutBody, // Body A names an entity that owns no body (and is no collider of one)
+		BodyBWithoutBody,
+		NoBodyB,         // Body B is empty and neither the joint entity nor an ancestor owns a body
+		SameBody,        // A and B are the same body
+		NoDynamicBody,   // Neither A nor B is a dynamic body
+		DegenerateTransform,
+		ReversedLimits,  // Not a reason to wait: the limits are swapped
+		SeveralJoints,   // Not a reason to wait: only the first joint component is simulated
+		Count
+	};
+
+	// An entity with a joint component, kept while it has one, in joint entity order (JointWorldData::Records).
+	struct JointRecord
+	{
+		UUID EntityID = UUID::Null();
+		PhysicsJointType Type = PhysicsJointType::Fixed;
+		PhysicsJointState State = PhysicsJointState::Pending;
+		b3JointId JointID = b3_nullJointId; // Null unless Active
+		bool Broken = false;                // Stays broken until repaired, edited or reactivated
+		bool Reanchor = true;               // The frames are taken from the joint entity's pose when it is made next
+		bool HasFrames = false;
+		// The entities owning the joint's bodies as resolved for the frames (null A: the world), the bodies the box3d joint
+		// connects, and the frames in the bodies' spaces (box3d's axes: see GetJointAxes).
+		UUID OwnerA = UUID::Null();
+		UUID OwnerB = UUID::Null();
+		b3BodyId BodyA = b3_nullBodyId;
+		b3BodyId BodyB = b3_nullBodyId;
+		b3Transform LocalFrameA = b3Transform_identity;
+		b3Transform LocalFrameB = b3Transform_identity;
+		float PlacedLength = 0.0f; // Distance joints: the anchors' distance when the frames were taken
+		// The entities whose bodies it waits for or uses, as listed in JointWorldData::BodyJoints.
+		std::vector<UUID> IndexedBodies;
+		JointDescription Applied;      // What the box3d joint was made or last edited with
+		uint32_t ReportedProblems = 0; // A bit per JointProblem reported since it was last simulated
+		bool AllowsFastRotation = false; // A wheel joint let its body B turn fast (b3Body_AllowFastRotation)
+	};
+
+	// What a box3d joint slot (its index) leads to: the joint entity owning it, or a grab.
+	struct JointSlot
+	{
+		uint16_t Generation = 0;
+		bool Used = false;
+		entt::entity Joint = entt::null;
+		PhysicsGrabID Grab = 0;
+	};
+
+	// A dynamic body held by a grab (IJointControl::Grab): a kinematic body without shapes, which moves to the target every
+	// step, and a motor joint from it to the grabbed point.
+	struct GrabRecord
+	{
+		UUID EntityID = UUID::Null();
+		b3BodyId Holder = b3_nullBodyId;
+		b3BodyId Target = b3_nullBodyId;
+		b3JointId Joint = b3_nullJointId;
+		glm::vec3 TargetPosition = glm::vec3(0.0f);
+		glm::quat TargetRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+	};
+
+	// The joints of a world (PhysicsWorldData::Joints). Nothing here is touched by a step unless the world has joints or grabs.
+	struct JointWorldData
+	{
+		std::map<entt::entity, JointRecord> Records;
+		// The entities a joint names or resolved to as its bodies -> the joints: a body built or rebuilt there refreshes them.
+		std::unordered_map<UUID, std::vector<entt::entity>> BodyJoints;
+		std::vector<JointSlot> Slots; // Per box3d joint index
+		ChangeList Changes;           // Joints to refresh (component changes, bodies built, re-anchors)
+		ChangeList Edits;             // Joints whose component changed: a broken joint is made again
+		ChangeList ScopeChanges;      // Hierarchy and activity changes: the joints in their subtrees are refreshed
+		b3BodyId WorldAnchor = b3_nullBodyId; // A static body without shapes at the origin: body A of joints to the world
+		std::map<PhysicsGrabID, GrabRecord> Grabs;
+		PhysicsGrabID NextGrab = 1;
+		std::vector<JointBreakEvent> PendingBreaks; // Queued by the steps, taken by PhysicsWorld::TakeJointBreakEvents
+		uint64_t Creations = 0;  // box3d joints made since the world was created
+		uint64_t InPlaceEdits = 0; // Component edits applied to a box3d joint without making it again
+		std::vector<entt::entity> Scratch;
+		std::vector<entt::entity> EditScratch;
+		std::vector<entt::entity> ScopeScratch;
+		std::vector<entt::entity> BreakScratch;
+		std::vector<b3JointId> JointScratch;
+	};
+
 	struct PhysicsWorldData
 	{
 		PhysicsWorldData(Scene& scene, const PhysicsSettings& settings)
@@ -621,6 +773,8 @@ namespace Strata::PhysicsInternal
 		ChangeList TransformChanges;
 		ChangeList OwnerRefreshes;   // Bodies to rebuild
 
+		JointWorldData Joints;
+
 		// Declared last: disconnected first, before anything the handlers use is destroyed.
 		std::vector<entt::scoped_connection> Connections;
 	};
@@ -641,5 +795,27 @@ namespace Strata::PhysicsInternal
 		const auto overflow = data.RecordOverflow.find(handle);
 		return overflow != data.RecordOverflow.end() ? overflow->second : nullptr;
 	}
+
+	// PhysicsWorld.cpp: which entities take part in the simulation, and whose body holds an entity's colliders.
+	bool HasCollider(const Entity& entity);
+	bool HasPhysicsComponent(const Entity& entity);
+	// The entity whose body holds this entity's colliders: the entity itself if it has a rigid body, else (if it has
+	// colliders) its nearest ancestor with a rigid body, or the entity itself (a static body of its own). Invalid for
+	// entities without physics components.
+	Entity FindBodyOwner(Entity entity);
+	bool IsPendingDestroyInHierarchy(const Scene& scene, Entity entity);
+	// Active in the hierarchy and not about to be destroyed: such entities take part in the simulation.
+	bool IsSimulated(const Scene& scene, Entity entity);
+
+	// PhysicsWorldJoints.cpp: the world's hooks into the joints.
+	void ConnectJointSignals(PhysicsWorldData& data);
+	void RegisterSceneJoints(PhysicsWorldData& data); // Lists the scene's joints for the first round of changes
+	bool HasJointChanges(const PhysicsWorldData& data);
+	void ApplyJointChanges(PhysicsWorldData& data); // After the bodies of a round of changes
+	void OnJointBodyBuilt(PhysicsWorldData& data, UUID bodyEntity);
+	void DetachJointsOf(PhysicsWorldData& data, b3BodyId body); // Before box3d destroys a body (and its joints)
+	void ProcessJointEvents(PhysicsWorldData& data);              // After each box3d step
+	void MoveGrabbedBodies(PhysicsWorldData& data, float timestep); // Before each box3d step
+	void FillJointStats(const PhysicsWorldData& data, PhysicsJointStats& stats);
 
 }
