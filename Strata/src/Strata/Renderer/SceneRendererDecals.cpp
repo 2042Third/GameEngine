@@ -4,6 +4,7 @@
 #include "Strata/Renderer/RenderDecals.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
+#include "Strata/Renderer/TextureTable.h"
 
 #include <glm/glm.hpp>
 
@@ -53,6 +54,11 @@ namespace Strata
 			const glm::vec3 extents = 0.5f * (glm::abs(viewRotation * box[0]) + glm::abs(viewRotation * box[1]) + glm::abs(viewRotation * box[2]));
 			if (!IsFinite(relative) || !IsFinite(extents))
 				continue;
+			// A material without a normal map leaves the surface's normal: paint and grime follow the bumps under them rather than
+			// flattening them.
+			const RenderData::MaterialData* material = m_SceneGPU->GetMaterialData(decal.Material.x);
+			if (material && material->NormalMap == TextureTable::c_FlatNormal)
+				decal.Material.y &= ~RenderData::c_DecalAffectsNormal;
 			decal.AxisX.w = relative.x;
 			decal.AxisY.w = relative.y;
 			decal.AxisZ.w = relative.z;

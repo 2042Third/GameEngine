@@ -450,6 +450,55 @@ TEST_SUITE("GPU.SceneRenderer.Decals")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A decal whose material has no normal map leaves the surface's normal, as paint follows the bumps under it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		// The wall's normals tilted 30 degrees toward +X, lit from the right: the decal's flat normal would darken it.
+		MaterialProperties wallProperties;
+		wallProperties.BaseColor = glm::vec4(c_WallColor, 1.0f);
+		wallProperties.NormalMap = assets.AddSolidTexture(glm::u8vec4(191, 128, 238, 255), TextureFormat::RGBA8);
+		wallProperties.Roughness = 0.9f;
+		const AssetHandle wallMaterial = assets.AddMaterial(wallProperties);
+		MaterialProperties flatProperties;
+		flatProperties.BaseColor = glm::vec4(c_WallColor, 1.0f);
+		flatProperties.Roughness = 0.9f;
+		const AssetHandle flatMaterial = assets.AddMaterial(flatProperties);
+		MaterialProperties mappedProperties = flatProperties;
+		mappedProperties.NormalMap = assets.AddSolidTexture(glm::u8vec4(128, 128, 255, 255), TextureFormat::RGBA8);
+		const AssetHandle mappedMaterial = assets.AddMaterial(mappedProperties);
+
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		AddSun(scene, glm::normalize(glm::vec3(-1.0f, 0.0f, -1.0f)), 2.0f, false);
+		AddWall(scene, wallMaterial);
+		Entity decal = AddDecal(scene, flatMaterial, glm::vec3(0.0f));
+		EditDecal(decal, [](DecalComponent& component)
+		{
+			component.AffectsColor = false;
+			component.AffectsSurface = false;
+			component.AffectsEmission = false;
+		});
+		const SceneCamera camera = FrontView();
+		const glm::uvec2 center = FrontPixel(0.0f, 0.0f);
+		const glm::uvec2 aside = FrontPixel(3.0f, 0.0f);
+		for (const GPUDrivenMode mode : c_Paths)
+		{
+			CAPTURE(static_cast<int>(mode));
+			EditDecal(decal, [&](DecalComponent& component) { component.Material = flatMaterial; });
+			const Frame flat = Render(scene, camera, mode, SceneLightingView::None);
+			CHECK(flat.Stats.DecalShading);
+			CHECK(Largest(PixelAt(flat.Image, center) - PixelAt(flat.Image, aside)) <= 1);
+			// With a flat normal map the decal lays its own (flat) normal: the tilt toward the sun is gone.
+			EditDecal(decal, [&](DecalComponent& component) { component.Material = mappedMaterial; });
+			const Frame mapped = Render(scene, camera, mode, SceneLightingView::None);
+			CHECK(PixelAt(mapped.Image, center).g + 4 < PixelAt(mapped.Image, aside).g);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A frame without decals in view draws as before decals, with the shaders of before them")
 	{
 		GPUContext gpu;

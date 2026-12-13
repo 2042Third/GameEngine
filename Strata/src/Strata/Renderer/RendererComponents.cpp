@@ -502,7 +502,7 @@ namespace Strata
 			.Section("Affects")
 			.Property("AffectsColor", &DecalComponent::AffectsColor, WithTooltip({}, "Replaces the surfaces' base color with the material's"))
 			.Property("AffectsNormal", &DecalComponent::AffectsNormal, WithTooltip({}, "Replaces the surfaces' normal with the material's normal "
-				"map (cracks, seams, dents)"))
+				"map (cracks, seams, dents); a material without one leaves the surfaces' normal, so paint follows their bumps"))
 			.Property("AffectsSurface", &DecalComponent::AffectsSurface, WithTooltip({}, "Replaces the surfaces' roughness, metallic and occlusion "
 				"with the material's (a wet puddle: roughness alone)"))
 			.Property("AffectsEmission", &DecalComponent::AffectsEmission, WithTooltip({}, "Replaces the surfaces' emission with the material's "

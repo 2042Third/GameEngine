@@ -1493,7 +1493,7 @@
 					"Name": "AffectsNormal",
 					"Section": "Affects",
 					"Speed": 0.0,
-					"Tooltip": "Replaces the surfaces' normal with the material's normal map (cracks, seams, dents)",
+					"Tooltip": "Replaces the surfaces' normal with the material's normal map (cracks, seams, dents); a material without one leaves the surfaces' normal, so paint follows their bumps",
 					"Type": "Bool"
 				},
 				{

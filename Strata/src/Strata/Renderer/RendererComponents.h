@@ -222,7 +222,7 @@ namespace Strata
 		float NormalFade = 60.0f;                   // Degrees between a surface's normal and the projection where it starts to fade (gone at 90)
 		float EdgeFade = 0.1f;                      // Share of the box's half depth over which it fades toward its top and bottom faces
 		bool AffectsColor = true;                   // Replaces the base color
-		bool AffectsNormal = true;                  // Replaces the normal with its normal map's
+		bool AffectsNormal = true;                  // Replaces the normal with its normal map's (none: the surface's stays)
 		bool AffectsSurface = true;                 // Replaces roughness, metallic and occlusion
 		bool AffectsEmission = true;                // Replaces the emission
 		int32_t SortOrder = 0;                      // Higher lies over lower where decals overlap (then the entity's ID)
