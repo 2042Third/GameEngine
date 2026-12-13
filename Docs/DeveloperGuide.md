@@ -3357,6 +3357,11 @@ wheel's suspension and steering run along it and the wheel spins about local X);
   (`PhysicsJointGizmoSource` in the registry's context, `PhysicsSystem::PeekJointState` and `PeekJointFrames`, which apply
   no pending changes), so the arc stays with body A and the needle turns with body B; broken joints and joints waiting
   for their bodies show in the warning color. Arcs come from `DebugDraw::Arc`. Tests: `Physics.Joints.Gizmos`.
+- **Cost.** Unchanged joints cost Strata nothing per step: records change only through signals, breaks and readouts, and a
+  scene without joints steps as before (Release A/B of `Perf.Physics.Boxes10k` and `Boxes30kTracked`, 5 interleaved runs:
+  Strata's part of the step 0.426 ms against 0.439 ms and 2.935 ms against 2.894 ms, within the runs' spread).
+  `Perf.Physics.JointGrid10k` (provisional) hangs 10,000 balls on 19,900 ball joints: a 2.6-3.4 ms step, box3d's solver
+  most of it, Strata's part 0.51-0.61 ms (synchronization and write-back of the 10,000 awake bodies, as for any bodies).
 - **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
   colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
   it lowered. Properties added to a component, as this one, are no override of a prefab whose document predates them

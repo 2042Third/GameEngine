@@ -6,6 +6,7 @@
 #include "Physics/PhysicsTestUtils.h"
 #include "Strata/Core/Log.h"
 #include "Strata/Core/Platform.h"
+#include "Strata/Physics/PhysicsJointComponents.h"
 #include "Strata/Physics/PhysicsRuntime.h"
 #include "Strata/Physics/PhysicsSystem.h"
 #include "Strata/Physics/PhysicsTaskSystem.h"
@@ -472,6 +473,85 @@ TEST_SUITE("Perf.Physics")
 #endif
 			return Perf::MetricValues { { "Perf.Physics.LargestCapacities.ReservedMemory", static_cast<double>(largestReserved.Measured) / c_MB },
 				{ "Perf.Physics.MostBodies.ReservedMemory", static_cast<double>(mostBodiesReserved.Measured) / c_MB } };
+		});
+	}
+
+	TEST_CASE("A hanging grid of 10,000 balls held by 19,900 ball joints")
+	{
+		// box3d's joint grid through Strata: 100 x 100 balls 1 m apart in a vertical plane, each joined to its left and upper
+		// neighbors at the midpoint and the top row to the world, swinging as it sags. The median physics step over 60 fixed
+		// steps after 10 of warm-up against Perf.Physics.JointGrid10k, and the median of Strata's part of it (the step minus
+		// box3d's own) against Perf.Physics.JointGrid10k.StrataStepTime: joints need no work of Strata's per step, so it
+		// should stay what the bodies alone cost.
+		Perf::ScopedApplicationJobSystem jobs;
+		Perf::CheckBudgetsConfirmed({ "Perf.Physics.JointGrid10k", "Perf.Physics.JointGrid10k.StrataStepTime" }, [&]
+		{
+			constexpr uint32_t c_Side = 100;
+			constexpr float c_Spacing = 1.0f;
+			constexpr float c_Top = 120.0f;
+			Scene scene;
+			std::vector<Entity> balls;
+			balls.reserve(static_cast<size_t>(c_Side) * c_Side);
+			for (uint32_t row = 0; row < c_Side; row++)
+			{
+				for (uint32_t column = 0; column < c_Side; column++)
+				{
+					const glm::vec3 position(static_cast<float>(column) * c_Spacing, c_Top - static_cast<float>(row) * c_Spacing, 0.0f);
+					balls.push_back(CreateDynamicSphere(scene, "Ball", position, 0.4f));
+				}
+			}
+			const auto join = [&](Entity bodyA, Entity bodyB, const glm::vec3& anchor)
+			{
+				Entity joint = scene.CreateEntity("Joint");
+				joint.GetTransform().Translation = anchor;
+				BallJointComponent& ball = joint.AddComponent<BallJointComponent>();
+				ball.BodyA = bodyA ? bodyA.GetUUID() : UUID::Null();
+				ball.BodyB = bodyB.GetUUID();
+			};
+			for (uint32_t row = 0; row < c_Side; row++)
+			{
+				for (uint32_t column = 0; column < c_Side; column++)
+				{
+					Entity ball = balls[static_cast<size_t>(row) * c_Side + column];
+					const glm::vec3 position = ball.GetTransform().Translation;
+					if (row == 0)
+						join({}, ball, position + glm::vec3(0.0f, 0.5f * c_Spacing, 0.0f));
+					else
+						join(balls[static_cast<size_t>(row - 1) * c_Side + column], ball, position + glm::vec3(0.0f, 0.5f * c_Spacing, 0.0f));
+					if (column > 0)
+						join(balls[static_cast<size_t>(row) * c_Side + column - 1], ball, position - glm::vec3(0.5f * c_Spacing, 0.0f, 0.0f));
+				}
+			}
+			const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
+			scene.OnRuntimeStart();
+			PhysicsSystem& physics = GetPhysics(scene);
+			constexpr uint32_t c_Warmup = 10;
+			constexpr uint32_t c_Steps = 60;
+			std::vector<double> steps;
+			std::vector<double> strata;
+			StepParts parts;
+			for (uint32_t step = 0; step < c_Warmup + c_Steps; step++)
+			{
+				scene.OnUpdateRuntime(scene.GetSettings().FixedTimestep);
+				if (step < c_Warmup)
+					continue;
+				const PhysicsStats stats = physics.GetStats();
+				steps.push_back(stats.LastStepTime);
+				strata.push_back(static_cast<double>(stats.LastStepTime) - static_cast<double>(stats.LibraryStepTime));
+				parts.Add(stats);
+			}
+			const PhysicsStats stats = physics.GetStats();
+			CHECK(stats.Joints.Active == 2 * c_Side * c_Side - c_Side);
+			CHECK(stats.Joints.Pending == 0);
+			CHECK(stats.ActiveBodyCount == c_Side * c_Side); // Still swinging
+			CHECK(CountPhysicsWarnings(logStart) == 0);
+			const Perf::Measurement step = Perf::Summarize(steps);
+			const Perf::Measurement strataStep = Perf::Summarize(strata);
+			MESSAGE("Joint grid: median step ", step.MedianMs, " ms (p95 ", step.P95Ms, " ms), Strata's part ", strataStep.MedianMs, " ms; ",
+				stats.Joints.Active, " joints");
+			MESSAGE("Joint grid: ", parts.Describe(strataStep.MedianMs));
+			scene.OnRuntimeStop();
+			return Perf::MetricValues { { "Perf.Physics.JointGrid10k", step.MedianMs }, { "Perf.Physics.JointGrid10k.StrataStepTime", strataStep.MedianMs } };
 		});
 	}
 
