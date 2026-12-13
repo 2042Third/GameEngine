@@ -4143,7 +4143,9 @@ editor, previewed in the Scene view while the scene is edited.
     in points apply already, `ImGuiLayer::ToUIScale`, times the person's `Editor.Interface` scale, or `--ui-scale`). The default layout gives the side panels at least
     16 (Hierarchy) and 24 (Inspector: a row's label and three numbers whole) text heights, each at most 30% of the width
     (`EditorLayer::c_LayoutVersion` 6 replaces older saved layouts), and a new selection brings the Inspector back from
-    an Asset tab that shows no asset, without taking the keyboard focus. The scan
+    an Asset tab that shows no asset, without taking the keyboard focus. `EditorPanelRegistry::ShowTab` moves the keyboard
+    focus along only when it lies in another tab of the same dock node (ImGui keeps the focused window's tab selected, so a
+    button in the Inspector that shows the Asset tab would otherwise change nothing). The scan
     judges every value passed to size-taking calls by the product it is part of, and follows names that hold sizes
     (`const float width = 200.0f` used later is found too). `UI::ApplyTheme` sets every size ImGui scales to an even
     base (hairlines stay one pixel), so 150% and 200% give exact multiples.

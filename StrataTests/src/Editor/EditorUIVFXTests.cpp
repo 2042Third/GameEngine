@@ -8,6 +8,7 @@
 #include "EditorLayer.h"
 #include "TestHelpers.h"
 #include "UI/CurveEditor.h"
+#include "UI/EditorPanelRegistry.h"
 #include "UI/ItemProbe.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
@@ -613,10 +614,23 @@ TEST_SUITE("Editor.UI.VFX")
 		CHECK(UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit")->Enabled);
 		REQUIRE(editor.Click("Inspector.ParticleSystem.Effect.Edit"));
 		CHECK(editor.Context().GetInspectedAsset() == *UUIDFromJson(added["asset"]));
+		// The Asset tab, which shares the Inspector's place, comes forward although the click focused the Inspector.
+		EditorPanelRegistry& panels = editor.Layer->GetPanels();
+		editor.Frames(3);
+		CHECK(panels.GetShownWindowRect(EditorPanels::c_AssetInspector).has_value());
+		CHECK_FALSE(panels.GetShownWindowRect(EditorPanels::c_Inspector).has_value());
+		// Back to the entities: the Inspector comes forward the same way.
+		REQUIRE(editor.Context().SetInspectedAsset(UUID::Null()));
+		editor.Frames(3);
+		CHECK(panels.GetShownWindowRect(EditorPanels::c_Inspector).has_value());
 
 		// Without an effect there is nothing to open.
 		editor.Run("component.set", { { "entities", { UUIDToJson(entity) } }, { "component", "ParticleSystem" }, { "values", { { "Effect", nullptr } } } });
-		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit")->Enabled; }));
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> edit = UI::ItemProbe::Find("Inspector.ParticleSystem.Effect.Edit");
+			return edit && !edit->Enabled;
+		}));
 	}
 
 	TEST_CASE("The curve editor zooms, pans and frames its view, and the mode menu's presets shape the curve")
