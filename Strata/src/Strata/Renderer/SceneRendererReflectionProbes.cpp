@@ -25,7 +25,7 @@
 // smaller box). A capture (an equirectangular HDR texture asset) is requested
 // through the frame's resolve cache, held whole in the texture streamer until it is converted (TextureStreamer::Hold: nothing
 // draws it, so nothing else would raise its levels), then converted on the GPU into a slot: a cube with its levels, filtered
-// into the slot's prefiltered levels as the sky's environment is, and projected onto the slot's irradiance coefficients. The
+// into the slot's prefiltered levels as the sky's environment is, and integrated into the slot's irradiance cube. The
 // slot keeps it while the scene shows (the probe cache: a third cache besides the environment's and the glyph atlases' that
 // keeps what assets became across frames), so the texture drops to its mip tail again.
 
@@ -36,8 +36,9 @@ namespace Strata
 	{
 
 		constexpr nvrhi::Format c_ReflectionProbeFormat = nvrhi::Format::RGBA16_FLOAT;
-		// The capture's cube is projected onto the irradiance coefficients from its 32-texel level (2 at 128, 3 at 256):
-		// irradiance is smooth, and the projection runs in one work group.
+		// The capture's cube is integrated into the irradiance cube from its 32-texel level (2 at 128, 3 at 256): each texel
+		// of that level is 2.8 degrees across, finer than a window seen from a room's middle, and its 6,144 texels times the
+		// irradiance cube's 1,734 are 10.7 million terms a conversion.
 		constexpr uint32_t c_ProbeIrradianceSize = 32;
 		constexpr uint32_t c_NoSlot = std::numeric_limits<uint32_t>::max();
 
@@ -86,6 +87,11 @@ namespace Strata
 		return m_ReflectionProbes ? m_ReflectionProbes->Array.Get() : Renderer::GetBlackCubeArrayTexture();
 	}
 
+	nvrhi::ITexture* SceneRenderer::GetBoundReflectionProbeIrradiance() const
+	{
+		return m_ReflectionProbes ? m_ReflectionProbes->Irradiance.Get() : Renderer::GetBlackCubeArrayTexture();
+	}
+
 	void SceneRenderer::ReleaseReflectionProbeState(std::optional<ReflectionProbeState>& state)
 	{
 		if (!state)
@@ -94,6 +100,7 @@ namespace Strata
 		std::vector<nvrhi::ResourceHandle> released;
 		released.emplace_back(state->Array.Get());
 		released.emplace_back(state->Scratch.Get());
+		released.emplace_back(state->Irradiance.Get());
 		Renderer::ReleaseDeferred(std::move(released));
 		state.reset();
 	}
@@ -134,7 +141,7 @@ namespace Strata
 			layoutDesc.visibility = nvrhi::ShaderType::Compute;
 			layoutDesc.bindings = {
 				nvrhi::BindingLayoutItem::Texture_SRV(0),
-				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ProbeIrradianceParameters))
 			};
 			m_ProbeIrradianceLayout = m_Device->createBindingLayout(layoutDesc);
@@ -165,9 +172,15 @@ namespace Strata
 		scratchDesc.mipLevels = RenderData::GetReflectionProbeMipChain(size);
 		scratchDesc.dimension = nvrhi::TextureDimension::TextureCube;
 		scratchDesc.debugName = m_Specification.DebugName + ".ReflectionProbeCapture";
+		nvrhi::TextureDesc irradianceDesc = arrayDesc;
+		irradianceDesc.width = RenderData::c_ReflectionProbeIrradianceSize;
+		irradianceDesc.height = RenderData::c_ReflectionProbeIrradianceSize;
+		irradianceDesc.mipLevels = 1;
+		irradianceDesc.debugName = m_Specification.DebugName + ".ReflectionProbeIrradiance";
 		nvrhi::TextureHandle array = m_Device->createTexture(arrayDesc);
 		nvrhi::TextureHandle scratch = array ? m_Device->createTexture(scratchDesc) : nullptr;
-		if (!array || !scratch)
+		nvrhi::TextureHandle irradiance = scratch ? m_Device->createTexture(irradianceDesc) : nullptr;
+		if (!array || !scratch || !irradiance)
 		{
 			if (hasSlots(m_ReflectionProbes))
 				m_Errors.Report(fmt::format("failed to create the cube array of {} reflection probes at {} texels; the probes keep their cubes of {}", slots, size,
@@ -179,6 +192,7 @@ namespace Strata
 		ReflectionProbeState state;
 		state.Array = std::move(array);
 		state.Scratch = std::move(scratch);
+		state.Irradiance = std::move(irradiance);
 		state.Slots.resize(slots);
 		if (hasSlots(m_ReflectionProbes))
 		{
@@ -495,18 +509,11 @@ namespace Strata
 		const uint32_t count = static_cast<uint32_t>(m_ReflectionProbeList.size());
 		if (count == 0 && m_UploadedReflectionProbes == 0)
 			return; // The buffer lists none already
-		// The CPU's part of the buffer (RenderData::ReflectionProbeBuffer from Counts on): the count, then the list.
-		struct ProbeList
-		{
-			glm::uvec4 Counts;
-			RenderData::ReflectionProbeData Probes[RenderData::c_MaxReflectionProbes];
-		};
-		static_assert(sizeof(ProbeList) == sizeof(RenderData::ReflectionProbeBuffer) - RenderData::c_ReflectionProbeListOffset);
-		ProbeList list;
+		// The count, then the list (only the listed probes are written).
+		RenderData::ReflectionProbeBuffer list;
 		list.Counts = glm::uvec4(count, 0u, 0u, 0u);
 		std::copy(m_ReflectionProbeList.begin(), m_ReflectionProbeList.end(), list.Probes);
-		commandList->writeBuffer(m_ReflectionProbeBuffer, &list, sizeof(glm::uvec4) + count * sizeof(RenderData::ReflectionProbeData),
-			RenderData::c_ReflectionProbeListOffset);
+		commandList->writeBuffer(m_ReflectionProbeBuffer, &list, sizeof(glm::uvec4) + count * sizeof(RenderData::ReflectionProbeData));
 		m_UploadedReflectionProbes = count;
 	}
 
@@ -542,12 +549,13 @@ namespace Strata
 					nvrhi::TextureDimension::Texture2DArray, RenderData::IBLParameters { mipSize, size, roughness, RendererQuality::GetProbePrefilterSamples(size, mip) }, 6,
 					conversion.Slot * 6);
 			}
-			// Its irradiance coefficients, into the slot's part of the probe buffer.
+			// Its irradiance, into the slot's irradiance cube: a work group per texel.
 			nvrhi::BindingSetDesc setDesc;
 			setDesc.bindings = {
 				nvrhi::BindingSetItem::Texture_SRV(0, state.Scratch, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(irradianceLevel, 1, 0, 6),
 					nvrhi::TextureDimension::Texture2DArray),
-				nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ReflectionProbeBuffer),
+				nvrhi::BindingSetItem::Texture_UAV(0, state.Irradiance, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, conversion.Slot * 6, 6),
+					nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ProbeIrradianceParameters))
 			};
 			nvrhi::BindingSetHandle bindingSet = m_Device->createBindingSet(setDesc, m_ProbeIrradianceLayout);
@@ -558,9 +566,9 @@ namespace Strata
 			commandList->setComputeState(computeState);
 			RenderData::ProbeIrradianceParameters parameters;
 			parameters.SourceSize = std::max(1u, size >> irradianceLevel);
-			parameters.Slot = conversion.Slot;
+			parameters.OutputSize = RenderData::c_ReflectionProbeIrradianceSize;
 			commandList->setPushConstants(&parameters, sizeof(parameters));
-			commandList->dispatch(1, 1, 1);
+			commandList->dispatch(RenderData::c_ReflectionProbeIrradianceSize, RenderData::c_ReflectionProbeIrradianceSize, 6);
 			// The slot holds the capture from now on (a frame that fails before this converts it again).
 			state.Slots[conversion.Slot].Source = conversion.Source;
 		}

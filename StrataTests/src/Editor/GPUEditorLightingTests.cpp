@@ -1150,6 +1150,74 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A bake until settled starts dark also after a sky-lit bake, and stops changing nothing when its probe is deleted")
+	{
+		// The session's first bake lights the probe's box with a black capture, never the probe's earlier one: started from a
+		// capture baked before the fit (the sky's light in the room), the walls settle where a fresh probe's do.
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		LightingGPUHarness fresh;
+		fresh.DeviceFrames = &gpu;
+		BuildSealedRoom(fresh, "GPUEditorSettleFresh");
+		const nlohmann::json added = fresh.Run("entity.create", { { "name", "Probe" }, { "components", {
+			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } });
+		const std::string freshProbe = added["id"].get<std::string>();
+		fresh.Run("lighting.fitProbe", { { "entity", freshProbe } });
+		CheckSettled(fresh.Bake({ { "entities", { freshProbe } }, { "untilSettled", true } }));
+		const float freshWalls = MeasureRoomWalls(fresh);
+
+		LightingGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		BuildSealedRoom(harness, "GPUEditorSettleSkyLit");
+		const std::string probe = harness.Run("entity.create", { { "name", "Probe" }, { "components", {
+			{ "Transform", { { "Translation", { -1.0, 1.0, 0.5 } } } }, { "ReflectionProbe", nlohmann::json::object() } } } })["id"].get<std::string>();
+		// Baked unfitted: its box reaches past the walls, so the sky lights them in its capture.
+		const nlohmann::json skyLit = harness.Bake({ { "entities", { probe } } });
+		const std::string skyCapture = harness.GetCapture(probe);
+		const float skyWalls = MeasureRoomWalls(harness);
+		harness.Run("lighting.fitProbe", { { "entity", probe } });
+		const nlohmann::json settled = harness.Bake({ { "entities", { probe } }, { "untilSettled", true } });
+		CheckSettled(settled);
+		CHECK(FindProbe(settled, probe)["previous"] == skyCapture);
+		const float walls = MeasureRoomWalls(harness);
+		CAPTURE(freshWalls);
+		CAPTURE(skyWalls);
+		CAPTURE(walls);
+		CHECK(std::abs(walls - freshWalls) < 0.1f);
+		CHECK(walls <= skyWalls - 3.0f);
+		CHECK(skyLit["probes"].size() == 1);
+
+		// Deleted between the session's bakes: the session stops after the bakes it made and writes nothing; the probe's delete
+		// is the only step.
+		const std::string capture = harness.GetCapture(probe);
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		const size_t files = harness.CountFiles(harness.GetAssetPath("Lighting/Room"));
+		const size_t trashed = harness.CountFiles(harness.GetTrash());
+		bool deleted = false;
+		const EditorCommandResult stopped = harness.RunFrames("lighting.bakeProbes", { { "entities", { probe } }, { "untilSettled", true } }, nullptr,
+			[&]()
+			{
+				const std::optional<ProbeBake::BakeProgress> running = ProbeBake::FindRunningBake(*UUIDFromJson(probe));
+				if (!deleted && running && running->Bake >= 2)
+				{
+					deleted = true;
+					const EditorCommandResult result = harness.Commands.Execute(harness.Context, "entity.delete", { { "entities", { probe } } });
+					CHECK(result.Success);
+				}
+			});
+		REQUIRE(deleted);
+		CHECK_FALSE(stopped.Success);
+		CHECK(stopped.Error.find("The probes were deleted after") != std::string::npos);
+		CHECK(stopped.Error.find("nothing was changed") != std::string::npos);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		CHECK(harness.CountFiles(harness.GetAssetPath("Lighting/Room")) == files);
+		CHECK(harness.CountFiles(harness.GetTrash()) == trashed);
+		CHECK_FALSE(ProbeBake::FindRunningBake(*UUIDFromJson(probe)));
+		harness.Run("edit.undo");
+		CHECK(harness.GetCapture(probe) == capture);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("lighting.addRoomProbe makes, fits and bakes a probe until settled, in two undo steps")
 	{
 		Tests::GPUContext gpu;

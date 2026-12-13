@@ -3,14 +3,12 @@
 
 // Reflection probes (ReflectionProbeComponent, SceneRenderer's probes; DeveloperGuide "Reflections"): the frame's list of
 // probes in view, strongest first (priority, then the smaller box), each naming the slot of the renderer's cube array its
-// capture was converted into, a prefiltered cube with one level per roughness step and its irradiance as spherical-harmonic
-// coefficients. Layouts mirror RenderData::ReflectionProbeBuffer (SceneRenderData.h); keep them in sync.
+// capture was converted into, a prefiltered cube with one level per roughness step, and the slot of the irradiance cube array
+// its irradiance went into. Layouts mirror RenderData::ReflectionProbeBuffer (SceneRenderData.h); keep them in sync.
 
 #include "Include/Scene.slang"
-#include "Include/SphericalHarmonics.slang"
 
 #define ST_MAX_REFLECTION_PROBES 16u
-#define ST_REFLECTION_PROBE_SH 9u
 #define ST_REFLECTION_PROBE_MIPS 6.0
 
 struct ReflectionProbeData
@@ -24,13 +22,10 @@ struct ReflectionProbeData
 
 struct ReflectionProbeBuffer
 {
-	// Per slot, the irradiance over pi as coefficients of the real spherical harmonics of bands 0 to 2 (EvaluateProbeIrradiance)
-	float4 u_ProbeIrradiance[ST_MAX_REFLECTION_PROBES * ST_REFLECTION_PROBE_SH];
 	uint4 u_ProbeCounts; // x: probes in the list
 	ReflectionProbeData u_ReflectionProbes[ST_MAX_REFLECTION_PROBES];
 };
 StructuredBuffer<ReflectionProbeBuffer> st_ReflectionProbeBuffer : register(t10);
-#define u_ProbeIrradiance st_ReflectionProbeBuffer[0].u_ProbeIrradiance
 #define u_ProbeCounts st_ReflectionProbeBuffer[0].u_ProbeCounts
 #define u_ReflectionProbes st_ReflectionProbeBuffer[0].u_ReflectionProbes
 
@@ -38,15 +33,74 @@ StructuredBuffer<ReflectionProbeBuffer> st_ReflectionProbeBuffer : register(t10)
 // The probes' prefiltered cubes, a cube per slot (the cube array needs the device's imageCubeArray feature, which the
 // engine requires), sampled through u_LinearClampSampler.
 TextureCubeArray<float4> u_ReflectionProbeCubes : register(t9);
+// The slots' irradiance cubes (IBL/ProbeIrradiance.comp), a small cube per slot whose texels hold quadratic B-spline
+// coefficients of the irradiance over pi a surface facing their direction receives from the capture, integrated by brute
+// force; sampled through u_LinearClampSampler. t53 is the scene layout's: compute passes with layouts of their own reuse the
+// number (GI/VoxelInject's u_GIEmission), so a shader that includes this file binds nothing else at t53.
+TextureCubeArray<float4> u_ReflectionProbeIrradiance : register(t53);
 
-// The irradiance over pi a surface facing `normal` receives from a slot's capture (what the sky's irradiance map holds).
+// One bilinear tap of a slot's irradiance cube at a point of a face's texel grid (texel centers at integers, the face's
+// plane extended past its edges: the cube's seamless filter takes the tap to the neighboring face there).
+float3 SampleProbeIrradianceTexel(float slot, float3 major, float3 axisU, float3 axisV, float2 texel, float size)
+{
+	float2 st = (texel + 0.5) / size * 2.0 - 1.0;
+	float3 direction = major + st.x * axisU + st.y * axisV;
+	return u_ReflectionProbeIrradiance.SampleLevel(u_LinearClampSampler, float4(direction, slot), 0.0).rgb;
+}
+
+// The irradiance over pi a surface facing `normal` receives from a slot's capture (what the sky's irradiance map holds),
+// reconstructed from the cube's coefficients with a quadratic B-spline: its slope is continuous, where bilinear filtering's
+// jumps at every texel center creased smooth curved surfaces along a window's terminator (DeveloperGuide "Reflections").
+// The spline's three weights per axis fold into two bilinear taps per axis, four in all. The face's grid is laid out along
+// world axes; whichever way the cube's layout turns a face, its texel centers lie at the same places.
 float3 EvaluateProbeIrradiance(uint slot, float3 normal)
 {
-	float basis[9];
-	ProbeSHBasis(normal, basis);
-	float3 irradiance = float3(0.0);
-	for (uint index = 0u; index < ST_REFLECTION_PROBE_SH; index++)
-		irradiance += u_ProbeIrradiance[slot * ST_REFLECTION_PROBE_SH + index].rgb * basis[index];
+	uint width, height, elements, levels;
+	u_ReflectionProbeIrradiance.GetDimensions(0, width, height, elements, levels);
+	float size = float(width);
+	float3 magnitude = abs(normal);
+	float3 major;
+	float3 axisU;
+	float3 axisV;
+	float2 across;
+	if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z)
+	{
+		major = float3(sign(normal.x), 0.0, 0.0);
+		axisU = float3(0.0, 1.0, 0.0);
+		axisV = float3(0.0, 0.0, 1.0);
+		across = normal.yz / magnitude.x;
+	}
+	else if (magnitude.y >= magnitude.z)
+	{
+		major = float3(0.0, sign(normal.y), 0.0);
+		axisU = float3(1.0, 0.0, 0.0);
+		axisV = float3(0.0, 0.0, 1.0);
+		across = normal.xz / magnitude.y;
+	}
+	else
+	{
+		major = float3(0.0, 0.0, sign(normal.z));
+		axisU = float3(1.0, 0.0, 0.0);
+		axisV = float3(0.0, 1.0, 0.0);
+		across = normal.xy / magnitude.z;
+	}
+	float2 texel = (across * 0.5 + 0.5) * size - 0.5;
+	float2 center = floor(texel + 0.5);
+	float2 offset = texel - center; // In [-0.5, 0.5]
+	// The spline's weights of the texels before the center, at it and after it; the first tap holds the first and half the
+	// center's, the second the rest, each placed between its two texels so bilinear filtering splits it as they ask.
+	float2 before = 0.5 * (0.5 - offset) * (0.5 - offset);
+	float2 at = 0.75 - offset * offset;
+	float2 after = 0.5 * (0.5 + offset) * (0.5 + offset);
+	float2 weight0 = before + 0.5 * at;
+	float2 weight1 = after + 0.5 * at;
+	float2 tap0 = center - 1.0 + 0.5 * at / weight0;
+	float2 tap1 = center + after / weight1;
+	float layer = float(slot);
+	float3 irradiance = SampleProbeIrradianceTexel(layer, major, axisU, axisV, float2(tap0.x, tap0.y), size) * (weight0.x * weight0.y)
+		+ SampleProbeIrradianceTexel(layer, major, axisU, axisV, float2(tap1.x, tap0.y), size) * (weight1.x * weight0.y)
+		+ SampleProbeIrradianceTexel(layer, major, axisU, axisV, float2(tap0.x, tap1.y), size) * (weight0.x * weight1.y)
+		+ SampleProbeIrradianceTexel(layer, major, axisU, axisV, float2(tap1.x, tap1.y), size) * (weight1.x * weight1.y);
 	return max(irradiance, float3(0.0));
 }
 

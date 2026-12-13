@@ -4963,7 +4963,9 @@ the simulation, the renderer, the editor and scripts build on.
   reaching meshes through `Scene::GetAssetManager()`: code that needs what is under a point uses `SceneRaycast::Cast`,
   never a loop over the scene's entities. `Cast` takes the entities to leave out with their descendants (what is being
   placed) and a `SceneQueryFilter`: the view's visibility filter (`ProxyVisibilityFilter`, the bits its renderer leaves
-  out and requires, read from the proxies before anything else) and a predicate for what the bits do not say (locks).
+  out and requires, read from the proxies before anything else) and a predicate for what the bits do not say (locks). A
+  mesh not loaded is hit on its bounds (`OnTriangle` false); `MeshMissing` tells one that never will be (no such mesh, a
+  failed load, no triangles kept on the CPU) from one still loading.
 - **Scene queries** (`Editor/SceneQuery`): the editor's other questions about what is where go through the same spatial
   index and loaded triangles, never a loop over entities. `SceneQuery::CastAll` returns every mesh renderer a ray crosses,
   nearest first (cycling through stacked objects, picking through what is in front); `QueryFrustum` the mesh renderers a
@@ -8225,7 +8227,13 @@ probe-field levels and local lights follow.
   - `PointLightComponent::Intensity` and `SpotLightComponent::Intensity` are luminous intensity in candela, times
     `Color`, with an inverse-square falloff windowed to zero at `Range` (`Include/PBR.slang`). A point light emitting P
     lumens has P / 4pi cd. A spot light's candela is along its axis and is not spread over its cone: narrowing the cone
-    does not brighten it (P lumens in a cone of half angle t would be P / (2pi (1 - cos t)) cd).
+    does not brighten it (P lumens in a cone of half angle t would be P / (2pi (1 - cos t)) cd). `GPU.SceneRenderer.Lighting`
+    checks a point light on a white matte floor against I cos / d^2 (0.97 of it: a dielectric's diffuse lobe gets what its
+    specular lobe leaves). Measuring a scene's light, count the Color's luminance (0.2126 R + 0.7152 G + 0.0722 B): the
+    audit Room 1's warm lamps (1, 0.85, 0.65) give 0.867 of their candela, the 0.816 a check without it read in 0.10.0's
+    review (0.94 with it, 0.97 once the probes' diffuse light stopped overshooting). The rest is that diffuse share and
+    the check itself: lamp on minus lamp off, each the median of a textured floor crossed by the cage's shadows, which
+    moves with the room's other light (the probe, not baked again between the two, cancels only in a mean).
   - Luminance in nits (cd/m^2): the sky, which is an environment map's values (or the procedural `ZenithColor`,
     `HorizonColor`, `GroundColor`, and the sun's disk, `SunIntensity` times the directional light's color) times
     `SkyLightComponent::Intensity`; `AmbientColor` times `Intensity`, the luminance of a uniform sky lighting the scene
@@ -8750,9 +8758,34 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   surfaces inside its influence box (`Extents`, half sizes along the entity's axes, times its scale): their specular
   reflections from its prefiltered cube (box-projected with `BoxProjection`: the reflected ray meets the box's faces and
   the lookup goes from the box's center, where the capture was taken, to that point, so walls near the faces reflect
-  where they are) and their diffuse light from its irradiance (9 RGB spherical-harmonic coefficients), both times
-  `Intensity`. Inside the box the probe fades out over `BlendDistance` before the faces; the sky (or the constant
-  ambient) fills in what probes leave. Probes are not captured at run time: their captures are baked in the editor.
+  where they are) and their diffuse light from its irradiance cube (below), both times `Intensity`. Inside the box the
+  probe fades out over `BlendDistance` before the faces; the sky (or the constant ambient) fills in what probes leave.
+  Probes are not captured at run time: their captures are baked in the editor.
+- **A probe's irradiance** is a cube of `RenderData::c_ReflectionProbeIrradianceSize` (17) texels across per slot
+  (RGBA16F, an array beside the prefiltered cubes, scene set SRV 53). `IBL/ProbeIrradiance.comp` integrates it by brute
+  force, a work group per texel over every texel of the capture's cube at its 32-texel level (2.8 degrees each: 2 at 128,
+  3 at 256), each weighted by its solid angle and clamped cosine and divided by the cosines' sum, so a uniform capture
+  gives itself exactly (the white furnace). Why not spherical harmonics, as until 0.10.0: a room's capture holds nearly
+  all its light in its window (the brightest 1% of Room 1's texels carry 90%), and bands 0 to 2 of so small a source ring:
+  the surfaces facing away from the window (the window wall, the ceiling) read 1.35 to 2.3 times the brute-force integral,
+  up to 1.5 stops. Sloan's windows (Hanning, Lanczos sigma factors) only trade that for a wider lobe: on the audit
+  captures they left the dark axes 2.3 to 4.5 times over and the window-facing wall 6 to 29% under.
+  `EvaluateProbeIrradiance` reconstructs the irradiance by the surface's normal with a quadratic B-spline on the face's
+  texel grid (four bilinear taps, the seamless filter taking them across face edges). Bilinear filtering alone changes
+  its slope at every texel center: a smooth curved surface (a ball, a column) shaded by it creased along a window's
+  terminator, a few parallel bands bent where the grid crosses a face edge. The B-spline's slope is continuous, but it
+  blurs (3/4 of a texel, 1/8 of each neighbor at a texel's center), so the pass stores each texel's coefficient
+  E - (sum of the four neighbors' E - 4E) / 8, its neighbors' irradiance taken along the face's grid extended past its
+  edges, which undoes the blur to second order. The cube's size is odd so a texel's center lies on each axis, which
+  walls, floors and ceilings face: those read the integral within the source's discretization. On the test's window
+  capture all twelve directions read within 1.1% of the brute force, and through the window's terminator (normals 2
+  degrees apart) within 3.2%, the second differences departing from the integral's by 0.35 times the integral's largest;
+  bilinear filtering of the plain irradiance read up to 7.7% over there and departed by 2.3 times. 16 texels read 12%
+  over on an axis beside a window's edge, 32 cost four times the work. `GPU.SceneRenderer.ReflectionProbes` checks the
+  window capture against the brute-force integral (the six axes within 3%, six directions between them within 5%), the
+  sweep through its terminator (each within 5%, second differences within the integral's largest), the furnace against
+  the sky's irradiance map (2%), and that each slot's irradiance shades its own probe's surfaces (three slots, before and
+  after a resolution change). 10.7 million terms for each of a texel's five directions a conversion; 13.5 KiB a slot.
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -8770,7 +8803,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   turned the floor sky blue again through the fade, which then reached past the slab's surface. `BoxProjection` turns
   on. Hits on surfaces turned 26 to 60 degrees from a face (`c_MinFacing`, `c_MinSlopeFacing`) count as slopes: a face
   that meets only those refuses with the pitched-roof message rather than "Not a closed room"; surfaces turned further
-  (the floor seen by a wall's face) are left out.
+  (the floor seen by a wall's face) are left out. A face's surface on a mesh's bounds refuses: "still loading, fit it
+  again" while it loads, "missing or failed to load, fix or replace it" for one that never will (`FitResult::MeshMissing`).
+  The fit takes 0.7 ms of the main thread in Room 1 (224 rays) and 0.9 ms in the ruin (210 rays; Release, the medians
+  of seven fits' `durationMs` in the activity journal), well within a frame, so it runs in the command, not on a job.
 - **Bake until settled**: a bake draws every probe's present picture, so each bake adds a bounce. A fitted room's first
   bake from the sky-lit picture is too bright, and its excess shrinks only by the walls' albedo a bake (a white room
   kept 88% of it a bake: eight bakes did not settle it). `lighting.bakeProbes {untilSettled}` therefore starts dark, so
@@ -8816,7 +8852,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   the row's size with its levels (the capture's level 0 for 256 faces of a 1024x512 capture, level 1 for 128: no re-bake),
   `IBL/Prefilter.comp` into the slot's six levels (`RendererQuality::GetProbePrefilterSamples`: 256 samples, 128 for levels
   1 and 2 at 256, so a conversion at 256 filters 2.1 times the samples of one at 128, not 4), `IBL/ProbeIrradiance.comp`
-  (one work group over the cube's 32-texel level: 2 at 128, 3 at 256) into the slot's coefficients in the probe buffer.
+  into the slot's irradiance cube (above).
   With `SpreadLightingUpdates` (`c_ReflectionProbeConversionsPerFrame`, 2) at most two captures convert per frame and a
   probe waiting for its capture lights nothing meanwhile; without it (captures, thumbnails, the bake) every loaded one
   converts in the frame. After `SetQuality` changed the resolution (nothing is released then, and the change alone returns
@@ -8825,8 +8861,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   spread as always (a capture that dropped to its tail streams in whole first), and the new cubes take over in the frame that
   converts the last of them, so the boxes in view never fall to the sky; every probe in view counts as pending until then,
   and the others wait for the takeover. A probe out of view at the change converts when it comes into view, as on its first
-  appearance. Two conversions take at most 0.46 ms of `GPU.Reflections` at 128 and 0.38 ms at 256
-  on the reference machine's temporary memory (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
+  appearance. Two conversions take about 0.69 ms of `GPU.Reflections` at 128 and 0.44 ms at 256 (medians of three runs,
+  single runs from 0.51 at 128; 0.48 and 0.42 integrating one direction a texel, 0.45 and 0.39 with the spherical
+  harmonics before 0.10.0) on the reference machine's temporary memory
+  (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
   target 2 ms; the stage holds only the conversions, and an unmeasured pass of each first changes neither reading). The
   conversions leave most of the GPU idle, so their time follows each texel's chain of prefilter samples, not their
   total: 1,280 at 128 (256 on each of levels 1 to 5) and 1,024 at 256 (128 on levels 1 and 2). With 256 on every level, 256
@@ -8989,11 +9027,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
   where rejected candidates cost.
-- Bindings: scene-set SRV 9 is the cube array (a one-slot black cube array, `Renderer::GetBlackCubeArrayTexture`, without
-  probes in view; the device's `imageCubeArray` is required, "Building") and SRV 10 the probe buffer
-  (`RenderData::ReflectionProbeBuffer`, 3.6 KB made with the renderer: the slots' coefficients, written on the GPU, then
-  the frame's list with camera-relative centers, written by the CPU only when it has probes or the previous upload had
-  some). A scene without probes in view makes nothing and renders bit-identically to one without the component
+- Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
+  `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
+  and SRV 10 the probe buffer (`RenderData::ReflectionProbeBuffer`, 1.3 KB made with the renderer: the frame's list with
+  camera-relative centers, written by the CPU only when it has probes or the previous upload had some). Compute passes
+  with layouts of their own reuse register numbers of the scene layout (t53 is `GI/VoxelInject`'s `u_GIEmission`): a
+  shader that includes `Include/ReflectionProbes.slang` declares nothing else at t53. A scene without probes in view
+  makes nothing and renders bit-identically to one without the component
   (`GPU.SceneRenderer.ReflectionProbes`). SRV 18 is the screen-space reflections' result (`Renderer::GetBlackTexture` until
   a frame traced them).
 

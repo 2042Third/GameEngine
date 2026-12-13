@@ -1611,6 +1611,9 @@ namespace Strata
 		{
 			nvrhi::TextureHandle Array;   // The slots' prefiltered cubes
 			nvrhi::TextureHandle Scratch; // A capture's cube with its whole chain (the row's size), filtered into a slot
+			// The slots' irradiance cubes (RenderData::c_ReflectionProbeIrradianceSize across, a cube per slot, RGBA16_FLOAT).
+			// The scene binding sets follow Array, which is made and released with it.
+			nvrhi::TextureHandle Irradiance;
 			std::vector<ReflectionProbeSlot> Slots;
 		};
 		// A capture the frame converts (its texture, held by the frame) into a slot.
@@ -1699,6 +1702,8 @@ namespace Strata
 		void RenderAerialPerspective(nvrhi::ICommandList* commandList, const SceneCamera& camera);
 		// What the scene binding sets bind as the reflection probes' cube array: a one-slot black array without probes.
 		nvrhi::ITexture* GetBoundReflectionProbes() const;
+		// What they bind as the probes' irradiance cubes (the same state's as GetBoundReflectionProbes), the black array without.
+		nvrhi::ITexture* GetBoundReflectionProbeIrradiance() const;
 		// The frame's reflection probes (SceneRendererReflectionProbes.cpp), on the CPU after the lights: the strongest in view,
 		// their captures resolved and held whole until converted, the conversions the frame records and the probes it shades
 		// with (those whose capture is converted, or is this frame; after a new resolution, those the old cubes show until the
@@ -1712,8 +1717,8 @@ namespace Strata
 		// Writes the frame's probe list into the probe buffer (when it has probes, or the previous upload had some).
 		void UploadReflectionProbes(nvrhi::ICommandList* commandList);
 		// Converts the frame's captures into their slots (GPU.Reflections) of the cubes being filled (m_ReflectionProbesNext, else
-		// m_ReflectionProbes): each into a cube with its levels, prefiltered into the slot's levels, and projected into the slot's
-		// irradiance coefficients.
+		// m_ReflectionProbes): each into a cube with its levels, prefiltered into the slot's levels, and integrated into the slot's
+		// irradiance cube.
 		void ConvertReflectionProbes(nvrhi::ICommandList* commandList);
 		// Releases both sets of cubes, the holds and the frame's list and conversions.
 		void ReleaseReflectionProbes();
