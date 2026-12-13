@@ -54,33 +54,56 @@ namespace Strata
 			return asset;
 		}
 
+		// A reason as a sentence of a message: with its final period.
+		std::string EndSentence(std::string text)
+		{
+			while (!text.empty() && (text.back() == ' ' || text.back() == '\n' || text.back() == '\r'))
+				text.pop_back();
+			if (!text.empty() && text.back() != '.' && text.back() != '!' && text.back() != '?')
+				text += '.';
+			return text;
+		}
+
 		// What a background save of an edit (AssetEdit::SaveDocument) keeps until its file is written.
 		struct PublishedDocument
 		{
 			// The object published for the document: held, so that residency never evicts it before the file holds the document
 			// (a load meanwhile would read the older file). Null when it could not be published.
 			Ref<Asset> Object;
+			// The asset's source revision once it was published: a reload since (a reimport, the file watcher) read the older file.
+			uint64_t SourceRevision = 0;
 		};
 
 		// A background save of an edit ended (main thread).
 		void OnDocumentSaved(EditorContext& context, const std::weak_ptr<AssetManagerBase>& manager, AssetHandle handle, const PublishedDocument& published,
 			const DocumentSaveStatus& status)
 		{
+			// Requests a newer one replaced while they waited end with it: only the written one acts, so that a failed write
+			// reloads and notifies once.
+			if (status.ID != status.WrittenID)
+				return;
 			// Saves end before their project goes (EditorContext::ReleaseProject), so the manager is the project's.
 			const Ref<AssetManagerBase> assets = manager.lock();
 			if (!assets)
 				return;
+			// A newer save of the asset is on its way: it decides what the file holds (an edit starts from what is being saved,
+			// so it holds this one too), and its own completion what is loaded. A failure is in the log (DocumentSaver).
+			if (context.GetDocumentSaver().IsSaving(handle))
+				return;
 			if (status.State == DocumentSaveState::Done)
 			{
-				// The object was not published at once: the loaded copy takes the written file.
-				if (!published.Object)
+				// The loaded copy takes the written file when it is not the published object: that could not be published, or
+				// something read the older file meanwhile.
+				if (!published.Object || assets->GetSourceRevisions(handle).Current != published.SourceRevision)
 					assets->ReloadAsset(handle);
 				return;
 			}
-			// The file holds what it held: what is loaded follows it again, unless a newer save of the asset is on its way.
-			if (!context.GetDocumentSaver().IsSaving(handle))
-				assets->ReloadAsset(handle);
-			context.NotifySaveFailed(status.Label, status.Error, handle);
+			// The file holds what it held: what is loaded follows it again, and the person hears what became of the change.
+			assets->ReloadAsset(handle);
+			const std::string reason = status.Items.size() == 1 && !status.Items.front().Error.empty() ? status.Items.front().Error : status.Error;
+			// What became of the change and what to do come first: a toast shows the first lines, the console the rest.
+			context.NotifySaveFailed(status.Label, fmt::format("The change was taken back in the editor: its file could not be written. Make the file "
+				"writable (or close the program using it), then make the change again. Reason: {}", EndSentence(reason)), handle);
 		}
 
 		const PropertyInfo* FindMaterialProperty(std::string_view name)
@@ -137,13 +160,17 @@ namespace Strata
 			if (saver.IsSaving(handle))
 			{
 				if (outError)
-					*outError = fmt::format("{} is being saved from the edited scene: try again once the save ended (editor.status lists saves)", handle.ToString());
+				{
+					const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle);
+					*outError = fmt::format("'{}' is being saved with the edited scene: try again once the save has finished (the status bar's Saving "
+						"pill, or editor.status's saving)", metadata ? metadata->Path : handle.ToString());
+				}
 				return false;
 			}
 			return ReadDocument(*assets, handle, outDocument, outError);
 		}
 
-		bool SaveDocument(EditorContext& context, AssetHandle handle, std::span<const uint8_t> document, std::string* outError)
+		bool SaveDocument(EditorContext& context, AssetHandle handle, std::span<const uint8_t> document, std::string* outError, uint64_t* outSave)
 		{
 			auto fail = [outError](std::string message)
 			{
@@ -170,6 +197,7 @@ namespace Strata
 			item.Asset = handle;
 			item.Document = std::string(reinterpret_cast<const char*>(document.data()), document.size());
 			request.Label = metadata->Path;
+			request.Kind = DocumentSaveKind::AssetEdit;
 			// No save point of the scene's history (its generation is 0, which no history of an open project has, since opening
 			// one clears it): EditorContext::FindSaveOfCurrentState never takes an asset's save for the scene's.
 			const Ref<PublishedDocument> published = CreateRef<PublishedDocument>();
@@ -183,9 +211,12 @@ namespace Strata
 			if (!assets->ReplaceLoadedAsset(handle, asset, &error))
 			{
 				// The save holds the change: the loaded copy follows it once the file is written.
-				ST_WARN("Asset {} is being saved, but could not be updated at once ({}); it is reloaded once written", handle.ToString(), error);
+				ST_WARN("'{}' is being saved, but could not be updated at once ({}); it is reloaded once written", metadata->Path, error);
 				published->Object = nullptr;
 			}
+			published->SourceRevision = assets->GetSourceRevisions(handle).Current;
+			if (outSave)
+				*outSave = save;
 			return true;
 		}
 
@@ -770,11 +801,20 @@ namespace Strata
 	{
 		// The project this edit belongs to is still the context's.
 		const Ref<AssetManagerBase> manager = m_Assets.lock();
-		if (!manager || manager.get() != m_Context.GetAssetManager())
+		EditorAssetManager* assets = m_Context.GetAssetManager();
+		if (!manager || manager.get() != assets)
 		{
 			if (outError)
 				*outError = "the project this edit belongs to is closed";
 			return false;
+		}
+		// The file holds the document and no save of it is on its way (the undo of an edit whose write failed, which put the
+		// file's document back): nothing to write, it is only published.
+		if (!m_Context.GetDocumentSaver().IsSaving(m_Handle))
+		{
+			std::vector<uint8_t> stored;
+			if (AssetEdit::ReadDocument(*assets, m_Handle, stored) && stored == document)
+				return AssetEdit::PreviewDocument(*assets, m_Handle, document, outError);
 		}
 		return AssetEdit::SaveDocument(m_Context, m_Handle, document, outError);
 	}

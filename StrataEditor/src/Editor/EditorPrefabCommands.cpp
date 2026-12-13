@@ -437,7 +437,9 @@ namespace Strata
 			"Writes a prefab instance (the instance the entity belongs to: its root's subtree, also entities added to it) back into its prefab, keeping "
 			"the prefab's own root transform and name; with component (and property), only that override of the entity (prefab.status lists them). "
 			"Every other instance takes the new values except where it overrides them; entities added to the instance are linked. One undo step for "
-			"the file and the scene (edit.undo restores both). Edit mode only; imported models cannot be changed (prefab.unpack them, or "
+			"the file and the scene (edit.undo restores both). The prefab is published at once and its file written in the background (listed in "
+			"editor.status's saving); a write that fails puts the prefab back as its file holds it and posts an error (editor.status's "
+			"errors.unread). Edit mode only; imported models cannot be changed (prefab.unpack them, or "
 			"prefab.create a prefab). An outdated instance (prefab.status: made from an older version, it missed the prefab's later changes) is "
 			"refused unless force: true, since it would write its older values over them. Returns {prefab, path, root, updatedInstances, linked}.",
 			ObjectSchema({ { "entity", EntitySchema("An entity of the instance (its root or below); with component, the entity whose override is applied") },

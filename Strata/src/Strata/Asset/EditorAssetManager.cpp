@@ -4082,6 +4082,8 @@ namespace Strata
 		RecordReferences(handle, written.References, std::nullopt);
 		if (written.Reload && !registered)
 			ReloadAsset(handle);
+		else if (!registered)
+			PublishStoredFormChange(handle); // Its object may have been published before the file was written (asset edits)
 		written.Claim->Release();
 	}
 

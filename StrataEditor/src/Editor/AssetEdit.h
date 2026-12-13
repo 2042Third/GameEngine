@@ -78,11 +78,14 @@ namespace Strata
 		bool ReadDocument(const EditorContext& context, AssetHandle handle, std::vector<uint8_t>& outDocument, std::string* outError = nullptr);
 		// Validates the document by the type's loader, publishes it as the loaded asset at once (also when the asset was not
 		// loaded: until its file is written, a load would read the older one) and saves it into the asset's file in the
-		// background (the context's DocumentSaver; editor.status lists the save). The published object stays loaded until
-		// the file is written. Fails, changing nothing, without a project, for assets that are not documents of the project
-		// and for documents the loader refuses. When the write fails, a notification says so and the loaded asset follows
-		// the file again (unless a newer save of it is on its way).
-		bool SaveDocument(EditorContext& context, AssetHandle handle, std::span<const uint8_t> document, std::string* outError = nullptr);
+		// background (the context's DocumentSaver, a DocumentSaveKind::AssetEdit request whose ID goes to `outSave`;
+		// editor.status lists the save). The published object stays loaded until the file is written, and an asset reloaded
+		// meanwhile (from the older file) is reloaded again once it is. Fails, changing nothing, without a project, for assets
+		// that are not documents of the project and for documents the loader refuses. When the write fails (and no newer save
+		// of the asset is on its way, which then decides), the loaded asset follows the file again and a notification says
+		// that the change was taken back, why and what to do.
+		bool SaveDocument(EditorContext& context, AssetHandle handle, std::span<const uint8_t> document, std::string* outError = nullptr,
+			uint64_t* outSave = nullptr);
 		// Writes the document (validated by the type's loader) to the asset's file in the frame and publishes it as the
 		// loaded asset when the asset is loaded or loading (an unloaded one reads the file when it is next requested). Only
 		// for code that runs once no save is in flight (the export's cooked index) and tools; edits use SaveDocument.
@@ -186,8 +189,9 @@ namespace Strata
 	}
 
 	// Undo step of an edit of an asset document: the document's bytes before and after. Undo and redo publish them and
-	// save them in the background (AssetEdit::SaveDocument). The step does not change the scene, so it never marks it
-	// unsaved. It refers to the project's asset manager weakly: once the project is closed (which clears the history anyway)
+	// save them in the background (AssetEdit::SaveDocument); bytes the file already holds, with no save of the asset on its
+	// way, are only published (the undo of an edit whose write failed writes nothing). The step does not change the scene,
+	// so it never marks it unsaved. It refers to the project's asset manager weakly: once the project is closed (which clears the history anyway)
 	// it does nothing.
 	class AssetDocumentAction final : public EditorAction
 	{

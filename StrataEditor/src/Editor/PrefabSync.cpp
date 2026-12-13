@@ -1,6 +1,6 @@
 #include "Editor/PrefabSync.h"
 
-#include "Editor/DocumentSaver.h"
+#include "Editor/AssetEdit.h"
 #include "Editor/EditorContext.h"
 #include "Editor/SceneEdit.h"
 
@@ -76,10 +76,10 @@ namespace Strata
 				return fail(fmt::format("{} is no prefab or model of the project", prefab.ToString()));
 			std::vector<uint8_t> data;
 			std::string error;
-			// A save in flight holds what the file will: the sync must not take the older file for a change.
-			if (const std::string* pending = context.GetDocumentSaver().FindPendingDocument(prefab))
-				data.assign(pending->begin(), pending->end());
-			else if (!assets->ReadStoredData(prefab, data, &error))
+			// A prefab is read as it is being saved (what a save in flight writes into its file), so that the sync never takes
+			// the older file for a change, and not while the edited scene's save writes it from its snapshot. A model's file is
+			// its import's source, which no save writes.
+			if (type == AssetType::Prefab ? !AssetEdit::ReadDocument(context, prefab, data, &error) : !assets->ReadStoredData(prefab, data, &error))
 				return fail(error);
 			std::optional<nlohmann::json> document = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), &error);
 			const nlohmann::json* snapshot = document ? JsonUtils::Find(*document, key) : nullptr;

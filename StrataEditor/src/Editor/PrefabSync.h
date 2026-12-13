@@ -27,8 +27,9 @@ namespace Strata
 	{
 
 		// The entity snapshot ({"Entities": [...]}) of a prefab or model of the context's project as stored now: the prefab's
-		// file, or what a save in flight writes into it (prefab.apply and its undo save in the background), a model's imported
-		// document. Fails without a project, for other assets and unreadable data.
+		// file, or what a save in flight writes into it (prefab.apply and its undo save in the background:
+		// AssetEdit::ReadDocument), a model's imported document. Fails without a project, for other assets, for unreadable
+		// data and while the edited scene's save writes the prefab from its snapshot (nothing to read yet).
 		std::optional<nlohmann::json> ReadTemplate(const EditorContext& context, AssetHandle prefab, std::string* outError = nullptr);
 
 	}
