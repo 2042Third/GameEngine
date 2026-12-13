@@ -26,7 +26,7 @@
 		{
 			"Directory": "PhysicsPlayground",
 			"Name": "Physics Playground",
-			"Description": "Seven physics stations and about 600 bodies to fly through and play with: stacks, dominoes, a ball pit, a goal, ghosts that pass through balls, and joints (a door, a lever and gate, a chain lamp). Shoot, grab, pour and reset.",
+			"Description": "Seven physics stations and about 600 bodies to fly through and play with: stacks, dominoes, a ball pit, a goal, ghosts that pass through balls, and joints (a self-closing door, a pressure-plate door, a lever and gate, a chain lamp). Shoot, grab, pour and reset.",
 			"Picture": "Picture.png"
 		},
 		{

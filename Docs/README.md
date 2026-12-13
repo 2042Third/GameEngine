@@ -118,9 +118,10 @@ Each sample is a project with its `README.md` (what it shows, controls, how it w
   settings kept in a save file, a pause menu, a loading scene and an attract mode.
 - [Samples/OpenWorld](../Samples/OpenWorld/): a 768 m island streamed in cells, 20,000 props drawn on the GPU, foxes,
   camps and a day that turns into night; a tour, flying, walking and teleports.
-- [Samples/PhysicsPlayground](../Samples/PhysicsPlayground/): seven physics stations and 615 bodies to fly through:
-  stacks, dominoes, a ball pit, a goal, ghosts on their own collision layer, a ramp and joints (a self-closing door, a
-  lever that opens a sliding gate, a chain lamp); shots, grabbing and a tool panel.
+- [Samples/PhysicsPlayground](../Samples/PhysicsPlayground/): seven physics stations and about 630 bodies (17 of them
+  on joints) to fly through: stacks, dominoes, a ball pit, a goal, ghosts on their own collision layer, a ramp and
+  joints (a self-closing door, a door a pressure plate lifts, a lever that opens a sliding gate, a chain lamp); shots,
+  grabbing and a tool panel.
 - [Samples/Tetris](../Samples/Tetris/): a complete game an AI agent made through editor commands only (`Tetris.stproj`,
   `Assets/` with `.meta` files, C++ scripts in `Scripts/`). Open a copy of it from the launcher (Open Sample, or
   `project.openSample`) and press Play, which builds its scripts first; `StrataEditor --project Samples/Tetris` opens

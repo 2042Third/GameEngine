@@ -95,6 +95,10 @@ void Playground::OnUpdate(float deltaTime)
 		if (GetPointerRay(origin, direction))
 			Shoot(origin, direction);
 	}
+	// The wheel holds a grabbed body nearer or farther (the cursor alone moves it only across the view). Read here, once a
+	// frame: the wheel turns for one frame, which may run no fixed step or several.
+	if (m_Grab.IsValid())
+		m_GrabDistance = std::clamp(m_GrabDistance + Input::GetScrollDelta().y * 0.5f, 1.0f, GrabDistance);
 	// Once a frame: a slow frame runs several fixed steps, and counting 600 bodies after each would slow it further.
 	UpdateCounts();
 	UpdateHud(Time::GetUnscaledDeltaTime());
