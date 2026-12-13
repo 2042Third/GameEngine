@@ -144,6 +144,10 @@ namespace Strata
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }
+		// The rays a frame's cascades trace: probes times directions times sub-rays squared, field and near. A count of directions,
+		// not of marches: cascade 0's directions each march the straight ray of the depth moments and the merge's bent ray, and the
+		// merge marches every parent (eight bent rays a direction) while the frame's history is short, in cascade 0 also near a mover
+		// (Include/GIMerge.slang).
 		uint64_t GetRaysPerFrame() const;
 	};
 

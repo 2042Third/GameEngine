@@ -20,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -2869,15 +2870,18 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 		//   turn loses, where fixed rays read one turn's loss: the center reads 0.975 (0.977 with every bounce), the rim 0.963
 		//   (0.970), and off the grid 0.892 (0.895) and 0.969 (0.975). Off the grid the probe 8 cm before the sphere loses the
 		//   rays that skim it in every turn; the fixed rays lost a little less of them there (0.902). Kept within c_Tolerance
-		//   and c_RimTolerance (3% is the goal: Known issues) and c_OffGridTolerance, the off-grid center's loss with the
-		//   turns' (0.108) held to a tenth of a percent.
+		//   and c_RimTolerance (3% is the goal: Known issues) and c_OffGridTolerance.
+		// - The bent merge (GI-2: a child's ray continues into its parent's from where the parent's starts) reads the center
+		//   0.979 (0.991 with every bounce), the rim 0.962 (0.989), and off the grid 0.947 (0.963) and 0.968 (0.989): the
+		//   off-grid center's loss falls from 0.108 to 0.053, held by c_OffGridTolerance at 0.07 (the 0.9.0 merge's 0.108 fails it).
 		// - Ultra's near probes (0.25 m apart) read the center 0.973 and the rim 0.971 with every bounce, and off the grid the center
-		//   0.936 (closer than cascade 0's 0.895: fewer of their probes lie 8 cm before the sphere) but the rim 0.944: more of
+		//   0.936 (closer than cascade 0's 0.895: fewer of their probes lie 8 cm before the sphere) but the rim 0.944 (with the bent
+		//   merge 0.991, 0.989, 0.963 and 0.975): more of
 		//   them lie within two voxels of the sphere's side, where they lose the skimming rays. A defect (Docs/DeveloperGuide.md,
 		//   "Near probes"), held to c_UltraOffGridRimTolerance.
 		constexpr float c_Tolerance = 0.03f;
 		constexpr float c_RimTolerance = 0.04f;
-		constexpr float c_OffGridTolerance = 0.109f;
+		constexpr float c_OffGridTolerance = 0.07f;
 		constexpr float c_UltraOffGridRimTolerance = 0.06f;
 		const glm::vec3 offGrid(0.13f, 0.07f, 0.21f);
 		constexpr uint32_t c_Size = 96;
@@ -3810,13 +3814,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// turning rays average away: measured at 960 x 540, High, the sun room's mean residual is 3.72% to 3.74% with the
 		// history and 4.56% with every frame's rays unturned (the identity turn: the field before the history), the Cornell
 		// box's 7.12% to 7.15% and 7.84% (7.04% to 7.08% with the orphan rays). What stays is not the rays' (the probes' places
-		// and the gather's weights, and in the Cornell box the walls' color bleeding, which no quadratic fits). Bounded at
-		// c_SunRoom and c_Cornell, about 1.03 times the measurements: the unturned field fails both.
+		// and the gather's weights, and in the Cornell box the walls' color bleeding, which no quadratic fits). The bent merge
+		// (GI-2: no parallax between a child's line and its parent's) takes them to 2.28% to 2.29% and 4.07% to 4.12%. Bounded at
+		// c_SunRoom and c_Cornell, about 1.03 times the measurements: the unturned field and the 0.9.0 merge fail both.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_LaterFrames = 32;
-		constexpr float c_SunRoom = 0.0385f;
-		constexpr float c_Cornell = 0.073f;
+		constexpr float c_SunRoom = 0.0236f;
+		constexpr float c_Cornell = 0.0425f;
 		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
 		for (uint32_t sceneIndex = 0; sceneIndex < 2; sceneIndex++)
 		{
@@ -3976,6 +3981,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			setSun(yaw);
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 			CHECK(renderer->GetStats().GITurn == settledTurn + 1);
+			CHECK(renderer->GetGlobalIlluminationMergeTurn() == (settledTurn + 1) % RenderData::c_GIHistoryTurns);
 			ReadbackImage image;
 			REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
 			std::vector<float> means = BlockMeans(image);
@@ -3990,6 +3996,37 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		CHECK(renderer->GetStats().GITurn == settledTurn + 3);
 		MESSAGE("the largest block's step " << 100.0f * largestStep << "%");
 		CHECK(largestStep <= c_Step);
+		renderer.reset();
+		CollectReleases();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The merge's parent choice turns with the rays")
+	{
+		// The merge chooses one parent a ray and frame at the turn's stratum (Include/GIMerge.slang's MergeBentRays): the field's
+		// history averages the parents only if the turn the merge reads goes on with the rays' (GITurn mod c_GIHistoryTurns, set
+		// after the frame's constants start from zero). A fresh renderer starts at turn 0, and a cycle's frames visit every turn.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_Frames = RenderData::c_GIHistoryTurns + 8;
+		SceneTestAssets assets;
+		Scene scene;
+		BuildSunRoom(scene, assets, DefaultRoom());
+		const SceneCamera camera = RoomCamera();
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
+		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
+		CHECK(renderer->GetGlobalIlluminationMergeTurn() == 0);
+		std::set<uint32_t> turns;
+		for (uint32_t frame = 0; frame < c_Frames; frame++)
+		{
+			CAPTURE(frame);
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
+			if (frame == 0)
+				CHECK(renderer->GetStats().GITurn == 0);
+			CHECK(renderer->GetGlobalIlluminationMergeTurn() == renderer->GetStats().GITurn % RenderData::c_GIHistoryTurns);
+			turns.insert(renderer->GetGlobalIlluminationMergeTurn());
+		}
+		CHECK(turns.size() == RenderData::c_GIHistoryTurns);
 		renderer.reset();
 		CollectReleases();
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -5261,15 +5298,17 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// Every point of the Cornell grid that the look-dev camera sees (High, every bounce, settled) against the path-traced
 		// reference (TraceCornellReference, 6,000 paths a point: a few percent of noise, the same for every build). The bounds hold
 		// 0.9.0's merge where it stands, measured: mean |log2| 0.434, 77.4% of the points within 1.5 times, 36 under a quarter,
-		// the back band's (z under -1.5 m) worst tenth 0.31, faces' medians 0.85 (back wall) to 1.18 (floor), none black; the bounds
-		// leave a little room for other GPUs' rounding. The
-		// merge's parallax is most of the error (the back of the room too dark): wave 10's GI-2 lowers these bounds toward gate
-		// line 2 (every face within 0.8-1.25, mean at most 0.25, 90% within 1.5 times).
+		// the back band's (z under -1.5 m) worst tenth 0.31, faces' medians 0.85 (back wall) to 1.18 (floor), none black: the
+		// merge's parallax was most of the error (the back of the room too dark). The bent merge (GI-2) measures mean |log2|
+		// 0.230 to 0.235, 93.7% to 94.2% within 1.5 times, 0 to 1 under a quarter, the back band's worst tenth 0.81, faces'
+		// medians 1.04 (red wall) to 1.31 (the ceiling, which gate line 2's 0.8-1.25 still fails: the ceiling's 20% bias). The
+		// bounds are gate line 2's mean (0.25) and 90% within 1.5 times, and about 0.9 of the back band's tenth; the 0.9.0
+		// merge fails each.
 		constexpr size_t c_MinPoints = 1100;
-		constexpr float c_MaxMeanAbsLog2 = 0.45f;
-		constexpr float c_MinWithin15 = 0.76f;
-		constexpr uint32_t c_MaxUnderQuarter = 40;
-		constexpr float c_MinBackP10 = 0.29f;
+		constexpr float c_MaxMeanAbsLog2 = 0.25f;
+		constexpr float c_MinWithin15 = 0.90f;
+		constexpr uint32_t c_MaxUnderQuarter = 2;
+		constexpr float c_MinBackP10 = 0.73f;
 		constexpr float c_MinFaceMedian = 0.8f;
 		constexpr float c_MaxFaceMedian = 1.25f;
 		GPUContext gpu;
@@ -5339,12 +5378,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// Measured against the reference's 18.6, 35.9 and 89.8: 5.36, 15.5 and 37.2 from the first camera (a share of 0.29 at
 		// least), 9.28, 21.2 and 44.8 from the second (a change of 1.73 at most), 9.38, 21.5 and 45.1 from the third; without
 		// the orphan rays (GIMarch.slang's MarchOrphanRay) 1.29, 2.04 and 6.93, then 2.58, 3.46 and 8.37 (shares of 0.07 to
-		// 0.14): the nook went black. What stays is the merge's parallax (Docs/DeveloperGuide.md, "Global illumination": What
-		// it cannot do).
+		// 0.14): the nook went black. With the bent merge (GI-2: the parallax gone) 19.6, 32.1 and 65.9 from the first camera (a
+		// share of 0.73 at least), 27.4, 41.4 and 77.8 from the second (a change of 1.39 at most), 27.5, 41.6 and 77.5 from the
+		// third. Bounded at the research's 0.6 and at 1.5 times (the 0.9.0 merge fails both).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		constexpr float c_MinShare = 0.25f;
-		constexpr float c_MaxChange = 2.0f;
+		constexpr float c_MinShare = 0.6f;
+		constexpr float c_MaxChange = 1.5f;
 		const glm::vec3 c_Points[] = { { -2.45f, 1.0f, -2.75f }, { -2.45f, 1.7f, -2.75f }, { -2.3f, 2.5f, -2.75f } };
 		float reference[3];
 		for (uint32_t i = 0; i < 3; i++)
@@ -5819,7 +5859,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// occlusion and without it. Measured: none of 15,864, 5,142 and 4,925 pixels with the floor, 5,790, 2,030 and 2,501
 		// without it; the darkest hundredth under the occlusion 1.05, 1.05 and 1.03 of itself without the occlusion (0.98,
 		// 0.95 and 0.58 with the floor applied before the occlusion). With the floor at most c_MaxBlack; without it more than
-		// c_MinBlackWithout, so the case sees the floor go; the darkest hundredth keeps c_MinOcclusionKeep of itself.
+		// c_MinBlackWithout over the three views, and in each view the darkest hundredth darker than with the floor, so the case
+		// sees the floor go (since the merge marches the own interval of a probe whose parents all hide, GI-2, the field alone
+		// keeps the strip seen from 4 m over c_Black: none of its 15,864 pixels without the floor, the darkest hundredth 0.038
+		// against 0.053 with it; 1,712 and 2,481 from 6 m and the look-dev's camera); the darkest hundredth keeps
+		// c_MinOcclusionKeep of itself.
 		constexpr float c_Black = 0.02f;
 		constexpr uint32_t c_MaxBlack = 0;
 		constexpr uint32_t c_MinBlackWithout = 1000;
@@ -5846,6 +5890,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 			{ "from 6 m", YardCarCamera(6.0f) },
 			{ "from the look-dev's camera", MakeCamera(glm::vec3(-3.5f, 1.7f, -9.5f), glm::vec3(2.5f, 1.0f, -0.5f), 55.0f, c_RoomSize) },
 		};
+		uint32_t blackWithout = 0;
 		for (const View& view : views)
 		{
 			CAPTURE(view.Name);
@@ -5887,11 +5932,13 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 					"hundredth {:.4f} of it", view.Name, runNames[run], black[run], under.size(), c_Black, openMedian, darkest[run]);
 			}
 			CHECK(black[0] <= c_MaxBlack);
-			CHECK(black[1] > c_MinBlackWithout);
+			CHECK(darkest[1] < darkest[0]);
 			CHECK(darkest[0] >= c_MinOcclusionKeep * darkest[2]);
+			blackWithout += black[1];
 		}
 		setOcclusion(true);
 		MESSAGE(text);
+		CHECK(blackWithout > c_MinBlackWithout);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

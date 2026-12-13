@@ -10,7 +10,7 @@
 
 // One ray's own light (rgb, scaled luminance) and transmittance (a) over [start - leadIn, end) (top: until it leaves every level,
 // `left`), from `minimumLevel` up, ST_GI_STEP_VOXELS voxels of the level sampled a step, front to back. The lead-in (meters
-// before `start`: only the orphan rays have one, GIMerge.slang's MarchOrphanRay) absorbs only solid voxels (partial ones,
+// before `start`: the orphan rays' and the merge's guard, GIMerge.slang) absorbs only solid voxels (partial ones,
 // alpha-masked or the layer in front of a face on the grid, are taken once, in the interval) and gathers no light. Each run of
 // occupied samples takes the light read at its samples up to ST_GI_REFRESH_OCCUPANCY full (the layer in front of the surface the
 // ray entered; one read at the run's first sample and nothing deeper, so a thin wall's sunlit far face never lights its near

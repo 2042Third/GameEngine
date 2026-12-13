@@ -1474,6 +1474,9 @@ namespace Strata
 				add3D(nearReduce, 57, finest.Validity);
 				add3D(nearReduce, 58, finest.WeightsA);
 				add3D(nearReduce, 59, finest.WeightsB);
+				// The finest near cascade's parents: the next near cascade, or the top cascade where it is the only one. No layout has one
+				// near cascade today (Ultra has the field's count less one, three: GlobalIlluminationLayout.cpp), so the second form runs in
+				// no test; it is the last near cascade's own binding (CascadeMarchNear below), which Ultra's tests run.
 				add3D(nearReduce, 60, nearCount > 1 ? nearTextures.Cascades[1].Atlas.Get() : gi.Cascades.back().Atlas.Get());
 				add3D(nearReduce, 62, nearCount > 1 ? nearTextures.Cascades[1].Validity.Get() : gi.Cascades.back().Validity.Get());
 				addUAV(nearReduce, 0, nearTextures.Field);
@@ -1735,6 +1738,11 @@ namespace Strata
 		if (!m_GI || cascade >= m_GI->Cascades.size())
 			return false;
 		return ReadTexture3D(m_Device, m_GI->Cascades[cascade].Validity, outTexels);
+	}
+
+	uint32_t SceneRenderer::GetGlobalIlluminationMergeTurn() const
+	{
+		return m_GI ? static_cast<uint32_t>(m_GI->Constants.Merge.y) : 0u;
 	}
 
 	bool SceneRenderer::ReadGlobalIlluminationField(std::vector<uint8_t>& outTexels) const

@@ -59,6 +59,7 @@
 #define ST_GI_FIELD_DEPTH_SHARPNESS 8.0   // c_GIFieldDepthSharpness (FieldReduce.comp squares three times: change both)
 #define ST_GI_HISTORY_STATE_TEXELS 7u     // c_GIHistoryStateTexels
 #define ST_GI_HISTORY_TURNS 32u           // c_GIHistoryTurns
+#define ST_GI_MERGE_SHORT_FRAMES 8.0      // c_GIMergeShortFrames
 
 // A probe's move off the surface it sits on (ProbeValidity.comp), stored in its validity texel's gba (RGBA8) as 128 + round(127 o)
 // over 255, o the move over half a spacing (so no move is stored exactly), and read back in meters.

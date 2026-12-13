@@ -797,7 +797,7 @@ namespace Strata
 		constexpr float c_GIStepVoxels = 0.75f;          // Marches step this many voxels of the level they sample
 		// The light (GI/VoxelInject.comp, GI/CascadeMarch.comp, GI/FieldReduce.comp, Include/GIField.slang).
 		constexpr float c_GIOccupancyGain = 2.5f;        // A sample absorbs saturate(occupancy * this): a wall two voxels thick is opaque
-		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in absorbs only voxels at least this full (correction 2: not masked ones twice)
+		constexpr float c_GILeadInOccupancy = 0.3f;      // The lead-in (the orphan rays', the merge's guard) absorbs only voxels at least this full
 		// A probe of cascades 1 and up that a surface covers moves along the surface's normal by up to this many voxels of its
 		// cascade's minimum level (ProbeValidity.comp): a probe plane on a wall's face would otherwise die, leaving its children
 		// one parent metres away whose view they take.
@@ -914,6 +914,12 @@ namespace Strata
 		// more than c_GIHistoryMove spacings starts again.
 		constexpr uint32_t c_GIHistoryFrames = 256;
 		constexpr uint32_t c_GIHistoryTurns = 32;
+		// The parent choice's strata follow the turns' radical inverse (Include/GIMerge.slang's MergeBentRays), a whole number of bits.
+		static_assert((c_GIHistoryTurns & (c_GIHistoryTurns - 1)) == 0 && c_GIHistoryTurns > 1, "c_GIHistoryTurns is a power of two");
+		// Cascade 0's probes merge every parent by its weight while the frame's history limit is lower than this (a history climbing
+		// back after it started again or the light jumped) or something moves near them, else one parent a ray and frame
+		// (GI/FieldReduce.comp).
+		constexpr float c_GIMergeShortFrames = 8.0f;
 		constexpr glm::vec2 c_GIHistoryChange { 3.0f, 6.0f };
 		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
 		constexpr float c_GIHistoryDriftRate = 0.25f;

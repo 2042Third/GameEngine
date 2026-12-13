@@ -477,6 +477,8 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(layout.Cascades[k].IntervalStart == high.Cascades[k].IntervalStart);
 			CHECK(layout.Cascades[k].IntervalEnd == high.Cascades[k].IntervalEnd);
 			CHECK(layout.Cascades[k].SubRays == high.Cascades[k].SubRays);
+			CHECK(layout.Cascades[k].MinimumLevel == high.Cascades[k].MinimumLevel);
+			CHECK(layout.Cascades[k].ParentTransmittance == high.Cascades[k].ParentTransmittance);
 		}
 		CHECK(layout.FieldExtent == high.FieldExtent);
 		CHECK(layout.Bounces == high.Bounces);

@@ -44,6 +44,12 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	uint minimumLevel = u_Pass.MinimumLevel;
 
 	uint subRays = max(u_Pass.SubRays, 1u);
+	// The guard at the interval's start (GIMerge.slang's GetMergeGuard).
+	float guard = GetMergeGuard(minimumLevel);
+	// One parent a sub-ray and frame; every parent by its weight while the frame's history may hold fewer than
+	// ST_GI_MERGE_SHORT_FRAMES frames (FieldReduce.comp's rule, frame-wide here: these cascades keep no history, and their one
+	// choice reaches cascade 0's short history as noise: the frame after a sun's jump, a switched panel).
+	uint parents = u_GI.HistoryLimits.x < ST_GI_MERGE_SHORT_FRAMES ? 8u : 1u;
 	float4 own = float4(0.0, 0.0, 0.0, 0.0);
 	float leftShare = 0.0;
 	[loop]
@@ -61,15 +67,22 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		{
 			bool left;
 			float3 hit;
-			float4 ray = MarchRay(origin, direction, start, end, true, minimumLevel, left, hit);
+			float4 ray = MarchRayFrom(origin, direction, start + guard, end, true, minimumLevel, guard, left, hit);
 			own += ray;
 			if (left)
 				leftShare += ray.a;
 		}
 		else
 		{
-			// The parent's texel of the sub-ray's own direction: the parents' tiles have SubRays times this tile's texels a side.
-			own += MergeBentRay(probe, texel * subRays + offset, origin, direction, start, end, minimumLevel, GetMergeSeed(probe, texel, sub));
+			// The merge (Include/GIMerge.slang's MergeBentRays), each parent continuing with its texel of the sub-ray's own direction:
+			// the parents' tiles have SubRays times this tile's texels a side.
+			// The count as literals in a branch every thread takes alike: read from `parents` in one loop, it cost every frame the
+			// eight parents' registers (7.2 against 4.8 ms at 3840 x 2160, High, the sun room).
+			uint seed = GetMergeSeed(probe, texel, sub);
+			if (parents == 1u)
+				own += MergeBentRays(probe, texel * subRays + offset, origin, direction, start, end, minimumLevel, guard, seed, 1u);
+			else
+				own += MergeBentRays(probe, texel * subRays + offset, origin, direction, start, end, minimumLevel, guard, seed, 8u);
 		}
 	}
 	own /= float(subRays * subRays);

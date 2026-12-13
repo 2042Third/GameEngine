@@ -1192,6 +1192,9 @@ namespace Strata
 		bool ReadGlobalIlluminationFieldDepth(std::vector<uint8_t>& outTexels) const;
 		// The forward pass's GI constants of the latest frame (zero without GI).
 		const RenderData::GIFieldConstants& GetGlobalIlluminationFieldConstants() const { return m_GIFieldConstants; }
+		// The turn the latest frame's merge chose its parents by (GI's constants' Merge.y, GITurn mod c_GIHistoryTurns:
+		// Include/GIMerge.slang's MergeBentRays); 0 without GI.
+		uint32_t GetGlobalIlluminationMergeTurn() const;
 		// Frames rendered (Render calls that returned true) since the renderer was created.
 		uint64_t GetRenderCount() const { return m_RenderCount; }
 		// What the shadows debug view (SceneRenderOptions::ShowShadowView) counted in the newest frame that showed it whose counts

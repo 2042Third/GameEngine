@@ -138,6 +138,9 @@ groupshared float s_DrawnLuminance[6];
 groupshared float s_OutputWeight;
 // The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike).
 groupshared uint s_RegionDistance;
+// The parents each of this probe's rays merges this frame (Include/GIMerge.slang's MergeBentRays: 1, or 8 while the frame's history
+// is short or something moves near the probe).
+groupshared uint s_MergeParents;
 
 // The history's arithmetic is `precise` and written out (no dot, lerp or smoothstep, which `precise` does not reach into): the
 // weight decides every blended bit, and the same frames must give the same field in every compile of the pass.
@@ -361,6 +364,39 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	}
 	if (index == 0u)
 		s_RegionDistance = asuint(3.0e38);
+	GroupMemoryBarrierWithGroupSync();
+	// The probe's distance to the nearest region where something moves, each thread taking its share of the regions.
+	if (live && index < u_GI.HistoryRegions.x)
+	{
+		float3 position = GetPassProbePosition(probe, spacing) + move;
+		float nearest = 3.0e38;
+		for (uint region = index; region < u_GI.HistoryRegions.x; region += ST_GI_REDUCE_GROUP)
+		{
+			GIHistoryRegion box = u_HistoryRegions[region];
+			float3 outside = max(max(box.Minimum.xyz - position, position - box.Maximum.xyz), float3(0.0, 0.0, 0.0));
+			precise float distance = sqrt((outside.x * outside.x + outside.y * outside.y) + outside.z * outside.z);
+			nearest = min(nearest, distance);
+		}
+		InterlockedMin(s_RegionDistance, asuint(nearest));
+	}
+	GroupMemoryBarrierWithGroupSync();
+	// One parent a ray while the frame's history may hold ST_GI_MERGE_SHORT_FRAMES frames or more: the running means then average
+	// the parents over the turns. While it may hold fewer (u_GI.HistoryLimits.x: a history that started again climbing back, a
+	// light's jump) and near a mover (whose history holds a few frames), every parent by its weight: a short history cannot average
+	// a single parent's choice, and the frame after a sun's jump drew one parent's ray alone, dark for a frame. Frame-wide and by
+	// the movers' regions, not by each probe's own count: the change test shortens a probe's history where one parent's frame
+	// differs from the eight's mean, and a probe that chose by its own count went on switching between the two.
+	if (index == 0u)
+	{
+#ifdef ST_GI_NEAR_PASS
+		float reach = ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w;
+#else
+		float reach = ST_GI_HISTORY_MOVER_REACH.y * spacing;
+#endif
+		bool nearMover = u_GI.HistoryRegions.x > 0u && asfloat(s_RegionDistance) < reach;
+		s_MergeParents = u_GI.HistoryLimits.x < ST_GI_MERGE_SHORT_FRAMES || nearMover ? 8u : 1u;
+	}
+	GroupMemoryBarrierWithGroupSync();
 	if (live)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
@@ -383,8 +419,18 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			}
 			// The light: the merge's bent ray (Include/GIMerge.slang) into cascade 1's texel of the same index, which holds the same
 			// turned direction (every cascade turns alike, and cascade 0 marches cascade 1's directions).
-			float4 light = hasParents ? MergeBentRay(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, GetMergeSeed(probe, texel, 0u))
-				: ray;
+			// The parents' count as literals in a branch the group takes together: one loop with the count read from s_MergeParents
+			// costs every frame the eight parents' registers (CascadeMarch.comp's measure: 7.2 against 4.8 ms at 3840 x 2160).
+			float4 light = ray;
+			if (hasParents)
+			{
+				float guard = GetMergeGuard(u_Pass.MinimumLevel);
+				uint seed = GetMergeSeed(probe, texel, 0u);
+				if (s_MergeParents == 1u)
+					light = MergeBentRays(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, guard, seed, 1u);
+				else
+					light = MergeBentRays(probe, texel, origin, d, u_Pass.Interval.y, u_Pass.Interval.z, u_Pass.MinimumLevel, guard, seed, 8u);
+			}
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
 			precise float4 value = light * solidAngle;
 			if (direction < ST_GI_FIELD_DIRECTIONS)
@@ -479,20 +525,6 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 		precise float2 moments = sum.xy / max(sum.z, 1e-6);
 		precise float variance = moments.y - moments.x * moments.x;
 		depth = float2(moments.x, max(variance, 0.0));
-	}
-	// The probe's distance to the nearest region where something moves, each thread taking its share of the regions.
-	if (live && index < u_GI.HistoryRegions.x)
-	{
-		float3 position = GetPassProbePosition(probe, spacing) + move;
-		float nearest = 3.0e38;
-		for (uint region = index; region < u_GI.HistoryRegions.x; region += ST_GI_REDUCE_GROUP)
-		{
-			GIHistoryRegion box = u_HistoryRegions[region];
-			float3 outside = max(max(box.Minimum.xyz - position, position - box.Maximum.xyz), float3(0.0, 0.0, 0.0));
-			precise float distance = sqrt((outside.x * outside.x + outside.y * outside.y) + outside.z * outside.z);
-			nearest = min(nearest, distance);
-		}
-		InterlockedMin(s_RegionDistance, asuint(nearest));
 	}
 	GroupMemoryBarrierWithGroupSync();
 

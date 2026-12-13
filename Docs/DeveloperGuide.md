@@ -7151,23 +7151,37 @@ probe-field levels and local lights follow.
   ray of its direction starts (the parent probe as moved plus the direction times the child's interval end), and that parent's
   ray continues it, so the parallax between a child's line and its parents' lines is gone by construction and the intervals
   chain without a lead-in or an overlap; one parent a ray and frame, chosen in proportion to the weights at the stratum of
-  the history's turn (`u_GI.Merge.y`, the turn modulo `c_GIHistoryTurns`), so the field's history averages the eight; each of
-  cascades 1-2's sub-rays continues with the parent texel of its own direction (the parents' tiles have `SubRays` times the
-  child's directions a side); against the straight merge before it (lead-ins, overlaps and the transmittance between probes in
-  every cascade) it took the Cornell grid's mean abs log2 error from 0.434 to 0.230, its points under a quarter of the
-  reference from 36 to 0 and its back band's worst tenth from 0.31 to 0.86 of the reference, the blotches (QuadraticResidual)
-  from 7.07% to 3.69% in the Cornell box, and `GPU.RadianceCascades` at 3840 x 2160 from 4.46 to 4.26 ms in the sun room and from 4.74 to 4.23 ms in the yard
-  (medians of three interleaved rounds). Walls thinner
-  than a voxel of the level a cascade's march reads still pass light: the sealed room's 0.2 m walls, cut by a quarter of
-  cascade 0's spacing, let up to 0.015 of the open room's light in at High (0.0017 before; marched from level 0 in every
-  cascade, 0.0023) and up to 0.12 at Low, whose coarse voxels hold them faintly; the voxels' sub-voxel cells are what closes
-  that path; a run of occupied samples reads
-  the light at its first sample and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the
-  surface it entered, never deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an
-  unabsorbed ray continues into the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the
-  orphan rule (High and Ultra: `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Merge.x`): a probe of cascades 1-2 whose
-  parents weigh less than `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray from its interval's start on
-  to the clipmap's end and the sky instead, blended in as the weight falls (`GIMarch.slang`'s `GetOrphanShare`; Low has none:
+  the history's turn (`u_GI.Merge.y`, the turn modulo `c_GIHistoryTurns`, in the radical inverse's order: turn by turn in
+  order a still view's running means swung with the cycle and the sun room's settled blocks stepped 2.3% a frame, the
+  Cornell box's 5.7%; now 0.17% and 0.47%), from an offset keyed by the probe's place in the world (its index in the
+  toroidal storage at its cascade's spacing: keyed by its slot around the camera, a wall's light changed with where the
+  camera stood), so the field's history averages the eight; every parent by its weight while the frame's history may hold
+  fewer than `c_GIMergeShortFrames` (8) frames (`u_GI.HistoryLimits.x`: after a cut or a light's jump) and, in cascade 0,
+  within `c_GIHistoryMoverReach` of a mover: a short history cannot average one parent's choice, and the frame after a
+  sun's jump showed one parent's ray alone (the counts are literals in a branch the group takes together: read from a
+  variable in one loop they cost 2.4 ms every frame); a probe whose parents all weigh nothing marches its own interval
+  (they read black before); each of cascades 1-2's sub-rays continues with the parent texel of its own direction (the
+  parents' tiles have `SubRays` times the child's directions a side); every start away from the probe (a bent ray's, the
+  top cascade's) has a guard, a step of its level that absorbs only solid voxels and gathers no light, so a start in a
+  wall's soft shell no longer reads the wall's outer face into a sealed room. Against the straight merge before it (lead-ins,
+  overlaps and the transmittance between probes in every cascade) it takes the Cornell grid's mean abs log2 error from
+  0.434 to 0.235, its points under a quarter of the reference from 36 to 1, the blotches (QuadraticResidual) from 7.05% to
+  4.1% in the Cornell box and 3.7% to 2.3% in the sun room, the audit rooms with GI on from 0.35 and 0.23 of the
+  triangle tracer's light to 0.51 and 0.57 (their walls from 3.5 m) and the ruin's characters from 0.35 and 0.27 to 0.75
+  and 0.54; `GPU.RadianceCascades` at 3840 x 2160 goes from 4.47 to 4.85 ms in the sun room and stays 4.82 ms in the yard
+  (Ultra 7.28 to 7.83 and 7.64 to 7.72 ms; medians of three interleaved rounds). Walls thinner than a voxel of the level a
+  cascade's march reads still pass light: the sealed room at High takes at most 0.0006 of the open room's light at a point
+  with the guard (up to 0.06 without it), but Low's 0.2 m voxels hold its walls faintly (up to 0.004 at a point against the bound's
+  0.0017), the paired rooms' shared wall lets up to 0.0047 of room A's light into room B at High (marched from level 0 in
+  every cascade, none: level 1's 0.2 m voxels straddle it), and the 0.2 m-wall room from 8 m reads 9% off; the voxels'
+  sub-voxel cells (W10-GI-3) are what closes that path; a run of occupied samples reads the light at its first sample
+  and again at every sample up to `c_GIRefreshOccupancy` full, the layer in front of the surface it entered, never
+  deeper, so a thin wall's far face sends nothing through its near one; the miss rule: an unabsorbed ray continues into
+  the parents' merged rays, only the top cascade, leaving the clipmap, reads the sky; the orphan rule (High and Ultra:
+  `GlobalIlluminationLayout::OrphanWeight`, `u_GI.Merge.x`): a probe of cascades 1-2 whose parents weigh less than
+  `c_GIOrphanWeight` (0.01) in all (dead, in a solid, behind a wall: a nook) marches its own ray from its interval's
+  start on to the clipmap's end and the sky instead, blended in as the weight falls (`GIMarch.slang`'s
+  `GetOrphanShare`; Low has none:
   its coarse voxels hold thin walls so faintly that such rays went through them and lit the sealed room's floor; at 0.1 the
   Cornell box's settled blocks stepped 0.54% a frame, at 0.01 0.25%). The merge's dark had also darkened the floor and the
   tall box around a resting 0.7 m box in the Cornell box to about four times a path-traced reference's shade; with the rule
@@ -7445,9 +7459,9 @@ probe-field levels and local lights follow.
   High, the sun room from a camera that has its walls, ceiling and window wall in reach): the regions' residual 1.83%
   against 2.53%, the lines into the corners against the one-bounce reference 0.187 against 0.395 in mean |log2|, the
   concave corners' darkest point 0.627 of the point 0.1 m out against 0.522; the white furnace's sphere 0.973 at its
-  center and 0.971 at its rim (High 0.977 and 0.970), off the grid 0.936 and 0.944 (High 0.895 and 0.975): that rim is a
-  defect, held to 6% (more of the near probes lie within two voxels of the sphere's side, where they lose the rays that
-  skim it). LookDev
+  center and 0.971 at its rim (High 0.977 and 0.970), off the grid 0.936 and 0.944 (High 0.895 and 0.975; with GI-2's
+  bent merge Ultra 0.991 and 0.989, off the grid 0.963 and 0.975): that rim is a defect, held to 6% (more of the near
+  probes lie within two voxels of the sphere's side, where they lose the rays that skim it). LookDev
   (`blotch.py`, 1920 x 1080, no AA, High against Ultra; captures/gi/g2 of the wave's plan): the sun room 3.86% to 3.68%
   (its window wall, 5.5 m off, and its ceiling lie in the fade), its high sun 4.69% to 4.50%, the red floor 3.47% to 3.27%,
   the low sun 3.50% to 3.54%; the Cornell box 5.57% to 5.96% (the floor under the sphere loses its black notches: a deeper,
@@ -7772,14 +7786,15 @@ probe-field levels and local lights follow.
   - **The thin gap against the tracer** ("A thin gap takes field light beyond the finest voxels", above): the tracer's
     light 0.02-0.2, 0.2-0.5 and 0.5-1 m under the yard's car, 0.30, 0.093 and 0.053 of the open ground's, bounds High's
     inner bands from both sides.
-- **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is
-  left is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads
-  0.975 at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing closed box 5-9% low with
-  one bounce; the tests hold what is measured, 3% is the goal. The Cornell box's probes beside the panel catch it with
-  one ray in some turns: its settled blocks step up to 0.27% a frame (0.25% elsewhere). Light that changes keeps a
-  history of a few jumps of its change: a slow sun's bounce trails it by about two jumps (half a degree), and a mover
-  handed over to the static layer takes about 20 frames to show the static voxels' light. Neither amortization measured
-  (half of cascade 0's probes a frame, one sub-ray in the middle cascades) was kept: History, above.
+- **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is left
+  is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads 0.979
+  at its center (0.979 before the history), 0.947 off the probes' grid (0.892 before the bent merge, GI-2), a glowing
+  closed box 5-9% low with one bounce; the tests hold what is measured, 3% is the goal. The Cornell box's probes beside
+  the panel catch it with one ray in some turns: its settled blocks step up to 0.27% a frame (0.25% elsewhere). Light
+  that changes keeps a history of a few jumps of its change: a slow sun's bounce trails it by about two jumps (half a
+  degree), and a mover handed over to the static layer takes about 20 frames to show the static voxels' light. Neither
+  amortization measured (half of cascade 0's probes a frame, one sub-ray in the middle cascades) was kept: History,
+  above.
   The field resolves no more than its probes, 0.5 m apart at High and 1 m at Low (Ultra's near probes 0.25 m within about
   5 m of the camera: Near probes, above). In the Cornell box at High a row of small hard-edged dark notches (the voxels'
   edges; black until the never-black floor) remains where the sphere meets the floor, with soft lighter streaks at its
