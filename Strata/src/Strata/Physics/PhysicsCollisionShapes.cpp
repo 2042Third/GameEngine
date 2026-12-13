@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 
 namespace Strata
@@ -76,16 +77,122 @@ namespace Strata
 		m_ColliderChanges++;
 	}
 
-	uint64_t PhysicsCollisionShapes::GetStaticVersion() const
+	void PhysicsCollisionShapes::ForgetChangedBodies()
 	{
-		if (m_ColliderChanges != m_SeenColliderChanges || m_Scene.GetTransformsVersion() != m_SeenTransforms || m_Scene.GetHierarchyVersion() != m_SeenHierarchy)
+		// Collider, body and hierarchy changes may move colliders between bodies: every kept body goes.
+		if (m_ColliderChanges != m_SeenColliderChanges || m_Scene.GetHierarchyVersion() != m_SeenHierarchy)
 		{
+			m_StaticBodies.clear();
 			m_SeenColliderChanges = m_ColliderChanges;
-			m_SeenTransforms = m_Scene.GetTransformsVersion();
 			m_SeenHierarchy = m_Scene.GetHierarchyVersion();
-			m_Version++;
 		}
-		return m_Version;
+		const uint64_t transforms = m_Scene.GetTransformsVersion();
+		if (transforms == m_SeenTransforms)
+			return;
+		m_Changed.clear();
+		if (!m_Scene.GetWorldTransformChanges(m_SeenTransforms, m_Changed))
+			m_StaticBodies.clear();
+		else if (!m_StaticBodies.empty())
+		{
+			const PhysicsWorld* world = m_Physics.GetWorld();
+			const entt::registry& registry = m_Scene.GetRegistry();
+			for (entt::entity changed : m_Changed)
+			{
+				m_StaticBodies.erase(changed);
+				// A merged collider's body (its transform need not have changed).
+				if (world && registry.valid(changed))
+				{
+					if (const Entity body = world->GetBodyEntity(Entity(changed, &m_Scene)); body && static_cast<entt::entity>(body) != changed)
+						m_StaticBodies.erase(static_cast<entt::entity>(body));
+				}
+			}
+		}
+		m_SeenTransforms = transforms;
+	}
+
+	bool PhysicsCollisionShapes::MakeBodyShapes(Entity body, uint32_t layer, bool moving, BodyShapes& outShapes)
+	{
+		const PhysicsWorld* world = m_Physics.GetWorld();
+		bool complete = true;
+		m_Pending.clear();
+		m_Pending.push_back(body);
+		while (!m_Pending.empty())
+		{
+			const Entity entity = m_Pending.back();
+			m_Pending.pop_back();
+			for (const Entity& child : entity.GetChildren())
+			{
+				if (world->GetBodyEntity(child) == body)
+					m_Pending.push_back(child);
+			}
+
+			glm::vec3 translation;
+			glm::quat rotation;
+			glm::vec3 scale;
+			if (!Math::DecomposeTransform(m_Scene.GetWorldTransform(entity), translation, rotation, scale))
+				continue;
+			const glm::vec3 absoluteScale = glm::abs(scale);
+			const float maxScale = std::max({ absoluteScale.x, absoluteScale.y, absoluteScale.z });
+			const auto placeAt = [&](const glm::vec3& offset) { return translation + rotation * (offset * scale); };
+			CollisionShape shape;
+			shape.Rotation = rotation;
+			shape.Layer = layer;
+			shape.EntityID = entity.GetUUID();
+			shape.Moving = moving;
+			if (const BoxColliderComponent* box = entity.TryGetComponent<BoxColliderComponent>(); box && IsFinite(box->HalfExtents) && IsFinite(box->Offset))
+			{
+				CollisionShape part = shape;
+				part.Kind = CollisionShapeKind::Box;
+				part.Center = placeAt(box->Offset);
+				part.HalfExtents = glm::abs(box->HalfExtents) * absoluteScale;
+				outShapes.Shapes.push_back(part);
+			}
+			if (const SphereColliderComponent* sphere = entity.TryGetComponent<SphereColliderComponent>();
+				sphere && std::isfinite(sphere->Radius) && IsFinite(sphere->Offset))
+			{
+				CollisionShape part = shape;
+				part.Kind = CollisionShapeKind::Sphere;
+				part.Center = placeAt(sphere->Offset);
+				part.Radius = std::abs(sphere->Radius) * maxScale;
+				outShapes.Shapes.push_back(part);
+			}
+			if (const CapsuleColliderComponent* capsule = entity.TryGetComponent<CapsuleColliderComponent>();
+				capsule && std::isfinite(capsule->Radius) && std::isfinite(capsule->HalfHeight) && IsFinite(capsule->Offset))
+			{
+				CollisionShape part = shape;
+				part.Kind = CollisionShapeKind::Capsule;
+				part.Center = placeAt(capsule->Offset);
+				part.Radius = std::abs(capsule->Radius) * std::max(absoluteScale.x, absoluteScale.z);
+				part.HalfHeight = std::abs(capsule->HalfHeight) * absoluteScale.y;
+				outShapes.Shapes.push_back(part);
+			}
+			if (const MeshColliderComponent* meshCollider = entity.TryGetComponent<MeshColliderComponent>(); meshCollider && meshCollider->Convex)
+			{
+				AssetHandle mesh = meshCollider->Mesh;
+				if (!mesh.IsValid())
+				{
+					if (const MeshRendererComponent* renderer = entity.TryGetComponent<MeshRendererComponent>())
+						mesh = renderer->Mesh;
+				}
+				// The physics world's own mesh data (what its body collides with), through the provider it builds bodies from.
+				const Ref<const PhysicsMeshData> data = mesh.IsValid() ? PhysicsWorld::GetMeshProvider().PeekMeshData(mesh) : nullptr;
+				glm::vec3 meshMin;
+				glm::vec3 meshMax;
+				if (data && FindMeshBounds(data, meshMin, meshMax))
+				{
+					CollisionShape part = shape;
+					part.Kind = CollisionShapeKind::Box;
+					part.Center = placeAt((meshMin + meshMax) * 0.5f);
+					part.HalfExtents = (meshMax - meshMin) * 0.5f * absoluteScale;
+					part.Approximate = true;
+					outShapes.Shapes.push_back(part);
+					outShapes.Meshes.push_back(data);
+				}
+				else if (mesh.IsValid())
+					complete = false;
+			}
+		}
+		return complete;
 	}
 
 	bool PhysicsCollisionShapes::FindMeshBounds(const Ref<const PhysicsMeshData>& data, glm::vec3& outMin, glm::vec3& outMax)
@@ -124,7 +231,25 @@ namespace Strata
 		const glm::vec3 queryMin = center - glm::abs(halfExtents);
 		const glm::vec3 queryMax = center + glm::abs(halfExtents);
 
+		ForgetChangedBodies();
+
 		m_Candidates.clear();
+		const auto addCandidates = [&](const std::vector<CollisionShape>& shapes)
+		{
+			for (uint32_t order = 0; order < shapes.size(); order++)
+			{
+				glm::vec3 shapeMin;
+				glm::vec3 shapeMax;
+				GetShapeBounds(shapes[order], shapeMin, shapeMax);
+				if (!IsFinite(shapeMin) || !IsFinite(shapeMax) || !glm::all(glm::lessThanEqual(shapeMin, queryMax)) || !glm::all(glm::greaterThanEqual(shapeMax, queryMin)))
+					continue;
+				// Ranked by how far the shape's bounds are from the box's center: a wide ground whose center is far away still
+				// comes before small shapes beside the effect that do not reach as near.
+				const float distance = glm::length(glm::clamp(center, shapeMin, shapeMax) - center);
+				m_Candidates.push_back({ shapes[order], distance, order });
+			}
+		};
+		// The physics world allocates the list it answers with; PhysicsWorld offers no form that fills a caller's list.
 		const std::vector<Entity> bodies = world->OverlapBox(center, glm::abs(halfExtents), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), layerMask, false);
 		for (const Entity& body : bodies)
 		{
@@ -137,91 +262,39 @@ namespace Strata
 			if (layer >= 32 || ((layerMask >> layer) & 1u) == 0)
 				continue;
 			const bool moving = rigidBody && rigidBody->Type != RigidBodyType::Static;
-
-			// The body's colliders: its own and those of descendants it merges (their body entity is this one).
-			m_Pending.clear();
-			m_Pending.push_back(body);
-			while (!m_Pending.empty())
+			if (moving)
 			{
-				const Entity entity = m_Pending.back();
-				m_Pending.pop_back();
-				for (const Entity& child : entity.GetChildren())
-				{
-					if (world->GetBodyEntity(child) == body)
-						m_Pending.push_back(child);
-				}
+				m_MovingShapes.Shapes.clear();
+				m_MovingShapes.Meshes.clear();
+				MakeBodyShapes(body, layer, true, m_MovingShapes);
+				addCandidates(m_MovingShapes.Shapes);
+				continue;
+			}
 
-				glm::vec3 translation;
-				glm::quat rotation;
-				glm::vec3 scale;
-				if (!Math::DecomposeTransform(m_Scene.GetWorldTransform(entity), translation, rotation, scale))
-					continue;
-				const glm::vec3 absoluteScale = glm::abs(scale);
-				const float maxScale = std::max({ absoluteScale.x, absoluteScale.y, absoluteScale.z });
-				const auto placeAt = [&](const glm::vec3& offset) { return translation + rotation * (offset * scale); };
-				CollisionShape shape;
-				shape.Rotation = rotation;
-				shape.Layer = layer;
-				shape.EntityID = entity.GetUUID();
-				shape.Moving = moving;
-				uint32_t order = 0;
-				const auto add = [&](const CollisionShape& candidate)
+			// Static bodies' shapes are kept while nothing about them changed and their mesh data stays.
+			const entt::entity handle = static_cast<entt::entity>(body);
+			auto kept = m_StaticBodies.find(handle);
+			if (kept != m_StaticBodies.end())
+			{
+				const bool meshesKept = std::none_of(kept->second.Meshes.begin(), kept->second.Meshes.end(),
+					[](const std::weak_ptr<const PhysicsMeshData>& data) { return data.expired(); });
+				if (!meshesKept)
 				{
-					glm::vec3 shapeMin;
-					glm::vec3 shapeMax;
-					GetShapeBounds(candidate, shapeMin, shapeMax);
-					if (IsFinite(shapeMin) && IsFinite(shapeMax) && glm::all(glm::lessThanEqual(shapeMin, queryMax)) && glm::all(glm::greaterThanEqual(shapeMax, queryMin)))
-						m_Candidates.push_back({ candidate, glm::length(candidate.Center - center), order });
-					order++;
-				};
-				if (const BoxColliderComponent* box = entity.TryGetComponent<BoxColliderComponent>(); box && IsFinite(box->HalfExtents) && IsFinite(box->Offset))
-				{
-					CollisionShape part = shape;
-					part.Kind = CollisionShapeKind::Box;
-					part.Center = placeAt(box->Offset);
-					part.HalfExtents = glm::abs(box->HalfExtents) * absoluteScale;
-					add(part);
-				}
-				if (const SphereColliderComponent* sphere = entity.TryGetComponent<SphereColliderComponent>();
-					sphere && std::isfinite(sphere->Radius) && IsFinite(sphere->Offset))
-				{
-					CollisionShape part = shape;
-					part.Kind = CollisionShapeKind::Sphere;
-					part.Center = placeAt(sphere->Offset);
-					part.Radius = std::abs(sphere->Radius) * maxScale;
-					add(part);
-				}
-				if (const CapsuleColliderComponent* capsule = entity.TryGetComponent<CapsuleColliderComponent>();
-					capsule && std::isfinite(capsule->Radius) && std::isfinite(capsule->HalfHeight) && IsFinite(capsule->Offset))
-				{
-					CollisionShape part = shape;
-					part.Kind = CollisionShapeKind::Capsule;
-					part.Center = placeAt(capsule->Offset);
-					part.Radius = std::abs(capsule->Radius) * std::max(absoluteScale.x, absoluteScale.z);
-					part.HalfHeight = std::abs(capsule->HalfHeight) * absoluteScale.y;
-					add(part);
-				}
-				if (const MeshColliderComponent* meshCollider = entity.TryGetComponent<MeshColliderComponent>(); meshCollider && meshCollider->Convex)
-				{
-					AssetHandle mesh = meshCollider->Mesh;
-					if (!mesh.IsValid())
-					{
-						if (const MeshRendererComponent* renderer = entity.TryGetComponent<MeshRendererComponent>())
-							mesh = renderer->Mesh;
-					}
-					glm::vec3 meshMin;
-					glm::vec3 meshMax;
-					if (mesh.IsValid() && FindMeshBounds(PhysicsWorld::GetMeshProvider().PeekMeshData(mesh), meshMin, meshMax))
-					{
-						CollisionShape part = shape;
-						part.Kind = CollisionShapeKind::Box;
-						part.Center = placeAt((meshMin + meshMax) * 0.5f);
-						part.HalfExtents = (meshMax - meshMin) * 0.5f * absoluteScale;
-						part.Approximate = true;
-						add(part);
-					}
+					m_StaticBodies.erase(kept);
+					kept = m_StaticBodies.end();
 				}
 			}
+			if (kept == m_StaticBodies.end())
+			{
+				BodyShapes shapes;
+				if (!MakeBodyShapes(body, layer, false, shapes))
+				{
+					addCandidates(shapes.Shapes);
+					continue;
+				}
+				kept = m_StaticBodies.emplace(handle, std::move(shapes)).first;
+			}
+			addCandidates(kept->second.Shapes);
 		}
 
 		std::sort(m_Candidates.begin(), m_Candidates.end(), [](const Candidate& a, const Candidate& b)

@@ -29,10 +29,10 @@
 // ICharacterControl and IPhysicsCapacity; AudioSystem offers IAudioPlayback; the World module's system offers
 // IWorldStreaming; the Animation module's system offers ISkinningPoses, IAnimatorControl and IAnimationEventSource (the
 // editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system offers
-// IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes (the
-// editor's effect preview provides ICollisionShapes for edited scenes). All services are main thread only, like the
-// scene. IAudioOutput, defined here too, is an engine service (Core/EngineServices.h): it belongs to the process, not to a
-// scene.
+// IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes (only
+// while the scene runs: edited scenes have none, and their effects collide with nothing). All services are main thread
+// only, like the scene. IAudioOutput, defined here too, is an engine service (Core/EngineServices.h): it belongs to the
+// process, not to a scene.
 namespace Strata
 {
 
@@ -682,27 +682,25 @@ namespace Strata
 		// A convex hull given as its oriented bounding box: particles collide with the box. Mesh colliders are never given
 		// (the depth buffer stands in for them).
 		bool Approximate = false;
-		// The collider moves (dynamic and kinematic bodies): gathered again every step. Static ones may be kept while
-		// GetStaticVersion stays.
+		// The collider's body moves (dynamic and kinematic bodies).
 		bool Moving = false;
 
 		bool operator==(const CollisionShape&) const = default;
 	};
 
-	// The collider shapes near a region, for particle collision on the GPU: PhysicsSystem's in Play and Simulate, the
-	// editor's effect preview's (from the colliders' components) in edited scenes. Particles never push bodies.
+	// The collider shapes near a region, for particle collision on the GPU: PhysicsSystem's in Play and Simulate (edited
+	// scenes have no provider). Particles never push bodies.
 	class ICollisionShapes
 	{
 	public:
 		virtual ~ICollisionShapes() = default;
 
 		// Appends to outShapes at most maxShapes shapes of the colliders on a layer `layerMask` accepts (bit i: layer i) that
-		// overlap the world-space box, nearest to its center first (ties by entity, then by shape: the same scene gives the
-		// same list), and returns how many it appended. Triggers are left out.
+		// overlap the world-space box, those whose bounds come nearest to its center first (ties by entity, then by shape: the
+		// same scene gives the same list), and returns how many it appended. Triggers are left out. Called every step for
+		// every colliding effect: providers keep what does not change between calls.
 		virtual uint32_t GatherShapes(const glm::vec3& center, const glm::vec3& halfExtents, uint32_t layerMask, uint32_t maxShapes,
 			std::vector<CollisionShape>& outShapes) = 0;
-		// Changes whenever a static collider is added, removed, moved or reshaped.
-		virtual uint64_t GetStaticVersion() const = 0;
 	};
 
 }

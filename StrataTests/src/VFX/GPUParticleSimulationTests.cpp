@@ -61,7 +61,6 @@ namespace
 			}
 			return count;
 		}
-		uint64_t GetStaticVersion() const override { return 1; }
 	};
 
 	// Records one simulation of `scene` and waits for it; whether it recorded work.

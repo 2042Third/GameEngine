@@ -152,7 +152,6 @@ namespace
 			}
 			return count;
 		}
-		uint64_t GetStaticVersion() const override { return 1; }
 	};
 
 }

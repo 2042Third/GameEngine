@@ -91,7 +91,6 @@ namespace
 			}
 			return count;
 		}
-		uint64_t GetStaticVersion() const override { return 1; }
 	};
 
 	glm::vec3 GridPosition(uint32_t index)
