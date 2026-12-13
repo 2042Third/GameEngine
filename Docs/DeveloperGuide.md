@@ -5349,11 +5349,17 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   like component asset properties (a reference to nothing or to another type of asset is refused). Edits of asset documents go through
   `Editor/AssetEdit` (also the asset inspector's): a saved edit publishes the new document as the loaded asset at once
   (`AssetManagerBase::ReplaceLoadedAsset`) and saves its file in the background through `DocumentSaver`
-  (`AssetEdit::SaveDocument`; `editor.status` lists the save, and a failed write posts a notification), recording an
-  `AssetDocumentAction` (the document's bytes before and after; merged by key for drags; undo and redo save through the
-  same path); `save: false` only previews the values in the loaded material. An edit's state before is what is saved:
-  read it with `AssetEdit::ReadDocument(context, ...)`, which returns the bytes a save in flight writes, never the file
-  alone. Such steps do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  (`AssetEdit::SaveDocument`; `editor.status` lists the save, and a failed write takes the change back and posts a
+  notification that says so and what to do), recording an `AssetDocumentAction` (the document's bytes before and after;
+  merged by key for drags; undo and redo save through the same path, and only publish bytes the file already holds);
+  `save: false` only previews the values in the loaded material. An edit's state before, and every query or sync that
+  reads a document a command edits (`world.info`, `PrefabSyncUtils::ReadTemplate`), is what is saved: read it with
+  `AssetEdit::ReadDocument(context, ...)`, which returns the bytes a save in flight writes, never the file alone. A
+  command whose step does more than save one document (`world.setLayers` moves folders) answers once the document is
+  written (`AssetEdit::SaveDocument`'s `outSave`) and undoes its step when the write fails. Commands that move, delete
+  or find the uses of assets run after asset edits' saves (`CommandUtils::AfterAssetEditSaves`, `MayDefer`): a save
+  claims its file until written, and the references it adds are recorded only then. Such steps do not change the scene
+  (`EditorAction::ChangesScene`), so they never mark it unsaved.
 
 ### Animation commands
 

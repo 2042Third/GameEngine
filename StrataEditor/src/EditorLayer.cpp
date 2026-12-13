@@ -2661,8 +2661,9 @@ namespace Strata
 		const bool clicked = UI::Pill("Status.Saving", Icons::Save, StatusPillText(Icons::Save, text, compact), UI::GetThemeColors().Info);
 		if (UI::IsTooltipDue())
 		{
-			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits made meanwhile stay unsaved. "
-				"Closing the project or the editor waits for the save. Click to see it in the Activity panel.");
+			ImGui::SetTooltip("Saving in the background: the editor goes on while the files are written; edits of the scene made meanwhile "
+				"stay unsaved, edits of assets are saved after it. Closing the project or the editor waits for the save. Click to see it in the "
+				"Activity panel.");
 		}
 		if (clicked)
 			m_Panels.Focus(EditorPanels::c_Activity);
