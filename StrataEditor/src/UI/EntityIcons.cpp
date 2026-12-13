@@ -41,6 +41,7 @@ namespace Strata::UI
 			{ "LightSurface", Icons::RectangleHorizontal },
 			{ "SkyLight", Icons::CloudSun },
 			{ "PostProcess", Icons::Aperture },
+			{ "Decal", Icons::Sticker },
 			{ "Text", Icons::Type },
 			{ "RigidBody", Icons::Weight },
 			{ "BoxCollider", Icons::Cuboid },
@@ -97,6 +98,8 @@ namespace Strata::UI
 			return Icons::CloudSun;
 		if (registry.all_of<PostProcessComponent>(entity))
 			return Icons::Aperture;
+		if (registry.all_of<DecalComponent>(entity))
+			return Icons::Sticker;
 		// An effect with a mesh (a torch, a brazier) still reads as its effect.
 		if (registry.all_of<ParticleSystemComponent>(entity))
 			return Icons::Flame;

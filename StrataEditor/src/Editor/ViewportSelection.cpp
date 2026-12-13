@@ -6,6 +6,7 @@
 
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Profiling.h>
+#include <Strata/Renderer/RenderDecals.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -217,6 +218,7 @@ namespace Strata
 			AddIcons<SpotLightComponent>(scene, view, rect, visibility, slot, iconDistance, found);
 			AddIcons<RectLightComponent>(scene, view, rect, visibility, slot, iconDistance, found);
 			AddIcons<CameraComponent>(scene, view, rect, visibility, slot, iconDistance, found);
+			AddIcons<DecalComponent>(scene, view, rect, visibility, slot, iconDistance, found);
 			// An entity with two of them (a camera with a light) once.
 			std::vector<UUID> unique;
 			unique.reserve(found.size());
@@ -312,6 +314,39 @@ namespace Strata
 					return hits[(index + 1) % hits.size()].HitEntity;
 			}
 			return {};
+		}
+
+		Entity FindDecalAt(Scene& scene, const SceneRayHit& hit, const EditorVisibility& visibility, uint32_t slot)
+		{
+			if (!hit.HitEntity || !hit.OnTriangle)
+				return {};
+			const MeshRendererComponent* receiver = hit.HitEntity.TryGetComponent<MeshRendererComponent>();
+			if (!receiver || !receiver->ReceiveDecals)
+				return {};
+			entt::registry& registry = scene.GetRegistry();
+			Entity top;
+			int32_t topOrder = 0;
+			for (auto [handle, decal, world] : registry.view<DecalComponent, WorldTransformComponent>().each())
+			{
+				const Entity entity(handle, &scene);
+				if (!decal.Material.IsValid() || IsUnselectable(scene, entity, visibility, slot))
+					continue;
+				// Where the scene draws it (RenderDecals' records): between fixed steps while it interpolates.
+				const glm::mat4* drawn = scene.FindDrawnTransform(handle);
+				RenderData::DecalData data;
+				glm::vec4 bounds;
+				if (!RenderDecals::MakeData(drawn ? *drawn : world.Matrix, decal, 0u, data, bounds) || !RenderDecals::ChangesSurfaces(data))
+					continue;
+				if (RenderDecals::GetCoverage(data, hit.Point, hit.Normal, hit.Distance) < c_DecalPickCoverage)
+					continue;
+				const int32_t order = std::clamp(decal.SortOrder, -DecalComponent::c_SortOrderRange, DecalComponent::c_SortOrderRange);
+				if (!top || RenderDecals::LiesUnder(topOrder, top.GetUUID(), order, entity.GetUUID()))
+				{
+					top = entity;
+					topOrder = order;
+				}
+			}
+			return top;
 		}
 
 		std::vector<UUID> FindSimilar(Scene& scene, std::span<const UUID> selection, SimilarKind kind, const EditorVisibility& visibility)

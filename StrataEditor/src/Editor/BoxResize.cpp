@@ -212,9 +212,10 @@ namespace Strata
 				const glm::vec3 extent(radius, std::abs(capsule->HalfHeight) + radius, radius);
 				bounds.Expand(AABB(capsule->Offset - extent, capsule->Offset + extent));
 			}
-			// A decal's box: shaping it resizes the box it projects through.
+			// A decal's box: shaping it resizes the box it projects through, measured as the renderer draws it (each side at least
+			// DecalComponent::c_MinSize).
 			if (const DecalComponent* decal = entity.TryGetComponent<DecalComponent>(); decal && IsFinite(decal->Size))
-				bounds.Expand(AABB(-glm::abs(decal->Size) * 0.5f, glm::abs(decal->Size) * 0.5f));
+				bounds.Expand(AABB(-decal->GetBoxSize() * 0.5f, decal->GetBoxSize() * 0.5f));
 			return bounds;
 		}
 

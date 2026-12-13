@@ -239,11 +239,19 @@ namespace Strata
 			if (const Entity next = ViewportSelection::FindNextAlongRay(hits, last->Picked))
 				entity = next;
 		}
-		else if (entity && visibility.IsLockedInScene(entity))
+		else if (entity)
 		{
-			// Locked: the click goes through to what is behind.
 			const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, pick.PickRay->CastRay, pick.PickRay->MaxDistance, {}, filter);
-			entity = hit ? hit->HitEntity : Entity();
+			// Locked: the click goes through to what is behind.
+			if (visibility.IsLockedInScene(entity))
+				entity = hit ? hit->HitEntity : Entity();
+			// A decal where the click lands on its surface is what the person sees there: it is picked, and a second click at
+			// that spot reaches the surface (the decal is no hit along the ray, so cycling starts from the image's entity).
+			if (hit && hit->HitEntity == entity)
+			{
+				if (const Entity decal = ViewportSelection::FindDecalAt(scene, *hit, visibility, m_Slot))
+					entity = decal;
+			}
 		}
 		if (entity)
 			m_LastClick = LastClick { pick.Pixel, entity.GetUUID() };

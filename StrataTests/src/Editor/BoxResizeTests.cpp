@@ -453,6 +453,19 @@ TEST_SUITE("Editor.Shaping.BoxResize")
 		CHECK(decal.GetComponent<DecalComponent>().Size == glm::vec3(2.0f, 1.0f, 4.0f));
 	}
 
+	TEST_CASE("A decal whose size is negative or below the least size is measured as the renderer draws it")
+	{
+		Scene scene;
+		Entity decal = CreateEntity(scene, "Decal", glm::vec3(0.0f));
+		// A file, a script or entity.setComponent can write what the Inspector's ranges refuse: the renderer draws c_MinSize then.
+		decal.AddComponent<DecalComponent>().Size = glm::vec3(-2.0f, 0.0f, 3.0f);
+		const AABB bounds = BoxResize::GetLocalBounds(scene, decal);
+		REQUIRE(bounds.IsValid());
+		const float least = DecalComponent::c_MinSize * 0.5f;
+		CHECK(Near(bounds.Min, glm::vec3(-least, -least, -1.5f)));
+		CHECK(Near(bounds.Max, glm::vec3(least, least, 1.5f)));
+	}
+
 	TEST_CASE("A box as a change of size leaves it: the moved faces only, without measuring again")
 	{
 		Scene scene;

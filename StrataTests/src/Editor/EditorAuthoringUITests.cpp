@@ -611,6 +611,13 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const ComponentInfo* controller = ComponentRegistry::Find("CharacterController");
 		REQUIRE(controller);
 		CHECK(std::string(UI::GetComponentIcon(*controller)) == Icons::PersonStanding);
+		// A decal is a sticker, in the Hierarchy and on its component.
+		Entity stain = scene.CreateEntity("Stain");
+		stain.AddComponent<DecalComponent>();
+		CHECK(icon(stain) == Icons::Sticker);
+		const ComponentInfo* decal = ComponentRegistry::Find("Decal");
+		REQUIRE(decal);
+		CHECK(std::string(UI::GetComponentIcon(*decal)) == Icons::Sticker);
 	}
 
 	TEST_CASE("UI components and UI elements get the icons of the UI presets")

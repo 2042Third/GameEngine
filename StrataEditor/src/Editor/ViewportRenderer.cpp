@@ -463,6 +463,9 @@ namespace Strata
 				// Every joint's anchor (muted), and the whole gizmo of the selection's joints and of the joints of selected bodies.
 				gizmos.AllJoints = false;
 				gizmos.JointEntities = m_Outlined;
+				// Decals' boxes and arrows for the selection, icons for the others (a level's many decals would cover it in boxes).
+				gizmos.AllDecals = false;
+				gizmos.DecalEntities = m_Outlined;
 				// Shapes out of view or far away are left out; small ones become icons.
 				const glm::mat4 inverseView = glm::inverse(view.Camera.View);
 				SceneGizmoView gizmoView;
