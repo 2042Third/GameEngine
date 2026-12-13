@@ -67,7 +67,7 @@ namespace Strata::CLI::McpToolsets
 			{ "perf", "Where frames go: the frame profiler" },
 			{ "editor", "The editor itself: status, activity, panels, dialogs, logs" },
 			{ "ui", "Game UI: canvases and widgets" },
-			{ "world", "Worlds, their cells, and physics statistics" },
+			{ "world", "Worlds, their cells, physics statistics and physics joints (connect bodies, read, break and repair joints)" },
 			{ "settings", "Project settings, graphics quality, collision layers, input actions, the game's identity and the editor's preferences" } };
 
 		size_t FindSentenceEnd(std::string_view text)

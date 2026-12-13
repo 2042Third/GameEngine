@@ -53,7 +53,7 @@ namespace Strata
 		ImVec2 MeasureLabel(const EditorCamera& camera, bool sceneCamera, bool localView, uint32_t hidden, std::string& text);
 
 		// The name label at `position` (the image's top left), a box with a chevron whose click opens the view menu: perspective
-		// or orthographic, the six axis views, the rotation lock, the view's own overlays (grid, outline, gizmos, stats), framing
+		// or orthographic, the six axis views, the rotation lock, the view's own overlays (grid, outline, gizmos, joints, stats), framing
 		// and the game camera, each with its key, so a keyboard without a numpad reaches them. `active`: the view is the active
 		// one of several, whose name shows in the accent (the toolbar's chips act on it). `text` holds the label's text across
 		// frames (assigned, so it allocates only when it grows). Probes: Viewport.Label.<slot> and the menu's items under

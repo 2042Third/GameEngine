@@ -33,6 +33,9 @@ Guides for people making games in the editor:
 - [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
   grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
   click, Shift+S).
+- [Manual/Physics.md](Manual/Physics.md): physics joints (not a skeleton's joints): the seven kinds, Body A and Body B,
+  connecting bodies with Connect and Connect as Chain at the pivot, seeing joints, the Inspector's live readings with
+  Break and Repair, and the commands agents use.
 - [Manual/Importing.md](Manual/Importing.md): bringing glTF models in, units and axes (exporting from Blender), the size
   warning and its Scale buttons, exporting a model again while the editor runs, and import settings.
 - [Manual/Prefabs.md](Manual/Prefabs.md): making prefabs, placing instances, overrides (the prefab bar, the marks,

@@ -20,6 +20,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/GameViewPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/JointConnectMenu.h"
 #include "Panels/PerformancePanel.h"
 #include "Panels/ProjectSettingsPanel.h"
 #include "Panels/ProblemsPanel.h"
@@ -2055,9 +2056,13 @@ namespace Strata
 			ImGui::EndMenu();
 		}
 
-		if (ImGui::BeginMenu("Entity"))
+		const bool entityMenu = ImGui::BeginMenu("Entity");
+		UI::ItemProbe::Record("Menu.Entity");
+		if (entityMenu)
 		{
 			SceneHierarchyPanel::DrawCreateMenu(m_Context, m_Commands, m_CommandRunner, UUID::Null());
+			ImGui::Separator();
+			JointConnectMenu::DrawMenus(m_Context, m_Commands, "Menu.Entity.Connect");
 			ImGui::EndMenu();
 		}
 

@@ -44,6 +44,7 @@ namespace Strata
 			{ "ShowSelectionOutline", ShowSelectionOutline },
 			{ "ShowSceneGizmos", ShowSceneGizmos },
 			{ "AllColliders", AllColliders },
+			{ "ShowJoints", ShowJoints },
 			{ "ShowStats", ShowStats },
 			{ "PreviewLighting", PreviewLighting },
 			{ "ShowGameUI", ShowGameUI },
@@ -70,7 +71,8 @@ namespace Strata
 
 		ViewportSettings result = *this;
 		for (const auto& [key, flag] : { std::pair<const char*, bool*> { "ShowGrid", &result.ShowGrid }, { "ShowSelectionOutline", &result.ShowSelectionOutline },
-			{ "ShowSceneGizmos", &result.ShowSceneGizmos }, { "AllColliders", &result.AllColliders }, { "ShowStats", &result.ShowStats },
+			{ "ShowSceneGizmos", &result.ShowSceneGizmos }, { "AllColliders", &result.AllColliders }, { "ShowJoints", &result.ShowJoints },
+			{ "ShowStats", &result.ShowStats },
 			{ "PreviewLighting", &result.PreviewLighting },
 			{ "ShowGameUI", &result.ShowGameUI }, { "CanvasMode", &result.CanvasMode }, { "PilotGameCamera", &result.PilotGameCamera },
 			{ "CellBounds", &result.CellBounds }, { "SelectThrough", &result.SelectThrough } })

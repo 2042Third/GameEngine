@@ -368,7 +368,7 @@ TEST_SUITE("Editor.Keymap")
 			{ "viewport.placeCursor", "Shift+RightClick" }, { "viewport.cursorMenu", "Shift+S" }, { "viewport.contextMenu", "RightClick" },
 			{ "viewport.addMenu", "Shift+A" }, { "viewport.localView", "KPDivide" }, { "viewport.boxSelect", "LeftDrag" },
 			{ "viewport.boxSelectExtend", "Shift+LeftDrag" }, { "viewport.boxSelectSubtract", "Ctrl+LeftDrag" }, { "viewport.boxSelectKey", "" },
-			{ "viewport.selectThrough", "" }, { "viewport.selectMenu", "" }, { "viewport.selectSimilar", "" },
+			{ "viewport.selectThrough", "" }, { "viewport.selectMenu", "" }, { "viewport.selectSimilar", "" }, { "viewport.connectMenu", "" },
 			{ "viewport.flyForward", "W" }, { "viewport.flyBackward", "S" }, { "viewport.flyLeft", "A" }, { "viewport.flyRight", "D" },
 			{ "viewport.flyUp", "E" }, { "viewport.flyDown", "Q" }, { "viewport.flyFast", "Shift" },
 			{ "viewport.cancelOperation", "Escape, RightPress" }, { "viewport.confirmOperation", "Any+Enter, Any+KPEnter, Any+LeftPress" },
@@ -399,10 +399,10 @@ TEST_SUITE("Editor.Keymap")
 		// other action is bound in both presets.
 		const std::map<std::string, std::vector<std::string>> unbound = {
 			{ EditorKeymap::c_StrataPreset, { "selection.clearParent", "selection.parentToActive", "selection.selectLinked", "viewport.boxSelectKey",
-				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.duplicateMove", "viewport.modalMove",
+				"viewport.clearRotation", "viewport.clearScale", "viewport.clearTranslation", "viewport.connectMenu", "viewport.duplicateMove", "viewport.modalMove",
 				"viewport.modalRotate", "viewport.modalScale", "viewport.pivotMenu", "viewport.selectMenu", "viewport.selectSimilar",
 				"viewport.selectThrough", "viewport.toggleSnap", "viewport.toolMenu" } },
-			{ EditorKeymap::c_BlenderPreset, { "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
+			{ EditorKeymap::c_BlenderPreset, { "viewport.connectMenu", "viewport.gizmoMove", "viewport.gizmoNone", "viewport.gizmoRotate",
 				"viewport.gizmoScale", "viewport.selectExtend" } } };
 		for (const auto& [preset, expected] : unbound)
 		{

@@ -220,11 +220,16 @@ namespace Strata
 			ImGui::SeparatorText("This view shows");
 			for (const auto& [label, value, probe] : { std::tuple<const char*, bool*, const char*> { "Grid", &settings.ShowGrid, ".Grid" },
 				{ "Selection outline", &settings.ShowSelectionOutline, ".Outline" }, { "Gizmos", &settings.ShowSceneGizmos, ".Gizmos" },
-				{ "Stats", &settings.ShowStats, ".Stats" } })
+				{ "Joints", &settings.ShowJoints, ".Joints" }, { "Stats", &settings.ShowStats, ".Stats" } })
 			{
-				if (ImGui::MenuItem(label, nullptr, *value))
+				// The joints are scene gizmos: without Gizmos they show nowhere, which the item says rather than toggling nothing.
+				const bool joints = value == &settings.ShowJoints;
+				const bool enabled = !joints || settings.ShowSceneGizmos;
+				if (ImGui::MenuItem(label, nullptr, *value, enabled))
 					*value = !*value;
-				UI::ItemProbe::Record(menu + probe);
+				if (!enabled)
+					ImGui::SetItemTooltip("Shown with Gizmos: turn Gizmos on to see the joints");
+				UI::ItemProbe::Record(menu + probe, enabled);
 			}
 			ImGui::Separator();
 			if (ImGui::MenuItem("Frame Selection", KeymapInput::GetShortcutText(KeymapActions::c_FrameSelection), false, hasSelection))

@@ -81,6 +81,9 @@ namespace Strata
 		constexpr const char* c_SelectMenu = "viewport.selectMenu";
 		constexpr const char* c_SelectSimilar = "viewport.selectSimilar";
 
+		// Physics joints between the selected bodies (Panels/JointConnectMenu)
+		constexpr const char* c_ConnectMenu = "viewport.connectMenu";
+
 		// The Scene view while flying
 		constexpr const char* c_FlyForward = "viewport.flyForward";
 		constexpr const char* c_FlyBackward = "viewport.flyBackward";

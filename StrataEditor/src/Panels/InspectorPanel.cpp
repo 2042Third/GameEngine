@@ -804,7 +804,7 @@ namespace Strata
 					overrides->DrawMenu = [this, prefab, &info](std::span<const std::string_view> properties, std::string_view probeKey)
 						{ DrawPropertyOverrideMenu(*prefab, info, properties, probeKey); };
 				}
-				UI::ComponentDrawers::Draw(context, entities, info, overrides ? &*overrides : nullptr, drawn);
+				UI::ComponentDrawers::Draw(context, commands, entities, info, overrides ? &*overrides : nullptr, drawn);
 				DrawProperties(context, commands, entities, info, prefab, &drawn);
 			}
 			// The selection's sizes in the world under its Transform (UI/TransformDimensions), in a table of their own that shares

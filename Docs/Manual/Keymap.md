@@ -137,6 +137,7 @@ purpose: its other keys do that work.
 | Toggle Select Through | Scene view | unbound |
 | Select Menu (What Is Under the Mouse) | Scene view | unbound |
 | Select Similar | Scene view | unbound |
+| Connect (Joints Menu) | Scene view | unbound |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |
@@ -260,6 +261,7 @@ purpose: its other keys do that work.
 | Toggle Select Through | Scene view | Alt+Z |
 | Select Menu (What Is Under the Mouse) | Scene view | Alt+Left click |
 | Select Similar | Scene view | Shift+G |
+| Connect (Joints Menu) | Scene view | unbound |
 | Fly Forward | Scene view, while flying | W |
 | Fly Backward | Scene view, while flying | S |
 | Fly Left | Scene view, while flying | A |
