@@ -1308,6 +1308,9 @@ namespace Strata
 		// A live graph preview advances by the frame's time: at the idle rate it would play in a few frames a second.
 		if (const AnimationPreview* preview = m_Context.FindAnimationPreview(); preview && preview->IsAnimating())
 			return true;
+		// A playing effect preview steps at the scene's rate: at the idle rate it would stutter.
+		if (const VFXPreview* preview = m_Context.FindVFXPreview(); preview && preview->IsAnimating() && !m_Context.IsPlaying())
+			return true;
 		if (m_Context.IsPlaying())
 		{
 			if (!m_Context.IsPaused() || m_Context.GetActiveScene()->GetStepFrames() > 0)

@@ -4,18 +4,25 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ParticleSystemEdit.h"
+#include "Editor/VFXPreview.h"
 #include "TestHelpers.h"
 
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Renderer/DebugDraw.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
+#include <Strata/VFX/ParticleWorld.h>
+#include <Strata/VFX/VFXComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
 
 #include <chrono>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -70,6 +77,28 @@ namespace
 			const std::optional<std::string> text = FileSystem::ReadText(file);
 			REQUIRE(text.has_value());
 			return *text;
+		}
+
+		// An entity of the edited scene playing `effect` (asset.place makes these; here the component is added directly).
+		UUID CreateEffectEntity(AssetHandle effect, const glm::vec3& position = glm::vec3(0.0f))
+		{
+			const UUID id = *UUIDFromJson(Run("entity.create", { { "name", "Effect" } })["id"]);
+			Entity entity = Context.GetEditScene()->GetEntityByUUID(id);
+			entity.AddComponent<ParticleSystemComponent>().Effect = effect;
+			entity.GetComponent<TransformComponent>().Translation = position;
+			entity.MarkModified<TransformComponent>();
+			return id;
+		}
+
+		// Frames of the editor until `done` holds.
+		template<typename Condition>
+		void UpdateUntil(Condition&& done)
+		{
+			REQUIRE(WaitUntil([&]()
+			{
+				Context.Update(Timestep(1.0f / 60.0f));
+				return done();
+			}, c_SaveTimeout));
 		}
 
 		// The effect as loaded (what scenes play).
@@ -308,5 +337,133 @@ TEST_SUITE("Editor.VFX")
 		CHECK(types[0].contains("schema"));
 		CHECK_FALSE(project.Run("vfx.get", { { "asset", UUIDToJson(project.Fire) } })["moduleTypes"][0].contains("schema"));
 		CHECK(project.Try("vfx.get", { { "asset", "Effects/Missing.stparticles" } }).ErrorKind == EditorCommandError::InvalidParameters);
+	}
+}
+
+TEST_SUITE("Editor.VFX.Preview")
+{
+	TEST_CASE("Selected effects play in the edited scene without changing it, and stop playing when deselected")
+	{
+		VFXProject project("VFXPreviewSelection");
+		const UUID entity = project.CreateEffectEntity(project.Fire);
+		const UUID other = project.CreateEffectEntity(project.Fire, glm::vec3(5.0f, 0.0f, 0.0f));
+		const size_t steps = project.Context.GetUndoStack().GetCount();
+		const uint64_t undoVersion = project.Context.GetUndoStack().GetVersion();
+		VFXPreview* preview = project.Context.FindVFXPreview();
+		REQUIRE(preview);
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(preview->GetPreviewedCount() == 0);
+
+		project.Run("selection.set", { { "entities", { UUIDToJson(entity) } } });
+		project.UpdateUntil([&]() { return preview->GetStatus().size() == 1 && preview->GetStatus()[0].Loaded && preview->GetStatus()[0].Time > 0.5; });
+		const VFXPreview::EffectStatus status = preview->GetStatus()[0];
+		CHECK(status.Entity == entity);
+		CHECK(status.InstanceState == ParticleInstanceState::Playing);
+		CHECK(status.SpawnCounts.size() == 3);
+		CHECK(status.SpawnCounts[0] > 0);
+		CHECK(preview->IsAnimating());
+		CHECK(preview->FindInstance(other) == 0);
+
+		// Nothing of it is an edit: no step, the history as it was.
+		CHECK(project.Context.GetUndoStack().GetCount() == steps);
+		CHECK(project.Context.GetUndoStack().GetVersion() == undoVersion);
+
+		project.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(preview->GetPreviewedCount() == 0);
+		CHECK_FALSE(preview->IsAnimating());
+		CHECK(ParticleWorld::Find(*project.Context.GetEditScene())->GetInstanceCount() == 0);
+	}
+
+	TEST_CASE("vfx.preview seek re-simulates the same steps every time and pauses there")
+	{
+		VFXProject project("VFXPreviewSeek");
+		const UUID entity = project.CreateEffectEntity(project.Fire);
+		const nlohmann::json first = project.Run("vfx.preview", { { "entities", { UUIDToJson(entity) } }, { "action", "seek" }, { "time", 1.5 } });
+		CHECK(first["state"] == "Paused");
+		REQUIRE(first["effects"].size() == 1);
+		CHECK(first["effects"][0]["time"].get<double>() == doctest::Approx(1.5).epsilon(0.02));
+		CHECK(first["effects"][0]["spawned"][0].get<uint64_t>() > 0);
+
+		// Frames while paused change nothing; playing on and seeking again gives the same counts.
+		for (int frame = 0; frame < 10; frame++)
+			project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(project.Run("vfx.preview")["effects"] == first["effects"]);
+		project.Run("vfx.preview", { { "action", "play" } });
+		for (int frame = 0; frame < 30; frame++)
+			project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(project.Run("vfx.preview")["effects"][0]["time"].get<double>() > 1.6);
+		const nlohmann::json second = project.Run("vfx.preview", { { "action", "seek" }, { "time", 1.5 } });
+		CHECK(second["effects"] == first["effects"]);
+
+		// Speed scales the effect's time; stop removes the particles and keeps the effect previewed.
+		project.Run("vfx.preview", { { "action", "restart" }, { "speed", 0.5 } });
+		for (int frame = 0; frame < 60; frame++)
+			project.Context.Update(Timestep(1.0f / 60.0f));
+		CHECK(project.Run("vfx.preview")["effects"][0]["time"].get<double>() == doctest::Approx(0.5).epsilon(0.1));
+		const nlohmann::json stopped = project.Run("vfx.preview", { { "action", "stop" } });
+		CHECK(stopped["state"] == "Stopped");
+		CHECK(stopped["effects"][0]["state"] == "Stopped");
+	}
+
+	TEST_CASE("vfx.preview plays every effect with all, refuses what it cannot do, and vfx.stats counts the instances")
+	{
+		VFXProject project("VFXPreviewAll");
+		project.CreateEffectEntity(project.Fire);
+		project.CreateEffectEntity(project.Fire, glm::vec3(4.0f, 0.0f, 0.0f));
+		const UUID plain = *UUIDFromJson(project.Run("entity.create", { { "name", "Plain" } })["id"]);
+		const nlohmann::json all = project.Run("vfx.preview", { { "all", true } });
+		CHECK(all["all"] == true);
+		CHECK(all["effects"].size() == 2);
+		const nlohmann::json stats = project.Run("vfx.stats");
+		CHECK(stats["mode"] == "edit");
+		CHECK(stats["instances"] == 2);
+		CHECK(stats["effects"].size() == 2);
+		CHECK(project.Run("vfx.preview", { { "all", false } })["effects"].empty());
+
+		const nlohmann::json requests[] = {
+			{ { "action", "jump" } },
+			{ { "action", "seek" } },
+			{ { "action", "seek" }, { "time", -1 } },
+			{ { "action", "seek" }, { "time", 600 } },
+			{ { "action", "play" }, { "time", 1 } },
+			{ { "speed", "fast" } },
+			{ { "speed", 1000 } },
+			{ { "entities", { UUIDToJson(plain) } } },
+			{ { "entities", { "123" } } },
+		};
+		for (const nlohmann::json& request : requests)
+		{
+			INFO(request.dump());
+			CHECK(project.Try("vfx.preview", request).ErrorKind == EditorCommandError::InvalidParameters);
+		}
+		// Nothing to seek: no effect is previewed.
+		CHECK(project.Try("vfx.preview", { { "action", "seek" }, { "time", 1 } }).ErrorKind == EditorCommandError::Failed);
+	}
+
+	TEST_CASE("The selected effects' emitter shapes and bounds are drawn once their asset is loaded")
+	{
+		VFXProject project("VFXGizmos");
+		const UUID id = project.CreateEffectEntity(project.Fire, glm::vec3(2.0f, 0.0f, 0.0f));
+		Scene& scene = *project.Context.GetEditScene();
+		const Entity entity = scene.GetEntityByUUID(id);
+		project.Loaded(project.Fire);
+		scene.UpdateWorldTransforms();
+
+		DebugDraw shapes;
+		VFXPreview::DrawGizmos(shapes, scene, std::span<const Entity>(&entity, 1), false);
+		CHECK(shapes.GetLineCount() > 0);
+		// Every line is near the entity: the shapes are placed by its transform.
+		for (const DebugLineVertex& vertex : shapes.GetLines(DebugDrawDepth::Tested))
+			CHECK(glm::length(vertex.Position - glm::vec3(2.0f, 1.0f, 0.0f)) < 3.0f);
+		DebugDraw withBounds;
+		VFXPreview::DrawGizmos(withBounds, scene, std::span<const Entity>(&entity, 1), true);
+		CHECK(withBounds.GetLineCount() == shapes.GetLineCount() + 12);
+
+		// An entity without an effect draws nothing.
+		const Entity plain = scene.GetEntityByUUID(*UUIDFromJson(project.Run("entity.create", { { "name", "Plain" } })["id"]));
+		DebugDraw none;
+		VFXPreview::DrawGizmos(none, scene, std::span<const Entity>(&plain, 1), true);
+		CHECK(none.IsEmpty());
 	}
 }

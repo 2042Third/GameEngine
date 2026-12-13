@@ -453,6 +453,9 @@ namespace Strata
 				gizmoView.ViewportHeight = static_cast<float>(size.y);
 				gizmos.View = gizmoView;
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
+				// The selected effects' emitter shapes (and bounds, when the preview shows them).
+				const VFXPreview* preview = context.FindVFXPreview();
+				VFXPreview::DrawGizmos(m_DebugDraw, *scene, m_Outlined, preview && preview->GetShowBounds());
 			}
 			if (settings.CellBounds)
 				DrawCellBounds(context, view);

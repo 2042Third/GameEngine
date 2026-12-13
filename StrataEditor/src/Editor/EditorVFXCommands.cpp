@@ -4,13 +4,19 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/ParticleSystemEdit.h"
+#include "Editor/VFXPreview.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 #include <Strata/VFX/ParticleModules.h>
+#include <Strata/VFX/ParticleWorld.h>
+#include <Strata/VFX/VFXComponents.h>
 
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <string>
@@ -91,6 +97,53 @@ namespace Strata
 				types.push_back(std::move(type));
 			}
 			return types;
+		}
+
+		const char* InstanceStateToString(ParticleInstanceState state)
+		{
+			switch (state)
+			{
+				case ParticleInstanceState::Stopped: return "Stopped";
+				case ParticleInstanceState::Playing: return "Playing";
+				case ParticleInstanceState::Paused: return "Paused";
+			}
+			return "Stopped";
+		}
+
+		const char* PreviewStateToString(VFXPreview::State state)
+		{
+			switch (state)
+			{
+				case VFXPreview::State::Playing: return "Playing";
+				case VFXPreview::State::Paused: return "Paused";
+				case VFXPreview::State::Stopped: return "Stopped";
+			}
+			return "Playing";
+		}
+
+		nlohmann::json DescribeSpawnCounts(const std::vector<uint64_t>& counts)
+		{
+			nlohmann::json spawned = nlohmann::json::array();
+			for (const uint64_t count : counts)
+				spawned.push_back(count);
+			return spawned;
+		}
+
+		// What vfx.preview answers: the preview's state and its effects.
+		nlohmann::json DescribePreview(const VFXPreview& preview)
+		{
+			nlohmann::json pinned = nlohmann::json::array();
+			for (const UUID entity : preview.GetPinned())
+				pinned.push_back(UUIDToJson(entity));
+			nlohmann::json effects = nlohmann::json::array();
+			for (const VFXPreview::EffectStatus& status : preview.GetStatus())
+			{
+				effects.push_back({ { "entity", UUIDToJson(status.Entity) }, { "effect", UUIDToJson(status.Effect) }, { "time", status.Time },
+					{ "state", InstanceStateToString(status.InstanceState) }, { "loaded", status.Loaded }, { "alive", status.Alive },
+					{ "capacity", status.Capacity }, { "spawned", DescribeSpawnCounts(status.SpawnCounts) }, { "refused", status.Instance == 0 } });
+			}
+			return { { "state", PreviewStateToString(preview.GetState()) }, { "speed", preview.GetSpeed() }, { "all", preview.GetPlayAll() },
+				{ "bounds", preview.GetShowBounds() }, { "pinned", std::move(pinned) }, { "effects", std::move(effects) } };
 		}
 
 		nlohmann::json EmitterSchema(std::string description)
@@ -360,6 +413,165 @@ namespace Strata
 					return ParticleSystemEdit::SetParameter(content, change, outError);
 				});
 			} });
+
+		registry.Register(MayDefer({ "vfx.preview",
+			"Plays particle effects in the Scene views while the scene is edited, without changing it (in Play and Simulate effects play by "
+			"themselves): the selection's effects, the entities given here (pinned: they play whatever is selected; [] clears them) and with "
+			"all: true every effect of the scene. action: play, pause, stop (removes the particles), restart, or seek (re-simulates from the "
+			"start to time in the scene's fixed steps and pauses there, so viewport.capture shows the same image every run; waits for the "
+			"effects' assets). speed multiplies their time; bounds draws their bounds. Returns the preview's state and each previewed effect: "
+			"its time, state, capacity and spawns per emitter.",
+			ObjectSchema({
+				{ "entities", EntityArraySchema("Entities with a ParticleSystem component to preview whatever is selected; [] clears them") },
+				{ "all", BoolSchema("Preview every effect of the scene (the Scene view's option)") },
+				{ "action", StringSchema("play, pause, stop, restart or seek (none: only the other options change)") },
+				{ "time", NumberRangeSchema("seek: seconds of preview time from the start", 0.0, VFXPreview::c_MaxSeekSeconds) },
+				{ "speed", NumberRangeSchema("Multiplies the effects' time", 0.0, ParticleWorld::c_MaxSpeed) },
+				{ "bounds", BoolSchema("Draw the previewed effects' bounds") } }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const std::string action = arguments.GetString("action", "");
+				const bool hasAll = arguments.Has("all");
+				const bool all = arguments.GetBool("all", false);
+				const bool hasBounds = arguments.Has("bounds");
+				const bool bounds = arguments.GetBool("bounds", false);
+				std::optional<double> time;
+				std::optional<float> speed;
+				for (const char* name : { "time", "speed" })
+				{
+					const auto value = parameters.find(name);
+					if (value == parameters.end())
+						continue;
+					if (!value->is_number() || !std::isfinite(value->get<double>()))
+					{
+						arguments.SetError(fmt::format("Parameter '{}' must be a number", name));
+						continue;
+					}
+					if (std::string_view(name) == "time")
+						time = value->get<double>();
+					else
+						speed = value->get<float>();
+				}
+				std::optional<std::vector<UUID>> pinned;
+				if (const auto value = parameters.find("entities"); value != parameters.end())
+				{
+					pinned.emplace();
+					if (!value->is_array())
+						arguments.SetError("Parameter 'entities' must be an array of entity UUIDs");
+					else
+					{
+						for (const nlohmann::json& item : *value)
+						{
+							const std::optional<UUID> id = UUIDFromJson(item);
+							const Entity entity = id ? context.GetEditScene()->GetEntityByUUID(*id) : Entity();
+							if (!entity)
+							{
+								arguments.SetError(fmt::format("Parameter 'entities': {} is no entity of the edited scene", item.dump()));
+								break;
+							}
+							if (!entity.HasComponent<ParticleSystemComponent>())
+							{
+								arguments.SetError(fmt::format("Parameter 'entities': '{}' has no ParticleSystem component", entity.GetName()));
+								break;
+							}
+							pinned->push_back(*id);
+						}
+					}
+				}
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!action.empty() && action != "play" && action != "pause" && action != "stop" && action != "restart" && action != "seek")
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'action': \"{}\" is none of play, pause, stop, restart, seek", action));
+				if (action == "seek" && !time)
+					return EditorCommandResult::InvalidParameters("seek needs time");
+				if (time && action != "seek")
+					return EditorCommandResult::InvalidParameters("time is for action seek");
+				if (time && (*time < 0.0 || *time > VFXPreview::c_MaxSeekSeconds))
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'time' must be between 0 and {}", VFXPreview::c_MaxSeekSeconds));
+				if (speed && (*speed < 0.0f || *speed > ParticleWorld::c_MaxSpeed))
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'speed' must be between 0 and {}", ParticleWorld::c_MaxSpeed));
+				VFXPreview* preview = context.FindVFXPreview();
+				if (!preview || context.IsPlaying())
+					return EditorCommandResult::Fail("The preview plays while the scene is edited: in Play and Simulate effects play by themselves (vfx.stats)");
+
+				if (pinned)
+					preview->SetPinned(std::move(*pinned));
+				if (hasAll)
+					preview->SetPlayAll(all);
+				if (hasBounds)
+					preview->SetShowBounds(bounds);
+				if (speed)
+					preview->SetSpeed(*speed);
+				// The previewed set as of now, so that the action reaches effects named in this call.
+				preview->Update(0.0f, context.GetSelection());
+				if (action == "play")
+					preview->Play();
+				else if (action == "pause")
+					preview->Pause();
+				else if (action == "stop")
+					preview->Stop();
+				else if (action == "restart")
+					preview->Restart();
+				if (action != "seek")
+					return EditorCommandResult::Ok(DescribePreview(*preview));
+				const double seconds = *time;
+				return EditorCommandResult::Defer([seconds](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					VFXPreview* preview = context.FindVFXPreview();
+					if (!preview || context.IsPlaying())
+						return EditorCommandResult::Fail("The preview ended before the effects loaded (the edited scene changed, or Play started)");
+					std::string error;
+					switch (preview->Seek(seconds, &error))
+					{
+						case VFXPreview::SeekResult::Done:
+							return EditorCommandResult::Ok(DescribePreview(*preview));
+						case VFXPreview::SeekResult::Failed:
+							return EditorCommandResult::Fail(error);
+						case VFXPreview::SeekResult::Waiting:
+							break;
+					}
+					return std::nullopt;
+				});
+			}, EditorCommandKind::Session }));
+
+		registry.Register({ "vfx.stats",
+			"The particle effects of the scene in view (the running copy in Play and Simulate, else the edited scene's preview): instances, those "
+			"waiting for their assets, pool slots allocated and the pool's size, instances refused for want of room, and each instance's entity, "
+			"effect, time, state and spawns per emitter. Particles alive need the GPU simulation: this counts what was spawned.",
+			ObjectSchema({}),
+			[](EditorContext& context, const nlohmann::json&)
+			{
+				const Ref<Scene>& scene = context.GetActiveScene();
+				const ParticleWorld* world = scene ? ParticleWorld::Find(*scene) : nullptr;
+				nlohmann::json result = { { "mode", context.IsPlaying() ? "play" : "edit" }, { "instances", 0 }, { "pending", 0 }, { "allocatedParticles", 0 },
+					{ "poolSize", 0 }, { "refused", 0 }, { "effects", nlohmann::json::array() } };
+				if (!world)
+					return EditorCommandResult::Ok(std::move(result));
+				result["instances"] = world->GetInstanceCount();
+				result["pending"] = world->GetPendingCount();
+				result["allocatedParticles"] = world->GetAllocatedParticles();
+				result["poolSize"] = world->GetPoolSize();
+				result["refused"] = world->GetRefusedCount();
+				nlohmann::json& effects = result["effects"];
+				AssetManagerBase* assets = scene->GetAssetManager();
+				for (const EffectInstanceID instance : world->GetInstances())
+				{
+					const ParticleInstanceSettings* settings = world->GetInstanceSettings(instance);
+					if (!settings)
+						continue;
+					std::vector<uint64_t> spawned;
+					if (const Ref<ParticleSystemAsset> asset = assets ? assets->PeekLoadedAsset<ParticleSystemAsset>(settings->Effect) : nullptr)
+					{
+						for (uint32_t emitter = 0; emitter < asset->GetData().Emitters.size(); emitter++)
+							spawned.push_back(world->GetSpawnCount(instance, emitter));
+					}
+					effects.push_back({ { "entity", settings->Entity.IsValid() ? UUIDToJson(settings->Entity) : nlohmann::json(nullptr) },
+						{ "effect", UUIDToJson(settings->Effect) }, { "time", world->GetTime(instance) }, { "state", InstanceStateToString(world->GetState(instance)) },
+						{ "loaded", world->IsLoaded(instance) }, { "alive", world->IsAlive(instance) }, { "spawned", DescribeSpawnCounts(spawned) } });
+				}
+				return EditorCommandResult::Ok(std::move(result));
+			}, EditorCommandKind::Query, EditorCommandResults::Session });
 	}
 
 }
