@@ -7969,7 +7969,9 @@ probe-field levels and local lights follow.
     checks a point light on a white matte floor against I cos / d^2 (0.97 of it: a dielectric's diffuse lobe gets what its
     specular lobe leaves). Measuring a scene's light, count the Color's luminance (0.2126 R + 0.7152 G + 0.0722 B): the
     audit Room 1's warm lamps (1, 0.85, 0.65) give 0.867 of their candela, the 0.816 a check without it read in 0.10.0's
-    review (0.94 with it; the rest is that diffuse share and its textured floor).
+    review (0.94 with it, 0.97 once the probes' diffuse light stopped overshooting). The rest is that diffuse share and
+    the check itself: lamp on minus lamp off, each the median of a textured floor crossed by the cage's shadows, which
+    moves with the room's other light (the probe, not baked again between the two, cancels only in a mean).
   - Luminance in nits (cd/m^2): the sky, which is an environment map's values (or the procedural `ZenithColor`,
     `HorizonColor`, `GroundColor`, and the sun's disk, `SunIntensity` times the directional light's color) times
     `SkyLightComponent::Intensity`; `AmbientColor` times `Intensity`, the luminance of a uniform sky lighting the scene
