@@ -139,6 +139,7 @@ namespace Strata
 		if (!handle.IsValid())
 		{
 			m_MaterialEditor.CommitPending(context);
+			m_EffectEditor.CommitPending(context);
 			DrawEmptyState(Icons::FileBox, "No asset inspected", "Click an asset in the Content Browser to see it here: a material's properties, how a "
 				"texture, model or sound is imported, a texture's image.");
 			return;
@@ -167,6 +168,10 @@ namespace Strata
 			if (UI::SectionHeader("AssetInspector.MaterialSection", (std::string(Icons::Palette) + "  Material").c_str()))
 				m_MaterialEditor.Draw(panelContext, handle, "AssetInspector.Material");
 		}
+		if (metadata->Type == AssetType::ParticleSystem)
+			m_EffectEditor.Draw(panelContext, handle, "AssetInspector.Effect");
+		else
+			m_EffectEditor.CommitPending(context);
 		if (metadata->Type == AssetType::AnimationController)
 			m_AnimationViews.DrawController(context, handle);
 		else
@@ -208,6 +213,7 @@ namespace Strata
 	void AssetInspectorPanel::OnHidden(EditorPanelContext& context)
 	{
 		m_MaterialEditor.CommitPending(context.Context);
+		m_EffectEditor.CommitPending(context.Context);
 		m_AudioPreview.Stop();
 	}
 
