@@ -12,6 +12,7 @@
 #include "TestHelpers.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <string>
 
@@ -84,7 +85,7 @@ TEST_SUITE("Scripting.Joints")
 		for (int step = 0; step < 400 && !GetField<bool>(system, door.Hinge, "JointDriver", "Done"); step++)
 			RunSteps(scene, 1);
 		CHECK(GetField<bool>(system, door.Hinge, "JointDriver", "Done"));
-		CheckScriptChecks(system, door.Hinge, "JointDriver", 25);
+		CheckScriptChecks(system, door.Hinge, "JointDriver", 26);
 		CHECK(GetField<int32_t>(system, door.Hinge, "JointDriver", "Breaks") == 1);
 
 		// Each entity's scripts once, in the order joint, body A, body B, with the joint and its bodies.
@@ -111,7 +112,8 @@ TEST_SUITE("Scripting.Joints")
 		scene.OnRuntimeStop();
 	}
 
-	TEST_CASE("Threshold breaks reach the scripts with the force held; an entity deactivated meanwhile hears nothing, and scripts may destroy theirs")
+	TEST_CASE("Threshold breaks reach the scripts with the force held, in joint order; an entity deactivated meanwhile hears nothing, one destroyed "
+		"meanwhile still does, and scripts may destroy theirs")
 	{
 		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
 		Scene scene;
@@ -126,6 +128,22 @@ TEST_SUITE("Scripting.Joints")
 		Entity pin = scene.FindEntityByName("Pinned Weld");
 		AddFieldOverride(AddScriptEntry(pin, "JointBreakRecorder"), "DeactivateOnBreak", PropertyType::Entity, pinned.GetUUID());
 		AddScriptEntry(pinned, "JointBreakRecorder");
+		// The weld's script destroys the weight before the weight's turn: destruction waits for the frame's end, so the weight
+		// still hears it, as contacts reach entities destroyed during the frame.
+		Entity dropped = CreateWeldedWeight(scene, "Dropped", glm::vec3(0.0f, 3.0f, 5.0f));
+		const UUID droppedID = dropped.GetUUID();
+		Entity dropWeld = scene.FindEntityByName("Dropped Weld");
+		AddFieldOverride(AddScriptEntry(dropWeld, "JointBreakRecorder"), "DestroyEntityOnBreak", PropertyType::Entity, droppedID);
+		AddScriptEntry(dropped, "JointBreakRecorder");
+		// A joint on its own body (body B is the nearest body at or above the joint entity): the joint and body B are one
+		// entity, whose scripts hear the break once.
+		Entity selfWelded = CreateDynamicBox(scene, "Self Welded", glm::vec3(0.0f, 3.0f, -5.0f));
+		selfWelded.GetComponent<RigidBodyComponent>().Mass = 50.0f;
+		FixedJointComponent& selfJoint = selfWelded.AddComponent<FixedJointComponent>();
+		selfJoint.Breakable = true;
+		selfJoint.BreakForce = 100.0f;
+		selfJoint.BreakTorque = 100.0f;
+		AddScriptEntry(selfWelded, "JointBreakRecorder");
 		scene.OnRuntimeStart();
 		RunSteps(scene, 3);
 
@@ -140,12 +158,33 @@ TEST_SUITE("Scripting.Joints")
 		// The weight's script destroyed its entity inside the callback.
 		CHECK_FALSE(scene.GetEntityByUUID(weightID).IsValid());
 		const std::string log = GetLog(scene);
+		INFO("Log: ", log);
 		CHECK(log.find("Weight Weld.JointBreakRecorder.JointBreak;Weight.JointBreakRecorder.JointBreak;") != std::string::npos);
 
 		// The pin's script deactivated the pinned body before its turn.
 		CHECK(GetField<int32_t>(system, pin, "JointBreakRecorder", "Breaks") == 1);
 		CHECK(GetField<int32_t>(system, pinned, "JointBreakRecorder", "Breaks") == 0);
 		CHECK(log.find("Pinned.JointBreakRecorder") == std::string::npos);
+
+		// The dropped weight heard its break after the weld's script destroyed it, and is gone now.
+		CHECK(log.find("Dropped Weld.JointBreakRecorder.JointBreak;Dropped.JointBreakRecorder.JointBreak;") != std::string::npos);
+		CHECK_FALSE(scene.GetEntityByUUID(droppedID).IsValid());
+
+		// Once for the joint that is its own body B.
+		CHECK(GetField<int32_t>(system, selfWelded, "JointBreakRecorder", "Breaks") == 1);
+		CHECK(GetField<UUID>(system, selfWelded, "JointBreakRecorder", "LastJoint") == selfWelded.GetUUID());
+		CHECK(GetField<UUID>(system, selfWelded, "JointBreakRecorder", "LastBodyB") == selfWelded.GetUUID());
+		const size_t selfEntry = log.find("Self Welded.JointBreakRecorder.JointBreak;");
+		CHECK(selfEntry != std::string::npos);
+		CHECK(log.find("Self Welded.JointBreakRecorder.JointBreak;", selfEntry + 1) == std::string::npos);
+
+		// The four broke in one step and are reported in joint entity order (the order they were created in).
+		const size_t weightEntry = log.find("Weight Weld.JointBreakRecorder");
+		const size_t pinEntry = log.find("Pinned Weld.JointBreakRecorder");
+		const size_t dropEntry = log.find("Dropped Weld.JointBreakRecorder");
+		CHECK(weightEntry < pinEntry);
+		CHECK(pinEntry < dropEntry);
+		CHECK(dropEntry < selfEntry);
 		CHECK_FALSE(engine->IsFaulted());
 		scene.OnRuntimeStop();
 	}
@@ -164,7 +203,7 @@ TEST_SUITE("Scripting.Joints")
 		for (int step = 0; step < 400 && !GetField<bool>(system, hand, "GrabDriver", "Done"); step++)
 			RunSteps(scene, 1);
 		CHECK(GetField<bool>(system, hand, "GrabDriver", "Done"));
-		CheckScriptChecks(system, hand, "GrabDriver", 13);
+		CheckScriptChecks(system, hand, "GrabDriver", 16);
 
 		// Only the spare is held now; reloading the module lets go of it (the new instances know of no grab).
 		PhysicsSystem& physics = GetPhysics(scene);
@@ -177,6 +216,70 @@ TEST_SUITE("Scripting.Joints")
 		CHECK(system.GetGrabCount() == 0);
 		CHECK(GetField<bool>(system, hand, "GrabDriver", "Done")); // The field survived the reload
 		CHECK_FALSE(engine->IsFaulted());
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("A grab pulls with at most its force and starts at its body's rotation, also when held by a collider child")
+	{
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		CreateGround(scene);
+		Entity heavy = CreateDynamicBox(scene, "Heavy", glm::vec3(0.0f, 0.5f, 0.0f));
+		heavy.GetComponent<RigidBodyComponent>().Mass = 50.0f;
+		const glm::quat yaw = glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		Entity turned = CreateDynamicBox(scene, "Turned", glm::vec3(3.0f, 0.5f, 0.0f));
+		turned.GetTransform().Rotation = yaw;
+		turned.MarkModified<TransformComponent>();
+		Entity compound = scene.CreateEntity("Compound");
+		compound.GetTransform().Translation = glm::vec3(-3.0f, 0.6f, 0.0f); // The turned part reaches 0.55 m down
+		compound.GetTransform().Rotation = yaw;
+		compound.MarkModified<TransformComponent>();
+		compound.AddComponent<RigidBodyComponent>();
+		Entity part = scene.CreateEntity("Compound Part");
+		scene.SetParent(part, compound);
+		part.GetTransform().Translation = glm::vec3(0.0f);
+		part.GetTransform().Rotation = glm::angleAxis(glm::radians(30.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		part.MarkModified<TransformComponent>();
+		part.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.4f);
+		Entity hand = scene.CreateEntity("Hand");
+		AddScriptEntry(hand, "GrabLimits");
+		scene.OnRuntimeStart();
+		ScriptSystem& system = GetScriptSystem(scene);
+		for (int step = 0; step < 300 && !GetField<bool>(system, hand, "GrabLimits", "Done"); step++)
+			RunSteps(scene, 1);
+		CHECK(GetField<bool>(system, hand, "GrabLimits", "Done"));
+		INFO("Heavy, held by half its weight, at ", GetField<float>(system, hand, "GrabLimits", "HeavyHeight"), " m");
+		CheckScriptChecks(system, hand, "GrabLimits", 9);
+		CHECK(GetPhysics(scene).GetStats().Joints.Grabs == 0);
+		CHECK_FALSE(engine->IsFaulted());
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("The scripts' list of grabs forgets the ended ones once it is long, keeping those still held")
+	{
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		CreateGround(scene);
+		Entity crate = CreateDynamicBox(scene, "Crate", glm::vec3(0.0f, 0.5f, 0.0f));
+		scene.OnRuntimeStart();
+		RunSteps(scene, 1);
+		ScriptSystem& system = GetScriptSystem(scene);
+		IJointControl* joints = scene.GetService<IJointControl>();
+		REQUIRE(joints != nullptr);
+		const PhysicsGrabID held = joints->Grab(crate, GetWorldPosition(scene, crate), 0.0f, false);
+		REQUIRE(held != 0);
+		const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+		system.AddGrab(held, identity);
+		// Grabs that ended without the scripts' word (ids no grab holds).
+		for (PhysicsGrabID ended = 1000; ended < 1070; ended++)
+		{
+			system.AddGrab(ended, identity);
+			CHECK(system.GetGrabCount() <= 64);
+		}
+		CHECK(system.GetGrabCount() < 70);
+		CHECK(system.FindGrabRotation(held) != nullptr);
+		CHECK(system.FindGrabRotation(1069) != nullptr); // The last one added is kept until the next cleanup
+		CHECK(joints->IsGrabbing(held));
 		scene.OnRuntimeStop();
 	}
 
@@ -215,18 +318,28 @@ TEST_SUITE("Scripting.Joints")
 		AddScriptEntry(tester, "JointMisuse");
 		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
 		scene.OnRuntimeStart();
+		// A grab made outside the scripts, as the editor's drag makes them: the scripts may neither move nor release it.
+		IJointControl* joints = scene.GetService<IJointControl>();
+		REQUIRE(joints != nullptr);
+		const PhysicsGrabID foreign = joints->Grab(door.Door, GetWorldPosition(scene, door.Door), 0.0f, false);
+		REQUIRE(foreign != 0);
+		ScriptSystem& system = GetScriptSystem(scene);
+		REQUIRE(system.SetFieldValue(tester, "JointMisuse", "ForeignGrab", PropertyValue(static_cast<int32_t>(foreign))));
 		RunFrames(scene, 2);
 
-		const ScriptSystem& system = GetScriptSystem(scene);
 		CHECK(GetField<bool>(system, tester, "JointMisuse", "Done"));
-		CheckScriptChecks(system, tester, "JointMisuse", 15);
+		CheckScriptChecks(system, tester, "JointMisuse", 93);
 		CHECK(CountLogMessages(logStart, "'Tester' is no physics joint") > 0);
-		CHECK(CountLogMessages(logStart, "'Ground' owns no dynamic body in the physics simulation") > 0);
 		CHECK(CountLogMessages(logStart, "the maximum force must be finite and at least 0") > 0);
 		CHECK(CountLogMessages(logStart, "JointGetState (called by script 'JointMisuse' on entity 'Tester'): the output pointer is null") > 0);
-		// The script's grab ended with its release; nothing else holds the door.
-		CHECK(GetPhysics(scene).GetStats().Joints.Grabs == 0);
-		CHECK(scene.GetService<IJointControl>()->GetJointState(door.Hinge)->State == PhysicsJointState::Active);
+		// Grabbing what cannot move (the static ground, an entity without a body) is an answer, not misuse: nothing is logged.
+		CHECK(CountLogMessages(logStart, "'Ground'") == 0);
+		CHECK(CountLogMessages(logStart, "dynamic body") == 0);
+		// The script's grab ended with its release; the test's still holds the door.
+		CHECK(GetPhysics(scene).GetStats().Joints.Grabs == 1);
+		CHECK(joints->IsGrabbing(foreign));
+		CHECK(joints->ReleaseGrab(foreign));
+		CHECK(joints->GetJointState(door.Hinge)->State == PhysicsJointState::Active);
 		CHECK_FALSE(engine->IsFaulted());
 		scene.OnRuntimeStop();
 	}

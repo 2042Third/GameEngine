@@ -181,7 +181,9 @@ namespace Strata
 			return Move(position, nullptr);
 		}
 
-		// Also turns the target: a grab made with holdRotation turns its body towards the rotation (others ignore it).
+		// Also turns the target: a grab made with holdRotation turns its body towards the rotation (others ignore it). The rotation
+		// is the body's world rotation, not a turn from where it was grabbed: to carry something as it was picked up, keep
+		// inverse(holder rotation) * body rotation from the grab and pass holder rotation * that offset.
 		bool MoveTo(const glm::vec3& position, const glm::quat& rotation) const
 		{
 			float abiRotation[4];
@@ -337,8 +339,9 @@ namespace Strata
 
 		// Holds the dynamic body of `body` (or the body a collider child stands for) by a world point, pulling it with at most
 		// maxForce newtons (0: a hundred times its weight); with holdRotation it also turns with the target's rotation
-		// (Grab::MoveTo). The target starts at the point and the body's rotation. An invalid Grab when the entity owns no
-		// dynamic body in the simulation (the engine logs why).
+		// (Grab::MoveTo). The target starts at the point and the body's rotation. An invalid Grab, without a log, when the entity
+		// owns no dynamic body in the simulation (a wall, the floor, a kinematic platform: an answer, as a raycast's miss is); the
+		// engine logs a bad point or force.
 		static Strata::Grab Grab(Entity body, const glm::vec3& worldPoint, float maxForce = 0.0f, bool holdRotation = false)
 		{
 			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(PhysicsGrab);

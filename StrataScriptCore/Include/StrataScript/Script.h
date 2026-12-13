@@ -70,7 +70,8 @@ namespace Strata
 	// Physics joints: OnJointBreak reaches the scripts of a joint's entity and of the entities owning its bodies A and B (each
 	// entity once, active entities only) after the physics update in which the joint broke (its reaction passed its
 	// BreakForce or BreakTorque, or Joint::Break broke it), with the force and torque it held. The joint stays broken until
-	// Joint::Repair (see Joint.h). Destroying entities in it is safe.
+	// Joint::Repair (see Joint.h). Destroying entities in it is safe: they go at the end of the frame, so an entity a script
+	// destroyed before its turn still hears the break (as with contacts), while one deactivated before its turn does not.
 	//
 	// Script classes must be default constructible; the module constructs one instance when it loads to read the field
 	// defaults. Do gameplay initialization in OnCreate, not in the constructor.

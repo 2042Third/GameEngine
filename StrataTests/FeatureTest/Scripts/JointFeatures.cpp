@@ -5,6 +5,7 @@
 #include "FeatureScript.h"
 
 #include <optional>
+#include <string>
 
 using namespace Strata;
 using namespace FeatureTest;
@@ -99,7 +100,8 @@ public:
 		Journal(*this, "JointFeatures", "OnJointBreak");
 		Expect(jointBreak.Joint.GetName() == "Script Door Hinge" && jointBreak.BodyA == Scene::FindEntityByName("Script Joint Post")
 			&& jointBreak.BodyB == GetEntity(), "the break names the joint and its bodies");
-		Expect(glm::length(jointBreak.Force) >= 0.0f && glm::length(jointBreak.Torque) >= 0.0f, "and what it held");
+		// Broken by Joint::Break while the hinge held the door's weight.
+		Expect(glm::length(jointBreak.Force) > 1.0f, "and what it held");
 	}
 private:
 	void Advance()
@@ -131,24 +133,63 @@ private:
 		Expect(Near(hinge.GetAngle(), 0.0f, 1.0f) && hinge.GetPosition() == 0.0f, "a closed hinge, which has no position");
 	}
 
-	// The setters of the joint types the door does not have, on joints made for the purpose, turned off before physics sees
-	// them (they hold no body).
+	// Which fields of its component each setter writes, per joint type ("" where the type has none, and the setter refuses).
+	struct SetterFields
+	{
+		const char* Component;
+		const char* MotorMax;     // SetMotor's torque or force (MotorSpeed and UseMotor beside it)
+		const char* Target;       // SetTarget
+		bool Spring;              // SetSpringEnabled (UseSpring)
+		const char* LimitsUse;    // SetLimits and SetLimitsEnabled
+		const char* LimitsLower;
+		const char* LimitsUpper;
+	};
+
+	// Every setter on every joint type, on joints made for the purpose, turned off before physics sees them (they hold no
+	// body), and destroyed afterwards.
 	void CheckOtherTypes()
 	{
-		Entity wheel = MakeDisabledJoint("WheelJoint");
-		Expect(wheel.GetJoint().SetSteering(15.0f) && wheel.GetProperty<float>("WheelJoint", "SteeringAngle") == 15.0f
-			&& wheel.GetProperty<bool>("WheelJoint", "UseSteering") == true, "SetSteering");
-		Entity rope = MakeDisabledJoint("DistanceJoint");
-		Expect(rope.GetJoint().SetLength(2.5f) && rope.GetProperty<float>("DistanceJoint", "Length") == 2.5f, "SetLength");
-		Expect(rope.GetJoint().GetPosition() == 0.0f, "a disabled joint has no position");
-		Entity motor = MakeDisabledJoint("MotorJoint");
-		Expect(motor.GetJoint().SetDriveVelocity(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 45.0f, 0.0f))
-			&& motor.GetProperty<glm::vec3>("MotorJoint", "AngularVelocity") == glm::vec3(0.0f, 45.0f, 0.0f), "SetDriveVelocity");
-		Expect(!motor.GetJoint().SetSteering(1.0f) && !wheel.GetJoint().SetLength(1.0f) && !rope.GetJoint().SetDriveVelocity(glm::vec3(1.0f), glm::vec3(0.0f)),
-			"setters of other types refuse");
-		wheel.Destroy();
-		rope.Destroy();
-		motor.Destroy();
+		const SetterFields types[] = {
+			{ "FixedJoint", "", "", false, "", "", "" },
+			{ "HingeJoint", "MaxMotorTorque", "TargetAngle", true, "UseLimits", "LowerAngle", "UpperAngle" },
+			{ "SliderJoint", "MaxMotorForce", "TargetPosition", true, "UseLimits", "Lower", "Upper" },
+			{ "BallJoint", "", "", true, "UseTwistLimit", "LowerTwist", "UpperTwist" },
+			{ "DistanceJoint", "", "", false, "UseLimits", "MinLength", "MaxLength" },
+			{ "WheelJoint", "MaxMotorTorque", "", false, "UseSuspensionLimits", "Lower", "Upper" },
+			{ "MotorJoint", "", "", false, "", "", "" }
+		};
+		for (const SetterFields& fields : types)
+		{
+			const std::string component = fields.Component;
+			Entity entity = MakeDisabledJoint(component);
+			const Joint joint = entity.GetJoint();
+			const bool motor = fields.MotorMax[0] != '\0';
+			Expect(joint.SetMotor(5.0f, 50.0f) == motor && (!motor || (entity.GetProperty<float>(component, "MotorSpeed") == 5.0f
+				&& entity.GetProperty<float>(component, fields.MotorMax) == 50.0f && entity.GetProperty<bool>(component, "UseMotor") == true)),
+				component + ": SetMotor");
+			Expect(joint.SetMotorEnabled(false) == motor && (!motor || entity.GetProperty<bool>(component, "UseMotor") == false), component + ": SetMotorEnabled");
+			const bool target = fields.Target[0] != '\0';
+			Expect(joint.SetTarget(0.25f) == target && (!target || entity.GetProperty<float>(component, fields.Target) == 0.25f), component + ": SetTarget");
+			Expect(joint.SetSpringEnabled(true) == fields.Spring && (!fields.Spring || entity.GetProperty<bool>(component, "UseSpring") == true),
+				component + ": SetSpringEnabled");
+			const bool limits = fields.LimitsUse[0] != '\0';
+			Expect(joint.SetLimits(0.25f, 0.5f) == limits && (!limits || (entity.GetProperty<float>(component, fields.LimitsLower) == 0.25f
+				&& entity.GetProperty<float>(component, fields.LimitsUpper) == 0.5f && entity.GetProperty<bool>(component, fields.LimitsUse) == true)),
+				component + ": SetLimits");
+			Expect(joint.SetLimitsEnabled(false) == limits && (!limits || entity.GetProperty<bool>(component, fields.LimitsUse) == false),
+				component + ": SetLimitsEnabled");
+			const bool wheel = component == "WheelJoint";
+			Expect(joint.SetSteering(15.0f) == wheel && (!wheel || (entity.GetProperty<float>(component, "SteeringAngle") == 15.0f
+				&& entity.GetProperty<bool>(component, "UseSteering") == true)), component + ": SetSteering");
+			const bool distance = component == "DistanceJoint";
+			Expect(joint.SetLength(2.5f) == distance && (!distance || entity.GetProperty<float>(component, "Length") == 2.5f), component + ": SetLength");
+			const bool motorJoint = component == "MotorJoint";
+			Expect(joint.SetDriveVelocity(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 45.0f, 0.0f)) == motorJoint
+				&& (!motorJoint || (entity.GetProperty<glm::vec3>(component, "LinearVelocity") == glm::vec3(1.0f, 0.0f, 0.0f)
+				&& entity.GetProperty<glm::vec3>(component, "AngularVelocity") == glm::vec3(0.0f, 45.0f, 0.0f))), component + ": SetDriveVelocity");
+			Expect(joint.GetPosition() == 0.0f && joint.GetStatus() == JointStatus::Disabled, component + ": a disabled joint reads nothing and stays disabled");
+			entity.Destroy();
+		}
 	}
 
 	Entity MakeDisabledJoint(std::string_view component)

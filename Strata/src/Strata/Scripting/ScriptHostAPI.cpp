@@ -3599,12 +3599,10 @@ namespace Strata
 				if (!joints)
 					return 0;
 				const PhysicsGrabID grab = joints->Grab(target, *worldPoint, maxForce, holdRotation);
+				// An entity that owns no dynamic body (a wall, the floor, a kinematic platform, something switched off) is an answer, not
+				// misuse: players press Use at whatever is under the cursor, and scripts cannot tell bodies apart before they try.
 				if (grab == 0)
-				{
-					system->ReportProblem("PhysicsGrab", fmt::format("'{}' owns no dynamic body in the physics simulation (grabs hold active entities with a "
-						"Dynamic RigidBody and colliders, or their collider children)", target.GetName()));
 					return 0;
-				}
 				// The target starts at the body's rotation, as the grab does: a move without a rotation keeps it.
 				glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
 				IBodyMotionQuery* motion = GetBodyMotion(*system);

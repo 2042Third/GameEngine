@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string>
 
 using namespace Strata;
 using namespace ScriptTests;
@@ -52,6 +53,8 @@ public:
 		Breaks++;
 		Expect(jointBreak.Joint == GetEntity() && jointBreak.BodyA == Scene::FindEntityByName("Frame") && jointBreak.BodyB == GetEntity().GetParent(),
 			"the break names the joint and its bodies");
+		// Broken by Joint::Break while it held the 25 kg door up: about 245 N.
+		Expect(glm::length(jointBreak.Force) > 100.0f, "a break by Joint::Break reports what the hinge held");
 		Record(*this, "JointDriver", "JointBreak");
 	}
 private:
@@ -132,8 +135,8 @@ ST_SCRIPT_CLASS(JointDriver)
 	ST_SCRIPT_FIELD(Done);
 }
 
-// Records the breaks of the joints its entity takes part in; on a break it deactivates DeactivateOnBreak (when set) and
-// destroys its own entity (DestroyOnBreak).
+// Records the breaks of the joints its entity takes part in; on a break it deactivates DeactivateOnBreak and destroys
+// DestroyEntityOnBreak (when set), and destroys its own entity (DestroyOnBreak).
 class JointBreakRecorder : public Script
 {
 public:
@@ -144,6 +147,7 @@ public:
 	glm::vec3 LastForce = glm::vec3(0.0f);
 	glm::vec3 LastTorque = glm::vec3(0.0f);
 	Entity DeactivateOnBreak;
+	Entity DestroyEntityOnBreak;
 	bool DestroyOnBreak = false;
 
 	void OnJointBreak(const JointBreak& jointBreak) override
@@ -157,6 +161,8 @@ public:
 		Record(*this, "JointBreakRecorder", "JointBreak");
 		if (DeactivateOnBreak)
 			DeactivateOnBreak.SetActive(false);
+		if (DestroyEntityOnBreak)
+			DestroyEntityOnBreak.Destroy();
 		if (DestroyOnBreak)
 			GetEntity().Destroy();
 	}
@@ -171,11 +177,13 @@ ST_SCRIPT_CLASS(JointBreakRecorder)
 	ST_SCRIPT_FIELD(LastForce);
 	ST_SCRIPT_FIELD(LastTorque);
 	ST_SCRIPT_FIELD(DeactivateOnBreak);
+	ST_SCRIPT_FIELD(DestroyEntityOnBreak);
 	ST_SCRIPT_FIELD(DestroyOnBreak);
 }
 
-// Grabs "Crate" (a dynamic box) by its center, carries it up, lets it drop; grabs it again holding its rotation and turns it;
-// then destroys it, which ends the grab, and keeps holding "Spare" so the test can see the module's reload let go.
+// Grabs "Crate" (a dynamic box) by its center, carries it up and turns the target (which a grab without holdRotation
+// ignores), lets it drop; grabs it again holding its rotation, turns it, moves it without a rotation (which keeps the last
+// one); then destroys it, which ends the grab, and keeps holding "Spare" so the test can see the module's reload let go.
 class GrabDriver : public CheckingScript
 {
 public:
@@ -189,6 +197,7 @@ public:
 		Steps++;
 		Entity crate = Scene::FindEntityByName("Crate");
 		const glm::vec3 position = crate ? crate.GetTransform().GetWorldPosition() : glm::vec3(0.0f);
+		const glm::quat rotation = crate ? crate.GetTransform().GetWorldRotation() : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		const glm::quat turned = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 		if (Stage == 0)
 		{
@@ -201,12 +210,17 @@ public:
 		else if (Stage == 1 && Steps == 90)
 		{
 			Expect(Near(position, Target, 0.05f), "the grabbed crate reached its target");
-			Expect(m_Grab.MoveTo(Target, turned), "MoveTo with a rotation (a grab without holdRotation ignores it)");
+			Expect(m_Grab.MoveTo(Target, turned), "MoveTo with a rotation");
+			NextStage();
+		}
+		else if (Stage == 2 && Steps == 30)
+		{
+			Expect(Near(rotation, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), 1e-2f), "a grab without holdRotation ignores the rotation");
 			Expect(m_Grab.Release() && !m_Grab.IsValid(), "Release");
 			Expect(!m_Grab.MoveTo(Target) && !m_Grab.Release(), "a released grab moves nothing");
 			NextStage();
 		}
-		else if (Stage == 2 && Steps == 30)
+		else if (Stage == 3 && Steps == 30)
 		{
 			Expect(position.y < Target.y - 0.5f, "released, the crate falls");
 			m_Grab = Physics::Grab(crate, position, 0.0f, true);
@@ -214,15 +228,21 @@ public:
 			Expect(m_Grab.MoveTo(Target, turned), "a grab holding its rotation");
 			NextStage();
 		}
-		else if (Stage == 3 && Steps == 90)
+		else if (Stage == 4 && Steps == 90)
 		{
-			Expect(Near(crate.GetTransform().GetWorldRotation(), turned, 1e-2f), "the crate turned with the target");
+			Expect(Near(rotation, turned, 1e-2f), "the crate turned with the target");
 			Expect(Near(position, Target, 0.05f), "and is where the target is");
-			Expect(m_Grab.MoveTo(Target), "a move without a rotation keeps it");
+			Target += glm::vec3(0.5f, 0.0f, 0.0f);
+			Expect(m_Grab.MoveTo(Target), "a move without a rotation");
+			NextStage();
+		}
+		else if (Stage == 5 && Steps == 60)
+		{
+			Expect(Near(rotation, turned, 1e-2f) && Near(position, Target, 0.05f), "keeps the rotation given last");
 			crate.Destroy();
 			NextStage();
 		}
-		else if (Stage == 4 && Steps == 3)
+		else if (Stage == 6 && Steps == 3)
 		{
 			Expect(m_Grab.IsValid() && !m_Grab.MoveTo(Target), "a grab ends with its body");
 			Expect(!m_Grab.Release(), "an ended grab is not released again");
@@ -254,11 +274,94 @@ ST_SCRIPT_CLASS(GrabDriver)
 	ST_SCRIPT_FIELD(Done);
 }
 
+// The grab's force and its starting rotation. "Heavy" (50 kg) is held with half its weight, which does not lift it, then
+// with three times it, which does. "Turned" (turned 45 degrees about Y) and "Compound" (turned 45 degrees about Y, its only
+// collider the child "Compound Part", turned 30 degrees about X on it) are held with holdRotation by a point and moved up
+// without a rotation: each keeps its own rotation (a compound's is its body's, not the part's it was grabbed by).
+class GrabLimits : public CheckingScript
+{
+public:
+	int32_t Stage = 0;
+	int32_t Steps = 0;
+	float HeavyHeight = 0.0f; // Where the weak grab left "Heavy"
+	bool Done = false;
+
+	void OnFixedUpdate(float) override
+	{
+		Steps++;
+		Entity heavy = Scene::FindEntityByName("Heavy");
+		Entity turned = Scene::FindEntityByName("Turned");
+		Entity compound = Scene::FindEntityByName("Compound");
+		const glm::vec3 heavyPosition = heavy.GetTransform().GetWorldPosition();
+		const float weight = 50.0f * 9.81f;
+		if (Stage == 0)
+		{
+			m_StartRotation = turned.GetTransform().GetWorldRotation();
+			m_CompoundRotation = compound.GetTransform().GetWorldRotation();
+			m_HeavyTarget = heavyPosition + glm::vec3(0.0f, 2.0f, 0.0f);
+			m_Heavy = Physics::Grab(heavy, heavyPosition, 0.5f * weight);
+			Expect(m_Heavy.IsValid() && m_Heavy.MoveTo(m_HeavyTarget), "a grab of half the weight");
+			const glm::vec3 turnedPoint = turned.GetTransform().GetWorldPosition();
+			m_Turned = Physics::Grab(turned, turnedPoint, 0.0f, true);
+			Expect(m_Turned.IsValid() && m_Turned.MoveTo(turnedPoint + glm::vec3(0.0f, 1.0f, 0.0f)), "a grab holding a turned body's rotation");
+			Entity part = Scene::FindEntityByName("Compound Part");
+			const glm::vec3 partPoint = part.GetTransform().GetWorldPosition();
+			m_Compound = Physics::Grab(part, partPoint, 0.0f, true);
+			Expect(m_Compound.IsValid() && m_Compound.MoveTo(partPoint + glm::vec3(0.0f, 1.0f, 0.0f)), "a grab by a collider child");
+			NextStage();
+		}
+		else if (Stage == 1 && Steps == 90)
+		{
+			HeavyHeight = heavyPosition.y;
+			Expect(heavyPosition.y < 0.6f, "half its weight does not lift it");
+			Expect(Near(turned.GetTransform().GetWorldRotation(), m_StartRotation, 1e-2f) && turned.GetTransform().GetWorldPosition().y > 1.3f,
+				"a body grabbed holding its rotation keeps the one it had");
+			Expect(Near(compound.GetTransform().GetWorldRotation(), m_CompoundRotation, 1e-2f), "a compound keeps its body's rotation");
+			Expect(m_Heavy.Release() && m_Turned.Release() && m_Compound.Release(), "Release");
+			m_Heavy = Physics::Grab(heavy, heavyPosition, 3.0f * weight);
+			Expect(m_Heavy.IsValid() && m_Heavy.MoveTo(m_HeavyTarget), "a grab of three times the weight");
+			NextStage();
+		}
+		else if (Stage == 2 && Steps == 90)
+		{
+			Expect(Near(heavyPosition, m_HeavyTarget, 0.05f), "three times its weight carries it");
+			m_Heavy.Release();
+			Done = true;
+			NextStage();
+		}
+	}
+private:
+	void NextStage()
+	{
+		Stage++;
+		Steps = 0;
+	}
+private:
+	Grab m_Heavy;
+	Grab m_Turned;
+	Grab m_Compound;
+	glm::vec3 m_HeavyTarget = glm::vec3(0.0f);
+	glm::quat m_StartRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+	glm::quat m_CompoundRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+};
+
+ST_SCRIPT_CLASS(GrabLimits)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Stage);
+	ST_SCRIPT_FIELD(Steps);
+	ST_SCRIPT_FIELD(HeavyHeight);
+	ST_SCRIPT_FIELD(Done);
+}
+
 // Misuse of the joint and grab functions, on "Tester" (no joint) beside "Ground" (static), "Door" (dynamic) and its
-// "Hinge"; and an engine that predates them.
+// "Hinge"; a grab the test made outside the scripts (ForeignGrab, as an editor's drag does); the setters of every joint type
+// on disabled joints made for the purpose; and an engine that predates them.
 class JointMisuse : public CheckingScript
 {
 public:
+	int32_t ForeignGrab = 0; // A grab id (ids count up from 1 per play)
 	bool Done = false;
 
 	void OnUpdate(float) override
@@ -289,7 +392,10 @@ public:
 		Expect(!Physics::Grab(GetEntity(), point).IsValid(), "an entity without a body cannot be grabbed");
 		Expect(!Physics::Grab(door, point, -1.0f).IsValid() && !Physics::Grab(door, point, c_NaN).IsValid(), "a negative or non-finite force");
 		Expect(!Physics::Grab(door, glm::vec3(c_NaN)).IsValid() && host->PhysicsGrab(context, door.GetID(), nullptr, 0.0f, false) == 0, "a bad point");
-		Expect(!host->PhysicsMoveGrab(context, 777, abiPoint, nullptr) && !host->PhysicsReleaseGrab(context, 777), "a grab the scripts did not make");
+		Expect(!host->PhysicsMoveGrab(context, 777, abiPoint, nullptr) && !host->PhysicsReleaseGrab(context, 777), "a grab no one made");
+		Expect(ForeignGrab != 0 && !host->PhysicsMoveGrab(context, static_cast<uint64_t>(ForeignGrab), abiPoint, nullptr)
+			&& !host->PhysicsReleaseGrab(context, static_cast<uint64_t>(ForeignGrab)),
+			"a live grab the scripts did not make");
 		const uint64_t grab = host->PhysicsGrab(context, door.GetID(), abiPoint, 0.0f, false);
 		Expect(grab != 0, "PhysicsGrab");
 		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -297,6 +403,8 @@ public:
 		Expect(!host->PhysicsMoveGrab(context, grab, nullptr, nullptr) && !host->PhysicsMoveGrab(context, grab, nanPoint, nullptr)
 			&& !host->PhysicsMoveGrab(context, grab, abiPoint, zero), "bad targets");
 		Expect(host->PhysicsMoveGrab(context, grab, abiPoint, nullptr) && host->PhysicsReleaseGrab(context, grab), "the grab still works after them");
+
+		CheckSetters();
 
 		// An engine without the joint functions: everything fails harmlessly.
 		StrataScriptHostAPI older = *host;
@@ -310,11 +418,73 @@ public:
 		Expect(!answered, "an older engine answers nothing");
 		Expect(hinge.GetJoint().GetStatus() == JointStatus::Active, "and changed nothing");
 	}
+private:
+	// Which fields of its component each setter writes, per joint type ("" where the type has none, and the setter refuses).
+	struct SetterFields
+	{
+		const char* Component;
+		const char* MotorMax;     // SetMotor's torque or force (MotorSpeed and UseMotor beside it)
+		const char* Target;       // SetTarget
+		bool Spring;              // SetSpringEnabled (UseSpring)
+		const char* LimitsUse;    // SetLimits and SetLimitsEnabled
+		const char* LimitsLower;
+		const char* LimitsUpper;
+	};
+
+	// Every setter on a disabled joint of every type (the SDK names the fields as strings, so a renamed field fails here).
+	void CheckSetters()
+	{
+		const SetterFields types[] = {
+			{ "FixedJoint", "", "", false, "", "", "" },
+			{ "HingeJoint", "MaxMotorTorque", "TargetAngle", true, "UseLimits", "LowerAngle", "UpperAngle" },
+			{ "SliderJoint", "MaxMotorForce", "TargetPosition", true, "UseLimits", "Lower", "Upper" },
+			{ "BallJoint", "", "", true, "UseTwistLimit", "LowerTwist", "UpperTwist" },
+			{ "DistanceJoint", "", "", false, "UseLimits", "MinLength", "MaxLength" },
+			{ "WheelJoint", "MaxMotorTorque", "", false, "UseSuspensionLimits", "Lower", "Upper" },
+			{ "MotorJoint", "", "", false, "", "", "" }
+		};
+		for (const SetterFields& fields : types)
+		{
+			const std::string component = fields.Component;
+			Entity entity = Scene::CreateEntity("Spare " + component);
+			const bool made = entity.AddComponent(component) && entity.SetProperty(component, "Enabled", false);
+			Expect(made, "a disabled spare joint");
+			if (!made)
+				continue;
+			const Joint joint = entity.GetJoint();
+			const bool motor = fields.MotorMax[0] != '\0';
+			Expect(joint.SetMotor(5.0f, 50.0f) == motor && (!motor || (entity.GetProperty<float>(component, "MotorSpeed") == 5.0f
+				&& entity.GetProperty<float>(component, fields.MotorMax) == 50.0f && entity.GetProperty<bool>(component, "UseMotor") == true)), "SetMotor per type");
+			Expect(joint.SetMotorEnabled(false) == motor && (!motor || entity.GetProperty<bool>(component, "UseMotor") == false), "SetMotorEnabled per type");
+			const bool target = fields.Target[0] != '\0';
+			Expect(joint.SetTarget(0.25f) == target && (!target || entity.GetProperty<float>(component, fields.Target) == 0.25f), "SetTarget per type");
+			Expect(joint.SetSpringEnabled(true) == fields.Spring && (!fields.Spring || entity.GetProperty<bool>(component, "UseSpring") == true),
+				"SetSpringEnabled per type");
+			const bool limits = fields.LimitsUse[0] != '\0';
+			Expect(joint.SetLimits(0.25f, 0.5f) == limits && (!limits || (entity.GetProperty<float>(component, fields.LimitsLower) == 0.25f
+				&& entity.GetProperty<float>(component, fields.LimitsUpper) == 0.5f && entity.GetProperty<bool>(component, fields.LimitsUse) == true)),
+				"SetLimits per type");
+			Expect(joint.SetLimitsEnabled(false) == limits && (!limits || entity.GetProperty<bool>(component, fields.LimitsUse) == false),
+				"SetLimitsEnabled per type");
+			const bool wheel = component == "WheelJoint";
+			Expect(joint.SetSteering(15.0f) == wheel && (!wheel || (entity.GetProperty<float>(component, "SteeringAngle") == 15.0f
+				&& entity.GetProperty<bool>(component, "UseSteering") == true)), "SetSteering per type");
+			const bool distance = component == "DistanceJoint";
+			Expect(joint.SetLength(2.5f) == distance && (!distance || entity.GetProperty<float>(component, "Length") == 2.5f), "SetLength per type");
+			const bool motorJoint = component == "MotorJoint";
+			Expect(joint.SetDriveVelocity(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 45.0f, 0.0f)) == motorJoint
+				&& (!motorJoint || (entity.GetProperty<glm::vec3>(component, "LinearVelocity") == glm::vec3(1.0f, 0.0f, 0.0f)
+				&& entity.GetProperty<glm::vec3>(component, "AngularVelocity") == glm::vec3(0.0f, 45.0f, 0.0f))), "SetDriveVelocity per type");
+			Expect(joint.GetStatus() == JointStatus::Disabled, "the setters leave a disabled joint disabled");
+			entity.Destroy();
+		}
+	}
 };
 
 ST_SCRIPT_CLASS(JointMisuse)
 {
 	ST_SCRIPT_FIELD(Checks);
 	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(ForeignGrab);
 	ST_SCRIPT_FIELD(Done);
 }

@@ -237,7 +237,7 @@ scripts (`AddComponent("HingeJoint")` and `SetProperty`). Scripts read and drive
 ```cpp
 Joint hinge = Scene::FindEntityByName("Door Hinge").GetJoint();
 hinge.GetType();                    // std::optional<JointType>: Fixed, Hinge, Slider, Ball, Distance, Wheel, Motor
-hinge.GetStatus();                  // JointStatus::Pending (bodies not built yet), Active, Broken, Disabled
+hinge.GetStatus();                  // JointStatus::Pending (bodies not built yet, or no joint: GetType() is nullopt), Active, Broken, Disabled
 hinge.GetAngle();                   // Degrees about the axis (hinge, ball twist, wheel steering); GetPosition() meters (slider, distance)
 hinge.GetSpeed(); hinge.GetForce(); hinge.GetTorque(); // What it does and holds now (newtons, newton-meters)
 hinge.GetBodyA(); hinge.GetBodyB(); // What it connects (a null entity is the world)
@@ -263,24 +263,35 @@ void OnJointBreak(const JointBreak& jointBreak) override // jointBreak.Joint, Bo
 ```
 
 Pick things up, drag doors and levers with `Physics::Grab` (a spring of 7.5 Hz to the target, as an editor's mouse drag,
-at most `maxForce` newtons; 0 is a hundred times the body's weight):
+at most `maxForce` newtons; 0 is a hundred times the body's weight). A grab of something that cannot move (a wall, the
+floor, a kinematic platform) is an invalid `Grab`, without a log: try whatever is under the cursor. With `holdRotation`
+the rotation `MoveTo` takes is the body's world rotation, so keep the item's turn relative to the hand from the moment
+it is picked up, or it whips round to the camera's rotation:
 
 ```cpp
-Grab m_Held; // Not a field: grabs end on a hot reload, so grab again when you find it gone
+Grab m_Held;                // Not a field: grabs end on a hot reload, so grab again when you find it gone
+glm::quat m_HoldOffset;     // The item's rotation relative to the camera when it was picked up
 void OnUpdate(float) override // On the player's camera
 {
 	const glm::vec3 eye = GetTransform().GetWorldPosition();
+	const glm::quat look = GetTransform().GetWorldRotation();
 	const glm::vec3 hand = eye + GetTransform().GetForward() * 1.5f;
 	if (!m_Held.IsValid() && Input::IsActionPressed("Use"))
 	{
 		if (std::optional<RaycastHit> hit = Physics::Raycast(eye, GetTransform().GetForward(), 2.0f))
+		{
 			m_Held = Physics::Grab(hit->HitEntity, hit->Point, 0.0f, true); // true: also hold its rotation
+			m_HoldOffset = glm::inverse(look) * hit->HitEntity.GetTransform().GetWorldRotation();
+		}
 	}
 	// MoveTo returns false once the grab ended (the body was destroyed, play or a reload let go): drop the handle.
-	if (m_Held.IsValid() && (!m_Held.MoveTo(hand, GetTransform().GetWorldRotation()) || Input::IsActionReleased("Use")))
+	if (m_Held.IsValid() && (!m_Held.MoveTo(hand, look * m_HoldOffset) || Input::IsActionReleased("Use")))
 		m_Held.Release();
 }
 ```
+
+Without `holdRotation` the body hangs from the grabbed point and turns freely (doors, levers, a lamp on a chain); a
+target too far for `maxForce` is simply not reached (a 0.5 g grab never lifts the body).
 
 ### Character controllers
 

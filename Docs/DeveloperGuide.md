@@ -1987,17 +1987,19 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `PhysicsReleaseGrab`, [Joints](#joints)): `Joint` (`Entity::GetJoint`) reads a joint through the scene's
   `IJointControl` (type, state, bodies, the angle or position along its axis, speed, force and torque), breaks and
   repairs it, and drives it by writing its component (`SetMotor`, `SetTarget`, `SetLimits`, `SetSteering`, `SetLength`,
-  `SetDriveVelocity`...: setters of fields the joint's type lacks return false without a call, and the drive fields keep a
-  broken joint broken). Breaks reach scripts as `OnJointBreak(JointBreak)` (a class descriptor callback after `OnUISubmit`,
-  taking a `StrataScriptJointBreak` that carries its `StructSize`): `ScriptSystem` listens to `IJointControl`'s break
-  events while it runs and calls the scripts of the joint entity, then body A's, then body B's, each entity once and only
-  while active, skipping removed, disabled and not yet started instances. `Physics::Grab` holds a dynamic body by a point
-  (`IJointControl::Grab`) and returns a `Grab` (`MoveTo`, `Release`). `ScriptSystem` keeps the grabs scripts made with
-  their target rotation (a move without one keeps it): scripts move and release only those, never the editor's, and it
-  releases them all when play stops and when the module is unloaded or reloaded (the SDK's handles do not survive a
-  reload; scripts grab again). A grab that ended (its body destroyed, gone from the simulation, no longer dynamic) answers
-  `MoveTo` with false, unreported. A motor joint has no drive target for scripts: moving a joint entity re-anchors its
-  joint, so scripts drive a motor joint by its velocities (`SetDriveVelocity`).
+  `SetDriveVelocity`...: setters of fields the joint's type lacks return false without a call, and the drive fields keep
+  a broken joint broken). Breaks reach scripts as `OnJointBreak(JointBreak)` (a class descriptor callback after
+  `OnUISubmit`, taking a `StrataScriptJointBreak` that carries its `StructSize`): `ScriptSystem` listens to
+  `IJointControl`'s break events while it runs and calls the scripts of the joint entity, then body A's, then body B's,
+  each entity once and only while active (an entity destroyed during the frame still hears it, as with contacts),
+  skipping removed, disabled and not yet started instances. `Physics::Grab` holds a dynamic body by a point
+  (`IJointControl::Grab`) and returns a `Grab` (`MoveTo`, `Release`); an entity that owns no dynamic body is an invalid
+  `Grab`, unreported (players press Use at walls). `ScriptSystem` keeps the grabs scripts made with their target
+  rotation (a move without one keeps it): scripts move and release only those, never the editor's, and it releases them
+  all when play stops and when the module is unloaded or reloaded (the SDK's handles do not survive a reload; scripts
+  grab again). A grab that ended (its body destroyed, gone from the simulation, no longer dynamic) answers `MoveTo` with
+  false, unreported. A motor joint has no drive target for scripts: moving a joint entity re-anchors its joint, so
+  scripts drive a motor joint by its velocities (`SetDriveVelocity`).
 - Character controllers: `CharacterController` (`Move`, `Jump`, `Teleport`, the ground state) goes through the scene's
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
@@ -2110,7 +2112,8 @@ ABI rules:
   (`GraphicsDescribeOption`): the module gives its capacity in `StructSize`, the engine writes at most that much (and at
   most its own struct) and sets `StructSize` to the bytes it filled, refusing a capacity below the first version's 80
   bytes; the module reads a member only when `ST_SCRIPT_HAS_MEMBER` covers it. The frozen structs
-  (`StrataScriptRaycastHit`, `StrataScriptCharacterState`) stay frozen: they carry no size.
+  (`StrataScriptRaycastHit`, `StrataScriptCharacterState`, `StrataScriptJointState`) stay frozen: they carry no size.
+  Structs in engine memory that callbacks receive carry one (`StrataScriptCollision`, `StrataScriptJointBreak`).
 - Every call into module code goes through `ScriptModule` (`CrashGuard`), including loading and unloading the library.
   Module memory (descriptors, strings) is read only inside guarded calls; copy it into locals of the guarded lambda,
   then move the complete result out, so a fault can never leave engine objects half-written.

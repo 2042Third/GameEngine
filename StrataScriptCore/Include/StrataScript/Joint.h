@@ -103,7 +103,8 @@ namespace Strata
 			return state ? std::optional<JointType>(static_cast<JointType>(state->Type)) : std::nullopt;
 		}
 
-		// Pending when the entity is no joint.
+		// Pending also when the entity is no joint (the wrong entity, e.g. the door instead of its hinge child): GetType() tells
+		// them apart, nullopt for an entity that is no joint.
 		JointStatus GetStatus() const
 		{
 			const std::optional<StrataScriptJointState> state = ReadState();

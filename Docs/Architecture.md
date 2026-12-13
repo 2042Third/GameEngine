@@ -1230,6 +1230,7 @@ which means the module is not in the build or its system does not run in this mo
 | `IBodyControl`: velocities, forces, impulses, gravity scale, wake-up, teleport | `PhysicsSystem` | script host (`RigidBody`) |
 | `IPhysicsQueries`: raycasts and overlaps | `PhysicsSystem` | script host (`Physics`) |
 | `ICharacterControl`: character controllers' walk velocity, jumps, teleports, root motion and state | `PhysicsSystem` | script host (`CharacterController`), animation's root motion |
+| `IJointControl`: physics joints' state and frames, breaking and repairing them, break listeners, and grabs (a dynamic body pulled by a point, as a mouse drags it) | `PhysicsSystem` | script host (`Joint`, `Physics::Grab`), `ScriptSystem` (`OnJointBreak`, the scripts' grabs), the joint gizmos (`PhysicsJointGizmos`), tools and tests |
 | `IPhysicsCapacity`: bodies against the capacity, waiting bodies, the last update's builds and destructions, growths, reserved bytes; room reserved ahead of a load | `PhysicsSystem` | the world streamer, the editor (Streaming panel, status bar, `physics.stats`), games' perf logs, tests |
 | `IWorldStreaming`: cell requests around a point, whether a region is loaded, layers on and off, streaming statistics, whether the scene streams a world at all | `WorldStreamingSystem` | games' scripts (prefetching before a teleport), the editor, games' perf logs, tests |
 | `IAudioPlayback`: sources (and whether an entity has one, `HasSource`) and one-shots | `AudioSystem` (an adapter object) | script host (`AudioSource`, `Audio`) |
@@ -3228,7 +3229,10 @@ is the `strata-scripting` skill. The layers:
   recognize the pattern by the address of the reading instruction, which made the cost of a frame depend on how
   unrelated code moved the loop (6.6 or 9.8 ms for 300,000 trivial scripts with identical sources). Contacts come from
   the scene's `ICollisionEventSource` (the `PhysicsSystem`), whose listener only hears watched entities: each instance
-  whose class has a contact callback watches its entity. Widget events come from the scene's `IUIEvents` (the
+  whose class has a contact callback watches its entity. Joint breaks come from the scene's `IJointControl` (the
+  `PhysicsSystem`, after its update): `OnJointBreak` runs on the scripts of the joint's entity, then of its bodies'
+  entities, each once; the grabs scripts make are the `ScriptSystem`'s, released when play stops and when the module is
+  reloaded or unloaded. Widget events come from the scene's `IUIEvents` (the
   `GameUISystem`, which updates before the scripts): `OnUIClick`, `OnUIValueChanged`, `OnUIFocusChanged` and `OnUISubmit`
   run on the scripts of the widget's entity, then on those of its `EventTarget`, and menus that must move while the game
   is paused read unscaled time (`Time::GetUnscaledDeltaTime`, which time scale 0 does not stop; [Game UI](#game-ui)).

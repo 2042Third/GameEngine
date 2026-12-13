@@ -852,7 +852,8 @@ extern "C"
 		 * towards a target with a spring of 7.5 Hz, critically damped, as a mouse drags it in an editor. PhysicsGrab holds the body
 		 * of `entity` (or the body a collider child stands for) by the world point (three floats), with at most maxForce
 		 * newtons (0: a hundred times the body's weight; negative or not finite fails); with holdRotation the body also turns
-		 * with the target's rotation. It returns the grab, 0 on failure (the entity owns no dynamic body in the simulation).
+		 * with the target's rotation. It returns the grab, or 0: for an entity that owns no dynamic body in the simulation without a
+		 * report (an answer: a wall, the floor), for a bad point or force with one.
 		 * PhysicsMoveGrab moves the target for the next steps: the grabbed point's place (three floats) and, with holdRotation,
 		 * the body's rotation (x, y, z, w; null keeps the one given last). It returns false, without a report, once the grab
 		 * ended. PhysicsReleaseGrab lets go (false when the grab had ended). A grab ends when it is released, when its body is
