@@ -199,6 +199,13 @@ namespace Strata
 			return converted;
 		}
 
+		// "Color over Life" for "ColorOverLife"; the type itself when no descriptor names it.
+		std::string GetModuleDisplayName(const ParticleModuleRegistry& registry, const std::string& type)
+		{
+			const ParticleModuleDescriptor* descriptor = registry.Find(type);
+			return descriptor ? descriptor->DisplayName : type;
+		}
+
 		PropertyInfo MakeInfo(std::string name, PropertyType type, float min, float max, std::string tooltip)
 		{
 			PropertyInfo info;
@@ -466,7 +473,10 @@ namespace Strata
 			: fmt::format("{} previewed, {:.2f} s, {} particles spawned", previewed, time, spawned);
 		ImGui::AlignTextToFramePadding();
 		ImGui::PushStyleColor(ImGuiCol_Text, colors.TextSecondary);
+		// Wrapped at the panel's edge: a narrow Asset tab shows all of it on more lines.
+		ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextUnformatted(text.c_str());
+		ImGui::PopTextWrapPos();
 		ImGui::PopStyleColor();
 		UI::ItemProbe::Record(fmt::format("{}.Status", state.ProbeKey), true, 0, text);
 	}
@@ -1082,7 +1092,7 @@ namespace Strata
 					popup.Path = path;
 					popup.Kind = PopupKind::Curve;
 					popup.Temperature = temperature;
-					popup.Title = fmt::format("{} {}", path.Module, name);
+					popup.Title = fmt::format("{}: {}", GetModuleDisplayName(state.Registry, path.Module), name);
 					popup.Min = min;
 					popup.Max = max;
 					OpenPopup(popup);
@@ -1197,7 +1207,7 @@ namespace Strata
 					popup.Effect = state.Effect;
 					popup.Path = path;
 					popup.Kind = PopupKind::Gradient;
-					popup.Title = fmt::format("{} {}", path.Module, field.Name);
+					popup.Title = fmt::format("{}: {}", GetModuleDisplayName(state.Registry, path.Module), field.Name);
 					OpenPopup(popup);
 				}
 				ImGui::SetItemTooltip("Click to edit the gradient");
@@ -1259,6 +1269,7 @@ namespace Strata
 			return;
 		}
 		UI::Heading(m_Popup->Title, UI::TextSize::Body);
+		UI::ItemProbe::Record(fmt::format("{}.Popup.Title", state.ProbeKey), true, 0, m_Popup->Title);
 		// The popup sizes itself to its contents: this sets its width.
 		ImGui::Dummy(ImVec2(contentWidth, 0.0f));
 		const Popup popup = *m_Popup;

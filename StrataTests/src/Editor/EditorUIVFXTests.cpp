@@ -271,6 +271,8 @@ TEST_SUITE("Editor.UI.VFX")
 		const size_t colorStops = std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color")).Gradient.GetColorStops().size();
 		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Gradient"));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Effect.Popup.Gradient").has_value(); }));
+		// The popup names the module as its card does, not by its type.
+		CHECK(rig.Item("AssetInspector.Effect.Popup.Title").Text == "Color over Life: Color");
 		const UI::ItemProbe::Item ramp = rig.Item("AssetInspector.Effect.Popup.Gradient");
 		editor.Harness.MoveMouse(ImVec2(ramp.Min.x + (ramp.Max.x - ramp.Min.x) * 0.37f, ramp.Max.y - 3.0f));
 		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
