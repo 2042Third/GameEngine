@@ -5103,7 +5103,9 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   (mixed where they differ by more than 1e-5 relative), and per axis an anchor chip (the face that stays, cycling
   center, min, max; its text "-X", "X", "+X" and Lucide's alignment icons along the axis). An edit runs `entity.resize
   {individually: true}` when it finishes, as the UI's command; the cache is keyed like the tool's, with the same pending
-  retry and play throttle.
+  retry and play throttle. One selected entity that draws nothing itself but whose descendants do (a group, a model's
+  root; `IsGroup`) shows their bounds' size along its own axes, read only, the problem (the label's tooltip) "A group:
+  resize its parts, or scale it": a resize would stretch parts of every kind.
 - **The 3D cursor** (`Editor/SceneCursor`; `EditorContext::GetSceneCursor` is `EditorViewport::GetCursor`, the edited
   scene's): a position, a rotation and whether it is shown, with `ToJson`/`FromJson`. Each scene keeps its own:
   `EditorViewport::StoreSceneCamera` keeps a shown one (a hidden one is the default and is dropped),

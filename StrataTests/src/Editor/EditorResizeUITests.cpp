@@ -1042,6 +1042,66 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 0.5f)));
 	}
 
+	TEST_CASE("A group's Dimensions show its parts' size along its axes, read only, with what to do instead in the tooltip")
+	{
+		DimensionsRig rig;
+		// A group turned 90 degrees about Y and scaled 2 along its X, its parts two boxes side by side along its X and a
+		// grandchild on top.
+		const UUID group = *UUIDFromJson(rig.GetEditor().Run("entity.create", { { "name", "Shelf" }, { "components", { { "Transform", {
+			{ "Translation", { 5.0, 0.0, 0.0 } }, { "Rotation", { 0.0, 90.0, 0.0 } }, { "Scale", { 2.0, 1.0, 1.0 } } } } } } })["id"]);
+		const UUID left = rig.CreateBox("Left", glm::vec3(0.0f), glm::vec3(1.0f));
+		const UUID right = rig.CreateBox("Right", glm::vec3(0.0f), glm::vec3(1.0f));
+		const UUID top = rig.CreateBox("Top", glm::vec3(0.0f), glm::vec3(1.0f));
+		rig.GetEditor().Run("entity.setParent", { { "entities", { UUIDToJson(left), UUIDToJson(right) } }, { "parent", UUIDToJson(group) } });
+		rig.GetEditor().Run("entity.setParent", { { "entities", { UUIDToJson(top) } }, { "parent", UUIDToJson(right) } });
+		const auto place = [&](UUID id, const glm::vec3& local)
+		{
+			Entity entity = rig.Get(id);
+			entity.GetComponent<TransformComponent>() = TransformComponent { local, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f) };
+			entity.MarkModified<TransformComponent>();
+		};
+		// Locally: left from -1 to 0 along X, right from 0.5 to 1.5 (the gap counts), top 1 above the right one.
+		place(left, glm::vec3(-0.5f, 0.0f, 0.0f));
+		place(right, glm::vec3(1.0f, 0.0f, 0.0f));
+		place(top, glm::vec3(0.0f, 1.0f, 0.0f));
+		REQUIRE(rig.Get(top).GetParent() == rig.Get(right));
+		rig.Select({ group });
+		TransformDimensions& dimensions = rig.GetDimensions();
+		CHECK(dimensions.IsGroup());
+		CHECK(dimensions.GetProblem() == "A group: resize its parts, or scale it");
+		// 2.5 local units along X, scaled 2: 5 m; Y from -0.5 to 1.5: 2 m; Z 1 m. The world's axes would read X and Z swapped.
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(5.0f, 2.0f, 1.0f)));
+		CHECK_FALSE(dimensions.GetMixed()[0]);
+		// Read only: a typed size changes nothing, and the anchors are off.
+		const std::optional<UI::ItemProbe::Item> anchor = UI::ItemProbe::Find("Inspector.Dimensions.Anchor.X");
+		REQUIRE(anchor.has_value());
+		CHECK_FALSE(anchor->Enabled);
+		const size_t steps = rig.GetContext().GetUndoStack().GetHistory().size();
+		const glm::vec3 scale = rig.Get(group).GetComponent<TransformComponent>().Scale;
+		rig.TypeSize("X", "9");
+		rig.Click(rig.ProbeCenter("Inspector.Dimensions.Anchor.X"));
+		CHECK(dimensions.GetAnchor(0) == TransformDimensions::Anchor::Center);
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == steps);
+		CHECK(rig.Get(group).GetComponent<TransformComponent>().Scale == scale);
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(5.0f, 2.0f, 1.0f)));
+
+		// A part moved: the size follows. The part itself, selected, has its own size again.
+		place(left, glm::vec3(-1.5f, 0.0f, 0.0f));
+		rig.Frames(2);
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(7.0f, 2.0f, 1.0f)));
+		rig.Select({ left });
+		CHECK_FALSE(dimensions.IsGroup());
+		CHECK(dimensions.GetProblem().empty());
+		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 1.0f)));
+		// An empty group, and two entities one of which is a group: nothing to show.
+		const UUID empty = *UUIDFromJson(rig.GetEditor().Run("entity.create", { { "name", "Empty" } })["id"]);
+		rig.Select({ empty });
+		CHECK_FALSE(dimensions.IsGroup());
+		CHECK_FALSE(dimensions.GetProblem().empty());
+		rig.Select({ group, empty });
+		CHECK_FALSE(dimensions.IsGroup());
+	}
+
 	TEST_CASE("Sizes that wait for a mesh still loading are measured again once it can be measured, with nothing else changed")
 	{
 		DimensionsRig rig;

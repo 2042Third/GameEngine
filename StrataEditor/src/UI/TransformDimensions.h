@@ -57,6 +57,9 @@ namespace Strata
 		const glm::vec3& GetSizes() const { return m_Sizes; }
 		const std::array<bool, 3>& GetMixed() const { return m_Mixed; }
 		const std::string& GetProblem() const { return m_Problem; }
+		// The one entity selected draws nothing itself, its descendants do: the sizes are theirs, shown read only, and the
+		// problem (the field's tooltip) says to resize the parts or scale the group.
+		bool IsGroup() const { return m_Group; }
 		// How many times the sizes were measured: the cache's tests read it.
 		uint64_t GetMeasureCount() const { return m_MeasureCount; }
 	private:
@@ -77,6 +80,7 @@ namespace Strata
 		double m_Time = 0.0;
 		bool m_Valid = false;
 		bool m_Pending = false; // The last measure waited for a mesh still loading
+		bool m_Group = false;
 		uint64_t m_MeasureCount = 0;
 		// The axes a drag of the field changed since it began: resized when it ends.
 		std::array<bool, 3> m_Changed = {};

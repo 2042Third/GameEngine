@@ -8,6 +8,7 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Math/AABB.h>
 #include <Strata/Reflection/Property.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Scene.h>
@@ -16,10 +17,13 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace Strata
 {
@@ -31,6 +35,62 @@ namespace Strata
 		constexpr const char* c_AnchorProbeKeys[3] = { "Inspector.Dimensions.Anchor.X", "Inspector.Dimensions.Anchor.Y", "Inspector.Dimensions.Anchor.Z" };
 		// Sizes that differ by less than this, relative to the larger, are one size (float noise of the measure).
 		constexpr float c_SameSize = 1e-5f;
+		// What the Dimensions say of a group (an entity that draws nothing itself, its descendants do): its size is shown, read only.
+		constexpr const char* c_GroupProblem = "A group: resize its parts, or scale it";
+
+		// The size along the entity's own axes, in metres in the world, of what its descendants draw (their bounds' corners
+		// seen along those axes); nullopt when none draws anything. `outPending` says whether a mesh still loading was left out.
+		std::optional<glm::vec3> MeasureGroup(const Scene& scene, Entity root, bool* outPending)
+		{
+			const glm::mat4 rootWorld = scene.GetWorldTransform(root);
+			std::array<glm::vec3, 3> axes;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				const glm::vec3 column(rootWorld[axis]);
+				const float length = glm::length(column);
+				if (!(length > 1e-12f) || !std::isfinite(length))
+					return std::nullopt;
+				axes[static_cast<size_t>(axis)] = column / length;
+			}
+			const glm::vec3 origin(rootWorld[3]);
+			glm::vec3 minimum(std::numeric_limits<float>::max());
+			glm::vec3 maximum(std::numeric_limits<float>::lowest());
+			bool found = false;
+			std::vector<Entity> pending = root.GetChildren();
+			while (!pending.empty())
+			{
+				const Entity entity = pending.back();
+				pending.pop_back();
+				for (const Entity child : entity.GetChildren())
+					pending.push_back(child);
+				bool entityPending = false;
+				const AABB bounds = BoxResize::GetLocalBounds(scene, entity, &entityPending);
+				if (entityPending && outPending)
+					*outPending = true;
+				if (!bounds.IsValid())
+					continue;
+				const glm::mat4 world = scene.GetWorldTransform(entity);
+				for (uint32_t corner = 0; corner < 8; corner++)
+				{
+					const glm::vec3 local(corner & 1 ? bounds.Max.x : bounds.Min.x, corner & 2 ? bounds.Max.y : bounds.Min.y,
+						corner & 4 ? bounds.Max.z : bounds.Min.z);
+					const glm::vec3 point = glm::vec3(world * glm::vec4(local, 1.0f)) - origin;
+					for (int axis = 0; axis < 3; axis++)
+					{
+						const float along = glm::dot(point, axes[static_cast<size_t>(axis)]);
+						minimum[axis] = std::min(minimum[axis], along);
+						maximum[axis] = std::max(maximum[axis], along);
+					}
+					found = true;
+				}
+			}
+			if (!found)
+				return std::nullopt;
+			const glm::vec3 size = maximum - minimum;
+			if (!std::isfinite(size.x) || !std::isfinite(size.y) || !std::isfinite(size.z))
+				return std::nullopt;
+			return size;
+		}
 
 		const PropertyInfo& GetDimensionsProperty()
 		{
@@ -142,6 +202,7 @@ namespace Strata
 		m_Sizes = glm::vec3(0.0f);
 		m_Mixed = {};
 		m_Problem.clear();
+		m_Group = false;
 		m_Entities = context.GetSelection();
 		if (m_Entities.empty())
 		{
@@ -152,7 +213,23 @@ namespace Strata
 		options.Individually = true;
 		const std::optional<BoxResize::Layout> layout = BoxResize::Layout::Measure(scene, m_Entities, options, &m_Problem, &m_Pending);
 		if (!layout)
+		{
+			// One entity that draws nothing itself, whose parts do (a group, a model's root): their size, read only, since a
+			// resize would stretch parts of every kind.
+			const Entity entity = m_Entities.size() == 1 ? scene.GetEntityByUUID(m_Entities.front()) : Entity();
+			if (entity && !BoxResize::GetLocalBounds(scene, entity).IsValid())
+			{
+				bool pending = false;
+				if (const std::optional<glm::vec3> size = MeasureGroup(scene, entity, &pending))
+				{
+					m_Sizes = *size;
+					m_Problem = c_GroupProblem;
+					m_Group = true;
+					m_Pending = pending;
+				}
+			}
 			return;
+		}
 		for (int axis = 0; axis < 3; axis++)
 		{
 			m_Sizes[axis] = layout->GetSize(0, axis);

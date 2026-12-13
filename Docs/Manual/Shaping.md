@@ -69,6 +69,9 @@ between selected entities show as "--". **Anchor** says, per axis, which face st
 (both faces move; the default, shown as "Mid X"), the minimum face ("-X": the size grows toward +) or the maximum face
 ("+X"). Click an anchor to cycle through them in that order.
 
+A group (an entity that draws nothing itself, such as a model's root or an empty holding parts) shows the size of its
+parts along its own axes, greyed: resize its parts, or scale the group.
+
 ## The 3D cursor
 
 The 3D cursor is a point you put in the world to say where things go, drawn as a red and white ring with a crosshair
