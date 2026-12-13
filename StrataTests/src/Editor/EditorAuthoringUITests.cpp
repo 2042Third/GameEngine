@@ -2196,6 +2196,76 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.NormalMap.Warning").has_value());
 	}
 
+	TEST_CASE("The material editor flags a grayscale map in several slots, and its button keeps it only where its name says")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f }, WithFeatureProject("EditorAuthoringGrayscaleMaps"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		// A texture library's roughness map, dropped into Roughness Map and Metallic Map: both maps took their factors to 1.
+		REQUIRE(FileSystem::WriteBytes(assets->GetAssetDirectory() / "Textures" / "Concrete_rough_1k.png",
+			Tests::EncodePNG(4, 4, 1, std::vector<uint8_t>(16, 120))));
+		assets->Scan();
+		const nlohmann::json created = editor.Run("material.create", { { "path", "Materials/Concrete.stmat" }, { "properties", {
+			{ "RoughnessMap", "Textures/Concrete_rough_1k.png" }, { "MetallicMap", "Textures/Concrete_rough_1k.png" } } } });
+		REQUIRE(created["warnings"].size() == 1);
+		const AssetHandle material = *UUIDFromJson(created["asset"]);
+		REQUIRE(editor.Context().SetInspectedAsset(material));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Fix").has_value(); }));
+		editor.Frames(1);
+		const std::optional<UI::ItemProbe::Item> warning = UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning");
+		REQUIRE(warning.has_value());
+		CHECK(warning->Text == "Concrete_rough_1k is one grayscale map in Roughness Map and Metallic Map, so its bright areas look like metal. Keep it "
+			"only in Roughness Map (Metallic goes back to 0)");
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.RoughnessMap.Warning").has_value());
+		// Above the properties, a line says where the warning is: at 150% the maps are far below.
+		const std::optional<UI::ItemProbe::Item> summary = UI::ItemProbe::Find("AssetInspector.Material.Warnings");
+		REQUIRE(summary.has_value());
+		CHECK(summary->Text == "1 warning below, under Metallic Map");
+		// The channel rows read the maps: none without one.
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.RoughnessChannel.Inactive").has_value());
+
+		// The button clears the map and puts Metallic back to 0: the surface is no metal, as before the drop.
+		REQUIRE(editor.Click("AssetInspector.Material.MetallicMap.Fix"));
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const Ref<Material> loaded = AssetManager::GetAsset<Material>(material);
+			return loaded && !loaded->GetProperties().MetallicMap.IsValid();
+		}));
+		const MaterialProperties fixed = AssetManager::GetAsset<Material>(material)->GetProperties();
+		CHECK(fixed.RoughnessMap == assets->FindAssetByPath("Textures/Concrete_rough_1k.png"));
+		CHECK(fixed.Metallic == 0.0f);
+		CHECK(fixed.Roughness == 1.0f);
+		UI::ItemProbe::Clear();
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Material.Warnings").has_value());
+		CHECK(UI::ItemProbe::Find("AssetInspector.Material.MetallicChannel.Inactive").has_value());
+	}
+
+	TEST_CASE("The material editor flags a version 1 material's grayscale packed map once the texture it never loaded before loads")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1600.0f), 1.0f }, WithFeatureProject("EditorAuthoringGrayscaleVersion1"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		REQUIRE(FileSystem::WriteBytes(assets->GetAssetDirectory() / "Textures" / "Slate_rough_1k.png", Tests::EncodePNG(4, 4, 1, std::vector<uint8_t>(16, 90))));
+		assets->Scan();
+		const AssetHandle texture = assets->FindAssetByPath("Textures/Slate_rough_1k.png");
+		REQUIRE(texture.IsValid());
+		// Written as an older project has it, without a command (none loads the texture first): version 1's packed map, read
+		// into Roughness Map and Metallic Map; with Metallic 0.5 the map reads as metal.
+		const nlohmann::json document = { { "Strata", { { "Format", "Material" }, { "Version", 1 } } },
+			{ "Material", { { "Metallic", 0.5 }, { "MetallicRoughnessMap", UUIDToJson(texture) } } } };
+		REQUIRE(FileSystem::WriteText(assets->GetAssetDirectory() / "Materials" / "Slate.stmat", document.dump(1, '\t') + "\n"));
+		assets->Scan();
+		const AssetHandle material = assets->FindAssetByPath("Materials/Slate.stmat");
+		REQUIRE(material.IsValid());
+		CHECK(AssetManager::GetAssetState(texture) != AssetState::Ready);
+		REQUIRE(editor.Context().SetInspectedAsset(material));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning").has_value(); }));
+		CHECK(UI::ItemProbe::Find("AssetInspector.Material.MetallicMap.Warning")->Text.starts_with("Slate_rough_1k is one grayscale map in Roughness Map "
+			"and Metallic Map"));
+	}
+
 	TEST_CASE("Clicking an asset in the Content Browser shows it in the Asset tab, and selecting an entity returns to the Inspector")
 	{
 		AuthoringEditor editor({ ImVec2(1600.0f, 900.0f), 1.0f }, WithFeatureProject("EditorAuthoringAssetTab"));
@@ -2604,6 +2674,9 @@ TEST_SUITE("Editor.UI.AssetInspector")
 			handMaterialHandle = cube.GetComponent<MeshRendererComponent>().Material;
 			REQUIRE(handMaterialHandle.IsValid());
 			REQUIRE(assets->GetMetadata(handMaterialHandle)->Path == "Materials/Cube.stmat");
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handMaterialHandle) != nullptr; }));
+			CHECK(AssetManager::GetAsset<Material>(handMaterialHandle)->GetProperties().UVProjection == MaterialUVProjection::BoxObject);
 			editor.Frames(1);
 			REQUIRE(editor.Click("Inspector.MeshRenderer.EditMaterial"));
 			REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find("Inspector.Material.BaseColor").has_value(); }));
@@ -2663,7 +2736,8 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		const nlohmann::json cube = run("entity.create", { { "name", "Cube" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
 			{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } },
 			{ "Transform", { { "Translation", { handTranslation.x, handTranslation.y, handTranslation.z } } } } } } })["id"];
-		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" } })["asset"];
+		// New Material on a block lays its textures in meters in the block's axes (Box object).
+		const nlohmann::json material = run("material.create", { { "path", "Materials/Cube.stmat" }, { "properties", { { "UVProjection", "BoxObject" } } } })["asset"];
 		run("component.set", { { "entity", cube }, { "component", "MeshRenderer" }, { "values", { { "Material", material } } } });
 		const glm::vec4 white = MaterialProperties().BaseColor;
 		run("material.set", { { "material", material }, { "properties", { { "BaseColor", { 0.25, white.g, white.b, white.a } }, { "BaseColorMap", UUIDToJson(texture) } } } });
@@ -2687,6 +2761,45 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(normalize(handScene, UUIDToJson(handCube).get<std::string>(), UUIDToJson(handMaterialHandle).get<std::string>())
 			== normalize(*commandScene, cube.get<std::string>(), material.get<std::string>()));
 		context.CloseProject();
+	}
+
+	TEST_CASE("New Material lays a block's textures in meters, and keeps a round shape's own texture coordinates")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringNewMaterialProjection"));
+		const auto newMaterial = [&](const std::vector<Entity>& entities)
+		{
+			std::vector<UUID> ids;
+			for (const Entity entity : entities)
+				ids.push_back(entity.GetUUID());
+			editor.Context().SetSelection(ids);
+			// The Inspector draws the selection's Mesh Renderer.
+			REQUIRE(editor.FramesUntil([] { return UI::ItemProbe::Find("Inspector.MeshRenderer.NewMaterial").has_value(); }));
+			REQUIRE(editor.Click("Inspector.MeshRenderer.NewMaterial"));
+			const AssetHandle handle = entities.front().GetComponent<MeshRendererComponent>().Material;
+			REQUIRE(handle.IsValid());
+			for (const Entity entity : entities)
+				CHECK(entity.GetComponent<MeshRendererComponent>().Material == handle);
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handle) != nullptr; }));
+			return AssetManager::GetAsset<Material>(handle)->GetProperties().UVProjection;
+		};
+		std::vector<Entity> created;
+		for (const auto& [item, projection] : { std::pair { "Create.Cube", MaterialUVProjection::BoxObject },
+			std::pair { "Create.Plane", MaterialUVProjection::BoxObject }, std::pair { "Create.Sphere", MaterialUVProjection::Mesh },
+			std::pair { "Create.Cylinder", MaterialUVProjection::Mesh }, std::pair { "Create.Cone", MaterialUVProjection::Mesh } })
+		{
+			CAPTURE(item);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			REQUIRE(editor.Click(item));
+			const Entity entity = editor.Context().GetPrimarySelection();
+			REQUIRE(entity);
+			created.push_back(entity);
+			CHECK(newMaterial({ entity }) == projection);
+		}
+		// A selection of a block and a round shape: the round shape's seams would show, so Mesh.
+		CHECK(newMaterial({ created[0], created[2] }) == MaterialUVProjection::Mesh);
+		// Blocks only: Box (Object).
+		CHECK(newMaterial({ created[0], created[1] }) == MaterialUVProjection::BoxObject);
 	}
 
 	TEST_CASE("A model's Asset tab sums up its meshes, triangles, levels of detail, materials and textures")

@@ -2,8 +2,41 @@
 
 #include "Strata/Asset/AssetImporter.h"
 
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
 namespace Strata
 {
+
+	// What an import makes of a node of a glTF file under the IncludeNodes and ExcludeNodes settings (GltfImporter::SelectNodes).
+	enum class GltfNodeSelection : uint8_t
+	{
+		Imported, // With what it holds: its mesh, camera and light
+		Placed,   // Only its transform, which imported nodes under it are placed in
+		LeftOut   // Neither it nor anything under it
+	};
+
+	// A node of a glTF file's hierarchy (GltfImporter::ReadNodes), in the order the import walks them: depth first from the
+	// scene's roots, parents before their children, each node once.
+	struct GltfNodeInfo
+	{
+		static constexpr uint32_t c_NoParent = std::numeric_limits<uint32_t>::max();
+
+		std::string Name;             // As its entity is named: the node's name, or "Node<index>" without one
+		uint32_t Index = 0;           // In the file's nodes
+		uint32_t Parent = c_NoParent; // Its parent's position in the list
+		uint32_t Depth = 0;           // 0 for the roots
+		bool Mesh = false;
+		bool Camera = false;
+		bool Light = false;
+		GltfNodeSelection Selection = GltfNodeSelection::Imported;
+	};
 
 	// Imports glTF 2.0 models (".gltf" with external or embedded buffers, and binary ".glb").
 	//
@@ -22,7 +55,9 @@ namespace Strata
 	//
 	// Settings: { "Scale": 1.0, "GenerateLODs": true, "LODCount": 3, "OptimizeMeshes": true, "ImportMaterials": true,
 	// "BaseColorFactorsAreSRGB": false, "ImportCameras": true, "ImportLights": true, "MaxTextureSize": 0, "TextureCompression":
-	// "Auto", "TextureQuality": "High" } (the last two as TextureImportSettings' Compression and Quality).
+	// "Auto", "TextureQuality": "High", "IncludeNodes": "", "ExcludeNodes": "" } (TextureCompression and TextureQuality as
+	// TextureImportSettings' Compression and Quality; the node lists as SelectNodes reads them). Nodes left out make no
+	// entities, and meshes only they draw are not imported; joints among them stay in the skeleton, which skins need.
 	// Morph targets, their animation and vertex colors are not imported (a warning names what was skipped).
 	// Files referenced by the model must lie inside the asset directory; changing them re-imports the model. Buffer views
 	// compressed with EXT_meshopt_compression are decoded with meshoptimizer's decoders and filters.
@@ -41,8 +76,10 @@ namespace Strata
 		// 8: the import scale is baked into the content instead of the model root's scale.
 		// 9: levels of detail are simplified with their normals and texture coordinates, with their errors (cooked meshes
 		// version 3). 10: clear coat, transmission, volume and index of refraction (KHR_materials_clearcoat, _transmission,
-		// _volume, _ior). 11: BaseColorFactorsAreSRGB.
-		uint32_t GetVersion() const override { return 11; }
+		// _volume, _ior). 11: BaseColorFactorsAreSRGB. 12: separate roughness and metallic maps (material version 2); data
+		// textures gray in their color channels stored as one channel. 13: KHR_materials_specular (the material's Specular).
+		// 14: IncludeNodes and ExcludeNodes.
+		uint32_t GetVersion() const override { return 14; }
 		bool ReadsExternalFiles() const override { return true; }
 		// The URIs of the model's buffers and images that name files (data URIs and buffers in a .glb are no files); fails for
 		// URLs and absolute paths.
@@ -58,6 +95,32 @@ namespace Strata
 		uint64_t EstimateImportMemory(const ImportEstimateSource& source, const nlohmann::json& settings) const override;
 		// The longest JSON document (a .gltf, a .glb's JSON chunk) an estimate reads; a longer one counts by its file's size.
 		static constexpr uint64_t c_MaxEstimatedDocumentBytes = 64ull << 20;
+
+		// The most patterns a node list holds, and the longest pattern: further and longer ones are ignored (with a warning
+		// on import), which keeps matching every node of a large file against them quick.
+		static constexpr size_t c_MaxNodePatterns = 256;
+		static constexpr size_t c_MaxNodePatternLength = 256;
+		// The patterns of an IncludeNodes or ExcludeNodes setting: node names separated by commas, with the spaces around them
+		// dropped, each once. `outIgnored` (when given) is set when patterns were ignored for the limits above.
+		static std::vector<std::string> ParseNodePatterns(std::string_view list, bool* outIgnored = nullptr);
+		// Whether a node's name matches a pattern: '*' stands for any run of characters, '?' for any one byte, and letters
+		// match in either case ("*shield" matches "Round_Shield").
+		static bool MatchNodePattern(std::string_view pattern, std::string_view name);
+		// Sets each node's Selection: a node an `exclude` pattern matches is left out with everything under it. Without
+		// `include` patterns every other node is imported; with them, nodes one matches are imported with everything under
+		// them, their ancestors only placed, and the others left out. Returns the patterns that match no node, in their order.
+		static std::vector<std::string> SelectNodes(std::span<GltfNodeInfo> nodes, std::span<const std::string> include, std::span<const std::string> exclude);
+		// SelectNodes with the IncludeNodes and ExcludeNodes of import settings, read as an import reads them.
+		static std::vector<std::string> SelectNodes(std::span<GltfNodeInfo> nodes, const nlohmann::json& settings);
+		// The node hierarchy of a .gltf or .glb file (its document only: no buffer or image is read), every node Imported.
+		// False, with the error, when the bytes are no glTF document. `fileData` may also be a .glb's JSON chunk alone
+		// (ReadNodeDocument).
+		static bool ReadNodes(std::span<const uint8_t> fileData, std::vector<GltfNodeInfo>& outNodes, std::string* outError = nullptr);
+		// The bytes of a model's file ReadNodes needs: a .glb's JSON chunk only (its header says how long; the binary chunk,
+		// the bulk of the file, is not read), or all of a .gltf. `read(offset, maxBytes)` reads at most maxBytes of the file from
+		// offset on (fewer at its end), null when it cannot; so is the result.
+		static std::optional<std::vector<uint8_t>> ReadNodeDocument(
+			const std::function<std::optional<std::vector<uint8_t>>(uint64_t offset, uint64_t maxBytes)>& read);
 	};
 
 }

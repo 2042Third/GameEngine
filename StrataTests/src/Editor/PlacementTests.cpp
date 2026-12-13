@@ -43,6 +43,7 @@
 #include <filesystem>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -828,6 +829,19 @@ TEST_SUITE("Editor.UI.Placement")
 		CHECK(std::abs(position.y - 0.5f) <= 0.01f);
 		CHECK(position.x == doctest::Approx(2.0f).epsilon(1e-3));
 		CHECK(position.z == doctest::Approx(-3.0f).epsilon(1e-3));
+		// Blocks draw the blockout grid, laid in meters; round shapes keep the default material.
+		CHECK(cube.GetComponent<MeshRendererComponent>().Material == BuiltinAssets::BlockoutMaterial);
+		for (const auto& [item, material] : { std::pair<const char*, AssetHandle> { "Create.Plane", BuiltinAssets::BlockoutMaterial },
+			{ "Create.Sphere", UUID::Null() } })
+		{
+			CAPTURE(item);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			REQUIRE(editor.Click(item));
+			const Entity created = editor.Context().GetPrimarySelection();
+			REQUIRE(created);
+			CHECK(created != cube);
+			CHECK(created.GetComponent<MeshRendererComponent>().Material == material);
+		}
 	}
 
 	TEST_CASE("A prefab dropped into the viewport rests on the surface under the cursor; Add to Scene puts one under the pivot")

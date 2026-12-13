@@ -24,6 +24,7 @@
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationSystem.h>
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
@@ -1178,7 +1179,8 @@ namespace Strata
 		style.Enabled = canCreate;
 		ImGui::Indent(ImGui::GetStyle().IndentSpacing * 0.5f);
 		if (UI::ToolbarButton("Inspector.MeshRenderer.NewMaterial", Icons::Plus, "New Material",
-			canCreate ? "Create a material of the project (Materials/) and give it to the selected entities"
+			canCreate ? "Create a material of the project (Materials/) and give it to the selected entities. For cubes and planes it starts with "
+						"UV Projection Box (Object), so a texture keeps its size on a block of any size; other meshes start with Mesh"
 					  : (context.IsPlaying() ? "Stop playing to create materials" : "Open a project to create materials"), style))
 		{
 			const std::filesystem::path assets = context.GetProject()->GetAssetDirectory();
@@ -1186,7 +1188,19 @@ namespace Strata
 			const std::filesystem::path file = FileSystem::GetUniquePath(assets / "Materials" / FileSystem::FromUTF8(name + ".stmat"));
 			std::string relative = FileSystem::ToUTF8(FileSystem::GetRelativePath(file, assets));
 			std::replace(relative.begin(), relative.end(), '\\', '/');
-			const nlohmann::json created = RunEditorCommand(context, commands, "material.create", { { "path", relative } });
+			// Blocks (the built-in cube and plane, which the Create menu makes) lay their textures in meters in their own axes, so a
+			// texture keeps its size on a block of any size; other meshes read their own texture coordinates.
+			const bool blocks = std::all_of(entities.begin(), entities.end(), [](Entity entity)
+			{
+				if (!entity.HasComponent<MeshRendererComponent>())
+					return false;
+				const AssetHandle mesh = entity.GetComponent<MeshRendererComponent>().Mesh;
+				return mesh == BuiltinAssets::CubeMesh || mesh == BuiltinAssets::PlaneMesh;
+			});
+			nlohmann::json parameters = { { "path", relative } };
+			if (blocks)
+				parameters["properties"] = { { "UVProjection", "BoxObject" } };
+			const nlohmann::json created = RunEditorCommand(context, commands, "material.create", parameters);
 			if (created.is_object() && created.contains("asset"))
 			{
 				RunEditorCommand(context, commands, "component.set", { { "entities", ToJson(entities) }, { "component", info->Name },

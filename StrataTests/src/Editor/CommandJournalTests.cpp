@@ -124,7 +124,7 @@ namespace
 	};
 	constexpr std::string_view c_QueryCommands[] = {
 		"animation.debug", "animation.info", "animgraph.info",
-		"asset.findReferences", "asset.info", "asset.list", "asset.stats", "asset.types",
+		"asset.findReferences", "asset.info", "asset.list", "asset.modelNodes", "asset.stats", "asset.types",
 		"audio.state",
 		"camera.get",
 		"clip.info",
@@ -180,11 +180,12 @@ namespace
 	// when another command defers. A command that starts waiting (a load, a build, a capture, steps of the game) joins it.
 	constexpr std::string_view c_DeferringCommands[] = {
 		"animation.preview",
-		"asset.import", "asset.info", "asset.place", "asset.reimport", "asset.setImportSettings",
+		"asset.import", "asset.info", "asset.modelNodes", "asset.place", "asset.reimport", "asset.setImportSettings",
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",
 		"lighting.bakeProbes", "lighting.extractSun", "lighting.makeAreaLight",
+		"material.create", "material.get", "material.set",
 		"play.start", "play.step",
 		"preferences.save",
 		"project.close", "project.create", "project.export", "project.open", "project.openSample", "project.save",

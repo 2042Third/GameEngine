@@ -198,7 +198,20 @@ TEST_SUITE("Asset.TextureImport")
 		CHECK(grayData->GetSpecification().Grayscale);
 		CHECK(DecodeLevel(*grayData, 0)[0] == 200);
 		CHECK(Import(grayAlpha, data)->GetSpecification().Format == TextureFormat::BC7);
-		CHECK(Import(rgb, data)->GetSpecification().Format == TextureFormat::BC7);
+		// Data gray in its color channels (a texture library's roughness map saved as RGB, or opaque RGBA) is stored as one
+		// channel too; color that differs, or alpha that varies, keeps its channels.
+		const Ref<Texture> grayRGB = Import(rgb, data);
+		CHECK(grayRGB->GetSpecification().Format == TextureFormat::BC4);
+		CHECK(grayRGB->GetSpecification().Grayscale);
+		CHECK(DecodeLevel(*grayRGB, 0)[0] == 90);
+		CHECK(Import(Tests::CreateSolidPNG(8, 8, 70, 70, 70, 255), data)->GetSpecification().Format == TextureFormat::BC4);
+		CHECK(Import(Tests::CreateSolidPNG(8, 8, 70, 70, 70, 128), data)->GetSpecification().Format == TextureFormat::BC7);
+		const Ref<Texture> colored = Import(opaque, data);
+		CHECK(colored->GetSpecification().Format == TextureFormat::BC7);
+		CHECK_FALSE(colored->GetSpecification().Grayscale);
+		std::vector<uint8_t> almostGrayPixels(8 * 8 * 3, 90);
+		almostGrayPixels[8 * 8 * 3 - 1] = 91;
+		CHECK(Import(Tests::EncodePNG(8, 8, 3, almostGrayPixels), data)->GetSpecification().Format == TextureFormat::BC7);
 
 		// Uncompressed one-channel data keeps one byte per texel.
 		data.Compression = TextureCompression::Uncompressed;
@@ -207,6 +220,9 @@ TEST_SUITE("Asset.TextureImport")
 		CHECK(grayBytes->GetSpecification().Format == TextureFormat::R8);
 		CHECK(grayBytes->GetSpecification().Grayscale);
 		CHECK(grayBytes->GetMemoryUsage().Cpu == 8 * 8);
+		const Ref<Texture> grayRGBBytes = Import(rgb, data);
+		CHECK(grayRGBBytes->GetSpecification().Format == TextureFormat::R8);
+		CHECK(grayRGBBytes->GetMemoryUsage().Cpu == 8 * 8);
 
 		TextureImportSettings normalMap;
 		normalMap.Usage = TextureUsage::NormalMap;
@@ -589,7 +605,7 @@ TEST_SUITE("Asset.TextureImport")
 		CHECK_MESSAGE(stoppedAfter < 2.0, "The encode went on for ", stoppedAfter, " s after it was cancelled");
 	}
 
-	TEST_CASE("Texture names give their usage by their tokens, wherever they stand, and DirectX normal maps flip green")
+	TEST_CASE("Texture names give their usage by their suffix, else by any token, and DirectX normal maps flip green")
 	{
 		const struct
 		{
@@ -608,6 +624,26 @@ TEST_SUITE("Asset.TextureImport")
 			{ "wood_ao_1k.png", TextureUsage::Data, false },
 			{ "metal_plate_metallic_2048x2048.png", TextureUsage::Data, false },
 			{ "wood_diff_1k.png", TextureUsage::Color, false },
+			// The suffix wins over words inside the name (Poly Haven's and ambientCG's names).
+			{ "metal_plate_diff_1k.jpg", TextureUsage::Color, false },
+			{ "rusty_metal_grid_diff_1k.jpg", TextureUsage::Color, false },
+			{ "MetalPlates006_1K-JPG_Color.jpg", TextureUsage::Color, false },
+			{ "Metal_Mask_Albedo.png", TextureUsage::Color, false },
+			{ "rough_wood_col_2k.png", TextureUsage::Color, false },
+			{ "T_Normal_Stone_BaseColor.png", TextureUsage::Color, false },
+			{ "metal_plate_rough_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_metal_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_arm_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_ao_1k.jpg", TextureUsage::Data, false },
+			{ "metal_plate_disp_4k.png", TextureUsage::Data, false },
+			{ "MetalPlates006_1K-JPG_AmbientOcclusion.jpg", TextureUsage::Data, false },
+			{ "MetalPlates006_1K-JPG_NormalGL.jpg", TextureUsage::NormalMap, false },
+			{ "metal_plate_nor_gl_1k.jpg", TextureUsage::NormalMap, false },
+			{ "metal_plate_nor_dx_1k.jpg", TextureUsage::NormalMap, true },
+			{ "Albedo_Normal.png", TextureUsage::NormalMap, false },
+			// Without a known suffix, any token still tells.
+			{ "Metal_Plate.png", TextureUsage::Data, false },
+			{ "Brick_Normal_01.png", TextureUsage::NormalMap, false },
 			{ "banner_1k.png", TextureUsage::Color, false },
 			{ "snow.png", TextureUsage::Color, false },
 			{ "n_logo.png", TextureUsage::Color, false }, // "n" counts only as the last token

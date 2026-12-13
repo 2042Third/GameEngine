@@ -26,7 +26,10 @@ namespace
 	{
 		AssetMemoryUsage sum;
 		for (const AssetResidencyInfo& asset : manager.GetResidencyInfo())
-			sum += asset.Usage;
+		{
+			if (!asset.IsBuiltin)
+				sum += asset.Usage;
+		}
 		return manager.GetStats().Resident == sum;
 	}
 

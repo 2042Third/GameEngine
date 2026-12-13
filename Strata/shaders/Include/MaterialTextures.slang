@@ -1,13 +1,133 @@
 #ifndef STRATA_MATERIAL_TEXTURES_SLANG
 #define STRATA_MATERIAL_TEXTURES_SLANG
 
-// Sampling material textures through the texture table (fragment shaders only: it takes screen-space derivatives).
+// Sampling material textures through the texture table (fragment shaders only: it takes screen-space derivatives), and where
+// a material reads them on a surface (GetMaterialUV): the one projection every pass that samples materials uses (the forward
+// pass, the depth prepass with its entity ids and selection mask, the alpha-masked shadow casters; both draw paths).
+//
+// Box-projected materials draw with pipelines of their own, which set c_BoxProjectedDraws (SceneRenderer::GetBoxSpecialization;
+// the draws' batches and buckets keep the two apart). In every other pipeline GetMaterialUV returns the mesh's coordinates
+// whatever the material says, so the driver drops the box's code, its derivatives and its sampling branches from the shader:
+// with them in, mesh-projected draws took more registers and lost up to 6% of the opaque pass.
 
 #include "Include/Scene.slang"
 
 // The anisotropy of the material samplers (Renderer.cpp, SceneRenderer.cpp): what the hardware's level of detail divides
 // the longer footprint axis by.
 #define ST_MATERIAL_MAX_ANISOTROPY 16.0
+
+// Whether the pipeline draws box-projected materials (SceneRenderer::GetBoxSpecialization sets specialization constant 0).
+[vk::constant_id(0)] const bool c_BoxProjectedDraws = false;
+
+// The box-world materials' camera offsets (RenderData::BoxWorldOffset), by MaterialData::ProjectionIndex: the renderer's own
+// (SceneRenderer::UploadBoxWorldOffsets), as renderers of one scene have other cameras.
+StructuredBuffer<float4> u_BoxWorldOffsets : register(t66);
+
+// Where a material's textures are read at a pixel (GetMaterialUV): the tiled and offset texture coordinates; for the box
+// projections also their screen-space derivatives, taken from the projection's own (SampleGrad: the levels of detail do not
+// break where neighboring pixels lie on faces of another axis), and the world direction the texture's u runs along (its v
+// runs along -cross(normal, tangent): the tangent frame's sign is always -1, as on the built-in cube).
+struct MaterialUV
+{
+	float2 UV;
+	float2 Dx;
+	float2 Dy;
+	float3 Tangent;
+	bool Box;
+};
+
+// The texture coordinates of a material at a pixel: the mesh's (`texCoord`, tiled and offset) for UV projection Mesh and for
+// skinned instances, else the box projection (MaterialUVProjection) of the pixel's camera-relative position. The box takes the
+// axis the surface's geometric normal (the triangle's, from the position's derivatives and the triangle's own facing) points
+// along most, ties going to Y, then X (a 45-degree slope keeps one axis however its derivatives round), and lays the texture
+// in meters, upright on the sides. Box object measures in the instance's axes times its scale (the world matrix's columns; a
+// mirroring transform takes the mirror on its X axis, so no face shows its texture mirrored), with the face's center of a
+// 1 m cube at the texture's center: the built-in cube's six faces read exactly its texture coordinates. Box world measures in
+// the world's axes from the world's origin, the camera's place in each tile coming from u_BoxWorldOffsets, worked out in
+// double, so the projection keeps its precision far from the origin. `frontFacing` is the triangle's own front (passes that
+// draw back faces cull the front ones rather than reversing the winding). Takes derivatives: call it in control flow uniform
+// over a quad (it branches on the material only), before any discard.
+MaterialUV GetMaterialUV(MaterialData material, InstanceData instance, float2 texCoord, float3 relativePosition, bool frontFacing)
+{
+	MaterialUV result;
+	result.UV = TransformUV(material, texCoord);
+	result.Dx = float2(0.0, 0.0);
+	result.Dy = float2(0.0, 0.0);
+	result.Tangent = float3(0.0, 0.0, 0.0);
+	result.Box = false;
+	uint projection = material.Flags & (ST_MATERIAL_BOX_OBJECT | ST_MATERIAL_BOX_WORLD);
+	if (!c_BoxProjectedDraws || projection == 0u || (instance.Flags & ST_INSTANCE_SKINNED) != 0u)
+		return result;
+
+	float3 positionDx = ddx(relativePosition);
+	float3 positionDy = ddy(relativePosition);
+	// The screen's axes (right, down) span the triangle's plane; their cross product points away from the viewer, and a front
+	// face faces the viewer: the triangle's front-side normal either way.
+	float3 across = cross(positionDx, positionDy);
+	float3 normal = frontFacing ? -across : across;
+	float3 position = relativePosition;
+	float3 axisX = float3(1.0, 0.0, 0.0);
+	float3 axisY = float3(0.0, 1.0, 0.0);
+	float3 axisZ = float3(0.0, 0.0, 1.0);
+	if (projection == ST_MATERIAL_BOX_OBJECT)
+	{
+		float3 column0 = float3(instance.WorldRows[0].x, instance.WorldRows[1].x, instance.WorldRows[2].x);
+		float3 column1 = float3(instance.WorldRows[0].y, instance.WorldRows[1].y, instance.WorldRows[2].y);
+		float3 column2 = float3(instance.WorldRows[0].z, instance.WorldRows[1].z, instance.WorldRows[2].z);
+		float scale0 = max(length(column0), 1e-20);
+		if ((instance.Flags & ST_INSTANCE_MIRRORED) != 0u)
+			scale0 = -scale0;
+		axisX = column0 / scale0;
+		axisY = column1 / max(length(column1), 1e-20);
+		axisZ = column2 / max(length(column2), 1e-20);
+		// The pixel relative to the instance's origin (both camera-relative), in the instance's axes: its meters.
+		float3 translation = float3(instance.WorldRows[0].w, instance.WorldRows[1].w, instance.WorldRows[2].w) - u_Frame.CameraPosition.xyz;
+		float3 local = relativePosition - translation;
+		position = float3(dot(axisX, local), dot(axisY, local), dot(axisZ, local));
+		positionDx = float3(dot(axisX, positionDx), dot(axisY, positionDx), dot(axisZ, positionDx));
+		positionDy = float3(dot(axisX, positionDy), dot(axisY, positionDy), dot(axisZ, positionDy));
+		normal = float3(dot(axisX, normal), dot(axisY, normal), dot(axisZ, normal));
+	}
+
+	// The face's right and up in the projection's axes, as the built-in cube lays its faces (MeshFactory::CreateCube).
+	float3 magnitude = abs(normal);
+	float largest = max(magnitude.x, max(magnitude.y, magnitude.z));
+	float tie = largest * 1e-3;
+	float3 right;
+	float3 up;
+	if (magnitude.y >= largest - tie)
+	{
+		right = float3(1.0, 0.0, 0.0);
+		up = float3(0.0, 0.0, normal.y >= 0.0 ? -1.0 : 1.0);
+	}
+	else if (magnitude.x >= largest - tie)
+	{
+		right = float3(0.0, 0.0, normal.x >= 0.0 ? -1.0 : 1.0);
+		up = float3(0.0, 1.0, 0.0);
+	}
+	else
+	{
+		right = float3(normal.z >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+		up = float3(0.0, 1.0, 0.0);
+	}
+	float2 tiling = material.UVTransform.xy;
+	// Box object centers the texture on the entity's origin (the built-in cube reads its own coordinates); box world starts its
+	// tiles at the world's origin, so tile edges fall on whole meters at a tile per meter (on grid-snapped block edges).
+	float center = projection == ST_MATERIAL_BOX_OBJECT ? 0.5 : 0.0;
+	result.UV = float2(dot(right, position) + center, center - dot(up, position)) * tiling + material.UVTransform.zw;
+	if (projection == ST_MATERIAL_BOX_WORLD)
+	{
+		// The camera's world position in tiles, but for whole tiles: x of X and z of Z along u (right is X or Z), y of Y and w of
+		// Z along v (up is Y or Z).
+		float4 camera = u_BoxWorldOffsets[material.ProjectionIndex];
+		result.UV += float2(dot(right, float3(camera.x, 0.0, camera.z)), -dot(up, float3(0.0, camera.y, camera.w)));
+	}
+	result.Dx = float2(dot(right, positionDx), -dot(up, positionDx)) * tiling;
+	result.Dy = float2(dot(right, positionDy), -dot(up, positionDy)) * tiling;
+	result.Tangent = axisX * right.x + axisY * right.y + axisZ * right.z;
+	result.Box = true;
+	return result;
+}
 
 // The texture of a texture table index at `uv`. An entry with a minimum level of detail (a texture fading in levels it
 // just gained, TextureTable::SetFadeIn) is sampled with its gradients scaled up until the level of detail the hardware
@@ -42,20 +162,92 @@ float4 SampleMaterialTexture(uint textureIndex, float2 uv)
 	return (packedSlot & ST_TEXTURE_SLOT_GRAYSCALE) != 0u ? float4(value.rrr, 1.0) : value;
 }
 
+// The texture of a texture table index at given coordinates and derivatives (the box projections'), with the same fade of
+// raised levels.
+float4 SampleMaterialTextureGrad(uint textureIndex, float2 uv, float2 uvDx, float2 uvDy)
+{
+	uint2 entry = u_TextureTable[textureIndex];
+	uint packedSlot = entry.x;
+	uint slot = packedSlot & 0xFFFFFFu;
+	uint samplerIndex = min((packedSlot >> 24) & 0x7Fu, uint(ST_SAMPLER_COUNT - 1));
+	float minLod = asfloat(entry.y);
+	float scale = 1.0;
+	if (minLod > 0.0 && u_Frame.MaterialParams.x != 0.0)
+	{
+		float2 size = float2(TextureSize(u_Textures[NonUniformResourceIndex(slot)], 0));
+		float lengthX = length(uvDx * size);
+		float lengthY = length(uvDy * size);
+		float footprint = max(min(lengthX, lengthY), max(lengthX, lengthY) / ST_MATERIAL_MAX_ANISOTROPY);
+		scale = exp2(max(minLod - log2(max(footprint, 1e-8)), 0.0));
+	}
+	float4 value = u_Textures[NonUniformResourceIndex(slot)].SampleGrad(u_Samplers[NonUniformResourceIndex(samplerIndex)], uv, uvDx * scale, uvDy * scale);
+	return (packedSlot & ST_TEXTURE_SLOT_GRAYSCALE) != 0u ? float4(value.rrr, 1.0) : value;
+}
+
+// The texture of a texture table index where a material reads it (GetMaterialUV): the mesh's coordinates as before, the box
+// projections' with their own derivatives.
+float4 SampleMaterialTexture(uint textureIndex, MaterialUV uv)
+{
+	if (uv.Box)
+		return SampleMaterialTextureGrad(textureIndex, uv.UV, uv.Dx, uv.Dy);
+	return SampleMaterialTexture(textureIndex, uv.UV);
+}
+
+// One channel of a sampled map (0 R, 1 G, 2 B, 3 A).
+float SelectMapChannel(float4 value, uint channel)
+{
+	return channel == 0u ? value.r : (channel == 1u ? value.g : (channel == 2u ? value.b : value.a));
+}
+
+// The material's roughness, metallic and occlusion maps at `uv` (each map's value from its channel, before the material's
+// factors), occlusion only where `withOcclusion`. A texture two of the maps name (a packed map, or none: the white texture) is
+// sampled once, so only materials with separate maps pay for more samples. Every material's pixels of a quad take the same
+// branches (the same maps), which keeps the derivatives SampleMaterialTexture takes defined.
+struct MaterialMapValues
+{
+	float Roughness;
+	float Metallic;
+	float Occlusion;
+};
+
+MaterialMapValues SampleMaterialMaps(MaterialData material, MaterialUV uv, bool withOcclusion)
+{
+	float4 roughnessSample = SampleMaterialTexture(material.RoughnessMap, uv);
+	float4 metallicSample = roughnessSample;
+	if (material.MetallicMap != material.RoughnessMap)
+		metallicSample = SampleMaterialTexture(material.MetallicMap, uv);
+	MaterialMapValues values;
+	values.Roughness = SelectMapChannel(roughnessSample, material.MapChannels & 3u);
+	values.Metallic = SelectMapChannel(metallicSample, (material.MapChannels >> 2u) & 3u);
+	values.Occlusion = 1.0;
+	if (withOcclusion)
+	{
+		float4 occlusionSample = roughnessSample;
+		if (material.OcclusionMap == material.MetallicMap)
+			occlusionSample = metallicSample;
+		else if (material.OcclusionMap != material.RoughnessMap)
+			occlusionSample = SampleMaterialTexture(material.OcclusionMap, uv);
+		values.Occlusion = SelectMapChannel(occlusionSample, (material.MapChannels >> 4u) & 3u);
+	}
+	return values;
+}
+
 // The normal of a surface (world space) mapped by the normal map of a texture table index, scaled by `normalScale`, from its
-// interpolated vertex normal and tangent (w: the bitangent's sign, already flipped for mirrored instances).
-float3 GetMappedNormal(uint normalMap, float normalScale, float2 uv, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
+// interpolated vertex normal and tangent (w: the bitangent's sign, already flipped for mirrored instances), or the box
+// projection's tangent frame.
+float3 GetMappedNormal(uint normalMap, float normalScale, MaterialUV uv, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
 {
 	// Back faces (double-sided materials) use the negated tangent frame: T, B and N all flip (glTF).
 	float side = frontFacing ? 1.0 : -1.0;
 	float3 normal = normalize(vertexNormal);
-	float3 tangent = vertexTangent.xyz - normal * dot(normal, vertexTangent.xyz);
+	float4 frame = uv.Box ? float4(uv.Tangent, -1.0) : vertexTangent;
+	float3 tangent = frame.xyz - normal * dot(normal, frame.xyz);
 	float tangentLength = length(tangent);
 	if (tangentLength < 1e-5)
 		return normal * side;
 
 	tangent /= tangentLength;
-	float3 bitangent = cross(normal, tangent) * (vertexTangent.w < 0.0 ? -1.0 : 1.0);
+	float3 bitangent = cross(normal, tangent) * (frame.w < 0.0 ? -1.0 : 1.0);
 	// Normal maps store X and Y (BC5 keeps only those); Z is reconstructed from them, so every format shades alike.
 	float2 sampledXY = SampleMaterialTexture(normalMap, uv).xy * 2.0 - 1.0;
 	float3 sampled = float3(sampledXY * normalScale, sqrt(clamp(1.0 - dot(sampledXY, sampledXY), 0.0, 1.0)));
@@ -66,7 +258,7 @@ float3 GetMappedNormal(uint normalMap, float normalScale, float2 uv, float3 vert
 
 // The normal-mapped normal of a surface (world space), as the forward pass shades it and the prepass's surface target stores
 // it.
-float3 GetShadingNormal(MaterialData material, float2 uv, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
+float3 GetShadingNormal(MaterialData material, MaterialUV uv, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
 {
 	return GetMappedNormal(material.NormalMap, material.NormalScale, uv, vertexNormal, vertexTangent, frontFacing);
 }

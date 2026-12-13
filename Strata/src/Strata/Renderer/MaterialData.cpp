@@ -18,13 +18,47 @@ namespace Strata::MaterialGPU
 		return RenderData::c_CullMaterialAvailable | (properties.DoubleSided ? RenderData::c_CullMaterialDoubleSided : 0u)
 			| (properties.AlphaMode == MaterialAlphaMode::Mask ? RenderData::c_CullMaterialAlphaMask : 0u)
 			| (properties.AlphaMode == MaterialAlphaMode::Blend || transmissive ? RenderData::c_CullMaterialTransparent : 0u)
-			| (transmissive ? RenderData::c_CullMaterialTransmissive : 0u);
+			| (transmissive ? RenderData::c_CullMaterialTransmissive : 0u)
+			| (properties.UVProjection != MaterialUVProjection::Mesh ? RenderData::c_CullMaterialBoxProjected : 0u);
+	}
+
+	uint32_t GetProjectionFlags(MaterialUVProjection projection)
+	{
+		switch (projection)
+		{
+			case MaterialUVProjection::BoxObject:
+				return RenderData::c_MaterialBoxObject;
+			case MaterialUVProjection::BoxWorld:
+				return RenderData::c_MaterialBoxWorld;
+			case MaterialUVProjection::Mesh:
+				break;
+		}
+		return 0u;
+	}
+
+	RenderData::BoxWorldOffset GetBoxWorldOffset(const glm::vec3& cameraPosition, const glm::vec2& tiling)
+	{
+		// The product in double is exact enough for any camera within the supported 20 km and any tiling (a float times a float
+		// fits a double's mantissa); only its fraction is uploaded, a number of whole tiles away, which a float holds to about
+		// 1e-7 of a tile.
+		const auto fraction = [](float position, float scale)
+		{
+			const double tiles = static_cast<double>(position) * static_cast<double>(scale);
+			if (!std::isfinite(tiles))
+				return 0.0f;
+			const double whole = std::floor(tiles);
+			// A fraction that rounds up to 1 in float is the next whole tile.
+			const float value = static_cast<float>(tiles - whole);
+			return value < 1.0f ? value : 0.0f;
+		};
+		return RenderData::BoxWorldOffset(fraction(cameraPosition.x, tiling.x), fraction(cameraPosition.y, tiling.y), fraction(cameraPosition.z, tiling.x),
+			fraction(cameraPosition.z, tiling.y));
 	}
 
 	std::array<AssetHandle, c_TextureMapCount> GetTextureMaps(const MaterialProperties& properties)
 	{
-		return { properties.BaseColorMap, properties.MetallicRoughnessMap, properties.NormalMap, properties.OcclusionMap, properties.EmissiveMap,
-			properties.ClearcoatMap, properties.ClearcoatRoughnessMap, properties.ClearcoatNormalMap, properties.TransmissionMap };
+		return { properties.BaseColorMap, properties.RoughnessMap, properties.MetallicMap, properties.NormalMap, properties.OcclusionMap,
+			properties.EmissiveMap, properties.ClearcoatMap, properties.ClearcoatRoughnessMap, properties.ClearcoatNormalMap, properties.TransmissionMap };
 	}
 
 	bool HasClearcoat(const MaterialProperties& properties)
@@ -51,11 +85,17 @@ namespace Strata::MaterialGPU
 	float GetDielectricF0(const MaterialProperties& properties)
 	{
 		constexpr float c_DefaultF0 = 0.04f; // Glass (1.5): written out, as the formula rounds it to 0.040000003
-		if (properties.IOR == 1.5f || !std::isfinite(properties.IOR))
-			return c_DefaultF0;
-		const float index = std::clamp(properties.IOR, 1.0f, 3.0f);
-		const float ratio = (index - 1.0f) / (index + 1.0f);
-		return ratio * ratio;
+		float f0 = c_DefaultF0;
+		if (properties.IOR != 1.5f && std::isfinite(properties.IOR))
+		{
+			const float index = std::clamp(properties.IOR, 1.0f, 3.0f);
+			const float ratio = (index - 1.0f) / (index + 1.0f);
+			f0 = ratio * ratio;
+		}
+		// The default 1 leaves it as it is, bit for bit.
+		if (properties.Specular == 1.0f || !std::isfinite(properties.Specular))
+			return f0;
+		return std::min(f0 * std::max(properties.Specular, 0.0f), 1.0f);
 	}
 
 	RenderData::MaterialData Build(const Material& material, const TextureIndexResolver& textureIndex)
@@ -74,10 +114,16 @@ namespace Strata::MaterialGPU
 			| (properties.Unlit ? RenderData::c_MaterialUnlit : 0u)
 			| (properties.DoubleSided ? RenderData::c_MaterialDoubleSided : 0u)
 			| (HasClearcoat(properties) ? RenderData::c_MaterialClearcoat : 0u)
-			| (IsTransmissive(properties) ? RenderData::c_MaterialTransmissive : 0u);
+			| (IsTransmissive(properties) ? RenderData::c_MaterialTransmissive : 0u)
+			| GetProjectionFlags(properties.UVProjection);
 		data.UVTransform = glm::vec4(properties.UVTiling, properties.UVOffset);
 		data.BaseColorMap = textureIndex(properties.BaseColorMap, TextureTable::c_White, TextureTable::c_White);
-		data.MetallicRoughnessMap = textureIndex(properties.MetallicRoughnessMap, TextureTable::c_White, TextureTable::c_White);
+		data.RoughnessMap = textureIndex(properties.RoughnessMap, TextureTable::c_White, TextureTable::c_White);
+		data.MetallicMap = textureIndex(properties.MetallicMap, TextureTable::c_White, TextureTable::c_White);
+		auto channel = [](MaterialChannel value) { return static_cast<uint32_t>(value) & 3u; };
+		data.MapChannels = (channel(properties.RoughnessChannel) << RenderData::c_MaterialRoughnessChannelShift)
+			| (channel(properties.MetallicChannel) << RenderData::c_MaterialMetallicChannelShift)
+			| (channel(properties.OcclusionChannel) << RenderData::c_MaterialOcclusionChannelShift);
 		data.NormalMap = textureIndex(properties.NormalMap, TextureTable::c_FlatNormal, TextureTable::c_FlatNormal);
 		data.OcclusionMap = textureIndex(properties.OcclusionMap, TextureTable::c_White, TextureTable::c_White);
 		data.EmissiveMap = textureIndex(properties.EmissiveMap, TextureTable::c_White, TextureTable::c_Black);

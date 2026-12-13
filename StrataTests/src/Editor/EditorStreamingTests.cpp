@@ -152,6 +152,7 @@ TEST_SUITE("Editor.Streaming")
 			CHECK(asset["gpuBytes"] == 0);
 			CHECK(asset["pins"] == 0);
 			CHECK(asset["memoryAsset"] == false);
+			CHECK(asset["builtin"] == false);
 		}
 		CHECK(foundRed);
 		for (size_t index = 1; index < listed["assets"].size(); index++)

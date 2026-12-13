@@ -12,8 +12,13 @@ scale and its parents. An entity that draws nothing and has none of those collid
 cannot be resized; while its mesh is still loading the editor waits for it. A model imported from Blender usually has
 its meshes on child entities and none on its root: select the part you want to shape.
 
-Textures stretch with the size, as they do when you scale: a brick wall made twice as tall gets bricks twice as tall.
-Set the material's tiling to match, or use a plain or grid material while blocking out.
+A texture keeps its size when its material lays it in meters (UV Projection **Box (Object)** or **Box (World)**, see
+[Materials](Materials.md)): a brick wall made twice as tall gets twice as many bricks. Cubes and planes from the Create
+menu draw the blockout grid, laid that way, and a new material made for them with the Inspector's **New Material**
+starts with Box (Object). Box (Object) lays its texture from the block's center, which a resize from one side moves, so
+the texture shifts by half the drag; **Box (World)** stays still while you resize and suits walls, floors and steps that
+do not move in play. With the mesh's own texture coordinates (UV Projection **Mesh**) textures stretch with the size, as
+they do when you scale.
 
 Sphere and capsule colliders stay round: a sphere stretched along one axis draws as an egg but collides as a sphere as
 large as its longest axis. Change the collider's radius or height instead when it must keep its shape.

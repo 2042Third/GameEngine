@@ -21,7 +21,9 @@ namespace Strata
 			{ BuiltinAssets::CapsuleMesh, AssetType::Mesh, "Capsule" },
 			{ BuiltinAssets::ConeMesh, AssetType::Mesh, "Cone" },
 			{ BuiltinAssets::TorusMesh, AssetType::Mesh, "Torus" },
-			{ BuiltinAssets::DefaultMaterial, AssetType::Material, "DefaultMaterial" }
+			{ BuiltinAssets::DefaultMaterial, AssetType::Material, "DefaultMaterial" },
+			{ BuiltinAssets::BlockoutMaterial, AssetType::Material, "BlockoutMaterial" },
+			{ BuiltinAssets::BlockoutGridTexture, AssetType::Texture, "BlockoutGrid" }
 		};
 
 		struct FactoryStorage

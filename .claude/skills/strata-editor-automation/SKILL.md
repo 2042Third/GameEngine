@@ -403,8 +403,9 @@ again, unless `"keepOnFailure": true`; the result lists `items` with their `asse
 settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Compression`, `Quality`, `MaxSize`,
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
-`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`; audio `LoadMode`; fonts and the engine's own files
-have none). `asset.setImportSettings {"asset", "settings":
+`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
+separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
+lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
 when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
@@ -500,10 +501,17 @@ everything collide again first; `scene.info` lists `physicsLayers`; `scene.setSe
 file and is one undo step (`edit.undo` restores the file and what entities show); entities using it show the change in
 the same frame. `"save": false` only previews the values in the loaded material (no file, no undo step) until a saving
 `material.set` saves them too; `material.get` says `"saved": false` meanwhile. Built-in materials and those imported
-with a model cannot be changed: make one with `material.create` and assign it. `material.set`, `material.create` and
-`material.get` return `warnings` for texture maps imported for another use than their slot reads (a Color texture as
-`NormalMap`, color in `MetallicRoughnessMap` or `OcclusionMap`): run each warning's `fix` (`{command, parameters}`, an
-`asset.setImportSettings` of the texture's `Usage`) and the warning is gone.
+with a model cannot be changed: make one with `material.create` and assign it. Roughness, metallic and occlusion each
+take their own map (`RoughnessMap`, `MetallicMap`, `OcclusionMap`) and the channel it is read from (`RoughnessChannel`
+G, `MetallicChannel` B, `OcclusionChannel` R by default: glTF's packing): a texture library's grayscale `_rough`,
+`_metal` and `_ao` maps go one into each, a packed `_arm` map into all three; a roughness or metallic map given to a
+material without one sets its factor to 1 unless the factor is given too, and clearing it (`null`) puts a factor of 1
+back to its default (`MetallicRoughnessMap` sets both maps to glTF's packed map and leaves the factors). `material.set`,
+`material.create` and `material.get` return `warnings`: `kind` `usage` for texture maps imported for another use than
+their slot reads (a Color texture as `NormalMap`, color in `RoughnessMap`), `grayscaleShared` for one grayscale image in
+several of the roughness, metallic and occlusion maps whose factors let it show (each then reads the same values: a
+roughness map reads as metal). Run each warning's `fix` (`{command, parameters}`) and the warning is gone. The three
+wait for the textures they name to load (to know which are grayscale), so `editor.batch` refuses them.
 
 **Animation**: an imported model with skins or animations comes with a skeleton and clips as sub-assets; instantiated,
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,

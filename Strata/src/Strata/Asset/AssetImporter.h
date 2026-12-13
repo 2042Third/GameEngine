@@ -153,6 +153,8 @@ namespace Strata
 		ImportSettingsBuilder& Float(std::string name, float defaultValue, float min, float max);
 		// A choice among named options, stored by name.
 		ImportSettingsBuilder& Enum(std::string name, const std::vector<std::string>& choices, std::string_view defaultValue);
+		// Text.
+		ImportSettingsBuilder& String(std::string name, std::string defaultValue);
 
 		// Modifiers of the setting added last.
 		ImportSettingsBuilder& DisplayName(std::string displayName);

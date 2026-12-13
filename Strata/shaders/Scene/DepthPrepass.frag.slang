@@ -56,21 +56,21 @@ void st_Main()
 	// Sampled before the discards: a quad whose other pixels discarded has no implicit derivatives (texture levels of
 	// detail) left (Architecture.Shaders).
 	const bool masked = (material.Flags & ST_MATERIAL_ALPHA_MASK) != 0u;
+	MaterialUV uv = GetMaterialUV(material, instance, v_TexCoord, v_RelativePosition, st_FrontFacing);
 	float alpha = 1.0;
 	if (masked)
-		alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, TransformUV(material, v_TexCoord)).a;
+		alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, uv).a;
 #ifdef ST_PREPASS_SURFACE
 	float4 surface = float4(0.0, 0.0, 1.0, 0.0);
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
-		float2 uv = TransformUV(material, v_TexCoord);
-		float4 metallicRoughness = SampleMaterialTexture(material.MetallicRoughnessMap, uv);
+		MaterialMapValues maps = SampleMaterialMaps(material, uv, false);
 		float3 shadingNormal = GetShadingNormal(material, uv, v_Normal, v_Tangent, st_FrontFacing);
 		// The roughness the forward pass shades (its specular anti-aliasing, the same derivatives of the same normal), so
 		// screen-space reflections trace the lobe the surface shows.
-		float roughness = WidenRoughness(clamp(material.Roughness * metallicRoughness.g, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
+		float roughness = WidenRoughness(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
 			u_Frame.MaterialParams.z);
-		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shadingNormal))), roughness, clamp(material.Metallic * metallicRoughness.b, 0.0, 1.0));
+		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shadingNormal))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
 	}
 #ifdef ST_PREPASS_LIGHT_SURFACES
 	if ((instance.Flags & ST_INSTANCE_LIGHT_SURFACE) != 0u)

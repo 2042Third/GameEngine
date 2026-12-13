@@ -1272,6 +1272,8 @@ TEST_SUITE("Editor.Import")
 		CHECK(ModelSize::FormatLength(0.004f) == "4 mm");
 		CHECK(ModelSize::FormatLength(1.54f) == "1.54 m");
 		CHECK(ModelSize::FormatLength(12000.0f) == "12000 m");
+		CHECK(ModelSize::FormatSize(glm::vec3(0.42f, 1.54f, 0.79f)) == "42 cm x 1.54 m x 79 cm");
+		CHECK(ModelSize::FormatSizeLabeled(glm::vec3(0.42f, 1.54f, 0.79f)) == "W 42 cm, H 1.54 m, D 79 cm");
 	}
 
 	TEST_CASE("asset.import and asset.info warn about a model authored in centimetres until its import Scale fixes it")

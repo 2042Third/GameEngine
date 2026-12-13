@@ -845,6 +845,10 @@ TEST_SUITE("GPU.RenderScene")
 		const AssetHandle texture = assets.AddSolidTexture({ 200, 100, 50, 255 }, TextureFormat::RGBA8SRGB);
 		MaterialProperties textured = UnlitColor({ 1.0f, 1.0f, 1.0f, 1.0f });
 		textured.BaseColorMap = texture;
+		// A texture several maps name (a packed map) is one use.
+		textured.RoughnessMap = texture;
+		textured.MetallicMap = texture;
+		textured.OcclusionMap = texture;
 		textured.UVTiling = glm::vec2(2.0f, 1.0f);
 		const AssetHandle texturedMaterial = assets.AddMaterial(textured);
 		const AssetHandle plain = assets.AddMaterial(UnlitColor({ 0.0f, 1.0f, 0.0f, 1.0f }));

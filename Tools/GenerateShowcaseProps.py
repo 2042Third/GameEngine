@@ -1337,14 +1337,16 @@ def materials_script(tune=False):
             res = TEXTURE_SETS[scan]
             prefix = "Textures/%s/%s_" % (scan, scan)
             properties.update({"BaseColorMap": prefix + "diff_%s.jpg" % res, "NormalMap": prefix + "nor_gl_%s.jpg" % res,
-                               "MetallicRoughnessMap": prefix + "arm_%s.jpg" % res, "OcclusionMap": prefix + "arm_%s.jpg" % res,
+                               "RoughnessMap": prefix + "arm_%s.jpg" % res, "MetallicMap": prefix + "arm_%s.jpg" % res,
+                               "OcclusionMap": prefix + "arm_%s.jpg" % res,
                                "UVTiling": [round(tiling, 5), round(tiling, 5)]})
         properties.update(extra)
         tables.append((name, properties))
     # Bare steel: color, metal/roughness and relief from the generated maps over 4 m.
     tables.append(("WeatheredSteel", {
         "BaseColor": [1.0, 1.0, 1.0, 1.0], "Metallic": 1.0, "Roughness": 1.0, "NormalScale": 1.0,
-        "BaseColorMap": PROPS_DIRECTORY + "/WeatheredSteel_diff.png", "MetallicRoughnessMap": PROPS_DIRECTORY + "/WeatheredSteel_arm.png",
+        "BaseColorMap": PROPS_DIRECTORY + "/WeatheredSteel_diff.png", "RoughnessMap": PROPS_DIRECTORY + "/WeatheredSteel_arm.png",
+        "MetallicMap": PROPS_DIRECTORY + "/WeatheredSteel_arm.png",
         "NormalMap": PROPS_DIRECTORY + "/WeatheredSteel_nor_gl.png", "UVTiling": [1.0 / STEEL_TILE_METERS, 1.0 / STEEL_TILE_METERS]}))
     steps = []
     for name, properties in tables:

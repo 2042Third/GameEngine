@@ -42,8 +42,9 @@ namespace
 		}
 	};
 
-	// `scale`: the import's Scale setting.
-	SkinImport ImportModel(const std::filesystem::path& assetDirectory, const std::string& name, const std::vector<uint8_t>& file, float scale = 1.0f)
+	// `scale`: the import's Scale setting; `settings`: other settings than their defaults.
+	SkinImport ImportModel(const std::filesystem::path& assetDirectory, const std::string& name, const std::vector<uint8_t>& file, float scale = 1.0f,
+		const nlohmann::json& settings = nlohmann::json::object())
 	{
 		const std::filesystem::path path = assetDirectory / FileSystem::FromUTF8(name);
 		REQUIRE(FileSystem::WriteBytes(path, file));
@@ -55,6 +56,8 @@ namespace
 		context.AssetDirectory = assetDirectory;
 		context.Settings = importer.GetDefaultSettings(path);
 		context.Settings["Scale"] = scale;
+		for (const auto& [key, value] : settings.items())
+			context.Settings[key] = value;
 		output.Success = importer.Import(context, output.Result, &output.Error);
 		return output;
 	}
@@ -219,6 +222,53 @@ TEST_SUITE("Asset.Gltf")
 		REQUIRE(AssetDependencies::Scan(AssetType::Model, output.Result.Data, references));
 		CHECK(std::find(references.begin(), references.end(), animator.Skeleton) != references.end());
 		CHECK(std::find(references.begin(), references.end(), animator.Clip) != references.end());
+	}
+
+	TEST_CASE("Parts left out of a skinned model keep its skeleton whole and its mesh skinned")
+	{
+		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfSkinNodeFilters");
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		// A sword in the hand, as character packs ship their weapons: a rigid node under the wrist joint.
+		document["nodes"].push_back({ { "name", "Sword" }, { "mesh", 0 }, { "translation", { 0.0, 0.5, 0.0 } } });
+		document["nodes"][4]["children"] = { document["nodes"].size() - 1 };
+		const std::string text = JsonUtils::Dump(document);
+		const std::vector<uint8_t> file(text.begin(), text.end());
+		std::string error;
+		auto check = [&](const char* name, const nlohmann::json& settings, bool withSword)
+		{
+			CAPTURE(name);
+			const SkinImport output = ImportModel(assets, name, file, 1.0f, settings);
+			REQUIRE_MESSAGE(output.Success, output.Error);
+			CHECK_FALSE(HasWarningContaining(output.Result, "matches no node"));
+			// Every joint stays in the skeleton, and the arm's mesh stays bound to them.
+			const Ref<Skeleton> skeleton = ReadSubAsset<Skeleton>(output, "Skeleton");
+			CHECK(skeleton->GetJointNames() == std::vector<std::string> { "Armature", "Shoulder", "Elbow", "Wrist" });
+			const Ref<Mesh> mesh = ReadSubAsset<Mesh>(output, "Mesh/0");
+			REQUIRE(mesh->IsSkinned());
+			CHECK(mesh->GetSkinBinding()->Joints == std::vector<uint16_t> { 1, 2, 3 });
+			CHECK(output.Find("Animation/Wave"));
+			const Ref<Model> model = Model::Deserialize(output.Result.Data, &error);
+			REQUIRE_MESSAGE(model, error);
+			Scene scene;
+			const std::vector<Entity> roots = model->Instantiate(scene);
+			REQUIRE(roots.size() == 1);
+			CHECK(roots[0].HasComponent<AnimatorComponent>());
+			const Entity arm = FindByName(roots[0], "Arm");
+			REQUIRE(arm);
+			REQUIRE(arm.HasComponent<SkinComponent>());
+			CHECK(arm.GetComponent<SkinComponent>().Animator == roots[0].GetUUID());
+			// Without the sword the wrist, which only carried it, makes no entity.
+			CHECK(static_cast<bool>(FindByName(roots[0], "Sword")) == withSword);
+			CHECK(static_cast<bool>(FindByName(roots[0], "Wrist")) == withSword);
+		};
+		// The sword left out.
+		check("NoSword.gltf", { { "ExcludeNodes", "Sword" } }, false);
+		// A joint left out takes the sword under it, but stays in the skeleton the skin needs.
+		check("NoElbow.gltf", { { "ExcludeNodes", "Elbow" } }, false);
+		// Only the arm: its joints come with its skin.
+		check("ArmOnly.gltf", { { "IncludeNodes", "Arm" } }, false);
+		// Nothing left out: the wrist carries the sword.
+		check("Whole.gltf", nlohmann::json::object(), true);
 	}
 
 	TEST_CASE("Joints that carry meshes or other nodes become entities that follow their joint")

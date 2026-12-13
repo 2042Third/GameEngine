@@ -2,10 +2,12 @@
 	"Handle": "F7A0000000000004",
 	"ImportSettings": {
 		"BaseColorFactorsAreSRGB": true,
+		"ExcludeNodes": "LeftOut",
 		"GenerateLODs": true,
 		"ImportCameras": true,
 		"ImportLights": true,
 		"ImportMaterials": true,
+		"IncludeNodes": "",
 		"LODCount": 3,
 		"MaxTextureSize": 0,
 		"OptimizeMeshes": true,

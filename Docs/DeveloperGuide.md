@@ -1813,7 +1813,8 @@ registration (and the tests'), and any a module registers. They hold for every p
 - **Textures** cook to GPU block-compressed formats by default ([Docs/Architecture.md](Architecture.md), "Texture
   cooking"): `TextureImporter::ChooseFormat` picks BC7 (color, sRGB, and linear data of several channels; at
   `"Quality": "Fast"` opaque color is BC1), BC5 (normal maps), BC4 (one-channel data, marked `Grayscale`: sampled as
-  `(r, r, r, 1)`) or RGBA16F (HDR) unless the settings say `"Compression": "Uncompressed"`. BC7 is encoded by Strata's
+  `(r, r, r, 1)`; opaque data whose color channels are equal everywhere, a library's roughness map saved as RGB, is stored
+  as one channel too) or RGBA16F (HDR) unless the settings say `"Compression": "Uncompressed"`. BC7 is encoded by Strata's
   own encoder (`Asset/BC7Encoder`, written from the format's definition in `Renderer/BC7Format.h`, which the decoder
   shares; its tests compare every block it stores with the decoder), BC1, BC3, BC4 and BC5 by the vendored stb_dxt.
   Mips are filtered with a Mitchell filter; the cooked `STTX` version 2 stores the levels smallest first
@@ -4361,6 +4362,16 @@ How it works: Architecture.md, "Game UI". Only the composition root includes the
   0.01" button (`asset.setImportSettings` through the runner; its error under it), worked out again only when the asset
   manager's change or content version moves (`AssetInspectorPanel::GetModelSize`). Files dropped on the Content Browser
   report the warnings (`ContentBrowserPanel::ReportImportWarnings`: logged, a toast, the first such model inspected).
+  The line at the top shows only with such a warning; the size itself is under Scale in the import settings, at the
+  draft's Scale and with its sides named (`DrawImportedSize`: "W 2.69 m, H 2.47 m, D 2.58 m", "after Apply" while the
+  draft's Scale or parts differ from the saved ones). A glTF model's Parts: the file's nodes that draw something or hold
+  such nodes, read by `asset.modelNodes` on an I/O job (`GltfImporter::ReadNodeDocument`: a .glb's JSON chunk only, under
+  the asset manager's file lock through `MakeProjectFileReader`; then `GltfImporter::ReadNodes`) again when the asset's
+  content stamp moves, selected by the draft's `IncludeNodes` and `ExcludeNodes` (`GltfImporter::SelectNodes`, which the
+  importer uses too) when they change, drawn through `ImGuiListClipper`. A box edits the draft's Exclude Nodes by exact
+  name; names Exclude Nodes reads as patterns, and names other nodes share in either case, get none (the list would leave
+  out others). The summary counts the parts that draw, and patterns that match nothing or lists that leave every part
+  out show under it before Apply.
   A material's Asset tab shows its lit preview (`ThumbnailCache`) above
   its values; Reimport is hidden for importers that store their source directly (`StoresSourceDirectly`: native
   documents). The manual's page is `Docs/Manual/Importing.md`.
@@ -5111,7 +5122,9 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `Editor/AssetEdit` (also the asset inspector's): a saved edit writes the file and publishes the new document as the
   loaded asset at once (`AssetManagerBase::ReplaceLoadedAsset`), recording an `AssetDocumentAction` (the document's bytes
   before and after; merged by key for drags); `save: false` only previews the values in the loaded material. Such steps
-  do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved. `UVProjection` takes `Mesh`,
+  `BoxObject` or `BoxWorld` (the Inspector: Mesh, Box (Object), Box (World)); the box projections make `UVTiling` tiles
+  per meter ([Box-projected texture coordinates](#box-projected-texture-coordinates)).
 
 ### Animation commands
 
@@ -5829,8 +5842,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
   `RecordTableUploads` writes the changed records before work that reads them.
-- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned;
-  shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
+- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned,
+  box-projected; shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
   `DrawIndexedIndirectArguments` (written by the CPU into a per-renderer buffer, uploaded where they changed) are drawn
   by one `drawIndexedIndirect` per bucket where the device has `multiDrawIndirect` and `drawIndirectFirstInstance`, else
   by a direct draw per batch without state changes (`SceneRendererSpecification::IndirectMode`, `PerDraw` to force it).
@@ -5912,8 +5925,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   local buckets, and the feedback is packed after the last batch's counting). Their draw slots are bounded by the records
   of the meshes within each light's range (the CPU's sphere query per drawn light); `SceneRendererGPUStats::
   LocalShadowInstances` and `LocalShadowDraws` count what they drew (`Tests::DrawnCounts`), with no occlusion phases.
-- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided and
-  alpha-masked materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
+- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided,
+  alpha-masked and box-projected materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
   and gives each a dense index; a bucket's draw slots are its arena's LOD records among the meshes the CPU's marks found
   (storage for those of every loaded mesh). Buffers grow
   with the scene (`EnsureCullBuffers`); `SceneRendererGPUStats::Overflow` counts instances there was no room for (0
@@ -5928,7 +5941,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first), and everything else positioned is uploaded relative to the camera, the subtraction done in double on the CPU:
   light positions (`LightData::PositionRange`), the clusters' light bounds, debug lines, world-space text, world-space
   canvases (overlay passes get the relative `SceneOverlayFrame::ViewProjection` and `CameraPosition`), the cascades'
-  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`). A new shader or upload of
+  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`), box-world materials' place
+  in their tiles (`MaterialGPU::GetBoxWorldOffset`, [Box-projected texture coordinates](#box-projected-texture-coordinates)).
+  A new shader or upload of
   positions follows the same rule; `InstanceData` stays world space and 64 bytes. The GPU's culling tests relative bounds
   against relative planes; the CPU's (`SpatialIndex`) and the screen-size and LOD measures stay in world space, the same
   on both paths. `GPU.SceneRenderer.CameraRelative` renders a scene 20 and 100 km from the origin against the origin's,
@@ -6962,7 +6977,8 @@ probe-field levels and local lights follow.
   detail. Materials reach the voxels as the CPU's means (`RenderData::GIMaterial`: the diffuse albedo
   `BaseColor * (1 - Metallic)` times the base color map's mean, the emission times the emissive map's mean,
   `Texture::GetLinearMean` of the map's smallest level), so no compute pass reads bindless textures and streaming never
-  changes a voxel. Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
+  changes a voxel; a material's UV projection does not change its means ([Box-projected texture
+  coordinates](#box-projected-texture-coordinates)). Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
   missing any part (past the 256th, past its instances, or cut off by a frame's limits) is voxelized open.
 - **Voxelization** (`GPU.RadianceCascades`, `Include/Voxelize.slang`; per batch: the scratch cleared,
   `GI/VoxelTriangles`, `VoxelTiles` dispatched indirectly, `VoxelFill`, `VoxelFinalize`, with explicit UAV barriers
@@ -8781,15 +8797,130 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   must do the same. The flat normal (`Renderer::GetFlatNormalTexture`, what a material without a normal map reads) is
   (0.5, 0.5, 1) exactly, in half floats: in 8 bits 0.5 is 128/255, which tilted every such surface by 0.3 degrees and turned
   a mirror's reflected rays by twice that (Strata 0.7.0; the surface target case of `GPU.SceneRenderer.Materials` checks it).
-- A material has nine maps (`MaterialGPU::GetTextureMaps`, `c_TextureMapCount`, the order `MaterialGPU::Build` resolves
-  them in): base color, metallic-roughness, normal, occlusion, emission, the clear coat's strength (R), roughness (G) and
-  normal, and transmission (R). A list of a material's maps (`Material::GetTextureHandles`, `RenderSceneGPU`'s reverse
-  index, the material editor's usage warnings in `AssetEdit::FindTextureUsageMismatches`) takes a new one in every place.
-  `RenderData::MaterialData` (144 bytes, `Include/Scene.slang`) holds the clear coat's strength and roughness, the
+- A material has ten maps (`MaterialGPU::GetTextureMaps`, `c_TextureMapCount`, the order `MaterialGPU::Build` resolves
+  them in): base color, roughness, metallic, normal, occlusion, emission, the clear coat's strength (R), roughness (G) and
+  normal, and transmission (R). A list of a material's maps (`Material::GetTextureHandles`, which lists each texture
+  once, `RenderSceneGPU`'s reverse index, the material editor's usage warnings in `AssetEdit::FindTextureUsageMismatches`)
+  takes a new one in every place.
+- Roughness, metallic and occlusion each read one channel of their own map (`MaterialChannel`; defaults G, B and R, glTF's
+  packing, so a packed metallic-roughness, ARM or ORM map given to each slot reads right and a grayscale map reads alike in
+  any channel). `RenderData::MaterialData::MapChannels` holds the three channels (`c_Material*ChannelShift`).
+  `SampleMaterialMaps` (`Include/MaterialTextures.slang`) is the one read of them, for the forward pass and the prepass's
+  surface target: it samples a texture two of the maps name once (the white texture of missing maps included), so only
+  materials with separate maps pay for more samples. Material format version 2 has no packed slot: version 1's
+  `MetallicRoughnessMap` reads as one texture in `RoughnessMap` and `MetallicMap`, and `material.create`/`set` still accept
+  the name for that, as version 1 read it: it sets both maps and their channels G and B and leaves the factors alone. A
+  roughness or metallic map given to a material without one sets its factor to 1 unless the factor is given too
+  (`AssetEdit::BuildMaterialDocument`: the map's values as they are, as Blender reads a linked input), and clearing the map
+  puts a factor of exactly 1 back to its default (Roughness 0.5, Metallic 0), as unlinking does there. One grayscale
+  texture in several of the three maps whose factors let it show (Metallic 0 shows no metal whatever the map holds; unlit
+  materials read none) is flagged (`AssetEdit::FindGrayscaleSharedMaps`, kind `grayscaleShared`, in the commands' answers
+  and the Inspector, with a line above the properties saying under which rows), with a fix
+  (`AssetEdit::MakeGrayscaleSharedFix`) that keeps it in the map its name's suffix says it holds and puts a factor of 1
+  behind the maps it clears back to its default. Whether a texture is grayscale is known once it is loaded, so the commands
+  wait for it (deferred, so `editor.batch` refuses them; handles the project does not know, and textures that fail, are not
+  waited for). Extraction
+  resolves and streams a texture several maps name once (`SceneRenderer::ResolveMaterialTextures`).
+- `RenderData::MaterialData` (160 bytes, `Include/Scene.slang`) holds the clear coat's strength and roughness, the
   transmission, `IOR`, `Thickness` and the volume's absorption per world unit (`MaterialGPU::GetAbsorption`: Beer's law
   from `AttenuationColor` and `AttenuationDistance`, 0 for none); its flags `c_MaterialClearcoat` (16) and
   `c_MaterialTransmissive` (32) are set for lit materials whose `Clearcoat` or `Transmission` is above 0. New `.stmat`
-  keys keep format version 1: they have defaults, and 0.5.0's reader only warns on keys it does not know.
+  keys with defaults keep the format version (an older reader only warns on keys it does not know); a key whose meaning
+  changes raises it, with the old form read as before.
+
+### Box-projected texture coordinates
+
+- A material's `UVProjection` (`MaterialUVProjection`) is `Mesh` (the mesh's texture coordinates, the default),
+  `BoxObject` or `BoxWorld`. With a box projection `UVTiling` is tiles per meter. It raised the material format to
+  version 3 (versions 1 and 2 read as `Mesh`), although new keys with defaults usually keep the version: an older reader
+  ignoring the key would draw a box-projected material with the mesh's coordinates and a tiling meant per meter, so the
+  same file would look different, and the version makes it refuse instead. The Manual's [Materials](Manual/Materials.md) says what each is for. `MaterialGPU::Build` sets
+  `c_MaterialBoxObject` (64) or `c_MaterialBoxWorld` (128) in `MaterialData::Flags`, and `MaterialGPU::GetFlags` sets
+  the culling flag `c_CullMaterialBoxProjected`.
+- **One projection function.** `GetMaterialUV` (`Include/MaterialTextures.slang`) is the one place a pixel's texture
+  coordinates come from, in every pass that samples materials: the forward pass, the prepass (alpha and surface target;
+  entity ids come from it), the alpha-masked shadow casters (`ShadowMask.frag`, cascades and local lights; `ShadowMesh.vert`
+  passes the camera-relative position) and both draw paths, which run the same shaders. It returns a `MaterialUV` (the
+  coordinates, their screen derivatives, the box face's tangent and whether it is a box); `SampleMaterialTexture`,
+  `SampleMaterialMaps`, `GetMappedNormal` and `GetShadingNormal` take it. A new pass that samples materials calls it;
+  one that reads a mesh's texture coordinates for anything else does not.
+- **No cost for Mesh.** Box-projected draws get pipelines of their own: `PipelineKey::BoxProjected` (from
+  `SceneDrawBatch::BoxProjected`, the CPU's sort key bit `SceneDrawKey::c_BoxProjectedShift`, or the GPU-driven buckets' box
+  bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`, which double the
+  bucket slots, `c_CullBuckets` 1472) takes the pixel shader's
+  specialization (`SceneRenderer::GetBoxSpecialization`), which sets the specialization constant `c_BoxProjectedDraws`.
+  Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
+  code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
+  others run no pixel shader), and scenes without box-projected materials make no box buckets
+  (`RenderSceneGPU::HasBoxProjectedMaterials`). The CPU's sort key puts the box bit with the pipeline state, above the
+  mesh (`SceneDrawKey`: skinned, box, mesh, submesh, LOD, material), so `DrawBuckets` binds each state once per pass
+  however box and mesh materials mix over meshes. The Release A/B measured why: with the box's code in the same shader
+  behind a branch on the material, Mesh materials lost 2 to 6% of the opaque pass, though their instructions were the
+  same. With the specialization a Mesh scene draws the same bits (an identity scene's hash, both paths) and its frame takes
+  the GPU time it took before box projections within 1% (400 textured cubes, both paths, near and far; the opaque pass
+  moves by -2 to +3% between builds of the same shaders); `GPU.Cull` takes 1 to 2 microseconds more in some Mesh-only
+  scenes. A scene that loads a box material, drawn or not, makes the GPU-driven path's box buckets, whose empty draws cost
+  the prepass about 1.6 microseconds at 400 cubes (frame +0.5%). Box-projected cubes cost 4 to 9% of the opaque pass
+  there, 1.5 to 2.5% of the frame (A/B 2 of stream M1b). A new pass that samples materials sets `BoxProjected` in its
+  pipeline keys.
+- **The box.** The face comes from the dominant axis of the **geometric** normal (`cross(ddx, ddy)` of the
+  camera-relative position, turned to the triangle's own front by `SV_IsFrontFace`), never the shading normal, so smoothed normals
+  cannot split a flat face; ties go to Y, then X, then Z by a margin of 1e-3. Each face lays the texture as
+  `MeshFactory::CreateCube` lays its own coordinates (+Z: right +X, up +Y; the others turned to match), so Box object on
+  the built-in cube reads exactly its mesh coordinates and no face is mirrored. The tangent for normal maps is the face's
+  right axis with a bitangent sign of -1, the cube's own frame: a normal-mapped box shades every face alike, and as with
+  Mesh. Box object works in the instance's axes scaled to meters (the world matrix's columns over their lengths; a
+  mirrored instance's X axis is negated back, so it stays upright), centered on the instance's origin, so it moves with
+  the entity and keeps its size when scaled; resizing from one side moves the origin, so the texture shifts by half the
+  drag (the Manual sends static blockout to Box world). Box world works in world axes from the world's origin: tile
+  edges lie on whole multiples of 1/tiling, so blocks snapped to the grid start on a tile edge. Posed skinned instances
+  (`ST_SKINNED`, `RenderProxyFlags::Skinned`: an animator gives them a palette) read their mesh coordinates whatever the
+  projection, since a box would slide over a bending body; a skinned mesh without an animator draws as a static mesh,
+  projection included. Facing is the triangle's own in every pass: the rect lights' back-face shadow views
+  (`Pass::LocalShadowBack*`) cull the front faces rather than turn the winding round, so `SV_IsFrontFace` and the box's
+  face stay those of the view, and an alpha-masked box caster cuts its holes in both views where it does on screen.
+- **Mips.** Box coordinates are sampled with `SampleGrad` and the derivatives of the chosen face's coordinates
+  (`SampleMaterialTextureGrad`), so the level does not jump where the face changes (implicit derivatives would span two
+  faces there). Mesh materials keep the implicit `Sample` call.
+- **World precision.** Box world needs world positions, which shaders do not have (camera-relative rule). The coordinate
+  is split: the camera's place in its tiles, `frac(camera * tiling)` per axis, worked out in double on the CPU
+  (`MaterialGPU::GetBoxWorldOffset`; a whole number of tiles drops out), plus the camera-relative position's tiles in
+  float. A point 20 km out lands within a thousandth of a texel of where it does at the origin (`Renderer.Material`'s
+  case checks the float sum against double; the same sum with the camera's tiles in float misses by texels). The offsets
+  are per renderer, since renderers of other cameras share the render scene's GPU copy: `RenderSceneGPU` lists the
+  box-world material slots (`GetBoxWorldSlots`; `MaterialData::ProjectionIndex` is a material's entry, entries are reused),
+  and `SceneRenderer::UploadBoxWorldOffsets` writes a `float4` per entry (`u_BoxWorldOffsets`, scene layout `t66`) after
+  the frame constants, only when one changed.
+- **Streaming and the other consumers.** Box coordinates are in meters, so the texture streamer measures box-projected,
+  non-skinned users by their world pixels (`UVPixels = worldPixels`, the tiling applied as with Mesh), on the CPU
+  (`SceneRendererExtraction`) and in `Cull.comp` alike. The GI voxels read the CPU's means of a material's maps (Global
+  illumination), which no projection changes. A projection change rebuilds the material in the GPU copy, which moves
+  `TablesVersion`, the version the sun's and the local lights' shadow caches compare: alpha-masked casters are drawn
+  again with the new projection. Thumbnails and previews of box-projected materials show them on a block two tiles wide
+  (`ThumbnailCache::GetMaterialPreviewShape`; clamped to 0.05 to 50 m), since the box's seams cut a sphere into six
+  patches (`ThumbnailCache::c_Version` 12).
+- **Defaults.** The Create menu's Cube and Plane (`SceneHierarchyPanel`'s block presets) draw the built-in blockout
+  material (`BuiltinAssets::BlockoutMaterial`, `Renderer/BlockoutMaterial`: a 128 x 128 sRGB grid of meters with
+  quarter lines, `BlockoutGridTexture`, laid by Box object at a tile per meter), so blocks show their size in meters; other
+  shapes keep the default material. A material starts with `Mesh` (`material.create` without `UVProjection`, the Content
+  Browser's New Material). The Inspector's New Material (`InspectorPanel::DrawMaterialSection`) passes `BoxObject` when every selected
+  entity draws the built-in cube or plane (the blocks the Create menu makes), and nothing for other meshes: round shapes
+  keep their own coordinates, since the box's seams show where a surface curves. The Wedge, when it lands, joins the
+  blocks there.
+- **Tests:** `GPU.SceneRenderer.BoxProjection`: the built-in cube's six faces in Box object equal to its mesh
+  coordinates and upright, mirrored instances too; a 1 m cube and a 4 x 1 x 1 box showing tiles of the same size on both
+  paths; Box world continuing across two boxes exactly as over one, both paths equal; Box world at the origin equal to
+  Box object there (every axis's offset), still as the camera moves, per renderer; a box-world scene 20 km out equal to
+  the origin's; mip levels picked from the face's own derivatives, as with Mesh, facing and turned; a normal-mapped box
+  lit from the side shading every face alike and as with Mesh; alpha-masked boxes cutting out alike in the view, the
+  entity ids and the selection outline, blended ones keeping their tiles; alpha-masked sun and spot shadows following
+  the projection, the caches drawn again when it changes, on both paths; a rect light's front and back shadow views of a
+  masked box caster equal to the mesh projection's; streaming by world pixels on the CPU and in the GPU's feedback;
+  posed skinned meshes keeping their coordinates; box-projected draws apart from mesh-projected ones of the same mesh on
+  both paths, their opaque shadow casters together, and one state each over many meshes on the CPU path.
+  `GPU.RenderSceneGPU`'s box-world entries (taken, given back, reused), `Renderer.Material` (the document, the flags,
+  the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
+  material, and the feature project's Box object wall and Box world steps.
 
 ### Overlays
 

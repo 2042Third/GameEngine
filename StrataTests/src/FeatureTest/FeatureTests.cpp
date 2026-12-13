@@ -11,11 +11,14 @@
 #include "Strata/Core/SaveFiles.h"
 #include "Strata/Core/SettingsRegistry.h"
 #include "Strata/Reflection/ComponentRegistry.h"
+#include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Runtime/GameGraphicsService.h"
 #include "Strata/Runtime/GameWindowService.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
+#include "Strata/Scene/Prefab.h"
+#include "Strata/Scene/Scene.h"
 #include "Strata/Scripting/ScriptHostAPI.h"
 #include "Strata/Scripting/ScriptValue.h"
 #include "Strata/Scripting/ScriptingComponents.h"
@@ -35,12 +38,15 @@
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -132,7 +138,8 @@ TEST_SUITE("FeatureTest")
 		// The textures cook to the formats their usage gives with default settings: block-compressed color, normal map and
 		// one-channel (grayscale) data, half-float HDR.
 		const std::pair<std::string, TextureFormat> textures[] = { { "Textures/Checker.png", TextureFormat::BC7SRGB },
-			{ "Textures/Bumps_normal.png", TextureFormat::BC5 }, { "Textures/Roughness.png", TextureFormat::BC4 }, { "Textures/Sky.hdr", TextureFormat::RGBA16F } };
+			{ "Textures/Bumps_normal.png", TextureFormat::BC5 }, { "Textures/Roughness.png", TextureFormat::BC4 }, { "Textures/Packed_mask.png", TextureFormat::BC7 },
+			{ "Textures/Sky.hdr", TextureFormat::RGBA16F } };
 		for (const auto& [path, format] : textures)
 		{
 			INFO("Texture ", path);
@@ -141,6 +148,106 @@ TEST_SUITE("FeatureTest")
 			CHECK(texture->GetSpecification().Format == format);
 			CHECK(texture->GetSpecification().Grayscale == (format == TextureFormat::BC4));
 		}
+
+		// The materials read separate maps with their channels and a specular level; the light panel's document is version 1,
+		// as older projects have them, whose packed map reads as the roughness and metallic maps. The others are written as
+		// the engine writes them (every property: a property added later is written into them on purpose).
+		const AssetHandle mask = manager->FindAssetByPath("Textures/Packed_mask.png");
+		REQUIRE(mask.IsValid());
+		const Ref<Material> ground = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath("Materials/Feature.stmat")));
+		REQUIRE(ground);
+		CHECK(ground->GetProperties().RoughnessMap == manager->FindAssetByPath("Textures/Roughness.png"));
+		CHECK(ground->GetProperties().MetallicMap == mask);
+		CHECK(ground->GetProperties().MetallicChannel == MaterialChannel::R);
+		CHECK(ground->GetProperties().OcclusionMap == mask);
+		CHECK(ground->GetProperties().OcclusionChannel == MaterialChannel::G);
+		CHECK(ground->GetProperties().Specular == 0.8f);
+		// The ground tiles over its mesh's coordinates; the box-projected copies lay the same textures half a tile per meter, in the
+		// wall's own axes (with a normal map) and in the world's (the step and the block beside it continue one pattern).
+		CHECK(ground->GetProperties().UVProjection == MaterialUVProjection::Mesh);
+		CHECK(ground->GetProperties().UVTiling == glm::vec2(10.0f));
+		for (const auto& [path, projection] : { std::pair<const char*, MaterialUVProjection> { "Materials/FeatureBoxObject.stmat", MaterialUVProjection::BoxObject },
+			{ "Materials/FeatureBoxWorld.stmat", MaterialUVProjection::BoxWorld } })
+		{
+			INFO("Material ", path);
+			const Ref<Material> box = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath(path)));
+			REQUIRE(box);
+			CHECK(box->GetProperties().UVProjection == projection);
+			CHECK(box->GetProperties().UVTiling == glm::vec2(0.5f));
+			CHECK(box->GetProperties().NormalMap == ground->GetProperties().NormalMap);
+		}
+		const Ref<Material> panel = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath("Materials/FeatureLightPanel.stmat")));
+		REQUIRE(panel);
+		CHECK(panel->GetProperties().RoughnessMap == mask);
+		CHECK(panel->GetProperties().MetallicMap == mask);
+		CHECK(panel->GetProperties().RoughnessChannel == MaterialChannel::G);
+		CHECK(panel->GetProperties().MetallicChannel == MaterialChannel::B);
+		// The same values (the engine writes floats in their shortest form: 1 for 1.0, 0.7 for 0.7f).
+		std::function<bool(const nlohmann::json&, const nlohmann::json&)> sameDocument = [&](const nlohmann::json& a, const nlohmann::json& b)
+		{
+			if (a.is_number() && b.is_number())
+				return std::abs(a.get<double>() - b.get<double>()) <= 1e-6;
+			if (a.type() != b.type() || a.size() != b.size())
+				return false;
+			if (a.is_object())
+				return std::all_of(a.items().begin(), a.items().end(), [&](const auto& item) { return b.contains(item.key()) && sameDocument(item.value(), b[item.key()]); });
+			if (a.is_array())
+			{
+				for (size_t index = 0; index < a.size(); index++)
+				{
+					if (!sameDocument(a[index], b[index]))
+						return false;
+				}
+				return true;
+			}
+			return a == b;
+		};
+		for (const AssetMetadata& metadata : manager->GetAllMetadata())
+		{
+			if (metadata.Type != AssetType::Material || metadata.IsBuiltin() || metadata.IsSubAsset() || metadata.Path == "Materials/FeatureLightPanel.stmat")
+				continue;
+			INFO("Material ", metadata.Path);
+			const std::optional<std::string> committed = FileSystem::ReadText(GetFeatureProjectSourceDirectory() / "Assets" / FileSystem::FromUTF8(metadata.Path));
+			REQUIRE(committed.has_value());
+			const std::optional<nlohmann::json> document = JsonUtils::Parse(*committed);
+			REQUIRE(document.has_value());
+			const Ref<Material> material = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(metadata.Handle));
+			REQUIRE(material);
+			INFO("Written by the engine: ", JsonUtils::Dump(material->Serialize(), 1, '\t'));
+			CHECK(sameDocument(*document, material->Serialize()));
+		}
+
+		// The platform's import leaves out the node its .meta's Exclude Nodes names, and takes the specular level of its
+		// KHR_materials_specular.
+		const AssetHandle platform = manager->FindAssetByPath("Models/Platform.gltf");
+		const Ref<Model> model = std::dynamic_pointer_cast<Model>(manager->LoadAssetSync(platform));
+		REQUIRE(model);
+		Scene scene;
+		const std::vector<Entity> roots = model->Instantiate(scene);
+		std::set<std::string> names;
+		for (const Entity root : roots)
+		{
+			std::vector<Entity> stack = { root };
+			while (!stack.empty())
+			{
+				const Entity entity = stack.back();
+				stack.pop_back();
+				names.insert(entity.GetName());
+				for (const Entity child : entity.GetChildren())
+					stack.push_back(child);
+			}
+		}
+		CHECK(names.contains("Beacon"));
+		CHECK_FALSE(names.contains("LeftOut"));
+		bool specularLevel = false;
+		for (const AssetMetadata& metadata : manager->GetAllMetadata())
+		{
+			if (metadata.Type != AssetType::Material || metadata.Parent != platform)
+				continue;
+			const Ref<Material> material = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(metadata.Handle));
+			specularLevel = specularLevel || (material && material->GetProperties().Specular == 0.5f);
+		}
+		CHECK(specularLevel);
 	}
 
 #if ST_WITH_ANIMATION

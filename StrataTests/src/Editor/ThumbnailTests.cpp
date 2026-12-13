@@ -7,6 +7,7 @@
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/TextureImporter.h>
+#include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Audio/AudioClip.h>
 #include <Strata/Audio/AudioEngine.h>
 #include <Strata/Core/FileSystem.h>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <thread>
@@ -160,6 +162,33 @@ TEST_SUITE("Editor.Thumbnails")
 		error.clear();
 		CHECK_FALSE(ThumbnailCache::MakeTextureThumbnail(*header, &error));
 		CHECK_FALSE(error.empty());
+	}
+
+	TEST_CASE("Box-projected materials are shown on a block about two tiles wide, mesh-projected ones on the sphere")
+	{
+		MaterialProperties properties;
+		ThumbnailCache::MaterialPreviewShape shape = ThumbnailCache::GetMaterialPreviewShape(properties);
+		CHECK(shape.Mesh == BuiltinAssets::SphereMesh);
+		CHECK(shape.Size == 1.0f);
+		// Tiles per meter: the denser axis decides, whatever its sign.
+		properties.UVProjection = MaterialUVProjection::BoxObject;
+		properties.UVTiling = glm::vec2(0.5f, -0.25f);
+		shape = ThumbnailCache::GetMaterialPreviewShape(properties);
+		CHECK(shape.Mesh == BuiltinAssets::CubeMesh);
+		CHECK(shape.Size == doctest::Approx(4.0f));
+		properties.UVProjection = MaterialUVProjection::BoxWorld;
+		properties.UVTiling = glm::vec2(1.0f, 4.0f);
+		CHECK(ThumbnailCache::GetMaterialPreviewShape(properties).Size == doctest::Approx(0.5f));
+		// Tilings that would make no block or an enormous one stay within bounds.
+		for (const float tiling : { 0.0f, 1e-6f, 1e6f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+		{
+			CAPTURE(tiling);
+			properties.UVTiling = glm::vec2(tiling);
+			shape = ThumbnailCache::GetMaterialPreviewShape(properties);
+			CHECK(shape.Mesh == BuiltinAssets::CubeMesh);
+			CHECK(shape.Size >= 0.05f);
+			CHECK(shape.Size <= 50.0f);
+		}
 	}
 
 	TEST_CASE("Only textures, materials, meshes, models and prefabs get thumbnails")

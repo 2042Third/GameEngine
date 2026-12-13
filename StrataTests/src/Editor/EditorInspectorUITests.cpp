@@ -614,18 +614,98 @@ TEST_SUITE("Editor.UI.Daily.ImportSize")
 		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport").has_value());
 
 		REQUIRE(editor.Click("AssetInspector.Model.ApplyScale"));
+		// A size that looks right is shown only under Scale, without the warning's line at the top.
 		const bool resized = Tests::WaitUntil([&]()
 		{
+			UI::ItemProbe::Clear();
 			editor.Frames(1);
-			const std::optional<UI::ItemProbe::Item> size = UI::ItemProbe::Find("AssetInspector.Model.Size");
-			return size && size->Text.find("1.8 m") != std::string::npos;
+			const std::optional<UI::ItemProbe::Item> size = UI::ItemProbe::Find("AssetInspector.Import.Size");
+			return size && size->Text == "W 60 cm, H 1.8 m, D 40 cm" && !UI::ItemProbe::Find("AssetInspector.Model.Size");
 		}, std::chrono::seconds(30));
-		const std::optional<UI::ItemProbe::Item> shown = UI::ItemProbe::Find("AssetInspector.Model.Size");
+		const std::optional<UI::ItemProbe::Item> shown = UI::ItemProbe::Find("AssetInspector.Import.Size");
 		INFO((shown ? shown->Text : std::string("no size")));
 		INFO(editor.Run("asset.info", { { "asset", imported["asset"] } }).dump());
 		REQUIRE(resized);
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Model.SizeWarning").has_value());
 		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["Scale"].get<double>() == doctest::Approx(0.01));
+	}
+
+	TEST_CASE("A model's import settings show its size under Scale and list its parts, whose check boxes leave them out")
+	{
+		// Tall enough for the Asset tab's Apply under the settings and the parts.
+		ImGuiHarness::Specification specification;
+		specification.DisplaySize = ImVec2(1600.0f, 2400.0f);
+		InspectorEditor editor(specification);
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("InspectorModelParts");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		REQUIRE(FileSystem::WriteBytes(root / "Figure.glb", Tests::CreateArmedFigureGlb()));
+		const nlohmann::json imported = editor.Run("asset.import", { { "file", FileSystem::ToUTF8(root / "Figure.glb") } });
+		const AssetHandle model = *UUIDFromJson(imported["asset"]);
+		editor.Context().SetInspectedAsset(model);
+		auto waitForText = [&](const char* probe, std::string_view text)
+		{
+			return Tests::WaitUntil([&]()
+			{
+				editor.Frames(1);
+				const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(probe);
+				return item && item->Text.find(text) != std::string::npos;
+			}, std::chrono::seconds(30));
+		};
+		REQUIRE(waitForText("AssetInspector.Import.Size", "W 7 m, H 2 m, D 1 m"));
+		REQUIRE(waitForText("AssetInspector.Parts.Sword", "Imported"));
+		CHECK(editor.Probe("AssetInspector.Import.Size").Text == "W 7 m, H 2 m, D 1 m");
+		CHECK(editor.Probe("AssetInspector.Parts.Round_Shield").Text == "Imported");
+		CHECK(editor.Probe("AssetInspector.Parts.Hand").Text == "Imported");
+		// Parts are what draws: the hand, a folder, is a row but no part.
+		CHECK(editor.Probe("AssetInspector.Parts").Text == "3 of 3");
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Parts.Problems").has_value());
+
+		// Clearing the sword edits the draft's Exclude Nodes; the size says it changes after Apply, which imports the model
+		// without it.
+		REQUIRE(editor.Click("AssetInspector.Parts.Sword"));
+		editor.Frames(2);
+		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Left out");
+		CHECK(editor.Probe("AssetInspector.Parts").Text == "2 of 3");
+		CHECK(editor.Probe("AssetInspector.Import.Size").Text == "W 7 m, H 2 m, D 1 m (parts: after Apply)");
+		CHECK(editor.Probe("AssetInspector.Apply").Enabled);
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		const bool applied = waitForText("AssetInspector.Import.Size", "W 4 m, H 2 m, D 1 m");
+		const std::optional<UI::ItemProbe::Item> size = UI::ItemProbe::Find("AssetInspector.Import.Size");
+		INFO((size ? size->Text : std::string("no size")));
+		INFO(editor.Run("asset.info", { { "asset", imported["asset"] } }).dump());
+		REQUIRE(applied);
+		CHECK(editor.Run("asset.info", { { "asset", imported["asset"] }, { "bounds", false } })["importSettings"]["ExcludeNodes"] == "Sword");
+		CHECK(editor.Probe("AssetInspector.Import.Size").Text == "W 4 m, H 2 m, D 1 m");
+		// Checking it again takes it out of the list.
+		REQUIRE(waitForText("AssetInspector.Parts.Sword", "Left out"));
+		REQUIRE(editor.Click("AssetInspector.Parts.Sword"));
+		editor.Frames(2);
+		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Imported");
+		REQUIRE(editor.Click("AssetInspector.Revert"));
+		editor.Frames(2);
+		CHECK(editor.Probe("AssetInspector.Parts.Sword").Text == "Left out");
+
+		// A pattern that matches nothing (a typo) shows before Apply; so do lists that leave nothing to draw.
+		editor.Run("asset.setImportSettings", { { "asset", imported["asset"] }, { "settings", { { "ExcludeNodes", "Sword, *_Sheild" } } } });
+		REQUIRE(waitForText("AssetInspector.Parts.Problems", "\"*_Sheild\" matches no part"));
+		editor.Run("asset.setImportSettings", { { "asset", imported["asset"] }, { "settings", { { "ExcludeNodes", "Knight" } } } });
+		REQUIRE(waitForText("AssetInspector.Parts.Problems", "the model would be empty"));
+		CHECK(editor.Probe("AssetInspector.Parts").Text == "0 of 3");
+
+		// A name Exclude Nodes would read as a pattern has no check box to clear: it would leave out other parts. Nor has a
+		// name other nodes share, in either case: Exclude Nodes would leave them all out.
+		const nlohmann::json gemNodes = nlohmann::json::array({ { { "name", "Gem*" }, { "mesh", 0 } }, { { "name", "Gem2" }, { "mesh", 0 } },
+			{ { "name", "Ruby" }, { "mesh", 0 } }, { { "name", "RUBY" }, { "mesh", 0 } } });
+		REQUIRE(FileSystem::WriteBytes(root / "Gems.glb", Tests::CreateBoxGlb(glm::vec3(1.0f), "Gems", gemNodes, nlohmann::json::array({ 0, 1, 2, 3 }))));
+		const nlohmann::json gems = editor.Run("asset.import", { { "file", FileSystem::ToUTF8(root / "Gems.glb") } });
+		editor.Context().SetInspectedAsset(*UUIDFromJson(gems["asset"]));
+		REQUIRE(waitForText("AssetInspector.Parts.Gem2", "Imported"));
+		CHECK(editor.Probe("AssetInspector.Parts.Gem2").Enabled);
+		CHECK(editor.Probe("AssetInspector.Parts.Gem*").Text == "Imported");
+		CHECK_FALSE(editor.Probe("AssetInspector.Parts.Gem*").Enabled);
+		CHECK(editor.Probe("AssetInspector.Parts.Ruby").Text == "Imported");
+		CHECK_FALSE(editor.Probe("AssetInspector.Parts.Ruby").Enabled);
+		CHECK_FALSE(editor.Probe("AssetInspector.Parts.RUBY").Enabled);
 	}
 
 	TEST_CASE("A model dropped on the Content Browser whose size looks wrong is logged, toasted and shown in the Asset tab")

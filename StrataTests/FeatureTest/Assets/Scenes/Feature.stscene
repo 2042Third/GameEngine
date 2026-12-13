@@ -5857,6 +5857,96 @@
 					}
 				},
 				"ID": "F7E000000000006A"
+			},
+			{
+				"Components": {
+					"MeshRenderer": {
+						"Material": "F7A0000000000016",
+						"Mesh": "0000000000000001"
+					},
+					"Name": {
+						"Name": "Box Object Wall"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							4,
+							2,
+							0.3
+						],
+						"Translation": [
+							7,
+							1,
+							-9.5
+						]
+					}
+				},
+				"ID": "F7E000000000006B"
+			},
+			{
+				"Components": {
+					"MeshRenderer": {
+						"Material": "F7A0000000000017",
+						"Mesh": "0000000000000001"
+					},
+					"Name": {
+						"Name": "Box World Step"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							0.5,
+							1
+						],
+						"Translation": [
+							3.5,
+							0.25,
+							-9.5
+						]
+					}
+				},
+				"ID": "F7E000000000006C"
+			},
+			{
+				"Components": {
+					"MeshRenderer": {
+						"Material": "F7A0000000000017",
+						"Mesh": "0000000000000001"
+					},
+					"Name": {
+						"Name": "Box World Block"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							4.5,
+							0.5,
+							-9.5
+						]
+					}
+				},
+				"ID": "F7E000000000006D"
 			}
 		],
 		"Name": "Feature",

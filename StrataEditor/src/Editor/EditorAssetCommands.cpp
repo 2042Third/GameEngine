@@ -13,7 +13,9 @@
 
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -22,6 +24,7 @@
 #include <Strata/Scene/PrefabInstances.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,8 +37,55 @@ namespace Strata
 	namespace
 	{
 
-		// Frames asset.info waits for what an asset draws to load before it answers with boundsPending: about five seconds.
+		// Frames asset.info waits for what an asset draws to load before it answers with boundsPending, and the material commands
+		// for the textures their warnings look at: about five seconds.
 		constexpr int c_MaxBoundsFrames = 300;
+
+		// The answer of a material command with the material's warnings: textures whose import usage does not fit their map
+		// (AssetEdit::FindTextureUsageMismatches) and grayscale textures in several of its roughness, metallic and occlusion
+		// maps (AssetEdit::FindGrayscaleSharedMaps). That a texture is grayscale is known once it is loaded: the answer waits
+		// for those the check requested, at most c_MaxBoundsFrames frames, then answers with "warningsPending": true (also when
+		// the project closes meanwhile: an edit the command made is saved by then).
+		EditorCommandResult AnswerWithMaterialWarnings(EditorContext& context, AssetHandle material, const MaterialProperties& properties, nlohmann::json result)
+		{
+			auto finish = [material](EditorContext& context, const MaterialProperties& properties, nlohmann::json result, bool pending)
+			{
+				nlohmann::json warnings = AssetEdit::DescribeTextureUsageMismatches(context, AssetEdit::FindTextureUsageMismatches(context, properties));
+				if (EditorAssetManager* assets = context.GetAssetManager())
+				{
+					for (nlohmann::json& warning : AssetEdit::DescribeGrayscaleSharedMaps(context, material, AssetEdit::FindGrayscaleSharedMaps(*assets, properties).Maps))
+						warnings.push_back(std::move(warning));
+				}
+				result["warnings"] = std::move(warnings);
+				if (pending)
+					result["warningsPending"] = true;
+				return EditorCommandResult::Ok(std::move(result));
+			};
+			EditorAssetManager* assets = context.GetAssetManager();
+			std::vector<AssetHandle> pending = assets ? AssetEdit::FindGrayscaleSharedMaps(*assets, properties).Pending : std::vector<AssetHandle> {};
+			if (pending.empty())
+				return finish(context, properties, std::move(result), false);
+			return EditorCommandResult::Defer([finish, properties, result = std::move(result), pending = std::move(pending), frames = 0](EditorContext& context) mutable
+				-> std::optional<EditorCommandResult>
+			{
+				EditorAssetManager* assets = context.GetAssetManager();
+				if (!assets)
+				{
+					// What material.set and material.create changed is saved: only the warnings are not known.
+					result["warnings"] = nlohmann::json::array();
+					result["warningsPending"] = true;
+					return EditorCommandResult::Ok(std::move(result));
+				}
+				const bool loading = std::any_of(pending.begin(), pending.end(), [assets](AssetHandle texture)
+				{
+					const AssetState state = assets->GetAssetState(texture);
+					return state != AssetState::Ready && state != AssetState::Failed;
+				});
+				if (loading && ++frames < c_MaxBoundsFrames)
+					return std::nullopt;
+				return finish(context, properties, std::move(result), loading);
+			});
+		}
 
 		EditorAssetManager* RequireAssets(EditorContext& context, std::string* outError)
 		{
@@ -834,6 +884,88 @@ namespace Strata
 				});
 			}, EditorCommandKind::Query, EditorCommandResults::Content, true }));
 
+		registry.Register(MayDefer({ "asset.modelNodes",
+			"The node hierarchy of a glTF model's file, for choosing the parts an import keeps: {nodes, unmatched, imported, leftOut}. nodes "
+			"go depth first, each {name, parent (its position in the list; null for roots), depth, mesh, camera, light, selection}: what an import "
+			"with the model's settings makes of it, imported, placed (only its transform, for imported nodes under it) or leftOut (with everything "
+			"under it). settings (IncludeNodes, ExcludeNodes: node names separated by commas, * and ? as wildcards) preview other lists before "
+			"asset.setImportSettings applies them; unmatched names their patterns that match no node. Reads the file in the background: answers in "
+			"a few frames.",
+			ObjectSchema({ { "asset", AssetSchema("Model asset of a .gltf or .glb file") },
+				{ "settings", ObjectSchema({ { "IncludeNodes", StringSchema("Import only these nodes, with everything under them (empty: every node)") },
+					{ "ExcludeNodes", StringSchema("Leave these nodes out, with everything under them") } }) } },
+				{ "asset" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = ResolveAsset(context, arguments, "asset", AssetType::Model);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				EditorAssetManager* assets = context.GetAssetManager();
+				const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(handle) : std::nullopt;
+				if (!metadata || metadata->IsSubAsset() || !dynamic_cast<const GltfImporter*>(assets->GetImporter(handle)))
+					return EditorCommandResult::Fail("Parameter 'asset' must name a glTF model file (.gltf or .glb)", EditorCommandError::InvalidParameters);
+				nlohmann::json settings = assets->GetImportSettings(handle);
+				if (const nlohmann::json* preview = JsonUtils::Find(parameters, "settings"))
+				{
+					if (!preview->is_object())
+						return EditorCommandResult::Fail("Parameter 'settings' must be an object", EditorCommandError::InvalidParameters);
+					for (const auto& [key, value] : preview->items())
+					{
+						if ((key != "IncludeNodes" && key != "ExcludeNodes") || !value.is_string())
+						{
+							return EditorCommandResult::Fail(fmt::format("Parameter 'settings' takes IncludeNodes and ExcludeNodes, as strings, not '{}'", key),
+								EditorCommandError::InvalidParameters);
+						}
+						settings[key] = value;
+					}
+				}
+
+				// The file is read and parsed on an I/O job; the poll answers once it is done.
+				struct NodesRead
+				{
+					std::atomic<bool> Done = false;
+					std::vector<GltfNodeInfo> Nodes;
+					std::vector<std::string> Unmatched;
+					std::string Error;
+				};
+				const Ref<NodesRead> read = CreateRef<NodesRead>();
+				JobSystem::SubmitIO([read, reader = assets->MakeProjectFileReader(assets->GetAbsolutePath(handle)), settings = std::move(settings)]()
+				{
+					// A .glb's JSON chunk is all the nodes need: its binary chunk, the bulk of a large model, is not read.
+					const std::optional<std::vector<uint8_t>> bytes = GltfImporter::ReadNodeDocument(reader);
+					if (!bytes)
+						read->Error = "The model's file cannot be read";
+					else if (GltfImporter::ReadNodes(*bytes, read->Nodes, &read->Error))
+						read->Unmatched = GltfImporter::SelectNodes(read->Nodes, settings);
+					read->Done.store(true, std::memory_order_release);
+				});
+				return EditorCommandResult::Defer([read](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					if (!context.GetAssetManager())
+						return EditorCommandResult::Fail("The project was closed before the model's file was read", EditorCommandError::Cancelled);
+					if (!read->Done.load(std::memory_order_acquire))
+						return std::nullopt;
+					if (!read->Error.empty())
+						return EditorCommandResult::Fail(read->Error);
+					nlohmann::json nodes = nlohmann::json::array();
+					uint32_t imported = 0;
+					uint32_t leftOut = 0;
+					for (const GltfNodeInfo& node : read->Nodes)
+					{
+						const char* selection = node.Selection == GltfNodeSelection::Imported ? "imported"
+							: node.Selection == GltfNodeSelection::Placed ? "placed" : "leftOut";
+						imported += node.Selection == GltfNodeSelection::Imported ? 1 : 0;
+						leftOut += node.Selection == GltfNodeSelection::LeftOut ? 1 : 0;
+						nodes.push_back({ { "name", node.Name },
+							{ "parent", node.Parent == GltfNodeInfo::c_NoParent ? nlohmann::json() : nlohmann::json(node.Parent) },
+							{ "depth", node.Depth }, { "mesh", node.Mesh }, { "camera", node.Camera }, { "light", node.Light }, { "selection", selection } });
+					}
+					return EditorCommandResult::Ok({ { "nodes", std::move(nodes) }, { "unmatched", read->Unmatched }, { "imported", imported },
+						{ "leftOut", leftOut } });
+				});
+			}, EditorCommandKind::Query }));
+
 		registry.Register(MayDefer({ "asset.import",
 			"Copies external files and folders into the project and imports them in the background: the editor keeps running, and the command answers "
 			"when every import is done. A file goes into `directory` (\" (n)\" added when its name is taken) with the files it reads (a glTF model's "
@@ -1201,12 +1333,19 @@ namespace Strata
 		// Materials and prefabs
 		////////////////////////////////////////////////////////////////////////////////
 
-		registry.Register({ "material.get",
+		registry.Register(MayDefer({ "material.get",
 			"A material asset's property values, and every material property with its type, range or options: what material.create and "
-			"material.set accept. \"saved\" is false while values previewed with material.set {save: false} are not saved. \"warnings\" lists texture "
-			"maps whose import usage does not fit their slot (a Color texture as the normal map, color in Metal/Rough or Occlusion, a normal map or "
-			"data as color): [{property, texture, usage, expected, message, fix: {command, parameters}}]; run fix (asset.setImportSettings) to "
-			"import the texture as the slot reads it.",
+			"material.set accept. Roughness, metallic and occlusion each take a map and the channel it is read from (RoughnessMap with "
+			"RoughnessChannel G, MetallicMap with MetallicChannel B, OcclusionMap with OcclusionChannel R by default, glTF's packing): a "
+			"texture library's grayscale maps go one into each slot (any channel reads a grayscale map alike), a packed map (glTF's "
+			"metallic-roughness, ARM, ORM) into each slot it packs. \"saved\" is false while values previewed with material.set {save: false} are "
+			"not saved. \"warnings\" lists [{kind, property, texture, message, fix: {command, parameters}}]: kind \"usage\", texture maps whose "
+			"import usage does not fit their slot (a Color texture as the normal map, color in Roughness, Metallic or Occlusion, a normal map or "
+			"data as color; with usage and expected), fixed by asset.setImportSettings importing the texture as the slot reads it; kind "
+			"\"grayscaleShared\", a grayscale texture in two or more of the roughness, metallic and occlusion maps whose factors let it show "
+			"(Metallic above 0...), which then all read the same values (with properties, the maps naming it, and keep, the one its name says it "
+			"belongs in), fixed by a material.set clearing the others (and putting a Roughness or Metallic of 1 back to its default). Whether a "
+			"texture is grayscale is known once it is loaded: the answer waits for that (then warningsPending: true if it never loaded).",
 			ObjectSchema({ { "material", AssetSchema("Material: handle, path or Builtin/DefaultMaterial") } }, { "material" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -1222,13 +1361,18 @@ namespace Strata
 				for (const PropertyInfo& property : Material::GetPropertyInfos())
 					properties.push_back(DescribeProperty(property));
 				nlohmann::json values = material->Serialize()["Material"];
-				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "values", std::move(values) }, { "properties", std::move(properties) },
-					{ "saved", !assets || AssetEdit::IsMaterialSaved(*assets, handle) },
-					{ "warnings", AssetEdit::DescribeTextureUsageMismatches(context, AssetEdit::FindTextureUsageMismatches(context, material->GetProperties())) } });
-			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
+				return AnswerWithMaterialWarnings(context, handle, material->GetProperties(), { { "asset", UUIDToJson(handle) }, { "values", std::move(values) },
+					{ "properties", std::move(properties) }, { "saved", !assets || AssetEdit::IsMaterialSaved(*assets, handle) } });
+			}, EditorCommandKind::Query, EditorCommandResults::Content, true }));
 
-		registry.Register({ "material.create", "Creates a material asset (.stmat) from the default material with the given property values. Returns "
-			"{asset, warnings}: textures whose import usage does not fit their slot (see material.get).",
+		registry.Register(MayDefer({ "material.create", "Creates a material asset (.stmat) from the default material with the given property values. A "
+			"texture library's set goes in as BaseColorMap (_diff, _albedo, _col), NormalMap (_nor_gl), RoughnessMap (_rough), MetallicMap "
+			"(_metal) and OcclusionMap (_ao), or a packed _arm map in RoughnessMap, MetallicMap and OcclusionMap; a roughness or metallic map "
+			"sets its factor (Roughness, Metallic) to 1 unless the factor is given too. MetallicRoughnessMap (glTF's packed map) sets "
+			"RoughnessMap and MetallicMap with channels G and B and leaves the factors as they are. For blocks, walls and floors (the "
+			"built-in cube and plane scaled into shape) pass UVProjection BoxObject (or BoxWorld for static pieces side by side) with "
+			"UVTiling in tiles per meter (1 / the texture's size in meters), so the texture keeps its size on any block; Mesh, the "
+			"default, suits models and round shapes. Returns {asset, warnings} (see material.get).",
 			ObjectSchema({
 				{ "path", StringSchema("Path relative to the asset directory, e.g. \"Materials/Red.stmat\"") },
 				{ "properties", AnyObjectSchema(fmt::format("Property values, e.g. {{\"BaseColor\": [1, 0, 0, 1], \"Roughness\": 0.3, \"BaseColorMap\": "
@@ -1254,17 +1398,19 @@ namespace Strata
 					return EditorCommandResult::Fail(error);
 				const std::optional<nlohmann::json> created = JsonUtils::Parse(*document);
 				const Ref<Material> material = created ? Material::FromJson(*created) : nullptr;
-				const nlohmann::json warnings = material ? AssetEdit::DescribeTextureUsageMismatches(context, AssetEdit::FindTextureUsageMismatches(context,
-					material->GetProperties())) : nlohmann::json::array();
-				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "warnings", warnings } });
-			} });
+				if (!material)
+					return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "warnings", nlohmann::json::array() } });
+				return AnswerWithMaterialWarnings(context, handle, material->GetProperties(), { { "asset", UUIDToJson(handle) } });
+			} }));
 
-		registry.Register({ "material.set",
+		registry.Register(MayDefer({ "material.set",
 			"Changes property values of a material asset of the project; entities using it show the change in the same frame. By default it saves the "
 			"material (one undo step, edit.undo restores the file and the loaded values); save: false only previews the values in the loaded material "
 			"(no file is written, no undo step), e.g. while a value is dragged, until a saving material.set (which saves them too), an undo or a "
-			"reload replaces them. Returns the material's values and warnings (texture maps whose import usage does not fit their slot, with the "
-			"command that fixes each: see material.get).",
+			"reload replaces them. A roughness or metallic map given to a material without one sets its factor (Roughness, Metallic) to 1 unless "
+			"the factor is given too, and clearing the map (null) puts a factor of 1 back to its default (Roughness 0.5, Metallic 0); "
+			"MetallicRoughnessMap (glTF's packed map) sets RoughnessMap and MetallicMap with channels G and B and leaves the factors as they are. "
+			"Returns the material's values and warnings, each with the command that fixes it (see material.get).",
 			ObjectSchema({
 				{ "material", AssetSchema("Material") },
 				{ "properties", AnyObjectSchema(fmt::format("Property values to change, e.g. {{\"BaseColor\": [1, 0, 0, 1]}}. Properties: {} (material.get "
@@ -1290,9 +1436,9 @@ namespace Strata
 				Ref<Material> material = AssetManager::LoadAssetSync<Material>(handle);
 				if (!material)
 					return EditorCommandResult::Fail(fmt::format("Loading the material failed: {}", context.GetAssetManager()->GetAssetError(handle)));
-				return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "values", material->Serialize()["Material"] }, { "saved", save },
-					{ "warnings", AssetEdit::DescribeTextureUsageMismatches(context, AssetEdit::FindTextureUsageMismatches(context, material->GetProperties())) } });
-			} });
+				return AnswerWithMaterialWarnings(context, handle, material->GetProperties(), { { "asset", UUIDToJson(handle) },
+					{ "values", material->Serialize()["Material"] }, { "saved", save } });
+			} }));
 
 		registry.Register({ "prefab.create",
 			"Saves entities and their descendants as a new prefab asset (.stprefab). With link (the default) they become an instance of it, linked as "

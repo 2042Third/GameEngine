@@ -75,6 +75,11 @@ namespace Strata::ModelSize
 		return fmt::format("{} x {} x {}", FormatLength(size.x), FormatLength(size.y), FormatLength(size.z));
 	}
 
+	std::string FormatSizeLabeled(const glm::vec3& size)
+	{
+		return fmt::format("W {}, H {}, D {}", FormatLength(size.x), FormatLength(size.y), FormatLength(size.z));
+	}
+
 	std::string FormatScale(float scale)
 	{
 		return FormatSignificant(scale);
