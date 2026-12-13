@@ -114,7 +114,7 @@ namespace Strata
 		// The binding sets made from a set of buffers; made again when any changes.
 		struct BindingKey
 		{
-			std::array<nvrhi::IBuffer*, 14> Buffers {};
+			std::array<nvrhi::IBuffer*, 15> Buffers {};
 			nvrhi::ITexture* Depth = nullptr;
 			nvrhi::IBindingSet* Scene = nullptr;
 			bool operator==(const BindingKey&) const = default;

@@ -41,7 +41,12 @@
 #define ST_PARTICLE_LIT   1u
 
 // GPUEmitterParams::ModuleFlags
-#define ST_PARTICLE_MODULE_FLIPBOOK (1u << 8)
+#define ST_PARTICLE_MODULE_COLOR_OVER_LIFE (1u << 5)
+#define ST_PARTICLE_MODULE_SIZE_OVER_LIFE  (1u << 6)
+#define ST_PARTICLE_MODULE_FLIPBOOK        (1u << 8)
+
+// GPUSizeOverLife::Flags
+#define ST_PARTICLE_SIZE_SEPARATE_AXES 1u
 
 // FlipbookMode and GPUFlipbook::Flags
 #define ST_PARTICLE_FLIPBOOK_OVER_LIFE         0u
@@ -54,7 +59,11 @@
 #define ST_PARTICLE_EMITTER_ACTIVE 1u
 
 // RandomStream values the renderer draws
-#define ST_PARTICLE_STREAM_START_FRAME 30u
+#define ST_PARTICLE_STREAM_COLOR_OVER_LIFE  25u
+#define ST_PARTICLE_STREAM_ALPHA_OVER_LIFE  26u
+#define ST_PARTICLE_STREAM_SIZE_OVER_LIFE   27u
+#define ST_PARTICLE_STREAM_SIZE_Y_OVER_LIFE 28u
+#define ST_PARTICLE_STREAM_START_FRAME      30u
 
 struct ParticleValue
 {

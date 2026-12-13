@@ -54,6 +54,7 @@ StructuredBuffer<ParticleViewInstance> u_ParticleViewInstances : register(t74, s
 StructuredBuffer<ParticleViewEmitter> u_ParticleViewEmitters : register(t75, space2);
 StructuredBuffer<float> u_ParticleCurves : register(t76, space2);
 StructuredBuffer<float4> u_ParticleParameters : register(t77, space2);
+StructuredBuffer<float4> u_ParticleGradients : register(t83, space2); // ParticleSceneBuffers::Gradients (color rows)
 
 // A drawn particle's lighting (Light.comp writes one per drawn particle, the vertex shader reads it): the ambient cube's six
 // faces (+X, -X, +Y, -Y, +Z, -Z; RGB halves, irradiance over pi as surfaces take it), the sun's visibility at the quad's four
@@ -86,6 +87,62 @@ float3 GetCameraAxis(uint axis)
 	return mul(u_Frame.InverseView, direction).xyz;
 }
 
+float EvaluateParticleValue(ParticleValue value, float parameter, float random, ParticleEmitter emitter, ParticleInstance instance)
+{
+	float result = value.A;
+	uint first = value.Tables & 0xFFFFu;
+	uint second = value.Tables >> 16u;
+	uint mode = value.Mode & 0xFFu;
+	float clamped = clamp(parameter, 0.0, 1.0);
+	float position = clamped * float(ST_PARTICLE_CURVE_SAMPLES - 1u);
+	uint low = uint(position);
+	uint high = min(low + 1u, ST_PARTICLE_CURVE_SAMPLES - 1u);
+	float t = position - float(low);
+	if (mode == ST_PARTICLE_VALUE_RANGE)
+		result = value.A + (value.B - value.A) * random;
+	else if (mode == ST_PARTICLE_VALUE_CURVE || mode == ST_PARTICLE_VALUE_CURVE_RANGE)
+	{
+		float sampleA = 0.0;
+		if (first != ST_PARTICLE_NO_ROW)
+		{
+			uint row = (emitter.CurveBase + first) * ST_PARTICLE_CURVE_SAMPLES;
+			sampleA = lerp(u_ParticleCurves[row + low], u_ParticleCurves[row + high], t);
+		}
+		result = sampleA;
+		if (mode == ST_PARTICLE_VALUE_CURVE_RANGE)
+		{
+			float sampleB = 0.0;
+			if (second != ST_PARTICLE_NO_ROW)
+			{
+				uint row = (emitter.CurveBase + second) * ST_PARTICLE_CURVE_SAMPLES;
+				sampleB = lerp(u_ParticleCurves[row + low], u_ParticleCurves[row + high], t);
+			}
+			result = sampleA + (sampleB - sampleA) * random;
+		}
+	}
+	uint slot = (value.Mode >> 8u) & 0xFFu;
+	if (slot < ST_PARTICLE_MAX_PARAMETERS)
+		result *= u_ParticleParameters[instance.ParameterBase + slot].x;
+	return result;
+}
+
+// ParticleGPU::EvaluateColor: a gradient row from the emitter's GradientBase on, times a Color parameter.
+float4 EvaluateParticleColor(ParticleColorValue value, float parameter, float random, ParticleEmitter emitter, ParticleInstance instance)
+{
+	float4 result = value.Color;
+	if (value.Table != ST_PARTICLE_NO_ROW && (value.Mode == ST_PARTICLE_COLOR_GRADIENT || value.Mode == ST_PARTICLE_COLOR_RANDOM_FROM_GRADIENT))
+	{
+		float position = clamp(value.Mode == ST_PARTICLE_COLOR_GRADIENT ? parameter : random, 0.0, 1.0) * float(ST_PARTICLE_CURVE_SAMPLES - 1u);
+		uint low = uint(position);
+		uint high = min(low + 1u, ST_PARTICLE_CURVE_SAMPLES - 1u);
+		uint row = (emitter.GradientBase + value.Table) * ST_PARTICLE_CURVE_SAMPLES;
+		result = lerp(u_ParticleGradients[row + low], u_ParticleGradients[row + high], position - float(low)) * value.Color;
+	}
+	if (value.Parameter < ST_PARTICLE_MAX_PARAMETERS)
+		result *= u_ParticleParameters[instance.ParameterBase + value.Parameter];
+	return result;
+}
+
 // The quad of `particle` (alive) of `emitter` with `params`, drawn at the view's step alpha.
 ParticleQuad BuildParticleQuad(Particle particle, ParticleEmitter emitter, ParticleEmitterParams params)
 {
@@ -106,9 +163,22 @@ ParticleQuad BuildParticleQuad(Particle particle, ParticleEmitter emitter, Parti
 	quad.Center = base + local;
 	quad.Speed = length(velocity);
 	quad.Age = max(particle.Age - (1.0 - alpha) * instance.StepSeconds, 0.0);
+	// The particle keeps the size and color it spawned with; the modules over life multiply them at the drawn age, as the
+	// simulation reads them (Include/ParticleMath.slang's GetParticleColor and GetParticleSize).
+	float normalizedAge = particle.Lifetime > 0.0 ? clamp(quad.Age / particle.Lifetime, 0.0, 1.0) : 1.0;
 	float2 colorRG = UnpackHalf2x16(particle.ColorRG);
 	float2 colorBA = UnpackHalf2x16(particle.ColorBA);
-	quad.Color = float4(colorRG, colorBA) * instance.Tint;
+	float4 color = float4(colorRG, colorBA);
+	if ((params.ModuleFlags & ST_PARTICLE_MODULE_COLOR_OVER_LIFE) != 0u)
+	{
+		float4 tint = EvaluateParticleColor(params.ColorOverLife.Color, normalizedAge,
+			ParticleRandom(emitter.Seed, particle.SpawnIndex, ST_PARTICLE_STREAM_COLOR_OVER_LIFE), emitter, instance);
+		float alphaOverLife = EvaluateParticleValue(params.ColorOverLife.Alpha, normalizedAge,
+			ParticleRandom(emitter.Seed, particle.SpawnIndex, ST_PARTICLE_STREAM_ALPHA_OVER_LIFE), emitter, instance);
+		color *= tint;
+		color.a *= alphaOverLife;
+	}
+	quad.Color = color * instance.Tint;
 
 	bool orthographic = u_ParticleView.DepthRange.w > 0.5;
 	float3 forward = u_Frame.CameraForward.xyz;
@@ -117,7 +187,17 @@ ParticleQuad BuildParticleQuad(Particle particle, ParticleEmitter emitter, Parti
 	float3 toCamera = orthographic ? -forward : (cameraDistance > 1e-6 ? -quad.Center / cameraDistance : -forward);
 
 	// The size, held between the smallest and largest share of the viewport's height it may cover.
-	float2 size = abs(UnpackHalf2x16(particle.Size)) * instance.SizeScale;
+	float2 size = UnpackHalf2x16(particle.Size);
+	if ((params.ModuleFlags & ST_PARTICLE_MODULE_SIZE_OVER_LIFE) != 0u)
+	{
+		ParticleSizeOverLife over = params.SizeOverLife;
+		float scale = EvaluateParticleValue(over.Size, normalizedAge, ParticleRandom(emitter.Seed, particle.SpawnIndex, ST_PARTICLE_STREAM_SIZE_OVER_LIFE),
+			emitter, instance);
+		float scaleY = (over.Flags & ST_PARTICLE_SIZE_SEPARATE_AXES) != 0u ? EvaluateParticleValue(over.SizeY, normalizedAge,
+			ParticleRandom(emitter.Seed, particle.SpawnIndex, ST_PARTICLE_STREAM_SIZE_Y_OVER_LIFE), emitter, instance) : scale;
+		size *= float2(scale, scaleY);
+	}
+	size = abs(size) * instance.SizeScale;
 	float pixelsPerMeter = u_ParticleView.Screen.y * 0.5 / (orthographic ? 1.0 : max(quad.ViewDepth, 1e-4));
 	float largest = max(size.x, size.y) * pixelsPerMeter; // In shares of the viewport's height
 	if (params.Renderer.ScreenSize.y > 0.0 && largest > params.Renderer.ScreenSize.y)
@@ -229,45 +309,6 @@ struct ParticleFrames
 	float4 Second;
 	float Blend;   // Of Second over First
 };
-
-float EvaluateParticleValue(ParticleValue value, float parameter, float random, ParticleEmitter emitter, ParticleInstance instance)
-{
-	float result = value.A;
-	uint first = value.Tables & 0xFFFFu;
-	uint second = value.Tables >> 16u;
-	uint mode = value.Mode & 0xFFu;
-	float clamped = clamp(parameter, 0.0, 1.0);
-	float position = clamped * float(ST_PARTICLE_CURVE_SAMPLES - 1u);
-	uint low = uint(position);
-	uint high = min(low + 1u, ST_PARTICLE_CURVE_SAMPLES - 1u);
-	float t = position - float(low);
-	if (mode == ST_PARTICLE_VALUE_RANGE)
-		result = value.A + (value.B - value.A) * random;
-	else if (mode == ST_PARTICLE_VALUE_CURVE || mode == ST_PARTICLE_VALUE_CURVE_RANGE)
-	{
-		float sampleA = 0.0;
-		if (first != ST_PARTICLE_NO_ROW)
-		{
-			uint row = (emitter.CurveBase + first) * ST_PARTICLE_CURVE_SAMPLES;
-			sampleA = lerp(u_ParticleCurves[row + low], u_ParticleCurves[row + high], t);
-		}
-		result = sampleA;
-		if (mode == ST_PARTICLE_VALUE_CURVE_RANGE)
-		{
-			float sampleB = 0.0;
-			if (second != ST_PARTICLE_NO_ROW)
-			{
-				uint row = (emitter.CurveBase + second) * ST_PARTICLE_CURVE_SAMPLES;
-				sampleB = lerp(u_ParticleCurves[row + low], u_ParticleCurves[row + high], t);
-			}
-			result = sampleA + (sampleB - sampleA) * random;
-		}
-	}
-	uint slot = (value.Mode >> 8u) & 0xFFu;
-	if (slot < ST_PARTICLE_MAX_PARAMETERS)
-		result *= u_ParticleParameters[instance.ParameterBase + slot].x;
-	return result;
-}
 
 ParticleFrames GetParticleFrames(Particle particle, ParticleEmitter emitter, ParticleEmitterParams params, float age, float speed)
 {

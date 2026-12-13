@@ -3989,7 +3989,10 @@ the simulation, the renderer, the editor and scripts build on.
   `RecordCompute`: the first view of a frame simulates, the others find nothing to do. Tests can lend a pool they filled
   instead (`IParticleSimulation`, `ParticleRenderer::SetSimulation`). `ParticleSceneBuffers::Instances` is indexed by
   `GPUInstance::Index` (the slot `GPUEmitter::Instance` names; `InstanceCount` the highest slot plus one), and local-space
-  particles are relative to the effect's position, in its frame (rotation and scale). Per view:
+  particles are relative to the effect's position, in its frame (rotation and scale). Every pass builds a particle's quad
+  alike (`BuildParticleQuad`, `Include/ParticleDraw.slang`), and it reads size and color as the simulation does: the
+  stored base values times the Size over Life and Color over Life modules at the drawn age (the gradient rows are bound
+  beside the curve rows). Per view:
   - `Prepare` culls instances on the CPU against the unjittered frustum and the component's `CullDistance` (else the
     asset's; measured to the bounds' nearest point), by `ParticleWorld::GetCullBounds`: the asset's bounds at the latest
     pose, for world-space effects swept over the poses of their latest particle lifetime, so a trail left behind stays

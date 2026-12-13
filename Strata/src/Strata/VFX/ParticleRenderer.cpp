@@ -56,6 +56,7 @@ namespace Strata
 		constexpr uint32_t c_SortedItemsRegister = 80;
 		constexpr uint32_t c_LightingRegister = 81;
 		constexpr uint32_t c_ArgumentsRegister = 82;
+		constexpr uint32_t c_GradientsRegister = 83; // The pool's color rows (a table of the view's, past the passes' own)
 
 		struct CompactParameters
 		{
@@ -145,6 +146,7 @@ namespace Strata
 			desc.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(c_ViewConstantsRegister) };
 			for (uint32_t slot = 0; slot < c_ViewTableCount; slot++)
 				desc.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_ViewTablesRegister + slot));
+			desc.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(c_GradientsRegister));
 			return desc;
 		};
 		nvrhi::BindingLayoutDesc compactLayout = viewItems();
@@ -458,8 +460,8 @@ namespace Strata
 	bool ParticleRenderer::EnsureBindingSets(const ParticleGPU::ParticleSceneBuffers& buffers)
 	{
 		BindingKey key;
-		key.Buffers = { buffers.Particles, buffers.Emitters, buffers.Params, buffers.Instances, buffers.Curves, buffers.Parameters, m_ViewInstanceBuffer.Get(),
-			m_ViewEmitterBuffer.Get(), m_GroupCounts.Get(), m_Arguments.Get(), m_Keys.Get(), m_Payloads.Get(), m_Items.Get(), m_Lighting.Get() };
+		key.Buffers = { buffers.Particles, buffers.Emitters, buffers.Params, buffers.Instances, buffers.Curves, buffers.Parameters, buffers.Gradients,
+			m_ViewInstanceBuffer.Get(), m_ViewEmitterBuffer.Get(), m_GroupCounts.Get(), m_Arguments.Get(), m_Keys.Get(), m_Payloads.Get(), m_Items.Get(), m_Lighting.Get() };
 		key.Depth = m_Frame.DepthTexture;
 		key.Scene = m_Frame.SceneBindingSet;
 		if (key == m_BindingKey && m_CompactSet && m_LightSet && m_DrawSet && m_SceneLayout == m_Frame.SceneBindingLayout && m_CountPipeline)
@@ -476,7 +478,8 @@ namespace Strata
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ViewTablesRegister + 4, m_ViewInstanceBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ViewTablesRegister + 5, m_ViewEmitterBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ViewTablesRegister + 6, buffers.Curves),
-				nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ViewTablesRegister + 7, buffers.Parameters)
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(c_ViewTablesRegister + 7, buffers.Parameters),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(c_GradientsRegister, buffers.Gradients)
 			};
 			return desc;
 		};
@@ -544,7 +547,7 @@ namespace Strata
 		if (m_Frame.GPUTimer)
 			m_Frame.GPUTimer->Next(GetEffectsStage());
 		if (!drawing || !buffers || buffers->PoolCapacity == 0 || !buffers->Particles || !buffers->Emitters || !buffers->Params || !buffers->Instances
-			|| !buffers->Curves || !buffers->Parameters)
+			|| !buffers->Curves || !buffers->Parameters || !buffers->Gradients)
 			return;
 		if (!EnsureViewBuffers(buffers->PoolCapacity) || !EnsureBindingSets(*buffers))
 			return;

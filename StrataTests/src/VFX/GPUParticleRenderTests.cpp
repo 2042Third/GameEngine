@@ -10,6 +10,7 @@
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/VFX/ParticleRenderer.h"
 #include "Strata/VFX/ParticleSort.h"
+#include "Strata/VFX/ParticleValues.h"
 #include "Strata/VFX/ParticleWorld.h"
 
 #include <glm/gtc/packing.hpp>
@@ -182,6 +183,41 @@ TEST_SUITE("GPU.VFX.Render")
 			for (uint32_t index = count; index < capacity && untouched; index++)
 				untouched = sortedKeys[index] == keys[index] && sortedPayloads[index] == index;
 			CHECK(untouched);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The modules over life color, fade and size a particle when it is drawn")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		const AssetHandle white = assets.AddSolidTexture({ 255, 255, 255, 255 }, TextureFormat::RGBA8);
+		// The particle keeps what it spawned with (white, 1 m); the modules multiply it when it is read: a blackbody's color
+		// from a gradient row (a flat curve in kelvin, so that the drawn age does not matter), half its alpha and half its size.
+		const nlohmann::json modules = nlohmann::json::array({
+			{ { "Type", "ColorOverLife" }, { "Color", { { "Temperature", { { "Curve", { { 0, 1500 }, { 1, 1500 } } } } } } }, { "Alpha", 0.5 } },
+			{ { "Type", "SizeOverLife" }, { "Size", 0.5 } } });
+		ParticleScene particles(MakeEffect({ { "Texture", FormatHandle(white) }, { "Emission", 100.0 } }, modules));
+		particles.Add(glm::vec3(0.0f), 1.0f, glm::vec4(1.0f));
+		ScopedSimulation simulation(particles.Simulation);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+		const HDRFrame frame = RenderSettledHDR(renderer, particles.SceneData, LookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f)));
+
+		// Alpha blended over black: half of 100 nits of the blackbody's color.
+		const glm::vec3 expected = 50.0f * BlackbodyColor(1500.0f);
+		const glm::vec3 center = frame.At(c_Size / 2, c_Size / 2);
+		CHECK(center.r == doctest::Approx(expected.r).epsilon(0.01));
+		CHECK(center.g == doctest::Approx(expected.g).epsilon(0.01));
+		CHECK(center.b == doctest::Approx(expected.b).epsilon(0.01));
+		// The quad spans [-0.25, 0.25]: pixels a 1 m quad would cover stay black.
+		const float halfPixels = 0.25f / (5.0f * std::tan(glm::radians(30.0f))) * static_cast<float>(c_Size) * 0.5f; // About 2.8
+		for (const float side : { -1.0f, 1.0f })
+		{
+			const uint32_t outside = static_cast<uint32_t>(static_cast<float>(c_Size) * 0.5f + side * (halfPixels + 1.0f));
+			CHECK(frame.At(outside, c_Size / 2).r == 0.0f);
+			CHECK(frame.At(c_Size / 2, outside).r == 0.0f);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
