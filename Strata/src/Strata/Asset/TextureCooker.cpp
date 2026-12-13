@@ -9,6 +9,9 @@
 #include <stb_dxt.h>
 #include <stb_image_resize2.h>
 
+#include <algorithm>
+#include <cstring>
+
 namespace Strata::TextureCooker
 {
 
@@ -93,6 +96,47 @@ namespace Strata::TextureCooker
 			stbir_set_edgemodes(&resize, edge, edge);
 			stbir_set_filters(&resize, STBIR_FILTER_MITCHELL, STBIR_FILTER_MITCHELL);
 			return stbir_resize_extended(&resize) != 0;
+		}
+
+		// Halves a flipbook's level cell by cell (CookSettings::FlipbookCells), each cell filtered alone with its edges clamped.
+		// The caller checks that the cells divide the image and have even sizes.
+		bool HalveCells(const Image& source, const CookSettings& settings, Image& outImage)
+		{
+			const glm::uvec2 cells = settings.FlipbookCells;
+			const uint32_t cellWidth = source.Width / cells.x;
+			const uint32_t cellHeight = source.Height / cells.y;
+			const size_t texelBytes = source.Channels;
+			outImage.Width = source.Width / 2;
+			outImage.Height = source.Height / 2;
+			outImage.Channels = source.Channels;
+			outImage.Pixels.resize(static_cast<size_t>(outImage.Width) * outImage.Height * texelBytes);
+			CookSettings cellSettings = settings;
+			cellSettings.Wrap = TextureWrap::Clamp;
+			Image cell;
+			cell.Width = cellWidth;
+			cell.Height = cellHeight;
+			cell.Channels = source.Channels;
+			cell.Pixels.resize(static_cast<size_t>(cellWidth) * cellHeight * texelBytes);
+			Image halved;
+			for (uint32_t row = 0; row < cells.y; row++)
+			{
+				for (uint32_t column = 0; column < cells.x; column++)
+				{
+					for (uint32_t y = 0; y < cellHeight; y++)
+					{
+						const size_t from = ((static_cast<size_t>(row) * cellHeight + y) * source.Width + static_cast<size_t>(column) * cellWidth) * texelBytes;
+						std::memcpy(cell.Pixels.data() + static_cast<size_t>(y) * cellWidth * texelBytes, source.Pixels.data() + from, cellWidth * texelBytes);
+					}
+					if (!Halve(cell, cellSettings, halved))
+						return false;
+					for (uint32_t y = 0; y < halved.Height; y++)
+					{
+						const size_t to = ((static_cast<size_t>(row) * halved.Height + y) * outImage.Width + static_cast<size_t>(column) * halved.Width) * texelBytes;
+						std::memcpy(outImage.Pixels.data() + to, halved.Pixels.data() + static_cast<size_t>(y) * halved.Width * texelBytes, halved.Width * texelBytes);
+					}
+				}
+			}
+			return true;
 		}
 
 		bool HalveHDR(const FloatImage& source, TextureWrap wrap, FloatImage& outImage)
@@ -272,6 +316,21 @@ namespace Strata::TextureCooker
 		}
 	}
 
+	uint32_t CalculateFlipbookMipCount(uint32_t width, uint32_t height, glm::uvec2 cells)
+	{
+		cells = glm::max(cells, glm::uvec2(1));
+		uint32_t cellWidth = width / cells.x;
+		uint32_t cellHeight = height / cells.y;
+		uint32_t count = 1;
+		while (cellWidth % 2 == 0 && cellHeight % 2 == 0 && cellWidth / 2 >= c_MinFlipbookCellTexels && cellHeight / 2 >= c_MinFlipbookCellTexels)
+		{
+			cellWidth /= 2;
+			cellHeight /= 2;
+			count++;
+		}
+		return count;
+	}
+
 	bool CookLevels(Image level0, const CookSettings& settings, std::vector<TextureMip>& outMips, std::string* outError)
 	{
 		if (!CanEncode(settings.Format))
@@ -279,7 +338,14 @@ namespace Strata::TextureCooker
 		if (!IsValidImage(level0))
 			return Fail(outError, "the image is empty or its size does not match its pixels");
 
-		const uint32_t mipCount = settings.GenerateMips ? TextureUtils::CalculateMipCount(level0.Width, level0.Height) : 1;
+		const glm::uvec2 cells = glm::max(settings.FlipbookCells, glm::uvec2(1));
+		const bool flipbook = cells != glm::uvec2(1);
+		if (flipbook && (level0.Width % cells.x != 0 || level0.Height % cells.y != 0))
+			return Fail(outError, fmt::format("a flipbook of {} x {} frames does not divide the image of {} x {} texels", cells.x, cells.y, level0.Width,
+				level0.Height));
+		uint32_t mipCount = settings.GenerateMips ? TextureUtils::CalculateMipCount(level0.Width, level0.Height) : 1;
+		if (flipbook && settings.GenerateMips)
+			mipCount = std::min(mipCount, CalculateFlipbookMipCount(level0.Width, level0.Height, cells));
 		outMips.clear();
 		outMips.reserve(mipCount);
 		Image current = std::move(level0);
@@ -299,7 +365,7 @@ namespace Strata::TextureCooker
 			if (IsCancelled(settings.Cancel))
 				return Fail(outError, c_CancelledError);
 			Image next;
-			if (!Halve(current, settings, next))
+			if (!(flipbook ? HalveCells(current, settings, next) : Halve(current, settings, next)))
 				return Fail(outError, fmt::format("filtering mip {} failed", level + 1));
 			if (settings.NormalMap)
 				NormalizeNormalMap(next);

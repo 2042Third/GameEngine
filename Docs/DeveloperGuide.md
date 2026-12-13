@@ -1765,6 +1765,11 @@ registration (and the tests'), and any a module registers. They hold for every p
 
 - glTF models: `BaseColorFactorsAreSRGB` (off by default, inactive without Import Materials) decodes base color factors an
   exporter wrote as sRGB bytes (Kenney's kits) to the linear values glTF expects; the alpha stays. Importer version 11.
+- Textures: `FlipbookColumns` and `FlipbookRows` (1 by default; inactive on HDR textures) mark a particle flipbook's grid:
+  its mips are filtered per frame with the frame's edges clamped (`TextureCooker::CookSettings::FlipbookCells`) and stop
+  before a frame would be smaller than `TextureCooker::c_MinFlipbookCellTexels` (4) or of an odd size, so distant
+  particles never blend the frames beside theirs. A grid that does not divide the image (after `MaxSize`) imports it as an
+  ordinary image with a warning; frames whose odd size stops the mips early warn too. Importer version 8.
 - Importers (`Asset/AssetImporter.h`, built-ins in `Asset/AssetImporters.cpp`) turn source files into
   the stored form, cached per handle in `<project>/.strata/Cache` (derived data, never committed). A
   cached import is redone when the source content, the import settings, the importer's `GetVersion()`

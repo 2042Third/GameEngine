@@ -1157,8 +1157,8 @@ namespace Strata
 
 		Add(registry, MakeModule("Flipbook", "Flipbook", "Plays the frames of a texture laid out in a grid (left to right, top to bottom): over life, at a "
 			"frame rate or by speed, optionally blending frames.", false, c_ModuleFlipbook, {
-				IntField("Columns", 4, 1.0f, 64.0f, "Frames across the texture"),
-				IntField("Rows", 4, 1.0f, 64.0f, "Frames down the texture"),
+				IntField("Columns", 4, 1.0f, 64.0f, "Frames across the texture (give the texture the same Flipbook Columns, so its mips are made per frame)"),
+				IntField("Rows", 4, 1.0f, 64.0f, "Frames down the texture (give the texture the same Flipbook Rows)"),
 				EnumField("Mode", { "OverLife", "FramesPerSecond", "BySpeed" }, "OverLife", "How frames advance"),
 				FloatField("Cycles", 1.0f, 0.0f, 1000.0f, "OverLife: how many times the frames play over a life"),
 				FloatField("FramesPerSecond", 30.0f, 0.0f, 240.0f, "FramesPerSecond: the frame rate, looping", "1/s"),
