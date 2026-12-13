@@ -2766,22 +2766,40 @@ TEST_SUITE("Editor.UI.AssetInspector")
 	TEST_CASE("New Material lays a block's textures in meters, and keeps a round shape's own texture coordinates")
 	{
 		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringNewMaterialProjection"));
-		for (const auto& [item, projection] : { std::pair { "Create.Plane", MaterialUVProjection::BoxObject },
-			std::pair { "Create.Sphere", MaterialUVProjection::Mesh } })
+		const auto newMaterial = [&](const std::vector<Entity>& entities)
+		{
+			std::vector<UUID> ids;
+			for (const Entity entity : entities)
+				ids.push_back(entity.GetUUID());
+			editor.Context().SetSelection(ids);
+			// The Inspector draws the selection's Mesh Renderer.
+			REQUIRE(editor.FramesUntil([] { return UI::ItemProbe::Find("Inspector.MeshRenderer.NewMaterial").has_value(); }));
+			REQUIRE(editor.Click("Inspector.MeshRenderer.NewMaterial"));
+			const AssetHandle handle = entities.front().GetComponent<MeshRendererComponent>().Material;
+			REQUIRE(handle.IsValid());
+			for (const Entity entity : entities)
+				CHECK(entity.GetComponent<MeshRendererComponent>().Material == handle);
+			// Loaded in the background.
+			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handle) != nullptr; }));
+			return AssetManager::GetAsset<Material>(handle)->GetProperties().UVProjection;
+		};
+		std::vector<Entity> created;
+		for (const auto& [item, projection] : { std::pair { "Create.Cube", MaterialUVProjection::BoxObject },
+			std::pair { "Create.Plane", MaterialUVProjection::BoxObject }, std::pair { "Create.Sphere", MaterialUVProjection::Mesh },
+			std::pair { "Create.Cylinder", MaterialUVProjection::Mesh }, std::pair { "Create.Cone", MaterialUVProjection::Mesh } })
 		{
 			CAPTURE(item);
 			REQUIRE(editor.Click("Hierarchy.Create"));
 			REQUIRE(editor.Click(item));
 			const Entity entity = editor.Context().GetPrimarySelection();
 			REQUIRE(entity);
-			editor.Frames(2);
-			REQUIRE(editor.Click("Inspector.MeshRenderer.NewMaterial"));
-			const AssetHandle handle = entity.GetComponent<MeshRendererComponent>().Material;
-			REQUIRE(handle.IsValid());
-			// Loaded in the background.
-			REQUIRE(editor.FramesUntil([&]() { return AssetManager::GetAsset<Material>(handle) != nullptr; }));
-			CHECK(AssetManager::GetAsset<Material>(handle)->GetProperties().UVProjection == projection);
+			created.push_back(entity);
+			CHECK(newMaterial({ entity }) == projection);
 		}
+		// A selection of a block and a round shape: the round shape's seams would show, so Mesh.
+		CHECK(newMaterial({ created[0], created[2] }) == MaterialUVProjection::Mesh);
+		// Blocks only: Box (Object).
+		CHECK(newMaterial({ created[0], created[1] }) == MaterialUVProjection::BoxObject);
 	}
 
 	TEST_CASE("A model's Asset tab sums up its meshes, triangles, levels of detail, materials and textures")

@@ -1179,7 +1179,8 @@ namespace Strata
 		style.Enabled = canCreate;
 		ImGui::Indent(ImGui::GetStyle().IndentSpacing * 0.5f);
 		if (UI::ToolbarButton("Inspector.MeshRenderer.NewMaterial", Icons::Plus, "New Material",
-			canCreate ? "Create a material of the project (Materials/) and give it to the selected entities"
+			canCreate ? "Create a material of the project (Materials/) and give it to the selected entities. For cubes and planes it starts with "
+						"UV Projection Box (Object), so a texture keeps its size on a block of any size; other meshes start with Mesh"
 					  : (context.IsPlaying() ? "Stop playing to create materials" : "Open a project to create materials"), style))
 		{
 			const std::filesystem::path assets = context.GetProject()->GetAssetDirectory();

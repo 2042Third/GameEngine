@@ -1369,8 +1369,10 @@ namespace Strata
 			"texture library's set goes in as BaseColorMap (_diff, _albedo, _col), NormalMap (_nor_gl), RoughnessMap (_rough), MetallicMap "
 			"(_metal) and OcclusionMap (_ao), or a packed _arm map in RoughnessMap, MetallicMap and OcclusionMap; a roughness or metallic map "
 			"sets its factor (Roughness, Metallic) to 1 unless the factor is given too. MetallicRoughnessMap (glTF's packed map) sets "
-			"RoughnessMap and MetallicMap with channels G and B and leaves the factors as they are. Returns {asset, warnings} (see "
-			"material.get).",
+			"RoughnessMap and MetallicMap with channels G and B and leaves the factors as they are. For blocks, walls and floors (the "
+			"built-in cube and plane scaled into shape) pass UVProjection BoxObject (or BoxWorld for static pieces side by side) with "
+			"UVTiling in tiles per meter (1 / the texture's size in meters), so the texture keeps its size on any block; Mesh, the "
+			"default, suits models and round shapes. Returns {asset, warnings} (see material.get).",
 			ObjectSchema({
 				{ "path", StringSchema("Path relative to the asset directory, e.g. \"Materials/Red.stmat\"") },
 				{ "properties", AnyObjectSchema(fmt::format("Property values, e.g. {{\"BaseColor\": [1, 0, 0, 1], \"Roughness\": 0.3, \"BaseColorMap\": "
