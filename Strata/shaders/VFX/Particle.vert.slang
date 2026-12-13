@@ -1,0 +1,62 @@
+#include "Include/Common.slang"
+
+#include "VFX/Particle.slang"
+
+// The particles' quads (VFX/Particle.slang): the instance is the sorted index, the vertex one of the quad's two triangles.
+// Built as the compaction culled them (Include/ParticleDraw.slang's BuildParticleQuad), placed with the camera's unjittered
+// matrices: a particle covers the same pixels in every frame, so temporal anti-aliasing neither blurs it nor, where the
+// reactive mask shows the current frame alone (sparks), makes it shimmer with the jitter. Particles look alike with TAA on
+// and off.
+
+static const float2 c_Corners[6] = { float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0) };
+
+ParticleVertex main(int vertexIndex : SV_VulkanVertexID, int instanceIndex : SV_VulkanInstanceID)
+{
+	uint item = u_SortedItems[uint(instanceIndex)];
+	uint slot = u_Items[item];
+	Particle particle = u_Particles[slot];
+	uint emitterIndex = particle.Emitter & ST_PARTICLE_EMITTER_MASK;
+	ParticleEmitter emitter = u_ParticleEmitters[emitterIndex];
+	ParticleEmitterParams params = u_ParticleParams[emitter.Params];
+	ParticleInstance instance = u_ParticleInstances[emitter.Instance];
+	ParticleViewEmitter viewEmitter = u_ParticleViewEmitters[emitterIndex];
+	ParticleQuad quad = BuildParticleQuad(particle, emitter, params);
+	ParticleFrames frames = GetParticleFrames(particle, emitter, params, quad.Age, quad.Speed);
+	ParticleLightingValues lighting = UnpackParticleLighting(u_Lighting[item]);
+
+	float2 corner = c_Corners[uint(vertexIndex) % 6u];
+	float2 signs = corner * 2.0 - 1.0;
+	float3 position = quad.Center + quad.AxisX * signs.x + quad.AxisY * signs.y;
+	uint cornerIndex = (signs.x > 0.0 ? 1u : 0u) + (signs.y > 0.0 ? 2u : 0u);
+
+	float3 axisX = normalize(quad.AxisX);
+	float3 axisY = normalize(quad.AxisY);
+	float3 facing = cross(axisX, axisY);
+	float facingLength = length(facing);
+	facing = facingLength > 1e-6 ? facing / facingLength : -u_Frame.CameraForward.xyz;
+	float3 toCamera = u_Frame.CameraForward.w > 0.5 ? -u_Frame.CameraForward.xyz : -quad.Center;
+	if (dot(facing, toCamera) < 0.0)
+		facing = -facing;
+
+	ParticleVertex output;
+	output.Position = mul(u_Frame.UnjitteredViewProjection, float4(position, 1.0));
+	output.UV = float2(corner.x, 1.0 - corner.y);
+	output.Color = quad.Color;
+	output.FrameA = frames.First;
+	output.FrameB = frames.Second;
+	output.Item = uint4(item, viewEmitter.Flags, viewEmitter.Texture, viewEmitter.NormalMap);
+	float softDistance = params.Renderer.SoftDistance;
+	output.Parameters = float4(frames.Blend, softDistance > 0.0 ? 1.0 / softDistance : 0.0, saturate(params.Renderer.Blend),
+		params.Renderer.Emission * instance.Brightness);
+	output.ViewDepth = dot(position, u_Frame.CameraForward.xyz);
+	output.SunVisibility = lighting.Sun[cornerIndex];
+	output.RelativePosition = position;
+	output.AxisX = axisX;
+	output.AxisY = axisY;
+	output.Facing = facing;
+	output.Albedo = float4(params.Renderer.Albedo, params.Renderer.Lighting == ST_PARTICLE_LIT ? 1.0 : 0.0);
+	output.Transmittance = lighting.Transmittance;
+	output.Inscattering = lighting.Inscattering;
+	output.Curvature = saturate(params.Renderer.Curvature);
+	return output;
+}

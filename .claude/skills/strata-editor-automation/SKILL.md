@@ -410,7 +410,8 @@ to two folders above it, such as `../Textures`, keep their layout), so it import
 command** (the message names the file; the error's data has `items` with each `error`) and its copied files are removed
 again, unless `"keepOnFailure": true`; the result lists `items` with their `assets`. `asset.info` reports import errors and warnings, the import
 settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Compression`, `Quality`, `MaxSize`,
-`Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps); models `Scale` (baked into the model's meshes, skeleton and clips: the
+`Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
+`FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
 `TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
 separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
@@ -698,7 +699,8 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 2-3 frames late, `busy`, `stages` per GPU stage: `GPU.Uploads`, `GPU.Setup`, `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
-reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.TAA` (motion vectors' history, temporal
+reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.Effects` (particles: simulation, sorting,
+lighting), `GPU.EffectsDraw` (the particles' draw), `GPU.TAA` (motion vectors' history, temporal
 anti-aliasing), `GPU.MotionBlur`, `GPU.DepthOfField`, `GPU.Post`, `GPU.Overlays`, `GPU.UI` (the game UI), `GPU.ImGui`)
 and `boundBy`: `"gpu"`
 (the GPU's median busy time takes at least 90% of the frame interval and exceeds the CPU's frame time: make the scene

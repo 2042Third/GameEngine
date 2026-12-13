@@ -2878,6 +2878,10 @@ namespace Strata
 		std::vector<Scope<ISceneEffectPass>> m_EffectPasses;
 		std::vector<uint8_t> m_EffectPassesPrepared; // Per pass: its Prepare returned true this frame
 		nvrhi::FramebufferHandle m_EffectFramebuffer;
+		// The effects' reactive mask (R8, the effect framebuffer's second attachment, read by the TAA resolve): cleared and
+		// handed to the passes in frames with effect work and temporal anti-aliasing (m_ReactiveFrame).
+		nvrhi::TextureHandle m_ReactiveTexture;
+		bool m_ReactiveFrame = false;
 
 		// Lights gathered per frame (kept between frames to reuse the allocations)
 		std::vector<RenderData::LightData> m_Lights;

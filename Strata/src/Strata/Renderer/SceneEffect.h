@@ -49,7 +49,8 @@ namespace Strata
 
 		// The camera. View has no translation; Projection and ViewProjection carry the frame's temporal jitter in frames with
 		// temporal anti-aliasing (TemporalFrame), so what effects draw lines up with what the scene drew;
-		// UnjitteredViewProjection is the camera's own (culling, screen sizes).
+		// UnjitteredViewProjection is the camera's own (culling, screen sizes, and passes that draw the same pixels in every
+		// frame, as particles do, so that TAA neither blurs nor shimmers them).
 		glm::vec3 CameraPosition = glm::vec3(0.0f); // World position
 		glm::vec3 CameraForward = glm::vec3(0.0f, 0.0f, -1.0f);
 		float Near = 0.1f;                          // Meters
@@ -67,6 +68,8 @@ namespace Strata
 		float StepAlpha = 1.0f;
 		// The forward pass joins global illumination's field this frame (the scene set's field is valid).
 		bool GlobalIlluminationField = false;
+		// The renderer's RendererQualitySettings::EffectsDensity: the share of their spawn rates effects spawn.
+		float EffectsDensity = 1.0f;
 		// The frame's options (SceneRenderOptions) a pass may draw differently for: an HDR image as the result (bakes and
 		// captures: nothing is post-processed) and the lighting debug view (Lighting and Indirect shade without albedo,
 		// the others replace the image). Probe captures (ProbeCapture) call no pass: effects are never baked into probes.
@@ -84,7 +87,11 @@ namespace Strata
 		// effect does writes it.
 		nvrhi::ITexture* DepthTexture = nullptr;
 		// The HDR color target with the scene depth attached read-only, for DrawTranslucent: effects test against the depth,
-		// never write it, and may sample it while drawing (soft particles).
+		// never write it, and may sample it while drawing (soft particles). Its second attachment is the reactive mask (R8,
+		// cleared to 0 in TemporalFrame frames): how much of each pixel temporal anti-aliasing shows from this frame alone
+		// (1: the history is not read there). Passes write it with a maximum blend where what they add would be averaged away
+		// (small, bright, moving light: sparks); pipelines are made for both targets, and a pass that marks nothing gives the
+		// second a color write mask of none. Outside TemporalFrame frames nothing reads it.
 		nvrhi::IFramebuffer* TranslucentFramebuffer = nullptr;
 
 		nvrhi::ICommandList* CommandList = nullptr; // Open: Prepare records its uploads here

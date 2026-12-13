@@ -1113,6 +1113,12 @@ TEST_SUITE("VFX.System")
 			puff.MarkModified<ParticleSystemComponent>();
 			scene.OnUpdateRuntime(scene.GetFixedTimestep());
 			CHECK(world.GetInstanceSettings(instance)->Brightness == 3.0f);
+			// So does the cull distance renderers cull it by (0: the effect's own).
+			CHECK(world.GetInstanceSettings(instance)->CullDistance == 0.0f);
+			puff.GetComponent<ParticleSystemComponent>().CullDistance = 42.0f;
+			puff.MarkModified<ParticleSystemComponent>();
+			scene.OnUpdateRuntime(scene.GetFixedTimestep());
+			CHECK(world.GetInstanceSettings(instance)->CullDistance == 42.0f);
 
 			// Once finished, the played effect's entity is destroyed; the one that never played stays.
 			const UUID puffID = puff.GetUUID();

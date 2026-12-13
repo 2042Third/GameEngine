@@ -62,6 +62,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(quality.AmbientOcclusionQuality == AmbientOcclusionLevel::Low);
 		CHECK(quality.EnvironmentResolution == 256);
 		CHECK(quality.GlobalIllumination == GlobalIlluminationLevel::Low);
+		CHECK(quality.EffectsDensity == 0.75f);
 
 		SceneRenderer renderer;
 		renderer.SetViewportSize(c_Width, c_Height);

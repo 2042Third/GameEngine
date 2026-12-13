@@ -80,7 +80,7 @@ TEST_SUITE("Asset.ImportSettings")
 		const AssetImporter& textures = GetImporter(".png");
 		const std::vector<PropertyInfo> properties = textures.GetSettingsProperties();
 		CHECK(GetNames(properties) == std::vector<std::string> { "Usage", "Compression", "Quality", "MaxSize", "Filter", "Wrap", "GenerateMips",
-			"FlipVertically", "FlipGreen", "RemoveSun" });
+			"FlipVertically", "FlipGreen", "RemoveSun", "FlipbookColumns", "FlipbookRows" });
 		CHECK(GetOptions(Find(properties, "Usage")) == std::vector<std::string> { "Color", "NormalMap", "Data", "HDR" });
 		CHECK(GetOptions(Find(properties, "Compression")) == std::vector<std::string> { "Auto", "Uncompressed" });
 		CHECK(GetOptions(Find(properties, "Quality")) == std::vector<std::string> { "High", "Fast" });
@@ -97,6 +97,15 @@ TEST_SUITE("Asset.ImportSettings")
 		CHECK(Find(properties, "Usage").EnumValues[1].DisplayName == "Normal Map");
 		CHECK(Find(properties, "Usage").EnumValues[3].DisplayName == "HDR");
 		CHECK(Find(properties, "GenerateMips").Type == PropertyType::Bool);
+		// A flipbook's grid: whole frames across and down, up to the importer's limit.
+		for (const char* name : { "FlipbookColumns", "FlipbookRows" })
+		{
+			CAPTURE(name);
+			const PropertyInfo& cells = Find(properties, name);
+			CHECK(cells.Type == PropertyType::UInt);
+			CHECK(cells.Max == static_cast<float>(TextureImporter::c_MaxFlipbookCells));
+		}
+		CHECK(Find(properties, "FlipbookColumns").DisplayName == "Flipbook Columns");
 
 		// Every kind of default the importer guesses from a file name.
 		for (const char* source : { "Albedo.png", "Brick_normal.png", "Rock_roughness.jpg", "Sky.hdr" })

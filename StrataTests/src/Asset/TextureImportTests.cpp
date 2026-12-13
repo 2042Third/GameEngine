@@ -799,4 +799,95 @@ TEST_SUITE("Asset.TextureImport")
 		REQUIRE(warnings.size() == 1);
 		CHECK(warnings[0].find("Remove Sun found no sun") != std::string::npos);
 	}
+
+	TEST_CASE("Flipbooks filter their mips per frame, stop at four texels a frame and warn about grids that do not fit")
+	{
+		// Four frames of 16 x 8 texels side by side: red, green, blue, white (opaque, uncompressed color).
+		const glm::u8vec3 colors[4] = { { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 }, { 255, 255, 255 } };
+		std::vector<uint8_t> pixels;
+		for (uint32_t y = 0; y < 8; y++)
+		{
+			for (uint32_t x = 0; x < 64; x++)
+			{
+				const glm::u8vec3& color = colors[x / 16];
+				pixels.insert(pixels.end(), { color.r, color.g, color.b });
+			}
+		}
+		const std::vector<uint8_t> image = Tests::EncodePNG(64, 8, 3, pixels);
+		TextureImportSettings settings;
+		settings.Compression = TextureCompression::Uncompressed;
+		const Ref<Texture> plain = Import(image, settings);
+		CHECK(plain->GetMips().size() == 7); // 64 x 8 down to 1 x 1
+		settings.FlipbookColumns = 4;
+		const Ref<Texture> flipbook = Import(image, settings);
+		// Frames of 16 x 8, 8 x 4: the next would be 4 x 2.
+		REQUIRE(flipbook->GetMips().size() == 2);
+		CHECK(flipbook->GetMips()[1].Width == 32);
+		CHECK(flipbook->GetMips()[1].Height == 4);
+		// Every texel of the smaller level keeps its frame's color, also beside the frames' edges.
+		const std::vector<uint8_t> level = DecodeLevel(*flipbook, 1);
+		bool pure = true;
+		for (uint32_t texel = 0; texel < 32 * 4 && pure; texel++)
+		{
+			const glm::u8vec3& color = colors[(texel % 32) / 8];
+			pure = level[texel * 4] == color.r && level[texel * 4 + 1] == color.g && level[texel * 4 + 2] == color.b;
+		}
+		CHECK(pure);
+		// Without the setting the edge between two frames blends them.
+		const std::vector<uint8_t> blended = DecodeLevel(*plain, 1);
+		CHECK(blended[7 * 4 + 1] > 0);
+
+		// Rows too, compressed (BC7 keeps its blocks inside the frames: 8 x 4 at the second level): two by two frames of 16 x 8.
+		std::vector<uint8_t> grid;
+		for (uint32_t y = 0; y < 16; y++)
+		{
+			for (uint32_t x = 0; x < 32; x++)
+			{
+				const glm::u8vec3& color = colors[(y / 8) * 2 + x / 16];
+				grid.insert(grid.end(), { color.r, color.g, color.b });
+			}
+		}
+		TextureImportSettings gridSettings;
+		gridSettings.FlipbookColumns = 2;
+		gridSettings.FlipbookRows = 2;
+		const Ref<Texture> compressed = Import(Tests::EncodePNG(32, 16, 3, grid), gridSettings);
+		CHECK(compressed->GetSpecification().Format != TextureFormat::RGBA8SRGB);
+		REQUIRE(compressed->GetMips().size() == 2);
+		CHECK(compressed->GetMips()[1].Width == 16);
+		CHECK(compressed->GetMips()[1].Height == 8);
+
+		// The setting is kept, read as 1 when 0, and refused past its limit with a warning.
+		CHECK(TextureImportSettings::FromJson(settings.ToJson()).FlipbookColumns == 4);
+		std::vector<std::string> warnings;
+		const TextureImportSettings read = TextureImportSettings::FromJson({ { "FlipbookColumns", 0 }, { "FlipbookRows", 100 } }, &warnings);
+		CHECK(read.FlipbookColumns == 1);
+		CHECK(read.FlipbookRows == TextureImporter::c_MaxFlipbookCells);
+		CHECK(warnings.size() == 1);
+		// A grid that does not divide the image imports it as an ordinary image, with a warning that says what to change.
+		settings.FlipbookColumns = 3;
+		std::string error;
+		warnings.clear();
+		const Ref<Texture> undivided = TextureImporter::Decode(image, settings, "Flipbook.png", &error, nullptr, &warnings);
+		REQUIRE_MESSAGE(undivided, error);
+		CHECK(undivided->GetMips().size() == 7);
+		REQUIRE(warnings.size() == 1);
+		CHECK(warnings[0].find("do not divide") != std::string::npos);
+		// Frames of an odd size make one level only, also said in a warning.
+		std::vector<uint8_t> odd;
+		for (uint32_t y = 0; y < 8; y++)
+		{
+			for (uint32_t x = 0; x < 60; x++)
+				odd.insert(odd.end(), { colors[x / 15].r, colors[x / 15].g, colors[x / 15].b });
+		}
+		settings.FlipbookColumns = 4;
+		warnings.clear();
+		const Ref<Texture> oddFrames = TextureImporter::Decode(Tests::EncodePNG(60, 8, 3, odd), settings, "Odd.png", &error, nullptr, &warnings);
+		REQUIRE_MESSAGE(oddFrames, error);
+		CHECK(oddFrames->GetMips().size() == 1);
+		REQUIRE(warnings.size() == 1);
+		CHECK(warnings[0].find("stop making smaller mip levels at 15 x 8") != std::string::npos);
+		TextureImporter importer;
+		CHECK_FALSE(importer.GetInactiveReason("FlipbookColumns", { { "Usage", "HDR" } }).empty());
+		CHECK(importer.GetInactiveReason("FlipbookRows", { { "Usage", "Color" } }).empty());
+	}
 }

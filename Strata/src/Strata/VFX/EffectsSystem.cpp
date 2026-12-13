@@ -50,6 +50,7 @@ namespace Strata
 		settings.SizeScale = component.SizeScale;
 		settings.Tint = component.Tint;
 		settings.Brightness = component.Brightness;
+		settings.CullDistance = component.CullDistance;
 		return settings;
 	}
 

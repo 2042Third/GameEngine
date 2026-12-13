@@ -63,8 +63,25 @@ namespace Strata
 		float SizeScale = 1.0f;
 		glm::vec4 Tint = glm::vec4(1.0f);
 		float Brightness = 1.0f;
+		float CullDistance = 0.0f;  // Meters from the camera beyond which renderers draw none of it (0: the asset's)
 
 		bool operator==(const ParticleInstanceSettings&) const = default;
+	};
+
+	// The textures of an entry of the scene's emitter parameters (ParticleWorld::GetParamTextures): its renderer's.
+	struct ParticleParamsTextures
+	{
+		AssetHandle Texture = UUID::Null();
+		AssetHandle NormalMap = UUID::Null();
+	};
+
+	// What renderers cull an instance by (ParticleWorld::GetCullBounds): its effect's bounds placed by its latest pose, as a
+	// sphere in world space, and the distance from the camera beyond which it is not drawn.
+	struct ParticleCullBounds
+	{
+		glm::vec3 Center = glm::vec3(0.0f);
+		float Radius = 0.0f;
+		float CullDistance = 0.0f;
 	};
 
 	enum class ParticleInstanceState : uint8_t
@@ -280,6 +297,22 @@ namespace Strata
 		// Changes only when the params and rows tables do (an asset bound): instances created, destroyed or re-seeded write
 		// only emitter entries, which reach the GPU through the write log (GetPendingEmitterWrites).
 		uint64_t GetRowsVersion() const { return m_RowsVersion; }
+		// The textures of each entry of GetParams (renderers request them), changing with GetTablesVersion too.
+		const std::vector<ParticleParamsTextures>& GetParamTextures() const { return m_ParamTextures; }
+		// The culling bounds of the instance in slot `slot` (GPUInstance::Index); false for a free slot or an instance whose asset
+		// is not bound.
+		// World-space effects' bounds are swept over the poses of their latest particle lifetime, so that a trail left behind
+		// is culled with its effect, not at its current place.
+		bool GetCullBounds(uint32_t slot, ParticleCullBounds& outBounds) const;
+		// The pose the instance in slot `slot` is drawn at: between its latest step's start and end by `stepAlpha`
+		// (Scene::GetStepAlpha), as entities are drawn; false for a free slot or an instance not stepped yet.
+		bool GetDrawnPose(uint32_t slot, float stepAlpha, ParticlePose& outPose) const;
+
+		// The share of their spawn rates effects spawn (RendererQualitySettings::EffectsDensity; bursts keep their counts):
+		// renderers ask every frame they draw the scene, and the largest a device frame's renderers asked applies from the next
+		// step on (the first request of a new frame replaces the previous frame's). 1 until a renderer asks (headless).
+		void RequestDensity(uint64_t deviceFrame, float density);
+		float GetDensity() const { return m_Density; }
 		// Pool slots the GPU must hold (the highest end of any range so far).
 		uint32_t GetPoolSize() const { return m_Pool.GetHighWaterMark(); }
 
@@ -324,6 +357,12 @@ namespace Strata
 			double AliveUntil = 0.0;  // Effect time until which its particles may live
 			ParticlePose Pose;
 			ParticlePose PreviousPose;
+			ParticlePose StepStartPose; // The latest step's (GetDrawnPose)
+			ParticlePose StepEndPose;
+			bool HasStepPoses = false;
+			bool HasTrail = false;
+			std::array<glm::vec4, 2> Trail {}; // Bounds spheres swept over the latest lifetimes (SweepBounds)
+			double TrailStart = 0.0;           // Effect time Trail[1] started at
 			glm::vec3 Origin = glm::vec3(0.0f);
 			glm::vec3 OriginShift = glm::vec3(0.0f);
 			// Where its world space noise is fixed: the world's origin, moved to the effect only when the effect is more than
@@ -352,6 +391,8 @@ namespace Strata
 		BoundAsset* AcquireAsset(const Ref<const ParticleSystemAsset>& asset);
 		void ReleaseAsset(uint64_t bakeID);
 		void ResetTimes(Instance& instance);
+		static glm::vec4 GetBoundsSphere(const ParticlePose& pose, const BoundAsset& bound);
+		void SweepBounds(Instance& instance, const BoundAsset& bound);
 		// Follows the instance's asset: binds it once in, rebinds it when replaced or when it needs more room; false when
 		// the instance is done (a one-shot whose asset failed or was refused).
 		bool FollowAsset(Instance& instance, const ParticleAssetResolution& resolution, ParticleStepRecord& record);
@@ -394,8 +435,12 @@ namespace Strata
 		std::vector<ParticleGPU::GPUEmitterParams> m_Params;
 		std::vector<float> m_Curves;
 		std::vector<glm::vec4> m_Gradients;
+		std::vector<ParticleParamsTextures> m_ParamTextures; // Parallel to m_Params
 		uint64_t m_TablesVersion = 1;
 		uint64_t m_RowsVersion = 1;
+		float m_Density = 1.0f;
+		uint64_t m_DensityFrame = 0;
+		bool m_DensityRequested = false;
 		std::vector<ParticleStepRecord> m_Records; // A ring of RecordedSteps records, the oldest at m_NextRecord once full
 		uint32_t m_NextRecord = 0;
 		uint32_t m_RecordCount = 0;

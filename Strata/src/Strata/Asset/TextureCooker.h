@@ -2,6 +2,8 @@
 
 #include "Strata/Renderer/Texture.h"
 
+#include <glm/glm.hpp>
+
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -39,11 +41,22 @@ namespace Strata::TextureCooker
 		bool AlphaWeighted = false; // Color with alpha: alpha is coverage, so color is weighted by it while filtering
 		bool NormalMap = false;     // RGB holds unit vectors: renormalized in every level
 		TextureWrap Wrap = TextureWrap::Repeat; // How filters read past the edges
+		// A flipbook's grid of frames (columns, rows; 1 x 1: an ordinary image). Mips of a grid that divides the image are
+		// filtered per cell, each cell's edges clamped, and stop before a cell would be smaller than c_MinFlipbookCellTexels
+		// or of an odd size, so no level blends neighboring frames into each other.
+		glm::uvec2 FlipbookCells = glm::uvec2(1);
 		bool HighQuality = true;    // Spend more time on block endpoints (BC7: search every mode, see BC7Encoder)
 		// Stops the cook once set (an import's ImportContext::Cancel): checked before every level is filtered and encoded
 		// and before every block (or batch of texels) is encoded, so a cancelled cook ends within one block's encoding.
 		const std::atomic<bool>* Cancel = nullptr;
 	};
+
+	// The smallest side of a flipbook's cell in a level CookLevels makes (CookSettings::FlipbookCells).
+	constexpr uint32_t c_MinFlipbookCellTexels = 4;
+
+	// The levels CookLevels makes of a `width` x `height` flipbook of `cells` (a grid that divides it): halved while every
+	// cell's sides stay even and at least c_MinFlipbookCellTexels after.
+	uint32_t CalculateFlipbookMipCount(uint32_t width, uint32_t height, glm::uvec2 cells);
 
 	// The error of a cook stopped by its cancellation flag.
 	constexpr const char* c_CancelledError = "cancelled";

@@ -225,6 +225,8 @@
 	"PerfGPU.VFX.Sparks100k.Simulation": { "Unit": "ms", "Provisional": true, "Target": 0.25 },
 	"PerfGPU.VFX.Sparks100k.SimulationFull": { "Unit": "ms", "Provisional": true, "Target": 0.19 },
 	"PerfGPU.VFX.Instances4k.Simulation": { "Unit": "ms", "Provisional": true, "Target": 0.95 },
+	"PerfGPU.VFX.Instances4k.View": { "Unit": "ms", "Provisional": true, "Target": 0.3 },
+	"PerfGPU.VFX.Smoke4K": { "Unit": "ms", "Provisional": true },
 	"Perf.Physics.Grow65kMaxFrame": { "Measured": 132.6, "Budget": 198.8, "Unit": "ms", "Target": 16.7 },
 	"Perf.Physics.Boxes10k.StrataToLibraryStep": { "Measured": 0.5988, "Budget": 0.8982, "Unit": "ratio", "Target": 0.45 },
 	"Perf.Physics.Boxes30kTracked.StrataToLibraryStep": { "Measured": 0.9663, "Budget": 1.449, "Unit": "ratio", "Target": 0.75 },

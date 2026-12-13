@@ -63,6 +63,11 @@ namespace Strata
 		// Fills the sun's disk of an equirectangular HDR sky with the sky around it (HDRSun::Remove), for a scene whose
 		// directional light gives the sun's light instead (lighting.extractSun): only with Usage HDR.
 		bool RemoveSun = false;
+		// A flipbook's grid of frames, columns and rows (particle textures; 1 x 1: none): mips are filtered per frame and stop
+		// at TextureCooker::c_MinFlipbookCellTexels a frame, so distant particles never show their neighbors' frames. A grid
+		// that does not divide the image (after MaxSize) cooks as an ordinary image with a warning; not with Usage HDR.
+		uint32_t FlipbookColumns = 1;
+		uint32_t FlipbookRows = 1;
 
 		nlohmann::json ToJson() const;
 		// Missing or invalid values keep their defaults (each invalid value adds a warning).
@@ -84,14 +89,16 @@ namespace Strata
 	{
 	public:
 		static constexpr uint32_t c_MaxImageDimension = 16384;
+		static constexpr uint32_t c_MaxFlipbookCells = 64; // Columns or rows of a flipbook (the Flipbook module's limit)
 
 		AssetType GetType() const override { return AssetType::Texture; }
 		std::vector<std::string> GetExtensions() const override;
 		// 5: FlipGreen. 6: data gray in its color channels is stored as one channel. 7: the usage guessed from a name's
-		// suffix first.
-		uint32_t GetVersion() const override { return 7; }
+		// suffix first. 8: flipbooks' mips per frame (FlipbookColumns, FlipbookRows).
+		uint32_t GetVersion() const override { return 8; }
 		nlohmann::json GetDefaultSettings(const std::filesystem::path& sourcePath) const override;
-		// Usage, MaxSize, Filter, Wrap, GenerateMips, FlipVertically, FlipGreen, RemoveSun (TextureImportSettings).
+		// Usage, MaxSize, Filter, Wrap, GenerateMips, FlipVertically, FlipGreen, RemoveSun, FlipbookColumns, FlipbookRows
+		// (TextureImportSettings).
 		std::vector<PropertyInfo> GetSettingsProperties() const override;
 		// Compression has no effect on HDR textures (they stay RGBA16F), Quality none but on color that is compressed, FlipGreen
 		// none but on normal maps and RemoveSun none but on HDR textures.

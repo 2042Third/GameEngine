@@ -181,6 +181,11 @@ strata_add_shaders(Strata_Renderer
 		VFX/Spawn.comp
 		VFX/Events.comp
 		VFX/Scan.comp
+		VFX/Compact.comp
+		VFX/Sort.comp
+		VFX/ParticleLight.comp
+		VFX/Particle.vert
+		VFX/Particle.frag
 	VARIANTS
 		"Scene/Forward.frag|Scene/ForwardTransparent.frag|ST_FORWARD_TRANSPARENT"
 		"Scene/Forward.frag|Scene/ForwardGlass.frag|ST_FORWARD_TRANSPARENT,ST_FORWARD_GLASS"
@@ -252,6 +257,13 @@ strata_add_shaders(Strata_Renderer
 		"VFX/Events.comp|VFX/EventsCount.comp|ST_EVENTS_COUNT"
 		"VFX/Events.comp|VFX/EventsAdvance.comp|ST_EVENTS_ADVANCE"
 		"VFX/Scan.comp|VFX/ScanAdd.comp|ST_SCAN_ADD"
+		"VFX/Compact.comp|VFX/CompactCount.comp|ST_COMPACT_COUNT"
+		"VFX/Compact.comp|VFX/CompactScan.comp|ST_COMPACT_SCAN"
+		"VFX/Sort.comp|VFX/SortSetup.comp|ST_SORT_SETUP"
+		"VFX/Sort.comp|VFX/SortCount.comp|ST_SORT_COUNT"
+		"VFX/Sort.comp|VFX/SortReduce.comp|ST_SORT_REDUCE"
+		"VFX/Sort.comp|VFX/SortScan.comp|ST_SORT_SCAN"
+		"VFX/Sort.comp|VFX/SortScanAdd.comp|ST_SORT_SCAN_ADD"
 	# The depth prepass's EQUAL test needs the forward pass's positions bit-identical (Scene/Mesh.vert).
 	INVARIANT_POSITION
 		Scene/Mesh.vert

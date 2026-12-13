@@ -104,7 +104,10 @@ namespace Strata::ParticleGPU
 	enum class SimulationSpace : uint32_t
 	{
 		World = 0, // Particles stay where they were spawned when the effect moves
-		Local      // Particles move with the effect (stored in its frame: GPUInstance's rotation and scale)
+		// Particles move with the effect: positions and velocities in its frame, relative to its position and before its rotation
+		// and scale (a particle at 0 is at the effect's position). Renderers place them by the effect's drawn pose
+		// (ParticleWorld::GetDrawnPose); GPUInstance carries the step's end rotation and scale for the simulation.
+		Local
 	};
 
 	// GPUSimulation::Flags.

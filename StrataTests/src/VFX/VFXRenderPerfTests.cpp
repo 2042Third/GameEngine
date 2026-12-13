@@ -1,0 +1,181 @@
+// The particle renderer's costs (PerfGPU.VFX, Release and Dist, with a GPU): lit smoke filling a 3840x2160 view, the
+// overdraw case, and the CPU side of a view over 4,096 idle effects. The fixture simulation fills the pool
+// (VFX/ParticleRenderFixtures.h): GPU.Effects includes its uploads of the scene's tables (about 100 KiB a frame here, where
+// V1's simulation will stand), then the compaction, sort and lighting; GPU.EffectsDraw is the draw.
+
+#include "Perf/PerfUtils.h"
+#include "Perf/RendererPerfUtils.h"
+#include "Perf/SceneGenerators.h"
+#include "VFX/ParticleRenderFixtures.h"
+
+#include "Strata/Core/FrameProfiler.h"
+#include "Strata/Renderer/Renderer.h"
+#include "Strata/Renderer/RendererComponents.h"
+#include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/SceneEffect.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <random>
+#include <vector>
+
+using namespace Strata;
+using namespace Strata::Tests;
+using namespace Strata::Tests::VFX;
+
+namespace
+{
+
+	constexpr uint32_t c_Width4K = 3840;
+	constexpr uint32_t c_Height4K = 2160;
+	constexpr int c_WarmupFrames = 10;
+	constexpr int c_MeasuredFrames = 60;
+	// Puffs of a quarter of the view's height: about 3.5% of the image each, so about 20 layers over every pixel.
+	constexpr uint32_t c_Puffs = 640;
+
+	// The median over the measured frames of a GPU stage's time, in milliseconds (0 when it ran in none).
+	double MedianGPUStageMs(const char* name)
+	{
+		const FrameProfiler& profiler = FrameProfiler::Get();
+		const FrameStageID stage = profiler.FindStage(name);
+		std::vector<float> samples;
+		for (uint32_t age = 0; age < std::min<uint32_t>(profiler.GetRecordedFrameCount(), c_MeasuredFrames); age++)
+		{
+			const FrameSample frame = profiler.GetFrame(age);
+			if (frame.HasGPU && stage < frame.GPUStageMs.size())
+				samples.push_back(frame.GPUStageMs[stage]);
+		}
+		if (samples.empty())
+			return 0.0;
+		std::sort(samples.begin(), samples.end());
+		return samples[samples.size() / 2];
+	}
+
+}
+
+TEST_SUITE("PerfGPU.VFX")
+{
+	TEST_CASE("Lit smoke filling a 4K view: twenty layers of soft puffs under the sun and the sky")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU())
+		{
+			MESSAGE("PerfGPU.VFX.Smoke4K: not measured, the device writes no timestamps");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		const nlohmann::json smoke = { { "Lighting", "Lit" }, { "Albedo", { 0.6, 0.6, 0.6 } }, { "Emission", 0.0 }, { "SoftDistance", 0.5 },
+			{ "MaxScreenSize", 0.25 }, { "CameraFade", { 0.3, 1.0 } } };
+		nlohmann::json content = MakeEffect(smoke);
+		content["Emitters"][0]["Capacity"] = 1024;
+		ParticleScene particles(content, glm::vec3(0.0f), false);
+		AddSun(particles.SceneData, SunDirection(35.0f, 30.0f), 8.0f, true);
+		particles.SceneData.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.4f, 0.45f, 0.5f);
+		particles.SceneData.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+		// Puffs from 4 to 14 m ahead, spread over the view.
+		std::mt19937 random(4096);
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		for (uint32_t puff = 0; puff < c_Puffs; puff++)
+		{
+			const float depth = 4.0f + 10.0f * unit(random);
+			const glm::vec3 position((unit(random) - 0.5f) * depth * 1.8f, (unit(random) - 0.5f) * depth * 1.0f, -depth);
+			particles.Add(position, depth, glm::vec4(1.0f, 1.0f, 1.0f, 0.35f), glm::vec3(0.0f, 0.3f, 0.0f), 0.0f, 10.0f);
+		}
+		ScopedSimulation simulation(particles.Simulation);
+		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::Medium);
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K));
+
+		Perf::CheckBudgetsConfirmed({ "PerfGPU.VFX.Smoke4K" }, [&]
+		{
+			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&]
+			{
+				REQUIRE(renderer.Render(particles.SceneData, camera));
+			});
+			const SceneEffectStats& effects = renderer.GetStats().Effects;
+			CHECK(effects.DrawnInstances == 1);
+			CHECK(effects.DrawnParticles == c_Puffs);
+			const double compute = MedianGPUStageMs("GPU.Effects");
+			const double draw = MedianGPUStageMs("GPU.EffectsDraw");
+			MESSAGE("PerfGPU.VFX.Smoke4K: GPU.Effects ", compute, " ms, GPU.EffectsDraw ", draw, " ms median, GPU ",
+				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
+			return Perf::MetricValues { { "PerfGPU.VFX.Smoke4K", compute + draw } };
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A view's culling of 4,096 idle effects: the CPU side of a frame's particles")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		// 4,096 instances 4 m apart on a 64 x 64 grid (the CPU bookkeeping case of Perf.VFX.Instances4k), seen across from
+		// above one edge: about a third in view.
+		Scene scene;
+		ParticleWorld& world = ParticleWorld::Ensure(scene);
+		const Ref<ParticleSystemAsset> asset = CreateEffect(MakeEffect(nlohmann::json::object()));
+		asset->Handle = c_FixtureEffect;
+		ParticleInstanceSettings settings;
+		settings.Effect = c_FixtureEffect;
+		for (uint32_t index = 0; index < 4096; index++)
+		{
+			ParticlePose pose;
+			pose.Position = glm::vec3(static_cast<float>(index % 64) * 4.0f, 0.0f, static_cast<float>(index / 64) * 4.0f);
+			REQUIRE(world.Create(settings, pose, true) != 0);
+		}
+		world.Step(1, c_FixtureStep, ResolveOnly(c_FixtureEffect, asset));
+		REQUIRE(world.FindStep(1));
+		REQUIRE(world.FindStep(1)->Instances.size() == 4096);
+		FixtureSimulation fixture;
+		ScopedSimulation simulation(fixture);
+
+		nvrhi::IDevice* device = Renderer::GetDevice();
+		ParticleRenderer renderer(SceneEffectPassContext { "Perf.Instances4k", device });
+		const SceneCamera camera = LookAt(glm::vec3(128.0f, 30.0f, -40.0f), glm::vec3(128.0f, 0.0f, 128.0f), 16.0f / 9.0f);
+		glm::mat4 view = camera.View;
+		view[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f); // Camera-relative: the view only rotates
+		std::vector<VisibleTextureUse> textures;
+		nvrhi::CommandListHandle commandList = device->createCommandList();
+		SceneEffectFrame frame;
+		frame.EffectScene = &scene;
+		frame.DeviceFrame = 1;
+		frame.ViewportSize = glm::uvec2(1920, 1080);
+		frame.CameraPosition = camera.Position;
+		frame.CameraForward = glm::normalize(glm::vec3(0.0f, -30.0f, 168.0f));
+		frame.Near = camera.Near;
+		frame.Far = camera.Far;
+		frame.View = view;
+		frame.Projection = camera.Projection;
+		frame.ViewProjection = camera.Projection * view;
+		frame.UnjitteredViewProjection = frame.ViewProjection;
+		frame.StepAlpha = 1.0f;
+		frame.EffectsDensity = 1.0f;
+		frame.VisibleTextures = &textures;
+		frame.CommandList = commandList;
+
+		commandList->open();
+		Perf::CheckBudgetConfirmed("PerfGPU.VFX.Instances4k.View", [&]
+		{
+			const Perf::Measurement prepare = Perf::Measure("Instances4k (one view's culling)", 10, 120, [&]
+			{
+				textures.clear();
+				REQUIRE(renderer.Prepare(frame));
+			});
+			SceneEffectStats stats;
+			renderer.ContributeStats(stats);
+			CHECK(stats.Instances == 4096);
+			CHECK(stats.DrawnInstances > 512);
+			CHECK(stats.DrawnInstances < 4096);
+			MESSAGE("PerfGPU.VFX.Instances4k.View: ", stats.DrawnInstances, " of 4096 drawn, ", prepare.MedianMs, " ms median");
+			return prepare.MedianMs;
+		});
+		commandList->close();
+		device->executeCommandList(commandList);
+		device->waitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
