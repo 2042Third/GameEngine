@@ -392,11 +392,11 @@ namespace Strata
 			}
 			return count;
 		}
-		// The texels across a slot's irradiance cube (IBL/ProbeIrradiance.comp). Odd, so that a texel's center lies on each of
-		// the six axes, which walls, floors and ceilings face: the irradiance of those is the brute-force integral itself, and
-		// between texels it is interpolated within 5% of the integral in the window-lit captures measured (17: 0.6 to 6.6% at
-		// the 95th percentile of all directions; 16 read 12% over on an axis beside a window's edge). 13.5 KiB a slot.
+		// The texels across a slot's irradiance cube (IBL/ProbeIrradiance.comp, quadratic B-spline coefficients). Odd, so that a
+		// texel's center lies on each of the six axes, which walls, floors and ceilings face: those read the brute-force
+		// integral itself (16 read 12% over on an axis beside a window's edge). 13.5 KiB a slot.
 		constexpr uint32_t c_ReflectionProbeIrradianceSize = 17;
+		static_assert(c_ReflectionProbeIrradianceSize % 2 == 1, "A texel's center must lie on each axis");
 		// A probe in view as the forward pass reads it, in the frame's list (strongest first: priority, then the smaller box).
 		struct ReflectionProbeData
 		{

@@ -522,11 +522,10 @@ namespace Strata
 			.setInitialState(nvrhi::ResourceStates::ShaderResource)
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".LocalShadows"));
-		// Fixed size: the slots' irradiance (written on the GPU) and the frame's list (zero probes until a frame has some).
+		// Fixed size: the frame's list (zero probes until a frame has some).
 		m_ReflectionProbeBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(sizeof(RenderData::ReflectionProbeBuffer))
 			.setStructStride(sizeof(glm::vec4))
-			.setCanHaveUAVs(true)
 			.setInitialState(nvrhi::ResourceStates::ShaderResource)
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".ReflectionProbes"));
@@ -719,7 +718,7 @@ namespace Strata
 		ST_CORE_VERIFY(m_BRDFLut, "SceneRenderer: failed to create the BRDF lookup table");
 
 		m_CommandList->open();
-		// No probe in the list (and no slot's irradiance) until a frame has some.
+		// No probe in the list until a frame has some.
 		const RenderData::ReflectionProbeBuffer noProbes = {};
 		m_CommandList->writeBuffer(m_ReflectionProbeBuffer, &noProbes, sizeof(noProbes));
 		DispatchIBL(m_CommandList, brdfPipeline, Renderer::GetWhiteTexture(), nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2D, m_BRDFLut, 0,

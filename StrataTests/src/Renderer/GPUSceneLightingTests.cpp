@@ -414,8 +414,8 @@ TEST_SUITE("GPU.SceneRenderer.Lighting")
 		const float measured = glm::pi<float>() * nits;
 		CAPTURE(measured);
 		CAPTURE(expected);
-		CHECK(measured == doctest::Approx(expected).epsilon(0.05));
-		MESSAGE("The lamp's floor point: ", measured, " lux against I cos / d^2 = ", expected, " (", measured / expected, ")");
+		// Relative (scale 0): Approx's default scale of 1 would widen the band for small readings.
+		CHECK(measured == doctest::Approx(expected).epsilon(0.05).scale(0.0));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

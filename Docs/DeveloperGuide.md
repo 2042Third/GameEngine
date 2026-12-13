@@ -8497,21 +8497,30 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   probe fades out over `BlendDistance` before the faces; the sky (or the constant ambient) fills in what probes leave.
   Probes are not captured at run time: their captures are baked in the editor.
 - **A probe's irradiance** is a cube of `RenderData::c_ReflectionProbeIrradianceSize` (17) texels across per slot
-  (RGBA16F, an array beside the prefiltered cubes, scene set SRV 53), sampled by the surface's normal with the seamless
-  bilinear filter (`EvaluateProbeIrradiance`). `IBL/ProbeIrradiance.comp` integrates it by brute force, a work group per
-  texel over every texel of the capture's cube at its 32-texel level (2.8 degrees each: 2 at 128, 3 at 256), each
-  weighted by its solid angle and clamped cosine and divided by the cosines' sum, so a uniform capture gives itself
-  exactly (the white furnace). Why not spherical harmonics, as until 0.10.0: a room's capture holds nearly all its light
-  in its window (the brightest 1% of Room 1's texels carry 90%), and bands 0 to 2 of so small a source ring: the
-  surfaces facing away from the window (the window wall, the ceiling) read 1.35 to 2.3 times the brute-force integral,
+  (RGBA16F, an array beside the prefiltered cubes, scene set SRV 53). `IBL/ProbeIrradiance.comp` integrates it by brute
+  force, a work group per texel over every texel of the capture's cube at its 32-texel level (2.8 degrees each: 2 at 128,
+  3 at 256), each weighted by its solid angle and clamped cosine and divided by the cosines' sum, so a uniform capture
+  gives itself exactly (the white furnace). Why not spherical harmonics, as until 0.10.0: a room's capture holds nearly
+  all its light in its window (the brightest 1% of Room 1's texels carry 90%), and bands 0 to 2 of so small a source ring:
+  the surfaces facing away from the window (the window wall, the ceiling) read 1.35 to 2.3 times the brute-force integral,
   up to 1.5 stops. Sloan's windows (Hanning, Lanczos sigma factors) only trade that for a wider lobe: on the audit
-  captures they left the dark axes 2.3 to 4.5 times over and the window-facing wall 6 to 29% under. The cube's size is
-  odd so a texel's center lies on each axis, which walls, floors and ceilings face: those read the integral itself;
-  between texels the filter interpolates within 0.6 to 6.6% at the 95th percentile of all directions in the audit and
-  synthetic window captures (16 texels read 12% over on an axis beside a window's edge; 32 cost four times the work for
-  2%). 10.7 million terms a conversion; 13.5 KiB a slot. `GPU.SceneRenderer.ReflectionProbes` checks a capture lit
-  through a small window against the brute-force integral (12 directions within 10%) and the furnace against the sky's
-  irradiance map (2%).
+  captures they left the dark axes 2.3 to 4.5 times over and the window-facing wall 6 to 29% under.
+  `EvaluateProbeIrradiance` reconstructs the irradiance by the surface's normal with a quadratic B-spline on the face's
+  texel grid (four bilinear taps, the seamless filter taking them across face edges). Bilinear filtering alone changes
+  its slope at every texel center: a smooth curved surface (a ball, a column) shaded by it creased along a window's
+  terminator, a few parallel bands bent where the grid crosses a face edge. The B-spline's slope is continuous, but it
+  blurs (3/4 of a texel, 1/8 of each neighbor at a texel's center), so the pass stores each texel's coefficient
+  E - (sum of the four neighbors' E - 4E) / 8, its neighbors' irradiance taken along the face's grid extended past its
+  edges, which undoes the blur to second order. The cube's size is odd so a texel's center lies on each axis, which
+  walls, floors and ceilings face: those read the integral within the source's discretization. On the test's window
+  capture all twelve directions read within 1.1% of the brute force, and through the window's terminator (normals 2
+  degrees apart) within 3.2%, the second differences departing from the integral's by 0.35 times the integral's largest;
+  bilinear filtering of the plain irradiance read up to 7.7% over there and departed by 2.3 times. 16 texels read 12%
+  over on an axis beside a window's edge, 32 cost four times the work. `GPU.SceneRenderer.ReflectionProbes` checks the
+  window capture against the brute-force integral (the six axes within 3%, six directions between them within 5%), the
+  sweep through its terminator (each within 5%, second differences within the integral's largest), the furnace against
+  the sky's irradiance map (2%), and that each slot's irradiance shades its own probe's surfaces (three slots, before and
+  after a resolution change). 10.7 million terms for each of a texel's five directions a conversion; 13.5 KiB a slot.
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -8584,8 +8593,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   spread as always (a capture that dropped to its tail streams in whole first), and the new cubes take over in the frame that
   converts the last of them, so the boxes in view never fall to the sky; every probe in view counts as pending until then,
   and the others wait for the takeover. A probe out of view at the change converts when it comes into view, as on its first
-  appearance. Two conversions take at most 0.49 ms of `GPU.Reflections` at 128 and 0.42 ms at 256 (0.45 and 0.39 with the
-  spherical harmonics before 0.10.0, in the same session) on the reference machine's temporary memory
+  appearance. Two conversions take at most 0.69 ms of `GPU.Reflections` at 128 and 0.44 ms at 256 (medians of three
+  runs; 0.48 and 0.42 integrating one direction a texel, 0.45 and 0.39 with the spherical harmonics before 0.10.0) on the
+  reference machine's temporary memory
   (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
   target 2 ms; the stage holds only the conversions, and an unmeasured pass of each first changes neither reading). The
   conversions leave most of the GPU idle, so their time follows each texel's chain of prefilter samples, not their
@@ -8749,11 +8759,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
   where rejected candidates cost.
-- Bindings: scene-set SRV 9 is the cube array (a one-slot black cube array, `Renderer::GetBlackCubeArrayTexture`, without
-  probes in view; the device's `imageCubeArray` is required, "Building") and SRV 10 the probe buffer
-  (`RenderData::ReflectionProbeBuffer`, 3.6 KB made with the renderer: the slots' coefficients, written on the GPU, then
-  the frame's list with camera-relative centers, written by the CPU only when it has probes or the previous upload had
-  some). A scene without probes in view makes nothing and renders bit-identically to one without the component
+- Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
+  `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
+  and SRV 10 the probe buffer (`RenderData::ReflectionProbeBuffer`, 1.3 KB made with the renderer: the frame's list with
+  camera-relative centers, written by the CPU only when it has probes or the previous upload had some). Compute passes
+  with layouts of their own reuse register numbers of the scene layout (t53 is `GI/VoxelInject`'s `u_GIEmission`): a
+  shader that includes `Include/ReflectionProbes.slang` declares nothing else at t53. A scene without probes in view
+  makes nothing and renders bit-identically to one without the component
   (`GPU.SceneRenderer.ReflectionProbes`). SRV 18 is the screen-space reflections' result (`Renderer::GetBlackTexture` until
   a frame traced them).
 

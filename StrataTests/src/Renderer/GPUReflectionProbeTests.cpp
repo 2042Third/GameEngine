@@ -12,12 +12,14 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <utility>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -132,6 +134,39 @@ namespace
 		if (cosine < -0.9999f)
 			return glm::angleAxis(glm::pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
 		return glm::normalize(glm::quat(1.0f + cosine, glm::cross(z, normal)));
+	}
+
+	// A room's capture lit through a small window: 24 degrees wide and 20 high toward +X, from the horizon up, of radiance 30;
+	// walls 0.04, the floor 0.06. The window holds about 88% of the light, as Room 1's brightest 1% of texels hold 90%.
+	glm::vec3 WindowRadiance(const glm::vec3& direction)
+	{
+		const float elevation = glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f)));
+		const float azimuth = glm::degrees(std::atan2(direction.z, direction.x));
+		if (std::abs(azimuth) < 12.0f && elevation >= 0.0f && elevation <= 20.0f)
+			return glm::vec3(30.0f);
+		return glm::vec3(direction.y < 0.0f ? 0.06f : 0.04f);
+	}
+
+	// The diffuse view's light at the image's center (a 3 x 3 mean) of a matte cube whose face is turned toward `normal`,
+	// seen head-on along it.
+	glm::vec3 MeasureFace(SceneRenderer& renderer, Scene& scene, Entity cube, const glm::vec3& normal)
+	{
+		SceneRenderOptions options;
+		options.LightingView = SceneLightingView::Diffuse;
+		options.HDROutput = true;
+		options.PreExposure = 1.0f;
+		cube.GetComponent<TransformComponent>().Rotation = RotationFromZ(normal);
+		cube.MarkModified<TransformComponent>();
+		REQUIRE(renderer.Render(scene, LookAt(normal * 3.0f, glm::vec3(0.0f)), nullptr, options));
+		ReadbackImage image;
+		REQUIRE(Strata::Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+		glm::vec3 sum(0.0f);
+		for (uint32_t y = c_Size / 2 - 1; y <= c_Size / 2 + 1; y++)
+		{
+			for (uint32_t x = c_Size / 2 - 1; x <= c_Size / 2 + 1; x++)
+				sum += glm::vec3(ReadHalfTexel(image, x, y));
+		}
+		return sum / 9.0f;
 	}
 
 	void RunFrame(GPUContext& gpu, const Ref<AssetManagerBase>& manager, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera)
@@ -540,22 +575,14 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		// surfaces facing away from the window read 1.5 to 2.5 times their light (DeveloperGuide "Reflections"). A matte cube's
 		// face turned toward each direction, seen head-on in the diffuse view, reads the probe's irradiance over pi times the
 		// diffuse share the same face reads under a uniform capture of radiance 1 (the white furnace, the same for every
-		// direction and as the sky's irradiance map gives it); divided by that, it must be within 10% of the integral.
+		// direction and as the sky's irradiance map gives it); divided by that, it must match the integral: within 3% on the
+		// six axes, where a texel's center lies (the cube's size is odd), and within 5% between them (all within 1.1% here).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		constexpr uint32_t width = 512;
-		// A window 24 degrees wide and 20 high toward +X, from the horizon up, of radiance 30; walls 0.04, the floor 0.06.
-		const auto window = [](const glm::vec3& direction)
-		{
-			const float elevation = glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f)));
-			const float azimuth = glm::degrees(std::atan2(direction.z, direction.x));
-			if (std::abs(azimuth) < 12.0f && elevation >= 0.0f && elevation <= 20.0f)
-				return glm::vec3(30.0f);
-			return glm::vec3(direction.y < 0.0f ? 0.06f : 0.04f);
-		};
 		const auto uniform = [](const glm::vec3&) { return glm::vec3(1.0f); };
-		const AssetHandle windowCapture = assets.Add(CreateCapture(window, width), "Window");
+		const AssetHandle windowCapture = assets.Add(CreateCapture(WindowRadiance, width), "Window");
 		const AssetHandle furnaceCapture = assets.Add(CreateCapture(uniform, width), "Furnace");
 		MaterialProperties matte;
 		matte.BaseColor = glm::vec4(1.0f);
@@ -576,55 +603,102 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_Size, c_Size);
-		SceneRenderOptions options;
-		options.LightingView = SceneLightingView::Diffuse;
-		options.HDROutput = true;
-		options.PreExposure = 1.0f;
-		// The diffuse view's light at the image's center (a 3 x 3 mean): the face turned toward `normal`, seen along it.
-		const auto measure = [&](Scene& scene, Entity face, const glm::vec3& normal)
-		{
-			face.GetComponent<TransformComponent>().Rotation = RotationFromZ(normal);
-			face.MarkModified<TransformComponent>();
-			REQUIRE(renderer.Render(scene, LookAt(normal * 3.0f, glm::vec3(0.0f)), nullptr, options));
-			ReadbackImage image;
-			REQUIRE(Strata::Renderer::ReadTexture(renderer.GetHDRTexture(), image));
-			glm::vec3 sum(0.0f);
-			for (uint32_t y = c_Size / 2 - 1; y <= c_Size / 2 + 1; y++)
-			{
-				for (uint32_t x = c_Size / 2 - 1; x <= c_Size / 2 + 1; x++)
-					sum += glm::vec3(ReadHalfTexel(image, x, y));
-			}
-			return sum / 9.0f;
-		};
-
 		// The six axes, which a room's walls, floor and ceiling face, then directions between them.
 		const glm::vec3 normals[] = { { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
 			{ 0.0f, 0.0f, -1.0f }, glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f)), glm::normalize(glm::vec3(1.0f, 0.0f, 1.0f)),
 			glm::normalize(glm::vec3(-1.0f, 1.0f, 1.0f)), glm::normalize(glm::vec3(1.0f, -1.0f, -1.0f)), glm::normalize(glm::vec3(0.5f, 1.0f, -1.0f)),
 			glm::normalize(glm::vec3(-1.0f, -0.3f, 0.4f)) };
-		for (const glm::vec3& normal : normals)
+		for (size_t index = 0; index < std::size(normals); index++)
 		{
+			const glm::vec3& normal = normals[index];
 			CAPTURE(normal.x);
 			CAPTURE(normal.y);
 			CAPTURE(normal.z);
 			probe.GetComponent<ReflectionProbeComponent>().Capture = furnaceCapture;
-			const glm::vec3 furnace = measure(probeLit, cube, normal);
+			const glm::vec3 furnace = MeasureFace(renderer, probeLit, cube, normal);
 			CHECK(renderer.GetStats().ReflectionProbes == 1);
-			const glm::vec3 skyFurnace = measure(skyLit, skyCube, normal);
+			const glm::vec3 skyFurnace = MeasureFace(renderer, skyLit, skyCube, normal);
 			REQUIRE(furnace.g > 0.1f);
 			// The white furnace: a uniform capture gives the probe's light exactly as the sky's irradiance map gives it. Relative
 			// tolerances (scale 0): Approx's default scale of 1 would make them absolute for values under 1.
 			CHECK(furnace.g == doctest::Approx(skyFurnace.g).epsilon(0.02).scale(0.0));
 
 			probe.GetComponent<ReflectionProbeComponent>().Capture = windowCapture;
-			const glm::vec3 lit = measure(probeLit, cube, normal);
+			const glm::vec3 lit = MeasureFace(renderer, probeLit, cube, normal);
 			CHECK(renderer.GetStats().ReflectionProbes == 1);
-			const glm::vec3 expected = IntegrateIrradiance(window, normal, width);
+			const glm::vec3 expected = IntegrateIrradiance(WindowRadiance, normal, width);
 			const float measured = lit.g / furnace.g;
 			CAPTURE(lit.g);
 			CAPTURE(furnace.g);
-			CHECK(measured == doctest::Approx(expected.g).epsilon(0.1).scale(0.0));
+			const bool axis = index < 6;
+			CHECK(measured == doctest::Approx(expected.g).epsilon(axis ? 0.03 : 0.05).scale(0.0));
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A probe's irradiance turns without creases through a window's terminator")
+	{
+		// Bilinear filtering of the irradiance cube changed its slope at every texel's center, so smooth curved surfaces
+		// creased along the window's terminator (DeveloperGuide "Reflections"). Normals sweep through the terminator at the
+		// window's middle height, 2 degrees apart, and the probe's irradiance (over the furnace's, as above) must turn as the
+		// brute-force integral does: its second differences depart from the integral's by at most the integral's largest, and
+		// every reading is within 5% of the integral. Measured: the B-spline departs by 0.35 times it and reads within 3.2%;
+		// bilinear filtering departed by 2.3 times it and read up to 7.7% over below the window.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		constexpr uint32_t width = 512;
+		const auto uniform = [](const glm::vec3&) { return glm::vec3(1.0f); };
+		const AssetHandle windowCapture = assets.Add(CreateCapture(WindowRadiance, width), "Window");
+		const AssetHandle furnaceCapture = assets.Add(CreateCapture(uniform, width), "Furnace");
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Metallic = 0.0f;
+		matte.Roughness = 1.0f;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity probe = AddProbe(scene, windowCapture, glm::vec3(0.0f), glm::vec3(10.0f));
+		Entity cube = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(matte), glm::vec3(0.0f), "Cube");
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_Size, c_Size);
+
+		constexpr int steps = 31;
+		const float elevation = glm::radians(10.0f);
+		std::vector<float> measured;
+		std::vector<float> expected;
+		for (int step = 0; step < steps; step++)
+		{
+			const float azimuth = glm::radians(-30.0f + 2.0f * static_cast<float>(step));
+			const glm::vec3 normal(std::sin(azimuth) * std::cos(elevation), std::sin(elevation), std::cos(azimuth) * std::cos(elevation));
+			probe.GetComponent<ReflectionProbeComponent>().Capture = furnaceCapture;
+			const glm::vec3 furnace = MeasureFace(renderer, scene, cube, normal);
+			REQUIRE(furnace.g > 0.1f);
+			probe.GetComponent<ReflectionProbeComponent>().Capture = windowCapture;
+			const glm::vec3 lit = MeasureFace(renderer, scene, cube, normal);
+			CHECK(renderer.GetStats().ReflectionProbes == 1);
+			measured.push_back(lit.g / furnace.g);
+			expected.push_back(IntegrateIrradiance(WindowRadiance, normal, width).g);
+			CAPTURE(step);
+			CHECK(measured.back() == doctest::Approx(expected.back()).epsilon(0.05).scale(0.0));
+		}
+		float largest = 0.0f;
+		float departure = 0.0f;
+		int worst = 0;
+		for (int step = 1; step + 1 < steps; step++)
+		{
+			const float truth = expected[step - 1] - 2.0f * expected[step] + expected[step + 1];
+			const float read = measured[step - 1] - 2.0f * measured[step] + measured[step + 1];
+			largest = std::max(largest, std::abs(truth));
+			if (std::abs(read - truth) > departure)
+			{
+				departure = std::abs(read - truth);
+				worst = step;
+			}
+		}
+		CAPTURE(worst);
+		CAPTURE(largest);
+		CHECK(largest > 0.0f);
+		CHECK(departure <= largest);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -792,18 +866,43 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
+		// A matte ball in each box reads its own probe's diffuse light: uniform captures of 0.2, 0.4 and 0.6 in slots 0 to 2, so
+		// the balls read 1 : 2 : 3 (a slot's irradiance read from another slot's layers would not).
 		Scene scene;
 		AddNeutralPostProcess(scene);
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Metallic = 0.0f;
+		matte.Roughness = 1.0f;
+		const AssetHandle material = assets.AddMaterial(matte);
+		std::array<glm::vec3, 3> centers;
 		for (int index = 0; index < 3; index++)
-			AddProbe(scene, AddCapture(assets, glm::vec3(0.2f * static_cast<float>(index + 1))), glm::vec3(static_cast<float>(index) * 1.5f - 1.5f, 0.0f, 0.0f),
-				glm::vec3(0.6f));
+		{
+			centers[index] = glm::vec3(static_cast<float>(index) * 1.5f - 1.5f, 0.0f, 0.0f);
+			AddProbe(scene, AddCapture(assets, glm::vec3(0.2f * static_cast<float>(index + 1))), centers[index], glm::vec3(0.6f));
+			Entity ball = AddMesh(scene, BuiltinAssets::SphereMesh, material, centers[index], "Ball");
+			ball.GetComponent<TransformComponent>().Scale = glm::vec3(0.5f);
+			ball.GetComponent<MeshRendererComponent>().CastShadows = false;
+		}
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f));
+		const auto checkBalls = [&](const ReadbackImage& image)
+		{
+			std::array<float, 3> read;
+			for (int index = 0; index < 3; index++)
+				read[index] = LinearPixel(image, ProjectToPixel(camera, centers[index], c_Size)).g;
+			CAPTURE(read[0]);
+			CAPTURE(read[1]);
+			CAPTURE(read[2]);
+			REQUIRE(read[0] > 0.1f);
+			CHECK(read[1] / read[0] == doctest::Approx(2.0).epsilon(0.03).scale(0.0));
+			CHECK(read[2] / read[0] == doctest::Approx(3.0).epsilon(0.03).scale(0.0));
+		};
 		const SceneCamera away = LookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 0.0f, 12.0f));
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_Size, c_Size);
 		CHECK(renderer.GetSpecification().Quality.ReflectionProbeResolution == 128); // Medium, SceneRendererSpecification{}'s
-		for (int frame = 0; frame < 2; frame++)
-			REQUIRE(renderer.Render(scene, camera));
+		REQUIRE(renderer.Render(scene, camera));
+		checkBalls(RenderToImage(renderer, scene, camera));
 		REQUIRE(renderer.GetReflectionProbeArray());
 		CHECK(renderer.GetReflectionProbeArray()->getDesc().width == 128);
 		CHECK(renderer.GetStats().ReflectionProbes == 3);
@@ -825,7 +924,7 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		};
 		for (const Expected& expected : { Expected { 2, 3, 3, 128 }, Expected { 1, 3, 0, 256 } })
 		{
-			REQUIRE(renderer.Render(scene, camera));
+			checkBalls(RenderToImage(renderer, scene, camera));
 			const SceneRendererStats stats = renderer.GetStats();
 			CHECK(stats.ReflectionProbeConversions == expected.Conversions);
 			CHECK(stats.ReflectionProbes == expected.Shaded);
@@ -844,6 +943,7 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 		const ReadbackImage image = RenderToImage(renderer, scene, camera);
 		CHECK(renderer.GetStats().ReflectionProbeConversions == 0);
 		CHECK(image.Pixels == expectedImage.Pixels);
+		checkBalls(image);
 
 		// A change made in a scene without probes (a menu) spreads the conversions too once probes come into view.
 		Scene menu;
