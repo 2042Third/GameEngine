@@ -29,7 +29,8 @@ Guides for people making games in the editor:
 - [Manual/Materials.md](Manual/Materials.md): a texture library's maps in a material (slots by suffix, channels, the
   grayscale-shared warning, Specular), and how a material lays its textures on a surface: UV Projection (the mesh's
   coordinates, or boxes in meters in the entity's own axes or the world's), UV tiling and offset, which suits what, the
-  Create menu's blockout grid and the default of new materials for blocks.
+  Create menu's blockout grid and the default of new materials for blocks, and decals: materials laid over other surfaces
+  (stains, signs, cracks).
 - [Manual/Shaping.md](Manual/Shaping.md): resizing boxes from one side with the Resize tool (T), snapping faces to the
   grid or a surface, typed sizes, the Inspector's Dimensions and anchors, children, and the 3D cursor (Shift+right
   click, Shift+S).

@@ -7,7 +7,7 @@ editor; the Developer Guide's "Shaping" section explains how the editor does it.
 ## What has a size
 
 The editor measures what an entity draws: the bounds of its mesh, or, without a mesh, its box, sphere and capsule
-colliders together. Sizes are in meters in the world, along the entity's own X, Y and Z axes, whatever its rotation, its
+colliders together, or a decal's box (its Size; see [Materials](Materials.md)). Sizes are in meters in the world, along the entity's own X, Y and Z axes, whatever its rotation, its
 scale and its parents. An entity that draws nothing and has none of those colliders (an empty, a light) has no size and
 cannot be resized; while its mesh is still loading the editor waits for it. A model imported from Blender usually has
 its meshes on child entities and none on its root: select the part you want to shape.
