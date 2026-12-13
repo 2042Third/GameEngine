@@ -1,6 +1,6 @@
 ---
 name: strata-scripting
-description: How to write, build, attach, debug and ship Strata game scripts (C++ script classes in a game project's script module, built against the StrataScriptCore SDK) through the editor's script.* commands - the lifecycle, the whole gameplay API (entities, components, transforms, input with keyboard, mouse, gamepads and the cursor, the project's rebindable input actions, time, physics bodies, raycasts, contacts and collision layers, character controllers, audio, quitting and loading scenes, the game window, save files, random numbers, timers, key repeat) and how to test it. Use when creating gameplay logic or whole games for a project, adding script classes or fields, spawning prefabs from scripts, iterating with hot reload, diagnosing script build errors or crashes, or exporting a scripted game.
+description: How to write, build, attach, debug and ship Strata game scripts (C++ script classes in a game project's script module, built against the StrataScriptCore SDK) through the editor's script.* commands - the lifecycle, the whole gameplay API (entities, components, transforms, input with keyboard, mouse, gamepads and the cursor, the project's rebindable input actions, time, physics bodies, raycasts, contacts and collision layers, physics joints and grabbing bodies, character controllers, audio, quitting and loading scenes, the game window, save files, random numbers, timers, key repeat) and how to test it. Use when creating gameplay logic or whole games for a project, adding script classes or fields, spawning prefabs from scripts, iterating with hot reload, diagnosing script build errors or crashes, or exporting a scripted game.
 ---
 
 # Writing Strata game scripts
@@ -94,6 +94,7 @@ ST_SCRIPT_CLASS(Turret)
 | `OnUIValueChanged(widget, value)` | The player changed a slider (its value) or a toggle (1 on, 0 off) on the entity or targeting it. |
 | `OnUIFocusChanged(widget, focused)` | A selectable on the entity or targeting it gained or lost the keyboard/gamepad focus. |
 | `OnUISubmit(widget)` | The player pressed Enter (or gamepad A) in a UI input field on the entity or targeting it; read `widget.GetUI().GetText()`. |
+| `OnJointBreak(jointBreak)` | A physics joint broke (past its threshold, or `Joint::Break`): called on the joint entity, then on body A and body B, each once (after the fixed step). |
 
 - Inactive entities (or children of inactive entities) get no update callbacks.
 - Entities destroyed during a frame stay valid and keep updating until the frame ends.
@@ -153,7 +154,8 @@ ST_SCRIPT_CLASS(Turret)
 - `Graphics` (`StrataScript/Graphics.h`): the players' graphics options, see [Graphics options](#graphics-options).
 - `UIElement` (`entity.GetUI()`) and `UI`: the game UI, see [Game UI](#game-ui).
 - `Log::Info/Warn/Error/Trace(args...)` - arguments are concatenated (`Log::Info("Health ", health)`).
-- `RigidBody` (`GetEntity().GetRigidBody()`), `Physics` (raycasts, overlaps), `Collision` (contact callbacks),
+- `RigidBody` (`GetEntity().GetRigidBody()`), `Physics` (raycasts, overlaps, `Grab`), `Collision` (contact callbacks),
+  `Joint` (`entity.GetJoint()`: read, drive, break and repair physics joints),
   `CharacterController` (`GetEntity().GetCharacterController()`: walk, jump, ground state),
   `AudioSource` (`GetEntity().GetAudioSource()`), `Audio` (one-shots, master volume), `Animator`
   (`GetEntity().GetAnimator()`: states, parameters, joints), `Game` (quit, load scenes, the window, save files),
@@ -224,6 +226,72 @@ std::vector<Entity> nearby = Physics::OverlapSphere(center, 3.0f);
 - Moving a body by writing its transform works too (kinematic platforms, editor-like placement) but takes effect at the
   next fixed step; `Teleport` is immediate. Results always name the entity that owns the body (the RigidBody entity,
   also for colliders on its children).
+
+### Joints and grabbing
+
+A joint is an entity with one joint component (`FixedJoint`, `HingeJoint`, `SliderJoint`, `BallJoint`, `DistanceJoint`,
+`WheelJoint`, `MotorJoint`), usually a child of the body it holds (body B) with `BodyA` naming what it hangs from (none:
+the world); its main axis is its local Y (a door hinge, a lift's slider). Make them in the editor (components) or from
+scripts (`AddComponent("HingeJoint")` and `SetProperty`). Scripts read and drive them through `Joint`:
+
+```cpp
+Joint hinge = Scene::FindEntityByName("Door Hinge").GetJoint();
+hinge.GetType();                    // std::optional<JointType>: Fixed, Hinge, Slider, Ball, Distance, Wheel, Motor
+hinge.GetStatus();                  // JointStatus::Pending (bodies not built yet, or no joint: GetType() is nullopt), Active, Broken, Disabled
+hinge.GetAngle();                   // Degrees about the axis (hinge, ball twist, wheel steering); GetPosition() meters (slider, distance)
+hinge.GetSpeed(); hinge.GetForce(); hinge.GetTorque(); // What it does and holds now (newtons, newton-meters)
+hinge.GetBodyA(); hinge.GetBodyB(); // What it connects (a null entity is the world)
+hinge.SetMotor(90.0f, 200.0f);      // Speed (deg/s or m/s) and the most torque or force; the motor on (hinge, slider, wheel)
+hinge.SetMotorEnabled(false);
+hinge.SetLimits(-5.0f, 95.0f);      // And SetLimitsEnabled (hinge, slider, ball twist, wheel suspension, distance)
+hinge.SetTarget(0.0f);              // Where the spring pulls (hinge, slider); SetSpringEnabled(true) turns it on
+hinge.Break(); hinge.Repair();      // Repair makes it again where its entity is now
+hinge.SetEnabled(false);            // Off removes it from the simulation, on makes it again
+wheel.SetSteering(20.0f);           // Wheel joints; distance joints SetLength(meters); motor joints SetDriveVelocity(linear, angular)
+```
+
+Setters return false (and change nothing) when the joint's type has no such field. Motor speeds, targets, steering and
+lengths are drive fields: write them every frame if you like, and they leave a broken joint broken (a wheel that broke
+off stays off while the car steers); any other edit of the component repairs it. A `Breakable` joint breaks past its
+`BreakForce`/`BreakTorque`, and the scripts of the joint and both bodies hear it:
+
+```cpp
+void OnJointBreak(const JointBreak& jointBreak) override // jointBreak.Joint, BodyA, BodyB, Force, Torque
+{
+	Audio::PlayOneShotAt(SnapSound, GetTransform().GetWorldPosition());
+}
+```
+
+Pick things up, drag doors and levers with `Physics::Grab` (a spring of 7.5 Hz to the target, as an editor's mouse drag,
+at most `maxForce` newtons; 0 is a hundred times the body's weight). A grab of something that cannot move (a wall, the
+floor, a kinematic platform) is an invalid `Grab`, without a log: try whatever is under the cursor. With `holdRotation`
+the rotation `MoveTo` takes is the body's world rotation, so keep the item's turn relative to the hand from the moment
+it is picked up, or it whips round to the camera's rotation:
+
+```cpp
+Grab m_Held;                // Not a field: grabs end on a hot reload, so grab again when you find it gone
+glm::quat m_HoldOffset;     // The item's rotation relative to the camera when it was picked up
+void OnUpdate(float) override // On the player's camera
+{
+	const glm::vec3 eye = GetTransform().GetWorldPosition();
+	const glm::quat look = GetTransform().GetWorldRotation();
+	const glm::vec3 hand = eye + GetTransform().GetForward() * 1.5f;
+	if (!m_Held.IsValid() && Input::IsActionPressed("Use"))
+	{
+		if (std::optional<RaycastHit> hit = Physics::Raycast(eye, GetTransform().GetForward(), 2.0f))
+		{
+			m_Held = Physics::Grab(hit->HitEntity, hit->Point, 0.0f, true); // true: also hold its rotation
+			m_HoldOffset = glm::inverse(look) * hit->HitEntity.GetTransform().GetWorldRotation();
+		}
+	}
+	// MoveTo returns false once the grab ended (the body was destroyed, play or a reload let go): drop the handle.
+	if (m_Held.IsValid() && (!m_Held.MoveTo(hand, look * m_HoldOffset) || Input::IsActionReleased("Use")))
+		m_Held.Release();
+}
+```
+
+Without `holdRotation` the body hangs from the grabbed point and turns freely (doors, levers, a lamp on a chain); a
+target too far for `maxForce` is simply not reached (a 0.5 g grab never lifts the body).
 
 ### Character controllers
 

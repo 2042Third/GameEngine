@@ -2,6 +2,7 @@
 
 #include "StrataScript/Entity.h"
 #include "StrataScript/Host.h"
+#include "StrataScript/Joint.h"
 #include "StrataScript/Physics.h"
 #include "StrataScript/Value.h"
 
@@ -43,6 +44,7 @@ namespace Strata
 	//   OnUIClick / OnUIValueChanged / OnUIFocusChanged / OnUISubmit
 	//                   when the player clicks a button, changes a slider or toggle, moves the focus, or submits an input
 	//                   field's text (see below)
+	//   OnJointBreak    when a physics joint breaks, on the joint's entity and the entities owning its two bodies (see below)
 	// Instances update in entity hierarchy order (parents first), then in the order of the scripts on the entity.
 	// Inactive entities receive no updates. Overrides may be public, protected or private.
 	//
@@ -64,6 +66,12 @@ namespace Strata
 	// inputs happened. OnUIValueChanged has a slider's new value or a toggle's 0 or 1; OnUIFocusChanged whether the widget
 	// gained the focus (an input field is edited while it has it); OnUISubmit comes when the player presses Enter in an input
 	// field (read its text with GetUI().GetText()).
+	//
+	// Physics joints: OnJointBreak reaches the scripts of a joint's entity and of the entities owning its bodies A and B (each
+	// entity once, active entities only) after the physics update in which the joint broke (its reaction passed its
+	// BreakForce or BreakTorque, or Joint::Break broke it), with the force and torque it held. The joint stays broken until
+	// Joint::Repair (see Joint.h). Destroying entities in it is safe: they go at the end of the frame, so an entity a script
+	// destroyed before its turn still hears the break (as with contacts), while one deactivated before its turn does not.
 	//
 	// Script classes must be default constructible; the module constructs one instance when it loads to read the field
 	// defaults. Do gameplay initialization in OnCreate, not in the constructor.
@@ -95,6 +103,7 @@ namespace Strata
 		virtual void OnUIValueChanged([[maybe_unused]] Entity widget, [[maybe_unused]] float value) {}
 		virtual void OnUIFocusChanged([[maybe_unused]] Entity widget, [[maybe_unused]] bool focused) {}
 		virtual void OnUISubmit([[maybe_unused]] Entity widget) {}
+		virtual void OnJointBreak([[maybe_unused]] const JointBreak& jointBreak) {}
 
 		// The entity this script is attached to.
 		Entity GetEntity() const { return m_Entity; }
@@ -336,6 +345,29 @@ namespace Strata
 			return InvokeScript(ScriptAccess::GetInstanceContext(*script), [&]() { script->OnUISubmit(Entity(widget)); });
 		}
 
+		// The engine's joint break, if it is complete (engine memory: members appended later are read only when its StructSize
+		// covers them).
+		inline bool ReadJointBreak(const StrataScriptJointBreak* jointBreak, JointBreak& out)
+		{
+			if (!jointBreak || jointBreak->StructSize < offsetof(StrataScriptJointBreak, Torque) + sizeof(jointBreak->Torque))
+				return false;
+			out.Joint = Entity(jointBreak->Joint);
+			out.BodyA = Entity(jointBreak->BodyA);
+			out.BodyB = Entity(jointBreak->BodyB);
+			out.Force = FromABIVector3(jointBreak->Force);
+			out.Torque = FromABIVector3(jointBreak->Torque);
+			return true;
+		}
+
+		inline uint32_t JointBreakThunk(StrataScriptInstance instance, const StrataScriptJointBreak* jointBreak)
+		{
+			Script* script = ToScript(instance);
+			JointBreak event;
+			if (!script || !ReadJointBreak(jointBreak, event))
+				return StrataScriptResult_InvalidArgument;
+			return InvokeScript(ScriptAccess::GetInstanceContext(*script), [&]() { script->OnJointBreak(event); });
+		}
+
 		// Per script class: its registered name and, while the module is loaded, its record.
 		template<typename T>
 		struct ClassSlot
@@ -362,7 +394,8 @@ namespace Strata
 			CallbackFlag_OnUIClick = 1u << 11,
 			CallbackFlag_OnUIValueChanged = 1u << 12,
 			CallbackFlag_OnUIFocusChanged = 1u << 13,
-			CallbackFlag_OnUISubmit = 1u << 14
+			CallbackFlag_OnUISubmit = 1u << 14,
+			CallbackFlag_OnJointBreak = 1u << 15
 		};
 
 		// Whether T overrides a callback. `&T::OnUpdate` names Script::OnUpdate (type `void (Script::*)(float)`) unless T,
@@ -504,6 +537,15 @@ namespace Strata
 		}
 
 		template<typename T>
+		constexpr bool OverridesOnJointBreak()
+		{
+			if constexpr (requires { &T::OnJointBreak; })
+				return !std::is_same_v<decltype(&T::OnJointBreak), void (Script::*)(const JointBreak&)>;
+			else
+				return true;
+		}
+
+		template<typename T>
 		constexpr uint32_t GetCallbackFlags()
 		{
 			uint32_t flags = 0;
@@ -537,6 +579,8 @@ namespace Strata
 				flags |= CallbackFlag_OnUIFocusChanged;
 			if constexpr (OverridesOnUISubmit<T>())
 				flags |= CallbackFlag_OnUISubmit;
+			if constexpr (OverridesOnJointBreak<T>())
+				flags |= CallbackFlag_OnJointBreak;
 			return flags;
 		}
 
@@ -686,6 +730,7 @@ namespace Strata
 			desc.OnUIValueChanged = (flags & CallbackFlag_OnUIValueChanged) ? &UIValueChangedThunk : nullptr;
 			desc.OnUIFocusChanged = (flags & CallbackFlag_OnUIFocusChanged) ? &UIFocusChangedThunk : nullptr;
 			desc.OnUISubmit = (flags & CallbackFlag_OnUISubmit) ? &UISubmitThunk : nullptr;
+			desc.OnJointBreak = (flags & CallbackFlag_OnJointBreak) ? &JointBreakThunk : nullptr;
 			return record;
 		}
 

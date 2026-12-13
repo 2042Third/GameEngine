@@ -301,6 +301,69 @@ extern "C"
 		&& offsetof(StrataScriptGraphicsOptionInfo, ChoiceCount) == 72 && offsetof(StrataScriptGraphicsOptionInfo, Source) == 76),
 		"StrataScriptGraphicsOptionInfo's first version is part of the ABI");
 
+	/* The kinds of physics joint (StrataScriptJointState::Type): one joint component each ("FixedJoint", "HingeJoint"...). */
+	typedef enum StrataScriptJointType
+	{
+		StrataScriptJointType_Fixed = 0,    /* Welds body B to body A */
+		StrataScriptJointType_Hinge = 1,    /* Turns about the joint's local Y axis */
+		StrataScriptJointType_Slider = 2,   /* Slides along the joint's local Y axis */
+		StrataScriptJointType_Ball = 3,     /* Turns about the joint's point, within a cone around local Y and a twist about it */
+		StrataScriptJointType_Distance = 4, /* Keeps the anchors at a length: a rod, a rope or a spring */
+		StrataScriptJointType_Wheel = 5,    /* Spins about local X, with suspension and steering along local Y */
+		StrataScriptJointType_Motor = 6     /* Drives body B to the joint's pose and velocities on body A */
+	} StrataScriptJointType;
+
+	/* Where a physics joint is in its life (StrataScriptJointState::State). */
+	typedef enum StrataScriptJointStatus
+	{
+		StrataScriptJointStatus_Pending = 0,  /* Not simulated: its bodies are not built yet, or it is set up wrongly (the engine logs why once) */
+		StrataScriptJointStatus_Active = 1,   /* Simulated */
+		StrataScriptJointStatus_Broken = 2,   /* Broke and stays broken until repaired, reactivated or edited beyond its drives */
+		StrataScriptJointStatus_Disabled = 3  /* Its component is not Enabled, or its entity is inactive */
+	} StrataScriptJointStatus;
+
+	/* A physics joint as of the last fixed step (JointGetState). Its layout is frozen for the ABI version: modules pass it for
+	 * the engine to fill without a size, so a member appended later would overrun the structs of older modules. More data
+	 * needs a new struct and function. BodyA is 0 for the world. Value is the joint's coordinate along its main axis: a hinge's
+	 * angle and a ball's twist in degrees, a slider's position and a distance joint's length in meters, a wheel's steering
+	 * angle in degrees, 0 for fixed and motor joints; Speed how fast it changes per second (a wheel: its spin in degrees per
+	 * second). Force (newtons) and Torque (newton-meters) are what the joint holds, in world space. Readings are zero unless
+	 * the joint is Active. */
+	typedef struct StrataScriptJointState
+	{
+		uint32_t Type;               /* StrataScriptJointType */
+		uint32_t State;              /* StrataScriptJointStatus */
+		StrataScriptEntityID BodyA;  /* The entity owning body A as resolved (0: the world, or not resolved yet) */
+		StrataScriptEntityID BodyB;  /* The entity owning body B as resolved (0: not resolved yet) */
+		float Value;
+		float Speed;
+		float Force[3];
+		float Torque[3];
+	} StrataScriptJointState;
+
+	ST_SCRIPT_DETAIL_STATIC_ASSERT(sizeof(StrataScriptJointState) == 56 && offsetof(StrataScriptJointState, State) == 4
+		&& offsetof(StrataScriptJointState, BodyA) == 8 && offsetof(StrataScriptJointState, BodyB) == 16 && offsetof(StrataScriptJointState, Value) == 24
+		&& offsetof(StrataScriptJointState, Speed) == 28 && offsetof(StrataScriptJointState, Force) == 32 && offsetof(StrataScriptJointState, Torque) == 44,
+		"StrataScriptJointState's layout is part of the ABI");
+
+	/* A physics joint broke, passed to OnJointBreak of StrataScriptClassDesc. Engine memory, valid during the call; read members
+	 * appended later only when StructSize covers them. The entities may be destroyed already (their ids still name them);
+	 * BodyA is 0 for the world. Force and Torque are what the joint held when it broke, in world space. */
+	typedef struct StrataScriptJointBreak
+	{
+		uint32_t StructSize; /* sizeof(StrataScriptJointBreak) as built into the engine */
+		uint32_t Padding;
+		StrataScriptEntityID Joint;
+		StrataScriptEntityID BodyA;
+		StrataScriptEntityID BodyB;
+		float Force[3];
+		float Torque[3];
+	} StrataScriptJointBreak;
+
+	ST_SCRIPT_DETAIL_STATIC_ASSERT(sizeof(StrataScriptJointBreak) == 56 && offsetof(StrataScriptJointBreak, StructSize) == 0
+		&& offsetof(StrataScriptJointBreak, Joint) == 8 && offsetof(StrataScriptJointBreak, BodyA) == 16 && offsetof(StrataScriptJointBreak, BodyB) == 24
+		&& offsetof(StrataScriptJointBreak, Force) == 32 && offsetof(StrataScriptJointBreak, Torque) == 44, "StrataScriptJointBreak's layout is part of the ABI");
+
 	/*
 	 * Engine services for scripts. Unless noted otherwise, functions taking a context only work while the engine is
 	 * calling into the module for that context, on the engine's main thread; otherwise they fail (returning false, 0
@@ -769,6 +832,38 @@ extern "C"
 		bool (*AnimatorSetJointTarget)(StrataScriptContext* context, StrataScriptEntityID entity, StrataScriptString parameter, StrataScriptString joint,
 			const float offsetPosition[3], const float offsetRotation[4]);
 
+		/*
+		 * Physics joints (added after AnimatorSetJointTarget, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use): entities with
+		 * one of the joint components ("FixedJoint", "HingeJoint", "SliderJoint", "BallJoint", "DistanceJoint", "WheelJoint",
+		 * "MotorJoint"), whose fields scripts change through SetProperty (a script may drive a motor every frame: drive fields
+		 * are applied in place). They fail and are reported for an entity that is no joint, and while the scene plays without
+		 * physics. JointGetState fills a state struct (see StrataScriptJointState). JointBreak breaks an Active joint as if its
+		 * threshold had been passed (OnJointBreak follows after the next physics update); false for a joint that is not Active.
+		 * JointRepair makes a Broken joint again where its entity is now; false for a joint that is not Broken. A broken joint
+		 * also comes back when it is reactivated or its component is edited beyond its drives (motor switches, speeds and
+		 * forces, targets, steering, a motor joint's velocities, a distance joint's length leave it broken).
+		 */
+		bool (*JointGetState)(StrataScriptContext* context, StrataScriptEntityID joint, StrataScriptJointState* outState);
+		bool (*JointBreak)(StrataScriptContext* context, StrataScriptEntityID joint);
+		bool (*JointRepair)(StrataScriptContext* context, StrataScriptEntityID joint);
+
+		/*
+		 * Grabs (added after JointRepair, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use): a dynamic body pulled by a point
+		 * towards a target with a spring of 7.5 Hz, critically damped, as a mouse drags it in an editor. PhysicsGrab holds the body
+		 * of `entity` (or the body a collider child stands for) by the world point (three floats), with at most maxForce
+		 * newtons (0: a hundred times the body's weight; negative or not finite fails); with holdRotation the body also turns
+		 * with the target's rotation. It returns the grab, or 0: for an entity that owns no dynamic body in the simulation without a
+		 * report (an answer: a wall, the floor), for a bad point or force with one.
+		 * PhysicsMoveGrab moves the target for the next steps: the grabbed point's place (three floats) and, with holdRotation,
+		 * the body's rotation (x, y, z, w; null keeps the one given last). It returns false, without a report, once the grab
+		 * ended. PhysicsReleaseGrab lets go (false when the grab had ended). A grab ends when it is released, when its body is
+		 * destroyed, leaves the simulation or stops being dynamic, when play stops, and when the module is reloaded or unloaded
+		 * (the instances that held it are made anew).
+		 */
+		uint64_t (*PhysicsGrab)(StrataScriptContext* context, StrataScriptEntityID entity, const float point[3], float maxForce, bool holdRotation);
+		bool (*PhysicsMoveGrab)(StrataScriptContext* context, uint64_t grab, const float position[3], const float rotation[4]);
+		bool (*PhysicsReleaseGrab)(StrataScriptContext* context, uint64_t grab);
+
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;
 
@@ -843,6 +938,14 @@ extern "C"
 		 * OnUIFocusChanged and read only when StructSize covers it. It reaches the scripts like the widget events above.
 		 */
 		uint32_t (*OnUISubmit)(StrataScriptInstance instance, StrataScriptEntityID widget);
+
+		/*
+		 * A physics joint broke (added after OnUISubmit and read only when StructSize covers it): its reaction went past its
+		 * BreakForce or BreakTorque, or JointBreak broke it. It reaches the scripts of the joint's entity and of the entities
+		 * owning its two bodies, once each and only on active entities, after the physics update that broke it (in joint entity
+		 * order when several broke).
+		 */
+		uint32_t (*OnJointBreak)(StrataScriptInstance instance, const StrataScriptJointBreak* jointBreak);
 
 		/* New callbacks are appended here. */
 	} StrataScriptClassDesc;

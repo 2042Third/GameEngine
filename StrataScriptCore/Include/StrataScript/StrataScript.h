@@ -15,6 +15,7 @@
 #include "StrataScript/Graphics.h"
 #include "StrataScript/Host.h"
 #include "StrataScript/Input.h"
+#include "StrataScript/Joint.h"
 #include "StrataScript/Log.h"
 #include "StrataScript/Physics.h"
 #include "StrataScript/SaveData.h"

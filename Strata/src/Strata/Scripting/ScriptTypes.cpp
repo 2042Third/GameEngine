@@ -23,6 +23,7 @@ namespace Strata
 			case ScriptCallback::OnUIValueChanged: return "OnUIValueChanged";
 			case ScriptCallback::OnUIFocusChanged: return "OnUIFocusChanged";
 			case ScriptCallback::OnUISubmit:       return "OnUISubmit";
+			case ScriptCallback::OnJointBreak:     return "OnJointBreak";
 		}
 		return "Unknown";
 	}

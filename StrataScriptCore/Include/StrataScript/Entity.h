@@ -20,6 +20,7 @@ namespace Strata
 	class AudioSource;
 	class CharacterController;
 	class Component;
+	class Joint;
 	class RigidBody;
 	class TransformComponent;
 
@@ -78,6 +79,8 @@ namespace Strata
 		RigidBody GetRigidBody() const;
 		// The entity's character controller (see CharacterController.h).
 		CharacterController GetCharacterController() const;
+		// The entity as a physics joint (see Joint.h).
+		Joint GetJoint() const;
 		// Playback of the entity's AudioSource component (see Audio.h).
 		AudioSource GetAudioSource() const;
 		// Control of the entity's Animator component (see Animator.h).
