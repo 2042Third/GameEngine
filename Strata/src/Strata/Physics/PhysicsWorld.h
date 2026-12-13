@@ -16,7 +16,11 @@ namespace Strata
 {
 
 	class Scene;
-	struct PhysicsWorldData;
+
+	namespace PhysicsInternal
+	{
+		struct PhysicsWorldData;
+	}
 
 	// How a world builds the bodies of the scene it is created for.
 	enum class PhysicsBuildMode : uint8_t
@@ -304,7 +308,7 @@ namespace Strata
 		std::optional<float> GetSleepThreshold(Entity entity) const;
 		bool IsContactRecyclingEnabled(Entity entity) const;
 	private:
-		Scope<PhysicsWorldData> m_Data;
+		Scope<PhysicsInternal::PhysicsWorldData> m_Data; // PhysicsWorldData.h
 	};
 
 }

@@ -28,11 +28,11 @@
 // The built-in providers: PhysicsSystem offers ICollisionEventSource, IBodyMotionQuery, IBodyControl, IPhysicsQueries,
 // ICharacterControl and IPhysicsCapacity; AudioSystem offers IAudioPlayback; the World module's system offers
 // IWorldStreaming; the Animation module's system offers ISkinningPoses, IAnimatorControl and IAnimationEventSource (the
-// editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system offers
-// IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes (the
-// editor's effect preview provides ICollisionShapes for edited scenes). All services are main thread only, like the
-// scene. IAudioOutput, defined here too, is an engine service (Core/EngineServices.h): it belongs to the process, not to a
-// scene.
+// editor's pose preview provides ISkinningPoses for edited scenes, where no system runs); the GameUI module's system
+// offers IUIEvents and IUIControl; the VFX module's system offers IParticleControl, and PhysicsSystem ICollisionShapes
+// (the editor's effect preview provides ICollisionShapes for edited scenes); PhysicsSystem also offers IJointControl.
+// All services are main thread only, like the scene. IAudioOutput, defined here too, is an engine service
+// (Core/EngineServices.h): it belongs to the process, not to a scene.
 namespace Strata
 {
 
@@ -703,6 +703,112 @@ namespace Strata
 			std::vector<CollisionShape>& outShapes) = 0;
 		// Changes whenever a static collider is added, removed, moved or reshaped.
 		virtual uint64_t GetStaticVersion() const = 0;
+	};
+
+	//////////////////////////////////////////////////////////////////////////
+	// Physics joints
+	//////////////////////////////////////////////////////////////////////////
+
+	// The kinds of physics joint: one joint component of the Physics module each (Physics/PhysicsJointComponents.h).
+	enum class PhysicsJointType : uint8_t
+	{
+		Fixed = 0, // Welds its bodies together (softly with stiffness)
+		Hinge,     // Turns about the joint's local Y axis
+		Slider,    // Slides along the joint's local Y axis without turning
+		Ball,      // Turns about the joint's point, within a cone around local Y and a twist about it
+		Distance,  // Keeps the anchors at a length: a rod, a rope or a spring
+		Wheel,     // Spins about local X, with suspension (and steering) along local Y
+		Motor      // Drives body B to the joint's pose and velocities on body A
+	};
+
+	// Where a physics joint is in its life.
+	enum class PhysicsJointState : uint8_t
+	{
+		Pending = 0, // Not simulated: its bodies are not built yet, or it is invalid (physics reports the problem once)
+		Active,      // Simulated
+		Broken,      // Broke (or was broken) and stays broken until it is repaired, its component is edited or it is reactivated
+		Disabled     // Its component is not Enabled, or its entity is inactive
+	};
+
+	// A joint as it is now (IJointControl::GetJointState). Readings come from the last step.
+	struct PhysicsJointReading
+	{
+		PhysicsJointType Type = PhysicsJointType::Fixed;
+		PhysicsJointState State = PhysicsJointState::Pending;
+		Entity BodyA; // The entities owning the joint's bodies, as resolved; an invalid BodyA is the world
+		Entity BodyB;
+		// Its coordinate along its main axis: a hinge's angle and a ball's twist in degrees, a slider's position and a distance
+		// joint's length in meters, a wheel's steering angle in degrees; 0 for fixed and motor joints.
+		float Value = 0.0f;
+		// How fast that coordinate changes, per second (a wheel: how fast it spins, in degrees per second).
+		float Speed = 0.0f;
+		glm::vec3 Force = glm::vec3(0.0f);  // The constraint's force in newtons, in world space
+		glm::vec3 Torque = glm::vec3(0.0f); // The constraint's torque in newton-meters, in world space
+	};
+
+	// A joint's two frames in world space as of now: frame A moves with body A (with the world: where the joint was placed) and
+	// frame B with body B; they coincide where the joint holds. Gizmos draw limits from frame A and the joint's pose from frame B.
+	struct PhysicsJointFrames
+	{
+		glm::vec3 PositionA = glm::vec3(0.0f);
+		glm::quat RotationA = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		glm::vec3 PositionB = glm::vec3(0.0f);
+		glm::quat RotationB = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+	};
+
+	// A joint broke: the reaction it had to hold went past its BreakForce or BreakTorque (or IJointControl::BreakJoint broke
+	// it). Handles are invalid for entities destroyed before the dispatch; the IDs always name them.
+	struct JointBreakEvent
+	{
+		Entity Joint;
+		Entity BodyA; // Invalid for the world
+		Entity BodyB;
+		UUID JointID = UUID::Null();
+		UUID BodyAID = UUID::Null();
+		UUID BodyBID = UUID::Null();
+		glm::vec3 Force = glm::vec3(0.0f);  // The constraint's force when it broke, newtons, world space
+		glm::vec3 Torque = glm::vec3(0.0f); // Its torque, newton-meters
+	};
+
+	using JointBreakCallback = std::function<void(const JointBreakEvent&)>;
+	using JointBreakListenerID = uint64_t;
+	constexpr JointBreakListenerID c_InvalidJointBreakListener = 0;
+
+	// A body held by IJointControl::Grab; 0 is none.
+	using PhysicsGrabID = uint64_t;
+
+	// The physics joints of the running simulation (PhysicsSystem), and grabbing bodies. Joints are entities with a joint
+	// component, which physics never writes: what happens to a joint while the scene runs (it breaks, it is repaired) is the
+	// simulation's state, read here. Functions fail (false, nothing) for entities without a joint component and while there is
+	// no simulation.
+	class IJointControl
+	{
+	public:
+		virtual ~IJointControl() = default;
+
+		virtual std::optional<PhysicsJointReading> GetJointState(Entity joint) = 0;
+		// The frames of a joint that is Active or Broken (a broken joint keeps the frames it broke at).
+		virtual std::optional<PhysicsJointFrames> GetJointFrames(Entity joint) = 0;
+		// Breaks an Active joint as if its threshold had been passed (its JointBreakEvent follows, after the next update).
+		virtual bool BreakJoint(Entity joint) = 0;
+		// Creates a Broken joint again, at the joint entity's pose now; false for a joint that is not broken.
+		virtual bool RepairJoint(Entity joint) = 0;
+
+		// Break events are dispatched after each step on the main thread, in joint order, to the listeners in registration
+		// order. Listeners may use the whole scene, including destroying entities.
+		virtual JointBreakListenerID AddJointBreakListener(JointBreakCallback callback) = 0;
+		virtual bool RemoveJointBreakListener(JointBreakListenerID id) = 0;
+
+		// Pulls a dynamic body by the point `worldPoint` towards a target (MoveGrab), with a spring of 7.5 Hz, critically
+		// damped, of at most `maxForce` newtons (0: a hundred times the body's weight) and some angular friction: box3d's way
+		// to drag a body with the mouse. With holdRotation the body also turns with the target's rotation. 0 when the entity
+		// owns no dynamic body in the simulation. A grab ends with ReleaseGrab, or when its body leaves the simulation.
+		virtual PhysicsGrabID Grab(Entity body, const glm::vec3& worldPoint, float maxForce, bool holdRotation) = 0;
+		// Moves the target (the grabbed point's place and, with holdRotation, the body's rotation) for the next step.
+		virtual bool MoveGrab(PhysicsGrabID grab, const glm::vec3& position, const glm::quat& rotation) = 0;
+		virtual bool ReleaseGrab(PhysicsGrabID grab) = 0;
+		// Whether a grab still holds its body.
+		virtual bool IsGrabbing(PhysicsGrabID grab) = 0;
 	};
 
 }
