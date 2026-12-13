@@ -38,6 +38,7 @@ namespace Strata
 		{
 			float Inner = 0.0f;
 			bool OnTriangle = true;
+			bool MeshMissing = false;
 			bool BackFace = false;
 			Entity Surface;
 			glm::vec3 Point = glm::vec3(0.0f);
@@ -151,6 +152,7 @@ namespace Strata
 			std::vector<Entity> ignore = { probe };
 			BoxFit box;
 			std::vector<Candidate> candidates;
+			Entity missingSurface;
 			for (uint32_t face = 0; face < c_FaceCount; face++)
 			{
 				const int axisIndex = static_cast<int>(face / 2);
@@ -177,6 +179,7 @@ namespace Strata
 						Candidate candidate;
 						candidate.Inner = glm::dot(hit->Point - origin, axis);
 						candidate.OnTriangle = hit->OnTriangle;
+						candidate.MeshMissing = hit->MeshMissing;
 						candidate.BackFace = hit->BackFace;
 						candidate.Surface = hit->HitEntity;
 						candidate.Point = hit->Point;
@@ -220,7 +223,13 @@ namespace Strata
 				for (size_t index = bestStart; index < bestStart + bestCount; index++)
 				{
 					inners.push_back(candidates[index].Inner);
-					result.Loading = result.Loading || !candidates[index].OnTriangle;
+					if (candidates[index].MeshMissing && !result.MeshMissing)
+					{
+						result.MeshMissing = true;
+						missingSurface = candidates[index].Surface;
+					}
+					else if (!candidates[index].OnTriangle && !candidates[index].MeshMissing)
+						result.Loading = true;
 					backFaces += candidates[index].BackFace ? 1 : 0;
 				}
 				// Rays from inside a solid meet the backs of its faces: the probe stands in a wall, not in the room.
@@ -245,6 +254,13 @@ namespace Strata
 				for (size_t index = bestStart; index < bestStart + bestCount; index++)
 					thicknesses.push_back(MeasureThickness(scene, candidates[index].Point, axis, candidates[index].Surface, ignore));
 				fit.Thickness = Median(thicknesses);
+			}
+			// A missing mesh first: fitting again cannot help until it is fixed.
+			if (result.MeshMissing)
+			{
+				result.Error = fmt::format("The mesh of '{}' around the probe is missing or failed to load (the rays met its bounds, not its surface): "
+					"fix or replace it, then fit again", missingSurface ? missingSurface.GetName() : std::string("an entity"));
+				return result;
 			}
 			if (result.Loading)
 			{

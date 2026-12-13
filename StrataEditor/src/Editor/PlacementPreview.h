@@ -41,6 +41,7 @@ namespace Strata
 		float FallbackDistance = 0.0f; // EditorPlacement::GetFallbackDistance of the view
 		std::optional<float> Snap;     // ViewportToolSettings::TranslateSnap while snapping (Snap, inverted by Ctrl)
 		bool CanvasMode = false;       // The view shows the 2D canvas
+		uint32_t Slot = 1;             // The view under the pointer: what its local view does not show is not a surface
 	};
 
 	// What a dragged asset would do if it were dropped now, for the Scene view's ghost (the box where a prefab, model or mesh
@@ -114,6 +115,8 @@ namespace Strata
 			bool SceneLoading = false;
 			bool CanvasMode = false;
 			bool Playing = false;
+			uint32_t Slot = 1;
+			uint64_t Visibility = 0; // EditorVisibility::GetVersion: what the view leaves out
 
 			bool operator==(const Key& other) const = default;
 		};

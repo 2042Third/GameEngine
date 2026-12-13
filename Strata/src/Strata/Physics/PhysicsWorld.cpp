@@ -9,6 +9,7 @@
 #include "Strata/Physics/CharacterControllers.h"
 #include "Strata/Physics/PhysicsComponents.h"
 #include "Strata/Physics/PhysicsFilters.h"
+#include "Strata/Physics/PhysicsJointSetup.h"
 #include "Strata/Physics/PhysicsMeshShapes.h"
 #include "Strata/Physics/PhysicsRuntime.h"
 #include "Strata/Physics/PhysicsTaskSystem.h"
@@ -61,18 +62,8 @@ namespace Strata
 
 		Entity FindBodyOwner(Entity entity)
 		{
-			if (!entity.IsValid())
-				return {};
-			if (entity.HasComponent<RigidBodyComponent>())
-				return entity;
-			if (!HasCollider(entity))
-				return {};
-			for (Entity parent = entity.GetParent(); parent.IsValid(); parent = parent.GetParent())
-			{
-				if (parent.HasComponent<RigidBodyComponent>())
-					return parent;
-			}
-			return entity;
+			// One rule for physics and the tools that show joints without running it (the editor's Inspector, physics.connect).
+			return FindPhysicsBodyOwner(entity);
 		}
 
 		bool IsPendingDestroyInHierarchy(const Scene& scene, Entity entity)

@@ -1402,6 +1402,35 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A canvas hidden for editing leaves editor captures, and the game's camera still shows it")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		std::string error;
+		const std::filesystem::path tetris = Tests::CopySampleProject("Tetris", &error);
+		REQUIRE_MESSAGE(!tetris.empty(), error);
+		ViewportGPUHarness harness;
+		Tests::RunCommandToCompletion(harness.Context, harness.Commands, "project.open", { { "path", FileSystem::ToUTF8(tetris) } });
+		harness.Run("viewport.setSettings", { { "gameUI", true } });
+		const nlohmann::json canvases = harness.Run("entity.find", { { "component", "UICanvas" } })["entities"];
+		REQUIRE(canvases.size() == 1);
+
+		harness.Run("viewport.hide", { { "entities", canvases } });
+		nlohmann::json result;
+		harness.Capture({ { "width", 320 }, { "height", 180 }, { "camera", "editor" } }, &result);
+		CHECK(result["ui"]["canvases"] == 0);
+		CHECK(result["ui"]["excludedCanvases"] == 1);
+		harness.Capture({ { "width", 320 }, { "height", 180 }, { "camera", "scene" } }, &result);
+		CHECK(result["ui"]["canvases"] == 1);
+		CHECK(result["ui"]["excludedCanvases"] == 0);
+
+		harness.Run("viewport.reveal");
+		harness.Capture({ { "width", 320 }, { "height", 180 }, { "camera", "editor" } }, &result);
+		CHECK(result["ui"]["canvases"] == 1);
+		CHECK(result["ui"]["excludedCanvases"] == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("With TAA the selection outline covers the same pixels in all eight jitter phases")
 	{
 		Tests::GPUContext gpu;

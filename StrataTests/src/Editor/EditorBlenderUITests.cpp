@@ -1110,6 +1110,12 @@ TEST_SUITE("Editor.Keymap.Hints")
 		CHECK(contains(locked, "Alt+Left drag/Middle drag/Right drag Pan"));
 		CHECK(std::none_of(locked.begin(), locked.end(), [](const std::string& entry) { return entry.ends_with("Orbit"); }));
 		CHECK(KeymapHints::Build(keymap, KeymapHintArea::ResizeDrag).front() == "Escape Cancel");
+		// Box select, hiding and local view, in the Scene view's line; a box being dragged has its own.
+		CHECK(contains(scene, "Left drag Box"));
+		CHECK(contains(scene, "H/Alt+H Hide/Reveal"));
+		CHECK(contains(scene, "Numpad / Local view"));
+		CHECK(KeymapHints::Build(keymap, KeymapHintArea::BoxSelect)
+			== std::vector<std::string> { "Shift+Left drag Add", "Ctrl+Left drag Remove", "Escape Cancel" });
 
 		KeymapHints cache;
 		const std::string strata = cache.GetText(keymap, KeymapHintArea::SceneView);
@@ -1126,6 +1132,7 @@ TEST_SUITE("Editor.Keymap.Hints")
 		CHECK(contains(scene, "Shift+Space Tools"));
 		CHECK(contains(scene, "Period Pivot"));
 		CHECK_FALSE(contains(scene, "W/E/R Gizmo"));
+		CHECK(contains(scene, "Left drag/B Box"));
 		CHECK(cache.GetText(keymap, KeymapHintArea::SceneView) != strata);
 		CHECK(cache.Get(keymap, KeymapHintArea::SceneView) == scene);
 

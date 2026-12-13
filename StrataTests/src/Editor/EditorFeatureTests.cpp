@@ -105,6 +105,30 @@ TEST_SUITE("Editor.FeatureTest")
 		CHECK(editor.Context.GetEditScene()->GetEntityByUUID(*UUIDFromJson(nlohmann::json("F7E0000000000030"))).GetComponent<PrefabInstanceComponent>().Overrides.size() == 2);
 		CHECK(crate["outdated"] == false);
 
+		// Hiding, a local view and a box select through (Editor.Visibility and GPU.Editor.Select test the rest): the local view
+		// isolates the ball, a box over the whole view selects it alone, and none of it touches the scene or the game.
+		const std::string hidden = editor.FindEntity("Sign");
+		editor.Run("viewport.hide", { { "entities", { hidden } } });
+		editor.Run("viewport.localView", { { "view", 1 }, { "entities", { ball } } });
+		const nlohmann::json boxed = Tests::RunCommandToCompletion(editor.Context, editor.Commands, "selection.box",
+			{ { "view", 1 }, { "rect", { { "x", 0 }, { "y", 0 }, { "width", 1280 }, { "height", 720 } } }, { "through", true } });
+		CHECK(boxed["selection"] == nlohmann::json::array({ ball }));
+		// Locked, the ball is drawn but the box passes over it.
+		editor.Run("viewport.lock", { { "entities", { ball } } });
+		const nlohmann::json passed = Tests::RunCommandToCompletion(editor.Context, editor.Commands, "selection.box",
+			{ { "view", 1 }, { "rect", { { "x", 0 }, { "y", 0 }, { "width", 1280 }, { "height", 720 } } }, { "through", true } });
+		CHECK(passed["found"].empty());
+		editor.Run("viewport.lock", { { "entities", { ball } }, { "locked", false } });
+		editor.Run("viewport.localView", { { "view", 1 }, { "off", true } });
+		// Select Similar by mesh from the ball keeps the ball the primary selection.
+		editor.Run("selection.set", { { "entities", { ball } } });
+		const nlohmann::json similar = editor.Run("selection.similar", { { "by", "mesh" } });
+		REQUIRE_FALSE(similar["selection"].empty());
+		CHECK(similar["selection"].back() == ball);
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		CHECK(editor.Run("viewport.getHidden")["hidden"] == nlohmann::json::array({ hidden }));
+		CHECK_FALSE(editor.Context.IsSceneModified());
+
 		// A loading screen (the editor itself streams assets in while playing).
 		LoadAllAssets(*editor.Context.GetAssetManager());
 		editor.Run("play.start");
@@ -142,6 +166,8 @@ TEST_SUITE("Editor.FeatureTest")
 		CHECK(editor.GetHeight(ball) == doctest::Approx(4.0f));
 		CHECK(editor.Run("component.get", { { "entity", sign }, { "component", "Text" } })["values"]["Text"] == "Hello, Strata");
 		CHECK_FALSE(editor.Context.IsSceneModified());
+		// Hiding the sign changed neither the scene nor the game (its text played above); revealed, the editor shows it again.
+		editor.Run("viewport.reveal");
 
 		// The exported game (asset pack, script module and manifest) plays the same scenario in the game runtime, with its own
 		// copy of the module.

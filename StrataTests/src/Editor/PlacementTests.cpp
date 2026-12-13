@@ -43,6 +43,7 @@
 #include <filesystem>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -148,6 +149,31 @@ TEST_SUITE("Editor.Placement")
 		// Not that far, or pointing away: nothing.
 		CHECK_FALSE(SceneRaycast::Cast(scene, Ray(glm::vec3(-5.0f, 0.5f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)), 5.0f));
 		CHECK_FALSE(SceneRaycast::Cast(scene, Ray(glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f))));
+	}
+
+	TEST_CASE("A ray reports whether it met a triangle's front or its back, its normal facing the ray either way")
+	{
+		// From outside the built-in cube a ray meets a face's front; from inside (a probe in a wall) it meets a face's back.
+		PlacementHarness harness("PlacementBackFace");
+		Scene& scene = harness.GetScene();
+		const std::string cube = harness.CreateCube(glm::vec3(3.0f, 0.5f, 0.0f));
+		const glm::vec3 direction(1.0f, 0.0f, 0.0f);
+		std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, Ray(glm::vec3(-5.0f, 0.5f, 0.0f), direction));
+		REQUIRE(hit);
+		CHECK(hit->HitEntity.GetUUID() == *UUIDFromJson(cube));
+		CHECK(hit->OnTriangle);
+		CHECK_FALSE(hit->BackFace);
+		CHECK(hit->Point.x == doctest::Approx(2.5f));
+		CHECK(glm::dot(hit->Normal, direction) == doctest::Approx(-1.0f));
+
+		hit = SceneRaycast::Cast(scene, Ray(glm::vec3(3.0f, 0.5f, 0.0f), direction));
+		REQUIRE(hit);
+		CHECK(hit->HitEntity.GetUUID() == *UUIDFromJson(cube));
+		CHECK(hit->OnTriangle);
+		CHECK(hit->BackFace);
+		CHECK(hit->Point.x == doctest::Approx(3.5f));
+		CHECK(hit->Distance == doctest::Approx(0.5f));
+		CHECK(glm::dot(hit->Normal, direction) == doctest::Approx(-1.0f));
 	}
 
 	TEST_CASE("A placement rests on the surface the ray hits, else on the grid within 500 m, else in front of the camera")
@@ -828,6 +854,19 @@ TEST_SUITE("Editor.UI.Placement")
 		CHECK(std::abs(position.y - 0.5f) <= 0.01f);
 		CHECK(position.x == doctest::Approx(2.0f).epsilon(1e-3));
 		CHECK(position.z == doctest::Approx(-3.0f).epsilon(1e-3));
+		// Blocks draw the blockout grid, laid in meters; round shapes keep the default material.
+		CHECK(cube.GetComponent<MeshRendererComponent>().Material == BuiltinAssets::BlockoutMaterial);
+		for (const auto& [item, material] : { std::pair<const char*, AssetHandle> { "Create.Plane", BuiltinAssets::BlockoutMaterial },
+			{ "Create.Sphere", UUID::Null() } })
+		{
+			CAPTURE(item);
+			REQUIRE(editor.Click("Hierarchy.Create"));
+			REQUIRE(editor.Click(item));
+			const Entity created = editor.Context().GetPrimarySelection();
+			REQUIRE(created);
+			CHECK(created != cube);
+			CHECK(created.GetComponent<MeshRendererComponent>().Material == material);
+		}
 	}
 
 	TEST_CASE("A prefab dropped into the viewport rests on the surface under the cursor; Add to Scene puts one under the pivot")

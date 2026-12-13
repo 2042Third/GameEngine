@@ -2,6 +2,9 @@
 
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
+#include "Panels/JointConnectMenu.h"
 #include "Panels/SceneHierarchyPanel.h"
 #include "UI/EditorShell.h"
 #include "UI/EditorPanelRegistry.h"
@@ -16,6 +19,8 @@
 #include <imgui.h>
 
 #include <limits>
+#include <optional>
+#include <string>
 
 namespace Strata
 {
@@ -25,6 +30,7 @@ namespace Strata
 
 		constexpr const char* c_ContextMenuPopup = "ViewportContextMenu";
 		constexpr const char* c_AddMenuPopup = "ViewportAddMenu";
+		constexpr const char* c_ConnectMenuPopup = "ViewportConnectMenu";
 
 		// The surface under the mouse, as a drop there would land (EditorPlacement::Place: a surface of the scene, else the
 		// grid, else in front of the camera).
@@ -33,8 +39,9 @@ namespace Strata
 			const ImVec2 mouse = ImGui::GetIO().MousePos;
 			const Ray ray = context.GetRay(glm::vec2(mouse.x, mouse.y));
 			EditorContext& editor = context.GetEditor();
-			const EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(ray.Origin, ray.Direction,
+			EditorPlacement::PlacementRequest request = EditorPlacement::MakeRayRequest(ray.Origin, ray.Direction,
 				std::numeric_limits<float>::max(), EditorPlacement::GetFallbackDistance(&editor.GetViewport().GetCamera()), std::nullopt);
+			request.Visibility = editor.GetViewport().GetVisibility().GetViewFilter(context.Slot);
 			const std::optional<EditorPlacement::Placement> placement = EditorPlacement::Place(*editor.GetActiveScene(), request, AABB());
 			return placement ? placement->RestingOn : EditorPlacement::Surface {};
 		}
@@ -87,6 +94,9 @@ namespace Strata
 					hooks.Rename = [shell](UUID id) { shell->RenameEntity(id); };
 				SceneHierarchyPanel::DrawEntityMenuItems(editor, context.Panel.Commands, context.Panel.Runner, scene, primary, {}, "ViewportMenu",
 					context.Panel.Shell, hooks);
+				// Physics joints between the selected bodies, as Blender's Object > Rigid Body > Connect.
+				ImGui::Separator();
+				JointConnectMenu::DrawMenus(editor, context.Panel.Commands, "ViewportMenu.Connect");
 			}
 			else
 			{
@@ -103,6 +113,49 @@ namespace Strata
 		m_PressOpens = false;
 		m_Open = false;
 		m_Surface.reset();
+	}
+
+	ViewportToolInput ViewportConnectMenuTool::HandleInput(const ViewportToolContext& context)
+	{
+		// As the Create menu's key: over a view that is not flying, while no field of another panel types or drags.
+		const ImGuiIO& io = ImGui::GetIO();
+		if (context.KeysClaimed || !context.Hovered || KeymapInput::IsDragging(KeymapActions::c_Fly) || io.WantTextInput || ImGui::IsAnyItemActive())
+			return {};
+		if (!KeymapInput::IsPressed(KeymapActions::c_ConnectMenu, KeymapInput::Route::Direct, false))
+			return {};
+		m_Open = true;
+		return { false, true };
+	}
+
+	bool ViewportConnectMenuTool::Draw(const ViewportToolContext& context)
+	{
+		ImGui::PushID(static_cast<int>(context.Slot));
+		if (m_Open)
+		{
+			ImGui::OpenPopup(c_ConnectMenuPopup);
+			m_Open = false;
+		}
+		if (ImGui::BeginPopup(c_ConnectMenuPopup))
+		{
+			EditorContext& editor = context.GetEditor();
+			ImGui::TextDisabled("Connect with Joint");
+			ImGui::Separator();
+			if (const std::optional<std::string> problem = JointConnectMenu::CheckSelection(editor, false))
+			{
+				ImGui::TextDisabled("%s", problem->c_str());
+				UI::ItemProbe::Record("ViewportConnectMenu.Problem", false, 0, *problem);
+			}
+			else
+				JointConnectMenu::DrawItems(editor, context.Panel.Commands, "ViewportConnectMenu", false);
+			ImGui::EndPopup();
+		}
+		ImGui::PopID();
+		return false;
+	}
+
+	void ViewportConnectMenuTool::Reset(EditorContext&)
+	{
+		m_Open = false;
 	}
 
 	ViewportToolInput ViewportAddMenuTool::HandleInput(const ViewportToolContext& context)

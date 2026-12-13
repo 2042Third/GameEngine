@@ -57,6 +57,7 @@ namespace Strata
 			std::optional<BoxFit> Box; // Null on failure
 			std::string Error;         // Why there is no box
 			bool Loading = false;      // A mesh a ray met was still loading (its bounds stood in): try again once it loaded
+			bool MeshMissing = false;  // A mesh a ray met is missing or failed to load (its bounds stood in and will): fix it first
 		};
 
 		// The box of `probe` (an entity of `scene`, which needs no ReflectionProbe component yet) from where it stands, along its

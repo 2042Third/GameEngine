@@ -6,6 +6,7 @@
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Renderer/Mesh.h>
+#include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
@@ -266,7 +267,13 @@ namespace Strata
 
 		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes)
 		{
+			return GetSceneBounds(scene, outPendingMeshes, ProxyVisibilityFilter {});
+		}
+
+		AABB GetSceneBounds(Scene& scene, std::vector<AssetHandle>* outPendingMeshes, const ProxyVisibilityFilter& visibility)
+		{
 			scene.UpdateWorldTransforms();
+			const RenderScene* renderScene = visibility.IsActive() ? &RenderScene::Get(scene) : nullptr;
 			AABB renderable;
 			AABB placeholders;
 			auto view = scene.GetRegistry().view<WorldTransformComponent>();
@@ -274,6 +281,8 @@ namespace Strata
 			{
 				const WorldTransformComponent& world = view.get<WorldTransformComponent>(handle);
 				if (!world.ActiveInHierarchy)
+					continue;
+				if (renderScene && visibility.Excludes(renderScene->GetVisibilityBits(handle)))
 					continue;
 				const AABB local = GetRenderableLocalBounds(Entity(handle, &scene), outPendingMeshes);
 				if (local.IsValid())

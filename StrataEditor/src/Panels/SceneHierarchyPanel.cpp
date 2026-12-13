@@ -4,6 +4,8 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorViewport.h"
+#include "Editor/EditorVisibility.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/EditorPlacement.h"
 #include "Editor/GameUIPresets.h"
@@ -25,6 +27,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
+#include <Strata/GameUI/GameUIComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
@@ -66,6 +69,13 @@ namespace Strata
 			return { { "Mesh", UUIDToJson(mesh) } };
 		}
 
+		// Blocks (cubes and planes) draw the blockout grid, laid in meters whatever their size (BuiltinAssets::BlockoutMaterial);
+		// round shapes keep the default material, whose mesh coordinates follow their curve.
+		nlohmann::json BlockMeshRenderer(AssetHandle mesh)
+		{
+			return { { "Mesh", UUIDToJson(mesh) }, { "Material", UUIDToJson(BuiltinAssets::BlockoutMaterial) } };
+		}
+
 		// A convex hull of the entity's own mesh (MeshColliderComponent::Mesh unset: the MeshRenderer's).
 		nlohmann::json ConvexMeshCollider()
 		{
@@ -77,12 +87,12 @@ namespace Strata
 		std::vector<EntityPreset> GetMeshPresets()
 		{
 			return {
-				{ Icons::Box, "Cube", "Cube", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CubeMesh) },
+				{ Icons::Box, "Cube", "Cube", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::CubeMesh) },
 					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.5, 0.5 } } } } } },
 				{ Icons::Globe, "Sphere", "Sphere", { { "MeshRenderer", MeshRenderer(BuiltinAssets::SphereMesh) },
 					{ "SphereCollider", { { "Radius", 0.5 } } } } },
 				// A plane is a thin box whose top is the plane, so that what rests on it touches the visible surface.
-				{ Icons::Square, "Plane", "Plane", { { "MeshRenderer", MeshRenderer(BuiltinAssets::PlaneMesh) },
+				{ Icons::Square, "Plane", "Plane", { { "MeshRenderer", BlockMeshRenderer(BuiltinAssets::PlaneMesh) },
 					{ "BoxCollider", { { "HalfExtents", { 0.5, 0.01, 0.5 } }, { "Offset", { 0.0, -0.01, 0.0 } } } } } },
 				{ Icons::Cylinder, "Cylinder", "Cylinder", { { "MeshRenderer", MeshRenderer(BuiltinAssets::CylinderMesh) },
 					{ "MeshCollider", ConvexMeshCollider() } } },
@@ -325,7 +335,7 @@ namespace Strata
 			{
 				static const std::string label = fmt::format("{}  Room Probe", Icons::ScanBox); // Built once: the menu is drawn every frame it is open
 				const bool chosen = ImGui::MenuItem(label.c_str(), nullptr, false, !context.IsPlaying());
-				UI::ItemProbe::Record("Create.Room Probe");
+				UI::ItemProbe::Record("Create.Room Probe", !context.IsPlaying());
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
 				{
 					ImGui::SetTooltip("%s", context.IsPlaying() ? "Stop playing to add a Room Probe: it bakes the edited scene"
@@ -638,6 +648,17 @@ namespace Strata
 		ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
 		if (UI::IconButton("Hierarchy.CollapseAll", Icons::ChevronsDownUp, "Collapse all", !m_View.IsFiltering()))
 			m_View.CollapseAll();
+		// Hidden for editing: how many, with the way back (Alt+H), so that nothing seems lost from the Scene view.
+		const size_t hidden = context.GetViewport().GetVisibility().GetHiddenEntityCount();
+		if (hidden > 0)
+		{
+			const std::string label = fmt::format("{} hidden", hidden);
+			const std::string tooltip = fmt::format("{} {} hidden in the Scene view for editing (the game still shows {}). Click to show {} again and "
+				"select {} ({})", hidden, hidden == 1 ? "entity is" : "entities are", hidden == 1 ? "it" : "them", hidden == 1 ? "it" : "them",
+				hidden == 1 ? "it" : "them", KeymapInput::GetShortcutText(KeymapActions::c_Reveal));
+			if (UI::Chip("Hierarchy.Reveal", Icons::EyeOff, label.c_str(), tooltip.c_str()))
+				m_Deferred.push_back([&context, &commands]() { EditorActions::RevealHidden(context, commands); });
+		}
 		for (const std::string& unknown : m_View.GetUnknownComponents())
 		{
 			UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
@@ -856,16 +877,44 @@ namespace Strata
 		AcceptRowDrops(context, commands, scene, index, min, max);
 		DrawRowContextMenu(context, commands, runner, scene, row);
 
-		// The eye at the right end, the prefab badge before it, then the name in what is left.
+		// The eye at the right end (hidden in the Scene view for editing, Blender's eye; Active is in the row menu), the hand
+		// before it (locked against picking in the view: shown while locked or under the mouse), the prefab badge before them,
+		// then the name in what is left.
 		const float button = ImGui::GetFrameHeight();
-		const bool ownActive = !registry.all_of<InactiveComponent>(row.Handle);
-		if (RowButton("##Eye", ownActive ? Icons::Eye : Icons::EyeOff, ownActive ? colors.TextDisabled : colors.TextSecondary, ImVec2(max.x - button, min.y), button,
-			ownActive ? "Deactivate: neither simulated nor drawn, with its children" : "Activate"))
+		const EditorVisibility& visibility = context.GetViewport().GetVisibility();
+		const Entity rowEntity(row.Handle, &scene);
+		const bool ownHidden = visibility.IsHidden(id);
+		const bool hiddenWithParent = !ownHidden && visibility.IsHiddenInScene(rowEntity);
+		// The eye used to be Active: on a row the game leaves out it says where Active went. A UI element inside a canvas hides
+		// only from picking: the Scene view draws or leaves out whole canvases.
+		std::string eyeTooltip = ownHidden ? "Show in the Scene view"
+			: hiddenWithParent ? "Hidden with a parent: hide it too, or show the parent"
+			: "Hide in the Scene view for editing, with its children (the game still shows it)";
+		if (!registry.get<WorldTransformComponent>(row.Handle).ActiveInHierarchy)
+			eyeTooltip += ". Inactive in the game too: Activate in this row's menu or the Inspector's checkbox turns it on";
+		if (registry.all_of<UIRectComponent>(row.Handle) && !registry.all_of<UICanvasComponent>(row.Handle))
+			eyeTooltip += ". A UI element still draws while its canvas shows: hide the canvas to hide it in the Scene view";
+		if (RowButton("##Eye", ownHidden || hiddenWithParent ? Icons::EyeOff : Icons::Eye, ownHidden ? colors.TextSecondary : colors.TextDisabled,
+			ImVec2(max.x - button, min.y), button, eyeTooltip.c_str()))
 		{
-			const nlohmann::json parameters = { { "entities", nlohmann::json::array({ UUIDToJson(id) }) }, { "active", !ownActive } };
-			m_Deferred.push_back([&context, &commands, parameters]() { RunEditorCommand(context, commands, "entity.setActive", parameters); });
+			const nlohmann::json parameters = { { "entities", nlohmann::json::array({ UUIDToJson(id) }) }, { "hidden", !ownHidden } };
+			m_Deferred.push_back([&context, &commands, parameters]() { RunEditorCommand(context, commands, "viewport.hide", parameters); });
 		}
 		float right = max.x - button;
+		const bool ownLocked = visibility.IsLocked(id);
+		const bool lockedWithParent = !ownLocked && visibility.IsLockedInScene(rowEntity);
+		if (ownLocked || lockedWithParent || ImGui::IsMouseHoveringRect(min, max))
+		{
+			if (RowButton("##Lock", Icons::Hand, ownLocked ? colors.TextSecondary : colors.TextDisabled, ImVec2(right - button, min.y), button,
+				ownLocked ? "Locked: clicks in the Scene view go through it. Click to unlock"
+					: lockedWithParent ? "Locked with a parent: clicks in the Scene view go through it"
+					: "Lock: clicks in the Scene view go through it to what is behind (the Hierarchy still selects it)"))
+			{
+				const nlohmann::json parameters = { { "entities", nlohmann::json::array({ UUIDToJson(id) }) }, { "locked", !ownLocked } };
+				m_Deferred.push_back([&context, &commands, parameters]() { RunEditorCommand(context, commands, "viewport.lock", parameters); });
+			}
+		}
+		right -= button;
 		if (IsPrefabRoot(registry, row.Handle))
 		{
 			// The badge leads to the prefab (or model) the entity was made from: the Asset tab shows it. An instance whose
@@ -903,11 +952,11 @@ namespace Strata
 			}
 			right -= button;
 		}
-		DrawRowName(scene, row, textX, right - style.ItemInnerSpacing.x);
+		DrawRowName(scene, row, textX, right - style.ItemInnerSpacing.x, ownHidden || hiddenWithParent);
 		ImGui::PopID();
 	}
 
-	void SceneHierarchyPanel::DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right)
+	void SceneHierarchyPanel::DrawRowName(Scene& scene, const HierarchyRow& row, float textX, float right, bool hiddenInView)
 	{
 		const entt::registry& registry = scene.GetRegistry();
 		const UI::ThemeColors& colors = UI::GetThemeColors();
@@ -931,8 +980,8 @@ namespace Strata
 		ImVec4 textColor = colors.Text;
 		if (!activeInHierarchy)
 			textColor = colors.TextDisabled;
-		else if (m_View.IsFiltering() && !row.IsMatch())
-			textColor = colors.TextSecondary;
+		else if ((m_View.IsFiltering() && !row.IsMatch()) || hiddenInView)
+			textColor = colors.TextSecondary; // Hidden in the Scene view: greyed, as Blender's outliner does
 		else if (prefab)
 			textColor = colors.Info;
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -1043,10 +1092,42 @@ namespace Strata
 				run([&context]() { EditorActions::SelectHierarchy(context); });
 			if (item("Parent", nullptr, "SelectParent", EditorActions::SelectionHasParent(context)))
 				run([&context]() { EditorActions::SelectParent(context); });
+			if (item("Linked (Prefab Instances)", KeymapActions::c_SelectLinked, "SelectLinked", EditorActions::SelectionHasPrefab(context)))
+				run([&context, &commands]() { EditorActions::SelectLinked(context, commands); });
+			const bool similarOpen = ImGui::BeginMenu("Similar");
+			UI::ItemProbe::Record(fmt::format("{}.SelectSimilar", probePrefix));
+			if (similarOpen)
+			{
+				for (const char* by : { "prefab", "mesh", "material", "tag" })
+				{
+					const std::string label = fmt::format("Same {}", by);
+					if (item(label.c_str(), nullptr, by, EditorActions::CanSelectSimilar(context, by)))
+						run([&context, &commands, by]() { EditorActions::SelectSimilar(context, commands, by); });
+				}
+				ImGui::EndMenu();
+			}
 			if (item("Deselect All", KeymapActions::c_DeselectAll, "DeselectAll"))
 				run([&context]() { EditorActions::DeselectAll(context); });
 			ImGui::EndMenu();
 		}
+		// Hiding and locking for editing (the Scene view only), and Active (the game's: neither simulated nor drawn).
+		const bool active = !entity.HasComponent<InactiveComponent>();
+		if (item(active ? "Deactivate" : "Activate", nullptr, "SetActive"))
+		{
+			nlohmann::json ids = nlohmann::json::array();
+			for (const UUID selected : context.IsSelected(id) ? context.GetSelection() : std::vector<UUID> { id })
+				ids.push_back(UUIDToJson(selected));
+			const nlohmann::json parameters = { { "entities", std::move(ids) }, { "active", !active } };
+			run([&context, &commands, parameters]() { RunEditorCommand(context, commands, "entity.setActive", parameters); });
+		}
+		if (item("Hide", KeymapActions::c_Hide, "Hide"))
+			run([&context, &commands]() { EditorActions::HideSelection(context, commands, false); });
+		if (item("Hide Unselected", KeymapActions::c_HideUnselected, "HideUnselected"))
+			run([&context, &commands]() { EditorActions::HideSelection(context, commands, true); });
+		if (item("Reveal Hidden", KeymapActions::c_Reveal, "Reveal", context.GetViewport().GetVisibility().GetHiddenEntityCount() > 0))
+			run([&context, &commands]() { EditorActions::RevealHidden(context, commands); });
+		if (item("Lock / Unlock Picking", nullptr, "Lock"))
+			run([&context, &commands]() { EditorActions::ToggleLockSelection(context, commands); });
 		if (item("Group", nullptr, "Group", !playing))
 			run([&context, &commands, rename = hooks.Rename]() { EditorActions::GroupSelection(context, commands, rename); });
 		if (item("Parent to Active", KeymapActions::c_ParentToActive, "ParentToActive", several))

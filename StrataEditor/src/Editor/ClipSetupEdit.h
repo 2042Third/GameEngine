@@ -15,9 +15,9 @@ namespace Strata
 	class EditorContext;
 
 	// Edits of animation clip setups (".stclip") with undo: what the clip.* commands and the clip timeline call. Each edit
-	// writes the document and publishes it as the loaded setup at once (AssetEdit::ApplyDocument), so previews and
-	// animators show it in the same frame, and records one AssetDocumentAction (consecutive edits with the same non-empty
-	// merge key are one step: a timeline drag commits one step).
+	// publishes the document as the loaded setup at once and saves its file in the background (AssetEdit::SaveDocument),
+	// so previews and animators show it in the same frame, and records one AssetDocumentAction (consecutive edits with the
+	// same non-empty merge key are one step: a timeline drag commits one step).
 	namespace ClipSetupEdit
 	{
 
@@ -25,7 +25,7 @@ namespace Strata
 		// canonical form (tabs, a final newline). Invalid content fails with the reason.
 		std::optional<std::string> BuildDocument(const AnimationClipSetupData& data, std::string* outError = nullptr);
 
-		// The setup's data as saved: read from its file, not from the loaded asset, which a timeline drag may be previewing
+		// The setup's data as saved: read from its file (or what a save in flight writes into it), not from the loaded asset, which a timeline drag may be previewing
 		// (an edit made meanwhile must not save the drag's data). Fails without a project, for assets that are not clip
 		// setups of the project (InvalidParameters) and for files that cannot be read or are not valid (Failed).
 		std::optional<AnimationClipSetupData> GetData(EditorContext& context, AssetHandle setup, std::string* outError = nullptr,
@@ -39,7 +39,7 @@ namespace Strata
 		// commands refuse what the runtime would drop or cut short.
 		bool CheckEventTimes(const AnimationClipSetupData& data, float clipDuration, std::string* outError = nullptr);
 
-		// Replaces a clip setup's data: the file is written, the loaded setup replaced and one undo step named `name`
+		// Replaces a clip setup's data: the file is saved, the loaded setup replaced and one undo step named `name`
 		// recorded (none when nothing changes). Fails, changing nothing, as GetData does and for invalid content
 		// (InvalidParameters, with the reason).
 		bool SetData(EditorContext& context, AssetHandle setup, const AnimationClipSetupData& data, const std::string& name,

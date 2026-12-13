@@ -6,6 +6,7 @@
 #include <Strata/Audio/AudioComponents.h>
 #include <Strata/GameUI/GameUIComponents.h>
 #include <Strata/Physics/PhysicsComponents.h>
+#include <Strata/Physics/PhysicsJointComponents.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
@@ -20,6 +21,26 @@ namespace Strata::UI
 
 	namespace
 	{
+
+		// The icon of an entity's joint component (the first in physics' order, the one it simulates), or null.
+		const char* GetJointIcon(const entt::registry& registry, entt::entity entity)
+		{
+			if (registry.all_of<FixedJointComponent>(entity))
+				return Icons::Paperclip;
+			if (registry.all_of<HingeJointComponent>(entity))
+				return Icons::DoorOpen;
+			if (registry.all_of<SliderJointComponent>(entity))
+				return Icons::MoveVertical;
+			if (registry.all_of<BallJointComponent>(entity))
+				return Icons::Orbit;
+			if (registry.all_of<DistanceJointComponent>(entity))
+				return Icons::Cable;
+			if (registry.all_of<WheelJointComponent>(entity))
+				return Icons::Disc3;
+			if (registry.all_of<MotorJointComponent>(entity))
+				return Icons::Cog;
+			return nullptr;
+		}
 
 		struct ComponentIcon
 		{
@@ -48,6 +69,13 @@ namespace Strata::UI
 			{ "CapsuleCollider", Icons::Pill },
 			{ "MeshCollider", Icons::Shapes },
 			{ "CharacterController", Icons::PersonStanding },
+			{ "FixedJoint", Icons::Paperclip },
+			{ "HingeJoint", Icons::DoorOpen },
+			{ "SliderJoint", Icons::MoveVertical },
+			{ "BallJoint", Icons::Orbit },
+			{ "DistanceJoint", Icons::Cable },
+			{ "WheelJoint", Icons::Disc3 },
+			{ "MotorJoint", Icons::Cog },
 			{ "AudioSource", Icons::Volume2 },
 			{ "AudioListener", Icons::Ear },
 			{ "ParticleSystem", Icons::Flame },
@@ -135,6 +163,10 @@ namespace Strata::UI
 			return Icons::Package;
 		if (registry.all_of<RigidBodyComponent>(entity))
 			return Icons::Weight;
+		// A physics joint is an entity of its own under the body it holds: its type tells the rows apart (a body that also
+		// carries a joint reads as the body above).
+		if (const char* joint = GetJointIcon(registry, entity))
+			return joint;
 		if (registry.all_of<ScriptComponent>(entity))
 			return Icons::FileCode;
 		// Nothing but a transform: a group of its children, or an empty placeholder. Both get a full-size glyph, so the row

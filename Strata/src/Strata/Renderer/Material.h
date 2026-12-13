@@ -31,6 +31,19 @@ namespace Strata
 		A
 	};
 
+	// How a material lays its textures on a surface. Mesh reads the mesh's texture coordinates. The box projections lay the
+	// texture in meters along the axis the surface faces most (the dominant axis of its geometric normal), upright on the sides
+	// and never mirrored, so a texture keeps its size however a block is shaped: BoxObject in the entity's own axes times its
+	// scale (the texture moves and turns with it, a 10 m wall shows ten times the tiles of a 1 m cube), BoxWorld in the world's
+	// axes (blocks side by side continue each other's texture). Tiling then counts tiles per meter. Skinned meshes always read
+	// their texture coordinates (the box would slide over a posed surface).
+	enum class MaterialUVProjection : uint8_t
+	{
+		Mesh = 0,
+		BoxObject,
+		BoxWorld
+	};
+
 	// PBR metallic-roughness parameters (glTF 2.0 model). Texture maps are optional; factors multiply them.
 	struct MaterialProperties
 	{
@@ -46,7 +59,8 @@ namespace Strata
 		float AlphaCutoff = 0.5f;
 		bool DoubleSided = false;
 		bool Unlit = false;
-		glm::vec2 UVTiling = { 1.0f, 1.0f };
+		MaterialUVProjection UVProjection = MaterialUVProjection::Mesh;
+		glm::vec2 UVTiling = { 1.0f, 1.0f }; // Repeats over the texture coordinates (Mesh), tiles per meter (the box projections)
 		glm::vec2 UVOffset = { 0.0f, 0.0f };
 
 		// Roughness, metallic and occlusion each read one channel of their own map. The defaults follow glTF's packing, so one
@@ -84,17 +98,17 @@ namespace Strata
 	};
 
 	// Material asset. Stored as JSON (".stmat"):
-	//   { "Strata": { "Format": "Material", "Version": 2 }, "Material": { "BaseColor": [1, 1, 1, 1], "Roughness": 0.5, ... } }
+	//   { "Strata": { "Format": "Material", "Version": 3 }, "Material": { "BaseColor": [1, 1, 1, 1], "Roughness": 0.5, ... } }
 	// Version 1 had one packed "MetallicRoughnessMap" (G = roughness, B = metallic), which reads as the same texture in
-	// RoughnessMap and MetallicMap with their default channels.
+	// RoughnessMap and MetallicMap with their default channels. Versions 1 and 2 have no UVProjection: they read as Mesh.
 	class Material : public Asset
 	{
 	public:
 		static AssetType GetStaticType() { return AssetType::Material; }
 		AssetType GetType() const override { return GetStaticType(); }
 
-		// 2: separate roughness, metallic and occlusion maps, each with its channel.
-		static constexpr uint32_t c_FormatVersion = 2;
+		// 2: separate roughness, metallic and occlusion maps, each with its channel. 3: UVProjection.
+		static constexpr uint32_t c_FormatVersion = 3;
 
 		static Ref<Material> Create(const MaterialProperties& properties = {});
 		static Ref<Material> FromJson(const nlohmann::json& json, std::string* outError = nullptr, std::vector<std::string>* outWarnings = nullptr);

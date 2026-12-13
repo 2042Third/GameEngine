@@ -64,7 +64,8 @@ namespace Strata
 
 		bool SameDocuments(const DocumentSaveRequest& a, const DocumentSaveRequest& b)
 		{
-			if (a.Items.size() != b.Items.size())
+			// An asset edit never takes the place of a world's index save (and its save point), nor the other way round.
+			if (a.Kind != b.Kind || a.Items.size() != b.Items.size())
 				return false;
 			std::unordered_set<AssetHandle> assets;
 			for (const DocumentSaveItem& item : a.Items)
@@ -432,6 +433,35 @@ namespace Strata
 		if (m_Running && writes(*m_Running))
 			return true;
 		return std::any_of(m_Queue.begin(), m_Queue.end(), [&writes](const Scope<Pending>& pending) { return writes(*pending); });
+	}
+
+	bool DocumentSaver::IsSaving(DocumentSaveKind kind) const
+	{
+		if (m_Running && m_Running->Request.Kind == kind)
+			return true;
+		return std::any_of(m_Queue.begin(), m_Queue.end(), [kind](const Scope<Pending>& pending) { return pending->Request.Kind == kind; });
+	}
+
+	const std::string* DocumentSaver::FindPendingDocument(AssetHandle asset) const
+	{
+		// The newest request is the last queued one; the running request is the oldest.
+		const auto find = [asset](const Pending& pending) -> const DocumentSaveItem*
+		{
+			const auto item = std::find_if(pending.Request.Items.begin(), pending.Request.Items.end(),
+				[asset](const DocumentSaveItem& candidate) { return candidate.Asset == asset; });
+			return item != pending.Request.Items.end() ? &*item : nullptr;
+		};
+		for (auto queued = m_Queue.rbegin(); queued != m_Queue.rend(); ++queued)
+		{
+			if (const DocumentSaveItem* item = find(**queued))
+				return item->Document ? &*item->Document : nullptr;
+		}
+		if (m_Running)
+		{
+			if (const DocumentSaveItem* item = find(*m_Running))
+				return item->Document ? &*item->Document : nullptr;
+		}
+		return nullptr;
 	}
 
 }

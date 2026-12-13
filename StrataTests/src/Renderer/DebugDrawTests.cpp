@@ -2,6 +2,8 @@
 
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/DebugDraw.h"
+#include "Strata/Renderer/ProxyVisibility.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneGizmos.h"
 #include "Strata/Scene/Components.h"
@@ -296,6 +298,59 @@ TEST_SUITE("Renderer.DebugDraw")
 		CHECK(debugDraw.GetLineCount() == lineCount);
 	}
 #endif
+
+	TEST_CASE("Scene gizmos leave out what the view's visibility filter excludes, and only that")
+	{
+		Scene scene;
+		Entity sun = scene.CreateEntity("Sun");
+		sun.AddComponent<DirectionalLightComponent>();
+		Entity lamp = scene.CreateEntity("Lamp");
+		lamp.AddComponent<PointLightComponent>();
+		Entity spot = scene.CreateEntity("Spot");
+		spot.AddComponent<SpotLightComponent>();
+		Entity camera = scene.CreateEntity("Camera");
+		camera.AddComponent<CameraComponent>();
+		scene.UpdateWorldTransforms();
+		RenderScene& renderScene = RenderScene::Get(scene);
+		const std::vector<Entity> entities = { sun, lamp, spot, camera };
+
+		SceneGizmoSettings settings;
+		settings.VisibilityScene = &renderScene;
+		settings.Visibility.Exclude = ProxyVisibilityBits::EditorHidden;
+		const auto count = [&]()
+		{
+			DebugDraw debugDraw;
+			DrawSceneGizmos(debugDraw, scene, settings);
+			return debugDraw.GetLineCount();
+		};
+		const size_t all = count();
+		REQUIRE(all > 0);
+
+		// Each entity alone shown: its lines, which add up to all of them; all hidden: none.
+		for (const Entity entity : entities)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		CHECK(count() == 0);
+		size_t sum = 0;
+		for (const Entity entity : entities)
+		{
+			CAPTURE(entity.GetName());
+			renderScene.SetVisibilityBits(entity.GetHandle(), 0);
+			const size_t own = count();
+			CHECK(own > 0);
+			sum += own;
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		}
+		CHECK(sum == all);
+
+		// A bit the filter does not exclude (another view's local view) leaves everything drawn; without a render scene too.
+		for (const Entity entity : entities)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::InLocalView(1));
+		CHECK(count() == all);
+		for (const Entity entity : entities)
+			renderScene.SetVisibilityBits(entity.GetHandle(), ProxyVisibilityBits::EditorHidden);
+		settings.VisibilityScene = nullptr;
+		CHECK(count() == all);
+	}
 
 	TEST_CASE("Arcs turn right-handed about their normal from their start direction, in a full circle's segments")
 	{

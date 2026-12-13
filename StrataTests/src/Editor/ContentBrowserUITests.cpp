@@ -219,8 +219,10 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		editor.Frames(60);
 		CHECK(browser.GetView().GetRebuildCount() == after);
 
-		// The list shows the same items.
+		// The list shows the same items. A row per item can be longer than the panel is tall (the feature project's
+		// Materials folder has six), and the list draws only the rows in view, so the new one is scrolled to.
 		browser.SetViewMode(ContentBrowserPanel::ViewMode::List);
+		REQUIRE(browser.RevealAsset(editor.Context(), material));
 		editor.Frames(2);
 		CHECK(browser.FindItemRect(material).has_value());
 	}

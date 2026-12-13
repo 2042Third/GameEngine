@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,7 @@ namespace Strata
 	class EditorContext;
 	class PlacementPreview;
 	class Scene;
+	struct SceneGizmoSettings;
 	struct ViewportSettings;
 
 	// The camera a viewport image is rendered from, chosen by ResolveViewportView.
@@ -52,6 +54,13 @@ namespace Strata
 		SceneGridPlane GridPlane = SceneGridPlane::XZ;
 		float GridFadeDistance = c_MinGridFadeDistance;
 		bool GridBehindScene = false; // SceneRenderOptions::GridBehindScene
+		// What the view leaves out by the entities' visibility bits (SceneRenderOptions::ExcludeProxyBits and RequireProxyBits):
+		// a Scene view's (ResolveSceneView: what is hidden for editing, what its local view does not isolate); nothing for the
+		// Game view and game captures.
+		ProxyVisibilityFilter Visibility;
+		// An entity a Scene view tints faintly (what a click would pick under the mouse; invalid: none), with the color.
+		Entity HoverTint;
+		glm::vec4 HoverTintColor = glm::vec4(0.0f);
 
 		// The grid fades out no nearer than this (meters), and no nearer than c_GridFadePerDistance times the orbit distance.
 		static constexpr float c_MinGridFadeDistance = 100.0f;
@@ -82,6 +91,12 @@ namespace Strata
 	// through.
 	// `slot`: the view (1 to 4; 0: the active one), whose settings and camera it reads.
 	std::optional<ViewportView> ResolveSceneView(EditorContext& context, float aspectRatio, uint32_t slot = 0);
+
+	// The scene gizmos a view's settings ask for, before the view's camera and icon size are set: the colliders of every
+	// entity with All Colliders, else of the outlined entities (the selection's subtrees, sorted by handle); the outlined
+	// entities' light ranges; with Joints (ViewportSettings::ShowJoints) every joint's anchor, and the whole gizmo of the
+	// outlined joints and of the joints of outlined bodies.
+	SceneGizmoSettings MakeViewGizmoSettings(const ViewportSettings& settings, std::span<const Entity> outlined);
 
 	class ViewportRenderer;
 
@@ -242,6 +257,7 @@ namespace Strata
 		// The tints of a frame with a material's target: the target's first (the first color of an entity wins), then the
 		// debug view's (its capacity reused).
 		std::vector<SceneEntityTint> m_PlacementTints;
+		std::vector<SceneEntityTint> m_HoverTints; // The frame's tints with ViewportView::HoverTint after them (its capacity reused)
 		std::vector<UUID> m_OutlinedSelection;
 		std::weak_ptr<Scene> m_OutlinedScene;
 		uint64_t m_OutlinedHierarchyVersion = 0;

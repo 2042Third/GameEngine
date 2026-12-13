@@ -148,8 +148,8 @@ namespace Strata::UI
 
 	}
 
-	void DrawUIRect(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const ComponentDrawOverrides* overrides,
-		ComponentDrawResult& result)
+	void DrawUIRect(EditorContext& context, const EditorCommandRegistry&, std::span<const Entity> entities, const ComponentInfo& info,
+		const ComponentDrawOverrides* overrides, ComponentDrawResult& result)
 	{
 		const ThemeColors& colors = GetThemeColors();
 		const Entity primary = entities.back();

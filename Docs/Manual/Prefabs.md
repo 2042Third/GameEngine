@@ -53,6 +53,10 @@ override of the instance with **Apply All** and **Revert All**. Overridden value
 
 Models are not edited in the editor: their instances offer Revert only.
 
+Hiding an instance in the Scene view (H, or the Hierarchy's eye) or locking it is never an override: it is the editor's
+view of the scene, not a value of the instance, and the prefab and its other instances do not change
+([SceneView.md](SceneView.md#hiding)).
+
 ## Change the prefab
 
 **Apply All** (or a property's **Apply to Prefab**) writes the instance into the prefab file. Every other instance of the

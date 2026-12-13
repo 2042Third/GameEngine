@@ -54,7 +54,8 @@ namespace Strata
 				{ "gpuBytes", asset.Usage.GetGpu() },
 				{ "lastUsedFrame", asset.LastRequestedFrame },
 				{ "pins", asset.PinCount },
-				{ "memoryAsset", asset.IsMemoryAsset } };
+				{ "memoryAsset", asset.IsMemoryAsset },
+				{ "builtin", asset.IsBuiltin } };
 			// Assets kept partly resident (textures streaming their mip levels): the finest level resident and the finest one
 			// something needs (0 the finest), the levels there are and what the resident ones hold.
 			if (asset.Detail)
@@ -170,7 +171,8 @@ namespace Strata
 			"streaming (mipStreaming: loads of only a texture's header and smallest levels, reads of further levels queued and completed, "
 			"levels raised and dropped (and of those dropped, the levels a budget took: its pressure, or room for detail a view needs more), bytes read for them in all and in the last frame, textures below the level their views need, and "
 			"textures reading or changing levels now), and importMemoryMB (the imports' memory estimates: admitted, budget, queued). With assets: true it also lists the assets that are resident, loading, failed or "
-			"pinned, with their memory, state, last use and pins; streaming textures add residentMip (the finest mip level resident, 0 "
+			"pinned, with their memory, state, last use and pins (builtin: true for the engine's built-in assets, whose memory the totals "
+			"and budgets leave out); streaming textures add residentMip (the finest mip level resident, 0 "
 			"the full resolution), wantedMip (the finest level their views need), mipCount and residentBytes (what the resident levels hold). "
 			"geometryPool is the renderer's pool of every mesh's GPU geometry (usedMB, capacityMB, allocations, fragmentation of its free space, "
 			"moves and growths so far; null without a GPU): meshes count their ranges of it as gpuBuffers.",

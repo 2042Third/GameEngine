@@ -59,10 +59,13 @@ namespace Strata
 		constexpr uint32_t c_MaterialTextured = 1u << 4;
 		// Transmissive (always with c_MaterialTransparent): drawn as glass, first in the transparent pass.
 		constexpr uint32_t c_MaterialTransmissive = 1u << 5;
+		// A box projection: its texture coordinates are meters (but on skinned meshes, which keep theirs).
+		constexpr uint32_t c_MaterialBoxProjected = 1u << 6;
 		// The GPU's culling reads these flags from the material table (Include/Culling.slang).
 		static_assert(c_MaterialAvailable == RenderData::c_CullMaterialAvailable && c_MaterialDoubleSided == RenderData::c_CullMaterialDoubleSided
 			&& c_MaterialAlphaMask == RenderData::c_CullMaterialAlphaMask && c_MaterialTransparent == RenderData::c_CullMaterialTransparent
-			&& c_MaterialTextured == RenderData::c_CullMaterialTextured && c_MaterialTransmissive == RenderData::c_CullMaterialTransmissive);
+			&& c_MaterialTextured == RenderData::c_CullMaterialTextured && c_MaterialTransmissive == RenderData::c_CullMaterialTransmissive
+			&& c_MaterialBoxProjected == RenderData::c_CullMaterialBoxProjected);
 
 		// Shadow casters further than this toward the light than a cascade's bounding sphere are flattened onto the cascade's
 		// near plane (ShadowMesh.vert) instead of extending its depth range.
@@ -878,6 +881,7 @@ namespace Strata
 				batch.Mirrored = ((draw.Key >> SceneDrawKey::c_MirroredShift) & 1) != 0;
 				batch.Skinned = ((draw.Key >> SceneDrawKey::c_SkinnedShift) & 1) != 0;
 				batch.AlphaMask = ((draw.Key >> SceneDrawKey::c_AlphaMaskShift) & 1) != 0;
+				batch.BoxProjected = ((draw.Key >> SceneDrawKey::c_BoxProjectedShift) & 1) != 0;
 				batch.Cascade = static_cast<uint32_t>(draw.Key >> SceneDrawKey::c_CascadeShift);
 				batch.FirstInstance = static_cast<uint32_t>(outDrawList.size());
 				outBatches.push_back(batch);
@@ -936,6 +940,7 @@ namespace Strata
 				batch.SubmeshIndex = submeshIndex;
 				batch.LOD = lod;
 				batch.DoubleSided = (materialFlags & c_MaterialDoubleSided) != 0;
+				batch.BoxProjected = (materialFlags & c_MaterialBoxProjected) != 0;
 				batch.Mirrored = mirrored;
 				batch.Skinned = skinned;
 				batch.FirstInstance = static_cast<uint32_t>(m_DrawInstancesBuild.size());
@@ -1036,16 +1041,20 @@ namespace Strata
 							axisScale = GetAxisScale(instances[first].World);
 							scaled = true;
 						}
-						uvPixels = TextureStreamingPolicy::GetUVPixels(worldPixels, submeshes[submeshIndex].UVDensity, axisScale);
+						// A box projection lays one texture coordinate per meter of the world (before the tiling, which the textures'
+						// use scales by), however the mesh is shaped or scaled.
+						uvPixels = (materialFlags & c_MaterialBoxProjected) != 0 && !skinned ? worldPixels
+							: TextureStreamingPolicy::GetUVPixels(worldPixels, submeshes[submeshIndex].UVDensity, axisScale);
 					}
 					AppendScreenUse(output.MaterialScreenUses, materialSlot, fraction * viewportHeight, uvPixels);
 					const bool doubleSided = (materialFlags & c_MaterialDoubleSided) != 0;
+					const bool boxProjected = (materialFlags & c_MaterialBoxProjected) != 0;
 					if (opaqueDraws || transparent)
 						skinnedInstances += skinned ? 1u : 0u;
 					if (transparent)
 					{
 						output.Transparent.push_back(TransparentDraw { viewDepth, renderScene.GetEntityID(proxy), submeshIndex, instance, meshSlot, lod, doubleSided, mirrored, skinned,
-							(materialFlags & c_MaterialTransmissive) != 0 });
+							(materialFlags & c_MaterialTransmissive) != 0, boxProjected });
 						continue;
 					}
 					if (opaqueDraws)
@@ -1059,14 +1068,15 @@ namespace Strata
 								instances[instance].EntityID, fadeFrame, true);
 							m_LODFades[instance] = fade.State;
 						}
-						output.Draws.push_back(SortItem { SceneDrawKey::Make(0, false, mirrored, doubleSided, skinned, meshSlot, submeshIndex, lod, keyMaterial),
+						output.Draws.push_back(SortItem { SceneDrawKey::Make(0, false, mirrored, doubleSided, skinned, boxProjected, meshSlot, submeshIndex, lod, keyMaterial),
 							RenderData::MakeDrawEntry(instance, fade.Code), 0 });
 						// Both levels while the fade is under way, the old one on the pixels the new one leaves (faded levels are at most
 						// 15, within the key's).
 						static_assert(SceneDrawKey::c_MaxLODs > 15);
 						if (fade.Code != 0)
 						{
-							output.Draws.push_back(SortItem { SceneDrawKey::Make(0, false, mirrored, doubleSided, skinned, meshSlot, submeshIndex, fade.From, keyMaterial),
+							output.Draws.push_back(SortItem { SceneDrawKey::Make(0, false, mirrored, doubleSided, skinned, boxProjected, meshSlot, submeshIndex, fade.From,
+								keyMaterial),
 								RenderData::MakeDrawEntry(instance, fade.Code + RenderData::c_LODFadeOutgoing), 0 });
 						}
 					}
@@ -1124,6 +1134,7 @@ namespace Strata
 			batch.SubmeshIndex = draw.SubmeshIndex;
 			batch.LOD = draw.LOD;
 			batch.DoubleSided = draw.DoubleSided;
+			batch.BoxProjected = draw.BoxProjected;
 			batch.Mirrored = draw.Mirrored;
 			batch.Skinned = draw.Skinned;
 			batch.FirstInstance = static_cast<uint32_t>(m_DrawInstancesBuild.size());
@@ -1238,11 +1249,13 @@ namespace Strata
 					}
 					const bool alphaMask = (materialFlags & c_MaterialAlphaMask) != 0;
 					const bool doubleSided = (materialFlags & c_MaterialDoubleSided) != 0;
+					// Only alpha-masked casters run a pixel shader: the box specialization matters to them alone.
+					const bool boxProjected = alphaMask && (materialFlags & c_MaterialBoxProjected) != 0;
 					for (uint32_t cascade = 0; cascade < cascadeCount; cascade++)
 					{
 						if ((caster.CascadeMask & (1u << cascade)) != 0)
 						{
-							output.Draws.push_back(SortItem { SceneDrawKey::Make(cascade, alphaMask, mirrored, doubleSided, skinned, meshSlot, submeshIndex, lod,
+							output.Draws.push_back(SortItem { SceneDrawKey::Make(cascade, alphaMask, mirrored, doubleSided, skinned, boxProjected, meshSlot, submeshIndex, lod,
 								batchAcrossMaterials ? 0u : materialSlot), instance, 0 });
 						}
 					}

@@ -4,6 +4,7 @@
 
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Math/AABB.h>
+#include <Strata/Renderer/ProxyVisibility.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -67,6 +68,10 @@ namespace Strata
 			std::optional<float> Snap;                             // The grid step in meters while snapping
 			glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // Over the asset's own (world space)
 			float Scale = 1.0f;                                    // Uniform, over the asset's own
+			// What the rays leave out by the render scene's visibility bits: what the editor hides (MakeHiddenFilter's), and a
+			// view's ray also what its local view does not show (EditorVisibility::GetViewFilter). Locked entities are still
+			// surfaces to place on (a locked floor).
+			ProxyVisibilityFilter Visibility { ProxyVisibilityBits::EditorHidden, 0 };
 		};
 
 		struct Placement

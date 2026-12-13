@@ -3401,6 +3401,38 @@ connects first (`Enabled`, the bodies, `CollideConnected`), then its type's fiel
   Strata's part of the step 0.426 ms against 0.439 ms and 2.935 ms against 2.894 ms, within the runs' spread).
   `Perf.Physics.JointGrid10k` (provisional) hangs 10,000 balls on 19,900 ball joints: a 2.6-3.4 ms step, box3d's solver
   most of it, Strata's part 0.51-0.61 ms (synchronization and write-back of the 10,000 awake bodies, as for any bodies).
+- **In the editor** (Manual: [Physics](Manual/Physics.md), "Joints"; the Manual writes "physics joint" against "skeleton
+  joint"). The components are in the Add Component menu's "Physics > Joints" group, their fields in Inspector sections
+  (Bodies, the type's own, Breaking). `Physics/PhysicsJointSetup.h` resolves what a joint connects as physics will,
+  without a running world: `FindPhysicsBodyOwner` is physics' own owner lookup (`PhysicsWorld`'s `FindBodyOwner` calls
+  it), `FindImplicitBodyB` the nearest body at or above, and `DescribeJointSetup` the bodies and the `JointSetupProblem`
+  physics would report, in `RefreshJoint`'s order, worded for the Inspector. **A change to `RefreshJoint`'s checks
+  changes `DescribeJointSetup` with it**: `Physics.Joints.Setup` runs a scene of every problem through both and compares
+  the kinds and the bodies. **`physics.connect`** (`Editor/Commands/PhysicsCommands.cpp`, Edit, one undo step; the
+  `world` toolset) is Blender's Connect: each listed body gets a joint to the active one (or the world, alone), a new
+  child of the body it holds named after its type, at the pivot (`MedianPoint` between the two bodies, `ActiveElement`,
+  `Cursor`, or a point; a chain takes the median for `Cursor` and refuses a point) and world-aligned unless `rotation`
+  is given; `pattern: "Chain"` joins them from the active body, each to the nearest of those left. Which joints and why
+  none would work is `Editor/JointConnect` (`Plan`, `Check`: an entity without a body, one body twice, a pair without a
+  dynamic body), shared by the command and the menus, so a menu item is disabled for exactly what the command refuses;
+  `properties` keys are matched as `component.set` matches them (any case) and never name the bodies.
+  **`physics.jointState`** (Query, results follow the session) answers the setup of each joint and, while running,
+  `IJointControl::GetJointState`; **`physics.breakJoint`** and **`physics.repairJoint`** (Session) act on the running game
+  only. The UI calls them: `Panels/JointConnectMenu` draws "Connect with Joint" and "Connect as Joint Chain" in the Scene
+  view's context menu and the Entity menu (selection order, the primary active, the toolbar's pivot: Cursor for Cursor,
+  ActiveElement, else MedianPoint), then selects the joints with the move gizmo; `ViewportConnectMenuTool` opens it on
+  the keymap's `viewport.connectMenu` (unbound in both presets, as Blender's menus-only Connect). `UI/JointDrawers.cpp`
+  draws a joint's Inspector: `DrawJointBody` says what an empty body stands for (`PropertyWidgetOptions::NoneLabel`, also
+  the entity picker's empty row: "World", "Door (parent)"), with Select and, on Body A, Swap (one `component.set`);
+  `DrawPhysicsJoint` shows the setup problem while editing (and which component is simulated when an entity has several),
+  where the joint sits in the world under a scaled body, and while running the state, coordinate, speed, force and
+  torque (a dash unless active) with Break or Repair, and the setup problem under a waiting joint; it reads the world
+  without applying its pending changes, so a joint physics has not taken in yet reads Waiting (component drawers receive
+  the command registry). The Hierarchy's icon tells the type (`UI/EntityIcons.cpp`; a body keeps its own), and a view's
+  `ViewportSettings::ShowJoints` (view menu "Joints", disabled without Gizmos; `viewport.setSettings {joints}`) feeds
+  `SceneGizmoSettings::Joints` through `MakeViewGizmoSettings` (`Editor/ViewportRenderer.h`). Tests: `Editor.Commands`
+  (`EditorJointCommandTests.cpp`), `Editor.UI.Daily.Joints`, `Physics.Joints.Setup`, `Physics.Joints.Gizmos` (joints
+  off), `Editor.Viewport`, the feature commands' `physics.connect` step.
 - **Center of mass.** `RigidBodyComponent::CenterOfMassOffset` moves a dynamic body's center of mass from where its
   colliders put it (body space, meters; the inertia stays the colliders' about the moved center): a car stays upright with
   it lowered; the collider gizmos show the moved center (a point and a line from the body's origin). Properties added to a
@@ -4170,7 +4202,8 @@ the simulation, the renderer, the editor and scripts build on.
   `Editor/SettingsFileWriter` (a snapshot taken in the frame, the writing on a background job;
   [Project settings](#project-settings)), and the edited scene and every engine-native document a command or a
   panel writes as a whole go through `Editor/DocumentSaver` (`EditorContext::BeginSaveScene`, `BeginSaveSceneAs`; world
-  cells too), which serializes, scans and writes on a background job and publishes on the main thread; never serialize a
+  cells too; edits of materials, prefabs, controllers and other asset documents and their undo through
+  `AssetEdit::SaveDocument`), which serializes, scans and writes on a background job and publishes on the main thread; never serialize a
   document on the main thread for a save (the blocking `SaveScene`/`SaveSceneAs` are for tools, tests and a template's
   start scene). `scene.save` and `scene.saveAs` take `wait` (default true: they answer once the file is published; false:
   at once, with `saveId`), and `editor.status` lists `saving`. The commands that replace the edited scene, close the
@@ -5068,7 +5101,9 @@ the simulation, the renderer, the editor and scripts build on.
   reaching meshes through `Scene::GetAssetManager()`: code that needs what is under a point uses `SceneRaycast::Cast`,
   never a loop over the scene's entities. `Cast` takes the entities to leave out with their descendants (what is being
   placed) and a `SceneQueryFilter`: the view's visibility filter (`ProxyVisibilityFilter`, the bits its renderer leaves
-  out and requires, read from the proxies before anything else) and a predicate for what the bits do not say (locks).
+  out and requires, read from the proxies before anything else) and a predicate for what the bits do not say (locks). A
+  mesh not loaded is hit on its bounds (`OnTriangle` false); `MeshMissing` tells one that never will be (no such mesh, a
+  failed load, no triangles kept on the CPU) from one still loading.
 - **Scene queries** (`Editor/SceneQuery`): the editor's other questions about what is where go through the same spatial
   index and loaded triangles, never a loop over entities. `SceneQuery::CastAll` returns every mesh renderer a ray crosses,
   nearest first (cycling through stacked objects, picking through what is in front); `QueryFrustum` the mesh renderers a
@@ -5329,6 +5364,45 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   the game holds a locked cursor the editor's UI ignores the mouse, and the view says so for a few seconds after each time
   the game took it (`c_MouseHint`).
 
+### Hiding and selecting
+
+- **Hidden, locked and local views** (`Editor/EditorVisibility`, held by `EditorViewport`): editor-only sets per scene
+  asset, never in the scene. Hidden and locked entities are saved in `.strata/EditorViewport.json`'s `"Visibility"`
+  (`{"<scene handle>": {"Hidden": [...], "Locked": [...]}}`) and pruned of deleted entities when the project closes;
+  local views (one per view, `InLocalView(view)`) are session state. `EditorContext::Update` writes them onto the render
+  scene's visibility bits (`SyncVisibility`: hidden subtrees get `EditorHidden`, nothing else is touched), which every
+  editor view and editor capture filters by (`ResolveSceneView`, `ResolveCaptureView`: `ViewportView::Visibility`, the
+  render options' `Exclude`/`RequireProxyBits`, the gizmos' and the UI canvases' `Visibility`); the Game view, game
+  captures and play never do. Locks are not bits: `EditorVisibility::MakeQueryFilter` adds them as the query filter's
+  predicate. Rays that know no view (`scene.raycast`, `asset.place {ray}` without `view`, `entity.dropToGround`) pass
+  `MakeHiddenFilter()`; a view's rays pass its filter: picking, box selection and hover with locks
+  (`MakeQueryFilter(slot)`), and placement (`PlacementRequest::Visibility`, the ghost by `PlacementPointer::Slot`,
+  `asset.place {view}`), the 3D cursor, resize snaps and UI rect edits without them (`GetViewFilter(slot)`: a locked
+  floor is still a surface). `UIRectEdit::PickElement` also skips root canvases the filter leaves out, as the renderer
+  does. `Sync` also follows local views: entities made and selected in the active view while it is in local view (new
+  since the last hierarchy version, not under a new parent) join it; a view whose entities are all gone ends
+  (`LocalViewEnd::Emptied`, the camera restored) and every view ends with another scene (`SceneChanged`); a world's
+  `Prune` waits, as unloaded cells' entities are not gone. Hiding is
+  never an undo step, a change of the scene or a prefab override. Commands: `viewport.hide {entities, hidden,
+  unselected}`, `reveal`, `lock`, `localView {view, entities, off, frame}` (Session kind), `viewport.getHidden`.
+- **Selecting in a view** (`Editor/ViewportSelection`, `SceneView`): a click reads the entity-ID texture (unchanged); a
+  click within `c_CycleRadiusPixels` of the last one while its hit is the whole selection walks `SceneQuery::CastAll`
+  along the pick ray (`FindNextAlongRay`), and a locked hit falls through to `SceneRaycast::Cast` with the view's filter.
+  A box (`SceneView::RequestBoxSelect`, `selection.box`) reads the ID texture's region (`SceneRenderer::
+  ReadEntityIDRegionAsync`, polled by `BoxReadback`; `ResolveEntityIDs` drops duplicates, inactive, filtered and locked
+  entities) and adds the light and camera icons whose origin projects inside (`FindIconEntities`); Select Through uses
+  `SceneQuery::QueryFrustum` instead (`FindThrough`). `FindSimilar` (prefab, mesh, material, tag) skips hidden and
+  locked entities and keeps the primary selection. The panel's box starts on the Box Select drag chords (a press on a
+  tool handle goes to the tool) and draws in the accent color; hover picking (the Navigation preference `HoverHighlight`,
+  off by default) reads one ID pixel at most every `c_HoverInterval` while nothing is pressed or dragged, only when its
+  `HoverKey` (pixel, camera, scene, instance and visibility versions) changed, resolves as the click does (a UI element
+  under the mouse: no tint; a locked hit falls through), and tints through `SceneRenderOptions::EntityTints` (theme
+  `AccentHover`). Icons are boxed only while the view draws them (`GetIconDistance`). Cost: `Perf.Editor.BoxSelect`
+  (Select Through), `Perf.Editor.BoxSelectResolveIDs` (a whole 1800 x 1050 view's IDs), `PerfGPU.Editor.HoverPickFrame`
+  (the mean editor frame, paced at 60 Hz, with the mouse moving and hover picking on; the off rounds' mean and the GPU
+  overlay stage are reported beside it). The texture measure of hidden content (`GPU.Editor.Views`) counts one texture's
+  levels, not a scene's.
+
 ### View commands
 
 - **Rays and placing** (`Commands/PlacementCommands.cpp`): `scene.raycast {origin, direction | viewport {x, y, width?,
@@ -5439,10 +5513,10 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   rendered), when play stops or starts, or when the step already ran, and refuses the parameters of rendered captures.
   Armed after `play.start {paused: true}` and before `input.sequence` or `play.step`, every run of the same steps shows
   the same game state, whatever the mode (only the jitter phase differs). `viewport.getSettings` and
-  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, stats, previewLighting, gameUI, gizmo, space,
+  `viewport.setSettings {grid, selectionOutline, sceneGizmos, allColliders, joints, stats, previewLighting, gameUI, gizmo, space,
   pivot, snap, snapTo, translateSnap, rotateSnap, scaleSnap, debugView, quality}` read and change the view settings (validated as a
   whole: an invalid value changes nothing; the debug view and the quality are saved with them); `allColliders` draws the
-  collider shapes of every entity instead of only the selection's; `quality` ("project", the default, or "low" to
+  collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at
   the project's, "Quality settings").
 
@@ -5452,10 +5526,21 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   (its values, whether they are saved, and every material property described like `component.list` describes component
   properties); an unknown property name fails with the list of known ones, and texture maps take a texture by path or handle
   like component asset properties (a reference to nothing or to another type of asset is refused). Edits of asset documents go through
-  `Editor/AssetEdit` (also the asset inspector's): a saved edit writes the file and publishes the new document as the
-  loaded asset at once (`AssetManagerBase::ReplaceLoadedAsset`), recording an `AssetDocumentAction` (the document's bytes
-  before and after; merged by key for drags); `save: false` only previews the values in the loaded material. Such steps
-  do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  `Editor/AssetEdit` (also the asset inspector's): a saved edit publishes the new document as the loaded asset at once
+  (`AssetManagerBase::ReplaceLoadedAsset`) and saves its file in the background through `DocumentSaver`
+  (`AssetEdit::SaveDocument`; `editor.status` lists the save, and a failed write takes the change back and posts a
+  notification that says so and what to do), recording an `AssetDocumentAction` (the document's bytes before and after;
+  merged by key for drags; undo and redo save through the same path, and only publish bytes the file already holds);
+  `save: false` only previews the values in the loaded material. An edit's state before, and every query or sync that
+  reads a document a command edits (`world.info`, `PrefabSyncUtils::ReadTemplate`), is what is saved: read it with
+  `AssetEdit::ReadDocument(context, ...)`, which returns the bytes a save in flight writes, never the file alone. A
+  command whose step does more than save one document (`world.setLayers` moves folders) answers once the document is
+  written (`AssetEdit::SaveDocument`'s `outSave`) and undoes its step when the write fails. Commands that move, delete
+  or find the uses of assets run after asset edits' saves (`CommandUtils::AfterAssetEditSaves`, `MayDefer`): a save
+  claims its file until written, and the references it adds are recorded only then. Such steps do not change the scene
+  (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  `UVProjection` takes `Mesh`, `BoxObject` or `BoxWorld` (the Inspector: Mesh, Box (Object), Box (World)); the box
+  projections make `UVTiling` tiles per meter ([Box-projected texture coordinates](#box-projected-texture-coordinates)).
 
 ### Animation commands
 
@@ -6205,8 +6290,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
   `RecordTableUploads` writes the changed records before work that reads them.
-- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned;
-  shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
+- Draws are bucketed by pipeline state: consecutive batches of one `PipelineKey` (pass, double-sided, mirrored, skinned,
+  box-projected; shadows also alpha-masked and cascade) and vertex arena share one `setGraphicsState` binding the pool's buffers, and their
   `DrawIndexedIndirectArguments` (written by the CPU into a per-renderer buffer, uploaded where they changed) are drawn
   by one `drawIndexedIndirect` per bucket where the device has `multiDrawIndirect` and `drawIndirectFirstInstance`, else
   by a direct draw per batch without state changes (`SceneRendererSpecification::IndirectMode`, `PerDraw` to force it).
@@ -6288,8 +6373,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   local buckets, and the feedback is packed after the last batch's counting). Their draw slots are bounded by the records
   of the meshes within each light's range (the CPU's sphere query per drawn light); `SceneRendererGPUStats::
   LocalShadowInstances` and `LocalShadowDraws` count what they drew (`Tests::DrawnCounts`), with no occlusion phases.
-- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided and
-  alpha-masked materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
+- Buckets the frame cannot have get no storage: the CPU lists the present ones (mirrored proxies, double-sided,
+  alpha-masked and box-projected materials, the arenas of its meshes, posed proxies; `RenderSceneStats::MirroredProxies`, `PosedProxies`)
   and gives each a dense index; a bucket's draw slots are its arena's LOD records among the meshes the CPU's marks found
   (storage for those of every loaded mesh). Buffers grow
   with the scene (`EnsureCullBuffers`); `SceneRendererGPUStats::Overflow` counts instances there was no room for (0
@@ -6304,7 +6389,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   first), and everything else positioned is uploaded relative to the camera, the subtraction done in double on the CPU:
   light positions (`LightData::PositionRange`), the clusters' light bounds, debug lines, world-space text, world-space
   canvases (overlay passes get the relative `SceneOverlayFrame::ViewProjection` and `CameraPosition`), the cascades'
-  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`). A new shader or upload of
+  boxes (placed and texel-snapped in absolute light space in double, `CascadeBox::Relative*`), box-world materials' place
+  in their tiles (`MaterialGPU::GetBoxWorldOffset`, [Box-projected texture coordinates](#box-projected-texture-coordinates)).
+  A new shader or upload of
   positions follows the same rule; `InstanceData` stays world space and 64 bytes. The GPU's culling tests relative bounds
   against relative planes; the CPU's (`SpatialIndex`) and the screen-size and LOD measures stay in world space, the same
   on both paths. `GPU.SceneRenderer.CameraRelative` renders a scene 20 and 100 km from the origin against the origin's,
@@ -7338,7 +7425,8 @@ probe-field levels and local lights follow.
   detail. Materials reach the voxels as the CPU's means (`RenderData::GIMaterial`: the diffuse albedo
   `BaseColor * (1 - Metallic)` times the base color map's mean, the emission times the emissive map's mean,
   `Texture::GetLinearMean` of the map's smallest level), so no compute pass reads bindless textures and streaming never
-  changes a voxel. Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
+  changes a voxel; a material's UV projection does not change its means ([Box-projected texture
+  coordinates](#box-projected-texture-coordinates)). Submeshes past the 256th are left out (`GIUnvoxelizedSubmeshes`, logged once), and a closed mesh
   missing any part (past the 256th, past its instances, or cut off by a frame's limits) is voxelized open.
 - **Voxelization** (`GPU.RadianceCascades`, `Include/Voxelize.slang`; per batch: the scratch cleared,
   `GI/VoxelTriangles`, `VoxelTiles` dispatched indirectly, `VoxelFill`, `VoxelFinalize`, with explicit UAV barriers
@@ -8321,7 +8409,13 @@ probe-field levels and local lights follow.
   - `PointLightComponent::Intensity` and `SpotLightComponent::Intensity` are luminous intensity in candela, times
     `Color`, with an inverse-square falloff windowed to zero at `Range` (`Include/PBR.slang`). A point light emitting P
     lumens has P / 4pi cd. A spot light's candela is along its axis and is not spread over its cone: narrowing the cone
-    does not brighten it (P lumens in a cone of half angle t would be P / (2pi (1 - cos t)) cd).
+    does not brighten it (P lumens in a cone of half angle t would be P / (2pi (1 - cos t)) cd). `GPU.SceneRenderer.Lighting`
+    checks a point light on a white matte floor against I cos / d^2 (0.97 of it: a dielectric's diffuse lobe gets what its
+    specular lobe leaves). Measuring a scene's light, count the Color's luminance (0.2126 R + 0.7152 G + 0.0722 B): the
+    audit Room 1's warm lamps (1, 0.85, 0.65) give 0.867 of their candela, the 0.816 a check without it read in 0.10.0's
+    review (0.94 with it, 0.97 once the probes' diffuse light stopped overshooting). The rest is that diffuse share and
+    the check itself: lamp on minus lamp off, each the median of a textured floor crossed by the cage's shadows, which
+    moves with the room's other light (the probe, not baked again between the two, cancels only in a mean).
   - Luminance in nits (cd/m^2): the sky, which is an environment map's values (or the procedural `ZenithColor`,
     `HorizonColor`, `GroundColor`, and the sun's disk, `SunIntensity` times the directional light's color) times
     `SkyLightComponent::Intensity`; `AmbientColor` times `Intensity`, the luminance of a uniform sky lighting the scene
@@ -8846,9 +8940,34 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   surfaces inside its influence box (`Extents`, half sizes along the entity's axes, times its scale): their specular
   reflections from its prefiltered cube (box-projected with `BoxProjection`: the reflected ray meets the box's faces and
   the lookup goes from the box's center, where the capture was taken, to that point, so walls near the faces reflect
-  where they are) and their diffuse light from its irradiance (9 RGB spherical-harmonic coefficients), both times
-  `Intensity`. Inside the box the probe fades out over `BlendDistance` before the faces; the sky (or the constant
-  ambient) fills in what probes leave. Probes are not captured at run time: their captures are baked in the editor.
+  where they are) and their diffuse light from its irradiance cube (below), both times `Intensity`. Inside the box the
+  probe fades out over `BlendDistance` before the faces; the sky (or the constant ambient) fills in what probes leave.
+  Probes are not captured at run time: their captures are baked in the editor.
+- **A probe's irradiance** is a cube of `RenderData::c_ReflectionProbeIrradianceSize` (17) texels across per slot
+  (RGBA16F, an array beside the prefiltered cubes, scene set SRV 53). `IBL/ProbeIrradiance.comp` integrates it by brute
+  force, a work group per texel over every texel of the capture's cube at its 32-texel level (2.8 degrees each: 2 at 128,
+  3 at 256), each weighted by its solid angle and clamped cosine and divided by the cosines' sum, so a uniform capture
+  gives itself exactly (the white furnace). Why not spherical harmonics, as until 0.10.0: a room's capture holds nearly
+  all its light in its window (the brightest 1% of Room 1's texels carry 90%), and bands 0 to 2 of so small a source ring:
+  the surfaces facing away from the window (the window wall, the ceiling) read 1.35 to 2.3 times the brute-force integral,
+  up to 1.5 stops. Sloan's windows (Hanning, Lanczos sigma factors) only trade that for a wider lobe: on the audit
+  captures they left the dark axes 2.3 to 4.5 times over and the window-facing wall 6 to 29% under.
+  `EvaluateProbeIrradiance` reconstructs the irradiance by the surface's normal with a quadratic B-spline on the face's
+  texel grid (four bilinear taps, the seamless filter taking them across face edges). Bilinear filtering alone changes
+  its slope at every texel center: a smooth curved surface (a ball, a column) shaded by it creased along a window's
+  terminator, a few parallel bands bent where the grid crosses a face edge. The B-spline's slope is continuous, but it
+  blurs (3/4 of a texel, 1/8 of each neighbor at a texel's center), so the pass stores each texel's coefficient
+  E - (sum of the four neighbors' E - 4E) / 8, its neighbors' irradiance taken along the face's grid extended past its
+  edges, which undoes the blur to second order. The cube's size is odd so a texel's center lies on each axis, which
+  walls, floors and ceilings face: those read the integral within the source's discretization. On the test's window
+  capture all twelve directions read within 1.1% of the brute force, and through the window's terminator (normals 2
+  degrees apart) within 3.2%, the second differences departing from the integral's by 0.35 times the integral's largest;
+  bilinear filtering of the plain irradiance read up to 7.7% over there and departed by 2.3 times. 16 texels read 12%
+  over on an axis beside a window's edge, 32 cost four times the work. `GPU.SceneRenderer.ReflectionProbes` checks the
+  window capture against the brute-force integral (the six axes within 3%, six directions between them within 5%), the
+  sweep through its terminator (each within 5%, second differences within the integral's largest), the furnace against
+  the sky's irradiance map (2%), and that each slot's irradiance shades its own probe's surfaces (three slots, before and
+  after a resolution change). 10.7 million terms for each of a texel's five directions a conversion; 13.5 KiB a slot.
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -8866,7 +8985,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   turned the floor sky blue again through the fade, which then reached past the slab's surface. `BoxProjection` turns
   on. Hits on surfaces turned 26 to 60 degrees from a face (`c_MinFacing`, `c_MinSlopeFacing`) count as slopes: a face
   that meets only those refuses with the pitched-roof message rather than "Not a closed room"; surfaces turned further
-  (the floor seen by a wall's face) are left out.
+  (the floor seen by a wall's face) are left out. A face's surface on a mesh's bounds refuses: "still loading, fit it
+  again" while it loads, "missing or failed to load, fix or replace it" for one that never will (`FitResult::MeshMissing`).
+  The fit takes 0.7 ms of the main thread in Room 1 (224 rays) and 0.9 ms in the ruin (210 rays; Release, the medians
+  of seven fits' `durationMs` in the activity journal), well within a frame, so it runs in the command, not on a job.
 - **Bake until settled**: a bake draws every probe's present picture, so each bake adds a bounce. A fitted room's first
   bake from the sky-lit picture is too bright, and its excess shrinks only by the walls' albedo a bake (a white room
   kept 88% of it a bake: eight bakes did not settle it). `lighting.bakeProbes {untilSettled}` therefore starts dark, so
@@ -8912,7 +9034,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   the row's size with its levels (the capture's level 0 for 256 faces of a 1024x512 capture, level 1 for 128: no re-bake),
   `IBL/Prefilter.comp` into the slot's six levels (`RendererQuality::GetProbePrefilterSamples`: 256 samples, 128 for levels
   1 and 2 at 256, so a conversion at 256 filters 2.1 times the samples of one at 128, not 4), `IBL/ProbeIrradiance.comp`
-  (one work group over the cube's 32-texel level: 2 at 128, 3 at 256) into the slot's coefficients in the probe buffer.
+  into the slot's irradiance cube (above).
   With `SpreadLightingUpdates` (`c_ReflectionProbeConversionsPerFrame`, 2) at most two captures convert per frame and a
   probe waiting for its capture lights nothing meanwhile; without it (captures, thumbnails, the bake) every loaded one
   converts in the frame. After `SetQuality` changed the resolution (nothing is released then, and the change alone returns
@@ -8921,8 +9043,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   spread as always (a capture that dropped to its tail streams in whole first), and the new cubes take over in the frame that
   converts the last of them, so the boxes in view never fall to the sky; every probe in view counts as pending until then,
   and the others wait for the takeover. A probe out of view at the change converts when it comes into view, as on its first
-  appearance. Two conversions take at most 0.46 ms of `GPU.Reflections` at 128 and 0.38 ms at 256
-  on the reference machine's temporary memory (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
+  appearance. Two conversions take about 0.69 ms of `GPU.Reflections` at 128 and 0.44 ms at 256 (medians of three runs,
+  single runs from 0.51 at 128; 0.48 and 0.42 integrating one direction a texel, 0.45 and 0.39 with the spherical
+  harmonics before 0.10.0) on the reference machine's temporary memory
+  (`PerfGPU.Renderer.ProbeConversion128MaxStageGPU`, `...256MaxStageGPU`,
   target 2 ms; the stage holds only the conversions, and an unmeasured pass of each first changes neither reading). The
   conversions leave most of the GPU idle, so their time follows each texel's chain of prefilter samples, not their
   total: 1,280 at 128 (256 on each of levels 1 to 5) and 1,024 at 256 (128 on levels 1 and 2). With 256 on every level, 256
@@ -9085,11 +9209,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
   where rejected candidates cost.
-- Bindings: scene-set SRV 9 is the cube array (a one-slot black cube array, `Renderer::GetBlackCubeArrayTexture`, without
-  probes in view; the device's `imageCubeArray` is required, "Building") and SRV 10 the probe buffer
-  (`RenderData::ReflectionProbeBuffer`, 3.6 KB made with the renderer: the slots' coefficients, written on the GPU, then
-  the frame's list with camera-relative centers, written by the CPU only when it has probes or the previous upload had
-  some). A scene without probes in view makes nothing and renders bit-identically to one without the component
+- Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
+  `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
+  and SRV 10 the probe buffer (`RenderData::ReflectionProbeBuffer`, 1.3 KB made with the renderer: the frame's list with
+  camera-relative centers, written by the CPU only when it has probes or the previous upload had some). Compute passes
+  with layouts of their own reuse register numbers of the scene layout (t53 is `GI/VoxelInject`'s `u_GIEmission`): a
+  shader that includes `Include/ReflectionProbes.slang` declares nothing else at t53. A scene without probes in view
+  makes nothing and renders bit-identically to one without the component
   (`GPU.SceneRenderer.ReflectionProbes`). SRV 18 is the screen-space reflections' result (`Renderer::GetBlackTexture` until
   a frame traced them).
 
@@ -9200,6 +9326,100 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `c_MaterialTransmissive` (32) are set for lit materials whose `Clearcoat` or `Transmission` is above 0. New `.stmat`
   keys with defaults keep the format version (an older reader only warns on keys it does not know); a key whose meaning
   changes raises it, with the old form read as before.
+
+### Box-projected texture coordinates
+
+- A material's `UVProjection` (`MaterialUVProjection`) is `Mesh` (the mesh's texture coordinates, the default),
+  `BoxObject` or `BoxWorld`. With a box projection `UVTiling` is tiles per meter. It raised the material format to
+  version 3 (versions 1 and 2 read as `Mesh`), although new keys with defaults usually keep the version: an older reader
+  ignoring the key would draw a box-projected material with the mesh's coordinates and a tiling meant per meter, so the
+  same file would look different, and the version makes it refuse instead. The Manual's [Materials](Manual/Materials.md) says what each is for. `MaterialGPU::Build` sets
+  `c_MaterialBoxObject` (64) or `c_MaterialBoxWorld` (128) in `MaterialData::Flags`, and `MaterialGPU::GetFlags` sets
+  the culling flag `c_CullMaterialBoxProjected`.
+- **One projection function.** `GetMaterialUV` (`Include/MaterialTextures.slang`) is the one place a pixel's texture
+  coordinates come from, in every pass that samples materials: the forward pass, the prepass (alpha and surface target;
+  entity ids come from it), the alpha-masked shadow casters (`ShadowMask.frag`, cascades and local lights; `ShadowMesh.vert`
+  passes the camera-relative position) and both draw paths, which run the same shaders. It returns a `MaterialUV` (the
+  coordinates, their screen derivatives, the box face's tangent and whether it is a box); `SampleMaterialTexture`,
+  `SampleMaterialMaps`, `GetMappedNormal` and `GetShadingNormal` take it. A new pass that samples materials calls it;
+  one that reads a mesh's texture coordinates for anything else does not.
+- **No cost for Mesh.** Box-projected draws get pipelines of their own: `PipelineKey::BoxProjected` (from
+  `SceneDrawBatch::BoxProjected`, the CPU's sort key bit `SceneDrawKey::c_BoxProjectedShift`, or the GPU-driven buckets' box
+  bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`, which double the
+  bucket slots, `c_CullBuckets` 1472) takes the pixel shader's
+  specialization (`SceneRenderer::GetBoxSpecialization`), which sets the specialization constant `c_BoxProjectedDraws`.
+  Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
+  code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
+  others run no pixel shader), and scenes without box-projected materials make no box buckets
+  (`RenderSceneGPU::HasBoxProjectedMaterials`). The CPU's sort key puts the box bit with the pipeline state, above the
+  mesh (`SceneDrawKey`: skinned, box, mesh, submesh, LOD, material), so `DrawBuckets` binds each state once per pass
+  however box and mesh materials mix over meshes. The Release A/B measured why: with the box's code in the same shader
+  behind a branch on the material, Mesh materials lost 2 to 6% of the opaque pass, though their instructions were the
+  same. With the specialization a Mesh scene draws the same bits (an identity scene's hash, both paths) and its frame takes
+  the GPU time it took before box projections within 1% (400 textured cubes, both paths, near and far; the opaque pass
+  moves by -2 to +3% between builds of the same shaders); `GPU.Cull` takes 1 to 2 microseconds more in some Mesh-only
+  scenes. A scene that loads a box material, drawn or not, makes the GPU-driven path's box buckets, whose empty draws cost
+  the prepass about 1.6 microseconds at 400 cubes (frame +0.5%). Box-projected cubes cost 4 to 9% of the opaque pass
+  there, 1.5 to 2.5% of the frame (A/B 2 of stream M1b). A new pass that samples materials sets `BoxProjected` in its
+  pipeline keys.
+- **The box.** The face comes from the dominant axis of the **geometric** normal (`cross(ddx, ddy)` of the
+  camera-relative position, turned to the triangle's own front by `SV_IsFrontFace`), never the shading normal, so smoothed normals
+  cannot split a flat face; ties go to Y, then X, then Z by a margin of 1e-3. Each face lays the texture as
+  `MeshFactory::CreateCube` lays its own coordinates (+Z: right +X, up +Y; the others turned to match), so Box object on
+  the built-in cube reads exactly its mesh coordinates and no face is mirrored. The tangent for normal maps is the face's
+  right axis with a bitangent sign of -1, the cube's own frame: a normal-mapped box shades every face alike, and as with
+  Mesh. Box object works in the instance's axes scaled to meters (the world matrix's columns over their lengths; a
+  mirrored instance's X axis is negated back, so it stays upright), centered on the instance's origin, so it moves with
+  the entity and keeps its size when scaled; resizing from one side moves the origin, so the texture shifts by half the
+  drag (the Manual sends static blockout to Box world). Box world works in world axes from the world's origin: tile
+  edges lie on whole multiples of 1/tiling, so blocks snapped to the grid start on a tile edge. Posed skinned instances
+  (`ST_SKINNED`, `RenderProxyFlags::Skinned`: an animator gives them a palette) read their mesh coordinates whatever the
+  projection, since a box would slide over a bending body; a skinned mesh without an animator draws as a static mesh,
+  projection included. Facing is the triangle's own in every pass: the rect lights' back-face shadow views
+  (`Pass::LocalShadowBack*`) cull the front faces rather than turn the winding round, so `SV_IsFrontFace` and the box's
+  face stay those of the view, and an alpha-masked box caster cuts its holes in both views where it does on screen.
+- **Mips.** Box coordinates are sampled with `SampleGrad` and the derivatives of the chosen face's coordinates
+  (`SampleMaterialTextureGrad`), so the level does not jump where the face changes (implicit derivatives would span two
+  faces there). Mesh materials keep the implicit `Sample` call.
+- **World precision.** Box world needs world positions, which shaders do not have (camera-relative rule). The coordinate
+  is split: the camera's place in its tiles, `frac(camera * tiling)` per axis, worked out in double on the CPU
+  (`MaterialGPU::GetBoxWorldOffset`; a whole number of tiles drops out), plus the camera-relative position's tiles in
+  float. A point 20 km out lands within a thousandth of a texel of where it does at the origin (`Renderer.Material`'s
+  case checks the float sum against double; the same sum with the camera's tiles in float misses by texels). The offsets
+  are per renderer, since renderers of other cameras share the render scene's GPU copy: `RenderSceneGPU` lists the
+  box-world material slots (`GetBoxWorldSlots`; `MaterialData::ProjectionIndex` is a material's entry, entries are reused),
+  and `SceneRenderer::UploadBoxWorldOffsets` writes a `float4` per entry (`u_BoxWorldOffsets`, scene layout `t66`) after
+  the frame constants, only when one changed.
+- **Streaming and the other consumers.** Box coordinates are in meters, so the texture streamer measures box-projected,
+  non-skinned users by their world pixels (`UVPixels = worldPixels`, the tiling applied as with Mesh), on the CPU
+  (`SceneRendererExtraction`) and in `Cull.comp` alike. The GI voxels read the CPU's means of a material's maps (Global
+  illumination), which no projection changes. A projection change rebuilds the material in the GPU copy, which moves
+  `TablesVersion`, the version the sun's and the local lights' shadow caches compare: alpha-masked casters are drawn
+  again with the new projection. Thumbnails and previews of box-projected materials show them on a block two tiles wide
+  (`ThumbnailCache::GetMaterialPreviewShape`; clamped to 0.05 to 50 m), since the box's seams cut a sphere into six
+  patches (`ThumbnailCache::c_Version` 12).
+- **Defaults.** The Create menu's Cube and Plane (`SceneHierarchyPanel`'s block presets) draw the built-in blockout
+  material (`BuiltinAssets::BlockoutMaterial`, `Renderer/BlockoutMaterial`: a 128 x 128 sRGB grid of meters with
+  quarter lines, `BlockoutGridTexture`, laid by Box object at a tile per meter), so blocks show their size in meters; other
+  shapes keep the default material. A material starts with `Mesh` (`material.create` without `UVProjection`, the Content
+  Browser's New Material). The Inspector's New Material (`InspectorPanel::DrawMaterialSection`) passes `BoxObject` when every selected
+  entity draws the built-in cube or plane (the blocks the Create menu makes), and nothing for other meshes: round shapes
+  keep their own coordinates, since the box's seams show where a surface curves. The Wedge, when it lands, joins the
+  blocks there.
+- **Tests:** `GPU.SceneRenderer.BoxProjection`: the built-in cube's six faces in Box object equal to its mesh
+  coordinates and upright, mirrored instances too; a 1 m cube and a 4 x 1 x 1 box showing tiles of the same size on both
+  paths; Box world continuing across two boxes exactly as over one, both paths equal; Box world at the origin equal to
+  Box object there (every axis's offset), still as the camera moves, per renderer; a box-world scene 20 km out equal to
+  the origin's; mip levels picked from the face's own derivatives, as with Mesh, facing and turned; a normal-mapped box
+  lit from the side shading every face alike and as with Mesh; alpha-masked boxes cutting out alike in the view, the
+  entity ids and the selection outline, blended ones keeping their tiles; alpha-masked sun and spot shadows following
+  the projection, the caches drawn again when it changes, on both paths; a rect light's front and back shadow views of a
+  masked box caster equal to the mesh projection's; streaming by world pixels on the CPU and in the GPU's feedback;
+  posed skinned meshes keeping their coordinates; box-projected draws apart from mesh-projected ones of the same mesh on
+  both paths, their opaque shadow casters together, and one state each over many meshes on the CPU path.
+  `GPU.RenderSceneGPU`'s box-world entries (taken, given back, reused), `Renderer.Material` (the document, the flags,
+  the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
+  material, and the feature project's Box object wall and Box world steps.
 
 ### Overlays
 
