@@ -492,6 +492,15 @@ step; `unchanged` lists those with nothing below). To shape blocks from one side
 `side: "both"` keeps the center, `individually` gives each entity the size); `entity.moveTo {entities, position}` moves
 origins to a point, and `viewport.setCursor`/`viewport.getCursor` place and read the Scene view's 3D cursor.
 
+**Particle effects** (toolset `vfx`): `vfx.addPreset {"preset": "Fire", "translation": [x, y, z]}` adds an entity playing a
+preset (Fire, Smoke, Sparks, Dust, Empty; its asset `Effects/<Preset>.stparticles` is made once), `vfx.create {path,
+preset}` makes an effect asset, and `asset.place` puts an effect's origin on a surface. `vfx.get {asset}` returns its
+content (emitters, modules with every field, parameters), its warnings and every module type's schema; change it with
+`vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing), `vfx.addEmitter`,
+`vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each). In the edited scene
+`vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities, bounds}` plays the
+selected (or pinned, or all) effects, and `vfx.stats` tells what plays; capture the Scene view to look at them.
+
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one
 undo step (as the inspector does for a multi-selection); `entity.rename`, `entity.delete`, `scene.setSettings` (gravity,

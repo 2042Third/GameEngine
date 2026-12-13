@@ -3791,12 +3791,52 @@ the simulation, the renderer, the editor and scripts build on.
   `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
-  renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the
-  effect editor. Names: the component is a "Particle System" (it plays an effect), the asset a "Particle Effect" in
+  renderer's pass and the effect editor. Until then the `vfx.*` commands and placement add the component directly (the
+  component commands refuse hidden ones). Names: the component is a "Particle System" (it plays an effect), the asset a "Particle Effect" in
   asset pickers and the Streaming panel's "Effect" group; documents are `.stparticles`.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
+
+### The effect editor
+
+Effects are made and changed in the editor through the `vfx.*` commands (MCP toolset `vfx`) and the Asset tab's effect
+editor, previewed in the Scene view while the scene is edited.
+
+- **Edits are commands' edits.** `Editor/ParticleSystemEdit` holds every change of an effect document (values, emitters,
+  modules, parameters) on its JSON content; `vfx.set`, `vfx.addEmitter`, `vfx.removeEmitter`, `vfx.addModule`,
+  `vfx.removeModule` and `vfx.setParameter` and the effect editor's structural edits all go through it. Content is read
+  strictly (`BuildDocument`: unknown members are errors) and baked before anything changes; a failed edit changes
+  nothing. `WriteContent` publishes the result as the loaded effect at once (instances in every scene follow) and saves
+  it through `AssetEdit::SaveDocument` (the `DocumentSaver`, never in the frame) with one `AssetDocumentAction` undo
+  step; equal bytes record nothing. A preview (`Edit::Preview`, a value being dragged, `vfx.set {"save": false}`) only
+  publishes, until the next saved edit, undo or reload; the effect editor saves a drag once it ends, and a drag its panel
+  stops showing (`ParticleSystemEditor::CommitPending`). `vfx.create` reserves its path and writes the document through
+  the saver before it records the asset's creation (`AssetCreateAction`).
+- **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Smoke, Sparks,
+  Dust or Empty without textures (`ParticleSystemEdit::GetPresetNames`); `vfx.addPreset` and the menu write
+  `Effects/<Preset>.stparticles` the first time and reuse it after, then add an entity that plays it.
+- **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
+  `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
+  entity gets a `ParticleSystem` component named after the asset.
+- **The preview never writes the scene.** `Editor/VFXPreview` (the context's, `EditorContext::FindVFXPreview`) steps the
+  edit scene's `ParticleWorld` at the scene's fixed step while the scene is edited (the Play mode copy has its own
+  Effects system), inside the frame's `Scene.Effects` stage: the selected effects, those `vfx.preview {entities}` pins,
+  or every effect with Play All. It plays, pauses, stops, restarts, changes speed and seeks (`vfx.preview {action:
+  "seek", time}` re-simulates from the start: instances are made again, so a seek gives the same particles every time);
+  one-shots replay after `VFXPreview::c_ReplayDelaySeconds`. Its instances are its own and go with the scene. The editor
+  keeps drawing frames while it plays (`EditorLayer::IsActive`). `vfx.stats` reports the active scene's particle world.
+- **Gizmos.** The outlined effects draw each enabled emitter's shape (`VFXPreview::DrawGizmos`, from the baked
+  `GPUShape`) and, with Show Bounds, the effect's bounds.
+- **UI.** The Asset tab's `ParticleSystemEditor` draws the effect (header with the preview's controls, effect values,
+  parameters, a card per emitter with its modules as sections, Add Module listing what the emitter lacks); numbers are a
+  constant, a range or a small curve, colors a swatch, a gradient bar or a temperature, and the bar or curve opens the
+  curve editor (`UI/CurveEditor`, Esoterica's) or the gradient editor (`UI/GradientEditor`) in a popup kept on the
+  display. Their keys and drags are the keymap's `curve` scope (`curve.delete`, `curve.frameAll`, `curve.addPoint`,
+  `curve.pan`, `curve.zoom*`), read while the mouse is over their canvas. The Scene view's preview bar is a
+  `ViewportTool` (`Panels/ViewportVFXTool`): its buttons run `vfx.preview`, and it claims presses on itself.
+- **Tests:** `Editor.VFX`, `Editor.VFX.Preview`, `Editor.VFX.Placement` (commands, preview, placement) and
+  `Editor.UI.VFX` (the create menu, the effect editor's drags, curves, gradients and structure, the preview bar).
 
 ## Editor
 
