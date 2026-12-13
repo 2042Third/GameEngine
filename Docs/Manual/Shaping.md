@@ -94,13 +94,16 @@ over a dark outline.
 
 ## Measuring
 
-The **Measure** tool (the ruler on the toolbar, or Measure in the tool menu; no key, as in Blender, but you can bind
-one) measures jump gaps, door heights and corridor widths. Drag from a point to a point: the ends land on the surface
+The **Measure** tool (the ruler on the toolbar, or Measure in the tool menu; no key, as in Blender) measures jump gaps,
+door heights and corridor widths; the hint at the bottom of the view names the key back to Move (W in Strata's keys, as
+the status bar's line of keys does). Drag from a point to a point: the ends land on the surface
 under the mouse, or on the ground, and with **Ctrl** held on the nearest vertex, edge or edge center (a marker shows
-it). Escape or a right click drops the drag. The ruler stays, showing its length ("4.00 m"), its run along X, Y and Z
-and its slope, whichever tool you use next; with the Measure tool on, the x on its label removes it, and **Clear
-Rulers** in the tool menu removes them all. Rulers are part of the view, never an undo step: each scene keeps its own,
-also when the project opens again, and the Game view and the game's captures never show them.
+it). Escape or a right click drops the drag. The ruler stays, showing its length ("4.00 m") and under it the rise (up
+and down: Strata's Y is up), the run across the ground (with its X and Z) and the slope ("rise 1.00  run 2.24 (x 1.00,
+z -2.00)  slope 24.1°"), whichever tool you use next; with the Measure tool on, the x on its label removes it, and
+**Clear Rulers** in the tool menu or the View menu removes them all. A Scene view's **Rulers** overlay (its view menu,
+"This view shows") hides them in that view while another tool is on. Rulers are part of the view, never an undo step:
+each scene keeps its own, also when the project opens again, and the Game view and the game's captures never show them.
 
 ## With commands
 
@@ -115,4 +118,5 @@ Agents and command scripts shape entities through the same operations:
   `viewport.getCursor` tells where it is, and `entity.moveTo {entities, position, keepOffsets}` moves entities to a
   point; it fails without moving anything when an entity cannot move (a parent scaled to zero).
 - `viewport.addRuler {start, end}` adds a ruler and returns its length, its runs and its slope; `viewport.getRulers`
-  lists the scene's rulers and `viewport.clearRulers {index}` removes one, or all without `index`.
+  lists the scene's rulers and `viewport.clearRulers {index}` removes one, or all without `index`;
+  `viewport.setSettings {rulers: false}` hides them in a view.

@@ -447,7 +447,8 @@ now or the delete would be refused now; the error says why.
 `index` is the final position of the first one, also to reorder top-level entities or siblings; without it entities that
 change parent go last) in one undo step; `entity.duplicate {"entities": [...]}` puts each copy right after its original; `entity.array {"entities": [...], "count": 4,
 "gap": 0}` (or `"offset": [x, y, z]`, `"rotation": [x, y, z]` per copy, `"around": "cursor"`) lays out copies in a row
-(gap 0: touching, along the entities' own `axis`) or a ring, one undo step;
+(gap 0: touching, along the entities' own `axis`, `"y"` is up, or the world's with `"space": "world"`) or a ring, one
+undo step (a zero offset without a turn is refused);
 `entity.copy {"entities": [...]}` returns `data` that `entity.paste {"data", "parent"?, "index"?}` turns into new
 entities (fresh IDs, references among them remapped, also in another scene);
 Many edits in one call and one undo step: `editor.batch {"steps": [{"command": "entity.create", "parameters": {"name": "Wall"},
@@ -497,7 +498,8 @@ step; `unchanged` lists those with nothing below). To shape blocks from one side
 origins to a point (`{entities, grid: 0.5}` each to its nearest point of a 0.5 m grid), and
 `viewport.setCursor`/`viewport.getCursor` place and read the Scene view's 3D cursor. `viewport.addRuler {start, end}`
 returns the length, runs and slope between two points (and draws a ruler in the Scene view for the person);
-`viewport.getRulers` and `viewport.clearRulers {index?}` list and remove them.
+`viewport.getRulers` and `viewport.clearRulers {index?}` list and remove them (`viewport.setSettings {rulers: false}`
+hides them in a view).
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one

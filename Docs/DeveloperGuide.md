@@ -4114,7 +4114,8 @@ the simulation, the renderer, the editor and scripts build on.
   `entity.duplicate {entities}`, `entity.array {entities, count, offset | gap, axis, space, rotation, around}`
   (`Commands/ArrayCommands.cpp`; copy n moved n steps and turned n times about the first origin or the 3D cursor, a gap
   measured from `BoxResize::Layout` bounds along the entities' axes; each original's copies right after it, prefab links
-  kept; every transform computed before anything is made; the Entity menu's Array dialog, `UI/ArrayDialog`, runs it),
+  kept; every transform computed before anything is made; a step that goes nowhere, a zero offset without a turn, is
+  refused; the Entity menu's Array dialog, `UI/ArrayDialog`, runs it and selects the originals with the copies),
   `entity.copy {entities}` and `entity.paste {data, parent, index}` (fresh IDs, references
   among the pasted entities remapped, no prefab links added), `entity.setActive {entities}`, `component.add {entities}`
   (where the component is missing), `component.remove {entities}` (every listed entity must have the component, or
@@ -4677,10 +4678,13 @@ the simulation, the renderer, the editor and scripts build on.
   save point taken between the two never marks the joined state saved, and records nothing new; the group reports the
   members' entity states joined, so recovery and a world's dirty cells follow it as one entity step), when
   the move recorded the one step since the duplicate and the history ends with the two. Shift+R (`viewport.repeatLast`,
-  Blender's Repeat Last; unbound in Strata's preset) repeats the last joined step on the selection (the copies it left
-  selected): `entity.duplicate`, then a `TransformDrag` applying the same `TransformDelta` about the same pivot, joined as one
-  step again, as long as the history still ends with the step it recorded and the undo stack's record count is the same
-  (any edit, undo or redo since ends the repeat); Alt+G, Alt+R and Alt+S clear the
+  Blender's Repeat Last; unbound in Strata's preset; also Edit > Repeat Last) repeats the last joined step on the
+  selection (the copies it left selected) through `EditorActions::RepeatLast`: the record is the editor's
+  (`EditorViewport::RepeatRecord`, so any Scene view continues it), checked first with `TransformDrag::CanApplyDelta`
+  (a refusal leaves no step and no redo tail), then `entity.duplicate` and a `TransformDrag` applying the same
+  `TransformDelta` about the same pivot, joined as one step again, as long as the history still ends with the step it
+  recorded and the undo stack's record count is the same (`CanRepeat`; any edit, undo or redo since ends the repeat; a
+  repeat that does nothing posts a "Nothing repeated" notification); Alt+G, Alt+R and Alt+S clear the
   selection's position, rotation and scale with one `component.set` each.
 - **Shortcuts:** `EditorLayer` handles the global ones (Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+Shift+S, Ctrl+O,
   Ctrl+P, Ctrl+B; `Route::Global`). Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
@@ -5093,11 +5097,19 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   source point nearest where the mouse's free move took it (on a surface it rests the box on it, as a drop does),
   `Center` the drag's move base, `Median` and `Active` those origins, then keeps to the drag's constraint. An element
   near the mouse wins over the step; with none near, the step applies (no step: the mouse's move). The gizmo
-  (`TransformDrag::SetSnapTarget`; the constraint is the axes the gizmo moved along in its frame), the modal transform
+  (`TransformDrag::SetSnapTarget`; the constraint is the axes of the handle ImGuizmo drags,
+  `ViewportGizmoTool::GetMoveAxes` of `ImGuizmo::GetActiveHandleType`, latched while the handle is held: an arrow its
+  axis, a plane handle its two, the center handle none, never inferred from the offset, which can be zero), the modal transform
   (`ModalSnapElements`, G and Shift+D; the header ends "| vertex") and Resize faces (the hit as the face's surface point;
   the grid only when a step is set; "| vertex" after the read-out) use it, and each draws `ViewportSnap::DrawMarker`
   (a ring on the target, the edge or normal, a line from the source; probe `Viewport.SnapMarker` with the read-out).
-  Rotation and scale keep their increments. Suites `Editor.Shaping.Snap` and `Editor.UI.Shaping.Snap`.
+  Rotation and scale keep their increments. `TransformDrag::FindSnapTarget` answers a request equal to the last one in
+  the same `SceneQueryState` (`SceneQuery::GetState`: the render scene's instance, visibility and slot versions, the
+  assets' content version, the scene's transforms and hierarchy versions) from the last search, so a move held still
+  searches nothing (`GetSnapSearchCount`). `ViewportSnap::MakeRequest` has a form without ImGui (a point, a view, a font
+  size) that tests build their requests with. The snap menu's Step row is Increment, Grid or None (None only with an
+  element ticked); while the magnet is off with an element ticked it says so (probe `Toolbar.SnapOff`). Suites
+  `Editor.Shaping.Snap` and `Editor.UI.Shaping.Snap`.
 - **Dimensions** (`UI/TransformDimensions`): two rows the Inspector draws under the Transform's properties, in a
   property table of their own (`InspectorPanel::GetDimensions`): the sizes of `Layout::Measure` with `Individually`
   (mixed where they differ by more than 1e-5 relative), and per axis an anchor chip (the face that stays, cycling
@@ -5132,10 +5144,13 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   (`SceneRaycast`, the view's visibility filter), else the ground within `EditorPlacement::c_GridFallbackDistance`, and
   with Ctrl (`viewport.snapInvert`) on a vertex, edge or edge center (`TransformSnap::FindTarget`, the marker
   `ViewportSnap::DrawMarker`). Escape or a right press drops a drag; a drag under `c_MinLength` adds nothing. Every Scene
-  view draws the edited scene's rulers whatever the tool (line and end ticks in `Text` over a `Chrome` outline, a label
-  in `Overlay` with `GetLengthText` and `GetDetailText`; probes `Viewport.Ruler.<index>`, `Viewport.Ruler.Drag`), with a
-  remove button (`Viewport.Ruler.<index>.Remove`, `viewport.clearRulers {index}`) while the tool is on; the tool menu's
-  Clear Rulers clears them. The Game view runs no Scene view tools and captures read render targets, so neither shows
+  view whose Rulers overlay is on (`ViewportSettings::ShowRulers`, `viewport.setSettings {rulers}`, "This view shows";
+  every view while the tool is on) draws the edited scene's rulers whatever the tool (line and end ticks in `Text` over
+  a `Chrome` outline, a label in `Overlay` with `GetLengthText` and `GetDetailText`: the rise along Y, the run across X
+  and Z, the slope; probes `Viewport.Ruler.<index>`, `Viewport.Ruler.Drag`), with a remove button
+  (`Viewport.Ruler.<index>.Remove`, `viewport.clearRulers {index}`) while the tool is on; the tool menu's and the View
+  menu's Clear Rulers clear them. The tool's hint (`Viewport.MeasureHint`) ends with the chord back to Move, a short form
+  where it does not fit, and the status bar shows `KeymapHintArea::Measure` while the tool is on over a Scene view. The Game view runs no Scene view tools and captures read render targets, so neither shows
   them. `EditorViewport` keeps them per scene as the cursor (`StoreSceneCamera`, `RestoreSceneCursor`, at most
   `ViewportRuler::c_MaxPerScene`, the oldest dropped) and saves `"Rulers"` in `EditorViewport.json`; the tool itself is
   saved as `"MeasureTool": true` beside `"Gizmo": "None"`, which older editors read. `viewport.addRuler` and
