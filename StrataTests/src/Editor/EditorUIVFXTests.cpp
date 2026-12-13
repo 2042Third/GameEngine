@@ -11,17 +11,21 @@
 
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Math/ColorGradient.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/VFX/ParticleModules.h>
 #include <Strata/VFX/ParticleSystemAsset.h>
+#include <Strata/VFX/ParticleValues.h>
 #include <Strata/VFX/VFXComponents.h>
 
 #include <nlohmann/json.hpp>
 
 #include <optional>
+#include <variant>
+#include <vector>
 #include <string>
 
 using namespace Strata;
@@ -306,6 +310,47 @@ TEST_SUITE("Editor.UI.VFX")
 		editor.Frames(1);
 		CHECK_FALSE(rig.Item("AssetInspector.Effect.Emitter0.Remove").Enabled);
 		CHECK(rig.UndoCount() == steps + 5);
+	}
+
+	TEST_CASE("A temperature becomes the gradient of its blackbody colors, and a color of its first")
+	{
+		VFXEditor rig("UIVFXTemperature", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Fire");
+		const ParticleColorValue flames = std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color"));
+		REQUIRE(flames.Mode == ParticleColorMode::Temperature);
+		REQUIRE(flames.Temperature.Mode == ParticleValueMode::Curve);
+		const float start = flames.Temperature.Curve.Evaluate(0.0f);
+		const float end = flames.Temperature.Curve.Evaluate(1.0f);
+
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Mode"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Mode.Gradient"));
+		editor.Frames(1);
+		const ParticleColorValue gradient = std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color"));
+		REQUIRE(gradient.Mode == ParticleColorMode::Gradient);
+		const std::vector<ColorGradient::ColorStop>& stops = gradient.Gradient.GetColorStops();
+		REQUIRE(stops.size() > 2);
+		const glm::vec3 first = BlackbodyColor(start);
+		const glm::vec3 last = BlackbodyColor(end);
+		CHECK(stops.front().Color.r == doctest::Approx(first.r));
+		CHECK(stops.front().Color.b == doctest::Approx(first.b));
+		CHECK(stops.back().Color.r == doctest::Approx(last.r));
+		CHECK(stops.back().Color.g == doctest::Approx(last.g));
+		// Flames are red: never the white a gradient of the tint alone would be.
+		CHECK(stops.front().Color.r > stops.front().Color.b);
+
+		// Undo returns the temperature; a plain color then takes the blackbody color at the start, times the tint.
+		REQUIRE(editor.Context().GetUndoStack().Undo());
+		editor.Frames(1);
+		REQUIRE(std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color")).Mode == ParticleColorMode::Temperature);
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Mode"));
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.ColorOverLife.Color.Mode.Color"));
+		editor.Frames(1);
+		const ParticleColorValue plain = std::get<ParticleColorValue>(rig.Field(effect, "ColorOverLife", "Color"));
+		REQUIRE(plain.Mode == ParticleColorMode::Color);
+		CHECK(plain.Color.r == doctest::Approx(flames.Color.r * first.r));
+		CHECK(plain.Color.b == doctest::Approx(flames.Color.b * first.b));
 	}
 
 	TEST_CASE("Curve presets start and end where they should")

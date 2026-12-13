@@ -50,6 +50,8 @@ namespace Strata
 		constexpr std::array<const char*, 4> c_ColorModeNames = { "Color", "Gradient Over Life", "Random From Gradient", "Temperature" };
 		// The probe keys of the modes' menu items ("<field>.Mode.Curve").
 		constexpr std::array<const char*, 4> c_ValueModeKeys = { "Constant", "Range", "Curve", "CurveRange" };
+		// Stops a temperature becomes when it turns into a gradient.
+		constexpr size_t c_TemperatureStops = 8;
 		constexpr std::array<const char*, 4> c_ColorModeKeys = { "Color", "Gradient", "RandomFromGradient", "Temperature" };
 
 		const ParticleModuleData* FindModule(const ParticleEmitterData& emitter, std::string_view type)
@@ -195,6 +197,31 @@ namespace Strata
 			else if (fromGradient && mode == ParticleColorMode::Color)
 			{
 				converted.Color = value.Color * value.Gradient.Evaluate(0.0f);
+			}
+			else if (value.Mode == ParticleColorMode::Temperature && toGradient)
+			{
+				// The blackbody colors the temperature goes through become the gradient's stops, as the bake samples them:
+				// a range from its low to its high end, a curve over its parameter (a curve range's lower curve).
+				const ParticleValue& temperature = value.Temperature;
+				std::vector<ColorGradient::ColorStop> stops(c_TemperatureStops);
+				for (size_t i = 0; i < stops.size(); ++i)
+				{
+					const float position = static_cast<float>(i) / static_cast<float>(stops.size() - 1);
+					float kelvin = temperature.Min;
+					if (temperature.Mode == ParticleValueMode::Range)
+						kelvin = temperature.Min + (temperature.Max - temperature.Min) * position;
+					else if ((temperature.Mode == ParticleValueMode::Curve || temperature.Mode == ParticleValueMode::CurveRange) && temperature.Curve.HasPoints())
+						kelvin = temperature.Curve.Evaluate(position);
+					stops[i] = { position, BlackbodyColor(kelvin) };
+				}
+				converted.Gradient.SetColorStops(std::move(stops));
+			}
+			else if (value.Mode == ParticleColorMode::Temperature && mode == ParticleColorMode::Color)
+			{
+				const ParticleValue& temperature = value.Temperature;
+				const bool curve = temperature.Mode == ParticleValueMode::Curve || temperature.Mode == ParticleValueMode::CurveRange;
+				const float kelvin = curve && temperature.Curve.HasPoints() ? temperature.Curve.Evaluate(0.0f) : temperature.Min;
+				converted.Color = value.Color * glm::vec4(BlackbodyColor(kelvin), 1.0f);
 			}
 			return converted;
 		}
