@@ -142,6 +142,68 @@ ST_SCRIPT_CLASS(EffectDriver)
 	ST_SCRIPT_FIELD(Done);
 }
 
+// On "Fire" (at the origin, its effect not played on start): plays it at the first fixed step; at the second (the assets bound
+// by then) emits 5 and 2 particles on "Quiet" (an effect that spawns only when told to), sets Fire's three parameters and its
+// speed, and plays Burst at (1, 2, 3), turned 90 degrees about Y and scaled 2. The test reads what reached the world.
+class EffectValues : public CheckingScript
+{
+public:
+	AssetHandle Burst;
+	int32_t Steps = 0;
+	bool Done = false;
+
+	void OnFixedUpdate(float) override
+	{
+		if (Done)
+			return;
+		Steps++;
+		const ParticleSystem fire = GetEntity().GetParticleSystem();
+		if (Steps == 1)
+		{
+			Expect(fire.Play(), "Play");
+			return;
+		}
+		const ParticleSystem quiet = Scene::FindEntityByName("Quiet").GetParticleSystem();
+		Expect(quiet.Emit(5) && quiet.Emit(2, 0), "Emit from every emitter and from the first");
+		Expect(fire.SetParameter("Intensity", 3.0f) && fire.SetParameter("Wind", glm::vec3(1.0f, 2.0f, 3.0f))
+			&& fire.SetParameter("Glow", glm::vec4(0.5f, 0.25f, 1.0f, 1.0f)), "SetParameter of each type");
+		Expect(fire.SetSimulationSpeed(2.0f), "SetSimulationSpeed");
+		const glm::quat turn = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		Expect(Effects::PlayAt(Burst, glm::vec3(1.0f, 2.0f, 3.0f), turn, 2.0f).IsValid(), "Effects::PlayAt");
+		Done = true;
+	}
+};
+
+ST_SCRIPT_CLASS(EffectValues)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Burst);
+	ST_SCRIPT_FIELD(Steps);
+	ST_SCRIPT_FIELD(Done);
+}
+
+// On "Parent" (a ParticleSystem playing Effect, over "Child", which plays it too): OnDestroy stops its own effect, clears its
+// child's and plays Effect where it stood, as a death effect does. A parent destroyed in play finds its child's effect
+// ended (descendants are announced first); when play stops, every effect has ended. Neither is misuse: nothing is reported.
+class EffectTeardown : public Script
+{
+public:
+	AssetHandle Effect;
+
+	void OnDestroy() override
+	{
+		GetEntity().GetParticleSystem().Stop();
+		Scene::FindEntityByName("Child").GetParticleSystem().Stop(true);
+		Effects::PlayAt(Effect, glm::vec3(0.0f, 1.0f, 0.0f));
+	}
+};
+
+ST_SCRIPT_CLASS(EffectTeardown)
+{
+	ST_SCRIPT_FIELD(Effect);
+}
+
 // On "Plain" (no ParticleSystem): every effect function refused on it, on "Empty" (a ParticleSystem without an effect), on null
 // and missing entities, and with bad values on "Fire"; effects played without an entity with bad assets, poses and scales.
 // NotEffect names an asset of another type.
@@ -226,6 +288,12 @@ public:
 				|| effect.SetSimulationSpeed(1.0f);
 			const EffectInstance played = Effects::PlayAt(Effect, glm::vec3(0.0f));
 			answered = answered || played.IsValid() || Effects::IsAlive(played) || Effects::Stop(played);
+		}
+		// The SDK refuses an invalid EffectInstance before it calls the host: ask the host itself (it has them in Mode 0).
+		if (Mode == 0)
+		{
+			const StrataScriptHostAPI* host = Detail::GetHost();
+			answered = answered || host->EffectStop(Detail::GetContext(), 777, false) || host->EffectIsAlive(Detail::GetContext(), 777);
 		}
 		Expect(!answered, "nothing plays");
 	}
