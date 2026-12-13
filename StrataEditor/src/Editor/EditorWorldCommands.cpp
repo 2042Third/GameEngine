@@ -522,7 +522,7 @@ namespace Strata
 					// The fresh index, and with apply the capacity: one undo step.
 					std::string writeError;
 					std::vector<uint8_t> before;
-					if (!AssetEdit::ReadDocument(*assets, cook->GetWorld(), before, &writeError))
+					if (!AssetEdit::ReadDocument(pollContext, cook->GetWorld(), before, &writeError))
 						return EditorCommandResult::Fail(writeError);
 					const std::string text = JsonUtils::Dump(WorldAsset::ToDocument(cook->GetCookedData()), 1, '\t') + "\n";
 					std::vector<uint8_t> after(text.begin(), text.end());
@@ -530,9 +530,9 @@ namespace Strata
 					bool recorded = false;
 					if (before != after)
 					{
-						if (!AssetEdit::ApplyDocument(*assets, cook->GetWorld(), after, &writeError))
+						if (!AssetEdit::SaveDocument(pollContext, cook->GetWorld(), after, &writeError))
 							return EditorCommandResult::Fail(writeError);
-						group->Add(CreateScope<AssetDocumentAction>(*assets, cook->GetWorld(), metadata->Name, std::move(before), std::move(after)));
+						group->Add(CreateScope<AssetDocumentAction>(pollContext, cook->GetWorld(), metadata->Name, std::move(before), std::move(after)));
 						recorded = true;
 					}
 					const WorldCookReport& report = cook->GetReport();
@@ -688,7 +688,7 @@ namespace Strata
 					return arguments.Fail();
 				std::vector<uint8_t> before;
 				std::string error;
-				if (!AssetEdit::ReadDocument(*assets, handle, before, &error))
+				if (!AssetEdit::ReadDocument(context, handle, before, &error))
 					return EditorCommandResult::Fail(error);
 				const Ref<WorldAsset> current = WorldAsset::Deserialize(before, &error);
 				if (!current)
@@ -800,13 +800,13 @@ namespace Strata
 				}
 				const std::string text = JsonUtils::Dump(WorldAsset::ToDocument(data), 1, '\t') + "\n";
 				std::vector<uint8_t> after(text.begin(), text.end());
-				if (!AssetEdit::ApplyDocument(*assets, handle, after, &error))
+				if (!AssetEdit::SaveDocument(context, handle, after, &error))
 				{
 					std::string undoError;
 					group->Undo(&undoError);
 					return EditorCommandResult::Fail(error);
 				}
-				group->Add(CreateScope<AssetDocumentAction>(*assets, handle, metadata->Name, std::move(before), std::move(after)));
+				group->Add(CreateScope<AssetDocumentAction>(context, handle, metadata->Name, std::move(before), std::move(after)));
 				context.GetUndoStack().Record(std::move(group));
 				return EditorCommandResult::Ok({ { "world", UUIDToJson(handle) }, { "layers", DescribeLayers(data) }, { "deletedCells", dropped.size() } });
 			}) }));

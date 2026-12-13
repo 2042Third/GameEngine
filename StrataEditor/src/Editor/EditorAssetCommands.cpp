@@ -1364,7 +1364,7 @@ namespace Strata
 					properties.push_back(DescribeProperty(property));
 				nlohmann::json values = material->Serialize()["Material"];
 				return AnswerWithMaterialWarnings(context, handle, material->GetProperties(), { { "asset", UUIDToJson(handle) }, { "values", std::move(values) },
-					{ "properties", std::move(properties) }, { "saved", !assets || AssetEdit::IsMaterialSaved(*assets, handle) } });
+					{ "properties", std::move(properties) }, { "saved", !assets || AssetEdit::IsMaterialSaved(context, handle) } });
 			}, EditorCommandKind::Query, EditorCommandResults::Content, true }));
 
 		registry.Register(MayDefer({ "material.create", "Creates a material asset (.stmat) from the default material with the given property values. A "
@@ -1405,7 +1405,8 @@ namespace Strata
 
 		registry.Register(MayDefer({ "material.set",
 			"Changes property values of a material asset of the project; entities using it show the change in the same frame. By default it saves the "
-			"material (one undo step, edit.undo restores the file and the loaded values); save: false only previews the values in the loaded material "
+			"material (its file is written in the background, listed in editor.status's saving until it is; one undo step, edit.undo restores the "
+			"file and the loaded values); save: false only previews the values in the loaded material "
 			"(no file is written, no undo step), e.g. while a value is dragged, until a saving material.set (which saves them too), an undo or a "
 			"reload replaces them. A roughness or metallic map given to a material without one sets its factor (Roughness, Metallic) to 1 unless "
 			"the factor is given too, and clearing the map (null) puts a factor of 1 back to its default (Roughness 0.5, Metallic 0); "

@@ -1,6 +1,7 @@
 #include "Editor/AssetEdit.h"
 
 #include "Editor/CommandUtils.h"
+#include "Editor/DocumentSaver.h"
 #include "Editor/EditorContext.h"
 
 #include <Strata/Animation/AnimationController.h>
@@ -53,6 +54,35 @@ namespace Strata
 			return asset;
 		}
 
+		// What a background save of an edit (AssetEdit::SaveDocument) keeps until its file is written.
+		struct PublishedDocument
+		{
+			// The object published for the document: held, so that residency never evicts it before the file holds the document
+			// (a load meanwhile would read the older file). Null when it could not be published.
+			Ref<Asset> Object;
+		};
+
+		// A background save of an edit ended (main thread).
+		void OnDocumentSaved(EditorContext& context, const std::weak_ptr<AssetManagerBase>& manager, AssetHandle handle, const PublishedDocument& published,
+			const DocumentSaveStatus& status)
+		{
+			// Saves end before their project goes (EditorContext::ReleaseProject), so the manager is the project's.
+			const Ref<AssetManagerBase> assets = manager.lock();
+			if (!assets)
+				return;
+			if (status.State == DocumentSaveState::Done)
+			{
+				// The object was not published at once: the loaded copy takes the written file.
+				if (!published.Object)
+					assets->ReloadAsset(handle);
+				return;
+			}
+			// The file holds what it held: what is loaded follows it again, unless a newer save of the asset is on its way.
+			if (!context.GetDocumentSaver().IsSaving(handle))
+				assets->ReloadAsset(handle);
+			context.NotifySaveFailed(status.Label, status.Error, handle);
+		}
+
 		const PropertyInfo* FindMaterialProperty(std::string_view name)
 		{
 			const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
@@ -86,6 +116,76 @@ namespace Strata
 			if (!bytes)
 				return fail(fmt::format("Could not read '{}'", FileSystem::ToUTF8(path)));
 			outDocument = std::move(*bytes);
+			return true;
+		}
+
+		bool ReadDocument(const EditorContext& context, AssetHandle handle, std::vector<uint8_t>& outDocument, std::string* outError)
+		{
+			const EditorAssetManager* assets = context.GetAssetManager();
+			if (!assets)
+			{
+				if (outError)
+					*outError = "No project is open (project.open or project.create)";
+				return false;
+			}
+			const DocumentSaver& saver = context.GetDocumentSaver();
+			if (const std::string* pending = saver.FindPendingDocument(handle))
+			{
+				outDocument.assign(pending->begin(), pending->end());
+				return true;
+			}
+			if (saver.IsSaving(handle))
+			{
+				if (outError)
+					*outError = fmt::format("{} is being saved from the edited scene: try again once the save ended (editor.status lists saves)", handle.ToString());
+				return false;
+			}
+			return ReadDocument(*assets, handle, outDocument, outError);
+		}
+
+		bool SaveDocument(EditorContext& context, AssetHandle handle, std::span<const uint8_t> document, std::string* outError)
+		{
+			auto fail = [outError](std::string message)
+			{
+				if (outError)
+					*outError = std::move(message);
+				return false;
+			};
+
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (!assets)
+				return fail("No project is open (project.open or project.create)");
+			const std::optional<AssetMetadata> metadata = assets->GetMetadata(handle);
+			if (!metadata)
+				return fail(fmt::format("Unknown asset {}", handle.ToString()));
+			if (metadata->IsBuiltin() || metadata->IsSubAsset() || GetNativeAssetExtension(metadata->Type).empty())
+				return fail(fmt::format("'{}' is not a document of the project (a material, prefab, scene or animation controller file)", metadata->Name));
+			// The object first: a document the loader rejects changes neither the file nor what is loaded.
+			Ref<Asset> asset = LoadDocument(*assets, handle, document, outError);
+			if (!asset)
+				return false;
+
+			DocumentSaveRequest request;
+			DocumentSaveItem& item = request.Items.emplace_back();
+			item.Asset = handle;
+			item.Document = std::string(reinterpret_cast<const char*>(document.data()), document.size());
+			request.Label = metadata->Path;
+			// No save point of the scene's history (its generation is 0, which no history of an open project has, since opening
+			// one clears it): EditorContext::FindSaveOfCurrentState never takes an asset's save for the scene's.
+			const Ref<PublishedDocument> published = CreateRef<PublishedDocument>();
+			published->Object = asset;
+			const std::weak_ptr<AssetManagerBase> manager = assets->weak_from_this();
+			std::string error;
+			const uint64_t save = context.GetDocumentSaver().Submit(std::move(request),
+				[&context, manager, handle, published](const DocumentSaveStatus& status) { OnDocumentSaved(context, manager, handle, *published, status); }, &error);
+			if (save == 0)
+				return fail(fmt::format("'{}' cannot be saved: {}", metadata->Path, error));
+			if (!assets->ReplaceLoadedAsset(handle, asset, &error))
+			{
+				// The save holds the change: the loaded copy follows it once the file is written.
+				ST_WARN("Asset {} is being saved, but could not be updated at once ({}); it is reloaded once written", handle.ToString(), error);
+				published->Object = nullptr;
+			}
 			return true;
 		}
 
@@ -273,14 +373,18 @@ namespace Strata
 			}
 
 			std::vector<uint8_t> before;
-			if (!ReadDocument(*assets, material, before, &error))
+			if (!ReadDocument(context, material, before, &error))
 				return fail(error, EditorCommandError::Failed);
 			std::vector<uint8_t> after(document->begin(), document->end());
-			// Also when the document is unchanged: a preview that returned to the saved values is replaced by the saved material.
-			if (!ApplyDocument(*assets, material, after, &error))
-				return fail(error, EditorCommandError::Failed);
+			// Unchanged: nothing to save, but a preview that returned to the saved values is replaced by the saved material.
 			if (before == after)
+			{
+				if (!PreviewDocument(*assets, material, after, &error))
+					return fail(error, EditorCommandError::Failed);
 				return true;
+			}
+			if (!SaveDocument(context, material, after, &error))
+				return fail(error, EditorCommandError::Failed);
 
 			std::string name = fmt::format("Edit Material {}", metadata->Name);
 			if (properties.size() == 1)
@@ -288,7 +392,7 @@ namespace Strata
 				if (const PropertyInfo* property = FindMaterialProperty(properties.begin().key()))
 					name = fmt::format("Edit {} {}", metadata->Name, property->DisplayName);
 			}
-			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(*assets, material, std::move(name), std::move(before), std::move(after), edit.MergeKey));
+			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(context, material, std::move(name), std::move(before), std::move(after), edit.MergeKey));
 			return true;
 		}
 
@@ -303,14 +407,15 @@ namespace Strata
 			return SetMaterialProperties(context, material, properties, edit, outError);
 		}
 
-		bool IsMaterialSaved(EditorAssetManager& assets, AssetHandle material)
+		bool IsMaterialSaved(EditorContext& context, AssetHandle material)
 		{
+			EditorAssetManager* assets = context.GetAssetManager();
 			std::vector<uint8_t> document;
-			if (assets.GetAssetState(material) != AssetState::Ready || !ReadDocument(assets, material, document))
+			if (!assets || assets->GetAssetState(material) != AssetState::Ready || !ReadDocument(context, material, document))
 				return true; // Nothing loaded differs from the file, or there is no file to differ from
 			const std::optional<nlohmann::json> json = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(document.data()), document.size()));
 			Ref<Material> saved = json ? Material::FromJson(*json) : nullptr;
-			Ref<Asset> loaded = assets.GetAsset(material);
+			Ref<Asset> loaded = assets->GetAsset(material);
 			if (!saved || !loaded || loaded->GetType() != AssetType::Material)
 				return true;
 			return std::static_pointer_cast<Material>(loaded)->Serialize() == saved->Serialize();
@@ -597,11 +702,11 @@ namespace Strata
 			if (!AnimationController::Deserialize(after, &error))
 				return fail(fmt::format("Invalid animation controller: {}", error), EditorCommandError::InvalidParameters);
 			std::vector<uint8_t> before;
-			if (!ReadDocument(*assets, controller, before, &error))
+			if (!ReadDocument(context, controller, before, &error))
 				return fail(error, EditorCommandError::Failed);
-			if (before != after && !ApplyDocument(*assets, controller, after, &error))
+			if (before != after && !SaveDocument(context, controller, after, &error))
 				return fail(error, EditorCommandError::Failed);
-			return CreateScope<AssetDocumentAction>(*assets, controller, name, std::move(before), std::move(after), mergeKey);
+			return CreateScope<AssetDocumentAction>(context, controller, name, std::move(before), std::move(after), mergeKey);
 		}
 
 		std::optional<std::string> BuildGraphDocument(const AnimationGraphData& data, const AnimationNodeRegistry& registry, std::string* outError)
@@ -636,14 +741,14 @@ namespace Strata
 			if (!document)
 				return fail(fmt::format("Invalid animation graph: {}", error), EditorCommandError::InvalidParameters);
 			std::vector<uint8_t> before;
-			if (!ReadDocument(*assets, controller, before, &error))
+			if (!ReadDocument(context, controller, before, &error))
 				return fail(error, EditorCommandError::Failed);
 			std::vector<uint8_t> after(document->begin(), document->end());
 			if (before == after)
 				return true;
-			if (!ApplyDocument(*assets, controller, after, &error))
+			if (!SaveDocument(context, controller, after, &error))
 				return fail(error, EditorCommandError::Failed);
-			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(*assets, controller, name, std::move(before), std::move(after)));
+			context.GetUndoStack().Record(CreateScope<AssetDocumentAction>(context, controller, name, std::move(before), std::move(after)));
 			return true;
 		}
 
@@ -653,24 +758,25 @@ namespace Strata
 	// AssetDocumentAction
 	////////////////////////////////////////////////////////////////////////////////
 
-	AssetDocumentAction::AssetDocumentAction(EditorAssetManager& assets, AssetHandle handle, std::string name, std::vector<uint8_t> before,
+	AssetDocumentAction::AssetDocumentAction(EditorContext& context, AssetHandle handle, std::string name, std::vector<uint8_t> before,
 		std::vector<uint8_t> after, std::string mergeKey)
-		: m_Assets(assets.weak_from_this()), m_Handle(handle), m_Name(std::move(name)), m_Before(std::move(before)), m_After(std::move(after)),
-		  m_MergeKey(std::move(mergeKey))
+		: m_Context(context), m_Handle(handle), m_Name(std::move(name)), m_Before(std::move(before)), m_After(std::move(after)), m_MergeKey(std::move(mergeKey))
 	{
+		if (EditorAssetManager* assets = context.GetAssetManager())
+			m_Assets = assets->weak_from_this();
 	}
 
 	bool AssetDocumentAction::Apply(const std::vector<uint8_t>& document, std::string* outError)
 	{
+		// The project this edit belongs to is still the context's.
 		const Ref<AssetManagerBase> manager = m_Assets.lock();
-		if (!manager)
+		if (!manager || manager.get() != m_Context.GetAssetManager())
 		{
 			if (outError)
 				*outError = "the project this edit belongs to is closed";
 			return false;
 		}
-		// Made from an EditorAssetManager (the constructor's argument).
-		return AssetEdit::ApplyDocument(static_cast<EditorAssetManager&>(*manager), m_Handle, document, outError);
+		return AssetEdit::SaveDocument(m_Context, m_Handle, document, outError);
 	}
 
 	bool AssetDocumentAction::Execute(std::string* outError)

@@ -26,9 +26,10 @@ namespace Strata
 	namespace PrefabSyncUtils
 	{
 
-		// The entity snapshot ({"Entities": [...]}) of a prefab or model as stored now: the prefab's file, a model's imported
-		// document. Fails for other assets and unreadable data.
-		std::optional<nlohmann::json> ReadTemplate(EditorAssetManager& assets, AssetHandle prefab, std::string* outError = nullptr);
+		// The entity snapshot ({"Entities": [...]}) of a prefab or model of the context's project as stored now: the prefab's
+		// file, or what a save in flight writes into it (prefab.apply and its undo save in the background), a model's imported
+		// document. Fails without a project, for other assets and unreadable data.
+		std::optional<nlohmann::json> ReadTemplate(const EditorContext& context, AssetHandle prefab, std::string* outError = nullptr);
 
 	}
 

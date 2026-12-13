@@ -4064,7 +4064,8 @@ the simulation, the renderer, the editor and scripts build on.
   `Editor/SettingsFileWriter` (a snapshot taken in the frame, the writing on a background job;
   [Project settings](#project-settings)), and the edited scene and every engine-native document a command or a
   panel writes as a whole go through `Editor/DocumentSaver` (`EditorContext::BeginSaveScene`, `BeginSaveSceneAs`; world
-  cells too), which serializes, scans and writes on a background job and publishes on the main thread; never serialize a
+  cells too; edits of materials, prefabs, controllers and other asset documents and their undo through
+  `AssetEdit::SaveDocument`), which serializes, scans and writes on a background job and publishes on the main thread; never serialize a
   document on the main thread for a save (the blocking `SaveScene`/`SaveSceneAs` are for tools, tests and a template's
   start scene). `scene.save` and `scene.saveAs` take `wait` (default true: they answer once the file is published; false:
   at once, with `saveId`), and `editor.status` lists `saving`. The commands that replace the edited scene, close the
@@ -5346,10 +5347,13 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   (its values, whether they are saved, and every material property described like `component.list` describes component
   properties); an unknown property name fails with the list of known ones, and texture maps take a texture by path or handle
   like component asset properties (a reference to nothing or to another type of asset is refused). Edits of asset documents go through
-  `Editor/AssetEdit` (also the asset inspector's): a saved edit writes the file and publishes the new document as the
-  loaded asset at once (`AssetManagerBase::ReplaceLoadedAsset`), recording an `AssetDocumentAction` (the document's bytes
-  before and after; merged by key for drags); `save: false` only previews the values in the loaded material. Such steps
-  do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved.
+  `Editor/AssetEdit` (also the asset inspector's): a saved edit publishes the new document as the loaded asset at once
+  (`AssetManagerBase::ReplaceLoadedAsset`) and saves its file in the background through `DocumentSaver`
+  (`AssetEdit::SaveDocument`; `editor.status` lists the save, and a failed write posts a notification), recording an
+  `AssetDocumentAction` (the document's bytes before and after; merged by key for drags; undo and redo save through the
+  same path); `save: false` only previews the values in the loaded material. An edit's state before is what is saved:
+  read it with `AssetEdit::ReadDocument(context, ...)`, which returns the bytes a save in flight writes, never the file
+  alone. Such steps do not change the scene (`EditorAction::ChangesScene`), so they never mark it unsaved.
 
 ### Animation commands
 

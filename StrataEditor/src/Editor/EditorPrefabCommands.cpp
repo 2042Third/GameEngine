@@ -263,9 +263,9 @@ namespace Strata
 
 			// Every instance has its prefab's values (the components given for a root make it differ after): recorded on its
 			// roots. Instances of one template are copies of it, so its version and content hash are worked out once.
-			if (EditorAssetManager* assets = context.GetAssetManager())
+			if (context.GetAssetManager())
 			{
-				if (const std::optional<nlohmann::json> stored = PrefabSyncUtils::ReadTemplate(*assets, handle))
+				if (const std::optional<nlohmann::json> stored = PrefabSyncUtils::ReadTemplate(context, handle))
 				{
 					PrefabOverrides::PartChangeCache parts(nullptr, *stored);
 					std::unordered_map<UUID, uint64_t> hashes;
@@ -325,9 +325,9 @@ namespace Strata
 			transaction.TrackCreated(root.GetUUID());
 		// The new instance has its prefab's values: recorded on its roots (before any values given for the root, which make it
 		// differ), so that later changes of the prefab reach it also while its scene is closed.
-		if (EditorAssetManager* assets = context.GetAssetManager())
+		if (context.GetAssetManager())
 		{
-			if (const std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(*assets, asset))
+			if (const std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, asset))
 			{
 				for (const Entity root : roots)
 					PrefabInstances::MarkSynced(scene, root, *snapshot);
@@ -414,7 +414,7 @@ namespace Strata
 				const AssetHandle prefab = PrefabInstances::GetPrefab(root);
 				EditorAssetManager* assets = context.GetAssetManager();
 				std::string error;
-				const std::optional<nlohmann::json> snapshot = assets ? PrefabSyncUtils::ReadTemplate(*assets, prefab, &error) : std::nullopt;
+				const std::optional<nlohmann::json> snapshot = assets ? PrefabSyncUtils::ReadTemplate(context, prefab, &error) : std::nullopt;
 				if (!snapshot)
 					return EditorCommandResult::Fail(fmt::format("The prefab {} cannot be read: {}", prefab.ToString(), assets ? error : std::string("no project is open")));
 				const PrefabInstanceDifference difference = PrefabInstances::Compare(scene, root, *snapshot);
@@ -482,7 +482,7 @@ namespace Strata
 
 				std::string error;
 				std::vector<uint8_t> before;
-				if (!AssetEdit::ReadDocument(*assets, prefab, before, &error))
+				if (!AssetEdit::ReadDocument(context, prefab, before, &error))
 					return EditorCommandResult::Fail(error);
 				std::optional<nlohmann::json> document = JsonUtils::Parse(std::string_view(reinterpret_cast<const char*>(before.data()), before.size()), &error);
 				if (!document || !document->contains("Prefab"))
@@ -567,13 +567,13 @@ namespace Strata
 				}
 
 				// The file, then one undo step for both.
-				if (!AssetEdit::ApplyDocument(*assets, prefab, after, &error))
+				if (!AssetEdit::SaveDocument(context, prefab, after, &error))
 				{
 					transaction.Rollback();
 					return EditorCommandResult::Fail(error);
 				}
 				Scope<EditorActionGroup> group = CreateScope<EditorActionGroup>(fmt::format("Apply Prefab {}", metadata->Name));
-				group->Add(CreateScope<AssetDocumentAction>(*assets, prefab, fmt::format("Apply Prefab {}", metadata->Name), std::move(before), std::move(after)));
+				group->Add(CreateScope<AssetDocumentAction>(context, prefab, fmt::format("Apply Prefab {}", metadata->Name), std::move(before), std::move(after)));
 				group->Add(transaction.TakeAction());
 				context.GetUndoStack().Record(CreateScope<PrefabApplyAction>(context, std::move(group), prefab, snapshot, newSnapshot));
 				context.GetPrefabSync().SetBaseline(context, prefab, newSnapshot);
@@ -609,7 +609,7 @@ namespace Strata
 				if (!context.CheckSceneEditable(&error))
 					return EditorCommandResult::Fail(std::move(error));
 				const AssetHandle prefab = PrefabInstances::GetPrefab(root);
-				const std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(*assets, prefab, &error);
+				const std::optional<nlohmann::json> snapshot = PrefabSyncUtils::ReadTemplate(context, prefab, &error);
 				if (!snapshot)
 					return EditorCommandResult::Fail(fmt::format("The prefab {} cannot be read: {}", DescribeAssetName(context, prefab), error));
 

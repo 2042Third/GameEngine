@@ -145,6 +145,9 @@ namespace Strata
 		bool IsBusy() const { return m_Running != nullptr || !m_Queue.empty(); }
 		// Whether a request that did not end writes this asset.
 		bool IsSaving(AssetHandle asset) const;
+		// The bytes the newest request that did not end writes for the asset (its item's Document): what its file will hold.
+		// Null when no request writes it, or when the newest writes it from a snapshot (IsSaving tells them apart).
+		const std::string* FindPendingDocument(AssetHandle asset) const;
 	private:
 		// What the writing job and the main thread share while a request runs.
 		struct Job;
