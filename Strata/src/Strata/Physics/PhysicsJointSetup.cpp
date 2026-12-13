@@ -6,6 +6,7 @@
 #include "Strata/Scene/Scene.h"
 
 #include <array>
+#include <cstdint>
 #include <utility>
 
 namespace Strata
@@ -40,6 +41,15 @@ namespace Strata
 		{
 			const RigidBodyComponent* rigidBody = owner ? owner.TryGetComponent<RigidBodyComponent>() : nullptr;
 			return rigidBody && rigidBody->Type == RigidBodyType::Dynamic;
+		}
+
+		uint32_t CountJointComponents(Entity joint)
+		{
+			const auto has = [&joint]<typename T>() { return joint.HasComponent<T>() ? 1u : 0u; };
+			return has.template operator()<FixedJointComponent>() + has.template operator()<HingeJointComponent>()
+				+ has.template operator()<SliderJointComponent>() + has.template operator()<BallJointComponent>()
+				+ has.template operator()<DistanceJointComponent>() + has.template operator()<WheelJointComponent>()
+				+ has.template operator()<MotorJointComponent>();
 		}
 
 		// The references every joint component starts with.
@@ -128,6 +138,16 @@ namespace Strata
 		return entity;
 	}
 
+	Entity FindImplicitBodyB(Entity joint)
+	{
+		for (Entity current = joint; current; current = current.GetParent())
+		{
+			if (const Entity owner = FindPhysicsBodyOwner(current))
+				return owner;
+		}
+		return {};
+	}
+
 	std::optional<PhysicsJointSetup> DescribeJointSetup(Entity joint)
 	{
 		const std::optional<PhysicsJointType> type = FindJointType(joint);
@@ -141,32 +161,50 @@ namespace Strata
 		const Entity entityA = referenceA.IsValid() ? scene.GetEntityByUUID(referenceA) : Entity();
 		const Entity entityB = referenceB.IsValid() ? scene.GetEntityByUUID(referenceB) : Entity();
 		setup.BodyA = FindPhysicsBodyOwner(entityA);
-		if (referenceB.IsValid())
-		{
-			setup.BodyB = FindPhysicsBodyOwner(entityB);
-		}
-		else
-		{
-			setup.ImplicitBodyB = true;
-			for (Entity current = joint; current && !setup.BodyB; current = current.GetParent())
-				setup.BodyB = FindPhysicsBodyOwner(current);
-		}
+		setup.ImplicitBodyB = !referenceB.IsValid();
+		setup.BodyB = setup.ImplicitBodyB ? FindImplicitBodyB(joint) : FindPhysicsBodyOwner(entityB);
 
-		// The checks and words of PhysicsWorld's, in its order.
+		// PhysicsWorld's checks, in its order (RefreshJoint), worded for the Inspector's "Not simulated: this joint ...".
+		const auto report = [&setup](JointSetupProblem kind, std::string text)
+		{
+			setup.Kind = kind;
+			setup.Problem = std::move(text);
+		};
 		if (referenceA.IsValid() && !entityA)
-			setup.Problem = "names a Body A that does not exist (name an entity of the scene, or clear Body A to hold the joint to the world)";
+			report(JointSetupProblem::MissingBodyA, "names a Body A that does not exist (name an entity of the scene, or clear Body A to hold the joint to the world)");
 		else if (referenceB.IsValid() && !entityB)
-			setup.Problem = "names a Body B that does not exist (name an entity of the scene, or clear Body B to hold the nearest body above the joint)";
+			report(JointSetupProblem::MissingBodyB, "names a Body B that does not exist (name an entity of the scene, or clear Body B to hold the nearest body "
+				"above the joint)");
 		else if (entityA && !setup.BodyA)
-			setup.Problem = fmt::format("names a Body A without a rigid body or collider (add a Rigid Body or a collider to '{}')", entityA.GetName());
+			report(JointSetupProblem::BodyAWithoutBody, fmt::format("names a Body A without a rigid body or collider (add a Rigid Body or a collider to '{}')",
+				entityA.GetName()));
 		else if (entityB && !setup.BodyB)
-			setup.Problem = fmt::format("names a Body B without a rigid body or collider (add a Rigid Body or a collider to '{}')", entityB.GetName());
+			report(JointSetupProblem::BodyBWithoutBody, fmt::format("names a Body B without a rigid body or collider (add a Rigid Body or a collider to '{}')",
+				entityB.GetName()));
 		else if (!setup.BodyB)
-			setup.Problem = "has no Body B: neither it nor an entity above it owns a body (put the joint under the body it holds, or set Body B)";
+			report(JointSetupProblem::NoBodyB, "has no Body B: neither it nor an entity above it owns a body (put the joint under the body it holds, or set Body B)");
 		else if (setup.BodyA == setup.BodyB)
-			setup.Problem = "connects a body to itself (clear Body A to hold it to the world, or name another body)";
+			report(JointSetupProblem::SameBody, "connects a body to itself (clear Body A to hold it to the world, or name another body)");
 		else if (!IsDynamicBody(setup.BodyA) && !IsDynamicBody(setup.BodyB))
-			setup.Problem = "connects no dynamic body: Body A and Body B are static or kinematic (give one of them a Rigid Body of type Dynamic)";
+		{
+			// The world is neither static nor kinematic to the person: name the bodies and the field that makes one dynamic.
+			const std::string nameB = setup.BodyB.GetName();
+			if (!setup.BodyA)
+			{
+				report(JointSetupProblem::NoDynamicBody, fmt::format("holds '{}' to the world, and '{}' is not a dynamic body ({})", nameB, nameB,
+					setup.BodyB.HasComponent<RigidBodyComponent>() ? "set its Rigid Body's Type to Dynamic" : "give it a Rigid Body of type Dynamic"));
+			}
+			else
+			{
+				report(JointSetupProblem::NoDynamicBody, fmt::format("connects '{}' and '{}', and neither is a dynamic body (set one's Rigid Body Type to "
+					"Dynamic)", setup.BodyA.GetName(), nameB));
+			}
+		}
+		else if (CountJointComponents(joint) > 1)
+		{
+			report(JointSetupProblem::SeveralJoints, fmt::format("shares its entity with other joint components, and physics simulates only the first, its "
+				"{} Joint (move the others to entities of their own)", PhysicsJointTypeToString(*type)));
+		}
 		return setup;
 	}
 
