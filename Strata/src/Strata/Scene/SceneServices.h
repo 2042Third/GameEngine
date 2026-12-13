@@ -636,10 +636,11 @@ namespace Strata
 		virtual bool Restart(Entity entity, std::string* outError = nullptr) = 0;
 		// Spawns `count` particles now from the emitter of that index (-1: from every emitter), playing or not.
 		virtual bool Emit(Entity entity, uint32_t count, int32_t emitter, std::string* outError = nullptr) = 0;
-		// Spawning, or about to (its start delay running, its asset loading).
-		virtual bool IsPlaying(Entity entity) = 0;
-		// Spawning, or particles still alive.
-		virtual bool IsAlive(Entity entity) = 0;
+		// Spawning, or about to (its start delay running, its asset loading). False with the reason in outError for an invalid
+		// entity or one without the component (an effect that does not play leaves outError empty).
+		virtual bool IsPlaying(Entity entity, std::string* outError = nullptr) = 0;
+		// Spawning, or particles still alive (outError as for IsPlaying).
+		virtual bool IsAlive(Entity entity, std::string* outError = nullptr) = 0;
 		// A user parameter of the effect's asset by name (Float: x; Vector3: xyz; Color: rgba).
 		virtual bool SetParameter(Entity entity, std::string_view name, const glm::vec4& value, std::string* outError = nullptr) = 0;
 		// Times the effect's time (and the component's SimulationSpeed); at least 0.
@@ -650,7 +651,10 @@ namespace Strata
 		// play-through repeats.
 		virtual EffectInstanceID PlayAt(AssetHandle effect, const glm::vec3& position, const glm::quat& rotation, float scale,
 			std::string* outError = nullptr) = 0;
+		// Stops a PlayAt effect as Stop does an entity's; false (with the reason) once it has ended, and for the instance of an
+		// entity's component.
 		virtual bool StopInstance(EffectInstanceID instance, bool clear, std::string* outError = nullptr) = 0;
+		// A PlayAt effect still spawning or with particles alive (one-shots end, and their ids with them, once nothing lives).
 		virtual bool IsInstanceAlive(EffectInstanceID instance) = 0;
 
 		// Transient decals (bullet holes, footprints): a ring per scene, the oldest replaced, fading out over their last

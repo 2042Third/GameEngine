@@ -3925,7 +3925,12 @@ the simulation, the renderer, the editor and scripts build on.
   `GPUEmitterParams`, `GPUEmitter`, `GPUInstance`, `GPUSpawnRecord`, `GPUStep`), checked by `static_assert`s and
   `VFX.Contract`; a change to one changes its Slang mirror and the tests in one commit.
 - **Services.** Scripts and other modules reach effects through `IParticleControl` and colliders through
-  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes.
+  `ICollisionShapes` (`Scene/SceneServices.h`), never the VFX classes. The Effects system offers `IParticleControl`
+  while the scene runs: entity calls sync changed components first (in entity order, as steps do) and map onto
+  `ParticleWorld`'s; queries set an error only for misuse; `PlayAt` makes an instance without an entity (seeded from the
+  play-at count), which the world destroys once nothing of it lives and the system destroys when play stops;
+  `StopInstance` and `IsInstanceAlive` answer only for such one-shots. `SpawnDecal` fails and `ClearDecals` does
+  nothing until a renderer keeps transient decals. Tests: `VFX.Control`.
 - **Until effects draw** the `ParticleSystem` component is registered `ComponentFlags::Hidden`: scenes keep it, the
   Inspector, Add Component and the entity commands leave it out; the effect integration removes the flag with the
   renderer's pass and the effect editor. The `vfx` MCP toolset is declared now and empty: its commands come with the

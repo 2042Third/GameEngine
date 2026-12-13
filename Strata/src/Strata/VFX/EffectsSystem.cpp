@@ -11,9 +11,28 @@
 #include "Strata/VFX/VFXComponents.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
 
 namespace Strata
 {
+
+	namespace
+	{
+
+		void Fail(std::string* outError, std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+		}
+
+		bool IsFinite(const glm::vec3& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+	}
 
 	EffectsSystem::EffectsSystem(Scene& scene)
 		: m_Scene(scene)
@@ -24,10 +43,12 @@ namespace Strata
 		m_Connections.push_back(registry.on_construct<ParticleSystemComponent>().connect<&EffectsSystem::OnComponentChanged>(*this));
 		m_Connections.push_back(registry.on_update<ParticleSystemComponent>().connect<&EffectsSystem::OnComponentChanged>(*this));
 		m_Connections.push_back(registry.on_destroy<ParticleSystemComponent>().connect<&EffectsSystem::OnComponentDestroyed>(*this));
+		m_Scene.RegisterService<IParticleControl>(*this);
 	}
 
 	EffectsSystem::~EffectsSystem()
 	{
+		m_Scene.UnregisterService<IParticleControl>(*this);
 		for (entt::connection& connection : m_Connections)
 			connection.release();
 	}
@@ -68,6 +89,12 @@ namespace Strata
 		{
 			for (const Tracked& tracked : m_Tracked)
 				m_World->Destroy(tracked.Instance);
+			// PlayAt's one-shots belong to this run: a scene started again plays none of them.
+			for (const EffectInstanceID instance : m_World->GetInstances())
+			{
+				if (FindOneShot(instance))
+					m_World->Destroy(instance);
+			}
 		}
 		m_Tracked.clear();
 		m_Indices.clear();
@@ -258,6 +285,174 @@ namespace Strata
 			std::sort(m_Destroy.begin(), m_Destroy.end(), [](const Entity& a, const Entity& b) { return static_cast<entt::entity>(a) < static_cast<entt::entity>(b); });
 			m_Scene.DestroyEntities(m_Destroy);
 		}
+	}
+
+	//////////////////////////////////////////////////////////////////////////
+	// IParticleControl
+	//////////////////////////////////////////////////////////////////////////
+
+	EffectInstanceID EffectsSystem::RequireInstance(Entity entity, std::string* outError)
+	{
+		if (!entity || entity.GetScene() != &m_Scene)
+		{
+			Fail(outError, "the entity does not exist in this scene");
+			return 0;
+		}
+		const ParticleSystemComponent* component = entity.TryGetComponent<ParticleSystemComponent>();
+		if (!component)
+		{
+			Fail(outError, fmt::format("'{}' has no ParticleSystem component", entity.GetName()));
+			return 0;
+		}
+		// A component added or changed since the last step (an instantiated prefab, a new Effect) is reached at once.
+		SyncComponents();
+		const EffectInstanceID instance = FindInstance(entity);
+		if (instance != 0)
+			return instance;
+		if (!m_Running)
+			Fail(outError, "the scene is not running");
+		else if (static_cast<uint64_t>(component->Effect) == 0)
+			Fail(outError, fmt::format("'{}' plays no effect (its ParticleSystem has no Effect asset)", entity.GetName()));
+		else
+			Fail(outError, fmt::format("the effect of '{}' could not start (the scene's limit of {} effect instances)", entity.GetName(),
+				GetWorld().GetSettings().MaxInstances));
+		return 0;
+	}
+
+	const ParticleInstanceSettings* EffectsSystem::FindOneShot(EffectInstanceID instance) const
+	{
+		const ParticleInstanceSettings* settings = m_World && instance != 0 ? m_World->GetInstanceSettings(instance) : nullptr;
+		return settings && static_cast<uint64_t>(settings->Entity) == 0 ? settings : nullptr;
+	}
+
+	bool EffectsSystem::Play(Entity entity, std::string* outError)
+	{
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->Play(instance);
+	}
+
+	bool EffectsSystem::Stop(Entity entity, bool clear, std::string* outError)
+	{
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->Stop(instance, clear);
+	}
+
+	bool EffectsSystem::Pause(Entity entity, std::string* outError)
+	{
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->Pause(instance);
+	}
+
+	bool EffectsSystem::Restart(Entity entity, std::string* outError)
+	{
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->Restart(instance);
+	}
+
+	bool EffectsSystem::Emit(Entity entity, uint32_t count, int32_t emitter, std::string* outError)
+	{
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->Emit(instance, count, emitter, outError);
+	}
+
+	EffectInstanceID EffectsSystem::QueryInstance(Entity entity, std::string* outError)
+	{
+		std::string error;
+		const EffectInstanceID instance = RequireInstance(entity, &error);
+		// An effect that does not play (no Effect asset, refused by the budget) answers false: only misuse is an error.
+		if (instance == 0 && (!entity || entity.GetScene() != &m_Scene || !entity.HasComponent<ParticleSystemComponent>()))
+			Fail(outError, std::move(error));
+		return instance;
+	}
+
+	bool EffectsSystem::IsPlaying(Entity entity, std::string* outError)
+	{
+		const EffectInstanceID instance = QueryInstance(entity, outError);
+		return instance != 0 && m_World->IsPlaying(instance);
+	}
+
+	bool EffectsSystem::IsAlive(Entity entity, std::string* outError)
+	{
+		const EffectInstanceID instance = QueryInstance(entity, outError);
+		return instance != 0 && m_World->IsAlive(instance);
+	}
+
+	bool EffectsSystem::SetParameter(Entity entity, std::string_view name, const glm::vec4& value, std::string* outError)
+	{
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->SetParameter(instance, name, value, outError);
+	}
+
+	bool EffectsSystem::SetSimulationSpeed(Entity entity, float speed, std::string* outError)
+	{
+		if (!std::isfinite(speed) || speed < 0.0f)
+		{
+			Fail(outError, "the simulation speed must be finite and at least 0");
+			return false;
+		}
+		const EffectInstanceID instance = RequireInstance(entity, outError);
+		return instance != 0 && m_World->SetSpeed(instance, speed);
+	}
+
+	EffectInstanceID EffectsSystem::PlayAt(AssetHandle effect, const glm::vec3& position, const glm::quat& rotation, float scale, std::string* outError)
+	{
+		if (!m_Running)
+		{
+			Fail(outError, "the scene is not running");
+			return 0;
+		}
+		AssetManagerBase* assets = m_Scene.GetAssetManager();
+		if (static_cast<uint64_t>(effect) == 0 || !assets || !assets->IsHandleValid(effect) || assets->GetAssetType(effect) != AssetType::ParticleSystem)
+		{
+			Fail(outError, fmt::format("asset {} is no particle system", effect.ToString()));
+			return 0;
+		}
+		const float rotationLength = glm::length(rotation);
+		if (!IsFinite(position) || !std::isfinite(rotationLength) || !(rotationLength > 1e-6f))
+		{
+			Fail(outError, "the position must be finite and the rotation a finite, non-zero quaternion");
+			return 0;
+		}
+		if (!std::isfinite(scale) || !(scale > 0.0f))
+		{
+			Fail(outError, "the scale must be finite and positive");
+			return 0;
+		}
+		ParticleInstanceSettings settings;
+		settings.Effect = effect;
+		ParticlePose pose;
+		pose.Position = position;
+		pose.Rotation = rotation / rotationLength;
+		pose.Scale = glm::vec3(scale);
+		return GetWorld().Create(settings, pose, true, outError);
+	}
+
+	bool EffectsSystem::StopInstance(EffectInstanceID instance, bool clear, std::string* outError)
+	{
+		if (!FindOneShot(instance))
+		{
+			Fail(outError, m_World && m_World->Exists(instance) ? "the instance belongs to an entity's ParticleSystem (stop it through the entity)"
+				: "the effect has ended");
+			return false;
+		}
+		return m_World->Stop(instance, clear);
+	}
+
+	bool EffectsSystem::IsInstanceAlive(EffectInstanceID instance)
+	{
+		return FindOneShot(instance) && m_World->IsAlive(instance);
+	}
+
+	bool EffectsSystem::SpawnDecal(AssetHandle, const glm::vec3&, const glm::quat&, const glm::vec3&, float, float, std::string* outError)
+	{
+		// IParticleControl lets a provider whose renderer keeps no transient decals fail these: this engine's keeps none yet.
+		Fail(outError, "transient decals are not available (the renderer keeps none)");
+		return false;
+	}
+
+	void EffectsSystem::ClearDecals()
+	{
+		// No transient decals are kept (SpawnDecal fails), so there are none to clear.
 	}
 
 }

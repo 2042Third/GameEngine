@@ -5,7 +5,10 @@
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -20,14 +23,17 @@ namespace Strata
 	// The "Effects" scene system (Play and Simulate modes): keeps an effect instance of the scene's ParticleWorld per
 	// ParticleSystem component, gives it its entity's pose and steps the world at every fixed step (after physics and
 	// animation, so emitters on bodies and joints read the step's poses), then applies stop actions. Paused scenes record
-	// no steps; Scene::Step records one. Particles never write the scene. Scripts are to reach effects through the scene
-	// service IParticleControl (Scene/SceneServices.h), whose calls map onto ParticleWorld's.
+	// no steps; Scene::Step records one. Particles never write the scene. Scripts reach effects through the scene service
+	// IParticleControl (Scene/SceneServices.h), which this system offers while the scene runs: its calls map onto
+	// ParticleWorld's, a component added or changed since the last step gets its instance at the call, and PlayAt's one-shots
+	// (instances without an entity) end once nothing of them lives, or when play stops. It keeps no transient decals, so
+	// SpawnDecal fails.
 	//
 	// An inactive entity holds its effect still (ParticleWorld::SetHeld: time and particles, in every play state, apart from
 	// Pause); once active again it goes on, and an effect with PlayOnStart that finished meanwhile plays again from the start,
 	// so Deactivate and reactivating pools one-shots. An entity that moves faster than Scene::c_MaxInterpolatedSpeed in a step
 	// teleported: its effect spawns nothing along the jump.
-	class EffectsSystem : public SceneSystem
+	class EffectsSystem : public SceneSystem, public IParticleControl
 	{
 	public:
 		explicit EffectsSystem(Scene& scene);
@@ -52,6 +58,24 @@ namespace Strata
 		// component's is 0).
 		static ParticleInstanceSettings MakeSettings(const ParticleSystemComponent& component, UUID entity);
 
+		// IParticleControl
+		bool Play(Entity entity, std::string* outError = nullptr) override;
+		bool Stop(Entity entity, bool clear, std::string* outError = nullptr) override;
+		bool Pause(Entity entity, std::string* outError = nullptr) override;
+		bool Restart(Entity entity, std::string* outError = nullptr) override;
+		bool Emit(Entity entity, uint32_t count, int32_t emitter, std::string* outError = nullptr) override;
+		bool IsPlaying(Entity entity, std::string* outError = nullptr) override;
+		bool IsAlive(Entity entity, std::string* outError = nullptr) override;
+		bool SetParameter(Entity entity, std::string_view name, const glm::vec4& value, std::string* outError = nullptr) override;
+		bool SetSimulationSpeed(Entity entity, float speed, std::string* outError = nullptr) override;
+		EffectInstanceID PlayAt(AssetHandle effect, const glm::vec3& position, const glm::quat& rotation, float scale,
+			std::string* outError = nullptr) override;
+		bool StopInstance(EffectInstanceID instance, bool clear, std::string* outError = nullptr) override;
+		bool IsInstanceAlive(EffectInstanceID instance) override;
+		bool SpawnDecal(AssetHandle material, const glm::vec3& position, const glm::quat& rotation, const glm::vec3& size, float lifetime,
+			float fadeSeconds, std::string* outError = nullptr) override;
+		void ClearDecals() override;
+
 	private:
 		// A component the system follows: its instance, the world matrix its pose was taken from, activity, PlayOnStart.
 		struct Tracked
@@ -73,6 +97,12 @@ namespace Strata
 		// Poses of moved entities (decomposed only when their world matrix changed) and holds of inactive ones.
 		void UpdateInstances(float timestep);
 		void ApplyStopActions();
+		// The instance of an entity's component for IParticleControl (syncing changed components first), or 0 with the reason.
+		EffectInstanceID RequireInstance(Entity entity, std::string* outError);
+		// As RequireInstance for queries: the reason only for misuse (no such entity, no component).
+		EffectInstanceID QueryInstance(Entity entity, std::string* outError);
+		// A PlayAt instance (one without an entity), or null.
+		const ParticleInstanceSettings* FindOneShot(EffectInstanceID instance) const;
 
 	private:
 		Scene& m_Scene;
