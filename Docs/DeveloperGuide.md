@@ -4134,7 +4134,9 @@ the simulation, the renderer, the editor and scripts build on.
   (`PrefabInstanceComponent::PrefabVersion`, `SyncedHash`): code that gives an instance its prefab's values calls
   `PrefabInstances::MarkSynced` (`Replace` does), so a prefab changed while a scene was closed updates the scene's
   unmodified instances when it opens (`PrefabSync::CatchUp`), and modified ones are outdated (`prefab.status`;
-  `prefab.apply` refuses them unless `force`). Several actions that form one step go into an `EditorActionGroup`.
+  `prefab.apply` refuses them unless `force`). An instance the change reaches none of the values of (its overrides shield
+  it, or a component gained a field that the prefab's or model's document now stores at the instance's value) takes the
+  new version without an undo step, so opening a scene after such a change leaves it unmodified. Several actions that form one step go into an `EditorActionGroup`.
   Instance roots keep their override list (`PrefabInstanceComponent::Overrides`, `Scene/PrefabOverrides`): edits that go
   through `CommitEdit` keep it; code that records a scene step otherwise and changes instances calls
   `EditorContext::UpdatePrefabOverrides` for its transaction (or sets the list itself, as `prefab.apply` does), and code
@@ -9420,6 +9422,105 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `GPU.RenderSceneGPU`'s box-world entries (taken, given back, reused), `Renderer.Material` (the document, the flags,
   the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
   material, and the feature project's Box object wall and Box world steps.
+
+### Decals
+
+- A `Decal` component (`DecalComponent`, `Renderer/RendererComponents.h`) projects a material along its entity's -Y
+  through a box of `Size` meters centered on the entity (u along +X, v along +Z, the texture's top toward -Z, as a
+  box-projected +Y face lays it), onto the opaque, lit surfaces inside the box. Its switches say what it replaces:
+  `AffectsColor` the base color, `AffectsNormal` the normal (the material's normal map in the box's frame; a material
+  without a normal map leaves the surface's, so paint follows the bumps under it: `FinishDecals` clears the switch),
+  `AffectsSurface` roughness and metallic (the material's maps and values; shown as "Affects Roughness & Metal") and
+  the occlusion, which it only darkens: the surface's own occlusion stays under the decal, times the decal material's
+  occlusion map where it covers (cracks stay dark under paint), `AffectsEmission` the emission. A decal with every
+  switch off or no opacity changes nothing and is not drawn (`RenderDecals::ChangesSurfaces`). Its coverage is the
+  material's base color alpha times `Opacity` and three fades: the surface's angle to the projection (whole within
+  `NormalFade` degrees, linear to 90), the box's top and bottom faces (`EdgeFade`, the share of the half depth that
+  fades; the side faces cut) and the camera's distance (whole before `FadeStart`, gone at `FadeEnd`; `FadeEnd` 0 for no
+  fade). Where decals overlap, the higher `SortOrder` lies on top (-1000 to 1000), then the higher entity ID. A mesh
+  renderer's `ReceiveDecals` off keeps decals off it (`RenderProxyFlags::NoDecals`, the instance flag
+  `c_InstanceNoDecals`); the glTF importer turns it off on the renderers of skinned meshes (characters walk through
+  floor decals; `GltfImporter` version 15). `RenderDecals::GetCoverage` is the loop's coverage on the CPU (the editor's
+  picking compares it): change it with `Include/Decals.slang`.
+- **Records.** `RenderDecals` (`Renderer/RenderDecals.*`, owned by `RenderScene`, `RenderScene::GetDecals`) keeps one
+  record per active decal, sorted in drawing order, apart from the proxies: decals are no proxies, and nothing of theirs
+  goes into the GPU records' proxy flags (`RenderProxyFlags::GPUFlags` masks them; `NoDecals` is a CPU flag that reaches
+  the GPU only as the instance flag). A record holds the decal's `RenderData::DecalData` (the box's inverse rows with its
+  center, the fades, the material slot and switches) and its bounding sphere, built by `RenderDecals::MakeData`; a flat,
+  non-finite or degenerate box makes no record. The records follow the component's signals and the scene's transform
+  changes (the transform contract), take a material slot of the render scene (`AcquireMaterial`: the GPU copy holds the
+  decal's material like a mesh renderer's) and give it back when removed; `RenderScene::Validate` checks them against
+  the scene. A sync costs what changed, plus one pass over the records when records come, go or change places: removed
+  records stay as holes (entity null, skipped by readers) until the sync's end, and new or reordered ones are sorted among
+  themselves and merged in once (`Settle`), so a scene or world cell of thousands of decals loads and unloads in one pass
+  (`Perf.VFX.DecalsAdd10k`, `DecalsRemove10k`). A scene without decals skips the transform changes altogether.
+- **One list for both paths.** The CPU builds the frame's decal list on both draw paths (`SceneRendererDecals.cpp`):
+  `CollectDecals`, after the view's culling, keeps the records whose sphere is in the frustum and nearer than their
+  fade's end, that change something and that the view's visibility filter lets through (a decal hidden for editing or
+  outside a Scene view's local view paints nothing there, as proxies; `SceneRenderOptions::ExcludeProxyBits`), marks
+  their materials used (the texture streamer measures them by world pixels over the box's width) and
+  `FinishDecals`, after the frame's assets resolve, keeps those whose material is complete in the GPU copy
+  (`RenderSceneGPU::IsMaterialComplete`: no default material, the base color map loaded, or known never to load: not in
+  the project or failed, when the decal draws with the stand-in as a mesh would): a decal whose material or base color
+  map is loading is left out rather than drawn covering its whole box. The research (`research/vfx.md` section 6) planned
+  a GPU cull (`DecalCull.comp`); the CPU list makes the two paths equal by construction and requests the materials
+  through the paths' common texture accounting, at the cost of a loop over the scene's decals each frame (1,000 decals:
+  `PerfGPU.VFX.Decals1k`). The list is uploaded camera-relative (centers subtracted in double), so a decal 20 km out lies
+  where it lies at the origin. `DecalClusters.comp` lists the decals of each light cluster (`ST_DECALS_PER_CLUSTER` 32,
+  the topmost kept) from their view-space boxes, after the light clusters, in a GPU stage of its own (`GPU.Decals`): a
+  workgroup per cluster tests 64 decals at a time from the top of the order and keeps the hits in order with a prefix
+  sum, so a cluster stops after the batch that fills it. Only the forward pass's sets bind the cluster buffer: the shadow
+  sets bind a one-entry stand-in at t68, so the shadow passes never wait for the build.
+- **No cost without decals.** The forward pass's decal loop lives only in six twins of the lit forward forms, compiled
+  with `ST_DECALS` (`ForwardDecals`, `ForwardAreaLightsDecals`, `ForwardFieldDecals`, `ForwardAreaLightsFieldDecals`,
+  `ForwardFieldNearDecals`, `ForwardAreaLightsFieldNearDecals`), taken through `PipelineKey::Decals` by the opaque pass
+  of frames with a decal in the list. A frame without decals in view (none in the scene, none in view or none loaded)
+  uploads nothing, dispatches no clusters and draws with the forms of before decals, to the bit
+  (`GPU.SceneRenderer.Decals`); the twins read the bindless tables and join the Metal conversion's `c_KnownFailures`.
+  The Release A/B against main (stream V3, `streams/V3-ab/` of the wave 10 plan; 400 textured cubes, both paths, near and
+  far, three interleaved rounds, no validation layer) measured it: the shaders of frames without decals compile to the
+  same SPIR-V as main's (all 161 of main's, the forward forms among them), a lit scene's image hashes alike on both sides
+  and paths, and the frame without decals takes main's GPU time within 0.4% (opaque pass -1.6 to -0.3%), with one decal out
+  of view within 0.7%. One decal in view (1 by 2 m) costs the frame 2 to 5%, 64 covering the view 6 to 14% (opaque pass +21
+  to +55%), 1,000 of them 30 to 37% (opaque +122 to +156%). The clusters' build overlaps the shadow passes, so `GPU.Decals`
+  times only its dispatch (1 to 3 microseconds) and the build shows as 3 to 7 microseconds more in `GPU.Shadows` with one
+  decal and 10 to 21 with 1,000. The CPU list adds 0.07 to 0.10 ms for 1,000 decals and nothing measurable for 64: the CPU
+  medians of one binary move by up to 20% between rounds, so differences below that are noise.
+- **The loop** (`Include/Decals.slang`, `GatherDecals`) walks the pixel's cluster list from the bottom of the order up,
+  laying each decal over the layers before it by its coverage (premultiplied), and the surface takes the layers at the
+  end, so a whole topmost decal hides the ones under it. It runs after the material's sampling and
+  before lighting: color and emission are laid in for every lit surface, and the normal, roughness, metallic and
+  occlusion in the lit branch before the roughness is widened for the normal map's variance. Box-projected coordinates
+  take the box's own derivatives (`MaterialUV::Box`, `SampleGrad`), as box projections do.
+- **Limits.** Transparent, glass and unlit surfaces take no decals (their passes draw the plain forms). The prepass's
+  surface target, screen-space reflections' rays and the ambient occlusion read the surface without decals; the GI
+  voxels do not see them. A decal material's alpha mode is ignored (its base color alpha is the coverage). A cluster
+  holds at most 32 decals: where more reach one, the lowest drop out in the cluster's tile (a tile-shaped hole in the
+  under layers; `GPU.SceneRenderer.Decals` checks the topmost stays). `CollectDecals` walks every record per view (a
+  sphere test each): a spatial index is for when worlds hold tens of thousands. Decals placed for a moment
+  (`RenderScene::SpawnDecal`, `Decals::Spawn`) and effects' transient lights are the research's cut-line items 5 and 2,
+  not built. Smooth decals (a wet patch) reflect the probes and the sky, not what stands beside them: screen-space
+  reflections read the prepass, which has no decals (a prepass twin would add them).
+- **The editor.** A selected decal shows its box and an arrow the way it projects (`SceneGizmoSettings::DecalEntities`),
+  the others an icon; a click where a decal covers a surface picks the topmost one there and a second click the surface
+  (`ViewportSelection::FindDecalAt`), and a box takes decals by their icons. The Create menu's Decal lies on the surface
+  under the mouse, its +Y along the normal. The Resize tool shapes the box (`BoxResize::GetLocalBounds` measures a decal
+  by its box, `DecalComponent::GetBoxSize`), and the Inspector's Dimensions read it.
+- **Tests:** `Renderer.Decals` (the records: mapping, fades, flags, mirrored and flat boxes, drawing order, slots,
+  moves, activity, clones, `ReceiveDecals`' flags, parents and syncs of every transform, thousands coming, reordering and
+  going in one sync each, the streaming rate of long decals, decals that change nothing), `Renderer.RenderScene` (a decal
+  riding an interpolated body), `Reflection` and `Serialization` (the component, its inactive reasons),
+  `GPU.SceneRenderer.Decals` (the texture laid upright in the box and nothing outside it, both paths to the bit; mirrored
+  walls and decals; each fade at its expected half; `ReceiveDecals`, unlit, blended and alpha-masked surfaces; the order;
+  each switch; the surface's occlusion kept; the cluster cap and the 64-decal batches; the view's visibility bits; one
+  renderer across decals coming, moving and going; a base color map loading and one that never will; a frame without
+  decals in view equal to the frame before decals; 20 km out as at the origin), the feature project's decals and its cube
+  that receives none (`GPU.FeatureTest`'s `Decals` count), `Renderer.ShaderModules` (only the six twins read the decals'
+  slots), `Renderer.DebugDraw` (the gizmo), `Editor.Visibility` (picking), `Editor.SceneCursor` (Create > Decal),
+  `Editor.Shaping.BoxResize` (a decal's box), `Asset` (skinned models receive none), `Perf.VFX.DecalsAdd10k` and
+  `DecalsRemove10k`, and `PerfGPU.VFX.Decals1k`. An edit to `Forward.frag.slang`'s decal blocks or to the code the plain
+  forms share with them repeats the A/B's comparison of the plain forms' SPIR-V with main's (the suites compare frames of
+  one build only).
 
 ### Overlays
 

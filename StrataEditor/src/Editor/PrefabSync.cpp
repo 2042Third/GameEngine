@@ -328,10 +328,15 @@ namespace Strata
 			}
 			for (const UUID entity : result.Created)
 				transaction.TrackCreated(entity);
-			// It took this version of the prefab (its overrides aside): not outdated.
-			transaction.Track(root.GetUUID());
+			// It took this version of the prefab (its overrides aside): not outdated. An instance whose values the change does
+			// not reach (its overrides shield it, or the prefab's document only gained a property at the value the instance
+			// has, as when a component gains a field) takes the version without an undo step: recording the bookkeeping alone
+			// would mark a scene changed that its person never edited, each time it opens.
+			const bool changed = !result.Changed.empty() || !result.Created.empty();
+			if (changed)
+				transaction.Track(root.GetUUID());
 			PrefabInstances::MarkSynced(root, part.NextVersion, result.ContentHash);
-			if (!result.Changed.empty() || !result.Created.empty())
+			if (changed)
 				m_PropagationCount++;
 		}
 		// Every list is current: Replace remakes an instance with its prefab's values (and no list), Propagate works it out, and a

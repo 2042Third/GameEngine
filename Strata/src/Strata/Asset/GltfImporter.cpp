@@ -2086,6 +2086,13 @@ namespace Strata
 					// animator), whatever their place in the file's hierarchy.
 					scene.SetParent(entity, skinned || joint != c_NoJoint ? parent : pending.Parent, false);
 					SetupEntity(entity, node, content);
+					// Decals project in world space: on a mesh its joints move they would slide over it (a character walking through a
+					// ground decal), so skinned meshes take none unless the person turns ReceiveDecals on.
+					if (skinned)
+					{
+						if (MeshRendererComponent* renderer = entity.TryGetComponent<MeshRendererComponent>())
+							renderer->ReceiveDecals = false;
+					}
 #if ST_WITH_ANIMATION
 					if (skinned)
 						entity.AddComponent<SkinComponent>().Animator = parent.GetUUID();

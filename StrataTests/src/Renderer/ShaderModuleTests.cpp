@@ -481,7 +481,8 @@ TEST_SUITE("Renderer.ShaderModules")
 		// scene layout (Include/GIField.slang: SRV 35, 37-40, 54 and 55, CBV 3), and their twelve twins read it. Likewise only
 		// the twins' near forms (ST_FORWARD_FIELD_NEAR, PipelineKey::NearProbes) read the near probes (SRV 61-64): they cost
 		// High's opaque pass 8% at 3840 x 2160. The slots as NVRHI's Vulkan binding offsets place them
-		// (CMake/StrataShaders.cmake): register(tN) is binding N, register(bN) binding 256 + N.
+		// (CMake/StrataShaders.cmake): register(tN) is binding N, register(bN) binding 256 + N. The decal twins (ST_DECALS) of
+		// the six lit opaque forms follow the form they twin.
 		constexpr uint32_t c_FieldConstants = 256 + 3;
 		const std::set<uint32_t> fieldBindings = { 35, 37, 38, 39, 40, 54, 55, c_FieldConstants };
 		const std::set<uint32_t> nearBindings = { 61, 62, 63, 64 };
@@ -502,8 +503,9 @@ TEST_SUITE("Renderer.ShaderModules")
 				if (binding.Set == 0 && nearBindings.contains(binding.Binding))
 					usedNear.insert(binding.Binding);
 			}
-			const bool nearForm = EndsWith(shader.Name, "FieldNear.frag");
-			if (nearForm || EndsWith(shader.Name, "Field.frag"))
+			const std::string form = EndsWith(shader.Name, "Decals.frag") ? shader.Name.substr(0, shader.Name.size() - 11) + ".frag" : shader.Name;
+			const bool nearForm = EndsWith(form, "FieldNear.frag");
+			if (nearForm || EndsWith(form, "Field.frag"))
 			{
 				(nearForm ? nearCount : fieldCount)++;
 				// What every read of the field takes: its constants, the probes' harmonics and their ambient cubes.
@@ -522,9 +524,40 @@ TEST_SUITE("Renderer.ShaderModules")
 			}
 		}
 		// Opaque, alpha-blended and the glass's four (with and without entity ids and motion), with and without rect lights,
-		// each with its field twin and the twin's near form.
-		CHECK(plainCount == 12);
-		CHECK(fieldCount == 12);
-		CHECK(nearCount == 12);
+		// each with its field twin and the twin's near form; and the opaque forms' decal twins.
+		CHECK(plainCount == 12 + 2);
+		CHECK(fieldCount == 12 + 2);
+		CHECK(nearCount == 12 + 2);
+	}
+
+	TEST_CASE("Only the forward shaders' decal twins read the decals")
+	{
+		// A frame without decals in view draws with the forward shaders of before decals (Scene/Forward.frag.slang's
+		// ST_DECALS, SceneRenderer's PipelineKey::Decals), so only the six twins of the lit opaque forms use the decals' slots
+		// of the scene layout (Include/Decals.slang: SRV 67 and 68), and each reads both.
+		const std::set<uint32_t> decalBindings = { 67, 68 };
+		size_t twins = 0;
+		for (const ParsedShader& shader : ParseEmbeddedShaders())
+		{
+			if (!StartsWith(shader.Name, "Scene/") || !EndsWith(shader.Name, ".frag"))
+				continue;
+			INFO(shader.Name);
+			std::set<uint32_t> used;
+			for (const UsedBinding& binding : FindUsedBindings(shader))
+			{
+				if (binding.Set == 0 && decalBindings.contains(binding.Binding))
+					used.insert(binding.Binding);
+			}
+			if (EndsWith(shader.Name, "Decals.frag"))
+			{
+				twins++;
+				CHECK(used == decalBindings);
+			}
+			else
+			{
+				CHECK(used.empty());
+			}
+		}
+		CHECK(twins == 6);
 	}
 }

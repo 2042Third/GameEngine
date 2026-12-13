@@ -491,6 +491,42 @@ namespace Strata
 			}
 		}
 
+		if (settings.Decals)
+		{
+			const uint32_t packed = DebugDraw::PackColor(settings.DecalColor);
+			for (auto [entity, decal, world] : registry.view<DecalComponent, WorldTransformComponent>().each())
+			{
+				if (IsExcluded(settings, entity) || !world.ActiveInHierarchy)
+					continue;
+				// The box as RenderDecals projects it: a unit cube scaled by the decal's Size, then by the entity's transform.
+				const glm::vec3 halfExtents = decal.GetBoxSize() * 0.5f;
+				const glm::vec3 center(world.Matrix[3]);
+				const glm::vec3 up = glm::vec3(world.Matrix[1]) * halfExtents.y;
+				const float radius = glm::length(glm::mat3(world.Matrix) * halfExtents);
+				const bool detailed = settings.AllDecals || IsListed(settings.DecalEntities, scene, entity);
+				// A transform that is not finite draws nothing (nor does the renderer).
+				if (!std::isfinite(radius) || !std::isfinite(center.x + center.y + center.z) || !std::isfinite(up.x + up.y + up.z))
+					continue;
+				if ((!detailed && !settings.View) || !view.IsVisible(center, detailed ? radius : 0.0f))
+					continue;
+				if (!detailed || view.IsIcon(center, radius))
+				{
+					// A diamond with a stroke along the way the decal projects.
+					const float size = view.GetIconSize(center);
+					if (!view.IsVisible(center, size))
+						continue;
+					view.DrawDiamond(debugDraw, center, size, packed, depth);
+					const float upLength = glm::length(up);
+					if (upLength > 1e-6f)
+						debugDraw.Line(center, center - up * (size * 0.5f / upLength), packed, depth);
+					continue;
+				}
+				debugDraw.Box(world.Matrix, halfExtents, settings.DecalColor, depth);
+				// From the top face's center to the bottom's: the surfaces it lies on face the arrow's tail.
+				debugDraw.Arrow(center + up, center - up, settings.DecalColor, depth, 0.4f * glm::length(up));
+			}
+		}
+
 		if (settings.Cameras)
 		{
 			for (auto [entity, camera, world] : registry.view<CameraComponent, WorldTransformComponent>().each())

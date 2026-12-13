@@ -8,6 +8,7 @@
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/RenderDecals.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
@@ -1368,6 +1369,64 @@ namespace Strata
 		m_Stats.InstanceBytesUploaded += UploadDrawList(commandList, m_ShadowDrawListBuffer, m_ShadowDrawInstancesBuild, m_ShadowDrawInstances, fullLists);
 		m_Stats.InstanceBytesUploaded += UploadChangedRange(commandList, m_DrawArgumentBuffer, m_DrawArgumentsBuild, m_DrawArguments, fullLists);
 		m_FullUpload = false;
+	}
+
+	void SceneRenderer::CollectDecals(const RenderScene& renderScene, const SceneCamera& camera, const Frustum& frustum)
+	{
+		ST_PROFILE_FUNCTION();
+		ST_PROFILE_STAGE("Render.Extract");
+		m_DecalCandidates.clear();
+		m_DecalsFrame = false; // Until FinishDecals keeps one
+		const RenderDecals& decals = renderScene.GetDecals();
+		if (decals.GetCount() == 0)
+			return;
+		// Both draw paths walk the records on the CPU: their materials are requested here (the GPU's visibility feedback knows
+		// nothing of them), and whether any is in view chooses the opaque pass's shaders.
+		const std::span<const RenderData::DecalData> data = decals.GetData();
+		const std::span<const glm::vec4> bounds = decals.GetBounds();
+		const float viewportHeight = static_cast<float>(m_ViewportSize.y);
+		const float highFraction = m_Specification.HighPriorityScreenFraction;
+		const TextureStreamingPolicy::ViewScale viewScale = TextureStreamingPolicy::GetViewScale(camera, viewportHeight);
+		const glm::dvec3 cameraPosition(camera.Position);
+		const uint32_t materialSlots = renderScene.GetMaterialSlotCapacity();
+		for (uint32_t record = 0; record < decals.GetCount(); record++)
+		{
+			// A record whose decal was destroyed since the last sync (RenderDecals keeps its place until then).
+			const entt::entity entity = decals.GetEntity(record);
+			if (entity == entt::null)
+				continue;
+			// What the view leaves out by its visibility bits (hidden for editing, outside a local view), as its proxies: decals are
+			// surface content, not the world's light.
+			if (m_ProxyFilter.IsActive() && m_ProxyFilter.Excludes(renderScene.GetVisibilityBits(entity)))
+				continue;
+			const glm::vec3 center(bounds[record]);
+			const float radius = bounds[record].w;
+			if (!frustum.IsSphereVisible(center, radius))
+				continue;
+			const RenderData::DecalData& decal = data[record];
+			// Every switch off, or transparent: nothing to draw or request.
+			if (!RenderDecals::ChangesSurfaces(decal))
+				continue;
+			// Beyond the distance where it has faded out (FadeEnd; 0: never).
+			const float distance = static_cast<float>(glm::length(glm::dvec3(center) - cameraPosition));
+			if (decal.Fades.w > 0.0f && distance - radius >= decal.Fades.w)
+				continue;
+			const uint32_t slot = decal.Material.x;
+			if (slot >= materialSlots)
+				continue;
+			const float fraction = GetScreenFraction(camera, center, radius);
+			MarkMaterial(slot, fraction > highFraction ? (c_UseView | c_UseHigh) : c_UseView);
+			// Its textures stream as a box projection's do: the finest a texture coordinate shows where the box comes nearest,
+			// along the box's longer side, where a texel spreads over the most pixels (the sparsest side decides, as for meshes:
+			// TextureStreamingPolicy::GetUVPixels).
+			const float worldPixels = TextureStreamingPolicy::GetWorldPixels(viewScale, AABB(center - glm::vec3(radius), center + glm::vec3(radius)));
+			const float unitsPerMeter = RenderDecals::GetTextureUnitsPerMeter(decal);
+			const float uvPixels = unitsPerMeter > 0.0f ? worldPixels / unitsPerMeter : worldPixels;
+			m_MaterialPixelSizes[slot] = std::max(m_MaterialPixelSizes[slot], fraction * viewportHeight);
+			if (std::isfinite(uvPixels))
+				m_MaterialUVPixels[slot] = std::max(m_MaterialUVPixels[slot], uvPixels);
+			m_DecalCandidates.push_back(record);
+		}
 	}
 
 }

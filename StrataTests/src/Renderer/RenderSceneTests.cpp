@@ -9,6 +9,7 @@
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/MeshFactory.h"
+#include "Strata/Renderer/RenderDecals.h"
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
@@ -1734,6 +1735,10 @@ TEST_SUITE("Renderer.RenderScene")
 		lantern.AddComponent<PointLightComponent>().Range = 3.0f;
 		Entity torch = scene.CreateEntity("Torch");
 		torch.AddComponent<SpotLightComponent>();
+		// A decal on the body, under it: drawn where the body is drawn (RenderDecals reads the drawn transforms too).
+		Entity stain = scene.CreateChildEntity(body, "Stain");
+		stain.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
+		stain.AddComponent<DecalComponent>().Material = AssetHandle();
 		AddFixedMover(scene, body, glm::vec3(6.5f, 0.0f, 0.0f), 1.0f);
 		AddFixedMover(scene, lantern, glm::vec3(0.0f, 0.0f, 3.0f));
 		AddFixedMover(scene, torch, glm::vec3(0.0f, 2.0f, 0.0f), 2.0f, glm::vec3(1.0f, 0.0f, 0.0f));
@@ -1751,6 +1756,9 @@ TEST_SUITE("Renderer.RenderScene")
 			const glm::mat4 torchDrawn = scene.GetDrawnTransform(torch);
 			const RenderData::LightRecord& torchRecord = lights.GetRecords()[lights.Find(torch.GetHandle(), RenderData::c_LightSpot)];
 			CHECK(glm::vec3(torchRecord.PositionRange) == glm::vec3(torchDrawn[3]));
+			const RenderDecals& decals = renderScene.GetDecals();
+			const RenderData::DecalData& stainRecord = decals.GetData()[decals.Find(stain.GetHandle())];
+			CHECK(glm::vec3(stainRecord.AxisX.w, stainRecord.AxisY.w, stainRecord.AxisZ.w) == glm::vec3(scene.GetDrawnTransform(stain)[3]));
 			CheckProxies(renderScene);
 		};
 

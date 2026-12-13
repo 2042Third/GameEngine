@@ -438,6 +438,18 @@
 					"Speed": 0.0,
 					"Tooltip": "",
 					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Receive Decals",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "ReceiveDecals",
+					"Speed": 0.0,
+					"Tooltip": "Whether decals (the Decal component) project onto this mesh's opaque, lit surfaces: off for moving characters and props a decal on the ground should not paint",
+					"Type": "Bool"
 				}
 			]
 		},
@@ -1382,6 +1394,172 @@
 					"Speed": 0.10000000149011612,
 					"Tooltip": "Where boxes overlap the higher priority wins (then the smaller box); with more probes in view than the renderer keeps, the strongest stay",
 					"Type": "Int"
+				}
+			]
+		},
+		{
+			"Category": "Rendering",
+			"Description": "Projects a material onto the opaque, lit surfaces inside a box along the entity's -Y axis (a decal: a stain, a sign, a crack, a wet patch): it lies on surfaces that face its +Y (the green axis), turned the other way it shows nothing; its base color's alpha says how much it covers; the texture runs along X and Z",
+			"DisplayName": "Decal",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "Decal",
+			"Properties": [
+				{
+					"AssetFilter": 5,
+					"DisplayName": "Material",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Material",
+					"Section": "Projection",
+					"Speed": 0.0,
+					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. Without one the decal shows nothing; nothing shows while it loads",
+					"Type": "Asset"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Size",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0010000000474974513,
+					"Name": "Size",
+					"Section": "Projection",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "Meters, times the entity's scale: X the image's width, Z its height (on a floor, its length), Y how far the box reaches into and out of the surface, centered on the entity",
+					"Type": "Vec3"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Opacity",
+					"EnumValues": [],
+					"Flags": 16,
+					"Max": 1.0,
+					"Min": 0.0,
+					"Name": "Opacity",
+					"Section": "Projection",
+					"Speed": 0.0,
+					"Tooltip": "Multiplies how much of the surfaces it covers",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Normal Fade",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 89.0,
+					"Min": 0.0,
+					"Name": "NormalFade",
+					"Section": "Projection",
+					"Speed": 0.5,
+					"Tooltip": "Degrees between a surface's normal and the projection's direction where the decal starts to fade; it is gone on surfaces at right angles to it, so a floor decal does not run up the walls",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Edge Fade",
+					"EnumValues": [],
+					"Flags": 16,
+					"Max": 1.0,
+					"Min": 0.0,
+					"Name": "EdgeFade",
+					"Section": "Projection",
+					"Speed": 0.0,
+					"Tooltip": "Share of the box's half depth over which it fades out toward the box's top and bottom faces: 0 cuts it off there",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Affects Color",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "AffectsColor",
+					"Section": "Affects",
+					"Speed": 0.0,
+					"Tooltip": "Replaces the surfaces' base color with the material's",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Affects Normal",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "AffectsNormal",
+					"Section": "Affects",
+					"Speed": 0.0,
+					"Tooltip": "Replaces the surfaces' normal with the material's normal map (cracks, seams, dents); a material without one leaves the surfaces' normal, so paint follows their bumps",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Affects Roughness & Metal",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "AffectsSurface",
+					"Section": "Affects",
+					"Speed": 0.0,
+					"Tooltip": "Replaces the surfaces' roughness and metallic with the material's, and darkens their occlusion by its occlusion map (a wet patch: roughness alone)",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Affects Emission",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "AffectsEmission",
+					"Section": "Affects",
+					"Speed": 0.0,
+					"Tooltip": "Replaces the surfaces' emission with the material's (glowing signs, embers)",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Sort Order",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000.0,
+					"Min": -1000.0,
+					"Name": "SortOrder",
+					"Section": "Order and distance",
+					"Speed": 0.10000000149011612,
+					"Tooltip": "Where decals overlap the higher order lies on top (then the entity's ID)",
+					"Type": "Int"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Fade Start",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "FadeStart",
+					"Section": "Order and distance",
+					"Speed": 0.5,
+					"Tooltip": "Meters from the camera where the decal starts fading out (up to Fade End)",
+					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Fade End",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": 0.0,
+					"Name": "FadeEnd",
+					"Section": "Order and distance",
+					"Speed": 0.5,
+					"Tooltip": "Meters from the camera where the decal has faded out; 0: it never fades with distance",
+					"Type": "Float"
 				}
 			]
 		},

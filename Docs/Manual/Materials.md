@@ -1,10 +1,10 @@
 # Materials
 
 A material says how a surface looks: its color, roughness, metal, the texture maps that vary them over the surface, and
-how those textures are laid on it. This guide covers the two parts people meet first: putting a texture library's maps
-into a material, and laying textures so that bricks keep their size on a wall you resize. It is for people working in
-the editor; the Developer Guide's "Material texture slots" and "Box-projected texture coordinates" sections explain how
-the renderer does it.
+how those textures are laid on it. This guide covers the parts people meet first: putting a texture library's maps
+into a material, laying textures so that bricks keep their size on a wall you resize, and laying a material over other
+surfaces with decals. It is for people working in the editor; the Developer Guide's "Material texture slots",
+"Box-projected texture coordinates" and "Decals" sections explain how the renderer does it.
 
 Click a material in the Content Browser to open it in the **Asset** tab beside the Inspector, or press **Edit material
 (shared)** under a Mesh Renderer's material in the Inspector. Agents (StrataCLI, the MCP server) use `material.create` and
@@ -109,9 +109,49 @@ Things to know:
 - A material dragged onto a block keeps its own projection: a library material imported with Mesh stretches on a
   scaled block until you set it to a box projection.
 
+## Decals
+
+A **Decal** lays a material over the surfaces inside a box: a stain on a floor, a sign on a wall, a crack, a wet patch,
+scorch marks. Make one with **Decal** in the Create menu (Shift+A, a right click in the view, or the Hierarchy's +): it
+lies flat on the surface under the mouse, ready for a material. (Add Component, Rendering, adds one to any entity.)
+The box is the entity's: **Size** is the image's width along X and its height along Z (on a floor, its length), and Y
+how far the box reaches into and out of the surface, all times the entity's scale. It projects down its -Y axis onto
+the surfaces that face its +Y, the green axis: on a wall, turn it so the green axis points out of the wall (a wall
+facing +Z: Rotation X 90); turned the other way it shows nothing. A selected decal shows its box and an arrow the way it
+projects; the others show an icon. Click a decal where it covers a surface to select it (the topmost where several lie);
+click again at the same spot to select the surface under it. The **Resize** tool's face handles shape the box (a face
+moves, the opposite one stays), as they shape blocks. The image's top lies toward -Z.
+
+- **The material** is a regular one. Its base color's alpha says how much the decal covers (paint the stain's shape into
+  the alpha), times **Opacity**. A decal without a material shows nothing (its other settings are greyed out until you
+  pick one), and nothing of it shows while its material or base color texture loads.
+- **Affects** says what it replaces where it covers: the **Color**, the **Normal** (the material's normal map: cracks
+  and seams; without a normal map the surface keeps its own, so paint follows the bumps under it), **Roughness & Metal**
+  (the material's roughness and metallic; its occlusion map darkens the surface's own occlusion, which stays under the
+  decal: a wet patch is a decal with a smooth roughness and no color) and the **Emission** (glowing signs). A decal with
+  every switch off changes nothing and is not drawn.
+- **Fades.** Surfaces turned away from the projection fade out from **Normal Fade** degrees to a right angle, so a floor
+  decal does not run up the walls. **Edge Fade** fades it out toward the box's top and bottom faces, so a box that cuts
+  through a slope shows no hard edge. **Fade Start** and **Fade End** fade it out between two distances from the camera
+  (Fade End 0: it never fades); past the end it costs nothing.
+- **Order.** Where decals overlap, the higher **Sort Order** lies on top; decals of equal order keep a fixed order of
+  their own (by entity ID), so give overlapping decals different orders.
+- **Receive Decals**, on a Mesh Renderer, keeps decals off that mesh: characters (imported skinned meshes) take none by
+  default; turn it off for props that move through a decal on the ground.
+- Decals lie on opaque, lit surfaces: glass, transparent and unlit materials take none. A smooth decal reflects the sky
+  and the reflection probes but not the objects beside it: screen-space reflections and ambient occlusion see the
+  surface under the decal.
+- Hiding a decal in the view (H) or leaving it out of a local view hides what it paints there.
+
 ## Cost
 
 Mesh materials cost what they always did: they draw with shaders that hold none of the box projections' code. The box
 projections work out their coordinates per pixel and sample with their own derivatives: a box-projected surface costs
 about 4 to 9% more in the opaque pass than the same surface with Mesh (in a test scene of 400 textured cubes, Release,
 RTX 5090, that was 1.5 to 2.5% of the frame when every cube used them).
+
+Decals cost nothing while none is in view (or near enough to show): the frame draws with the shaders of before decals.
+With decals in view every opaque, lit pixel looks up the decals near it and samples each one's maps where it covers it.
+In the same 400 cubes, one decal in view costs 2 to 5% of the frame, 64 overlapping decals over the whole view 6 to 14%,
+1,000 of them 30 to 37%;
+keep decals where they are seen, and let Fade End retire those far away.

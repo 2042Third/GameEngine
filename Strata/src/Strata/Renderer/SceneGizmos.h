@@ -48,6 +48,12 @@ namespace Strata
 		bool Joints = true;
 		bool AllJoints = false;
 		std::span<const Entity> JointEntities;
+		// Decals: the box (as the renderer projects it: the entity's transform times the decal's Size) with an arrow along the
+		// way it projects (its -Y) of every decal, or (false) only of the decals DecalEntities lists (sorted by entity handle,
+		// e.g. the selection's subtrees); with a view the others are icons, without one they are left out.
+		bool Decals = true;
+		bool AllDecals = true;
+		std::span<const Entity> DecalEntities;
 		float CameraAspectRatio = 16.0f / 9.0f; // Shape of the camera frustums
 		float MaxCameraFrustumLength = 10.0f;  // Camera frustums end at their far plane or this far, whichever is nearer
 		glm::vec4 CameraColor = { 0.85f, 0.85f, 0.85f, 1.0f };
@@ -60,6 +66,8 @@ namespace Strata
 		glm::vec4 JointWarningColor = { 1.0f, 0.2f, 0.2f, 1.0f };    // Broken joints and joints that cannot be simulated
 		glm::vec4 JointMutedColor = { 0.55f, 0.55f, 0.55f, 0.9f };   // Anchors of the other joints, disabled and waiting joints
 		float JointHiddenAlpha = 0.35f;
+		// Decals: a hue apart from the colliders' green, the joints' yellow and blue, the selection's orange and the axes.
+		glm::vec4 DecalColor = { 0.85f, 0.45f, 1.0f, 1.0f };
 		DebugDrawDepth Depth = DebugDrawDepth::Tested;
 
 		// With a view, shapes outside its frustum or further than MaxDistance from it are left out, and lights and cameras
@@ -77,7 +85,8 @@ namespace Strata
 
 	// Adds the editor gizmo shapes of a scene's active components to a debug draw list: directional lights (an arrow along
 	// the light), point lights (their range), spot lights (their outer cone), rect lights (their face's outline with a stroke
-	// along the way it shines, and the sphere they reach where ranges show), cameras (their view frustum), and the
+	// along the way it shines, and the sphere they reach where ranges show), cameras (their view frustum), decals (their box
+	// and the way they project), and the
 	// components whose registration gives a collider gizmo (ComponentInfoBuilder::Gizmo with ComponentGizmoGroup::Collider:
 	// physics' colliders and character controller, a dynamic body's moved center of mass, a game's own), in the shapes their
 	// modules compute, type by type in registration order, and those with a joint gizmo (ComponentGizmoGroup::Joint: physics'

@@ -24,6 +24,9 @@
 #define ST_REFLECTION_PROBE_SAMPLING
 #include "Include/ReflectionProbes.slang"
 #include "Include/IndirectLight.slang"
+#ifdef ST_DECALS
+#include "Include/Decals.slang"
+#endif
 
 // Forward shading into the HDR target, compiled in these variants (see Strata/CMakeLists.txt):
 // - Scene/Forward.frag shades opaque and alpha-masked surfaces after the depth prepass with an EQUAL depth test. The
@@ -52,6 +55,12 @@
 // lights (Include/AreaLights.slang), drawn in frames whose scene has a rect light, drawn or not (RenderLights::GetTypeCount;
 // PipelineKey::AreaLights). The forms without it are the shaders of before rect lights, instruction for instruction: a scene
 // without rect lights pays nothing for their code (its registers would cost every pixel) and shows the same bits.
+// The six opaque forms (Scene/Forward.frag, ForwardAreaLights.frag, ForwardField.frag, ForwardAreaLightsField.frag,
+// ForwardFieldNear.frag, ForwardAreaLightsFieldNear.frag) have twins with ST_DECALS (Scene/ForwardDecals.frag,
+// ForwardAreaLightsDecals.frag, ...): they lay the decals of the pixel's cluster (Include/Decals.slang) over a lit surface's
+// base color, emission, normal, roughness, metallic and occlusion before shading it, and are drawn in frames with a decal in
+// view (PipelineKey::Decals). The forms without it are the shaders of before decals, instruction for instruction. Transparent
+// and glass surfaces take no decals.
 
 #ifndef ST_FORWARD_TRANSPARENT
 #define ST_EARLY_FRAGMENT_TESTS [earlydepthstencil]
@@ -529,6 +538,18 @@ void st_Main()
 	// (texture levels of detail, the shadow's filter) left (Architecture.Shaders).
 	float4 baseColor = material.BaseColor * SampleMaterialTexture(material.BaseColorMap, uv);
 	float3 emissive = material.Emissive.rgb * SampleMaterialTexture(material.EmissiveMap, uv).rgb;
+#ifdef ST_DECALS
+	// The decals over a lit surface of an instance that receives them (a branch on its material and instance, the same for a
+	// whole quad): their base color and emission here, their normal, roughness, metallic and occlusion where the lit branch
+	// reads the surface's.
+	DecalLayers decals = GetNoDecals();
+	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u && (instance.Flags & ST_INSTANCE_NO_DECALS) == 0u)
+	{
+		decals = GatherDecals(v_RelativePosition, v_Normal, st_FrontFacing, st_FragCoord.xy);
+		baseColor.rgb = ApplyDecalLayer(baseColor.rgb, decals.Color);
+		emissive = ApplyDecalLayer(emissive, decals.Emission);
+	}
+#endif
 #ifdef ST_AREA_LIGHTS
 	// A reflection probe's capture (MaterialParams.w 1) draws a light surface's emission as 0, lit or unlit: the probe holds
 	// the room its light lit, not the panel, whose light and highlight the area light adds per pixel.
@@ -550,12 +571,22 @@ void st_Main()
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, true);
 		float metallic = clamp(material.Metallic * maps.Metallic, 0.0, 1.0);
 		float3 shadingNormal = GetShadingNormal(material, uv, v_Normal, v_Tangent, st_FrontFacing);
+#ifdef ST_DECALS
+		metallic = ApplyDecalValue(metallic, decals.Surface.y, decals.Surface.w);
+		shadingNormal = ApplyDecalNormal(shadingNormal, decals.Normal);
+		// The decals' roughness before the widening, which then follows their normals too.
+		float roughness = WidenRoughness(ApplyDecalValue(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), decals.Surface.x, decals.Surface.w),
+			ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z);
+		// The surface's occlusion stays (the cracks under paint are still there), darkened by the decals' own.
+		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength) * decals.Surface.z;
+#else
 		// Specular anti-aliasing (MaterialParams.z): the lobe widened by the shading normal's change across the pixel. Derivatives
 		// only of the primitive's interpolants and textures, in a branch on its material (the same for a whole quad), before any
 		// discard: both draw paths shade alike.
 		float roughness = WidenRoughness(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
 			u_Frame.MaterialParams.z);
 		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength);
+#endif
 		ClearcoatData coat;
 		coat.Strength = 0.0;
 		coat.Roughness = 0.0;

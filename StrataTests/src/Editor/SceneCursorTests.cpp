@@ -867,4 +867,40 @@ TEST_SUITE("Editor.UI.Shaping")
 		editor.Frames(1);
 		editor.Run("play.stop");
 	}
+
+	TEST_CASE("The view's right click lays a new Decal flat on the wall under the mouse, projecting into it")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		// A wall facing +Z far from the rig's cube, the camera in front of it.
+		const glm::vec3 wallCenter = rig.GetTarget() + glm::vec3(40.0f, 1.5f, -3.1f);
+		editor.Run("entity.create", { { "name", "Wall" }, { "components", {
+			{ "Transform", { { "Translation", { wallCenter.x, wallCenter.y, wallCenter.z } }, { "Scale", { 6.0, 3.0, 0.2 } } } },
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } });
+		const glm::vec3 eye = wallCenter + glm::vec3(0.5f, 0.0f, 5.0f);
+		const glm::vec3 spot = wallCenter + glm::vec3(0.5f, -0.3f, 0.1f);
+		editor.Run("camera.set", { { "position", { eye.x, eye.y, eye.z } }, { "target", { spot.x, spot.y, spot.z } } });
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		editor.Frames(2);
+		REQUIRE_FALSE(context.GetSceneCursor().Visible);
+		const size_t before = context.GetUndoStack().GetPosition();
+
+		rig.MoveMouse(rig.ToScreen(spot));
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		editor.Frames(2);
+		rig.ClickMenuItem("Create.Decal");
+		editor.Frames(2);
+		CHECK(context.GetUndoStack().GetPosition() == before + 1);
+		const Entity decal = context.GetPrimarySelection();
+		REQUIRE(decal);
+		CHECK(decal.GetName() == "Decal");
+		REQUIRE(decal.HasComponent<DecalComponent>());
+		const TransformComponent& transform = decal.GetComponent<TransformComponent>();
+		// Its box centered on the wall's face under the mouse, its +Y out of the wall (toward the camera).
+		CHECK(Near(transform.Translation, spot, 0.02f));
+		CHECK(Near(transform.Rotation * glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f), 1e-3f));
+	}
 }

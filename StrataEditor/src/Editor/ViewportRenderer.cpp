@@ -123,6 +123,9 @@ namespace Strata
 		gizmos.Joints = settings.ShowJoints;
 		gizmos.AllJoints = false;
 		gizmos.JointEntities = outlined;
+		// Decals' boxes and arrows for the selection, icons for the others (a level's many decals would cover it in boxes).
+		gizmos.AllDecals = false;
+		gizmos.DecalEntities = outlined;
 		return gizmos;
 	}
 

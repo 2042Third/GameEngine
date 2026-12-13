@@ -64,6 +64,7 @@ namespace Strata
 			stages.DepthOfField = RegisterGPUStage("GPU.DepthOfField");
 			stages.Post = RegisterGPUStage("GPU.Post");
 			stages.Overlays = RegisterGPUStage("GPU.Overlays");
+			stages.Decals = RegisterGPUStage("GPU.Decals");
 			return stages;
 		}();
 		return s_Stages;

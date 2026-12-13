@@ -200,6 +200,8 @@ TEST_SUITE("Asset.Gltf")
 		CHECK(arm.GetParent() == roots[0]);
 		CHECK(arm.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f));
 		CHECK(arm.GetComponent<MeshRendererComponent>().Mesh == DeriveSubAssetHandle(output.Handle, "Mesh/0"));
+		// Decals would slide over a mesh its joints move: a skinned mesh takes none until the person turns it on.
+		CHECK_FALSE(arm.GetComponent<MeshRendererComponent>().ReceiveDecals);
 
 		// The root is the model's animator, playing the first animation; the skinned mesh follows its pose.
 		REQUIRE(arm.HasComponent<SkinComponent>());
@@ -316,6 +318,7 @@ TEST_SUITE("Asset.Gltf")
 		CHECK(sword.GetParent() == wrist);
 		CHECK(sword.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 0.5f, 0.0f));
 		CHECK(sword.GetComponent<MeshRendererComponent>().Mesh == DeriveSubAssetHandle(output.Handle, "Mesh/0/Rigid"));
+		CHECK(sword.GetComponent<MeshRendererComponent>().ReceiveDecals); // Rigid: it takes decals as any mesh
 		CHECK_FALSE(sword.HasComponent<AttachToJointComponent>());
 
 		// The propeller draws a mesh and is animated: it follows its own joint.

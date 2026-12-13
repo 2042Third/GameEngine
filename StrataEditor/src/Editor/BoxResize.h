@@ -71,7 +71,7 @@ namespace Strata
 		std::optional<int> AxisFromString(std::string_view name);
 
 		// The box a resize measures an entity by, in its own space: what its mesh draws (the loaded mesh's bounds, else what the
-		// asset database recorded), else its box, sphere and capsule colliders. Invalid when it has neither, or while its mesh's
+		// asset database recorded), else its box, sphere and capsule colliders and its decal's box. Invalid when it has neither, or while its mesh's
 		// size is not known yet (`outPending` then says so). Meshes come through the scene's asset manager.
 		AABB GetLocalBounds(const Scene& scene, Entity entity, bool* outPending = nullptr);
 

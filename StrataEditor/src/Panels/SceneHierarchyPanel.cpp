@@ -36,6 +36,7 @@
 #include <Strata/Scene/SceneHierarchy.h>
 #include <Strata/World/WorldAsset.h>
 
+#include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
@@ -124,24 +125,29 @@ namespace Strata
 				{ Icons::LampCeiling, "Rect Light", "Rect Light", { { "RectLight", nlohmann::json::object() } } },
 				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } } },
 				{ Icons::Aperture, "Post Process", "Post Process", { { "PostProcess", nlohmann::json::object() } } },
+				{ Icons::Sticker, "Decal", "Decal", { { "Decal", nlohmann::json::object() } } },
 				{ Icons::Type, "3D Text", "Text", { { "Text", nlohmann::json::object() } } },
 				{ Icons::Volume2, "Audio Source", "Audio Source", { { "AudioSource", nlohmann::json::object() } } } });
 			return presets;
 		}
 
-		// Where a new top-level entity of a preset goes: resting on `at` (its mesh's bounds touching the surface), else on the 3D
-		// cursor while it shows (as Blender adds at its cursor, aligned to the world: the cursor's rotation, which Shift+right
-		// click never sets, is no surface's), else on the surface under the view's pivot.
-		glm::vec3 PlacePreset(EditorContext& context, const EntityPreset& preset, const std::optional<EditorPlacement::Surface>& at)
+		// The surface a new top-level entity goes on: `at` (under the mouse), else the 3D cursor while it shows (as Blender adds
+		// at its cursor, aligned to the world: the cursor's rotation, which Shift+right click never sets, is no surface's), else
+		// the surface under the view's pivot.
+		EditorPlacement::Surface FindCreateSurface(EditorContext& context, const std::optional<EditorPlacement::Surface>& at)
 		{
 			const SceneCursor& cursor = context.GetSceneCursor();
-			EditorPlacement::Surface surface;
 			if (at)
-				surface = *at;
-			else if (cursor.Visible)
-				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
-			else
-				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+				return *at;
+			if (cursor.Visible)
+				return { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
+			return EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+		}
+
+		// Where a new top-level entity of a preset goes on its surface (FindCreateSurface): resting on it, its mesh's bounds
+		// touching it.
+		glm::vec3 PlacePreset(const EntityPreset& preset, const EditorPlacement::Surface& surface)
+		{
 			AABB bounds;
 			const nlohmann::json* renderer = JsonUtils::Find(preset.Components, "MeshRenderer");
 			const nlohmann::json* mesh = renderer ? JsonUtils::Find(*renderer, "Mesh") : nullptr;
@@ -160,9 +166,19 @@ namespace Strata
 			{
 				parameters["parent"] = UUIDToJson(parent);
 			}
+			else if (JsonUtils::Find(preset.Components, "Decal"))
+			{
+				// A decal lies on the surface: its box centered there, its +Y along the surface's normal, so it projects onto it
+				// (turned the other way it would show nothing).
+				const EditorPlacement::Surface surface = FindCreateSurface(context, at);
+				const glm::vec3 normal = glm::length(surface.Normal) > 1e-6f ? glm::normalize(surface.Normal) : glm::vec3(0.0f, 1.0f, 0.0f);
+				const glm::quat rotation(glm::vec3(0.0f, 1.0f, 0.0f), normal); // The shortest turn from +Y (glm handles a normal along -Y)
+				parameters["components"]["Transform"] = { { "Translation", { surface.Point.x, surface.Point.y, surface.Point.z } },
+					{ "Rotation", { rotation.x, rotation.y, rotation.z, rotation.w } } };
+			}
 			else
 			{
-				const glm::vec3 translation = PlacePreset(context, preset, at);
+				const glm::vec3 translation = PlacePreset(preset, FindCreateSurface(context, at));
 				parameters["components"]["Transform"] = { { "Translation", { translation.x, translation.y, translation.z } } };
 			}
 			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
@@ -182,14 +198,7 @@ namespace Strata
 		void CreateRoomProbe(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner,
 			const std::optional<EditorPlacement::Surface>& at)
 		{
-			const SceneCursor& cursor = context.GetSceneCursor();
-			EditorPlacement::Surface surface;
-			if (at)
-				surface = *at;
-			else if (cursor.Visible)
-				surface = { cursor.Position, glm::vec3(0.0f, 1.0f, 0.0f), true };
-			else
-				surface = EditorPlacement::FindPivotSurface(*context.GetActiveScene(), context.GetViewport().GetCamera());
+			const EditorPlacement::Surface surface = FindCreateSurface(context, at);
 			const glm::vec3 position = surface.Point + surface.Normal * c_RoomProbeOffset;
 			// Made and fitted at once, then selected (as every Create item), so its box and its bake's progress show while it bakes.
 			const nlohmann::json created = RunEditorCommand(context, commands, "lighting.addRoomProbe",

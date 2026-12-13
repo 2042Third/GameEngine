@@ -46,7 +46,7 @@ namespace
 		cameraComponent.ClearColor = { 0.1f, 0.2f, 0.3f, 1.0f };
 
 		Entity mesh = scene->CreateChildEntity(root, "Mesh");
-		mesh.AddComponent<MeshRendererComponent>(UUID(11), UUID(12), false);
+		mesh.AddComponent<MeshRendererComponent>(UUID(11), UUID(12), false, false);
 #if ST_WITH_PHYSICS
 		mesh.AddComponent<RigidBodyComponent>().Type = RigidBodyType::Kinematic;
 		mesh.AddComponent<BoxColliderComponent>().HalfExtents = { 1.0f, 2.0f, 3.0f };
@@ -89,6 +89,19 @@ namespace
 		probe.BoxProjection = false;
 		probe.Intensity = 1.5f;
 		probe.Priority = -3;
+		DecalComponent& decal = lights.AddComponent<DecalComponent>();
+		decal.Material = UUID(97);
+		decal.Size = glm::vec3(2.0f, 0.25f, 3.0f);
+		decal.Opacity = 0.5f;
+		decal.NormalFade = 30.0f;
+		decal.EdgeFade = 0.4f;
+		decal.AffectsColor = false;
+		decal.AffectsNormal = false;
+		decal.AffectsSurface = false;
+		decal.AffectsEmission = false;
+		decal.SortOrder = -7;
+		decal.FadeStart = 15.0f;
+		decal.FadeEnd = 25.0f;
 		PostProcessComponent& postProcess = lights.AddComponent<PostProcessComponent>();
 		postProcess.Tonemapper = TonemapOperator::AgX;
 		postProcess.Exposure = 1.5f;
@@ -225,6 +238,7 @@ TEST_SUITE("Scene.Serialization")
 		Entity mesh = loaded.FindEntityByName("Mesh");
 		CHECK_FALSE(mesh.IsActive());
 		CHECK(mesh.GetComponent<MeshRendererComponent>().Material == UUID(12));
+		CHECK_FALSE(mesh.GetComponent<MeshRendererComponent>().ReceiveDecals);
 #if ST_WITH_PHYSICS
 		CHECK(mesh.GetComponent<RigidBodyComponent>().Type == RigidBodyType::Kinematic);
 #endif
@@ -257,6 +271,19 @@ TEST_SUITE("Scene.Serialization")
 		CHECK_FALSE(probe.BoxProjection);
 		CHECK(probe.Intensity == doctest::Approx(1.5f));
 		CHECK(probe.Priority == -3);
+		const DecalComponent& decal = loaded.FindEntityByName("Lights").GetComponent<DecalComponent>();
+		CHECK(decal.Material == UUID(97));
+		CHECK(decal.Size == glm::vec3(2.0f, 0.25f, 3.0f));
+		CHECK(decal.Opacity == doctest::Approx(0.5f));
+		CHECK(decal.NormalFade == doctest::Approx(30.0f));
+		CHECK(decal.EdgeFade == doctest::Approx(0.4f));
+		CHECK_FALSE(decal.AffectsColor);
+		CHECK_FALSE(decal.AffectsNormal);
+		CHECK_FALSE(decal.AffectsSurface);
+		CHECK_FALSE(decal.AffectsEmission);
+		CHECK(decal.SortOrder == -7);
+		CHECK(decal.FadeStart == 15.0f);
+		CHECK(decal.FadeEnd == 25.0f);
 
 		Entity ui = loaded.FindEntityByName("UI");
 		CHECK(ui.GetComponent<TextComponent>().Text == "Score: 0\nLine two \xE2\x9C\x93");
