@@ -3,6 +3,7 @@
 #include "Editor/CommandTestUtils.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/ImGuiHarness.h"
+#include "Editor/VFXPreview.h"
 #include "EditorLayer.h"
 #include "TestHelpers.h"
 #include "UI/CurveEditor.h"
@@ -318,5 +319,46 @@ TEST_SUITE("Editor.UI.VFX")
 		CHECK(at(UI::CurvePreset::Bell, 1.0f) == doctest::Approx(2.0f));
 		for (uint8_t i = 0; i < static_cast<uint8_t>(UI::CurvePreset::Count); ++i)
 			CHECK(std::string(UI::GetCurvePresetName(static_cast<UI::CurvePreset>(i))).size() > 0);
+	}
+
+	TEST_CASE("The Scene view's preview bar shows while an effect is previewed, runs vfx.preview and never picks through")
+	{
+		VFXEditor rig("UIVFXBar", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const nlohmann::json added = editor.RunToCompletion("vfx.addPreset", { { "preset", "Sparks" } });
+		const Entity sparks = editor.Context().GetActiveScene()->GetEntityByUUID(*UUIDFromJson(added["id"]));
+		REQUIRE(sparks);
+		editor.Context().ClearSelection();
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.VFX.Status").has_value());
+
+		editor.Context().Select(sparks.GetUUID());
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Pause").has_value(); }));
+		const VFXPreview* preview = editor.Context().FindVFXPreview();
+		REQUIRE(preview);
+		CHECK(rig.Item("Viewport.VFX.Status").Text.find("1 effect") != std::string::npos);
+		REQUIRE(editor.Click("Viewport.VFX.Pause"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Paused; }));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Viewport.VFX.Play").has_value(); }));
+		REQUIRE(editor.Click("Viewport.VFX.Play"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetState() == VFXPreview::State::Playing; }));
+		REQUIRE(editor.Click("Viewport.VFX.Bounds"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetShowBounds(); }));
+		REQUIRE(editor.Click("Viewport.VFX.Speed"));
+		REQUIRE(editor.Click("Viewport.VFX.Speed.4"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetSpeed() == doctest::Approx(2.0f); }));
+		REQUIRE(editor.Click("Viewport.VFX.Restart"));
+		editor.Frames(2);
+		// The click was the bar's: the view picked nothing through it.
+		CHECK(editor.Context().GetPrimarySelection() == sparks);
+
+		// Play All keeps the bar without a selection; off, the bar goes.
+		REQUIRE(editor.Click("Viewport.VFX.All"));
+		REQUIRE(editor.FramesUntil([&]() { return preview->GetPlayAll(); }));
+		editor.Context().ClearSelection();
+		editor.Frames(2);
+		REQUIRE(editor.Click("Viewport.VFX.All"));
+		REQUIRE(editor.FramesUntil([&]() { return !preview->GetPlayAll(); }));
+		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Viewport.VFX.Status").has_value(); }));
 	}
 }
